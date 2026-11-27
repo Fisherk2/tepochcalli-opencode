@@ -98,6 +98,9 @@ pub struct RollbackReport {
     pub preserved: Vec<String>,
     /// Milisegundos que tardó el cierre; se publica para explicar la espera.
     pub elapsed_ms: u128,
+    /// Error de borrado durante la compensación, en su propia clave: no es
+    /// una fase deshecha ni un resto medido.
+    pub error: Option<String>,
 }
 
 impl RollbackReport {
@@ -147,18 +150,18 @@ fn is_managed_root(name: &OsStr) -> bool {
 pub fn rollback_install(vault: &Path, snapshot: &InstallSnapshot) -> RollbackReport {
     let started = Instant::now();
     let mut compensated = Vec::new();
-    let failure = compensate(vault, snapshot, &mut compensated).err();
+    let error = compensate(vault, snapshot, &mut compensated)
+        .err()
+        .map(|err| err.to_string());
     // Un error de borrado NO puede callar la medición: `verify` corre igual y
-    // declara los restos; el error se añade a lo deshecho para no afirmar éxito.
+    // declara los restos; el error viaja en su propia clave del informe.
     let (leftovers, preserved) = verify(vault, snapshot);
-    if let Some(err) = failure {
-        compensated.push(format!("error al deshacer: {err}"));
-    }
     RollbackReport {
         compensated,
         leftovers,
         preserved,
         elapsed_ms: started.elapsed().as_millis(),
+        error,
     }
 }
 

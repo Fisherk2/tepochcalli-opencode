@@ -118,8 +118,9 @@ fn notice_text(notice: &str) -> Text<'_> {
     }
 }
 
-/// Aviso dibujado mientras el hilo principal aplica la compensación: la
-/// terminal sigue siendo de esta pantalla hasta que `work()` termina.
+/// Aviso dibujado por el watcher mientras `work()` sigue corriendo bajo la
+/// pantalla: la compensación real ocurre DESPUÉS de `run_stages`, con la
+/// terminal ya restaurada. No promete que el rollback esté terminado.
 pub const CANCEL_NOTICE: &str =
     "Cancelación registrada — aplicando compensación, no cierres la terminal";
 
@@ -253,8 +254,9 @@ pub fn run_progress(title: &str, cancel: &CancelToken, work: &mut dyn FnMut()) {
 /// Progreso por hitos: misma pantalla y mismo watcher que `run_progress`, con
 /// la barra alimentada por los `advance()` que `work` haga sobre [`Progress`].
 /// El cronómetro nace aquí (`Instant::now()`); la ETA es solo la declarada en
-/// `spec`. Ante cancelación el frame final es el panel de rollback, nunca un
-/// 100 % falso. Cualquier fallo de terminal degrada a `work` en línea.
+/// `spec`. Ante cancelación el frame final es el aviso de compensación, nunca
+/// un 100 % falso; el rollback se mide después de cerrar la pantalla. Cualquier
+/// fallo de terminal degrada a `work` en línea.
 pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMut(&Progress)) {
     let mut terminal = match ratatui::try_init() {
         Ok(terminal) => terminal,
@@ -308,8 +310,9 @@ pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMu
                                 tick += 1;
                             }
                             // Esc/Ctrl+C disparan el token; el watcher NO se
-                            // retira: sigue sirviendo el frame de compensación
-                            // mientras el hilo principal deshace los cambios.
+                            // retira: sirve el aviso hasta que `work()` vuelve.
+                            // El rollback corre después de `run_stages`, ya con
+                            // la terminal restaurada (no dibuja este frame).
                             if is_cancel_key(key.code, key.modifiers) {
                                 cancel.cancel();
                             }

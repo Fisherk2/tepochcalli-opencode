@@ -329,6 +329,7 @@ fn capture_and_ensure(
                 &report.compensated,
                 &report.leftovers,
                 &report.preserved,
+                report.error.as_deref(),
             ) {
                 return Err(WizardError::PhaseFailed.exit_code());
             }
@@ -365,6 +366,7 @@ fn run_phases_and_rollback(
             &report.compensated,
             &report.leftovers,
             &report.preserved,
+            report.error.as_deref(),
         ) {
             // P0-1: no se afirma lo que no se midió; si quedan restos, se
             // devuelve el código de fase fallida, no el del fallo original.
@@ -377,6 +379,7 @@ fn run_phases_and_rollback(
 /// Escribe el resultado MEDIDO del rollback (P0-1). Devuelve `true` cuando no
 /// quedó ningún resto; `preserved` nunca cuenta como resto. `elapsed_ms` va
 /// primero para que una compensación larga deje de parecer un cuelgue.
+#[allow(clippy::too_many_arguments)]
 fn announce_rollback(
     stderr: &mut dyn std::io::Write,
     vault: &Path,
@@ -385,6 +388,7 @@ fn announce_rollback(
     compensated: &[String],
     leftovers: &[String],
     preserved: &[String],
+    error: Option<&str>,
 ) -> bool {
     let _ = writeln!(stderr, "install: rollback elapsed_ms={elapsed_ms}");
     if cancelled && installed_version(vault).is_none() {
@@ -397,6 +401,9 @@ fn announce_rollback(
     }
     if !compensated.is_empty() {
         let _ = writeln!(stderr, "install: deshecho: {}", compensated.join(", "));
+    }
+    if let Some(err) = error {
+        let _ = writeln!(stderr, "install: error al deshacer: {err}");
     }
     if !preserved.is_empty() {
         let _ = writeln!(
@@ -554,7 +561,8 @@ mod tests {
             1,
             &[],
             &[],
-            &[]
+            &[],
+            None
         ));
         let text = String::from_utf8(stderr).expect("utf-8");
         assert!(
@@ -562,5 +570,31 @@ mod tests {
             "sin motivo de cancelación no se afirma: {text}"
         );
         assert!(text.contains("rollback aplicado"), "{text}");
+    }
+
+    #[test]
+    fn un_error_de_compensacion_tiene_su_propia_clave() {
+        let vault = tempfile::tempdir().expect("tempdir del vault");
+        let mut stderr = Vec::new();
+        assert!(announce_rollback(
+            &mut stderr,
+            vault.path(),
+            false,
+            1,
+            &["F3".to_string()],
+            &[],
+            &[],
+            Some("permission denied")
+        ));
+        let text = String::from_utf8(stderr).expect("utf-8");
+        assert!(text.contains("install: deshecho: F3"), "{text}");
+        assert!(
+            !text.contains("deshecho: error al deshacer"),
+            "el error no es una fase deshecha: {text}"
+        );
+        assert!(
+            text.contains("install: error al deshacer: permission denied"),
+            "{text}"
+        );
     }
 }
