@@ -38,7 +38,8 @@ const INSTALL_SPEC: FlagSpec = FlagSpec {
 
 /// Registro de SIGINT (D-009): en modo raw ratatui desactiva ISIG, así que
 /// Ctrl+C no llega como señal; el guard traduce la señal al token compartido
-/// por UI, gates y watcher. Todas las salidas se traducen aquí a 41.
+/// por UI, gates y watcher. Solo una corrida que iba bien pasa a 41: una
+/// señal tardía no reetiqueta un fallo de fase ya decidido (I-3).
 pub(crate) fn run_install(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -49,9 +50,7 @@ pub(crate) fn run_install(
     let code = run_install_inner(args, stdout, stderr, &cancel);
     // El Drop del guard detiene y junta el hilo ANTES de devolver el código.
     drop(sigint);
-    // shortcut: una señal en el último instante sale 41 aunque F8 terminara;
-    // el rollback de fases ya ocurrió dentro de `run_install_inner`.
-    if cancel.is_cancelled() {
+    if code == 0 && cancel.is_cancelled() {
         WizardError::UserAborted.exit_code()
     } else {
         code
@@ -352,12 +351,16 @@ fn run_phases_and_rollback(
     cancel: &CancelToken,
 ) -> u8 {
     let code = run_phases(vault_path, payload, flags, ui, stdout, stderr, cancel);
+    // El motivo se captura ANTES del rollback (I-3): un Ctrl+C durante los
+    // 15 s de compensación no puede decir «revertida tras cancelar» cuando
+    // la fase ya había fallado con otro código.
+    let cancelled = cancel.is_cancelled() && code == WizardError::UserAborted.exit_code();
     if code != 0 {
         let report = rollback_install(vault_path.as_path(), snapshot);
         if !announce_rollback(
             stderr,
             vault_path.as_path(),
-            cancel.is_cancelled(),
+            cancelled,
             report.elapsed_ms,
             &report.compensated,
             &report.leftovers,
@@ -533,5 +536,31 @@ pub(crate) fn run_f6_or_degraded(
                 )),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::announce_rollback;
+
+    #[test]
+    fn un_fallo_de_fase_no_se_afirma_revertido_tras_cancelar() {
+        let vault = tempfile::tempdir().expect("tempdir del vault");
+        let mut stderr = Vec::new();
+        assert!(announce_rollback(
+            &mut stderr,
+            vault.path(),
+            false,
+            1,
+            &[],
+            &[],
+            &[]
+        ));
+        let text = String::from_utf8(stderr).expect("utf-8");
+        assert!(
+            !text.contains("revertida tras cancelar"),
+            "sin motivo de cancelación no se afirma: {text}"
+        );
+        assert!(text.contains("rollback aplicado"), "{text}");
     }
 }
