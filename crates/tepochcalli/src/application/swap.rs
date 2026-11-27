@@ -34,7 +34,7 @@ use super::embedder_menu::{
     external_config, local_config, none_config, parse_hf_metadata, write_config, Phase6Report,
     Provenance, EMBEDDER_PATHS,
 };
-use super::flow_contract::spawn_refresh;
+use super::flow_contract::spawn_refresh_with_cancel;
 use super::installer::{set_user_private, RUNTIME_DIR};
 use super::phase7::index_meta_path;
 use super::phase8::RagHealth;
@@ -592,7 +592,7 @@ fn download_gate_and_reindex(
         (None, None)
     };
     let report_model = model_name.clone();
-    let rows = run_refresh(deps.proc, vault)?;
+    let rows = run_refresh(deps.proc, vault, &deps.cancel)?;
     // Stage the replacement sidecar (live meta untouched until the commit).
     let body = format!(
         "{{\"model\":\"{}\",\"dims\":{}}}\n",
@@ -656,8 +656,12 @@ fn parse_gate(body: &str) -> Result<super::flow_contract::GateOk, WizardError> {
 /// `venv python -m tepochcalli_flow refresh` (T12 contract): returns the
 /// replacement `scanned` count. `ok:false` maps to `ModelInvalid`, matching
 /// the F7 portero parity.
-fn run_refresh(proc: &dyn CommandRunner, vault: &Path) -> Result<u64, WizardError> {
-    let out = spawn_refresh(proc, vault)?;
+fn run_refresh(
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    cancel: &CancelToken,
+) -> Result<u64, WizardError> {
+    let out = spawn_refresh_with_cancel(proc, vault, cancel)?;
     parse_refresh(&out.stdout)
 }
 

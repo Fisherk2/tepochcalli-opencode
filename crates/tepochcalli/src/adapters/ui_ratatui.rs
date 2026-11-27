@@ -116,6 +116,19 @@ fn notice_text(notice: &str) -> Text<'_> {
     }
 }
 
+/// Aviso dibujado mientras el hilo principal aplica la compensación: la
+/// terminal sigue siendo de esta pantalla hasta que `work()` termina.
+pub const CANCEL_NOTICE: &str =
+    "Cancelación registrada — aplicando compensación, no cierres la terminal";
+
+/// Frame de cancelación, puro sobre `Frame` (testeable con `TestBackend`).
+pub fn render_cancel_notice(frame: &mut Frame) {
+    frame.render_widget(
+        Paragraph::new(Line::from(CANCEL_NOTICE)).style(Style::new().add_modifier(Modifier::BOLD)),
+        frame.area(),
+    );
+}
+
 /// Esc or Ctrl+C cancel the download; any other key keeps waiting.
 pub fn is_cancel_key(code: KeyCode, modifiers: KeyModifiers) -> bool {
     code == KeyCode::Esc
@@ -267,44 +280,36 @@ pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMu
                                 .is_some_and(|key| dialog.handle(key, &cancel))
                             {
                                 tick += 1;
-                                let view = dialog.snapshot();
-                                if let Ok(mut terminal) = terminal.lock() {
-                                    let _ = terminal.draw(|frame| {
-                                        render_stages_with_dialog(
-                                            frame,
-                                            &spec,
-                                            &progress,
-                                            start.elapsed(),
-                                            tick,
-                                            view.as_ref(),
-                                        );
-                                    });
-                                }
-                                continue;
                             }
+                            // Esc/Ctrl+C disparan el token; el watcher NO se
+                            // retira: sigue sirviendo el frame de compensación
+                            // mientras el hilo principal deshace los cambios.
                             if is_cancel_key(key.code, key.modifiers) {
                                 cancel.cancel();
-                                return;
                             }
                         }
                     }
-                    Ok(false) => {
-                        tick += 1;
-                        let view = dialog.snapshot();
-                        if let Ok(mut terminal) = terminal.lock() {
-                            let _ = terminal.draw(|frame| {
-                                render_stages_with_dialog(
-                                    frame,
-                                    &spec,
-                                    &progress,
-                                    start.elapsed(),
-                                    tick,
-                                    view.as_ref(),
-                                );
-                            });
-                        }
-                    }
+                    Ok(false) => tick += 1,
                     Err(_) => return,
+                }
+                // Un solo punto de dibujo: con token disparado manda el aviso
+                // (también si lo disparó el SIGINT de T3, no solo una tecla).
+                let view = dialog.snapshot();
+                if let Ok(mut terminal) = terminal.lock() {
+                    let _ = terminal.draw(|frame| {
+                        if cancel.is_cancelled() {
+                            render_cancel_notice(frame);
+                        } else {
+                            render_stages_with_dialog(
+                                frame,
+                                &spec,
+                                &progress,
+                                start.elapsed(),
+                                tick,
+                                view.as_ref(),
+                            );
+                        }
+                    });
                 }
             }
         })
@@ -317,15 +322,7 @@ pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMu
     let _ = watcher.join();
     if let Ok(mut terminal) = terminal.lock() {
         if cancel.is_cancelled() {
-            let _ = terminal.draw(|frame| {
-                frame.render_widget(
-                    Paragraph::new(Line::from(
-                        "Cancelación registrada — se aplica el rollback (backup nombrado)",
-                    ))
-                    .style(Style::new().add_modifier(Modifier::BOLD)),
-                    frame.area(),
-                );
-            });
+            let _ = terminal.draw(render_cancel_notice);
         } else {
             let elapsed = start.elapsed();
             let _ = terminal.draw(|frame| render_stages(frame, &spec, &progress, elapsed, 0));

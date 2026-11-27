@@ -3,6 +3,7 @@
 
 use std::io::IsTerminal;
 use std::path::Path;
+use std::time::Duration;
 
 use tepochcalli::adapters::{
     fetch_release_payload, mirror_http_non_loopback, payload_asset_url, release_base_url,
@@ -15,7 +16,9 @@ use tepochcalli::application::{
     run_phase7, run_phase8, Phase6Deps, Phase7Report,
 };
 use tepochcalli::domain::{CancelToken, Phase, VaultPath, WizardError};
-use tepochcalli::ports::{advance_active_stage, set_active_progress, ProgressSpec, Ui};
+use tepochcalli::ports::{
+    advance_active_stage, set_active_progress, CommandOutput, CommandRunner, ProgressSpec, Ui,
+};
 
 use super::install::{offline_map, run_f6_or_degraded};
 use super::report::{report_failure, report_usage_failure};
@@ -68,6 +71,46 @@ fn phase_failed(ui: &dyn Ui, path: &VaultPath, phase: Phase, err: WizardError) -
     )
 }
 
+/// Cancelación compartida: aborto tipado en el hito alcanzado, con panel,
+/// para que `run_phases_and_rollback` deshaga lo aplicado hasta ahí.
+fn cancelled(ui: &dyn Ui, path: &VaultPath, phase: Phase, cancel: &CancelToken) -> Option<u8> {
+    cancel
+        .is_cancelled()
+        .then(|| phase_failed(ui, path, phase, WizardError::UserAborted))
+}
+
+/// El `refresh` de F7 vive en `application::phase7`, que no recibe token:
+/// este adaptador hace que su `run_with_timeout` honre el token compartido
+/// sin cambiar la firma pública de esa fase (ni la del puerto).
+struct CancelAwareProc<'a> {
+    inner: &'a StdCommandRunner,
+    cancel: &'a CancelToken,
+}
+
+impl CommandRunner for CancelAwareProc<'_> {
+    fn run(
+        &self,
+        program: &str,
+        args: &[&str],
+        cwd: &Path,
+        env: &[(&str, &str)],
+    ) -> Result<CommandOutput, WizardError> {
+        self.inner.run(program, args, cwd, env)
+    }
+
+    fn run_with_timeout(
+        &self,
+        program: &str,
+        args: &[&str],
+        cwd: &Path,
+        env: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<CommandOutput, WizardError> {
+        self.inner
+            .run_cancellable(program, args, cwd, env, timeout, self.cancel)
+    }
+}
+
 /// F3..F8 with `--resume` skips (marker + artifacts, never a re-download).
 /// Una sola barra de siete hitos envuelve todas las fases; `run_cancellable`
 /// sigue siendo la pantalla de cada fase, pero con la barra activa cede el
@@ -79,13 +122,13 @@ pub(crate) fn run_phases(
     ui: &dyn Ui,
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
+    cancel: &CancelToken,
 ) -> u8 {
-    // El token es compartido por la barra y el gate de F6: cancelar desde la
-    // pantalla detiene la descarga del modelo (R-offline-2).
-    let cancel = CancelToken::new();
+    // El token viene del composition root: lo comparten la barra, el SIGINT
+    // (T3) y los gates. Cancelar desde la pantalla detiene la descarga.
     let spec = install_progress_spec(format!("Instalando en {}", path.as_path().display()));
     let mut result = None;
-    ui.run_stages(&spec, &cancel, &mut |progress| {
+    ui.run_stages(&spec, cancel, &mut |progress| {
         set_active_progress(Some(progress));
         // T2: la elección de embedder es la PRIMERA interacción, todavía bajo
         // la barra única (T1). Con F6 ya resuelta por `--resume` no se pregunta
@@ -106,7 +149,7 @@ pub(crate) fn run_phases(
             ui,
             &mut *stdout,
             &mut *stderr,
-            &cancel,
+            cancel,
         ));
         set_active_progress(None);
     });
@@ -212,7 +255,7 @@ fn run_phases_stages(
     if !skip_f3 {
         ui.run_cancellable(
             &format!("Instalando F3 (payload) en {}", path.as_path().display()),
-            &CancelToken::new(),
+            cancel,
             &mut || {
                 let online = match (&payload.url, &payload.sha) {
                     (Some(url), Some(sha)) => Ok(Some(ReleasePayload::new(url, sha))),
@@ -238,6 +281,9 @@ fn run_phases_stages(
                 });
             },
         );
+        if let Some(code) = cancelled(ui, path, Phase::F3, cancel) {
+            return code;
+        }
     }
     let (_, skipped) = if skip_f3 {
         (None, Vec::new())
@@ -253,7 +299,10 @@ fn run_phases_stages(
         }
     };
     advance_active_stage(); // hito 1/7: F3 payload
-                            // V-5 contracción: en pipe una sola línea (count + muestra), en tty el detalle.
+    if let Some(code) = cancelled(ui, path, Phase::F3, cancel) {
+        return code;
+    }
+    // V-5 contracción: en pipe una sola línea (count + muestra), en tty el detalle.
     if !skipped.is_empty() {
         if std::io::stderr().is_terminal() {
             for already in &skipped {
@@ -286,16 +335,25 @@ fn run_phases_stages(
     // F4: pinned `uv` into `.tepochcalli/bin/` (+ version proof).
     // Compensates itself on failure.
     let proc = StdCommandRunner;
+    // F5 y F7 pasan por `run_with_timeout`: el adaptador lo convierte en
+    // `run_cancellable` para que `uv sync` y el `refresh` mueran al cancelar.
+    let aware = CancelAwareProc {
+        inner: &proc,
+        cancel,
+    };
     let skip_f4 = flags.resume && resume_skip(stderr, path, Phase::F4, " (uv cached)");
     if !skip_f4 {
         let mut f4: Result<String, WizardError> = Err(WizardError::Internal);
         ui.run_cancellable(
             &format!("Instalando F4 (uv) en {}", path.as_path().display()),
-            &CancelToken::new(),
+            cancel,
             &mut || {
                 f4 = run_phase4(&http, &proc, path.as_path()).map(|phase4| phase4.version);
             },
         );
+        if let Some(code) = cancelled(ui, path, Phase::F4, cancel) {
+            return code;
+        }
         match f4 {
             Ok(version) => {
                 mark_phase_done(path.as_path(), Phase::F4);
@@ -307,18 +365,24 @@ fn run_phases_stages(
         }
     }
     advance_active_stage(); // hito 2/7: F4 uv
-                            // F5: venv + frozen sync + R6 import check. `bin/` stays when F5 fails
-                            // (each phase compensates only what it wrote).
+    if let Some(code) = cancelled(ui, path, Phase::F4, cancel) {
+        return code;
+    }
+    // F5: venv + frozen sync + R6 import check. `bin/` stays when F5 fails
+    // (each phase compensates only what it wrote).
     let skip_f5 = flags.resume && resume_skip(stderr, path, Phase::F5, " (venv cached)");
     if !skip_f5 {
         let mut f5: Result<(), WizardError> = Err(WizardError::Internal);
         ui.run_cancellable(
             &format!("Instalando F5 (venv) en {}", path.as_path().display()),
-            &CancelToken::new(),
+            cancel,
             &mut || {
-                f5 = run_phase5(&proc, path.as_path()).map(|_| ());
+                f5 = run_phase5(&aware, path.as_path()).map(|_| ());
             },
         );
+        if let Some(code) = cancelled(ui, path, Phase::F5, cancel) {
+            return code;
+        }
         match f5 {
             Ok(()) => mark_phase_done(path.as_path(), Phase::F5),
             Err(err) => {
@@ -327,8 +391,11 @@ fn run_phases_stages(
         }
     }
     advance_active_stage(); // hito 3/7: F5 venv
-                            // F6: embedder menu + test-embed gate + atomic config. `--skip-model`
-                            // preselects path 5 (configure later, degraded, no index).
+    if let Some(code) = cancelled(ui, path, Phase::F5, cancel) {
+        return code;
+    }
+    // F6: embedder menu + test-embed gate + atomic config. `--skip-model`
+    // preselects path 5 (configure later, degraded, no index).
     let deps = Phase6Deps {
         ui,
         host: &SysHostProbe,
@@ -358,11 +425,17 @@ fn run_phases_stages(
         }
     };
     advance_active_stage(); // hito 4/7: F6 selección + config
-                            // El punto de UI de `embedder_gate` marca el gate de descarga; aquí se
-                            // consume el aviso. Sin descarga (resume / ruta 5) el hueco se cierra
-                            // igual: 100 % significa trabajo terminado, no "gate ejecutado".
+    if let Some(code) = cancelled(ui, path, Phase::F6, cancel) {
+        return code;
+    }
+    // El punto de UI de `embedder_gate` marca el gate de descarga; aquí se
+    // consume el aviso. Sin descarga (resume / ruta 5) el hueco se cierra
+    // igual: 100 % significa trabajo terminado, no "gate ejecutado".
     let _ = tepochcalli::application::take_gate_stage();
     advance_active_stage(); // hito 5/7: gate de descarga
+    if let Some(code) = cancelled(ui, path, Phase::F6, cancel) {
+        return code;
+    }
     if let Some(cause) = degraded_cause {
         // F6 degradado: panel + log con la causa real, SIN cambiar el exit 0.
         let context = format!("install: phase F6 failed ({})", cause.context());
@@ -387,11 +460,15 @@ fn run_phases_stages(
         let mut f7: Result<Phase7Report, WizardError> = Err(WizardError::Internal);
         ui.run_cancellable(
             &format!("Instalando F7 (índice) en {}", path.as_path().display()),
-            &CancelToken::new(),
+            cancel,
             &mut || {
-                f7 = run_phase7(&proc, path.as_path(), &picked);
+                // El refresh del flow recibe el MISMO token que la barra.
+                f7 = run_phase7(&aware, path.as_path(), &picked);
             },
         );
+        if let Some(code) = cancelled(ui, path, Phase::F7, cancel) {
+            return code;
+        }
         match f7 {
             Ok(indexed) => {
                 mark_phase_done(path.as_path(), Phase::F7);
@@ -410,7 +487,10 @@ fn run_phases_stages(
         }
     }
     advance_active_stage(); // hito 6/7: F7 índice
-                            // F8: merge `mcp.servers` (+ `.bak`) and verify `rag_status` end to end.
+    if let Some(code) = cancelled(ui, path, Phase::F7, cancel) {
+        return code;
+    }
+    // F8: merge `mcp.servers` (+ `.bak`) and verify `rag_status` end to end.
     if flags.resume && resume_skip(stderr, path, Phase::F8, "") {
         // MCP registration already merged on a previous run.
     } else {
@@ -434,6 +514,9 @@ fn run_phases_stages(
         }
     }
     advance_active_stage(); // hito 7/7: F8 MCP
+    if let Some(code) = cancelled(ui, path, Phase::F8, cancel) {
+        return code;
+    }
     let _ = writeln!(stdout, "{}", path.as_path().display());
     // Checklist degraded (4c-6): una salida 5 deja el RAG sin índice —
     // las órdenes exactas de re-entrada van en stdout (no se pierden entre
@@ -462,12 +545,95 @@ fn install_progress_spec(title: String) -> ProgressSpec {
 
 #[cfg(test)]
 mod tests {
-    use super::install_progress_spec;
+    use super::*;
 
     #[test]
     fn install_declara_siete_hitos_sin_eta_inventada() {
         let spec = install_progress_spec("Instalando".to_string());
         assert_eq!(spec.steps, 7);
         assert!(spec.eta.is_none(), "sin estimación declarada, ETA —");
+    }
+
+    use std::collections::VecDeque;
+
+    use tepochcalli::adapters::HeadlessUi;
+    use tepochcalli::ports::MenuView;
+
+    /// Ui de test: cancela en F5 y no ejecuta su trabajo (no hay `uv` real).
+    struct CancelOnF5Ui(HeadlessUi);
+
+    impl Ui for CancelOnF5Ui {
+        fn select(
+            &self,
+            prompt: &str,
+            options: &[&str],
+            default_index: usize,
+        ) -> Result<usize, WizardError> {
+            self.0.select(prompt, options, default_index)
+        }
+        fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
+            self.0.input(prompt, default)
+        }
+        fn input_secret(&self, prompt: &str) -> Result<String, WizardError> {
+            self.0.input_secret(prompt)
+        }
+        fn panel(&self, title: &str, body: &str) {
+            self.0.panel(title, body);
+        }
+        fn menu(
+            &self,
+            view: &MenuView<'_>,
+        ) -> Result<tepochcalli::domain::MenuAction, WizardError> {
+            self.0.menu(view)
+        }
+        fn run_cancellable(&self, title: &str, cancel: &CancelToken, work: &mut dyn FnMut()) {
+            if title.contains("F5 (venv)") {
+                cancel.cancel();
+                return;
+            }
+            work();
+        }
+    }
+
+    #[test]
+    fn f5_cancelado_con_el_token_compartido_devuelve_user_aborted() {
+        let vault_dir = tempfile::tempdir().expect("tempdir del vault");
+        let raw = vault_dir.path().to_str().expect("ruta utf-8");
+        let vault = VaultPath::new(raw).expect("vault path");
+        let root = vault.as_path();
+        // Resume con F3/F4/F6 resueltas por artefacto; F5 queda pendiente.
+        std::fs::create_dir_all(root.join(".tepochcalli")).expect("runtime dir fixture");
+        std::fs::write(root.join(".tepochcalli/.install-intent"), "done\n").expect("F3 fixture");
+        std::fs::create_dir_all(root.join(".tepochcalli/bin")).expect("F4 dir fixture");
+        std::fs::write(root.join(".tepochcalli/bin/uv"), b"fake").expect("F4 fixture");
+        std::fs::create_dir_all(root.join(".tepochcalli/config")).expect("F6 dir fixture");
+        std::fs::write(
+            root.join(".tepochcalli/config/tepochcalli.toml"),
+            "[embedding]\nprovider = \"none\"\n",
+        )
+        .expect("F6 fixture");
+
+        let cancel = CancelToken::new();
+        let ui = CancelOnF5Ui(HeadlessUi::new(VecDeque::new(), VecDeque::new()));
+        let payload = PayloadArgs {
+            dir: Some(raw.to_string()),
+            url: None,
+            sha: None,
+        };
+        let code = run_phases(
+            &vault,
+            &payload,
+            RunFlags {
+                resume: true,
+                offline: true,
+                non_interactive: true,
+            },
+            &ui,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &cancel,
+        );
+        assert_eq!(code, WizardError::UserAborted.exit_code());
+        assert!(cancel.is_cancelled(), "el token disparado es el compartido");
     }
 }

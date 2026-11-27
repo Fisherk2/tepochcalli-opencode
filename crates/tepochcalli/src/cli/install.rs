@@ -15,7 +15,7 @@ use tepochcalli::application::{
     take_gate_cause, EmbedderPresence, GateCause, InstallSnapshot, Phase6Deps, Phase6Report,
 };
 use tepochcalli::domain::error::take_timeout_stderr;
-use tepochcalli::domain::{EmbedderChoice, Phase, VaultPath, WizardError};
+use tepochcalli::domain::{CancelToken, EmbedderChoice, Phase, VaultPath, WizardError};
 use tepochcalli::ports::{HttpClient, Ui};
 use tepochcalli::EMBEDDER_PATHS;
 
@@ -51,6 +51,9 @@ pub(crate) fn run_install(
         Ok(None) => return 0,
         Err(code) => return code,
     };
+    // Una sola señal de cancelación por corrida: la comparten la UI (Esc),
+    // el SIGINT (T3) y los gates. Se crea aquí, antes de cualquier pantalla.
+    let cancel = CancelToken::new();
     let non_interactive = flags.is_set("--non-interactive");
     let skip_model = flags.is_set("--skip-model");
     let resume = flags.is_set("--resume");
@@ -115,6 +118,7 @@ pub(crate) fn run_install(
         stdout,
         stderr,
         &snapshot,
+        &cancel,
     )
 }
 
@@ -307,7 +311,8 @@ fn capture_and_ensure(
 }
 
 /// F3..F8 + el punto único de rollback: cualquier salida no-cero deshace lo
-/// aplicado.
+/// aplicado. El token se añade sin cambiar la forma de los flags existentes.
+#[allow(clippy::too_many_arguments)]
 fn run_phases_and_rollback(
     vault_path: &VaultPath,
     payload: &PayloadArgs,
@@ -316,8 +321,9 @@ fn run_phases_and_rollback(
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
     snapshot: &InstallSnapshot,
+    cancel: &CancelToken,
 ) -> u8 {
-    let code = run_phases(vault_path, payload, flags, ui, stdout, stderr);
+    let code = run_phases(vault_path, payload, flags, ui, stdout, stderr, cancel);
     if code != 0 {
         let report = rollback_install(vault_path.as_path(), snapshot);
         if !announce_rollback(

@@ -126,13 +126,33 @@ pub(super) fn spawn_refresh(
     proc: &dyn CommandRunner,
     vault: &Path,
 ) -> Result<CommandOutput, WizardError> {
+    spawn_refresh_impl(proc, vault, None)
+}
+
+/// Igual que `spawn_refresh`, pero con la cancelación compartida (T2): el
+/// watcher del runner mata al hijo cuando el usuario cancela; los plazos no
+/// cambian. `run_reindex`/F7 siguen usando la variante sin token: su firma
+/// pública no se toca.
+pub fn spawn_refresh_with_cancel(
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    cancel: &CancelToken,
+) -> Result<CommandOutput, WizardError> {
+    spawn_refresh_impl(proc, vault, Some(cancel))
+}
+
+fn spawn_refresh_impl(
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    cancel: Option<&CancelToken>,
+) -> Result<CommandOutput, WizardError> {
     run_flow_cli(
         proc,
         vault,
         &["-m", FLOW_MODULE, REFRESH_SUBCOMMAND],
         &[],
         None,
-        None,
+        cancel,
         REFRESH_TIMEOUT,
     )
 }
