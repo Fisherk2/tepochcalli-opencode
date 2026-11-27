@@ -25,6 +25,7 @@ el bump `beta.2→beta.3` está diferido al prep de release.
 | 6.5 | Wizard flujo destino (H5-H11) | Materializar el estado objetivo del instalador: canal uvx, TUI full-screen con botones por estado, versión desde pyproject, Update/Desinstall ampliados, selección de device/embedder | **COMPLETADA 2026-11-19** — 4 precondiciones del gate de entrada resueltas (ADR-014/015 Accepted; deps `maturin`/PyPI + `ratatui`/`crossterm` aprobadas; one-version alineada en `0.1.0`; enmiendas 2026-11-18 Accepted). Verificado: rueda local por `uvx --from`, H5 en TTY real, install/update/desinstall e2e con backup, `just ci` exit 0 (45m49s), `just md-lint` 0. **Salvedades declaradas:** VM limpia/`uvx` desde PyPI (no se publica), TTY en Windows (TD-52), Change Embedder e2e, payload del checkout (TD-53) |
 | 6.8 | Fallos visibles, desinstall acotado y progreso honesto | Corregir 3 bugs y añadir 3 mejoras UX de cara a `beta.3`, sin desplegar | **CERRADA EN LOCAL 2026-11-25 — GO, sin desplegar** — gate: C8–C12 verdes + `just rust-ci` y `just quality`; bump y tag diferidos al prep de release |
 | 6.9 | — | *(hueco — fase terminada el 2026-11-25; ver §2)* | — |
+| 6.10 | — | *(hueco — fase terminada el 2026-11-27; ver §2)* | — |
 
 ## 2. Phase Breakdown
 
@@ -58,6 +59,7 @@ el bump `beta.2→beta.3` está diferido al prep de release.
 | 6.8 | Terminada | F6 degradaba sin panel; `E_MODEL_INVALID` aplanaba tres causas | Panel + log + causa real, con exit 0 y `none_config`, política intacta; seam con 3 códigos + fallback `ModelLoadFailed` (`docs/diagnosis/fix02-wizard-gate-modelinvalid-y-f6-silencioso.md`; ADR-016) |
 | 6.8 | Terminada | `remove_dir_all` secuencial sobre ~51 k entradas; barra ondulada | Helper bottom-up con 8 workers, std-only sin `libc`; progreso monótono por hitos + spinner ASCII + cronómetro + ETA declarada (`docs/diagnosis/fix03-desinstall-lento-por-venv.md`; C8–C12) |
 | 6.9 | Terminada | Doble dueño del TTY en F6; ETA dentro del spinner; banner con guion; k/j no escribibles en diálogos; foco invisible a 20x6 | Watcher único dueño del frame, tres zonas responsive, banner semántico, selección antes de F3 con gate tras F5, secretos sin eco, avisos con ack; bump `0.1.0-beta.4` en 11 ficheros; `just ci` 9/9 verde + PTY real; GO sin deploy (`docs/diagnosis/fix04-tui-f6-solapamiento-y-eta.md`; `specs/spec-installer-wizard.md` enmienda 2026-11-25; `docs/BACKLOG.md` §8; commits `03525ac`..`61c5a70`) |
+| 6.10 | Terminada | F6 agotaba el plazo de 300 s y aplanaba la causa a «compensated»; Esc/Ctrl+C no era cooperativo, dejaba `uv` huérfano y el rollback secuencial tardaba minutos | Timeout 900 s + `WizardError::Timeout` (salida 46, stderr real); `CancelToken` compartido en F3/F4/F5/F7 + refresh, watcher vivo, SIGINT→token y `process_group(0)`/`kill(-pid)`; caché HF `.cache/` reanudable; rollback paralelo con `elapsed_ms` y aviso visible. **Mediana 15,0 s** (12.203 / 15.285 / 15.007 ms sobre 101.505 entradas) aceptada, NO <5 s; sin progreso por entrada y compensación fuera de `work()`; HF real no demostrada (demo con dobles), sin `%`; T3/T4/T5/T6 quedan para 6.11. Bump `0.1.0-beta.5` en 11 ficheros; `rust-ci`, `quality`, `md-lint` 0 issues y los 9 tramos de `just ci` locales en verde; sin tag/Release/PyPI ([fix05](diagnosis/fix05-regresiones-wizard-beta4.md); spec enmienda 2026-11-27; `docs/BACKLOG.md` §8) |
 
 ### Fases pendientes
 
@@ -73,7 +75,7 @@ Plantilla para el summary de una fase pendiente (copiar la fila; no es una fase 
 | --- | --- | --- | --- | --- | --- |
 | `<N>` | `<nombre>` | `<objetivo>` | `<entregables>` | `<dependencias>` | `<gate medible>` |
 
-A 2026-11-26 no hay fases pendientes: la última (6.9) pasó a terminadas y su summary se eliminó; la sección queda reseteada.
+A 2026-11-27 no hay fases pendientes: la última (6.10) pasó a terminadas y su summary se eliminó; la sección queda reseteada.
 
 ## 3. Testing Strategy per Phase
 
