@@ -1,6 +1,6 @@
 # Spec: Wizard de instalación (TUI Rust atomico y versionado)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25)
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -487,6 +487,29 @@ la fila 4 de §Fases, el layout D2 de spec-vault-structure y la ubicación físi
 * **Orden de Install (C3):** la selección de embedder es la primera interacción, dentro del frame y antes de F3 (`run_stages`); el gate test-embed sigue tras el venv (F5) y el título nombra `<vault>/.tepochcalli/models/` como destino (ADR-015 intacto).
 * **Banner semántico (C4):** «listo para instalar» si `installed_version()` no halla `.tepochcalli/pyproject.toml`; si lo halla, la versión instalada, reutilizando `READY_NOTICE` sin tocar `installed_version`, `home_view`, `MenuView` ni `installed_state`.
 * **Evidencia:** `int_ui_screen_ownership`, `int_ui_layout`, `int_embedder_menu`, `int_install_f4_f5` y `e2e_install_tty` (PTY con `script(1)`), `just ci` completo en verde y `just comment-density` ≈7,6 %.
+
+## Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada (Fase 6.10)
+
+**Status: Accepted 2026-11-27** — Fase A acordada por el dueño, registrada en `docs/WORKFLOW.md` §2,
+`docs/BACKLOG.md` §8 y [fix05](../docs/diagnosis/fix05-regresiones-wizard-beta4.md). **Refina** la §UX de
+fallo, R-offline-2/3 de la §Enmienda 2026-11-20 y la salvedad de token visual de la §Enmienda
+2026-11-24, sin re-escribir ADRs. Sin ADR nuevo: D1-D8, ADR-005/014/016/017 y D25 intactos; canal
+`uvx`, degradación de runtime y detección por `.tepochcalli/pyproject.toml` sin cambios. Sin tag,
+Release ni PyPI: cambio preparado en `0.1.0-beta.5`, no publicado.
+
+| Contrato tocado | Regla verificable |
+| --- | --- |
+| Timeout de gate | 300→900 s; agotamiento ⇒ `WizardError::Timeout`, salida **46**, stderr real y contexto en el panel; nunca `install phase failed (compensated)`. |
+| Cancelación | Un `CancelToken` en F3/F4/F5/F7 y `spawn_refresh`; `is_cancelled()` entre fases; watcher vivo con «Cancelación registrada — aplicando compensación…». |
+| SIGINT e hijos | Ctrl+C en modo raw ⇒ mismo token; `process_group(0)` + `kill(-pid)` en Unix; `signal-hook` y `libc` como dependencias directas autorizadas. |
+| Caché HF | Reanudable en `.tepochcalli/models/.cache/`; sin `*.incomplete` al terminar; sin `%` de bytes (queda para 6.11). |
+| Rollback | backup + journal + `verify()` intactos; borrado paralelo con `install: rollback elapsed_ms=<N>` y «instalación revertida tras cancelar — inspecciona `<vault>`». |
+
+**Límites declarados (riesgo ACEPTADO):** 101.505 entradas ⇒ 12.203 / 15.285 / 15.007 ms →
+**mediana 15,0 s**, NO <5 s; mensaje visible sin progreso por entrada y compensación fuera de
+`work()`. Sin sondeo de socket (conexión sin bytes hasta 60 s), sidecar SHA de F3 sin token, Windows
+mata solo al hijo directo, handler de SIGINT solo en `install`; descarga HF real no demostrada (demo
+con dobles de `CommandRunner`). Banner, `k`/`j`, `📂` y Change Embedder quedan para 6.11.
 
 ## References
 
