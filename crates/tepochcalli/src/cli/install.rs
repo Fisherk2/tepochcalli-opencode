@@ -14,9 +14,10 @@ use tepochcalli::adapters::{
 };
 use tepochcalli::application::{
     check_prereqs_on, compensate_phase6, embedder_presence, ensure_vault_dir,
-    guard_offline_before_touch, is_phase_done, litellm_config_present, mark_phase_done,
-    payload_endpoint, payload_local_ready, resolve_vault_dir, rollback_install, run_phase6,
-    take_gate_cause, EmbedderPresence, GateCause, InstallSnapshot, Phase6Deps, Phase6Report,
+    guard_offline_before_touch, installed_version, is_phase_done, litellm_config_present,
+    mark_phase_done, payload_endpoint, payload_local_ready, resolve_vault_dir, rollback_install,
+    run_phase6, take_gate_cause, EmbedderPresence, GateCause, InstallSnapshot, Phase6Deps,
+    Phase6Report,
 };
 use tepochcalli::domain::error::take_timeout_stderr;
 use tepochcalli::domain::{CancelToken, EmbedderChoice, Phase, VaultPath, WizardError};
@@ -323,6 +324,9 @@ fn capture_and_ensure(
             let report = rollback_install(Path::new(raw), &snapshot);
             if !announce_rollback(
                 stderr,
+                Path::new(raw),
+                false,
+                report.elapsed_ms,
                 &report.compensated,
                 &report.leftovers,
                 &report.preserved,
@@ -352,6 +356,9 @@ fn run_phases_and_rollback(
         let report = rollback_install(vault_path.as_path(), snapshot);
         if !announce_rollback(
             stderr,
+            vault_path.as_path(),
+            cancel.is_cancelled(),
+            report.elapsed_ms,
             &report.compensated,
             &report.leftovers,
             &report.preserved,
@@ -365,13 +372,26 @@ fn run_phases_and_rollback(
 }
 
 /// Escribe el resultado MEDIDO del rollback (P0-1). Devuelve `true` cuando no
-/// quedó ningún resto; `preserved` nunca cuenta como resto.
+/// quedó ningún resto; `preserved` nunca cuenta como resto. `elapsed_ms` va
+/// primero para que una compensación larga deje de parecer un cuelgue.
 fn announce_rollback(
     stderr: &mut dyn std::io::Write,
+    vault: &Path,
+    cancelled: bool,
+    elapsed_ms: u128,
     compensated: &[String],
     leftovers: &[String],
     preserved: &[String],
 ) -> bool {
+    let _ = writeln!(stderr, "install: rollback elapsed_ms={elapsed_ms}");
+    if cancelled && installed_version(vault).is_none() {
+        let target = std::path::absolute(vault).unwrap_or_else(|_| vault.to_path_buf());
+        let _ = writeln!(
+            stderr,
+            "install: instalación revertida tras cancelar — inspecciona {}",
+            target.display()
+        );
+    }
     if !compensated.is_empty() {
         let _ = writeln!(stderr, "install: deshecho: {}", compensated.join(", "));
     }

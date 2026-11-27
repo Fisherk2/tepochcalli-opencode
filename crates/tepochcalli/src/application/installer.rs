@@ -18,12 +18,17 @@
 //! The F1/F2 prerequisites live in `prereqs.rs` and the T14 resume state
 //! in `resume.rs`; both are re-exported here so the historical public
 //! paths (`application::installer::…`) stay valid.
+//!
+//! Umbral 501-700 justificado (CODE_STYLE): las fases F3/F4/F5 y sus
+//! compensaciones viven juntas para conservar el orden de deshacer.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::adapters::archive::{extract_tar_gz, extract_zip};
 use crate::adapters::fetch::{self, UvAsset};
+#[cfg(unix)]
+use crate::domain::CancelToken;
 use crate::domain::WizardError;
 
 use super::failure::{ensure_private_dir, state_dir};
@@ -572,13 +577,23 @@ pub fn run_phase5(proc: &dyn CommandRunner, vault: &Path) -> Result<Phase5Report
     std::fs::create_dir_all(&venv).map_err(|_| WizardError::PermissionDenied)?;
     let outcome = sync_project(proc, &uv, &project, &venv);
     if outcome.is_err() {
-        compensate_phase5(vault);
+        // La causa original manda: un fallo al compensar no la sustituye.
+        let _ = compensate_phase5(vault);
     }
     outcome
 }
 
 /// F5 compensation: remove `venv/` only. `bin/` stays; `models/`, `db/` and
-/// `config/` are never touched; missing dirs are a no-op.
-pub fn compensate_phase5(vault: &Path) {
-    let _ = std::fs::remove_dir_all(runtime_dir(vault).join(VENV_DIR_NAME));
+/// `config/` are never touched; missing dirs are a no-op. The failure is
+/// returned so the caller never reports a half-removed venv as success.
+pub fn compensate_phase5(vault: &Path) -> Result<(), WizardError> {
+    let venv = runtime_dir(vault).join(VENV_DIR_NAME);
+    // Token fresco: la compensación corre tras el disparo de cancelación.
+    #[cfg(unix)]
+    let cancel = CancelToken::new();
+    #[cfg(unix)]
+    let outcome = super::removal::remove_scope(vault, &venv, &cancel).map(|_| ());
+    #[cfg(windows)]
+    let outcome = std::fs::remove_dir_all(&venv).map_err(super::maintenance::map_fs);
+    outcome
 }

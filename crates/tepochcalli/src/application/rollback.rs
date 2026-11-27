@@ -13,8 +13,11 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
+use std::time::Instant;
 
-use crate::domain::Phase;
+#[cfg(unix)]
+use crate::domain::CancelToken;
+use crate::domain::{Phase, WizardError};
 
 use super::embedder_gate::{models_snapshot, purge_partials};
 use super::embedder_menu::config_path;
@@ -93,6 +96,8 @@ pub struct RollbackReport {
     pub leftovers: Vec<String>,
     /// Contenido del usuario que se conservó a propósito (no es un resto).
     pub preserved: Vec<String>,
+    /// Milisegundos que tardó el cierre; se publica para explicar la espera.
+    pub elapsed_ms: u128,
 }
 
 impl RollbackReport {
@@ -140,23 +145,38 @@ fn is_managed_root(name: &OsStr) -> bool {
 /// (F8 → F3), después el runtime. Un `--resume` NO revierte lo que ya estaba:
 /// solo las fases que esta corrida añadió más allá de `snapshot.completed`.
 pub fn rollback_install(vault: &Path, snapshot: &InstallSnapshot) -> RollbackReport {
-    let compensated = compensate(vault, snapshot);
+    let started = Instant::now();
+    let mut compensated = Vec::new();
+    let failure = compensate(vault, snapshot, &mut compensated).err();
+    // Un error de borrado NO puede callar la medición: `verify` corre igual y
+    // declara los restos; el error se añade a lo deshecho para no afirmar éxito.
     let (leftovers, preserved) = verify(vault, snapshot);
+    if let Some(err) = failure {
+        compensated.push(format!("error al deshacer: {err}"));
+    }
     RollbackReport {
         compensated,
         leftovers,
         preserved,
+        elapsed_ms: started.elapsed().as_millis(),
     }
 }
 
-/// Deshace lo que esta corrida añadió más allá del snapshot y devuelve los
-/// rótulos de lo que efectivamente se deshizo.
-fn compensate(vault: &Path, snapshot: &InstallSnapshot) -> Vec<String> {
+/// Deshace lo que esta corrida añadió más allá del snapshot y acumula los
+/// rótulos de lo que efectivamente se deshizo. Los fallos de borrado se
+/// propagan; `rollback_install` los convierte en parte del informe medido.
+fn compensate(
+    vault: &Path,
+    snapshot: &InstallSnapshot,
+    compensated: &mut Vec<String>,
+) -> Result<(), WizardError> {
     let executed: Vec<Phase> = completed_phases(vault)
         .into_iter()
         .filter(|phase| !snapshot.completed.contains(phase))
         .collect();
-    let mut compensated = Vec::new();
+    // Un fallo no corta las compensaciones posteriores (el orden inverso y
+    // los restos medidos se conservan): se guarda y se propaga al final.
+    let mut failure: Option<WizardError> = None;
     // F8/F7/F3 dejan rastro fuera (o antes) del runtime: compensan primero.
     if executed.contains(&Phase::F8) {
         compensate_phase8(vault);
@@ -172,9 +192,19 @@ fn compensate(vault: &Path, snapshot: &InstallSnapshot) -> Vec<String> {
     }
     if !snapshot.runtime_existed {
         // Todo el runtime (F4/F5/F6/F7, `bin/`, `venv/`, `db/`, `models/`,
-        // `config/`, markers) lo creó esta corrida: se va entero.
-        if std::fs::remove_dir_all(vault.join(RUNTIME_DIR)).is_ok() {
-            compensated.push("runtime".to_string());
+        // `config/`, markers) lo creó esta corrida: se va entero. El token es
+        // FRESCO: el rollback corre DESPUÉS del disparo de cancelación y no
+        // debe volver a abortar a mitad del borrado.
+        #[cfg(unix)]
+        let cancel = CancelToken::new();
+        let runtime = vault.join(RUNTIME_DIR);
+        #[cfg(unix)]
+        let outcome = super::removal::remove_scope(vault, &runtime, &cancel).map(|_| ());
+        #[cfg(windows)]
+        let outcome = std::fs::remove_dir_all(&runtime).map_err(super::maintenance::map_fs);
+        match outcome {
+            Ok(()) => compensated.push("runtime".to_string()),
+            Err(err) => failure = Some(err),
         }
     } else {
         // Config/meta/state van SIEMPRE a los bytes del snapshot: escribirlos
@@ -186,7 +216,9 @@ fn compensate(vault: &Path, snapshot: &InstallSnapshot) -> Vec<String> {
         }
         restore_or_remove(&config, snapshot.config.as_deref());
         if executed.contains(&Phase::F5) {
-            compensate_phase5(vault);
+            if let Err(err) = compensate_phase5(vault) {
+                failure = Some(err);
+            }
         }
         if executed.contains(&Phase::F4) {
             compensate_phase4(vault);
@@ -213,7 +245,7 @@ fn compensate(vault: &Path, snapshot: &InstallSnapshot) -> Vec<String> {
             compensated.push("resources".to_string());
         }
     }
-    compensated
+    failure.map_or(Ok(()), Err)
 }
 
 /// Mide el resultado contra el snapshot: (`leftovers`, `preserved`).

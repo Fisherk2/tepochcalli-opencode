@@ -254,7 +254,7 @@ fn f4_f5_failures_compensate_without_touching_user_data() {
 
     // Direct compensation fns are idempotent no-ops on missing dirs.
     compensate_phase4_in(vault.path(), state.path());
-    compensate_phase5(vault.path());
+    compensate_phase5(vault.path()).expect("compensación F5");
     assert_eq!(
         std::fs::read(vault.path().join("notes.md")).expect("sentinel"),
         before_user

@@ -398,7 +398,7 @@ fn compensate_fns_are_idempotent_and_never_touch_runtime_data() {
 
     // Missing dirs: compensation is a no-op, never an error.
     compensate_phase4_in(vault.path(), state.path());
-    compensate_phase5(vault.path());
+    compensate_phase5(vault.path()).expect("compensación F5");
 
     let bin = vault.path().join(".tepochcalli").join("bin");
     let venv = vault.path().join(".tepochcalli").join("venv");
@@ -409,7 +409,7 @@ fn compensate_fns_are_idempotent_and_never_touch_runtime_data() {
     let keep = state_bin.join("keep");
     std::fs::write(&keep, "shared").expect("state bin sentinel");
     compensate_phase4_in(vault.path(), state.path());
-    compensate_phase5(vault.path());
+    compensate_phase5(vault.path()).expect("compensación F5");
     assert!(!bin.exists());
     assert!(!venv.exists());
     assert!(

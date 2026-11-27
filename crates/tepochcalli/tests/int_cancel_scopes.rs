@@ -8,12 +8,30 @@ mod common;
 use common::{CancellingUi, FakePayload};
 #[cfg(unix)]
 use tepochcalli::adapters::StdCommandRunner;
+use tepochcalli::application::{ensure_vault_dir, rollback_install, InstallSnapshot};
 #[cfg(unix)]
 use tepochcalli::domain::CancelToken;
 use tepochcalli::domain::WizardError;
 #[cfg(unix)]
 use tepochcalli::ports::CommandRunner;
 use tepochcalli::{run_uninstall, run_update};
+
+/// Fuente del composition root: las costuras de salida no son llamables desde
+/// un target de integración (mismo patrón que `int_cancel_compartido.rs`).
+#[cfg(unix)]
+const INSTALL_SRC: &str = include_str!("../src/cli/install.rs");
+
+#[cfg(unix)]
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text
+        .find(start)
+        .unwrap_or_else(|| panic!("sin inicio {start:?}"));
+    let tail = &text[from..];
+    let to = tail[start.len()..]
+        .find(end)
+        .unwrap_or_else(|| panic!("sin fin {end:?}"));
+    &tail[..start.len() + to + end.len()]
+}
 
 fn tmp() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir para la cancelación")
@@ -266,5 +284,103 @@ fn cancelar_mata_el_grupo_del_hijo_y_sus_descendientes() {
     assert!(
         !alive(pid),
         "el descendiente con los pipes abiertos no puede quedar vivo tras cancelar (pid {pid})"
+    );
+}
+
+/// T5: el cierre tras cancelar se hace visible sin cambiar lo que `verify()`
+/// declara. El token disparado NO puede cortar la compensación: el rollback
+/// usa uno propio, fresco, para el módulo profundo de borrado.
+#[cfg(unix)]
+#[test]
+fn rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms() {
+    use std::time::Instant;
+
+    const MESSAGE: &str = "instalación revertida tras cancelar — inspecciona";
+
+    let dir = tmp();
+    let vault = dir.path().join("vault");
+    let snapshot = InstallSnapshot::capture(&vault); // vault inexistente
+    ensure_vault_dir(&vault).expect("vault nuevo");
+
+    let runtime = vault.join(".tepochcalli");
+    for scope in ["venv", "db", "models", "bin", "config"] {
+        let root = runtime.join(scope);
+        std::fs::create_dir_all(&root).expect("scope del runtime");
+        for index in 0..2_000 {
+            std::fs::write(root.join(format!("f{index}.bin")), b"x").expect("fichero sintético");
+        }
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).expect("directorio anidado");
+        for index in 0..200 {
+            std::fs::write(nested.join(format!("f{index}.bin")), b"x").expect("fichero anidado");
+        }
+    }
+    std::fs::write(runtime.join(".install-state"), b"F1\nF2\nF3\nF4\nF5\nF6\n")
+        .expect("marker de fases");
+    std::fs::write(vault.join("nota-usuario.md"), "# mía\n".as_bytes()).expect("nota del usuario");
+
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    assert!(cancel.is_cancelled(), "disparo por cancelación");
+
+    let started = Instant::now();
+    let report = rollback_install(&vault, &snapshot);
+    let wall = started.elapsed();
+    eprintln!(
+        "rollback_tiempo: elapsed_ms={} wall_ms={} compensado={:?}",
+        report.elapsed_ms,
+        wall.as_millis(),
+        report.compensated
+    );
+
+    // (a) `verify()` sigue midiendo lo mismo: cero restos del instalador y la
+    // nota escrita durante la corrida declarada como contenido conservado.
+    assert_eq!(
+        report.leftovers,
+        Vec::<String>::new(),
+        "verify declara cero restos: {report:?}"
+    );
+    assert_eq!(
+        report.preserved.len(),
+        1,
+        "verify declara la nota: {report:?}"
+    );
+    assert!(
+        report.preserved[0].contains("contenido del usuario"),
+        "la nota es contenido conservado, no un resto: {report:?}"
+    );
+    assert!(!runtime.exists(), "el runtime se deshizo por completo");
+    assert_eq!(
+        std::fs::read(vault.join("nota-usuario.md")).expect("la nota sobrevive"),
+        "# mía\n".as_bytes()
+    );
+    // (b) el tiempo de cierre se mide y se publica.
+    assert!(
+        report.elapsed_ms > 0,
+        "el rollback mide su duración: {report:?}"
+    );
+    let announce = between(INSTALL_SRC, "fn announce_rollback(", "\n}\n");
+    let elapsed_at = announce
+        .find("install: rollback elapsed_ms=")
+        .expect("elapsed_ms se emite en announce_rollback");
+    let done_at = announce
+        .find("install: deshecho:")
+        .unwrap_or(announce.len());
+    assert!(
+        elapsed_at < done_at,
+        "elapsed_ms es la PRIMERA línea: {announce}"
+    );
+
+    // (c) el aviso solo existe en la rama de cancelación sin versión instalada.
+    let guard = "if cancelled && installed_version(vault).is_none() {";
+    let guarded = between(announce, guard, "\n    }\n");
+    assert!(
+        guarded.contains(MESSAGE),
+        "el aviso exige cancelación y ausencia de versión: {guarded}"
+    );
+    assert_eq!(
+        announce.matches(MESSAGE).count(),
+        1,
+        "una sola emisión del aviso, dentro de la guarda"
     );
 }
