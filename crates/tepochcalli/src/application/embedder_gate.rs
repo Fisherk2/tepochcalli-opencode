@@ -110,8 +110,13 @@ pub(super) fn models_snapshot(vault: &Path) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// Borra SOLO los snapshots que no estaban antes: un modelo previo legítimo
-/// nunca se toca. Errores de fs se ignoran (higiene, no dato del usuario).
+/// Caché HF reanudable del flow (`model_store.ensure_local_model`): sobrevive a
+/// la cancelación para que la próxima corrida reanude el blob parcial.
+const MODEL_CACHE_DIR: &str = ".cache";
+
+/// Borra SOLO los temporales que no estaban antes: el snapshot canónico de
+/// `before` y la caché HF reanudable nunca se tocan. Errores de fs se ignoran
+/// (higiene, no dato del usuario).
 pub(super) fn purge_partials(vault: &Path, before: &BTreeSet<String>) {
     let dir = vault.join(RUNTIME_DIR).join(MODELS_DIR);
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -119,7 +124,7 @@ pub(super) fn purge_partials(vault: &Path, before: &BTreeSet<String>) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !before.contains(&name) {
+        if name != MODEL_CACHE_DIR && !before.contains(&name) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -200,8 +205,8 @@ mod tests {
         assert!(!take_gate_stage(), "una sola lectura");
     }
 
-    /// R-offline-2: la purga borra SOLO lo que nació durante la descarga
-    /// cancelada; un snapshot previo del usuario sobrevive intacto.
+    /// R-offline-2 / T4: la purga borra SOLO lo que nació durante la descarga
+    /// cancelada; el snapshot previo y la caché HF reanudable sobreviven.
     #[test]
     fn purge_partials_removes_only_the_new_snapshot() {
         let Ok(vault) = tempfile::tempdir() else {
@@ -218,11 +223,22 @@ mod tests {
         if let Err(err) = std::fs::create_dir_all(&new) {
             panic!("mkdir new: {err}");
         }
+        let cache = models.join(".cache");
+        if let Err(err) = std::fs::create_dir_all(&cache) {
+            panic!("mkdir cache: {err}");
+        }
+        if let Err(err) = std::fs::write(cache.join("partial.incomplete"), b"x") {
+            panic!("write cache: {err}");
+        }
         purge_partials(vault.path(), &before);
         assert!(old.is_dir(), "un modelo previo legítimo nunca se toca");
         assert!(
             !new.exists(),
             "el parcial de la descarga cancelada se borra"
+        );
+        assert!(
+            cache.join("partial.incomplete").is_file(),
+            "`.cache/` se conserva para reanudar la descarga"
         );
     }
 

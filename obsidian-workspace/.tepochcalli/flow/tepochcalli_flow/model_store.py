@@ -7,10 +7,11 @@ y nunca descarga.
 
 **Por qué en el flow y no en el wizard (D25):** el wizard Rust no descarga
 modelos; ejecuta el CLI Python (`embed-check`), que es el único que habla con
-HuggingFace. La descarga usa `revision=<sha>` y una caché TEMPORAL dentro de
-`<models>/`; después `SentenceTransformer.save(<stable>)` materializa el
-directorio estable y la temporal se borra. Si el estable ya existe y no está
-vacío, no se descarga nada (idempotente).
+HuggingFace. La descarga usa `revision=<sha>` y una caché ESTABLE dentro de
+`<models>/.cache/<slug>@<sha>/`, reanudable tras una cancelación; después
+`SentenceTransformer.save(<stable>)` materializa el directorio estable y solo
+el staging del intento se borra. Si el estable ya existe y no está vacío, no se
+descarga nada (idempotente).
 
 Firma verificada en el pin: `SentenceTransformer(model_name_or_path, *,
 cache_folder=None, revision=None, device=None, ...)` (`sentence_transformers/
@@ -28,7 +29,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Final, Protocol
 
-from .config import Config
+from .config import Config, model_slug
 
 _WEIGHT_FILES: Final = ("model.safetensors", "pytorch_model.bin")
 """Pesos que la librería acepta (`SAFE_WEIGHTS_NAME`/`WEIGHTS_NAME` de transformers, pin
@@ -85,15 +86,22 @@ def ensure_local_model(config: Config, *, loader: ModelLoader | None = None) -> 
     """Materializa (si falta) y devuelve el path estable `<models>/<slug>@<sha>/`.
 
     Idempotente: con el directorio ya poblado no llama al loader. Descarga con
-    `revision=<sha>` a una caché temporal dentro de `<models>/`, guarda el
-    modelo con `save()` en un staging y lo renombra atómicamente al path
-    estable. Las temporales se borran siempre — también si la descarga falla.
+    `revision=<sha>` a una caché estable dentro de `<models>/.cache/<slug>@<sha>/`
+    (reanudable tras cancelación), guarda el modelo con `save()` en un staging
+    temporal por intento y lo renombra atómicamente al path estable. Solo el
+    staging se borra siempre — también si la descarga falla.
     """
     stable = config.embedding_model_path
     if is_materialized(config):
         return stable
     config.models_dir.mkdir(parents=True, exist_ok=True)
-    download_cache = Path(tempfile.mkdtemp(prefix=".model-cache-", dir=config.models_dir))
+    # shortcut: la caché HF es reanudable pero no muestra ETA real (Fase A); 6.11 muestra estado declarado  # noqa: E501
+    download_cache = (
+        config.models_dir
+        / ".cache"
+        / f"{model_slug(config.embedding.model)}@{config.embedding.revision}"
+    )
+    download_cache.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".model-staging-", dir=config.models_dir))
     try:
         model = (loader or _default_loader)(
@@ -113,7 +121,7 @@ def ensure_local_model(config: Config, *, loader: ModelLoader | None = None) -> 
             raise
         return stable
     finally:
-        shutil.rmtree(download_cache, ignore_errors=True)
+        # `.cache/` sobrevive: HF reanuda el blob parcial en la siguiente corrida.
         if staging.exists():  # el rename exitoso lo movió; si no, se descarta
             shutil.rmtree(staging, ignore_errors=True)
 

@@ -189,10 +189,10 @@ def test_rename_race_with_a_winner_returns_the_materialized_path(
     assert not list(config.models_dir.glob(".model-*"))
 
 
-def test_loader_failure_cleans_the_temporaries(
+def test_loader_failure_cleans_only_the_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Un fallo del loader no deja `.model-cache-*` ni `.model-staging-*` dentro de `models/`."""
+    """Un fallo del loader borra el staging, pero conserva la caché para reanudar."""
     config = _config(tmp_path)
     calls: list[tuple[Path, bool]] = []
     real_rmtree = model_store.shutil.rmtree
@@ -203,17 +203,56 @@ def test_loader_failure_cleans_the_temporaries(
 
     monkeypatch.setattr(model_store.shutil, "rmtree", _tracking_rmtree)
 
-    def _boom(_model: str, **_kwargs: str) -> _FakeModel:
+    def _boom(_model: str, **kwargs: str) -> _FakeModel:
+        Path(kwargs["cache_folder"]).mkdir(parents=True, exist_ok=True)
+        (Path(kwargs["cache_folder"]) / "partial.incomplete").write_bytes(b"x")
         raise RuntimeError("download failed")
 
     with pytest.raises(RuntimeError, match="download failed"):
         model_store.ensure_local_model(config, loader=_boom)
 
     assert not list(config.models_dir.glob(".model-*"))
-    assert len(calls) == 2, "se limpian las DOS temporales (caché y staging)"
+    assert len(calls) == 1, "solo se limpia el staging; la caché se deja para reanudar"
     assert all(ignore_errors for _path, ignore_errors in calls), (
         "la limpieza no puede enmascarar el fallo del loader con un error de borrado"
     )
+    assert (
+        config.models_dir / ".cache" / "org__custom-model@abc123" / "partial.incomplete"
+    ).is_file()
+
+
+def test_canceled_download_resumes_from_the_same_cache_path(tmp_path: Path) -> None:
+    """Un gate que mata la descarga conserva la caché HF en la MISMA ruta al reanudar."""
+    config = _config(tmp_path)
+    cache_paths: list[Path] = []
+    resumed_with_partial: list[bool] = []
+
+    def _loader(model: str, **kwargs: str) -> _FakeModel:
+        cache = Path(kwargs["cache_folder"])
+        cache_paths.append(cache)
+        blobs = cache / "models--org--custom-model" / "blobs"
+        incomplete = blobs / "model.safetensors.incomplete"
+        if len(cache_paths) == 1:
+            blobs.mkdir(parents=True, exist_ok=True)
+            incomplete.write_bytes(b"parcial")
+            raise RuntimeError("gate killed the download")
+        resumed_with_partial.append(incomplete.is_file())
+        (blobs / "model.safetensors").write_bytes(b"completo")
+        incomplete.unlink(missing_ok=True)
+        return _FakeModel()
+
+    with pytest.raises(RuntimeError, match="gate killed the download"):
+        model_store.ensure_local_model(config, loader=_loader)
+
+    written = model_store.ensure_local_model(config, loader=_loader)
+
+    expected_cache = config.models_dir / ".cache" / "org__custom-model@abc123"
+    assert cache_paths == [expected_cache, expected_cache], "la reanudación usa la MISMA ruta"
+    assert resumed_with_partial == [True], "el blob parcial sobrevive al gate cancelado"
+    assert expected_cache.is_dir(), "la caché no se borra en el finally"
+    assert (written / "config.json").is_file()
+    assert not list(config.models_dir.rglob("*.incomplete")), "sin *.incomplete al completar"
+    assert not list(config.models_dir.glob(".model-*")), "solo el staging es temporal"
 
 
 def test_default_loader_pins_the_revision_and_the_temp_cache(
