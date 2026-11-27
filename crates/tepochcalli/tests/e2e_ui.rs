@@ -184,7 +184,7 @@ fn install_non_interactive_with_vault_flag_terminates() {
         .code()
         .expect("no exit code: the binary was killed by a signal");
     assert!(
-        matches!(code, 0 | 10..=19 | 20..=29 | 30..=39 | 40..=44),
+        matches!(code, 0 | 10..=19 | 20..=29 | 30..=39 | 40..=46),
         "exit {code} is outside the documented wizard ranges, stderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );

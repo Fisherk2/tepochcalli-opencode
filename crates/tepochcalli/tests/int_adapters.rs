@@ -288,7 +288,7 @@ fn merge_tree_skips_symlinks_real_and_dangling() {
 }
 
 /// L3-6: plazo de subprocess con kill — un hijo colgado muere tipado
-/// (`PhaseFailed`) dentro del plazo, y sus pipes se apagan con él.
+/// (`Timeout`, salida 46) dentro del plazo, y sus pipes se apagan con él.
 #[test]
 fn run_with_timeout_kills_a_hanging_child_in_deadline() {
     let runner = StdCommandRunner;
@@ -303,7 +303,7 @@ fn run_with_timeout_kills_a_hanging_child_in_deadline() {
             std::time::Duration::from_millis(500),
         )
         .expect_err("un hijo colgado debe perder el plazo");
-    assert_eq!(err, WizardError::PhaseFailed);
+    assert_eq!(err, WizardError::Timeout);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(10),
         "kill dentro de plazo (pasados {:?})",

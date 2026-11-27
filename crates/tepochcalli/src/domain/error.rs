@@ -4,7 +4,29 @@
 //! wizard's documented choice. `e_star` maps a failure to its MCP-contract
 //! equivalent where one exists, else `None`.
 
+use std::cell::RefCell;
+
 use thiserror::Error;
+
+thread_local! {
+    /// El stderr del gate que venció el plazo. `WizardError` es `Copy` y no
+    /// puede portar un `String`: el adaptador lo deja aquí y `install` lo
+    /// lee para el panel, igual que `GateCause` para el veredicto JSON.
+    static LAST_TIMEOUT_STDERR: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Guarda el stderr leído del subprocesso antes de matarlo por timeout.
+pub fn stash_timeout_stderr(stderr: String) {
+    LAST_TIMEOUT_STDERR.with(|cell| {
+        *cell.borrow_mut() = Some(stderr);
+    });
+}
+
+/// Toma y vacía el stderr del último timeout de esta hebra.
+#[must_use]
+pub fn take_timeout_stderr() -> Option<String> {
+    LAST_TIMEOUT_STDERR.with(|cell| cell.borrow_mut().take())
+}
 
 /// Every way the wizard can fail, with its exit code and `E_*` mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -46,6 +68,10 @@ pub enum WizardError {
     /// and `detail` travel in the gate carrier, not in this `Copy` enum.
     #[error("model failed to load")]
     ModelLoadFailed,
+    /// Gate plazo vencido (imports + descarga): el stderr real viaja en el
+    /// portador `take_timeout_stderr`, no en este enum `Copy`.
+    #[error("gate timeout tras 900 s")]
+    Timeout,
     /// A phase failed after its compensation ran (user data intact).
     #[error("install phase failed (compensated)")]
     PhaseFailed,
@@ -74,13 +100,14 @@ impl WizardError {
             Self::DiskFull => 30,
             Self::PermissionDenied => 31,
             Self::PayloadCorrupt => 32,
-            // 40+: user cancel, model guards, phase failure, internal (§5.4).
+            // 40..=46: user cancel, model guards, timeout, phase, internal.
             Self::Internal => 40,
             Self::UserAborted => 41,
             Self::PhaseFailed => 42,
             Self::ModelInvalid => 43,
             Self::ModelMismatch => 44,
             Self::ModelLoadFailed => 45,
+            Self::Timeout => 46,
         }
     }
 
@@ -107,7 +134,7 @@ mod tests {
 
     /// One row per variant. Not derived from the enum: the point is to pin the
     /// number a user sees, not to restate the `match`.
-    const EXIT_CODES: [(WizardError, u8); 15] = [
+    const EXIT_CODES: [(WizardError, u8); 16] = [
         (WizardError::PrereqRam, 10),
         (WizardError::PrereqDisk, 11),
         (WizardError::PrereqPlatform, 12),
@@ -123,6 +150,7 @@ mod tests {
         (WizardError::ModelInvalid, 43),
         (WizardError::ModelMismatch, 44),
         (WizardError::ModelLoadFailed, 45),
+        (WizardError::Timeout, 46),
     ];
 
     /// The bands as documented on the enum itself. No wildcard arm: a new
@@ -143,13 +171,14 @@ mod tests {
             | WizardError::PhaseFailed
             | WizardError::ModelInvalid
             | WizardError::ModelMismatch
-            | WizardError::ModelLoadFailed => 40..=u8::MAX,
+            | WizardError::ModelLoadFailed
+            | WizardError::Timeout => 40..=u8::MAX,
         }
     }
 
     #[test]
     fn exit_code_table_is_pinned_per_variant() {
-        assert_eq!(EXIT_CODES.len(), 15, "one row per variant");
+        assert_eq!(EXIT_CODES.len(), 16, "one row per variant");
         for (error, code) in EXIT_CODES {
             assert_eq!(error.exit_code(), code, "{error:?} exit code");
         }
@@ -185,7 +214,7 @@ mod tests {
 
     #[test]
     fn e_star_table_is_pinned_per_variant() {
-        let expected: [(WizardError, Option<&str>); 15] = [
+        let expected: [(WizardError, Option<&str>); 16] = [
             (WizardError::PrereqRam, None),
             (WizardError::PrereqDisk, None),
             (WizardError::PrereqPlatform, None),
@@ -202,6 +231,8 @@ mod tests {
             (WizardError::ModelMismatch, Some("E_MODEL_MISMATCH")),
             // El gate informa su código en el portador, no en el enum `Copy`.
             (WizardError::ModelLoadFailed, None),
+            // El timeout informa su stderr en `take_timeout_stderr`.
+            (WizardError::Timeout, None),
         ];
         for (error, code) in expected {
             assert_eq!(error.e_star(), code, "{error:?} E_* mapping");

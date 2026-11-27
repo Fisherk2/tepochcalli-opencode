@@ -8,6 +8,7 @@
 
 use std::path::Path;
 
+use crate::domain::error::stash_timeout_stderr;
 use crate::domain::{CancelToken, WizardError};
 use crate::ports::{CommandOutput, CommandRunner};
 
@@ -19,11 +20,16 @@ use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 pub(super) const MODELS_DIR: &str = "models";
 
 /// Plazos de subprocess (L3-6): el gate mide RSS de un embed (generoso:
-/// descarga de modelo incluida, 300 s); el refresh reconstruye el índice
-/// sobre vaults grandes (900 s); el probe `rag_status` de F8 es una llamada
-/// local (120 s). Un cuelgue de infarto se mata tipado, nunca cuelga el
-/// instalador.
-pub(super) const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+/// descarga de modelo incluida, 900 s — en fuseblk los imports comen ~250 s);
+/// el refresh reconstruye el índice sobre vaults grandes (900 s); el probe
+/// `rag_status` de F8 es una llamada local (120 s). Un cuelgue de infarto se
+/// mata tipado, nunca cuelga el instalador.
+pub(super) const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
+
+/// Status reservado en `CommandOutput` para un veredicto de plazo vencido
+/// entregado por un `CommandRunner` (el adaptador real entrega `Err(Timeout)`
+/// y el doble lo simula aquí): nunca es un código de salida del flow.
+pub(super) const TIMEOUT_STATUS: i32 = i32::MIN;
 pub(super) const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
 pub(super) const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
@@ -62,10 +68,21 @@ pub(super) fn run_flow_cli(
         // UI/log surfaces; a generic env-scrubber is T15 scope).
         env.push(("HF_TOKEN", secret));
     }
-    let out = match cancel {
-        Some(cancel) => proc.run_cancellable(&program, args, vault, &env, timeout, cancel)?,
-        None => proc.run_with_timeout(&program, args, vault, &env, timeout)?,
+    let result = match cancel {
+        Some(cancel) => proc.run_cancellable(&program, args, vault, &env, timeout, cancel),
+        None => proc.run_with_timeout(&program, args, vault, &env, timeout),
     };
+    let out = match result {
+        Ok(out) => out,
+        // El adaptador ya tipó el plazo vencido: nunca lo aplanes a PhaseFailed.
+        Err(WizardError::Timeout) => return Err(WizardError::Timeout),
+        Err(err) => return Err(err),
+    };
+    if out.status == TIMEOUT_STATUS {
+        // El stderr vivo del gate cruza el puerto en `CommandOutput`.
+        stash_timeout_stderr(out.stderr);
+        return Err(WizardError::Timeout);
+    }
     if out.status != 0 {
         return Err(WizardError::PhaseFailed);
     }
@@ -216,6 +233,57 @@ mod tests {
             Err(WizardError::Internal)
         );
         assert!(proc.calls.borrow().is_empty(), "no spawn sin venv");
+    }
+
+    #[test]
+    fn timeout_gate_devuelve_46_y_conserva_stderr_del_gate() {
+        let vault = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir: {err}"),
+        };
+        fake_venv(vault.path());
+        // El gate dejó su veredicto real antes de agotar el plazo (T18).
+        let gate = "{\"ok\":false,\"error_code\":\"E_GATE_TIMEOUT\",\"detail\":\"hf_xet: connection reset\"}";
+        let _ = crate::application::flow_contract::parse_gate(gate).expect_err("gate rechazado");
+        // El watcher agota el plazo: el stderr vivo viaja en el CommandOutput
+        // con el status reservado, no se pierde en el kill.
+        let proc = proc_with(VecDeque::from(vec![Ok(CommandOutput {
+            status: i32::MIN,
+            stdout: String::new(),
+            stderr: "hf_xet: connection reset".to_string(),
+        })]));
+        let err = run_flow_cli(
+            &proc,
+            vault.path(),
+            &["-m", "tepochcalli_flow", "embed-check", "--model", "m"],
+            &[],
+            None,
+            None,
+            GATE_TIMEOUT,
+        )
+        .expect_err("el plazo vencido es un error tipado");
+        assert_eq!(
+            std::time::Duration::from_secs(900),
+            GATE_TIMEOUT,
+            "plazo del gate que cubre imports + descarga"
+        );
+        assert_eq!(err.exit_code(), 46, "timeout tipado, no PhaseFailed");
+        assert!(
+            !err.to_string().contains("compensated"),
+            "sin aplanar la causa: {err}"
+        );
+        let stderr = crate::domain::error::take_timeout_stderr().expect("stderr del gate vencido");
+        assert!(
+            stderr.contains("hf_xet: connection reset"),
+            "stderr vivo en el portador: {stderr}"
+        );
+        let cause = crate::application::take_gate_cause()
+            .expect("la causa real del gate sobrevive al timeout");
+        assert!(
+            cause.context().contains("hf_xet: connection reset"),
+            "stderr vivo en el panel: {}",
+            cause.context()
+        );
     }
 
     #[test]

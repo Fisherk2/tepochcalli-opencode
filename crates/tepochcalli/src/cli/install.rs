@@ -14,6 +14,7 @@ use tepochcalli::application::{
     payload_endpoint, payload_local_ready, resolve_vault_dir, rollback_install, run_phase6,
     take_gate_cause, EmbedderPresence, GateCause, InstallSnapshot, Phase6Deps, Phase6Report,
 };
+use tepochcalli::domain::error::take_timeout_stderr;
 use tepochcalli::domain::{EmbedderChoice, Phase, VaultPath, WizardError};
 use tepochcalli::ports::{HttpClient, Ui};
 use tepochcalli::EMBEDDER_PATHS;
@@ -437,16 +438,26 @@ pub(crate) fn run_f6_or_degraded(
         }
         Err(err) => {
             let err = offline_map(offline, err);
-            // shortcut: Internal/UserAborted/OfflineNoCache never degrade —
-            // a bug, an explicit cancel and an empty cache stay failures.
+            // shortcut: Internal/UserAborted/OfflineNoCache/Timeout never
+            // degrade — un timeout no es salida 5: no escribe provider=none.
             if err == WizardError::UserAborted
                 || err == WizardError::Internal
                 || err == WizardError::OfflineNoCache
+                || err == WizardError::Timeout
             {
+                // El timeout antepone su stderr real al GateCause del gate;
+                // el portador se consume, nunca se descarta.
+                let context = if err == WizardError::Timeout {
+                    let stderr = take_timeout_stderr().unwrap_or_default();
+                    let gate = take_gate_cause().map_or_else(String::new, |c| c.context());
+                    format!("{stderr} {gate}").trim().to_string()
+                } else {
+                    "install: phase F6 failed".to_string()
+                };
                 return Err(report_failure(
                     ui,
                     Some(Phase::F6),
-                    "install: phase F6 failed",
+                    &context,
                     err,
                     Some(path.as_path()),
                 ));

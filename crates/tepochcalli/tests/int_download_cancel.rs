@@ -138,8 +138,8 @@ fn el_plazo_manda_sobre_un_token_vivo() {
     let elapsed = started.elapsed();
     assert_eq!(
         got,
-        Err(WizardError::PhaseFailed),
-        "un plazo vencido es PhaseFailed, no una cancelación que nadie pidió"
+        Err(WizardError::Timeout),
+        "un plazo vencido es Timeout, no una cancelación que nadie pidió"
     );
     assert!(
         elapsed >= Duration::from_millis(150),

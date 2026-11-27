@@ -8,6 +8,7 @@ use std::process::{Child, ChildStderr, ChildStdout, Command};
 use std::sync::mpsc::Receiver;
 use std::sync::{mpsc, Arc, Mutex};
 
+use crate::domain::error::stash_timeout_stderr;
 use crate::domain::{CancelToken, WizardError};
 use crate::ports::{CommandOutput, CommandRunner};
 
@@ -215,13 +216,23 @@ fn run_inner(
             Err(WizardError::UserAborted)
         }
         Err(_) => {
-            // Plazo vencido con el hijo vivo: kill; las ráfagas cortas del
-            // watcher permiten tomar el lock al padre.
+            // Plazo vencido: drena lo que el lector ya tiene ANTES del kill,
+            // para que el stderr del gate llegue al panel (T1). El kill de
+            // grupo es T3; aquí se mata solo el hijo directo.
+            let (stdout, stderr) = text_rx
+                .recv_timeout(std::time::Duration::from_millis(200))
+                .unwrap_or_default();
+            let timed_out = CommandOutput {
+                status: -1,
+                stdout,
+                stderr,
+            };
+            stash_timeout_stderr(timed_out.stderr.clone());
             if let Ok(mut guard) = child.lock() {
                 let _ = guard.kill();
                 let _ = guard.wait();
             }
-            Err(WizardError::PhaseFailed)
+            Err(WizardError::Timeout)
         }
     }
 }
