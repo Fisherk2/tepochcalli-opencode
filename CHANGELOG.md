@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.5] - 2026-11-27
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **Wizard: timeout de gate tipado y causal.** El plazo pasa de 300 s a 900 s y el agotamiento
+  produce `WizardError::Timeout` con código de salida **46** y el stderr real del gate, en lugar de
+  aplanarse a `install phase failed (compensated)`; el panel y el log muestran el contexto.
+- **Wizard: cancelación cooperativa de extremo a extremo.** Un único `CancelToken` se comparte en
+  F3/F4/F5/F7 y en `spawn_refresh`; el watcher sigue dibujando «Cancelación registrada — aplicando
+  compensación…» y `is_cancelled()` se consulta entre fases, de modo que Esc en F5/F7 compensate.
+- **Wizard: SIGINT y muerte del grupo de procesos.** Ctrl+C llega como señal en modo raw y se
+  enlaza al token compartido; en Unix, `process_group(0)` + `kill(-pid)` evita huérfanos `uv`.
+  `signal-hook` y `libc` pasan a dependencias directas autorizadas, sin ADR nuevo.
+- **Wizard: caché HF reanudable.** Bajo `.tepochcalli/models/.cache/` se conservan los parciales
+  tras cancelar: sin `*.incomplete` huérfanos al terminar ni descarga empezada de cero.
+- **Wizard: rollback paralelo y visible.** Reutiliza la primitiva de `desinstall`, registra
+  `install: rollback elapsed_ms=<N>` y muestra «instalación revertida tras cancelar — inspecciona
+  `<vault>`»; la detección y la semántica de compensación no cambian.
+
+### Changed (beta.5)
+
+- Bump one-version `0.1.0-beta.4` → `0.1.0-beta.5` en los 11 ficheros canónicos (Cargo.toml y su
+  lock, pyproject.toml y su uv.lock, installers, plantilla de issue, workflow de release,
+  CONTRIBUTING, THIRD-PARTY y este CHANGELOG), sin tocar el banner ni el mensaje de versión del
+  código. Sin tag, GitHub Release ni PyPI: **no hay publicación todavía**.
+
+### Known limitations (beta.5)
+
+- **Rollback: riesgo ACEPTADO por el dueño.** El borrado paralelo de 101.505 entradas midió
+  **12.203 / 15.285 / 15.007 ms → mediana 15,0 s**, NO <5 s. Hay mensaje visible al terminar, pero
+  no hay progreso por entrada y la compensación corre fuera de `work()`. Cifra publicada sin
+  maquillar en spec, BACKLOG, WORKFLOW y `docs/diagnosis/fix05-regresiones-wizard-beta4.md`.
+- Descarga de HuggingFace real **no demostrada**: la evidencia es una demo con dobles de
+  `CommandRunner`; no se afirma porcentaje de bytes y el progreso con `%` queda para 6.11.
+- Sin sondeo de socket: una conexión que no envía bytes aguanta hasta 60 s. El sidecar SHA de F3
+  no honra el token de cancelación; en Windows el kill alcanza solo al hijo directo; el handler de
+  SIGINT se registra únicamente en `install`.
+- Fase B de UI/detección diferida a 6.11: banner, `k`/`j`, `📂` y el panel de Change Embedder
+  siguen como estaban. Sin ADR nuevo: D1-D8, ADR-005/014/016/017 y D25 intactos.
+
 ## [0.1.0-beta.4] - 2026-11-25
 
 <!-- markdownlint-disable-next-line MD024 -->
