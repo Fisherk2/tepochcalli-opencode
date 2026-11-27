@@ -1,160 +1,193 @@
-# Plan de tareas — Phase 6.9: rediseño del TUI del wizard y preparación de 0.1.0-beta.4
+# Plan de implementación — Fase 6.10 (beta.5, Fase A)
 
-> Fuente: `docs/diagnosis/fix04-tui-f6-solapamiento-y-eta.md` y `docs/WORKFLOW.md` §Phase 6.9 (autorización del dueño 2026-11-25). Una sola fase, todo C1–C6 dentro de `0.1.0-beta.4`, **sin deploy** (sin tag, Release ni PyPI).
+> Antecedente inmediato: Fase 6.9 (`0.1.0-beta.4`), cerrada en `docs/diagnosis/fix04-tui-f6-solapamiento-y-eta.md`; el summary vigente vive solo en la fila 6.10 de `docs/WORKFLOW.md` §2 «Fases pendientes».
 
-## 1. Decisiones congeladas
+## 1. Reglas de ejecución y decisiones congeladas
 
-No re-litigar: dueño único de pantalla con selección renderizada en el frame ratatui (dialoguer fuera de F6); mover **solo** la selección al inicio y el gate tras F5; layout 3 zonas + ETA en columna derecha + responsive; banner «listo para instalar»/versión; receta de densidad (banda 10–15 %, global medido 7,55 % ⇒ **no compactar**); bump one-version beta.4 en 11 ficheros; enmienda de spec + §8 del BACKLOG, **sin ADR** (UX reversible, D1-D8 intactas). Skills usadas en la planificación: `planning-and-task-breakdown`, `codebase-design`, `clean-ddd-hexagonal`.
+- **Justfile-first:** todo comando pasa por una receta del `Justfile` (`UV_PROJECT_ENVIRONMENT=venv`); prohibido `uv`, `pytest`, `cargo` o `python` crudos. Si falta una receta, añadirla en el mismo cambio que la usa. Borrar cachés solo con `just clean`.
+- **Rust en fuseblk:** `CARGO_TARGET_DIR` fijo bajo `/tmp/opencode`; ante `Permission denied (os error 13)` revisar eso antes de tocar `crates/`. Nunca segundo plano (`&`, `nohup`, `disown`, `setsid`): corridas en primer plano y troceadas.
+- **Commits:** `type: resumen` ≤72 columnas con el trailer `Co-Authored-By: Huitzilopochtli <dev@fisherk2.com>`; un commit = una decisión lógica.
+- **Sin ADR nuevo:** enmienda de spec + §8 del `BACKLOG`; D1-D8 intactas; sin deploy (sin tag, Release ni PyPI). La Fase B 6.11 continuará en `0.1.0-beta.5` sin segundo bump.
+- **Prosa en español, términos canónicos:** `tepochcalli`, `.tepochcalli/`, `paraphrase-multilingual-MiniLM-L12-v2`, `cocoindex`, `markitdown`; identificadores y nombres de tools en inglés.
+- **Umbrales:** ficheros de código <500 líneas; los artefactos gitignored (`venv/`, `db/`, `models/`, `target/`) no cuentan.
 
-## 2. Mapa de dependencias
+## 2. Mapa de dependencias (textual)
 
-Flecha `X → Y` = «X depende de Y». Arquitectura (dependencia hacia dentro): `cli/install_phases.rs` + `cli/install.rs` → `application/{embedder_menu,embedder_gate,installed,home}.rs` → `ports/ui.rs` (trait `Ui`, `MenuView`, `ProgressSpec{eta}`, `ACTIVE_PROGRESS`) ← implementado por `adapters/ui.rs` (`TtyUi`/`HeadlessUi`) → `adapters/ui_ratatui.rs` (watcher/render) ← fakes de `tests/common/mod.rs` ← `tests/int_*` y `tests/e2e_*`. `domain/menu.rs` (`READY_NOTICE`, `installed_state`) es hoja: **no tocar**. Justfile, spec, BACKLOG §8 y los 11 ficheros de versión son salida final; ningún módulo de código depende de ellos. Regla ADR-005: `adapters` no puede ser importado por `application`; `domain` no importa I/O. El cambio de propiedad se hace en el seam `Ui`, nunca con un segundo `try_init()`.
+Flecha `X → Y` = «X depende de Y»; `X ← Y` = «Y depende de X». Todo el flujo apunta hacia el contrato MCP (ADR-005); el dominio no importa I/O.
 
-Paralelismo: **T1** es el único bloqueante inicial (toca `ports/ui.rs`, `adapters/ui.rs` y `ui_ratatui.rs`). Tras el checkpoint A: **T2, T3, T4 y T6** pueden correr en paralelo entre sí — salvo T3 (mismo `ui_ratatui.rs` que T1) y T4 (mismo `adapters/ui.rs` que T1), que esperan a A. **T5** y **T7** son secuenciales al final. **T6** es independiente desde el inicio.
+1. `domain/cancel.rs` (`Arc<AtomicBool>`) → `ports/ui`, `ports/proc`, `ui_ratatui`, `application/*`, `cli/install_phases`.
+2. `domain/error.rs` (tabla 15→16 filas, banda `40..=46`) → `cli/*`.
+3. `ports/proc.rs::run_cancellable` ← `adapters/std_proc.rs` → `application/flow_cli.rs`.
+4. `flow_cli.rs` (`GATE_TIMEOUT` 300→900, `HF_HOME`/`SENTENCE_TRANSFORMERS_HOME`) → `std_proc` → `domain/error` (hoy `PhaseFailed`).
+5. `flow_contract.rs::spawn_refresh` (`cancel=None`) → `flow_cli` → `std_proc`; llamado por `install_phases` F7 y `swap.rs:659`.
+6. `embedder_gate.rs::purge_partials` → `.tepochcalli/models/` (escrito por el flow Python, ADR-005).
+7. `model_store.py:96-118` (`mkdtemp`, `*.incomplete`) ← `flow_cli` vía venv.
+8. `removal.rs::remove_scope` (`thread::scope`, `WORKERS=8`, `Removal{entries_removed,workers_used}`, symlink-safe) ← hoy solo `maintenance.rs` (H8).
+9. `rollback.rs:173-208` → hoy `remove_dir_all` secuencial → debe consumir `removal.rs`; `verify()` intacto.
+10. `installer.rs:583` igual.
+11. `install_phases.rs:75→88` con tokens nuevos en `:215`/`:294`/`:317`/`:390` y compartido `:85`.
+12. `cli/install.rs:75-114→310→338→459` composition root.
+13. `ui_ratatui.rs` watcher `:260-262`, cancel `:285-287` con `return`, frame final `:319-327`.
+14. `main.rs:27` (handler SIGINT en composition root, NUNCA `domain/`); `Justfile`/specs/BACKLOG/WORKFLOW = salida final, ningún módulo depende de ellos.
 
-## 3. Orden por riesgo
+**Paralelismo:** T1 es bloqueante. Tras CP1, T2 y T4 corren en paralelo; T3 va tras T2, T5 tras T2+T4, T6 tras T1–T5 y T7 es el cierre. T3 y T2 comparten `ui_ratatui.rs`/token: coordinar el seam antes de solapar.
 
-1. **T1** (ALTO, fail fast): dos dueños del TTY en F6. 2. **T6** (BAJO, paralelo): receta nueva. 3. **T2** (MEDIO-ALTO): orden del install, `--resume` y ADR-015. 4. **T3** (MEDIO): aserciones posicionales; `ui_ratatui.rs` a 494 líneas. 5. **T4** (BAJO-MEDIO): banner. 6. **T5** (MEDIO-ALTO): PTY flaky. 7. **T7** (MEDIO): 11 ficheros + locks.
+## 3. Tabla de tareas
+
+| # | Tarea | Criterios | Subagents | Skills | Tools | Resources | Conventions | Orden |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| T1 | Timeout tipado y causal | `GATE_TIMEOUT` 900; exit 46; 16 filas; stderr vivo; sin «compensated» | `rust-engineer`, `test-engineer`, `code-reviewer` | `rust-best-practices`, `test-driven-development`, `codebase-design` | `read`, `grep`, `shell`, `write`/`edit` | fix05 §Root Cause 1; WORKFLOW:76; `error.rs:110-159`; `e2e_ui.rs:187` | Justfile-first, `/tmp/opencode`, ≤500 líneas, trailer | 1 |
+| T2 | Cancelación cooperativa extremo a extremo | Un token en 4 fases + refresh; 7 `is_cancelled()`; frame ≤200 ms | `rust-engineer`, `rust-refactoring-specialist`, `test-engineer` | `clean-ddd-hexagonal`, `design-patterns`, `incremental-implementation` | `read`, `grep`, `shell`, `write`/`edit`, `question` | fix05 §Root Cause 2; `install_phases.rs:85`; `flow_contract.rs:125-137`; `ui_ratatui.rs:285-287` | Sin I/O en `domain/`, ADR-005, trailer | 2 (paralelo con T4 tras CP1) |
+| T3 | SIGINT al mismo token y muerte de grupo | Dependencias directas; exit 41; grupo <250 ms; `ps` sin `uv` | `rust-engineer`, `test-engineer`, `code-reviewer` | `rust-best-practices`, `clean-ddd-hexagonal`, `doubt-driven-development` | `read`, `grep`, `shell` (`ps`), `write`/`edit` | `Cargo.lock:1662`/`829`; fix05 §Root Cause 2; `main.rs:27`; `std_proc.rs:47` | `cfg(unix)`, deps autorizadas (R1), trailer | 3 (tras T2) |
+| T4 | Caché HF estable y reanudable | `.cache/` reanudable; sin `*.incomplete`; `provider=local` | `python-pro`, `test-engineer`, `minimal-change-engineer` | `codebase-design`, `python-testing-patterns`, `test-driven-development` | `read`, `grep`, `shell` (`just python-test-file`), `write`/`edit` | `model_store.py:96-118`; `embedder_gate.rs:115-126`; fix05 §Solution 3; decisión 2 | Prosa ES/código EN, R1, shortcut comentado, trailer | 4 (paralelo con T2 tras CP1) |
+| T5 | Rollback paralelo medido y visible | Reutiliza `remove_scope`; `verify()` intacto; `elapsed_ms`; mediana publicada | `rust-engineer`, `test-engineer`, `performance-benchmarker` | `codebase-design`, `design-patterns`, `performance-analysis` | `read`, `grep`, `shell`, `write`/`edit` | `removal.rs:32`; `rollback.rs:173-208`; `installer.rs:583`; decisión 4 | Sin nueva primitiva, mediana no aserto, trailer | 5 (tras T2+T4) |
+| T6 | Contrato de frame y demo integrada sin red | Un panel; 4 filtros; métricas; dobles de `CommandRunner`; salvedad HF | `test-engineer`, `test-results-analyzer`, `code-reviewer` | `test-driven-development`, `doubt-driven-development`, `incremental-implementation` | `read`, `grep`, `shell`, `write`/`edit` | WORKFLOW:76; fix05 §Recurrences; Códice `legacy-banner-single-source.test.ts` | Único panel, salvedad honesta, trailer | 6 (tras T1–T5) |
+| T7 | Cierre documental y bump beta.5 | Spec enmendada; 6.10 movida; 11 ficheros; sin tag/Release/ADR | `docs-writer`, `git-workflow-master`, `minimal-change-engineer`, `code-reviewer` | `documentation-and-adrs`, `git-workflow-and-versioning`, `code-review-and-quality` | `read`, `grep`, `shell`, `write`/`edit` | `git show --stat 9b29a4c`; spec del wizard; BACKLOG §8; ADR-005/014/017 | Sin ADR/deploy, commit ≤72 + trailer | 7 (ÚLTIMO) |
 
 ## 4. Tareas verticales
 
-Cada task es un camino completo (puerto → adaptador → aplicación → CLI → tests → doc cuando aplica), demostrable por sí mismo, con criterios, verificación e instrucciones deterministas.
+Cada tarea es un camino completo (dominio/puerto → adaptador → aplicación → CLI → tests → doc cuando aplica), demostrable por sí misma. Todas parten de un test RED y ejecutan el gate por nombre de función con `just rust-test-filter`.
 
-### T1 — Un dueño de pantalla: la selección de embedder vive en el frame
+### T1 — Timeout tipado y causal (ALTO, orden 1)
 
-El puerto `Ui` gana estado de selección central junto a `ACTIVE_PROGRESS` (`ports/ui.rs:74-99`); `TtyUi::select` deja de usar `dialoguer::Select` (`adapters/ui.rs:24-39`) y delega en el watcher de `ui_ratatui.rs:320-395`, único pintor y lector (↑/↓/Enter/Esc/Ctrl+C). Conservar la firma de `Ui::select` si es posible para no tocar los 6 fakes. El gate sigue cediendo el frame con `has_active_progress()` (`ui_ratatui.rs:232`). Si `ui_ratatui.rs` pasa de 500 líneas, extraer `adapters/ui_selection.rs`.
+`flow_cli.rs:26-27` fija `GATE_TIMEOUT` de 300 a 900 s; `WizardError::Timeout` gana código de salida 46 con la tabla de 15→16 filas y banda `40..=46`; `std_proc.rs:217-224` conserva el stderr del gate antes del kill; `flow_cli.rs:65-71` propaga `Timeout` y `cli/install.rs:459` conserva `take_gate_cause()`. El panel dice «gate timeout tras N s», nunca «compensated». `provider=none` sigue siendo solo compensación de salida 5.
 
-**Aceptación:** sin segundo `try_init()` en la selección; token de cancelación compartido con un solo lector; `int_ui_screen_ownership.rs` extiende el guard de `int_progress_spec.rs:161-184` a `select`/`input`/`panel`; fakes compilan sin cambiar el orden de colas; `dialoguer` permanece en `Cargo.toml:22` para `input`/`input_secret`/`line_menu` (R1).
+**Aceptación:** el timeout devuelve 46 con contexto y stderr del gate vivo; la tabla de códigos tiene 16 filas únicas en su banda documentada; `tests/e2e_ui.rs` solo cambia el rango `40..=44` → `40..=46`; ningún otro literal de UI se reescribe.
 
-**Verificación:** `just rust-test-filter int_ui_screen_ownership` · `just rust-test-filter int_ui_screen_ownership_input_secret_no_hace_eco_del_valor_bajo_el_watcher` · `just rust-test-filter int_ui_screen_ownership_las_teclas_del_puerto_mueven_el_cursor_y_borran_texto` · `just rust-test-filter int_ui_screen_ownership_clear_del_watcher_despierta_al_esperador_y_no_cancela` · `just rust-test-filter int_ui_screen_ownership_las_letras_k_y_j_son_texto_en_dialogos_de_entrada` · `just rust-test-filter int_progress_spec` · `just rust-ci`.
+**Verificación:** RED `timeout_gate_devuelve_46_y_conserva_stderr_del_gate`; luego `just rust-test-filter timeout_gate`, `just rust-test-filter exit_code_table_is_pinned_per_variant`, `just rust-test-filter every_exit_code_falls_in_its_documented_band`, `just rust-test-filter exit_codes_are_unique`, `just rust-test-filter int_gate_errors`, `just rust-ci`.
 
-**Instrucciones:** (1) RED: crear `tests/int_ui_screen_ownership.rs` espejo de `int_progress_spec.rs:161-184` y confirmar que falla. (2) GREEN: estado central en `ports/ui.rs`; `TtyUi::select` renderiza en frame; reutilizar `is_cancel_key`/`RestoreOnDrop`; limpiar estado en **todo** exit y abort tipado. (3) Propagar solo lo necesario a `HeadlessUi` y fakes; no cambiar `for_install` (`adapters/ui.rs:215-227`). (4) Verificar `wc -l ui_ratatui.rs ≤ 500` o extracción hecha.
+**Instrucciones deterministas:** (1) Escribir el test RED antes de tocar `error.rs` y confirmar que falla. (2) Añadir la variante `Timeout`, actualizar la tabla a 16 filas y la banda `40..=46` sin re-editar el resto. (3) Preservar el stderr en `std_proc.rs` previo al kill; propagar en `flow_cli.rs` y conservar la causa en `cli/install.rs:459`. (4) Ajustar solo el rango en `e2e_ui.rs:187`. (5) Verificar con `rust-ci`.
 
-**Archivos:** `ports/ui.rs`, `adapters/ui.rs`, `adapters/ui_ratatui.rs` (+ `ui_selection.rs` si aplica), `tests/common/mod.rs`, `tests/int_ui_screen_ownership.rs` (nuevo).
-
-| subagents | criteria | skills | tools | resources | conventions |
-| --- | --- | --- | --- | --- | --- |
-| `rust-engineer` (1º, secuencial), `rust-refactoring-specialist` (revisión del seam), `code-reviewer` (cierre) | Dueño único; firma conservada; guard cubre `select`/`input`/`panel`; sin segundo `try_init` | `rust-best-practices`, `codebase-design`, `clean-ddd-hexagonal`, `test-driven-development`, `incremental-implementation` | `read`, `grep`, `execute`, `shell`, `write`/`edit`, `question` | diagnosis §Root Cause 1; WORKFLOW C1; spec §§316-357; `int_progress_spec.rs:161-184` | `AGENTS.md`, `CODE_STYLE.md`, Justfile-first, `/tmp/opencode`, sin background, commit ≤72 + trailer |
-
-### T2 — Install elige embedder primero; gate tras F5 y `models/` en el título
-
-Separar en `application/embedder_menu.rs` la selección del gate/config; mover solo la selección al inicio del install (antes de F3, en la zona central de T1); dejar el test-embed detrás del venv (F5) para no romper ADR-015; mostrar `<vault>/.tepochcalli/models/` en el título del gate (`embedder_gate.rs:50`; ruta en `flow_cli.rs:49-59`). `install_progress_spec` (`:441-447`) intacto; cancel compartido compensa vía `purge_partials` (`embedder_gate.rs:64-66`).
-
-**Aceptación:** al elegir Install aparece primero la selección y luego la barra de 7 hitos; gate después de F5; `--resume` con F6 hecha y la cola `HeadlessUi::for_install` no roban el índice; título del gate contiene `.tepochcalli/models/`; `run_f6_or_degraded` conserva degradación y exit 0.
-
-**Verificación:** `just rust-test-filter gate_title_names_the_model_download_directory` · `just rust-test-filter preselected_choice_is_reused_by_f6_without_a_second_menu` · `just rust-test-filter preselected_mailbox_is_single_read` · `just rust-test-filter install_pregunta_el_embedder_antes_de_f3_y_deja_el_gate_tras_f5` · `just rust-test-filter resume_con_f6_hecha_la_guarda_envuelve_la_preseleccion_y_el_take` · `just rust-ci`.
-
-**Instrucciones:** (1) RED: aserciones de orden en `int_embedder_menu.rs` y `int_install_f4_f5.rs`. (2) GREEN: extraer la selección de `run_phase6`; invocarla antes de `run_stages` y el gate tras el hito F5 (`advance_active_stage()`, `:315`); no tocar `install_progress_spec`. (3) Comprobar `take_gate_stage()` (`:327`,`:350`). (4) No cambiar `EMBEDDER_PATHS` ni `menu_order_is_the_adr_numbering` (`embedder_menu.rs:324-336`).
-
-**Archivos:** `application/embedder_menu.rs`, `application/embedder_gate.rs`, `cli/install.rs`, `cli/install_phases.rs`, `tests/int_embedder_menu.rs`, `tests/int_install_f4_f5.rs`.
+**Archivos:** `domain/error.rs`, `application/flow_cli.rs`, `adapters/std_proc.rs`, `cli/install.rs`, `tests/e2e_ui.rs`.
 
 | subagents | criteria | skills | tools | resources | conventions |
 | --- | --- | --- | --- | --- | --- |
-| `rust-engineer` (tras A, paralelo), `test-engineer` (RED), `minimal-change-engineer` (solo mover selección) | Orden demostrable; gate tras F5; ADR-015 intacto; `models/` visible | `test-driven-development`, `incremental-implementation`, `rust-best-practices`, `doubt-driven-development` | `read`, `grep`, `execute`, `shell`, `write`/`edit`, `question` | WORKFLOW C1/C4; diagnosis §Solution 4; spec §§361-367; `flow_cli.rs:49-59`; ADR-015 | `AGENTS.md`, `CODE_STYLE.md`, `rust-test-filter`, `/tmp/opencode`, sin background, trailer |
+| `rust-engineer` (1º), `test-engineer` (RED), `code-reviewer` (cierre) | 46 con contexto; 16 filas únicas; stderr vivo; sin «compensated» | `rust-best-practices`, `test-driven-development`, `codebase-design` | `read`, `grep`, `shell` (`just rust-test-filter`, `just rust-ci`), `write`/`edit` | fix05 §Root Cause 1; WORKFLOW:76; `error.rs:110-159`; `e2e_ui.rs:187` | Justfile-first, `/tmp/opencode`, ≤500 líneas, commit ≤72 + trailer |
 
-### T3 — Layout de tres zonas, ETA a la derecha y responsive
+### T2 — Cancelación cooperativa extremo a extremo (ALTO, orden 2)
 
-Reestructurar `render_menu` (`ui_ratatui.rs:45-51`) y `render_stages` (`:142-148`) en ARRIBA (banner+progreso+spinner+ETA), CENTRO (mensajes/opciones/confirmaciones/selección) y ABAJO (menú H5+contacto). El ETA sale del `format!` de `:173-178` y va a columna derecha con `Layout::horizontal` (el campo `ProgressSpec.eta` ya existe en `ports/ui.rs:36`). Headers con `.wrap()`/elipsis (`:53-55`,`:150-152`); cota mínima para la fila Cancelar; sin pérdida a 80x24/40x12/30x8/20x6. Reescribir los tests que consagran el bug: `int_progress_spec.rs:73-94` y `:97-128`; crear `int_ui_layout.rs` con aserciones posicionales.
+El token compartido de `install_phases.rs:85` llega a las cuatro `run_cancellable` (`:213`/`:292`/`:315`/`:388`) y desaparecen los `CancelToken::new()` de `:215`/`:294`/`:317`/`:390`. `spawn_refresh` gana `cancel: &CancelToken` y lo pasan `swap.rs:659-660` e `install_phases` F7. `is_cancelled()` tras cada hito (`:255`/`:309`/`:329`/`:360`/`:365`/`:412`/`:436`) devuelve `UserAborted` para que haya rollback. `ui_ratatui.rs:285-287` cambia `return` por estado cancelado + `continue`, con frame «Cancelación registrada — aplicando compensación, no cierres la terminal» en ≤200 ms. `domain/` intacto salvo el `Timeout` de T1.
 
-**Aceptación:** `int_ui_layout.rs` verifica ETA a la derecha y tres zonas en los 4 tamaños; Cancelar nunca desaparece; headers refluyen o se elipsan; sin dependencias nuevas; `render_progress` (`:211-218`) sigue con `eta: None`.
+**Aceptación:** un único token para F3/F4/F5/F7 y `spawn_refresh`; los siete puntos de comprobación devuelven `UserAborted` con rollback; el watcher sigue dibujando el frame de cancelación; si `ui_ratatui.rs` supera 500 líneas, extraer `adapters/ui_selection.rs`.
 
-**Verificación:** `just rust-test-filter int_ui_layout` · `just rust-test-filter int_progress_spec` · `just rust-ci`.
+**Verificación:** RED `tests/int_cancel_compartido.rs`; `just rust-test-filter cancel_compartido`, `just rust-test-filter int_cancel_compartido_las_cuatro_fases_comparten_el_token`, `just rust-test-filter int_cancel_compartido_el_refresh_recibe_el_token`, `just rust-test-filter int_ui_screen_ownership`, `just rust-ci`.
 
-**Instrucciones:** (1) RED: `int_ui_layout.rs` con `TestBackend` a los 4 tamaños y aserciones de posición. (2) Reescribir `int_progress_spec.rs:73-94`/`:97-128`. (3) GREEN: `Layout::horizontal` para cronómetro/ETA en zona superior; `Constraint::{Min,Flex}` en centro; `.wrap(Wrap { trim: true })` en headers. (4) Extraer `ui_selection.rs` si se supera 500 líneas.
+**Instrucciones deterministas:** (1) Test RED del token compartido y del refresh. (2) Inyectar el token desde `:85` sin crear otros en las fases. (3) Ampliar la firma de `spawn_refresh` y actualizar los dos llamadores. (4) Añadir `is_cancelled()` en los siete hitos con `UserAborted`. (5) Sustituir el `return` del watcher por estado + `continue` y medir el frame. (6) Comprobar `domain/` byte-a-byte salvo T1.
 
-**Archivos:** `adapters/ui_ratatui.rs` (+ `ui_selection.rs` si aplica), `tests/int_ui_layout.rs` (nuevo), `tests/int_progress_spec.rs`.
-
-| subagents | criteria | skills | tools | resources | conventions |
-| --- | --- | --- | --- | --- | --- |
-| `rust-engineer` (tras A, paralelo), `test-engineer` (posicionales RED), `rust-refactoring-specialist` (si >500 líneas) | 3 zonas + ETA derecha en 4 tamaños; Cancelar presente; umbral respetado | `rust-best-practices`, `test-driven-development`, `incremental-implementation`, `codebase-design` | `read`, `grep`, `execute` (Context7 ratatui 0.30.2), `shell`, `write`/`edit`, `question` | diagnosis §Symptoms 2-4 y §Solution 2; WORKFLOW C2; `ports/ui.rs:27-37`; `CODE_STYLE.md` §Umbral | `AGENTS.md`, `CODE_STYLE.md`, Justfile-first, `/tmp/opencode`, sin background, trailer |
-
-### T4 — Banner con semántica
-
-`header_line` (`adapters/ui.rs:137-144`) dice «listo para instalar» cuando `installed_version()` (`application/installed.rs:17-20`) devuelve `None`, y muestra la versión instalada cuando exista; reutilizar `READY_NOTICE` (`domain/menu.rs:84`). **No tocar** `installed_version`, `home_view`, `MenuView` ni `installed_state` (`domain/menu.rs:100-112`). Actualizar literales `adapters/ui.rs:363` y `int_ui_menu.rs:66,80`.
-
-**Aceptación:** sin pyproject el banner contiene `directorio listo para instalar`; con versión muestra esa versión (no `—`); `domain/menu.rs` byte-a-byte intacto; máquina H5 sin cambios.
-
-**Verificación:** `just rust-test-filter header_shows_the_resolved_versions` · `just rust-test-filter header` · `just rust-ci`.
-
-**Instrucciones:** (1) RED: ajustar los literales y confirmar fallo. (2) GREEN: `header_line` consulta `view.installed` y usa `READY_NOTICE` si es `None`. (3) `git diff domain/menu.rs` vacío.
-
-**Archivos:** `adapters/ui.rs`, `tests/int_ui_menu.rs`.
+**Archivos:** `cli/install.rs`, `cli/install_phases.rs`, `application/flow_contract.rs`, `application/swap.rs`, `adapters/ui_ratatui.rs`, `tests/int_cancel_compartido.rs` (nuevo), `tests/common/mod.rs` si cambia el puerto.
 
 | subagents | criteria | skills | tools | resources | conventions |
 | --- | --- | --- | --- | --- | --- |
-| `rust-engineer` (tras A, paralelo), `test-engineer` (literales RED), `minimal-change-engineer` (dominio intacto) | Semántica en dos estados; `READY_NOTICE` reutilizado; dominio sin cambios | `test-driven-development`, `rust-best-practices`, `codebase-design` | `read`, `grep`, `execute`, `shell`, `write`/`edit`, `question` | diagnosis §Solution 3; WORKFLOW C3; `int_ui_menu.rs:50-99`; `menu.rs:84` | `AGENTS.md`, `CODE_STYLE.md`, Justfile-first, `/tmp/opencode`, sin background, trailer |
+| `rust-engineer`, `rust-refactoring-specialist` (seam), `test-engineer` | Un token; 7 comprobaciones; frame ≤200 ms; sin I/O en dominio | `clean-ddd-hexagonal`, `design-patterns` (Observer inyectado), `incremental-implementation` | `read`, `grep`, `shell`, `write`/`edit`, `question` | fix05 §Root Cause 2; `install_phases.rs:85`; `flow_contract.rs:125-137`; `ui_ratatui.rs:285-287`/`319-327` | Sin I/O en `domain/`, ADR-005, trailer |
 
-### T5 — Sin TTY sin regresión + e2e con PTY
+### T3 — SIGINT al mismo token y muerte de grupo (ALTO, orden 3)
 
-Con `--non-interactive`, `HeadlessUi` responde en el mismo orden y no emite marcadores de progreso por stderr (`e2e_ui.rs:288-323`). Añadir `e2e_install_tty.rs` con helper PTY para entrar en `try_init` (los e2e actuales usan pipes: `e2e_ui.rs:121,170,308`) y un test de que `models/` aparece en pantalla. Si el PTY es flaky en fuseblk: degradar a `int_ui_screen_ownership` + demo manual y **declarar la salvedad**, sin maquillar el gate.
+`Cargo.toml` declara `signal-hook` y `libc` como dependencias **directas** (autorizadas, ya transitivas en `Cargo.lock:1662`/`829`); regenerar con `just rust-lock-refresh` y `just third-party`. El handler SIGINT vive en el composition root (`main.rs:27`), clona el token de T2 y hace cleanup/rollback antes de salir con exit 41 canónico (**no** 130). `std_proc.rs:47` aplica `.process_group(0)` bajo `cfg(unix)` y mata el grupo con `libc::kill(-pid, SIGKILL)` en `:149-173` y `:217-224`; Windows conserva `guard.kill()`. Prueba con doble de `CommandRunner` con descendientes y `ps` sin `uv` vivo.
 
-**Aceptación:** `e2e_ui.rs:288-323` sigue verde sin `transcurrido`/`ETA`/`█`/`Cancelar — Esc` en stderr; evidencia de ruta TTY o salvedad documentada; cola de `for_install` intacta; 2 tests reescritos en `int_progress_spec.rs` + literales del banner en `int_ui_menu.rs`.
+**Aceptación:** SIGINT usa el token compartido, termina con 41 y no deja huérfanos; el grupo muere en <250 ms; las dependencias son directas y no se añade ninguna otra (R1).
 
-**Verificación:** `just rust-test-filter tty_menu_renders_full_screen_under_a_real_pty` · `just rust-test-filter tty_menu_muestra_la_ruta_models_del_embedder_local` · `just rust-test-filter install_non_interactive_no_escribe_estados_de_progreso` · `just rust-test-filter for_install_answers_the_d7_1_row_indices_from_main` · `just rust-ci`.
+**Verificación:** RED `cancel_por_sigint_usa_el_token_compartido_y_mata_al_grupo`; `just rust-test-filter cancel`, `just rust-test-filter int_download_cancel`, `just rust-test-filter int_cancel_scopes`, `just rust-lock-refresh`, `just third-party`, `just rust-ci`.
 
-**Instrucciones:** (1) RED: crear `e2e_install_tty.rs` con helper PTY y aserción de `models/`; decidir **antes** de escribir código si se añade dependencia — `Cargo.toml` no tiene `portable-pty`/`nix`, y añadirla exige visto bueno del dueño (R1); vía preferida: degradar a `int` + demo manual. (2) `just rust-test-filter install_non_interactive_no_escribe_estados_de_progreso` y `just rust-test-filter for_install_answers_the_d7_1_row_indices_from_main`. (3) GREEN: integrar T1–T4 y demo manual con `uvx tepochcalli --payload <fixture local> --skip-model` sin red. (4) Documentar salvedad si el PTY no es estable.
+**Instrucciones deterministas:** (1) Confirmar en `Cargo.lock` que ambas ya están presentes antes de declararlas. (2) Registrar el handler en el composition root, nunca en `domain/`. (3) Añadir `process_group(0)` y el kill de grupo tras `cfg(unix)`, preservando la rama Windows. (4) Verificar con doble de `CommandRunner` y `ps`. (5) Regenerar locks y `THIRD-PARTY.md`.
 
-**Archivos:** `tests/e2e_install_tty.rs` (nuevo), `tests/e2e_ui.rs`, `tests/common/mod.rs` (solo si cambia el contrato), `tests/int_ui_screen_ownership.rs`.
-
-| subagents | criteria | skills | tools | resources | conventions |
-| --- | --- | --- | --- | --- | --- |
-| `test-engineer` (tras T1–T4), `test-results-analyzer` (flakiness), `code-reviewer` (salvedad honesta) | No-TTY sin regresión; PTY o salvedad; 4 tests reescritos | `test-driven-development`, `rust-best-practices`, `doubt-driven-development`, `incremental-implementation` | `read`, `grep`, `execute`, `shell`, `write`/`edit`, `question` | diagnosis §Solution 7; WORKFLOW C5; `e2e_ui.rs:121,170,288-323`; `Cargo.toml:21-23` | `AGENTS.md` (R1), `CODE_STYLE.md` (`int_*`/`e2e_*`), `/tmp/opencode`, sin background, trailer |
-
-### T6 — Receta de densidad de comentarios (banda 10–15 %, sin compactar)
-
-Añadir al `Justfile` una receta que mida densidad de comentarios sobre `.rs`/`.py` versionados de producto, excluyendo gitignored (`venv/`, `db/`, `models/`, `target/`) y el payload congelado `.opencode/skills/**`. Declarar limitaciones: no cuenta docstrings Python ni bloques `/* */`; el recuento varía con `///`/`//!`. Global medido = **7,55 %** ⇒ **no procede limpieza**; Rust `src` = 16,49 % queda como *watch*. Documentar en `docs/BACKLOG.md` §8 (y `docs/CODE_STYLE.md` si aplica), sin tocar código.
-
-**Aceptación:** `just --list` muestra la receta con su nombre real verificado; reproduce 247 ficheros / 61.900 líneas / 4.676 comentarios / 7,55 % global; excluidores y limitaciones declarados; cero cambios de densidad en código.
-
-**Verificación:** `just --list` · ejecutar la receta y comparar con el comando `find`/`awk` de `fix04` · `just md-lint` si se tocó documentación.
-
-**Instrucciones:** (1) Partir del comando validado en el diagnóstico (`git ls-files '*.rs' '*.py' | grep -v '/\.opencode/'` + `awk`). (2) Añadir la receta al Justfile y **verificar su nombre con `just --list` antes de citarlo**. (3) Fila de §8 con el resultado y la salvedad de Rust `src` como watch. (4) No ejecutar limpieza.
-
-**Archivos:** `Justfile`, `docs/BACKLOG.md` §8, `docs/CODE_STYLE.md` (solo si se documenta allí).
+**Archivos:** `Cargo.toml`, `Cargo.lock`, `THIRD-PARTY.md`, `cli/install.rs`, `main.rs` si aplica, `adapters/std_proc.rs`, `tests/int_cancel_scopes.rs` o `tests/e2e_install_atomicity.rs`.
 
 | subagents | criteria | skills | tools | resources | conventions |
 | --- | --- | --- | --- | --- | --- |
-| `minimal-change-engineer` (paralelo, sin solapamiento), `docs-writer` (fila §8), `code-reviewer` (excluidores) | 7,55 % reproducido; excluidores declarados; sin compactar | `bash-defensive-patterns`, `documentation-and-adrs`, `incremental-implementation` | `read`, `grep`, `shell`, `write`/`edit`, `execute`, `question` | diagnosis §Política de comentarios; `docs/BACKLOG.md` §8; `Justfile` (sin receta hoy) | `AGENTS.md`, `CODE_STYLE.md`, sin background, commit ≤72 + trailer |
+| `rust-engineer`, `test-engineer`, `code-reviewer` | exit 41; grupo <250 ms; sin `uv` vivo; deps directas | `rust-best-practices`, `clean-ddd-hexagonal` (Adapter), `doubt-driven-development` | `read`, `grep`, `shell` (`ps`), `write`/`edit` | `Cargo.lock:1662`; fix05 §Root Cause 2; `main.rs:27`; `std_proc.rs:47`/`149-173`/`217-224` | Sin background, `cfg(unix)`, deps autorizadas, trailer |
 
-### T7 — Bump one-version a `0.1.0-beta.4` + enmienda de spec y BACKLOG
+### T4 — Caché HF estable y reanudable (MEDIO, orden 4)
 
-Bump en los **11 ficheros** del precedente `9b29a4c`: `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/workflows/release.yml`, `CHANGELOG.md`, `CONTRIBUTING.md`, `THIRD-PARTY.md`, `crates/tepochcalli/Cargo.lock`, `crates/tepochcalli/Cargo.toml`, `crates/tepochcalli/installers/install.ps1`, `crates/tepochcalli/installers/install.sh`, `obsidian-workspace/.tepochcalli/pyproject.toml`, `obsidian-workspace/.tepochcalli/uv.lock`. `Cargo.toml`/`lock` vía `just rust-lock-refresh`; `pyproject.toml`/`uv.lock` vía `just payload-lock` + `just payload-lock-check`; `THIRD-PARTY.md` vía `just third-party`. Enmendar `specs/spec-installer-wizard.md` §§279/316-357/361-367 y añadir fila a `docs/BACKLOG.md` §8. **Sin tag, Release, PyPI ni ADR.**
+`model_store.py:96-118` sustituye `mkdtemp(prefix=".model-cache-")` por `<models>/.cache/<model_slug(config.embedding.model, config.embedding.revision)>` con `mkdir(parents=True, exist_ok=True)`, reutilizando `model_slug` de `config.py` (espejo de `embedder_gate.rs:130-132`). El staging sigue siendo temporal por intento; conservar `os.replace` e `is_materialized()` byte-a-byte; en `finally` **no** borrar `.cache/`, solo el staging. `embedder_gate.rs:115-126` mantiene la lista blanca de `purge_partials` con `.cache/` y el snapshot canónico. Sin `%` de bytes (decisión 2, queda para 6.11). Al terminar: `embedder: provider=local paraphrase-multilingual-MiniLM-L12-v2` y `find .tepochcalli/models -name '*.incomplete'` vacío.
 
-**Aceptación:** 11 ficheros en `0.1.0-beta.4`; locks regenerados y `payload-lock-check` verde; spec enmendada; sin ADR; `git tag --list 'tepochcalli-v*'` sin tag nuevo.
+**Aceptación:** un loader falso que falla reanuda desde la misma ruta sin red; no aparecen `*.incomplete`; la ruta es estable entre intentos.
 
-**Verificación:** `just rust-lock-refresh` → `just payload-lock` → `just payload-lock-check` → `just third-party` → `just rust-ci` → `just quality` → `just md-lint` → `just ci` completo (requisito del dueño; **nunca en GitHub Actions**). Demo manual con CLI reportando `0.1.0-beta.4`.
+**Verificación:** RED `just python-test-file model_store` (assert de ruta, no de red); `just python-test-file embedder_gate`; `just quality`.
 
-**Instrucciones:** (1) Confirmar los 11 con `git show --stat 9b29a4c`. (2) Cambiar versión en `Cargo.toml` y `pyproject.toml`; ejecutar `rust-lock-refresh` y `payload-lock`. (3) Regenerar `THIRD-PARTY.md`. (4) Enmendar spec y §8; sin ADR. (5) Verificar tags y gates.
+**Instrucciones deterministas:** (1) Test RED con loader falso que falla una vez y reanuda. (2) Cambiar la ruta base y reutilizar `model_slug`. (3) Dejar el staging temporal y ajustar `finally`. (4) Proteger `.cache/` en `purge_partials`. (5) Añadir el comentario `shortcut: la caché HF es reanudable pero no muestra ETA real (Fase A); 6.11 muestra estado declarado`.
 
-**Archivos:** los 11 + spec + BACKLOG §8 + WORKFLOW §Phase 6.9 (checkpoint final).
+**Archivos:** `model_store.py`, `embedder_gate.rs`, `tests/unit/test_model_store.py`.
 
 | subagents | criteria | skills | tools | resources | conventions |
 | --- | --- | --- | --- | --- | --- |
-| `git-workflow-master` (último), `docs-writer` (spec/BACKLOG), `minimal-change-engineer` (auditar 11), `code-reviewer` (gate final) | 11 alineados; locks listos; sin tag/Release/ADR | `git-workflow-and-versioning`, `documentation-and-adrs`, `incremental-implementation`, `code-review-and-quality` | `read`, `grep`, `shell` (git/just, sin push/tag), `write`/`edit`, `execute`, `question` | `git show --stat 9b29a4c`; WORKFLOW C7; spec §§279/316-357/361-367; BACKLOG §8; ADR-014 | `AGENTS.md`, `CODE_STYLE.md`, `/tmp/opencode`, sin background, commit ≤72 + trailer, sin deploy |
+| `python-pro`, `test-engineer`, `minimal-change-engineer` | Reanudación en la misma ruta; sin red; sin `*.incomplete` | `codebase-design`, `python-testing-patterns`, `test-driven-development` | `read`, `grep`, `shell` (`just python-test-file`, `just quality`), `write`/`edit` | `model_store.py:96-118`; `embedder_gate.rs:115-126`; fix05 §Solution 3; decisión 2 | Prosa ES/código EN, R1, shortcut comentado, trailer |
+
+### T5 — Rollback paralelo medido y visible (ALTO, orden 5)
+
+`rollback.rs:173-178` e `installer.rs:583` sustituyen `remove_dir_all` secuencial por `removal.rs::remove_scope(vault, path, &cancel)`; **no** escribir una nueva primitiva. `verify()` y `RollbackReport{compensated,leftovers,preserved}` conservan su semántica. `RollbackReport` gana `elapsed_ms: u128` con `Instant` en `rollback_install` (`:142`) y `cli/install.rs:338-368` emite como primera línea `install: rollback elapsed_ms=<N>`. Solo cuando el disparo venga de `CancelToken` y `installed_version()` sea `None`, mostrar «instalación revertida tras cancelar — inspecciona `<vault>`» con ruta absoluta. `<5 s` es **objetivo a calibrar**, sin aserción dura: publicar la mediana de 5 corridas en fuseblk.
+
+**Aceptación:** misma semántica de rollback y `verify()` intactos; `elapsed_ms` presente en el informe y en la primera línea de salida; mensaje visible solo en el caso de cancelación; mediana publicada sin prometer cota.
+
+**Verificación:** RED `rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms`; `just rust-test-filter rollback_tiempo`, `just rust-test-filter int_rollback_integrity`, `just rust-ci`.
+
+**Instrucciones deterministas:** (1) Test RED del rollback paralelo con `verify()` intacto. (2) Consumir `remove_scope` en los dos puntos; no reimplementar. (3) Añadir `Instant` en `:142` y el campo `elapsed_ms`. (4) Emitir la primera línea en `cli/install.rs` y condicionar el mensaje. (5) Medir 5 corridas y publicar la mediana.
+
+**Archivos:** `application/rollback.rs`, `application/installer.rs`, `cli/install.rs`, `tests/int_rollback_integrity.rs`, `tests/int_cancel_scopes.rs`.
+
+| subagents | criteria | skills | tools | resources | conventions |
+| --- | --- | --- | --- | --- | --- |
+| `rust-engineer`, `test-engineer`, `performance-benchmarker` | `verify()` intacto; `elapsed_ms`; mediana publicada; mensaje condicionado | `codebase-design` (deep module), `design-patterns` (Facade), `performance-analysis` | `read`, `grep`, `shell`, `write`/`edit` | `removal.rs:32`; `rollback.rs:173-208`; `installer.rs:583`; `install.rs:310-368`; decisión 4 | Sin nueva primitiva, mediana no aserto, trailer |
+
+### T6 — Contrato de frame de error y demo integrada sin red (MEDIO-ALTO, orden 6)
+
+Exactamente **un** panel por fallo con causa tipada y contexto (patrón Códice de conteo, nunca `contains`). Los cuatro filtros del gate en verde, con evidencia medida: frame ≤200 ms, grupo <250 ms, `ps` sin `uv`, `provider=local`, sin `*.incomplete`. Demo con dobles de `CommandRunner`: escenario A timeout→46+contexto; escenario B Esc en F7→frame→rollback medido→mensaje→detección revertida. Salvedad explícita: HF real no demostrada. `HeadlessUi`/`--non-interactive` sin regresión (`e2e_ui.rs:288-323`). `git diff --stat` solo con ficheros intencionados, sin `venv`/`db`/`models`/`.cache`.
+
+**Aceptación:** un solo panel por fallo, conteo determinista en el test, métricas registradas y salvedad honesta; la demo sin red cubre ambos escenarios.
+
+**Verificación:** los cuatro filtros del gate (`timeout_gate`, `cancel_compartido`, `cancel`, `rollback_tiempo`); `just rust-ci`; `just quality`; revisión de `git diff --stat` y de `ps`/`find`.
+
+**Instrucciones deterministas:** (1) Crear `tests/int_failure_frame_contract.rs` con un `Ui` falso que cuenta `panel(...)`. (2) Sustituir cualquier `contains` por conteo. (3) Ejecutar la demo con dobles y capturar la evidencia. (4) Declarar la salvedad HF. (5) Verificar no-TTY y el árbol de cambios.
+
+**Archivos:** `tests/int_failure_frame_contract.rs` (nuevo), `tests/e2e_ui.rs` (solo literales), `docs/acceptance/` (evidencia).
+
+| subagents | criteria | skills | tools | resources | conventions |
+| --- | --- | --- | --- | --- | --- |
+| `test-engineer`, `test-results-analyzer`, `code-reviewer` | Un panel; 4 filtros verdes; demo A/B; salvedad | `test-driven-development`, `doubt-driven-development`, `incremental-implementation` | `read`, `grep`, `shell` (`just rust-test-filter`, `just rust-ci`, `ps`, `find`), `write`/`edit` | WORKFLOW:76; fix05 §Recurrences; Códice `legacy-banner-single-source.test.ts` (patrón) | Único panel, salvedad honesta, trailer |
+
+### T7 — Cierre documental y bump a `0.1.0-beta.5` (ÚLTIMO)
+
+Enmendar `specs/spec-installer-wizard.md` (timeout 46, cancelación compartida, SIGINT, caché reanudable, rollback medido) **sin ADR** y con D1-D8 intactas; añadir fila en `docs/BACKLOG.md` §8 y mover la fila 6.10 de `WORKFLOW.md` §2 de pendientes a terminadas, borrando su summary según el protocolo de tres reglas. Bump one-version a `0.1.0-beta.5` en los 11 ficheros del precedente `git show --stat 9b29a4c`. No tocar `README.md`, `LICENSE`, `opencode.json` raíz ni `obsidian-workspace/.opencode/`.
+
+**Aceptación:** 11 ficheros alineados; spec y BACKLOG coherentes; WORKFLOW con 6.10 en terminadas y sin sección de cierre; `git tag --list` sin tag nuevo; sin Release/PyPI.
+
+**Verificación:** `just rust-lock-refresh` → `just payload-lock` → `just payload-lock-check` → `just third-party` → `just rust-ci` → `just quality` → `just md-lint` → `just ci` completo (solo local, **nunca** en GitHub Actions). `just md-lint` 0 issues.
+
+**Instrucciones deterministas:** (1) Confirmar los 11 ficheros con `git show --stat 9b29a4c`. (2) Aplicar el bump y regenerar locks y `THIRD-PARTY.md`. (3) Enmendar la spec y el §8. (4) Mover 6.10 a terminadas sin crear sección de cierre. (5) Verificar tags y gates; sin deploy.
+
+**Archivos:** los 11 del bump, `specs/spec-installer-wizard.md`, `docs/BACKLOG.md` §8, `docs/WORKFLOW.md` §2.
+
+| subagents | criteria | skills | tools | resources | conventions |
+| --- | --- | --- | --- | --- | --- |
+| `docs-writer`, `git-workflow-master`, `minimal-change-engineer`, `code-reviewer` | 11 alineados; WORKFLOW movido; sin tag/Release/ADR | `documentation-and-adrs`, `git-workflow-and-versioning`, `code-review-and-quality` | `read`, `grep`, `shell`, `write`/`edit` | `git show --stat 9b29a4c`; spec del wizard; BACKLOG §8; ADR-005/014/017 | Sin ADR/deploy, commit ≤72 + trailer |
 
 ## 5. Checkpoints
 
-| Checkpoint | Tras | Gates (nombres reales del Justfile) | Criterio de paso |
+| Checkpoint | Tras | Gates (nombres reales del Justfile) | Evidencia de paso |
 | --- | --- | --- | --- |
-| **A** | T1 | `just rust-test-filter int_ui_screen_ownership` · `just rust-test-filter int_progress_spec` · `just rust-ci` | Dueño único probado; `wc -l ui_ratatui.rs ≤ 500` o extracción; revisión de `code-reviewer` |
-| **B** | T3 | `just rust-test-filter int_ui_layout` · `just rust-test-filter int_progress_spec` · `just rust-ci` | Posiciones ETA/zonas correctas a los 4 tamaños; Cancelar presente; umbral de líneas |
-| **C** | T6 | `just --list` · ejecutar la receta nueva · `just md-lint` si aplica | 7,55 % global reproducido; excluidores declarados; sin compactar. Independiente de A/B |
-| **D** | T7 | `just rust-lock-refresh` · `just payload-lock` · `just payload-lock-check` · `just third-party` · `just rust-ci` · `just quality` · `just md-lint` · `just ci` completo | 11 ficheros en `0.1.0-beta.4`; demo documentada; sin tag nuevo; **sin deploy** |
+| **CP1** | T1 | `just rust-test-filter timeout_gate` · `just rust-test-filter exit_code_table_is_pinned_per_variant` · `just rust-ci` | Código 46, 16 filas, `e2e_ui.rs` `40..=46`, stderr vivo; revisión de `code-reviewer` |
+| **CP2** | T2 (+T4 si acabó) | `just rust-test-filter cancel_compartido` · `just rust-test-filter int_ui_screen_ownership` · `just rust-ci` · `just python-test-file model_store` | Un solo token, 7 `is_cancelled()`, frame ≤200 ms; caché reanudable si T4 terminó |
+| **CP3** | T3 | `just rust-test-filter cancel` · `just rust-lock-refresh` · `just third-party` · `just rust-ci` | `ps` sin `uv`, grupo <250 ms, deps directas, exit 41 |
+| **CP4** | T4 | `just python-test-file model_store` · `just python-test-file embedder_gate` · `just quality` | Reanudación en `.cache/`, sin `*.incomplete`, sin `%` de bytes |
+| **CP5** | T5 | `just rust-test-filter rollback_tiempo` · `just rust-test-filter int_rollback_integrity` · `just rust-ci` | `verify()` intacto, `elapsed_ms`, mediana publicada, mensaje visible |
+| **CP6** | T6 | 4 filtros (`timeout_gate`, `cancel_compartido`, `cancel`, `rollback_tiempo`) · `just rust-ci` · `just quality` | Un panel, demo sin red, métricas registradas, salvedad HF declarada |
+| **CP7** | T7 | `just rust-lock-refresh` · `just payload-lock` · `just payload-lock-check` · `just third-party` · `just rust-ci` · `just quality` · `just md-lint` · `just ci` | 11 ficheros en `0.1.0-beta.5`, WORKFLOW movido, BACKLOG/spec alineados, sin tag/Release/PyPI/ADR |
 
-Verificación de nombres: `rust-test-filter` (Justfile:374) es la receta Rust; **`test-file` (Justfile:507) es Python, no usarla aquí**. Confirmados: `rust-ci` (386), `quality` (575), `md-lint` (531), `ci` (592), `rust-lock-refresh` (329), `payload-lock` (332), `payload-lock-check` (336), `third-party` (536). La receta de densidad no existe hoy: su nombre se fija en T6 y se verifica con `just --list` antes de citarlo.
+`rust-test-filter` filtra por nombre de función: comprobar siempre `running N tests` con N ≥ 1. `test-file` es Python, **no** usarlo para Rust. `just ci` completo es local, nunca en GitHub Actions.
 
-Nota: `rust-test-filter` filtra por nombre de función; verificar siempre que ejecuta ≥1 test (`running N tests`); `just rust-ci` es el gate de suite completa.
-
-## 6. Riesgos
+## 6. Riesgos y salvedades
 
 | Riesgo | Impacto | Mitigación |
 | --- | --- | --- |
-| Handshake watcher↔selección deadlock-prone | Alto — F6 vuelve a bloquearse | Limpiar estado en todo exit y abort tipado; checkpoint A |
-| 6 fakes y 4 tests consagran contrato/orden actuales | Alto — regresión silenciosa | Seam que conserva `Ui::select`; RED primero en T1/T2 |
-| `--resume` y cola `HeadlessUi::for_install` roban el índice | Medio — embedder distinto | Aserciones de orden en `int_install_f4_f5.rs` / `int_embedder_menu.rs` |
-| `ui_ratatui.rs` a 494 líneas | Medio — gate de estilo | Extraer `ui_selection.rs` al pasar de 500; checkpoints A/B |
-| PTY flaky en fuseblk | Medio — gate rojo no reproducible | Degradar a `int_ui_screen_ownership` + demo manual y declarar salvedad; **no maquillar** |
-| `dialoguer` sigue en `Cargo.toml:22` | Bajo — dependencia aparentemente muerta | Queda para `input`/`input_secret`/`line_menu` (R1) |
-| H9 swap/device prompt con el mismo patrón | Medio — deuda futura | Declarar como deuda, fuera de esta fase |
-| **Borrado de los dos ficheros de tareas** | Medio — referencias rotas | Sobrescritura completa + `grep` de referencias entrantes; reportar sin modificar otros docs |
-| Locks desincronizados en el bump | Medio — CI rojo | `rust-lock-refresh` + `payload-lock` + `payload-lock-check` en checkpoint D |
+| `<5 s` de rollback no garantizado | Alto — promesa no verificable | Publicar mediana de 5 corridas en fuseblk, no prometer cota; CP5 |
+| Demo sin red HF | Medio — modelo real no ejercitado | Dobles de `CommandRunner` + salvedad declarada; CP6 |
+| Kill de grupo solo Unix | Medio — regresión Windows | `cfg(unix)` con `libc::kill(-pid, SIGKILL)`; Windows conserva `guard.kill()`; CP3 |
+| Dependencias directas autorizadas | Bajo — deriva de dependencias | `rust-lock-refresh` + `third-party`, no añadir otras (R1); CP3 |
+| Pasar token cambia firmas de `run_phases` | Medio — llamadores rotos | cambios solo en `cli/` (binary-private); tests RED en T2; CP2 |
+| Watcher sigue dibujando durante la cancelación | Alto — frame congelado | Estado cancelado + `continue`, medir 200 ms; shortcut documentado: no se reubica `rollback_install` dentro de `work()` en 6.10, si el frame no avanza se ajusta en 6.11 |
+| Detección tras cancelar | Medio — pérdida del estado instalado | Conservar `installed.rs:17-20` y `rollback.rs:173-178`, añadir solo el mensaje; no tocar `domain/menu.rs:109-110` ni crear `.codice-version` (D2/D9.1) |
+| Progreso HF sin `%` | Bajo — vaguedad en la barra | Decisión 2: queda para 6.11 |
+| Banners/k/j/📂/Change Embedder | Bajo — deuda arrastrada | Quedan para 6.11 salvo que bloqueen T6 |
+| Ctrl+C en TTY raw | Medio — dos caminos de cancelación | `signal-hook` en composition root, verificar ambos caminos; CP3 |
+| Sin ADR y sin deploy | Alto — ruptura de gobernanza | Enmienda + BACKLOG + WORKFLOW; sin tag, Release ni PyPI; CP7 |
+
+> Nota: la tabla usa tokens literales en inglés solo para identificadores del código; toda la prosa y todos los literales de interfaz están en español.
