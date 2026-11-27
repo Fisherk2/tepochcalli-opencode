@@ -1,9 +1,13 @@
 //! `install` flag parsing (T6) + F1→F2 execution (T7): gates, vault dir
 //! selection, offline pre-check and the hand-off to `run_phases` — plus the
 //! offline error mapping and the F6 degraded fallback.
+//!
+//! Umbral 501-700 justificado (CODE_STYLE): aquí vive el composition root,
+//! con el registro de SIGINT (D-009) y el punto único de rollback.
 
 use std::path::Path;
 
+use tepochcalli::adapters::std_proc::SigintGuard;
 use tepochcalli::adapters::{
     mirror_http_non_loopback, path_dirs, payload_asset_url, release_base_url, HeadlessUi,
     SysHostProbe, TtyUi, UreqHttpClient,
@@ -31,6 +35,28 @@ const INSTALL_SPEC: FlagSpec = FlagSpec {
     boolean: &["--non-interactive", "--skip-model", "--resume", "--offline"],
 };
 
+/// Registro de SIGINT (D-009): en modo raw ratatui desactiva ISIG, así que
+/// Ctrl+C no llega como señal; el guard traduce la señal al token compartido
+/// por UI, gates y watcher. Todas las salidas se traducen aquí a 41.
+pub(crate) fn run_install(
+    args: Vec<&str>,
+    stdout: &mut dyn std::io::Write,
+    stderr: &mut dyn std::io::Write,
+) -> u8 {
+    let cancel = CancelToken::new();
+    let sigint = SigintGuard::new(&cancel);
+    let code = run_install_inner(args, stdout, stderr, &cancel);
+    // El Drop del guard detiene y junta el hilo ANTES de devolver el código.
+    drop(sigint);
+    // shortcut: una señal en el último instante sale 41 aunque F8 terminara;
+    // el rollback de fases ya ocurrió dentro de `run_install_inner`.
+    if cancel.is_cancelled() {
+        WizardError::UserAborted.exit_code()
+    } else {
+        code
+    }
+}
+
 /// `install` flag parsing (T6) + F1→F2 execution (T7) + F3 merge (T8) +
 /// F4 `uv` bootstrap, F5 venv/`sync` (T9), F6 embedder menu (T11) and F7
 /// initial index (T12):
@@ -41,19 +67,17 @@ const INSTALL_SPEC: FlagSpec = FlagSpec {
 /// F4 installs the pinned `uv`, F5 syncs the venv, F6 picks
 /// the embedder (menu + gate + atomic config) and F7 indexes the vault
 /// (path 5 skips it: degraded install, no index).
-pub(crate) fn run_install(
+fn run_install_inner(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
+    cancel: &CancelToken,
 ) -> u8 {
     let flags = match parse_flags(&args, &INSTALL_SPEC, stdout, stderr) {
         Ok(Some(flags)) => flags,
         Ok(None) => return 0,
         Err(code) => return code,
     };
-    // Una sola señal de cancelación por corrida: la comparten la UI (Esc),
-    // el SIGINT (T3) y los gates. Se crea aquí, antes de cualquier pantalla.
-    let cancel = CancelToken::new();
     let non_interactive = flags.is_set("--non-interactive");
     let skip_model = flags.is_set("--skip-model");
     let resume = flags.is_set("--resume");
@@ -118,7 +142,7 @@ pub(crate) fn run_install(
         stdout,
         stderr,
         &snapshot,
-        &cancel,
+        cancel,
     )
 }
 

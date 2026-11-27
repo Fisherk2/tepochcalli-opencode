@@ -3,10 +3,14 @@
 //! Never `sh -c`: `program` is the executed binary itself. A caller that
 //! needs a shell passes it explicitly as `program` (e.g. `sh`, `-c`, …).
 
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdout, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 
 use crate::domain::error::stash_timeout_stderr;
 use crate::domain::{CancelToken, WizardError};
@@ -15,6 +19,49 @@ use crate::ports::{CommandOutput, CommandRunner};
 /// [`CommandRunner`] over [`std::process::Command`] (no shell wrapping).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StdCommandRunner;
+
+/// Guardiana de SIGINT instalada por el composition root: convierte la señal
+/// en `CancelToken::cancel()` en un hilo propio. Es el MISMO token que observa
+/// la UI y el watcher de procesos (D-009). `Drop` detiene y junta el hilo.
+#[must_use]
+pub struct SigintGuard {
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl SigintGuard {
+    /// Registra el handler; `None` si el sistema no permite instalarlo.
+    #[must_use]
+    pub fn new(cancel: &CancelToken) -> Option<Self> {
+        let mut signals =
+            signal_hook::iterator::Signals::new([signal_hook::consts::SIGINT]).ok()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&stop);
+        let thread_cancel = cancel.clone();
+        let handle = std::thread::spawn(move || loop {
+            for _ in signals.pending() {
+                thread_cancel.cancel();
+            }
+            if thread_stop.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        });
+        Some(Self {
+            stop,
+            handle: Some(handle),
+        })
+    }
+}
+
+impl Drop for SigintGuard {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
 
 /// Env del padre que un subproceso NO puede arrastrar por herencia (4b-B):
 /// fuera PYTHONPATH hostil, tokens de fondo, vars de CI... El allowlist
@@ -47,6 +94,10 @@ const ENV_KEEP_PREFIX: &[&str] = &["LC_", "XDG_"];
 fn build_command(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Command {
     let mut child = Command::new(program);
     child.args(args).current_dir(cwd).env_clear();
+    // D-009: el hijo es líder de grupo, así que matar al grupo alcanza también
+    // a uv/python y a cualquier descendiente que retenga los pipes.
+    #[cfg(unix)]
+    child.process_group(0);
     for (key, value) in std::env::vars_os() {
         let Some(key_str) = key.to_str() else {
             continue;
@@ -62,6 +113,25 @@ fn build_command(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)])
     }
     child.envs(env.iter().copied());
     child
+}
+
+/// Mata al hijo y a todos sus descendientes (D-009): un `kill` al hijo directo
+/// deja vivos los `uv`/`python` que heredaron los pipes y se vuelven huérfanos.
+#[cfg(unix)]
+fn kill_group(child: &Child) {
+    // `process_group(0)` (build_command) iguala el PGID al PID del hijo.
+    let pid = child.id() as libc::pid_t;
+    // SAFETY: `kill` no es memory-unsafe; `ESRCH` se ignora porque el watcher
+    // puede ganar la carrera con una salida natural del hijo.
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+    }
+}
+
+#[cfg(windows)]
+fn kill_group(child: &Child) {
+    // Windows no ofrece aquí el grupo: se conserva el kill del hijo directo.
+    let _ = child.kill();
 }
 
 impl CommandRunner for StdCommandRunner {
@@ -153,7 +223,7 @@ fn spawn_watcher(child: Arc<Mutex<Child>>, cancel: Option<CancelToken>) -> Recei
         std::thread::sleep(std::time::Duration::from_millis(50));
         if cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
             if let Ok(mut guard) = child.lock() {
-                let _ = guard.kill();
+                kill_group(&guard);
                 let _ = guard.wait();
             }
             let _ = status_tx.send(Verdict::Cancelled);
@@ -217,8 +287,8 @@ fn run_inner(
         }
         Err(_) => {
             // Plazo vencido: drena lo que el lector ya tiene ANTES del kill,
-            // para que el stderr del gate llegue al panel (T1). El kill de
-            // grupo es T3; aquí se mata solo el hijo directo.
+            // para que el stderr del gate llegue al panel (T1). Después mata
+            // al GRUPO (D-009): el drenaje no se reproduce ni se reordena.
             let (stdout, stderr) = text_rx
                 .recv_timeout(std::time::Duration::from_millis(200))
                 .unwrap_or_default();
@@ -229,7 +299,7 @@ fn run_inner(
             };
             stash_timeout_stderr(timed_out.stderr.clone());
             if let Ok(mut guard) = child.lock() {
-                let _ = guard.kill();
+                kill_group(&guard);
                 let _ = guard.wait();
             }
             Err(WizardError::Timeout)
