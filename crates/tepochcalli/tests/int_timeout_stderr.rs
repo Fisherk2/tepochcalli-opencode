@@ -48,7 +48,7 @@ fn int_timeout_stderr_un_gate_que_cuelga_no_pierde_su_stderr() {
 #[cfg(unix)]
 #[test]
 fn int_timeout_stderr_el_portador_se_consume_una_sola_vez() {
-    take_timeout_stderr();
+    let _ = take_timeout_stderr();
     let cwd = tempfile::tempdir().expect("tempdir del cwd");
     let _ = StdCommandRunner.run_with_timeout(
         "sh",

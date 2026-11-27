@@ -7,7 +7,7 @@
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -72,7 +72,7 @@ fn wait_for_cache(vault: &Path) {
 fn e2e_resume_cancel_con_cache_devuelve_41_sin_restos() {
     let dir = tempfile::tempdir().expect("tempdir del vault");
     let (vault, payload) = fixture(dir.path());
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tepochcalli"))
+    let child = Command::new(env!("CARGO_BIN_EXE_tepochcalli"))
         .args([
             "install",
             "--non-interactive",
