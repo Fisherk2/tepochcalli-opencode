@@ -490,6 +490,40 @@ fn int_ui_screen_ownership_las_letras_k_y_j_son_texto_en_dialogos_de_entrada() {
     assert!(!cancel.is_cancelled(), "confirmar no cancela");
 }
 
+/// A-1: un `Notice` pendiente cuando llega la cancelación no puede quedar
+/// invisible mientras `TtyUi::panel` espera su Enter: el frame de
+/// compensación lo pinta y dice cómo continuar.
+#[test]
+fn int_ui_screen_ownership_cancel_con_aviso_pendiente_lo_dibuja_y_dice_como_seguir() {
+    use tepochcalli::adapters::ui_ratatui::render_cancel_notice_with_dialog;
+
+    let handle = Arc::new(DialogHandle::default());
+    let cancel = CancelToken::new();
+    handle.request(Dialog::Notice {
+        title: "install failed (F6)".to_string(),
+        body: "cause: gate timeout tras 900 s".to_string(),
+    });
+    cancel.cancel();
+
+    let mut terminal = Terminal::new(TestBackend::new(90, 8)).expect("backend en memoria");
+    terminal
+        .draw(|frame| render_cancel_notice_with_dialog(frame, handle.snapshot().as_ref()))
+        .expect("draw del aviso bajo cancelación");
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(
+        text.contains("install failed (F6)") && text.contains("cause: gate timeout tras 900 s"),
+        "el panel pendiente debe seguir visible en el frame:\n{text}"
+    );
+    assert!(
+        text.contains("Enter = continuar"),
+        "sin leyenda de ack la espera sería invisible:\n{text}"
+    );
+
+    // El watcher sigue alimentando el diálogo: Enter acusa recibo tipado.
+    assert!(handle.handle(DialogKey::Confirm, &cancel));
+    assert_eq!(handle.wait(), DialogOutcome::Noticed);
+}
+
 #[test]
 fn int_ui_screen_ownership_el_aviso_se_resuelve_con_enter_y_no_cancela() {
     let handle = Arc::new(DialogHandle::default());

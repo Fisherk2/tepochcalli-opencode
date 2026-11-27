@@ -19,11 +19,13 @@ use ratatui::Frame;
 
 use crate::domain::{CancelToken, MenuAction, MenuSpec, WizardError};
 use crate::ports::{
-    has_active_progress, set_active_dialog, set_active_progress, DialogHandle, MenuView, Progress,
-    ProgressSpec,
+    has_active_progress, set_active_dialog, set_active_progress, Dialog, DialogHandle, MenuView,
+    Progress, ProgressSpec,
 };
 
-use super::ui_selection::{bottom_areas, fit_header, help_line, render_contact, render_h5, zones};
+use super::ui_selection::{
+    bottom_areas, dialog_lines, fit_header, help_line, render_contact, render_h5, zones,
+};
 // Reexporta los nombres que ya ofrecía este módulo: el render del frame vive
 // en `ui_selection`, pero callers y tests siguen cruzando el mismo seam.
 pub use super::ui_selection::{
@@ -123,8 +125,32 @@ pub const CANCEL_NOTICE: &str =
 
 /// Frame de cancelación, puro sobre `Frame` (testeable con `TestBackend`).
 pub fn render_cancel_notice(frame: &mut Frame) {
+    render_cancel_notice_with_dialog(frame, None);
+}
+
+/// Con un aviso pendiente lo mantiene en pantalla y añade la leyenda de ack:
+/// `TtyUi::panel` está esperando un Enter que, sin este frame, sería invisible
+/// (A-1). El watcher sigue alimentando el diálogo con las teclas que recibe.
+pub fn render_cancel_notice_with_dialog(frame: &mut Frame, dialog: Option<&Dialog>) {
+    let mut lines =
+        vec![Line::from(CANCEL_NOTICE).style(Style::new().add_modifier(Modifier::BOLD))];
+    if let Some(dialog) = dialog {
+        match dialog {
+            Dialog::Notice { title, body } => {
+                lines.push(
+                    Line::from(title.clone()).style(Style::new().add_modifier(Modifier::BOLD)),
+                );
+                lines.push(Line::from(body.clone()));
+                lines.push(
+                    Line::from("Enter = continuar")
+                        .style(Style::new().add_modifier(Modifier::BOLD)),
+                );
+            }
+            other => lines.extend(dialog_lines(other)),
+        }
+    }
     frame.render_widget(
-        Paragraph::new(Line::from(CANCEL_NOTICE)).style(Style::new().add_modifier(Modifier::BOLD)),
+        Paragraph::new(Text::from(lines)).wrap(Wrap { trim: true }),
         frame.area(),
     );
 }
@@ -298,7 +324,7 @@ pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMu
                 if let Ok(mut terminal) = terminal.lock() {
                     let _ = terminal.draw(|frame| {
                         if cancel.is_cancelled() {
-                            render_cancel_notice(frame);
+                            render_cancel_notice_with_dialog(frame, view.as_ref());
                         } else {
                             render_stages_with_dialog(
                                 frame,

@@ -270,6 +270,19 @@ fn int_cancel_compartido_el_frame_de_compensacion_dice_la_verdad() {
     );
 }
 
+/// A-2: 40 columnas no caben 71 caracteres en una línea; sin `wrap` se pierde
+/// la instrucción de no cerrar la terminal justo cuando más importa.
+#[test]
+fn int_cancel_compartido_el_colofon_sigue_visible_a_40_columnas() {
+    let mut terminal = Terminal::new(TestBackend::new(40, 4)).expect("backend en memoria");
+    terminal.draw(render_cancel_notice).expect("draw del aviso");
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(
+        text.contains("no cierres la terminal"),
+        "el colofón se perdió a 40 columnas:\n{text}"
+    );
+}
+
 /// Servidor loopback que envía las cabeceras y luego un byte cada 100 ms:
 /// la lectura avanza, pero el body nunca termina dentro del plazo del test.
 fn slow_loopback() -> String {
