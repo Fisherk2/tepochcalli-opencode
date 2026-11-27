@@ -1,13 +1,16 @@
 //! F3..F8 with `--resume` skips (marker + artifacts, never a re-download):
 //! the sequential phase runner shared by every `install` invocation.
+//!
+//! Umbral 501-700 justificado (CODE_STYLE): 11 sondeos de cancelación, los
+//! dos adaptadores de puerto que comparten el token y el test Tier 1 de F5.
 
 use std::io::IsTerminal;
 use std::path::Path;
 use std::time::Duration;
 
 use tepochcalli::adapters::{
-    fetch_release_payload, mirror_http_non_loopback, payload_asset_url, release_base_url,
-    LocalPayload, ReleasePayload, StdCommandRunner, SysHostProbe, UreqHttpClient,
+    fetch_release_payload_cancellable, mirror_http_non_loopback, payload_asset_url,
+    release_base_url, LocalPayload, ReleasePayload, StdCommandRunner, SysHostProbe, UreqHttpClient,
 };
 use tepochcalli::application::{
     compensate_phase3, compensate_phase7,
@@ -17,7 +20,8 @@ use tepochcalli::application::{
 };
 use tepochcalli::domain::{CancelToken, Phase, VaultPath, WizardError};
 use tepochcalli::ports::{
-    advance_active_stage, set_active_progress, CommandOutput, CommandRunner, ProgressSpec, Ui,
+    advance_active_stage, set_active_progress, CommandOutput, CommandRunner, HttpClient,
+    ProgressSpec, Ui,
 };
 
 use super::install::{offline_map, run_f6_or_degraded};
@@ -108,6 +112,29 @@ impl CommandRunner for CancelAwareProc<'_> {
     ) -> Result<CommandOutput, WizardError> {
         self.inner
             .run_cancellable(program, args, cwd, env, timeout, self.cancel)
+    }
+}
+
+/// Lo mismo para el puerto HTTP: `run_phase4` pide `&dyn HttpClient` y llama
+/// a `download`; aquí se enruta a `download_cancellable` sin tocar
+/// `application::installer` ni la firma del puerto.
+struct CancelAwareHttp<'a> {
+    inner: &'a dyn HttpClient,
+    cancel: &'a CancelToken,
+}
+
+impl HttpClient for CancelAwareHttp<'_> {
+    fn get(&self, url: &str) -> Result<Vec<u8>, WizardError> {
+        self.inner.get(url)
+    }
+
+    fn download(&self, url: &str, dest: &Path, expected_sha256: &str) -> Result<(), WizardError> {
+        self.inner
+            .download_cancellable(url, dest, expected_sha256, self.cancel)
+    }
+
+    fn probe(&self, url: &str) -> Result<(), WizardError> {
+        self.inner.probe(url)
     }
 }
 
@@ -224,6 +251,12 @@ fn run_phases_stages(
     // needs it, the local one ignores it. L4-2: https_only salvo mirror
     // http autorizado (el guard del client deja pasar loopback siempre).
     let http = UreqHttpClient::with_https_only(!mirror_http);
+    // F4 recibe `&dyn HttpClient`: el adaptador comparte el token sin cambiar
+    // la firma pública de `run_phase4`.
+    let aware_http = CancelAwareHttp {
+        inner: &http,
+        cancel,
+    };
     // F3: merge the payload without overwrite (placeholders + intent).
     // Source priority: `--payload` (local tree, dev/tests) →
     // `--payload-url` + `--payload-sha256` (override, dev/tests) →
@@ -258,10 +291,14 @@ fn run_phases_stages(
             cancel,
             &mut || {
                 let online = match (&payload.url, &payload.sha) {
-                    (Some(url), Some(sha)) => Ok(Some(ReleasePayload::new(url, sha))),
-                    (None, None) if payload.dir.is_none() => fetch_release_payload(&http, VERSION)
-                        .map(Some)
-                        .map_err(|err| offline_map(flags.offline, err)),
+                    (Some(url), Some(sha)) => {
+                        Ok(Some(ReleasePayload::new(url, sha).with_cancel(cancel)))
+                    }
+                    (None, None) if payload.dir.is_none() => {
+                        fetch_release_payload_cancellable(&http, VERSION, cancel)
+                            .map(Some)
+                            .map_err(|err| offline_map(flags.offline, err))
+                    }
                     // `--payload` local tree: source lives in the F3 branch.
                     (None, None) => Ok(None),
                     // Unreachable: `run_install` rejects a half override.
@@ -348,7 +385,7 @@ fn run_phases_stages(
             &format!("Instalando F4 (uv) en {}", path.as_path().display()),
             cancel,
             &mut || {
-                f4 = run_phase4(&http, &proc, path.as_path()).map(|phase4| phase4.version);
+                f4 = run_phase4(&aware_http, &proc, path.as_path()).map(|phase4| phase4.version);
             },
         );
         if let Some(code) = cancelled(ui, path, Phase::F4, cancel) {

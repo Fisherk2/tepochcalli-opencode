@@ -7,15 +7,20 @@
 //! el test Tier 1 de `src/cli/install_phases.rs` y en el spinner puro de
 //! `ui_ratatui`. Espejo de `int_architecture.rs`: guard textual, sin processes.
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use common::helpers::buffer_text;
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use tepochcalli::adapters::ui_ratatui::{render_cancel_notice, CANCEL_NOTICE};
+use tepochcalli::adapters::UreqHttpClient;
 use tepochcalli::application::flow_contract::spawn_refresh_with_cancel;
 use tepochcalli::domain::{CancelToken, WizardError};
-use tepochcalli::ports::{CommandOutput, CommandRunner};
+use tepochcalli::ports::{CommandOutput, CommandRunner, HttpClient};
 
 mod common;
 
@@ -141,6 +146,49 @@ fn int_cancel_compartido_el_refresh_recibe_el_token() {
 }
 
 #[test]
+fn int_cancel_compartido_la_descarga_http_de_f3_y_f4_recibe_el_token() {
+    let phases = src("src/cli/install_phases.rs");
+    let payload = src("src/adapters/payload.rs");
+    let port = src("src/ports/net.rs");
+    let http = src("src/adapters/http.rs");
+
+    let f3 = between(
+        &phases,
+        "let mut f3:",
+        "advance_active_stage(); // hito 1/7",
+    );
+    assert!(
+        f3.contains("fetch_release_payload_cancellable(&http, VERSION, cancel)"),
+        "F3 adhiere el token al asset antes de descargarlo: {f3}"
+    );
+    assert!(
+        f3.contains("ReleasePayload::new(url, sha).with_cancel(cancel)"),
+        "el override --payload-url también comparte el token"
+    );
+    let f4 = between(
+        &phases,
+        "let skip_f4",
+        "advance_active_stage(); // hito 2/7",
+    );
+    assert!(
+        f4.contains("run_phase4(&aware_http,"),
+        "F4 descarga `uv` por el puerto con token compartido: {f4}"
+    );
+    assert!(
+        port.contains("fn download_cancellable("),
+        "el puerto HttpClient ofrece la variante cancelable"
+    );
+    assert!(
+        payload.contains("http.download_cancellable("),
+        "stage_and_merge sondea el token durante la descarga"
+    );
+    assert!(
+        http.contains("FetchError::Cancelled => WizardError::UserAborted"),
+        "cancelar la descarga es la salida tipada 41"
+    );
+}
+
+#[test]
 fn int_cancel_compartido_el_watcher_dibuja_la_cancelacion_antes_de_join() {
     const NOTICE: &str = "Cancelación registrada — aplicando compensación, no cierres la terminal";
     let ui = src("src/adapters/ui_ratatui.rs");
@@ -220,4 +268,72 @@ fn int_cancel_compartido_el_frame_de_compensacion_dice_la_verdad() {
         text.contains(CANCEL_NOTICE),
         "el frame visible es el aviso exacto:\n{text}"
     );
+}
+
+/// Servidor loopback que envía las cabeceras y luego un byte cada 100 ms:
+/// la lectura avanza, pero el body nunca termina dentro del plazo del test.
+fn slow_loopback() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind en loopback");
+    let url = format!("http://{}", listener.local_addr().expect("local_addr"));
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut request = [0u8; 2048];
+        let _ = stream.read(&mut request);
+        let headers = b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n";
+        stream.write_all(headers).expect("cabeceras");
+        for _ in 0..100 {
+            thread::sleep(Duration::from_millis(100));
+            if stream.write_all(b"x").is_err() {
+                break;
+            }
+        }
+    });
+    url
+}
+
+/// La ruta de F3/F4 bajo cancelación es la variante del puerto `HttpClient`.
+fn descarga_bajo_token(
+    http: &UreqHttpClient,
+    url: &str,
+    dest: &Path,
+    sha: &str,
+    cancel: &CancelToken,
+) -> Result<(), WizardError> {
+    http.download_cancellable(url, dest, sha, cancel)
+}
+
+#[test]
+fn int_cancel_compartido_descarga_http_lenta_devuelve_user_aborted_en_menos_de_5s() {
+    let url = slow_loopback();
+    let dir = tempfile::tempdir().expect("tempdir del asset");
+    let dest = dir.path().join("asset.tar.gz");
+    let cancel = CancelToken::new();
+    let worker_token = cancel.clone();
+    let worker_url = url.clone();
+    let dest_for_worker = dest.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = thread::spawn(move || {
+        let outcome = descarga_bajo_token(
+            &UreqHttpClient::new(),
+            &worker_url,
+            &dest_for_worker,
+            &"0".repeat(64),
+            &worker_token,
+        );
+        let _ = tx.send(outcome);
+    });
+    thread::sleep(Duration::from_millis(100));
+    cancel.cancel();
+    let started = Instant::now();
+    let outcome = rx
+        .recv_timeout(Duration::from_secs(8))
+        .expect("la descarga debe terminar, no aguardar el timeout de red");
+    let elapsed = started.elapsed();
+    worker.join().expect("hilo de descarga");
+    assert_eq!(outcome, Err(WizardError::UserAborted));
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "Esc debe abortar en <5 s, tardó {elapsed:?}"
+    );
+    assert!(!dest.exists(), "una descarga cancelada no deja fichero");
 }

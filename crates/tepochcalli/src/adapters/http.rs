@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::adapters::fetch::{fetch_verified, FetchError};
-use crate::domain::WizardError;
+use crate::domain::{CancelToken, WizardError};
 use crate::ports::HttpClient;
 
 /// GET timeout for every request (payloads, `uv` binary, HF estimates).
@@ -118,6 +118,7 @@ fn map_fetch_error(error: FetchError) -> WizardError {
         // Activo del servidor hostil, no del usuario: mismo código de asset.
         FetchError::TooLarge { .. } => WizardError::PayloadCorrupt,
         FetchError::Http(_) => WizardError::NetDownload,
+        FetchError::Cancelled => WizardError::UserAborted,
         FetchError::Io(e) => map_io_error(&e),
         // Unreachable on the download path (`--version` runs via the
         // `CommandRunner` port, never through `fetch`).
@@ -155,7 +156,21 @@ impl HttpClient for UreqHttpClient {
 
     fn download(&self, url: &str, dest: &Path, expected_sha256: &str) -> Result<(), WizardError> {
         self.transport_allowed(url)?;
-        fetch_verified(url, dest, expected_sha256).map_err(map_fetch_error)
+        fetch_verified(url, dest, expected_sha256, None).map_err(map_fetch_error)
+    }
+
+    fn download_cancellable(
+        &self,
+        url: &str,
+        dest: &Path,
+        expected_sha256: &str,
+        cancel: &CancelToken,
+    ) -> Result<(), WizardError> {
+        self.transport_allowed(url)?;
+        if cancel.is_cancelled() {
+            return Err(WizardError::UserAborted);
+        }
+        fetch_verified(url, dest, expected_sha256, Some(cancel)).map_err(map_fetch_error)
     }
 
     /// R-offline-1: solo importa «¿hay red?», así que un 4xx/5xx es `Ok`.

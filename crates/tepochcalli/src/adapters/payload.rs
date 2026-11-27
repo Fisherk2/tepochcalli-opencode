@@ -185,6 +185,8 @@ impl PayloadSource for LocalPayload {
 pub struct ReleasePayload {
     url: String,
     expected_sha256: String,
+    /// Token de la corrida (F3/H7): la descarga verificada lo sondea por chunk.
+    cancel: Option<CancelToken>,
 }
 
 impl ReleasePayload {
@@ -194,7 +196,16 @@ impl ReleasePayload {
         Self {
             url: url.to_string(),
             expected_sha256: expected_sha256.to_string(),
+            cancel: None,
         }
+    }
+
+    /// Asocia el token compartido sin cambiar la firma de `PayloadSource`
+    /// (ni la de `run_phase3`): solo afecta a la descarga de este asset.
+    #[must_use]
+    pub fn with_cancel(mut self, cancel: &CancelToken) -> Self {
+        self.cancel = Some(cancel.clone());
+        self
     }
 
     /// Release asset for an explicit version (one-version rule: callers pass
@@ -218,9 +229,25 @@ impl ReleasePayload {
         &self.url
     }
 
+    /// Descarga verificada con el token opcional de esta corrida: en F3 el
+    /// watcher debe poder abortar sin esperar el timeout de red (T2).
+    fn download_asset(
+        &self,
+        asset: &Path,
+        cancel: Option<&CancelToken>,
+    ) -> Result<(), WizardError> {
+        let http = UreqHttpClient::new();
+        match cancel {
+            Some(cancel) => {
+                http.download_cancellable(&self.url, asset, &self.expected_sha256, cancel)
+            }
+            None => http.download(&self.url, asset, &self.expected_sha256),
+        }
+    }
+
     fn stage_and_merge(&self, stage: &Path, dest: &Path) -> Result<MergeReport, WizardError> {
         let asset = stage.join("asset.tar.gz");
-        UreqHttpClient::new().download(&self.url, &asset, &self.expected_sha256)?;
+        self.download_asset(&asset, self.cancel.as_ref())?;
         let file = fs::File::open(&asset).map_err(|_| WizardError::PayloadCorrupt)?;
         let extract_outcome = extract_tar_gz(file, stage).map_err(|_| WizardError::PayloadCorrupt);
         // The asset file itself must not be merged into the vault.
@@ -241,7 +268,7 @@ impl ReleasePayload {
         cancel: Option<&CancelToken>,
     ) -> Result<(), WizardError> {
         let asset = stage.join("asset.tar.gz");
-        UreqHttpClient::new().download(&self.url, &asset, &self.expected_sha256)?;
+        self.download_asset(&asset, cancel.or(self.cancel.as_ref()))?;
         let file = fs::File::open(&asset).map_err(|_| WizardError::PayloadCorrupt)?;
         let extract_outcome = extract_tar_gz(file, stage).map_err(|_| WizardError::PayloadCorrupt);
         let _ = fs::remove_file(&asset);
@@ -319,6 +346,16 @@ pub fn fetch_release_payload(
     let base = release_base_url();
     let sidecar = http.get(&sidecar_url_for(&base, version))?;
     release_payload_from_sidecar(version, &sidecar)
+}
+
+/// Como `fetch_release_payload`, pero el asset resultante lleva el token
+/// compartido: `stage_and_merge` lo sondea mientras descarga (T2).
+pub fn fetch_release_payload_cancellable(
+    http: &dyn HttpClient,
+    version: &str,
+    cancel: &CancelToken,
+) -> Result<ReleasePayload, WizardError> {
+    Ok(fetch_release_payload(http, version)?.with_cancel(cancel))
 }
 
 /// URL del sidecar SHA-256 para la base de release `base` (L4-2): SIEMPRE

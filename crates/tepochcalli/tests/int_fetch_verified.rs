@@ -49,7 +49,13 @@ fn fetch_verified_writes_file_when_hash_matches() {
     )]);
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("uv.tar.gz");
-    fetch_verified(&format!("{url}/uv.tar.gz"), &dest, &sha256_hex(payload)).unwrap();
+    fetch_verified(
+        &format!("{url}/uv.tar.gz"),
+        &dest,
+        &sha256_hex(payload),
+        None,
+    )
+    .unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), payload);
 }
 
@@ -67,6 +73,7 @@ fn fetch_verified_rejects_mismatch_and_leaves_no_file() {
         &format!("{url}/uv.tar.gz"),
         &dest,
         &"00".repeat(32), // wrong hash, valid hex shape
+        None,
     )
     .unwrap_err();
     assert!(
@@ -102,7 +109,13 @@ fn fetch_verified_follows_bounded_redirect() {
     });
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("uv.tar.gz");
-    fetch_verified(&format!("http://{addr}/old"), &dest, &sha256_hex(payload)).unwrap();
+    fetch_verified(
+        &format!("http://{addr}/old"),
+        &dest,
+        &sha256_hex(payload),
+        None,
+    )
+    .unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), payload);
 }
 
@@ -143,7 +156,8 @@ fn fetch_verified_aborts_beyond_the_2gib_cap() {
     });
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("uv.tar.gz");
-    let err = fetch_verified(&format!("http://{addr}/big"), &dest, &"0".repeat(64)).unwrap_err();
+    let err =
+        fetch_verified(&format!("http://{addr}/big"), &dest, &"0".repeat(64), None).unwrap_err();
     assert!(matches!(err, FetchError::TooLarge { .. }), "{err:?}");
     assert!(!dest.exists(), "nada llega a disco tras el abort");
 }
