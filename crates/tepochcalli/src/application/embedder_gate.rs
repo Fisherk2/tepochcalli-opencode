@@ -99,12 +99,15 @@ pub fn take_gate_stage() -> bool {
 }
 
 /// Nombres de los snapshots de `models/` antes del gate (R-offline-2).
+/// `.cache/` se excluye: `purge_partials` la conserva para reanudar, así que
+/// compararla contra el snapshot la haría aparecer como resto (I-2).
 pub(super) fn models_snapshot(vault: &Path) -> BTreeSet<String> {
     std::fs::read_dir(vault.join(RUNTIME_DIR).join(MODELS_DIR))
         .map(|entries| {
             entries
                 .flatten()
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name != MODEL_CACHE_DIR)
                 .collect()
         })
         .unwrap_or_default()
