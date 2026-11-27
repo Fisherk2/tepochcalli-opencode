@@ -89,6 +89,9 @@ const ENV_KEEP_EXACT: &[&str] = &[
 ];
 const ENV_KEEP_PREFIX: &[&str] = &["LC_", "XDG_"];
 
+/// Plazo acotado para recoger los buffers una vez el kill cerró los pipes.
+const DRAIN_AFTER_KILL: Duration = Duration::from_secs(1);
+
 /// Aplica env_clear + allowlist del padre sobre `child` (los pares del
 /// caller los pone el caller después, ganando cualquier allowlist).
 fn build_command(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Command {
@@ -286,22 +289,20 @@ fn run_inner(
             Err(WizardError::UserAborted)
         }
         Err(_) => {
-            // Plazo vencido: drena lo que el lector ya tiene ANTES del kill,
-            // para que el stderr del gate llegue al panel (T1). Después mata
-            // al GRUPO (D-009): el drenaje no se reproduce ni se reordena.
-            let (stdout, stderr) = text_rx
-                .recv_timeout(std::time::Duration::from_millis(200))
-                .unwrap_or_default();
+            // Plazo vencido: matar al GRUPO (D-009) cierra los pipes y permite
+            // que el lector publique el stderr vivo del gate (I-1). Drenar
+            // ANTES del kill solo lee un canal aún abierto ⇒ stderr vacío.
+            if let Ok(mut guard) = child.lock() {
+                kill_group(&guard);
+                let _ = guard.wait();
+            }
+            let (stdout, stderr) = text_rx.recv_timeout(DRAIN_AFTER_KILL).unwrap_or_default();
             let timed_out = CommandOutput {
                 status: -1,
                 stdout,
                 stderr,
             };
             stash_timeout_stderr(timed_out.stderr.clone());
-            if let Ok(mut guard) = child.lock() {
-                kill_group(&guard);
-                let _ = guard.wait();
-            }
             Err(WizardError::Timeout)
         }
     }
