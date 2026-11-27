@@ -155,3 +155,72 @@ pub(crate) fn report_cancel(ui: &dyn Ui, command: &str) -> u8 {
     );
     WizardError::UserAborted.exit_code()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use tepochcalli::adapters::HeadlessUi;
+    use tepochcalli::domain::MenuAction;
+    use tepochcalli::ports::MenuView;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct CaptureUi {
+        panel: RefCell<(String, String)>,
+        inner: HeadlessUi,
+    }
+
+    impl Ui for CaptureUi {
+        fn select(
+            &self,
+            prompt: &str,
+            options: &[&str],
+            default_index: usize,
+        ) -> Result<usize, WizardError> {
+            self.inner.select(prompt, options, default_index)
+        }
+
+        fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
+            self.inner.input(prompt, default)
+        }
+
+        fn input_secret(&self, prompt: &str) -> Result<String, WizardError> {
+            self.inner.input_secret(prompt)
+        }
+
+        fn panel(&self, title: &str, body: &str) {
+            *self.panel.borrow_mut() = (title.to_string(), body.to_string());
+        }
+
+        fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
+            self.inner.menu(view)
+        }
+    }
+
+    /// M-1: el token del gate llega en el stderr del hijo y no está en el
+    /// vault, así que no aparece en `secrets_from_vault`. Ni panel ni log
+    /// pueden publicarlo.
+    #[test]
+    fn report_no_filtra_un_token_hf_del_gate_ni_en_panel_ni_en_log() {
+        let dir = tempfile::tempdir().expect("tempdir del state dir");
+        let log = dir.path().join("install.log");
+        let token = "hf_aBcDeF1234567890XyZ";
+        let body = format!("cause: gate {token}: gate timeout tras 900 s\n");
+        let ui = CaptureUi::default();
+        assert_eq!(report(&ui, "install failed (F6)", body, &[], &log, 46), 46);
+
+        let (_, panel) = ui.panel.borrow().clone();
+        assert!(
+            !panel.contains(token),
+            "token filtrado en el panel: {panel}"
+        );
+        let written = std::fs::read_to_string(&log).expect("log escrito");
+        assert!(
+            !written.contains(token),
+            "token filtrado en el log: {written}"
+        );
+        assert!(panel.contains("[redacted]"), "{panel}");
+    }
+}

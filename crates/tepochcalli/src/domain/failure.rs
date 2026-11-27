@@ -25,6 +25,31 @@ pub fn redact(text: &str, secrets: &[&str]) -> String {
         }
         out = out.replace(secret, REDACTED);
     }
+    redact_hf_tokens(&out)
+}
+
+/// Los tokens HF que el gate devuelve en su stderr no están en el vault (el
+/// wizard solo los inyecta en el env del hijo), así que `secrets` no los
+/// conoce: se tapan por patrón para que no lleguen a panel ni a log (M-1).
+/// `hf_xet` y otros nombres cortos de biblioteca no son secretos: el mínimo
+/// distingue el token real (~34 caracteres) del prefijo informativo.
+const HF_TOKEN_MIN_LEN: usize = 16;
+
+fn redact_hf_tokens(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("hf_") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 3..];
+        let len = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        if len < HF_TOKEN_MIN_LEN {
+            out.push_str("hf_");
+            continue;
+        }
+        out.push_str(REDACTED);
+        rest = &rest[len..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -180,6 +205,27 @@ mod tests {
         let out = redact(&path, &[SECRET]);
         assert!(!out.contains(SECRET), "path leaked: {out}");
         assert_eq!(out, "/tmp/state/[redacted]/install.log");
+    }
+
+    /// M-1: el `HF_TOKEN` se inyecta en el hijo del gate, no se lee del vault:
+    /// `redact` debe cubrirlo por patrón aunque `secrets` esté vacío.
+    #[test]
+    fn redact_scrubs_an_unknown_hf_token_from_a_gate_stderr() {
+        let token = "hf_aBcDeF1234567890XyZ";
+        let body = failure_body(
+            &format!("hf_xet: auth failed with {token}"),
+            Some(Phase::F6),
+            WizardError::Timeout,
+            Path::new("/tmp/state/install.log"),
+            &[],
+        );
+        assert!(!body.contains(token), "token del gate filtrado: {body}");
+        assert!(body.contains("[redacted]"), "{body}");
+        assert!(body.contains("gate timeout tras 900 s"), "{body}");
+        assert!(
+            body.contains("hf_xet: auth failed"),
+            "un prefijo corto es diagnóstico, no un secreto: {body}"
+        );
     }
 
     #[test]
