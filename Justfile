@@ -473,23 +473,23 @@ pypi-publish-beta version="0.1.0-beta.5": rust-wheel-verify
     probe() {
         local latest urls
         latest="$(curl -fsS https://pypi.org/pypi/tepochcalli/json | jq -r '.info.version' 2>/dev/null || true)"
-        echo "última versión publicada: ${latest:-desconocida}"
+        echo "última versión publicada: ${latest:-desconocida}" >&2
         urls="$(curl -fsS -H 'Cache-Control: no-cache' \
             "https://pypi.org/pypi/tepochcalli/${pep440}/json?cb=$(date +%s)" \
             | jq -r '.urls | length' 2>/dev/null || true)"
         echo "${urls:-0}"
     }
     found=0
-    for attempt in {1..8}; do
+    for attempt in {1..6}; do
         n="$(probe)"
         if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )); then found="$n"; break; fi
-        echo "intento ${attempt}/8: sin rastro de ${pep440}; 15 s" >&2; sleep 15
+        echo "intento ${attempt}/6: sin rastro de ${pep440}; 15 s" >&2; sleep 15
     done
     if (( found == 0 )); then
-        for attempt in {1..8}; do
+        for attempt in {1..4}; do
             n="$(probe)"
             if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )); then found="$n"; break; fi
-            echo "intento ${attempt}/8 (2ª fase): sin rastro; 30 s" >&2; sleep 30
+            echo "intento ${attempt}/4 (2ª fase): sin rastro; 30 s" >&2; sleep 30
         done
     fi
     status=0
@@ -497,7 +497,7 @@ pypi-publish-beta version="0.1.0-beta.5": rust-wheel-verify
         echo "CONFIRMADO: ${pep440} con ${found} fichero(s)"
         echo "URL: https://pypi.org/project/tepochcalli/${pep440}/"
     else
-        echo "NO CONFIRMADO tras ~6 min: no hay SLA; la CDN puede tardar ~15 min." >&2
+        echo "NO CONFIRMADO tras ~3,5 min: no hay SLA; la CDN puede tardar ~15 min." >&2
         printf 'Reintento: curl -fsS -H "Cache-Control: no-cache" https://pypi.org/pypi/tepochcalli/%s/json | jq ".urls | length"\n' "$pep440" >&2
         status=1
     fi
