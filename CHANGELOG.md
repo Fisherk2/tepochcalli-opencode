@@ -26,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Wizard: rollback paralelo y visible.** Reutiliza la primitiva de `desinstall`, registra
   `install: rollback elapsed_ms=<N>` y muestra «instalación revertida tras cancelar — inspecciona
   `<vault>`»; la detección y la semántica de compensación no cambian.
+- **Wizard: causa real del gate vencido.** El stderr se drena después de `kill_group`+`wait()`, de
+  modo que el panel muestra la causa y no el genérico `cause: : gate timeout…`.
+- **Wizard: restos y abortos falsos al cancelar.** `.cache/` no cuenta como resto en `verify()`
+  (resume+cancel ⇒ 41 sin `leftovers`) y un SIGINT durante el rollback ya no convierte un timeout
+  46 en aborto 41: el motivo se captura antes.
+- **Wizard: token HF fuera del panel y del log.** `redact()` cubre el patrón `hf_…` con mínimo 16
+  caracteres para no borrar `hf_xet`; el token del gate deja de filtrarse.
+- **Wizard: aviso de cancelación legible y operable.** El `Notice` dice «Enter = continuar» y lleva
+  `.wrap(Wrap { trim: true })`, legible a 40 columnas; errores de compensación con clave propia y
+  comentarios del frame corregidos.
 
 ### Changed (beta.5)
 
