@@ -15,6 +15,8 @@ use tepochcalli::adapters::ui_ratatui::render_menu;
 use tepochcalli::domain::{menu_spec, InstalledState};
 use tepochcalli::ports::MenuView;
 
+const VAULT: &str = "/tmp/tepochcalli-vault";
+
 fn draw(state: InstalledState, width: u16, height: u16) -> Buffer {
     draw_view(
         state,
@@ -40,6 +42,7 @@ fn draw_view(
         wizard,
         installed,
         embedder,
+        vault: VAULT,
     };
     let mut terminal =
         Terminal::new(TestBackend::new(width, height)).expect("in-memory test backend");
@@ -81,14 +84,33 @@ fn header_shows_the_resolved_versions_and_embedder_never_a_placeholder() {
         "sin configurar",
     ));
     assert!(
-        absent.contains(
-            "Tepochcalli 0.1.0 · directorio listo para instalar · embedder: sin configurar"
-        ),
-        "absent runtime announces a ready directory, never a dash:\n{absent}"
+        absent.contains("Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar"),
+        "absent runtime is named honestly in the header, never a dash:\n{absent}"
+    );
+    assert_eq!(
+        absent.lines().next().unwrap_or_default().trim_end(),
+        "Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar",
+        "the ready notice must not be duplicated in the header:\n{absent}"
     );
     assert!(
         !absent.contains("instalada: —"),
-        "the dash is gone once the header has the ready notice:\n{absent}"
+        "the dash is gone once the header says `sin instalar`:\n{absent}"
+    );
+}
+
+#[test]
+fn bottom_strip_shows_the_resolved_vault_with_a_folder_icon() {
+    // A1: the caller-resolved path reaches the render and is painted on its
+    // own row below the H5; it is not inferred from the menu state.
+    let text = buffer_text(&draw(InstalledState::NotInstalled, 80, 24));
+    assert!(
+        text.contains("📂") && text.contains(VAULT),
+        "the resolved vault must appear in the bottom strip:\n{text}"
+    );
+    assert_eq!(
+        text.matches(VAULT).count(),
+        1,
+        "the path is painted once, not repeated in the header:\n{text}"
     );
 }
 

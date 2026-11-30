@@ -388,7 +388,7 @@ fn int_ui_screen_ownership_clear_del_watcher_despierta_al_esperador_y_no_cancela
 }
 
 #[test]
-fn int_ui_screen_ownership_las_letras_k_y_j_son_texto_en_dialogos_de_entrada() {
+fn int_ui_screen_ownership_las_letras_k_y_j_son_texto_tambien_en_selecciones() {
     let input = Dialog::Input {
         prompt: "HF id".to_string(),
         value: String::new(),
@@ -412,13 +412,13 @@ fn int_ui_screen_ownership_las_letras_k_y_j_son_texto_en_dialogos_de_entrada() {
     );
     assert_eq!(
         ui_ratatui::dialog_key(KeyCode::Char('k'), KeyModifiers::NONE, Some(&select)),
-        Some(DialogKey::Previous),
-        "k navega en una selección"
+        Some(DialogKey::Char('k')),
+        "k no navega ni en una selección: cae en texto"
     );
     assert_eq!(
         ui_ratatui::dialog_key(KeyCode::Char('j'), KeyModifiers::NONE, Some(&select)),
-        Some(DialogKey::Next),
-        "j navega en una selección"
+        Some(DialogKey::Char('j')),
+        "j no navega ni en una selección: cae en texto"
     );
 
     // La navegación con flechas y Tab sigue disponible también en texto.

@@ -24,6 +24,8 @@ pub struct HomeView {
     pub installed: Option<String>,
     /// External API, local model in `.tepochcalli/models/`, or neither.
     pub embedder: EmbedderPresence,
+    /// Vault target the menu acts on, resolved before any write.
+    pub vault: String,
 }
 
 impl HomeView {
@@ -36,6 +38,7 @@ impl HomeView {
             wizard: &self.wizard,
             installed: self.installed.as_deref(),
             embedder: embedder_label(self.embedder),
+            vault: &self.vault,
         }
     }
 }
@@ -62,6 +65,7 @@ pub fn home_view(vault: &Path) -> HomeView {
         wizard,
         installed,
         embedder,
+        vault: vault.to_string_lossy().into_owned(),
     }
 }
 

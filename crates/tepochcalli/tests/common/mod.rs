@@ -538,6 +538,7 @@ pub fn menu_view(spec: &MenuSpec) -> MenuView<'_> {
         wizard: "0.2.0",
         installed: Some("0.1.0"),
         embedder: "sin configurar",
+        vault: "/vault",
     }
 }
 

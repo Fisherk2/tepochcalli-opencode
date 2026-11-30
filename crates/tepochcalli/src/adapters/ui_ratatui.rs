@@ -46,7 +46,8 @@ pub fn choose(spec: &MenuSpec, index: usize) -> Result<MenuAction, WizardError> 
 /// resolved in `view` (this function never touches the disk).
 pub fn render_menu(frame: &mut Frame, view: &MenuView<'_>, selected: usize) {
     let spec = view.spec;
-    let [top, center, bottom] = zones(frame.area(), 1, 7);
+    // Una fila más abajo: la ruta resuelta se pinta sola, sin quitar filas al H5.
+    let [top, center, bottom] = zones(frame.area(), 1, 8);
 
     let header = Paragraph::new(Line::from(fit_header(
         &super::ui::header_line(view),
@@ -73,6 +74,12 @@ pub fn render_menu(frame: &mut Frame, view: &MenuView<'_>, selected: usize) {
         frame.render_widget(paragraph, notice_area);
     }
 
+    let [vault_area, bottom] =
+        Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(bottom);
+    frame.render_widget(
+        Paragraph::new(Line::from(format!("📂 {}", view.vault))).wrap(Wrap { trim: true }),
+        vault_area,
+    );
     let (rows_area, contact_area) = bottom_areas(bottom);
     let labels: Vec<&str> = spec
         .buttons
@@ -404,10 +411,10 @@ pub fn run_menu(view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
             .map_err(|_| WizardError::UserAborted)?;
         if let Event::Key(key) = event::read().map_err(|_| WizardError::UserAborted)? {
             match key.code {
-                KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => {
+                KeyCode::Up | KeyCode::BackTab => {
                     selected = step(spec, selected, false);
                 }
-                KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => {
+                KeyCode::Down | KeyCode::Tab => {
                     selected = step(spec, selected, true);
                 }
                 KeyCode::Enter => {

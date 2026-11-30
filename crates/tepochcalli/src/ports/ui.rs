@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use crate::domain::{CancelToken, MenuAction, MenuSpec, WizardError};
 
-/// Everything the H5 menu renders, resolved by the caller: the pure spec plus
-/// the three facts the header shows. `embedder` arrives as a ready label —
-/// this port never reads the vault.
+/// Everything the H5 menu renders, resolved by the caller: the pure spec, the
+/// header facts and the target vault path (painted once, in the bottom strip).
+/// `embedder` arrives as a ready label — this port never reads the vault.
 #[derive(Debug, Clone, Copy)]
 pub struct MenuView<'a> {
     /// Buttons and state message (pure domain matrix).
@@ -22,6 +22,8 @@ pub struct MenuView<'a> {
     pub installed: Option<&'a str>,
     /// Embedder state, already worded (`externo (API key)`/…).
     pub embedder: &'a str,
+    /// Resolved vault path, already rendered as text by the caller.
+    pub vault: &'a str,
 }
 
 /// Etapas declaradas por el llamador para una operación con progreso real.
@@ -102,9 +104,9 @@ pub fn has_active_progress() -> bool {
 /// el puerto no depende de la librería de terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogKey {
-    /// Fila anterior (↑ / k / BackTab).
+    /// Fila anterior (↑ / BackTab).
     Previous,
-    /// Fila siguiente (↓ / j / Tab).
+    /// Fila siguiente (↓ / Tab).
     Next,
     /// Confirmar fila o texto (Enter).
     Confirm,

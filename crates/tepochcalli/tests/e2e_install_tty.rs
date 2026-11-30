@@ -10,8 +10,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// Texto del banner que el frame full-screen dibuja (domain/menu.rs `READY_NOTICE`).
-const SCREEN_MARKER: &str = "directorio listo para instalar";
+/// Texto del franja inferior que el frame full-screen dibuja: la ruta resuelta.
+const SCREEN_MARKER: &str = "📂";
 
 /// Corre el menú bajo `script(1)`: la tecla de salida se envía cuando el frame
 /// aparece, no tras un sleep. Sin frame, se mata el hijo y falla — nunca queda
@@ -84,8 +84,9 @@ fn tty_menu_renders_full_screen_under_a_real_pty() {
     let (status, output) = run_menu_in_pty(vault.path());
 
     assert!(
-        output.contains(SCREEN_MARKER),
-        "el frame full-screen debe dibujarse con TTY; salida: {output:?}"
+        output.contains(SCREEN_MARKER)
+            && output.contains(vault.path().to_str().expect("utf8 vault")),
+        "el frame full-screen debe dibujar la ruta resuelta con 📂; salida: {output:?}"
     );
     assert!(
         output.contains("\u{1b}[?1049h"),

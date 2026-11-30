@@ -65,6 +65,7 @@ fn draw_menu(width: u16, height: u16, selected: usize) -> Buffer {
         wizard: "0.1.0",
         installed: Some("0.1.0"),
         embedder: "local (.tepochcalli/models/)",
+        vault: "/vault",
     };
     let mut terminal =
         Terminal::new(TestBackend::new(width, height)).expect("in-memory test backend");
@@ -235,12 +236,16 @@ fn int_ui_layout_la_leyenda_de_teclas_aparece_en_menu_y_dialogos() {
         (80, 24, buffer_text(&draw_dialog(80, 24, &notice))),
     ] {
         assert!(
-            text.contains("↑/↓/k/j/Tab = mover"),
+            text.contains("↑/↓/Tab = mover"),
             "sin leyenda de movimiento a {width}x{height}:\n{text}"
         );
         assert!(
             text.contains("Enter = elegir"),
             "sin leyenda de confirmación a {width}x{height}:\n{text}"
+        );
+        assert!(
+            !text.contains("k/j"),
+            "k/j ya no son navegación: {width}x{height}:\n{text}"
         );
     }
 }

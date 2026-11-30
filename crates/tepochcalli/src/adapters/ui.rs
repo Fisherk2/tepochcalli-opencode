@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::io::IsTerminal;
 use std::sync::Arc;
 
-use crate::domain::{menu_spec, CancelToken, InstalledState, MenuAction, WizardError};
+use crate::domain::{CancelToken, MenuAction, WizardError};
 use crate::ports::{
     active_dialog, has_active_progress, Dialog, DialogHandle, DialogOutcome, MenuView, Progress,
     ProgressSpec, Ui,
@@ -195,14 +195,11 @@ struct LineMenuPlan {
 /// Header line shared by the full-screen menu and the line fallback.
 #[must_use]
 pub fn header_line(view: &MenuView<'_>) -> String {
-    // `READY_NOTICE` es privado en `domain`: se reutiliza vía `menu_spec`, sin
-    // duplicar el literal ni tocar la máquina de estados.
+    // El estado "listo para instalar" ya vive en el centro; el header solo
+    // nombra lo que es cierto de la instalación, sin repetir el aviso.
     let installed = match view.installed {
         Some(version) => format!("instalada: {version}"),
-        None => menu_spec(InstalledState::NotInstalled)
-            .notice
-            .unwrap_or_default()
-            .to_string(),
+        None => "sin instalar".to_string(),
     };
     format!(
         "Tepochcalli {} · {installed} · embedder: {}",
@@ -368,6 +365,7 @@ mod tests {
             wizard: "0.1.0",
             installed: Some("0.1.0"),
             embedder: "sin configurar",
+            vault: "/vault",
         }
     }
 
@@ -442,13 +440,13 @@ mod tests {
             wizard: "0.1.0",
             installed: None,
             embedder: "sin configurar",
+            vault: "/vault",
         };
         let plan = line_menu_plan(&absent).expect("Install keeps the menu alive");
         assert!(
-            plan.body.starts_with(
-                "Tepochcalli 0.1.0 · directorio listo para instalar · embedder: sin configurar"
-            ),
-            "no installed version means ready, never a dash:\n{}",
+            plan.body
+                .starts_with("Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar"),
+            "no installed version is named honestly, never a dash:\n{}",
             plan.body
         );
     }

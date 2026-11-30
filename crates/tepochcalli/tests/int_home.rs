@@ -166,6 +166,11 @@ fn home_view_carries_the_real_versions_and_the_embedder_state() {
     assert_eq!(view.installed.as_deref(), Some("0.1.0"));
     assert_eq!(view.wizard, wizard_version());
     assert_eq!(view.embedder, EmbedderPresence::LocalModel);
+    assert_eq!(
+        view.vault,
+        dir.path().to_string_lossy(),
+        "the menu must carry the resolved vault, not an inferred notice"
+    );
     assert!(
         view.spec
             .buttons
