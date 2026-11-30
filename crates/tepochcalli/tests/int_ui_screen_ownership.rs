@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +16,8 @@ use ratatui::buffer::Buffer;
 use ratatui::Terminal;
 
 use tepochcalli::adapters::{ui_ratatui, TtyUi};
-use tepochcalli::domain::CancelToken;
+use tepochcalli::domain::failure::failure_body;
+use tepochcalli::domain::{CancelToken, Phase, WizardError};
 use tepochcalli::ports::{
     advance_active_stage, has_active_dialog, has_active_progress, set_active_dialog,
     set_active_progress, Dialog, DialogHandle, DialogKey, DialogOutcome, Progress, ProgressSpec,
@@ -490,38 +492,66 @@ fn int_ui_screen_ownership_las_letras_k_y_j_son_texto_tambien_en_selecciones() {
     assert!(!cancel.is_cancelled(), "confirmar no cancela");
 }
 
-/// A-1: un `Notice` pendiente cuando llega la cancelación no puede quedar
-/// invisible mientras `TtyUi::panel` espera su Enter: el frame de
-/// compensación lo pinta y dice cómo continuar.
+/// B2: un `Notice` pendiente cuando llega la cancelación no puede quedar
+/// invisible mientras `TtyUi::panel` espera: el frame de compensación pinta
+/// cada línea del cuerpo en su fila, borra la pantalla anterior y `Cancel`
+/// despierta al esperador con `Aborted` (así arranca la compensación).
 #[test]
-fn int_ui_screen_ownership_cancel_con_aviso_pendiente_lo_dibuja_y_dice_como_seguir() {
+fn int_ui_screen_ownership_cancel_con_aviso_multilinea_lo_dibuja_y_aborta() {
     use tepochcalli::adapters::ui_ratatui::render_cancel_notice_with_dialog;
 
+    let body = failure_body(
+        "install: phase F6 failed",
+        Some(Phase::F6),
+        WizardError::UserAborted,
+        Path::new("/tmp/failure.log"),
+        &[],
+    );
     let handle = Arc::new(DialogHandle::default());
     let cancel = CancelToken::new();
     handle.request(Dialog::Notice {
         title: "install failed (F6)".to_string(),
-        body: "cause: gate timeout tras 900 s".to_string(),
+        body: body.clone(),
     });
     cancel.cancel();
 
-    let mut terminal = Terminal::new(TestBackend::new(90, 8)).expect("backend en memoria");
+    let mut terminal = Terminal::new(TestBackend::new(90, 12)).expect("backend en memoria");
+    // Dibuja primero la pantalla de hitos: sus filas H5 no deben sobrevivir.
+    terminal
+        .draw(|frame| {
+            let spec = stage_spec();
+            let progress = Progress::new(spec.steps);
+            ui_ratatui::render_stages(frame, &spec, &progress, Duration::ZERO, 0);
+        })
+        .expect("draw de la pantalla de hitos");
+    let before = buffer_text(terminal.backend().buffer());
+    assert!(
+        before.contains("Install") && before.contains("Exit"),
+        "{before}"
+    );
     terminal
         .draw(|frame| render_cancel_notice_with_dialog(frame, handle.snapshot().as_ref()))
         .expect("draw del aviso bajo cancelación");
     let text = buffer_text(terminal.backend().buffer());
-    assert!(
-        text.contains("install failed (F6)") && text.contains("cause: gate timeout tras 900 s"),
-        "el panel pendiente debe seguir visible en el frame:\n{text}"
-    );
+    for line in body.lines() {
+        assert!(
+            text.lines().any(|row| row.trim() == line.trim()),
+            "cada línea del cuerpo debe ocupar su fila, falta {line:?}:\n{text}"
+        );
+    }
     assert!(
         text.contains("Enter = continuar"),
         "sin leyenda de ack la espera sería invisible:\n{text}"
     );
+    assert!(
+        !text.contains("Install") && !text.contains("Exit"),
+        "el aviso debe limpiar el frame anterior (Clear):\n{text}"
+    );
 
-    // El watcher sigue alimentando el diálogo: Enter acusa recibo tipado.
-    assert!(handle.handle(DialogKey::Confirm, &cancel));
-    assert_eq!(handle.wait(), DialogOutcome::Noticed);
+    // Esc/SIGINT ya no dejan el panel esperando un Enter: Cancel lo resuelve.
+    assert!(handle.handle(DialogKey::Cancel, &cancel));
+    assert_eq!(handle.wait(), DialogOutcome::Aborted);
+    assert!(cancel.is_cancelled());
 }
 
 #[test]

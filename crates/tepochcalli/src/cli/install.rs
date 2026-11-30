@@ -9,7 +9,7 @@ use std::path::Path;
 
 use tepochcalli::adapters::std_proc::SigintGuard;
 use tepochcalli::adapters::{
-    mirror_http_non_loopback, path_dirs, payload_asset_url, release_base_url, HeadlessUi,
+    mirror_http_non_loopback, path_dirs, release_base_url, sidecar_url_for, HeadlessUi,
     SysHostProbe, TtyUi, UreqHttpClient,
 };
 use tepochcalli::application::{
@@ -21,7 +21,7 @@ use tepochcalli::application::{
 };
 use tepochcalli::domain::error::take_timeout_stderr;
 use tepochcalli::domain::{CancelToken, EmbedderChoice, Phase, VaultPath, WizardError};
-use tepochcalli::ports::{HttpClient, Ui};
+use tepochcalli::ports::Ui;
 use tepochcalli::EMBEDDER_PATHS;
 
 use super::flags::{parse_flags, tty_ok, FlagSpec};
@@ -285,16 +285,30 @@ fn network_preflight(
     let mirror_pending =
         payload_dir.is_none() && url_override.is_none() && mirror_http_non_loopback(&base);
     if !offline && !mirror_pending {
-        let release = payload_asset_url(VERSION);
-        if let Some(url) = payload_endpoint(payload_dir, url_override, &release) {
-            if let Err(err) = UreqHttpClient::new().probe(&url) {
-                return Err(report_failure(
-                    ui,
-                    Some(Phase::F2),
-                    "install: sin red (preflight)",
-                    err,
-                    None,
-                ));
+        // F3 pide PRIMERO el sidecar: si no existe para esta versión, un HEAD
+        // status-aware lo dice en ~ms en vez de agotar el timeout del GET.
+        let sidecar = sidecar_url_for(&base, VERSION);
+        if let Some(url) = payload_endpoint(payload_dir, url_override, &sidecar) {
+            match UreqHttpClient::new().probe_asset(&url) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Err(report_failure(
+                        ui,
+                        Some(Phase::F2),
+                        &format!("install: preflight: no existe el asset para esta versión: {url}"),
+                        WizardError::NetDownload,
+                        None,
+                    ));
+                }
+                Err(err) => {
+                    return Err(report_failure(
+                        ui,
+                        Some(Phase::F2),
+                        &format!("install: sin red (preflight): {url}"),
+                        err,
+                        None,
+                    ));
+                }
             }
         }
     }

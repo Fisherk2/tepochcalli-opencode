@@ -251,6 +251,9 @@ impl DialogHandle {
                 // El aviso retiene el frame hasta que Enter lo acusa; sin este
                 // ack un `select` posterior borraría el texto sin ser leído.
                 DialogKey::Confirm => Some(DialogOutcome::Noticed),
+                // Esc/Ctrl+C/SIGINT también despiertan al que espera: si no,
+                // la compensación no arranca hasta que alguien pulse Enter.
+                DialogKey::Cancel => Some(DialogOutcome::Aborted),
                 _ => return false,
             },
         };

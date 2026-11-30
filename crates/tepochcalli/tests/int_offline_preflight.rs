@@ -1,10 +1,11 @@
 //! R-offline-1 (T13): la sonda de red del preflight, en proceso y contra
 //! loopback real — sin red externa ni proceso hijo.
 //!
-//! El contrato son dos preguntas distintas: «¿hay red?» (cualquier status
-//! HTTP cuenta, 503 incluido) y «¿el transporte falla?» (⇒ `NetDownload`),
-//! más el guard L4-2 que decide ANTES de la red: `https_only` rechaza
-//! `http://` no-loopback sin abrir socket ni consultar DNS.
+//! El contrato son tres preguntas distintas: «¿hay red?» (`probe`: cualquier
+//! status HTTP cuenta, 503 incluido), «¿existe el asset?» (`probe_asset`: solo
+//! 2xx) y «¿el transporte falla?» (⇒ `NetDownload`), más el guard L4-2 que
+//! decide ANTES de la red: `https_only` rechaza `http://` no-loopback sin
+//! abrir socket ni consultar DNS.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -88,6 +89,37 @@ fn dummy_proxy_request(addr: SocketAddr) {
     if let Ok(mut stream) = TcpStream::connect(addr) {
         let _ = stream.write_all(b"GET / HTTP/1.1\r\nHost: mirror-public.test\r\n\r\n");
     }
+}
+
+/// Servidor loopback que responde un status fijo a una sola petición HEAD/GET.
+fn serve_status(status_line: &'static str) -> (SocketAddr, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().expect("loopback addr");
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("accept probe");
+        read_http_headers(&socket);
+        socket
+            .write_all(format!("{status_line}\r\ncontent-length: 0\r\n\r\n").as_bytes())
+            .expect("write status");
+    });
+    (addr, server)
+}
+
+/// B1: el asset inexistente no es «red viva». `probe` sigue contestando Ok a
+/// cualquier status (contrato R-offline-1); la sonda status-aware debe
+/// distinguirlo antes de que F3 gaste su timeout de 120 s en el sidecar.
+#[test]
+fn probe_asset_404_no_existe_y_200_si() {
+    no_proxy_for_loopback();
+    let (addr, server) = serve_status("HTTP/1.1 404 Not Found");
+    let missing = UreqHttpClient::new().probe_asset(&format!("http://{addr}/asset.sha256"));
+    server.join().expect("server thread");
+    assert_eq!(missing, Ok(false), "un 404 no es un asset presente");
+
+    let (addr, server) = serve_status("HTTP/1.1 200 OK");
+    let present = UreqHttpClient::new().probe_asset(&format!("http://{addr}/asset.sha256"));
+    server.join().expect("server thread");
+    assert_eq!(present, Ok(true));
 }
 
 #[test]

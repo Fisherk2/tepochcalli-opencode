@@ -90,12 +90,12 @@ pub(crate) fn dialog_lines(dialog: &Dialog) -> Vec<Line<'_>> {
                 help_line(),
             ]
         }
-        Dialog::Notice { title, body } => vec![
-            cancel,
-            Line::from(title.clone()).style(bold),
-            Line::from(body.clone()),
-            help_line(),
-        ],
+        Dialog::Notice { title, body } => {
+            let mut lines = vec![cancel, Line::from(title.clone()).style(bold)];
+            lines.extend(body.lines().map(Line::from));
+            lines.push(help_line());
+            lines
+        }
     }
 }
 

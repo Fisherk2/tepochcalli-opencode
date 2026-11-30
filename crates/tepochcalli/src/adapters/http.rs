@@ -77,6 +77,18 @@ impl UreqHttpClient {
         ureq::Agent::new_with_config(config)
     }
 
+    /// Agente de sonda: presupuesto corto, sin convertir statuses en error
+    /// (quien llama decide qué status cuenta).
+    fn probe_agent(&self) -> ureq::Agent {
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(PROBE_TIMEOUT))
+            .timeout_connect(Some(PROBE_TIMEOUT))
+            .http_status_as_error(false)
+            .max_redirects(self.max_redirects)
+            .build();
+        ureq::Agent::new_with_config(config)
+    }
+
     fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, WizardError> {
         self.transport_allowed(url)?;
         let mut response = self
@@ -148,6 +160,22 @@ fn map_io_error(error: &std::io::Error) -> WizardError {
     }
 }
 
+impl UreqHttpClient {
+    /// B1: ¿existe el asset? HEAD con el presupuesto de `probe` (8 s).
+    /// `Ok(true)` = 2xx; `Ok(false)` = el servidor respondió pero no hay asset;
+    /// `Err(NetDownload)` = falló el transporte. El llamador decide el código
+    /// y el contexto; nunca se gasta el timeout de 120 s de una descarga real.
+    pub fn probe_asset(&self, url: &str) -> Result<bool, WizardError> {
+        self.transport_allowed(url)?;
+        let response = self
+            .probe_agent()
+            .head(url)
+            .call()
+            .map_err(|_| WizardError::NetDownload)?;
+        Ok(response.status().is_success())
+    }
+}
+
 impl HttpClient for UreqHttpClient {
     fn get(&self, url: &str) -> Result<Vec<u8>, WizardError> {
         self.transport_allowed(url)?;
@@ -176,13 +204,7 @@ impl HttpClient for UreqHttpClient {
     /// R-offline-1: solo importa «¿hay red?», así que un 4xx/5xx es `Ok`.
     fn probe(&self, url: &str) -> Result<(), WizardError> {
         self.transport_allowed(url)?;
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(PROBE_TIMEOUT))
-            .timeout_connect(Some(PROBE_TIMEOUT))
-            .http_status_as_error(false)
-            .max_redirects(self.max_redirects)
-            .build();
-        ureq::Agent::new_with_config(config)
+        self.probe_agent()
             .get(url)
             .call()
             .map(|_| ())

@@ -14,13 +14,13 @@ use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::domain::{CancelToken, MenuAction, MenuSpec, WizardError};
 use crate::ports::{
-    has_active_progress, set_active_dialog, set_active_progress, Dialog, DialogHandle, MenuView,
-    Progress, ProgressSpec,
+    has_active_progress, set_active_dialog, set_active_progress, Dialog, DialogHandle, DialogKey,
+    MenuView, Progress, ProgressSpec,
 };
 
 use super::ui_selection::{
@@ -46,8 +46,10 @@ pub fn choose(spec: &MenuSpec, index: usize) -> Result<MenuAction, WizardError> 
 /// resolved in `view` (this function never touches the disk).
 pub fn render_menu(frame: &mut Frame, view: &MenuView<'_>, selected: usize) {
     let spec = view.spec;
-    // Una fila más abajo: la ruta resuelta se pinta sola, sin quitar filas al H5.
-    let [top, center, bottom] = zones(frame.area(), 1, 8);
+    // shortcut: la fila de la ruta se reserva solo desde 16 filas; por debajo
+    // quitarla del centro recortaría el aviso y el H5, así que se omite.
+    let bottom_rows = if frame.area().height >= 16 { 8 } else { 7 };
+    let [top, center, bottom] = zones(frame.area(), 1, bottom_rows);
 
     let header = Paragraph::new(Line::from(fit_header(
         &super::ui::header_line(view),
@@ -74,13 +76,17 @@ pub fn render_menu(frame: &mut Frame, view: &MenuView<'_>, selected: usize) {
         frame.render_widget(paragraph, notice_area);
     }
 
-    let [vault_area, bottom] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(bottom);
-    frame.render_widget(
-        Paragraph::new(Line::from(format!("📂 {}", view.vault))).wrap(Wrap { trim: true }),
-        vault_area,
-    );
-    let (rows_area, contact_area) = bottom_areas(bottom);
+    let (rows_area, contact_area) = if bottom.height >= 8 {
+        let [vault_area, bottom] =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(bottom);
+        frame.render_widget(
+            Paragraph::new(Line::from(format!("📂 {}", view.vault))).wrap(Wrap { trim: true }),
+            vault_area,
+        );
+        bottom_areas(bottom)
+    } else {
+        bottom_areas(bottom)
+    };
     let labels: Vec<&str> = spec
         .buttons
         .iter()
@@ -148,7 +154,9 @@ pub fn render_cancel_notice_with_dialog(frame: &mut Frame, dialog: Option<&Dialo
                 lines.push(
                     Line::from(title.clone()).style(Style::new().add_modifier(Modifier::BOLD)),
                 );
-                lines.push(Line::from(body.clone()));
+                // ratatui 0.30 elimina los `\n` al crear una `Line`: sin esto
+                // el cuerpo del panel llega pegado en una sola fila.
+                lines.extend(body.lines().map(Line::from));
                 lines.push(
                     Line::from("Enter = continuar")
                         .style(Style::new().add_modifier(Modifier::BOLD)),
@@ -157,6 +165,9 @@ pub fn render_cancel_notice_with_dialog(frame: &mut Frame, dialog: Option<&Dialo
             other => lines.extend(dialog_lines(other)),
         }
     }
+    // El frame anterior (H5, barra) debe desaparecer: `Paragraph` no borra
+    // celdas que ya no pinta.
+    frame.render_widget(Clear, frame.area());
     frame.render_widget(
         Paragraph::new(Text::from(lines)).wrap(Wrap { trim: true }),
         frame.area(),
@@ -327,6 +338,12 @@ pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMu
                     }
                     Ok(false) => tick += 1,
                     Err(_) => return,
+                }
+                // El token también lo dispara SIGINT sin tecla legible (T3):
+                // resolver el aviso aquí despierta a `TtyUi::panel`, para que
+                // la compensación arranque en cuanto vuelva `run_phases`.
+                if cancel.is_cancelled() {
+                    let _ = dialog.handle(DialogKey::Cancel, &cancel);
                 }
                 // Un solo punto de dibujo: con token disparado manda el aviso
                 // (también si lo disparó el SIGINT de T3, no solo una tecla).

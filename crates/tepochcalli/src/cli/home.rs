@@ -119,16 +119,17 @@ pub(crate) fn run_home_cmd(
             Target::Uninstall => run_uninstall_cmd(args, stdout, stderr),
         },
     };
-    // H11: any action but Exit closes on any key, whatever its outcome.
-    if write_farewell(action, stdout) {
+    // H11: el resumen se escribe siempre, pero solo un cierre con éxito espera
+    // una tecla: en fallo/cancelación el proceso termina y no atrapa al usuario.
+    if write_farewell(action, stdout) && code == 0 {
         ui.wait_key();
     }
     code
 }
 
 /// H11: the thank-you closes every action but `Exit`, which leaves without a
-/// word (H10). Returns whether it was written, so the caller waits for a key
-/// only on that path.
+/// word (H10). Returns whether it was written; the caller waits for a key
+/// only when the action also succeeded.
 fn write_farewell(action: MenuAction, stdout: &mut dyn std::io::Write) -> bool {
     if action == MenuAction::Exit {
         return false;

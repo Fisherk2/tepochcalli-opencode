@@ -1,8 +1,10 @@
 //! R-offline-1 (T13) e2e: sin red el wizard sale tipado ANTES de tocar el
 //! vault — cero ficheros, ni `.tepochcalli/`.
 
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use tepochcalli::WizardError;
 
@@ -302,5 +304,73 @@ fn install_offline_con_endpoint_de_release_no_sondea() {
     assert!(
         stderr.contains("resume: F3 already done"),
         "F3 por artefacto ⇒ endpoint Some pero sin sonda, got:\n{stderr}"
+    );
+}
+
+/// B1: un 404 del sidecar es «no existe el asset para esta versión», no un
+/// problema de transporte. El preflight status-aware corta en ~ms (HEAD con el
+/// presupuesto de 8 s), antes del primer write; F3 nunca entra en escena.
+#[test]
+fn install_con_asset_404_falla_rapido_y_sin_escribir() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("accept preflight HEAD");
+        let mut reader = BufReader::new(socket.try_clone().expect("clone socket"));
+        let mut line = String::new();
+        let _ = reader.read_line(&mut line);
+        loop {
+            let mut header = String::new();
+            match reader.read_line(&mut header) {
+                Ok(0) | Err(_) => break,
+                Ok(_) if header.trim().is_empty() => break,
+                Ok(_) => {}
+            }
+        }
+        socket
+            .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .expect("write 404");
+    });
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(&vault).expect("vault vacío");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_tepochcalli"));
+    cmd.args([
+        "install",
+        "--non-interactive",
+        "--vault",
+        vault.to_str().expect("utf8 tmp"),
+    ])
+    .env("TEPOCHCALLI_RELEASE_BASE_URL", &base);
+    scrub_proxies(&mut cmd);
+
+    let start = Instant::now();
+    let out = cmd.output().expect("spawn install");
+    let elapsed = start.elapsed();
+    server.join().expect("server thread");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+
+    assert_eq!(
+        out.status.code(),
+        Some(i32::from(WizardError::NetDownload.exit_code())),
+        "stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("no existe el asset para esta versión"),
+        "el fallo debe nombrar la causa, no solo `download failed`: {stderr}"
+    );
+    assert!(
+        stderr.contains(&base) && stderr.contains(".sha256"),
+        "el panel debe mostrar la URL del sidecar ausente: {stderr}"
+    );
+    assert!(
+        elapsed <= Duration::from_secs(8),
+        "el preflight status-aware debe fallar dentro del presupuesto de 8 s, tardó {elapsed:?}"
+    );
+    assert_eq!(
+        std::fs::read_dir(&vault).expect("vault readable").count(),
+        0,
+        "sin asset no se escribe nada: ni .tepochcalli/ ni marcas"
     );
 }
