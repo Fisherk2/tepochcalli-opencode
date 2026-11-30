@@ -69,3 +69,23 @@
 ## Cierre (sin deploy)
 
 **Recordatorio: sin deploy sin autorización explícita** — no crear tag, GitHub Release ni publicar en PyPI; sin ADR nuevo; la Fase B 6.11 continúa en `0.1.0-beta.5` sin segundo bump.
+
+## Cierre de la ronda QA de beta.6 — 2026-11-30 (sin deploy)
+
+Los checkboxes de beta.5 se conservan como registro histórico; esta ronda cerró en
+`0.1.0-beta.6` las observaciones heredadas (commits `8a8e292` y `9c73cd8`):
+
+- [x] A1 — ruta resuelta en `MenuView`/`HomeView`, `📂 <ruta>` en la franja inferior,
+  `sin instalar` en el header; banner duplicado y placeholder retirados.
+- [x] A2 — navegación ↑/↓/Tab; `k`/`j` fuera de leyenda, menú, `dialog_key` y docs del puerto,
+  conservados como texto en inputs.
+- [x] B1 — `network_preflight` con `probe_asset` (HEAD ~8 s, status-aware) sobre el sidecar de F3;
+  404 ⇒ salida 20 con URL antes del primer write, sin F3 ni rollback. Install sigue fallando
+  hasta que exista el asset (404 verificado para beta.5).
+- [x] B2 — `Notice` con `Cancel ⇒ Aborted`, watcher que resuelve con SIGINT, cuerpo multi-línea
+  con `Clear` previo y H11 sin espera de tecla; 300,7 ms al resolver el diálogo.
+- [x] Bump one-version a `0.1.0-beta.6` (11 ficheros + default de `pypi-publish-beta`) y
+  `just rust-ci` verde (565 tests). Sin tag, Release, PyPI ni ADR nuevo.
+
+Abiertos para una ronda posterior: Change Embedder y `%` de progreso HF; la mediana de rollback
+de 15,0 s sigue siendo riesgo aceptado, no SLA.

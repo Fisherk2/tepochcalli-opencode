@@ -375,4 +375,22 @@ Cuatro decisiones del dueño, 2026-11-27, tomadas antes de escribir este diagnó
 
 ---
 
+## Cierre beta.6 — 2026-11-30 (ronda QA parcial, sin deploy)
+
+Las observaciones de Fase B quedan así en `0.1.0-beta.6` (commits `8a8e292` y `9c73cd8`);
+el diagnóstico de beta.5 y sus decisiones se conservan sin reescribir:
+
+| Observación | Estado en beta.6 | Evidencia |
+| --- | --- | --- |
+| A1 (Fase B, pasos 1 y 5) — banner duplicado y mensaje `📂` | **Cerrada** | `MenuView`/`HomeView` transportan la ruta resuelta; `📂 <ruta>` en la franja inferior, `sin instalar` en el header; sin placeholder «directorio listo para instalar». |
+| A2 (Fase B, paso 4) — `k`/`j` en navegación | **Cerrada** | Fuera de leyenda, menú, `dialog_key` y docs del puerto; solo ↑/↓/Tab; inputs intactos. |
+| B1 (T3, salvedad de sondeo) — sidecar sin sondeo status-aware | **Cerrada en el modo de fallo** | `probe_asset` (HEAD ~8 s) detecta el 404 antes del primer write: salida 20 con URL, sin F3 ni rollback. No hace que Install funcione: no hay asset para beta.5/beta.6 (404 verificado). |
+| B2 (A-1/A-2, aviso de cancelación) — `Notice` sin salida operable y H11 con espera | **Cerrada** | `Cancel ⇒ Aborted`, watcher también con SIGINT, cuerpo multi-línea con `Clear`, H11 sin espera de tecla; resolución del diálogo medida en **300,7 ms**. |
+
+Siguen abiertos el Change Embedder (Fase B, paso 6) y el `%` de progreso HF (decisión 2); la
+mediana de rollback de **15,0 s** sigue siendo riesgo ACEPTADO, no SLA. Sin ADR nuevo: ADR-016
+permanece vigente. Gates: `just rust-ci` verde (565 tests). Sin tag, Release ni PyPI.
+
+---
+
 *Diagnosis created by `/diagnosis`. Update this file if the fix reveals additional insights.*

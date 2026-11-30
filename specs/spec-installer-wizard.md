@@ -440,8 +440,7 @@ la §UX de fallo y el backup de H7/H8. Canal `uvx`, TUI full-screen y `device` e
 
 * **F4 — ubicación física:** el `uv` pineado se descarga, se verifica con SHA-256, se chmoddea y se ejecuta desde `application::failure::state_dir()` (`$XDG_STATE_HOME/tepochcalli` o `$HOME/.local/state/tepochcalli`; en Windows `%LOCALAPPDATA%/tepochcalli`). El vault recibe solo un **symlink Unix** en `.tepochcalli/bin/uv` (Windows conserva la copia `.exe`). `Phase4Report.uv`, F5, `resume.rs` y la ruta runtime de `opencode.json` no cambian. `compensate_phase4` retira `bin/` del vault, `bin/` del state root y `.uv-stage`, nunca el state root (logs). Limitación declarada: sin `HOME`/XDG, `state_dir()` cae a `std::env::temp_dir()`, no garantizado exec-capable.
 * **F2 / flags / H5-H6:** `resolve_vault_dir` no pregunta: sin `--vault` (o en blanco) ⇒ `current_dir()` absoluto; `--vault <dir>` sigue ganando. Help: `vault directory (default: current directory)`. H5/H6 operan sobre ese destino sin prompt de ruta; la coletilla «v2 sugerido» de §Flags queda superada.
-* **Progreso:** F3/F4/F5/F7 muestran la barra indeterminada existente (`Ui::run_cancellable`) con el vault destino en el título; F6 y el mirror conservan sus prompts interactivos y las líneas de estado quedan fuera de la pantalla alternativa. Salvedad: el token de `run_cancellable` es solo visual en F3/F4/F5/F7 (sus APIs no lo aceptan): Esc/Ctrl+C cierra la pantalla pero no detiene los subprocesos; la cancelación efectiva sigue en F6 y update/uninstall/reindex, y ampliarla exige ensanchar esas APIs (diferido).
-  * **SUPERSEDED por la enmienda 2026-11-27:** el `CancelToken` compartido ya detiene los subprocesos en F3/F4/F5/F7 y `spawn_refresh` con watcher vivo; esta salvedad histórica queda sin vigor (ver §Enmienda 2026-11-27).
+* **Progreso:** F3/F4/F5/F7 muestran la barra indeterminada existente (`Ui::run_cancellable`) con el vault destino en el título; F6 y el mirror conservan sus prompts interactivos y las líneas de estado quedan fuera de la pantalla alternativa. Salvedad histórica (token solo visual) **SUPERSEDED** por §Enmienda 2026-11-27: el token compartido ya detiene los subprocesos en F3/F4/F5/F7 y `spawn_refresh`.
 * **Evidencia:** `medido` en el mount fuseblk/NTFS-3G (exit 0, F4+F5 verdes, `venv/bin/python` → CPython 3.12.14). Citas: `application/prereqs.rs:97-107`, `application/installer.rs:184-193,387-402,444-456`, `cli/install_phases.rs:150,244,266,316`.
 
 ## Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla
@@ -476,8 +475,18 @@ Release ni PyPI: cambio preparado en `0.1.0-beta.5`, no publicado.
 **Límites declarados tras el pase corrector (riesgo ACEPTADO, sin cambios):** 101.505 entradas ⇒ 12.203 / 15.285 / 15.007 ms →
 **mediana 15,0 s**, NO <5 s; mensaje visible sin progreso por entrada y compensación fuera de
 `work()`. Sin sondeo de socket (conexión sin bytes hasta 60 s), sidecar SHA de F3 sin token, Windows
-mata solo al hijo directo, handler de SIGINT solo en `install`; descarga HF real no demostrada (demo
-con dobles de `CommandRunner`). Banner, `k`/`j`, `📂` y Change Embedder quedan para 6.11.
+mata solo al hijo directo, handler de SIGINT solo en `install`; descarga HF real no demostrada (demo con dobles de `CommandRunner`). Banner, `k`/`j`, `📂` y Change Embedder quedan para 6.11 (§Enmienda 2026-11-30 cierra los tres primeros).
+
+## Enmienda 2026-11-30 — ronda QA de beta.6 (Fase B parcial)
+
+**Status: Accepted 2026-11-30** — UX y fiabilidad reversibles, sin ADR nuevo: ADR-016 sigue cubriendo la resiliencia, D1-D8, la topología y el contrato MCP intactos. Registrada en `docs/BACKLOG.md` §8 y `docs/WORKFLOW.md` §2; sin tag, Release ni PyPI. Supera la salvedad de `k`/`j`/`📂`/banner de la §Enmienda 2026-11-27; Change Embedder y `%` de progreso HF siguen abiertos.
+
+| Contrato tocado | Regla verificable |
+| --- | --- |
+| Ruta del vault | `MenuView`/`HomeView` transportan la ruta resuelta; `📂 <ruta>` en la franja inferior y `sin instalar` en el header; un solo banner, sin el placeholder «directorio listo para instalar». |
+| Navegación | ↑/↓/Tab mueven; `k`/`j` retirados de la leyenda, el menú, `dialog_key` y la documentación del puerto; siguen siendo texto en los inputs. |
+| Preflight (B1) | `network_preflight` usa `probe_asset` (HEAD ~8 s, status-aware) sobre el sidecar de F3; un 404 ⇒ salida **20** con `no existe el asset para esta versión: <url>` antes del primer write, sin entrar en F3 ni en rollback. No habilita Install sin asset: 404 verificado para beta.5. |
+| Cancelación (B2) | `Notice` responde `Cancel ⇒ Aborted`; el watcher resuelve el aviso también con SIGINT; cuerpo multi-línea con `Clear` previo; H11 no espera tecla en fallo/cancelación. Resolución del diálogo medida: **300,7 ms**; «15 s» sigue siendo mediana de rollback, no SLA. |
 
 ## References
 

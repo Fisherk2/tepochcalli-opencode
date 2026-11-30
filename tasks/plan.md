@@ -191,3 +191,19 @@ Enmendar `specs/spec-installer-wizard.md` (timeout 46, cancelación compartida, 
 | Sin ADR y sin deploy | Alto — ruptura de gobernanza | Enmienda + BACKLOG + WORKFLOW; sin tag, Release ni PyPI; CP7 |
 
 > Nota: la tabla usa tokens literales en inglés solo para identificadores del código; toda la prosa y todos los literales de interfaz están en español.
+
+## 7. Cierre de la ronda QA de beta.6 (2026-11-30, sin deploy)
+
+El plan de Fase 6.10 permanece como registro histórico de beta.5. Los cuatro puntos heredados
+que esta ronda cerró, con sus commits en `fix/tui-issues`:
+
+| Observación | Cierre en `0.1.0-beta.6` |
+| --- | --- |
+| A1 — banner duplicado y `📂` | `8a8e292`: ruta resuelta en `MenuView`/`HomeView`, `📂` en la franja inferior, `sin instalar` en el header; sin placeholder. |
+| A2 — navegación `k`/`j` | `8a8e292`: solo ↑/↓/Tab en leyenda, menú y `dialog_key`; los caracteres siguen disponibles en inputs. |
+| B1 — preflight del sidecar | `9c73cd8`: `probe_asset` HEAD ~8 s status-aware; 404 ⇒ salida 20 con URL antes del primer write, sin F3 ni rollback. Install sigue sin asset (404 verificado para beta.5). |
+| B2 — aviso y cierre | `9c73cd8`: `Cancel ⇒ Aborted`, SIGINT en el watcher, cuerpo multi-línea con `Clear`, H11 sin espera de tecla; 300,7 ms al resolver el diálogo. |
+
+Bump one-version a beta.6 en 11 ficheros + default de `pypi-publish-beta`; `just rust-ci` verde
+(565 tests). Sin ADR nuevo, sin tag, Release ni PyPI. Quedan abiertos Change Embedder y `%` de
+progreso HF; la mediana de rollback de 15,0 s sigue siendo riesgo aceptado.

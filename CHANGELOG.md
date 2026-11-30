@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.6] - 2026-11-30
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **A1 — ruta del vault visible y banner único.** `MenuView`/`HomeView` transportan la ruta
+  resuelta; la franja inferior muestra `📂 <ruta>` y el header `sin instalar`. Se retiran el
+  banner duplicado y el placeholder «directorio listo para instalar» (Fase B de 6.11).
+- **A2 — navegación solo con flechas/Tab.** `k`/`j` salen de la leyenda, del menú, de
+  `dialog_key` y de la documentación del puerto; siguen aceptándose como texto en los inputs.
+- **B1 — preflight status-aware antes del primer write.** `network_preflight` usa `probe_asset`
+  (HEAD con presupuesto de 8 s) sobre el sidecar de F3: un 404 produce salida **20** con
+  `no existe el asset para esta versión: <url>`, sin entrar en F3 ni en rollback. Corrige la
+  causa del fallo, no su disponibilidad: Install seguirá fallando hasta que exista el asset.
+- **B2 — cierre del diálogo sin espera de tecla.** `Notice` responde `Cancel ⇒ Aborted`; el
+  watcher resuelve el aviso también con SIGINT; el cuerpo multi-línea se pinta fila por fila
+  con `Clear` previo y H11 ya no espera tecla en fallo/cancelación. Resolución del diálogo
+  medida tras fallo: **300,7 ms**. «15 s» sigue siendo la mediana de rollback de beta.5, no un
+  SLA.
+
+### Changed (beta.6)
+
+- Bump one-version `0.1.0-beta.5` → `0.1.0-beta.6` en los 11 ficheros canónicos y en el default
+  de `pypi-publish-beta` del Justfile. Gate: `just rust-ci` verde (565 tests). **Sin publicar,
+  sin tag, sin GitHub Release** (no se crea el Release que falta); `uv publish` y
+  `just pypi-publish-beta` no se ejecutan. Verificado HTTP 404 para el `.tar.gz` y el `.sha256`
+  de beta.5: no hay asset para esta versión, así que Install termina con mensaje explícito
+  hasta que se publique el artefacto correspondiente. Sin ADR nuevo (ADR-016 sigue cubriendo
+  la resiliencia; D1-D8 y la topología intactas).
+
 ## [0.1.0-beta.5] - 2026-11-27
 
 <!-- markdownlint-disable-next-line MD024 -->
