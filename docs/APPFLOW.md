@@ -78,9 +78,10 @@ Regla transversal: todo paso que consulte material propio pasa primero por `sear
    `ratatui`+`crossterm` con el menú H5; sin TTY con `--non-interactive`): detección de prereqs F1 (SO/arch, RAM ≥ 8 GB, disco ≥ 4 GB;
    Obsidian y OpenCode V2 solo se detectan, no se instalan) → F2 elige/crea el
    directorio del vault (reutiliza si existe, nunca borra).
-3. F3 extrae el payload versionado (`tepochcalli-workspace-<ver>.tar.gz` + `.sha256`,
-   asset de la misma release — **regla one-version**: el binario v0.3.x instala siempre
-   el payload v0.3.x, nunca un `latest` suelto) con merge sin sobreescribir
+3. F3 copia el payload `obsidian-workspace/` **embebido en la misma rueda** de `uvx`
+   (`[tool.maturin] data = "wheel-data"`, §Enmienda 2026-12-01): **regla one-version** sin
+   descargar `tar.gz`/sidecar de Releases (`--payload-url` queda solo como compatibilidad
+   con releases antiguas), con merge sin sobreescribir
    (lo existente queda intacto y se anota), sin tocar `.obsidian/`; crea `00-resources/`
    con 2 placeholders (1 `.md` + 1 `.pdf` válido) y escribe `.install-intent`.
 4. F4 bootstrap de `uv` en `.tepochcalli/bin/` (SHA-256 verificado, sin scripts remotos)

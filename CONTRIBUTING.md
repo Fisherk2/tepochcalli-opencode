@@ -111,7 +111,9 @@ presupuesto es duro, no maquillado.
 ## 6. Despliegue (deploy)
 
 No hay servicio runtime que desplegar: el "despliegue" = **merge a `main` + tag**, que
-publica el payload como GitHub Release.
+publica el payload como GitHub Release. Desde 2026-12-01 el tar + sidecar de Releases es un
+artefacto de **compatibilidad**: el wizard por defecto toma el payload embebido en la rueda de
+`uvx` (§Enmienda 2026-12-01 de `specs/spec-installer-wizard.md`).
 
 1. Completar §3.3 pasos 1–4 (preparación local `just ci` incluida).
 2. Merge squash de la promoción `develop` → `main` con CI verde.

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (payload embebido en la rueda, 2026-12-01)
+
+- El payload `obsidian-workspace/` viaja **dentro de la misma rueda** que el wizard de `uvx`:
+  `[tool.maturin] data = "wheel-data"` con el árbol en `wheel-data/data/obsidian-workspace/`;
+  F3 usa ese árbol, sin descargar el `tar.gz` de GitHub Releases ni sondear su sidecar.
+  Resolución: `TEPOCHCALLI_PAYLOAD_DIR` → `current_exe().canonicalize()/../..` →
+  `CARGO_MANIFEST_DIR/../../obsidian-workspace` (fallback de desarrollo); validación de
+  `AGENTS.md`, `opencode.json`, `.tepochcalli/uv.lock`, `.tepochcalli/flow/` y
+  `.tepochcalli/mcp/` con `PayloadCorrupt` si falta algo. `--payload-url`, `--payload-sha256`
+  e `installers/install.sh` quedan solo como compatibilidad con releases antiguas. Corrige un
+  drift frente a [ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) §4.2/§2, sin ADR nuevo.
+- **Sin publicar**: cambio documental sobre `0.1.0-beta.6`, sin código, tag, Release ni PyPI.
+
 ## [0.1.0-beta.6] - 2026-11-30
 
 <!-- markdownlint-disable-next-line MD024 -->

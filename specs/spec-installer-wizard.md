@@ -1,6 +1,6 @@
 # Spec: Wizard de instalación (TUI Rust atomico y versionado)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27)
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 — payload embebido en la rueda** (§Enmienda 2026-12-01)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -8,8 +8,8 @@
 
 ## Summary
 
-`tepochcalli` es una TUI en Rust, distribuida vía cargo-dist + GitHub Releases (ADR-003) y con
-`cargo binstall tepochcalli` como canal recomendado de instalación (ADR-013), que materializa un vault de Obsidian listo-para-usar: instala el payload del workspace (espejo del modelo `template/` de Fisherk2/codice-opencode, aquí `obsidian-workspace/`), bootea `uv`, crea el venv del proyecto, presenta el paso **"Embedding provider"** (menú de cinco salidas de ADR-007/D7.1 con `paraphrase-multilingual-MiniLM-L12-v2` pre-seleccionado), ejecuta la indexación inicial de `00-resources/` y valida/fusiona las entradas `mcp.servers` de `opencode.json`. Cada corrida es atómica con rollback en fallo; la salida 5 del menú ("Configurar después") degrada RAG honestamente sin abortar la instalación.
+`tepochcalli` es una TUI en Rust distribuida con `uvx tepochcalli` (ADR-014) que materializa un
+vault de Obsidian listo-para-usar: instala el payload `obsidian-workspace/` **embebido en la misma rueda** (§Enmienda 2026-12-01; espejo del modelo `template/` de Fisherk2/codice-opencode), bootea `uv`, crea el venv del proyecto, presenta el paso **"Embedding provider"** (menú de cinco salidas de ADR-007/D7.1 con `paraphrase-multilingual-MiniLM-L12-v2` pre-seleccionado), ejecuta la indexación inicial de `00-resources/` y valida/fusiona las entradas `mcp.servers` de `opencode.json`. Cada corrida es atómica con rollback en fallo; la salida 5 del menú ("Configurar después") degrada RAG honestamente sin abortar la instalación.
 
 ## Problem / Motivation
 
@@ -37,7 +37,7 @@ Preguntas abiertas de BACKLOG.md: ¿qué gestor de paquetes?, ¿debo registrarme
 
 ## Proposed Solution
 
-Crate Rust `tepochcalli` (workspace con el payload `template/` embebido en release como tarball adjunto). Modelo de instalación espejo de codice-opencode: el directorio `obsidian-workspace/` del repo ES el `template/`: se extrae a la ruta del vault elegido por el usuario (fusionando, nunca sobreescribiendo archivos del usuario), y luego las fases runtime preparan `.tepochcalli/`.
+Crate Rust `tepochcalli` (workspace con el payload `obsidian-workspace/` embebido en la **misma rueda** vía `[tool.maturin] data = "wheel-data"`, §Enmienda 2026-12-01). Modelo de instalación espejo de codice-opencode: el directorio `obsidian-workspace/` del repo ES el `template/`: se copia a la ruta del vault elegido por el usuario (fusionando, nunca sobreescribiendo archivos del usuario), y luego las fases runtime preparan `.tepochcalli/`.
 
 ## Detailed Design
 
@@ -159,7 +159,7 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
 
 ### Flags
 
-* `--offline`: omite fases que requieren red (descarga payload/modelo/wheels): requiere caché previa (`models/`, cache uv). Regla D7.3: `--offline` solo es válido si existe `models/` cacheado **o** una config de API externa presente; si falta lo necesario, fallo limpio con `E_OFFLINE_NO_CACHE` nombrando qué se necesita descargar.
+* `--offline`: omite fases que requieren red (modelo/wheels — el payload viaja en la rueda, §Enmienda 2026-12-01): requiere caché previa (`models/`, cache uv). Regla D7.3: `--offline` solo es válido si existe `models/` cacheado **o** una config de API externa presente; si falta lo necesario, fallo limpio con `E_OFFLINE_NO_CACHE` nombrando qué se necesita descargar.
 * `--skip-model`: equivale no-interactivamente a la salida 5 del menú embedder ("Configurar después"): el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config. `search` responderá `E_NO_EMBEDDER` hasta completar la re-entrada.
 * (v2 sugerido) `--vault <ruta>`, `--non-interactive` para CI.
 
@@ -174,10 +174,11 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
 
 ### Versionado y release (D5/ADR-003; canal superado por ADR-014)
 
-* One-version rule: el binario y el payload comparten semver; el wizard instala siempre
-  `tepochcalli-workspace-<ver>.tar.gz` de su misma versión (tag `tepochcalli-v<ver>`).
-* El detalle del canal heredado (cargo-dist/binstall, metadatos y orden de publicación) vive en
-  la §Enmienda canal 2026-11-13 y en §Enmienda 2026-11-18; ADR-003/013/014 son la fuente.
+* One-version rule: el binario y el payload comparten semver. En el canal por defecto ambos
+  viajan en la misma rueda (§Enmienda 2026-12-01); el tarball `tepochcalli-workspace-<ver>.tar.gz`
+  del tag `tepochcalli-v<ver>` queda como artefacto de compatibilidad con releases antiguas.
+* El detalle del canal heredado (cargo-dist/binstall, metadatos, publicación) vive en la
+  §Enmienda canal 2026-11-13 y en §Enmienda 2026-11-18; ADR-003/013/014 son la fuente.
 
 ### UX de fallo
 
@@ -186,40 +187,35 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
 
 ## Alternatives Considered
 
-* **bunx/npm (modelo actual de codice-opencode):** rechazado en D5 — añade runtime Node/bun al host del investigador.
-* **Script bash + pip al host:** sin aislamiento, sin rollback, contamina site-packages.
-* **Instalador gráfico (electron) o app store:** coste de mantenimiento sin beneficio para el perfil CLI/TUI.
-* **crates.io + cargo install:** exige toolchain Rust al usuario (ADR-003).
+* **bunx/npm (modelo de codice-opencode):** rechazado en D5 — añade Node/bun al host; **crates.io + cargo install:** exige toolchain Rust (ADR-003).
+* **Script bash + pip al host:** sin aislamiento ni rollback, contamina site-packages; **instalador gráfico/app store:** coste de mantenimiento sin beneficio para el perfil CLI/TUI.
 
 ## Trade-offs
 
 * ✅ **Pros:** un comando; cero prereqs Python; atómico/resumible; el vault resultante es portable y auditable.
-* ⚠️ **Cons / Risks:** primer arranque requiere internet (wheels + modelo — límite declarado); binario multi-plataforma implica CI que mantener; payloads grandes suben el tamaño de release.
+* ⚠️ **Cons / Risks:** primer arranque requiere internet (wheels + modelo — límite declarado); binario multi-plataforma implica CI que mantener; un payload grande sube el tamaño de la rueda.
 * ⚖️ **Neutral:** aparece un sub-proyecto Rust en el repo (crates + dist) con su propio CI.
 
 ## Testing Strategy
 
-* Matrix: VM limpia por plataforma (Ubuntu latest, macOS arm64, Windows) — acceptance: "clean VM → installed vault with one command incl. deps" (Phase 3 exit, docs/WORKFLOW.md). **Windows: soportado con verificación pendiente** — objetivo nunca ejecutado, ver §Enmienda D-b.
-* Idempotencia: `install` dos veces → mismo estado, cero duplicados en `opencode.json` ni en `00-resources/` (SPEC.md §Testing).
+* Matrix + idempotencia: VM limpia por plataforma (Ubuntu latest, macOS arm64, Windows) — acceptance "clean VM → installed vault with one command incl. deps" (Phase 3 exit, docs/WORKFLOW.md); **Windows soportado con verificación pendiente** (§Enmienda D-b). `install` dos veces → mismo estado, cero duplicados en `opencode.json`/`00-resources/` (SPEC.md §Testing).
 * Fallo inducido y `--offline` con/sin cachés → rollback, `.bak` intacto y `E_OFFLINE_NO_CACHE`
   (detalle en §Enmienda 2026-11-20).
-* Salida 5 del menú embedder (y `--skip-model`): assert de instalación COMPLETA sin fase 7 + checklist degraded impreso + `search` → `E_NO_EMBEDDER` + `rag_status` → `degraded` con `fix_hint` (ADR-007 §8).
-* Gate test-embed: fixture con ID HF no-embedding → rechazo en fase 6, sin half-config escrita, fallback a salida 5 (no abort).
+* Salida 5 (y `--skip-model`): instalación COMPLETA sin fase 7 + checklist degraded + `search` → `E_NO_EMBEDDER` + `rag_status` → `degraded` con `fix_hint` (ADR-007 §8). Gate test-embed con ID HF no-embedding → rechazo en fase 6, sin half-config, fallback a salida 5.
 * D8.1/D8.2: host fixture de 4 GB → fila `BAAI/bge-m3` con badge `no recomendado` pero SELECCIONABLE; fila MiniLM `recommended`; todo número muestra etiqueta `medido`/`estimado`/`declarado`.
 * D8.4 swap atómico: durante el re-index una `search` resuelve contra el índice viejo (servable); tras éxito el modelo viejo no está en `models/` (sí con `--keep-previous`); descarga interrumpida a mitad del swap → cambio de estado cero (config/índice/modelo viejos byte-a-byte intactos).
 
 ## Security Considerations
 
-* Verificación SHA-256 de assets de release; canal recomendado `cargo binstall` (checksum del
-  crate en crates.io + del asset, sin ejecutar código de instalador) y `curl | sh` como fallback
-  con el caveat de inspección (docs/SECURITY.md).
+* Verificación SHA-256 de los wheels de PyPI y de los assets del canal heredado; en el default el
+  payload no se descarga: viaja dentro de la rueda (§Enmienda 2026-12-01). Histórico: `cargo
+  binstall` y `curl | sh` con el caveat de inspección (docs/SECURITY.md).
 * El modelo se descarga de HuggingFace; uv baja wheels de PyPI — ambas provenancias declaradas en SECURITY.
 * El wizard solo escribe la clave API de la salida 4 (LiteLLM) en `.tepochcalli/config/tepochcalli.toml` (gitignored) — nunca en logs, `opencode.json` ni fuera del vault; `HF_TOKEN` vive solo en el entorno del proceso de descarga (specs/spec-embeddings.md §HF_TOKEN).
 
 ## Rollback / Monitoring
 
-* Desinstalación: `tepochcalli uninstall --vault <ruta>` elimina `.tepochcalli/` y deja notas sobre qué hizo en el vault (payload de usuario no se borra; borrar vault es decisión del usuario).
-* Telemetría: ninguna por default (producto local); logs locales para soporte.
+* Desinstalación: `tepochcalli uninstall --vault <ruta>` elimina `.tepochcalli/` y deja notas (payload de usuario no se borra); telemetría: ninguna por default, solo logs locales para soporte.
 
 ## Open Questions
 
@@ -227,33 +223,24 @@ Ninguna pendiente. Resuelta (D21): `--resume` **deduce por artefactos presentes 
 
 ## Enmienda 2026-11-13 — estado de soporte de Windows en v1 (D-b)
 
-**Decisión firmada (2026-11-13, evidencia `declarado`):** **Windows está soportado con
-verificación pendiente.**
-
-Esta spec describe un wizard que **declara** un target de Windows (`x86_64-pc-windows-msvc`) en
-`dist.toml` y en el job de `release.yml`, un `install.ps1`, el layout de venv
-`venv/Scripts/python.exe` (D20) y ramas `cfg!(windows)`. Eso es **código declarado**: **nada de
-ese camino se ejecutó nunca en Windows** — ni el instalador, ni el smoke path-5, ni la matriz CI
-(la matriz era ubuntu+macos y `release.yml` nunca corrió — M6 en `docs/TECH_DEBT.md`). Los
-artefactos y su estado uno a uno: `docs/TECH_DEBT.md` §D-b; la decisión propagada: `docs/TRD.md`
-§2 y `docs/APPFLOW.md` §5.
-
-* **Consecuencia para el usuario:** puede instalar en Windows por ese camino, pero nadie ha
-  verificado que funcione; si falla, **no hay soporte comprometido**. El wizard **no** rechaza
-  Windows (`SUPPORTED_OS` lo incluye): la coletilla es de soporte, no un gate de runtime.
-* **Qué quita la coletilla (paso a `medido`):** un smoke path-5 (`--non-interactive
-  --skip-model`) ejecutado en un runner `windows-latest` **sobre una release real**, con
-  `install.ps1` invocado y el layout `venv/Scripts/python.exe` + `mcp.servers` verificados en el
-  vault instalado, la evidencia archivada y Windows añadido como fila de la matriz CI.
+**Decisión firmada (2026-11-13, `declarado`): Windows está soportado con verificación pendiente.**
+Target `x86_64-pc-windows-msvc` en `dist.toml`/`release.yml`, `install.ps1`, layout
+`venv/Scripts/python.exe` (D20) y ramas `cfg!(windows)` son **código declarado**: nada de ese
+camino se ejecutó en Windows (instalador, smoke path-5 y matriz CI: ubuntu+macos, `release.yml`
+nunca corrió — M6). Estado uno a uno en `docs/TECH_DEBT.md` §D-b; propagada en `docs/TRD.md` §2
+y `docs/APPFLOW.md` §5. `SUPPORTED_OS` incluye Windows: la coletilla es de soporte, no gate de
+runtime; si falla, **no hay soporte comprometido**. Pasa a `medido` con un smoke path-5
+(`--non-interactive --skip-model`) en `windows-latest` sobre release real, con `install.ps1` y el
+layout `venv/Scripts/python.exe` + `mcp.servers` verificados y Windows en la matriz CI.
 
 ## Enmienda canal 2026-11-13 — `cargo binstall` como canal recomendado (ADR-013)
 
-**Decisión del dueño (2026-11-13):** el canal recomendado es **`cargo binstall tepochcalli`**, con `shell`/`powershell` como **fallback sin toolchain**; reemplaza el **canal** de ADR-003 (cargo-dist sigue como backend: `dist.toml`, 5 targets, check-sums, `install.sh`/`install.ps1`). Evidencia: `declarado` — **nunca se ha ejecutado contra un release de este repo** (M6 abierto).
-
-* **Dos pasos:** binstall instala el binario y `tepochcalli install --vault <ruta>` configura el vault; binstall **no reenvía flags** (`--vault`, `--offline`, `--skip-model` van en el segundo comando), a diferencia de `bunx`.
-* **Host y cobertura:** `cargo` + `cargo-binstall` (`cargo install cargo-binstall --locked`); sin binstall hace falta linker/compilador; solo los 5 targets de `dist.toml` tienen asset (musl/ARMv7/Windows-ARM compilan).
-* **Metadatos y release:** `[package.metadata.binstall]` con `pkg-url` por `tepochcalli-v<ver>` (fixture de otro calpulli en `Cargo.toml`); orden tag → release con assets → `cargo publish`.
-* **Desinstalación y alcance:** `tepochcalli uninstall` **no** retira el binario (solo `.tepochcalli/`; se quita con `cargo uninstall tepochcalli`); npm/homebrew/msi quedan fuera de v1 (exigen token, sin ADR nuevo).
+**Decisión del dueño (2026-11-13, `declarado`, nunca ejecutada — M6 abierto): `cargo binstall` con
+`shell`/`powershell` fallback; reemplaza el canal de ADR-003 (cargo-dist sigue como backend:
+`dist.toml`, 5 targets, check-sums, `install.sh`/`install.ps1`). Dos pasos (binstall no reenvía
+flags), host `cargo` + `cargo-binstall`, `[package.metadata.binstall]` con `pkg-url` (tag →
+release → publish), uninstall no retira el binario; npm/homebrew/msi fuera de v1. Superado por
+§Enmienda 2026-11-18 / ADR-014; detalle histórico en ADR-013/003.
 
 ## Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)
 
@@ -447,11 +434,8 @@ la §UX de fallo y el backup de H7/H8. Canal `uvx`, TUI full-screen y `device` e
 
 **Status: Accepted 2026-11-25** — UX reversible sin ADR nuevo (D1-D8 intactas), registrada en `docs/WORKFLOW.md` §Phase 6.9 y `docs/BACKLOG.md` §8. Supera la §TUI (D23), el orden de H6 y la barra indeterminada de la §Enmienda 2026-11-24; sin tag/Release/PyPI.
 
-* **Un dueño del frame (C1):** el watcher de `adapters/ui_ratatui.rs` pinta y lee; selección, entrada y panel son estado del frame junto a `ACTIVE_PROGRESS` (`ports/ui.rs`). `Ui::select` conserva su firma, sin segundo `try_init()`; Esc/Ctrl+C cancela y compensa con el journal.
-* **Tres zonas y ETA (C2):** ARRIBA banner/progreso/spinner y ETA en columna derecha (`Layout::horizontal`), CENTRO mensajes/opciones/confirmaciones/selección y ABAJO menú H5 y contacto; wrap/elipsis y cota mínima para Cancelar a 80×24, 40×12, 30×8 y 20×6.
-* **Orden de Install (C3):** la selección de embedder es la primera interacción, dentro del frame y antes de F3 (`run_stages`); el gate test-embed sigue tras el venv (F5) y el título nombra `<vault>/.tepochcalli/models/` como destino (ADR-015 intacto).
-* **Banner semántico (C4):** «listo para instalar» si `installed_version()` no halla `.tepochcalli/pyproject.toml`; si lo halla, la versión instalada, reutilizando `READY_NOTICE` sin tocar `installed_version`, `home_view`, `MenuView` ni `installed_state`.
-* **Evidencia:** `int_ui_screen_ownership`, `int_ui_layout`, `int_embedder_menu`, `int_install_f4_f5` y `e2e_install_tty` (PTY con `script(1)`), `just ci` completo en verde y `just comment-density` ≈7,6 %.
+* **Un dueño del frame (C1):** el watcher de `adapters/ui_ratatui.rs` pinta y lee; selección, entrada y panel son estado del frame con `ACTIVE_PROGRESS` (`ports/ui.rs`). `Ui::select` conserva su firma; Esc/Ctrl+C cancela y compensa con el journal. **Tres zonas y ETA (C2):** ARRIBA banner/progreso/spinner y ETA a la derecha, CENTRO mensajes/opciones y ABAJO menú H5 y contacto; wrap/elipsis y cota para Cancelar a 80×24, 40×12, 30×8 y 20×6.
+* **Orden de Install (C3):** la selección de embedder es la primera interacción, antes de F3 (`run_stages`); el gate test-embed sigue tras F5 y el título nombra `<vault>/.tepochcalli/models/` (ADR-015 intacto). **Banner semántico (C4):** «listo para instalar» sin `.tepochcalli/pyproject.toml`; si lo hay, la versión instalada vía `READY_NOTICE` sin tocar `installed_version`, `home_view`, `MenuView` ni `installed_state`. **Evidencia:** `int_ui_screen_ownership`, `int_ui_layout`, `int_embedder_menu`, `int_install_f4_f5`, `e2e_install_tty` (PTY), `just ci` verde y `just comment-density` ≈7,6 %.
 
 ## Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada (Fase 6.10)
 
@@ -474,8 +458,9 @@ Release ni PyPI: cambio preparado en `0.1.0-beta.5`, no publicado.
 
 **Límites declarados tras el pase corrector (riesgo ACEPTADO, sin cambios):** 101.505 entradas ⇒ 12.203 / 15.285 / 15.007 ms →
 **mediana 15,0 s**, NO <5 s; mensaje visible sin progreso por entrada y compensación fuera de
-`work()`. Sin sondeo de socket (conexión sin bytes hasta 60 s), sidecar SHA de F3 sin token, Windows
-mata solo al hijo directo, handler de SIGINT solo en `install`; descarga HF real no demostrada (demo con dobles de `CommandRunner`). Banner, `k`/`j`, `📂` y Change Embedder quedan para 6.11 (§Enmienda 2026-11-30 cierra los tres primeros).
+`work()`. Sin sondeo de socket (conexión sin bytes hasta 60 s), sidecar SHA de F3 sin token (**SUPERSEDED**
+como default por §Enmienda 2026-12-01), Windows mata solo al hijo directo, handler de SIGINT solo
+en `install`; descarga HF real no demostrada (demo con dobles de `CommandRunner`). Banner, `k`/`j`, `📂` y Change Embedder quedan para 6.11 (§Enmienda 2026-11-30 cierra los tres primeros).
 
 ## Enmienda 2026-11-30 — ronda QA de beta.6 (Fase B parcial)
 
@@ -485,13 +470,26 @@ mata solo al hijo directo, handler de SIGINT solo en `install`; descarga HF real
 | --- | --- |
 | Ruta del vault | `MenuView`/`HomeView` transportan la ruta resuelta; `📂 <ruta>` en la franja inferior y `sin instalar` en el header; un solo banner, sin el placeholder «directorio listo para instalar». |
 | Navegación | ↑/↓/Tab mueven; `k`/`j` retirados de la leyenda, el menú, `dialog_key` y la documentación del puerto; siguen siendo texto en los inputs. |
-| Preflight (B1) | `network_preflight` usa `probe_asset` (HEAD ~8 s, status-aware) sobre el sidecar de F3; un 404 ⇒ salida **20** con `no existe el asset para esta versión: <url>` antes del primer write, sin entrar en F3 ni en rollback. No habilita Install sin asset: 404 verificado para beta.5. |
+| Preflight (B1) | `network_preflight` usa `probe_asset` (HEAD ~8 s, status-aware) sobre el sidecar de F3; un 404 ⇒ salida **20** con `no existe el asset para esta versión: <url>` antes del primer write, sin entrar en F3 ni en rollback. No habilita Install sin asset: 404 verificado para beta.5. **SUPERSEDED en el default** por §Enmienda 2026-12-01: sin sondeo de sidecar. |
 | Cancelación (B2) | `Notice` responde `Cancel ⇒ Aborted`; el watcher resuelve el aviso también con SIGINT; cuerpo multi-línea con `Clear` previo; H11 no espera tecla en fallo/cancelación. Resolución del diálogo medida: **300,7 ms**; «15 s» sigue siendo mediana de rollback, no SLA. |
+
+## Enmienda 2026-12-01 — payload embebido en la rueda
+
+**Status: Accepted 2026-12-01** — orden del dueño; corrige un drift frente a [ADR-014](../docs/adr/adr-014-distribucion-uvx-pypi.md) §4.2 (`:100-103`, «wizard y payload viajan en la misma rueda») y §2 (`:35-36`, «sin descargas en runtime»). No es decisión nueva: D1-D8, ADR-004/014 intactos; ADRs *Accepted* no se re-editan.
+Refina §Proposed Solution, §Versionado, §Flags, §Security y la B1 de la §Enmienda 2026-11-30.
+
+| Contrato tocado | Regla verificable |
+| --- | --- |
+| Empaquetado | `[tool.maturin] data = "wheel-data"` en `crates/tepochcalli/pyproject.toml`; el árbol se stagea en `crates/tepochcalli/wheel-data/data/obsidian-workspace/` con las exclusiones de `.github/workflows/release.yml:72-91` (≈2,9 MB, 974 entradas). En la rueda: `tepochcalli-<ver>.data/data/obsidian-workspace/…`; tras `uvx`: `<venv>/obsidian-workspace/…`. |
+| F3 | Copia el payload embebido: sin descarga y sin sondeo del sidecar. `00-resources/` sigue creándolo el wizard en F3 (D22); no viaja en la rueda. |
+| Resolución | `TEPOCHCALLI_PAYLOAD_DIR` → `current_exe().canonicalize()/../..` → `CARGO_MANIFEST_DIR/../../obsidian-workspace` (fallback de desarrollo). |
+| Validación | Exigen `AGENTS.md`, `opencode.json`, `.tepochcalli/uv.lock`, `.tepochcalli/flow/` y `.tepochcalli/mcp/`; si falta algo ⇒ `PayloadCorrupt`, nunca caer a red. |
+| Compatibilidad | `--payload-url`, `--payload-sha256` e `installers/install.sh` se conservan solo para releases antiguas, nunca como default. El preflight de red (ADR-016) sigue cubriendo modelo y wheels. |
+
+Evidencia `declarado`: entrega solo documental — sin código, tag, Release ni PyPI; `0.1.0-beta.6` sin publicar.
 
 ## References
 
-* Fisherk2/codice-opencode (modelo `template/` → instalación)
-* cargo-dist — <https://opensource.axo.dev/cargo-dist/>
-* uv — <https://docs.astral.sh/uv/>
+* Fisherk2/codice-opencode (modelo `template/` → instalación) · uv — <https://docs.astral.sh/uv/>
+* cargo-dist — <https://opensource.axo.dev/cargo-dist/> · cargo-binstall — <https://github.com/cargo-bins/cargo-binstall> · SUPPORT (`pkg-url`) — <https://github.com/cargo-bins/cargo-binstall/blob/main/SUPPORT.md>
 * ADR-003 / ADR-004 / ADR-007 (paso embedder + re-entrada) / ADR-008 (transparencia hardware + swap atómico) / ADR-013 (canal `cargo binstall`); docs/APPFLOW.md journeys d, e y f
-* cargo-binstall — <https://github.com/cargo-bins/cargo-binstall> · SUPPORT (`pkg-url`) — <https://github.com/cargo-bins/cargo-binstall/blob/main/SUPPORT.md>
