@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use tepochcalli::adapters::{
-    fetch_release_payload, HeadlessUi, LocalPayload, ReleasePayload, StdCommandRunner,
-    SysHostProbe, TtyUi, UreqHttpClient,
+    embedded_payload_dir, HeadlessUi, LocalPayload, ReleasePayload, StdCommandRunner, SysHostProbe,
+    TtyUi, UreqHttpClient,
 };
 use tepochcalli::application::text::or_fallback;
 use tepochcalli::application::{
@@ -20,7 +20,6 @@ use super::install::validate_payload_flags;
 use super::report::{
     report_cancel, report_failure, report_maintenance_failure, report_usage_failure,
 };
-use super::usage::VERSION;
 
 const SWAP_SPEC: FlagSpec = FlagSpec {
     prefix: "config embedder",
@@ -309,8 +308,8 @@ pub(crate) fn run_uninstall_cmd(
 
 /// `update` (H7): overwrite the 5 payload scopes of an installed vault with a
 /// `.bak` per replaced file and a rollback on failure. The payload is
-/// resolved like `install` (`--payload` → `--payload-url`+sha → the versioned
-/// release asset for this binary).
+/// resolved like `install` (`--payload` → `--payload-url`+sha → the payload
+/// embedded in the wheel).
 pub(crate) fn run_update_cmd(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -369,9 +368,8 @@ pub(crate) fn run_update_cmd(
     let source: Box<dyn PayloadSource> = match (payload, payload_url, payload_sha256) {
         (Some(dir), None, None) => Box::new(LocalPayload::new(Path::new(&dir))),
         (None, Some(url), Some(sha)) => {
-            // R-offline-1 (T13): la rama release ya GET-ea el sidecar en
-            // `fetch_release_payload` y `--payload` local no usa red; el
-            // override es el único camino que llegaría al write sin sonda.
+            // R-offline-1 (T13): el override es el único camino que llegaría
+            // al write sin sonda; el default embebido y `--payload` son locales.
             if let Err(err) = UreqHttpClient::new().probe(&url) {
                 return report_maintenance_failure(
                     &*ui,
@@ -383,13 +381,13 @@ pub(crate) fn run_update_cmd(
             }
             Box::new(ReleasePayload::new(&url, &sha))
         }
-        (None, None, None) => match fetch_release_payload(&UreqHttpClient::new(), VERSION) {
-            Ok(release) => Box::new(release),
+        (None, None, None) => match embedded_payload_dir() {
+            Ok(dir) => Box::new(LocalPayload::new(&dir)),
             Err(err) => {
                 return report_maintenance_failure(
                     &*ui,
                     "update",
-                    "update: payload resolution failed",
+                    "update: payload embebido corrupto",
                     err,
                     Some(path),
                 );

@@ -26,9 +26,10 @@ pub struct OverwriteJournal {
     pub backed_up: Vec<PathBuf>,
 }
 
-/// Materializes the workspace payload (`ReleasePayload` vs `LocalPayload`
-/// in T8). Returns exactly written + skipped (pre-existing user files,
-/// `.obsidian/`, symlinks) — basis of `.install-intent`.
+/// Materializes the workspace payload: `LocalPayload` serving the tree
+/// embedded in the wheel (default) or `--payload`, and `ReleasePayload` for
+/// the explicit `--payload-url` override. Returns exactly written + skipped
+/// (pre-existing user files, `.obsidian/`, symlinks) — basis of `.install-intent`.
 pub trait PayloadSource {
     /// Copy/extract the payload under `dest`; return written + skipped.
     fn materialize_report(&self, dest: &Path) -> Result<MergeReport, WizardError>;

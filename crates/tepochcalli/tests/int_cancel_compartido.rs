@@ -158,12 +158,16 @@ fn int_cancel_compartido_la_descarga_http_de_f3_y_f4_recibe_el_token() {
         "advance_active_stage(); // hito 1/7",
     );
     assert!(
-        f3.contains("fetch_release_payload_cancellable(&http, VERSION, cancel)"),
-        "F3 adhiere el token al asset antes de descargarlo: {f3}"
+        f3.contains("ReleasePayload::new(url, sha).with_cancel(cancel)"),
+        "el override --payload-url adhiere el token a su descarga: {f3}"
     );
     assert!(
-        f3.contains("ReleasePayload::new(url, sha).with_cancel(cancel)"),
-        "el override --payload-url también comparte el token"
+        f3.contains("embedded_payload_dir().and_then(|dir|"),
+        "el default lee el payload embebido sin descargar nada: {f3}"
+    );
+    assert!(
+        !f3.contains("fetch_release_payload_cancellable"),
+        "la ruta por defecto no puede resolver un asset de Releases: {f3}"
     );
     let f4 = between(
         &phases,

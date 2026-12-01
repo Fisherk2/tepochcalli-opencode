@@ -854,7 +854,9 @@ fn resume_reruns_phases_whose_artifact_was_deleted() {
 /// L3-5: `--offline --resume` sobre un vault con config litellm (sin
 /// models/ y sin payload flag) NO cae en exit 21: el brazo D7.3 —
 /// provider externo no necesita modelo local — más el resume que ya no
-/// re-pide el payload (F3 por artefacto). Termina 0 con todo saltando.
+/// re-fusiona el payload (F3 por artefacto). Termina 0 con todo saltando.
+/// El default es el payload embebido en la rueda, así que el control sin
+/// resume invalida el directorio embebido para forzar el guard offline.
 #[test]
 fn offline_resume_with_litellm_config_does_not_veto() {
     let dir = tmp();
@@ -914,8 +916,9 @@ fn offline_resume_with_litellm_config_does_not_veto() {
         "F3 por artefacto, got:\n{stderr}"
     );
 
-    // Control: sin --resume el fetch del payload apunta a un loopback muerto:
-    // OfflineNoCache determinista (fallo limpio, nada escrito).
+    // Control: sin --resume, un directorio embebido inválido deja sin payload
+    // local ⇒ OfflineNoCache determinista (fallo limpio, nada escrito). No se
+    // toca la red: el payload por defecto ya no se descarga de Releases.
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_tepochcalli"))
         .args([
             "install",
@@ -924,13 +927,16 @@ fn offline_resume_with_litellm_config_does_not_veto() {
             "--vault",
             vault.to_str().expect("utf8 tmp"),
         ])
-        .env("TEPOCHCALLI_RELEASE_BASE_URL", "http://127.0.0.1:9")
+        .env(
+            "TEPOCHCALLI_PAYLOAD_DIR",
+            dir.path().join("payload-inexistente"),
+        )
         .output()
         .expect("spawn install offline sin resume");
     assert_eq!(
         out.status.code(),
         Some(21),
-        "sin resume no salta F3; fetch imposible offline corta",
+        "sin resume y sin payload local el guard offline corta",
     );
 }
 

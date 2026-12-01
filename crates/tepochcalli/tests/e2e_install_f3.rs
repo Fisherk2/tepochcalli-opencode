@@ -500,12 +500,13 @@ fn install_help_mentions_payload_flag() {
 
 #[test]
 fn install_without_payload_offline_fails_clean_before_touch() {
-    // T19: no `--payload` means the versioned release asset (network). Under
-    // `--offline` with no local payload there is nothing to install from, so
-    // the guard fails with `E_OFFLINE_NO_CACHE` (exit 21) BEFORE the vault is
-    // touched — never a half-written tree, never a network attempt.
+    // El payload por defecto es local (embebido en la rueda), así que para
+    // ejercitar el guard `E_OFFLINE_NO_CACHE` se fuerza un override de
+    // directorio INVÁLIDO: sin payload utilizable ni caché, falla en F2 antes
+    // de crear el vault — nunca un half-write ni una descarga.
     let dir = tmp();
     let target = dir.path().join("vault-no-payload");
+    let missing = dir.path().join("payload-inexistente");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_tepochcalli"))
         .args([
             "install",
@@ -514,6 +515,7 @@ fn install_without_payload_offline_fails_clean_before_touch() {
             "--vault",
             target.to_str().expect("utf8 tmp"),
         ])
+        .env("TEPOCHCALLI_PAYLOAD_DIR", &missing)
         .output()
         .expect("spawn install");
     assert_eq!(
@@ -587,9 +589,9 @@ fn install_half_url_override_is_usage_error() {
     }
 }
 
-/// L4-2: un mirror http NO-loopback en `--non-interactive` es fallo tipado
-/// ANTES de cualquier transporte (no hay confirmación posible). El dominio
-/// ficticio nunca se contacta: el veto va antes del HTTP client.
+/// L4-2: un override `--payload-url` http NO-loopback en `--non-interactive`
+/// es fallo tipado ANTES de cualquier transporte (no hay confirmación posible).
+/// El dominio ficticio nunca se contacta: el veto va antes del HTTP client.
 #[test]
 fn install_non_interactive_rejects_http_mirror_without_confirmation() {
     let dir = tmp();
@@ -599,11 +601,11 @@ fn install_non_interactive_rejects_http_mirror_without_confirmation() {
             "--non-interactive",
             "--vault",
             dir.path().join("v").to_str().expect("utf8 tmp"),
+            "--payload-url",
+            "http://mirror-public.test/dl/p.tar.gz",
+            "--payload-sha256",
+            &"0".repeat(64),
         ])
-        .env(
-            "TEPOCHCALLI_RELEASE_BASE_URL",
-            "http://mirror-public.test/dl",
-        )
         .output()
         .expect("spawn install");
     let stderr = String::from_utf8_lossy(&out.stderr);

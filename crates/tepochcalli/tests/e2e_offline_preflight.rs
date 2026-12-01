@@ -40,6 +40,11 @@ fn install_sin_red_no_escribe_nada() {
     let dir = tempfile::tempdir().expect("tempdir");
     let vault = dir.path().join("vault");
     std::fs::create_dir_all(&vault).expect("vault vacío");
+    // El default ya no toca red (payload embebido): el caso de red muerta se
+    // ejerce con el override `--payload-url`, única rama que sondea.
+    let base = dead_base_url();
+    let url = format!("{base}/p.tar.gz");
+    let sha = "0".repeat(64);
 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tepochcalli"));
     cmd.args([
@@ -47,8 +52,12 @@ fn install_sin_red_no_escribe_nada() {
         "--non-interactive",
         "--vault",
         vault.to_str().expect("utf8 tmp"),
+        "--payload-url",
+        &url,
+        "--payload-sha256",
+        &sha,
     ])
-    .env("TEPOCHCALLI_RELEASE_BASE_URL", dead_base_url());
+    .env("TEPOCHCALLI_RELEASE_BASE_URL", &base);
     // Los proxies del entorno no deben interceptar el loopback muerto.
     scrub_proxies(&mut cmd);
     let out = cmd.output().expect("spawn install");
@@ -231,21 +240,20 @@ fn update_con_payload_local_y_red_muerta_lo_aplica() {
 }
 
 /// Hueco #1 — R-offline-1 (T13): `--offline` OMITE la sonda. La ventana
-/// con endpoint `Some` es un `--offline --resume` cuyo F3 está resuelto
-/// por artefacto y SIN `--payload`/`--payload-url`: el endpoint es la
-/// release URL (aquí, un puerto muerto), el guard pasa por el brazo
-/// resume y el install completa en 0.
+/// con endpoint `Some` es un `--offline --resume` con override `--payload-url`
+/// cuyo F3 está resuelto por artefacto: el endpoint es la URL muerta, el
+/// guard pasa por el brazo resume y el install completa en 0.
 ///
 /// Regresión que detecta: si el término `!offline` desapareciera de la
 /// condición del preflight (`cli/install.rs`), la sonda mataría el install
 /// con contexto `preflight` y exit 20 en vez de terminar en 0 — con la
-/// base de releases muerta el fallo sería determinista.
+/// URL muerta el fallo sería determinista.
 ///
 /// Fixture: el de `offline_resume_with_litellm_config_does_not_veto`
 /// (`e2e_install_atomicity.rs`) — litellm + artefactos F3..F8 ⇒ guard en
 /// verde y todas las fases saltan.
 #[test]
-fn install_offline_con_endpoint_de_release_no_sondea() {
+fn install_offline_con_override_de_url_no_sondea() {
     let dir = tempfile::tempdir().expect("tempdir");
     let vault = dir.path().join("vault");
     let rt = vault.join(".tepochcalli");
@@ -277,6 +285,8 @@ fn install_offline_con_endpoint_de_release_no_sondea() {
     .expect("f8 artifact");
     assert!(!rt.join("models").exists(), "el pin exige models/ ausente");
 
+    let dead = dead_base_url();
+    let url = format!("{dead}/p.tar.gz");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tepochcalli"));
     cmd.args([
         "install",
@@ -285,9 +295,13 @@ fn install_offline_con_endpoint_de_release_no_sondea() {
         "--resume",
         "--vault",
         vault.to_str().expect("utf8 tmp"),
+        "--payload-url",
+        &url,
+        "--payload-sha256",
+        &"0".repeat(64),
     ])
-    // Endpoint = release URL: si la sonda corriera, moriría en este puerto.
-    .env("TEPOCHCALLI_RELEASE_BASE_URL", dead_base_url());
+    // Endpoint = URL del override: si la sonda corriera, moriría aquí.
+    .env("TEPOCHCALLI_RELEASE_BASE_URL", &dead);
     scrub_proxies(&mut cmd);
     let out = cmd.output().expect("spawn install --offline --resume");
 
@@ -303,17 +317,19 @@ fn install_offline_con_endpoint_de_release_no_sondea() {
     );
     assert!(
         stderr.contains("resume: F3 already done"),
-        "F3 por artefacto ⇒ endpoint Some pero sin sonda, got:\n{stderr}"
+        "F3 por artefacto ⇒ override con URL pero sin sonda, got:\n{stderr}"
     );
 }
 
-/// B1: un 404 del sidecar es «no existe el asset para esta versión», no un
-/// problema de transporte. El preflight status-aware corta en ~ms (HEAD con el
-/// presupuesto de 8 s), antes del primer write; F3 nunca entra en escena.
+/// B1 (ahora solo para `--payload-url`): un 404 del asset del override es
+/// «no existe el asset», no un problema de transporte. El preflight
+/// status-aware corta en ~ms (HEAD con presupuesto de 8 s), antes del primer
+/// write; F3 nunca entra en escena. El default embebido no tiene sidecar.
 #[test]
 fn install_con_asset_404_falla_rapido_y_sin_escribir() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
     let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let url = format!("{base}/p.tar.gz");
     let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().expect("accept preflight HEAD");
         let mut reader = BufReader::new(socket.try_clone().expect("clone socket"));
@@ -341,6 +357,10 @@ fn install_con_asset_404_falla_rapido_y_sin_escribir() {
         "--non-interactive",
         "--vault",
         vault.to_str().expect("utf8 tmp"),
+        "--payload-url",
+        &url,
+        "--payload-sha256",
+        &"0".repeat(64),
     ])
     .env("TEPOCHCALLI_RELEASE_BASE_URL", &base);
     scrub_proxies(&mut cmd);
@@ -361,8 +381,8 @@ fn install_con_asset_404_falla_rapido_y_sin_escribir() {
         "el fallo debe nombrar la causa, no solo `download failed`: {stderr}"
     );
     assert!(
-        stderr.contains(&base) && stderr.contains(".sha256"),
-        "el panel debe mostrar la URL del sidecar ausente: {stderr}"
+        stderr.contains(&url),
+        "el panel debe mostrar la URL del asset ausente: {stderr}"
     );
     assert!(
         elapsed <= Duration::from_secs(8),

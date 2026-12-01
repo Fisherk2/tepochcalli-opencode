@@ -32,9 +32,9 @@ pub(crate) fn usage_for(command: &str) -> String {
          --non-interactive  never prompt; a missing answer is a typed error\n  \
          --skip-model       preselect \"configure later\" (degraded, no index)\n  \
          --vault <ruta>     vault directory (default: current directory)\n  \
-         --payload <ruta>   local payload tree (dev/tests; default: the\n  \
-         versioned release asset for this binary (one-version rule))\n  \
-         --payload-url <url>   override the release asset URL (dev/tests;\n  \
+         --payload <ruta>   local payload tree (default: obsidian-workspace/\n  \
+         embedded in the wheel; no download from GitHub Releases)\n  \
+         --payload-url <url>   override the payload asset URL (dev/tests;\n  \
          needs --payload-sha256)\n  \
          --payload-sha256 <hex>  expected SHA-256 for --payload-url\n  \
          --resume           skip phases already done (artifacts + .install-state)\n  \
@@ -70,9 +70,9 @@ pub(crate) fn usage_for(command: &str) -> String {
          in the target vault, saving every replaced file as `<ruta>.bak` first.\n\
          \nOptions:\n  \
          --vault <ruta>     vault directory (default: current directory)\n  \
-         --payload <ruta>   local payload tree (dev/tests; default: the\n  \
-         versioned release asset for this binary (one-version rule))\n  \
-         --payload-url <url>   override the release asset URL (dev/tests;\n  \
+         --payload <ruta>   local payload tree (default: obsidian-workspace/\n  \
+         embedded in the wheel; no download from GitHub Releases)\n  \
+         --payload-url <url>   override the payload asset URL (dev/tests;\n  \
          needs --payload-sha256)\n  \
          --payload-sha256 <hex>  expected SHA-256 for --payload-url\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \

@@ -154,8 +154,9 @@ fn reindex_non_interactive_without_vault_uses_cwd_and_fails_typed() {
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
-/// `install --non-interactive` contra un mirror `http` no-loopback (TEST-NET-2,
-/// sin red real): el gate L4-2 no puede pedir consentimiento sin TUI ⇒ uso
+/// `install --non-interactive` con override `--payload-url` a un mirror
+/// `http` no-loopback (TEST-NET-2, sin red real): el gate L4-2 no puede pedir
+/// consentimiento sin TUI ⇒ uso
 /// (falta un transporte TLS o el consentimiento), no cancelación. Hoy el brazo
 /// de uso de `install_phases` devuelve `UserAborted.exit_code()` = 41.
 #[test]
@@ -169,8 +170,11 @@ fn install_mirror_http_non_interactive_reports_usage() {
             "--skip-model",
             "--vault",
             vault.path().to_str().expect("utf8 vault path"),
+            "--payload-url",
+            "http://198.51.100.7/dl/p.tar.gz",
+            "--payload-sha256",
+            &"0".repeat(64),
         ])
-        .env("TEPOCHCALLI_RELEASE_BASE_URL", "http://198.51.100.7")
         .env("XDG_STATE_HOME", state.path())
         .env("LOCALAPPDATA", state.path())
         .stdin(Stdio::null())

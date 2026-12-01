@@ -234,7 +234,9 @@ pub fn guard_offline_before_touch(
 }
 
 /// `true` when `flag` points at an existing local payload tree
-/// (`--payload <ruta>` for dev/tests; the T19 release asset is the online path).
+/// (`--payload <ruta>`; by default the payload is embedded in the wheel and
+/// the CLI also counts `embedded_payload_dir()` as local — see `offline_guard`).
+/// The URL override remains the only online payload path.
 #[must_use]
 pub fn payload_local_ready(flag: Option<&str>) -> bool {
     match flag {

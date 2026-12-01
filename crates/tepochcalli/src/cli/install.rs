@@ -9,8 +9,8 @@ use std::path::Path;
 
 use tepochcalli::adapters::std_proc::SigintGuard;
 use tepochcalli::adapters::{
-    mirror_http_non_loopback, path_dirs, release_base_url, sidecar_url_for, HeadlessUi,
-    SysHostProbe, TtyUi, UreqHttpClient,
+    embedded_payload_dir, mirror_http_non_loopback, path_dirs, HeadlessUi, SysHostProbe, TtyUi,
+    UreqHttpClient,
 };
 use tepochcalli::application::{
     check_prereqs_on, compensate_phase6, embedder_presence, ensure_vault_dir,
@@ -27,7 +27,6 @@ use tepochcalli::EMBEDDER_PATHS;
 use super::flags::{parse_flags, tty_ok, FlagSpec};
 use super::install_phases::{run_phases, PayloadArgs, RunFlags};
 use super::report::{report_failure, report_usage_failure};
-use super::usage::VERSION;
 
 const INSTALL_SPEC: FlagSpec = FlagSpec {
     prefix: "install",
@@ -63,8 +62,8 @@ pub(crate) fn run_install(
 /// `--non-interactive`, `--skip-model`, `--vault <ruta>` and
 /// `--payload <ruta>` select the [`HeadlessUi`] answers (never stdin) vs.
 /// [`TtyUi`]; then F1 gates prereqs, F2 ensures the vault dir, F3 merges
-/// the payload (local tree, URL override, or the versioned release asset),
-/// F4 installs the pinned `uv`, F5 syncs the venv, F6 picks
+/// the payload (embedded in the wheel by default, or a local tree / URL
+/// override), F4 installs the pinned `uv`, F5 syncs the venv, F6 picks
 /// the embedder (menu + gate + atomic config) and F7 indexes the vault
 /// (path 5 skips it: degraded install, no index).
 fn run_install_inner(
@@ -255,40 +254,38 @@ fn offline_guard(
     let local_model_cached = embedder_presence(vault) == EmbedderPresence::LocalModel;
     let cache_ready = skip_model || local_model_cached || litellm_config_present(vault);
     let resume_payload_local = resume && is_phase_done(vault, Phase::F3);
-    guard_offline_before_touch(
-        true,
-        payload_local_ready(payload_dir),
-        cache_ready,
-        resume_payload_local,
+    // El payload embebido en la rueda es local: `--offline` funciona sin
+    // `--payload` siempre que esté completo (validado por `embedded_payload_dir`).
+    let payload_ready = payload_local_ready(payload_dir) || embedded_payload_dir().is_ok();
+    guard_offline_before_touch(true, payload_ready, cache_ready, resume_payload_local).map_err(
+        |err| {
+            report_failure(
+                ui,
+                Some(Phase::F2),
+                "install: offline without local payload/cache",
+                err,
+                None,
+            )
+        },
     )
-    .map_err(|err| {
-        report_failure(
-            ui,
-            Some(Phase::F2),
-            "install: offline without local payload/cache",
-            err,
-            None,
-        )
-    })
 }
 
-/// R-offline-1 (T13): sin red no se toca el vault — cero ficheros.
+/// R-offline-1 (T13): sin red no se toca el vault — cero ficheros. Solo el
+/// override `--payload-url` sondea: el payload por defecto viaja en la rueda.
 fn network_preflight(
     ui: &dyn Ui,
     offline: bool,
     payload_dir: Option<&str>,
     url_override: Option<&str>,
 ) -> Result<(), u8> {
-    // Con un mirror http sin TLS el sondeo espera al consentimiento de
-    // `run_phases` (probar http antes de consentir saltaría el gate L4-2).
-    let base = release_base_url();
-    let mirror_pending =
-        payload_dir.is_none() && url_override.is_none() && mirror_http_non_loopback(&base);
-    if !offline && !mirror_pending {
-        // F3 pide PRIMERO el sidecar: si no existe para esta versión, un HEAD
-        // status-aware lo dice en ~ms en vez de agotar el timeout del GET.
-        let sidecar = sidecar_url_for(&base, VERSION);
-        if let Some(url) = payload_endpoint(payload_dir, url_override, &sidecar) {
+    if !offline {
+        if let Some(url) = payload_endpoint(payload_dir, url_override) {
+            // Con un mirror http sin TLS el sondeo espera al consentimiento de
+            // `run_phases` (probar http antes de consentir saltaría el gate).
+            if mirror_http_non_loopback(&url) {
+                return Ok(());
+            }
+            // HEAD status-aware: un 404 se dice en ~ms en vez de agotar el GET.
             match UreqHttpClient::new().probe_asset(&url) {
                 Ok(true) => {}
                 Ok(false) => {

@@ -1,6 +1,7 @@
-//! F3 payload adapters (T8): [`LocalPayload`] copies a dev/test tree,
-//! [`ReleasePayload`] fetches the versioned asset with SHA-256 and extracts
-//! it. Both merge WITHOUT overwrite and never write outside the vault.
+//! F3 payload adapters: [`LocalPayload`] copies a tree (the one embedded in
+//! the wheel by default, or `--payload`), [`ReleasePayload`] fetches an
+//! explicit `--payload-url` asset with SHA-256. Both merge WITHOUT overwrite
+//! and never write outside the vault.
 //!
 //! Second Writing-Outside-Dir surface after T2 (`archive.rs`): the merge
 //! itself is join-checked against the canonical vault, and payload symlinks
@@ -26,6 +27,52 @@ const OBSIDIAN_DIR: &str = ".obsidian";
 /// Scratch dir for release extraction, inside the vault so no cross-device
 /// move is needed; removed after the merge (best-effort).
 const STAGE_DIR: &str = ".tepochcalli/.payload-stage";
+
+/// Directorio del payload dentro de la rueda (`<venv>/obsidian-workspace/`).
+const PAYLOAD_DIR_NAME: &str = "obsidian-workspace";
+/// Override de depuración/e2e: apunta el payload embebido a otro directorio.
+pub const ENV_PAYLOAD_DIR: &str = "TEPOCHCALLI_PAYLOAD_DIR";
+/// Ficheros/dirs que deben existir para que el payload sea utilizable en F3.
+const PAYLOAD_REQUIRED: &[&str] = &[
+    "AGENTS.md",
+    "opencode.json",
+    ".tepochcalli/uv.lock",
+    ".tepochcalli/flow",
+    ".tepochcalli/mcp",
+];
+
+/// Resuelve el payload que viaja en la rueda, sin red en ningún caso:
+/// `TEPOCHCALLI_PAYLOAD_DIR` → `<venv>/obsidian-workspace/` (dos padres del
+/// binario) → `CARGO_MANIFEST_DIR/../../obsidian-workspace/` (`cargo run` y
+/// tests). Un override explícito inválido es `PayloadCorrupt`, nunca un
+/// fallback silencioso ni una descarga.
+pub fn embedded_payload_dir() -> Result<PathBuf, WizardError> {
+    if let Some(raw) = std::env::var_os(ENV_PAYLOAD_DIR) {
+        return validate_payload_dir(&PathBuf::from(raw));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Ok(real) = exe.canonicalize() {
+            if let Some(venv) = real.parent().and_then(Path::parent) {
+                let candidate = venv.join(PAYLOAD_DIR_NAME);
+                if validate_payload_dir(&candidate).is_ok() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+    validate_payload_dir(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(PAYLOAD_DIR_NAME),
+    )
+}
+
+fn validate_payload_dir(dir: &Path) -> Result<PathBuf, WizardError> {
+    if !dir.is_dir() || PAYLOAD_REQUIRED.iter().any(|rel| !dir.join(rel).exists()) {
+        return Err(WizardError::PayloadCorrupt);
+    }
+    Ok(dir.to_path_buf())
+}
 
 /// Release repo hosting the versioned payload asset (one-version rule: the
 /// binary never follows a floating `latest` — it asks for its own version).
@@ -624,14 +671,31 @@ mod tests {
     //! vault — both are unreachable or redundant from `tests/`.
 
     use super::{
-        join_checked, overwrite_file, parse_sha256_sidecar, payload_asset_name,
-        payload_asset_url_from, payload_checksum_name, payload_release_tag, release_base_url_from,
-        PAYLOAD_RELEASE_REPO,
+        embedded_payload_dir, join_checked, overwrite_file, parse_sha256_sidecar,
+        payload_asset_name, payload_asset_url_from, payload_checksum_name, payload_release_tag,
+        release_base_url_from, ENV_PAYLOAD_DIR, PAYLOAD_RELEASE_REPO,
     };
     use crate::domain::WizardError;
     use std::path::{Path, PathBuf};
 
     const VERSION: &str = "0.3.0";
+
+    /// Restaura la variable de entorno aunque el test falle: los tests unitarios
+    /// comparten proceso y un override filtrado haría trampas al hermano.
+    struct EnvGuard(Option<std::ffi::OsString>);
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(value) => std::env::set_var(ENV_PAYLOAD_DIR, value),
+                None => std::env::remove_var(ENV_PAYLOAD_DIR),
+            }
+        }
+    }
+    fn clean_env() -> EnvGuard {
+        let guard = EnvGuard(std::env::var_os(ENV_PAYLOAD_DIR));
+        std::env::remove_var(ENV_PAYLOAD_DIR);
+        guard
+    }
 
     #[test]
     fn asset_names_match_the_published_release() {
@@ -711,6 +775,36 @@ mod tests {
             Err(WizardError::PayloadCorrupt),
             "non-UTF-8 sidecar must not panic"
         );
+    }
+
+    /// El override explícito gana y se valida: un directorio incompleto es un
+    /// fallo tipado, no un salto silencioso al payload del repo (ni a la red).
+    #[test]
+    fn embedded_payload_dir_prefers_a_validated_env_override() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let payload = tmp.path().join("payload");
+        std::fs::create_dir_all(payload.join(".tepochcalli/flow")).expect("flow");
+        std::fs::create_dir_all(payload.join(".tepochcalli/mcp")).expect("mcp");
+        std::fs::write(payload.join("AGENTS.md"), b"rules").expect("AGENTS");
+        std::fs::write(payload.join("opencode.json"), b"{}").expect("opencode");
+        std::fs::write(payload.join(".tepochcalli/uv.lock"), b"lock").expect("uv.lock");
+        let _guard = clean_env();
+        std::env::set_var(ENV_PAYLOAD_DIR, &payload);
+
+        assert_eq!(embedded_payload_dir(), Ok(payload.clone()));
+        std::fs::remove_file(payload.join("opencode.json")).expect("remove required file");
+        assert_eq!(embedded_payload_dir(), Err(WizardError::PayloadCorrupt));
+    }
+
+    /// Sin override, `current_exe()` apunta al binario de tests (sin payload a
+    /// dos padres) y el fallback del manifest encuentra el payload del repo.
+    #[test]
+    fn embedded_payload_dir_falls_back_to_the_repo_tree() {
+        let _guard = clean_env();
+
+        let dir = embedded_payload_dir().expect("repo payload");
+        assert!(dir.join("AGENTS.md").is_file(), "{}", dir.display());
+        assert!(dir.join(".tepochcalli/uv.lock").is_file());
     }
 
     #[test]

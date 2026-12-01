@@ -9,8 +9,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use tepochcalli::adapters::{
-    fetch_release_payload_cancellable, mirror_http_non_loopback, payload_asset_url,
-    release_base_url, LocalPayload, ReleasePayload, StdCommandRunner, SysHostProbe, UreqHttpClient,
+    embedded_payload_dir, mirror_http_non_loopback, LocalPayload, ReleasePayload, StdCommandRunner,
+    SysHostProbe, UreqHttpClient,
 };
 use tepochcalli::application::{
     compensate_phase3, compensate_phase7,
@@ -26,7 +26,6 @@ use tepochcalli::ports::{
 
 use super::install::{offline_map, run_f6_or_degraded};
 use super::report::{report_failure, report_usage_failure};
-use super::usage::VERSION;
 
 /// Marker-and-artifact skip for one phase: prints the resume note and
 /// returns `true` when the caller may skip. Callers guard with `resume`
@@ -193,17 +192,12 @@ fn run_phases_stages(
     stderr: &mut dyn std::io::Write,
     cancel: &CancelToken,
 ) -> u8 {
-    // L4-2 security del mirror: la rama release (sin `--payload`/override)
-    // con base http NO-loopback exige consentimiento TUI en interactivo y
-    // es fallo tipado en non-interactive. Decidido antes de tocar transporte.
-    let release_path = payload.dir.is_none() && payload.url.is_none();
-    let base = if release_path {
-        release_base_url()
-    } else {
-        String::new()
-    };
-    let mirror_http = release_path && mirror_http_non_loopback(&base);
-    if mirror_http {
+    // L4-2: el gate de mirror http sin TLS aplica SOLO al override `--payload-url`
+    // (la ruta por defecto lee el payload embebido y no toca transporte).
+    let override_url = payload.url.as_deref();
+    let mirror = override_url.filter(|url| mirror_http_non_loopback(url));
+    let mirror_http = mirror.is_some();
+    if let Some(base) = mirror {
         if flags.non_interactive {
             let _ = writeln!(
                 stderr,
@@ -258,30 +252,25 @@ fn run_phases_stages(
         cancel,
     };
     // F3: merge the payload without overwrite (placeholders + intent).
-    // Source priority: `--payload` (local tree, dev/tests) →
-    // `--payload-url` + `--payload-sha256` (override, dev/tests) →
-    // the versioned release asset for this binary (one-version rule).
-    // L3-5: bajo `--resume` con F3 resuelta por artefacto el payload ya está
-    // local — ni guard ni fetch de red; es el mismo brazo del guard offline.
+    // Source priority: `--payload` (local tree) → `--payload-url` + sha
+    // (override, SHA-gated) → the tree embedded in the wheel (default, no red).
+    // L3-5: bajo `--resume` con F3 resuelta por artefacto no se re-fusiona.
     let skip_f3 = flags.resume && resume_skip(stderr, path, Phase::F3, "");
-    // Estado fuera de la pantalla alternativa: el asset que se va a intentar
-    // se nombra ANTES de F3, así el camino de fallo también lo muestra.
-    let announced_url = if skip_f3 {
+    // Fuera de la pantalla alternativa: se nombra ANTES de F3, así el camino
+    // de fallo (payload embebido corrupto, override caído) también lo muestra.
+    let announced = if skip_f3 {
         None
     } else {
         match (&payload.dir, &payload.url) {
-            (None, Some(url)) => Some(url.clone()),
-            (None, None) => Some(payload_asset_url(VERSION)),
-            // `--payload` local tree: no release asset que nombrar.
+            (None, Some(url)) => Some(format!("asset {url} (override)")),
+            (None, None) => embedded_payload_dir()
+                .ok()
+                .map(|dir| format!("directorio embebido: {}", dir.display())),
             _ => None,
         }
     };
-    if let Some(url) = &announced_url {
-        let _ = writeln!(
-            stderr,
-            "payload: release asset {url} (one-version {})",
-            VERSION
-        );
+    if let Some(what) = &announced {
+        let _ = writeln!(stderr, "payload: {what}");
     }
     let mut f3: Result<(Option<ReleasePayload>, Vec<std::path::PathBuf>), WizardError> =
         Err(WizardError::Internal);
@@ -290,32 +279,26 @@ fn run_phases_stages(
             &format!("Instalando F3 (payload) en {}", path.as_path().display()),
             cancel,
             &mut || {
-                let online = match (&payload.url, &payload.sha) {
-                    (Some(url), Some(sha)) => {
-                        Ok(Some(ReleasePayload::new(url, sha).with_cancel(cancel)))
+                // Todos los brazos son locales salvo el override con URL: el
+                // token de cancelación solo aplica a esa descarga.
+                let outcome = match (&payload.dir, &payload.url, &payload.sha) {
+                    (_, Some(url), Some(sha)) => {
+                        let release = ReleasePayload::new(url, sha).with_cancel(cancel);
+                        run_phase3(&release, path.as_path())
+                            .map(|report| (Some(release), report.skipped))
                     }
-                    (None, None) if payload.dir.is_none() => {
-                        fetch_release_payload_cancellable(&http, VERSION, cancel)
-                            .map(Some)
-                            .map_err(|err| offline_map(flags.offline, err))
+                    (Some(dir), None, None) => {
+                        run_phase3(&LocalPayload::new(Path::new(dir)), path.as_path())
+                            .map(|report| (None, report.skipped))
                     }
-                    // `--payload` local tree: source lives in the F3 branch.
-                    (None, None) => Ok(None),
-                    // Unreachable: `run_install` rejects a half override.
+                    (None, None, None) => embedded_payload_dir().and_then(|dir| {
+                        run_phase3(&LocalPayload::new(&dir), path.as_path())
+                            .map(|report| (None, report.skipped))
+                    }),
+                    // Unreachable: `run_install` rejects half/conflicting overrides.
                     _ => Err(WizardError::Internal),
                 };
-                f3 = online.and_then(|online| {
-                    let report = match (&payload.dir, &online) {
-                        (Some(dir), None) => {
-                            run_phase3(&LocalPayload::new(Path::new(dir)), path.as_path())
-                        }
-                        (None, Some(release)) => run_phase3(release, path.as_path()),
-                        // Unreachable: `run_install` rejects `--payload` + override.
-                        _ => return Err(WizardError::Internal),
-                    }?;
-                    mark_phase_done(path.as_path(), Phase::F3);
-                    Ok((online, report.skipped))
-                });
+                f3 = outcome.inspect(|_| mark_phase_done(path.as_path(), Phase::F3));
             },
         );
         if let Some(code) = cancelled(ui, path, Phase::F3, cancel) {

@@ -132,15 +132,16 @@ fn tty_un_fallo_cierra_sin_esperar_una_tecla() {
         .local_addr()
         .expect("addr")
         .port();
-    let setup = "stty rows 24 cols 80; exec \"$T5_BIN\" --vault \"$T5_VAULT\"";
+    // El default ya no descarga el payload: se fuerza un override con URL
+    // muerta para que el fallo siga siendo determinista y ocurra en preflight.
+    let setup = "stty rows 24 cols 80; exec \"$T5_BIN\" --vault \"$T5_VAULT\" \
+                 --payload-url \"$T5_URL\" --payload-sha256 \"$T5_SHA\"";
     let mut child = Command::new("script")
         .args(["-qec", setup, "/dev/null"])
         .env("T5_BIN", env!("CARGO_BIN_EXE_tepochcalli"))
         .env("T5_VAULT", vault.path())
-        .env(
-            "TEPOCHCALLI_RELEASE_BASE_URL",
-            format!("http://127.0.0.1:{port}"),
-        )
+        .env("T5_URL", format!("http://127.0.0.1:{port}/p.tar.gz"))
+        .env("T5_SHA", "0".repeat(64))
         .env("NO_PROXY", "*")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
