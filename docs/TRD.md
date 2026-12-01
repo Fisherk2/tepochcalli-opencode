@@ -44,7 +44,7 @@ detecta e instruye, no instala).
 | RAM | 8 GB | 16 GB (bge-m3/local grande) |
 | CPU | 4 núcleos (AVX2 deseable para MiniLM) | 8+ |
 | Disco para `.tepochcalli/` | 3-4 GB libres | +0.5 GB por cada 1k PDFs (~150MB por 100k chunks + margen LanceDB) |
-| Red | Internet en primer arranque (wheels uv + modelo 470MB + payload release) | — (luego `--offline` posible) |
+| Red | Internet en primer arranque (rueda `uvx`, wheels uv y modelo ~470MB; el payload ya viaja en la rueda) | — (luego `--offline` posible) |
 
 Desglose v1 **medido** (Phase 3.5, host de desarrollo — no la VM de TRD §6): venv canónico
 **1,921 GiB** (`du -sb` 2 063 018 440 B; `du -sh` 2.1G) con **135 paquetes**; modelo ~470MB;
@@ -61,7 +61,7 @@ LanceDB inicial ~50MB muestra. La cifra manda sobre el rango 1-2GB de la estimac
 | markitdown | `markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9` — **librería en proceso** (motor + conversor); sin `markitdown-mcp` | pyproject + `uv.lock` |
 | lancedb | vía extra `[lancedb]` de cocoindex (no pinear aparte → evitar divergencia de versiones) | uv.lock |
 | OpenCode V2 | `>=` la versión mínima que soporta `mcp.servers` forma usada (ver §5) | detección wizard fase 1 |
-| tepochcalli (wizard) | semver propio; release por tag `v*` cargo-dist | GitHub Releases |
+| tepochcalli (wizard) | semver propio; release por tag `tepochcalli-v*`: rueda PyPI vía maturin (`uvx`), Releases solo compatibilidad | `publish.yml` / `release.yml` |
 
 Regla: ningún bump entra sin los benches §6 verdes (gate de docs/WORKFLOW.md).
 
@@ -280,6 +280,6 @@ Mecánica ordenada el 2026-11-20 para **H6/H7/H9** (no H8); detalle de producto 
 
 ## 8. Dependencias de construcción (dev)
 
-* Rust: toolchain estable + cargo-dist para release; clippy/rustfmt (docs/CODE_STYLE.md).
+* Rust: toolchain estable; rueda de release por maturin/`publish.yml` (`release.yml` solo compatibilidad); clippy/rustfmt (docs/CODE_STYLE.md).
 * Python 3.12 + uv para desarrollo del flow/MCP (tests con venv de CI, fixture vault en repo de tests).
-* CI de release por tag `v*` (ADR-003); CI de PR: unit+contract+benches de humo (sin stress completo).
+* CI de release por tag `tepochcalli-v*` (`publish.yml` + `release.yml`, ADR-014); CI de PR: unit+contract+benches de humo (sin stress completo).

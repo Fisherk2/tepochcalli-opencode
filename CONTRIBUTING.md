@@ -40,7 +40,8 @@ graph TD
     W["rama corta (feature/, fix/, chore/, hotfix/)"] -->|"PR → develop + CI verde + squash"| D["develop"]
     D -->|"PR de promoción develop → main + CI verde + squash"| M["main"]
     M -.->|"back-merge post-despliegue"| D
-    M -->|"tag tepochcalli-vX.Y.Z"| R["release.yml → GitHub Release prerelease (payload tar + sha256)"]
+    M -->|"tag tepochcalli-vX.Y.Z (guard tag/version/CHANGELOG)"| P["publish.yml → rueda PyPI vía uvx (wizard + payload)"]
+    M -.->|"compatibilidad con releases antiguas"| R["release.yml → GitHub Release prerelease (payload tar + sha256)"]
 ```
 
 * **Nunca** se hace PR directo a `main`: `main` solo recibe la promoción desde `develop`.
@@ -82,7 +83,9 @@ graph TD
    Guard de integridad: `tag == crates/tepochcalli/Cargo.toml version ==
    CHANGELOG.md section ## [<version>]` — los tres deben coincidir, si no el job falla.
 6. `release.yml` crea el GitHub Release `--prerelease` con el tar del payload +
-   sidecar sha256, en el environment `release` (self-approval permitido hoy).
+   sidecar sha256 **solo como artefacto de compatibilidad** con releases antiguas;
+   el canal por defecto es la rueda PyPI que publica `publish.yml` (wizard + payload).
+   En ambos, environment `release` (self-approval permitido hoy).
 7. Sincronizar `develop` con `main` (§6 paso 6) — obligatorio tras publicar.
 
 ## 4. Convención de commits
@@ -110,10 +113,11 @@ presupuesto es duro, no maquillado.
 
 ## 6. Despliegue (deploy)
 
-No hay servicio runtime que desplegar: el "despliegue" = **merge a `main` + tag**, que
-publica el payload como GitHub Release. Desde 2026-12-01 el tar + sidecar de Releases es un
-artefacto de **compatibilidad**: el wizard por defecto toma el payload embebido en la rueda de
-`uvx` (§Enmienda 2026-12-01 de `specs/spec-installer-wizard.md`).
+No hay servicio runtime que desplegar: el "despliegue" = **merge a `main` + tag**, que dispara
+la publicación de la rueda PyPI (`publish.yml`, wizard + payload) y, desde 2026-12-01, el tar +
+sidecar de GitHub Releases (`release.yml`) solo como artefacto de **compatibilidad** con releases
+antiguas. El wizard por defecto toma el payload embebido en la rueda de `uvx`, sin descargarlo de
+Releases (§Enmienda 2026-12-01 de `specs/spec-installer-wizard.md`).
 
 1. Completar §3.3 pasos 1–4 (preparación local `just ci` incluida).
 2. Merge squash de la promoción `develop` → `main` con CI verde.

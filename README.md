@@ -245,7 +245,7 @@ cargo install --path crates/tepochcalli --locked
 | --- | --- |
 | `--vault <dir>` | Vault directory (default: current directory) |
 | `--payload <dir>` | Local payload tree (dev/tests) |
-| `--payload-url <url>` + `--payload-sha256 <hex>` | Override the release asset URL and its expected digest |
+| `--payload-url <url>` + `--payload-sha256 <hex>` | Compatibility override for older releases: fetch a payload tarball at this URL and check its SHA-256; by default the payload ships **inside the uvx wheel** |
 | `--non-interactive` | Never prompt; a missing answer is a typed error |
 | `--skip-model` | Preselect "configure later" (degraded, no index) |
 | `--resume` | Skip phases already done |

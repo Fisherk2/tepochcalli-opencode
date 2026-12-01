@@ -166,14 +166,17 @@ Estado: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
 
 | Artefacto | Origen verificado | Integridad |
 | --- | --- | --- |
-| Wizard `install.sh`/binarios | GitHub Releases de este repo (cargo-dist) | SHA-256 en release; caveat `curl \| sh`: inspeccionar el script o usar `cargo binstall` |
+| Wizard + payload del vault | **Default:** una sola rueda de PyPI (`uvx tepochcalli`, maturin `bindings = "bin"`) con `obsidian-workspace/` embebido (`data = "wheel-data"`) | `uvx` resuelve la rueda publicada; el wizard valida localmente las 5 rutas exigidas (`AGENTS.md`, `opencode.json`, `.tepochcalli/uv.lock`, `.tepochcalli/flow/`, `.tepochcalli/mcp/`) ⇒ `PayloadCorrupt` si falta alguna, sin fallback a red |
+| Wizard `install.sh`/binarios (canal heredado) | `cargo binstall` / scripts de releases antiguas; hoy no hay assets binarios en Releases (ver README §Troubleshooting) | SHA-256 del asset cuando existe; caveat `curl \| sh`: inspeccionar el script o usar `uvx` |
 | `uv` | astral-sh (binario oficial, fase 4 wizard) | checksum del wizard |
 | Wheels Python (`cocoindex[lancedb,sentence-transformers,litellm]`, `markitdown[docx,pptx,xlsx,xls,pdf]`, `sentence-transformers`) | PyPI vía `uv sync`, pineado por `uv.lock` | hashes del lockfile |
 | Modelo `paraphrase-multilingual-MiniLM-L12-v2` | HuggingFace, org oficial `sentence-transformers` | revisión pin documentada en specs/spec-embeddings.md; cache en `models/` |
-| Payload del vault (tarball template) | asset de la misma GitHub Release | SHA-256 |
+| Payload del vault (tarball template, **compatibilidad**) | asset `tepochcalli-workspace-<ver>.tar.gz` de la misma GitHub Release, **solo** con `--payload-url` + `--payload-sha256` | SHA-256 del sidecar (obligatorio con el override); en el default no hay descarga del payload |
 
 Regla: ninguna descarga pasa por espejos/proxies de terceros por defecto; `--offline` desactiva
-todo egress y exige caché previa.
+todo egress y exige caché previa. No se afirma firma/atestación propia de la rueda: `publish.yml`
+publica con token y `attestations: false`; la integridad es la de la rueda publicada en PyPI más
+la validación local de las 5 rutas del payload.
 
 ## Model de amenaza resumido (v1)
 
@@ -185,7 +188,7 @@ todo egress y exige caché previa.
 | `arbitrary file write` vía el conversor | baja | alto | `writer.write_atomic` (temp + rename) + idempotencia D66: nunca sobrescribe material del usuario; destino por defecto `00-resources/` (ADR-009) |
 | Fuga de clave de API vía logs o payloads MCP | baja | alto | `api_key_env` guarda solo el nombre; redacción `***` en excepciones; test de no-fuga en logs/`repr`/payload (T6) |
 | Índice expuesto al sincronizar el vault | media | medio | `db/` fuera de git; advertir en APPFLOW/README futuro: nubes personales (OneDrive/Dropbox) copiarían `.tepochcalli/db/` — recomendar excluir el vault o la ruta de sync |
-| Supply-chain (deps Rust/Python) | baja | alto | pins (uv.lock, cargo-dist), releases solo por tag con CI |
+| Supply-chain (deps Rust/Python) | baja | alto | pins (uv.lock, Cargo.lock), publicación solo por tag con CI |
 
 ## Hardening futuro (no bloquea v1)
 
