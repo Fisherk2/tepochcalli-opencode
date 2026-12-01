@@ -410,25 +410,31 @@ rust-wheel target_dir=cargo_target:
     stage="{{crate_dir}}/wheel-data/data/obsidian-workspace"
     rm -rf "{{crate_dir}}/wheel-data"
     mkdir -p "${stage}"
-    tar -C obsidian-workspace -cf - \
-      --exclude='./.obsidian' \
-      --exclude='./.tepochcalli/venv' \
-      --exclude='./.tepochcalli/db' \
-      --exclude='./.tepochcalli/models' \
-      --exclude='./.tepochcalli/bin' \
-      --exclude='./.tepochcalli/config' \
-      --exclude='./.tepochcalli/.venv' \
-      --exclude='./.tepochcalli/.uv-stage' \
-      --exclude='./.tepochcalli/.payload-stage' \
-      --exclude='./.tepochcalli/.install-intent' \
-      --exclude='./.tepochcalli/.coverage' \
-      --exclude='./.tepochcalli/.mypy_cache' \
-      --exclude='./.tepochcalli/.pytest_cache' \
-      --exclude='./.tepochcalli/.ruff_cache' \
-      --exclude='__pycache__' \
-      --exclude='*.pyc' \
-      --exclude='target' \
-      . | tar -C "${stage}" -xf -
+    # Git-aware: SOLO ficheros rastreados entran, aunque estén en disco los
+    # ~4,4 GB de runtime/cachés gitignored. Las exclusiones siguen como
+    # cinturón y tirantes (un tracked bajo `.obsidian/` tampoco debe viajar).
+    git ls-files -z -- obsidian-workspace \
+      | tar \
+        --exclude='obsidian-workspace/.obsidian' \
+        --exclude='obsidian-workspace/.tepochcalli/venv' \
+        --exclude='obsidian-workspace/.tepochcalli/db' \
+        --exclude='obsidian-workspace/.tepochcalli/models' \
+        --exclude='obsidian-workspace/.tepochcalli/bin' \
+        --exclude='obsidian-workspace/.tepochcalli/config' \
+        --exclude='obsidian-workspace/.tepochcalli/.venv' \
+        --exclude='obsidian-workspace/.tepochcalli/.uv-stage' \
+        --exclude='obsidian-workspace/.tepochcalli/.payload-stage' \
+        --exclude='obsidian-workspace/.tepochcalli/.install-intent' \
+        --exclude='obsidian-workspace/.tepochcalli/.coverage' \
+        --exclude='obsidian-workspace/.tepochcalli/.mypy_cache' \
+        --exclude='obsidian-workspace/.tepochcalli/.pytest_cache' \
+        --exclude='obsidian-workspace/.tepochcalli/.ruff_cache' \
+        --exclude='__pycache__' \
+        --exclude='*.pyc' \
+        --exclude='target' \
+        --transform='s,^obsidian-workspace/,,' \
+        --null --files-from=- -cf - \
+      | tar -C "${stage}" -xf -
     cd {{crate_dir}}
     # shortcut: maturin parchea ese ELF in-place (hardlink dentro del target) y
     # una 2ª corrida no sabe reparar una rueda ya parcheada; borrar sus dos
@@ -452,6 +458,17 @@ rust-wheel-verify: rust-wheel
         *"tepochcalli-${core}"*) ;;
         *) echo "FALLO: el nombre de la rueda no lleva la versión ${core}" >&2; exit 1 ;;
     esac
+    # Techo de 20 MiB: el wizard solo (~2,4 MiB) + el payload rastreado (~2,9 MB
+    # de tar) dan ~5-6 MiB. Un salto por encima del techo significa que el
+    # staging se fue sin exclusiones y arrastra venv/models/cachés (~4,4 GB en
+    # disco). NUNCA publicar con esa rueda.
+    max_wheel_bytes=20971520
+    wheel_bytes="$(stat -c %s "${wheel}")"
+    if [ "${wheel_bytes}" -gt "${max_wheel_bytes}" ]; then
+        echo "FALLO: rueda de ${wheel_bytes} bytes supera el techo de ${max_wheel_bytes} bytes (¿staging sin exclusiones?)" >&2
+        exit 1
+    fi
+    echo "tamaño OK: ${wheel_bytes} bytes (techo ${max_wheel_bytes} bytes)"
     python3 -m zipfile -l "${wheel}"
     names="$(python3 -m zipfile -l "${wheel}" | awk '{ print $1 }')"
     if printf '%s\n' "${names}" | grep -qE '(\.data/scripts|\.scripts)/tepochcalli$'; then
@@ -478,7 +495,30 @@ rust-wheel-verify: rust-wheel
             echo "FALLO: ${forbidden} no debe estar en el payload de la rueda" >&2; exit 1
         fi
     done
-    echo "contenido OK: payload embebido en ${prefix}"
+    # Igualdad de conjuntos contra `git ls-files`: ni un fichero no rastreado
+    # (p.ej. `*.egg-info`, cachés) ni un tracked que el staging haya perdido.
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "${tmp}"' EXIT
+    printf '%s\n' "${names}" \
+        | sed -n "s#^${prefix}/##p" \
+        | grep -v '/$' \
+        | LC_ALL=C sort -u > "${tmp}/wheel.txt"
+    git ls-files -- obsidian-workspace \
+        | sed 's#^obsidian-workspace/##' \
+        | LC_ALL=C sort -u > "${tmp}/tracked.txt"
+    extra="$(LC_ALL=C comm -23 "${tmp}/wheel.txt" "${tmp}/tracked.txt")"
+    if [ -n "${extra}" ]; then
+        echo "FALLO: ficheros extra en el payload de la rueda (no rastreados):" >&2
+        echo "${extra}" >&2
+        exit 1
+    fi
+    missing="$(LC_ALL=C comm -13 "${tmp}/wheel.txt" "${tmp}/tracked.txt")"
+    if [ -n "${missing}" ]; then
+        echo "FALLO: ficheros rastreados ausentes en el payload de la rueda:" >&2
+        echo "${missing}" >&2
+        exit 1
+    fi
+    echo "contenido OK: payload embebido en ${prefix} ($(wc -l < "${tmp}/tracked.txt") ficheros, igual a git ls-files)"
     out="$(uvx --from "${wheel}" tepochcalli --version)"
     test "${out}" = "tepochcalli ${version}" \
         || { echo "FALLO: '${out}' != 'tepochcalli ${version}'" >&2; exit 1; }
