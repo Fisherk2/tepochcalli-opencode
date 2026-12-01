@@ -143,6 +143,8 @@ vendor/
 coverage.txt
 # Rust
 target/
+# Payload staged into the PyPI wheel by `just rust-wheel` (regenerated, never committed)
+crates/tepochcalli/wheel-data/
 # Java/Maven
 *.class
 *.jar

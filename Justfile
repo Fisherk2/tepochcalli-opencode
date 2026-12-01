@@ -401,9 +401,34 @@ rust-publish target_dir=cargo_target:
 # binario enlaza libs del sistema (sin él, maturin muere con `Failed to execute
 # 'patchelf'`); el canal se verifica con la rueda local, nunca publicando.
 # Construye la rueda PyPI del wizard (maturin, `bindings = "bin"`). NO publica.
+# El payload se stagea en `wheel-data/data/` (exclusiones idénticas a las de
+# `release.yml`): maturin lo coloca en `<rueda>.data/data/` y `uvx` lo deja en
+# `<venv>/obsidian-workspace/`, de donde lo lee el wizard por defecto.
 rust-wheel target_dir=cargo_target:
     #!/usr/bin/env bash
     set -euo pipefail
+    stage="{{crate_dir}}/wheel-data/data/obsidian-workspace"
+    rm -rf "{{crate_dir}}/wheel-data"
+    mkdir -p "${stage}"
+    tar -C obsidian-workspace -cf - \
+      --exclude='./.obsidian' \
+      --exclude='./.tepochcalli/venv' \
+      --exclude='./.tepochcalli/db' \
+      --exclude='./.tepochcalli/models' \
+      --exclude='./.tepochcalli/bin' \
+      --exclude='./.tepochcalli/config' \
+      --exclude='./.tepochcalli/.venv' \
+      --exclude='./.tepochcalli/.uv-stage' \
+      --exclude='./.tepochcalli/.payload-stage' \
+      --exclude='./.tepochcalli/.install-intent' \
+      --exclude='./.tepochcalli/.coverage' \
+      --exclude='./.tepochcalli/.mypy_cache' \
+      --exclude='./.tepochcalli/.pytest_cache' \
+      --exclude='./.tepochcalli/.ruff_cache' \
+      --exclude='__pycache__' \
+      --exclude='*.pyc' \
+      --exclude='target' \
+      . | tar -C "${stage}" -xf -
     cd {{crate_dir}}
     # shortcut: maturin parchea ese ELF in-place (hardlink dentro del target) y
     # una 2ª corrida no sabe reparar una rueda ya parcheada; borrar sus dos
@@ -428,12 +453,32 @@ rust-wheel-verify: rust-wheel
         *) echo "FALLO: el nombre de la rueda no lleva la versión ${core}" >&2; exit 1 ;;
     esac
     python3 -m zipfile -l "${wheel}"
-    if python3 -m zipfile -l "${wheel}" | awk '{ print $1 }' \
-        | grep -qE '(\.data/scripts|\.scripts)/tepochcalli$'; then
+    names="$(python3 -m zipfile -l "${wheel}" | awk '{ print $1 }')"
+    if printf '%s\n' "${names}" | grep -qE '(\.data/scripts|\.scripts)/tepochcalli$'; then
         echo "contenido OK: binario presente en la rueda"
     else
         echo "FALLO: la rueda no contiene el binario tepochcalli" >&2; exit 1
     fi
+    # El payload va en `.data/data/obsidian-workspace/`: sin AGENTS.md no hay
+    # prefijo del que partir y el wizard no tendría nada que fusionar en F3.
+    prefix="$(printf '%s\n' "${names}" \
+        | grep -E '\.data/data/obsidian-workspace/AGENTS\.md$' | head -1 \
+        | sed 's#/AGENTS\.md$##')"
+    test -n "${prefix}" || { echo "FALLO: la rueda no trae el payload embebido" >&2; exit 1; }
+    for required in AGENTS.md opencode.json .tepochcalli/uv.lock \
+                    .tepochcalli/flow/ .tepochcalli/mcp/; do
+        printf '%s\n' "${names}" | grep -qF "${prefix}/${required}" \
+            || { echo "FALLO: falta ${required} en el payload de la rueda" >&2; exit 1; }
+    done
+    # Ningún artefacto de runtime ni ajustes de Obsidian pueden viajar: el
+    # merge de F3 nunca debe pisar `.obsidian/` del usuario ni arrastrar venv.
+    for forbidden in .obsidian/ .tepochcalli/venv/ .tepochcalli/db/ \
+                     .tepochcalli/models/ .tepochcalli/bin/ .tepochcalli/config/; do
+        if printf '%s\n' "${names}" | grep -qF "${prefix}/${forbidden}"; then
+            echo "FALLO: ${forbidden} no debe estar en el payload de la rueda" >&2; exit 1
+        fi
+    done
+    echo "contenido OK: payload embebido en ${prefix}"
     out="$(uvx --from "${wheel}" tepochcalli --version)"
     test "${out}" = "tepochcalli ${version}" \
         || { echo "FALLO: '${out}' != 'tepochcalli ${version}'" >&2; exit 1; }
