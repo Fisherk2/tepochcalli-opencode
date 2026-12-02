@@ -35,8 +35,7 @@ const INSTALL_SPEC: FlagSpec = FlagSpec {
     boolean: &["--non-interactive", "--skip-model", "--resume", "--offline"],
 };
 
-/// Registro de SIGINT (D-009): en modo raw ratatui desactiva ISIG, así que
-/// Ctrl+C no llega como señal; el guard traduce la señal al token compartido
+/// Registro de SIGINT (D-009): el guard traduce la señal al token compartido
 /// por UI, gates y watcher. Solo una corrida que iba bien pasa a 41: una
 /// señal tardía no reetiqueta un fallo de fase ya decidido (I-3).
 pub(crate) fn run_install(

@@ -7,23 +7,9 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::IsTerminal;
-use std::sync::Arc;
 
-use crate::domain::{CancelToken, MenuAction, WizardError};
-use crate::ports::{
-    active_dialog, has_active_progress, Dialog, DialogHandle, DialogOutcome, MenuView, Progress,
-    ProgressSpec, Ui,
-};
-
-/// Diálogo bajo el watcher: solo con barra activa y pantalla propia. Sin él se
-/// conserva el prompt en línea (rama no-TTY / headless, sin cambios).
-fn owned_dialog() -> Option<Arc<DialogHandle>> {
-    if has_active_progress() {
-        active_dialog()
-    } else {
-        None
-    }
-}
+use crate::domain::{choose, CancelToken, MenuAction, WizardError};
+use crate::ports::{MenuView, Progress, ProgressSpec, Ui};
 
 /// Interactive dialogue: `dialoguer` line-based menu, no alternate screen.
 ///
@@ -43,17 +29,6 @@ impl Ui for TtyUi {
         if options.is_empty() || default_index >= options.len() {
             return Err(WizardError::UserAborted);
         }
-        if let Some(dialog) = owned_dialog() {
-            dialog.request(Dialog::Select {
-                prompt: prompt.to_string(),
-                options: options.iter().map(|option| (*option).to_string()).collect(),
-                cursor: default_index,
-            });
-            return match dialog.wait() {
-                DialogOutcome::Index(index) if index < options.len() => Ok(index),
-                _ => Err(WizardError::UserAborted),
-            };
-        }
         dialoguer::Select::new()
             .with_prompt(prompt)
             .items(options)
@@ -63,18 +38,6 @@ impl Ui for TtyUi {
     }
 
     fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
-        if let Some(dialog) = owned_dialog() {
-            dialog.request(Dialog::Input {
-                prompt: prompt.to_string(),
-                value: String::new(),
-                secret: false,
-            });
-            return match dialog.wait() {
-                DialogOutcome::Text(text) if !text.is_empty() => Ok(text),
-                DialogOutcome::Text(_) => Ok(default.unwrap_or_default().to_string()),
-                _ => Err(WizardError::UserAborted),
-            };
-        }
         let mut asked = dialoguer::Input::<String>::new().with_prompt(prompt);
         if let Some(fallback) = default {
             asked = asked.default(fallback.to_string());
@@ -83,17 +46,6 @@ impl Ui for TtyUi {
     }
 
     fn input_secret(&self, prompt: &str) -> Result<String, WizardError> {
-        if let Some(dialog) = owned_dialog() {
-            dialog.request(Dialog::Input {
-                prompt: prompt.to_string(),
-                value: String::new(),
-                secret: true,
-            });
-            return match dialog.wait() {
-                DialogOutcome::Text(text) => Ok(text),
-                _ => Err(WizardError::UserAborted),
-            };
-        }
         // Password::interact no repite el secreto en el terminal (L2-7).
         dialoguer::Password::new()
             .with_prompt(prompt)
@@ -102,18 +54,6 @@ impl Ui for TtyUi {
     }
 
     fn panel(&self, title: &str, body: &str) {
-        if let Some(dialog) = owned_dialog() {
-            // El watcher lo pinta en el frame: escribir en stderr rompería la
-            // alternate screen de la barra exterior.
-            dialog.request(Dialog::Notice {
-                title: title.to_string(),
-                body: body.to_string(),
-            });
-            // Sin este wait el siguiente `select`/`input` sobrescribe `active`
-            // antes de que el watcher pinte el aviso (100 ms de poll).
-            let _ = dialog.wait();
-            return;
-        }
         render_panel(title, body);
     }
 
@@ -164,7 +104,7 @@ impl TtyUi {
 
         let items: Vec<&str> = plan.labels.iter().map(String::as_str).collect();
         // `interact_opt` (dialoguer 0.12.0) devuelve `None` con Esc/q; antes
-        // `ui_ratatui::run_menu` lo mapeaba a `MenuAction::Exit`.
+        // el menú full-screen lo mapeaba a `MenuAction::Exit`.
         let picked = dialoguer::Select::new()
             .with_prompt("What do you want to do?")
             .items(&items)
@@ -174,7 +114,7 @@ impl TtyUi {
         let Some(picked) = picked else {
             return Ok(MenuAction::Exit);
         };
-        super::ui_ratatui::choose(view.spec, plan.enabled[picked])
+        choose(view.spec, plan.enabled[picked])
     }
 }
 
@@ -341,7 +281,7 @@ impl Ui for HeadlessUi {
             .borrow_mut()
             .pop_front()
             .ok_or(WizardError::UserAborted)?;
-        super::ui_ratatui::choose(view.spec, index)
+        choose(view.spec, index)
     }
 }
 

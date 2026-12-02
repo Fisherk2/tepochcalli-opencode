@@ -167,8 +167,8 @@ fn uninstall_cancelado_antes_del_backup_conserva_los_tres_scopes() {
     assert_eq!(leftovers, 0, "cancelar antes del backup no deja residuo");
 }
 
-/// D-009: el SIGINT (que ratatui en modo raw NO convierte en tecla) activa el
-/// MISMO token que consulta el watcher de procesos. El guard se retira al
+/// D-009: el SIGINT activa el MISMO token que consulta el watcher de procesos.
+/// El guard se retira al
 /// terminar: no queda ni hilo ni handler instalado.
 #[cfg(unix)]
 #[test]

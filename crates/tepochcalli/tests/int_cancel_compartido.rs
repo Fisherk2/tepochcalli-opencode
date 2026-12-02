@@ -2,10 +2,10 @@
 //!
 //! El orquestador `run_phases` vive en el binario (`src/cli/`, binary-private)
 //! y devuelve `u8`, así que no es llamable desde un target de integración:
-//! aquí se fijan las costuras observables (mismo token, siete hitos, frame de
-//! compensación y refresh cancelable) y el comportamiento tipado se ejerce en
-//! el test Tier 1 de `src/cli/install_phases.rs` y en el spinner puro de
-//! `ui_ratatui`. Espejo de `int_architecture.rs`: guard textual, sin processes.
+//! aquí se fijan las costuras observables (mismo token, siete hitos y refresh
+//! cancelable) y el comportamiento tipado se ejerce en el test Tier 1 de
+//! `src/cli/install_phases.rs`. Espejo de `int_architecture.rs`: guard textual,
+//! sin processes.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -13,16 +13,10 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::helpers::buffer_text;
-use ratatui::backend::TestBackend;
-use ratatui::Terminal;
-use tepochcalli::adapters::ui_ratatui::{render_cancel_notice, CANCEL_NOTICE};
 use tepochcalli::adapters::UreqHttpClient;
 use tepochcalli::application::flow_contract::spawn_refresh_with_cancel;
 use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{CommandOutput, CommandRunner, HttpClient};
-
-mod common;
 
 fn src(rel: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel);
@@ -192,47 +186,6 @@ fn int_cancel_compartido_la_descarga_http_de_f3_y_f4_recibe_el_token() {
     );
 }
 
-#[test]
-fn int_cancel_compartido_el_watcher_dibuja_la_cancelacion_antes_de_join() {
-    const NOTICE: &str = "Cancelación registrada — aplicando compensación, no cierres la terminal";
-    let ui = src("src/adapters/ui_ratatui.rs");
-    assert!(
-        ui.contains(NOTICE),
-        "mensaje exacto de compensación en el watcher"
-    );
-
-    let stages = between(&ui, "pub fn run_stages(", "struct ClearDialogOnDrop");
-    let watcher = between(stages, "let watcher = {", "work(&progress);");
-    assert!(
-        watcher.contains("cancel.cancel()"),
-        "el watcher dispara el token compartido"
-    );
-    assert_eq!(
-        count(
-            watcher,
-            "cancel.cancel();\n                                 return;"
-        ),
-        0,
-        "Esc no puede retirar el watcher: la pantalla se congela"
-    );
-    assert!(
-        watcher.contains("render_cancel_notice"),
-        "el watcher pinta el aviso mientras el hilo principal compensa"
-    );
-    let tail = between(stages, "work(&progress);", "struct ClearDialogOnDrop");
-    let done_at = tail
-        .find("done.store(true")
-        .unwrap_or_else(|| panic!("todo exit limpia `done`"));
-    let join_at = tail
-        .find("watcher.join()")
-        .unwrap_or_else(|| panic!("todo exit hace join del watcher"));
-    assert!(done_at < join_at, "done se limpia antes del join");
-    assert!(
-        tail.contains("render_cancel_notice"),
-        "el frame final tras la compensación también es el aviso"
-    );
-}
-
 /// Runner que falla el test si alguien intenta spawn con el token disparado.
 struct NeverSpawn;
 
@@ -260,30 +213,6 @@ fn int_cancel_compartido_refresh_cancelado_no_llega_al_spawn() {
         spawn_refresh_with_cancel(&NeverSpawn, vault.path(), &cancel),
         Err(WizardError::UserAborted),
         "el refresh honra el mismo token antes de tocar el hijo"
-    );
-}
-
-#[test]
-fn int_cancel_compartido_el_frame_de_compensacion_dice_la_verdad() {
-    let mut terminal = Terminal::new(TestBackend::new(90, 3)).expect("backend en memoria");
-    terminal.draw(render_cancel_notice).expect("draw del aviso");
-    let text = buffer_text(terminal.backend().buffer());
-    assert!(
-        text.contains(CANCEL_NOTICE),
-        "el frame visible es el aviso exacto:\n{text}"
-    );
-}
-
-/// A-2: 40 columnas no caben 71 caracteres en una línea; sin `wrap` se pierde
-/// la instrucción de no cerrar la terminal justo cuando más importa.
-#[test]
-fn int_cancel_compartido_el_colofon_sigue_visible_a_40_columnas() {
-    let mut terminal = Terminal::new(TestBackend::new(40, 4)).expect("backend en memoria");
-    terminal.draw(render_cancel_notice).expect("draw del aviso");
-    let text = buffer_text(terminal.backend().buffer());
-    assert!(
-        text.contains("no cierres la terminal"),
-        "el colofón se perdió a 40 columnas:\n{text}"
     );
 }
 

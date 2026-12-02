@@ -1,6 +1,6 @@
 //! V-01…V-05 en consola: sin alternate screen, lo que el usuario ve es el
 //! panel de texto que construye `line_menu_plan` y las filas que ofrece el
-//! `Select` de `dialoguer`. Sin proceso hijo, sin backend de ratatui.
+//! `Select` de `dialoguer`. Sin proceso hijo, sin pantalla full-screen.
 
 use tepochcalli::adapters::ui::{line_menu_plan, LineMenuPlan};
 use tepochcalli::domain::{menu_spec, InstalledState, MenuAction, MenuButton, MenuSpec};

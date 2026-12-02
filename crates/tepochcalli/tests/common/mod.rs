@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use tepochcalli::adapters::HeadlessUi;
-use tepochcalli::domain::{CancelToken, MenuAction, MenuSpec};
+use tepochcalli::domain::{choose, CancelToken, MenuAction, MenuSpec};
 use tepochcalli::ports::{
     CommandOutput, CommandRunner, GpuInfo, HostProbe, HttpClient, MenuView, MergeReport,
     PayloadSource, Ui,
@@ -325,7 +325,7 @@ impl Ui for ScriptedUi {
             .selects
             .pop_front()
             .ok_or(WizardError::UserAborted)?;
-        tepochcalli::adapters::ui_ratatui::choose(view.spec, index)
+        choose(view.spec, index)
     }
 }
 
@@ -526,7 +526,7 @@ impl Ui for TapUi {
         // índice contra los botones habilitados.
         let labels: Vec<&str> = view.spec.buttons.iter().map(|b| b.action.label()).collect();
         let index = self.select("menu", &labels, 0)?;
-        tepochcalli::adapters::ui_ratatui::choose(view.spec, index)
+        choose(view.spec, index)
     }
 }
 

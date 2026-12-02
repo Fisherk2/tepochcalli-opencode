@@ -182,6 +182,7 @@ fn application_has_no_infra_imports() {
         .collect::<Vec<_>>();
     assert!(!files.is_empty(), "src/application must contain .rs files");
 
+    // Los módulos de TUI viven bajo `adapters`, no en la raíz que cita el plan.
     const FORBIDDEN: &[&str] = &[
         "use crate::archive",
         "use crate::fetch",
@@ -189,6 +190,12 @@ fn application_has_no_infra_imports() {
         "use tar",
         "use zip",
         "use flate2",
+        "use ratatui",
+        "use crossterm",
+        "use dialoguer",
+        "use indicatif",
+        "use crate::adapters::ui_ratatui",
+        "use crate::adapters::ui_selection",
     ];
     // Composition root: `installer.rs` (bootstrap de `uv`) y `prereqs.rs`
     // (`find_tool_in`) son los dos puntos donde la aplicación construye infra

@@ -15,7 +15,9 @@ pub mod version;
 pub use cancel::CancelToken;
 pub use embedder::{Badge, EmbedderChoice, ResourceFacts};
 pub use error::WizardError;
-pub use menu::{installed_state, menu_spec, InstalledState, MenuAction, MenuButton, MenuSpec};
+pub use menu::{
+    choose, installed_state, menu_spec, InstalledState, MenuAction, MenuButton, MenuSpec,
+};
 pub use phase::Phase;
 pub use plan::VaultPath;
 pub use version::Version;

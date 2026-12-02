@@ -1,6 +1,6 @@
-//! Contrato del frame de fallo (T6): una sola emisión con causa tipada y
+//! Contrato del panel de fallo (T6): una sola emisión con causa tipada y
 //! contexto real por fallo de fase. Sigue el patrón de Códice
-//! `legacy-banner-single-source.test.ts`: CONTAR las emisiones del frame,
+//! `legacy-banner-single-source.test.ts`: CONTAR las emisiones del panel,
 //! nunca buscar un `contains` que podría satisfacerse con un panel informativo.
 //!
 //! Aquí se incluye la composición real de `cli/` (no una copia) para que el
@@ -23,13 +23,10 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::time::Duration;
 
-use ratatui::backend::TestBackend;
-use ratatui::Terminal;
-use tepochcalli::adapters::ui_ratatui::{choose, render_cancel_notice, CANCEL_NOTICE};
 use tepochcalli::adapters::SysHostProbe;
 use tepochcalli::application::{installed_version, rollback_install, InstallSnapshot, Phase6Deps};
 use tepochcalli::domain::error::take_timeout_stderr;
-use tepochcalli::domain::{CancelToken, MenuAction, VaultPath, WizardError};
+use tepochcalli::domain::{choose, CancelToken, MenuAction, VaultPath, WizardError};
 use tepochcalli::ports::{
     set_active_progress, CommandOutput, CommandRunner, HttpClient, MenuView, Progress,
     ProgressSpec, Ui,
@@ -67,8 +64,8 @@ impl CountingUi {
         }
     }
 
-    /// Emisiones del FRAME DE FALLO, no los paneles informativos (p.ej. el
-    /// aviso de dispositivo): el contrato cuenta el frame, como Códice cuenta
+    /// Emisiones del PANEL DE FALLO, no los paneles informativos (p.ej. el
+    /// aviso de dispositivo): el contrato cuenta el panel, como Códice cuenta
     /// el banner Legacy y no cualquier aviso.
     fn failure_frames(&self) -> Vec<(String, String)> {
         self.panels
@@ -292,20 +289,7 @@ fn int_failure_frame_contract_cancelacion_emite_un_solo_frame_de_aborto() {
     );
 }
 
-/// Texto dibujado en un `TestBackend` (sin TTY): lo que vería el usuario.
-fn buffer_text(backend: &TestBackend) -> String {
-    let buffer = backend.buffer();
-    let mut out = String::new();
-    for y in 0..buffer.area.height {
-        for x in 0..buffer.area.width {
-            out.push_str(buffer[(x, y)].symbol());
-        }
-        out.push('\n');
-    }
-    out
-}
-
-/// Demo B sin red: Esc en F7 (doble de UI) → frame de compensación →
+/// Demo B sin red: Esc en F7 (doble de UI) → panel de compensación →
 /// rollback medido → detección de reversión. El `refresh` NO se ejecuta.
 #[test]
 fn int_failure_frame_contract_esc_en_f7_muestra_frame_y_revierte() {
@@ -375,16 +359,24 @@ fn int_failure_frame_contract_esc_en_f7_muestra_frame_y_revierte() {
         "la cancelación no se disfraza de fallo de fase"
     );
 
-    // (a) El aviso se dibuja en el plazo del frame (≤200 ms) y dice la verdad.
-    let started = std::time::Instant::now();
-    let mut terminal = Terminal::new(TestBackend::new(90, 3)).expect("backend en memoria");
-    terminal.draw(render_cancel_notice).expect("draw del aviso");
-    let frame_ms = started.elapsed().as_millis();
-    let text = buffer_text(terminal.backend());
-    assert!(text.contains(CANCEL_NOTICE), "frame exacto:\n{text}");
+    // (a) El contrato es el texto impreso por `Ui::panel`: título de fallo y
+    // causa real. Si el panel desaparece o se disfraza, estas guardas fallan.
+    let panel = frames
+        .first()
+        .expect("la cancelación emite un panel de fallo");
     assert!(
-        frame_ms <= 200,
-        "el frame de cancelación tardó {frame_ms} ms"
+        panel.0.starts_with("install failed"),
+        "el panel nombra el fallo: {panel:?}"
+    );
+    let cause = cause_of(&panel.1);
+    assert!(!cause.is_empty(), "el panel lleva causa real: {panel:?}");
+    assert!(
+        panel.1.contains("estado: cancelado por el usuario"),
+        "el panel dice lo que ocurrió: {panel:?}"
+    );
+    assert!(
+        !cause.contains("install phase failed (compensated)"),
+        "la cancelación no se disfraza de fallo de fase: {cause}"
     );
 
     // (b) Rollback medido: sin restos del instalador, con versión desinstalada
@@ -399,8 +391,8 @@ fn int_failure_frame_contract_esc_en_f7_muestra_frame_y_revierte() {
         "sin versión instalada ⇒ detección «revertida»"
     );
     eprintln!(
-        "T6 demo B: frame_ms={frame_ms} rollback_elapsed_ms={} code={code}",
-        report.elapsed_ms
+        "T6 demo B: panel={:?} rollback_elapsed_ms={} code={code}",
+        frames[0].0, report.elapsed_ms
     );
 }
 

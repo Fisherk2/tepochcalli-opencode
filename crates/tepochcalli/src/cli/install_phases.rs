@@ -139,8 +139,7 @@ impl HttpClient for CancelAwareHttp<'_> {
 
 /// F3..F8 with `--resume` skips (marker + artifacts, never a re-download).
 /// Una sola barra de siete hitos envuelve todas las fases; `run_cancellable`
-/// sigue siendo la pantalla de cada fase, pero con la barra activa cede el
-/// frame (ver `ui_ratatui::run_progress`) y el watcher exterior posee el token.
+/// sigue siendo la costura de cada fase y recibe el token compartido.
 pub(crate) fn run_phases(
     path: &VaultPath,
     payload: &PayloadArgs,

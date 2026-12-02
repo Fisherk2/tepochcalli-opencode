@@ -309,8 +309,8 @@ fn e2e_install_tty_la_despedida_cierra_sin_esperar_una_tecla() {
     );
 }
 
-/// RED V-01: Esc en el menú debe salir como antes lo hacía `ui_ratatui`
-/// (`Esc | Char('q') => MenuAction::Exit`), sin crear ni borrar nada.
+/// RED V-01: Esc en el menú debe salir con `MenuAction::Exit`, sin crear ni
+/// borrar nada.
 #[test]
 fn e2e_install_tty_esc_sale_sin_escribir() {
     let vault = tempfile::tempdir().expect("vault fixture");

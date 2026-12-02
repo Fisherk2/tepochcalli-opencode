@@ -5,7 +5,7 @@
 //! use-case. `Exit` is enabled in every state — H10 is "leave touching
 //! nothing", never a blocked action.
 
-use super::version;
+use super::{version, WizardError};
 
 /// One of the five H5 buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +150,15 @@ pub fn menu_spec(state: InstalledState) -> MenuSpec {
     MenuSpec { buttons, notice }
 }
 
+/// Maps a chosen button index to its action. A disabled or out-of-range
+/// index is a typed abort: the wizard never invents a selection.
+pub fn choose(spec: &MenuSpec, index: usize) -> Result<MenuAction, WizardError> {
+    match spec.buttons.get(index) {
+        Some(button) if button.enabled => Ok(button.action),
+        _ => Err(WizardError::UserAborted),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +180,28 @@ mod tests {
                 "{state:?} must keep Exit enabled"
             );
         }
+    }
+
+    #[test]
+    fn choose_never_returns_a_disabled_or_missing_button() {
+        let spec = menu_spec(InstalledState::NotInstalled);
+        let install = spec
+            .buttons
+            .iter()
+            .position(|button| button.action == MenuAction::Install)
+            .expect("Install is enabled when nothing is installed");
+        assert_eq!(choose(&spec, install), Ok(MenuAction::Install));
+
+        let disabled = spec
+            .buttons
+            .iter()
+            .position(|button| button.action == MenuAction::Update)
+            .expect("Update is disabled when nothing is installed");
+        assert_eq!(choose(&spec, disabled), Err(WizardError::UserAborted));
+        assert_eq!(
+            choose(&spec, spec.buttons.len()),
+            Err(WizardError::UserAborted)
+        );
     }
 
     #[test]
