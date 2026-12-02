@@ -56,11 +56,11 @@ repo                                # este repositorio (producto + plantilla)
 ├── specs/                          # especificación modular
 │   └── spec-*.md                   #   12 specs (motor, MCP, vault, embeddings, wizard… + 5 del payload)
 ├── docs/                           # BACKLOG.md (requisitos), ARCHITECTURE, PRD, TRD, APPFLOW…
-│   └── adr/adr-NNN-*.md            #   8 ADRs Accepted 2026-10-21 + 3 Accepted 2026-11-03 + ADR-012 (2026-11-11) + ADR-013 (2026-11-13) + ADR-014/015 (Accepted 2026-11-19)
+│   └── adr/adr-NNN-*.md            #   8 ADRs Accepted 2026-10-21 + 3 Accepted 2026-11-03 + ADR-012 (2026-11-11) + ADR-013 (2026-11-13) + ADR-014/015 (Accepted 2026-11-19) + ADR-019/020/021 (Proposed 2026-12-01)
 └── obsidian-workspace/             # PAYLOAD instalable (vault plantillado) → template/
     ├── 00-resources/ · 01-tasks/…05-outputs/ (bandejas del agente) · 10-templates/ · 10+ biblioteca personal
     ├── .opencode/{agents,commands,skills}/
-    ├── .tepochcalli/               # runtime RAG (D2): flow/ mcp/ db/ models/ venv/ bin/ config/
+    ├── .tepochcalli/               # runtime RAG (D2): flow/ mcp/ db/ models/ venv/ bin/ + tepochcalli.toml (raíz, ADR-021 Proposed)
     ├── AGENTS.md  opencode.json
     └── (wizard Rust lo materializa en el vault del usuario)
 ```
@@ -70,11 +70,11 @@ repo                                # este repositorio (producto + plantilla)
 | Componente | Decisión | ADR |
 | --- | --- | --- |
 | Motor RAG | **CocoIndex** (`pip install cocoindex`; flow `@coco.fn(memo=True)`; runner-up LEANN) | [ADR-001](docs/adr/adr-001-motor-rag-cocoindex.md) |
-| Runtime dir | **`.tepochcalli/`** engine-neutral (flow/mcp/db/models/venv/bin/config) | [ADR-002](docs/adr/adr-002-lancedb-embebido.md) (db) + layout D2 |
+| Runtime dir | **`.tepochcalli/`** engine-neutral (flow/mcp/db/models/venv/bin + `tepochcalli.toml` en la raíz; adiós `config/`: [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md) Proposed 2026-12-01) | [ADR-002](docs/adr/adr-002-lancedb-embebido.md) (db) + layout D2 |
 | Vector store | **LanceDB embebido** (file-based, sin daemon/puerto) | [ADR-002](docs/adr/adr-002-lancedb-embebido.md) |
-| Embeddings | **paraphrase-multilingual-MiniLM-L12-v2** (384d, ~470MB, CPU); upgrade bge-m3/LiteLLM; device explícito en wizard: [ADR-015](docs/adr/adr-015-dispositivo-inferencia-wizard.md) (Accepted 2026-11-19) | [ADR-006](docs/adr/adr-006-minilm-multilingue-default.md) |
-| Selección de embedder (wizard) | **menú "Embedding provider"** con default preseleccionado; `presets.toml` como datos; modo `degraded` + `rag_status` (D7) | [ADR-007](docs/adr/adr-007-seleccion-embedder-instalacion.md) |
-| Instalador | **TUI Rust**; canal **aprobado** `uvx tepochcalli` (rueda PyPI vía maturin `bindings = "bin"`): [ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) (Accepted 2026-11-19) sustituye el canal de [ADR-013](docs/adr/adr-013-distribucion-cargo-binstall.md) y declara el retiro del backend de [ADR-003](docs/adr/adr-003-distribucion-cargo-dist.md) (no materializado, TD-51) | ADR-014 (canal) · ADR-003 (backend, en retiro) · ADR-013 (canal heredado) |
+| Embeddings | **sin default** (2026-12-01, [ADR-020](docs/adr/adr-020-catalogo-embedders-sin-default.md) Proposed): catálogo sugerido con `paraphrase-multilingual-MiniLM-L12-v2` (384d, ~470MB, CPU) como fila recomendada + ID libre HF (etiquetas de embedding) o API; device explícito en wizard: [ADR-015](docs/adr/adr-015-dispositivo-inferencia-wizard.md) (Accepted 2026-11-19) | [ADR-006](docs/adr/adr-006-minilm-multilingue-default.md) (histórico: default; reemplazado por ADR-020 si se acepta) |
+| Selección de embedder (wizard) | catálogo **sugerido, sin preselección automática**; ID HF saneado a etiquetas de embedding + gate `test-embed`; API key en `.tepochcalli/tepochcalli.toml` (600); modo `degraded` + `rag_status` (D7) | [ADR-007](docs/adr/adr-007-seleccion-embedder-instalacion.md), [ADR-020](docs/adr/adr-020-catalogo-embedders-sin-default.md) (Proposed) |
+| Instalador | **wizard CLI en Rust por consola** (`dialoguer 0.12` + `indicatif` — sujeta a visto bueno del dueño; retiro de `ratatui 0.30`/`crossterm 0.29`: [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) Proposed 2026-12-01); canal **aprobado** `uvx tepochcalli` (rueda PyPI vía maturin `bindings = "bin"`): [ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) (Accepted 2026-11-19) sustituye el canal de [ADR-013](docs/adr/adr-013-distribucion-cargo-binstall.md) y declara el retiro del backend de [ADR-003](docs/adr/adr-003-distribucion-cargo-dist.md) (no materializado, TD-51) | ADR-019 (interfaz, Proposed) · ADR-014 (canal) · ADR-003 (backend, en retiro) · ADR-013 (canal heredado) |
 | Frontera agente↔motor | **MCP `tepochcalli-rag`**: `search`/`index_refresh`/`add_source`/`rag_status` + `convert_document`/`convert_base64`/`list_formats` (Phase 3.5); el conjunto de raíces del índice es solo `INDEXER_DIR` | [ADR-005](docs/adr/adr-005-mcp-ports-adapters.md), [ADR-007](docs/adr/adr-007-seleccion-embedder-instalacion.md), [ADR-009](docs/adr/adr-009-conversor-resumen-sin-cuerpo.md), [ADR-010](docs/adr/adr-010-indice-multi-raiz-cita-vault.md) |
 | Conversor soporte | **markitdown** como librería **en proceso** en el venv (el server standalone `markitdown-mcp` se retira del payload) | specs/spec-markitdown.md, [ADR-011](docs/adr/adr-011-politica-dependencias-dos-librerias.md) |
 | Deps Python | **uv + venv local** (`.tepochcalli/venv`; usuario sin Python en host); `uv` se ejecuta desde `state_dir()` y el vault recibe un symlink en Unix | [ADR-004](docs/adr/adr-004-uv-venv-aislado.md) (refinado por [ADR-017](docs/adr/adr-017-instalacion-filesystem-agnostica.md), sin re-editar) |
@@ -85,7 +85,8 @@ rustfmt+clippy wizard, specs kebab, ADRs `adr-NNN-kebab`, prosa en español).
 ## Estrategia de testing
 
 * **Integridad ante sin red (2026-11-20, D-009 / ADR-016):** verificar en H6/H7/H9 que el preflight
-  cancela antes del primer escrito, que TUI/Ctrl+C detienen la descarga y compensan vía backup +
+  cancela antes del primer escrito, que Ctrl+C (SIGINT + `killpg`, consola desde el wizard CLI
+  v2 de 2026-12-01) detiene la descarga y compensa vía backup +
   journal, y que el rollback no deja restos ni toca notas/PDFs/`.obsidian/`; el degradado sigue
   siendo solo de runtime (`rag_status`), nunca una salida de instalación.
 * **Unit por capa:** transformaciones del flow (puras, sin red); parsers de config; helpers de truncado/token-budget del MCP.
@@ -98,7 +99,7 @@ rustfmt+clippy wizard, specs kebab, ADRs `adr-NNN-kebab`, prosa en español).
 
 | Siempre (Always) | Preguntar antes (Ask first) | Nunca (Never) |
 | --- | --- | --- |
-| Respetar contratos D1-D7 o escribir ADR nuevo | Añadir dependencias al `pyproject.toml` pineado — **`maturin`/PyPI (toolchain de release) y `ratatui`/`crossterm` (TUI) ya fueron aprobadas por el dueño el 2026-11-19** ([ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) §4.3); cualquier otra sigue exigiendo visto bueno | Commitear claves, `config/`, `db/`, `models/`, `venv/` |
+| Respetar contratos D1-D7 o escribir ADR nuevo | Añadir dependencias al `pyproject.toml` pineado — **`maturin`/PyPI (toolchain de release) y `ratatui`/`crossterm` (TUI) fueron aprobadas por el dueño el 2026-11-19** ([ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) §4.3); `ratatui`/`crossterm` **en retiro** desde [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) (Proposed 2026-12-01) y `indicatif` **entra sujeta a visto bueno del dueño**; cualquier otra sigue exigiendo visto bueno | Commitear claves, `tepochcalli.toml`, `db/`, `models/`, `venv/` |
 | Specs antes que código; commits atómicos Convención | Cambiar top_k por default o tamaño de chunk | Modificar `docs/BACKLOG.md` sin registrar el cambio en §8 (y ADR/enmienda si es decisión), `obsidian-workspace/.opencode/` (agents/commands/skills), `README.md`, `LICENSE` |
 | Validar entradas en el borde MCP (`add_source` rutas) | Añadir un nuevo MCP server al payload | Exponer el RAG por red (stdio local únicamente) |
 | Citas estructuradas en toda respuesta RAG | Re-index strategy distinta de "swap=full" | Hacer que el instalador toque `.obsidian/` |
@@ -108,10 +109,10 @@ rustfmt+clippy wizard, specs kebab, ADRs `adr-NNN-kebab`, prosa en español).
 | Spec | Status | Alcance |
 | --- | --- | --- |
 | [specs/spec-rag-engine.md](specs/spec-rag-engine.md) | Approved; Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) | Flujo CocoIndex: N raíces declaradas en `INDEXER_DIR`, extracción markitdown (8 formatos, sin Docling), Δ<30s de texto y documentos aparte, escala |
-| [specs/spec-mcp-server.md](specs/spec-mcp-server.md) | Approved; Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) | 7 contratos de tools, errores `E_*`, frontera B′, latencia/token budget, config |
-| [specs/spec-vault-structure.md](specs/spec-vault-structure.md) | Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) | Carpetas numeradas, layout `.tepochcalli/`, gitignore, no-interferencia, raíces indexables |
-| [specs/spec-embeddings.md](specs/spec-embeddings.md) | Approved · **Enmienda 2026-11-18 (Accepted 2026-11-19) — flujo destino** | Modelo default, matriz local/externo, cache, swap+re-index |
-| [specs/spec-installer-wizard.md](specs/spec-installer-wizard.md) | Approved (FTR Phase 3→4, 2026-10-28) · **Enmienda 2026-11-18 (Accepted 2026-11-19) — flujo destino** | TUI Rust, 8 fases atómicas, cargo-dist, flags, UX de fallo |
+| [specs/spec-mcp-server.md](specs/spec-mcp-server.md) | Approved; Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-01 (Proposed) — wizard CLI/config** | 7 contratos de tools, errores `E_*`, frontera B′, latencia/token budget, config (`tepochcalli.toml` en raíz de `.tepochcalli/`) |
+| [specs/spec-vault-structure.md](specs/spec-vault-structure.md) | Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) · **Enmienda 2026-12-01 (Proposed) — wizard CLI/config** | Carpetas numeradas, layout `.tepochcalli/` (sin `config/`), gitignore **por fichero** de `tepochcalli.toml`, no-interferencia, raíces indexables |
+| [specs/spec-embeddings.md](specs/spec-embeddings.md) | Approved · Enmienda 2026-11-18 (Accepted 2026-11-19) — flujo destino · **Enmienda 2026-12-01 (Proposed) — catálogo sin default** | Catálogo sugerido **sin default** + ID HF saneado + API key, matriz local/externo, cache, swap+re-index |
+| [specs/spec-installer-wizard.md](specs/spec-installer-wizard.md) | Approved (FTR Phase 3→4, 2026-10-28) · Enmienda 2026-11-18 (Accepted 2026-11-19) — flujo destino · **Enmienda 2026-12-01 (Proposed) — wizard CLI de consola** | Wizard CLI en Rust (consola), 8 fases atómicas, flags, UX de fallo |
 | [specs/spec-markitdown.md](specs/spec-markitdown.md) | Approved; Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) | markitdown en proceso: 3 tools del conversor summary-only, frontera B′, fallback `anydoc`, seguridad |
 | [specs/spec-agent-workflow.md](specs/spec-agent-workflow.md) | Proposed | 9 comandos + 5 agentes, AGENTS.md del vault, anexo auditoría skills |
 | [specs/spec-payload-vault.md](specs/spec-payload-vault.md) | Approved (BLUEPRINT APPROVED 2026-11-09, freeze 40; materializado en Phase 5, amended 2026-11-09 — D-P5-2/T2/T8) · **Enmendada 2026-11-11 ([ADR-012](docs/adr/adr-012-formato-payload-revisado.md))** | spec padre: reglas de formato V2, blueprint del AGENTS.md del vault, testing ejecutable y decisiones Phase 4 |
@@ -161,6 +162,8 @@ rustfmt+clippy wizard, specs kebab, ADRs `adr-NNN-kebab`, prosa en español).
 > decidido, sin publicar nada.
 >
 > **Instalación filesystem-agnóstica (2026-11-24, [ADR-017](docs/adr/adr-017-instalacion-filesystem-agnostica.md), Accepted):** el `uv` verificado se ejecuta desde `state_dir()` fuera del vault y `.tepochcalli/bin/uv` es symlink en Unix; `resolve_vault_dir` usa el cwd por omisión (`--vault` sigue ganando) y F3/F4/F5/F7 muestran progreso. ADR-003/004/014 intactos; detalle en spec-installer-wizard §Enmienda 2026-11-24.
+>
+> **Wizard CLI de consola (2026-12-01, ADR-019/020/021 **Proposed**, nunca Accepted aún):** se retira la TUI full-screen (`ratatui 0.30`/`crossterm 0.29`) por `dialoguer 0.12` + `indicatif` (nueva, sujeta a visto bueno del dueño); pantallas V-01…V-18 y flujo F1-F8 intactos; `remove` canónico (alias `uninstall`/`desinstall` deprecados); embedders sin default (ADR-020) y config `.tepochcalli/tepochcalli.toml` con `api_key` en claro + `600` + gitignore por fichero (ADR-021). Flujo en [docs/APPFLOW.md](docs/APPFLOW.md) §Journey destino v2; enmiendas Proposed en las 4 specs afectadas.
 
 ## Log de decisiones
 
@@ -183,6 +186,9 @@ rustfmt+clippy wizard, specs kebab, ADRs `adr-NNN-kebab`, prosa en español).
 | [ADR-015](docs/adr/adr-015-dispositivo-inferencia-wizard.md) | Elección explícita de device en wizard y re-entrada; refina ADR-007/008 sin reabrir el rechazo de autoselección | Accepted 2026-11-19 |
 | [ADR-017](docs/adr/adr-017-instalacion-filesystem-agnostica.md) | Instalación filesystem-agnóstica: `uv` ejecutado desde `state_dir()`, symlink en el vault y destino por cwd; refina ADR-004 §3/§4/§7 sin re-editarlo | Accepted 2026-11-24 |
 | [ADR-018](docs/adr/adr-018-refresco-pines-dependencias-payload.md) | Refresco de restricciones del payload: pillow 13 (5 CRITICAL), litellm 1.110.4, soupsieve 4 y opentelemetry-api 1.45.2; refina la política de pins de ADR-011 sin re-editarlo | Accepted 2026-11-24 |
+| [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) | Interfaz: wizard CLI de consola (`dialoguer 0.12` + `indicatif`, sujeta a visto bueno; retiro de `ratatui 0.30`/`crossterm 0.29`); Ctrl+C → exit 41 en prompt o rollback V-18; `remove` canónico | **Proposed 2026-12-01** |
+| [ADR-020](docs/adr/adr-020-catalogo-embedders-sin-default.md) | Embedders: catálogo sugerido **sin default**, IDs HF saneados a etiquetas de embedding + gate `test-embed`, API key opcional, `huggingface_hub` 1.33.0, `%` solo con total real de `dry_run` | **Proposed 2026-12-01** |
+| [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md) | Config: `.tepochcalli/tepochcalli.toml` en la raíz del runtime (adiós `.tepochcalli/config/`), `api_key` en claro con `600` y gitignore por fichero | **Proposed 2026-12-01** |
 
 ## Referencias
 
