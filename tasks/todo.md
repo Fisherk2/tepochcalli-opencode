@@ -1,91 +1,116 @@
-# TODO — Fase 6.10: Fiabilidad del wizard (beta.5, Fase A)
+# TODO — Phase 6.12: Wizard CLI de consola (S1–S7)
 
-> Checklist derivado de `tasks/plan.md` y de la fila 6.10 de `docs/WORKFLOW.md` §2 «Fases pendientes». Todo se marca aquí al ejecutarse; el summary solo vive en esa fila y se moverá a «Fases terminadas» al cerrar, sin sección de cierre. Justfile-first, `/tmp/opencode`, commits ≤72 con trailer, sin procesos en segundo plano.
+> Checklist derivado de `tasks/plan.md` y de `docs/WORKFLOW.md` §Phase 6.12. Cada marca se pone al
+> ejecutarse. El summary de la fase vive **solo** en esa sección del WORKFLOW: al cerrar, la fila pasa
+> a «Fases terminadas» y esta sección desaparece (no se crea sección de cierre).
+>
+> Reglas: Justfile-first (`just …`, nunca `uv`/`pytest`/`cargo`/`python` crudos) · `CARGO_TARGET_DIR` bajo
+> `/tmp/opencode/` · nada en segundo plano · commits `type: resumen` ≤72 col con trailer
+> `Co-Authored-By: Huitzilopochtli <dev@fisherk2.com>` · sin tag/Release/PyPI · sin `push` sin
+> autorización.
 
-## T1 — Timeout tipado y causal (ALTO, orden 1)
+## C0 — Gate FTR (BLOQUEANTE)
 
-- [ ] RED: `timeout_gate_devuelve_46_y_conserva_stderr_del_gate` antes de tocar `domain/error.rs`
-- [ ] `GATE_TIMEOUT` 300→900 en `flow_cli.rs:26-27`; `WizardError::Timeout` con salida 46, tabla 15→16 filas y banda `40..=46`
-- [ ] `std_proc.rs:217-224` preserva el stderr del gate antes del kill; `flow_cli.rs:65-71` propaga `Timeout`
-- [ ] `cli/install.rs:459` conserva `take_gate_cause()`; panel «gate timeout tras N s», nunca «compensated»
-- [ ] `tests/e2e_ui.rs:187` solo cambia `40..=44` → `40..=46`; `provider=none` sigue siendo compensación de salida 5
+- [ ] C0.1 `docs-writer` prepara el diff de aceptación: 3 ADR + 5 enmiendas de spec + fila §8 de `docs/BACKLOG.md` + estado de §Phase 6.12 en `docs/WORKFLOW.md`
+- [ ] C0.2 El dueño decide (Accepted / Proposed / cambios)
+- [ ] C0.3 Aplicar `Accepted 2026-12-01` en `adr-019`, `adr-020`, `adr-021` y en las 5 enmiendas; actualizar §8 y §Phase 6.12
+- [ ] C0.4 `git-workflow-master`: un commit atómico, solo `.md`, ≤72 col + trailer
+- [ ] C0.5 `just md-lint` en 0 issues; `git show --stat --format= HEAD` sin ficheros de código
 
-## T2 — Cancelación cooperativa extremo a extremo (ALTO, orden 2)
+## C1 — S1 · Menú V-01…V-05 y V-17 en consola
 
-- [ ] RED: `tests/int_cancel_compartido.rs` (nuevo) con token compartido y refresh
-- [ ] Token de `install_phases.rs:85` en las cuatro `run_cancellable` (`:213`/`:292`/`:315`/`:388`); sin `CancelToken::new()` en `:215`/`:294`/`:317`/`:390`
-- [ ] `spawn_refresh` gana `cancel: &CancelToken`; lo pasan `swap.rs:659-660` e `install_phases` F7
-- [ ] `is_cancelled()` en los siete hitos (`:255`/`:309`/`:329`/`:360`/`:365`/`:412`/`:436`) devuelve `UserAborted` con rollback
-- [ ] `ui_ratatui.rs:285-287`: estado cancelado + `continue`, frame «Cancelación registrada — aplicando compensación, no cierres la terminal» ≤200 ms; `domain/` intacto salvo T1 y `ui_selection.rs` si se pasan 500 líneas
+- [ ] RED: test PTY que demuestre que V-17 hoy **espera tecla** (`just rust-test-filter e2e_install_tty`)
+- [ ] T1 `cli/home.rs`: mueren `wait_key` en `:125` y `:335`; `Target::Uninstall` → `Target::Remove` en `:162` (y su uso en `:119`)
+- [ ] T2 `adapters/ui.rs`: fuera los tres `if is_terminal()` de `:125`, `:134`, `:149`; la sonda `IsTerminal` de `:9` **vive** (la consume S3)
+- [ ] T3 `ports/ui.rs`: superficie del puerto intacta (`menu(&MenuView) -> Result<MenuAction, WizardError>`)
+- [ ] T4 `int_ui_menu` reescrito (8) · `int_ui_screen_ownership` **retirado** (10) · `e2e_install_tty` reescrito bajo PTY con `script(1)` (3) · `tests/common/helpers.rs` ajustado
+- [ ] Aceptación: V-01…V-04 navegables ↑/↓/Tab/Enter; bloqueo de V-05 con razón en texto; «No» no escribe en disco; V-17 sin espera de tecla
+- [ ] Verificación: `just rust-test-filter menu` · `just rust-test-filter e2e_install_tty` · `just rust-ci`
+- [ ] `code-reviewer`: revisión de la tajada
 
-## T3 — SIGINT al mismo token y muerte de grupo (ALTO, orden 3)
+## C2 — S2 · El crate olvida teclas y pantalla
 
-- [ ] RED: `cancel_por_sigint_usa_el_token_compartido_y_mata_al_grupo`
-- [ ] `signal-hook` y `libc` como dependencias directas en `Cargo.toml` (ya en `Cargo.lock:1662`/`829`); `just rust-lock-refresh` + `just third-party`
-- [ ] Handler SIGINT en el composition root (`main.rs:27`) con el token de T2, cleanup/rollback y exit 41 canónico (no 130)
-- [ ] `.process_group(0)` en `std_proc.rs:47` bajo `cfg(unix)`; `libc::kill(-pid, SIGKILL)` en `:149-173`/`:217-224`; Windows conserva `guard.kill()`; doble de `CommandRunner` con descendientes y `ps` sin `uv` vivo
+- [ ] T1 **PRIMERO**: extender `FORBIDDEN` de `tests/int_architecture.rs:186–192` con `use ratatui`, `use crossterm`, `use dialoguer`, `use indicatif`, `use crate::ui_ratatui`, `use crate::ui_selection`
+- [ ] T1.1 Evidencia RED→GREEN: import plantado ⇒ test rojo; retirado ⇒ verde (anotar en la entrega)
+- [ ] T2 **DESPUÉS**: borrar `adapters/ui_ratatui.rs` (493) y `adapters/ui_selection.rs` (405)
+- [ ] T2.1 Reubicar `choose(spec, index)` (puro) en `domain/menu.rs` y actualizar los 2 call sites `adapters/ui.rs:178` y `:342`
+- [ ] T3 `ports/ui.rs:106–316` sin `DialogKey`/`Dialog`/`DialogOutcome`/`DialogHandle`/`ACTIVE_DIALOG`; `ACTIVE_PROGRESS:80–100` reducido a contador de etapas (`maintenance.rs:302` lo llama)
+- [ ] T4 Desencajar `crossterm` de `cli/install.rs` e `install_phases.rs`
+- [ ] T5 `int_ui_layout` (6) fuera · `int_failure_frame_contract` (4) reescrito a «panel = texto impreso con la causa real»
+- [ ] Aceptación: `grep -rn 'ratatui\|crossterm' crates/tepochcalli/src` vacío; el gate atrapa reintroducciones
+- [ ] Verificación: `just rust-test-filter architecture` · `just rust-ci` · grep vacío
+- [ ] Umbral: `ports/ui.rs` y `adapters/ui.rs` cada uno <500 líneas al cerrar
+- [ ] `Deja`: `Cargo.toml:21,23` siguen declaradas (borrado en S7)
 
-## T4 — Caché HF estable y reanudable (MEDIO, orden 4)
+## C3 — S3 · Progreso con `indicatif`
 
-- [ ] RED: `just python-test-file model_store` con loader falso que falla y reanuda desde la misma ruta (assert de ruta, no de red)
-- [ ] `model_store.py:96-118`: `<models>/.cache/<model_slug(config.embedding.model, config.embedding.revision)>` con `mkdir(parents=True, exist_ok=True)`, reutilizando `model_slug` de `config.py`
-- [ ] Staging temporal por intento; `os.replace` e `is_materialized()` byte-a-byte; `finally` borra solo staging, nunca `.cache/`
-- [ ] `embedder_gate.rs:115-126` conserva `.cache/` y el snapshot canónico; shortcut comentado; sin `%` de bytes (queda para 6.11); al terminar `embedder: provider=local paraphrase-multilingual-MiniLM-L12-v2` y `find .tepochcalli/models -name '*.incomplete'` vacío
+- [ ] T1 `indicatif` en `Cargo.toml` + `Cargo.lock` en el **mismo** commit (versión fijada con la doc vigente vía `context7`, no de memoria)
+- [ ] T2 `run_stages`/`run_cancellable` sobre `ProgressSpec` (`ports/ui.rs:321–362` **intacto**)
+- [ ] T3 Cero secuencias ANSI cuando `!IsTerminal`
+- [ ] T4 `int_ui_progress` (7) · `int_progress_spec` (6) · `e2e_progress_no_tty` (1) reescritos
+- [ ] Aceptación: con TTY barra de hitos crecientes y ETA solo con total real; sin TTY las mismas líneas planas; nunca un porcentaje inventado
+- [ ] Verificación: `just rust-test-filter progress` · `just rust-ci`
 
-## T5 — Rollback paralelo medido y visible (ALTO, orden 5)
+## C4 — S4 · Ctrl+C por alcance
 
-- [ ] RED: `rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms`
-- [ ] `rollback.rs:173-178` e `installer.rs:583` consumen `removal.rs::remove_scope(vault, path, &cancel)`; sin nueva primitiva
-- [ ] `verify()` y `RollbackReport{compensated,leftovers,preserved}` intactos; `elapsed_ms: u128` con `Instant` en `rollback_install` (`:142`)
-- [ ] `cli/install.rs:338-368` emite como primera línea `install: rollback elapsed_ms=<N>`; mensaje «instalación revertida tras cancelar — inspecciona `<vault>`» solo con `CancelToken` y `installed_version()` igual a `None`; publicar mediana de 5 corridas en fuseblk, `<5 s` como objetivo a calibrar y sin aserción dura
+- [ ] RED: `cancel_en_prompt_sale_41_sin_rollback` y `rollback_ignora_esc_y_segundo_sigint`
+- [ ] T1 Separar los dos alcances del SIGINT en el wiring (composition root)
+- [ ] T2 `int_cancel_compartido` (8) · `int_cancel_scopes` (6) · `int_gate_cancel` (2) reescritos
+- [ ] Intocables verificados: `adapters/std_proc.rs:29–58`, `:103`, `:124–131` y `domain/error.rs:89–111` sin cambios; `libc`/`signal-hook` siguen en el lock
+- [ ] Aceptación: rollback **≤15 s medido** (referencia: mediana beta.5 = 15,0 s); V-18 inmune a Esc y a un segundo SIGINT
+- [ ] Verificación: `just rust-test-filter cancel` · `just rust-test-filter gate_cancel` · `just rust-test-nonet` · `just rust-ci` + demo PTY con `kill -INT`
+- [ ] Demo PTY documentada en la entrega de la tajada
 
-## T6 — Contrato de frame de error y demo sin red (MEDIO-ALTO, orden 6)
+## C4.5 — Cierre de las preguntas abiertas que alimentan S5
 
-- [ ] RED: `tests/int_failure_frame_contract.rs` con `Ui` falso que cuenta `panel(...)`, nunca `contains`
-- [ ] Exactamente un panel por fallo con causa tipada y contexto; cuatro filtros del gate verdes; evidencia medida de frame ≤200 ms, grupo <250 ms, `ps` sin `uv`, `provider=local`, sin `*.incomplete`
-- [ ] Demo con dobles de `CommandRunner`: A timeout→46+contexto, B Esc en F7→frame→rollback medido→mensaje→detección revertida; salvedad HF real declarada
-- [ ] `HeadlessUi`/`--non-interactive` sin regresión (`e2e_ui.rs:288-323`); `git diff --stat` solo con ficheros intencionados, sin `venv`/`db`/`models`/`.cache`
+- [ ] C4.5.1 Forma del registro `trust_remote_code` (ADR-021 §Preguntas abiertas 1): booleano único vs registro por `id`+SHA → **decidir con el dueño**
+- [ ] C4.5.2 ID canónico citado en V-10…V-13 (ADR-020 §Preguntas abiertas 2) → **decidir con el dueño**
+- [ ] C4.5.3 Los IDs Mistral/Qwen siguen siendo **ejemplos del prompt**, nunca filas de `presets.toml`; el `gate test-embed` decide sobre el ID del usuario. Límite documentado, **sin** descargar 2,48 GB
+- [ ] Las 3 secciones «Preguntas abiertas» de `adr-020`/`adr-021` pasan a resueltas, con la respuesta escrita y la evidencia enlazada
+- [ ] Las 5 enmiendas de spec reflejan el mismo texto
+- [ ] Verificación: lectura de las secciones + `just md-lint`
 
-## T7 — Cierre documental y bump beta.5 (ÚLTIMO)
+## C5 — S5 · Embedder sin preselección y `revision` por SHA
 
-- [ ] Enmienda de `specs/spec-installer-wizard.md` (timeout 46, cancelación compartida, SIGINT, caché reanudable, rollback medido) sin ADR y con D1-D8 intactas
-- [ ] Fila en `docs/BACKLOG.md` §8; mover fila 6.10 de `WORKFLOW.md` §2 a terminadas y borrar su summary
-- [ ] Bump one-version a `0.1.0-beta.5` en los 11 ficheros de `git show --stat 9b29a4c`; Fase B 6.11 sin segundo bump
-- [ ] `just rust-lock-refresh` → `just payload-lock` → `just payload-lock-check` → `just third-party` → `just rust-ci` → `just quality` → `just md-lint` → `just ci` (solo local, nunca en GitHub Actions)
-- [ ] `git tag --list` sin tag nuevo; sin Release ni PyPI; sin tocar `README.md`, `LICENSE`, `opencode.json` raíz ni `obsidian-workspace/.opencode/`
+- [ ] RED: `el_menu_de_embedder_no_preselecciona_ninguna_fila` y `revision_no_sha_no_llega_a_red`
+- [ ] T1 `presets.toml:3` sin sufijo «(default)»; `:14,:30` sin `recommended_flag`; `config/presets.rs` deja de exponer el campo
+- [ ] T2 Badge `Recomendable: ✅/⚠️/⛔` desde peso medido + hardware (función pura sobre `HostProbe`)
+- [ ] T3 Guarda dura: `revision` no-SHA (40 hex) rechazada **antes del primer connect**, con espejo en `flow/tepochcalli_flow/config.py`
+- [ ] T4 Filtro de etiquetas HF (`other=embeddings|text-embeddings-inference|text-embeddings|embedding`) verificado con dobles locales
+- [ ] T5 Los IDs de `:287,:313` son ejemplos del placeholder, no filas de catálogo
+- [ ] T6 `int_embedder_menu` reescrito (16; los de avance de descarga migran a S6)
+- [ ] Aceptación: menú sin cursor inicial y sin «default»; `revision` no-SHA no toca red; el badge refleja peso + hardware
+- [ ] Verificación: `just rust-test-filter embedder_menu` · `just rust-model-check` · `just rust-ci`
 
-## Checkpoints
+## C6 — S6 · Descarga honesta y acotada
 
-- [ ] CP1 tras T1: `just rust-test-filter timeout_gate` + `just rust-test-filter exit_code_table_is_pinned_per_variant` + `just rust-ci`; código 46, 16 filas, `e2e_ui.rs` `40..=46`, stderr vivo; revisión de `code-reviewer`
-- [ ] CP2 tras T2 (+T4 si acabó): `just rust-test-filter cancel_compartido` + `just rust-test-filter int_ui_screen_ownership` + `just rust-ci` + `just python-test-file model_store`; un solo token, 7 `is_cancelled()`, frame ≤200 ms
-- [ ] CP3 tras T3: `just rust-test-filter cancel` + `just rust-lock-refresh` + `just third-party` + `just rust-ci`; `ps` sin `uv`, grupo <250 ms, deps directas, exit 41
-- [ ] CP4 tras T4: `just python-test-file model_store` + `just python-test-file embedder_gate` + `just quality`; reanudación en `.cache/`, sin `*.incomplete`, sin `%`
-- [ ] CP5 tras T5: `just rust-test-filter rollback_tiempo` + `just rust-test-filter int_rollback_integrity` + `just rust-ci`; `verify()` intacto, `elapsed_ms`, mediana publicada, mensaje visible
-- [ ] CP6 tras T6: 4 filtros (`timeout_gate`, `cancel_compartido`, `cancel`, `rollback_tiempo`) + `just rust-ci` + `just quality`; un panel, demo sin red, métricas registradas, salvedad HF
-- [ ] CP7 tras T7: locks + `just rust-ci` + `just quality` + `just md-lint` + `just ci`; 11 ficheros en `0.1.0-beta.5`, WORKFLOW movido, BACKLOG/spec alineados, sin tag/Release/PyPI/ADR
+- [ ] T1 `model_store.py`: `snapshot_download(dry_run=True)` ⇒ denominador real; `allow_patterns` de `list_repo_tree(revision=<sha>)` excluyendo `onnx|openvino|tf|pytorch`; sin total ⇒ **estado, no %**
+- [ ] T2 Comentarios y asserts de «caché reanudable» reescritos a verdad (`model_store.py:9–12,98`; `embedder_gate.rs:102,116–118,243–244`): en `huggingface_hub` 1.33.0 no hay reanudación entre procesos
+- [ ] T3 Test de regresión de clasificación por MRO para `IncompleteSnapshotError` (`__main__.py:66–77`; **no** añadir el nombre al frozenset)
+- [ ] T4 Guarda `custom_code`/`auto_map`: denegar por omisión, listar los `.py`, confirmación que nombre repo+SHA, SHA pineado, constancia; bajo `--non-interactive` ⇒ error tipado en la banda **43–45 sin código nuevo**
+- [ ] T5 Hook `tqdm_class` → stderr → barra V-13; campo aditivo `trust_remote_code` en `rag_status` + su contract test
+- [ ] Aceptación: corrida real `#[ignore]` contra repo chico (~90 MB) con % contra el `dry_run`; repo con `auto_map` bloqueado en `--non-interactive`; cero textos «se reanuda/retoma la descarga»
+- [ ] Verificación: `just python-test-file model_store` · `just python-typecheck` · `just quality` · `just rust-test-filter embedder_gate` · `just test-engine` y `just test-mcp-tools` locales e informativos (TD-38)
 
-> `rust-test-filter` filtra por nombre de función: comprobar siempre `running N tests` con N ≥ 1. `test-file` es Python, no usarlo para Rust.
+## C7 — S7 · `remove` canónico, config blindada y cierre
 
-## Cierre (sin deploy)
+- [ ] T1 `CONFIG_RELPATH`/`config_path()` → `.tepochcalli/tepochcalli.toml` (`config.py:42`; `embedder_config.rs:16,78,95`; permisos `600` intactos); contract tests de `rag_status.config.path` sincronizados
+- [ ] T2 Gitignore **por fichero** en `.gitignore:221–225` y `obsidian-workspace/.gitignore:22–26`; anclaje exacto del `forbidden` de `Justfile:492–494` (que `grep -qF` no cace el `.example`); verificador bidireccional en `just rust-wheel-verify`; `git ls-files -- obsidian-workspace | grep -x 'obsidian-workspace/.tepochcalli/tepochcalli.toml'` vacío
+- [ ] T3 **Sin migración**: detectar config viejo + avisar + pedir re-entrada en `config embedder`; **no** existe `config --migrate`
+- [ ] T4 Regla **`deny`** global sobre la ruta en `obsidian-workspace/opencode.json` (hoy `read * allow` en `:1506`) con exclusión del `.example`; `tests/unit/test_payload_permissions.py:51,206–208` pasa de aserto GAP a aserto deny
+- [ ] T5 `UNINSTALL_BACKUP_SCOPES` (`maintenance.rs:54–59`) y los 3 textos de «posible API key» (`:275,310,324`; `commands.rs:289`) siguen la ruta nueva; test «instala → clave ficticia → remove → el backup contiene la clave»
+- [ ] T6 `remove` canónico (`main.rs:44`; spec gemela `cli/commands.rs:38–43`) + alias `uninstall`/`desinstall` con aviso que nombra `remove` y caduca en `0.1.0` estable; renombrar los 5 targets de test
+- [ ] T7 Borrado final de `ratatui`/`crossterm` de `Cargo.toml:21,23`; release target declarada `0.1.0-beta.7`
+- [ ] T8 Cierre documental: fila §8 del BACKLOG, §Phase 6.12 del WORKFLOW, y **nace `just mermaid-check`** (hoy no existe) para validar los diagramas del lote
+- [ ] Aceptación: config + gitignore + anclaje + verificador + `deny` en la misma tajada; `remove` manda y los alias avisan; build verde sin deps del TUI
+- [ ] Verificación: `just rust-wheel-verify` · `just rust-test-filter maintenance` · `just test-mcp-wire` · `just python-test-file rag_status` · `just quality` · `just rust-ci` · `just md-lint` · `just mermaid-check`
+- [ ] `code-reviewer` + `git-workflow-master` (commits) + `docs-writer` (cierre)
 
-**Recordatorio: sin deploy sin autorización explícita** — no crear tag, GitHub Release ni publicar en PyPI; sin ADR nuevo; la Fase B 6.11 continúa en `0.1.0-beta.5` sin segundo bump.
+## Cierre de fase (local, una vez)
 
-## Cierre de la ronda QA de beta.6 — 2026-11-30 (sin deploy)
-
-Los checkboxes de beta.5 se conservan como registro histórico; esta ronda cerró en
-`0.1.0-beta.6` las observaciones heredadas (commits `8a8e292` y `9c73cd8`):
-
-- [x] A1 — ruta resuelta en `MenuView`/`HomeView`, `📂 <ruta>` en la franja inferior,
-  `sin instalar` en el header; banner duplicado y placeholder retirados.
-- [x] A2 — navegación ↑/↓/Tab; `k`/`j` fuera de leyenda, menú, `dialog_key` y docs del puerto,
-  conservados como texto en inputs.
-- [x] B1 — `network_preflight` con `probe_asset` (HEAD ~8 s, status-aware) sobre el sidecar de F3;
-  404 ⇒ salida 20 con URL antes del primer write, sin F3 ni rollback. Install sigue fallando
-  hasta que exista el asset (404 verificado para beta.5).
-- [x] B2 — `Notice` con `Cancel ⇒ Aborted`, watcher que resuelve con SIGINT, cuerpo multi-línea
-  con `Clear` previo y H11 sin espera de tecla; 300,7 ms al resolver el diálogo.
-- [x] Bump one-version a `0.1.0-beta.6` (11 ficheros + default de `pypi-publish-beta`) y
-  `just rust-ci` verde (565 tests). Sin tag, Release, PyPI ni ADR nuevo.
-
-Abiertos para una ronda posterior: Change Embedder y `%` de progreso HF; la mediana de rollback
-de 15,0 s sigue siendo riesgo aceptado, no SLA.
+- [ ] Criterios de salida de `docs/WORKFLOW.md` §Phase 6.12 cumplidos (9 puntos, §7 del plan)
+- [ ] Recuento cerrado de los 77 tests UI: S1 21 · S2 10 · S3 14 · S4 16 · S5 16
+- [ ] `just ci` verde (20:58–45m49s) — **solo local**, prohibido en CI
+- [ ] `just coverage` verde (50m46s) — **solo local**, una vez al cierre
+- [ ] `git status --short` limpio; sin tag, sin Release, sin PyPI
+- [ ] Push de `fix/tui-issues` **solo con autorización expresa del dueño** (55+ commits siguen locales)
