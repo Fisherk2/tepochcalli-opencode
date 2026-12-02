@@ -83,14 +83,17 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 
 ## C4.5 — Cierre de las preguntas abiertas que alimentan S5
 
-- [ ] C4.5.1 Forma del registro `trust_remote_code` (ADR-021 §Preguntas abiertas 1): booleano único vs registro por `id`+SHA → **decidir con el dueño**
-- [ ] C4.5.2 ID canónico citado en V-10…V-13 (ADR-020 §Preguntas abiertas 2) → **decidir con el dueño**
-- [ ] C4.5.3 Los IDs Mistral/Qwen siguen siendo **ejemplos del prompt**, nunca filas de `presets.toml`; el `gate test-embed` decide sobre el ID del usuario. Límite documentado, **sin** descargar 2,48 GB
-- [ ] Las 3 secciones «Preguntas abiertas» de `adr-020`/`adr-021` pasan a resueltas, con la respuesta escrita y la evidencia enlazada
-- [ ] Las 5 enmiendas de spec reflejan el mismo texto
-- [ ] **Decisiones del dueño 2026-12-01 (ya dadas, solo falta escribirlas):** `trust_remote_code` = registro por `id`+SHA (no herencia en swap) · ID canónico en V-10…V-13 = el que teclee el usuario (los nombres concretos, solo ejemplos entre paréntesis) · Mistral/Qwen = ejemplos del prompt, nunca filas de `presets.toml`; el gate `test-embed` decide y **no** se descargan los ~2,48 GB
-- [ ] **Decisión adicional del dueño 2026-12-01 (reduce alcance):** ADR-021 §Preguntas abiertas 2 — **sin aviso** de config vieja porque no hay versión estable publicada; actualizar `adr-021` §4.3 y las specs afectadas, y retirar el «avisar» de C7.T3
-- [ ] Verificación: lectura de las secciones + `just md-lint`
+- [x] C4.5.1 `trust_remote_code` = **registro por `id`+SHA** (`[embedding.concesiones]`), sin herencia en swap
+- [x] C4.5.2 ID canónico en V-10…V-13 = **el que teclea el usuario**; los nombres concretos, solo ejemplos
+- [x] C4.5.3 Mistral/Qwen = **ejemplos del prompt**, nunca filas de `presets.toml`; decide `test-embed`; sin descargar 2,48 GB
+- [x] «Preguntas abiertas» de `adr-020`/`adr-021` pasan a resueltas; variante 43-45 queda para S6 con `just rust-test`
+- [x] Las 5 enmiendas de spec reflejan lo mismo; `spec-mcp-server` registra el campo aditivo para S6
+- [x] **Sin aviso** de config vieja (no hay versión estable); C7.T3 queda sin «avisar» desde el inicio de la fase
+- [x] V-18/V-05: ADR-019 enmendada **in place** por orden del dueño; se alinean APPFLOW, ARCHITECTURE, decisiones, TECH_DEBT (TD-76) y BACKLOG §8
+- [x] Verificación: `just md-lint` 0 issues (77 ficheros); `git diff --check` limpio; 15 ficheros `.md`
+- [x] Fecha de borrado de `ratatui`/`crossterm` resuelta: **S7 / `0.1.0-beta.7`** en `wizard-cli-flujo-consola.md`
+
+**C4.5 cerrado:** commit `34ced5a` (15 ficheros .md, 199+/73−). S5 desbloqueada.
 
 ## C5 — S5 · Embedder sin preselección y `revision` por SHA
 
