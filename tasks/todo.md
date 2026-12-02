@@ -11,22 +11,25 @@
 
 ## C0 — Gate FTR (BLOQUEANTE)
 
-- [ ] C0.1 `docs-writer` prepara el diff de aceptación: 3 ADR + 5 enmiendas de spec + fila §8 de `docs/BACKLOG.md` + estado de §Phase 6.12 en `docs/WORKFLOW.md`
-- [ ] C0.2 El dueño decide (Accepted / Proposed / cambios)
-- [ ] C0.3 Aplicar `Accepted 2026-12-01` en `adr-019`, `adr-020`, `adr-021` y en las 5 enmiendas; actualizar §8 y §Phase 6.12
-- [ ] C0.4 `git-workflow-master`: un commit atómico, solo `.md`, ≤72 col + trailer
-- [ ] C0.5 `just md-lint` en 0 issues; `git show --stat --format= HEAD` sin ficheros de código
+- [x] C0.1 `docs-writer` prepara el diff de aceptación: 3 ADR + 5 enmiendas de spec + fila §8 de `docs/BACKLOG.md` + estado de §Phase 6.12 en `docs/WORKFLOW.md`
+- [x] C0.2 El dueño decide (Accepted / Proposed / cambios) → **FTR concedido 2026-12-01**
+- [x] C0.3 Aplicar `Accepted 2026-12-01` en `adr-019`, `adr-020`, `adr-021` y en las 5 enmiendas; actualizar §8 y §Phase 6.12 (+ índices y referencias cruzadas)
+- [x] C0.4 `git-workflow-master`: un commit atómico, solo `.md`, ≤72 col + trailer → `d2ef510` (18 ficheros .md, trailer `Tlaloc`)
+- [x] C0.5 `just md-lint` en 0 issues (76 ficheros); `git show --stat --format= HEAD` sin ficheros de código
 
 ## C1 — S1 · Menú V-01…V-05 y V-17 en consola
 
-- [ ] RED: test PTY que demuestre que V-17 hoy **espera tecla** (`just rust-test-filter e2e_install_tty`)
-- [ ] T1 `cli/home.rs`: mueren `wait_key` en `:125` y `:335`; `Target::Uninstall` → `Target::Remove` en `:162` (y su uso en `:119`)
-- [ ] T2 `adapters/ui.rs`: fuera los tres `if is_terminal()` de `:125`, `:134`, `:149`; la sonda `IsTerminal` de `:9` **vive** (la consume S3)
-- [ ] T3 `ports/ui.rs`: superficie del puerto intacta (`menu(&MenuView) -> Result<MenuAction, WizardError>`)
-- [ ] T4 `int_ui_menu` reescrito (8) · `int_ui_screen_ownership` **retirado** (10) · `e2e_install_tty` reescrito bajo PTY con `script(1)` (3) · `tests/common/helpers.rs` ajustado
-- [ ] Aceptación: V-01…V-04 navegables ↑/↓/Tab/Enter; bloqueo de V-05 con razón en texto; «No» no escribe en disco; V-17 sin espera de tecla
-- [ ] Verificación: `just rust-test-filter menu` · `just rust-test-filter e2e_install_tty` · `just rust-ci`
-- [ ] `code-reviewer`: revisión de la tajada
+- [x] RED: test PTY que demuestre que V-17 hoy **espera tecla** — fallo con timeout 15,16 s; consignado en el cuerpo del commit `dc61e0d`
+- [x] T1 `cli/home.rs`: mueren los 2 `wait_key`; `Target::Uninstall` → `Target::Remove` en los 4 sitios (`:119`, `:150`, `:162`, tests)
+- [x] T2 `adapters/ui.rs`: fuera los tres `if is_terminal()`; la sonda `IsTerminal` **vive** para S3
+- [x] T3 `ports/ui.rs`: superficie del puerto intacta (`menu(&MenuView) -> Result<MenuAction, WizardError>`)
+- [x] T4 `int_ui_menu` reescrito (8) · `int_ui_screen_ownership` **retirado** (10) · `e2e_install_tty` reescrito bajo PTY con `script(1)` (**6**, no 3: añade Esc y «No» de V-05) · `tests/common/helpers.rs` sin cambios necesarios
+- [x] V-05 (orden del dueño 2026-12-01): `dialoguer::Confirm` con `wait_for_newline(true)` + aviso de backup; «No» vuelve al menú sin despachar ni escribir; cubierto por test PTY byte-idéntico
+- [x] Aceptación: menú ↑/↓/Tab/Enter y razones en texto; Esc/q salen; «No» no escribe en disco; V-17 sin espera ni invitación a pulsar tecla
+- [x] Verificación: `just rust-test-filter menu` 8/8 · `just rust-test-filter e2e_install_tty` 6/6 · `just rust-ci` exit 0 · `just rust-fmt` OK
+- [x] `code-reviewer`: revisión de la tajada → 2 ALTO corregidos (Esc/q y el `\r` que debilitaba V-17)
+
+**C1 cerrado:** commit `dc61e0d` (5 ficheros, 637+/1053−). Recuento UI revisado: 14 tests en S1, 70 en total.
 
 ## C2 — S2 · El crate olvida teclas y pantalla
 
@@ -111,7 +114,7 @@
 ## Cierre de fase (local, una vez)
 
 - [ ] Criterios de salida de `docs/WORKFLOW.md` §Phase 6.12 cumplidos (9 puntos, §7 del plan)
-- [ ] Recuento cerrado de los 77 tests UI: S1 21 · S2 10 · S3 14 · S4 16 · S5 16
+- [ ] Recuento cerrado de los 70 tests UI: S1 14 · S2 10 · S3 14 · S4 16 · S5 16 (S1 bajó de 21: `int_ui_screen_ownership` retirado y `e2e_install_tty` ampliado a 6)
 - [ ] `just ci` verde (20:58–45m49s) — **solo local**, prohibido en CI
 - [ ] `just coverage` verde (50m46s) — **solo local**, una vez al cierre
 - [ ] `git status --short` limpio; sin tag, sin Release, sin PyPI

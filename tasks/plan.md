@@ -148,8 +148,11 @@ V-17 no espera tecla.
 * T3 — `ports/ui.rs`: la superficie del puerto queda **intacta**; el menú se sirve con el contrato
   actual (`menu(&MenuView) -> Result<MenuAction, WizardError>`).
 * T4 — tests: reescribir `int_ui_menu` (8 tests), **retirar** `int_ui_screen_ownership` (10 tests) —
-  sin pantalla alternativa no hay dueño de frame que probar —, reescribir `e2e_install_tty` (3 tests)
-  bajo PTY real con `script(1)`, y ajustar `tests/common/helpers.rs`.
+  sin pantalla alternativa no hay dueño de frame que probar —, reescribir `e2e_install_tty`
+  (finalmente 6 tests: menú, Esc, «No» de V-05, fallo, despedida y una ruta más) bajo PTY real con
+  `script(1)`, y ajustar `tests/common/helpers.rs`. V-05 se implementa en C1 por orden del dueño
+  2026-12-01: `dialoguer::Confirm` con `wait_for_newline(true)` y aviso de backup; «No» vuelve al
+  menú sin despachar ni escribir.
 
 **Criterios de aceptación.** En PTY real: V-01…V-04 navegables con ↑/↓/Tab/Enter; el bloqueo de V-05
 muestra la razón en texto plano; «No» no escribe nada en disco; V-17 sale sin pedir tecla.
@@ -416,8 +419,10 @@ bump/tag/Release queda al prep de release.
 * Verificador de rueda bidireccional verde y `git check-ignore -v` de fichero en las dos capas.
 * Cero textos «se reanuda/retoma la descarga» (ojo: `--resume` del wizard es otra cosa y sobrevive).
 * `revision` no-SHA rechazada antes de tocar red.
-* Los 77 tests UI quedan redistribuidos con recuento cerrado: S1 8+10+3 = 21, S2 6+4 = 10,
-  S3 7+6+1 = 14, S4 8+6+2 = 16, S5 16 → 77.
+* Los 70 tests UI quedan redistribuidos con recuento cerrado: S1 8+6 = 14 (el plan preveía
+  8+10+3 = 21; `int_ui_screen_ownership` se retiró en C1 y `e2e_install_tty` pasó de 3 a 6 al
+  cubrir Esc, «No» de V-05, fallo y V-17), S2 6+4 = 10, S3 7+6+1 = 14, S4 8+6+2 = 16,
+  S5 16 → 70.
 
 ## 8. Decisiones de plan que el dueño puede vetar
 
