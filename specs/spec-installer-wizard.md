@@ -454,10 +454,7 @@ Evidencia `declarado`: entrega solo documental — sin código, tag, Release ni 
 
 **Status: Accepted 2026-12-01** — decisiones del dueño D-011/D-012/D-013 (docs/backlog/decisiones.md §4),
 refrendadas el 2026-12-01; **el FTR lo concedió el dueño el 2026-12-01**. Decisiones de fondo: ADR-019
-([interfaz](../docs/adr/adr-019-asistente-cli-consola.md)), ADR-020 ([embedders y
-descarga](../docs/adr/adr-020-catalogo-embedders-sin-default.md)), ADR-021 ([ruta de la
-config](../docs/adr/adr-021-config-tepochcalli-toml.md)). **No cambian**: el canal `uvx`, las 8 fases y su
-compensación, los flags y los códigos de salida (`domain/error.rs:89-111`).
+([interfaz](../docs/adr/adr-019-asistente-cli-consola.md)), ADR-020 ([embedders y descarga](../docs/adr/adr-020-catalogo-embedders-sin-default.md)), ADR-021 ([ruta de la config](../docs/adr/adr-021-config-tepochcalli-toml.md)). **No cambian**: el canal `uvx`, las 8 fases y su compensación, los flags y los códigos de salida (`domain/error.rs:89-111`).
 
 ### Qué cambia respecto del texto vigente
 
@@ -491,6 +488,8 @@ compensación, los flags y los códigos de salida (`domain/error.rs:89-111`).
 
 * **V-18:** antes de `rollback_install` se imprime `install: no cierres la terminal durante la compensación (V-18)`; un segundo SIGINT/Esc permite **salida forzada** (`register_conditional_shutdown(SIGINT, 130, …)`, `EXIT=130` demostrado) que puede dejar restos — se disuade, no se impide; «sin restos» y `elapsed_ms ≤15 s` aplican solo a la compensación completada (**630 ms medidos**).
 * **V-05:** confirmación previa a ejecutar la tarea; salir de esa pantalla no hace nada ⇒ exit **41**, sin rollback y vault byte-idéntico; la selección de embedder en `run_stages` es V-10/V-11, no V-05.
+
+C6 (S6, **en curso**): la guarda de `custom_code`/`auto_map` deniega por omisión y solo un **Yes** explícito —tras el aviso con la lista de `.py`, repo+SHA y el riesgo de ejecutar código de tercero en el venv del vault— activa `--trust-remote-code` y escribe la constancia en `.tepochcalli/tepochcalli.toml` (raíz, ADR-021); bajo `--non-interactive` bloquea con error tipado 43-45 sin escribir modelo y sin heredar la concesión para una descarga nueva. El sondeo `probe-custom-code --model <id> --revision <40-hex sha>` es **metadata-only**: no baja pesos y no hace red más allá del mirror configurado; con `revision=None` no se puede sondear. Sin reanudación entre procesos ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.6).
 
 ## References
 

@@ -110,7 +110,7 @@ Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo de
 // response — instalación sana con modelo elegido (ejemplo; sin default ni preselección)
 { "embedder": { "mode": "local",
                 "model": "paraphrase-multilingual-MiniLM-L12-v2",
-                "dims": 384, "provider": null },
+                "dims": 384, "provider": null, "trust_remote_code": false },
   "index":    { "rows": 1240, "model_matches_config": true,
                 "last_refresh": "2026-10-21T14:32:10Z", "db_size_bytes": 18400000,
                 "last_refresh_roots": ["00-resources"],
@@ -120,7 +120,7 @@ Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo de
   "health":   { "state": "ok", "reason": null, "fix_hint": null } }
 
 // response — instalación con "Configurar después" (salida 5 del menú embedder)
-{ "embedder": { "mode": "none", "model": null, "dims": null, "provider": null },
+{ "embedder": { "mode": "none", "model": null, "dims": null, "provider": null, "trust_remote_code": false },
   "index":    { "rows": 0, "model_matches_config": true,
                 "last_refresh": null, "db_size_bytes": 0,
                 "last_refresh_roots": [], "available_roots": ["00-resources"] },
@@ -135,6 +135,7 @@ Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo de
 * Salida 5 ("Configurar después"): el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config.
 
 * `embedder.mode`: `local` (peso en `.tepochcalli/models/`), `api` (LiteLLM: `provider` nombra el proveedor, `model` su id) o `none` (sin provider — salida 5).
+* `embedder.trust_remote_code`: campo **aditivo**, booleano y siempre presente (`false` por omisión), leído desde `.tepochcalli/tepochcalli.toml` ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.4): `true` solo si el usuario concedió código de tercero tras el aviso con la lista de `.py`, el repo y el SHA. Se añade **al final** del bloque `embedder` —`mode`/`model`/`dims`/`provider` conservan su orden—, sin deducirlo del nombre del modelo, sin tocar la taxonomía `E_*` y sin romper el techo de <200 tokens. Con `dims: null` (sin default) sigue siendo `false`.
 * `index.model_matches_config`: `false` cuando el campo `model` de los metadatos del índice ≠ `[embedding].model` de config (gate anti-cruce de dims; el índice registra `model + dims` en la instalación, D7.1).
 * `health.reason` usa exclusivamente los códigos de §Códigos de error estructurados; `fix_hint` es la solución exacta para el usuario (la regla del vault en specs/spec-agent-workflow.md obliga al agente a reportarla, no el error crudo).
 * `config.valid` = el toml parsea **y** `config.problems` está vacío. Mide coherencia de la configuración, no existencia del fichero: ausente ⇒ `true` (los defaults son canónicos).
@@ -325,7 +326,7 @@ cambia en el wire es **un valor de campo**, más una etiqueta de comentario.
 | §`rag_status` — dos ejemplos (`:118` y `:127`) | `"config": { "path": ".tepochcalli/config/tepochcalli.toml", … }` | `"config": { "path": ".tepochcalli/tepochcalli.toml", … }` — mismo tipo, mismo campo, valor nuevo (sale de `CONFIG_RELPATH.as_posix()`, así que es **por construcción** vault-relativo con `/`) |
 | §`rag_status` — comentario del primer ejemplo (`:111`) | «instalación sana (salida 1 del menú del wizard)» | «instalación sana con modelo elegido» — **no hay salida preseleccionada** (ADR-020); MiniLM es una fila del catálogo, no la instalación por omisión |
 | §Carga de configuración (`:248`) | «el server lee `.tepochcalli/config/tepochcalli.toml` en **cada llamada**»: `[embedding] provider/model/revision/device`, `[chunking] sizes` | misma regla de lectura (sin caché, por llamada) sobre la ruta nueva; la lista de claves reconocidas **gana `trust_remote_code`** ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.4) y el archivo puede llevar `api_key` **en claro** con permisos `600` |
-| §`rag_status` — bloque `embedder` (formas de `:112-116` y `:121-130`) | `mode`, `model`, `dims`, `provider` | campo **aditivo** `trust_remote_code` (booleano, `null` si no aplica): la re-entrada y el diagnóstico deben poder decir si el índice se sirve con código de tercero; sin el campo, la concesión sería invisible para el agente |
+| §`rag_status` — bloque `embedder` (formas de `:112-116` y `:121-130`) | `mode`, `model`, `dims`, `provider` | campo **aditivo** `trust_remote_code` añadido al final (booleano, `false` por omisión; los cuatro clave originales conservan su orden): la re-entrada y el diagnóstico deben poder decir si el índice se sirve con código de tercero; sin el campo, la concesión sería invisible para el agente |
 | §Security Considerations (`:296`) | «la clave vive únicamente en `.tepochcalli/config/tepochcalli.toml` (gitignored) o `{env:VAR}`» | ruta nueva + gitignore **por fichero**; el server **nunca** loggea ni devuelve el contenido del toml (regla ya vigente: `E_API_AUTH` nombra solo el proveedor) |
 
 ### Criterios de aceptación medibles
@@ -365,3 +366,7 @@ reportado desde `.tepochcalli/tepochcalli.toml`, nunca deducido del nombre del m
 * **La implementación del campo en el wire y su contract test corresponden a S6**; este lote es solo
   documental. Los siete contratos de tool, el dialecto `E_*`, el presupuesto de tokens y la frontera
   B′ siguen intactos.
+* **Precisión de S6 (C6):** en el wire el campo es **booleano y siempre presente** (`false` por
+  omisión), no `null`; los dos ejemplos de §`rag_status` y la lista de campos lo reflejan con el
+  orden `mode/model/dims/provider/trust_remote_code`. Lo anterior («`null` si no aplica») era la
+  previsión previa a la implementación; `dims` sigue `null` cuando no hay modelo default.

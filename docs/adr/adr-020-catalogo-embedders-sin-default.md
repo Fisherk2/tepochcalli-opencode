@@ -385,5 +385,25 @@ Orden del dueño de 2026-12-02: el **fallback de `paraphrase-multilingual-MiniLM
 
 `ibm-granite/granite-embedding-748m-vision-r2` **no es una sugerencia**: es multi-vector, exige `custom_code`/`trust_remote_code` y no encaja en la columna single-vector de CocoIndex; continúa **RECHAZADO** en README, sin fila en el catálogo ni entrada en la tabla de tiers. La enmienda de hoy que propone Granite 311m como ejemplo del prompt sigue vigente y **no se extiende al 748m**.
 
+## Enmienda 2026-12-02 (C6) — §4.4 implementado: probe, consentimiento, 43-45 y constancia
+
+**Status: en curso / pendiente de gates** (tajada S6 de `docs/WORKFLOW.md` §6.12); no cierra la ADR
+ni reescribe el texto Accepted de §4.4. El porcentaje usa el total real de
+`snapshot_download(dry_run=True)` (`file_size`/`will_download`), con `allow_patterns` derivado de
+`list_repo_tree(repo_id, revision=<sha>, recursive=True)` sin `onnx`/`openvino`/`tf`/`pytorch`; sin
+total se muestra texto de estado, nunca un `%` inventado. La guarda de `custom_code`/`auto_map` es
+**denegada por omisión**: el CLI `probe-custom-code --model <id> --revision <40-hex sha>` consulta
+**solo metadatos** —sin pesos y sin red más allá del mirror configurado—, lista los `.py`, nombra
+repo+SHA y explica que el código de tercero se ejecuta en el venv del vault y puede leer
+`00-resources/`, `.tepochcalli/db/` y el TOML con la API key; solo un **Yes** explícito activa
+`--trust-remote-code` y deja constancia `[embedding] trust_remote_code = true` en
+`.tepochcalli/tepochcalli.toml` (raíz del runtime, ADR-021). Bajo `--non-interactive` ⇒ error tipado
+en la banda **43-45**, cero escrituras de modelo y panel que nombra `tepochcalli config embedder`;
+la constancia **no se hereda** para una descarga nueva no interactiva (solo para cargar un snapshot
+`<slug>@<sha>/` ya materializado). `rag_status` expone un único campo aditivo `trust_remote_code`
+(bool). **Shortcut declarado:** con `revision=None` el repo no se puede sondear — hay que pinar el
+SHA. No hay reanudación entre procesos: `huggingface_hub` 1.33.0 borra los `.incomplete` en `finally`
+y reintenta con `Range:` solo dentro de una corrida (§4.6 intacto).
+
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

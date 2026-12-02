@@ -178,6 +178,15 @@ todo egress y exige caché previa. No se afirma firma/atestación propia de la r
 publica con token y `attestations: false`; la integridad es la de la rueda publicada en PyPI más
 la validación local de las 5 rutas del payload.
 
+La concesión de `custom_code`/`auto_map` es **denegada por omisión**: el CLI
+`probe-custom-code --model <id> --revision <40-hex sha>` consulta **solo metadatos** (sin pesos y sin
+red más allá del mirror configurado), lista los `.py`, nombra repo+SHA y advierte de que el código de
+tercero se ejecuta en el venv del vault y puede leer `00-resources/`, `.tepochcalli/db/` y el TOML
+con la API key. Solo un **Yes** explícito activa `--trust-remote-code` y escribe la constancia en
+`.tepochcalli/tepochcalli.toml`; bajo `--non-interactive` el bloqueo es tipado (43-45), sin escribir
+modelo. No hay reanudación entre procesos: `huggingface_hub` 1.33.0 solo reintenta dentro de una
+corrida y `.cache/` es un workspace, no una descarga reanudable.
+
 ## Model de amenaza resumido (v1)
 
 | Amenaza | Prob. | Impacto | Mitigación vigente |

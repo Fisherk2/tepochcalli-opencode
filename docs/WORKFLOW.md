@@ -239,6 +239,18 @@ graph LR
 
 #### S6 — Descarga honesta y acotada
 
+* **C6 (2026-12-02): EN CURSO — pendiente de gates**, no cerrada. T1–T5 implementadas: `dry_run`
+  con `allow_patterns` de `list_repo_tree` (sin `onnx`/`openvino`/`tf`/`pytorch`), sin total ⇒
+  texto de estado, nunca `%`; `probe-custom-code` metadata-only con `--revision` SHA; guarda
+  `custom_code` denegada por omisión (aviso con los `.py`, repo+SHA y el riesgo, `--trust-remote-code`
+  y constancia en `.tepochcalli/tepochcalli.toml`), bloqueo tipado 43-45 bajo `--non-interactive`
+  sin escribir modelo ni heredar la concesión; campo aditivo `trust_remote_code` (bool) en
+  `rag_status` con el orden de claves intacto. **Verificación pendiente:** `just python-test-file
+  model_store`, `just python-typecheck`, `just quality`, `just rust-test-filter embedder_gate`,
+  `just test-engine` y `just test-mcp-tools` (locales e informativos, TD-38), la corrida real
+  `#[ignore]`, `just md-lint` y `git diff --check`. **`just rust-ci` está rojo por el flake conocido
+  de F8 en FUSE** mientras se edita el venv: la tajada no se cierra hasta que pase. Límite
+  declarado: `revision=None` no se puede sondear.
 * **Objetivo:** el porcentaje tiene denominador real, los patrones acotan lo que baja y el
   «resume» deja de contarse como garantía.
 * **Tareas:** T1 — Python `model_store.py`: `snapshot_download(dry_run=True)` ⇒ denominador =
