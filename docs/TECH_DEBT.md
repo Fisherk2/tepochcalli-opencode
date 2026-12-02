@@ -4,7 +4,10 @@
 
 Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, por qué existe, coste si se ignora, y acción/oráculo para pagarla.
 
-> Estado a 2026-11-25: **28 completadas** y **69 pendientes**. La tabla de pendientes está ordenada de mayor a menor complejidad (L → M → S); se considera pendiente toda deuda marcada «Acotada» o parcialmente pagada.
+> Estado a 2026-12-01: **28 completadas** y **73 pendientes** (altas TD-74–77 del lote wizard CLI:
+> caché HF, GAP de permisos del vault, carga `custom_code`, rueda en Windows). La tabla de pendientes
+> está ordenada de mayor a menor complejidad (L → M → S); se considera pendiente toda deuda marcada
+> «Acotada» o parcialmente pagada.
 
 ## Deuda técnica completada
 
@@ -61,6 +64,7 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-71 | Canal publicado incompleto: OIDC y decisión de binarios | L | Migrar `publish.yml` a Trusted Publishing y decidir binarios |
 | D6-4 | Fallos API dentro del update de cocoindex salen `INTERNAL` | L | Engancharse a retries/batch de cocoindex o aceptar como límite |
 | CR-6 | SDK responde tipos inválidos con texto libre | L | Adoptar validación/hook canónico si MCP v2 lo publica |
+| TD-77 | Ruta de la rueda sin verificar en Windows: la resolución del payload embebido (`TEPOCHCALLI_PAYLOAD_DIR` → `current_exe().canonicalize()/../..`) no corre en Windows; PyPI solo publica `0.1.0b6` manylinux (2026-12-01) | L | Verificar en el runner windows-latest de TD-52 (no duplicar: TD-52/55 ya cubren consola y Ctrl+C) |
 | F-T20 | Spec wizard Approved sin probar contra tabla §6.3 | L | Ejecutar tabla §6.3; divergencias ⇒ ADR o nota de mapeo |
 | TD-14 | Regla de cita y `/validate`/`/cite` con evidencia desactualizada | M | Re-verificar regla en prompts y refrescar evidencia |
 | TD-17 | `E_API_AUTH` nombra solo la env var, no el toml | M | Redactar mensaje sin fuente; sync docstring/spec/test |
@@ -80,7 +84,7 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-56 | Barra de progreso verificada solo en `TestBackend` | M | Smoke en TTY real capturando 2 frames separados |
 | TD-58 | Byte-identidad en `db/`, `bin/`, `venv/` tras re-ejecución | M | Comparar árboles derivados o excluir del contrato |
 | TD-60 | Panel dice «sin red» aunque el host esté inalcanzable | M | Distinguir host inalcanzable de sin red + e2e |
-| TD-61 | `mirror_pending` sin sonda tras el consentimiento TUI | M | Sonda post-consentimiento con TTY simulado |
+| TD-61 | `mirror_pending` sin sonda tras el consentimiento del prompt de consola (`dialoguer`; antes «consentimiento TUI» — ADR-019 Proposed 2026-12-01) | M | Sonda post-consentimiento con TTY simulado |
 | TD-62 | Carrera hijo-ya-muerto no determinista en `run_inner` | M | Puerto/reloj inyectable para el veredicto del watcher |
 | TD-64 | Test #9 Linux-only: depende de `setsid` | M | Sustituto portable o medirlo en Windows (TD-55) |
 | TD-67 | `payload.rs` 759 líneas; walker duplicado ~25-30 líneas | M | Extraer walker con visitante (symlink/prune) y bajar a 500 |
@@ -90,6 +94,8 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | CR-1 | `_scrub` solo borra la cadena exacta del secreto | M | Normalizar encodings conocidos (URL, escapes JSON) |
 | CR-7 | `O_EXCL`/retry multiusuario en `_write_atomic` | M | Solo si aparece caso multiusuario (TD-11/R5) |
 | CR-8 | `db_size_bytes` sigue con `rglob` recursivo de `db/` | M | `os.scandir` de 1 nivel o caché por sesión |
+| TD-75 | GAP de permisos del vault: `read * allow` global (`obsidian-workspace/opencode.json:1506`) hace legible `tepochcalli.toml` con `api_key` en claro por los 5 agentes (`tests/unit/test_payload_permissions.py:51,208` lo documentan como GAP) | M | Regla global `deny` en la ruta nueva con exclusiones (p. ej. `tepochcalli.toml.example`) y test de allow-GAP a deny — ADR-021 §Impacto c; la regla la escribe el dueño en spec-payload-permissions + payload |
+| TD-76 | Carga de `mistralai/Mistral-Multimodal-Embed-1B` (`custom_code`/`auto_map`) con el `sentence-transformers` pineado sin probar (abierto en ADR-020 §Preguntas abiertas 3) | M | Test de carga real con confirmación `custom_code` en el engine (tajada 6, ADR-020) |
 | TD-7 | 40 skills logradas; `spec-payload-skills.md` aún dice 41 | S | Enmendar una línea a 40 en próxima pasada docs |
 | TD-9 | `FutureWarning` de `get_sentence_embedding_dimension` sin disparar | S | Correr suite Phase 1 antes de aceptar bumps |
 | TD-10 | `default_env_loop` interno de cocoindex tras pin 1.0.25 | S | Mantener oráculo: `uv.lock` + suite delta en cada bump |
@@ -112,6 +118,7 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | CR-3 | `_meta_seam` rename pendiente en `rag_status` | S | Renombrar con el próximo wiring de `rag_status` |
 | CR-4 | Shadowing de `effective_top_k` en `search.py` | S | Renombrar variable en próxima pasada sobre `search` |
 | CR-5 | `.gitignore` propio del payload no verificado en el registro | S | Verificar cierre: ya existe con rutas runtime |
+| TD-74 | La afirmación «caché HF reanudable» es falsa en `huggingface_hub` 1.33.0 (sin reanudación entre procesos — ADR-020 §4.6, refutado leyendo el paquete instalado): `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/model_store.py:9-12,98` y `crates/tepochcalli/src/application/embedder_gate.rs:102,116-118,243-244` la repiten en comentarios y asserts | S | Reescribir comentario y test a «lo ya terminado no se repite» (tajada 6, ADR-020 §Impacto verificado) |
 
 ## Deuda no aceptada (evitada por diseño)
 
