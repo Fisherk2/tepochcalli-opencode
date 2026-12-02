@@ -136,4 +136,8 @@ Superficie opcional de higiene (nice-to-have, marcado P2): `tepochcalli models l
 * **Next review date:** 2027-04-21 (junto con ADR-006/ADR-007).
 * **Revisit triggers:** si la divergencia medido-vs-estimado supera ~2× sistemáticamente en presets → recalibrar el factor 1.3 de la fórmula; si la API de HF cambia campos (`safetensors.parameters.total`/`gated`) → re-validar la extracción D8.1 y bump de release del wizard; si `presets.toml` necesitara campos fuera de la schema → D7.2 se re-abre (trigger heredado de ADR-007 §8); si los badges generaran soporte excesivo ("me dijiste viable y se cayó") → revisar umbrales con datos de telemetry-free logs locales.
 
+## Enmienda 2026-12-02 (Accepted, C5.5) — badge no es recomendación de modelo
+
+El badge `recommended` de la fila MiniLM en el host fixture de §8 es un **resultado calculado** de peso medido y hardware, no un modelo recomendado por el sistema ni una preselección. Desde ADR-020 (Accepted 2026-12-01) y la orden del dueño de 2026-12-02, **no hay modelo default ni preseleccionado**; el texto Accepted de este ADR se conserva como registro histórico.
+
 ---

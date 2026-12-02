@@ -11,8 +11,8 @@
 Un vault de Obsidian distribuible donde el harness **OpenCode V2** obtiene respuestas citadas
 sobre el material de investigación del usuario (`00-resources/`) consultando —vía **MCP
 stdio local**— un índice vectorial **incremental** construido por **CocoIndex + LanceDB** con
-embeddings **locales** (MiniLM multilingüe), entregado por un **wizard Rust** sin requerir
-Python ni Node en el host.
+embeddings del **modelo que elige el usuario** (local o API, sin default), entregado por un
+**wizard Rust** sin requerir Python ni Node en el host.
 
 ## Diagrama de contenedores (C4 nivel 2)
 
@@ -35,7 +35,7 @@ graph TB
     end
 
     subgraph ENGINE["Capa de Procesamiento"]
-        FLOW["CocoIndex flow multi-raíz<br/>.tepochcalli/flow/ — memoizado, Δ-only<br/>markitdown (8 formatos) · RecursiveSplitter · MiniLM"]
+        FLOW["CocoIndex flow multi-raíz<br/>.tepochcalli/flow/ — memoizado, Δ-only<br/>markitdown (8 formatos) · RecursiveSplitter · embedder elegido"]
         DB[("LanceDB embebido<br/>.tepochcalli/db/<br/>ANN + FTS")]
         MODELS[".tepochcalli/models/<br/>cache SBERT/HF"]
         VENV[".tepochcalli/venv/ + bin/uv<br/>deps pineadas (ADR-004)"]
@@ -122,7 +122,7 @@ sequenceDiagram
 | **Adaptador de lectura (T9):** `adapters/lancedb_reader.py` (ANN+FTS híbrido con fusión RRF) + `verify.py` (verificador CLI de solo lectura, M4) | Procesamiento | `.tepochcalli/flow/tepochcalli_flow/adapters/`, `verify.py` | ADR-002, ADR-005 |
 | Estado del engine (LMDB) — D14 | Procesamiento | `.tepochcalli/db/cocoindex/` | D14, spec-vault-structure |
 | LanceDB (ANN+FTS) | Procesamiento | `.tepochcalli/db/` | ADR-002 |
-| Embeddings MiniLM multilingüe | Procesamiento | `.tepochcalli/models/` | ADR-006, spec-embeddings |
+| Embeddings del modelo elegido (sin default) | Procesamiento | `.tepochcalli/models/` | ADR-020, spec-embeddings |
 | venv + uv bootstrap | Runtime | `.tepochcalli/venv/`, `bin/` | ADR-004 |
 | `uv` ejecutable externo (descargado, SHA-256 verificado, chmoddeado y ejecutado fuera del vault) | Runtime (sin cambio de topología) | `application::failure::state_dir()`; `.tepochcalli/bin/uv` es symlink Unix (Windows: copia `.exe`) | ADR-017 (refina ADR-004), spec-vault-structure |
 | `tepochcalli.toml` | Config | `.tepochcalli/config/` (gitignored) | spec-embeddings |
@@ -307,7 +307,8 @@ graph TB
 2. **LanceDB sin daemon** (ADR-002) — el índice es archivos bajo `.tepochcalli/db/`; Obsidian y la nube del usuario solo ven una carpeta más.
 3. **stdio MCP = frontera** (ADR-005) — contratos `search/index_refresh/add_source` congelados; motor y almacén intercambiables sin tocar el harness.
 4. **Distribución Rust one-liner + segundo paso** (ADR-013/003/004 — **canal heredado, sustituido por 6**) — el binario se instalaba con `cargo binstall tepochcalli` (fallback sin toolchain: `curl | sh` / `install.ps1`) y el vault se configura con `tepochcalli install`. El wizard hace bootstrap de `uv`, que a su vez instala un CPython gestionado: el investigador no instala Python ni Node.
-5. **MiniLM local default** (ADR-006) — ES+EN, CPU, 8GB, $0; upgrades bge-m3/LiteLLM por config.
+5. **Embeddings sin default** (ADR-020) — el usuario elige un ID de HF local o una API; piso de
+   8 GB según el modelo medido, $0 en local, re-index completo al cambiar de modelo.
 6. **Canal del wizard: `uvx` (ADR-014, Accepted 2026-11-19) — materializado en Phase 6.5 (2026-11-19)** — canal único `uvx tepochcalli` (rueda PyPI vía maturin `bindings = "bin"`; **la rueda lleva wizard + payload `obsidian-workspace/`**, §Enmienda 2026-12-01, y el default no descarga el `tar.gz` de Releases). Interfaz materializada 2026-11-19: TUI full-screen con botones (`ratatui` + `crossterm`, menú H5), **en retiro**: [ADR-019](adr/adr-019-asistente-cli-consola.md) (**Accepted 2026-12-01**) la sustituye por wizard CLI de consola con menú secuencial (`dialoguer 0.12` + `indicatif`, autorización 2026-12-01 en enmienda de ADR-014 §4.3), SIGINT como único disparador de cancelación y rollback V-18 con aviso y salida forzada posible (enmienda 2026-12-02 de ADR-019). `update`/`uninstall` con backup (→ `remove` canónico con alias deprecados, ADR-019 Accepted 2026-12-01) y device explícito en wizard/re-entrada (ADR-015, Accepted 2026-11-19). Sustituye el canal de ADR-013 y retira el backend de ADR-003 (materializado: `dist.toml` borrado, Phase 6.7 2026-11-23, TD-51); `uv` sigue siendo el único prerequisito del host (ADR-004); la rueda **está publicada en PyPI**: `0.1.0b6` el 2026-12-01 **sin tag ni GitHub Release** (BACKLOG §8) — en Phase 6.5 la verificación fue local con `uvx --from`. Windows y la corrida end-to-end de `uvx` desde PyPI siguen `declarado` (TD-52).
 
 ## Engine-migration contingency

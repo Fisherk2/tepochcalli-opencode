@@ -110,6 +110,15 @@ declarada —Change Embedder y `%` de progreso HF— queda absorbida por las taj
   **sin aviso** de config vieja. Esta enmienda prevalece sobre el texto de S4 que decía «V-18 no
   cancelable» y «ignora Esc y un segundo SIGINT». **S5 queda desbloqueada** tras C4.5; entrega solo
   documental, sin código, tag, Release ni PyPI.
+* **C5.5 (2026-12-02) CERRADO — calpulli solo documental:** orden del dueño de retirar el
+  default/fallback de MiniLM en la documentación viva —**no hay modelo default ni preseleccionado**;
+  sin modelo configurado, RAG `degraded` con `provider none` y `E_NO_EMBEDDER`—, sin inventar un
+  modelo cuando el TOML está incompleto y **sin proponer**
+  `ibm-granite/granite-embedding-748m-vision-r2` (multi-vector, `custom_code`, columna
+  single-vector): sigue **RECHAZADO** en README, sin fila en catálogo ni tabla de tiers. ADR-020
+  enmendada in place; históricos intactos (CHANGELOG, diagnosis, R-020, TD-76, ADR-006/007/008/015/016
+  y la instantánea congelada del dueño). Entrega solo documental, sin código, tag, Release
+  ni PyPI.
 
 ```mermaid
 graph LR

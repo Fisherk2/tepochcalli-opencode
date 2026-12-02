@@ -170,7 +170,7 @@ Estado: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
 | Wizard `install.sh`/binarios (canal heredado) | `cargo binstall` / scripts de releases antiguas; hoy no hay assets binarios en Releases (ver README §Troubleshooting) | SHA-256 del asset cuando existe; caveat `curl \| sh`: inspeccionar el script o usar `uvx` |
 | `uv` | astral-sh (binario oficial, fase 4 wizard) | checksum del wizard |
 | Wheels Python (`cocoindex[lancedb,sentence-transformers,litellm]`, `markitdown[docx,pptx,xlsx,xls,pdf]`, `sentence-transformers`) | PyPI vía `uv sync`, pineado por `uv.lock` | hashes del lockfile |
-| Modelo `paraphrase-multilingual-MiniLM-L12-v2` | HuggingFace, org oficial `sentence-transformers` | revisión pin documentada en specs/spec-embeddings.md; cache en `models/` |
+| Modelo de embeddings elegido (ID de HF libre o fila del catálogo; sin default) | HuggingFace, repositorio del ID elegido | revisión pin por SHA documentada en specs/spec-embeddings.md; cache en `models/` |
 | Payload del vault (tarball template, **compatibilidad**) | asset `tepochcalli-workspace-<ver>.tar.gz` de la misma GitHub Release, **solo** con `--payload-url` + `--payload-sha256` | SHA-256 del sidecar (obligatorio con el override); en el default no hay descarga del payload |
 
 Regla: ninguna descarga pasa por espejos/proxies de terceros por defecto; `--offline` desactiva

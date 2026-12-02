@@ -42,9 +42,9 @@ detecta e instruye, no instala).
 | Recurso | Mínimo | Recomendado |
 | --- | --- | --- |
 | RAM | 8 GB | 16 GB (bge-m3/local grande) |
-| CPU | 4 núcleos (AVX2 deseable para MiniLM) | 8+ |
+| CPU | 4 núcleos (AVX2 deseable para embedders locales) | 8+ |
 | Disco para `.tepochcalli/` | 3-4 GB libres | +0.5 GB por cada 1k PDFs (~150MB por 100k chunks + margen LanceDB) |
-| Red | Internet en primer arranque (rueda `uvx`, wheels uv y modelo ~470MB; el payload ya viaja en la rueda) | — (luego `--offline` posible) |
+| Red | Internet en primer arranque (rueda `uvx`, wheels uv y peso del modelo elegido; el payload ya viaja en la rueda) | — (luego `--offline` posible) |
 
 Desglose v1 **medido** (Phase 3.5, host de desarrollo — no la VM de TRD §6): venv canónico
 **1,921 GiB** (`du -sb` 2 063 018 440 B; `du -sh` 2.1G) con **135 paquetes**; modelo ~470MB;
@@ -57,7 +57,7 @@ LanceDB inicial ~50MB muestra. La cifra manda sobre el rango 1-2GB de la estimac
 | CPython | 3.12.x gestionado por uv (`uv python pin 3.12`) | `.tepochcalli/` (marker uv) |
 | uv | latest estable al construir release (binario en `.tepochcalli/bin/`) | wizard lock de release |
 | cocoindex | `cocoindex[lancedb,sentence-transformers,litellm]` (extras granulares; no `[all]`) — pin exacto al cerrar Phase 1, bump solo con suite verde | `.tepochcalli/pyproject.toml` + `uv.lock` |
-| sentence-transformers | `>=3,<4` con modelo `paraphrase-multilingual-MiniLM-L12-v2` (revisión pin en HF) | pyproject + `models/` |
+| sentence-transformers | `>=3,<4`; el modelo lo elige el usuario (ID de HF con revisión pin por SHA) | pyproject + `models/` |
 | markitdown | `markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9` — **librería en proceso** (motor + conversor); sin `markitdown-mcp` | pyproject + `uv.lock` |
 | lancedb | vía extra `[lancedb]` de cocoindex (no pinear aparte → evitar divergencia de versiones) | uv.lock |
 | OpenCode V2 | `>=` la versión mínima que soporta `mcp.servers` forma usada (ver §5) | detección wizard fase 1 |

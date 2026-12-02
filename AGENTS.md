@@ -25,9 +25,9 @@ ADR-014; TD-51 cerró el retiro de `dist.toml`), que materializa `obsidian-works
 
 * Cuatro capas con dependencias hacia el contrato MCP (`opencode.json` → MCP stdio →
   `tepochcalli-rag` → flow CocoIndex → LanceDB); harness y motor NUNCA se hablan entre sí (ADR-005).
-* **D1-D8 confirmadas** (motor, `.tepochcalli/`, LanceDB, MiniLM, wizard, contratos MCP, embedder,
-  hardware/swap): cambiar una exige ADR nuevo que reemplace al anterior en `docs/adr/`; nunca
-  re-editar un ADR Accepted.
+* **D1-D8 confirmadas** (motor, `.tepochcalli/`, LanceDB, embeddings, wizard, contratos MCP,
+  embedder, hardware/swap): cambiar una exige ADR nuevo que reemplace al anterior en `docs/adr/`;
+  nunca re-editar un ADR Accepted.
 * Runtime **`.tepochcalli/` engine-neutral** (`flow/ mcp/ db/ models/ venv/ bin/` +
   `pyproject.toml` + `tepochcalli.toml` en la raíz — adiós `config/`, ADR-021 Proposed); layout en
   `specs/spec-vault-structure.md`. Sin demonios ni puertos: solo stdio
@@ -92,7 +92,7 @@ Convención completa en [docs/CODE_STYLE.md](docs/CODE_STYLE.md); resumen normat
 * [ ] Si toqué plantillas de credenciales: puerta de `## Security` (aviso previo + visto bueno y
   aviso posterior de rellenar el gitignored).
 * [ ] Docs en español con términos exactos de D1-D8 (`tepochcalli-rag`, `.tepochcalli/`,
-  `paraphrase-multilingual-MiniLM-L12-v2`, `cocoindex`, `markitdown`).
+  `cocoindex`, `markitdown`).
 * [ ] Contrato tocado (tools, config, layout) ⇒ spec actualizada y ADR si es decisión.
 * [ ] `just quality` verde (o `just ci` antes de integrar); mermaid válido sin paréntesis sin
   comillas en labels.

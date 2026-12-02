@@ -1,6 +1,6 @@
-# Spec: Estratégia de embeddings (modelo default, cache y proveedores)
+# Spec: Estratégia de embeddings (sin default, cache y proveedores)
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — ID del usuario y concesiones por `id`+SHA** (§Enmienda 2026-12-02)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — ID del usuario y concesiones por `id`+SHA** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin fallback de modelo** (§Enmienda 2026-12-02)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -8,7 +8,7 @@
 
 ## Summary
 
-Define cómo Tepochcalli genera embeddings: default local con `paraphrase-multilingual-MiniLM-L12-v2` (384 dims, ~470MB, CPU), cache de modelos en `.tepochcalli/models/`, proveedor/modelo configurables vía `.tepochcalli/config/tepochcalli.toml` con soporte de embedders externos por LiteLLM (100+ proveedores), requisitos mínimos de hardware y el procedimiento (y su costo) para cambiar de modelo.
+Define cómo Tepochcalli genera embeddings: **sin modelo default ni preseleccionado**, el usuario elige un ID de HF local o un proveedor API; cache de modelos en `.tepochcalli/models/`, proveedor/modelo configurables vía `.tepochcalli/tepochcalli.toml` con soporte de embedders externos por LiteLLM (100+ proveedores), requisitos mínimos de hardware y el procedimiento (y su costo) para cambiar de modelo.
 
 ## Problem / Motivation
 
@@ -20,7 +20,7 @@ El usuario quiere embebidos locales "donde configure sus modelos" y, a la vez, l
 
 ### Goals
 
-* Default cero-configuración: el wizard descarga e instala el modelo y nada más.
+* Sin modelo default: el wizard ofrece el menú y descarga solo el ID que elige el usuario; sin modelo ⇒ `degraded`.
 * Matriz documentada local vs externo (coste, privacidad, latencia, requisitos).
 * Cache determinista en `.tepochcalli/models/` vía `SENTENCE_TRANSFORMERS_HOME`/`HF_HOME`.
 * Piso de hardware explícito (8GB RAM, CPU 4-core) y señal clara si no se cumple.
@@ -34,31 +34,31 @@ El usuario quiere embebidos locales "donde configure sus modelos" y, a la vez, l
 
 ## Proposed Solution
 
-El flow lee `[embedding]` de `tepochcalli.toml`: `provider = "local"` (default) o `provider = "litellm"` con `model` y `api_key_env`. Para `local`, CocoIndex usa `SentenceTransformerEmbedder("paraphrase-multilingual-MiniLM-L12-v2")` y el entorno del venv/vault apunta `SENTENCE_TRANSFORMERS_HOME=$VAULT/.tepochcalli/models` — la descarga ocurre una vez (wizard, fase de modelos) y nunca más viaja por red. Para externo, LiteLLM resuelve el resto.
+El flow lee `[embedding]` de `tepochcalli.toml`: `provider = "local"` o `provider = "litellm"` con `model` y `api_key_env` —o `provider = "none"`, sin valor por omisión—. Para `local`, CocoIndex usa `SentenceTransformerEmbedder` con el ID elegido por el usuario, materializado en `<models>/<slug>@<revision>/`, y el entorno del venv/vault apunta `SENTENCE_TRANSFORMERS_HOME=$VAULT/.tepochcalli/models` — la descarga ocurre una vez (wizard, fase de modelos) y nunca más viaja por red. Para externo, LiteLLM resuelve el resto.
 
 ## Detailed Design
 
-### Modelo default (D4/ADR-006)
+### Ficha del modelo elegido (D4/ADR-020; sin default)
 
 | Propiedad | Valor |
 | --- | --- |
-| Modelo | `paraphrase-multilingual-MiniLM-L12-v2` |
-| Dimensiones | 384 |
-| Peso | ~470MB |
-| Inferencia | CPU (torch CPU wheel en venv) |
-| Idiomas objetivo | ES + EN (50+ soportados) |
+| Modelo | el ID de HF que elija el usuario (fila del catálogo o texto libre); sin default |
+| Dimensiones | las del embedder elegido (384, 768, 1024…) |
+| Peso | el del ID elegido, calculado con `snapshot_download(..., dry_run=True)` |
+| Inferencia | CPU en local (torch CPU wheel en venv) o remota en API |
+| Idiomas objetivo | según el modelo elegido |
 | Uso en sistema | chunks de `00-resources/` + query de `search` |
 
 ### Matriz local vs externo
 
-| Criterio | Local MiniLM (default) | Local bge-m3 (upgrade GPU) | Externo vía LiteLLM |
+| Criterio | Local (ID elegido, sin default) | Local bge-m3 (opción con GPU) | Externo vía LiteLLM |
 | --- | --- | --- | --- |
 | Coste por consulta | $0 | $0 | $ (tokens embedder) |
 | Privacidad | material no sale del host | no sale | sale al proveedor |
 | RAM mín. | 8GB | 16GB + GPU recomendada | host liviano |
 | Latencia query | decenas de ms (presupuestado en spec-mcp-server) | cientos de ms en CPU | red + proveedor |
-| Setup | ninguno (wizard) | editar config + reindex | clave API + editar config + reindex |
-| Calidad ES/EN | buena (piso) | muy alta | alta (según proveedor) |
+| Setup | elegir ID en el wizard | elegir ID + reindex | clave API + elegir modelo + reindex |
+| Calidad ES/EN | según el modelo elegido | muy alta | alta (según proveedor) |
 
 ### Upgrade path (config, no código)
 
@@ -71,7 +71,7 @@ El wizard incluye un paso **"Embedding provider"** (ubicación y rollback en spe
 
 | # | Salida del menú | provider/model en config | Descarga | Comportamiento |
 | --- | --- | --- | --- | --- |
-| 1 | `paraphrase-multilingual-MiniLM-L12-v2` — RECOMENDADO, pre-seleccionado | `local` / `paraphrase-multilingual-MiniLM-L12-v2` | ~470MB | Preserva el ready-to-use (ADR-006); indexación inicial corre al terminar el paso |
+| 1 | Fila del catálogo, sin preselección (p. ej. `paraphrase-multilingual-MiniLM-L12-v2`) | `local` / ID elegido | ~470MB en el ejemplo | El usuario elige; indexación inicial corre al terminar el paso (ADR-020) |
 | 2 | Preset local alternativo: `BAAI/bge-m3` o `all-MiniLM-L6-v2` | `local` / id del preset | ~2.3GB / ~90MB | Peso estimado + detección de GPU en la UI; advertencia (no bloqueo) si no hay GPU para `BAAI/bge-m3`; `all-MiniLM-L6-v2` avisa EN-only, calidad ES limitada |
 | 3 | ID libre de HuggingFace | `local` / id escrito por el usuario | variable | Pasa el **gate test-embed** (§abajo); campo opcional `HF_TOKEN` para modelos gated |
 | 4 | API externa vía LiteLLM (OpenAI/Cohere/Voyage/Ollama-compatible) | `litellm` / model del proveedor | ninguna | Clave en `.tepochcalli/config/tepochcalli.toml` (gitignored, nunca en logs); sin descarga local; coste por token advertido |
@@ -97,15 +97,15 @@ Embebido en el binario Rust del wizard vía `include_str!`. Actualizar modelos =
 | `dims` | integer | Dimensiones del vector (384, 1024…) |
 | `size_mb` | integer | Peso estimado de la descarga (blob HF) |
 | `gpu_recommended` | boolean | Muestra aviso de GPU recomendada (no bloquea) |
-| `recommended_flag` | boolean | Marca RECOMENDADO / pre-seleccionado (exactamente un preset) |
+| `recommended_flag` | boolean | **Retirado del contrato** (ADR-020): no marca RECOMENDADO ni preselecciona fila |
 | `disk_mb` | integer | (D8.1, presets.toml v2) Disco a ocupar en `models/` tras la descarga |
 | `min_ram_gb` | float | (D8.1) RAM mínima para que el modelo funcione en CPU |
 | `rec_ram_gb` | float | (D8.1) RAM cómoda (holgada) — denominador del ratio de badge D8.2 |
 
 ```toml
-# presets.toml (embebido en el binario) — v2 con campos de hardware (D8.1/ADR-008)
+# presets.toml (embebido en el binario) — v2 con campos de hardware (D8.1/ADR-008), sin default (ADR-020)
 [[preset]]
-name = "MiniLM multilingüe (default)"
+name = "MiniLM multilingüe"
 hf_id = "paraphrase-multilingual-MiniLM-L12-v2"
 revision = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"   # T6/D59
 dims = 384
@@ -114,7 +114,7 @@ disk_mb = 500
 min_ram_gb = 0.7
 rec_ram_gb = 1.0
 gpu_recommended = false
-recommended_flag = true
+# sin recommended_flag (ADR-020): ninguna fila se preselecciona
 
 [[preset]]
 name = "BGE-M3 (GPU)"
@@ -183,8 +183,8 @@ specs/spec-mcp-server.md §Códigos de error estructurados (ADR-007 §4.3).
 ```toml
 # .tepochcalli/config/tepochcalli.toml — NUNCA se commitea
 [embedding]
-provider = "local"            # local | litellm | none (D15: none aceptado desde T6)
-model = "paraphrase-multilingual-MiniLM-L12-v2"
+provider = "local"            # local | litellm | none (sin valor por omisión; D15)
+model = "<id-de-hf-elegido>"  # el usuario elige el ID; sin modelo inventado si falta
 revision = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"   # SHA HF del modelo (T6/D59); el path estable se deriva de model+revision
 device = "cpu"                # device explícito para SentenceTransformerEmbedder(..., device=...); sobre-escribible por el usuario (ADR-008)
 # provider = "litellm"
@@ -208,13 +208,13 @@ se ignora (el loader nunca lanza).
 
 * **Un solo snapshot, dos caminos (T6/D59).** El modelo se materializa en `<models>/<slug>@<revision>/` (`slug` = id con `/`→`__`) y **ambos** caminos cargan ese directorio con `cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`: el write path lo materializa (descarga pineada + `save` + rename atómico) y el read path **lo exige** sin descargar — si falta, `E_MODEL_INVALID` con guía `tepochcalli config embedder`. Consecuencia: ya no hay «índice con main y query con SHA»; `[embedding].revision` es el pin único y `embedding.model` sigue siendo el id que se muestra en `rag_status`.
 * `SENTENCE_TRANSFORMERS_HOME` y `HF_HOME` se exportan apuntando a `.tepochcalli/models/` (env del venv vía archivo `.env` interno del venv o wrapper del entrypoint — decisión Phase 1). Esa caché es **temporal de descarga**; el directorio estable `<slug>@<revision>/` es el que se carga.
-* El wizard valida la presencia del modelo post-descarga (peso esperado ≈470MB) y ofrece reintento; la salida 5 del menú D7.1 (o `--skip-model`) la omite: el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config — `search` responderá `E_NO_EMBEDDER` hasta `tepochcalli config embedder`.
+* El wizard valida la presencia del modelo post-descarga (peso del ID elegido vía `dry_run`) y ofrece reintento; la salida 5 del menú D7.1 (o `--skip-model`) la omite: el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config — `search` responderá `E_NO_EMBEDDER` hasta `tepochcalli config embedder`.
 * `models/` es eliminable en cualquier momento: se regenera (provenance HuggingFace documentada en docs/SECURITY.md).
 
 ### Requisitos mínimos (TRD §hardware, respuesta a BACKLOG.md §3 / Q-006)
 
-* CPU 4 núcleos modernos; 8GB RAM; 3-4GB libres para `.tepochcalli/` completo (venv 1-2GB + modelo 470MB + LanceDB inicial); disco SSD recomendado.
-* Sin GPU obligatoria para el default. Si RAM <8GB: el wizard aborta con mensaje y requisitos (no instala "mitad").
+* CPU 4 núcleos modernos; 8GB RAM; 3-4GB libres para `.tepochcalli/` completo (venv 1-2GB + peso del modelo elegido + LanceDB inicial); disco SSD recomendado.
+* Sin GPU obligatoria para un modelo local en CPU. Si RAM <8GB: el wizard aborta con mensaje y requisitos (no instala "mitad").
 
 ### Procedimiento de swap de modelo
 
@@ -234,12 +234,12 @@ Camino recomendado (D8.4/ADR-008): `tepochcalli config embedder` ejecuta el swap
 ## Trade-offs
 
 * ✅ **Pros:** offline-after-first-run; coste $0; privacidad; camino de mejora sin fork del motor.
-* ⚠️ **Cons / Risks:** 470MB + re-index al cambiar modelo; MiniLM pierde ante embedders frontier en prosa muy técnica.
+* ⚠️ **Cons / Risks:** peso del modelo elegido + re-index al cambiar modelo; la calidad en prosa técnica depende del ID seleccionado.
 * ⚖️ **Neutral:** aparece una superficie de config (`tepochcalli.toml`) que el wizard debe validar/mergear sin pisar al usuario.
 
 ## Testing Strategy
 
-* Unit: parser de `tepochcalli.toml` (fallbacks a default si faltan claves).
+* Unit: parser de `tepochcalli.toml` (sin modelo inventado si faltan claves ⇒ `degraded`).
 * Integración: fixture que cambia modelo y asserta `INDEX_STALE_MODEL` y éxito tras re-index.
 * Perf: latencia de query-embed en CPU de referencia alimenta el presupuesto de spec-mcp-server (≤120ms).
 
@@ -290,11 +290,11 @@ fase sustituye. Depende de **ADR-015** (*Accepted* 2026-11-19) y de la enmienda 
 
 ### Catálogo local ACTIVO (aclaración de `all-MiniLM-L6-v2`)
 
-* Contradicción documentada y resuelta: docs/BACKLOG.md §H9 lista MiniLM (recomendado) y `BAAI/bge-m3`
-  (GPU), mientras la tabla D7.1 de arriba (salida 2, `:75`) menciona históricamente también
-  `all-MiniLM-L6-v2`. El **catálogo ACTIVO real es `presets.toml`**: exactamente dos presets —
-  `paraphrase-multilingual-MiniLM-L12-v2` (recomendado/preseleccionado, ~470MB) y `BAAI/bge-m3`
-  (GPU recomendada, ~2300MB) — como refleja `crates/tepochcalli/src/config/presets.toml`.
+* Contradicción documentada y resuelta (corrección 2026-12-02, ADR-020; el texto anterior queda
+  como histórico): el **catálogo ACTIVO es `presets.toml`**, con filas **sin preselección ni marca de
+  recomendación** — IDs de ejemplo como `paraphrase-multilingual-MiniLM-L12-v2` (~470MB) y
+  `BAAI/bge-m3` (GPU recomendada, ~2300MB), reflejados en
+  `crates/tepochcalli/src/config/presets.toml`. El usuario teclea un ID de HF o elige API;
   `all-MiniLM-L6-v2` queda **solo como ejemplo de la guarda `test-embed`**, no como preset
   instalado.
 * La opción de **ID libre de HuggingFace** sigue vigente como salida del menú: descarga a
@@ -353,7 +353,7 @@ runtime **no cambia**.
   pasar el gate `test-embed` (§Gate test-embed, T6/D59). Un snapshot cancelado no se publica: se
   borra el parcial y no queda `<slug>@*` a medias en `.tepochcalli/models/`.
 * Tras la compensación se verifica «sin restos»: ni parcial, ni marker de instalación, ni
-  `[embedding]` recién escrito. El default `paraphrase-multilingual-MiniLM-L12-v2` y el preset
+  `[embedding]` recién escrito. Los modelos locales (p. ej. `paraphrase-multilingual-MiniLM-L12-v2`) y el preset
   `BAAI/bge-m3` quedan sujetos a la misma regla que un ID libre de HuggingFace.
 
 ### Frontera con el modo degradado y con `sin dato` (R-offline-4)
@@ -399,7 +399,7 @@ procedimiento de swap D8.4. La ruta del fichero cambia con
 
 | Ancla reemplazada (esta spec) | Antes | Ahora |
 | --- | --- | --- |
-| §Summary (`:11`) y §Goals (`:23`) | «default local con `paraphrase-multilingual-MiniLM-L12-v2`»; «default cero-configuración: el wizard descarga e instala el modelo y nada más» | **sin modelo default**: el usuario escribe un ID de HF o elige API; MiniLM queda como **una fila más del catálogo, sin marca de default** (384 dims, ~470 MB, CPU — §Modelo default `:43-50` conserva la ficha, no el rango) |
+| §Summary (`:11`) y §Goals (`:23`) | «default local con `paraphrase-multilingual-MiniLM-L12-v2`»; «default cero-configuración: el wizard descarga e instala el modelo y nada más» | **sin modelo default**: el usuario escribe un ID de HF o elige API; MiniLM queda como **una fila más del catálogo, sin marca de default** (384 dims, ~470 MB, CPU — §Ficha del modelo elegido `:43-50` conserva la ficha, no el rango) |
 | §Selección de provider (D7.1), tabla de salidas (`:72-78`) | salida 1 «RECOMENDADO, pre-seleccionado» | ninguna salida preseleccionada; las cinco salidas y su rollback siguen; `presets.toml` deja de ser la fuente de los números |
 | §`presets.toml` (`:88-129`) | `size_mb`/`disk_mb` alimentan la UI; `recommended_flag = true` en exactamente un preset | los números canónicos salen de `snapshot_download(..., dry_run=True)`; **`recommended_flag` se retira del esquema** (debido del dueño 2026-12-01; sustituye el punto «exactamente un preset recomendado» de ADR-007 D7.2) y `size_mb` queda como nota humana (`crates/tepochcalli/src/config/presets.toml:9-10`) |
 | §Tres fuentes de verdad (`:131-142`) y §Extracción vía API HF (`:144-156`) | tamaños de blobs de `model.safetensors`; `declarado` para presets | `💾`/`🧠`/`🎮` **`medido`** también para IDs libres (RSS del gate + disco real); el prefiltro de etiquetas HF pasa a `other=embeddings`, `other=text-embeddings-inference`, `other=text-embeddings`, `other=embedding` (más los `pipeline_tag` ya listados) |
@@ -459,7 +459,7 @@ procedimiento de swap D8.4. La ruta del fichero cambia con
 | ruta:línea | qué hace hoy | destino con esta enmienda |
 | --- | --- | --- |
 | `specs/spec-embeddings.md:11,23,43-50,72-78,88-129,131-164,181-199,207-212,214-217,246-249,295-299` | default, preselección, cifras del catálogo, caché, ruta del toml | reemplazadas por las tablas de arriba (el texto Accepted queda como histórico) |
-| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:42,46` | `CONFIG_RELPATH` con `config/`; `DEFAULT_EMBEDDING_MODEL` literal | ruta nueva; **el default deja de ser contrato** (el loader conserva el fallback para toml incompleto, marcado como tal) |
+| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:42,46` | `CONFIG_RELPATH` con `config/`; `DEFAULT_EMBEDDING_MODEL` literal | ruta nueva; **el default y su fallback desaparecen del contrato**: si el toml está incompleto no se inventa modelo ⇒ `degraded`/`E_NO_EMBEDDER` |
 | `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/model_store.py:9-12,98` | docstring y `shortcut:` «caché reanudable» | reescritos a «reintentable a nivel de fichero» (ADR-020 §4.6) |
 | `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/__main__.py:45-59,66-77` | taxonomía `_DOWNLOAD_ERROR_NAMES` y clasificación por MRO | test de regresión de `IncompleteSnapshotError` (`errors.py:486`) |
 | `crates/tepochcalli/src/config/presets.toml:9-10` | `size_mb`/`disk_mb` como fuente de la UI | nota humana; el número canónico es `dry_run` |
@@ -484,3 +484,10 @@ sin borrar su texto.
   en la banda 43-45 la fija la implementación de S6 con `just rust-test`.
 * `huggingface_hub` 1.33.0 quedó **autorizada por el dueño el 2026-12-01** (ADR-020 Accepted): no
   está «sujeta a visto bueno».
+* **C5.5 (orden del dueño 2026-12-02), retirada del fallback:** no hay modelo default ni
+  preseleccionado; si `[embedding].model`/`revision` faltan **no se inventa ningún ID** ⇒ RAG
+  `degraded` (`provider none`, `E_NO_EMBEDDER`). Los ejemplos anteriores de esta spec quedan como
+  históricos, no como recomendación vigente.
+* `ibm-granite/granite-embedding-748m-vision-r2` **no se sugiere**: es multi-vector, exige
+  `custom_code`/`trust_remote_code` y produce vectores de longitud variable, incompatible con la
+  columna single-vector; sigue **RECHAZADO** en README, sin fila de catálogo ni tabla de tiers.

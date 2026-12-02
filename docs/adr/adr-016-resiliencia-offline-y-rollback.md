@@ -180,5 +180,9 @@ flujo de descarga del modelo local. Ninguna de las dos re-escribe su enmienda 20
 * [spec-embeddings](../../specs/spec-embeddings.md) §Enmienda 2026-11-20 — descarga de embedder cancelable y sin red (ADR-016, H9)
 * Código citado (sin cambios en este ADR): `crates/tepochcalli/src/` (fases, backup/journal, TUI `ratatui`+`crossterm`) y `obsidian-workspace/.tepochcalli/flow/` (`embed-check`, `rag_status` del MCP `tepochcalli-rag`)
 
+## Enmienda 2026-12-02 (Accepted, C5.5) — «por defecto» histórico
+
+El «por defecto» con el que §1 describe el snapshot de `paraphrase-multilingual-MiniLM-L12-v2` registra el contrato de 2026-11-20 y se conserva como texto Accepted. Desde ADR-020 (Accepted 2026-12-01) y la orden del dueño de 2026-12-02, **no hay modelo descargado por defecto ni fallback**: se descarga solo el ID que elige el usuario; sin red y sin caché de ese ID, el preflight cancela antes del primer escrito. El modo `degraded` sigue siendo solo de runtime (`provider none`, `E_NO_EMBEDDER`), nunca una instalación parcial.
+
 ---
 *Formato basado en [MADR v4.0](https://adr.github.io/madr/), igual que [adr-template.md](adr-template.md).*

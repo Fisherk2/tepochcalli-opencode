@@ -88,8 +88,8 @@ Regla transversal: todo paso que consulte material propio pasa primero por `sear
    con 2 placeholders (1 `.md` + 1 `.pdf` válido) y escribe `.install-intent`.
 4. F4 bootstrap de `uv` en `.tepochcalli/bin/` (SHA-256 verificado, sin scripts remotos)
    → F5 `uv venv` + `uv sync --frozen` en `.tepochcalli/venv/` → F6 menú
-   "Embedding provider" (5 salidas, default
-   `paraphrase-multilingual-MiniLM-L12-v2` preseleccionado; cada fila con
+   "Embedding provider" (5 salidas, sin modelo preseleccionado: el usuario teclea un ID de HF
+   o elige API; cada fila con
    💾/🧠/🎮 y etiqueta `medido`/`estimado`/`declarado` + badges; gate test-embed con
    RSS pico medido) → F7 indexa `00-resources/` vía `python -m tepochcalli_flow`
    (chunks + `model`/`dims` en metadatos; 2.ª corrida ⇒ `indexed: 0`) → F8 merge
@@ -158,8 +158,8 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
 5. **🔴 Desinstall (H8):** remueve `.opencode/`, `.tepochcalli/` y `opencode.json` — nada más —
    tras advertencia y confirmación, dejando `AGENTS.md` y `00-resources/` intactos (medido:
    1,44 s, backup `.tepochcalli-backup-<ts>/` con permisos `drwx------`).
-6. **🟣 Change Embedder (H9):** catálogo **activo** de `presets.toml`
-   (`paraphrase-multilingual-MiniLM-L12-v2` preseleccionado + `BAAI/bge-m3`) e ID libre de
+6. **🟣 Change Embedder (H9):** catálogo **sugerido** de `presets.toml` (filas sin preselección,
+   p. ej. `paraphrase-multilingual-MiniLM-L12-v2` o `BAAI/bge-m3`) e ID libre de
    HuggingFace con gate `test-embed` y `HF_TOKEN` opcional; requisitos 💾/🧠/🎮 etiquetados
    `declarado`/`estimado`/`medido` antes de elegir; badge `no recomendado` es **advertencia, nunca
    bloqueo**; **device explícito** `cpu` (preseleccionado) / `cuda`/`cuda:N` — GPU sin sonda ⇒ botón

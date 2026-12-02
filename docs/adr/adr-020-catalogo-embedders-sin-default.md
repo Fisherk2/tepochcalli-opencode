@@ -379,5 +379,11 @@ placeholder**: no preselecciona fila, no crea un default y no añade una fila al
 se leen con esta enmienda; el registro histórico de Mistral en R-020/TD-76 y en la instantánea
 congelada del dueño permanece intacto.
 
+## Enmienda 2026-12-02 (C5.5) — retirada del fallback y Granite 748m
+
+Orden del dueño de 2026-12-02: el **fallback de `paraphrase-multilingual-MiniLM-L12-v2` queda retirado** de los contratos y de la documentación viva —ni default ni preselección— y **no se inventa ningún modelo** cuando `tepochcalli.toml` está incompleto: RAG `degraded`, `provider none`, `E_NO_EMBEDDER`. §4.1 se lee con esta enmienda; el texto Accepted del 2026-12-01 y los registros históricos no se reescriben.
+
+`ibm-granite/granite-embedding-748m-vision-r2` **no es una sugerencia**: es multi-vector, exige `custom_code`/`trust_remote_code` y no encaja en la columna single-vector de CocoIndex; continúa **RECHAZADO** en README, sin fila en el catálogo ni entrada en la tabla de tiers. La enmienda de hoy que propone Granite 311m como ejemplo del prompt sigue vigente y **no se extiende al 748m**.
+
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

@@ -8,7 +8,7 @@
 
 ## Summary
 
-Define el flujo de indexación declarativo de CocoIndex que vive en `.tepochcalli/flow/`: recibe el **conjunto de raíces que declara el usuario** (`INDEXER_DIR`) cada vez que el agente llama `index_refresh()`, extrae texto con markitdown de ocho formatos (texto plano y ofimáticos; Docling ya no participa), particiona con `RecursiveSplitter`, genera embeddings locales (`paraphrase-multilingual-MiniLM-L12-v2`) y materializa un índice LanceDB embebido en `.tepochcalli/db/` con índices vectorial (ANN) y full-text. `00-resources/` es el valor de omisión de esa variable, no una imposición (D32, ADR-010). Es la Capa de Procesamiento del sistema y garantiza la semántica incremental "solo delta" exigida por BACKLOG.md.
+Define el flujo de indexación declarativo de CocoIndex que vive en `.tepochcalli/flow/`: recibe el **conjunto de raíces que declara el usuario** (`INDEXER_DIR`) cada vez que el agente llama `index_refresh()`, extrae texto con markitdown de ocho formatos (texto plano y ofimáticos; Docling ya no participa), particiona con `RecursiveSplitter`, genera embeddings con el modelo que elige el usuario (sin default) y materializa un índice LanceDB embebido en `.tepochcalli/db/` con índices vectorial (ANN) y full-text. `00-resources/` es el valor de omisión de esa variable, no una imposición (D32, ADR-010). Es la Capa de Procesamiento del sistema y garantiza la semántica incremental "solo delta" exigida por BACKLOG.md.
 
 ## Problem / Motivation
 
@@ -54,7 +54,7 @@ from cocoindex.resources.file import PatternFilePathMatcher
 from markitdown import MarkItDown
 
 # D59: el modelo se referencia por RUTA LOCAL materializada, nunca por nombre ("main").
-MODEL_PATH = ".tepochcalli/models/paraphrase-multilingual-MiniLM-L12-v2@<sha>"
+MODEL_PATH = ".tepochcalli/models/<id-elegido>@<sha>"
 DEVICE = "cpu"  # [embedding] device en tepochcalli.toml (default "cpu", E1)
 DB_PATH = ".tepochcalli/db/tepochcalli.lance"
 # D43: whitelist de 8 en un solo lugar; DocKind espeja el mismo conjunto cerrado.
@@ -233,8 +233,8 @@ del venv y del flow (ADR-011 §4.3). `parse_document` despacha por `doc_kind`:
 
 ### Embeddings
 
-* Default: `SentenceTransformerEmbedder` con `paraphrase-multilingual-MiniLM-L12-v2` (384d, CPU) —
-  ADR-006/ADR-007. El cache vive en `.tepochcalli/models/`.
+* Sin default: `SentenceTransformerEmbedder` con el ID local elegido por el usuario (o LiteLLM para
+  API) — ADR-020. El cache vive en `.tepochcalli/models/`.
 * **D59 — un solo embedder para write y read.** Write y read usan **la misma** implementación
   (`cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`) y el modelo se referencia por
   **ruta local materializada** `<models>/<slug>@<sha>/`. El bug que cierra: hoy write usa la op sin
@@ -422,7 +422,7 @@ flowchart LR
 ### B) PixelRAG — <https://github.com/StarTrail-org/PixelRAG>
 
 * **Qué es:** framework de **RAG visual** (paper PIXELRAG, Berkeley SkyLab — misma org que LEANN): renderiza páginas/PDF a **tiles JPEG** (Chromium headless) y recupera con embedding VLM `Qwen3-VL-2B`; índice FAISS/Qdrant + FastAPI con puerto. **No es un scraper y NO produce markdown** (su único texto es `innerText` opcional plano, sin headings).
-* **Veredicto: DESCARTAR como dependencia; vigilar solo la idea (captura visual).** La vía `add_source`→markitdown ya cubre URL→markdown; su salida JPEG no es indexable por CocoIndex + MiniLM; es un **segundo stack RAG** que choca con ADR-001/ADR-002 (CocoIndex+LanceDB), ADR-005 (puertos/daemon) y ADR-006 (VLM vs MiniLM CPU, $0). Único gap que destapa: **rendering JS** (markitdown no ejecuta JS) — si algún día duele, vía ADR de herramienta focalizada captura→markdown, no PixelRAG.
+* **Veredicto: DESCARTAR como dependencia; vigilar solo la idea (captura visual).** La vía `add_source`→markitdown ya cubre URL→markdown; su salida JPEG no es indexable por CocoIndex + un embedder de texto; es un **segundo stack RAG** que choca con ADR-001/ADR-002 (CocoIndex+LanceDB), ADR-005 (puertos/daemon) y ADR-006 (VLM vs MiniLM CPU, $0). Único gap que destapa: **rendering JS** (markitdown no ejecuta JS) — si algún día duele, vía ADR de herramienta focalizada captura→markdown, no PixelRAG.
 * **Revisit trigger:** caso de uso "tabla/gráfico que el markdown pierde" o SPA pesada problemática → ADR nuevo de captura puntual.
 
 ### C) book-to-skill — <https://github.com/virgiliojr94/book-to-skill>

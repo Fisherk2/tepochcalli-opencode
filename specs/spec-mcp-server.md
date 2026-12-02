@@ -1,6 +1,6 @@
 # Spec: Servidor MCP `tepochcalli-rag` (capa de comunicación)
 
-* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02)
+* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos**
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -107,7 +107,7 @@ Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo de
 // request (arguments del tool call)
 { }
 
-// response — instalación sana (salida 1 del menú del wizard)
+// response — instalación sana con modelo elegido (ejemplo; sin default ni preselección)
 { "embedder": { "mode": "local",
                 "model": "paraphrase-multilingual-MiniLM-L12-v2",
                 "dims": 384, "provider": null },
@@ -226,7 +226,7 @@ Punto de medición: desde que el server recibe `tools/call(search)` (marca en ha
 
 | Etapa | Presupuesto p95 |
 | --- | --- |
-| Embed de query (MiniLM CPU, 1 frase) | ≤120ms |
+| Embed de query (modelo local, 1 frase) | ≤120ms |
 | Búsqueda ANN+FTS (≤100k chunks) | ≤200ms |
 | Ensamblado/truncado/JSON | ≤30ms |
 | Margen IPC/stdio | ≤150ms |

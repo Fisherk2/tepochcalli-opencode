@@ -86,4 +86,8 @@ El pipeline de indexación necesita un modelo de embeddings que corra **localmen
 * **Next review date:** 2027-04-21
 * **Revisit triggers:** MTEB multilingüe muestra brecha práctica grande para ES → promover bge-m3 a default con detección de GPU; LiteLLM abarata embeddings → ofrecer API como default de facto solo si el usuario lo elige.
 
+## Enmienda 2026-12-02 (Accepted, C5.5) — default histórico
+
+La elección de `paraphrase-multilingual-MiniLM-L12-v2` documentada aquí es **histórica**: desde ADR-020 (Accepted 2026-12-01) y la orden del dueño de 2026-12-02 **no hay modelo default ni preseleccionado** y no se inventa uno si falta configuración. El texto Accepted y sus triggers se conservan como registro; no confieren rango de default al modelo.
+
 ---
