@@ -213,8 +213,10 @@ graph LR
   `revision` no-SHA (40 hex) **rechazada antes del primer connect**, con espejo en
   `flow/tepochcalli_flow/config.py`. T4 — filtro de etiquetas HF
   (`other=embeddings|text-embeddings-inference|text-embeddings|embedding`) verificado con
-  dobles locales (como `int_embedder_menu::hf_meta`). T5 — los IDs Mistral/Qwen de `:287,:313`
-  son ejemplos del placeholder, no filas de catálogo. T6 — reescribir `int_embedder_menu` (16;
+  dobles locales (como `int_embedder_menu::hf_meta`). T5 — el prompt sugiere
+  `ibm-granite/granite-embedding-311m-multilingual-r2` como modelo recomendado (enmienda del dueño
+  2026-12-02): es texto del placeholder, no fila de catálogo ni preselección. T6 — reescribir
+  `int_embedder_menu` (16;
   los de avance de descarga migran a S6).
 * **Criterio de aceptación:** el menú abre sin fila preseleccionada y sin «default»; una
   `revision` que no sea SHA de 40 hex no llega a la red; el badge refleja peso + hardware, no

@@ -284,7 +284,7 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 [Listar ficheros/directorios a tocar]
 
-Ingrese ID del modelo embedder de HuggingFace (e.g. mistralai/Mistral-Multimodal-Embed-1B):
+Ingrese ID del modelo embedder de HuggingFace (e.g. ibm-granite/granite-embedding-311m-multilingual-r2):
 
 ▶️ [Input text modificable de una linea, donde el usuario debera ingresar el ID del modelo, deberas sanitizarla para que solo acepte IDs disponibles de modelos Embedded de HugginFace (Etiqueta https://huggingface.co/models?other=embeddings, https://huggingface.co/models?other=text-embeddings-inference, https://huggingface.co/models?other=text-embeddings, https://huggingface.co/models?other=embedding)]
 

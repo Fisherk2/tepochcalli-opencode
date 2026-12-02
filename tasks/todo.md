@@ -85,7 +85,7 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 
 - [x] C4.5.1 `trust_remote_code` = **registro por `id`+SHA** (`[embedding.concesiones]`), sin herencia en swap
 - [x] C4.5.2 ID canónico en V-10…V-13 = **el que teclea el usuario**; los nombres concretos, solo ejemplos
-- [x] C4.5.3 Mistral/Qwen = **ejemplos del prompt**, nunca filas de `presets.toml`; decide `test-embed`; sin descargar 2,48 GB
+- [x] C4.5.3 Mistral/Qwen = **ejemplos del prompt**, nunca filas de `presets.toml`; decide `test-embed`; sin descargar 2,48 GB. **Enmienda del dueño 2026-12-02:** el ejemplo del prompt pasa a ser `ibm-granite/granite-embedding-311m-multilingual-r2` como modelo recomendado; Mistral queda solo en el registro histórico R-020/TD-76 y en la instantánea congelada
 - [x] «Preguntas abiertas» de `adr-020`/`adr-021` pasan a resueltas; variante 43-45 queda para S6 con `just rust-test`
 - [x] Las 5 enmiendas de spec reflejan lo mismo; `spec-mcp-server` registra el campo aditivo para S6
 - [x] **Sin aviso** de config vieja (no hay versión estable); C7.T3 queda sin «avisar» desde el inicio de la fase
@@ -94,6 +94,21 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 - [x] Fecha de borrado de `ratatui`/`crossterm` resuelta: **S7 / `0.1.0-beta.7`** en `wizard-cli-flujo-consola.md`
 
 **C4.5 cerrado:** commit `34ced5a` (15 ficheros .md, 199+/73−). S5 desbloqueada.
+
+## C5.5 — Retirada del fallback MiniLM y fila Granite sugerida (orden del dueño 2026-12-02)
+
+- [ ] **No crear un default nuevo:** eliminar `DEFAULT_EMBEDDING_MODEL` y `MODEL_REVISION` de `config.py`; sin modelo declarado en el TOML ⇒ aviso y proveedor `none` (degradado), nunca un modelo inventado
+- [ ] **Granite 748m como fila SUGERIDA** en `presets.toml`, sin default: `ibm-granite/granite-embedding-748m-vision-r2`, SHA `7998c8b63ecc66aa266005eff1bba8b920c1b2d5`, con aviso explícito de `custom_code`/`auto_map`, multi-vector y ~3 GB (verificado en la API de HF 2026-12-02)
+- [ ] **Alcance todo el codebase (inventario medido: 92 referencias en 46 ficheros):** `config.py` y su copia en `crates/tepochcalli/wheel-data/data/obsidian-workspace/…`, `tepochcalli.toml.example` (las dos copias), `__main__.py`, `model_store.py`, tests Python y Rust (~15 targets), `presets.toml`/`presets.rs`, specs, ADR-006/007/008/015/016/020 (enmienda in place, patrón autorizado), `docs/backlog/*`, `docs/acceptance/*`, `AGENTS.md`, `SPEC.md`, `README.md`, `CHANGELOG.md` y `.github/workflows/ci.yml`; cero menciones vivas de MiniLM como default/fallback. **No tocar** `obsidian-workspace/.tepochcalli/.mypy_cache/3.12/cache.db` (artefacto ignorado; limpiar solo con `just clean`)
+- [ ] Sin modelos descargados para medir; `custom_code` sigue denegado por omisión y lo decide `test-embed`
+- [ ] Verificación: `just python-typecheck` · `just python-test-file config or flow_cli or model_store` · `just rust-ci` (el filtro `embedder_menu` ejecuta 0 tests: compara nombres, no ficheros) · `just rust-model-check` · `just rust-ci` · `just md-lint`
+
+## C5.6 — Ejemplo recomendado en el prompt V-11 (orden del dueño 2026-12-02)
+
+- [ ] Sustituir el ejemplo `mistralai/Mistral-Multimodal-Embed-1B` por `ibm-granite/granite-embedding-311m-multilingual-r2` como **texto del prompt** en `application/embedder_menu.rs:244` y `application/swap.rs:399` (hoy solo dicen `HuggingFace model id`, sin ejemplo)
+- [ ] Sin preselección, sin fila nueva en `presets.toml`, sin descarga; el usuario sigue escribiendo el ID y decide `test-embed`
+- [ ] Actualizar asertos de tests que comparen el prompt literal; verificar con `just rust-ci` (el filtro `embedder_menu` ejecuta 0 tests)
+- [ ] Documentación ya alineada: `wizard-cli-flujo-consola.md` US-V11, `WORKFLOW.md` §S5 T5, `tasks/plan.md`, ADR-020 §Enmienda 2026-12-02. R-020/TD-76 siguen como registro histórico. **El dueño editó él mismo la instantánea V-11** el 2026-12-02: esa línea ya no es byte-idéntica a la original y debe conservarse así; yo la revertí por error y la devolví
 
 ## C5 — S5 · Embedder sin preselección y `revision` por SHA
 
@@ -105,7 +120,7 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 - [ ] T5 Los IDs de `:287,:313` son ejemplos del placeholder, no filas de catálogo
 - [ ] T6 `int_embedder_menu` reescrito (16; los de avance de descarga migran a S6)
 - [ ] Aceptación: menú sin cursor inicial y sin «default»; `revision` no-SHA no toca red; el badge refleja peso + hardware
-- [ ] Verificación: `just rust-test-filter embedder_menu` · `just rust-model-check` · `just rust-ci`
+- [ ] Verificación: `just rust-ci` (el filtro `embedder_menu` ejecuta 0 tests: compara nombres, no ficheros) · `just rust-model-check` · `just rust-ci`
 
 ## C6 — S6 · Descarga honesta y acotada
 

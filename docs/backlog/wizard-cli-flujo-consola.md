@@ -180,16 +180,18 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
 ### US-V11 — Input de ID de modelo HuggingFace
 
 * Prompt de texto de una línea: «Ingrese ID del modelo embedder de HuggingFace
-  (e.g. mistralai/Mistral-Multimodal-Embed-1B)»; Aceptar/Cancelar (Cancelar ⇒ menú; nota del
-  dueño).
+  (recomendado: ibm-granite/granite-embedding-311m-multilingual-r2)»; Aceptar/Cancelar (Cancelar ⇒
+  menú; nota del dueño 2026-12-02). El ejemplo es **solo una sugerencia en el texto del prompt**:
+  no preselecciona fila, no añade una entrada nueva al catálogo y el usuario sigue escribiendo el ID.
 * El input se **sanea/valida contra las etiquetas de embedding** que fijó el dueño:
   `other=embeddings`, `text-embeddings-inference`, `text-embeddings`, `embedding`.
   **Límite declarado:** el filtro de etiquetas **no es una guarda de seguridad** — es requisito
   de UX; la validación funcional sigue con el gate `test-embed` (herencia H9, ADR-020 Accepted 2026-12-01).
-* El catálogo **sugiere** para trabajos pesados, sin preseleccionar (D-012):
-  `mistralai/Mistral-Multimodal-Embed-1B` — 1.241.620.224 params BF16 ⇒ ~2,48 GB; etiqueta HF
-  `embeddings`; **`custom_code` ⇒ requiere `trust_remote_code`**; `lastModified` 2026-12-01 ⇒
-  repo mutable, **pineo por commit SHA obligatorio** antes de bajar pesos;
+* El catálogo **sugiere**, sin preseleccionar (D-012; enmienda del dueño 2026-12-02):
+  `ibm-granite/granite-embedding-311m-multilingual-r2` — **modelo recomendado**, sentence-transformers
+  estándar sin `custom_code`, 311 M params, 768 dims, multilingüe; SHA
+  `44399559930365213510b1ee2eb15ded83374f0e`. Se recomienda como texto del prompt para evitar
+  sorpresas de compatibilidad; el usuario sigue escribiendo el ID y el gate `test-embed` decide.
   `Qwen/Qwen3-Embedding-8B` — 7.567.295.488 params BF16 ⇒ ~15,1 GB en 4 shards; etiqueta
   `text-embeddings-inference`; 4096 dims ⇒ **re-index completo** al adoptarlo; **excede el
   prerequisito F1 de RAM ≥ 8 GB** ⇒ badge ⛔/⚠️ según hardware (advertencia, nunca bloqueo —

@@ -369,5 +369,15 @@ Ya no queda ninguna pregunta abierta. Las decisiones del 2026-12-01 quedan regis
 > **autorizada por el dueño el 2026-12-01** (es transitiva en el lock; no se declara una dependencia
 > nueva). No sigue «sujeta a visto bueno».
 
+## Enmienda 2026-12-02 — ejemplo recomendado del prompt V-11
+
+El dueño sustituye el ejemplo `mistralai/Mistral-Multimodal-Embed-1B` por
+**`ibm-granite/granite-embedding-311m-multilingual-r2`** en el texto del prompt V-11, como
+**modelo recomendado**, para que el usuario no elija por defecto un modelo que exige
+`trust_remote_code` y cuyo objetivo declarado son imágenes/vídeo. El ID sigue siendo **texto del
+placeholder**: no preselecciona fila, no crea un default y no añade una fila al catálogo. §4.2 y §4.4
+se leen con esta enmienda; el registro histórico de Mistral en R-020/TD-76 y en la instantánea
+congelada del dueño permanece intacto.
+
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

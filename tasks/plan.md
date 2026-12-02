@@ -293,13 +293,15 @@ medido + hardware (función pura sobre `HostProbe`, como ya son los badges D8.1�
 dura: `revision` no-SHA (40 hex) **rechazada antes del primer connect**, con espejo en
 `flow/tepochcalli_flow/config.py`; T4 — filtro de etiquetas HF (`other=embeddings|
 text-embeddings-inference|text-embeddings|embedding`) verificado con dobles locales (como
-`int_embedder_menu::hf_meta`); T5 — los IDs Mistral/Qwen de `:287,:313` son **ejemplos del placeholder,
-no filas de catálogo**; T6 — reescribir `int_embedder_menu` (16; los de avance de descarga migran a S6).
+`int_embedder_menu::hf_meta`); T5 — el prompt sugiere `ibm-granite/granite-embedding-311m-multilingual-r2`
+como **modelo recomendado**, sin preselección ni fila nueva de catálogo (enmienda del dueño 2026-12-02,
+que sustituye el ejemplo Mistral); T6 — reescribir `int_embedder_menu` (16; los de avance de descarga
+migran a S6).
 
 **Criterios de aceptación.** El menú abre sin fila preseleccionada y sin «default»; una `revision` que
 no sea SHA de 40 hex no llega a la red; el badge refleja peso + hardware, no un default oculto.
 
-**Verificación.** `just rust-test-filter embedder_menu` · `just rust-model-check` · `just rust-ci`.
+**Verificación.** `just rust-ci` (el filtro `embedder_menu` ejecuta 0 tests: compara nombres, no ficheros) · `just rust-model-check` · `just rust-ci`.
 
 **Deja.** Los tests de avance de descarga de `int_embedder_menu` los consume S6.
 
@@ -390,7 +392,7 @@ bump/tag/Release queda al prep de release.
 | **CP1 — Menú en consola** | `just rust-test-filter menu` y `just rust-test-filter e2e_install_tty` verdes; demo PTY de V-01…V-05/V-17 | C2 (no se borra lo que no está probado) |
 | **CP2 — Sin TUI** | `grep -rn 'ratatui\|crossterm' crates/tepochcalli/src` vacío; gate `FORBIDDEN` probado RED→GREEN; `just rust-ci` verde | C3 (indicatif entra sobre el crate limpio) |
 | **CP3 — Progreso y cancelación** | `just rust-test-filter progress` + `just rust-test-filter cancel` + `just rust-test-filter gate_cancel` + `just rust-test-nonet` verdes; demo `kill -INT` | C4.5/C5 |
-| **CP4 — Embedder sin default** | `just rust-test-filter embedder_menu` verde; `just rust-model-check` verde; `revision` no-SHA rechazada antes de red | C6 |
+| **CP4 — Embedder sin default** | `just rust-ci` (el filtro `embedder_menu` ejecuta 0 tests: compara nombres, no ficheros) verde; `just rust-model-check` verde; `revision` no-SHA rechazada antes de red | C6 |
 | **CP5 — Descarga honesta** | `just python-test-file model_store` + `just python-typecheck` + `just quality` verdes; repo con `auto_map` bloqueado en `--non-interactive`; cero textos «reanudable» | C7 |
 | **CP6 — Cierre de fase** | `just rust-wheel-verify` + `just rust-ci` + `just md-lint` + `just mermaid-check` verdes; criterios de salida de §Phase 6.12 cumplidos | release (fuera de alcance) |
 | **CP-FINAL — Suite completa (local, una vez)** | `just ci` (20:58–45m49s) y `just coverage` (50m46s) verdes, **fuera de CI** | cierre de fase |
