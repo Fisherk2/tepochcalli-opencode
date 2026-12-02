@@ -35,15 +35,17 @@
 
 - [x] T1 **PRIMERO**: extender `FORBIDDEN` de `tests/int_architecture.rs:186–192` con `use ratatui`, `use crossterm`, `use dialoguer`, `use indicatif` y las rutas reales `use crate::adapters::ui_ratatui` / `ui_selection` (no `crate::ui_*`, como decía el plan)
 - [x] T1.1 Evidencia RED→GREEN: import `use ratatui::style::Color` plantado ⇒ `application_has_no_infra_imports` FAILED (exit 101); retirado ⇒ ok. `just rust-test-filter architecture` ejecuta **0 tests**: usar el nombre real del test o `just rust-ci`
-- [ ] T2 **DESPUÉS**: borrar `adapters/ui_ratatui.rs` (493) y `adapters/ui_selection.rs` (405)
-- [ ] T2.1 Reubicar `choose(spec, index)` (puro) en `domain/menu.rs` y actualizar los 2 call sites `adapters/ui.rs:178` y `:342`
-- [ ] T3 `ports/ui.rs:106–316` sin `DialogKey`/`Dialog`/`DialogOutcome`/`DialogHandle`/`ACTIVE_DIALOG`; `ACTIVE_PROGRESS:80–100` reducido a contador de etapas (`maintenance.rs:302` lo llama)
-- [ ] T4 Desencajar `crossterm` de `cli/install.rs` e `install_phases.rs`
-- [ ] T5 `int_ui_layout` (6) fuera · `int_failure_frame_contract` (4) reescrito a «panel = texto impreso con la causa real»
-- [ ] Aceptación: `grep -rn 'ratatui\|crossterm' crates/tepochcalli/src` vacío; el gate atrapa reintroducciones
-- [ ] Verificación: `just rust-test-filter application_has_no_infra_imports` (el de `architecture` es vacuo) · `just rust-ci` · grep vacío
-- [ ] Umbral: `ports/ui.rs` y `adapters/ui.rs` cada uno <500 líneas al cerrar
-- [ ] `Deja`: `Cargo.toml:21,23` siguen declaradas (borrado en S7)
+- [x] T2 **DESPUÉS**: borrar `adapters/ui_ratatui.rs` (493) y `adapters/ui_selection.rs` (405)
+- [x] T2.1 Reubicar `choose(spec, index)` (puro) en `domain/menu.rs` y actualizar los 2 call sites `adapters/ui.rs:178` y `:342`
+- [x] T3 `ports/ui.rs` sin `DialogKey`/`Dialog`/`DialogOutcome`/`DialogHandle`/`ACTIVE_DIALOG`; `ACTIVE_PROGRESS` reducido a contador de etapas
+- [x] T4 Desencajar `crossterm` de `cli/install.rs` e `install_phases.rs`
+- [x] T5 `int_ui_layout` (6) fuera · `int_failure_frame_contract` (4) reescrito a «panel = texto impreso con la causa real»
+- [x] Aceptación: `grep -rn 'ratatui\|crossterm' crates/tepochcalli/src` vacío; el gate atrapa reintroducciones
+- [x] Verificación: `just rust-test-filter application_has_no_infra_imports` (el de `architecture` es vacuo) · `just rust-ci` · grep vacío
+- [x] Umbral: `ports/ui.rs` y `adapters/ui.rs` cada uno <500 líneas al cerrar
+- [x] `Deja`: `Cargo.toml:21,23` siguen declaradas (borrado en S7)
+
+**C2 cerrado:** commits `c2af21e`/`e18fe68` (las casillas estaban desactualizadas en el checklist; el código y el gate ya lo demostraban).
 
 **Riesgo diagnosticado (debugger, 2026-12-01):** un `just rust-ci` falló una vez en
 `int_phase_f8_mcp_merge` (18+/1−, 149,39 s) y salió verde en 5 reintentos. Causa probable: el test
@@ -95,32 +97,36 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 
 **C4.5 cerrado:** commit `34ced5a` (15 ficheros .md, 199+/73−). S5 desbloqueada.
 
-## C5.5 — Retirada del fallback MiniLM y fila Granite sugerida (orden del dueño 2026-12-02)
+## C5.5 — Retirada del fallback MiniLM, sin sugerencia de Granite (orden del dueño 2026-12-02)
 
-- [ ] **No crear un default nuevo:** eliminar `DEFAULT_EMBEDDING_MODEL` y `MODEL_REVISION` de `config.py`; sin modelo declarado en el TOML ⇒ aviso y proveedor `none` (degradado), nunca un modelo inventado
+- [x] **No crear un default nuevo:** eliminar `DEFAULT_EMBEDDING_MODEL` y `MODEL_REVISION` de `config.py` y su copia embebida; sin modelo declarado en el TOML ⇒ aviso y proveedor `none` (degradado), nunca un modelo inventado. `revision` no-SHA tampoco inventa SHA: degrada a `none` conservando el valor declarado
 - [x] **Sin fila de Granite 748m** (decisión del dueño 2026-12-02): se descarta la sugerencia; el modelo queda clasificado como rechazado en README (multi-vector, `custom_code`, columna vectorial única). No se añade `[[preset]]`, no se descarga nada
-- [ ] **Alcance todo el codebase (inventario medido: 92 referencias en 46 ficheros):** `config.py` y su copia en `crates/tepochcalli/wheel-data/data/obsidian-workspace/…`, `tepochcalli.toml.example` (las dos copias), `__main__.py`, `model_store.py`, tests Python y Rust (~15 targets), `presets.toml`/`presets.rs`, specs, ADR-006/007/008/015/016/020 (enmienda in place, patrón autorizado), `docs/backlog/*`, `docs/acceptance/*`, `AGENTS.md`, `SPEC.md`, `README.md`, `CHANGELOG.md` y `.github/workflows/ci.yml`; cero menciones vivas de MiniLM como default/fallback. **No tocar** `obsidian-workspace/.tepochcalli/.mypy_cache/3.12/cache.db` (artefacto ignorado; limpiar solo con `just clean`)
-- [ ] Sin modelos descargados para medir; `custom_code` sigue denegado por omisión y lo decide `test-embed`
-- [ ] Verificación: `just python-typecheck` · `just python-test-file config or flow_cli or model_store` · `just rust-ci` (el filtro `embedder_menu` ejecuta 0 tests: compara nombres, no ficheros) · `just rust-model-check` · `just rust-ci` · `just md-lint`
+- [x] **Alcance todo el codebase (inventario medido: 92 referencias en 46 ficheros):** `config.py` y su copia en `crates/tepochcalli/wheel-data/data/obsidian-workspace/…` (9 pares `cmp -s` idénticos; el directorio se regenera desde ficheros rastreados al construir la rueda), `tepochcalli.toml.example` (las dos copias), `__main__.py`, `model_store.py`, `citation.py`, `parsers.py`, `backend.py`, `rag_status.py`, `pyproject.toml`, tests Python y Rust, specs, ADR-006/007/008/015/016/020 (enmienda in place, patrón autorizado), `docs/backlog/*`, `AGENTS.md`, `SPEC.md`, `README.md` y `.github/workflows/ci.yml` (clave de caché HF neutral). Cero menciones vivas de MiniLM como default/fallback; se conservan como registro histórico `CHANGELOG.md`, `docs/diagnosis/*`, R-020, TD-76, `docs/acceptance/*` y la instantánea del dueño. **No se tocó** `.mypy_cache` ni `venv/`
+- [x] Sin modelos descargados para medir; `custom_code` sigue denegado por omisión y lo decide `test-embed`
+- [x] Verificación: `just python-typecheck` · `just python-lint` · `just python-fmt-check` · `just python-test-file 'config or d15 or citation or mcp_rag_status or flow_cli or model_store'` (176 passed; RED previo 14 failed) · `just python-test-file 'mcp_contract or model_snapshot or mcp_e_dialect or mcp_budget'` (79 passed) · `just rust-ci` · `just rust-fmt` · `just md-lint` (0 issues) · `just quality` (715 passed) · `git diff --check`
+
+**C5.5 cerrado:** commits `3fda7d8` (Rust), `561dddd` (docs), `fdba975` (Python). El filtro `embedder_menu` sigue ejecutando 0 tests (compara nombres, no ficheros); se usó `just rust-ci`. Residual: el flake FUSE de `f8_real_venv_loopback_ok_then_degraded` pasó a la primera en la corrida final; la clave de caché HF de CI cambia de nombre (primera corrida fría).
 
 ## C5.6 — Ejemplo recomendado en el prompt V-11 (orden del dueño 2026-12-02)
 
 - [x] Sugerencia `ibm-granite/granite-embedding-311m-multilingual-r2` como **texto del prompt** en `application/embedder_menu.rs` y `application/swap.rs` (antes solo `HuggingFace model id`, sin ejemplo)
 - [x] Sin preselección, sin fila nueva en `presets.toml`, sin descarga; el usuario sigue escribiendo el ID y decide `test-embed`
 - [x] Ningún test comparaba el prompt literal; verificado con `just rust-ci` exit 0 (el filtro `embedder_menu` ejecuta 0 tests) y `just md-lint` 0 issues
-- [ ] Documentación ya alineada: `wizard-cli-flujo-consola.md` US-V11, `WORKFLOW.md` §S5 T5, `tasks/plan.md`, ADR-020 §Enmienda 2026-12-02. R-020/TD-76 siguen como registro histórico. **El dueño editó él mismo la instantánea V-11** el 2026-12-02: esa línea ya no es byte-idéntica a la original y debe conservarse así; yo la revertí por error y la devolví
+- [x] Documentación alineada: `wizard-cli-flujo-consola.md` US-V11, `WORKFLOW.md` §S5 T5, `tasks/plan.md`, ADR-020 §Enmienda 2026-12-02. R-020/TD-76 siguen como registro histórico. **El dueño editó él mismo la instantánea V-11** el 2026-12-02: esa línea ya no es byte-idéntica a la original y debe conservarse así; yo la revertí por error y la devolví
 
 ## C5 — S5 · Embedder sin preselección y `revision` por SHA
 
-- [ ] RED: `el_menu_de_embedder_no_preselecciona_ninguna_fila` y `revision_no_sha_no_llega_a_red`
-- [ ] T1 `presets.toml:3` sin sufijo «(default)»; `:14,:30` sin `recommended_flag`; `config/presets.rs` deja de exponer el campo
-- [ ] T2 Badge `Recomendable: ✅/⚠️/⛔` desde peso medido + hardware (función pura sobre `HostProbe`)
-- [ ] T3 Guarda dura: `revision` no-SHA (40 hex) rechazada **antes del primer connect**, con espejo en `flow/tepochcalli_flow/config.py`
-- [ ] T4 Filtro de etiquetas HF (`other=embeddings|text-embeddings-inference|text-embeddings|embedding`) verificado con dobles locales
-- [ ] T5 Los IDs de `:287,:313` son ejemplos del placeholder, no filas de catálogo
-- [ ] T6 `int_embedder_menu` reescrito (16; los de avance de descarga migran a S6)
-- [ ] Aceptación: menú sin cursor inicial y sin «default»; `revision` no-SHA no toca red; el badge refleja peso + hardware
-- [ ] Verificación: `just rust-ci` (el filtro `embedder_menu` ejecuta 0 tests: compara nombres, no ficheros) · `just rust-model-check` · `just rust-ci`
+- [x] RED: `el_menu_de_embedder_no_preselecciona_ninguna_fila` y `revision_no_sha_no_llega_a_red`
+- [x] T1 `presets.toml` sin sufijo «(default)» ni `recommended_flag`; `config/presets.rs` deja de exponer el campo
+- [x] T2 Badge `Recomendable: ✅/⚠️/⛔` desde peso medido + hardware (función pura sobre `HostProbe`)
+- [x] T3 Guarda dura: `revision` no-SHA (40 hex) rechazada **antes del primer connect**, con espejo en `flow/tepochcalli_flow/config.py`
+- [x] T4 Filtro de etiquetas HF verificado con dobles locales
+- [x] T5 El prompt sugiere Granite 311m como ejemplo; Mistral/Qwen quedan solo en el registro histórico
+- [x] T6 `int_embedder_menu` reescrito (16; los de avance de descarga migran a S6)
+- [x] Aceptación: menú sin cursor inicial y sin «default»; `revision` no-SHA no toca red; el badge refleja peso + hardware
+- [x] Verificación: `just rust-ci` (el filtro `embedder_menu` ejecuta 0 tests: compara nombres, no ficheros) · `just rust-model-check` · `just rust-ci`
+
+**C5 cerrado:** commit `4c7253a` (las casillas estaban desactualizadas; el código y los gates ya lo demostraban).
 
 ## C6 — S6 · Descarga honesta y acotada
 
