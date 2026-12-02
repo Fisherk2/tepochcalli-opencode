@@ -26,6 +26,7 @@ el bump `beta.2→beta.3` está diferido al prep de release.
 | 6.8 | Fallos visibles, desinstall acotado y progreso honesto | Corregir 3 bugs y añadir 3 mejoras UX de cara a `beta.3`, sin desplegar | **CERRADA EN LOCAL 2026-11-25 — GO, sin desplegar** — gate: C8–C12 verdes + `just rust-ci` y `just quality`; bump y tag diferidos al prep de release |
 | 6.9 | — | *(hueco — fase terminada el 2026-11-25; ver §2)* | — |
 | 6.10 | — | *(hueco — fase terminada el 2026-11-27; ver §2)* | — |
+| 6.12 | Wizard CLI de consola (7 tajadas S1–S7) | Retirar la TUI full-screen (`ratatui`/`crossterm`) por consola (`dialoguer` + `indicatif`): menú V-01…V-17, progreso y descarga honestos, Ctrl+C por alcance, embedder sin preselección, config en `.tepochcalli/tepochcalli.toml` y `remove` canónico | PENDIENTE — plan aprobado por el dueño 2026-12-01 (ADR-019/020/021 Proposed); summary y criterios de salida en §2 |
 
 ## 2. Phase Breakdown
 
@@ -76,9 +77,235 @@ Plantilla para el summary de una fase pendiente (copiar la fila; no es una fase 
 | --- | --- | --- | --- | --- | --- |
 | `<N>` | `<nombre>` | `<objetivo>` | `<entregables>` | `<dependencias>` | `<gate medible>` |
 
-A 2026-11-30 no hay fases pendientes con summary: 6.10 pasó a terminadas el 2026-11-27 y la
-ronda QA de 6.11 se cerró en local el 2026-11-30 (beta.6, sin desplegar); la sección queda
-reseteada. Change Embedder y `%` de progreso HF siguen como deuda declarada, sin fase abierta.
+A 2026-12-01 hay una fase pendiente con summary: **Phase 6.12 — Wizard CLI de consola**
+(sección abajo). La ronda QA de 6.11 sigue cerrada en local (beta.6, sin desplegar); su deuda
+declarada —Change Embedder y `%` de progreso HF— queda absorbida por las tajadas S5 y S6 de 6.12.
+
+### Phase 6.12 — Wizard CLI de consola (7 tajadas verticales)
+
+* **Estado (2026-12-01): AÑADIDA — plan aprobado por el dueño**, que sustituye la TUI
+  full-screen por un wizard CLI de consola y presupuesta 7 tajadas verticales (S1–S7, orden
+  obligatorio). Precedente de fase iniciada con ADRs aún Proposed: Phase 6.5 (2026-11-18).
+* **Fuente (se cita, no se reescribe):** [adr-019](adr/adr-019-asistente-cli-consola.md),
+  [adr-020](adr/adr-020-catalogo-embedders-sin-default.md) y
+  [adr-021](adr/adr-021-config-tepochcalli-toml.md) — los tres **Proposed 2026-12-01**; las
+  enmiendas Proposed de `specs/spec-installer-wizard.md`, `specs/spec-embeddings.md`,
+  `specs/spec-vault-structure.md`, `specs/spec-mcp-server.md` y
+  `specs/spec-payload-permissions.md` (en curso); [APPFLOW.md](APPFLOW.md) §Journey destino v2
+  (tabla V↔F, 18 pantallas V-01…V-18) y `docs/backlog/wizard-cli-flujo-consola.md`
+  (US-V01…US-V18).
+* **Objetivo:** retirar `ratatui` 0.30 / `crossterm` 0.29 y operar por consola con `dialoguer`
+  0.12 + `indicatif` — dependencia autorizada el 2026-12-01 como enmienda de ADR-014 §4.3 — con
+  progreso y descarga honestos, Ctrl+C por alcance, embedder sin preselección, config blindada
+  en `.tepochcalli/tepochcalli.toml` y `remove` canónico.
+* **Orden:** cada tajada deja el crate compilando y `just rust-ci` verde; S2 extiende su gate
+  ANTES de borrar nada; S7 cierra crate y documentación.
+
+```mermaid
+graph LR
+    S1["S1 menu en consola"] --> S2["S2 crate sin pantalla"]
+    S2 --> S3["S3 progreso indicatif"]
+    S3 --> S4["S4 Ctrl+C por alcance"]
+    S4 --> S5["S5 embedder sin preseleccion"]
+    S5 --> S6["S6 descarga honesta"]
+    S6 --> S7["S7 remove, config y cierre"]
+```
+
+#### S1 — Menú V-01…V-05 y V-17 en consola
+
+* **Objetivo:** menú y confirmaciones operables con `dialoguer` en bloques secuenciales con
+  scroll natural: ↑/↓/Tab/Enter, la razón de bloqueo en texto, V-05 «No» vuelve al menú sin
+  escribir nada y V-17 no espera tecla.
+* **Tareas:** T1 — `cli/home.rs`: mueren `wait_key` en `:125` y `:335`; reetiqueta `:162`.
+  T2 — `adapters/ui.rs`: retiran los `if is_terminal()` de `:125,:134,:149`; la sonda de `:9`
+  sobrevive (la consume S3). T3 — `ports/ui.rs`: superficie intacta, el menú se sirve con el
+  contrato actual. T4 — tests: reescribir `int_ui_menu` (8), retirar `int_ui_screen_ownership`
+  (10) — sin pantalla alternativa no hay dueño de frame que probar —, reescribir
+  `e2e_install_tty` (3) bajo PTY con `script(1)` y ajustar `tests/common/helpers.rs`.
+* **Criterio de aceptación:** corrida en PTY real: V-01…V-04 navegables, bloqueo de V-05 con
+  razón visible en texto, «No» sin escritura, V-17 sin espera de tecla.
+* **Verificación:** `just rust-test-filter menu` · `just rust-test-filter e2e_install_tty` ·
+  `just rust-ci`.
+* **Retira:** la clase de bug B2 (espera de tecla sin TTY) en el camino interactivo.
+* **Deja:** `ui_ratatui.rs`/`ui_selection.rs` siguen vivos porque aún dan el progreso; mueren en S2.
+* **Demo:** en un PTY, el menú muestra la razón en texto, ↑/↓/Tab/Enter navegan, «No» regresa
+  sin tocar disco y V-17 sale sin pedir tecla.
+
+#### S2 — El crate olvida teclas y pantalla
+
+* **Objetivo:** borrar la TUI del crate y poner la frontera bajo gate arquitectónico antes de
+  tocar el disco.
+* **Tareas (orden OBLIGATORIO):** T1 — PRIMERO extender `FORBIDDEN` de
+  `tests/int_architecture.rs:186-192` (`application_has_no_infra_imports`) con `use ratatui`,
+  `use crossterm`, `use dialoguer`, `use indicatif`, `use crate::ui_ratatui`,
+  `use crate::ui_selection`, con evidencia RED→GREEN: import plantado ⇒ test rojo; retirado ⇒
+  verde. T2 — después borrar `adapters/ui_ratatui.rs` (493 líneas) y `adapters/ui_selection.rs`
+  (405). T3 — reescribir `ports/ui.rs:106-316` sin `DialogKey`/`Dialog`/`DialogOutcome`/
+  `DialogHandle`/`ACTIVE_DIALOG`; `ACTIVE_PROGRESS:80-100` queda reducido a contador de etapas.
+  T4 — desencajar `crossterm` de `cli/install.rs` e `install_phases.rs`. T5 — tests:
+  `int_ui_layout` (6) fuera; `int_failure_frame_contract` (4) reescrito al contrato
+  «panel = texto impreso con la causa real».
+* **Criterio de aceptación:** grep de `ratatui|crossterm` vacío **fuera de `Cargo.toml`**; el
+  gate atrapa cualquier import reintroducido.
+* **Verificación:** `just rust-test-filter architecture` · `just rust-ci` · grep de
+  `ratatui|crossterm` vacío fuera de `Cargo.toml`.
+* **Retira:** 898 líneas del dueño-costoso del TTY y congela la frontera bajo gate.
+* **Deja:** a propósito las líneas `Cargo.toml:21,23` (`ratatui`/`crossterm`) — su borrado es
+  S7 (decisión del dueño 2026-12-01).
+* **Demo:** borrados `ui_ratatui.rs` y `ui_selection.rs`, `just rust-ci` sigue verde; plantar
+  `use ratatui` en `src/application/` pone el gate rojo.
+
+#### S3 — Progreso con `indicatif`
+
+* **Objetivo:** el progreso dice la verdad: barra por hitos monótonos, spinner, cronómetro
+  inyectado y ETA **solo con total declarado**.
+* **Tareas:** T1 — `indicatif` entra en `Cargo.toml` con `Cargo.lock` en el MISMO commit.
+  T2 — implementar `run_stages`/`run_cancellable` sobre `ProgressSpec` (`ports/ui.rs:321-362`
+  intacto). T3 — cero secuencias ANSI cuando `!IsTerminal`. T4 — reescribir `int_ui_progress`
+  (7), `int_progress_spec` (6), `e2e_progress_no_tty` (1).
+* **Criterio de aceptación:** con TTY, barra de hitos crecientes y ETA solo si el total es
+  real; sin TTY, las mismas líneas planas sin ANSI; nunca un porcentaje inventado.
+* **Verificación:** `just rust-test-filter progress` · `just rust-ci`.
+* **Retira:** el progreso mentiroso.
+* **Deja:** el caso de la descarga HF queda para S6.
+* **Demo:** una corrida larga muestra barra monótona con ETA solo cuando hay total; la misma
+  corrida redirigida a archivo imprime texto plano con la misma información.
+
+#### S4 — Ctrl+C por alcance
+
+* **Objetivo:** cancelar según el alcance: prompt ⇒ **exit 41 inmediato sin rollback**; fase que
+  escribe o descarga ⇒ `CancelToken` + `kill_group` y **V-18 no cancelable** (Esc y un segundo
+  SIGINT se ignoran durante la compensación), con barra, `elapsed_ms` y assert «sin restos».
+* **Tareas:** T1 — separar los dos alcances del SIGINT en el wiring. T2 — reescribir
+  `int_cancel_compartido` (8), `int_cancel_scopes` (6), `int_gate_cancel` (2). Intocables:
+  `adapters/std_proc.rs:29-58` (`SigintGuard`), `:103` (`process_group(0)`) y `:124-131`
+  (`libc::kill(-pid, SIGKILL)`) y `domain/error.rs:89-111` (salidas 41/46) quedan **intactos**;
+  `libc`/`signal-hook` no se tocan.
+* **Criterio de aceptación:** rollback **≤15 s medido** (la mediana de beta.5 fue 15,0 s); V-18
+  inmune a Esc y segundo SIGINT; demo PTY documentada con `kill -INT`.
+* **Verificación:** `just rust-test-filter cancel` · `just rust-test-filter gate_cancel` ·
+  `just rust-test-nonet` · `just rust-ci` + demo PTY.
+* **Retira:** la cancelación ambigua: el SIGINT que no distinguía prompt de fase y podía dejar
+  compensación a medias.
+* **Deja:** nada nuevo — las salidas 10-46 quedan intactas por diseño.
+* **Demo:** `kill -INT` en un prompt sale con 41 al instante sin rollback; `kill -INT` en una
+  fase que escribe muestra V-18 con barra y `elapsed_ms`, ignora Esc y un segundo SIGINT, y el
+  assert «sin restos» pasa en ≤15 s.
+
+#### S5 — Embedder sin preselección y `revision` por SHA
+
+* **Objetivo:** catálogo sugerido **sin cursor sobre ninguna fila**: `recommended_flag` sale del
+  contrato (decisión del dueño; reemplaza ADR-007 D7.2 en este punto, enlazado desde ADR-020) y
+  la orientación queda solo como badge `Recomendable: ✅/⚠️/⛔` calculado con peso medido +
+  hardware (`docs/backlog/wizard-cli-instantanea-dueno-2026-12-01.md:172,205,261`).
+* **Tareas:** T1 — `presets.toml:3` pierde el sufijo «(default)» y `:14,:30` pierden el campo
+  `recommended_flag`. T2 — badge de orientación desde peso medido + hardware. T3 — guarda dura:
+  `revision` no-SHA (40 hex) **rechazada antes del primer connect**, con espejo en
+  `flow/tepochcalli_flow/config.py`. T4 — filtro de etiquetas HF
+  (`other=embeddings|text-embeddings-inference|text-embeddings|embedding`) verificado con
+  dobles locales (como `int_embedder_menu::hf_meta`). T5 — los IDs Mistral/Qwen de `:287,:313`
+  son ejemplos del placeholder, no filas de catálogo. T6 — reescribir `int_embedder_menu` (16;
+  los de avance de descarga migran a S6).
+* **Criterio de aceptación:** el menú abre sin fila preseleccionada y sin «default»; una
+  `revision` que no sea SHA de 40 hex no llega a la red; el badge refleja peso + hardware, no
+  un default oculto.
+* **Verificación:** `just rust-test-filter embedder_menu` · `just rust-model-check` ·
+  `just rust-ci`.
+* **Retira:** el default implícito del catálogo (ADR-020 Proposed) y las revisions sueltas.
+* **Deja:** los tests de avance de descarga de `int_embedder_menu` los consume S6.
+* **Demo:** abrir el menú de embedder: nada arranca con cursor, MiniLM es una fila más con su
+  badge, y teclear `main` como `revision` falla antes de tocar red.
+
+#### S6 — Descarga honesta y acotada
+
+* **Objetivo:** el porcentaje tiene denominador real, los patrones acotan lo que baja y el
+  «resume» deja de contarse como garantía.
+* **Tareas:** T1 — Python `model_store.py`: `snapshot_download(dry_run=True)` ⇒ denominador =
+  suma de `will_download`; `allow_patterns` derivado de `list_repo_tree(revision=<sha>)`
+  excluyendo `onnx|openvino|tf|pytorch` (el repo MiniLM completo son 4,62 GB frente a los
+  470 MB del peso); sin total ⇒ **estado, no %**. T2 — reescribir a verdad los comentarios y
+  asserts de «caché reanudable» (`model_store.py:9-12,98`; `embedder_gate.rs:102,116-118,243-244`):
+  en `huggingface_hub` 1.33.0 no hay reanudación entre procesos (el parcial
+  `<etag>.<nonce>.incomplete` se borra en el `finally`), solo reintentos `Range:` dentro de la
+  corrida. T3 — test de regresión de clasificación por MRO para `IncompleteSnapshotError`
+  (`flow/tepochcalli_flow/__main__.py:66-77`; no añadir el nombre al frozenset). T4 — guarda
+  `custom_code`/`auto_map`: **denegar por omisión**, con lista de los `.py`, confirmación
+  explícita que nombre repo+SHA, fuerza pineo SHA y deja constancia; bajo `--non-interactive` ⇒
+  **bloqueo con error tipado en la banda 43-45 sin código nuevo**, sin herencia silenciosa de
+  concesiones; única excepción: cargar un snapshot `<slug>@<sha>/` ya materializado. T5 — hook
+  `tqdm_class` → stderr → barra V-13; campo aditivo `trust_remote_code` en `rag_status` con su
+  contract test.
+* **Criterio de aceptación:** corrida real `#[ignore]` contra un repo chico (~90 MB) con %
+  verificado contra el `dry_run`; repo con `auto_map` bloqueado en `--non-interactive`; cero
+  textos «se reanuda/retoma la descarga».
+* **Verificación:** `just python-test-file model_store` · `just python-typecheck` ·
+  `just quality` · `just rust-test-filter embedder_gate`; `just test-engine` y
+  `just test-mcp-tools` **locales e informativos (TD-38)**.
+* **Retira:** la deuda declarada de 6.11 del `%` de progreso HF y el mito del caché reanudable.
+* **Deja:** límite declarado: la corrida real usa un repo chico (~90 MB) — **nunca** se exige
+  un modelo de 15 GB.
+* **Demo:** contra el repo chico la barra avanza sobre el total del `dry_run` y no baja nada de
+  onnx/tf/pytorch; un repo con `auto_map` sale con error tipado en la banda 43-45 bajo
+  `--non-interactive`.
+
+#### S7 — `remove` canónico, config blindada y cierre
+
+* **Objetivo:** cerrar el flujo destino: la ruta nueva de config viaja en la MISMA tajada que
+  sus guardas, `remove` es canónico y el crate se libra de las deps del TUI.
+* **Tareas:** T1 — `CONFIG_RELPATH`/`config_path()` a `.tepochcalli/tepochcalli.toml`
+  (`flow/tepochcalli_flow/config.py:42`; `embedder_config.rs:16,78,95`, permisos `600` intactos)
+  y contract tests de `rag_status.config.path` sincronizados. T2 — gitignore **por fichero** en
+  `.gitignore:221-225` y `obsidian-workspace/.gitignore:22-26`; anclaje exacto del `forbidden`
+  de `Justfile:492-494` (hoy `grep -qF` con substring: cazaría `tepochcalli.toml.example` si la
+  regla nueva se escribe ingenuamente) y **verificador bidireccional** en
+  `just rust-wheel-verify` (el `.toml` real ausente, el `.example` presente); prueba
+  `git ls-files -- obsidian-workspace | grep -x 'obsidian-workspace/.tepochcalli/tepochcalli.toml'`
+  vacío. T3 — **sin migración** de vaults con la ruta vieja: detectar + avisar + pedir
+  re-entrada en `config embedder` (decisión del dueño); no existe `config --migrate`. T4 — regla
+  **`deny`** global sobre la ruta en `obsidian-workspace/opencode.json` (hoy `read * allow` en
+  `:1506`) con exclusión del `.example`, según la enmienda Proposed de
+  `specs/spec-payload-permissions.md`; `tests/unit/test_payload_permissions.py:51,206-208` pasa
+  de aserto GAP a aserto deny. T5 — `UNINSTALL_BACKUP_SCOPES` (`maintenance.rs:54-59`) y los 3
+  textos de «posible API key» (`:275,310,324`; `commands.rs:289`) siguen a la ruta nueva, con
+  test «instala → clave ficticia → remove → el backup contiene la clave». T6 — `remove` canónico
+  (`main.rs:44`, spec gemela en `cli/commands.rs:38-43`) + alias `uninstall`/`desinstall` con
+  aviso de deprecación que nombra `remove` y caduca en **`0.1.0` estable**; renombrar los 5
+  targets de test con `desinstall`/`uninstall`. T7 — **borrado final de `ratatui`/`crossterm` de
+  `Cargo.toml:21,23`** (consumidores cero desde S2/S4); primera release target declarada
+  **`0.1.0-beta.7`**. T8 — cierre documental: fila §8 del BACKLOG, esta sección de WORKFLOW y
+  **nace la receta `just mermaid-check`** — verificado 2026-12-01: hoy NO existe
+  (`grep -in mermaid Justfile` vacío) — para validar los diagramas del lote.
+* **Criterio de aceptación:** config nueva + gitignore por fichero + anclaje + verificador +
+  `deny` viajan en la misma tajada; `remove` manda y los alias avisan; `cargo build` verde sin
+  las deps del TUI.
+* **Verificación:** `just rust-wheel-verify` · `just rust-test-filter maintenance` ·
+  `just test-mcp-wire` · `just python-test-file rag_status` · `just quality` · `just rust-ci` ·
+  `just md-lint`.
+* **Retira:** la ruta `.tepochcalli/config/`, la canonicidad de `uninstall`/`desinstall` y las
+  dos deps del TUI.
+* **Deja:** deuda aceptada: sin migración automática del config viejo (re-entrada manual); el
+  bump/tag/Release queda al prep de release.
+* **Demo:** `tepochcalli remove` respalda la clave ficticia en el backup y `uninstall` imprime
+  el aviso nombrando `remove`; `git ls-files -- obsidian-workspace` no lista el `.toml` real y
+  `just rust-wheel-verify` falla si falta el `.example`.
+
+* **Criterios de salida de la fase:**
+  * grep de `Clear|EnterAlternateScreen|wait_key` vacío en `crates/tepochcalli/src`.
+  * grep de `ratatui|crossterm` vacío en el crate, incluidas las líneas de `Cargo.toml`.
+  * `int_architecture.rs` probado RED→GREEN (import plantado ⇒ rojo; retirado ⇒ verde).
+  * Salidas 10-46 intactas, con `libc`/`signal-hook` presentes en el lock.
+  * grep de `.tepochcalli/config` vacío salvo histórico documentado.
+  * Verificador de rueda bidireccional verde y `git check-ignore -v` de fichero en las dos capas.
+  * Cero textos «se reanuda/retoma la descarga» — ojo: `--resume` del wizard es otra cosa y
+    sobrevive.
+  * `revision` no-SHA rechazada antes de tocar red.
+  * Los 77 tests UI quedan redistribuidos con recuento cerrado: S1 8+10+3 = 21, S2 6+4 = 10,
+    S3 7+6+1 = 14, S4 8+6+2 = 16, S5 16 → 77.
+* **Gates:** `just rust-ci` verde por tajada; `just quality` si la tajada toca Python;
+  `just ci` (20:58–45m49s) y `just coverage` (50m46s) **una vez al cierre de fase** — ambos
+  prohibidos en CI por regla del dueño.
+* **Fuera de alcance:** Windows (TD-52), VM limpia, descarga HF de un modelo pesado,
+  `just ci`/`just coverage` en CI, bump/tag/Release/PyPI, re-numeración de D-006/D7.1.
 
 ## 3. Testing Strategy per Phase
 
