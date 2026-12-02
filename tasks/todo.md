@@ -6,8 +6,8 @@
 >
 > Reglas: Justfile-first (`just …`, nunca `uv`/`pytest`/`cargo`/`python` crudos) · `CARGO_TARGET_DIR` bajo
 > `/tmp/opencode/` · nada en segundo plano · commits `type: resumen` ≤72 col con trailer
-> `Co-Authored-By: Huitzilopochtli <dev@fisherk2.com>` · sin tag/Release/PyPI · sin `push` sin
-> autorización.
+> `Co-Authored-By: Tlaloc <dev@fisherk2.com>` (decisión del dueño 2026-12-01; prevalece sobre el
+> trailer del plan) · sin tag/Release/PyPI · sin `push` sin autorización.
 
 ## C0 — Gate FTR (BLOQUEANTE)
 
@@ -68,6 +68,8 @@
 - [ ] C4.5.3 Los IDs Mistral/Qwen siguen siendo **ejemplos del prompt**, nunca filas de `presets.toml`; el `gate test-embed` decide sobre el ID del usuario. Límite documentado, **sin** descargar 2,48 GB
 - [ ] Las 3 secciones «Preguntas abiertas» de `adr-020`/`adr-021` pasan a resueltas, con la respuesta escrita y la evidencia enlazada
 - [ ] Las 5 enmiendas de spec reflejan el mismo texto
+- [ ] **Decisiones del dueño 2026-12-01 (ya dadas, solo falta escribirlas):** `trust_remote_code` = registro por `id`+SHA (no herencia en swap) · ID canónico en V-10…V-13 = el que teclee el usuario (los nombres concretos, solo ejemplos entre paréntesis) · Mistral/Qwen = ejemplos del prompt, nunca filas de `presets.toml`; el gate `test-embed` decide y **no** se descargan los ~2,48 GB
+- [ ] **Decisión adicional del dueño 2026-12-01 (reduce alcance):** ADR-021 §Preguntas abiertas 2 — **sin aviso** de config vieja porque no hay versión estable publicada; actualizar `adr-021` §4.3 y las specs afectadas, y retirar el «avisar» de C7.T3
 - [ ] Verificación: lectura de las secciones + `just md-lint`
 
 ## C5 — S5 · Embedder sin preselección y `revision` por SHA
@@ -96,7 +98,7 @@
 
 - [ ] T1 `CONFIG_RELPATH`/`config_path()` → `.tepochcalli/tepochcalli.toml` (`config.py:42`; `embedder_config.rs:16,78,95`; permisos `600` intactos); contract tests de `rag_status.config.path` sincronizados
 - [ ] T2 Gitignore **por fichero** en `.gitignore:221–225` y `obsidian-workspace/.gitignore:22–26`; anclaje exacto del `forbidden` de `Justfile:492–494` (que `grep -qF` no cace el `.example`); verificador bidireccional en `just rust-wheel-verify`; `git ls-files -- obsidian-workspace | grep -x 'obsidian-workspace/.tepochcalli/tepochcalli.toml'` vacío
-- [ ] T3 **Sin migración**: detectar config viejo + avisar + pedir re-entrada en `config embedder`; **no** existe `config --migrate`
+- [ ] T3 **Sin migración y sin aviso** (dueño 2026-12-01: no hay versión estable): no detectar ni avisar de `config/` vieja; **no** existe `config --migrate`
 - [ ] T4 Regla **`deny`** global sobre la ruta en `obsidian-workspace/opencode.json` (hoy `read * allow` en `:1506`) con exclusión del `.example`; `tests/unit/test_payload_permissions.py:51,206–208` pasa de aserto GAP a aserto deny
 - [ ] T5 `UNINSTALL_BACKUP_SCOPES` (`maintenance.rs:54–59`) y los 3 textos de «posible API key» (`:275,310,324`; `commands.rs:289`) siguen la ruta nueva; test «instala → clave ficticia → remove → el backup contiene la clave»
 - [ ] T6 `remove` canónico (`main.rs:44`; spec gemela `cli/commands.rs:38–43`) + alias `uninstall`/`desinstall` con aviso que nombra `remove` y caduca en `0.1.0` estable; renombrar los 5 targets de test
