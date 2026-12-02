@@ -226,7 +226,7 @@ Regla dura ([docs/SECURITY.md](docs/SECURITY.md), §Security Rules de [AGENTS.md
 | `just rust-ci` | fmt + clippy + tests de Rust (fija `CARGO_TARGET_DIR` en `/tmp/opencode/`) |
 | `just test-file <patrón>` | Un test suelto cuando la suite entera es demasiado |
 
-> **Nota de cobertura:** `just md-lint` (Justfile:527-528) corre sobre
+> **Nota de cobertura:** `just md-lint` (Justfile:681-682) corre sobre
 > `docs specs AGENTS.md SPEC.md README.md CHANGELOG.md` — **`CONTRIBUTING.md` NO está en su
 > ruta**, así que este fichero no queda verificado por ese gate (el Justfile está fuera del
 > alcance de este cambio; queda como mejora futura añadirlo).
