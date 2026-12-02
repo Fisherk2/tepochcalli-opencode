@@ -1,6 +1,6 @@
 # Spec: Servidor MCP `tepochcalli-rag` (capa de comunicación)
 
-* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto)
+* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Proposed) — ruta de config y fin del default** (§Enmienda 2026-12-01)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -309,3 +309,45 @@ Diseño determinista en el server (no depende del modelo):
 * MCP Python SDK — <https://github.com/modelcontextprotocol/python-sdk>
 * OpenCode V2 MCP servers — <https://opencode.ai/v2/docs/mcp-servers/>
 * ADR-005; ADR-007 (`rag_status` + dialecto `E_*`, D7.3); ADR-009 (conversor resumen-only); ADR-010 (índice multi-raíz y cita vault-relativa); ADR-011 (dieta de dependencias); specs/spec-rag-engine.md; specs/spec-markitdown.md; specs/spec-embeddings.md
+
+## Enmienda 2026-12-01 — ruta de config en el wire y fin del default (ADR-021/ADR-020)
+
+**Status: Proposed 2026-12-01** — enmienda **Proposed** (el FTR/Accepted lo concede el dueño aparte).
+Decisiones de fondo: [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) (ruta) y
+[ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) (sin modelo default). **Los siete
+contratos de tool, el dialecto `E_*`, el token budget y la frontera B′ quedan intactos**: lo único que
+cambia en el wire es **un valor de campo**, más una etiqueta de comentario.
+
+### Qué cambia respecto del texto vigente
+
+| Ancla reemplazada (esta spec) | Antes | Ahora |
+| --- | --- | --- |
+| §`rag_status` — dos ejemplos (`:118` y `:127`) | `"config": { "path": ".tepochcalli/config/tepochcalli.toml", … }` | `"config": { "path": ".tepochcalli/tepochcalli.toml", … }` — mismo tipo, mismo campo, valor nuevo (sale de `CONFIG_RELPATH.as_posix()`, así que es **por construcción** vault-relativo con `/`) |
+| §`rag_status` — comentario del primer ejemplo (`:111`) | «instalación sana (salida 1 del menú del wizard)» | «instalación sana con modelo elegido» — **no hay salida preseleccionada** (ADR-020); MiniLM es una fila del catálogo, no la instalación por omisión |
+| §Carga de configuración (`:248`) | «el server lee `.tepochcalli/config/tepochcalli.toml` en **cada llamada**»: `[embedding] provider/model/revision/device`, `[chunking] sizes` | misma regla de lectura (sin caché, por llamada) sobre la ruta nueva; la lista de claves reconocidas **gana `trust_remote_code`** ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.4) y el archivo puede llevar `api_key` **en claro** con permisos `600` |
+| §`rag_status` — bloque `embedder` (formas de `:112-116` y `:121-130`) | `mode`, `model`, `dims`, `provider` | campo **aditivo** `trust_remote_code` (booleano, `null` si no aplica): la re-entrada y el diagnóstico deben poder decir si el índice se sirve con código de tercero; sin el campo, la concesión sería invisible para el agente |
+| §Security Considerations (`:296`) | «la clave vive únicamente en `.tepochcalli/config/tepochcalli.toml` (gitignored) o `{env:VAR}`» | ruta nueva + gitignore **por fichero**; el server **nunca** loggea ni devuelve el contenido del toml (regla ya vigente: `E_API_AUTH` nombra solo el proveedor) |
+
+### Criterios de aceptación medibles
+
+* Contract test de `rag_status`: `config.path == ".tepochcalli/tepochcalli.toml"` en los dos brazos
+  (`ok` y `degraded`) y `config.valid` sigue siendo `parseo OK y problems vacío`.
+* Bloque `embedder` con el campo **aditivo** `trust_remote_code` reportado desde el toml: `true` solo si
+  el usuario lo concedió tras la advertencia ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md)
+  §4.4); ausente/`null` en los demás casos. Ninguna tool lo deduce del nombre del modelo.
+* Ninguna respuesta de ninguna tool contiene la cadena `config/tepochcalli.toml` ni el valor de
+  `api_key`; `budget.py` sin cambios (techo 1600 solo en el conversor).
+* Borrar el toml (o no haberlo nunca) produce exactamente la forma degradada ya especificada
+  (`health.state = degraded`, `reason = E_NO_EMBEDDER`, `fix_hint` de re-entrada): **ausencia de default
+  no es un error nuevo ni un código nuevo**.
+* Un `[embedding]` con `model` de 4096 dims sobre un índice de 384 → `E_MODEL_MISMATCH` igual que hoy
+  (ADR-020 no añade contrato, solo quita preselección).
+
+### Tabla de impacto (inventario anterior → destino)
+
+| ruta:línea | qué hace hoy | destino con esta enmienda |
+| --- | --- | --- |
+| `specs/spec-mcp-server.md:111,118,127,248,296` | literal de ruta y etiqueta «salida 1» | ruta nueva; comentario sin default |
+| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/server.py:72,310` | importa `CONFIG_RELPATH` y lo usa en `config_valid()` | sin cambio de código (usa la constante del flow) |
+| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/tools/rag_status.py:65,159-162` | expone `config.path` desde `CONFIG_RELPATH` | valor nuevo en el wire; `tests/integration/test_mcp_rag_status.py` y `tests/unit/test_mcp_rag_status_handler.py` actualizados |
+| `tests/e2e/verify_payload_install.py` | verifica la presencia de la config instalada | ruta nueva |
