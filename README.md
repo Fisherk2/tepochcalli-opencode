@@ -211,7 +211,7 @@ Alongside them, **164 subagents** ship in the payload (**169 agent files** total
 
 ## Install / Update / Uninstall
 
-**Tepochcalli** is a Rust CLI that materializes the Obsidian workspace into a target vault atomically.
+**Tepochcalli** is a Rust CLI that materializes the Obsidian workspace into a target vault atomically. Its wizard prompts in console with sequential blocks (`dialoguer` + `indicatif`; [ADR-019](docs/adr/adr-019-asistente-cli-consola.md), Proposed 2026-12-01, replaces the full-screen `ratatui` TUI shipped 2026-11-19); Ctrl+C is the only interactive cancel trigger — during a prompt it exits **41**, during a write/download phase it runs the non-cancelable rollback.
 
 ### Quick install
 
@@ -237,7 +237,7 @@ cargo install --path crates/tepochcalli --locked
 | `update` | Overwrite payload files, saving each replaced file as `<file>.bak` |
 | `config embedder` | Pick provider / model / device; `--confirm` required; rebuilds the index |
 | `reindex` | Full re-index; `--confirm` required |
-| `uninstall` | Remove the installer artifacts; `--confirm` required |
+| `uninstall` | Remove the installer artifacts; `--confirm` required. Canonical name will be `remove` per [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) (Proposed 2026-12-01); `uninstall`/`desinstall` become deprecated aliases expiring at stable `0.1.0` |
 
 ### Flags
 
@@ -262,7 +262,7 @@ Docs: [spec-installer-wizard](specs/spec-installer-wizard.md)
 
 ## Configuration
 
-The RAG is configured in two non-overlapping places: the **harness environment** (`opencode.json` → `mcp.servers.tepochcalli-rag.environment`) and **`tepochcalli.toml`** in `.tepochcalli/config/`.
+The RAG is configured in two non-overlapping places: the **harness environment** (`opencode.json` → `mcp.servers.tepochcalli-rag.environment`) and **`tepochcalli.toml`**, today in `.tepochcalli/config/` and moving to the `.tepochcalli/` root per [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md) (Proposed 2026-12-01: gitignored **per file**, `api_key` in clear text with `600` permissions).
 
 ### MCP environment
 
@@ -303,7 +303,7 @@ tepochcalli config embedder     # menu of 5 outputs; atomic swap with re-index
 
 > ⚠️ **Reinstalling does not erase your configuration**: The wizard's F8 phase **preserves** `environment` keys it does not manage and only imposes `TEPOCHCALLI_ROOT`, so your `INDEXER_DIR` and `TEPOCHCALLI_TOP_K` edits survive reinstalling.
 
-For `device` or `chunking`, edit `.tepochcalli/config/tepochcalli.toml` directly (chunking forces re-index; device does not).
+For `device` or `chunking`, edit `tepochcalli.toml` directly — `.tepochcalli/config/tepochcalli.toml` today, `.tepochcalli/tepochcalli.toml` under [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md) (Proposed 2026-12-01) (chunking forces re-index; device does not).
 
 | Key | Section | How it is changed |
 | --- | --- | --- |

@@ -20,6 +20,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   drift frente a [ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) §4.2/§2, sin ADR nuevo.
 - **Sin publicar**: cambio documental sobre `0.1.0-beta.6`, sin código, tag, Release ni PyPI.
 
+### Docs (especificación 2026-12-01 — sin código)
+
+- Registro de especificación, no de funciones: **ADR-019/020/021 nacen Proposed 2026-12-01**
+  (wizard CLI de consola `dialoguer 0.12` + `indicatif` con retiro de `ratatui 0.30`/`crossterm 0.29`,
+  `remove` canónico con alias `uninstall`/`desinstall` deprecados, Ctrl+C/SIGINT como único disparador
+  con rollback V-18 no cancelable; catálogo de embedders **sin default** con guarda `custom_code` y
+  `dry_run` sobre `huggingface_hub` 1.33.0; config en `.tepochcalli/tepochcalli.toml` con `api_key`
+  en claro, `600` y gitignore por fichero) y las enmiendas correspondientes a `spec-installer-wizard`,
+  `spec-embeddings`, `spec-mcp-server` y `spec-vault-structure` quedan **Proposed** — ningún código
+  nuevo viaja en este lote.
+- **Journey destino v2**: `docs/APPFLOW.md` con la tabla V↔F y las 18 pantallas V-01…V-18; requisitos
+  US-V01…US-V18 y grafo de transiciones en `docs/backlog/wizard-cli-flujo-consola.md`; split del
+  BACKLOG (972 líneas → índice + 6 ficheros en `docs/backlog/`) con decisiones D-011/D-012/D-013.
+- **Documentación de estado corriente alineada**: `docs/ARCHITECTURE.md`, `docs/PRD.md`, `docs/TRD.md`,
+  `docs/TECH_DEBT.md` (TD-61 reetiquetado; altas TD-74–77), `CONTRIBUTING.md` y `README.md` dejan de
+  presentar la TUI como interfaz vigente y consignan el canal real: **`0.1.0b6` publicado a PyPI el
+  2026-12-01 sin tag ni GitHub Release** (rueda manylinux de 6.180.208 B con el payload embebido).
+
 ## [0.1.0-beta.6] - 2026-11-30
 
 <!-- markdownlint-disable-next-line MD024 -->
