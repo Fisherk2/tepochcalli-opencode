@@ -84,7 +84,7 @@ Solo se asignan subagentes **verificados existentes** en `agents/*.md` (180 suba
 | --- | --- | --- | --- | --- | --- | --- |
 | **C0** | Gate FTR de ADR-019/020/021 + 5 enmiendas | `docs-writer` → `git-workflow-master` (sec.) | `documentation-and-adrs`, `git-workflow-and-versioning` | `read`, `grep`, `shell`, `edit` | 3 ADR; `specs/spec-{installer-wizard,embeddings,vault-structure,mcp-server,payload-permissions}.md`; `docs/BACKLOG.md` §8; `docs/backlog/decisiones.md`; `docs/adr/adr-template.md` | ADR Accepted no se re-edita; commit ≤72 + trailer; prosa ES |
 | **C1** | S1 — Menú V-01…V-05/V-17 en consola | `rust-engineer` → `test-engineer` → `code-reviewer` (sec.) | `rust-best-practices`, `test-driven-development`, `doubt-driven-development`, `domain-cli` | `read`, `grep`, `shell` (`script(1)` para PTY), `edit`/`write`; MCP `context7` (`dialoguer 0.12`), `codebase-memory-mcp` (call sites) | ADR-019 §4.1/§4.4; `docs/backlog/wizard-cli-flujo-consola.md` US-V01…V05/V17; `docs/backlog/wizard-cli-instantanea-dueno-2026-12-01.md` V-01…V-05/V-17; `docs/APPFLOW.md` §Journey destino v2; `crates/tepochcalli/src/{ports,adapters}/ui.rs`, `cli/home.rs` | Seam `Ui` intacto; sin ANSI cuando `!IsTerminal`; sin `wait_key` |
-| **C2** | S2 — El crate olvida teclas y pantalla | `rust-engineer` (gate RED→GREEN) → `rust-refactoring-specialist` (borrado) → `test-engineer` → `code-reviewer` (sec.) | `rust-best-practices`, `clean-ddd-hexagonal`, `refactoring-patterns`, `solid`, `test-driven-development` | `read`, `grep`, `shell` (`just rust-test-filter architecture`, grep de `ratatui` y `crossterm`), `edit`/`write`; MCP `codebase-memory-mcp` | ADR-019 §4.2/§4.3 + §Impacto verificado; `crates/tepochcalli/tests/int_architecture.rs:186–192` (`FORBIDDEN`); `docs/adr/adr-019` §4.4 fila 2 | Gate arquitectónico **antes** de borrar; dominio sin I/O; <500 líneas |
+| **C2** | S2 — El crate olvida teclas y pantalla | `rust-engineer` (gate RED→GREEN) → `rust-refactoring-specialist` (borrado) → `test-engineer` → `code-reviewer` (sec.) | `rust-best-practices`, `clean-ddd-hexagonal`, `refactoring-patterns`, `solid`, `test-driven-development` | `read`, `grep`, `shell` (`just rust-test-filter application_has_no_infra_imports`, grep de `ratatui` y `crossterm`), `edit`/`write`; MCP `codebase-memory-mcp` | ADR-019 §4.2/§4.3 + §Impacto verificado; `crates/tepochcalli/tests/int_architecture.rs:186–192` (`FORBIDDEN`); `docs/adr/adr-019` §4.4 fila 2 | Gate arquitectónico **antes** de borrar; dominio sin I/O; <500 líneas |
 | **C3** | S3 — Progreso con `indicatif` | `rust-engineer` → `test-engineer` → `code-reviewer` (sec.) | `rust-best-practices`, `test-driven-development`, `doubt-driven-development` | `read`, `grep`, `shell`, `edit`; MCP `context7` (`indicatif`: `ProgressBar`, `ProgressStyle`, `is_hidden`) | ADR-019 §4.4 fila 3; `ports/ui.rs:321–362` (`ProgressSpec` intacto); `docs/adr/adr-019` §Impacto | `Cargo.toml` + `Cargo.lock` en el **mismo** commit; ETA solo con total real |
 | **C4** | S4 — Ctrl+C por alcance | `rust-engineer` → `test-engineer` → `chaos-engineer` (demo PTY) → `code-reviewer` (sec.) | `rust-best-practices`, `doubt-driven-development`, `test-driven-development`, `observability-and-instrumentation` | `read`, `grep`, `shell` (`kill -INT`, `ps`, `just rust-test-nonet`), `edit`; MCP `codebase-memory-mcp` | ADR-019 §4.4 fila 4; `adapters/std_proc.rs:29–58,103,124–131` (intacto); `domain/error.rs:89–111` (intacto); US-V18 | Salidas 10–46 intactas; V-18 no cancelable; rollback ≤15 s **medido** |
 | **C4.5** | Cierre de las preguntas abiertas que alimentan S5 | `rust-engineer` → `python-pro` → `docs-writer` → `code-reviewer` (sec.) | `codebase-design`, `documentation-and-adrs`, `doubt-driven-development` | `read`, `grep`, `shell`, `edit` | ADR-020 §Preguntas abiertas 2 y 3; ADR-021 §Preguntas abiertas 1; `docs/backlog/decisiones.md` D-012; `crates/tepochcalli/src/application/embedder_config.rs`; `flow/tepochcalli_flow/config.py` | Decisión con evidencia o con honestidad de límites; sin descarga de 2,48 GB |
@@ -179,7 +179,9 @@ disco.
 
 * T1 — **PRIMERO**: extender `FORBIDDEN` de `tests/int_architecture.rs:186–192`
   (`application_has_no_infra_imports`) con `use ratatui`, `use crossterm`, `use dialoguer`,
-  `use indicatif`, `use crate::ui_ratatui`, `use crate::ui_selection`. Evidencia RED→GREEN obligatoria:
+  `use indicatif`, y las rutas reales `use crate::adapters::ui_ratatui` / `ui_selection` (el plan
+  original citaba `crate::ui_*`, que no coincide con `adapters/mod.rs:13-14`). Evidencia RED→GREEN
+  obligatoria:
   un import plantado pone el test rojo; retirado, verde.
 * T2 — después, borrar `adapters/ui_ratatui.rs` (493 líneas) y `adapters/ui_selection.rs` (405),
   **reubicando `choose(spec, index)`** en `domain/menu.rs` y actualizando los 2 call sites
@@ -194,7 +196,8 @@ disco.
 **Criterios de aceptación.** `grep -rn 'ratatui\|crossterm' crates/tepochcalli/src` **vacío**; el gate
 atrapa cualquier import reintroducido; `just rust-ci` verde tras el borrado.
 
-**Verificación.** `just rust-test-filter architecture` · `just rust-ci` · grep de `ratatui|crossterm`
+**Verificación.** `just rust-test-filter application_has_no_infra_imports` (el filtro `architecture`
+no selecciona ningún test: 0 ejecutados) · `just rust-ci` · grep de `ratatui|crossterm`
 vacío fuera de `Cargo.toml`.
 
 **Retira.** 898 líneas del dueño-costoso del TTY y congela la frontera bajo gate.

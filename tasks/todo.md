@@ -33,30 +33,39 @@
 
 ## C2 — S2 · El crate olvida teclas y pantalla
 
-- [ ] T1 **PRIMERO**: extender `FORBIDDEN` de `tests/int_architecture.rs:186–192` con `use ratatui`, `use crossterm`, `use dialoguer`, `use indicatif`, `use crate::ui_ratatui`, `use crate::ui_selection`
-- [ ] T1.1 Evidencia RED→GREEN: import plantado ⇒ test rojo; retirado ⇒ verde (anotar en la entrega)
+- [x] T1 **PRIMERO**: extender `FORBIDDEN` de `tests/int_architecture.rs:186–192` con `use ratatui`, `use crossterm`, `use dialoguer`, `use indicatif` y las rutas reales `use crate::adapters::ui_ratatui` / `ui_selection` (no `crate::ui_*`, como decía el plan)
+- [x] T1.1 Evidencia RED→GREEN: import `use ratatui::style::Color` plantado ⇒ `application_has_no_infra_imports` FAILED (exit 101); retirado ⇒ ok. `just rust-test-filter architecture` ejecuta **0 tests**: usar el nombre real del test o `just rust-ci`
 - [ ] T2 **DESPUÉS**: borrar `adapters/ui_ratatui.rs` (493) y `adapters/ui_selection.rs` (405)
 - [ ] T2.1 Reubicar `choose(spec, index)` (puro) en `domain/menu.rs` y actualizar los 2 call sites `adapters/ui.rs:178` y `:342`
 - [ ] T3 `ports/ui.rs:106–316` sin `DialogKey`/`Dialog`/`DialogOutcome`/`DialogHandle`/`ACTIVE_DIALOG`; `ACTIVE_PROGRESS:80–100` reducido a contador de etapas (`maintenance.rs:302` lo llama)
 - [ ] T4 Desencajar `crossterm` de `cli/install.rs` e `install_phases.rs`
 - [ ] T5 `int_ui_layout` (6) fuera · `int_failure_frame_contract` (4) reescrito a «panel = texto impreso con la causa real»
 - [ ] Aceptación: `grep -rn 'ratatui\|crossterm' crates/tepochcalli/src` vacío; el gate atrapa reintroducciones
-- [ ] Verificación: `just rust-test-filter architecture` · `just rust-ci` · grep vacío
+- [ ] Verificación: `just rust-test-filter application_has_no_infra_imports` (el de `architecture` es vacuo) · `just rust-ci` · grep vacío
 - [ ] Umbral: `ports/ui.rs` y `adapters/ui.rs` cada uno <500 líneas al cerrar
 - [ ] `Deja`: `Cargo.toml:21,23` siguen declaradas (borrado en S7)
+
+**Riesgo diagnosticado (debugger, 2026-12-01):** un `just rust-ci` falló una vez en
+`int_phase_f8_mcp_merge` (18+/1−, 149,39 s) y salió verde en 5 reintentos. Causa probable: el test
+`f8_real_venv_loopback_ok_then_degraded` depende de la caché FUSE y tiene un probe con timeout de
+120 s frente a imports en frío de ~250 s medidos en `docs/diagnosis/fix05-…`. **C2 inocente**: ni ese
+test ni `phase8.rs`/`flow_cli.rs` están en el diff. Deuda pendiente (fuera de C2): usar
+`just rust-test-filter f8_real_venv_loopback` como repro real, distinguir `Timeout` de `PhaseFailed`
+y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en la corrida final.
 
 ## C3 — S3 · Progreso con `indicatif`
 
 - [ ] T1 `indicatif` en `Cargo.toml` + `Cargo.lock` en el **mismo** commit (versión fijada con la doc vigente vía `context7`, no de memoria)
 - [ ] T2 `run_stages`/`run_cancellable` sobre `ProgressSpec` (`ports/ui.rs:321–362` **intacto**)
 - [ ] T3 Cero secuencias ANSI cuando `!IsTerminal`
-- [ ] T4 `int_ui_progress` (7) · `int_progress_spec` (6) · `e2e_progress_no_tty` (1) reescritos
+- [ ] T4 **Seguimiento obligatorio de C2** (revisor): C2 dejó solo 2+2 tests y borró `e2e_progress_no_tty`. Reintroducir sobre la barra `indicatif` las invariantes que sobreviven al borrado: tope de `Progress::done()`, monotonía, `ETA —` sin total declarado, «sin porcentaje inventado» y cero ANSI sin TTY — no solo «work corre en línea». Recuento S3 fijado en 14 tests
 - [ ] Aceptación: con TTY barra de hitos crecientes y ETA solo con total real; sin TTY las mismas líneas planas; nunca un porcentaje inventado
 - [ ] Verificación: `just rust-test-filter progress` · `just rust-ci`
 
 ## C4 — S4 · Ctrl+C por alcance
 
 - [ ] RED: `cancel_en_prompt_sale_41_sin_rollback` y `rollback_ignora_esc_y_segundo_sigint`
+- [ ] **Seguimiento de C2 (revisor):** reescribir los docblocks muertos de `ports/ui.rs:40-41,75-79,125-128` («watcher de la UI», «pantalla activa», «botón Cancelar») — ADR-019 fija SIGINT como único disparador; y decidir si se reimprime en stderr el aviso `CANCEL_NOTICE` («no cierres la terminal») que se perdió con `ui_ratatui.rs` (ADR-019 §4.6 acepta la pérdida de región, no del aviso)
 - [ ] T1 Separar los dos alcances del SIGINT en el wiring (composition root)
 - [ ] T2 `int_cancel_compartido` (8) · `int_cancel_scopes` (6) · `int_gate_cancel` (2) reescritos
 - [ ] Intocables verificados: `adapters/std_proc.rs:29–58`, `:103`, `:124–131` y `domain/error.rs:89–111` sin cambios; `libc`/`signal-hook` siguen en el lock
