@@ -105,9 +105,9 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 
 ## C5.6 — Ejemplo recomendado en el prompt V-11 (orden del dueño 2026-12-02)
 
-- [ ] Sustituir el ejemplo `mistralai/Mistral-Multimodal-Embed-1B` por `ibm-granite/granite-embedding-311m-multilingual-r2` como **texto del prompt** en `application/embedder_menu.rs:244` y `application/swap.rs:399` (hoy solo dicen `HuggingFace model id`, sin ejemplo)
-- [ ] Sin preselección, sin fila nueva en `presets.toml`, sin descarga; el usuario sigue escribiendo el ID y decide `test-embed`
-- [ ] Actualizar asertos de tests que comparen el prompt literal; verificar con `just rust-ci` (el filtro `embedder_menu` ejecuta 0 tests)
+- [x] Sugerencia `ibm-granite/granite-embedding-311m-multilingual-r2` como **texto del prompt** en `application/embedder_menu.rs` y `application/swap.rs` (antes solo `HuggingFace model id`, sin ejemplo)
+- [x] Sin preselección, sin fila nueva en `presets.toml`, sin descarga; el usuario sigue escribiendo el ID y decide `test-embed`
+- [x] Ningún test comparaba el prompt literal; verificado con `just rust-ci` exit 0 (el filtro `embedder_menu` ejecuta 0 tests) y `just md-lint` 0 issues
 - [ ] Documentación ya alineada: `wizard-cli-flujo-consola.md` US-V11, `WORKFLOW.md` §S5 T5, `tasks/plan.md`, ADR-020 §Enmienda 2026-12-02. R-020/TD-76 siguen como registro histórico. **El dueño editó él mismo la instantánea V-11** el 2026-12-02: esa línea ya no es byte-idéntica a la original y debe conservarse así; yo la revertí por error y la devolví
 
 ## C5 — S5 · Embedder sin preselección y `revision` por SHA
