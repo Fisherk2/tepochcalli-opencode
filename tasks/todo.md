@@ -67,14 +67,19 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 
 ## C4 — S4 · Ctrl+C por alcance
 
-- [ ] RED: `cancel_en_prompt_sale_41_sin_rollback` y `rollback_ignora_esc_y_segundo_sigint`
-- [ ] **Seguimiento de C2 (revisor):** reescribir los docblocks muertos de `ports/ui.rs:40-41,75-79,125-128` («watcher de la UI», «pantalla activa», «botón Cancelar») — ADR-019 fija SIGINT como único disparador; y decidir si se reimprime en stderr el aviso `CANCEL_NOTICE` («no cierres la terminal») que se perdió con `ui_ratatui.rs` (ADR-019 §4.6 acepta la pérdida de región, no del aviso)
-- [ ] T1 Separar los dos alcances del SIGINT en el wiring (composition root)
-- [ ] T2 `int_cancel_compartido` (8) · `int_cancel_scopes` (6) · `int_gate_cancel` (2) reescritos
-- [ ] Intocables verificados: `adapters/std_proc.rs:29–58`, `:103`, `:124–131` y `domain/error.rs:89–111` sin cambios; `libc`/`signal-hook` siguen en el lock
-- [ ] Aceptación: rollback **≤15 s medido** (referencia: mediana beta.5 = 15,0 s); V-18 inmune a Esc y a un segundo SIGINT
-- [ ] Verificación: `just rust-test-filter cancel` · `just rust-test-filter gate_cancel` · `just rust-test-nonet` · `just rust-ci` + demo PTY con `kill -INT`
-- [ ] Demo PTY documentada en la entrega de la tajada
+- [x] RED: `cancel_en_prompt_sale_41_sin_rollback` y el inverso de `rollback_ignora_esc_y_segundo_sigint` → `rollback_permite_salida_forzada_tras_el_aviso` (evidencia `/tmp/opencode/red_{prompt,rollback}.log`)
+- [x] **Seguimiento de C2 (revisor):** docblocks de `ports/ui.rs` reescritos sin watcher/botón Cancel; aviso «no cierres la terminal durante la compensación» reimpreso en stderr antes de `rollback_install`
+- [x] T1 Tres alcances en `cli/install.rs`: prompt (guard propio, 41), fase (token compartido + `kill_group`) y V-18 (`allow_forced_exit` con `register_conditional_shutdown`, porque `drop(SigintGuard)` no restaura el handler)
+- [x] **Decisión del dueño 2026-12-02 (V-05):** única confirmación en `cli/home.rs`, alcance prompt, 41 sin rollback y vault byte-idéntico; `home.rs` necesitó su propio `SigintGuard` (sin él la PTY daba 130). La selección de embedder en `run_stages` es V-10/V-11; docblocks corregidos
+- [x] **Decisión del dueño 2026-12-02 (V-18):** aviso antes de compensar + salida forzada permitida (`EXIT=130` demostrado, con restos reales documentados). Test de inmunidad invertido. ADR-019/US-V18 se enmiendan en C4.5
+- [x] T2 `int_cancel_compartido` (**5 reales**, el plan decía 8) · `int_cancel_scopes` (**7**, el plan decía 6) · `int_gate_cancel` (2) · `int_rollback_cause` (2) reescritos → S4 = **16 tests**, el total del plan se mantiene
+- [x] Intocables verificados: `adapters/std_proc.rs`, `domain/error.rs` y `Cargo.toml` sin diff; salidas 10–46 intactas. `signal-hook` se usa vía `flag::register_conditional_shutdown`, sin `unsafe`
+- [x] Aceptación: rollback completado **630 ms medido** (tope 15 s, referencia beta.5 = 15,0 s) y «sin restos»; V-18 avisa y permite salida forzada, que sí puede dejar restos (decisión del dueño)
+- [x] Regresión corregida: `mark_phase_done(F1/F2)` movido tras el guard de fase; Ctrl+C tardío ya no deja marcadores para `--resume` (test RED→GREEN)
+- [x] Verificación: `just rust-test-filter cancel` · `gate_cancel` · `rust-test-nonet` · `just rust-ci` · `just rust-fmt` verdes
+- [x] Demo PTY documentada en `docs/diagnosis/c4-cancel-pty-demo.md` (103 líneas): prompt 41 + V-18 130, aviso previo, `ps` sin huérfanos
+
+**C4 cerrado:** commit `1e67ae0` (10 ficheros, 516+/240−). Riesgo aceptado: salida forzada a mitad de compensación deja marcadores/ficheros; el aviso es la única disuasión.
 
 ## C4.5 — Cierre de las preguntas abiertas que alimentan S5
 

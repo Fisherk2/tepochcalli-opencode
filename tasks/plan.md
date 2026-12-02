@@ -240,8 +240,10 @@ T2 — reescribir `int_cancel_compartido` (8), `int_cancel_scopes` (6), `int_gat
 `libc`/`signal-hook` no se tocan.
 
 **Criterios de aceptación.** Rollback **≤15 s medido** (la mediana de beta.5 fue 15,0 s — es la
-referencia, no un aserto de <5 s); V-18 inmune a Esc y a un segundo SIGINT; demo PTY documentada con
-`kill -INT`.
+referencia, no un aserto de <5 s); demo PTY documentada con `kill -INT`. **Enmienda del dueño
+2026-12-02:** V-18 ya no es inmune — imprime el aviso de que cerrar durante la compensación no es
+recomendable, pero permite salida forzada en emergencia; y V-05 (confirmación previa a ejecutar)
+no compensa nunca porque aún no se hizo nada.
 
 **Verificación.** `just rust-test-filter cancel` · `just rust-test-filter gate_cancel` ·
 `just rust-test-nonet` · `just rust-ci` + demo PTY.
