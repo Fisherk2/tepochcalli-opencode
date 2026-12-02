@@ -4,6 +4,7 @@
 //! Choosing is read-only; `Exit` returns 0 without creating or writing
 //! anything (H10). Every other action delegates to the existing command
 //! implementation with the vault already resolved, so nothing is asked twice.
+//! V-17 imprime el resumen y devuelve el control: no lee tecla al salir.
 
 use std::path::Path;
 
@@ -11,6 +12,7 @@ use tepochcalli::adapters::{HeadlessUi, TtyUi};
 use tepochcalli::application::choose_action;
 use tepochcalli::domain::{MenuAction, WizardError};
 use tepochcalli::ports::Ui;
+use tepochcalli::{UNINSTALL_SCOPES, UPDATE_SCOPES};
 
 use super::commands::{
     resolve_vault_or_report, run_config_embedder, run_uninstall_cmd, run_update_cmd,
@@ -30,7 +32,7 @@ const HOME_SPEC: FlagSpec = FlagSpec {
 /// H5 → H6..H11: resolve the vault, ask the menu, route the button.
 /// `--non-interactive` without a script is a typed `UserAborted` (never a
 /// hang); `Exit` touches nothing; any other action, whatever its outcome,
-/// closes on any key with a thank-you (H11).
+/// prints the thank-you and exits without waiting for a key (H11/V-17).
 pub(crate) fn run_home_cmd(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -59,11 +61,12 @@ pub(crate) fn run_home_cmd(
     if !tty_ok(stderr, non_interactive, "tepochcalli") {
         return WizardError::UserAborted.exit_code();
     }
+    let tty = TtyUi;
     let ui: Box<dyn Ui> = if non_interactive {
         // Sin guion no hay respuesta: el menú aborta tipado, nunca adivina.
         Box::new(HeadlessUi::new(Default::default(), Default::default()))
     } else {
-        Box::new(TtyUi)
+        Box::new(tty)
     };
     let raw = match resolve_vault_or_report(
         &*ui,
@@ -75,31 +78,6 @@ pub(crate) fn run_home_cmd(
         Err(code) => return code,
     };
     let path = Path::new(&raw);
-    let action = match choose_action(&*ui, path) {
-        Ok(action) => action,
-        Err(err) if non_interactive => {
-            return report_usage_failure(
-                &*ui,
-                "tepochcalli",
-                None,
-                "menu selection failed",
-                "un subcomando",
-                "tepochcalli install|update|uninstall|config embedder …",
-                err,
-                Some(path),
-            );
-        }
-        Err(WizardError::UserAborted) => return report_cancel(&*ui, "tepochcalli"),
-        Err(err) => {
-            return report_maintenance_failure(
-                &*ui,
-                "tepochcalli",
-                "menu selection failed",
-                err,
-                Some(path),
-            )
-        }
-    };
     let forward = Forwarded {
         vault: &raw,
         non_interactive,
@@ -107,38 +85,108 @@ pub(crate) fn run_home_cmd(
         url: payload_url.as_deref(),
         sha: payload_sha256.as_deref(),
     };
-    let code = match route(action, &forward) {
+    let mut closing = None;
+    let code = loop {
+        let action = match choose_action(&*ui, path) {
+            Ok(action) => action,
+            Err(err) if non_interactive => {
+                return report_usage_failure(
+                    &*ui,
+                    "tepochcalli",
+                    None,
+                    "menu selection failed",
+                    "un subcomando",
+                    "tepochcalli install|update|uninstall|config embedder …",
+                    err,
+                    Some(path),
+                );
+            }
+            Err(WizardError::UserAborted) => return report_cancel(&*ui, "tepochcalli"),
+            Err(err) => {
+                return report_maintenance_failure(
+                    &*ui,
+                    "tepochcalli",
+                    "menu selection failed",
+                    err,
+                    Some(path),
+                )
+            }
+        };
         // H10: `Exit` dispatches nothing.
-        None => 0,
-        Some((target, args)) => match target {
+        let Some((target, args)) = route(action, &forward) else {
+            break 0;
+        };
+        // V-05: el consentimiento se pregunta antes de despachar. Bajo
+        // `--non-interactive` no hay prompt nuevo: manda la flag de siempre.
+        if !non_interactive {
+            ui.panel("V-05 — Confirmación", &v05_summary(action, path));
+            match tty.confirm_action(&format!("¿Deseas {}?", v05_action_name(action))) {
+                Ok(true) => {}
+                Ok(false) => continue, // «No» vuelve al menú sin tocar nada.
+                Err(_) => return report_cancel(&*ui, "tepochcalli"),
+            }
+        }
+        closing = Some(action);
+        break match target {
             Target::Install => run_install(args, stdout, stderr),
             Target::Update => run_update_cmd(args, stdout, stderr),
-            // The menu click is the consent; the swap still shows its own warning
-            // panel and option summary before touching anything.
+            // El swap muestra además su propio panel de aviso y resumen.
             Target::ConfigEmbedder => run_config_embedder(args, stdout, stderr),
-            Target::Uninstall => run_uninstall_cmd(args, stdout, stderr),
-        },
+            Target::Remove => run_uninstall_cmd(args, stdout, stderr),
+        };
     };
-    // H11: el resumen se escribe siempre, pero solo un cierre con éxito espera
-    // una tecla: en fallo/cancelación el proceso termina y no atrapa al usuario.
-    if write_farewell(action, stdout) && code == 0 {
-        ui.wait_key();
+    // V-17: la despedida se imprime y el proceso termina; ninguna tecla de cierre.
+    if let Some(action) = closing {
+        write_farewell(action, stdout);
     }
     code
 }
 
-/// H11: the thank-you closes every action but `Exit`, which leaves without a
-/// word (H10). Returns whether it was written; the caller waits for a key
-/// only when the action also succeeded.
-fn write_farewell(action: MenuAction, stdout: &mut dyn std::io::Write) -> bool {
-    if action == MenuAction::Exit {
-        return false;
+/// V-05: resumen y lista de rutas afectadas antes de pedir consentimiento.
+fn v05_summary(action: MenuAction, vault: &Path) -> String {
+    let (summary, scopes): (&str, &[&str]) = match action {
+        MenuAction::Install => ("Instalar el payload y el runtime", &UPDATE_SCOPES),
+        MenuAction::Update => ("Reemplazar el payload y el runtime", &UPDATE_SCOPES),
+        MenuAction::ChangeEmbedder => (
+            "Reescribir el embedder y reconstruir el índice",
+            &[
+                ".tepochcalli/tepochcalli.toml",
+                ".tepochcalli/models/",
+                ".tepochcalli/db/",
+            ],
+        ),
+        MenuAction::Desinstall => ("Eliminar el harness y el runtime", &UNINSTALL_SCOPES),
+        MenuAction::Exit => ("Salir sin cambios", &[]),
+    };
+    let files: String = scopes
+        .iter()
+        .map(|scope| format!("  - {scope}\n"))
+        .collect();
+    format!(
+        "Resumen: {summary}\nFicheros y directorios que se tocarán:\n{files}\
+         ⚠️ Realiza backup de tu vault en caso de corrupción de ficheros\nVault: {}",
+        vault.display()
+    )
+}
+
+/// V-05: nombre de la acción en la pregunta «¿Deseas …?».
+fn v05_action_name(action: MenuAction) -> &'static str {
+    match action {
+        MenuAction::Install => "instalar Tepochcalli",
+        MenuAction::Update => "actualizar Tepochcalli",
+        MenuAction::ChangeEmbedder => "cambiar el embedder",
+        MenuAction::Desinstall => "desinstalar Tepochcalli",
+        MenuAction::Exit => "salir",
     }
-    let _ = writeln!(
-        stdout,
-        "Gracias por usar Tepochcalli. Pulsa cualquier tecla para salir."
-    );
-    true
+}
+
+/// H11/V-17: imprime la despedida siempre salvo `Exit` (H10) y termina sin
+/// esperar tecla.
+fn write_farewell(action: MenuAction, stdout: &mut dyn std::io::Write) {
+    if action == MenuAction::Exit {
+        return;
+    }
+    let _ = writeln!(stdout, "Gracias por usar Tepochcalli.");
 }
 
 /// The subcommand a menu button routes to (H6..H9). `Exit` has none (H10).
@@ -147,7 +195,7 @@ enum Target {
     Install,
     Update,
     ConfigEmbedder,
-    Uninstall,
+    Remove,
 }
 
 /// The dispatch glue: a chosen button becomes the subcommand it runs plus the
@@ -159,7 +207,7 @@ fn route<'a>(action: MenuAction, forward: &'a Forwarded<'_>) -> Option<(Target, 
         MenuAction::Install => Some((Target::Install, forward.payload_args())),
         MenuAction::Update => Some((Target::Update, forward.payload_args())),
         MenuAction::ChangeEmbedder => Some((Target::ConfigEmbedder, forward.confirm_args())),
-        MenuAction::Desinstall => Some((Target::Uninstall, forward.confirm_args())),
+        MenuAction::Desinstall => Some((Target::Remove, forward.confirm_args())),
     }
 }
 
@@ -209,8 +257,6 @@ impl Forwarded<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::IsTerminal;
-
     use super::*;
 
     fn forwarded(non_interactive: bool) -> Forwarded<'static> {
@@ -257,7 +303,7 @@ mod tests {
         let forward = forwarded(false);
         for (action, target) in [
             (MenuAction::ChangeEmbedder, Target::ConfigEmbedder),
-            (MenuAction::Desinstall, Target::Uninstall),
+            (MenuAction::Desinstall, Target::Remove),
         ] {
             let (routed, args) = route(action, &forward).expect("the menu click dispatches");
             assert_eq!(routed, target, "{action:?} must route to its subcommand");
@@ -282,7 +328,7 @@ mod tests {
         let forward = forwarded(true);
         let (routed, args) =
             route(MenuAction::Desinstall, &forward).expect("the menu click dispatches");
-        assert_eq!(routed, Target::Uninstall);
+        assert_eq!(routed, Target::Remove);
         assert_eq!(
             args,
             vec!["--vault", "/vault", "--non-interactive", "--confirm"]
@@ -300,18 +346,11 @@ mod tests {
             MenuAction::Desinstall,
         ] {
             let mut out = Vec::new();
-            assert!(
-                write_farewell(action, &mut out),
-                "{action:?} must close with the H11 thank-you"
-            );
+            write_farewell(action, &mut out);
             let text = String::from_utf8(out).expect("utf8 farewell");
             assert!(
-                text.contains("Gracias por usar Tepochcalli"),
-                "{action:?} farewell must thank the user, got: {text:?}"
-            );
-            assert!(
-                text.contains("Pulsa cualquier tecla para salir"),
-                "{action:?} farewell must mention the any-key close, got: {text:?}"
+                text.trim_end() == "Gracias por usar Tepochcalli.",
+                "{action:?} farewell debe agradecer sin pedir tecla, got: {text:?}"
             );
         }
     }
@@ -320,18 +359,7 @@ mod tests {
     fn exit_leaves_without_the_farewell() {
         // H10: leaving touches nothing — not even a goodbye line.
         let mut out = Vec::new();
-        assert!(!write_farewell(MenuAction::Exit, &mut out));
+        write_farewell(MenuAction::Exit, &mut out);
         assert!(out.is_empty(), "Exit must write nothing, got: {out:?}");
-    }
-
-    #[test]
-    fn wait_key_returns_when_there_is_no_terminal() {
-        // Smoke guard (no RED possible: the no-op is already the behaviour).
-        // Sin TTY la sonda es no-op; con TTY esperaría una tecla real y
-        // colgaría la suite, así que solo se ejercita el camino sin terminal.
-        if std::io::stdin().is_terminal() {
-            return;
-        }
-        TtyUi.wait_key();
     }
 }

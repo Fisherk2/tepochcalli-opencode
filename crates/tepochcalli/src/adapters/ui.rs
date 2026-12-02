@@ -1,6 +1,6 @@
-//! `Ui` adapters (T6/T8): [`TtyUi`] renders the H5 menu with ratatui on a
-//! real TTY and falls back to `dialoguer` otherwise; [`HeadlessUi`] answers
-//! from a script for `--non-interactive` (CI/pipes).
+//! `Ui` adapters (T6/T8): [`TtyUi`] renders the H5 menu with `dialoguer` in
+//! natural scroll; [`HeadlessUi`] answers from a script for
+//! `--non-interactive` (CI/pipes).
 //!
 //! Both keep messages on stderr; the panel uses color only on a terminal.
 
@@ -25,8 +25,7 @@ fn owned_dialog() -> Option<Arc<DialogHandle>> {
     }
 }
 
-/// Interactive dialogue: full-screen ratatui menu on a TTY, `dialoguer`
-/// line-based fallback when there is none.
+/// Interactive dialogue: `dialoguer` line-based menu, no alternate screen.
 ///
 /// Every prompt failure (no TTY, EOF, Esc, Ctrl-C) is
 /// [`WizardError::UserAborted`]: without a terminal the caller must use
@@ -119,23 +118,12 @@ impl Ui for TtyUi {
     }
 
     fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
-        // Pantalla completa solo con un TTY real; sin él, el mismo contenido
-        // en line-based. `ratatui::init` no devuelve error (entra en pánico):
-        // no hay init fallido que capturar, solo el aborto tipado del bucle.
-        if std::io::stdout().is_terminal() && std::io::stdin().is_terminal() {
-            return super::ui_ratatui::run_menu(view);
-        }
         self.line_menu(view)
     }
 
     fn run_cancellable(&self, title: &str, cancel: &CancelToken, work: &mut dyn FnMut()) {
-        // Pantalla completa solo con un TTY real (misma guarda que `menu`):
-        // sin él no hay a quién preguntar y `work` corre en línea.
-        if std::io::stdout().is_terminal() && std::io::stdin().is_terminal() {
-            super::ui_ratatui::run_progress(title, cancel, work);
-        } else {
-            work();
-        }
+        let _ = (title, cancel);
+        work();
     }
 
     fn run_stages(
@@ -144,21 +132,27 @@ impl Ui for TtyUi {
         cancel: &CancelToken,
         work: &mut dyn FnMut(&Progress),
     ) {
-        // Misma guarda que `menu`/`run_cancellable`: sin TTY la operación corre
-        // en línea y el default del puerto no escribe nada.
-        if std::io::stdout().is_terminal() && std::io::stdin().is_terminal() {
-            super::ui_ratatui::run_stages(spec, cancel, work);
-        } else {
-            work(&Progress::new(spec.steps));
-        }
-    }
-
-    fn wait_key(&self) {
-        super::ui_ratatui::wait_any_key();
+        let _ = cancel;
+        work(&Progress::new(spec.steps));
     }
 }
 
 impl TtyUi {
+    /// V-05: Sí/No reutilizable antes del dispatch. En dialoguer 0.12.0,
+    /// `wait_for_newline(true)` consume el Enter (nada de teclas pendientes)
+    /// y `interact_opt` devuelve `None` con Esc/q; fallo ⇒ aborto tipado.
+    pub fn confirm_action(&self, prompt: &str) -> Result<bool, WizardError> {
+        match dialoguer::Confirm::new()
+            .with_prompt(prompt)
+            .default(false)
+            .wait_for_newline(true)
+            .interact_opt()
+        {
+            Ok(Some(answer)) => Ok(answer),
+            Ok(None) | Err(_) => Err(WizardError::UserAborted),
+        }
+    }
+
     /// Fallback sin full-screen: cabecera con las versiones y el embedder,
     /// razones de los deshabilitados, luego un `Select` que ofrece solo los
     /// habilitados.
@@ -169,27 +163,32 @@ impl TtyUi {
         render_panel("Tepochcalli", plan.body.trim_end());
 
         let items: Vec<&str> = plan.labels.iter().map(String::as_str).collect();
+        // `interact_opt` (dialoguer 0.12.0) devuelve `None` con Esc/q; antes
+        // `ui_ratatui::run_menu` lo mapeaba a `MenuAction::Exit`.
         let picked = dialoguer::Select::new()
             .with_prompt("What do you want to do?")
             .items(&items)
             .default(0)
-            .interact()
+            .interact_opt()
             .map_err(|_| WizardError::UserAborted)?;
+        let Some(picked) = picked else {
+            return Ok(MenuAction::Exit);
+        };
         super::ui_ratatui::choose(view.spec, plan.enabled[picked])
     }
 }
 
-/// What the line-based fallback shows: the rows the `Select` offers (only
+/// What the line-based menu shows: the rows the `Select` offers (only
 /// enabled buttons, in spec order) plus the panel text printed before asking
 /// — the header, every disabled reason and the state notice. `None` when
 /// nothing is enabled: there is nothing to offer, so nothing is drawn.
-struct LineMenuPlan {
+pub struct LineMenuPlan {
     /// Indices into `spec.buttons`, in spec order.
-    enabled: Vec<usize>,
+    pub enabled: Vec<usize>,
     /// `icon label` per enabled button, in the same order.
-    labels: Vec<String>,
+    pub labels: Vec<String>,
     /// Header + disabled reasons + notice, as the panel prints it.
-    body: String,
+    pub body: String,
 }
 
 /// Header line shared by the full-screen menu and the line fallback.
@@ -207,7 +206,10 @@ pub fn header_line(view: &MenuView<'_>) -> String {
     )
 }
 
-fn line_menu_plan(view: &MenuView<'_>) -> Option<LineMenuPlan> {
+/// Construye el panel y las filas del `Select` sin tocar el terminal: el
+/// primer habilitado es la fila inicial (`default(0)`), sin cursor guardado.
+#[must_use]
+pub fn line_menu_plan(view: &MenuView<'_>) -> Option<LineMenuPlan> {
     let spec = view.spec;
     let enabled: Vec<usize> = spec
         .buttons

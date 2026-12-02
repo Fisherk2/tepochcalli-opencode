@@ -1,216 +1,205 @@
-//! H5 menu render (T8): the pure `render_menu` drawn into a `TestBackend`
-//! buffer — no TTY, no child process. Asserts what a user would actually see:
-//! every button, the reason of each disabled one, the uvx refresh command and
-//! the contact block.
+//! V-01…V-05 en consola: sin alternate screen, lo que el usuario ve es el
+//! panel de texto que construye `line_menu_plan` y las filas que ofrece el
+//! `Select` de `dialoguer`. Sin proceso hijo, sin backend de ratatui.
 
-mod common;
-
-use ratatui::backend::TestBackend;
-use ratatui::buffer::Buffer;
-use ratatui::style::Modifier;
-use ratatui::Terminal;
-
-use common::helpers::buffer_text;
-use tepochcalli::adapters::ui_ratatui::render_menu;
-use tepochcalli::domain::{menu_spec, InstalledState};
+use tepochcalli::adapters::ui::{line_menu_plan, LineMenuPlan};
+use tepochcalli::domain::{menu_spec, InstalledState, MenuAction, MenuButton, MenuSpec};
 use tepochcalli::ports::MenuView;
 
+const WIZARD: &str = "0.1.0";
 const VAULT: &str = "/tmp/tepochcalli-vault";
 
-fn draw(state: InstalledState, width: u16, height: u16) -> Buffer {
-    draw_view(
-        state,
-        width,
-        height,
-        "0.1.0",
-        Some("0.1.0"),
-        "local (.tepochcalli/models/)",
-    )
-}
-
-fn draw_view(
-    state: InstalledState,
-    width: u16,
-    height: u16,
-    wizard: &str,
-    installed: Option<&str>,
-    embedder: &str,
-) -> Buffer {
-    let spec = menu_spec(state);
-    let view = MenuView {
-        spec: &spec,
-        wizard,
+fn view<'a>(spec: &'a MenuSpec, installed: Option<&'a str>, embedder: &'a str) -> MenuView<'a> {
+    MenuView {
+        spec,
+        wizard: WIZARD,
         installed,
         embedder,
         vault: VAULT,
-    };
-    let mut terminal =
-        Terminal::new(TestBackend::new(width, height)).expect("in-memory test backend");
-    terminal
-        .draw(|frame| render_menu(frame, &view, 0))
-        .expect("draw into the test buffer");
-    terminal.backend().buffer().clone()
+    }
+}
+
+fn plan(state: InstalledState, installed: Option<&str>, embedder: &str) -> LineMenuPlan {
+    let spec = menu_spec(state);
+    line_menu_plan(&view(&spec, installed, embedder)).expect("siempre queda una fila habilitada")
+}
+
+fn spec(state: InstalledState) -> MenuSpec {
+    menu_spec(state)
 }
 
 #[test]
-fn header_shows_the_resolved_versions_and_embedder_never_a_placeholder() {
-    // T9: the caller resolves every fact (`home_view`); the render only
-    // paints what it is given. `None` is the single "not installed" case.
-    let up_to_date = buffer_text(&draw_view(
+fn menu_header_carries_the_resolved_versions_and_embedder_never_a_placeholder() {
+    // El caller resuelve los hechos (`home_view`); el panel solo los imprime.
+    let ready = plan(
         InstalledState::UpToDate,
-        80,
-        24,
-        "0.1.0",
-        Some("0.1.0"),
+        Some(WIZARD),
         "local (.tepochcalli/models/)",
-    ));
-    assert!(
-        up_to_date.contains(
-            "Tepochcalli 0.1.0 · instalada: 0.1.0 · embedder: local (.tepochcalli/models/)"
-        ),
-        "header must carry all three facts:\n{up_to_date}"
     );
     assert!(
-        !up_to_date.contains("directorio listo para instalar"),
-        "an installed version must not show the ready notice:\n{up_to_date}"
+        ready.body.starts_with(&format!(
+            "Tepochcalli {WIZARD} · instalada: {WIZARD} · embedder: local (.tepochcalli/models/)"
+        )),
+        "el header debe traer los tres hechos:\n{}",
+        ready.body
+    );
+    assert!(
+        !ready.body.contains("directorio listo para instalar"),
+        "con versión instalada no se anuncia el aviso de directorio listo:\n{}",
+        ready.body
     );
 
-    let absent = buffer_text(&draw_view(
-        InstalledState::NotInstalled,
-        80,
-        24,
-        "0.1.0",
-        None,
-        "sin configurar",
-    ));
+    let absent = plan(InstalledState::NotInstalled, None, "sin configurar");
     assert!(
-        absent.contains("Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar"),
-        "absent runtime is named honestly in the header, never a dash:\n{absent}"
-    );
-    assert_eq!(
-        absent.lines().next().unwrap_or_default().trim_end(),
-        "Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar",
-        "the ready notice must not be duplicated in the header:\n{absent}"
+        absent
+            .body
+            .starts_with("Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar"),
+        "sin instalación se dice `sin instalar`, nunca un guion:\n{}",
+        absent.body
     );
     assert!(
-        !absent.contains("instalada: —"),
-        "the dash is gone once the header says `sin instalar`:\n{absent}"
+        !absent.body.contains("instalada: —"),
+        "el guion no aparece en el panel:\n{}",
+        absent.body
     );
 }
 
 #[test]
-fn bottom_strip_shows_the_resolved_vault_with_a_folder_icon() {
-    // A1: the caller-resolved path reaches the render and is painted on its
-    // own row below the H5; it is not inferred from the menu state.
-    let text = buffer_text(&draw(InstalledState::NotInstalled, 80, 24));
-    assert!(
-        text.contains("📂") && text.contains(VAULT),
-        "the resolved vault must appear in the bottom strip:\n{text}"
-    );
+fn menu_select_offers_only_enabled_rows_in_spec_order() {
+    // Outdated: Update/Change Embedder/Desinstall/Exit sí; Install no.
+    let spec = spec(InstalledState::Outdated);
+    let panel = plan(InstalledState::Outdated, Some("0.0.9"), "sin configurar");
     assert_eq!(
-        text.matches(VAULT).count(),
-        1,
-        "the path is painted once, not repeated in the header:\n{text}"
+        panel.labels,
+        vec![
+            "🟢 Update",
+            "🟣 Change Embedder",
+            "🔴 Desinstall",
+            "🟠 Exit"
+        ],
+        "el Select no debe ofrecer la fila deshabilitada"
     );
-}
-
-#[test]
-fn header_paints_each_embedder_label_in_its_own_header() {
-    // H5: API key externa, modelo local y sin configurar, los tres visibles.
-    for label in [
-        "externo (API key)",
-        "local (.tepochcalli/models/)",
-        "sin configurar",
-    ] {
-        let text = buffer_text(&draw_view(
-            InstalledState::UpToDate,
-            80,
-            24,
-            "0.1.0",
-            Some("0.1.0"),
-            label,
-        ));
-        let header = text.lines().next().unwrap_or_default();
-        assert!(
-            header.contains(&format!("embedder: {label}")),
-            "header must carry `{label}`, got:\n{header}"
+    for (index, label) in panel.enabled.iter().zip(&panel.labels) {
+        let button = &spec.buttons[*index];
+        assert!(button.enabled, "solo se ofrecen filas habilitadas");
+        assert_eq!(
+            *label,
+            format!("{} {}", button.action.icon(), button.action.label())
         );
     }
 }
 
 #[test]
-fn ahead_shows_every_button_its_reason_the_uvx_command_and_contact() {
-    let text = buffer_text(&draw(InstalledState::Ahead, 80, 24));
-    for label in ["Update", "Change Embedder", "Desinstall", "Install", "Exit"] {
-        assert!(text.contains(label), "missing button {label}:\n{text}");
+fn menu_first_enabled_row_is_the_initial_selection_without_a_saved_cursor() {
+    // `line_menu` llama a `.default(0)`: la primera fila ofrecida es la
+    // selección inicial, sin cursor persistido entre ejecuciones.
+    for (state, first) in [
+        (InstalledState::NotInstalled, MenuAction::Install),
+        (InstalledState::UpToDate, MenuAction::ChangeEmbedder),
+        (InstalledState::Outdated, MenuAction::Update),
+        (InstalledState::Ahead, MenuAction::Exit),
+    ] {
+        let spec = spec(state);
+        let panel = plan(state, Some("0.1.0"), "sin configurar");
+        let expected = spec
+            .buttons
+            .iter()
+            .position(|button| button.enabled)
+            .expect("Exit siempre habilitado");
+        assert_eq!(panel.enabled.first(), Some(&expected), "{state:?}");
+        assert_eq!(
+            spec.buttons[panel.enabled[0]].action, first,
+            "la fila inicial en {state:?} debe ser {first:?}"
+        );
+        assert_eq!(panel.labels.len(), panel.enabled.len(), "{state:?}");
     }
-    assert!(
-        text.contains("versión instalada mayor que la del wizard"),
-        "Ahead must show the reason next to each disabled button:\n{text}"
-    );
-    assert!(
-        text.contains("uvx --refresh tepochcalli"),
-        "Ahead must show the exact refresh command:\n{text}"
-    );
-    assert!(text.contains("https://github.com/Fisherk2/tepochcalli-opencode"));
-    assert!(text.contains("dev@fisherk2.com"));
 }
 
 #[test]
-fn not_installed_shows_the_no_install_reason_and_the_ready_notice() {
-    let text = buffer_text(&draw(InstalledState::NotInstalled, 80, 24));
+fn menu_each_disabled_row_prints_its_reason_in_plain_text() {
+    // NotInstalled: tres filas bloqueadas, cada una con su razón visible.
+    let spec = spec(InstalledState::NotInstalled);
+    let panel = plan(InstalledState::NotInstalled, None, "sin configurar");
+    for button in spec.buttons.iter().filter(|button| !button.enabled) {
+        let reason = button
+            .reason
+            .expect("una fila deshabilitada siempre lleva razón");
+        let line = format!(
+            "{} {}: {reason}",
+            button.action.icon(),
+            button.action.label()
+        );
+        assert!(
+            panel.body.contains(&line),
+            "el panel debe imprimir `{line}` antes de preguntar:\n{}",
+            panel.body
+        );
+    }
     assert_eq!(
-        text.matches("no hay instalación aún").count(),
+        panel.body.matches("no hay instalación aún").count(),
         3,
-        "Update/Change Embedder/Desinstall each need the reason:\n{text}"
+        "Update/Change Embedder/Desinstall explican cada uno su bloqueo:\n{}",
+        panel.body
     );
-    assert!(text.contains("directorio listo para instalar"));
-    assert!(text.contains("Install"));
 }
 
 #[test]
-fn up_to_date_blocks_update_and_install_with_the_same_reason() {
-    let text = buffer_text(&draw(InstalledState::UpToDate, 80, 24));
-    assert_eq!(text.matches("versión al día").count(), 2, "{text}");
-}
-
-#[test]
-fn disabled_rows_are_dimmed_in_the_buffer() {
-    let buffer = draw(InstalledState::NotInstalled, 80, 24);
-    let area = buffer.area();
-    let mut checked = 0;
-    for y in area.top()..area.bottom() {
-        let row: String = (area.left()..area.right())
-            .filter_map(|x| buffer.cell((x, y)).and_then(|c| c.symbol().chars().next()))
-            .collect();
-        if row.contains("Update") || row.contains("Desinstall") {
-            let dim = (area.left()..area.right()).any(|x| {
-                buffer
-                    .cell((x, y))
-                    .is_some_and(|cell| cell.modifier.contains(Modifier::DIM))
-            });
-            assert!(dim, "disabled row must be attenuated: {row:?}");
-            checked += 1;
-        }
-    }
-    assert_eq!(checked, 2, "both disabled rows must be found");
-}
-
-#[test]
-fn narrow_terminal_still_shows_buttons_reason_and_contact() {
-    // 40x12: the smallest supported width must keep the actionable content.
-    let text = buffer_text(&draw(InstalledState::Ahead, 40, 12));
-    for label in ["Update", "Change Embedder", "Desinstall", "Install", "Exit"] {
-        assert!(text.contains(label), "missing {label} at 40x12:\n{text}");
-    }
+fn menu_ahead_prints_the_exact_uvx_refresh_command_from_the_notice() {
+    // El bloqueo de V-05 llega en texto: la razón y el comando de refresco.
+    let panel = plan(InstalledState::Ahead, Some("9.9.9"), "sin configurar");
     assert!(
-        text.contains("mayor que"),
-        "reason must be visible:\n{text}"
+        panel
+            .body
+            .contains("versión instalada mayor que la del wizard"),
+        "toda fila bloqueada comparte la razón:\n{}",
+        panel.body
     );
     assert!(
-        text.contains("uvx --refresh tepochcalli"),
-        "refresh command must survive the wrap:\n{text}"
+        panel.body.contains("uvx --refresh tepochcalli"),
+        "el aviso debe dar el comando exacto:\n{}",
+        panel.body
     );
-    assert!(text.contains("github.com/Fisherk2"));
-    assert!(text.contains("dev@fisherk2.com"));
+}
+
+#[test]
+fn menu_not_installed_prints_the_ready_notice_and_offers_only_install_and_exit() {
+    let panel = plan(InstalledState::NotInstalled, None, "sin configurar");
+    assert!(
+        panel.body.contains("directorio listo para instalar"),
+        "el aviso de estado llega al panel:\n{}",
+        panel.body
+    );
+    assert_eq!(
+        panel.labels,
+        vec!["🔵 Install", "🟠 Exit"],
+        "solo Install y Exit son accionables"
+    );
+}
+
+#[test]
+fn menu_up_to_date_blocks_update_and_install_with_the_same_reason() {
+    let panel = plan(InstalledState::UpToDate, Some(WIZARD), "sin configurar");
+    assert_eq!(
+        panel.body.matches("versión al día").count(),
+        2,
+        "Update e Install comparten razón:\n{}",
+        panel.body
+    );
+}
+
+#[test]
+fn menu_a_menu_with_nothing_enabled_has_no_plan() {
+    // Aborto tipado detrás de un `Select` vacío: ni panel ni pregunta.
+    let spec = MenuSpec {
+        buttons: vec![MenuButton {
+            action: MenuAction::Exit,
+            enabled: false,
+            reason: Some("nada habilitado"),
+        }],
+        notice: None,
+    };
+    assert!(
+        line_menu_plan(&view(&spec, Some(WIZARD), "sin configurar")).is_none(),
+        "sin filas habilitadas no se dibuja nada"
+    );
 }

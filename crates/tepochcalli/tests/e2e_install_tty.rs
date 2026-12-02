@@ -1,131 +1,225 @@
-//! T5 — evidencia de la ruta TTY: con un PTY real el menú entra en full-screen
-//! (`ratatui::try_init`); con pipes el binario aborta tipado y nunca dibuja.
-//! El PTY lo provee `script(1)` de util-linux — sin dependencias Rust nuevas.
-
-mod common;
+//! S1 — menú y despedida en consola bajo PTY real (`script(1)`): sin pantalla
+//! alternativa, con scroll natural y sin tecla de cierre. El PTY lo provee
+//! `script(1)` de util-linux — sin dependencias Rust nuevas.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use tepochcalli::WizardError;
 
-/// Texto de la franja inferior que el frame full-screen dibuja: la ruta resuelta.
-const SCREEN_MARKER: &str = "📂";
+/// Texto que el panel de `dialoguer` escribe en stderr antes del `Select`.
+const MENU_MARKER: &str = "== Tepochcalli ==";
+/// Texto del prompt V-05 y del panel de remove y de la despedida V-17.
+const CONFIRM_MARKER: &str = "¿Deseas ";
+const COMPLETE_MARKER: &str = "Desinstall completo";
+const FAREWELL_MARKER: &str = "Gracias por usar Tepochcalli";
 
-/// Corre el menú bajo `script(1)`: la tecla de salida se envía cuando el frame
-/// aparece, no tras un sleep. Sin frame, se mata el hijo y falla — nunca queda
-/// un proceso huérfano esperando una tecla.
-fn run_menu_in_pty(vault: &Path) -> (Option<i32>, String) {
-    run_menu_in_pty_with_cols(vault, 80)
+/// Mata primero al wizard (PID anotado por el propio `sh -c`) y después a
+/// `script(1)`: un timeout no debe dejar un proceso esperando tecla huérfano.
+fn kill_pty_tree(child: &mut Child, pidfile: &Path) {
+    if let Ok(pid) = std::fs::read_to_string(pidfile) {
+        let _ = Command::new("kill").args(["-9", pid.trim()]).status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
-/// Igual que `run_menu_in_pty`, con ancho configurable: el header con
-/// `embedder: local (.tepochcalli/models/)` no cabe en 80 columnas.
-fn run_menu_in_pty_with_cols(vault: &Path, cols: u16) -> (Option<i32>, String) {
-    let setup = format!("stty rows 24 cols {cols}; exec \"$T5_BIN\" --vault \"$T5_VAULT\"");
-    let mut child = Command::new("script")
-        .args(["-qec", &setup, "/dev/null"])
-        .env("T5_BIN", env!("CARGO_BIN_EXE_tepochcalli"))
-        .env("T5_VAULT", vault)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn script(1) PTY");
+/// Copia byte-a-byte del vault (rutas relativas + contenido) para probar que
+/// Esc y el «No» de V-05 no escriben nada.
+fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, Vec<u8>)>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("leer directorio")
+            .filter_map(Result::ok)
+            .collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rel = format!("{prefix}{name}");
+            let kind = entry.file_type().expect("tipo de fichero");
+            if kind.is_dir() {
+                walk(&entry.path(), &format!("{rel}/"), out);
+            } else if kind.is_file() {
+                out.push((rel, std::fs::read(entry.path()).expect("leer fichero")));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, "", &mut out);
+    out
+}
 
-    let mut stdout = child.stdout.take().expect("stdout pipe");
-    let (tx, rx) = mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let mut buf = [0u8; 4096];
-        let mut announced = false;
-        loop {
-            match stdout.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    bytes.extend_from_slice(&buf[..n]);
-                    if !announced && String::from_utf8_lossy(&bytes).contains(SCREEN_MARKER) {
-                        announced = true;
-                        let _ = tx.send(bytes.clone());
+/// Una sesión PTY con marcadores observados mientras el proceso corre: si un
+/// marcador o la salida no llegan, se mata al hijo antes de fallar.
+struct PtySession {
+    child: Child,
+    pidfile: PathBuf,
+    stdin: ChildStdin,
+    markers: Receiver<usize>,
+    reader: Option<JoinHandle<Vec<u8>>>,
+}
+
+impl PtySession {
+    fn spawn(vault: &Path, cols: u16, extra: &str, wanted: &'static [&'static str]) -> Self {
+        let setup = format!(
+            "stty rows 24 cols {cols}; echo $$ > \"$T5_PID\"; \
+             exec \"$T5_BIN\" --vault \"$T5_VAULT\"{extra}"
+        );
+        // El PID se anota FUERA del vault: el test compara el vault byte-a-byte.
+        let name = vault
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let pidfile = vault.with_file_name(format!("{name}.wizard.pid"));
+        let mut child = Command::new("script")
+            .args(["-qec", &setup, "/dev/null"])
+            .env("T5_BIN", env!("CARGO_BIN_EXE_tepochcalli"))
+            .env("T5_VAULT", vault)
+            .env("T5_PID", &pidfile)
+            .env("NO_PROXY", "*")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn script(1) PTY");
+        let mut stdout = child.stdout.take().expect("stdout pipe");
+        let stdin = child.stdin.take().expect("stdin pipe");
+        let (tx, rx) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let mut buf = [0u8; 4096];
+            let mut seen = 0;
+            let mut searched = 0;
+            loop {
+                match stdout.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        bytes.extend_from_slice(&buf[..n]);
+                        // Un mismo marcador puede repetirse: «No» vuelve al menú.
+                        while seen < wanted.len() {
+                            let tail = String::from_utf8_lossy(&bytes[searched..]);
+                            let Some(pos) = tail.find(wanted[seen]) else {
+                                break;
+                            };
+                            searched += pos + wanted[seen].len();
+                            let _ = tx.send(seen);
+                            seen += 1;
+                        }
                     }
                 }
             }
+            bytes
+        });
+        Self {
+            child,
+            pidfile,
+            stdin,
+            markers: rx,
+            reader: Some(reader),
         }
-        bytes
-    });
-
-    let mut stdin = child.stdin.take().expect("stdin pipe");
-    let rendered = rx.recv_timeout(Duration::from_secs(15)).is_ok();
-    if rendered {
-        let _ = stdin.write_all(b"q");
     }
-    drop(stdin);
 
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        match child.try_wait().expect("poll script") {
-            Some(status) => break status.code(),
-            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-            None => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("script(1) no terminó tras la tecla de salida");
-            }
+    fn wait_marker(&mut self, index: usize) {
+        match self.markers.recv_timeout(Duration::from_secs(15)) {
+            Ok(got) if got == index => {}
+            other => self.abort(&format!("marcador {index} no apareció ({other:?})")),
         }
-    };
-    let bytes = reader.join().expect("reader thread");
-    (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn send(&mut self, keys: &[u8]) {
+        let _ = self.stdin.write_all(keys);
+        let _ = self.stdin.flush();
+    }
+
+    fn abort(&mut self, why: &str) -> ! {
+        kill_pty_tree(&mut self.child, &self.pidfile);
+        let bytes = self
+            .reader
+            .take()
+            .expect("reader thread")
+            .join()
+            .expect("join");
+        panic!("{why}; salida: {}", String::from_utf8_lossy(&bytes))
+    }
+
+    /// Espera la salida SIN enviar más teclas; si no llega, mata al hijo.
+    fn finish(mut self) -> (Option<i32>, String) {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let status = loop {
+            match self.child.try_wait().expect("poll script") {
+                Some(status) => break status.code(),
+                None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+                None => self.abort("el wizard sigue vivo tras la despedida"),
+            }
+        };
+        let bytes = self
+            .reader
+            .take()
+            .expect("reader thread")
+            .join()
+            .expect("join");
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
 }
 
 #[test]
-fn tty_menu_renders_full_screen_under_a_real_pty() {
+fn e2e_install_tty_menu_consola_muestra_filas_y_razones_y_navega_con_flecha() {
     let vault = tempfile::tempdir().expect("vault fixture");
-    let (status, output) = run_menu_in_pty(vault.path());
+    let mut pty = PtySession::spawn(vault.path(), 80, "", &[MENU_MARKER]);
+    pty.wait_marker(0);
+    pty.send(b"\x1b[B\r"); // ↓ + Enter: segunda fila ofrecida (`Exit`).
+    let (status, output) = pty.finish();
 
     assert!(
-        output.contains(SCREEN_MARKER)
-            && output.contains(vault.path().to_str().expect("utf8 vault")),
-        "el frame full-screen debe dibujar la ruta resuelta con 📂; salida: {output:?}"
+        !output.contains("\u{1b}[?1049h"),
+        "sin alternate screen: {output:?}"
     );
     assert!(
-        output.contains("\u{1b}[?1049h"),
-        "ratatui debe entrar en alternate screen (try_init); salida: {output:?}"
+        output.contains("What do you want to do?"),
+        "el `Select` de dialoguer debe preguntar en consola: {output:?}"
+    );
+    assert!(
+        output.contains("no hay instalación aún")
+            && output.contains("directorio listo para instalar"),
+        "las razones de V-05 y el aviso van en texto plano: {output:?}"
     );
     assert!(
         output.contains("Install") && output.contains("Exit"),
-        "el menú H5 debe ofrecer Install y Exit; salida: {output:?}"
+        "el menú debe ofrecer Install y Exit: {output:?}"
     );
-    assert!(
-        !output.contains("no TTY detected"),
-        "la ruta PTY no debe caer en el fallback; salida: {output:?}"
-    );
-    assert_eq!(status, Some(0), "salir con `q` debe cerrar limpio");
+    assert_eq!(status, Some(0), "elegir Exit debe cerrar limpio");
 }
 
 #[test]
-fn tty_menu_muestra_la_ruta_models_del_embedder_local() {
+fn e2e_install_tty_menu_muestra_la_ruta_models_del_embedder_local() {
     let vault = tempfile::tempdir().expect("vault fixture");
     let models = vault.path().join(".tepochcalli").join("models");
     std::fs::create_dir_all(&models).expect("fixture models/");
     std::fs::write(models.join("MiniLM@fixture"), "snapshot").expect("entrada del modelo");
 
-    let (status, output) = run_menu_in_pty_with_cols(vault.path(), 120);
+    let mut pty = PtySession::spawn(vault.path(), 120, "", &[MENU_MARKER]);
+    pty.wait_marker(0);
+    pty.send(b"\x1b[B\r");
+    let (status, output) = pty.finish();
+
     assert!(
         output.contains("models/"),
         "el header del menú PTY debe mostrar la ruta del modelo: {output:?}"
     );
-    assert_eq!(status, Some(0), "salir con `q` debe cerrar limpio");
+    assert_eq!(status, Some(0), "elegir Exit debe cerrar limpio");
 }
 
 /// B2 (H11): un fallo de `install` bajo TTY debe cerrar sin esperar una tecla.
-/// Se elige `Install` (primer botón habilitado) con Enter y NO se envía más
-/// entrada: antes del fix el `wait_key()` de H11 colgaba tras el panel.
+/// Se elige `Install` (primera fila), se acepta V-05 con `y` y NO se envía más
+/// entrada: cualquier espera de cierre haría fallar el timeout de `finish()`.
 #[test]
-fn tty_un_fallo_cierra_sin_esperar_una_tecla() {
+fn e2e_install_tty_un_fallo_cierra_sin_esperar_una_tecla() {
     let vault = tempfile::tempdir().expect("vault fixture");
     let port = TcpListener::bind("127.0.0.1:0")
         .expect("bind puerto muerto")
@@ -133,74 +227,183 @@ fn tty_un_fallo_cierra_sin_esperar_una_tecla() {
         .expect("addr")
         .port();
     // El default ya no descarga el payload: se fuerza un override con URL
-    // muerta para que el fallo siga siendo determinista y ocurra en preflight.
-    let setup = "stty rows 24 cols 80; exec \"$T5_BIN\" --vault \"$T5_VAULT\" \
-                 --payload-url \"$T5_URL\" --payload-sha256 \"$T5_SHA\"";
-    let mut child = Command::new("script")
-        .args(["-qec", setup, "/dev/null"])
-        .env("T5_BIN", env!("CARGO_BIN_EXE_tepochcalli"))
-        .env("T5_VAULT", vault.path())
-        .env("T5_URL", format!("http://127.0.0.1:{port}/p.tar.gz"))
-        .env("T5_SHA", "0".repeat(64))
-        .env("NO_PROXY", "*")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn script(1) PTY");
-
-    let mut stdout = child.stdout.take().expect("stdout pipe");
-    let (tx, rx) = mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let mut buf = [0u8; 4096];
-        let mut announced = false;
-        loop {
-            match stdout.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    bytes.extend_from_slice(&buf[..n]);
-                    if !announced && String::from_utf8_lossy(&bytes).contains(SCREEN_MARKER) {
-                        announced = true;
-                        let _ = tx.send(());
-                    }
-                }
-            }
-        }
-        bytes
-    });
-
-    assert!(
-        rx.recv_timeout(Duration::from_secs(15)).is_ok(),
-        "sin frame no se podría probar el cierre"
+    // muerta para que el fallo ocurra en preflight, sin red real.
+    let extra = format!(
+        " --payload-url http://127.0.0.1:{port}/p.tar.gz --payload-sha256 {}",
+        "0".repeat(64)
     );
-    let mut stdin = child.stdin.take().expect("stdin pipe");
-    let _ = stdin.write_all(b"\r");
+    let mut pty = PtySession::spawn(vault.path(), 80, &extra, &[MENU_MARKER, CONFIRM_MARKER]);
+    pty.wait_marker(0);
+    pty.send(b"\r");
+    pty.wait_marker(1);
+    pty.send(b"y\r"); // Sí en V-05, confirmado con Enter.
     let start = Instant::now();
-    let deadline = start + Duration::from_secs(20);
-    let status = loop {
-        match child.try_wait().expect("poll script") {
-            Some(status) => break status.code(),
-            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-            None => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("H11 sigue esperando una tecla tras el fallo");
-            }
-        }
-    };
-    let elapsed = start.elapsed();
-    drop(stdin);
-    let bytes = reader.join().expect("reader thread");
-    let output = String::from_utf8_lossy(&bytes);
+    let (status, output) = pty.finish();
+
     assert_eq!(
         status,
         Some(i32::from(WizardError::NetDownload.exit_code())),
         "salida: {output}"
     );
     assert!(
-        output.contains("Gracias por usar Tepochcalli"),
+        output.contains(FAREWELL_MARKER),
         "el resumen debe quedar en scrollback: {output}"
     );
-    eprintln!("T5 B2: proceso cerrado tras {elapsed:?} sin otra tecla");
+    eprintln!("T5 B2: terminó tras {:?} sin otra tecla", start.elapsed());
+}
+
+/// V-17: con un vault instalado, ↓ + Enter elige `Desinstall`, `y` acepta V-05
+/// y el proceso debe terminar sin que nadie responda a la despedida. Después
+/// de «Desinstall completo» no se envía ninguna tecla: el timeout de
+/// `finish()` es el único guard.
+#[test]
+fn e2e_install_tty_la_despedida_cierra_sin_esperar_una_tecla() {
+    let vault = tempfile::tempdir().expect("vault fixture");
+    let runtime = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(&runtime).expect("runtime fixture");
+    std::fs::write(
+        runtime.join("pyproject.toml"),
+        format!(
+            "[project]\nname = \"tepochcalli-flow\"\nversion = \"{}\"\n",
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .expect("fixture pyproject");
+
+    let mut pty = PtySession::spawn(
+        vault.path(),
+        120,
+        "",
+        &[
+            MENU_MARKER,
+            CONFIRM_MARKER,
+            COMPLETE_MARKER,
+            FAREWELL_MARKER,
+        ],
+    );
+    pty.wait_marker(0);
+    pty.send(b"\x1b[B\r"); // ↓ + Enter: segunda fila habilitada.
+    pty.wait_marker(1);
+    pty.send(b"y\r"); // Sí en V-05, confirmado con Enter.
+    pty.wait_marker(2);
+    pty.wait_marker(3);
+    let start = Instant::now();
+    let (status, output) = pty.finish();
+
+    assert!(
+        !output.contains("\u{1b}[?1049h"),
+        "sin alternate screen: {output:?}"
+    );
+    assert!(
+        output.contains(FAREWELL_MARKER),
+        "la despedida debe imprimirse: {output:?}"
+    );
+    assert!(
+        !output.contains("Pulsa cualquier tecla"),
+        "V-17 no debe invitar a pulsar tecla: {output:?}"
+    );
+    assert_eq!(status, Some(0), "la despedida debe cerrar limpio");
+    eprintln!(
+        "V-17: terminó tras {:?} sin tecla de cierre",
+        start.elapsed()
+    );
+}
+
+/// RED V-01: Esc en el menú debe salir como antes lo hacía `ui_ratatui`
+/// (`Esc | Char('q') => MenuAction::Exit`), sin crear ni borrar nada.
+#[test]
+fn e2e_install_tty_esc_sale_sin_escribir() {
+    let vault = tempfile::tempdir().expect("vault fixture");
+    std::fs::create_dir_all(vault.path().join("00-resources")).expect("fixture recursos");
+    std::fs::write(
+        vault.path().join("00-resources/nota.md"),
+        "nota del usuario intacta",
+    )
+    .expect("fixture nota");
+    let before = snapshot(vault.path());
+
+    let mut pty = PtySession::spawn(vault.path(), 100, "", &[MENU_MARKER]);
+    pty.wait_marker(0);
+    pty.send(b"\x1b");
+    let (status, output) = pty.finish();
+
+    assert_eq!(status, Some(0), "Esc debe salir limpio: {output:?}");
+    assert_eq!(
+        snapshot(vault.path()),
+        before,
+        "Esc no debe escribir en el vault: {output:?}"
+    );
+    assert!(
+        !output.contains(FAREWELL_MARKER),
+        "Exit no imprime despedida: {output:?}"
+    );
+
+    // La otra tecla de salida heredada (`q`) debe comportarse igual.
+    let mut pty = PtySession::spawn(vault.path(), 100, "", &[MENU_MARKER]);
+    pty.wait_marker(0);
+    pty.send(b"q");
+    let (status, output) = pty.finish();
+    assert_eq!(status, Some(0), "`q` debe salir limpio: {output:?}");
+    assert_eq!(snapshot(vault.path()), before, "`q` no debe escribir");
+}
+
+/// RED V-05: «No» debe volver al menú sin despachar `remove` ni tocar el
+/// vault; el prompt debe exponer el resumen y el aviso de backup.
+#[test]
+fn e2e_install_tty_no_de_v05_no_toca_el_vault() {
+    let vault = tempfile::tempdir().expect("vault fixture");
+    let runtime = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(&runtime).expect("runtime fixture");
+    std::fs::write(
+        runtime.join("pyproject.toml"),
+        format!(
+            "[project]\nname = \"tepochcalli-flow\"\nversion = \"{}\"\n",
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .expect("fixture pyproject");
+    std::fs::create_dir_all(vault.path().join("00-resources")).expect("fixture recursos");
+    std::fs::write(
+        vault.path().join("00-resources/nota.md"),
+        "nota del usuario intacta",
+    )
+    .expect("fixture nota");
+    let before = snapshot(vault.path());
+
+    let mut pty = PtySession::spawn(
+        vault.path(),
+        120,
+        "",
+        &[MENU_MARKER, CONFIRM_MARKER, MENU_MARKER],
+    );
+    pty.wait_marker(0); // menú principal
+    pty.send(b"\x1b[B\r"); // ↓ + Enter: `Desinstall`
+    pty.wait_marker(1); // V-05
+    pty.send(b"n\r"); // No confirmado con Enter: sin tecla pendiente.
+    pty.wait_marker(2); // vuelve al menú principal
+    pty.send(b"\x1b"); // Esc desde el menú
+    let (status, output) = pty.finish();
+
+    assert_eq!(status, Some(0), "`No` + Esc debe cerrar limpio: {output:?}");
+    assert_eq!(
+        snapshot(vault.path()),
+        before,
+        "«No» no debe escribir ni borrar nada: {output:?}"
+    );
+    assert!(
+        output.contains("¿Deseas desinstalar Tepochcalli?"),
+        "el prompt nombra la acción: {output:?}"
+    );
+    assert!(
+        output.contains("⚠️ Realiza backup de tu vault en caso de corrupción de ficheros"),
+        "el aviso de backup debe ser visible: {output:?}"
+    );
+    assert!(
+        output.matches(MENU_MARKER).count() >= 2,
+        "«No» debe volver al menú principal: {output:?}"
+    );
+    assert!(
+        !output.contains(COMPLETE_MARKER),
+        "«No» no debe despachar `remove`: {output:?}"
+    );
 }
