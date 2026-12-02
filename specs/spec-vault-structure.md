@@ -1,6 +1,6 @@
 # Spec: Estructura del vault y aislamiento del runtime
 
-* **Status:** Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) — `00-resources/` pasa de «única raíz indexable» a **valor por omisión del índice** · **Enmendada 2026-11-13** — el canónico de la carpeta de entrada pasa a `00-resources/` (minúsculas) en las tres capas (ver §Enmienda 2026-11-13).
+* **Status:** Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) — `00-resources/` pasa de «única raíz indexable» a **valor por omisión del índice** · **Enmendada 2026-11-13** — el canónico de la carpeta de entrada pasa a `00-resources/` (minúsculas) en las tres capas (ver §Enmienda 2026-11-13) · **Enmienda 2026-12-01 (Proposed) — `tepochcalli.toml` en la raíz del runtime** (§Enmienda 2026-12-01).
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -198,3 +198,48 @@ anunciada **no se indexaba** (medido y publicado en
   y cae si una capa se separa; un test que solo mirase una capa no vería esta clase de bug.
 * **Alcance del cambio:** el nombre de la carpeta, no el contrato: `add_source` sigue exigiendo
   la raíz declarada en `INDEXER_DIR` y `search` sigue devolviendo `source_path` vault-relativo.
+
+## Enmienda 2026-12-01 — `tepochcalli.toml` en la raíz de `.tepochcalli/` (ADR-021)
+
+**Status: Proposed 2026-12-01** — decisión del dueño D-013 (docs/backlog/decisiones.md §4)
+formalizada en [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md); **el FTR/Accepted lo
+concede el dueño aparte**. Decisión nueva, no refrito: las cuatro capas del layout siguen siendo las
+de D2; cambia **una ruta** y con ella la estrategia de gitignore. No toca `00-resources/`, las
+bandejas, `INDEXER_DIR` ni las reglas de no-interferencia 1-7.
+
+### Qué cambia respecto del texto vigente
+
+| Ancla reemplazada (esta spec) | Antes | Ahora |
+| --- | --- | --- |
+| §Layout de `.tepochcalli/` (D2), fila `config/` (`:89-93`) | `config/` — `tepochcalli.toml` dentro | el fichero vive en la **raíz** del runtime: `.tepochcalli/tepochcalli.toml`; **`config/` desaparece del layout** |
+| §Estrategia gitignore, fila `.tepochcalli/config/` (`:105`) y frase del template (`:110`) | ignores el **directorio** | ignore **por fichero**: `.tepochcalli/tepochcalli.toml` (raíz `.gitignore:221-225` y payload `obsidian-workspace/.gitignore:22-26`) |
+| §Mapa de propiedad (D9.1), fila zona de runtime (`:77`) | `.tepochcalli/` solo el wizard | igual, **más** el usuario: la config es editable por él (motivo de D-013); los agentes siguen sin escribir ahí |
+| §Security Considerations, primera bala (`:162`) | «`config/` gitignored: única justificación técnica» | la justificación es **por fichero**; `api_key` en claro exige permisos `600` y **regla global `deny`** hacia los agentes (específica en spec-payload-permissions, fuera de este lote); el fichero registra además la concesión `trust_remote_code` ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.4), que el `deny` también cubre |
+
+### Criterios de aceptación medibles
+
+* Dos `install` sucesivas (y una re-entrada `config embedder`) no crean ni dejan `.tepochcalli/config/`
+  vacío en el vault.
+* **Sin migrador** (decisión del dueño 2026-12-01, [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md)
+  §4.3): un fixture con solo `.tepochcalli/config/tepochcalli.toml` produce aviso tipado que nombra ambas
+  rutas y pide `tepochcalli config embedder`; **cero escrituras**, cero borrados, el fichero viejo queda
+  byte-idéntico y no aparece `.tepochcalli/tepochcalli.toml`.
+* `git check-ignore -v <vault>/.tepochcalli/tepochcalli.toml` responde con la regla **de fichero** en
+  las dos capas; ningún `.gitignore` sigue nombrando `.tepochcalli/config/`.
+* El fichero real sale del staging de la rueda (`git ls-files -z -- obsidian-workspace`, `Justfile:416`)
+  y `obsidian-workspace/.tepochcalli/tepochcalli.toml.example` **sigue dentro** — verificador en los dos
+  sentidos ([ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) §4.1 a).
+* Remove copia el fichero con la clave a su backup y el panel nombra la ruta nueva
+  (`UNINSTALL_BACKUP_SCOPES`).
+
+### Tabla de impacto (inventario anterior → destino)
+
+| ruta:línea | qué hace hoy | destino con esta enmienda |
+| --- | --- | --- |
+| `specs/spec-vault-structure.md:89-93` | árbol D2 con `config/` | fila `tepochcalli.toml` en la raíz; sin `config/` |
+| `specs/spec-vault-structure.md:105,110` | gitignore de directorio | gitignore por fichero |
+| `specs/spec-vault-structure.md:162` | `config/` como justificación de claves | fichero + `600` + `deny` |
+| `obsidian-workspace/.gitignore:22-26` | `.tepochcalli/config/` | `.tepochcalli/tepochcalli.toml` |
+| `.gitignore:221-225` | ídem en la raíz del repo | ídem por fichero |
+| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:42` | `CONFIG_RELPATH` con `config/` | literal nuevo (única definición cross-capa) |
+| `crates/tepochcalli/src/application/embedder_config.rs:16,78,95` | únicos creadores de `config/` | `CONFIG_DIR` muere; `write_config`/`config_path` a la raíz |
