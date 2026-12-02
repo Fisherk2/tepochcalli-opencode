@@ -1,6 +1,6 @@
 # Spec: Estratégia de embeddings (modelo default, cache y proveedores)
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Proposed)** (§Enmienda 2026-12-01)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -384,3 +384,85 @@ runtime **no cambia**.
 ## References
 
 * ADR-006; CocoIndex embedders docs (SentenceTransformerEmbedder, LiteLLM); <https://www.sbert.net/docs/pretrained_models.html>; HF: `BAAI/bge-m3`
+
+## Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica del modelo (ADR-020)
+
+**Status: Proposed 2026-12-01** — decisión del dueño D-012 (docs/backlog/decisiones.md §4) formalizada
+en [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md); **el FTR/Accepted lo concede el
+dueño aparte**. **Reemplaza el default preseleccionado** de ADR-006 §4 y de la D7.1 de ADR-007 (aquí,
+§Selección de provider en instalación) y corrige la semántica de caché de §Cache de modelos. No reabre
+el rechazo a la autoselección por hardware (§Alternatives Considered, reafirmado en ADR-015) ni el
+procedimiento de swap D8.4. La ruta del fichero cambia con
+[ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md).
+
+### Qué cambia respecto del texto vigente
+
+| Ancla reemplazada (esta spec) | Antes | Ahora |
+| --- | --- | --- |
+| §Summary (`:11`) y §Goals (`:23`) | «default local con `paraphrase-multilingual-MiniLM-L12-v2`»; «default cero-configuración: el wizard descarga e instala el modelo y nada más» | **sin modelo default**: el usuario escribe un ID de HF o elige API; MiniLM queda como **una fila más del catálogo, sin marca de default** (384 dims, ~470 MB, CPU — §Modelo default `:43-50` conserva la ficha, no el rango) |
+| §Selección de provider (D7.1), tabla de salidas (`:72-78`) | salida 1 «RECOMENDADO, pre-seleccionado» | ninguna salida preseleccionada; las cinco salidas y su rollback siguen; `presets.toml` deja de ser la fuente de los números |
+| §`presets.toml` (`:88-129`) | `size_mb`/`disk_mb` alimentan la UI; `recommended_flag = true` en exactamente un preset | los números canónicos salen de `snapshot_download(..., dry_run=True)`; **`recommended_flag` se retira del esquema** (debido del dueño 2026-12-01; sustituye el punto «exactamente un preset recomendado» de ADR-007 D7.2) y `size_mb` queda como nota humana (`crates/tepochcalli/src/config/presets.toml:9-10`) |
+| §Tres fuentes de verdad (`:131-142`) y §Extracción vía API HF (`:144-156`) | tamaños de blobs de `model.safetensors`; `declarado` para presets | `💾`/`🧠`/`🎮` **`medido`** también para IDs libres (RSS del gate + disco real); el prefiltro de etiquetas HF pasa a `other=embeddings`, `other=text-embeddings-inference`, `other=text-embeddings`, `other=embedding` (más los `pipeline_tag` ya listados) |
+| §Cache de modelos (`:207-212`) | caché de descarga «temporal» con reanudación implícita | **sin reanudación entre procesos** en `huggingface_hub` 1.33.0: el parcial lleva nonce por corrida (`file_download.py:2003`) y el `finally` lo borra (`:2042-2045`) → semántica correcta **«reintentable a nivel de fichero»**; `HF_HOME` documenta además `models/hub/` y `models/xet/` (`constants.py:169,341`) |
+| §Estructura de `tepochcalli.toml` (config/) (`:181-199`) y §HF_TOKEN (`:158-164`) | `<vault>/.tepochcalli/config/tepochcalli.toml` | `.tepochcalli/tepochcalli.toml` (raíz del runtime), gitignored **por fichero**, permisos `600` (ADR-021) |
+| §Requisitos mínimos (`:214-217`) | piso 8 GB | el piso sigue y **se declara por ID medida**: si el usuario escribe un ID cuyo peso excede F1 (p. ej. `Qwen/Qwen3-Embedding-8B`, ~15,1 GB en bf16, 4096 dims), el wizard lo dice con la cifra de `dry_run` antes de bajar nada, y la adopción exige re-index completo |
+| §Enmienda 2026-11-18, catálogo ACTIVO (`:295-299`) | «exactamente dos presets — MiniLM (recomendado/preseleccionado) y `BAAI/bge-m3`» | el catálogo sigue siendo `presets.toml` como datos, **sin filas nuevas obligatorias y sin campo de recomendación**: las IDs que muestran V-11/V-12 son **ejemplos del prompt** («e.g. …», instantánea `:287,:313`), no entradas que haya que materializar. MiniLM pierde el sufijo «(default)» del `name` y `recommended_flag` **sale del contrato** (sustituye ese punto de ADR-007 D7.2; se enlaza, no se re-edita). La orientación es el badge `Recomendable: ✅/⚠️/⛔` calculado con peso medido + hardware del host (instantánea `:172,:205,:261`) |
+
+### Reglas nuevas del contrato de descarga
+
+* `revision` **SIEMPRE commit SHA de 40 hex**: con SHA ya cacheado la librería omite toda red
+  (`_snapshot_download.py:262-279`); con branch/tag el repo es mutable (Mistral movido el mismo
+  2026-12-01) y el snapshot materializado puede no ser lo pineado.
+* `allow_patterns` **derivado del listado del repo** (pesos + `config.json` + tokenizer; fuera
+  `onnx/`, `openvino/`, `tf/`, `pytorch/` duplicados) — el repo completo de MiniLM son 4,62 GB frente a
+  los 470 MB del preset.
+* El denominador del % sale de `dry_run` (`file_size`, `will_download`, `is_cached`); si
+  `Content-Encoding ≠ identity` no hay total (`file_download.py:317-321`) y **se muestra estado, no %**.
+* Modo API: el ID es del proveedor (OpenCode Go `…/v1/embeddings`, `Bearer $OPENCODE_API_KEY`) — la
+  validación de etiquetas HF **no aplica** ahí; la guarda anti-exfiltración (`://`, `http`, `@`) sigue.
+* `custom_code` / `trust_remote_code` — **decidido por el dueño el 2026-12-01**: denegar por omisión.
+  Si el repo trae la etiqueta `custom_code` **o** un `auto_map` en `config.json`, el wizard (a) lista los
+  `.py` que se van a ejecutar, (b) exige confirmación explícita con advertencia visible, (c) fuerza pineo
+  por SHA de 40 hex, (d) deja constancia en `.tepochcalli/tepochcalli.toml` (`trust_remote_code = true`),
+  que reportan la re-entrada y `rag_status`. Caso que motivó la decisión:
+  `mistralai/Mistral-Multimodal-Embed-1B` declara `model_type: mistral_contrastive` con `auto_map` a
+  `configuration_mistral_contrastive.py`, `modeling_mistral_contrastive.py`,
+  `image_processing_mistral_contrastive.py` y `processing_mistral_contrastive.py`; sin la concesión **no
+  carga**, así que la denegación absoluta lo dejaría fuera del catálogo. El filtro de etiquetas **no** es
+  una guarda de seguridad: `embeddings` ✓ no implica confianza.
+* **`--non-interactive` (CI, re-instalación): bloquear y fallar tipado** (dueño 2026-12-01). Sin TTY no
+  hay a quién confirmar: un candidato que exija `trust_remote_code` **no se descarga ni se materializa**
+  y falla con el error tipado de candidato rechazado (banda 43-45 del wizard, sin código de salida nuevo)
+  más la acción correctiva explícita (`tepochcalli config embedder` en corrida interactiva). La constancia
+  escrita en una corrida interactiva previa **no se hereda silenciosamente** para habilitar una descarga
+  nueva sin re-advertir; lo único que autoriza sin re-preguntar es **cargar el snapshot `<slug>@<sha>/` ya
+  materializado** — así el runtime headless del MCP (`search`, `index_refresh`) no se rompe.
+
+### Criterios de aceptación medibles
+
+* `just test-engine`/`test-mcp-tools` en verde con `model_store.py` re-escrito a «reintentable»: cero
+  promesas de reanudación en código, docs o TUI (`grep -rniE "reanud|resume" flow mcp crates/tepochcalli/src`
+  sin hits sobre la descarga).
+* Gate `test-embed` y barra de progreso sobre un ID libre **no listada** en el catálogo: el % tiene
+  denominador real o no se imprime % (fallback a estado).
+* `revision` no-SHA rechazado antes de tocar red; dos corridas del mismo id+SHA no repiten descarga de
+  lo ya terminado.
+* Cambio de dims (384 → 4096) produce `E_MODEL_MISMATCH`/`INDEX_STALE_MODEL` y exige
+  `tepochcalli reindex --confirm` (sin mezcla de vectores).
+* Fixture con `auto_map` servido por mirror local, corridos los dos modos: en `--non-interactive` falla
+  tipado (banda 43-45) con cero escritos en `models/` y cero red fuera del loopback; en interactivo, tras
+  listar los `.py` y confirmar, materializa y deja `[embedding].trust_remote_code = true` visible en la
+  re-entrada y en `rag_status`.
+
+### Tabla de impacto (inventario anterior → destino)
+
+| ruta:línea | qué hace hoy | destino con esta enmienda |
+| --- | --- | --- |
+| `specs/spec-embeddings.md:11,23,43-50,72-78,88-129,131-164,181-199,207-212,214-217,246-249,295-299` | default, preselección, cifras del catálogo, caché, ruta del toml | reemplazadas por las tablas de arriba (el texto Accepted queda como histórico) |
+| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:42,46` | `CONFIG_RELPATH` con `config/`; `DEFAULT_EMBEDDING_MODEL` literal | ruta nueva; **el default deja de ser contrato** (el loader conserva el fallback para toml incompleto, marcado como tal) |
+| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/model_store.py:9-12,98` | docstring y `shortcut:` «caché reanudable» | reescritos a «reintentable a nivel de fichero» (ADR-020 §4.6) |
+| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/__main__.py:45-59,66-77` | taxonomía `_DOWNLOAD_ERROR_NAMES` y clasificación por MRO | test de regresión de `IncompleteSnapshotError` (`errors.py:486`) |
+| `crates/tepochcalli/src/config/presets.toml:9-10` | `size_mb`/`disk_mb` como fuente de la UI | nota humana; el número canónico es `dry_run` |
+| `crates/tepochcalli/src/config/presets.toml:3,14,30` | `name` con «(default)»; `recommended_flag = true`/`false` | campo retirado del esquema y del parser; nombre sin sufijo |
+| `crates/tepochcalli/src/application/embedder_gate.rs:102,116-118,243-244` | comentarios y assert «para reanudar» | reescritos: `.cache/` conserva lo **terminado**, no el byte parcial |
+| `tests/unit/test_config.py` | parser del toml y sus defaults | parser con la ruta nueva y sin default de modelo |
