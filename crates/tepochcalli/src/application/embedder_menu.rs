@@ -144,9 +144,11 @@ thread_local! {
     };
 }
 
-/// Primera interacción del install: elige embedder y guarda la elección para
-/// F6. Debe correrse DENTRO de `run_stages` para que el watcher sea el dueño
-/// de la pantalla (T1).
+/// Primera interacción del install (V-10/V-11): elige embedder y guarda la
+/// elección para F6. Se ejecuta dentro de `run_stages`, antes de F3, para que
+/// la barra de hitos sea la dueña de la pantalla; desde C2 no hay watcher de
+/// teclas ni pantalla alternativa. V-05 es otra cosa: la confirmación previa
+/// de `cli/home.rs`.
 pub fn preselect_embedder(ui: &dyn Ui, host: &dyn HostProbe) -> Result<(), WizardError> {
     let (choice, facts) = select_embedder(ui, host)?;
     PRESELECTED.with(|cell| *cell.borrow_mut() = Some((choice, facts)));

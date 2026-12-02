@@ -6,6 +6,8 @@
 //! con el registro de SIGINT (D-009) y el punto único de rollback.
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use tepochcalli::adapters::std_proc::SigintGuard;
 use tepochcalli::adapters::{
@@ -35,46 +37,54 @@ const INSTALL_SPEC: FlagSpec = FlagSpec {
     boolean: &["--non-interactive", "--skip-model", "--resume", "--offline"],
 };
 
-/// Registro de SIGINT (D-009): el guard traduce la señal al token compartido
-/// por UI, gates y watcher. Solo una corrida que iba bien pasa a 41: una
-/// señal tardía no reetiqueta un fallo de fase ya decidido (I-3).
+/// Composition root · alcance PROMPT = preparación (flags, gates y F2).
+/// V-05 es la confirmación de `cli/home.rs`, ANTES de despachar; la selección
+/// de embedder (V-10/V-11) sí vive en `run_stages`, pero antes de F3. El guard
+/// traduce SIGINT a un token propio que NO se comparte con las fases: un
+/// Ctrl+C aquí sale 41 de inmediato, sin entrar en compensación.
 pub(crate) fn run_install(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
 ) -> u8 {
-    let cancel = CancelToken::new();
-    let sigint = SigintGuard::new(&cancel);
-    let code = run_install_inner(args, stdout, stderr, &cancel);
-    // El Drop del guard detiene y junta el hilo ANTES de devolver el código.
-    drop(sigint);
-    if code == 0 && cancel.is_cancelled() {
-        WizardError::UserAborted.exit_code()
-    } else {
-        code
+    let prompt = CancelToken::new();
+    let mut prompt_guard = SigintGuard::new(&prompt);
+    let prepared = prepare_install(args, stdout, stderr, &prompt, &mut prompt_guard);
+    drop(prompt_guard);
+    if prompt.is_cancelled() {
+        return WizardError::UserAborted.exit_code();
+    }
+    match prepared {
+        Ok(prepared) => run_phases_and_rollback(&prepared, stdout, stderr),
+        Err(code) => code,
     }
 }
 
-/// `install` flag parsing (T6) + F1→F2 execution (T7) + F3 merge (T8) +
-/// F4 `uv` bootstrap, F5 venv/`sync` (T9), F6 embedder menu (T11) and F7
-/// initial index (T12):
-/// `--non-interactive`, `--skip-model`, `--vault <ruta>` and
-/// `--payload <ruta>` select the [`HeadlessUi`] answers (never stdin) vs.
-/// [`TtyUi`]; then F1 gates prereqs, F2 ensures the vault dir, F3 merges
-/// the payload (embedded in the wheel by default, or a local tree / URL
-/// override), F4 installs the pinned `uv`, F5 syncs the venv, F6 picks
-/// the embedder (menu + gate + atomic config) and F7 indexes the vault
-/// (path 5 skips it: degraded install, no index).
-fn run_install_inner(
+/// Estado que la preparación entrega a las fases. El token de fase se crea
+/// dentro de `run_phases_and_rollback`: ningún alcance ajeno lo observa.
+struct PreparedInstall {
+    vault: VaultPath,
+    payload: PayloadArgs,
+    flags: RunFlags,
+    ui: Box<dyn Ui>,
+    snapshot: InstallSnapshot,
+}
+
+/// Flag parsing, gates y F2 (`--non-interactive`/`--skip-model`/`--vault`/
+/// `--payload` eligen las respuestas de [`HeadlessUi`] frente a [`TtyUi`]).
+/// Todo ocurre ANTES del primer hito de fase; el sondeo del token de prompt
+/// precede al primer write en `capture_and_ensure`.
+fn prepare_install(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
-    cancel: &CancelToken,
-) -> u8 {
+    prompt: &CancelToken,
+    prompt_guard: &mut Option<SigintGuard>,
+) -> Result<PreparedInstall, u8> {
     let flags = match parse_flags(&args, &INSTALL_SPEC, stdout, stderr) {
         Ok(Some(flags)) => flags,
-        Ok(None) => return 0,
-        Err(code) => return code,
+        Ok(None) => return Err(0),
+        Err(code) => return Err(code),
     };
     let non_interactive = flags.is_set("--non-interactive");
     let skip_model = flags.is_set("--skip-model");
@@ -87,61 +97,45 @@ fn run_install_inner(
         sha: flags.value("--payload-sha256").map(str::to_string),
     };
     // Payload source validation (usage errors, exit 2 — no network touched).
-    if let Err(code) = validate_payload_flags(
+    validate_payload_flags(
         "install",
         payload.dir.as_deref(),
         payload.url.as_deref(),
         payload.sha.as_deref(),
         stderr,
-    ) {
-        return code;
-    }
+    )?;
     // T6 rule: no TTY means no prompts — fail fast instead of hanging.
     if !tty_ok(stderr, non_interactive, "install") {
-        return WizardError::UserAborted.exit_code();
+        return Err(WizardError::UserAborted.exit_code());
     }
     let ui = install_ui(non_interactive, skip_model);
-    if let Err(code) = prereqs_gate(&*ui, stderr) {
-        return code;
-    }
+    prereqs_gate(&*ui, stderr)?;
     // F2: vault directory (`--vault` wins; otherwise the process cwd).
-    let raw = match resolve_vault_for_install(&*ui, vault.as_deref()) {
-        Ok(raw) => raw,
-        Err(code) => return code,
-    };
+    let raw = resolve_vault_for_install(&*ui, vault.as_deref())?;
     // One line naming the absolute target before the first write (F2 probe).
     let target =
         std::path::absolute(Path::new(&raw)).unwrap_or_else(|_| Path::new(&raw).to_path_buf());
     let _ = writeln!(stderr, "install: destino: {}", target.display());
     let payload_dir = payload.dir.as_deref();
     let url_override = payload.url.as_deref();
-    if let Err(code) = offline_guard(&*ui, &raw, offline, resume, skip_model, payload_dir) {
-        return code;
-    }
-    if let Err(code) = network_preflight(&*ui, offline, payload_dir, url_override) {
-        return code;
-    }
+    offline_guard(&*ui, &raw, offline, resume, skip_model, payload_dir)?;
+    network_preflight(&*ui, offline, payload_dir, url_override)?;
     // R-offline-3 (T15): huella read-only del vault ANTES del primer write.
-    let (vault_path, snapshot) = match capture_and_ensure(&*ui, &raw, stderr) {
-        Ok(pair) => pair,
-        Err(code) => return code,
-    };
-    mark_phase_done(vault_path.as_path(), Phase::F1);
-    mark_phase_done(vault_path.as_path(), Phase::F2);
-    run_phases_and_rollback(
-        &vault_path,
-        &payload,
-        RunFlags {
+    let (vault_path, snapshot) = capture_and_ensure(&*ui, &raw, stderr, prompt, prompt_guard)?;
+    // Los marcadores F1/F2 se escriben en el alcance FASE (ver
+    // `run_phases_and_rollback`): una señal tardía aquí no puede dejarlos
+    // huérfanos para un `--resume` posterior.
+    Ok(PreparedInstall {
+        vault: vault_path,
+        payload,
+        flags: RunFlags {
             resume,
             offline,
             non_interactive,
         },
-        &*ui,
-        stdout,
-        stderr,
-        &snapshot,
-        cancel,
-    )
+        ui,
+        snapshot,
+    })
 }
 
 /// El `Ui` del instalador: [`HeadlessUi`] con las filas reales del menú (D7.1)
@@ -316,8 +310,14 @@ fn capture_and_ensure(
     ui: &dyn Ui,
     raw: &str,
     stderr: &mut dyn std::io::Write,
+    prompt: &CancelToken,
+    prompt_guard: &mut Option<SigintGuard>,
 ) -> Result<(VaultPath, InstallSnapshot), u8> {
     let snapshot = InstallSnapshot::capture(Path::new(raw));
+    // Alcance prompt: un Ctrl+C apenas antes del primer write no toca nada.
+    if prompt.is_cancelled() {
+        return Err(WizardError::UserAborted.exit_code());
+    }
     match ensure_vault_dir(Path::new(raw)) {
         Ok(path) => Ok((path, snapshot)),
         Err(err) => {
@@ -330,6 +330,11 @@ fn capture_and_ensure(
                 err,
                 None,
             );
+            // V-18 aplica también aquí: retirar el guard antes de compensar
+            // deja el manejador por omisión para una salida forzada.
+            drop(prompt_guard.take());
+            allow_forced_exit(stderr);
+            cancel_notice(stderr);
             let report = rollback_install(Path::new(raw), &snapshot);
             if !announce_rollback(
                 stderr,
@@ -348,29 +353,81 @@ fn capture_and_ensure(
     }
 }
 
-/// F3..F8 + el punto único de rollback: cualquier salida no-cero deshace lo
-/// aplicado. El token se añade sin cambiar la forma de los flags existentes.
-#[allow(clippy::too_many_arguments)]
+/// V-18: `signal-hook` mantiene su handler global aunque se dropee el guard,
+/// así que un SIGINT sin acción registrada se DESCARTA. Registrar el shutdown
+/// condicional devuelve al usuario la salida forzada (130, como SIGINT).
+fn allow_forced_exit(stderr: &mut dyn std::io::Write) {
+    let forced = Arc::new(AtomicBool::new(true));
+    if signal_hook::flag::register_conditional_shutdown(
+        signal_hook::consts::SIGINT,
+        130,
+        Arc::clone(&forced),
+    )
+    .is_err()
+    {
+        // Sin registro, un segundo SIGINT se descarta: el aviso no puede
+        // prometer una salida que no existe.
+        let _ = writeln!(
+            stderr,
+            "install: aviso: no se pudo registrar la salida forzada de V-18"
+        );
+    }
+}
+
+/// V-18: aviso ANTES de la compensación. Disuade de interrumpir, pero no lo
+/// impide: una salida forzada a mitad puede dejar restos y no se promete lo
+/// contrario en ese camino.
+fn cancel_notice(stderr: &mut dyn std::io::Write) {
+    let _ = writeln!(
+        stderr,
+        "install: no cierres la terminal durante la compensación (V-18)"
+    );
+}
+
+/// Alcance FASE (F3..F8): el token se comparte con la UI, los gates y el
+/// watcher de `kill_group`. El guard se retira ANTES de V-18: el aviso se
+/// imprime primero y un segundo SIGINT permite la salida forzada (decisión
+/// del dueño 2026-12-02), con el riesgo de restos que el aviso disuade.
 fn run_phases_and_rollback(
-    vault_path: &VaultPath,
-    payload: &PayloadArgs,
-    flags: RunFlags,
-    ui: &dyn Ui,
+    prepared: &PreparedInstall,
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
-    snapshot: &InstallSnapshot,
-    cancel: &CancelToken,
 ) -> u8 {
-    let code = run_phases(vault_path, payload, flags, ui, stdout, stderr, cancel);
-    // El motivo se captura ANTES del rollback (I-3): un Ctrl+C durante los
-    // 15 s de compensación no puede decir «revertida tras cancelar» cuando
-    // la fase ya había fallado con otro código.
-    let cancelled = cancel.is_cancelled() && code == WizardError::UserAborted.exit_code();
-    if code != 0 {
-        let report = rollback_install(vault_path.as_path(), snapshot);
+    let cancel = CancelToken::new();
+    let sigint = SigintGuard::new(&cancel);
+    // F1/F2 se marcan ya bajo el guard: si llega una señal tardía, `run_phases`
+    // devuelve 41 con el token disparado y la compensación retira los marcadores.
+    mark_phase_done(prepared.vault.as_path(), Phase::F1);
+    mark_phase_done(prepared.vault.as_path(), Phase::F2);
+    let mut code = run_phases(
+        &prepared.vault,
+        &prepared.payload,
+        prepared.flags,
+        prepared.ui.as_ref(),
+        stdout,
+        stderr,
+        &cancel,
+    );
+    // I-3: una señal tardía no reetiqueta un fallo de fase ya decidido.
+    if code == 0 && cancel.is_cancelled() {
+        code = WizardError::UserAborted.exit_code();
+    }
+    // V-18 (decisión del dueño 2026-12-02): el guard de fase se retira ANTES
+    // de compensar; un segundo SIGINT llega al manejador por omisión y puede
+    // terminar la aplicación. El aviso disuade, pero no impide la salida.
+    drop(sigint);
+    allow_forced_exit(stderr);
+
+    if cancel.should_compensate(code) {
+        // El motivo se captura ANTES del rollback (I-3): un Ctrl+C durante la
+        // compensación no puede decir «revertida tras cancelar» cuando la
+        // fase ya había fallado con otro código.
+        let cancelled = cancel.is_cancelled() && code == WizardError::UserAborted.exit_code();
+        cancel_notice(stderr);
+        let report = rollback_install(prepared.vault.as_path(), &prepared.snapshot);
         if !announce_rollback(
             stderr,
-            vault_path.as_path(),
+            prepared.vault.as_path(),
             cancelled,
             report.elapsed_ms,
             &report.compensated,

@@ -43,14 +43,18 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
     let install = src("src/cli/install.rs");
     let phases = src("src/cli/install_phases.rs");
 
-    let composition = between(&install, "pub(crate) fn run_install(", "fn install_ui(");
-    assert!(
-        composition.contains("let cancel = CancelToken::new();"),
-        "el composition root crea el token: {composition}"
+    let composition = between(
+        &install,
+        "pub(crate) fn run_install(",
+        "fn prepare_install(",
     );
     assert!(
-        composition.contains("&cancel"),
-        "run_install pasa el token a run_phases_and_rollback"
+        composition.contains("let prompt = CancelToken::new();"),
+        "el alcance prompt tiene su propio token: {composition}"
+    );
+    assert!(
+        composition.contains("&prompt"),
+        "el token del prompt se sondea antes del primer write"
     );
     let runner = between(
         &install,
@@ -58,8 +62,8 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
         "fn announce_rollback(",
     );
     assert!(
-        runner.contains("cancel: &CancelToken") && runner.contains("run_phases("),
-        "el token cruza run_phases_and_rollback → run_phases"
+        runner.contains("let cancel = CancelToken::new()") && runner.contains("run_phases("),
+        "el alcance fase crea el token compartido con run_phases: {runner}"
     );
 
     let phases_body = between(
@@ -73,8 +77,8 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
     );
     assert_eq!(
         count(&install, "CancelToken::new()"),
-        1,
-        "un solo token, creado en el composition root"
+        2,
+        "dos alcances, un token cada uno: prompt y fase (V-18 ya no absorbe)"
     );
     let orchestration = between(
         &phases,

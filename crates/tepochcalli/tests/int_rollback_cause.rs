@@ -35,9 +35,17 @@ fn int_rollback_cause_el_motivo_se_captura_antes_de_deshacer() {
 
 #[test]
 fn int_rollback_cause_una_senal_tardia_no_reetiqueta_la_salida_de_fase() {
-    let entry = section("pub(crate) fn run_install(", "\n/// `install` flag parsing");
+    // I-3 vive en el alcance FASE: el token de prompt ya no está aquí, así
+    // que el sondeo tardío se hace tras `run_phases`, antes de compensar.
+    let run = section("fn run_phases_and_rollback(", "\nfn announce_rollback(");
+    let phase_at = run
+        .find("run_phases(")
+        .unwrap_or_else(|| panic!("falta la fase en el alcance:\n{run}"));
+    let late_at = run
+        .find("code == 0")
+        .unwrap_or_else(|| panic!("solo una corrida que iba bien pasa a 41:\n{run}"));
     assert!(
-        entry.contains("code == 0"),
-        "solo una corrida que iba bien pasa a 41 por una señal tardía:\n{entry}"
+        phase_at < late_at,
+        "la señal tardía se sondea DESPUÉS de la fase, no reetiqueta su fallo:\n{run}"
     );
 }

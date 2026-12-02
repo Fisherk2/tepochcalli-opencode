@@ -3,6 +3,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use super::error::WizardError;
+
 /// Token clonable: la UI lo dispara y el runner lo sondea. `Default` = vivo.
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken(Arc<AtomicBool>);
@@ -21,6 +23,16 @@ impl CancelToken {
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst)
+    }
+
+    /// Decide si un código de salida debe compensar, con el token como única
+    /// fuente de verdad: un `UserAborted` sin token disparado viene de un
+    /// prompt (`dialoguer`) ⇒ sale 41 sin rollback; con el token disparado
+    /// viene de un SIGINT en fase ⇒ compensa. Los demás fallos compensan.
+    #[must_use]
+    pub fn should_compensate(&self, code: u8) -> bool {
+        let aborted = WizardError::UserAborted.exit_code();
+        code != 0 && (code != aborted || self.is_cancelled())
     }
 }
 

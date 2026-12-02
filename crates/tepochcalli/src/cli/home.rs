@@ -8,9 +8,10 @@
 
 use std::path::Path;
 
+use tepochcalli::adapters::std_proc::SigintGuard;
 use tepochcalli::adapters::{HeadlessUi, TtyUi};
 use tepochcalli::application::choose_action;
-use tepochcalli::domain::{MenuAction, WizardError};
+use tepochcalli::domain::{CancelToken, MenuAction, WizardError};
 use tepochcalli::ports::Ui;
 use tepochcalli::{UNINSTALL_SCOPES, UPDATE_SCOPES};
 
@@ -61,6 +62,11 @@ pub(crate) fn run_home_cmd(
     if !tty_ok(stderr, non_interactive, "tepochcalli") {
         return WizardError::UserAborted.exit_code();
     }
+    // V-05 y el menú son alcance prompt: SIGINT se traduce al token en vez
+    // de matar el proceso con el handler por omisión, así que `dialoguer`
+    // devuelve Err y `report_cancel` entrega 41 sin tocar nada.
+    let prompt = CancelToken::new();
+    let _prompt_guard = SigintGuard::new(&prompt);
     let tty = TtyUi;
     let ui: Box<dyn Ui> = if non_interactive {
         // Sin guion no hay respuesta: el menú aborta tipado, nunca adivina.
@@ -121,9 +127,10 @@ pub(crate) fn run_home_cmd(
         if !non_interactive {
             ui.panel("V-05 — Confirmación", &v05_summary(action, path));
             match tty.confirm_action(&format!("¿Deseas {}?", v05_action_name(action))) {
-                Ok(true) => {}
+                Ok(true) if !prompt.is_cancelled() => {}
                 Ok(false) => continue, // «No» vuelve al menú sin tocar nada.
-                Err(_) => return report_cancel(&*ui, "tepochcalli"),
+                // Err (Ctrl+C) o una señal justo al responder: no despachar.
+                _ => return report_cancel(&*ui, "tepochcalli"),
             }
         }
         closing = Some(action);

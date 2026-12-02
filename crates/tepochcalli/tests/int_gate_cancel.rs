@@ -4,9 +4,10 @@
 //! composición COMPLETA (hasta ahora la purga era un no-op observable en
 //! todos los tests).
 //!
-//! Vaults `tempfile` reales (D26), sin proceso hijo y sin TTY: la UI es un
-//! fake que decide QUÉ hace `run_cancellable` — comportamiento de UI, no
-//! del producto.
+//! C4: la UI ya NO dispara el token (no hay botón Cancelar); SIGINT lo
+//! traduce el composition root, así que el fake de cancelación dispara el
+//! token desde el test antes de ejecutar la fase. Vaults `tempfile` reales
+//! (D26), sin proceso hijo y sin TTY.
 
 // Shared fakes: this target reuses four of them.
 mod common;
@@ -50,22 +51,23 @@ fn deps<'a>(
     host: &'a FakeHost,
     proc: &'a dyn CommandRunner,
     http: &'a dyn HttpClient,
+    cancel: CancelToken,
 ) -> Phase6Deps<'a> {
     Phase6Deps {
         ui,
         host,
         proc,
         http,
-        cancel: CancelToken::new(),
+        cancel,
     }
 }
 
-/// Qué hace la pantalla de descarga con `work`.
+/// Qué hace la pantalla de descarga con `work`. La UI NUNCA toca el token:
+/// en C4 solo el composition root lo dispara al recibir SIGINT.
 #[derive(Clone, Copy)]
 enum Screen {
-    /// `work()` en línea y DESPUÉS dispara el token: el usuario cancela
-    /// cuando el hijo ya corrió (el escenario de R-offline-2).
-    WorkThenCancel,
+    /// Ejecuta `work()` en pantalla y devuelve el resultado del gate.
+    RunWork,
     /// Una UI que se rinde: nunca ejecuta `work` ⇒ el `outcome` del gate
     /// queda `None`.
     NeverRunWork,
@@ -115,13 +117,9 @@ impl Ui for GateUi {
         Err(WizardError::UserAborted)
     }
 
-    fn run_cancellable(&self, _title: &str, cancel: &CancelToken, work: &mut dyn FnMut()) {
-        match self.screen {
-            Screen::WorkThenCancel => {
-                work();
-                cancel.cancel();
-            }
-            Screen::NeverRunWork => {}
+    fn run_cancellable(&self, _title: &str, _cancel: &CancelToken, work: &mut dyn FnMut()) {
+        if matches!(self.screen, Screen::RunWork) {
+            work();
         }
     }
 }
@@ -150,7 +148,8 @@ impl CommandRunner for AbortingDownload {
 
 /// Hueco #6(a) — rama `None ⇒ Err(Internal)`: una UI que nunca ejecuta
 /// `work` deja el `outcome` sin llenar y el gate falla en RUIDO, nunca en
-/// silencio (no hay gate que haya corrido y nada que purgar).
+/// silencio (no hay gate que haya corrido y nada que purgar). El token sigue
+/// vivo: este caso no es cancelación.
 ///
 /// Regresión que detecta: si `embedder_gate.rs:64` cambiara el
 /// `None => Err(WizardError::Internal)` por cualquier otro brazo (un
@@ -167,7 +166,10 @@ fn ui_que_no_ejecuta_work_falla_con_internal_sin_spawn() {
     let proc = RecordingProc::scripted([]);
     let http = FakeHttp::new(HashMap::new());
 
-    let got = tepochcalli::run_phase6(&deps(&ui, &host, &proc, &http), vault.path());
+    let got = tepochcalli::run_phase6(
+        &deps(&ui, &host, &proc, &http, CancelToken::new()),
+        vault.path(),
+    );
 
     assert_eq!(
         got,
@@ -185,11 +187,11 @@ fn ui_que_no_ejecuta_work_falla_con_internal_sin_spawn() {
     );
 }
 
-/// Hueco #6(b) — composición entera: el gate aborta y LA PURGA observa el
-/// parcial que la descarga dejó a medias. El fake de proceso crea
-/// `<models>/<slug>@<sha>/` antes de devolver `UserAborted` y la UI
-/// dispara el token tras correr `work` («el usuario cancela al verse en
-/// pantalla; el hijo ya empezó a escribir»).
+/// Hueco #6(b) — composición entera: SIGINT (simulado disparando el token
+/// antes de la fase) aborta el gate y LA PURGA observa el parcial que la
+/// descarga dejó a medias. El fake de proceso crea
+/// `<models>/<slug>@<sha>/` antes de devolver `UserAborted`; la UI solo
+/// ejecuta `work`, sin decidir la cancelación.
 ///
 /// Regresión que detecta: si desapareciera el `purge_partials` del brazo
 /// `Some(Err(UserAborted))` (embedder_gate.rs:60), el parcial nuevo
@@ -213,14 +215,16 @@ fn gate_abortado_purga_el_parcial_y_conserva_el_modelo_previo() {
         .join(".tepochcalli")
         .join("models")
         .join(format!("{MINILM}@{MINILM_SHA}"));
-    let ui = GateUi::new(vec![0, 0], Screen::WorkThenCancel);
+    let ui = GateUi::new(vec![0, 0], Screen::RunWork);
     let host = host_16gb();
     let proc = AbortingDownload {
         partial: partial.clone(),
     };
     let http = FakeHttp::new(HashMap::new());
+    let cancel = CancelToken::new();
+    cancel.cancel();
 
-    let got = tepochcalli::run_phase6(&deps(&ui, &host, &proc, &http), vault.path());
+    let got = tepochcalli::run_phase6(&deps(&ui, &host, &proc, &http, cancel), vault.path());
 
     assert_eq!(
         got,

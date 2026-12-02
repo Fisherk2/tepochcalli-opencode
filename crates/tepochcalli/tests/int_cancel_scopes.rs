@@ -1,25 +1,28 @@
-//! H7/H8 cancelación (R-offline-2): [`CancellingUi`] dispara el token antes de
-//! `work`, así que `run_update`/`run_uninstall` abortan tipados y el vault no
-//! cambia. Cubre las dos operaciones de escritura con alcance fijo de ficheros.
+//! C4 · alcances de cancelación (R-offline-2): prompt ⇒ 41 inmediato sin
+//! compensar; fase que escribe/descarga ⇒ token compartido + `kill_group` +
+//! compensación; V-18 avisa y permite salida forzada con un segundo SIGINT.
+//!
+//! `int_` sin proceso hijo: la composición se fija sobre el código fuente y la
+//! decisión de compensar se ejerce sobre el token real. Las señales reales
+//! (`kill -INT`) y la comprobación `ps` viven en la demo PTY documentada.
 
 // `common` es módulo compartido: este target no toca la mayoría de fakes.
 mod common;
 
 use common::{CancellingUi, FakePayload};
-#[cfg(unix)]
-use tepochcalli::adapters::StdCommandRunner;
 use tepochcalli::application::{ensure_vault_dir, rollback_install, InstallSnapshot};
-#[cfg(unix)]
-use tepochcalli::domain::CancelToken;
-use tepochcalli::domain::WizardError;
-#[cfg(unix)]
-use tepochcalli::ports::CommandRunner;
+use tepochcalli::domain::{CancelToken, Phase, WizardError};
+use tepochcalli::{is_phase_done, mark_phase_done};
 use tepochcalli::{run_uninstall, run_update};
 
 /// Fuente del composition root: las costuras de salida no son llamables desde
 /// un target de integración (mismo patrón que `int_cancel_compartido.rs`).
 #[cfg(unix)]
 const INSTALL_SRC: &str = include_str!("../src/cli/install.rs");
+#[cfg(unix)]
+const HOME_SRC: &str = include_str!("../src/cli/home.rs");
+#[cfg(unix)]
+const PHASES_SRC: &str = include_str!("../src/cli/install_phases.rs");
 
 #[cfg(unix)]
 fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
@@ -56,7 +59,7 @@ impl tepochcalli::ports::PayloadSource for CancelAfterOneWrite {
         dest: &std::path::Path,
         scopes: &[&str],
         journal: &mut tepochcalli::ports::OverwriteJournal,
-        cancel: Option<&tepochcalli::domain::CancelToken>,
+        cancel: Option<&CancelToken>,
     ) -> Result<(), WizardError> {
         // Mismo journal que `overwrite_file`: backup + written antes del copy.
         let target = dest.join("AGENTS.md");
@@ -167,133 +170,204 @@ fn uninstall_cancelado_antes_del_backup_conserva_los_tres_scopes() {
     assert_eq!(leftovers, 0, "cancelar antes del backup no deja residuo");
 }
 
-/// D-009: el SIGINT activa el MISMO token que consulta el watcher de procesos.
-/// El guard se retira al
-/// terminar: no queda ni hilo ni handler instalado.
+/// C4 · alcance prompt: un `UserAborted` SIN token disparado proviene de
+/// `dialoguer`; sale 41 sin compensar. El guard del prompt se retira antes de
+/// que exista el alcance de fase, y el 41 inmediato precede a cualquier fase.
 #[cfg(unix)]
 #[test]
-fn sigint_activa_el_token_compartido() {
-    use std::thread;
-    use std::time::{Duration, Instant};
+fn cancel_en_prompt_sale_41_sin_rollback() {
+    let prompt = CancelToken::new();
+    let abort = WizardError::UserAborted.exit_code();
+    assert_eq!(abort, 41, "el contrato fija la salida 41");
+    assert!(
+        !prompt.should_compensate(abort),
+        "un 41 sin token disparado es un prompt: no compensa"
+    );
+    assert!(
+        prompt.should_compensate(WizardError::PhaseFailed.exit_code()),
+        "los fallos de fase sí compensan"
+    );
 
-    use tepochcalli::adapters::std_proc::SigintGuard;
+    let root = between(
+        INSTALL_SRC,
+        "pub(crate) fn run_install(",
+        "fn prepare_install(",
+    );
+    assert!(
+        root.contains("SigintGuard::new(&prompt)"),
+        "el SIGINT del prompt se traduce a su propio token: {root}"
+    );
+    assert!(
+        root.contains("drop(prompt_guard)"),
+        "el guard del prompt muere antes de las fases: {root}"
+    );
+    let early = root
+        .find("return WizardError::UserAborted.exit_code()")
+        .expect("el prompt cancelado sale 41 de inmediato");
+    let phases = root
+        .find("run_phases_and_rollback(")
+        .expect("las fases viven en otro alcance");
+    assert!(
+        early < phases,
+        "el 41 del prompt precede a cualquier fase: {root}"
+    );
 
-    let token = CancelToken::new();
-    let guard = SigintGuard::new(&token).expect("registrar el handler de SIGINT");
-    // SAFETY: `raise` envía SIGINT al hilo del test; el handler de signal-hook
-    // lo convierte en `cancel()` en vez de terminar el proceso.
-    unsafe {
-        libc::raise(libc::SIGINT);
-    }
-    let deadline = Instant::now() + Duration::from_millis(500);
-    while !token.is_cancelled() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(5));
-    }
-    assert!(token.is_cancelled(), "SIGINT activó el token compartido");
-    drop(guard);
+    // V-05 es la confirmación «¿Deseas …?» de `home.rs`, ANTES de despachar:
+    // un aborto ahí es 41 y no se ejecuta ninguna fase (vault byte-idéntico).
+    let consent = HOME_SRC
+        .find("ui.panel(\"V-05 — Confirmación\"")
+        .expect("V-05 existe antes del dispatch");
+    let dispatch = HOME_SRC
+        .find("Target::Install => run_install(")
+        .expect("el dispatch de install");
+    assert!(consent < dispatch, "V-05 precede a cualquier ejecución");
+    let v05 = &HOME_SRC[consent..dispatch];
+    assert!(
+        v05.contains("confirm_action(") && v05.contains("report_cancel("),
+        "un aborto en V-05 se mapea a 41 sin tocar nada: {v05}"
+    );
+
+    // Evidencia del orden real: la selección de embedder (V-10/V-11) está
+    // dentro de `run_stages`, ANTES de `run_phases_stages` (F3). Solo existen
+    // los marcadores F1/F2 creados por la preparación, que `rollback_install`
+    // retira; por eso la demo PTY termina con el vault byte-idéntico.
+    let preselect = PHASES_SRC
+        .find("preselect_embedder(ui, &SysHostProbe)")
+        .expect("la selección de embedder");
+    let f3 = PHASES_SRC
+        .find("run_phases_stages(")
+        .expect("el inicio de F3");
+    assert!(
+        preselect < f3,
+        "la selección de embedder ocurre antes de cualquier escritura de fase"
+    );
 }
 
-/// `true` mientras el proceso siga en ejecución (un zombi ya está muerto:
-/// solo espera a que su padre lo recoja, algo que no depende del wizard).
-#[cfg(unix)]
-fn alive(pid: i32) -> bool {
-    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => stat
-            .rsplit_once(')')
-            .and_then(|(_, tail)| tail.split_whitespace().next())
-            .is_some_and(|state| state != "Z"),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => true,
-    }
-}
-
-/// Limpieza del propio test, también si un aserto falla: espera a que el
-/// descendiente termine por sí solo (`sleep 5`) para no dejar huérfanos.
-#[cfg(unix)]
-struct WaitExit(Option<i32>);
-
-#[cfg(unix)]
-impl Drop for WaitExit {
-    fn drop(&mut self) {
-        use std::thread;
-        use std::time::{Duration, Instant};
-        if let Some(pid) = self.0 {
-            let deadline = Instant::now() + Duration::from_secs(6);
-            while alive(pid) && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(20));
-            }
-        }
-    }
-}
-
-/// D-009: un `uv` con descendientes (aquí `sh` + `sleep`) no puede dejar el
-/// `sleep` vivo con los pipes abiertos al cancelar. El hijo se lanza con
-/// `process_group(0)`; matar solo el hijo directo deja al descendiente vivo:
-/// esto falla en ROJO hasta que el adapter mate el grupo.
+/// Regresión (revisor 2026-12-02): Ctrl+C tardío en `install` directo, justo
+/// tras F2, no puede dejar F1/F2 marcados — un `--resume` posterior los tomó
+/// por hechos. Los marcadores viven en alcance FASE (tras el guard), y la
+/// compensación verificada los retira.
 #[cfg(unix)]
 #[test]
-fn cancelar_mata_el_grupo_del_hijo_y_sus_descendientes() {
-    use std::thread;
-    use std::time::{Duration, Instant};
-
-    let dir = tempfile::tempdir().expect("tempdir para el grupo");
-    let pid_file = dir.path().join("sleep.pid");
-    let script = format!("sleep 5 & echo $! > '{}'; wait", pid_file.display());
-    let token = CancelToken::new();
-    let arm = token.clone();
-    let wait_file = pid_file.clone();
-    // Disparo cuando el descendiente ya existe: sin esta espera, una máquina
-    // cargada podría cancelar antes de que `sh` escriba su PID y el test
-    // daría un falso verde por no encontrar al descendiente.
-    let trigger = thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !wait_file.exists() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(5));
-        }
-        arm.cancel();
-    });
-    let started = Instant::now();
-    let got = StdCommandRunner.run_cancellable(
-        "sh",
-        &["-c", &script],
-        dir.path(),
-        &[],
-        Duration::from_secs(10),
-        &token,
-    );
-    let elapsed = started.elapsed();
-    let _ = trigger.join();
-
-    let pid = std::fs::read_to_string(&pid_file)
-        .ok()
-        .and_then(|text| text.trim().parse::<i32>().ok());
-    // Limpieza en ROJO y en VERDE: si la cancelación no mató al descendiente,
-    // el Drop espera a que `sleep 5` termine solo.
-    let _cleanup = WaitExit(pid);
-
-    assert_eq!(got, Err(WizardError::UserAborted));
+fn cancel_tardia_despues_de_f2_no_deja_marcadores() {
+    let prepare = between(INSTALL_SRC, "fn prepare_install(", "fn install_ui(");
     assert!(
-        token.is_cancelled(),
-        "el watcher observa el token compartido"
+        !prepare.contains("mark_phase_done("),
+        "F1/F2 no se marcan en alcance prompt: {prepare}"
     );
-    assert!(
-        elapsed < Duration::from_millis(250),
-        "el kill debe cortar la espera del hijo: {elapsed:?}"
+    let phase = between(
+        INSTALL_SRC,
+        "fn run_phases_and_rollback(",
+        "fn announce_rollback(",
     );
-    let pid = pid.expect("el descendiente escribió su PID antes del disparo");
+    let guard = phase
+        .find("SigintGuard::new(&cancel)")
+        .expect("el guard de fase precede a los marcadores");
+    let marks = phase
+        .find("mark_phase_done(")
+        .expect("los marcadores viven en alcance fase");
+    let stages = phase.find("run_phases(").expect("las fases F3..F8");
     assert!(
-        !alive(pid),
-        "el descendiente con los pipes abiertos no puede quedar vivo tras cancelar (pid {pid})"
+        guard < marks && marks < stages,
+        "la señal tardía cae bajo el guard y compensa: {phase}"
+    );
+    assert_eq!(
+        phase.matches("mark_phase_done(").count(),
+        2,
+        "exactamente F1 y F2: {phase}"
+    );
+
+    // La compensación sobre un snapshot vacío retira ambos marcadores.
+    let dir = tmp();
+    let vault = dir.path().join("vault");
+    let snapshot = InstallSnapshot::capture(&vault);
+    ensure_vault_dir(&vault).expect("vault nuevo");
+    mark_phase_done(vault.as_path(), Phase::F1);
+    mark_phase_done(vault.as_path(), Phase::F2);
+    assert!(is_phase_done(vault.as_path(), Phase::F1));
+    assert!(is_phase_done(vault.as_path(), Phase::F2));
+
+    let report = rollback_install(&vault, &snapshot);
+    assert_eq!(report.leftovers, Vec::<String>::new(), "{report:?}");
+    assert!(
+        !is_phase_done(vault.as_path(), Phase::F1) && !is_phase_done(vault.as_path(), Phase::F2),
+        "un --resume posterior no debe encontrar F1/F2 hechos"
     );
 }
 
-/// T5: el cierre tras cancelar se hace visible sin cambiar lo que `verify()`
-/// declara. El token disparado NO puede cortar la compensación: el rollback
-/// usa uno propio, fresco, para el módulo profundo de borrado.
+/// C4 · V-18 (decisión del dueño 2026-12-02): el aviso se imprime ANTES de
+/// compensar y la compensación SÍ admite salida forzada. No hay guard
+/// sumidero: un segundo SIGINT llega al manejador por omisión del proceso.
+/// I-3 se mantiene; no se promete «sin restos» en la salida forzada.
+#[cfg(unix)]
+#[test]
+fn rollback_permite_salida_forzada_tras_el_aviso() {
+    let phase = CancelToken::new();
+    // SAFETY del alcance: esto modela el SIGINT que `SigintGuard` tradujo al
+    // token de fase (la señal real se dispara en la demo PTY).
+    phase.cancel();
+    assert!(
+        phase.should_compensate(WizardError::UserAborted.exit_code()),
+        "un SIGINT en fase sí compensa"
+    );
+
+    let runner = between(
+        INSTALL_SRC,
+        "fn run_phases_and_rollback(",
+        "fn announce_rollback(",
+    );
+    let dropped = runner
+        .find("drop(sigint)")
+        .expect("el guard de fase se retira antes de compensar");
+    let forced = runner
+        .find("allow_forced_exit(stderr)")
+        .expect("signal-hook descarta SIGINT sin acción: hay que restaurar el default");
+    let notice = runner
+        .find("cancel_notice(")
+        .expect("el aviso precede a la compensación");
+    let rollback = runner
+        .find("rollback_install(")
+        .expect("la compensación empieza después del aviso");
+    assert!(
+        dropped < forced && forced < notice && notice < rollback,
+        "V-18: sin guard, default restaurado, aviso y compensación: {runner}"
+    );
+    assert!(
+        !runner.contains("SigintGuard::new(&sink)") && !runner.contains("sink"),
+        "la segunda señal NO se absorbe; permite salida forzada: {runner}"
+    );
+    assert!(runner.contains("code == 0"), "I-3 sigue vigente: {runner}");
+
+    let forced_fn = between(INSTALL_SRC, "fn allow_forced_exit(", "\n}\n");
+    assert!(
+        forced_fn.contains("register_conditional_shutdown"),
+        "la segunda señal termina el proceso, no se absorbe: {forced_fn}"
+    );
+    assert!(
+        !forced_fn.contains("let _ = signal_hook") && forced_fn.contains("is_err()"),
+        "un fallo de registro no puede ser silencioso: {forced_fn}"
+    );
+    let notice_fn = between(INSTALL_SRC, "fn cancel_notice(", "\n}\n");
+    assert!(
+        notice_fn.contains("no cierres la terminal durante la compensación (V-18)"),
+        "el aviso disuade de interrumpir, pero no lo impide: {notice_fn}"
+    );
+    let announce = between(INSTALL_SRC, "fn announce_rollback(", "\n}\n");
+    assert!(
+        !announce.contains("no cierres la terminal"),
+        "el aviso va antes, no se reimprime después: {announce}"
+    );
+}
+
+/// C4 · la compensación COMPLETADA mide y publica `elapsed_ms`, conserva
+/// `verify()` y aguanta el techo de 15 s medido (mediana beta.5 = 15,0 s; no
+/// se asume <5 s). El token disparado NO corta la compensación completada:
+/// el módulo de borrado usa su propio token. La salida forzada de V-18 no
+/// promete «sin restos».
 #[cfg(unix)]
 #[test]
 fn rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms() {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     const MESSAGE: &str = "instalación revertida tras cancelar — inspecciona";
 
@@ -354,10 +428,14 @@ fn rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms() {
         std::fs::read(vault.join("nota-usuario.md")).expect("la nota sobrevive"),
         "# mía\n".as_bytes()
     );
-    // (b) el tiempo de cierre se mide y se publica.
+    // (b) el tiempo de cierre se mide, se publica y no pasa del techo.
     assert!(
         report.elapsed_ms > 0,
         "el rollback mide su duración: {report:?}"
+    );
+    assert!(
+        wall <= Duration::from_secs(15),
+        "rollback ≤15 s medido, tardó {wall:?}"
     );
     let announce = between(INSTALL_SRC, "fn announce_rollback(", "\n}\n");
     let elapsed_at = announce

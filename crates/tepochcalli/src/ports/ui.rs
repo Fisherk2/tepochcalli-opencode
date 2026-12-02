@@ -37,8 +37,9 @@ pub struct ProgressSpec {
     pub eta: Option<Duration>,
 }
 
-/// Contador de hitos compartido con el watcher de la UI. `advance()` es el
-/// único mutador; la UI solo lee (`SeqCst`) y acota el valor al total.
+/// Contador de hitos que lee la barra de progreso (sin pantalla ni teclas).
+/// `advance()` es el único mutador; la UI solo lee (`SeqCst`) y acota al total.
+/// La cancelación no vive aquí: SIGINT la traduce el composition root al token.
 #[derive(Debug, Clone)]
 pub struct Progress {
     done: Arc<AtomicUsize>,
@@ -75,7 +76,7 @@ impl Progress {
 thread_local! {
     /// Barra activa en esta hebra: el código anidado bajo `run_stages`
     /// (gate de descarga, scopes de desinstall) marca hitos sin cambiar
-    /// firmas; sin pantalla activa todo es no-op.
+    /// firmas; sin barra activa todo es no-op.
     static ACTIVE_PROGRESS: RefCell<Option<Progress>> = const { RefCell::new(None) };
 }
 
@@ -122,9 +123,9 @@ pub trait Ui {
     /// action; a button disabled in the spec is never returned (typed abort
     /// instead).
     fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError>;
-    /// R-offline-2: ejecuta `work` bajo una pantalla cuyo botón Cancelar está
-    /// habilitado (Esc / Ctrl+C también) y que bloquea el resto con razón
-    /// visible. `work` recibe el mismo `cancel`; la UI no decide el resultado.
+    /// R-offline-2: ejecuta `work` con el token compartido del composition
+    /// root. No hay botón Cancelar ni teclas: SIGINT (único disparador) lo
+    /// traduce el root a `cancel.cancel()`; la UI no decide el resultado.
     /// Default (sin TTY): `work()` en línea, sin pantalla.
     fn run_cancellable(&self, title: &str, cancel: &CancelToken, work: &mut dyn FnMut()) {
         let _ = (title, cancel);
