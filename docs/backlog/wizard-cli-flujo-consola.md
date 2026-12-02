@@ -1,0 +1,380 @@
+# Wizard CLI — flujo consola (2026-12-01)
+
+> Índice y fuentes: [docs/BACKLOG.md](../BACKLOG.md). Historias derivadas del pegado del dueño
+> del 2026-12-01 (pantallas **V-01…V-18** + bloque `**Workflow**`), reproducido íntegro en
+> [wizard-cli-instantanea-dueno-2026-12-01.md](wizard-cli-instantanea-dueno-2026-12-01.md).
+> Sustituye **en la interfaz** el flujo destino TUI de
+> [wizard-flujo-destino.md](wizard-flujo-destino.md): D-011 reemplaza a D-006; las decisiones
+> no-interfaz (D-005 canal `uvx`, D-007 versión, D-008 alcance, D-009 resiliencia) sobreviven y
+> se adaptan al teclado de consola. Decisiones nuevas:
+> [decisiones.md](decisiones.md) D-011/D-012/D-013, con ADR-019/ADR-020/ADR-021 en
+> `docs/adr/` **Proposed 2026-12-01** (redacción en curso; no Accepted).
+> Estado de las US-V: `accepted` como requisito del dueño 2026-12-01; la implementación queda
+> gated por esos ADR y por la aprobación explícita de dependencias (§Dependencias).
+
+## Reglas transversales del flujo consola (requisito del dueño 2026-12-01)
+
+Aplican a las 18 pantallas; las secciones por pantalla no las repiten.
+
+* **Interfaz:** wizard CLI de prompts inline con `dialoguer 0.12` + `indicatif` (D-011).
+  Pantallas como **bloques secuenciales con scroll natural**: sin alternate-screen, sin
+  repintado, sin `Clear`, sin esperar tecla. La salida anterior queda visible en el buffer.
+* **Teclado:** ↑/↓/Tab mueven el selector (`->`), Enter elige; Esc = cancelar/salir según la
+  pantalla: en menús e inputs ⇒ salir/cancelar hacia el menú principal; en vistas de operación
+  (V-06/V-09/V-13/V-15/V-16) ⇒ cancelar hacia el rollback V-18.
+* **Ctrl+C:** en un prompt abierto ⇒ aborta con **exit 41** sin rollback; durante una fase que
+  escribe o descarga ⇒ dispara el rollback V-18. **El rollback no se cancela** (ni Esc ni
+  segundo Ctrl+C).
+* **Cabecera común:** `Tepochcalli <versión wizard> · Version instalada <versión de
+  `.tepochcalli/pyproject.toml`> · embedder: <estado>`. La versión instalada se lee SOLO del
+  `pyproject.toml` dentro de `.tepochcalli/` (nota del dueño V-02/V-03). `embedder:` muestra
+  modelo y modo de ejecución (`cuda`/`cpu`/`api`) si está configurado; si no, el aviso ⚠️ del
+  pegado («No configurada, selecciona Change Embedder…»).
+* **Bloque común:** separador ASCII bajo la cabecera; línea de ayuda de teclas;
+  `📂 <ruta absoluta del vault destino>`; pie con `⭐ https://github.com/Fisherk2/tepochcalli-opencode`
+  y `✉️ dev@fisherk2.com` en toda pantalla (requisito R-017: link del repositorio e info de
+  contacto, heredado de US-H5).
+* **Bloqueos visibles:** toda opción no disponible se muestra **bloqueada con la razón visible**
+  en la misma línea (herencia H5 adaptada a consola: línea atómica, no botón deshabilitado).
+* **Nomenclatura:** `🔴 Remove` es el término canónico de menú y subcomando; los alias
+  `uninstall`/`desinstall` quedan **deprecados** y responden con aviso de sustitución.
+  **Abierto (anotado por el dueño):** el subcomando real de hoy en `cli/` es `uninstall`;
+  `desinstall` nunca fue subcomando, solo la etiqueta del menú H5.
+* **Config y modelos:** `tepochcalli.toml` se genera en `.tepochcalli/tepochcalli.toml` — el
+  directorio `config/` desaparece del layout (D-013) — con la `api_key` del proveedor **en
+  claro, permisos `600`, gitignored por fichero**; el modelo descargado vive en
+  `.tepochcalli/models/` (D-012/D-013).
+* **Embedders sin default (D-012):** no hay modelo preseleccionado; el usuario escribe el ID de
+  HuggingFace o elige API. El catálogo **solo sugiere** (V-11); `presets.toml` deja de imponer
+  un default.
+* **Descarga (D-012):** `huggingface_hub` 1.33.0 **en proceso** (sin subproceso `hf`), **sin
+  reanudación entre procesos** (R-019): si el proceso muere, un proceso nuevo reanada desde el
+  principio. El total del % sale de `dry_run=True` — nunca del `size_mb` del preset (el repo
+  completo de MiniLM son 4,62 GB frente a los ~470 MB del peso, R-020).
+
+## User stories US-V01…US-V18 (flujo consola 2026-12-01)
+
+Mismo esquema de columnas que US-H5…US-H11 en el §2 de
+[historias-base.md](historias-base.md).
+
+| Historia | Rol | Capacidad | Beneficio | Prioridad | Tamaño | Estado |
+| --------- | ----- | ---------- | ---------- | ---------- | ------- | --------- |
+| US-V01 | usuario | menú principal sin instalación detectada | ver solo 🔵 Install operativo y el resto bloqueado con razón | high | M | accepted |
+| US-V02 | usuario | menú principal con versión instalada antigua | ver Update hacia la versión del wizard y Remove de la instalada | high | S | accepted |
+| US-V03 | usuario | menú principal con versión actual | ver Update/Install bloqueadas y gestionar embedder o Remove | high | S | accepted |
+| US-V04 | usuario | menú principal con versión futura | refrescar `uvx` o bajar de versión sin que Update se bloquee | mid | M | accepted |
+| US-V05 | usuario | confirmación con resumen de cambios | decidir informado; «No» regresa al menú sin tocar nada | high | M | accepted |
+| US-V06 | usuario | vista de Update en curso | seguir %, velocidad, ETA y logs; Esc dispara rollback | high | M | accepted |
+| US-V07 | usuario | pantalla Change Embedder con estado y hardware | elegir cambiar modelo, cambiar ejecución o borrar el local | high | M | accepted |
+| US-V08 | usuario | cambio de modo de ejecución CPU/CUDA | mover el modelo local a otro dispositivo sin re-descarga | mid | S | accepted |
+| US-V09 | usuario | vista de borrado de modelo local | ver qué se elimina con progreso; Esc dispara rollback | mid | S | accepted |
+| US-V10 | usuario | pantalla cambiar modelo (CPU/CUDA/API Key) | reconfigurar el embedder sin default preseleccionado | high | S | accepted |
+| US-V11 | usuario | input de ID de modelo HuggingFace filtrado por etiquetas | instalar solo modelos de embedding, con sugerencias y sus avisos | high | M | accepted |
+| US-V12 | usuario | input de API (OpenCode Go) con secret y ruta de la clave | rotar la clave sabiendo dónde queda guardada | high | M | accepted |
+| US-V13 | usuario | vista de descarga del modelo | ver % sobre total real (`dry_run`); sin reanudación entre procesos | high | L | accepted |
+| US-V14 | usuario | pantalla Install con ficheros, hardware y modo del embedder | instalar eligiendo ejecución sin preselección | high | M | accepted |
+| US-V15 | usuario | vista de instalación en curso | seguir el progreso del payload; Esc dispara rollback | high | L | accepted |
+| US-V16 | usuario | vista de Remove en curso | ver la lista exacta a eliminar con progreso | mid | M | accepted |
+| US-V17 | usuario | resumen final con ficheros modificados | confirmar el resultado y salir o volver al menú sin esperar tecla | mid | S | accepted |
+| US-V18 | usuario | rollback de cancelación no cancelable | recuperar la instalación y los documentos en ≤15 s o explicarlo | high | L | accepted |
+
+## Criterios de aceptación por pantalla
+
+Cada pantalla cumple además las reglas transversales (cabecera, separador, ayuda, `📂`, pie).
+
+### US-V01 — Menú principal · sin `.tepochcalli/`
+
+* Cabecera con `sin instalar · embedder: sin configurar` y línea `✅ Directorio listo para instalar`.
+* Bloqueados con razón «no hay instalación aún»: 🟢 Update, 🟣 Change Embedder, 🔴 Remove;
+  disponibles 🔵 Install y 🟠 Exit.
+* V-01…V-04 son **un mismo menú con cuatro estados de versión**, no cuatro menús: el estado se
+  deriva de la presencia de `.tepochcalli/` y la comparación semver (D-007).
+* Demoable: en un directorio sin `.tepochcalli/` el menú renderiza en un solo paso de scroll,
+  sin repintado.
+
+### US-V02 — Menú principal · versión instalada antigua
+
+* Cabecera con `Version instalada <pyproject.toml>` menor que la del wizard; línea
+  `🔃 Directorio listo para actualizar a <versión wizard>`.
+* 🟢 Update disponible con la versión destino del wizard; 🔵 Install bloqueada; 🔴 Remove
+  disponible etiquetada con la versión instalada.
+* 🟣 Change Embedder muestra el estado del embedder; sin modelo configurado ⇒ ⚠️
+  «No hay modelo Embedder».
+
+### US-V03 — Menú principal · versión actual
+
+* Versión instalada == versión del wizard ⇒ línea `✔️ El directorio tiene la ultima version
+  instalada <versión>`; 🟢 Update y 🔵 Install bloqueadas; 🟣 Change Embedder y 🔴 Remove
+  disponibles.
+
+### US-V04 — Menú principal · versión instalada futura
+
+* Instalada > wizard ⇒ cabecera con ⚠️ sobre la versión del wizard y mensaje ❌ de refresco con
+  los dos comandos exactos del pegado: `uvx --refresh tepochcalli` ó `uvx tepochcalli@latest`.
+* **Update NO se bloquea** (requisito del dueño 2026-12-01): queda disponible etiquetado con
+  ⚠️ y la versión del wizard, para permitir bajar de versión; 🔵 Install bloqueada.
+  (Sustituye el «todos los botones deshabilitados excepto Exit» de US-H5 en este estado.)
+
+### US-V05 — Confirmación
+
+* Resumen de los cambios con la **lista de ficheros/directorios que se realizarán/tocarán** por
+  la operación en curso; pregunta «¿Deseas [Acción]?» con Sí/No.
+* **No ⇒ retorno al menú principal sin escribir nada** (nota del dueño).
+* Aviso «⚠️ Realiza backup de tu vault en caso de corrupción de ficheros».
+* Se reutiliza en cinco rutas del grafo: Install (tras V-11/12), cambiar modelo (tras V-11/12),
+  borrar modelo (desde V-07), Update y Remove (desde el menú).
+
+### US-V06 — Update en curso
+
+* Lista de ficheros/directorios que «seran remplazados y actualizados»; barra con **%**,
+  velocidad, **ETA**, cronómetro transcurrido desde `00:00`, spinner y logs del instalador
+  (`indicatif`).
+* Alcance heredado de D-008: sobrescribe `.opencode/`, `.tepochcalli/`, `.gitignore`,
+  `opencode.json` y `AGENTS.md` con backup previo.
+* Aviso visible: «Si decides cancelar con ESC, el instalador entrara en modo rollback…»;
+  Esc/Ctrl+C ⇒ V-18.
+
+### US-V07 — Change Embedder
+
+* Estado actual del embedder («[NO esta configurado/esta configurado]») con: Modelo, Peso (MB),
+  ID (HuggingFace), Ejecucion (API/CUDA/CPU), RAM total del host, VRAM del GPU, CPU del host y
+  badge `Recomendable ✅/⚠️/⛔` derivado del peso del modelo y el hardware (herencia H9: cifras
+  etiquetadas `declarado`/`estimado`/`medido`).
+* Opciones: «Cambiar Modelo - Local o API Key» (→ V-10), «Cambiar modo de ejecución - CUDA o
+  CPU» (→ V-08), «Eliminar Modelo Local - `<nombre>`» (→ V-05), «Cancelar» (→ menú).
+* **Bloqueos con razón visible:** «Cambiar modo de ejecución» y «Eliminar Modelo Local» se
+  bloquean si no hay modelo local configurado.
+* Aviso de backup; Esc ⇒ menú.
+
+### US-V08 — Cambiar modo de ejecución
+
+* Muestra el modo actual («esta configurado como [CPU/CUDA]») y el bloque de estado de US-V07.
+* Opciones: CPU - Usar procesador · CUDA - Usar GPU · Cancelar (→ menú).
+* Solo reescribe `[embedding].device` de `.tepochcalli/tepochcalli.toml`; no descarga ni
+  re-indexa; flujo V-07 → V-08 → V-17 (sin V-05: no borra ni baja ficheros).
+* CUDA sin GPU detectada ⇒ opción bloqueada con razón (herencia H9; la autoselección sigue
+  rechazada).
+
+### US-V09 — Borrado de modelo local en curso
+
+* Lista de ficheros/directorios afectados; barra %, velocidad, ETA, cronómetro, spinner y logs;
+  aviso de rollback por Esc (⇒ V-18).
+* Destino: el snapshot del modelo en `.tepochcalli/models/` y su referencia en
+  `.tepochcalli/tepochcalli.toml`; nunca toca notas, PDFs ni `.obsidian/` (R-offline-3).
+
+### US-V10 — Cambiar modelo · local o API
+
+* Opciones: CPU - Usar procesador · CUDA - Usar GPU · API Key - Usar OpenAI's Embeddings API ·
+  Cancelar (→ menú). **Sin default preseleccionado** (D-012): ninguna opción viene elegida.
+* Literal conservado del pegado «Usar OpenAI's Embeddings API»; el requisito decidido el
+  2026-12-01 para la rama API es el modo OpenCode Go de US-V12 (se anota en
+  [decisiones.md](decisiones.md) D-012 como detalle a cerrar en ADR-020).
+* CPU/CUDA ⇒ V-11 (input de ID HF); API Key ⇒ V-12.
+
+### US-V11 — Input de ID de modelo HuggingFace
+
+* Prompt de texto de una línea: «Ingrese ID del modelo embedder de HuggingFace
+  (e.g. mistralai/Mistral-Multimodal-Embed-1B)»; Aceptar/Cancelar (Cancelar ⇒ menú; nota del
+  dueño).
+* El input se **sanea/valida contra las etiquetas de embedding** que fijó el dueño:
+  `other=embeddings`, `text-embeddings-inference`, `text-embeddings`, `embedding`.
+  **Límite declarado:** el filtro de etiquetas **no es una guarda de seguridad** — es requisito
+  de UX; la validación funcional sigue con el gate `test-embed` (herencia H9, ADR-020 Proposed).
+* El catálogo **sugiere** para trabajos pesados, sin preseleccionar (D-012):
+  `mistralai/Mistral-Multimodal-Embed-1B` — 1.241.620.224 params BF16 ⇒ ~2,48 GB; etiqueta HF
+  `embeddings`; **`custom_code` ⇒ requiere `trust_remote_code`**; `lastModified` 2026-12-01 ⇒
+  repo mutable, **pineo por commit SHA obligatorio** antes de bajar pesos;
+  `Qwen/Qwen3-Embedding-8B` — 7.567.295.488 params BF16 ⇒ ~15,1 GB en 4 shards; etiqueta
+  `text-embeddings-inference`; 4096 dims ⇒ **re-index completo** al adoptarlo; **excede el
+  prerequisito F1 de RAM ≥ 8 GB** ⇒ badge ⛔/⚠️ según hardware (advertencia, nunca bloqueo —
+  herencia D8.1/8.3).
+* Tras aceptar, el flujo sigue por V-05 (confirmación) con estimación de requisitos por la API
+  de HF (R-020); API sin respuesta ⇒ `sin dato`, sin fallar (herencia H9, solo estimación).
+
+### US-V12 — Input de API (OpenCode Go)
+
+* Prompt de ID «de tu OpenAI API (e.g. qwen3-embedding-8b)» + prompt **secret** de una línea
+  para la API Key del proveedor; Aceptar/Cancelar (Cancelar ⇒ menú).
+* **Modo API = OpenCode Go** (R-021): endpoint `https://opencode.ai/inference/go/openai/v1/embeddings`,
+  autenticación `Bearer $OPENCODE_API_KEY`; modelos `text-embedding-3-small`,
+  `qwen3-embedding-8b`, `gemini-embedding-2`. El ejemplo `qwen3-embedding-8b` **es un ID de Go,
+  no de HuggingFace** (aclaración del dueño 2026-12-01).
+* La pantalla debe decir **dónde queda la clave para rotarla**: el aviso del pegado
+  «tu secret estará guardado en [directorio de configuración]» se materializa en
+  `.tepochcalli/tepochcalli.toml` (D-013), `api_key` en claro con permisos `600` y gitignored
+  por fichero; la clave no viaja a logs ni al wire.
+* Advertencia del pegado: «Solo se acepta modelos dedicados al embedding; si ocurre algún error
+  en el procesado de documentos, cambia de modelo».
+
+### US-V13 — Descarga del modelo en curso
+
+* Vista de operación: barra **%** + velocidad + **ETA** + cronómetro desde `00:00` + spinner +
+  logs; aviso de rollback por Esc (⇒ V-18).
+* Descarga con `huggingface_hub` 1.33.0 en proceso hacia `.tepochcalli/models/`;
+  **REQUISITO NUEVO 2026-12-01:** sin reanudación entre procesos (R-019) — corrige la premisa
+  «caché HF reanudable» de beta.5 registrada en §8 (2026-11-27); el histórico no se reescribe.
+* El % del total se calcula con `dry_run=True` sobre los ficheros reales del repo (R-018/R-020),
+  **nunca** con el `size_mb` del preset.
+* Cancelación (Esc/Ctrl+C) ⇒ V-18; si el proceso muere sin cancelación, la re-entrada vuelve a
+  empezar la descarga desde cero (sin resume).
+
+### US-V14 — Install · elección de modo del embedder
+
+* Lista de «los ficheros que seran instalados en el vault» + bloque `💻 Hardware disponible:`
+  (RAM, VRAM, CPU del host).
+* Pregunta «¿Como deseas correr el modelo embedder?» con CPU / CUDA / API Key / Cancelar
+  (→ menú); **sin default preseleccionado** (D-012); CUDA bloqueada con razón si la sonda no
+  detecta GPU (herencia H9).
+* El flujo no baja nada aún: CPU/CUDA ⇒ V-11 → V-05; API Key ⇒ V-12 → V-05.
+
+### US-V15 — Instalación en curso
+
+* Vista de operación (%, velocidad, ETA, cronómetro, spinner, logs) sobre la lista de
+  ficheros/directorios instalados; aviso de rollback por Esc (⇒ V-18).
+* Pre-flight de red antes del primer escrito y compensación por backup + journal: R-offline-1..3
+  (D-009) adaptados a consola — el progreso visible es texto secuencial, no repintado.
+* Materializa el payload de la rueda (default embebido, §Enmienda 2026-12-01 de
+  `spec-installer-wizard`) incluido `.tepochcalli/pyproject.toml` fuente de la versión
+  instalada (D-007).
+
+### US-V16 — Remove en curso
+
+* Lista de «los ficheros/directorios seran eliminados de tu vault» y vista de operación con
+  %, ETA, cronómetro, spinner y logs; Esc ⇒ V-18.
+* Alcance canónico D-008: remueve `.opencode/`, `.tepochcalli/` y `opencode.json` — **no**
+  `AGENTS.md`; nunca toca notas, PDFs ni `.obsidian/`.
+* Nomenclatura: menú y subcomando `🔴 Remove`; `uninstall`/`desinstall` deprecados con aviso
+  (§Reglas transversales).
+
+### US-V17 — Resumen final
+
+* Lista de los ficheros/directorios «que fueron modificados» + «🎉 Realizaste el
+  [Update/Install/Remove/Change Embedder] exitosamente 🎉» + «Gracias por usar Tepochcalli».
+* Opciones `-> Salir` / `Ir al menú`; sin espera de tecla (herencia H11, sustituida por el
+  cierre en 2026-12-01).
+* Sustituye la «confirmación presionando cualquier tecla» de US-H11: la pantalla es un bloque
+  final con selector.
+
+### US-V18 — Rollback de cancelación
+
+* Vista «⚠️ Rollback ⚠️» con la lista de ficheros/directorios «restaurados a su version
+  original», barra %, cronómetro, spinner y logs.
+* **No cancelable:** el usuario no puede cancelar hasta que termine; Esc y Ctrl+C quedan
+  inoperativos en esta fase (herencia D-009: el rollback se ejecuta entero).
+* Objetivo **≤15 s** (mediana medida en beta.5 sobre 101.505 entradas: 12.203 / 15.285 /
+  15.007 ms ⇒ **15,0 s**); si tarda más, **el log debe explicar por qué** durante la corrida.
+* Aviso «⚠️ En caso de corrupción, restaura el vault con tu backup»; al terminar, retorno
+  automático al menú principal (V-01…V-04 según estado).
+* Integridad R-offline-3: restaura vía backup + journal, sin restos, sin tocar el contenido del
+  usuario.
+
+## Grafo de transiciones
+
+Bloque `**Workflow**` del pegado del dueño, reproducido literal:
+
+```text
+**Workflow**
+🔵 Install: V-14 -> V-11/12 -> V-05 -> V-15 -> V-17
+🟣 Change Embedder (cambiar modelo): V-07 -> V-10 -> V-11/12 -> V-05 -> V-13 -> V-17
+🟣 Change Embedder (borrar modelo): V-07 -> V-05 -> V-09 -> V-17
+🟣 Change Embedder (cambiar ejecución): V-07 -> V-08 -> V-17
+🟢 Update: V-05 -> V-06 -> V-17
+🔴 Remove: V-05 -> V-16 -> V-17
+```
+
+Vistas derivadas (las notas por pantalla del mismo pegado): V-01…V-04 son el menú según estado;
+el «No» de V-05 y los «Cancelar» de V-07…V-12 vuelven al menú; Esc/Ctrl+C en V-06/V-09/V-13/
+V-15/V-16 lleva a V-18 y V-18 termina en el menú; V-17 ofrece `Salir` o `Ir al menú`.
+
+```mermaid
+graph TD
+    MENU["Menú principal · V-01…V-04 según estado de versión"]
+    V05["V-05 Confirmación"]
+    V06["V-06 Update en curso"]
+    V07["V-07 Change Embedder"]
+    V08["V-08 Cambiar ejecución"]
+    V09["V-09 Borrando modelo"]
+    V10["V-10 Cambiar modelo"]
+    V11["V-11 ID modelo HF"]
+    V12["V-12 API Key"]
+    V13["V-13 Descargando modelo"]
+    V14["V-14 Install"]
+    V15["V-15 Instalando"]
+    V16["V-16 Remove en curso"]
+    V17["V-17 Resumen"]
+    V18["V-18 Rollback no cancelable"]
+
+    MENU -->|"🔵 Install"| V14
+    V14 -->|"CPU o CUDA"| V11
+    V14 -->|"API Key"| V12
+    V11 --> V05
+    V12 --> V05
+    V05 -->|"Sí · Install"| V15
+    V15 --> V17
+    MENU -->|"🟣 cambiar modelo"| V07
+    V07 --> V10
+    V10 -->|"CPU o CUDA"| V11
+    V10 -->|"API Key"| V12
+    V05 -->|"Sí · cambiar modelo"| V13
+    V13 --> V17
+    MENU -->|"🟣 borrar modelo"| V07
+    V07 -->|"Sí en V-05 tras borrar"| V05
+    V05 -->|"Sí · borrar"| V09
+    V09 --> V17
+    MENU -->|"🟣 cambiar ejecución"| V07
+    V07 --> V08
+    V08 --> V17
+    MENU -->|"🟢 Update"| V05
+    V05 -->|"Sí · Update"| V06
+    V06 --> V17
+    MENU -->|"🔴 Remove"| V05
+    V05 -->|"Sí · Remove"| V16
+    V16 --> V17
+    V05 -->|"No"| MENU
+    V06 -->|"Esc o Ctrl+C"| V18
+    V09 -->|"Esc o Ctrl+C"| V18
+    V13 -->|"Esc o Ctrl+C"| V18
+    V15 -->|"Esc o Ctrl+C"| V18
+    V16 -->|"Esc o Ctrl+C"| V18
+    V18 -->|"completo"| MENU
+    V17 -->|"Ir al menú"| MENU
+```
+
+*La arista `V-07 → V-05 (borrar)` refleja el orden del grafo del dueño (`V-07 -> V-05 -> V-09`):
+la confirmación de borrado es la propia V-05.*
+
+## Dependencias declaradas
+
+* **Dependencias nuevas, sujetas a visto bueno explícito del dueño** (política de dependencias
+  del repo — SPEC.md §Boundaries): `indicatif` (barras/spinner de consola). `dialoguer 0.12` ya
+  está declarado en `crates/tepochcalli/Cargo.toml` (regresa como interfaz primaria con D-011).
+  Python: `huggingface_hub` 1.33.0 pasa a uso directo del wizard (hoy es transitiva) — mismo
+  portero de aprobación.
+* **En retiro:** `ratatui 0.30`/`crossterm 0.29` quedan sin uso en la interfaz con D-011; su
+  remoción real del crate es parte de ADR-019 (Proposed). **Abierto:** el dueño no declaró aún
+  la fecha de borrado.
+* **Formalización pendiente (Proposed, no Accepted):** ADR-019 (interfaz consola), ADR-020
+  (catálogo sin default + descarga), ADR-021 (config en la raíz del runtime) en `docs/adr/`;
+  enmiendas **Proposed** de `spec-installer-wizard`, `spec-embeddings`, `spec-vault-structure` y
+  `spec-mcp-server` (redacción en curso por otro agente el 2026-12-01).
+* **Sobreviven del flujo destino:** canal `uvx` (D-005; comandos de V-04), versión canónica por
+  `.tepochcalli/pyproject.toml` (D-007), alcance Update/Remove (D-008), resiliencia offline
+  R-offline-1..4 (D-009/ADR-016) adaptada a Esc/Ctrl+C, gate `test-embed` y detección de
+  hardware con badges (US-H9), pie de contacto (US-H5 → R-017), cierre sin espera de tecla
+  (US-H11 → US-V17).
+* **Organización del código:** el anexo R-016 de [decisiones.md](decisiones.md) queda
+  materializado como requisito con los nombres reales `cli/`, `application/`, `domain/`,
+  `adapters/` (verificados en `crates/tepochcalli/src/`); V-01…V-04 viven como estados de un
+  mismo menú en `application/` con render en `adapters/`.
+* **Fuentes nuevas:** R-018…R-022 en [referencias.md](referencias.md) (huggingface_hub 1.33.0,
+  PR de no-resume, API viva de HF, docs de OpenCode Go; guía dev-solve **descartada**).
+
+## Apéndice — instantánea del dueño 2026-12-01
+
+El pegado original (pantallas V-01…V-18 + bloque `**Workflow**`, 495 líneas) se conserva
+**íntegro y byte a byte** en
+[wizard-cli-instantanea-dueno-2026-12-01.md](wizard-cli-instantanea-dueno-2026-12-01.md), con el
+mismo patrón de congelación que `docs/UH.md` (→ §2 de [historias-base.md](historias-base.md)).
+Contenedor: bloque de código `text` porque el pegado trae 32 líneas con espacios finales que
+`md-lint` (MD009) señalaría; solo cambia el contenedor, no el contenido — precedente declarado
+en la nota final del §8 de [docs/BACKLOG.md](../BACKLOG.md).
