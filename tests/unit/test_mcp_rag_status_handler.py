@@ -17,10 +17,8 @@ descripción de la tool, que es lo que el agente lee):
 * `provider`: `null` en `local` y `none` (ejemplos LITERALES de la spec); en
   `api` = `config.embedding.provider` (hoy solo puede ser `litellm`: lo único
   que la config D11 puede nombrar).
-* `dims`: 384 (`DEFAULT_EMBEDDING_DIMS`) SOLO si `model ==
-  DEFAULT_EMBEDDING_MODEL` — único modelo cuyas dims son un hecho conocido
-  sin cargar nada; `null` para modelos custom (una tool barata no pide dims a
-  la red) y `null` en `none`.
+* `dims`: `null` — sin modelo default (ADR-020/C5.5) la tool no conoce dims
+  de ningún embedder sin cargarlo ni preguntar a la red; el shape se conserva.
 * `model_matches_config` = `models ⊆ {config.model}`: ÍNDICE VACÍO ⇒ true
   (ejemplo literal de la spec: `rows: 0` con `matches: true`); con filas ⇒
   todas del modelo esperado — equivalente al `==` del AC en el único caso no
@@ -41,24 +39,23 @@ import asyncio
 import json
 from pathlib import Path
 
-from tepochcalli_flow.config import (
-    DEFAULT_EMBEDDING_MODEL,
-    Config,
-    EmbeddingConfig,
-)
+from tepochcalli_flow.config import Config, EmbeddingConfig
 from tepochcalli_mcp import budget, embedder, errors
 from tepochcalli_mcp.tools import json_result
 from tepochcalli_mcp.tools import rag_status as status_handler
 
+SAMPLE_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
+"""Modelo de muestra declarado por la fixture, NO un default del producto."""
+
 SANE_META: status_handler.IndexMeta = {
     "rows": 5,
-    "models": {DEFAULT_EMBEDDING_MODEL},
+    "models": {SAMPLE_MODEL},
     "last_refresh": "2026-10-21T14:32:10+00:00",
     "db_size_bytes": 18_400_000,
 }
 
 
-def _config(*, provider: str = "local", model: str = DEFAULT_EMBEDDING_MODEL) -> Config:
+def _config(*, provider: str = "local", model: str = SAMPLE_MODEL) -> Config:
     """Config construida a mano — el loader real no puede expresar `none` (D15/T6)."""
     return Config(
         models_dir=Path("/vault/.tepochcalli/models"),
@@ -126,8 +123,8 @@ def test_sane_install_reports_ok_with_the_spec_values() -> None:
 
     embedder = payload["embedder"]
     assert embedder["mode"] == "local"  # type: ignore[index]
-    assert embedder["model"] == DEFAULT_EMBEDDING_MODEL
-    assert embedder["dims"] == 384
+    assert embedder["model"] == SAMPLE_MODEL
+    assert embedder["dims"] is None  # sin default, la tool no conoce dims
     assert embedder["provider"] is None  # ej. literal: local ⇒ provider null
     index = payload["index"]
     assert index["rows"] == 5
@@ -279,9 +276,9 @@ def test_provider_is_null_except_in_api_mode_where_it_names_the_config_key() -> 
     assert status_handler._provider_of("api", _config(provider="litellm")) == "litellm"
 
 
-def test_dims_are_known_only_for_the_pinned_default_model() -> None:
-    """384 solo para el modelo pineado (ADR-006); custom ⇒ null (sin preguntar a la red)."""
-    assert status_handler._dims_of(DEFAULT_EMBEDDING_MODEL) == 384
+def test_dims_are_never_invented() -> None:
+    """C5.5: sin modelo default, ningún id tiene dims conocidas sin cargarlo."""
+    assert status_handler._dims_of(SAMPLE_MODEL) is None
     assert status_handler._dims_of("text-embedding-3-small") is None
     assert status_handler._dims_of(None) is None
 

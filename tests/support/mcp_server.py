@@ -39,9 +39,14 @@ from typing import TextIO
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult
-from model_cache import link_model_cache, offline_env, resolve_model_cache
+from model_cache import (
+    SAMPLE_MODEL,
+    SAMPLE_REVISION,
+    link_model_cache,
+    offline_env,
+    resolve_model_cache,
+)
 from tepochcalli_flow import app as flow_app
-from tepochcalli_flow.config import MODEL_REVISION
 from tepochcalli_flow.layout import DB_RELPATH
 
 NONET_DIR = Path(__file__).parent / "nonet"
@@ -49,8 +54,7 @@ NONET_DIR = Path(__file__).parent / "nonet"
 
 WARM_SCRIPT = (
     "from sentence_transformers import SentenceTransformer\n"
-    "from tepochcalli_flow.config import DEFAULT_EMBEDDING_MODEL, MODEL_REVISION\n"
-    f"SentenceTransformer(DEFAULT_EMBEDDING_MODEL, device='cpu', revision={MODEL_REVISION!r})\n"
+    f"SentenceTransformer({SAMPLE_MODEL!r}, device='cpu', revision={SAMPLE_REVISION!r})\n"
     "print('warm ok')\n"
 )
 """Calienta el cache del modelo UNA vez (en frío: la única descarga permitida)."""

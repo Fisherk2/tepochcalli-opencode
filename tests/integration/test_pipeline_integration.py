@@ -51,7 +51,7 @@ import pytest
 from cocoindex.connectors import lancedb
 from cocoindex.ops.sentence_transformers import SentenceTransformerEmbedder
 from cocoindex.resources.schema import VectorSchema
-from model_cache import link_model_cache, resolve_model_cache
+from model_cache import SAMPLE_MODEL, link_model_cache, resolve_model_cache
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow import citation
 from tepochcalli_flow import config as flow_config
@@ -344,8 +344,9 @@ def test_model_matches_configured_embedder_and_vector_dimension_is_384_m2(
     indexed_run: IndexedRun,
 ) -> None:
     """M2: `model` = id configurado (ADR-006) y todo vector mide 384 dims."""
+    config = flow_config.load_config(indexed_run.vault)
     for row in indexed_run.rows:
-        assert row["model"] == citation.model_id() == flow_config.DEFAULT_EMBEDDING_MODEL
+        assert row["model"] == citation.model_id(config) == SAMPLE_MODEL
         embedding = row["embedding"]
         assert len(embedding) == flow_config.DEFAULT_EMBEDDING_DIMS == 384
     assert indexed_run.rows[0]["indexed_at"] is not None
@@ -550,7 +551,7 @@ def _warm_model_cache() -> None:
     """
     from sentence_transformers import SentenceTransformer
 
-    SentenceTransformer(flow_config.DEFAULT_EMBEDDING_MODEL, device="cpu")
+    SentenceTransformer(SAMPLE_MODEL, device="cpu")
 
 
 @contextlib.contextmanager

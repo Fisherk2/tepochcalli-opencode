@@ -62,6 +62,7 @@ from pathlib import Path
 
 import pytest
 from mcp.types import CallToolResult
+from model_cache import SAMPLE_MODEL, SAMPLE_REVISION
 from support.mcp_server import (
     ADD_SOURCE_FIELDS,
     ADD_SOURCE_INDEXED_FIELDS,
@@ -75,12 +76,7 @@ from support.mcp_server import (
     server_env,
     wire_payload,
 )
-from tepochcalli_flow.config import (
-    DEFAULT_API_KEY_ENV,
-    DEFAULT_EMBEDDING_MODEL,
-    MODEL_REVISION,
-    model_slug,
-)
+from tepochcalli_flow.config import DEFAULT_API_KEY_ENV, model_slug
 from tepochcalli_mcp import budget, errors
 
 FIXTURE_VAULT = Path(__file__).parents[1] / "fixtures" / "vault_markdown"
@@ -294,8 +290,13 @@ def test_invalid_search_arguments_return_json_validation_error_on_the_wire(
 
 
 def test_missing_index_answers_index_empty_as_json_error(tmp_path: Path) -> None:
-    """Vault SIN índice con embedder local por omisión → `INDEX_EMPTY` legado en el wire."""
+    """Vault SIN índice con embedder local declarado → `INDEX_EMPTY` legado en el wire."""
     (tmp_path / "00-resources").mkdir(parents=True)
+    _write_toml(
+        tmp_path,
+        f'[embedding]\nprovider = "local"\nmodel = "{SAMPLE_MODEL}"\n'
+        f'revision = "{SAMPLE_REVISION}"\n',
+    )  # sin default: el escenario declara su modelo; INDEX_EMPTY no carga pesos
     env = server_env(tmp_path)  # sin env de modelo: INDEX_EMPTY no debe cargar pesos
 
     async def call() -> tuple[CallToolResult, dict[str, object]]:
@@ -442,7 +443,7 @@ def test_api_auth_travels_the_wire_from_search_on_litellm_without_key(
     """
     vault, models_link = contract_vault
     clone = _cloned_vault(vault, tmp_path)
-    _write_toml(clone, f'[embedding]\nprovider = "litellm"\nmodel = "{DEFAULT_EMBEDDING_MODEL}"\n')
+    _write_toml(clone, f'[embedding]\nprovider = "litellm"\nmodel = "{SAMPLE_MODEL}"\n')
     # ANTES de montar la env: el hijo hereda `os.environ` sin la clave.
     monkeypatch.delenv(DEFAULT_API_KEY_ENV, raising=False)
     env = server_env(clone, models_link)
@@ -470,7 +471,11 @@ def test_model_mismatch_travels_the_wire_without_crossing_dims(
     """`E_MODEL_MISMATCH` en el wire + alias legado en `details` — search NO cruza dims."""
     vault, _models_link = contract_vault
     clone = _cloned_vault(vault, tmp_path)
-    _write_toml(clone, '[embedding]\nmodel = "modelo-de-otra-vida"\n')
+    _write_toml(
+        clone,
+        f'[embedding]\nprovider = "local"\nmodel = "modelo-de-otra-vida"\n'
+        f'revision = "{SAMPLE_REVISION}"\n',
+    )
     # SIN env de modelo: el mismatch precede a cualquier embed — si cargara pesos,
     # la ausencia de cache lo dejaría en `E_OFFLINE_NO_CACHE` y el test fallaría.
     env = server_env(clone)
@@ -486,7 +491,7 @@ def test_model_mismatch_travels_the_wire_without_crossing_dims(
     assert list(error) == ["code", "message", "fix_hint", "details"]
     assert error["code"] == "E_MODEL_MISMATCH"
     assert "modelo-de-otra-vida" in error["message"]
-    assert DEFAULT_EMBEDDING_MODEL in error["message"]
+    assert SAMPLE_MODEL in error["message"]
     assert error["fix_hint"] == errors.FIX_MODEL_MISMATCH
     # Ancla a la spec §INDEX_STALE_MODEL («requiere `tepochcalli reindex --confirm`»):
     # sin esto el texto del fix viaja auto-referenciado y una derivación silenciosa
@@ -509,12 +514,7 @@ def test_offline_without_cache_travels_the_wire_as_e_offline_no_cache(
     """
     vault, _models_link = contract_vault
     clone = _cloned_vault(vault, tmp_path, empty_models=True)
-    stable = (
-        clone
-        / ".tepochcalli"
-        / "models"
-        / f"{model_slug(DEFAULT_EMBEDDING_MODEL)}@{MODEL_REVISION}"
-    )
+    stable = clone / ".tepochcalli" / "models" / f"{model_slug(SAMPLE_MODEL)}@{SAMPLE_REVISION}"
     stable.mkdir()
     (stable / "config.json").write_text("{}", encoding="utf-8")
     (stable / "model.safetensors").write_bytes(b"no es un safetensors")  # no es un modelo válido

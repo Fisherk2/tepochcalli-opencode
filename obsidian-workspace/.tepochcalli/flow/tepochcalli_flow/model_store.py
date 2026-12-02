@@ -35,8 +35,8 @@ _WEIGHT_FILES: Final = ("model.safetensors", "pytorch_model.bin")
 """Pesos que la librería acepta (`SAFE_WEIGHTS_NAME`/`WEIGHTS_NAME` de transformers, pin
 verificado): `SentenceTransformer.save()` escribe safetensors.
 
-shortcut: no se reconoce el snapshot shardeado (`model.safetensors.index.json`); MiniLM y
-bge-m3 son de un solo fichero — añadirlo si se adopta un modelo con shards.
+shortcut: no se reconoce el snapshot shardeado (`model.safetensors.index.json`); los modelos
+soportados tienen pesos de un solo fichero — añadirlo si se adopta uno con shards.
 """
 
 _HUB_SNAPSHOTS_DIR: Final = "snapshots"

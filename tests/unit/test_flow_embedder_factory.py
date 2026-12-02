@@ -30,11 +30,13 @@ from tepochcalli_flow import app as flow_app
 from tepochcalli_flow.config import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_EMBEDDING_DEVICE,
-    DEFAULT_EMBEDDING_MODEL,
     Config,
     EmbeddingConfig,
 )
 
+SAMPLE_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
+SAMPLE_REVISION = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+"""Modelo de muestra declarado por la fixture, NO un default del producto."""
 LITELLM_MODEL = "openai/text-embedding-3-small"
 FAKE_KEY = "sk-t6-fake-key-nunca-real"
 LEAK_SECRET = "sk-LEAK-TEST-fichero-flow"
@@ -57,9 +59,7 @@ def _scrub_llm_modules() -> Iterator[None]:
         del sys.modules[name]
 
 
-def _config(
-    provider: str, *, model: str = DEFAULT_EMBEDDING_MODEL, api_key: str | None = None
-) -> Config:
+def _config(provider: str, *, model: str = SAMPLE_MODEL, api_key: str | None = None) -> Config:
     """Config de prueba — igual que la del loader, construida directa (sin toml)."""
     return Config(
         models_dir=Path("/vault/.tepochcalli/models"),
@@ -73,7 +73,7 @@ def test_local_provider_builds_sentence_transformer_with_the_stable_path_and_dev
     """`local` ⇒ `SentenceTransformerEmbedder(<models>/<slug>@<sha>, device=…)` pineado."""
     config = Config(
         models_dir=tmp_path / ".tepochcalli" / "models",
-        embedding=EmbeddingConfig(provider="local"),
+        embedding=EmbeddingConfig(provider="local", model=SAMPLE_MODEL, revision=SAMPLE_REVISION),
     )
     stable = config.embedding_model_path
     stable.mkdir(parents=True)

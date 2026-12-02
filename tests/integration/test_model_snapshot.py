@@ -20,8 +20,9 @@ import asyncio
 import os
 from pathlib import Path
 
+from model_cache import SAMPLE_MODEL, SAMPLE_REVISION
 from support.mcp_server import running_server, wire_payload
-from tepochcalli_flow.config import DEFAULT_EMBEDDING_MODEL, MODEL_REVISION, model_slug
+from tepochcalli_flow.config import CONFIG_RELPATH, model_slug
 from tepochcalli_flow.layout import DB_RELPATH, TABLE_NAME
 
 _CANARY = """
@@ -47,13 +48,9 @@ def test_missing_local_snapshot_returns_e_model_invalid_with_zero_network(
     """Sin snapshot: `E_MODEL_INVALID`, guía de reconfiguración y ningún directorio creado."""
     vault = tmp_path / "vault"
     (vault / ".tepochcalli" / "db").mkdir(parents=True)
+    _write_local_config(vault)  # sin default: el read path declara su modelo
     _create_model_only_table(vault)
-    stable = (
-        vault
-        / ".tepochcalli"
-        / "models"
-        / f"{model_slug(DEFAULT_EMBEDDING_MODEL)}@{MODEL_REVISION}"
-    )
+    stable = vault / ".tepochcalli" / "models" / f"{model_slug(SAMPLE_MODEL)}@{SAMPLE_REVISION}"
     assert not stable.exists()
 
     canary_dir = tmp_path / "canary"
@@ -86,6 +83,17 @@ def test_missing_local_snapshot_returns_e_model_invalid_with_zero_network(
     assert not nonet_log.exists(), "el read path no debe intentar red (ni para el snapshot)"
 
 
+def _write_local_config(vault: Path) -> None:
+    """Declara el modelo de muestra: sin default, el escenario lo elige explícitamente."""
+    config_path = vault / CONFIG_RELPATH
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(
+        f'[embedding]\nprovider = "local"\nmodel = "{SAMPLE_MODEL}"\n'
+        f'revision = "{SAMPLE_REVISION}"\n',
+        encoding="utf-8",
+    )
+
+
 def _create_model_only_table(vault: Path) -> None:
     """Crea `chunks` con la columna `model` (basta para el gate de modelo de `search`)."""
     import lancedb
@@ -93,7 +101,7 @@ def _create_model_only_table(vault: Path) -> None:
     async def _create() -> None:
         connection = await lancedb.connect_async(str(vault / DB_RELPATH))
         try:
-            await connection.create_table(TABLE_NAME, data=[{"model": DEFAULT_EMBEDDING_MODEL}])
+            await connection.create_table(TABLE_NAME, data=[{"model": SAMPLE_MODEL}])
         finally:
             connection.close()
 

@@ -29,12 +29,7 @@ import logging
 from pathlib import Path
 
 import pytest
-from tepochcalli_flow.config import (
-    DEFAULT_API_KEY_ENV,
-    DEFAULT_EMBEDDING_MODEL,
-    Config,
-    EmbeddingConfig,
-)
+from tepochcalli_flow.config import DEFAULT_API_KEY_ENV, Config, EmbeddingConfig
 from tepochcalli_flow.ports import CitedChunk
 from tepochcalli_mcp import embedder, errors
 from tepochcalli_mcp.tools import add_source as add_source_handler
@@ -45,10 +40,12 @@ from tepochcalli_mcp.tools import search as search_handler
 FAKE_KEY = "sk-t6-sup-secreto-999"
 LEAK_SECRET = "sk-LEAK-TEST-fichero-mcp"
 LITELLM_MODEL = "openai/text-embedding-3-small"
+SAMPLE_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
+"""Modelo de muestra declarado por la fixture, NO un default del producto."""
 
 
 def _config(
-    provider: str = "local", *, model: str = DEFAULT_EMBEDDING_MODEL, api_key: str | None = None
+    provider: str = "local", *, model: str = SAMPLE_MODEL, api_key: str | None = None
 ) -> Config:
     """Config de prueba directa (el loader real lo cubre `test_d15_provider_none`)."""
     return Config(
@@ -65,9 +62,9 @@ class _Backend:
         *,
         models: set[str] | None = None,
         cited_error: Exception | None = None,
-        expected_model: str = DEFAULT_EMBEDDING_MODEL,
+        expected_model: str = SAMPLE_MODEL,
     ) -> None:
-        self._models = {DEFAULT_EMBEDDING_MODEL} if models is None else models
+        self._models = {SAMPLE_MODEL} if models is None else models
         self._cited_error = cited_error
         self._expected = expected_model
         self.cited_calls = 0
@@ -553,7 +550,7 @@ def test_all_five_e_codes_share_the_three_key_shape() -> None:
         errors.api_auth(DEFAULT_API_KEY_ENV),
         errors.model_invalid(),
         errors.offline_no_cache(),
-        errors.model_mismatch({"viejo"}, DEFAULT_EMBEDDING_MODEL),
+        errors.model_mismatch({"viejo"}, SAMPLE_MODEL),
     ]
     codes = []
     for payload in payloads:

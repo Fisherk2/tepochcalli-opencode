@@ -303,17 +303,19 @@ def test_doc_kind_raises_when_extension_is_missing() -> None:
 # --- model ---------------------------------------------------------------------
 
 
-def test_model_id_defaults_to_the_single_config_constant() -> None:
-    """El default proviene de `config.DEFAULT_EMBEDDING_MODEL` (literal en un solo sitio)."""
-    assert citation.model_id() == flow_config.DEFAULT_EMBEDDING_MODEL
+def test_model_id_requires_the_resolved_config() -> None:
+    """C5.5: sin modelo por defecto, `model_id` exige la config (TypeError sin ella)."""
+    with pytest.raises(TypeError):
+        citation.model_id()  # type: ignore[call-arg]
 
 
-def test_model_id_literal_is_not_duplicated_in_citation_module() -> None:
-    """`citation.py` no re-escribe el literal del modelo: lo importa de `config.py`."""
+def test_citation_module_has_no_hardcoded_model() -> None:
+    """`citation.py` no re-escribe ningún id de modelo: solo lee la config."""
     assert citation.__file__ is not None
     module_source = Path(citation.__file__).read_text(encoding="utf-8")
 
-    assert flow_config.DEFAULT_EMBEDDING_MODEL not in module_source
+    assert "DEFAULT_EMBEDDING_MODEL" not in module_source
+    assert "paraphrase-multilingual" not in module_source
 
 
 def test_model_id_uses_the_resolved_config_model() -> None:

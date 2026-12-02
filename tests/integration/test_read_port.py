@@ -48,7 +48,7 @@ from pathlib import Path
 from typing import Any, get_type_hints
 
 import pytest
-from model_cache import link_model_cache, offline_env, resolve_model_cache
+from model_cache import SAMPLE_MODEL, link_model_cache, offline_env, resolve_model_cache
 from sentence_transformers import SentenceTransformer
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow import citation
@@ -164,7 +164,7 @@ def reader(indexed_vault: IndexedVault) -> LanceDBChunkReader:
         monkeypatch.setenv("HF_HOME", str(indexed_vault.model_cache))
         monkeypatch.setenv("SENTENCE_TRANSFORMERS_HOME", str(indexed_vault.model_cache))
         monkeypatch.setenv("HF_HUB_OFFLINE", "1")
-        model = SentenceTransformer(flow_config.DEFAULT_EMBEDDING_MODEL, device="cpu")
+        model = SentenceTransformer(SAMPLE_MODEL, device="cpu")
         yield LanceDBChunkReader(
             db_uri=indexed_vault.vault / DB_RELPATH,
             embed=lambda query: model.encode(query).tolist(),

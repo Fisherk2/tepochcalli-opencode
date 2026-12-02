@@ -17,10 +17,9 @@ descripción de la tool (lo que el agente lee):**
   §rag_status); en `api` = `config.embedding.provider`, hoy solo `litellm`
   (lo único que la config D11 puede nombrar; si nombra el upstream en el
   futuro, este campo lo seguirá — T8 fija el shape, solo aditivo).
-* **`dims`** — 384 (`DEFAULT_EMBEDDING_DIMS`) SOLO si `model ==
-  DEFAULT_EMBEDDING_MODEL` (único modelo cuyas dims son un hecho conocido
-  SIN cargar nada ni preguntar a la red); modelos custom ⇒ `null`; `none` ⇒
-  `null`. T6 podrá enriquecerlo para custom sin tocar el shape.
+* **`dims`** — `null`: sin modelo default (ADR-020/C5.5) la tool no conoce
+  las dims de ningún embedder sin cargarlo o preguntar a la red. El shape del
+  campo se conserva; una futura fuente de dims lo enriquecerá sin cambiarlo.
 * **`model_matches_config`** — `models ⊆ {config.model}`: índice VACÍO ⇒
   `true` (ejemplo literal de la spec: `rows: 0` con `matches: true`; sin
   filas no hay evidencia de desajuste), con filas ⇒ todas del modelo esperado
@@ -61,12 +60,7 @@ from collections.abc import Awaitable, Callable
 from typing import Literal, TypedDict
 
 from tepochcalli_flow import citation
-from tepochcalli_flow.config import (
-    CONFIG_RELPATH,
-    DEFAULT_EMBEDDING_DIMS,
-    DEFAULT_EMBEDDING_MODEL,
-    Config,
-)
+from tepochcalli_flow.config import CONFIG_RELPATH, Config
 
 from tepochcalli_mcp import embedder, errors
 
@@ -99,8 +93,9 @@ def _provider_of(mode: embedder.EmbedderMode, config: Config) -> str | None:
 
 
 def _dims_of(model: str | None) -> int | None:
-    """384 solo para el modelo pineado del repo (ADR-006); `null` sin dims conocidas."""
-    return DEFAULT_EMBEDDING_DIMS if model == DEFAULT_EMBEDDING_MODEL else None
+    """`null`: sin modelo default no hay dims conocidas sin cargar el embedder."""
+    del model
+    return None
 
 
 @errors.internal_guard

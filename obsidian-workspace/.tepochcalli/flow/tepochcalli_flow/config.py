@@ -3,13 +3,14 @@
 Fuentes de verdad de claves y defaults:
 
 * specs/spec-embeddings.md §"Estructura de `tepochcalli.toml` (config/)" (D11):
-  plantilla canónica — MiniLM / 1536 bytes / 192 bytes / top_k 5.
+  plantilla canónica — sin modelo default / 1536 bytes / 192 bytes / top_k 5.
 * specs/spec-rag-engine.md §Embeddings — E1: `[embedding] device`, default `"cpu"`.
-* ADR-006: 384 dims para el modelo default (constante, NO es clave TOML).
+* ADR-020: embeddings sin modelo ni revisión por defecto (C5.5: sin fallback).
 
 Política de errores (decisión T3): el loader **nunca lanza**. Archivo ausente =
-defaults silenciosos; TOML malformado = warning + defaults (se pierden todas las
-overrides); clave/sección desconocida, tipo erróneo o `provider` fuera de
+defaults (sin modelo ⇒ aviso y `provider = "none"`); TOML malformado = warning +
+defaults (se pierden todas las overrides); clave/sección desconocida, tipo
+erróneo o `provider` fuera de
 {local, litellm, none} = warning + default de ese campo (las overrides hermanas se
 respetan). Todo se loggea con `logging.getLogger(__name__)`.
 
@@ -43,8 +44,7 @@ logger = logging.getLogger(__name__)
 CONFIG_RELPATH: Final = Path(".tepochcalli/config/tepochcalli.toml")
 MODELS_RELPATH: Final = Path(".tepochcalli/models")
 
-DEFAULT_EMBEDDING_PROVIDER: Final = "local"
-DEFAULT_EMBEDDING_MODEL: Final = "paraphrase-multilingual-MiniLM-L12-v2"
+DEFAULT_EMBEDDING_PROVIDER: Final = "none"
 DEFAULT_EMBEDDING_DIMS: Final = 384
 DEFAULT_EMBEDDING_DEVICE: Final = "cpu"
 DEFAULT_API_KEY_ENV: Final = "TEPOCHCALLI_EMBED_API_KEY"
@@ -71,12 +71,6 @@ TOP_K_ENV: Final = "TEPOCHCALLI_TOP_K"
 
 La consume `tepochcalli_mcp.budget` en import (aquí no: el toml no la declara).
 """
-
-MODEL_REVISION: Final = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
-"""SHA del commit del modelo HF default (`paraphrase-multilingual-MiniLM-L12-v2`,
-obtenido del API de HuggingFace 2026-10-23). Es el default de
-`[embedding].revision`; ambos caminos (write y read) materializan y cargan el
-MISMO directorio `<models>/<slug>@<sha>/` (T6/D59)."""
 
 
 def is_sha40(revision: str) -> bool:
@@ -120,12 +114,12 @@ class EmbeddingConfig:
     """
 
     provider: str = DEFAULT_EMBEDDING_PROVIDER
-    model: str = DEFAULT_EMBEDDING_MODEL
-    revision: str = MODEL_REVISION
+    model: str = ""
+    revision: str = ""
     """SHA de la revisión HF del modelo — `[embedding].revision` (T6/D59).
 
-    El default es el SHA del MiniLM default; un modelo custom DEBE declarar su
-    propia revisión. El path estable del snapshot se deriva de `model+revision`.
+    Sin defaults (ADR-020/C5.5): el usuario declara su modelo y su SHA de 40
+    hex; sin modelo configurado el loader avisa y degrada a `provider = "none"`.
     """
 
     device: str = DEFAULT_EMBEDDING_DEVICE
@@ -339,24 +333,18 @@ def _matches_type(value: object, expected: type) -> bool:
 
 
 def _resolve_embedding(values: dict[str, object], config_path: Path) -> EmbeddingConfig:
-    """Mergea `[embedding]` y valida `provider` ∈ {local, litellm, none} (spec, D15)."""
+    """Mergea `[embedding]` y valida provider/model/revisión (spec, D15, ADR-020).
+
+    Sin modelo, SHA inválido o endpoint en el id: aviso y `provider = "none"`.
+    El loader nunca inventa un modelo ni un SHA (C5.5) y sigue sin lanzar.
+    """
     embedding = _merge_section("embedding", EmbeddingConfig(), values, config_path)
-    if not embedding.model:  # `model = ""` se trata como ausente (fallback al default)
+    if not embedding.model:
         logger.warning(
-            "model vacío en [embedding] de %s; se usa el default '%s'",
+            "model vacío en [embedding] de %s; sin modelo por defecto, proveedor 'none'",
             config_path,
-            DEFAULT_EMBEDDING_MODEL,
         )
-        embedding = replace(embedding, model=DEFAULT_EMBEDDING_MODEL)
-    if not embedding.revision or not is_sha40(embedding.revision):
-        # `revision = ""` o un branch/tag ⇒ SHA canónico: el read path nunca
-        # resuelve un repo mutable (ADR-020 §4.5); el loader sigue sin lanzar.
-        logger.warning(
-            "revision no-SHA en [embedding] de %s; se usa el SHA canónico '%s'",
-            config_path,
-            MODEL_REVISION,
-        )
-        embedding = replace(embedding, revision=MODEL_REVISION)
+        return replace(embedding, provider="none")
     if embedding.provider not in EMBEDDING_PROVIDERS:
         logger.warning(
             "provider inválido '%s' en [embedding] de %s; se usa el default '%s' (valores: %s)",
@@ -370,13 +358,20 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
         "://" in embedding.model or "http" in embedding.model or "@" in embedding.model
     ):
         # Un `model` con componente de endpoint haría que LiteLLM embediera el
-        # texto del usuario hacia ESA URL — exfiltración por config; el model
-        # válido es un nombre de modelo, nunca una URL ni un canal con credencial.
+        # texto del usuario hacia ESA URL — exfiltración por config; se descarta
+        # el valor y se degrada, sin sustituirlo por ningún otro modelo.
         logger.warning(
             "model con componente de endpoint (://, http o @) en [embedding] de %s con "
-            "provider='litellm'; se usa el default '%s'",
+            "provider='litellm'; proveedor 'none', modelo descartado",
             config_path,
-            DEFAULT_EMBEDDING_MODEL,
         )
-        embedding = replace(embedding, model=DEFAULT_EMBEDDING_MODEL)
+        return replace(embedding, model="", provider="none")
+    if embedding.provider != "litellm" and not is_sha40(embedding.revision):
+        # `revision` vacía o branch/tag ⇒ el read path nunca resolvería un repo
+        # mutable (ADR-020 §4.5). Se conserva el valor declarado, sin SHA inventado.
+        logger.warning(
+            "revision no-SHA en [embedding] de %s; proveedor 'none' (sin SHA por defecto)",
+            config_path,
+        )
+        return replace(embedding, provider="none")
     return embedding

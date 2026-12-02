@@ -47,20 +47,21 @@ def _module_messages(caplog: pytest.LogCaptureFixture, level: int = logging.WARN
 
 
 def test_defaults_when_no_config_file(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """Sin archivo: defaults canónicos completos y silencio de warnings."""
+    """Sin archivo: proveedor degradado `none`, sin modelo inventado y aviso."""
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
 
     cfg = flow_config.load_config(tmp_path)
 
-    assert cfg.embedding.provider == "local"
-    assert cfg.embedding.model == "paraphrase-multilingual-MiniLM-L12-v2"
+    assert cfg.embedding.provider == "none"
+    assert cfg.embedding.model == ""
+    assert cfg.embedding.revision == ""
     assert flow_config.DEFAULT_EMBEDDING_DIMS == 384  # ADR-006; no es clave TOML
     assert cfg.embedding.device == "cpu"  # E1 (D11)
     assert cfg.embedding.api_key_env == "TEPOCHCALLI_EMBED_API_KEY"
     assert cfg.chunking.max_chunk_size == 1536  # BYTES, no chars (F4/D11)
     assert cfg.chunking.overlap == 192
     assert cfg.models_dir == tmp_path / ".tepochcalli" / "models"
-    assert _module_messages(caplog) == []
+    assert any("model" in message for message in _module_messages(caplog))
 
 
 def test_partial_section_merges_with_defaults(tmp_path: Path) -> None:
@@ -71,7 +72,7 @@ def test_partial_section_merges_with_defaults(tmp_path: Path) -> None:
 
     assert cfg.chunking.max_chunk_size == 1024  # override aplicado
     assert cfg.chunking.overlap == 192  # default de la misma sección
-    assert cfg.embedding.model == "paraphrase-multilingual-MiniLM-L12-v2"
+    assert cfg.embedding.model == ""
     assert cfg.embedding.device == "cpu"
 
 
@@ -104,32 +105,40 @@ def test_non_utf8_toml_warns_and_falls_back_to_defaults(
     assert any("malformado" in message for message in _module_messages(caplog))
 
 
-def test_empty_model_string_falls_back_to_default(
+def test_empty_model_string_degrades_to_none(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`model = ""` se trata como ausente: no sobrevive al merge, va al default."""
+    """`model = ""` se trata como ausente: aviso y degradado, sin modelo inventado."""
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
     _write_config(tmp_path, '[embedding]\nmodel = ""\ndevice = "cuda"\n')
 
     cfg = flow_config.load_config(tmp_path)
 
-    assert cfg.embedding.model == "paraphrase-multilingual-MiniLM-L12-v2"
-    assert cfg.embedding.device == "cuda"
-    assert _module_messages(caplog)
+    assert cfg.embedding.model == ""
+    assert cfg.embedding.provider == "none"
+    assert cfg.embedding.device == "cuda"  # las claves hermanas se respetan
+    assert any("model" in message for message in _module_messages(caplog))
 
 
-def test_revision_no_sha_from_toml_falls_back_before_any_download(
+def test_revision_no_sha_from_toml_degrades_without_invented_sha(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """C5-T3 espejo read path: branch/tag en el TOML nunca se pinea (ADR-020 §4.5)."""
+    """C5.5 espejo read path: branch/tag en el TOML nunca se pinea ni se inventa (ADR-020 §4.5)."""
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
-    _write_config(tmp_path, '[embedding]\nrevision = "main"\n')
+    _write_config(tmp_path, '[embedding]\nmodel = "modelo-de-prueba"\nrevision = "main"\n')
 
     cfg = flow_config.load_config(tmp_path)
 
-    assert cfg.embedding.revision == flow_config.MODEL_REVISION
-    assert flow_config.is_sha40(cfg.embedding.revision)
+    assert cfg.embedding.revision == "main"  # el loader NO inventa un SHA
+    assert cfg.embedding.model == "modelo-de-prueba"
+    assert cfg.embedding.provider == "none"
     assert any("revision no-SHA" in message for message in _module_messages(caplog))
+
+
+def test_removed_model_default_symbols_are_not_imported_from_config() -> None:
+    """C5.5: ni el id MiniLM ni su SHA siguen vivos como símbolos del loader."""
+    assert not hasattr(flow_config, "DEFAULT_EMBEDDING_MODEL")
+    assert not hasattr(flow_config, "MODEL_REVISION")
 
 
 def test_unknown_key_warns_and_is_ignored(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -152,7 +161,7 @@ def test_unknown_section_warns_and_is_ignored(
 
     cfg = flow_config.load_config(tmp_path)
 
-    assert cfg.embedding.model == "paraphrase-multilingual-MiniLM-L12-v2"
+    assert cfg.embedding.model == ""
     assert any("Sección desconocida" in message for message in _module_messages(caplog))
 
 
@@ -173,16 +182,16 @@ def test_legacy_search_section_warns_and_the_loader_still_loads(
     assert any("Sección desconocida" in message for message in _module_messages(caplog))
 
 
-def test_invalid_provider_falls_back_to_local_but_keeps_sibling_keys(
+def test_invalid_provider_falls_back_to_none_but_keeps_sibling_keys(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`provider` fuera de {local, litellm} → default solo en ese campo, con warning."""
+    """`provider` fuera de {local, litellm, none} → default `none`, con warning."""
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
     _write_config(tmp_path, '[embedding]\nprovider = "azure"\ndevice = "cuda"\n')
 
     cfg = flow_config.load_config(tmp_path)
 
-    assert cfg.embedding.provider == "local"
+    assert cfg.embedding.provider == "none"
     assert cfg.embedding.device == "cuda"  # claves válidas hermanas se respetan
     assert any("provider" in message for message in _module_messages(caplog))
 
@@ -233,7 +242,11 @@ def test_api_key_from_toml_is_parsed_and_never_rendered(
     `api_key_env` sigue siendo el símbolo público (el que sí se loggea).
     """
     caplog.set_level(logging.DEBUG, logger="tepochcalli_flow.config")
-    _write_config(tmp_path, f'[embedding]\nprovider = "litellm"\napi_key = "{LEAK_SECRET}"\n')
+    _write_config(
+        tmp_path,
+        f'[embedding]\nprovider = "litellm"\n'
+        f'model = "openai/text-embedding-3-small"\napi_key = "{LEAK_SECRET}"\n',
+    )
 
     cfg = flow_config.load_config(tmp_path)
 
@@ -373,11 +386,7 @@ def test_example_file_matches_canonical_template() -> None:
     """
     raw = tomllib.loads(EXAMPLE_PATH.read_text(encoding="utf-8"))
 
-    assert raw["embedding"] == {
-        "provider": "local",
-        "model": "paraphrase-multilingual-MiniLM-L12-v2",
-        "device": "cpu",
-    }
+    assert raw["embedding"] == {"provider": "none", "device": "cpu"}
     assert raw["chunking"] == {"max_chunk_size": 1536, "overlap": 192}
     assert "search" not in raw, "[search] vive en el entorno (opencode.json), no en el toml"
 
@@ -434,14 +443,14 @@ def test_indexer_roots_default_when_env_is_blank(
         "openai/httpembed-model",  # marcador `http` sin `://`
     ],
 )
-def test_litellm_model_with_endpoint_component_falls_back_to_default(
+def test_litellm_model_with_endpoint_component_degrades_to_none(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, malicious_model: str
 ) -> None:
     """TD-50: un `model` con endpoint se descarta — exfiltración del texto a esa URL.
 
     LiteLLM deriva el endpoint del `model`; si aceptáramos una URL/credencial ahí,
-    cada embedding del usuario viajaría a un host ajeno. La guarda debe caer al
-    default Y avisar (el usuario tiene que enterarse de que su valor no se usó).
+    cada embedding del usuario viajaría a un host ajeno. La guarda degrada a
+    `none`, descarta el valor y avisa (sin inventar otro modelo).
     """
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
     _write_config(
@@ -451,8 +460,8 @@ def test_litellm_model_with_endpoint_component_falls_back_to_default(
 
     cfg = flow_config.load_config(tmp_path)
 
-    assert cfg.embedding.model == flow_config.DEFAULT_EMBEDDING_MODEL
-    assert cfg.embedding.provider == "litellm"  # solo se descarta el modelo
+    assert cfg.embedding.model == ""
+    assert cfg.embedding.provider == "none"
     assert malicious_model not in repr(cfg)  # el valor malicioso no sobrevive en ningún lado
     messages = _module_messages(caplog)
     assert any("componente de endpoint" in message for message in messages)

@@ -136,7 +136,6 @@ def test_revision_no_sha_no_llega_a_red(monkeypatch: pytest.MonkeyPatch) -> None
     El doble local sustituye `build_embedder_for_model`: si el guarda fallara,
     la lista `llamadas` dejaría constancia del primer connect (sin red real).
     """
-
     llamadas: list[tuple[str, str | None]] = []
 
     def _boom(model: str, revision: str | None = None) -> object:

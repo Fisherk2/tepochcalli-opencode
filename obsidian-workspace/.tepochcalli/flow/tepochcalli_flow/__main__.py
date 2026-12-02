@@ -112,7 +112,7 @@ def build_embedder_for_model(model: str, revision: str | None = None) -> Sentenc
     Es la MISMA materialización del write path (`model_store.ensure_local_model`):
     `<models>/<slug>@<sha>/` con `revision` pineada. El `embed-check` del wizard
     (F6) usa esta función; el read path nunca descarga. Sin `revision`, se
-    hereda la config resuelta del vault (default `MODEL_REVISION`).
+    hereda la del vault: debe venir declarada en el TOML como SHA de 40 hex.
     """
     from sentence_transformers import SentenceTransformer
 
@@ -205,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     embed.add_argument(
         "--revision",
         default=None,
-        help="SHA de la revisión HF (default: la de tepochcalli.toml / MODEL_REVISION)",
+        help="SHA de la revisión HF (40 hex; debe venir de tepochcalli.toml)",
     )
     args = parser.parse_args(argv)
     try:

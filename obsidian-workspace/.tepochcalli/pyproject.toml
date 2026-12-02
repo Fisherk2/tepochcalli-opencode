@@ -122,7 +122,7 @@ testpaths = [
 # Paralelismo pytest-xdist (R1 aprobada por el dueño 2026-11-16):
 #   - `-n 3` fijos, JAMÁS `auto` (auto = 12 y provocaría OOM): el host tiene
 #     15 GiB totales / ~8,2 GiB disponibles y cada worker que carga
-#     MiniLM/torch cuesta ~1,5-2 GiB ⇒ techo seguro = 4 workers; con 4 la
+#     cargar torch y el embedder cuesta ~1,5-2 GiB ⇒ techo seguro = 4 workers; con 4 la
 #     corrida completa de 2026-11-16 tropezó (verify CLI agotó su timeout de
 #     300 s por contención/swap) ⇒ estable a 3.
 #   - `--dist loadfile` agrupa por fichero y garantiza que todo un fichero

@@ -34,7 +34,7 @@ class _VaultSearchBackend:
     Implementa el puerto fino que `tools/search.py` consume (decisión T2:
     el handler depende del puerto, no del motor). Solo lectura. El lector y su
     embedder se construyen en la PRIMERA búsqueda (no en el arranque): el
-    proceso stdio no paga el coste de torch/MiniLM hasta que alguien busca.
+    proceso stdio no paga el coste de torch y del embedder hasta que alguien busca.
     """
 
     def __init__(self, vault_root: Path, config: Config) -> None:

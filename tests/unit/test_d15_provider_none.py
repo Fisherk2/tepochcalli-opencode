@@ -21,7 +21,8 @@ from tepochcalli_flow import config as flow_config
 from tepochcalli_mcp import embedder
 
 NONE_TOML = '[embedding]\nprovider = "none"\n'
-UNKNOWN_TOML = '[embedding]\nprovider = "gpt-no-existe"\n'
+UNKNOWN_TOML = '[embedding]\nprovider = "gpt-no-existe"\nmodel = "modelo-de-prueba"\n'
+"""Modelo explícito para que el guardrail de provider se alcance sin default."""
 
 
 def _write_config(vault: Path, content: str) -> None:
@@ -44,17 +45,22 @@ def test_loader_accepts_none_without_silent_fallback(
     assert "provider inválido" not in caplog.text, "la caída silenciosa a local es lo que D15 quita"
 
 
-def test_absent_config_still_defaults_to_local(tmp_path: Path) -> None:
-    """Sin toml (fichero opcional) → default `local`: el comportamiento de Phase 1 intacto."""
-    config = flow_config.load_config(tmp_path)
-
-    assert config.embedding.provider == flow_config.DEFAULT_EMBEDDING_PROVIDER
-
-
-def test_unknown_provider_still_warns_and_falls_back_to_local(
+def test_absent_config_degrades_to_none_with_warning(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """El guardrail de Phase 1 NO se toca: valores desconocidos siguen cayendo a `local`."""
+    """C5.5: sin toml ni modelo ⇒ `none`, sin modelo inventado y aviso explícito."""
+    with caplog.at_level(logging.WARNING):
+        config = flow_config.load_config(tmp_path)
+
+    assert config.embedding.provider == "none"
+    assert config.embedding.model == ""
+    assert any("model" in message for message in caplog.messages)
+
+
+def test_unknown_provider_still_warns_and_falls_back_to_none(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """El guardrail de Phase 1 NO se toca: valores desconocidos caen al default `none`."""
     _write_config(tmp_path, UNKNOWN_TOML)
 
     with caplog.at_level(logging.WARNING):
@@ -65,14 +71,30 @@ def test_unknown_provider_still_warns_and_falls_back_to_local(
 
 
 def test_none_config_keeps_the_other_embedding_defaults(tmp_path: Path) -> None:
-    """`none` solo cambia el provider: model/device/api_key_env conservan defaults (D11)."""
+    """`none` conserva device/api_key_env, pero sin modelo declarado no inventa uno."""
     _write_config(tmp_path, NONE_TOML)
 
     config = flow_config.load_config(tmp_path)
 
-    assert config.embedding.model == flow_config.DEFAULT_EMBEDDING_MODEL
+    assert config.embedding.model == ""
+    assert config.embedding.revision == ""
     assert config.embedding.device == flow_config.DEFAULT_EMBEDDING_DEVICE
     assert config.embedding.api_key_env == flow_config.DEFAULT_API_KEY_ENV
+
+
+def test_non_sha_revision_degrades_to_none_without_invented_sha(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """C5.5: un branch/tag en el TOML no se pinea; degrada y conserva el valor declarado."""
+    _write_config(tmp_path, '[embedding]\nmodel = "modelo-de-prueba"\nrevision = "main"\n')
+
+    with caplog.at_level(logging.WARNING):
+        config = flow_config.load_config(tmp_path)
+
+    assert config.embedding.revision == "main"
+    assert config.embedding.model == "modelo-de-prueba"
+    assert config.embedding.provider == "none"
+    assert any("revision no-SHA" in message for message in caplog.messages)
 
 
 def test_real_none_config_drives_the_e_no_embedder_seam() -> None:

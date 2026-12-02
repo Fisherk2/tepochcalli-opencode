@@ -8,10 +8,13 @@
 #
 # Claves ausentes = default; TOML malformado o claves desconocidas = warning + default
 # (el loader nunca lanza; ver flow/tepochcalli_flow/config.py).
+# Sin modelo declarado, el RAG queda degradado: provider = "none" (E_NO_EMBEDDER).
+# No hay modelo ni revisión por defecto: declara SIEMPRE los tuyos.
 
 [embedding]
-provider = "local"            # local | litellm
-model = "paraphrase-multilingual-MiniLM-L12-v2"
+provider = "none"             # none | local | litellm
+# model = "<id-de-modelo-HF>"  # p. ej. org/nombre; sin comillas vacías ni default
+# revision = "<sha-de-40-hex>" # commit SHA del modelo local, nunca branch/tag
 device = "cpu"                # Solo provider="local": SentenceTransformer(..., device=). Opciones: "cpu" | "cuda" | "cuda:N" (p. ej. "cuda:0") | "mps" | "auto" (delega la detección). Valores de PyTorch/sentence-transformers: el loader no los valida; sin soporte falla al cargar el modelo, no al configurar.
 # provider = "litellm"
 # model = "openai/text-embedding-3-small"   # el prefijo antes de "/" es el proveedor (openai/, cohere/, voyage/, ollama/...); NO es una URL: el loader rechaza "://", "http" y "@"
