@@ -1,0 +1,283 @@
+//! Progreso honesto: los hitos salen de `Progress::done()` (acotado), el
+//! cronómetro del reloj y la ETA de la estimación que declara el llamador.
+//! `indicatif` solo se construye en la rama TTY; sin TTY se imprimen las mismas
+//! líneas como texto plano, sin ANSI ni spinner.
+//!
+//! API verificada en indicatif 0.18.6: `ProgressBar`, `ProgressStyle::with_template`,
+//! `enable_steady_tick`, `set_position`/`set_message` y `abandon_with_message` —
+//! https://docs.rs/indicatif/0.18.6/indicatif/ y
+//! https://docs.rs/indicatif/0.18.6/src/indicatif/progress_bar.rs.html
+
+use std::io::IsTerminal;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use indicatif::{ProgressBar, ProgressStyle};
+
+use crate::domain::CancelToken;
+use crate::ports::{Progress, ProgressSpec};
+
+/// La barra muestra el hito y el mensaje; `{msg}` lleva la línea compartida
+/// con el modo texto. Sin `{percent}`: el avance es real, no una estimación.
+const TEMPLATE: &str = "{spinner} {wide_bar} {msg}";
+const POLL_INTERVAL: Duration = Duration::from_millis(200);
+const TICK_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Cabecera de la pantalla de hitos, igual en TTY y en texto plano.
+#[must_use]
+pub fn stage_header(spec: &ProgressSpec) -> String {
+    format!("== {} ==", spec.title)
+}
+
+/// Línea de estado compartida: hitos reales, cronómetro y ETA declarada.
+/// `ETA 00:12` es el TOTAL que el llamador declaró en `spec.eta`, no el tiempo
+/// restante calculado por la librería. Sin declaración, `ETA —`: nunca un
+/// porcentaje ni una cifra inventada.
+#[must_use]
+pub fn stage_line(spec: &ProgressSpec, done: usize, elapsed: Duration) -> String {
+    let done = done.min(spec.steps);
+    let eta = spec.eta.map_or_else(|| "—".to_string(), format_clock);
+    format!(
+        "{done}/{} · transcurrido {} · ETA {eta}",
+        spec.steps,
+        format_clock(elapsed)
+    )
+}
+
+fn format_clock(value: Duration) -> String {
+    let seconds = value.as_secs();
+    let hours = seconds / 3600;
+    let minutes = (seconds / 60) % 60;
+    let rest = seconds % 60;
+    if hours == 0 {
+        format!("{minutes:02}:{rest:02}")
+    } else {
+        format!("{hours:02}:{minutes:02}:{rest:02}")
+    }
+}
+
+fn has_tty() -> bool {
+    // Exigimos ambas: indicatif dibuja en stderr, pero los prompts comparten
+    // el TTY con stdout; si uno está redirigido, la sesión no es interactiva.
+    std::io::stdout().is_terminal() && std::io::stderr().is_terminal()
+}
+
+/// Envuelve `work` con la barra (TTY) o con líneas de texto (sin TTY).
+/// El token no se toca: sigue siendo el único disparador de cancelación.
+pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMut(&Progress)) {
+    let _ = cancel;
+    eprintln!("{}", stage_header(spec));
+    let progress = Progress::new(spec.steps);
+    let watcher = Watcher::start(spec, &progress, has_tty());
+    work(&progress);
+    drop(watcher);
+}
+
+/// Costura de la carrera final: producción no hace nada; el test bloquea aquí
+/// justo tras leer `0/N` para avanzar y señalar `stop` antes de la comprobación.
+type CheckpointFn = Arc<dyn Fn() + Send + Sync>;
+
+/// Hilo que observa el contador mientras corre `work`. En TTY mueve la barra;
+/// sin TTY escribe solo cuando la línea cambia (hito o segundo transcurrido).
+struct Watcher {
+    spec: ProgressSpec,
+    progress: Progress,
+    stop: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+    bar: Option<ProgressBar>,
+    started: Instant,
+    finished: bool,
+}
+
+impl Watcher {
+    fn start(spec: &ProgressSpec, progress: &Progress, tty: bool) -> Self {
+        Self::start_with(spec, progress, tty, Arc::new(|| {}))
+    }
+
+    fn start_with(
+        spec: &ProgressSpec,
+        progress: &Progress,
+        tty: bool,
+        checkpoint: CheckpointFn,
+    ) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let bar = tty.then(|| {
+            let bar = ProgressBar::new(spec.steps as u64);
+            // Plantilla literal validada abajo; `default_bar` traería
+            // `{percent}`/`{eta}`, prohibidos por el contrato de C3.
+            let style =
+                ProgressStyle::with_template(TEMPLATE).expect("plantilla de progreso válida");
+            bar.set_style(style);
+            bar.enable_steady_tick(TICK_INTERVAL);
+            bar
+        });
+        let thread_bar = bar.clone();
+        let thread_spec = spec.clone();
+        let thread_progress = progress.clone();
+        let thread_stop = Arc::clone(&stop);
+        let started = Instant::now();
+        let thread_checkpoint = Arc::clone(&checkpoint);
+        let handle = thread::spawn(move || {
+            watch(
+                &thread_spec,
+                &thread_progress,
+                &thread_stop,
+                thread_bar.as_ref(),
+                started,
+                &thread_checkpoint,
+            )
+        });
+        Self {
+            spec: spec.clone(),
+            progress: progress.clone(),
+            stop,
+            handle: Some(handle),
+            bar,
+            started,
+            finished: false,
+        }
+    }
+
+    /// Cierra el observador y dibuja el estado FINAL, leído después del `join`:
+    /// la última lectura del hilo puede ser vieja si `work` avanzó al terminar.
+    fn finish(&mut self) -> String {
+        if self.finished {
+            return stage_line(&self.spec, self.progress.done(), self.started.elapsed());
+        }
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+        self.finished = true;
+        let done = self.progress.done();
+        let line = stage_line(&self.spec, done, self.started.elapsed());
+        match &self.bar {
+            Some(bar) => {
+                bar.set_position(u64::try_from(done).unwrap_or(u64::MAX));
+                // `abandon_with_message` no fuerza el 100 %: deja la posición
+                // real, aunque el trabajo fallara a mitad de camino.
+                bar.abandon_with_message(line.clone());
+            }
+            // Sin barra, la misma línea final va como texto plano.
+            None => eprintln!("{line}"),
+        }
+        line
+    }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.finish();
+        }
+    }
+}
+
+fn watch(
+    spec: &ProgressSpec,
+    progress: &Progress,
+    stop: &AtomicBool,
+    bar: Option<&ProgressBar>,
+    started: Instant,
+    checkpoint: &CheckpointFn,
+) {
+    let mut last = String::new();
+    loop {
+        let done = progress.done();
+        if let Some(bar) = bar {
+            bar.set_position(u64::try_from(done).unwrap_or(u64::MAX));
+        }
+        let line = stage_line(spec, done, started.elapsed());
+        if line != last {
+            match bar {
+                Some(bar) => bar.set_message(line.clone()),
+                None => eprintln!("{line}"),
+            }
+            last = line;
+        }
+        checkpoint();
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        thread::sleep(POLL_INTERVAL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    #[test]
+    fn sin_eta_la_linea_no_lleva_porcentaje() {
+        let spec = ProgressSpec {
+            title: "t".to_string(),
+            steps: 4,
+            eta: None,
+        };
+        let line = stage_line(&spec, 2, Duration::from_secs(65));
+        assert_eq!(line, "2/4 · transcurrido 01:05 · ETA —");
+    }
+
+    #[test]
+    fn progress_la_plantilla_parsea_y_no_tiene_percent_ni_eta() {
+        let _style = ProgressStyle::with_template(TEMPLATE).expect("plantilla de progreso válida");
+        assert!(
+            !TEMPLATE.contains("{percent"),
+            "sin porcentaje inventado: {TEMPLATE}"
+        );
+        assert!(
+            !TEMPLATE.contains("{eta"),
+            "sin ETA calculada por la librería: {TEMPLATE}"
+        );
+    }
+
+    #[test]
+    fn progress_la_linea_final_no_queda_en_cero_si_el_trabajo_avanza_antes_de_comprobar_stop() {
+        let spec = ProgressSpec {
+            title: "t".to_string(),
+            steps: 2,
+            eta: None,
+        };
+        let progress = Progress::new(spec.steps);
+        let (paused_tx, paused_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let paused_tx = Arc::new(paused_tx);
+        let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
+        let checkpoint: CheckpointFn = Arc::new(move || {
+            let _ = paused_tx.send(());
+            if let Ok(guard) = release_rx.lock() {
+                let _ = guard.recv();
+            }
+        });
+
+        let mut watcher = Watcher::start_with(&spec, &progress, false, checkpoint);
+        paused_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("el observador leyó 0/2 y se detuvo antes de mirar `stop`");
+        progress.advance();
+        progress.advance();
+        watcher.stop.store(true, Ordering::Release);
+        let _ = release_tx.send(());
+
+        let line = watcher.finish();
+        assert!(
+            line.starts_with("2/2 "),
+            "la línea final debe reflejar el trabajo, no la lectura vieja: {line}"
+        );
+    }
+
+    #[test]
+    fn el_reloj_aciota_las_horas() {
+        let spec = ProgressSpec {
+            title: "t".to_string(),
+            steps: 1,
+            eta: Some(Duration::from_secs(3_661)),
+        };
+        let line = stage_line(&spec, 9, Duration::from_secs(3_660));
+        assert_eq!(line, "1/1 · transcurrido 01:01:00 · ETA 01:01:01");
+    }
+}

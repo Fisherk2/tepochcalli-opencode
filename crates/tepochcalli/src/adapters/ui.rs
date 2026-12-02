@@ -72,8 +72,7 @@ impl Ui for TtyUi {
         cancel: &CancelToken,
         work: &mut dyn FnMut(&Progress),
     ) {
-        let _ = cancel;
-        work(&Progress::new(spec.steps));
+        crate::adapters::ui_progress::run_stages(spec, cancel, work);
     }
 }
 

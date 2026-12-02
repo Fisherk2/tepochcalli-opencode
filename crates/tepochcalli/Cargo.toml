@@ -20,6 +20,7 @@ path = "src/main.rs"
 [dependencies]
 crossterm = "0.29"
 dialoguer = "0.12"
+indicatif = "0.18"
 ratatui = "0.30"
 tar = "0.4"
 zip = "9"
