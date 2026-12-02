@@ -422,10 +422,10 @@ bump/tag/Release queda al prep de release.
 * Verificador de rueda bidireccional verde y `git check-ignore -v` de fichero en las dos capas.
 * Cero textos «se reanuda/retoma la descarga» (ojo: `--resume` del wizard es otra cosa y sobrevive).
 * `revision` no-SHA rechazada antes de tocar red.
-* Los 70 tests UI quedan redistribuidos con recuento cerrado: S1 8+6 = 14 (el plan preveía
+* Los 71 tests UI quedan redistribuidos con recuento cerrado: S1 8+6 = 14 (el plan preveía
   8+10+3 = 21; `int_ui_screen_ownership` se retiró en C1 y `e2e_install_tty` pasó de 3 a 6 al
-  cubrir Esc, «No» de V-05, fallo y V-17), S2 6+4 = 10, S3 7+6+1 = 14, S4 8+6+2 = 16,
-  S5 16 → 70.
+  cubrir Esc, «No» de V-05, fallo y V-17), S2 6+4 = 10, S3 7+6+1+1 = 15 (C3 añadió
+  `e2e_progress_pty` para cubrir la barra TTY), S4 8+6+2 = 16, S5 16 → 71.
 
 ## 8. Decisiones de plan que el dueño puede vetar
 

@@ -55,12 +55,15 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 
 ## C3 — S3 · Progreso con `indicatif`
 
-- [ ] T1 `indicatif` en `Cargo.toml` + `Cargo.lock` en el **mismo** commit (versión fijada con la doc vigente vía `context7`, no de memoria)
-- [ ] T2 `run_stages`/`run_cancellable` sobre `ProgressSpec` (`ports/ui.rs:321–362` **intacto**)
-- [ ] T3 Cero secuencias ANSI cuando `!IsTerminal`
-- [ ] T4 **Seguimiento obligatorio de C2** (revisor): C2 dejó solo 2+2 tests y borró `e2e_progress_no_tty`. Reintroducir sobre la barra `indicatif` las invariantes que sobreviven al borrado: tope de `Progress::done()`, monotonía, `ETA —` sin total declarado, «sin porcentaje inventado» y cero ANSI sin TTY — no solo «work corre en línea». Recuento S3 fijado en 14 tests
-- [ ] Aceptación: con TTY barra de hitos crecientes y ETA solo con total real; sin TTY las mismas líneas planas; nunca un porcentaje inventado
-- [ ] Verificación: `just rust-test-filter progress` · `just rust-ci`
+- [x] T1 `indicatif` **0.18.6** en `Cargo.toml` + `Cargo.lock` en el mismo commit; API citada en docs.rs 0.18.6 (y `context7`), no de memoria
+- [x] T2 `run_stages`/`run_cancellable` sobre `ProgressSpec`; `git diff -- ports/ui.rs` vacío
+- [x] T3 Cero secuencias ANSI sin TTY; con TTY barra de hitos reales, `ETA —` sin total y sin `{percent}`/`{eta}` en la plantilla
+- [x] T4 Invariantes de C2 reintroducidas: tope de `done()`, monotonía, ETA declarada, sin % inventado, cero ANSI. Tests: `int_ui_progress` 7 · `int_progress_spec` 6 · `e2e_progress_no_tty` 1 · `e2e_progress_pty` 1 (**15**, no 14)
+- [x] Carrera de línea final corregida: `Watcher` guarda `Progress`/`spec`/`Instant`; `finish()` tras `join()` vuelve a leer `done()`. RED→GREEN con test determinista
+- [x] Aceptación: barra PTY con CSI y prompt `dialoguer` coexistente (`1/3<2/3<3/3`, `FINAL=3/3`, sin `%`)
+- [x] Verificación: `just rust-test-filter progress` · gate · `just rust-ci` · `just rust-fmt` verdes; `adapters/ui.rs` 409 <500
+
+**C3 cerrado:** commit `bf6fa3b` (9 ficheros, 724+/37−). Residual no bloqueante: el aserto «prompt legible» del PTY mide bytes del stream, no la rejilla del terminal.
 
 ## C4 — S4 · Ctrl+C por alcance
 
@@ -123,7 +126,7 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 ## Cierre de fase (local, una vez)
 
 - [ ] Criterios de salida de `docs/WORKFLOW.md` §Phase 6.12 cumplidos (9 puntos, §7 del plan)
-- [ ] Recuento cerrado de los 70 tests UI: S1 14 · S2 10 · S3 14 · S4 16 · S5 16 (S1 bajó de 21: `int_ui_screen_ownership` retirado y `e2e_install_tty` ampliado a 6)
+- [ ] Recuento cerrado de los 71 tests UI: S1 14 · S2 10 · S3 15 · S4 16 · S5 16 (S1 bajó de 21 y S3 subió de 14 con el e2e PTY)
 - [ ] `just ci` verde (20:58–45m49s) — **solo local**, prohibido en CI
 - [ ] `just coverage` verde (50m46s) — **solo local**, una vez al cierre
 - [ ] `git status --short` limpio; sin tag, sin Release, sin PyPI
