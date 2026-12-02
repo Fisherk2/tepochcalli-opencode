@@ -1,6 +1,6 @@
 # Spec: Permisos de los 5 agentes del payload (OpenCode V2)
 
-* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): bloques inline + global 313 reglas; D-P4-2 SUPERSEDED — ver §Enmienda 2026-11-11 al final) · **Enmendada 2026-11-12** (alineación con el bloque global — ver §Enmienda 2026-11-12) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `deny` sobre `.tepochcalli/tepochcalli.toml`** (ADR-021/TD-75, aplicación en S7)
+* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): bloques inline + global 313 reglas; D-P4-2 SUPERSEDED — ver §Enmienda 2026-11-11 al final) · **Enmendada 2026-11-12** (alineación con el bloque global — ver §Enmienda 2026-11-12) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `deny` sobre `.tepochcalli/tepochcalli.toml`** (ADR-021/TD-75, aplicación en S7) · **Enmienda 2026-12-02 (Accepted) — `deny` vigente** (§Enmienda 2026-12-02)
 * **Fase:** Phase 4 (diseño) — especificación hermana de [specs/spec-payload-vault.md](spec-payload-vault.md) (D-P4-4/D-P4-11); Phase 5 ejecuta literal
 * **Date:** 2026-11-04
 * **Author:** Arquitecto (calpulli T4, Phase 4)
@@ -461,3 +461,15 @@ ellas `read`, y **0** reglas en los 5 `.opencode/agents/*.md` que nombren `.tepo
 | `tests/unit/test_payload_permissions.py:51,206-208` | `GAP_READ_PATH = ".tepochcalli/config/tepochcalli.toml"` + aserto `allow` (GAP declarado) | ruta nueva + aserto `deny`; probes del `.example` y del backup |
 | `crates/tepochcalli/src/application/maintenance.rs:61` | `BACKUP_PREFIX = ".tepochcalli-backup-"` dentro del vault | justifica la regla de backup (la clave sobrevive al Remove en esa carpeta) |
 | `docs/TECH_DEBT.md:97` | TD-75: GAP de permisos sobre la config con `api_key` | se cierra en S7 con esta regla y su test |
+
+## Enmienda 2026-12-02 (Accepted)
+
+**Status: Accepted 2026-12-02** — decisión del dueño en C4.5 (`docs/BACKLOG.md` §8). La regla de la
+§Enmienda 2026-12-01 **sigue vigente**: `read` con `effect: deny` sobre
+**`.tepochcalli/tepochcalli.toml`** (raíz del runtime), más el `deny` del backup y el `allow` del
+`.example`, con aplicación en **S7**; no se reabre el GAP ni se vuelve a `config/`.
+
+* El registro de `trust_remote_code` **por `id`+SHA** no cambia estas tres reglas: la config sigue
+  llevando `api_key` en claro con `600` y sigue siendo ilegible para los 5 agentes.
+* Config vieja: **sin aviso**, sin migración ni `tepochcalli config --migrate` (ADR-021
+  §Preguntas abiertas); la ruta vieja no recibe ninguna regla nueva.

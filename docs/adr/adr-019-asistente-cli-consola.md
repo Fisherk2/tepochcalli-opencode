@@ -5,6 +5,9 @@
   `remove` con caducidad de alias en `0.1.0` estable y el presupuesto de 7 tajadas quedan
   **refrendadas** (patrón del repo: ADR-014/015 nacieron *Proposed* el 2026-11-18 y quedaron
   *Accepted* el 2026-11-19)
+  · **Puntero:** la `## Enmienda 2026-12-02 (Accepted)` al final prevalece sobre §4.5/§4.6 y sobre el
+  mermaid donde dice «no cancelable» (`:61`, `:113`, `:125`, `:169`, `:268`, `:288`), que se conservan
+  como historial.
 * **Date:** 2026-12-01
 * **Decision Makers:** Fisherk2 (dueño del repo; orden de 2026-12-01 de retirar la TUI full-screen); Arquitecto (redacción)
 * **Consulted:** [ADR-015](adr-015-dispositivo-inferencia-wizard.md) §6 `:168-169` (la decisión de
@@ -341,6 +344,30 @@ para Phase 6.12 (§4.4). Sigue pendiente:
    tuberías) o en `stderr` (visible sin contaminar la salida), que es lo que fija el test de `--help`.
 3. **Versión real del retiro si la fase cruza betas:** §4.4 declara `0.1.0-beta.7` como target; si S7
    entra después de otra beta, el commit de borrado debe renombrar la versión (y con él, este ADR).
+
+## Enmienda 2026-12-02 (Accepted)
+
+**Status: Accepted 2026-12-02** — orden del dueño, registrada en C4.5 (Phase 6.12) y en
+`docs/BACKLOG.md` §8. **Prevalece sobre §4.4 (fila 4), §4.5, §4.6 y sobre el mermaid de §4.1** en
+cuanto digan «rollback no cancelable»: los pasajes `:61`, `:113`, `:125`, `:169`, `:268` y `:288` se
+conservan como historial y no se reescriben. Sin código, tag, Release ni PyPI en este lote.
+
+### V-18 — aviso y salida forzada durante la compensación
+
+* Antes de `rollback_install` se imprime
+  `install: no cierres la terminal durante la compensación (V-18)`.
+* Un **segundo SIGINT/Esc** permite ya la **salida forzada**
+  (`register_conditional_shutdown(SIGINT, 130, …)`; `EXIT=130` demostrado). Esa salida **puede dejar
+  restos**: se disuade, no se impide (riesgo aceptado por el dueño).
+* La verificación «sin restos» y `elapsed_ms ≤15 s` aplican **solo a la compensación completada**
+  (**630 ms medidos**). Evidencia: `docs/diagnosis/c4-cancel-pty-demo.md` y el test invertido
+  `rollback_permite_salida_forzada_tras_el_aviso`.
+
+### V-05 — confirmación sin rollback
+
+* V-05 es la **confirmación anterior a ejecutar una tarea**. Salir de esa pantalla **no hace nada**:
+  exit **41**, **sin rollback** y con el vault **byte-idéntico**.
+* La selección de embedder dentro de `run_stages` es **V-10/V-11**, no V-05: V-05 no elige modelo.
 
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

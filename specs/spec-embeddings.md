@@ -1,6 +1,6 @@
 # Spec: Estratégia de embeddings (modelo default, cache y proveedores)
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — ID del usuario y concesiones por `id`+SHA** (§Enmienda 2026-12-02)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -466,3 +466,21 @@ procedimiento de swap D8.4. La ruta del fichero cambia con
 | `crates/tepochcalli/src/config/presets.toml:3,14,30` | `name` con «(default)»; `recommended_flag = true`/`false` | campo retirado del esquema y del parser; nombre sin sufijo |
 | `crates/tepochcalli/src/application/embedder_gate.rs:102,116-118,243-244` | comentarios y assert «para reanudar» | reescritos: `.cache/` conserva lo **terminado**, no el byte parcial |
 | `tests/unit/test_config.py` | parser del toml y sus defaults | parser con la ruta nueva y sin default de modelo |
+
+## Enmienda 2026-12-02 (Accepted)
+
+**Status: Accepted 2026-12-02** — decisiones del dueño cerradas en C4.5 y registradas en
+`docs/BACKLOG.md` §8; **prevalece** sobre la §Enmienda 2026-12-01 en los puntos que aquí se corrigen,
+sin borrar su texto.
+
+* **ID canónico en V-10…V-13:** el **ID que teclea el usuario**; los nombres concretos son solo
+  ejemplos entre paréntesis, sin default ni fila obligatoria.
+* **Mistral/Qwen:** **ejemplos del prompt, nunca filas de `presets.toml`**; el gate `test-embed`
+  decide sobre el ID del usuario. Límite declarado: **no se descargaron los ~2,48 GB** para medir
+  `mistral_contrastive`, y **ninguna ID de ejemplo se promociona a catálogo**.
+* **`trust_remote_code`:** **registro por `id`+SHA** (p. ej. `[embedding.concesiones]`), no booleano
+  único, para que la concesión **no se herede entre modelos** en un swap con `--keep-previous`.
+  Denegación por omisión y bloqueo bajo `--non-interactive` intactos; la variante exacta del error
+  en la banda 43-45 la fija la implementación de S6 con `just rust-test`.
+* `huggingface_hub` 1.33.0 quedó **autorizada por el dueño el 2026-12-01** (ADR-020 Accepted): no
+  está «sujeta a visto bueno».

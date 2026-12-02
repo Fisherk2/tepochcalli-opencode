@@ -199,8 +199,10 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
    * 🟣 Change Embedder (cambiar ejecución): V-07 → V-08 → V-17 — **no toca F3-F5**.
 5. **Ctrl+C (regla congelada):** en prompt (menú, confirmación, selección) aborta con **exit 41**
    (`UserAborted`) **sin rollback** — nada escrito todavía; durante una fase que escribe o
-   descarga dispara el **rollback V-18**, que **no es cancelable**, con objetivo ≤15 s; si tarda,
-   el log explica el porqué; al terminar regresa al menú principal.
+   descarga dispara el **rollback V-18**: **aviso antes de compensar + salida forzada posible**
+   (segundo SIGINT/Esc, `EXIT=130`), que puede dejar restos; «sin restos» y ≤15 s solo si la
+   compensación se completa; si tarda, el log explica el porqué; al terminar regresa al menú
+   principal (enmienda 2026-12-02 de ADR-019).
 6. **Config (ADR-021 Accepted 2026-12-01):** `.tepochcalli/tepochcalli.toml` en la raíz del runtime — la
    carpeta `.tepochcalli/config/` desaparece; `api_key` en claro con permisos `600` y gitignore
    **por fichero** (el staging de la rueda es `git ls-files -z -- obsidian-workspace`: lo no
@@ -231,7 +233,7 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
 | V-15 | Install en curso | «Sí» en V-05 (🔵) | **F1-F8 aquí** (F6 con los insumos de V-11/V-12) | progreso por fase + cronómetro + logs | Ctrl+C → V-18 |
 | V-16 | Remove en curso | «Sí» en V-05 (🔴) | inverso de F3-F7 + desregistro MCP de F8 | borra `.opencode/`, `.tepochcalli/`, `opencode.json`; deja `AGENTS.md` y `00-resources/` | Ctrl+C → V-18 |
 | V-17 | Resumen final | fin de cualquier acción | ninguna | ficheros modificados + «Gracias por usar Tepochcalli»; «Salir / Ir al menú» | — (operación ya cerrada) |
-| V-18 | Rollback de cancelación | Ctrl+C en V-06/V-09/V-13/V-15/V-16 | compensa la fase alcanzada (journal + backups) | restauración con barra y logs; ≤15 s objetivo, demora explicada en el log | **no cancelable**; al terminar → menú |
+| V-18 | Rollback de cancelación | Ctrl+C en V-06/V-09/V-13/V-15/V-16 | compensa la fase alcanzada (journal + backups) | restauración con barra y logs; «sin restos» y ≤15 s solo si se completa, demora explicada en el log | aviso antes de compensar + salida forzada posible; al terminar → menú |
 
 #### Navegación por acción
 
@@ -247,7 +249,7 @@ flowchart LR
     V05 -->|"Sí"| V15["V-15 — ejecuta F1-F8"]
     V05 -->|"No"| M
     V15 --> V17["V-17 — resumen"]
-    V15 -->|"Ctrl+C a mitad"| V18["V-18 — rollback no cancelable"]
+    V15 -->|"Ctrl+C a mitad"| V18["V-18 — avisa y permite salida forzada"]
     V18 --> M
 ```
 
@@ -259,7 +261,7 @@ flowchart LR
     V05 -->|"Sí"| V06["V-06 — Update (F3-F5 y F8)"]
     V05 -->|"No"| M
     V06 --> V17["V-17 — resumen"]
-    V06 -->|"Ctrl+C a mitad"| V18["V-18 — rollback no cancelable"]
+    V06 -->|"Ctrl+C a mitad"| V18["V-18 — avisa y permite salida forzada"]
     V18 --> M
 ```
 
@@ -271,7 +273,7 @@ flowchart LR
     V05 -->|"Sí"| V16["V-16 — Remove (inverso de F3-F8)"]
     V05 -->|"No"| M
     V16 --> V17["V-17 — resumen"]
-    V16 -->|"Ctrl+C a mitad"| V18["V-18 — rollback no cancelable"]
+    V16 -->|"Ctrl+C a mitad"| V18["V-18 — avisa y permite salida forzada"]
     V18 --> M
 ```
 
@@ -288,7 +290,7 @@ flowchart LR
     V05 -->|"Sí"| V13["V-13 — descarga y swap (F6 y F7)"]
     V05 -->|"No"| M
     V13 --> V17["V-17 — resumen"]
-    V13 -->|"Ctrl+C a mitad"| V18["V-18 — rollback no cancelable"]
+    V13 -->|"Ctrl+C a mitad"| V18["V-18 — avisa y permite salida forzada"]
     V18 --> M
 ```
 
@@ -301,7 +303,7 @@ flowchart LR
     V05 -->|"Sí"| V09["V-09 — borrado (F6 inverso)"]
     V05 -->|"No"| M
     V09 --> V17["V-17 — resumen"]
-    V09 -->|"Ctrl+C a mitad"| V18["V-18 — rollback no cancelable"]
+    V09 -->|"Ctrl+C a mitad"| V18["V-18 — avisa y permite salida forzada"]
     V18 --> M
 ```
 
@@ -320,7 +322,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     E["V-06, V-09, V-13, V-15 o V-16"] -->|"Ctrl+C a mitad de fase"| V18["V-18 — compensa journal y backups"]
-    V18 -->|"objetivo ≤15 s, no cancelable"| M["Menú V-01 a V-04 (estado original)"]
+    V18 -->|"si completa: sin restos, ≤15 s"| M["Menú V-01 a V-04 (estado original)"]
 ```
 
 #### Fases F1-F8 y su punto de compensación
@@ -336,7 +338,7 @@ flowchart TD
     F7 --> F8["F8 merge MCP — opencode.json con .bak"]
     F1 -.->|"abortar aquí: exit 41, cero escritos"| C0["sin compensación necesaria"]
     F2 -.->|"abortar aquí: exit 41, cero escritos"| C0
-    F3 -.->|"compensa: revoca payload copiado e .install-intent"| RB["V-18 rollback (no cancelable, ≤15 s objetivo)"]
+    F3 -.->|"compensa: revoca payload copiado e .install-intent"| RB["V-18 rollback con aviso y salida forzada"]
     F4 -.->|"compensa: retira .tepochcalli/bin"| RB
     F5 -.->|"compensa: retira .tepochcalli/venv"| RB
     F6 -.->|"compensa: retira models y la clave del toml (600)"| RB
@@ -377,9 +379,11 @@ flowchart TD
    (`UserAborted`) **sin rollback** — todavía no se escribió nada. Durante una **fase que escribe
    o descarga** (V-06/V-13/V-15, o V-16), el wizard propaga la señal, detiene el trabajo hijo
    (`libc`/`signal-hook` mantienen SIGINT + `killpg`) y **compensa** vía el backup + journal ya
-   existente de H7/H8, verificando que no quedan restos ni un modelo a medias en
-   `.tepochcalli/models/`. El **rollback (V-18) no es cancelable**, objetivo ≤15 s; si tarda, el
-   log explica el porqué. Mensaje de cancelación, no de éxito: la operación completa se cancela.
+   existente de H7/H8; si la compensación se completa, verifica que no quedan restos ni un modelo a
+   medias en `.tepochcalli/models/`. El **rollback (V-18) avisa antes de compensar y permite salida
+   forzada** (segundo SIGINT/Esc, `EXIT=130`; puede dejar restos); «sin restos» y objetivo ≤15 s
+   aplican solo si se completa; si tarda, el log explica el porqué. Mensaje de cancelación, no de
+   éxito: la operación completa se cancela.
    Notas, PDFs, `.obsidian/` y su configuración siguen intactos. Antes el botón del TUI hacía de
    disparador; hoy lo hace Ctrl+C en la consola.
 

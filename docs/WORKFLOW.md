@@ -100,6 +100,16 @@ declarada —Change Embedder y `%` de progreso HF— queda absorbida por las taj
   en `.tepochcalli/tepochcalli.toml` y `remove` canónico.
 * **Orden:** cada tajada deja el crate compilando y `just rust-ci` verde; S2 extiende su gate
   ANTES de borrar nada; S7 cierra crate y documentación.
+* **C4.5 (2026-12-02) CERRADO — calpulli solo documental:** decisiones del dueño escritas en la
+  `## Enmienda 2026-12-02 (Accepted)` de [ADR-019](adr/adr-019-asistente-cli-consola.md), en las
+  «Preguntas abiertas — resueltas» de [ADR-020](adr/adr-020-catalogo-embedders-sin-default.md) y
+  [ADR-021](adr/adr-021-config-tepochcalli-toml.md), en las 5 specs y en
+  `docs/backlog/wizard-cli-flujo-consola.md`; registrado en `docs/BACKLOG.md` §8. V-18 avisa antes
+  de compensar y permite **salida forzada** (`EXIT=130`, con restos posibles), V-05 sale sin
+  rollback ni escritura; `trust_remote_code` por `id`+SHA, ID del usuario canónico en V-10…V-13 y
+  **sin aviso** de config vieja. Esta enmienda prevalece sobre el texto de S4 que decía «V-18 no
+  cancelable» y «ignora Esc y un segundo SIGINT». **S5 queda desbloqueada** tras C4.5; entrega solo
+  documental, sin código, tag, Release ni PyPI.
 
 ```mermaid
 graph LR

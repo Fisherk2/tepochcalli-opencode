@@ -10,7 +10,8 @@
 > [decisiones.md](decisiones.md) D-011/D-012/D-013, con ADR-019/ADR-020/ADR-021 en
 > `docs/adr/` **Accepted 2026-12-01** (FTR concedido por el dueño el 2026-12-01).
 > Estado de las US-V: `accepted` como requisito del dueño 2026-12-01; la implementación queda
-> gated por esos ADR y por la aprobación explícita de dependencias (§Dependencias).
+> gated por esos ADR; las dependencias ya están aprobadas (§Dependencias). Aclaraciones del
+> 2026-12-02 (V-05/V-18) en [ADR-019](../adr/adr-019-asistente-cli-consola.md) §Enmienda 2026-12-02.
 
 ## Reglas transversales del flujo consola (requisito del dueño 2026-12-01)
 
@@ -22,9 +23,11 @@ Aplican a las 18 pantallas; las secciones por pantalla no las repiten.
 * **Teclado:** ↑/↓/Tab mueven el selector (`->`), Enter elige; Esc = cancelar/salir según la
   pantalla: en menús e inputs ⇒ salir/cancelar hacia el menú principal; en vistas de operación
   (V-06/V-09/V-13/V-15/V-16) ⇒ cancelar hacia el rollback V-18.
-* **Ctrl+C:** en un prompt abierto ⇒ aborta con **exit 41** sin rollback; durante una fase que
-  escribe o descarga ⇒ dispara el rollback V-18. **El rollback no se cancela** (ni Esc ni
-  segundo Ctrl+C).
+* **Ctrl+C:** en un prompt abierto —incluida la confirmación V-05— ⇒ aborta con **exit 41** sin
+  rollback; durante una fase que escribe o descarga ⇒ dispara el rollback V-18, que **avisa antes de
+  compensar** y admite **salida forzada** por un segundo SIGINT/Esc (`EXIT=130`, puede dejar restos;
+  decisión del dueño 2026-12-02, [ADR-019](../adr/adr-019-asistente-cli-consola.md) §Enmienda
+  2026-12-02).
 * **Cabecera común:** `Tepochcalli <versión wizard> · Version instalada <versión de
   `.tepochcalli/pyproject.toml`> · embedder: <estado>`. La versión instalada se lee SOLO del
   `pyproject.toml` dentro de `.tepochcalli/` (nota del dueño V-02/V-03). `embedder:` muestra
@@ -63,7 +66,7 @@ Mismo esquema de columnas que US-H5…US-H11 en el §2 de
 | US-V02 | usuario | menú principal con versión instalada antigua | ver Update hacia la versión del wizard y Remove de la instalada | high | S | accepted |
 | US-V03 | usuario | menú principal con versión actual | ver Update/Install bloqueadas y gestionar embedder o Remove | high | S | accepted |
 | US-V04 | usuario | menú principal con versión futura | refrescar `uvx` o bajar de versión sin que Update se bloquee | mid | M | accepted |
-| US-V05 | usuario | confirmación con resumen de cambios | decidir informado; «No» regresa al menú sin tocar nada | high | M | accepted |
+| US-V05 | usuario | confirmación con resumen de cambios antes de ejecutar la tarea | decidir informado; «No» regresa al menú sin tocar nada; salir del prompt ⇒ 41 sin rollback y vault byte-idéntico | high | M | accepted |
 | US-V06 | usuario | vista de Update en curso | seguir %, velocidad, ETA y logs; Esc dispara rollback | high | M | accepted |
 | US-V07 | usuario | pantalla Change Embedder con estado y hardware | elegir cambiar modelo, cambiar ejecución o borrar el local | high | M | accepted |
 | US-V08 | usuario | cambio de modo de ejecución CPU/CUDA | mover el modelo local a otro dispositivo sin re-descarga | mid | S | accepted |
@@ -76,7 +79,7 @@ Mismo esquema de columnas que US-H5…US-H11 en el §2 de
 | US-V15 | usuario | vista de instalación en curso | seguir el progreso del payload; Esc dispara rollback | high | L | accepted |
 | US-V16 | usuario | vista de Remove en curso | ver la lista exacta a eliminar con progreso | mid | M | accepted |
 | US-V17 | usuario | resumen final con ficheros modificados | confirmar el resultado y salir o volver al menú sin esperar tecla | mid | S | accepted |
-| US-V18 | usuario | rollback de cancelación no cancelable | recuperar la instalación y los documentos en ≤15 s o explicarlo | high | L | accepted |
+| US-V18 | usuario | rollback con aviso y salida forzada | recuperar la instalación y los documentos en ≤15 s si se completa, o explicarlo; la salida forzada puede dejar restos | high | L | accepted |
 
 ## Criterios de aceptación por pantalla
 
@@ -119,7 +122,10 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
 
 * Resumen de los cambios con la **lista de ficheros/directorios que se realizarán/tocarán** por
   la operación en curso; pregunta «¿Deseas [Acción]?» con Sí/No.
-* **No ⇒ retorno al menú principal sin escribir nada** (nota del dueño).
+* **No ⇒ retorno al menú principal sin escribir nada** (nota del dueño); salir de V-05 tampoco
+  compensa: **exit 41, sin rollback y vault byte-idéntico** (decisión del dueño 2026-12-02). V-05
+  confirma **antes** de ejecutar la tarea; la selección de embedder en `run_stages` es **V-10/V-11**,
+  no V-05.
 * Aviso «⚠️ Realiza backup de tu vault en caso de corrupción de ficheros».
 * Se reutiliza en cinco rutas del grafo: Install (tras V-11/12), cambiar modelo (tras V-11/12),
   borrar modelo (desde V-07), Update y Remove (desde el menú).
@@ -259,10 +265,14 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
 
 * Vista «⚠️ Rollback ⚠️» con la lista de ficheros/directorios «restaurados a su version
   original», barra %, cronómetro, spinner y logs.
-* **No cancelable:** el usuario no puede cancelar hasta que termine; Esc y Ctrl+C quedan
-  inoperativos en esta fase (herencia D-009: el rollback se ejecuta entero).
-* Objetivo **≤15 s** (mediana medida en beta.5 sobre 101.505 entradas: 12.203 / 15.285 /
-  15.007 ms ⇒ **15,0 s**); si tarda más, **el log debe explicar por qué** durante la corrida.
+* **Aviso y salida forzada:** antes de `rollback_install` se imprime
+  `install: no cierres la terminal durante la compensación (V-18)`; un segundo SIGINT/Esc permite
+  la **salida forzada** (`register_conditional_shutdown(SIGINT, 130, …)`, `EXIT=130` demostrado).
+  La salida forzada **puede dejar restos**: se disuade, no se impide (decisión del dueño
+  2026-12-02).
+* Objetivo **≤15 s** y verificación «sin restos» **solo para la compensación completada**
+  (**630 ms medidos**; referencia beta.5: mediana 12.203 / 15.285 / 15.007 ms ⇒ **15,0 s**); si
+  tarda más, **el log debe explicar por qué** durante la corrida.
 * Aviso «⚠️ En caso de corrupción, restaura el vault con tu backup»; al terminar, retorno
   automático al menú principal (V-01…V-04 según estado).
 * Integridad R-offline-3: restaura vía backup + journal, sin restos, sin tocar el contenido del
@@ -284,7 +294,7 @@ Bloque `**Workflow**` del pegado del dueño, reproducido literal:
 
 Vistas derivadas (las notas por pantalla del mismo pegado): V-01…V-04 son el menú según estado;
 el «No» de V-05 y los «Cancelar» de V-07…V-12 vuelven al menú; Esc/Ctrl+C en V-06/V-09/V-13/
-V-15/V-16 lleva a V-18 y V-18 termina en el menú; V-17 ofrece `Salir` o `Ir al menú`.
+V-15/V-16 lleva a V-18 y V-18 termina en el menú si compensa entero —un segundo SIGINT/Esc fuerza la salida con 130—; V-17 ofrece `Salir` o `Ir al menú`.
 
 ```mermaid
 graph TD
@@ -302,7 +312,7 @@ graph TD
     V15["V-15 Instalando"]
     V16["V-16 Remove en curso"]
     V17["V-17 Resumen"]
-    V18["V-18 Rollback no cancelable"]
+    V18["V-18 Rollback con aviso y salida forzada"]
 
     MENU -->|"🔵 Install"| V14
     V14 -->|"CPU o CUDA"| V11
@@ -345,14 +355,15 @@ la confirmación de borrado es la propia V-05.*
 
 ## Dependencias declaradas
 
-* **Dependencias nuevas, sujetas a visto bueno explícito del dueño** (política de dependencias
-  del repo — SPEC.md §Boundaries): `indicatif` (barras/spinner de consola). `dialoguer 0.12` ya
-  está declarado en `crates/tepochcalli/Cargo.toml` (regresa como interfaz primaria con D-011).
-  Python: `huggingface_hub` 1.33.0 pasa a uso directo del wizard (hoy es transitiva) — mismo
-  portero de aprobación.
+* **Dependencias autorizadas por el dueño el 2026-12-01** (política de dependencias del repo —
+  SPEC.md §Boundaries; ADR-019/ADR-020 **Accepted**): `indicatif` (barras/spinner de consola) y
+  `huggingface_hub` 1.33.0, que pasa a uso directo del wizard (hoy es transitiva en el lock);
+  `dialoguer 0.12` ya está declarada en `crates/tepochcalli/Cargo.toml` (interfaz primaria con
+  D-011). Ninguna sigue «sujeta a visto bueno».
 * **En retiro:** `ratatui 0.30`/`crossterm 0.29` quedan sin uso en la interfaz con D-011; su
-  remoción real del crate es parte de ADR-019 (Accepted 2026-12-01). **Abierto:** el dueño no declaró aún
-  la fecha de borrado.
+  remoción real del crate es parte de ADR-019 (Accepted 2026-12-01). **Cerrado 2026-12-01:** borrado
+  físico en **S7**, release target **`0.1.0-beta.7`** (`docs/BACKLOG.md` §8, fila del 2026-12-01);
+  si la fase cruza betas, el commit de retiro nombra la versión real.
 * **Formalización (Accepted 2026-12-01):** ADR-019 (interfaz consola), ADR-020
   (catálogo sin default + descarga), ADR-021 (config en la raíz del runtime) en `docs/adr/`;
   enmiendas **Accepted 2026-12-01** de `spec-installer-wizard`, `spec-embeddings`, `spec-vault-structure` y

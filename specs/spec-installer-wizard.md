@@ -1,6 +1,6 @@
 # Spec: Wizard de instalación (TUI Rust atomico y versionado)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final)
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -484,6 +484,13 @@ compensación, los flags y los códigos de salida (`domain/error.rs:89-111`).
 | `crates/tepochcalli/src/adapters/std_proc.rs:29-58,103,124-131` y `domain/error.rs:89-111` | `SigintGuard`, `process_group(0)`, `kill_group`, códigos de salida | **intactos**: sostienen el rollback no cancelable y las salidas |
 | `crates/tepochcalli/tests/int_architecture.rs:173,186-192` · `Cargo.toml:21-23` | gate sin vetar crates de interfaz; `ratatui`/`crossterm`/`dialoguer` declarados | gate extendido y probado RED→GREEN en la tajada 2; **borrado físico de los dos crates en S7** (estrena `0.1.0-beta.7`); entra `indicatif` (autorizada 2026-12-01), sigue `dialoguer` |
 | `crates/tepochcalli/tests/{int_ui_screen_ownership,int_ui_progress,int_ui_layout,int_ui_menu,int_progress_spec,int_failure_frame_contract,int_cancel_compartido,int_cancel_scopes,int_embedder_menu,int_gate_cancel,e2e_install_tty,e2e_progress_no_tty}.rs` | 77 tests de UI, progreso y cancelación | reescritos o retirados; ~45 agnósticos sobreviven |
+
+## Enmienda 2026-12-02 (Accepted)
+
+**Status: Accepted 2026-12-02** — decisión del dueño en C4.5, registrada en `docs/BACKLOG.md` §8; prevalece sobre la fila 4 de §4.4 y sobre el mermaid donde dicen «no cancelable» (texto anterior conservado como historial).
+
+* **V-18:** antes de `rollback_install` se imprime `install: no cierres la terminal durante la compensación (V-18)`; un segundo SIGINT/Esc permite **salida forzada** (`register_conditional_shutdown(SIGINT, 130, …)`, `EXIT=130` demostrado) que puede dejar restos — se disuade, no se impide; «sin restos» y `elapsed_ms ≤15 s` aplican solo a la compensación completada (**630 ms medidos**).
+* **V-05:** confirmación previa a ejecutar la tarea; salir de esa pantalla no hace nada ⇒ exit **41**, sin rollback y vault byte-idéntico; la selección de embedder en `run_stages` es V-10/V-11, no V-05.
 
 ## References
 

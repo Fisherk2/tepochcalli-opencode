@@ -346,23 +346,28 @@ de ese hecho, no añadir el nombre al frozenset.
 | `crates/tepochcalli/src/application/embedder_options.rs` / `embedder_menu.rs` | construyen el menú D7.1 con preselección y leen `recommended_flag` | menú sin default; el campo **sale** del parser y del menú (badge `Recomendable` calculado) |
 | docs/backlog/wizard-cli-flujo-consola.md §Criterios (US-V11, US-V12, US-V13) | pantallas de ID libre, API y descarga | texto de caché y de etiquetas corregido (dueño: otro agente) |
 
-## Preguntas abiertas
+## Preguntas abiertas — resueltas por el dueño el 2026-12-01/02
 
-Resueltas por el dueño el 2026-12-01 y ya integradas como decisión (no abiertas aquí): el filtro de
-etiquetas + política de `custom_code`/`trust_remote_code` (§4.4) con su bloqueo tipado bajo
-`--non-interactive`; la salida de `recommended_flag` y del sufijo «(default)» (§4.1); el carácter de
-**ejemplo del prompt** —no de fila contractual— de las IDs citadas en V-11/V-12 (§4.2); y la tabla de
-alias (`remove` canónico, en [ADR-019](adr-019-asistente-cli-consola.md) §4.5). Sigue pendiente:
+Ya no queda ninguna pregunta abierta. Las decisiones del 2026-12-01 quedan registradas en §4.1/§4.2/
+§4.4 (filtro de etiquetas, `custom_code`/`trust_remote_code` con bloqueo tipado bajo
+`--non-interactive`, salida de `recommended_flag` y del sufijo «(default)») y en la tabla de alias de
+[ADR-019](adr-019-asistente-cli-consola.md) §4.5. El dueño las completa el 2026-12-02:
 
-1. **Variante exacta del fallo bajo `--non-interactive`:** §4.4 fija la banda (43-45, sin código nuevo)
-   pero no cuál de las tres; lo cierra la implementación de la tajada 6 con `just rust-test`.
-2. **Citación en las pantallas (la escribe otro agente):** docs/backlog/decisiones.md ya lista **D-012**;
-   falta confirmar qué ID canónico referencian V-10…V-13 ahora que no hay default ni fila obligatoria.
-3. **Instalabilidad de una ID de ejemplo con `custom_code`:** no se ejercitó `SentenceTransformer` sobre
-   `mistralai/Mistral-Multimodal-Embed-1B` (R3): si el `sentence-transformers` pineado no conoce
-   `model_type: mistral_contrastive`, el gate `test-embed` la rechaza con `E_MODEL_INVALID`. No es un
-   vacío del contrato —decide el gate—, pero hay que medirlo antes de promocionar ninguna ID de ejemplo
-   a fila de `presets.toml`.
+1. **ID canónico citado en V-10…V-13:** es **el ID que teclea el usuario**. Los nombres concretos que
+   aparecen en los textos son **solo ejemplos entre paréntesis**, no un default ni una fila obligatoria
+   del catálogo; no hay ID que el contrato preseleccione.
+2. **IDs Mistral/Qwen:** son **ejemplos del prompt, nunca filas de `presets.toml`**. El gate
+   `test-embed` decide sobre el ID del usuario (si el `sentence-transformers` pineado desconoce
+   `model_type: mistral_contrastive`, rechaza con `E_MODEL_INVALID`). **Límite declarado:** no se
+   descargaron los ~2,48 GB para medir `mistralai/Mistral-Multimodal-Embed-1B`, y **ninguna ID de
+   ejemplo se promociona a catálogo**; no es un vacío del contrato.
+3. **Variante exacta del fallo bajo `--non-interactive`:** §4.4 fija la banda (43-45, sin código nuevo);
+   cuál de las tres variantes se usa **la decide la implementación de S6 con `just rust-test`**. No es
+   un vacío del contrato.
+
+> **Corrección de estado:** este ADR está **Accepted 2026-12-01** y `huggingface_hub` 1.33.0 quedó
+> **autorizada por el dueño el 2026-12-01** (es transitiva en el lock; no se declara una dependencia
+> nueva). No sigue «sujeta a visto bueno».
 
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

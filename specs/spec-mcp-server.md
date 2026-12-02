@@ -1,6 +1,6 @@
 # Spec: Servidor MCP `tepochcalli-rag` (capa de comunicación)
 
-* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01)
+* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -351,3 +351,17 @@ cambia en el wire es **un valor de campo**, más una etiqueta de comentario.
 | `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/server.py:72,310` | importa `CONFIG_RELPATH` y lo usa en `config_valid()` | sin cambio de código (usa la constante del flow) |
 | `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/tools/rag_status.py:65,159-162` | expone `config.path` desde `CONFIG_RELPATH` | valor nuevo en el wire; `tests/integration/test_mcp_rag_status.py` y `tests/unit/test_mcp_rag_status_handler.py` actualizados |
 | `tests/e2e/verify_payload_install.py` | verifica la presencia de la config instalada | ruta nueva |
+
+## Enmienda 2026-12-02 (Accepted)
+
+**Status: Accepted 2026-12-02** — decisión del dueño en C4.5 (`docs/BACKLOG.md` §8). Confirma, sin
+cambiar el tipo ni añadir campo nuevo, el campo **aditivo `trust_remote_code`** en el bloque
+`embedder` de `rag_status` ya especificado en §Enmienda 2026-12-01: **booleano, `null` si no aplica**,
+reportado desde `.tepochcalli/tepochcalli.toml`, nunca deducido del nombre del modelo.
+
+* La constancia se registra **por `id`+SHA** (no booleano único) para que un swap con
+  `--keep-previous` no herede la concesión entre modelos; denegación por omisión e
+  `--non-interactive` intactos.
+* **La implementación del campo en el wire y su contract test corresponden a S6**; este lote es solo
+  documental. Los siete contratos de tool, el dialecto `E_*`, el presupuesto de tokens y la frontera
+  B′ siguen intactos.

@@ -1,6 +1,6 @@
 # Spec: Estructura del vault y aislamiento del runtime
 
-* **Status:** Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) — `00-resources/` pasa de «única raíz indexable» a **valor por omisión del índice** · **Enmendada 2026-11-13** — el canónico de la carpeta de entrada pasa a `00-resources/` (minúsculas) en las tres capas (ver §Enmienda 2026-11-13) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `tepochcalli.toml` en la raíz del runtime** (§Enmienda 2026-12-01).
+* **Status:** Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) — `00-resources/` pasa de «única raíz indexable» a **valor por omisión del índice** · **Enmendada 2026-11-13** — el canónico de la carpeta de entrada pasa a `00-resources/` (minúsculas) en las tres capas (ver §Enmienda 2026-11-13) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `tepochcalli.toml` en la raíz del runtime** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — config vieja sin aviso** (§Enmienda 2026-12-02).
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -243,3 +243,14 @@ bandejas, `INDEXER_DIR` ni las reglas de no-interferencia 1-7.
 | `.gitignore:221-225` | ídem en la raíz del repo | ídem por fichero |
 | `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:42` | `CONFIG_RELPATH` con `config/` | literal nuevo (única definición cross-capa) |
 | `crates/tepochcalli/src/application/embedder_config.rs:16,78,95` | únicos creadores de `config/` | `CONFIG_DIR` muere; `write_config`/`config_path` a la raíz |
+
+## Enmienda 2026-12-02 (Accepted)
+
+**Status: Accepted 2026-12-02** — decisión del dueño en C4.5 (`docs/BACKLOG.md` §8). Prevalece sobre
+el criterio «produce aviso tipado» de la §Enmienda 2026-12-01, que se conserva como historial.
+
+* **Config vieja: sin aviso**, porque **no hay versión estable publicada**. No existe migración ni
+  `tepochcalli config --migrate`; la ruta vieja no se mueve, no se borra y no se copia.
+* La ruta canónica sigue siendo `.tepochcalli/tepochcalli.toml` (raíz del runtime, `600`, gitignore
+  por fichero); el fichero registra las concesiones `trust_remote_code` por `id`+SHA
+  ([ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) §Preguntas abiertas).

@@ -102,7 +102,7 @@ dos rutas válidas; la A no resuelve el problema que motivó el cambio.
   (backup y mensajes); (4) guardas de la rueda y gitignore por fichero; (5) regla `deny` del payload con
   su test de permisos.
 * **Criterios medibles:** cero usos de la ruta vieja **como destino de escritura o de lectura de
-  config** — solo el detector de config antigua la nombra para avisar (§4.3); el verificador de la rueda
+  config** — la ruta vieja solo se nombra en §4.3 como historial, **sin aviso** (Enmienda 2026-12-02); el verificador de la rueda
   prueba la ausencia del fichero real **y** la presencia del `.example`; `git check-ignore -v
   <vault>/.tepochcalli/tepochcalli.toml` responde con la regla de fichero en las dos capas; ningún
   `.gitignore` sigue ignorando `.tepochcalli/config/`; dos instalaciones sucesivas no dejan `config/`
@@ -126,6 +126,12 @@ re-entrada es más barato que un migrador que haya que mantener y testear.
 Criterio de aceptación (S7): fixture con solo la ruta vieja ⇒ el wizard termina con el aviso tipado, **cero
 escrituras** y el fichero viejo byte-idéntico; fixture con ambas ⇒ usa la nueva y no escribe la vieja;
 fixture sin ninguna ⇒ comportamiento normal de F6 (V-11/V-12 escriben la raíz con `600`).
+
+> **Enmienda 2026-12-02 (Accepted) — prevalece sobre el paso 1 y sobre el criterio de aceptación de
+> esta §4.3:** decisión del dueño: **sin aviso** de config vieja, porque **no hay versión estable
+> publicada**. No existe migración ni `tepochcalli config --migrate`; el texto de arriba que pedía
+> «avisar / aviso tipado» queda como historial y no se aplica. La comprobación que sigue es solo que
+> el fichero viejo queda byte-idéntico y no se escribe la ruta nueva.
 
 ## 5. Pros and Cons of the Options
 
@@ -223,22 +229,22 @@ Superficies enumeradas como **impacto**; nada se implementa en este lote (cero c
 | `crates/tepochcalli/tests/{int_rollback_integrity,int_phase_f8_mcp_merge,e2e_failure_panel,e2e_install_atomicity,e2e_maintenance,e2e_desinstall_large_venv,int_failure_frame_contract,int_swap_external}.rs` | 15 ocurrencias de la ruta + 12 usos de `config_path()` (27 sitios, 8 ficheros) | reescritos con la ruta nueva |
 | `tests/{e2e/verify_payload_install.py,unit/test_config.py,unit/test_mcp_rag_status_handler.py,integration/test_mcp_rag_status.py,unit/test_payload_permissions.py}` | 5 ficheros de tests Python referencian la ruta | reescritos con la ruta nueva |
 
-## Preguntas abiertas
+## Preguntas abiertas — resueltas por el dueño
 
-Resuelto por el dueño el 2026-12-01 y ya integrado como decisión (no abierto aquí): la ruta
-`.tepochcalli/tepochcalli.toml` con `api_key` en claro, `600` y gitignore por fichero (D-013); la
-constancia `trust_remote_code` en este fichero
-([ADR-020](adr-020-catalogo-embedders-sin-default.md) §4.4); **la ausencia de migración** de vaults con
-`config/` (§4.3: detectar, avisar, pedir re-entrada); y la regla `deny` del vault, especificada en
+Resueltas por el dueño el 2026-12-01/02; **no queda ninguna pregunta abierta**. Ya están integradas
+como decisión la ruta `.tepochcalli/tepochcalli.toml` con `api_key` en claro, `600` y gitignore por
+fichero (D-013), la constancia `trust_remote_code` en este fichero
+([ADR-020](adr-020-catalogo-embedders-sin-default.md) §4.4) y la regla `deny` del vault, especificada en
 [spec-payload-permissions](../../specs/spec-payload-permissions.md) §Enmienda 2026-12-01 y aplicada en
-S7 (cierra TD-75). Sigue pendiente:
+S7 (cierra TD-75). El dueño cierra las dos restantes:
 
-1. **Forma de la constancia `trust_remote_code`:** un booleano único en `[embedding]` queda atado al
-   modelo activo; si un vault sobrevive a dos modelos (swap con `--keep-previous`), ¿hay que registrar la
-   concesión por `id`+SHA (p. ej. `[embedding.concesiones]`) para que no se herede entre modelos? La
-   denegación por omisión y el bloqueo bajo `--non-interactive` ya están decididos.
-2. **Ruta del aviso de config vieja:** si el panel de §4.3 es un `Notice` de una línea o un paso con
-   confirmación (y por tanto si bloquea el arranque del menú o solo informa tras elegir acción).
+1. **Forma de la constancia `trust_remote_code`:** **registro por `id`+SHA** (p. ej.
+   `[embedding.concesiones]`), **no un booleano único**, para que la concesión **no se herede entre
+   modelos** en un swap con `--keep-previous`. La **denegación por omisión** y el **bloqueo bajo
+   `--non-interactive`** quedan intactos.
+2. **Config vieja:** **sin aviso**, porque **no hay versión estable publicada**. No existe migración
+   ni `tepochcalli config --migrate`; esto corrige la redacción original de §4.3, que sí pedía avisar
+   (ver la `Enmienda 2026-12-02 (Accepted)` de §4.3, que prevalece).
 
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*
