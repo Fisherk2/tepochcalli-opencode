@@ -1,6 +1,6 @@
 # Spec: Wizard de instalación (TUI Rust atomico y versionado)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 — payload embebido en la rueda** (§Enmienda 2026-12-01)
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Proposed) — wizard CLI de consola** (sección final)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -91,12 +91,10 @@ fase 6 **no aborta la instalación**: hace fallback a la salida 5 (ver §Fases, 
 #### D8.1 — Filas de requisitos visibles ANTES de seleccionar (NFR cero-sorpresas)
 
 Cada fila del menú "Embedding provider" —presets y IDs libres de HuggingFace por igual— muestra
-pre-elección: `💾 disk (MB) · 🧠 RAM requirement · 🎮 GPU status`. Cada número lleva su
-procedencia (`medido`/`estimado`/`declarado`) — nunca presentar una estimación como promesa.
-Las tres fuentes y la extracción de metadatos (API de HF, fórmula `params × 4 bytes × 1.3
-overhead factor`) se especifican en specs/spec-embeddings.md §Tres fuentes de verdad de los
-requisitos; el RSS pico se muestrea en el gate test-embed para TODO camino local (salidas 1-3),
-no solo para IDs custom.
+pre-elección: `💾 disk (MB) · 🧠 RAM requirement · 🎮 GPU status`, cada número con su procedencia
+(`medido`/`estimado`/`declarado`) — nunca presentar una estimación como promesa. Las tres fuentes, la
+fórmula `params × 4 bytes × 1.3` y la extracción de metadatos viven en specs/spec-embeddings.md
+§Tres fuentes de verdad; el RSS pico se muestrea en el gate test-embed para TODO camino local.
 
 #### D8.2 — Secuencia de detección del host (al entrar en el paso)
 
@@ -110,9 +108,8 @@ no solo para IDs custom.
 | `viable` | cabe, con margen bajo |
 | `no recomendado` | el requerimiento estimado excede la RAM disponible, **o** `gpu_recommended` && sin GPU detectada |
 
-   Ejemplo (host de 4 GB de RAM, fila canónica para tests): MiniLM badge `recommended` (≈0.5 GB disk, ~0.9 GB est. RAM); `BAAI/bge-m3` badge `no recomendado` (≈2.3 GB disk, ~2.9 GB est. RAM).
-
-1. **Fallback:** si el sondeo falla (`/proc` ilegible, plataforma exótica) → usar valores declarados de `presets.toml`, **sin badge de veredicto**, y la instalación continúa normal — nunca un crash.
+   Fila canónica para tests (host de 4 GB): MiniLM `recommended` (≈0,5 GB disk, ~0,9 GB est. RAM); `BAAI/bge-m3` `no recomendado` (≈2,3 GB disk, ~2,9 GB est. RAM).
+4. **Fallback:** si el sondeo falla (`/proc` ilegible, plataforma exótica) → valores declarados de `presets.toml`, **sin badge de veredicto**, y la instalación continúa — nunca un crash.
 
 #### D8.3 — Advertir, nunca bloquear (locked)
 
@@ -174,11 +171,10 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
 
 ### Versionado y release (D5/ADR-003; canal superado por ADR-014)
 
-* One-version rule: el binario y el payload comparten semver. En el canal por defecto ambos
-  viajan en la misma rueda (§Enmienda 2026-12-01); el tarball `tepochcalli-workspace-<ver>.tar.gz`
-  del tag `tepochcalli-v<ver>` queda como artefacto de compatibilidad con releases antiguas.
-* El detalle del canal heredado (cargo-dist/binstall, metadatos, publicación) vive en la
-  §Enmienda canal 2026-11-13 y en §Enmienda 2026-11-18; ADR-003/013/014 son la fuente.
+* One-version rule: el binario y el payload comparten semver y viajan en la misma rueda
+  (§Enmienda 2026-12-01); el tarball `tepochcalli-workspace-<ver>.tar.gz` del tag queda como
+  compatibilidad. El detalle del canal heredado (cargo-dist/binstall) vive en §Enmienda canal
+  2026-11-13 y §Enmienda 2026-11-18; ADR-003/013/014 son la fuente.
 
 ### UX de fallo
 
@@ -224,23 +220,17 @@ Ninguna pendiente. Resuelta (D21): `--resume` **deduce por artefactos presentes 
 ## Enmienda 2026-11-13 — estado de soporte de Windows en v1 (D-b)
 
 **Decisión firmada (2026-11-13, `declarado`): Windows está soportado con verificación pendiente.**
-Target `x86_64-pc-windows-msvc` en `dist.toml`/`release.yml`, `install.ps1`, layout
-`venv/Scripts/python.exe` (D20) y ramas `cfg!(windows)` son **código declarado**: nada de ese
-camino se ejecutó en Windows (instalador, smoke path-5 y matriz CI: ubuntu+macos, `release.yml`
-nunca corrió — M6). Estado uno a uno en `docs/TECH_DEBT.md` §D-b; propagada en `docs/TRD.md` §2
-y `docs/APPFLOW.md` §5. `SUPPORTED_OS` incluye Windows: la coletilla es de soporte, no gate de
-runtime; si falla, **no hay soporte comprometido**. Pasa a `medido` con un smoke path-5
-(`--non-interactive --skip-model`) en `windows-latest` sobre release real, con `install.ps1` y el
-layout `venv/Scripts/python.exe` + `mcp.servers` verificados y Windows en la matriz CI.
+Target `x86_64-pc-windows-msvc`, `install.ps1`, layout `venv/Scripts/python.exe` (D20) y ramas
+`cfg!(windows)` son **código declarado**: nada de ese camino se ejecutó (instalador, smoke path-5,
+matriz CI ubuntu+macos; `release.yml` nunca corrió — M6). Estado uno a uno en `docs/TECH_DEBT.md`
+§D-b. `SUPPORTED_OS` incluye Windows: la coletilla es de soporte, no gate de runtime. Pasa a `medido`
+con un smoke path-5 (`--non-interactive --skip-model`) en `windows-latest` sobre release real.
 
 ## Enmienda canal 2026-11-13 — `cargo binstall` como canal recomendado (ADR-013)
 
-**Decisión del dueño (2026-11-13, `declarado`, nunca ejecutada — M6 abierto): `cargo binstall` con
-`shell`/`powershell` fallback; reemplaza el canal de ADR-003 (cargo-dist sigue como backend:
-`dist.toml`, 5 targets, check-sums, `install.sh`/`install.ps1`). Dos pasos (binstall no reenvía
-flags), host `cargo` + `cargo-binstall`, `[package.metadata.binstall]` con `pkg-url` (tag →
-release → publish), uninstall no retira el binario; npm/homebrew/msi fuera de v1. Superado por
-§Enmienda 2026-11-18 / ADR-014; detalle histórico en ADR-013/003.
+**Decisión del dueño (2026-11-13, `declarado`, nunca ejecutada — M6 abierto):** `cargo binstall` con
+`shell`/`powershell` de fallback reemplazaba el canal de ADR-003 (cargo-dist seguía como backend), en
+dos pasos porque binstall no reenvía flags. **Superado por §Enmienda 2026-11-18 / ADR-014.**
 
 ## Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)
 
@@ -295,32 +285,9 @@ wizard, detecta cómo está instalado el embedder (API key externa o modelo loca
 | instalada > wizard | solo 🟠 Exit | todo lo demás — mensaje "refresca la caché de uvx" con el comando exacto a copiar: `uvx --refresh tepochcalli` |
 
 El TUI muestra además el link del repositorio <https://github.com/Fisherk2/tepochcalli-opencode>
-y el correo `dev@fisherk2.com` para reportar bugs/issues.
-
-```mermaid
-stateDiagram-v2
-    [*] --> H5
-    H5: detecta versión en .tepochcalli/pyproject.toml
-    H5 --> SinInstalar: no hay pyproject en el destino
-    H5 --> Igual: instalada e igual a la del wizard
-    H5 --> Atrasada: instalada anterior a la del wizard
-    H5 --> Adelantada: instalada posterior a la del wizard
-    SinInstalar: solo Install habilitado
-    SinInstalar --> H6: Install
-    Igual: Install y Update deshabilitados
-    Igual --> H9: Change Embedder
-    Igual --> H8: Desinstall
-    Atrasada: Install deshabilitado
-    Atrasada --> H7: Update
-    Adelantada: solo Exit habilitado y mensaje de refrescar caché uvx
-    Adelantada --> [*]: Exit
-    H6 --> H11
-    H7 --> H11
-    H8 --> H11
-    H9 --> H11
-    H11: cerrar con cualquier tecla y agradecimiento
-    H11 --> [*]
-```
+y el correo `dev@fisherk2.com` para reportar bugs/issues. Los cuatro estados de H5 (no instalado,
+igual, atrasada, adelantada) con sus habilitados/deshabilitados quedan definidos por la tabla
+anterior; el grafo de transiciones destino vive en docs/backlog/wizard-cli-flujo-consola.md.
 
 ### Casos de uso destino (H6–H11)
 
@@ -351,18 +318,13 @@ stateDiagram-v2
 
 ### Anexo — mapeo de módulos Codice → Rust (requisito de organización, no spec nueva)
 
-Derivado de <https://github.com/Fisherk2/codice-opencode/tree/main/src> (docs/BACKLOG.md §Anexo).
-`crates/tepochcalli/src/` ya tiene forma análoga (`cli/`, `application/`, `adapters/`,
-`config/`, `domain/`); no es un renome sino el destino de cada responsabilidad del flujo nuevo.
-
-| Responsabilidad | Referencia en Codice | Destino en Rust |
-| --- | --- | --- |
-| Detección de la versión instalada desde `.tepochcalli/pyproject.toml` | `versionContext.ts` | contexto de `cli/` |
-| Comparador semver | `VersionComparator.ts` | service de `domain/` |
-| Use-case `update` (H7, hoy inexistente) | use-case de `application/` | `application/` |
-| TUI full-screen con estados de botón | `ClackPromptsAdapter.ts` | `adapters/` |
-| Cliente de release/última versión | `GitHubRestClient.ts` | `adapters/` |
-| **Diferencia propia:** gestión del modelo de embeddings (selección, instalación y swap, con resumen y barra de progreso) — sin equivalente en Codice | — | `application/` + `adapters/`, sin forzar el mapeo |
+Derivado de <https://github.com/Fisherk2/codice-opencode/tree/main/src> y reproducido con su tabla en
+docs/backlog/decisiones.md §Anexo (R-016). `crates/tepochcalli/src/` ya tiene forma análoga (`cli/`,
+`application/`, `adapters/`, `config/`, `domain/`, `ports/`); no es un renome sino el destino de cada
+responsabilidad del flujo nuevo. La fila «TUI full-screen con estados de botón» se relee para el flujo
+2026-12-01 como «prompts CLI con estados de opción» ([ADR-019](../docs/adr/adr-019-asistente-cli-consola.md)):
+la ubicación `adapters/` del adaptador no cambia. **Diferencia propia de Tepochcalli:** la gestión del
+modelo de embeddings (selección, instalación, swap, resumen y barra) no tiene equivalente en Codice.
 
 ## Enmienda 2026-11-20 — resiliencia offline y rollback cancelable (H6/H7/H9, ADR-016)
 
@@ -488,8 +450,43 @@ Refina §Proposed Solution, §Versionado, §Flags, §Security y la B1 de la §En
 
 Evidencia `declarado`: entrega solo documental — sin código, tag, Release ni PyPI; `0.1.0-beta.6` sin publicar.
 
+## Enmienda 2026-12-01 — wizard CLI de consola (ADR-019/020/021)
+
+**Status: Proposed 2026-12-01** — decisiones del dueño D-011/D-012/D-013 (docs/backlog/decisiones.md §4),
+refrendadas el 2026-12-01; **el FTR del documento se consigna aparte**. Decisiones de fondo: ADR-019
+([interfaz](../docs/adr/adr-019-asistente-cli-consola.md)), ADR-020 ([embedders y
+descarga](../docs/adr/adr-020-catalogo-embedders-sin-default.md)), ADR-021 ([ruta de la
+config](../docs/adr/adr-021-config-tepochcalli-toml.md)). **No cambian**: el canal `uvx`, las 8 fases y su
+compensación, los flags y los códigos de salida (`domain/error.rs:89-111`).
+
+### Qué cambia respecto del texto vigente
+
+| Ancla reemplazada (esta spec) | Antes | Ahora |
+| --- | --- | --- |
+| §TUI (D23) `:153-156` y §TUI full-screen y menú H5 `:272-296` | `ratatui` + `crossterm` con botones «reales» (la enmienda 2026-11-18 superó D23) | **restituida D23**: consola con `dialoguer 0.12` + `indicatif` (autorizadas por el dueño el 2026-12-01, enmienda de ADR-014 §4.3; `ratatui`/`crossterm` en retiro); cinco acciones 🔵 Install · 🟢 Update · 🟣 Change Embedder · 🔴 Remove · 🟠 Exit en bloques secuenciales con scroll natural; `--non-interactive` sigue «falla con error tipado si le falta una respuesta» — por eso un `custom_code` sin TTY bloquea (ADR-020 §4.4) |
+| H11 Cierre `:316-317` | «se cierra previa confirmación pulsando cualquier tecla» | sin espera de tecla: bloque impreso y retorno al menú; muere `wait_key` (call sites en `cli/home.rs`) |
+| §Enmienda 2026-11-25 C1/C2 `:399` y §Enmienda 2026-11-30 Navegación/Cancelación `:434,436` | un dueño del frame (watcher `adapters/ui_ratatui.rs`), tres zonas, cotas 80×24/40×12/30×8/20×6; `dialog_key`, `Notice` con `Clear` previo (B2, 300,7 ms) | un solo dibujante por construcción: sin frame, zonas ni cotas; `DialogKey`/`Dialog`/`Notice`/`Clear` mueren y el aviso es texto impreso — **la clase de bug B2 deja de ser reproducible** |
+| §Enmienda 2026-11-27 Cancelación/SIGINT/Caché HF `:414-416` | watcher vivo; «Caché HF Reanudable» en `models/.cache/`; sin `%` de bytes | mismo `CancelToken`, `process_group(0)` y `kill_group` (`libc`/`signal-hook` **se quedan**); **no hay reanudación entre procesos** ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.6) y el `%` sale de `dry_run` |
+| §Fases fila 6 `:79`, §Re-entrada `:163-172`, §Security `:204-211`, §Rollback `:212-214` | salida 1 MiniLM preseleccionada; clave en `config/tepochcalli.toml`; solo existe `uninstall` (`main.rs:44`, `UNINSTALL_SPEC` en `cli/commands.rs:38-43`) | **sin preselección**; `revision` SIEMPRE SHA; clave en `.tepochcalli/tepochcalli.toml` con `600`; **`remove` canónico desde `0.1.0-beta.7` (trabajo nuevo, no renombrado)**; `uninstall` y `desinstall` (etiqueta de H5, nunca argv) siguen como alias deprecados con aviso toda la serie `0.1.0-beta.x` y **caducan en `0.1.0` estable** |
+
+### Criterios de aceptación medibles
+
+* Cero usos de `Clear`/`EnterAlternateScreen`/`wait_key` en `crates/tepochcalli/src`; en la tajada 2 no queda **ninguna referencia** a `ratatui`/`crossterm` fuera de `Cargo.toml` (el borrado físico del crate es en **S7**, estrena `0.1.0-beta.7`); `indicatif` declarada (visto bueno del dueño 2026-12-01); `just ci` completo corre **al cierre de la fase**, no por tajada (CONTRIBUTING §5).
+* Ctrl+C en prompt abierto ⇒ exit **41** sin rollback; en fase que escribe/descarga ⇒ rollback V-18 **no cancelable** + verificación «sin restos». Gate: `tests/int_architecture.rs` (`application_has_no_infra_imports:173`, `FORBIDDEN` en `:186-192`) extendido a los crates de interfaz y probado RED→GREEN.
+* `install` + `remove` dejan el vault sin `.tepochcalli/config/`; el backup y sus mensajes nombran `.tepochcalli/tepochcalli.toml`; `remove --help` y los alias `uninstall`/`desinstall` muestran aviso con el canónico y su caducidad (`0.1.0-beta.7` → retiro del argv en `0.1.0` estable); presupuesto: **7 tajadas** con prueba propia, en [ADR-019](../docs/adr/adr-019-asistente-cli-consola.md) §4.4.
+
+### Tabla de impacto (inventario anterior → destino)
+
+| ruta:línea | qué hace hoy | destino con esta enmienda |
+| --- | --- | --- |
+| `specs/spec-installer-wizard.md:79,153-156,163-172,179-182,204-211,212-214,272-296,316-317,399,414-416,434,436` | TUI full-screen, preselección, `uninstall`, caché «reanudable» | reemplazadas por las filas de arriba (el texto Accepted queda como histórico) |
+| `crates/tepochcalli/src/adapters/ui_ratatui.rs` (493) · `adapters/ui_selection.rs` (405) · `ports/ui.rs:106-364` · `adapters/ui.rs` (468) | watcher, diálogos, puerto `Ui` con teclas, `TtyUi` bifurcado por `is_terminal()` | 898 líneas mueren; 832 se reescriben; `dialoguer` pasa a ruta canónica |
+| `crates/tepochcalli/src/adapters/std_proc.rs:29-58,103,124-131` y `domain/error.rs:89-111` | `SigintGuard`, `process_group(0)`, `kill_group`, códigos de salida | **intactos**: sostienen el rollback no cancelable y las salidas |
+| `crates/tepochcalli/tests/int_architecture.rs:173,186-192` · `Cargo.toml:21-23` | gate sin vetar crates de interfaz; `ratatui`/`crossterm`/`dialoguer` declarados | gate extendido y probado RED→GREEN en la tajada 2; **borrado físico de los dos crates en S7** (estrena `0.1.0-beta.7`); entra `indicatif` (autorizada 2026-12-01), sigue `dialoguer` |
+| `crates/tepochcalli/tests/{int_ui_screen_ownership,int_ui_progress,int_ui_layout,int_ui_menu,int_progress_spec,int_failure_frame_contract,int_cancel_compartido,int_cancel_scopes,int_embedder_menu,int_gate_cancel,e2e_install_tty,e2e_progress_no_tty}.rs` | 77 tests de UI, progreso y cancelación | reescritos o retirados; ~45 agnósticos sobreviven |
+
 ## References
 
 * Fisherk2/codice-opencode (modelo `template/` → instalación) · uv — <https://docs.astral.sh/uv/>
 * cargo-dist — <https://opensource.axo.dev/cargo-dist/> · cargo-binstall — <https://github.com/cargo-bins/cargo-binstall> · SUPPORT (`pkg-url`) — <https://github.com/cargo-bins/cargo-binstall/blob/main/SUPPORT.md>
-* ADR-003 / ADR-004 / ADR-007 (paso embedder + re-entrada) / ADR-008 (transparencia hardware + swap atómico) / ADR-013 (canal `cargo binstall`); docs/APPFLOW.md journeys d, e y f
+* ADR-003 / ADR-004 / ADR-007 (paso embedder + re-entrada) / ADR-008 (transparencia hardware + swap atómico) / ADR-013 (canal `cargo binstall`) / ADR-016 (resiliencia offline) / ADR-017 (filesystem-agnóstico) / ADR-019-020-021 (Proposed 2026-12-01); docs/APPFLOW.md journeys d, e y f
