@@ -396,7 +396,10 @@ fn pending_free_id(
     facts: &HostFacts,
     existing_device: Option<&str>,
 ) -> Result<(Phase6Report, Option<String>), WizardError> {
-    let id = ask_non_empty(deps.ui, "HuggingFace model id")?;
+    let id = ask_non_empty(
+        deps.ui,
+        "HuggingFace model id (recommended: ibm-granite/granite-embedding-311m-multilingual-r2)",
+    )?;
     if !is_plausible_hf_id(&id) {
         deps.ui.panel(
             "E_MODEL_INVALID",

@@ -241,7 +241,10 @@ fn finish_free_id(
     vault: &Path,
     facts: &HostFacts,
 ) -> Result<Phase6Report, WizardError> {
-    let id = ask_non_empty(deps.ui, "HuggingFace model id")?;
+    let id = ask_non_empty(
+        deps.ui,
+        "HuggingFace model id (recommended: ibm-granite/granite-embedding-311m-multilingual-r2)",
+    )?;
     if !is_plausible_hf_id(&id) {
         return Err(WizardError::ModelInvalid);
     }
