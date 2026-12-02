@@ -11,9 +11,9 @@
 //! * API: `HF_API_BASE` in `src/application/embedder_estimate.rs:11`
 //!   (`pub(super)`, unreachable from a test target) — the endpoint the wizard
 //!   calls for the pre-download estimate of a free model id.
-//! * resolve: the gate downloads the PINNED revision of the default preset
-//!   (`src/config/presets.toml` → `revision`, same SHA as
-//!   `tepochcalli_flow.config.MODEL_REVISION`) through `sentence-transformers`,
+//! * resolve: the gate downloads the pinned 40-hex revision supplied by config
+//!   (`src/config/presets.toml` → `revision`, verified against the HF API)
+//!   through `sentence-transformers`,
 //!   which prefixes bare ids with the `sentence-transformers` org
 //!   (`default_huggingface_organization`, sentence_transformers/base/model.py)
 //!   — the bare id answers 401 on the HF API, the org-qualified one is the

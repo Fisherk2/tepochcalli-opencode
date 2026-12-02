@@ -74,7 +74,8 @@ fn for_install_answers_the_d7_1_row_indices_from_main() {
         WizardError::UserAborted
     );
 
-    // Sin skip-model: la fila default (0, MiniLM preseleccionado).
+    // Sin skip-model: la respuesta headless es la fila 0 (`PresetDefault`);
+    // el TUI no preselecciona (ADR-020).
     let ui = HeadlessUi::for_install(4, 0, false);
     assert_eq!(
         ui.select("embedder?", &["m", "b", "h", "a", "later"], 0)

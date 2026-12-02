@@ -92,14 +92,14 @@ fn e_star_mapping_table() {
 }
 
 #[test]
-fn embedder_menu_has_five_paths_with_default() {
+fn embedder_menu_has_five_paths_in_d7_1_order() {
     // Tras retirar EmbedderChoice::all()/default_path(), EMBEDDER_PATHS es la
-    // única fuente del orden D7.1 decidido.
+    // única fuente del orden D7.1 decidido; ADR-020: el menú arranca sin cursor.
     assert_eq!(EMBEDDER_PATHS.len(), 5, "D7.1 fixes exactly 5 menu paths");
     assert_eq!(
         EMBEDDER_PATHS.first(),
         Some(&EmbedderChoice::PresetDefault),
-        "default preselected = paraphrase-multilingual-MiniLM-L12-v2"
+        "D7.1 starts with the PresetDefault path; no row is preselected"
     );
 }
 

@@ -3,7 +3,7 @@
 name = "MiniLM multilingüe"
 hf_id = "paraphrase-multilingual-MiniLM-L12-v2"
 # SHA de la revisión HF (T6/D59): el snapshot estable es `<models>/<slug>@<sha>/`.
-# Igual que `tepochcalli_flow.config.MODEL_REVISION` (verificado 2026-11-02).
+# Verificado contra la API de HuggingFace (2026-11-02); dato del catálogo, no un default.
 revision = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
 dims = 384
 size_mb = 470

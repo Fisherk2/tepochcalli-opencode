@@ -213,7 +213,7 @@ impl HeadlessUi {
     /// Answers derived from `install` flags (L3-4): rows come from `main`
     /// as real EMBEDDER_PATHS indices — the constructor no longer hardcodes
     /// the D7.1 numbering. `skip_row` answers the single F6 menu row under
-    /// `--skip-model`; `default_row` (MiniLM) otherwise, followed by the
+    /// `--skip-model`; `default_row` (path 0) otherwise, followed by the
     /// device row (`0` = `cpu`, H9/ADR-015). The former vault
     /// param was dead: the vault comes from `--vault` or the process cwd,
     /// so no queue entry ever helped.

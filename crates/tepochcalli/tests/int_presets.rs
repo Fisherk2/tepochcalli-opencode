@@ -41,7 +41,7 @@ fn embedded_presets_match_spec_v2() {
     let m = &presets[0];
     assert_eq!(m.name, "MiniLM multilingüe");
     assert_eq!(m.hf_id, "paraphrase-multilingual-MiniLM-L12-v2");
-    // Mismo SHA que `tepochcalli_flow.config.MODEL_REVISION` (D59).
+    // SHA verificado contra la API de HF: dato del catálogo, no un default.
     assert_eq!(m.revision, "e8f8c211226b894fcb81acc59f3b34ba3efd5f42");
     assert_eq!(m.dims, 384);
     assert_eq!(m.size_mb, 470);
