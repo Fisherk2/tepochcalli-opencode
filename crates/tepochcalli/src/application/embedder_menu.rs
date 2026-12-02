@@ -20,9 +20,9 @@
 use std::cell::RefCell;
 use std::path::Path;
 
-use crate::config::{default_and_large, parse_presets, Preset};
-use crate::domain::{CancelToken, EmbedderChoice, WizardError};
-use crate::ports::{CommandRunner, HostFacts, HostProbe, HttpClient, Ui};
+use crate::config::{catalog_rows, parse_presets, Preset};
+use crate::domain::{is_sha40_revision, CancelToken, EmbedderChoice, WizardError};
+use crate::ports::{CommandRunner, HostFacts, HostProbe, HttpClient, Ui, NO_DEFAULT};
 
 use super::embedder_config::{F6_EXTERNAL_HEADER, F6_LOCAL_HEADER, F6_NONE_HEADER};
 use super::embedder_estimate::{estimate_row, BYTES_PER_MB, HF_API_BASE};
@@ -40,12 +40,12 @@ pub(super) use super::embedder_options::{
 
 /// Menu order = UI index contract (D7.1, ADR-007).
 ///
-/// Index anchor: 0 = `PresetDefault` (MiniLM, preselected default), …,
-/// 4 = `ConfigureLater`. [`crate::adapters::HeadlessUi::for_install`]
+/// Index anchor: 0 = `PresetDefault` (primera fila del catálogo, sin
+/// preselección), …, 4 = `ConfigureLater`. [`crate::adapters::HeadlessUi::for_install`]
 /// hardcodes this same contract (`skip_model` → 4, otherwise → 0), and
 /// `tests/ui.rs` pins the 5-row shape — reordering rows here without
 /// updating that constructor silently remaps `--skip-model` to a download
-/// path. The `TtyUi` default highlight is index 0 of this array.
+/// path. El menú interactivo no marca ninguna fila como default (ADR-020).
 pub const EMBEDDER_PATHS: [EmbedderChoice; 5] = [
     EmbedderChoice::PresetDefault,
     EmbedderChoice::PresetLarge,
@@ -123,11 +123,11 @@ fn select_embedder(
     host: &dyn HostProbe,
 ) -> Result<(EmbedderChoice, HostFacts), WizardError> {
     let presets = parse_presets().map_err(|_| WizardError::Internal)?;
-    let (default, large) = default_and_large(&presets).ok_or(WizardError::Internal)?;
+    let (first, second) = catalog_rows(&presets).ok_or(WizardError::Internal)?;
     let facts = host.snapshot();
-    let options = build_options(default, large, &facts);
+    let options = build_options(first, second, &facts);
     let shown: Vec<&str> = options.iter().map(String::as_str).collect();
-    let index = ui.select("Embedding provider", &shown, 0)?;
+    let index = ui.select("Embedding provider", &shown, NO_DEFAULT)?;
     let choice = EMBEDDER_PATHS
         .get(index)
         .copied()
@@ -167,7 +167,7 @@ pub fn take_preselected() -> Option<(EmbedderChoice, HostFacts)> {
 /// anything; every other failure propagates typed (§5.4).
 pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, WizardError> {
     let presets = parse_presets().map_err(|_| WizardError::Internal)?;
-    let (default, large) = default_and_large(&presets).ok_or(WizardError::Internal)?;
+    let (first, second) = catalog_rows(&presets).ok_or(WizardError::Internal)?;
     loop {
         // El re-enter por id inválido vuelve a preguntar: el buzón solo se
         // consume una vez (L5-1: un probe real por corrida).
@@ -176,8 +176,8 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
             None => select_embedder(deps.ui, deps.host)?,
         };
         match choice {
-            EmbedderChoice::PresetDefault => return finish_local(deps, vault, default, &facts),
-            EmbedderChoice::PresetLarge => return finish_local(deps, vault, large, &facts),
+            EmbedderChoice::PresetDefault => return finish_local(deps, vault, first, &facts),
+            EmbedderChoice::PresetLarge => return finish_local(deps, vault, second, &facts),
             EmbedderChoice::HuggingFaceId => match finish_free_id(deps, vault, &facts) {
                 Err(WizardError::ModelInvalid) => {
                     deps.ui.panel(
@@ -252,6 +252,14 @@ fn finish_free_id(
     // La revisión pineada es el `sha` del repo (provenance del snapshot); sin
     // API es `None` y el CLI hereda el default del vault (como el read path).
     let revision = estimate.as_ref().and_then(|estimate| estimate.sha.clone());
+    // Guarda antes del gate (primer connect de descarga): un sha que no sea
+    // commit de 40 hex vuelve al menú sin spawn (ADR-020 §4.5).
+    if revision
+        .as_deref()
+        .is_some_and(|revision| !is_sha40_revision(revision))
+    {
+        return Err(WizardError::ModelInvalid);
+    }
     let mut token: Option<String> = None;
     if let Some(estimate) = &estimate {
         if estimate.embedding_tag == Some(false) {

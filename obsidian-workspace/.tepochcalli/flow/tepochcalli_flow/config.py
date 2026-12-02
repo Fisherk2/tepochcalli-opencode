@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tomllib
 from dataclasses import Field, dataclass, field, fields, replace
 from pathlib import Path
@@ -76,6 +77,15 @@ MODEL_REVISION: Final = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
 obtenido del API de HuggingFace 2026-10-23). Es el default de
 `[embedding].revision`; ambos caminos (write y read) materializan y cargan el
 MISMO directorio `<models>/<slug>@<sha>/` (T6/D59)."""
+
+
+def is_sha40(revision: str) -> bool:
+    """ADR-020 §4.5: `revision` es commit SHA de 40 hex, nunca branch ni tag.
+
+    Misma regla que el wizard (`domain::is_sha40_revision`, gate antes del
+    primer connect); aquí la aplica el read path al cargar el TOML.
+    """
+    return re.fullmatch(r"[0-9a-fA-F]{40}", revision) is not None
 
 
 def model_slug(model: str) -> str:
@@ -338,9 +348,11 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
             DEFAULT_EMBEDDING_MODEL,
         )
         embedding = replace(embedding, model=DEFAULT_EMBEDDING_MODEL)
-    if not embedding.revision:  # `revision = ""` ⇒ SHA del modelo default
+    if not embedding.revision or not is_sha40(embedding.revision):
+        # `revision = ""` o un branch/tag ⇒ SHA canónico: el read path nunca
+        # resuelve un repo mutable (ADR-020 §4.5); el loader sigue sin lanzar.
         logger.warning(
-            "revision vacía en [embedding] de %s; se usa el SHA default '%s'",
+            "revision no-SHA en [embedding] de %s; se usa el SHA canónico '%s'",
             config_path,
             MODEL_REVISION,
         )

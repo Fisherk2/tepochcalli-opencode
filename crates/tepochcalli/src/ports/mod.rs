@@ -17,5 +17,5 @@ pub use payload::{backup_path, MergeReport, OverwriteJournal, PayloadSource};
 pub use proc::{CommandOutput, CommandRunner};
 pub use ui::{
     advance_active_stage, has_active_progress, set_active_progress, MenuView, Progress,
-    ProgressSpec, Ui,
+    ProgressSpec, Ui, NO_DEFAULT,
 };

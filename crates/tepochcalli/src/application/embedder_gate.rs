@@ -8,12 +8,23 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crate::domain::{CancelToken, WizardError};
+use crate::domain::{is_sha40_revision, CancelToken, WizardError};
 use crate::ports::{CommandRunner, Ui};
 
 use super::flow_cli::MODELS_DIR;
 use super::flow_contract::{spawn_gate, GateOk};
 use super::installer::RUNTIME_DIR;
+
+/// Guarda del borde del gate (ADR-020 §4.5): toda revisión declarada debe ser
+/// commit SHA de 40 hex. Se ejecuta ANTES de `spawn_gate` y antes incluso de
+/// mostrar la pantalla de descarga; nunca dentro del materializador.
+fn validate_revision(revision: Option<&str>) -> Result<(), WizardError> {
+    if revision.is_some_and(|revision| !is_sha40_revision(revision)) {
+        Err(WizardError::ModelInvalid)
+    } else {
+        Ok(())
+    }
+}
 
 /// Runs `venv python -m tepochcalli_flow embed-check --model <id> [--revision
 /// <sha>]` (spawn trunk + parser del contrato compartido, T11/S5). `ok:false`
@@ -28,6 +39,7 @@ pub(super) fn run_gate(
     token: Option<&str>,
     cancel: Option<&CancelToken>,
 ) -> Result<GateOk, WizardError> {
+    validate_revision(revision)?;
     let out = spawn_gate(proc, vault, model_id, revision, token, cancel)?;
     parse_gate(&out.stdout)
 }
@@ -45,6 +57,7 @@ pub(super) fn run_gate_cancellable(
     token: Option<&str>,
     cancel: &CancelToken,
 ) -> Result<GateOk, WizardError> {
+    validate_revision(revision)?;
     let before = models_snapshot(vault);
     let mut outcome: Option<Result<GateOk, WizardError>> = None;
     // La ruta es la misma que `flow_cli` pasa como `HF_HOME`: así el usuario

@@ -24,6 +24,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from .config import is_sha40
+
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
 
@@ -164,6 +166,15 @@ def cmd_embed_check(model: str, revision: str | None = None) -> dict[str, object
     (`E_MODEL_DOWNLOAD_FAILED`) y carga/dispositivo (`E_MODEL_LOAD_FAILED`,
     código de fallback). El `detail` real se conserva (≤300 chars).
     """
+    # Guarda del borde de CLI (ADR-020 §4.5): `--revision` no-SHA se rechaza
+    # ANTES de materializar (primer connect). Sin red, sin subprocess, sin config.
+    if revision is not None and not is_sha40(revision):
+        return {
+            "ok": False,
+            "model": model,
+            "error_code": ERROR_MODEL_INVALID,
+            "detail": "revision must be a 40-hex commit SHA, never a branch or tag",
+        }
     try:
         vector = build_embedder_for_model(model, revision).encode(CONTROL_PHRASE)
         return {

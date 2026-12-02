@@ -3,7 +3,7 @@
 //! Data layer only: no UI, no network. `presets.toml` rides in the binary
 //! via `include_str!`; badges are pure functions over [`HostProbe`].
 
-use crate::domain::{Badge, ResourceFacts};
+use crate::domain::{is_sha40_revision, Badge, ResourceFacts};
 
 /// One row of the embedder menu (spec-embeddings.md §presets.toml v2).
 #[derive(Debug, Clone, PartialEq)]
@@ -28,8 +28,6 @@ pub struct Preset {
     pub rec_ram_gb: f64,
     /// Show GPU warning when the host has none (never blocks, D8.3).
     pub gpu_recommended: bool,
-    /// Exactly one preset carries the RECOMENDADO pre-select (D7.2).
-    pub recommended_flag: bool,
     /// Dispositivo sugerido por el catálogo (H9, ADR-015 (a)): **dato**, no
     /// decisión — la elección es del usuario y la re-entrada la preserva.
     pub device: String,
@@ -146,17 +144,23 @@ fn finish_block(fields: &[(&str, &str)]) -> Result<Preset, PresetError> {
         to_int("size_mb", size_f)?,
         to_int("disk_mb", disk_f)?,
     );
+    let revision = unquote_value("revision", get("revision")?)?.to_string();
+    if !is_sha40_revision(&revision) {
+        return Err(PresetError::InvalidValue {
+            field: "revision",
+            value: revision,
+        });
+    }
     Ok(Preset {
         name: unquote_value("name", get("name")?)?.to_string(),
         hf_id: unquote_value("hf_id", get("hf_id")?)?.to_string(),
-        revision: unquote_value("revision", get("revision")?)?.to_string(),
+        revision,
         dims,
         size_mb,
         disk_mb,
         min_ram_gb: parse_num("min_ram_gb", get("min_ram_gb")?)?,
         rec_ram_gb: parse_num("rec_ram_gb", get("rec_ram_gb")?)?,
         gpu_recommended: parse_bool("gpu_recommended", get("gpu_recommended")?)?,
-        recommended_flag: parse_bool("recommended_flag", get("recommended_flag")?)?,
         device: unquote_value("device", get("device")?)?.to_string(),
     })
 }
@@ -209,15 +213,12 @@ pub fn badge_for(preset: &Preset, facts: &crate::ports::HostFacts) -> (Badge, Re
     (badge, resource)
 }
 
-/// La fila recomendada (default) y la de mayor tamaño (large), en orden de
-/// menú D7.1. Única fuente compartida por el menú F6 y el swap: ambos
-/// buscaban `recommended_flag` a mano con dos iteradores idénticos.
+/// Las dos primeras filas del catálogo, en orden de menú D7.1: ni una es
+/// «default» (ADR-020 §4.1). Única fuente compartida por el menú F6 y el swap.
 ///
-/// `None` cuando el catálogo no trae exactamente el par (error parseado no
-/// llega aquí: un catálogo válido siempre tiene ambas mitades, D7.2).
+/// `None` cuando el catálogo no trae dos filas; la preselección ya no vive
+/// aquí: el menú arranca sin cursor inicial.
 #[must_use]
-pub fn default_and_large(presets: &[Preset]) -> Option<(&Preset, &Preset)> {
-    let default = presets.iter().find(|preset| preset.recommended_flag)?;
-    let large = presets.iter().find(|preset| !preset.recommended_flag)?;
-    Some((default, large))
+pub fn catalog_rows(presets: &[Preset]) -> Option<(&Preset, &Preset)> {
+    Some((presets.first()?, presets.get(1)?))
 }

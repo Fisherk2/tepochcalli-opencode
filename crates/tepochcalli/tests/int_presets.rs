@@ -39,7 +39,7 @@ fn embedded_presets_match_spec_v2() {
     assert_eq!(presets.len(), 2, "exactly the 2 spec presets");
 
     let m = &presets[0];
-    assert_eq!(m.name, "MiniLM multilingüe (default)");
+    assert_eq!(m.name, "MiniLM multilingüe");
     assert_eq!(m.hf_id, "paraphrase-multilingual-MiniLM-L12-v2");
     // Mismo SHA que `tepochcalli_flow.config.MODEL_REVISION` (D59).
     assert_eq!(m.revision, "e8f8c211226b894fcb81acc59f3b34ba3efd5f42");
@@ -49,7 +49,6 @@ fn embedded_presets_match_spec_v2() {
     assert!((m.min_ram_gb - 0.7).abs() < f64::EPSILON);
     assert!((m.rec_ram_gb - 1.0).abs() < f64::EPSILON);
     assert!(!m.gpu_recommended);
-    assert!(m.recommended_flag);
     // Dispositivo sugerido por el catálogo (ADR-015 (a)): dato, no decisión.
     assert_eq!(m.device, "cpu");
 
@@ -62,14 +61,14 @@ fn embedded_presets_match_spec_v2() {
     assert!((b.min_ram_gb - 2.4).abs() < f64::EPSILON);
     assert!((b.rec_ram_gb - 2.9).abs() < f64::EPSILON);
     assert!(b.gpu_recommended);
-    assert!(!b.recommended_flag);
     assert_eq!(b.device, "cuda");
 
-    // Exactly one preset is pre-selected (D7.2).
-    assert_eq!(
-        presets.iter().filter(|p| p.recommended_flag).count(),
-        1,
-        "exactly one recommended_flag"
+    // ADR-020 §4.1: el catálogo no trae default ni flag de preselección.
+    assert!(
+        presets
+            .iter()
+            .all(|p| !p.name.to_lowercase().contains("default")),
+        "ningún nombre puede anunciar un default"
     );
 }
 
@@ -81,14 +80,13 @@ fn preset_without_device_is_a_typed_missing_field() {
 [[preset]]
 name = "sin device"
 hf_id = "org/sin-device"
-revision = "sha"
+revision = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
 dims = 384
 size_mb = 470
 disk_mb = 500
 min_ram_gb = 0.7
 rec_ram_gb = 1.0
 gpu_recommended = false
-recommended_flag = true
 "#;
     assert_eq!(
         parse_presets_str(no_device),
@@ -97,18 +95,41 @@ recommended_flag = true
 }
 
 #[test]
+fn revision_no_sha_is_rejected_by_the_catalogue_parser() {
+    let raw = r#"
+[[preset]]
+name = "branch"
+hf_id = "org/model"
+revision = "main"
+dims = 384
+size_mb = 470
+disk_mb = 500
+min_ram_gb = 0.7
+rec_ram_gb = 1.0
+gpu_recommended = false
+device = "cpu"
+"#;
+    assert!(matches!(
+        parse_presets_str(raw),
+        Err(PresetError::InvalidValue {
+            field: "revision",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn malformed_toml_is_typed_error_not_silent_default() {
     let missing_dims = r#"
 [[preset]]
 name = "broken"
 hf_id = "org/broken"
-revision = "sha"
+revision = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
 size_mb = 10
 disk_mb = 10
 min_ram_gb = 0.1
 rec_ram_gb = 0.2
 gpu_recommended = false
-recommended_flag = false
 "#;
     assert!(
         parse_presets_str(missing_dims).is_err(),
@@ -119,14 +140,13 @@ recommended_flag = false
 [[preset]]
 name = "broken"
 hf_id = "org/broken"
-revision = "sha"
+revision = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
 dims = "not-a-number"
 size_mb = 10
 disk_mb = 10
 min_ram_gb = 0.1
 rec_ram_gb = 0.2
 gpu_recommended = false
-recommended_flag = false
 "#;
     assert!(
         parse_presets_str(bad_type).is_err(),

@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::domain::WizardError;
+use crate::domain::{is_sha40_revision, WizardError};
 
 use super::embedder_menu::Phase6Report;
 use super::installer::{set_user_private, RUNTIME_DIR};
@@ -116,7 +116,8 @@ pub fn read_completed_report(vault: &Path) -> Option<Phase6Report> {
     }
     let provider = config_value(&body, "provider")?;
     let model = config_value(&body, "model");
-    let revision = config_value(&body, "revision");
+    // ADR-020 §4.5: un branch/tag leído del TOML nunca se pinea para el gate.
+    let revision = config_value(&body, "revision").filter(|revision| is_sha40_revision(revision));
     Some(Phase6Report {
         provider,
         model,
@@ -179,6 +180,20 @@ mod tests {
              [embedding]\n\
              provider = \"none\"\n"
         );
+    }
+
+    /// ADR-020 §4.5: un branch/tag leído del TOML no se ofrece al gate.
+    #[test]
+    fn read_completed_report_discards_a_non_sha_revision() {
+        let Ok(vault) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let body = local_config(F6_LOCAL_HEADER, "m", Some("main"), "cpu");
+        if let Err(err) = write_config(vault.path(), &body) {
+            panic!("write_config: {err:?}");
+        }
+        let report = read_completed_report(vault.path()).expect("config local ⇒ reporte");
+        assert_eq!(report.revision, None, "«main» no es SHA de 40 hex");
     }
 
     /// H9/ADR-015 (b): el cuerpo escribe el device ELEGIDO, no un `cpu` fijo.

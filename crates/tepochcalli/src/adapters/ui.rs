@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::io::IsTerminal;
 
 use crate::domain::{choose, CancelToken, MenuAction, WizardError};
-use crate::ports::{MenuView, Progress, ProgressSpec, Ui};
+use crate::ports::{MenuView, Progress, ProgressSpec, Ui, NO_DEFAULT};
 
 /// Interactive dialogue: `dialoguer` line-based menu, no alternate screen.
 ///
@@ -26,15 +26,16 @@ impl Ui for TtyUi {
         options: &[&str],
         default_index: usize,
     ) -> Result<usize, WizardError> {
-        if options.is_empty() || default_index >= options.len() {
+        if options.is_empty() || (default_index != NO_DEFAULT && default_index >= options.len()) {
             return Err(WizardError::UserAborted);
         }
-        dialoguer::Select::new()
-            .with_prompt(prompt)
-            .items(options)
-            .default(default_index)
-            .interact()
-            .map_err(|_| WizardError::UserAborted)
+        let mut select = dialoguer::Select::new().with_prompt(prompt).items(options);
+        // Sin preselección no se marca fila: dialoguer deja su cursor inicial
+        // en la primera, pero el contrato no la anuncia como default.
+        if default_index != NO_DEFAULT {
+            select = select.default(default_index);
+        }
+        select.interact().map_err(|_| WizardError::UserAborted)
     }
 
     fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {

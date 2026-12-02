@@ -90,7 +90,10 @@ fn gated_meta(sha: &str) -> Vec<u8> {
 fn preflight_local_sondea_exactamente_la_url_del_id() {
     let vault = installed_vault();
     let mut files = HashMap::new();
-    files.insert(format!("{HF_API}{GATED_ID}"), gated_meta("0000sha-gated"));
+    files.insert(
+        format!("{HF_API}{GATED_ID}"),
+        gated_meta("2222222222222222222222222222222222222222"),
+    );
     let http = RecordingHttp::new(FakeHttp::new(files));
     let ui = TapUi::new(
         vec![2, 0],

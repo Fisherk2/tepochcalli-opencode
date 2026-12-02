@@ -100,11 +100,17 @@ pub fn has_active_progress() -> bool {
     ACTIVE_PROGRESS.with(|cell| cell.borrow().is_some())
 }
 
+/// `Ui::select` centinela: ninguna fila se ofrece como preseleccionada
+/// (ADR-020 §4.1). El adapter interactivo no fija `.default()` en ese caso;
+/// los fakes lo capturan para verificar el contrato.
+pub const NO_DEFAULT: usize = usize::MAX;
+
 /// Installer dialogue. `panel` only renders (errors surface via `Result`
 /// returns), and every answer method fails with a typed error instead of
 /// guessing when input is missing.
 pub trait Ui {
-    /// Single-choice menu; `default_index` is the preselected row.
+    /// Single-choice menu; `default_index` is the preselected row, or
+    /// [`NO_DEFAULT`] when the caller offers no preselection.
     /// Returns the chosen index into `options`.
     fn select(
         &self,

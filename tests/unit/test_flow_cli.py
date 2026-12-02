@@ -130,6 +130,29 @@ def test_embed_check_unknown_error_falls_back_to_load_code(
     assert len(payload["detail"]) <= 300
 
 
+def test_revision_no_sha_no_llega_a_red(monkeypatch: pytest.MonkeyPatch) -> None:
+    """C5-T3: `--revision main` se rechaza en el CLI, sin llamar al materializador.
+
+    El doble local sustituye `build_embedder_for_model`: si el guarda fallara,
+    la lista `llamadas` dejaría constancia del primer connect (sin red real).
+    """
+
+    llamadas: list[tuple[str, str | None]] = []
+
+    def _boom(model: str, revision: str | None = None) -> object:
+        llamadas.append((model, revision))
+        raise AssertionError("el materializador (primer connect) no debió llamarse")
+
+    monkeypatch.setattr(cli, "build_embedder_for_model", _boom)
+
+    payload = cli.cmd_embed_check("org/model", "main")
+
+    assert llamadas == [], "la revisión no-SHA llegó al materializador"
+    assert payload["ok"] is False
+    assert payload["model"] == "org/model"
+    assert payload["error_code"] == "E_MODEL_INVALID"
+
+
 def test_embed_check_uses_control_phrase(monkeypatch: pytest.MonkeyPatch) -> None:
     """La frase de control es la del AC, no un texto cualquiera."""
     seen: list[str] = []
@@ -180,13 +203,14 @@ def test_embed_check_materializes_the_candidate_model_at_the_stable_path(
     )
     monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
 
-    payload = cli.cmd_embed_check("org/custom-model", "abc123")
+    sha = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+    payload = cli.cmd_embed_check("org/custom-model", sha)
 
     assert payload["ok"] is True
     candidate = calls[0]
     assert candidate.embedding.model == "org/custom-model"
-    assert candidate.embedding.revision == "abc123"
-    assert candidate.embedding_model_path.name == "org__custom-model@abc123"
+    assert candidate.embedding.revision == sha
+    assert candidate.embedding_model_path.name == f"org__custom-model@{sha}"
 
 
 def test_rss_peak_bytes_linux_scales_kb_to_bytes(monkeypatch: pytest.MonkeyPatch) -> None:

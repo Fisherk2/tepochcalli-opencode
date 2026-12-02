@@ -29,7 +29,7 @@ use tepochcalli::domain::error::take_timeout_stderr;
 use tepochcalli::domain::{choose, CancelToken, MenuAction, VaultPath, WizardError};
 use tepochcalli::ports::{
     set_active_progress, CommandOutput, CommandRunner, HttpClient, MenuView, Progress,
-    ProgressSpec, Ui,
+    ProgressSpec, Ui, NO_DEFAULT,
 };
 
 /// `Ui` de conteo: guarda cada `panel(...)`, normalmente sin dibujar nada.
@@ -91,7 +91,13 @@ impl Ui for CountingUi {
         if self.abort_on_select {
             return Err(WizardError::UserAborted);
         }
-        Ok(default_index.min(options.len().saturating_sub(1)))
+        // `NO_DEFAULT` = sin preselección: este fake elige la primera fila, no
+        // la última (el centinela `usize::MAX` antes colapsaba a `ConfigureLater`).
+        Ok(if default_index == NO_DEFAULT {
+            0
+        } else {
+            default_index.min(options.len().saturating_sub(1))
+        })
     }
 
     fn input(&self, _prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {

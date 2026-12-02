@@ -22,9 +22,11 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::config::{default_and_large, parse_presets, Preset};
-use crate::domain::{CancelToken, EmbedderChoice, WizardError};
-use crate::ports::{CommandRunner, HostFacts, HostProbe, HttpClient, Progress, ProgressSpec, Ui};
+use crate::config::{catalog_rows, parse_presets, Preset};
+use crate::domain::{is_sha40_revision, CancelToken, EmbedderChoice, WizardError};
+use crate::ports::{
+    CommandRunner, HostFacts, HostProbe, HttpClient, Progress, ProgressSpec, Ui, NO_DEFAULT,
+};
 
 use super::embedder_estimate::{BYTES_PER_MB, HF_API_BASE};
 use super::embedder_gate::run_gate_cancellable;
@@ -343,13 +345,13 @@ fn pick_embedder(
     existing_device: Option<&str>,
 ) -> Result<(Phase6Report, Option<String>), WizardError> {
     let presets = parse_presets().map_err(|_| WizardError::Internal)?;
-    let (default, large) = default_and_large(&presets).ok_or(WizardError::Internal)?;
+    let (first, second) = catalog_rows(&presets).ok_or(WizardError::Internal)?;
     // L5-1: un snapshot de facts por corrida — el menú deja de re-probar
     // RAM/GPU por fila.
     let facts = deps.host.snapshot();
-    let options = build_options(default, large, &facts);
+    let options = build_options(first, second, &facts);
     let shown: Vec<&str> = options.iter().map(String::as_str).collect();
-    let index = deps.ui.select("Embedding provider", &shown, 0)?;
+    let index = deps.ui.select("Embedding provider", &shown, NO_DEFAULT)?;
     let choice = EMBEDDER_PATHS
         .get(index)
         .copied()
@@ -358,10 +360,10 @@ fn pick_embedder(
     // fails the swap with zero state instead of re-asking.
     match choice {
         EmbedderChoice::PresetDefault => {
-            Ok((pending_local(deps, &facts, default, existing_device)?, None))
+            Ok((pending_local(deps, &facts, first, existing_device)?, None))
         }
         EmbedderChoice::PresetLarge => {
-            Ok((pending_local(deps, &facts, large, existing_device)?, None))
+            Ok((pending_local(deps, &facts, second, existing_device)?, None))
         }
         EmbedderChoice::HuggingFaceId => pending_free_id(deps, &facts, existing_device),
         EmbedderChoice::ExternalApi => pending_external(deps).map(|report| (report, None)),
@@ -415,6 +417,14 @@ fn pending_free_id(
     // La revisión pineada es el `sha` del repo (D59): el gate materializa ese
     // snapshot y la config lo registra. Sin API queda `None` (default del flow).
     let revision = estimate.as_ref().and_then(|estimate| estimate.sha.clone());
+    // Simetría con F6: un sha que no sea commit de 40 hex no puede escribir
+    // config aunque algún día este borde corra sin gate (ADR-020 §4.5).
+    if revision
+        .as_deref()
+        .is_some_and(|revision| !is_sha40_revision(revision))
+    {
+        return Err(WizardError::ModelInvalid);
+    }
     // Misma lectura que el menú F6: la decisión vive en `HfEstimate`
     // (`embedding_tag`/`gated`), con HF real (`"gated":"auto"`) el swap ya
     // ofrece el token — el viejo `contains("\"gated\":true")` no lo veía.

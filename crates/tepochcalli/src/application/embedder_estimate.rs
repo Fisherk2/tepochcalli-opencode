@@ -18,6 +18,11 @@ const EMBEDDING_TAGS: &[&str] = &[
     "sentence-similarity",
     "feature-extraction",
     "sentence-transformers",
+    // ADR-020 §4.4: filtro de SUGERENCIA de V-11, no guarda de seguridad.
+    "embeddings",
+    "text-embeddings-inference",
+    "text-embeddings",
+    "embedding",
 ];
 
 /// HF metadata reading for the free-id estimate (D8.1). `embedding_tag` is

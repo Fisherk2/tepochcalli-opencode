@@ -118,6 +118,20 @@ def test_empty_model_string_falls_back_to_default(
     assert _module_messages(caplog)
 
 
+def test_revision_no_sha_from_toml_falls_back_before_any_download(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """C5-T3 espejo read path: branch/tag en el TOML nunca se pinea (ADR-020 §4.5)."""
+    caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
+    _write_config(tmp_path, '[embedding]\nrevision = "main"\n')
+
+    cfg = flow_config.load_config(tmp_path)
+
+    assert cfg.embedding.revision == flow_config.MODEL_REVISION
+    assert flow_config.is_sha40(cfg.embedding.revision)
+    assert any("revision no-SHA" in message for message in _module_messages(caplog))
+
+
 def test_unknown_key_warns_and_is_ignored(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Clave fuera del contrato canónico (p.ej. typo): warning + default del campo."""
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
