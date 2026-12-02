@@ -1,6 +1,6 @@
 # Spec: Servidor MCP `tepochcalli-rag` (capa de comunicación)
 
-* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Proposed) — ruta de config y fin del default** (§Enmienda 2026-12-01)
+* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -312,7 +312,7 @@ Diseño determinista en el server (no depende del modelo):
 
 ## Enmienda 2026-12-01 — ruta de config en el wire y fin del default (ADR-021/ADR-020)
 
-**Status: Proposed 2026-12-01** — enmienda **Proposed** (el FTR/Accepted lo concede el dueño aparte).
+**Status: Accepted 2026-12-01** — enmienda aceptada; el FTR lo concedió el dueño el 2026-12-01.
 Decisiones de fondo: [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) (ruta) y
 [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) (sin modelo default). **Los siete
 contratos de tool, el dialecto `E_*`, el token budget y la frontera B′ quedan intactos**: lo único que

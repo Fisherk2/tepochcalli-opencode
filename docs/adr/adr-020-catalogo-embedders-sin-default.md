@@ -1,9 +1,9 @@
 # ADR-020: Catálogo de embedders sin modelo default — el contrato no conoce el modelo
 
-* **Status:** Proposed 2026-12-01 — decisión 2 (`custom_code`/`trust_remote_code`, incluido el bloqueo
-  tipado bajo `--non-interactive`) **refrendada por el dueño el 2026-12-01**; el FTR del documento se
-  consigna aparte, así que el estado sigue *Proposed* (patrón: ADR-014/015 nacieron *Proposed* el
-  2026-11-18 y quedaron *Accepted* el 2026-11-19)
+* **Status:** Accepted 2026-12-01 — el FTR lo concedió el dueño el 2026-12-01; la decisión 2
+  (`custom_code`/`trust_remote_code`, incluido el bloqueo tipado bajo `--non-interactive`) queda
+  **refrendada** (patrón: ADR-014/015 nacieron *Proposed* el 2026-11-18 y quedaron *Accepted* el
+  2026-11-19)
 * **Date:** 2026-12-01
 * **Decision Makers:** Fisherk2 (dueño; pantallas V-10…V-13 y orden de 2026-12-01 de quitar el
   default); Arquitecto (redacción)

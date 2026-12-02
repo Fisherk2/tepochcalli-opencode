@@ -1,10 +1,10 @@
 # ADR-019: Asistente CLI de consola — el wizard inline sustituye la TUI full-screen
 
-* **Status:** Proposed 2026-12-01 — las decisiones de interfaz, dependencias (`indicatif` autorizada,
-  `ratatui`/`crossterm` en retiro), nomenclatura `remove` con caducidad de alias en `0.1.0` estable y el
-  presupuesto de 7 tajadas fueron **refrendadas por el dueño el 2026-12-01**; el FTR del documento se
-  consigna aparte, así que el estado sigue *Proposed* (patrón del repo: ADR-014/015 nacieron *Proposed*
-  el 2026-11-18 y quedaron *Accepted* el 2026-11-19)
+* **Status:** Accepted 2026-12-01 — el FTR lo concedió el dueño el 2026-12-01; las decisiones de
+  interfaz, dependencias (`indicatif` autorizada, `ratatui`/`crossterm` en retiro), nomenclatura
+  `remove` con caducidad de alias en `0.1.0` estable y el presupuesto de 7 tajadas quedan
+  **refrendadas** (patrón del repo: ADR-014/015 nacieron *Proposed* el 2026-11-18 y quedaron
+  *Accepted* el 2026-11-19)
 * **Date:** 2026-12-01
 * **Decision Makers:** Fisherk2 (dueño del repo; orden de 2026-12-01 de retirar la TUI full-screen); Arquitecto (redacción)
 * **Consulted:** [ADR-015](adr-015-dispositivo-inferencia-wizard.md) §6 `:168-169` (la decisión de
@@ -16,7 +16,7 @@
 * **Informed:** autor del wizard (Rust, `crates/tepochcalli/`), mantenedores de
   `specs/spec-installer-wizard.md`, QA de la rama `fix/tui-issues`
 * **Traceability:** [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Enmienda 2026-12-01
-  (Proposed) · docs/backlog/decisiones.md §4 (D-006 → **D-011**, Proposed 2026-12-01) ·
+  (Accepted 2026-12-01) · docs/backlog/decisiones.md §4 (D-006 → **D-011**, Accepted 2026-12-01) ·
   docs/backlog/wizard-cli-flujo-consola.md (US-V01…US-V18 y grafo de transiciones) ·
   [SPEC.md](../../SPEC.md) fila «Instalador» y log de decisiones
 
@@ -183,7 +183,7 @@ sostienen
 * **Enmienda interna de este ADR (no reescritura de un ADR *Accepted*):** la redacción inicial de la
   tajada 2 pedía «`just ci` verde sin los dos crates» dentro de la propia tajada. Queda corregida arriba:
   el criterio es la ausencia de referencias + el gate `FORBIDDEN` en RED→GREEN, y el borrado del crate se
-  aplaza a S7. El cambio es de este documento *Proposed*, no de ADR-014/015/016.
+  aplaza a S7. El cambio es de este documento *Accepted 2026-12-01*, no de ADR-014/015/016.
 * **Reescritura de tests UI:** 77 tests en los 12 targets del inventario quedan reescritos o retirados
   (recuento real `grep -c '#\[test\]'`, 2026-12-01): `int_ui_screen_ownership` (10), `int_ui_progress`
   (7), `int_ui_layout` (6), `int_ui_menu` (8), `int_progress_spec` (6), `int_failure_frame_contract` (4),

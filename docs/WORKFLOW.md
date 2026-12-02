@@ -26,7 +26,7 @@ el bump `beta.2→beta.3` está diferido al prep de release.
 | 6.8 | Fallos visibles, desinstall acotado y progreso honesto | Corregir 3 bugs y añadir 3 mejoras UX de cara a `beta.3`, sin desplegar | **CERRADA EN LOCAL 2026-11-25 — GO, sin desplegar** — gate: C8–C12 verdes + `just rust-ci` y `just quality`; bump y tag diferidos al prep de release |
 | 6.9 | — | *(hueco — fase terminada el 2026-11-25; ver §2)* | — |
 | 6.10 | — | *(hueco — fase terminada el 2026-11-27; ver §2)* | — |
-| 6.12 | Wizard CLI de consola (7 tajadas S1–S7) | Retirar la TUI full-screen (`ratatui`/`crossterm`) por consola (`dialoguer` + `indicatif`): menú V-01…V-17, progreso y descarga honestos, Ctrl+C por alcance, embedder sin preselección, config en `.tepochcalli/tepochcalli.toml` y `remove` canónico | PENDIENTE — plan aprobado por el dueño 2026-12-01 (ADR-019/020/021 Proposed); summary y criterios de salida en §2 |
+| 6.12 | Wizard CLI de consola (7 tajadas S1–S7) | Retirar la TUI full-screen (`ratatui`/`crossterm`) por consola (`dialoguer` + `indicatif`): menú V-01…V-17, progreso y descarga honestos, Ctrl+C por alcance, embedder sin preselección, config en `.tepochcalli/tepochcalli.toml` y `remove` canónico | EN CURSO — gate C0 superado 2026-12-01 (ADR-019/020/021 Accepted); summary y criterios de salida en §2 |
 
 ## 2. Phase Breakdown
 
@@ -83,13 +83,13 @@ declarada —Change Embedder y `%` de progreso HF— queda absorbida por las taj
 
 ### Phase 6.12 — Wizard CLI de consola (7 tajadas verticales)
 
-* **Estado (2026-12-01): AÑADIDA — plan aprobado por el dueño**, que sustituye la TUI
+* **Estado (2026-12-01): EN CURSO — gate C0 superado (FTR del dueño)**, que sustituye la TUI
   full-screen por un wizard CLI de consola y presupuesta 7 tajadas verticales (S1–S7, orden
   obligatorio). Precedente de fase iniciada con ADRs aún Proposed: Phase 6.5 (2026-11-18).
 * **Fuente (se cita, no se reescribe):** [adr-019](adr/adr-019-asistente-cli-consola.md),
   [adr-020](adr/adr-020-catalogo-embedders-sin-default.md) y
-  [adr-021](adr/adr-021-config-tepochcalli-toml.md) — los tres **Proposed 2026-12-01**; las
-  enmiendas Proposed de `specs/spec-installer-wizard.md`, `specs/spec-embeddings.md`,
+  [adr-021](adr/adr-021-config-tepochcalli-toml.md) — los tres **Accepted 2026-12-01**; las
+  enmiendas Accepted 2026-12-01 de `specs/spec-installer-wizard.md`, `specs/spec-embeddings.md`,
   `specs/spec-vault-structure.md`, `specs/spec-mcp-server.md` y
   `specs/spec-payload-permissions.md` (en curso); [APPFLOW.md](APPFLOW.md) §Journey destino v2
   (tabla V↔F, 18 pantallas V-01…V-18) y `docs/backlog/wizard-cli-flujo-consola.md`

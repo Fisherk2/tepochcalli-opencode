@@ -8,7 +8,7 @@
 > no-interfaz (D-005 canal `uvx`, D-007 versión, D-008 alcance, D-009 resiliencia) sobreviven y
 > se adaptan al teclado de consola. Decisiones nuevas:
 > [decisiones.md](decisiones.md) D-011/D-012/D-013, con ADR-019/ADR-020/ADR-021 en
-> `docs/adr/` **Proposed 2026-12-01** (redacción en curso; no Accepted).
+> `docs/adr/` **Accepted 2026-12-01** (FTR concedido por el dueño el 2026-12-01).
 > Estado de las US-V: `accepted` como requisito del dueño 2026-12-01; la implementación queda
 > gated por esos ADR y por la aprobación explícita de dependencias (§Dependencias).
 
@@ -179,7 +179,7 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
 * El input se **sanea/valida contra las etiquetas de embedding** que fijó el dueño:
   `other=embeddings`, `text-embeddings-inference`, `text-embeddings`, `embedding`.
   **Límite declarado:** el filtro de etiquetas **no es una guarda de seguridad** — es requisito
-  de UX; la validación funcional sigue con el gate `test-embed` (herencia H9, ADR-020 Proposed).
+  de UX; la validación funcional sigue con el gate `test-embed` (herencia H9, ADR-020 Accepted 2026-12-01).
 * El catálogo **sugiere** para trabajos pesados, sin preseleccionar (D-012):
   `mistralai/Mistral-Multimodal-Embed-1B` — 1.241.620.224 params BF16 ⇒ ~2,48 GB; etiqueta HF
   `embeddings`; **`custom_code` ⇒ requiere `trust_remote_code`**; `lastModified` 2026-12-01 ⇒
@@ -351,11 +351,11 @@ la confirmación de borrado es la propia V-05.*
   Python: `huggingface_hub` 1.33.0 pasa a uso directo del wizard (hoy es transitiva) — mismo
   portero de aprobación.
 * **En retiro:** `ratatui 0.30`/`crossterm 0.29` quedan sin uso en la interfaz con D-011; su
-  remoción real del crate es parte de ADR-019 (Proposed). **Abierto:** el dueño no declaró aún
+  remoción real del crate es parte de ADR-019 (Accepted 2026-12-01). **Abierto:** el dueño no declaró aún
   la fecha de borrado.
-* **Formalización pendiente (Proposed, no Accepted):** ADR-019 (interfaz consola), ADR-020
+* **Formalización (Accepted 2026-12-01):** ADR-019 (interfaz consola), ADR-020
   (catálogo sin default + descarga), ADR-021 (config en la raíz del runtime) en `docs/adr/`;
-  enmiendas **Proposed** de `spec-installer-wizard`, `spec-embeddings`, `spec-vault-structure` y
+  enmiendas **Accepted 2026-12-01** de `spec-installer-wizard`, `spec-embeddings`, `spec-vault-structure` y
   `spec-mcp-server` (redacción en curso por otro agente el 2026-12-01).
 * **Sobreviven del flujo destino:** canal `uvx` (D-005; comandos de V-04), versión canónica por
   `.tepochcalli/pyproject.toml` (D-007), alcance Update/Remove (D-008), resiliencia offline

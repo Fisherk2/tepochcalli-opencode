@@ -84,7 +84,7 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-56 | Barra de progreso verificada solo en `TestBackend` | M | Smoke en TTY real capturando 2 frames separados |
 | TD-58 | Byte-identidad en `db/`, `bin/`, `venv/` tras re-ejecución | M | Comparar árboles derivados o excluir del contrato |
 | TD-60 | Panel dice «sin red» aunque el host esté inalcanzable | M | Distinguir host inalcanzable de sin red + e2e |
-| TD-61 | `mirror_pending` sin sonda tras el consentimiento del prompt de consola (`dialoguer`; antes «consentimiento TUI» — ADR-019 Proposed 2026-12-01) | M | Sonda post-consentimiento con TTY simulado |
+| TD-61 | `mirror_pending` sin sonda tras el consentimiento del prompt de consola (`dialoguer`; antes «consentimiento TUI» — ADR-019 Accepted 2026-12-01) | M | Sonda post-consentimiento con TTY simulado |
 | TD-62 | Carrera hijo-ya-muerto no determinista en `run_inner` | M | Puerto/reloj inyectable para el veredicto del watcher |
 | TD-64 | Test #9 Linux-only: depende de `setsid` | M | Sustituto portable o medirlo en Windows (TD-55) |
 | TD-67 | `payload.rs` 759 líneas; walker duplicado ~25-30 líneas | M | Extraer walker con visitante (symlink/prune) y bajar a 500 |

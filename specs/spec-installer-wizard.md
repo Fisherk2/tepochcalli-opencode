@@ -1,6 +1,6 @@
 # Spec: Wizard de instalación (TUI Rust atomico y versionado)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Proposed) — wizard CLI de consola** (sección final)
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -452,8 +452,8 @@ Evidencia `declarado`: entrega solo documental — sin código, tag, Release ni 
 
 ## Enmienda 2026-12-01 — wizard CLI de consola (ADR-019/020/021)
 
-**Status: Proposed 2026-12-01** — decisiones del dueño D-011/D-012/D-013 (docs/backlog/decisiones.md §4),
-refrendadas el 2026-12-01; **el FTR del documento se consigna aparte**. Decisiones de fondo: ADR-019
+**Status: Accepted 2026-12-01** — decisiones del dueño D-011/D-012/D-013 (docs/backlog/decisiones.md §4),
+refrendadas el 2026-12-01; **el FTR lo concedió el dueño el 2026-12-01**. Decisiones de fondo: ADR-019
 ([interfaz](../docs/adr/adr-019-asistente-cli-consola.md)), ADR-020 ([embedders y
 descarga](../docs/adr/adr-020-catalogo-embedders-sin-default.md)), ADR-021 ([ruta de la
 config](../docs/adr/adr-021-config-tepochcalli-toml.md)). **No cambian**: el canal `uvx`, las 8 fases y su
@@ -489,4 +489,4 @@ compensación, los flags y los códigos de salida (`domain/error.rs:89-111`).
 
 * Fisherk2/codice-opencode (modelo `template/` → instalación) · uv — <https://docs.astral.sh/uv/>
 * cargo-dist — <https://opensource.axo.dev/cargo-dist/> · cargo-binstall — <https://github.com/cargo-bins/cargo-binstall> · SUPPORT (`pkg-url`) — <https://github.com/cargo-bins/cargo-binstall/blob/main/SUPPORT.md>
-* ADR-003 / ADR-004 / ADR-007 (paso embedder + re-entrada) / ADR-008 (transparencia hardware + swap atómico) / ADR-013 (canal `cargo binstall`) / ADR-016 (resiliencia offline) / ADR-017 (filesystem-agnóstico) / ADR-019-020-021 (Proposed 2026-12-01); docs/APPFLOW.md journeys d, e y f
+* ADR-003 / ADR-004 / ADR-007 (paso embedder + re-entrada) / ADR-008 (transparencia hardware + swap atómico) / ADR-013 (canal `cargo binstall`) / ADR-016 (resiliencia offline) / ADR-017 (filesystem-agnóstico) / ADR-019-020-021 (Accepted 2026-12-01); docs/APPFLOW.md journeys d, e y f

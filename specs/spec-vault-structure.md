@@ -1,6 +1,6 @@
 # Spec: Estructura del vault y aislamiento del runtime
 
-* **Status:** Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) — `00-resources/` pasa de «única raíz indexable» a **valor por omisión del índice** · **Enmendada 2026-11-13** — el canónico de la carpeta de entrada pasa a `00-resources/` (minúsculas) en las tres capas (ver §Enmienda 2026-11-13) · **Enmienda 2026-12-01 (Proposed) — `tepochcalli.toml` en la raíz del runtime** (§Enmienda 2026-12-01).
+* **Status:** Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) — `00-resources/` pasa de «única raíz indexable» a **valor por omisión del índice** · **Enmendada 2026-11-13** — el canónico de la carpeta de entrada pasa a `00-resources/` (minúsculas) en las tres capas (ver §Enmienda 2026-11-13) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `tepochcalli.toml` en la raíz del runtime** (§Enmienda 2026-12-01).
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -201,9 +201,9 @@ anunciada **no se indexaba** (medido y publicado en
 
 ## Enmienda 2026-12-01 — `tepochcalli.toml` en la raíz de `.tepochcalli/` (ADR-021)
 
-**Status: Proposed 2026-12-01** — decisión del dueño D-013 (docs/backlog/decisiones.md §4)
-formalizada en [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md); **el FTR/Accepted lo
-concede el dueño aparte**. Decisión nueva, no refrito: las cuatro capas del layout siguen siendo las
+**Status: Accepted 2026-12-01** — decisión del dueño D-013 (docs/backlog/decisiones.md §4)
+formalizada en [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md); **el FTR lo concedió el
+dueño el 2026-12-01**. Decisión nueva, no refrito: las cuatro capas del layout siguen siendo las
 de D2; cambia **una ruta** y con ella la estrategia de gitignore. No toca `00-resources/`, las
 bandejas, `INDEXER_DIR` ni las reglas de no-interferencia 1-7.
 

@@ -175,11 +175,11 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
 > **Estado:** reemplaza al bloque de arriba **solo en la capa de interfaz**. Diseño:
 > [ADR-019](adr/adr-019-asistente-cli-consola.md) (interfaz), [ADR-020](adr/adr-020-catalogo-embedders-sin-default.md)
 > (embedders) y [ADR-021](adr/adr-021-config-tepochcalli-toml.md) (config) — los tres
-> **Proposed 2026-12-01**, aún no Accepted. Pantallas V-01…V-18:
+> **Accepted 2026-12-01**. Pantallas V-01…V-18:
 > [docs/BACKLOG.md](BACKLOG.md) (addenda del dueño, sin commitear al fechar este journey).
 
-1. **Motor de interfaz:** `dialoguer 0.12` + `indicatif` (nueva, **sujeta a aprobación del
-   dueño**) sustituyen a `ratatui 0.30`/`crossterm 0.29` (retiradas). `libc`/`signal-hook` se
+1. **Motor de interfaz:** `dialoguer 0.12` + `indicatif` (nueva, **autorizada por el dueño el
+   2026-12-01**) sustituyen a `ratatui 0.30`/`crossterm 0.29` (retiradas). `libc`/`signal-hook` se
    quedan (SIGINT + `killpg`). Render en **bloques secuenciales con scroll**: sin
    alternate-screen, sin `Clear`, sin `wait_key`.
 2. **Arranque:** `uvx tepochcalli` (canal único, ADR-014). Menú principal como prompt de
@@ -201,11 +201,11 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
    (`UserAborted`) **sin rollback** — nada escrito todavía; durante una fase que escribe o
    descarga dispara el **rollback V-18**, que **no es cancelable**, con objetivo ≤15 s; si tarda,
    el log explica el porqué; al terminar regresa al menú principal.
-6. **Config (ADR-021 Proposed):** `.tepochcalli/tepochcalli.toml` en la raíz del runtime — la
+6. **Config (ADR-021 Accepted 2026-12-01):** `.tepochcalli/tepochcalli.toml` en la raíz del runtime — la
    carpeta `.tepochcalli/config/` desaparece; `api_key` en claro con permisos `600` y gitignore
    **por fichero** (el staging de la rueda es `git ls-files -z -- obsidian-workspace`: lo no
    ignorado viajaría a PyPI). Modelo en `.tepochcalli/models/` vía `huggingface_hub` 1.33.0.
-7. **Embedders (ADR-020 Proposed):** **sin default de modelo** — catálogo sugerido + ID libre de
+7. **Embedders (ADR-020 Accepted 2026-12-01):** **sin default de modelo** — catálogo sugerido + ID libre de
    HuggingFace saneado a modelos con etiquetas de embedding; gate `test-embed`; `--skip-model`
    sigue mapeando a `degraded` con `fix_hint` en runtime. Progreso honesto: `%` **solo** con
    total real obtenido del `dry_run`; en otro caso, contadores de bytes/entradas sin porcentaje.

@@ -1,6 +1,6 @@
 # Spec: Permisos de los 5 agentes del payload (OpenCode V2)
 
-* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): bloques inline + global 313 reglas; D-P4-2 SUPERSEDED — ver §Enmienda 2026-11-11 al final) · **Enmendada 2026-11-12** (alineación con el bloque global — ver §Enmienda 2026-11-12) · **Enmienda 2026-12-01 (Proposed) — `deny` sobre `.tepochcalli/tepochcalli.toml`** (ADR-021/TD-75, aplicación en S7)
+* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): bloques inline + global 313 reglas; D-P4-2 SUPERSEDED — ver §Enmienda 2026-11-11 al final) · **Enmendada 2026-11-12** (alineación con el bloque global — ver §Enmienda 2026-11-12) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `deny` sobre `.tepochcalli/tepochcalli.toml`** (ADR-021/TD-75, aplicación en S7)
 * **Fase:** Phase 4 (diseño) — especificación hermana de [specs/spec-payload-vault.md](spec-payload-vault.md) (D-P4-4/D-P4-11); Phase 5 ejecuta literal
 * **Date:** 2026-11-04
 * **Author:** Arquitecto (calpulli T4, Phase 4)
@@ -409,10 +409,10 @@ casa con cualquier ruta es el global `* allow` (1506) o un `deny` posterior más
 
 **GAP declarado: `.tepochcalli/config/**` ⇒ `allow`.** El global no incluye esa ruta y el último `read` que casa es `* allow` (1506) — **no** `ask`, como se creía antes de medir. Consecuencia: un agente puede leer `tepochcalli.toml` (claves del embedder) sin confirmación. Cerrarlo exige **una regla global nueva** (`{action: read, resource: ".tepochcalli/config/**", effect: deny}`) después de `read * allow` y antes de `*.env.example`: cambio de payload, no autorizado en Phase 6. El test lo declara como GAP (`test_tepochcalli_config_is_a_declared_gap`), no como fallo.
 
-## Enmienda 2026-12-01 — `deny` sobre `.tepochcalli/tepochcalli.toml` (ADR-021, **Proposed**)
+## Enmienda 2026-12-01 — `deny` sobre `.tepochcalli/tepochcalli.toml` (ADR-021, **Accepted 2026-12-01**)
 
-**Status: Proposed 2026-12-01** — el dueño ordenó el 2026-12-01 **especificar y aplicar** la regla en la
-tajada **S7** del plan Phase 6.12; el FTR del documento se consigna aparte. Decisión de fondo:
+**Status: Accepted 2026-12-01** — el dueño ordenó el 2026-12-01 **especificar y aplicar** la regla en la
+tajada **S7** del plan Phase 6.12; el FTR lo concedió el dueño el 2026-12-01. Decisión de fondo:
 [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) §4.1 c (la config del usuario pasa a
 `.tepochcalli/tepochcalli.toml` y puede llevar `api_key` en claro con permisos `600`). Deuda asociada:
 **TD-75** (`docs/TECH_DEBT.md:97`).

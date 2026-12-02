@@ -1,6 +1,6 @@
 # Spec: Estratégia de embeddings (modelo default, cache y proveedores)
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Proposed)** (§Enmienda 2026-12-01)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -387,9 +387,9 @@ runtime **no cambia**.
 
 ## Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica del modelo (ADR-020)
 
-**Status: Proposed 2026-12-01** — decisión del dueño D-012 (docs/backlog/decisiones.md §4) formalizada
-en [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md); **el FTR/Accepted lo concede el
-dueño aparte**. **Reemplaza el default preseleccionado** de ADR-006 §4 y de la D7.1 de ADR-007 (aquí,
+**Status: Accepted 2026-12-01** — decisión del dueño D-012 (docs/backlog/decisiones.md §4) formalizada
+en [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md); **el FTR lo concedió el dueño el
+2026-12-01**. **Reemplaza el default preseleccionado** de ADR-006 §4 y de la D7.1 de ADR-007 (aquí,
 §Selección de provider en instalación) y corrige la semántica de caché de §Cache de modelos. No reabre
 el rechazo a la autoselección por hardware (§Alternatives Considered, reafirmado en ADR-015) ni el
 procedimiento de swap D8.4. La ruta del fichero cambia con
