@@ -256,8 +256,6 @@ cargo install --path crates/tepochcalli --locked
 
 Docs: [spec-installer-wizard](specs/spec-installer-wizard.md)
 
-<p align="right">(<a href="#tepochcalli-obsidian-workspace">back to top</a>)</p>
-
 ### Recomended models
 
 The RAG does not accept every Hugging Face model. [CocoIndex's `SentenceTransformerEmbedder`](https://cocoindex.io/docs/ops/sentence_transformers) asks the model for **one fixed-size float32 vector per text chunk**, and our snapshot materializer loads it with `SentenceTransformer` under a pinned 40-hex commit SHA. The vector column takes its dimension from the embedder, so swapping models forces a re-index. These are compatibility requirements, not style preferences.
@@ -268,15 +266,29 @@ The RAG does not accept every Hugging Face model. [CocoIndex's `SentenceTransfor
 | Code execution | Plain `config.json`, no `auto_map` / `custom_code` | `trust_remote_code`, `auto_map`, unknown `model_type` | The wizard denies custom code by default and the loader does not enable it |
 | Modality | Text-only embeddings | Page-image / multimodal retrievers | The index only sees Markdown text extracted by markitdown, never page images |
 | Revision | 40-hex commit SHA (`revision = "44399559…"`) | Branch or tag (`main`, `v1`) | A mutable ref breaks the reproducible `<models>/<slug>@<sha>/` snapshot |
-| Size | Fits the documented 8 GB RAM and local CPU budget | Multi-GB multimodal checkpoints | Indexing must stay incremental and local; large models blow memory and latency |
+| Resource fit | The wizard probes your real RAM/GPU and shows a ✅/⚠️/⛔ badge; pick the tier that fits **your** host | A model needing more memory than the host or a device you do not have | Hardware varies from a few GB to 32 GB+; the gate reports what the model needs instead of assuming a fixed 8 GB |
 | Provider | `local` via sentence-transformers, or `litellm` for an API model | Chat/completion-only LLMs | The flow needs embeddings, not text generation |
 | Query convention | Symmetric models usable without prefixes | Asymmetric models needing `query:` / `passage:` prefixes | v1 sends the raw chunk and query text; such models install but rank worse |
 
-**Real accepted example:** [`ibm-granite/granite-embedding-311m-multilingual-r2`](https://huggingface.co/ibm-granite/granite-embedding-311m-multilingual-r2) — revision `44399559930365213510b1ee2eb15ded83374f0e`. It is a standard sentence-transformers text model (ModernBERT, multilingual, one vector per passage) with no `custom_code`, so it passes the gate and the local snapshot path.
+All models below are plain sentence-transformers text embedders (no `custom_code`), pinned to the commit SHA shown. Dimensions come from the embedder, so changing model forces a re-index.
 
-**Real rejected example:** [`ibm-granite/granite-embedding-748m-vision-r2`](https://huggingface.co/ibm-granite/granite-embedding-748m-vision-r2) — revision `7998c8b63ecc66aa266005eff1bba8b920c1b2d5`. The [model card](https://huggingface.co/ibm-granite/granite-embedding-748m-vision-r2/blob/main/README.md) requires `MultiVectorEncoder`, `trust_remote_code=True` and ~3 GB; its 128-dimensional multi-vectors are meant for MaxSim over page images, a different index from the one CocoIndex declares here. For text-only vaults IBM itself recommends the 311m/97m text models.
+| Tier | Model (Hugging Face) | Params | Dims | Languages | Pinned revision | When to pick it |
+| --- | --- | --- | --- | --- | --- | --- |
+| Light | [sentence-transformers/all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) | 23 M | 384 | English | `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` | Smallest index and fastest CPU indexing; good for small English vaults |
+| Light | [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) | 33 M | 384 | English | `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a` | Stronger English retrieval at still-small size |
+| Light | [ibm-granite/granite-embedding-97m-multilingual-r2](https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2) | 97 M | from embedder | Multilingual (100+) | `d0638e6c9b1f30388df3fd3187951b547c422883` | Light tier with multilingual queries |
+| Recommended | [ibm-granite/granite-embedding-311m-multilingual-r2](https://huggingface.co/ibm-granite/granite-embedding-311m-multilingual-r2) | 311 M | 768 | Multilingual (100+) | `44399559930365213510b1ee2eb15ded83374f0e` | Best balance of quality, size and CPU latency |
+| Recommended | [sentence-transformers/paraphrase-multilingual-mpnet-base-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-mpnet-base-v2) | 278 M | 768 | Multilingual (50+) | `4328cf26390c98c5e3c738b4460a05b95f4911f5` | Proven multilingual sentence embeddings |
+| Recommended | [intfloat/multilingual-e5-base](https://huggingface.co/intfloat/multilingual-e5-base) | 278 M | 768 | Multilingual (100+) | `d128750597153bb5987e10b1c3493a34e5a4502a` | Broad language coverage; add `query:` / `passage:` prefixes when you control the text |
+| High hardware (8–32 GB) | [BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3) | 568 M | 1024 | Multilingual (100+) | `5617a9f61b028005a4858fdac845db406aefb181` | Long passages and high recall when RAM/disk allow |
+| High hardware (8–32 GB) | [intfloat/multilingual-e5-large](https://huggingface.co/intfloat/multilingual-e5-large) | 560 M | 1024 | Multilingual (100+) | `3d7cfbdacd47fdda877c5cd8a79fbcc4f2a574f3` | Highest multilingual quality; needs the same prefixes as e5-base |
+| High hardware (8–32 GB) | [mixedbread-ai/mxbai-embed-large-v1](https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1) | 335 M | 1024 | English | `b33106f585b9ce46904ad7443a3b52b7a63e231c` | Top English retrieval scores; heavier index (1024 dims) |
+
+Multi-vector or multimodal models such as `ibm-granite/granite-embedding-748m-vision-r2` are **rejected**: they require `trust_remote_code`, use `MultiVectorEncoder` and produce variable-length vectors for MaxSim over page images, which is a different index from the single-vector column CocoIndex declares here.
 
 The HF tag filter (`embeddings`, `text-embeddings-inference`, `text-embeddings`, `embedding`) only suggests rows in the menu; it is not a security gate. You may type any model ID — the `test-embed` gate decides whether it actually works before anything is written.
+
+<p align="right">(<a href="#tepochcalli-obsidian-workspace">back to top</a>)</p>
 
 ---
 
