@@ -354,6 +354,25 @@ graph LR
 * **Fuera de alcance:** Windows (TD-52), VM limpia, descarga HF de un modelo pesado,
   `just ci`/`just coverage` en CI, bump/tag/Release/PyPI, re-numeración de D-006/D7.1.
 
+#### Pase de refactor posterior al cierre (2026-12-03)
+
+Orden del dueño sobre **todo** lo implementado en la fase, tras cuatro auditorías en paralelo
+(arqueología, calidad, Rust y Python). No cambia contratos: cierra dos P0 de la misma clase
+—el swap podía escribir `model = ""` con exit 0 y escribía la config antes de materializar el
+modelo—, deduplica la política del id libre, la cola del gate, el walker del payload y el par
+`model\0api_key`, tipa `Provider`, retira el clúster sidecar de GitHub Releases (enmienda de
+ADR-014) y alinea `model_store` con el predicado del read path.
+
+* **Cerradas:** TD-63 (`unpack_external`), TD-67 (`walk_tree` + `EntryPolicy`), TD-74 (la falsa
+  caché reanudable).
+* **Declarado:** `install_phases.rs` en 716 líneas (tramo 701-1000 de `CODE_STYLE`, con
+  justificación y advertencia en cabecera; próximo corte: los adaptadores `CancelAware*`); el
+  prólogo ×4 de `commands.rs` se conserva porque el orden `--confirm`/`tty_ok` difiere por
+  comando y decide exit 2 vs 41 (ahora pinned por 4 tests e2e).
+* **Altas:** TD-78 (rama `model=""` sin semántica fijada), TD-79 (mappers 30↔31), TD-80
+  (flake de `TEPOCHCALLI_PAYLOAD_DIR`).
+* **Gates:** `just quality`, `just rust-ci` por lote y `just ci` completo al cierre del pase.
+
 ## 3. Testing Strategy per Phase
 
 | Fase | Herramienta | Alcance | Éxito |

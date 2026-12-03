@@ -4,10 +4,11 @@
 
 Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, por qué existe, coste si se ignora, y acción/oráculo para pagarla.
 
-> Estado a 2026-12-01: **28 completadas** y **73 pendientes** (altas TD-74–77 del lote wizard CLI:
-> caché HF, GAP de permisos del vault, carga `custom_code`, rueda en Windows). La tabla de pendientes
-> está ordenada de mayor a menor complejidad (L → M → S); se considera pendiente toda deuda marcada
-> «Acotada» o parcialmente pagada.
+> Estado a 2026-12-03: **27 completadas** y **54 pendientes** (recuento medido sobre las tablas de
+> este fichero; el lote wizard CLI dio las altas TD-74–77: caché HF, GAP de permisos del vault,
+> carga `custom_code`, rueda en Windows). La tabla de pendientes está ordenada de mayor a menor
+> complejidad (L → M → S); se considera pendiente toda deuda marcada «Acotada» o parcialmente
+> pagada.
 
 ## Deuda técnica completada
 
@@ -41,6 +42,9 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | D-b | Windows fuera de matriz y sin probar | 2026-11-13: CERRADA firmada como «declarado»; verificación en TD-52/55 |
 | M6 | Release nunca ejecutada (CI y release con assets) | 2026-11-24 CI run `45316624910`; tags beta.1/beta.2 con tar+sha256; wheels PyPI 0.1.0b1/b2 |
 | `opencode_payload_before_t9.json` | Fixture pre-T9 que envejece con el payload | 2026-11-09 (TD-30): sustituido por `opencode_payload_synthetic.json` (verificado) |
+| TD-63 | `split_once('\0')` sin ejercitador tras acotación | 2026-12-03 (`c5744f2`): CERRADA; `swap::unpack_external` es el único lector del par `model\0api_key` |
+| TD-67 | `payload.rs` 759 líneas; walker duplicado ~25-30 líneas | 2026-12-03 (`fbc77df`): CERRADA; `walk_tree` + `EntryPolicy` con las tres guardas en un solo sitio; 606 líneas |
+| TD-74 | La afirmación «caché HF reanudable» es falsa en `huggingface_hub` 1.33.0 | 2026-12-03 (`ffd2fb7`): CERRADA; `model_store.py:16` y `embedder_gate.rs:303` niegan la reanudación entre procesos |
 
 ## Deuda técnica pendiente
 
@@ -87,7 +91,6 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-61 | `mirror_pending` sin sonda tras el consentimiento del prompt de consola (`dialoguer`; antes «consentimiento TUI» — ADR-019 Accepted 2026-12-01) | M | Sonda post-consentimiento con TTY simulado |
 | TD-62 | Carrera hijo-ya-muerto no determinista en `run_inner` | M | Puerto/reloj inyectable para el veredicto del watcher |
 | TD-64 | Test #9 Linux-only: depende de `setsid` | M | Sustituto portable o medirlo en Windows (TD-55) |
-| TD-67 | `payload.rs` 759 líneas; walker duplicado ~25-30 líneas | M | Extraer walker con visitante (symlink/prune) y bajar a 500 |
 | TD-69 | Redirecciones `ureq` sin re-validar esquema por salto | M | Decidir threat model; usar `https_only` por petición |
 | TD-70 | `update` sin panel de consentimiento y `https_only` fijo | M | Resolver de payload único entre `install` y `update` |
 | D6-3 | `verify.py` ignora provider y embebe en local siempre | M | Reusar fábrica `tepochcalli_mcp.embedder` desde `verify.py` |
@@ -101,7 +104,6 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-10 | `default_env_loop` interno de cocoindex tras pin 1.0.25 | S | Mantener oráculo: `uv.lock` + suite delta en cada bump |
 | TD-12 | Extras de markitdown: venv 1,9 GiB aceptado en v1 | S | Revisar solo si aparece extra mínimo para PDF |
 | TD-34 | Refs a skills/subagentes del payload sin verificar | S | `ls .opencode/skills` + grep de carga en QA (TD-31) |
-| TD-63 | `split_once('\0')` sin ejercitador tras acotación | S | Extraer helper con test si aparece tercer consumidor |
 | TD-66 | Guion agotado y Ctrl+C ambos `UserAborted` | S | Añadir contexto de uso si se necesita diagnóstico |
 | TD-72 | `release.yml` ejecutado; falta archivar evidencia del guard | S | Archivar release+asset+`sha256sum -c` del guard |
 | TD-73 | `THIRD-PARTY.md` sin textos completos de licencia | S | Generar aviso con textos antes de release GA |
@@ -118,7 +120,10 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | CR-3 | `_meta_seam` rename pendiente en `rag_status` | S | Renombrar con el próximo wiring de `rag_status` |
 | CR-4 | Shadowing de `effective_top_k` en `search.py` | S | Renombrar variable en próxima pasada sobre `search` |
 | CR-5 | `.gitignore` propio del payload no verificado en el registro | S | Verificar cierre: ya existe con rutas runtime |
-| TD-74 | La afirmación «caché HF reanudable» es falsa en `huggingface_hub` 1.33.0 (sin reanudación entre procesos — ADR-020 §4.6, refutado leyendo el paquete instalado): `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/model_store.py:9-12,98` y `crates/tepochcalli/src/application/embedder_gate.rs:102,116-118,243-244` la repiten en comentarios y asserts | S | Reescribir comentario y test a «lo ya terminado no se repite» (tajada 6, ADR-020 §Impacto verificado) |
+| TD-78 | `parsers.py:225` (`model = "" if config is None else model_id(config)`) es la única rama que puede estampar `model: ""`, y ningún test fija su semántica aguas abajo: el read path compara contra `model_id(config)` no vacío y leería esas filas como `E_MODEL_MISMATCH`. Su único caller de producción (`app.py:295`) pasa config siempre | S | Eliminar la rama (exigir config) o cubrirla con un test que declare la semántica esperada |
+| TD-79 | Tres mappers `io::Error → WizardError` con defaults que discrepan: `payload.rs` (else→30), `maintenance.rs` (else→31) y `swap::map_fs_err`, que descarta el kind entero. Unificarlos con `From<std::io::Error>` **cambia códigos 30↔31** | M | Decidir el mapeo canónico, unificarlo y pinear el código por caso |
+| TD-80 | Flake en los dos tests `#[cfg(test)]` de `TEPOCHCALLI_PAYLOAD_DIR`: comparten la env var y `EnvGuard` restaura el valor del vecino, así que uno puede observar el `remove_var` del otro (~1 de 40 corridas) | S | Serializar ambos tests con un `Mutex` de módulo |
+| TD-81 | `EmbedderChoice::PresetDefault` ya no significa «default»: ADR-020 eliminó la preselección y el nombre ancla el contrato «sin default» sobre la primera fila del catálogo. El rename (`PresetFirst`/`PresetSmall`) toca menú, swap, tests y la prosa del ADR | S | Renombrar junto al próximo cambio de catálogo, con la prosa del ADR alineada |
 
 ## Deuda no aceptada (evitada por diseño)
 

@@ -219,5 +219,36 @@ ha corrido»). Migrar el canal hoy cuesta cero instalaciones huérfanas.
 * [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md) §Key decisions (4), `:294`
 * M6 (release nunca ejecutado): [docs/TECH_DEBT.md](../../docs/TECH_DEBT.md)
 
+## Enmienda 2026-12-03 (Accepted) — materialización del retiro de código de ADR-003
+
+Orden del dueño (2026-12-03, registrada en `docs/BACKLOG.md` §8): la resolución **automática**
+del payload desde GitHub Releases deja de existir en **código**, no solo como canal. El texto
+Accepted de este ADR y el de ADR-003 no se re-editan; esta enmienda registra la materialización
+que ADR-003 dejó pendiente (TD-51 cerró `dist.toml`, no sus consumidores).
+
+**Retirado** — 19 símbolos de `adapters/payload.rs`: `fetch_release_payload`,
+`fetch_release_payload_cancellable`, `release_payload_from_sidecar`, `sidecar_url_for`,
+`ReleasePayload::{for_version, for_current_version, url}`, la familia de construcción de
+URL/tag/nombre del asset (`payload_asset_url*`, `payload_checksum_url`, `payload_checksum_name`,
+`payload_release_tag`, `release_base_url*`, `payload_asset_name`) y sus constantes
+(`PAYLOAD_RELEASE_REPO`, `PAYLOAD_ASSET_STEM`, `ENV_RELEASE_BASE_URL`). En `adapters/fetch.rs`:
+`make_executable`, `run_version` y `FetchError::{VersionCheck, BadVersionOutput}`, que solo
+servían a esa ruta.
+
+**Conservado** (callers de producción): `ReleasePayload::new(url, sha)` + `with_cancel`, el
+camino `--payload-url`/`--payload-sha256`, el payload embebido en la rueda (default) y la
+clasificación loopback/mirror (`is_loopback_base`, `mirror_http_non_loopback`).
+
+**Consecuencias declaradas**:
+
+1. El wizard deja de honrar `TEPOCHCALLI_RELEASE_BASE_URL`; la variable sigue vigente en
+   `crates/tepochcalli/installers/install.sh` e `install.ps1`, que la documentan para mirrors y
+   son su única costura de prueba (`docs/CODE_STYLE.md` §Tests).
+2. `release.yml` sigue publicando el tar + sha256 como artefacto de **compatibilidad** con
+   releases antiguas (CONTRIBUTING §6); ese artefacto no tiene consumidor en el wizard y no se
+   borra.
+3. Reintroducir la resolución por Releases exigiría reimplementarla desde cero: el contexto vive
+   en este ADR y en ADR-003, no en código muerto.
+
 ---
 *Formato basado en [MADR v4.0](https://adr.github.io/madr/), igual que [adr-template.md](adr-template.md).*
