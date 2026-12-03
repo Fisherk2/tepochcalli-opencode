@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import types
 from pathlib import Path
 
@@ -271,7 +272,7 @@ def test_incomplete_snapshot_error_classifies_as_download_by_mro() -> None:
     assert issubclass(IncompleteSnapshotError, FileNotFoundError)
     exc = IncompleteSnapshotError("snapshot incompleto", "/tmp/snapshot")
     assert "LocalEntryNotFoundError" in {base.__name__ for base in type(exc).__mro__}
-    assert cli.classify_embed_error(exc) == cli.ERROR_MODEL_DOWNLOAD_FAILED
+    assert cli.classify_hub_error(exc) == cli.ERROR_MODEL_DOWNLOAD_FAILED
 
 
 SHA = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
@@ -329,6 +330,45 @@ def test_probe_reports_custom_code_without_downloading_weights(
         "revision": SHA,
     }
     assert calls == ["model_info", "file:config.json", "list_repo_tree"]
+
+
+def test_probe_downloads_config_into_a_temp_cache_not_the_global_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """P1-c/ADR-017: el manifiesto baja a un caché TEMPORAL; `~/.cache` no se toca."""
+    from huggingface_hub import RepoFile
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HF_HOME", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    config_file = tmp_path / "config.json"
+    config_file.write_text("{}", encoding="utf-8")
+    seen: dict[str, object] = {}
+
+    class _FakeApi:
+        def model_info(self, *_args: object, **_kwargs: object) -> object:
+            return types.SimpleNamespace(tags=[])
+
+        def list_repo_tree(self, *_args: object, **_kwargs: object) -> object:
+            return iter([RepoFile(path="model.safetensors", size=1, oid="x")])
+
+    def _download(_repo: str, filename: str, **kwargs: object) -> str:
+        assert filename == "config.json"
+        seen.update(kwargs)
+        return str(config_file)
+
+    fake_hub = types.ModuleType("huggingface_hub")
+    fake_hub.HfApi = _FakeApi  # type: ignore[attr-defined]
+    fake_hub.RepoFile = RepoFile  # type: ignore[attr-defined]
+    fake_hub.hf_hub_download = _download  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hub)
+
+    cli._probe_hub_metadata("org/model", SHA)
+
+    assert "cache_dir" in seen, "el probe debe pasar cache_dir a hf_hub_download"
+    assert str(seen["cache_dir"]).startswith(tempfile.gettempdir())
+    assert not list(home.iterdir()), "la caché global/HOME queda intacta"
 
 
 @pytest.mark.parametrize(

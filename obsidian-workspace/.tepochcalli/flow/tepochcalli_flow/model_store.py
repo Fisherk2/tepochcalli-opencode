@@ -10,7 +10,8 @@ modelos; ejecuta el CLI Python (`embed-check`), que es el único que habla con
 HuggingFace. La descarga usa `revision=<sha>` y una caché ESTABLE dentro de
 `<models>/.cache/<slug>@<sha>/`; después `SentenceTransformer.save(<stable>)`
 materializa el directorio estable y solo el staging del intento se borra. Si el
-estable ya existe y no está vacío, no se descarga nada (idempotente).
+estable ya está COMPLETO (`snapshot_defect` vacío) no se descarga nada; si quedó
+defectuoso por un corte, se descarta y se re-materializa (idempotencia honesta).
 
 **Reanudación (corrección): NO existe entre procesos.** `huggingface_hub 1.33.0`
 descarga cada blob a `<etag>.<uuid>.incomplete` y lo borra en un `finally`; los
@@ -35,6 +36,7 @@ escribe el modelo reutilizable por `SentenceTransformer(path)`.
 
 from __future__ import annotations
 
+import fnmatch
 import logging
 import os
 import shutil
@@ -61,11 +63,15 @@ soportados tienen pesos de un solo fichero — añadirlo si se adopta uno con sh
 _HUB_SNAPSHOTS_DIR: Final = "snapshots"
 """Nivel del layout de caché hub de HuggingFace: `models--<slug>/snapshots/<sha>/`."""
 
-_HEAVY_FORMAT_MARKERS: Final = ("onnx", "openvino", "tf", "pytorch")
-"""Formatos que NO se descargan: el tree del repo los excluye de `allow_patterns`.
+_HEAVY_FORMAT_GLOBS: Final = ("onnx/*", "openvino/*", "*.h5", "*.onnx", "*.msgpack")
+"""Formatos alternativos que NO se descargan (globs en minúsculas): el tree del
+repo los excluye de `allow_patterns`.
 
-shortcut: filtro por substring del path; un nombre legítimo que contenga `tf`
-también se excluiría — afinar con globs por directorio si aparece ese caso.
+Los pesos reales (`_WEIGHT_FILES`) no caen en ningún glob: `pytorch_model.bin`
+SÍ se prefetchea — antes un marcador de substring lo excluía por error.
+
+shortcut: cubre onnx/openvino/tensorflow(`.h5`)/flax(`.msgpack`); añadir otro
+glob si aparece un formato pesado nuevo.
 """
 
 
@@ -124,27 +130,34 @@ def _pending_download_bytes(entries: Sequence[_DryRunInfo]) -> int | None:
     Un `file_size` desconocido entre los pendientes invalida el total: `None`
     fuerza texto de estado en vez de un `%` fabricado. Los ya cacheados no cuentan.
     """
-    sizes = [entry.file_size for entry in entries if entry.will_download]
-    if any(size is None for size in sizes):
-        return None
-    return sum(size for size in sizes if size is not None)
+    total = 0
+    for entry in entries:
+        if not entry.will_download:
+            continue
+        if entry.file_size is None:
+            return None
+        total += entry.file_size
+    return total
 
 
-def _hub_tree_paths(repo_id: str, revision: str) -> list[str]:
-    """Paths de `RepoFile` del tree pineado (v1.33.0, `HfApi.list_repo_tree`)."""
+def hub_tree_paths(repo_id: str, revision: str, *, suffix: str | None = None) -> list[str]:
+    """Paths de `RepoFile` del tree pineado (v1.33.0, `HfApi.list_repo_tree`).
+
+    `suffix` filtra por terminación (el sondeo de código remoto pide `.py`).
+    """
     from huggingface_hub import HfApi, RepoFile
 
-    return [
+    return sorted(
         item.path
         for item in HfApi().list_repo_tree(repo_id, revision=revision, recursive=True)
-        if isinstance(item, RepoFile)
-    ]
+        if isinstance(item, RepoFile) and (suffix is None or item.path.endswith(suffix))
+    )
 
 
 def _hub_dry_run(
     repo_id: str, revision: str, cache_dir: str, allow_patterns: list[str]
 ) -> Sequence[_DryRunInfo]:
-    """Solo METADATA: what-would-download, sin descargar ningún blob."""
+    """Solo METADATA: what-would-download, sin descargar ningún blob (sin barra)."""
     from huggingface_hub import snapshot_download
 
     return snapshot_download(
@@ -153,7 +166,6 @@ def _hub_dry_run(
         cache_dir=cache_dir,
         allow_patterns=allow_patterns,
         dry_run=True,
-        tqdm_class=_StderrTqdm,
     )
 
 
@@ -176,13 +188,20 @@ def _hub_snapshot(
     )
 
 
+def _is_heavy_format(path: str) -> bool:
+    """Indica si `path` es un formato alternativo (onnx/openvino/tf/flax) que no se usa."""
+    lowered = path.lower()
+    return any(fnmatch.fnmatch(lowered, pattern) for pattern in _HEAVY_FORMAT_GLOBS)
+
+
 def _download_allow_patterns(repo_id: str, revision: str) -> list[str]:
     """Todos los ficheros del tree salvo los formatos pesados que no usa el embedder."""
-    return [
-        path
-        for path in _hub_tree_paths(repo_id, revision)
-        if not any(marker in path.lower() for marker in _HEAVY_FORMAT_MARKERS)
-    ]
+    patterns: list[str] = []
+    for path in hub_tree_paths(repo_id, revision):
+        if _is_heavy_format(path):
+            continue
+        patterns.append(path)
+    return patterns
 
 
 def is_materialized(config: Config) -> bool:
@@ -212,49 +231,86 @@ def snapshot_defect(path: Path, revision: str) -> str | None:
     return None
 
 
+def _is_complete(config: Config) -> bool:
+    """El snapshot estable existe y la librería lo carga (`snapshot_defect` vacío).
+
+    Mismo predicado que el read path (`embedder.require_local_model`): el early
+    return del write path NO puede conformarse con «directorio no vacío» (un
+    corte de descarga devolvería un path roto a `SentenceTransformer`, TD-29).
+    """
+    return snapshot_defect(config.embedding_model_path, config.embedding.revision) is None
+
+
+def _prepare_download(
+    repo_id: str, revision: str, download_cache: Path
+) -> tuple[list[str], int | None]:
+    """Plan sin red de blobs: patrones del tree + bytes pendientes del `dry_run`."""
+    allow = _download_allow_patterns(repo_id, revision)
+    total = _pending_download_bytes(_hub_dry_run(repo_id, revision, str(download_cache), allow))
+    return allow, total
+
+
+def _fetch_and_save(
+    config: Config,
+    repo_id: str,
+    revision: str,
+    download_cache: Path,
+    allow: list[str],
+    total: int | None,
+    staging: Path,
+    loader: ModelLoader | None,
+) -> None:
+    """Descarga lo pendiente y guarda el modelo cargado en `staging`."""
+    if total != 0:  # todo en caché ⇒ no hay barra que mostrar
+        _hub_snapshot(repo_id, revision, str(download_cache), allow, _progress_class(total))
+    model = (loader or _default_loader)(
+        repo_id,
+        device=config.embedding.device,
+        revision=revision,
+        cache_folder=str(download_cache),
+        trust_remote_code=config.embedding.trust_remote_code,
+    )
+    model.save(str(staging))
+
+
 def ensure_local_model(config: Config, *, loader: ModelLoader | None = None) -> Path:
     """Materializa (si falta) y devuelve el path estable `<models>/<slug>@<sha>/`.
 
-    Idempotente: con el directorio ya poblado no llama al loader. Consulta el tree
-    del repo pineado para excluir los formatos pesados, mide los bytes pendientes
-    con `dry_run=True` y descarga con `tqdm_class` a stderr (sin `%` si el total es
-    desconocido). Luego guarda con `save()` en un staging temporal por intento y
-    lo renombra atómicamente al path estable. Solo el staging se borra siempre.
+    Idempotente **solo** con un snapshot COMPLETO (`snapshot_defect` vacío, el
+    mismo predicado del read path). Un directorio defectuoso de un corte de
+    descarga se descarta y se vuelve a materializar: un destino no vacío haría
+    fallar el `os.replace` atómico. Consulta el tree del repo pineado para
+    excluir los formatos pesados, mide los bytes pendientes con `dry_run=True` y
+    descarga con `tqdm_class` a stderr (sin `%` si el total es desconocido).
+    Luego guarda con `save()` en un staging temporal por intento y lo renombra al
+    path estable. Solo el staging se borra siempre.
     La cancelación y el rollback son del wizard Rust; este módulo no instala señales.
     """
     stable = config.embedding_model_path
-    if is_materialized(config):
+    if _is_complete(config):
         return stable
+    if stable.is_symlink():
+        stable.unlink()
+    elif stable.exists():
+        # Defectuoso (descarga interrumpida): el rename atómico fallaría por
+        # destino no vacío, así que se descarta antes de publicar el nuevo.
+        shutil.rmtree(stable, ignore_errors=True)
     config.models_dir.mkdir(parents=True, exist_ok=True)
-    download_cache = (
-        config.models_dir
-        / ".cache"
-        / f"{model_slug(config.embedding.model)}@{config.embedding.revision}"
-    )
+    repo_id = config.embedding.model
+    revision = config.embedding.revision
+    download_cache = config.models_dir / ".cache" / f"{model_slug(repo_id)}@{revision}"
     download_cache.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".model-staging-", dir=config.models_dir))
     try:
-        repo_id = config.embedding.model
-        revision = config.embedding.revision
-        allow = _download_allow_patterns(repo_id, revision)
-        total = _pending_download_bytes(_hub_dry_run(repo_id, revision, str(download_cache), allow))
+        allow, total = _prepare_download(repo_id, revision, download_cache)
         logger.info("%s", _download_status(repo_id, revision, total))
-        if total != 0:  # todo en caché ⇒ no hay barra que mostrar
-            _hub_snapshot(repo_id, revision, str(download_cache), allow, _progress_class(total))
-        model = (loader or _default_loader)(
-            repo_id,
-            device=config.embedding.device,
-            revision=revision,
-            cache_folder=str(download_cache),
-            trust_remote_code=config.embedding.trust_remote_code,
-        )
-        model.save(str(staging))
+        _fetch_and_save(config, repo_id, revision, download_cache, allow, total, staging, loader)
         try:
             os.replace(staging, stable)
         except OSError:
             # Carrera con otra materialización: si el ganador dejó el path
-            # poblado, ese es el bueno; si no, el fallo es real.
-            if is_materialized(config):
+            # completo, ese es el bueno; si no, el fallo es real.
+            if _is_complete(config):
                 return stable
             raise
         return stable

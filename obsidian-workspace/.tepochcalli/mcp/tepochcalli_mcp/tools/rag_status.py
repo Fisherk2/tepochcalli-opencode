@@ -95,12 +95,6 @@ def _provider_of(mode: embedder.EmbedderMode, config: Config) -> str | None:
     return config.embedding.provider if mode == "api" else None
 
 
-def _dims_of(model: str | None) -> int | None:
-    """`null`: sin modelo default no hay dims conocidas sin cargar el embedder."""
-    del model
-    return None
-
-
 @errors.internal_guard
 async def rag_status(
     *,
@@ -143,7 +137,9 @@ async def rag_status(
         "embedder": {
             "mode": mode,
             "model": model,
-            "dims": _dims_of(model),
+            # `dims` null: sin modelo default (ADR-020/C5.5) no hay dims sin
+            # cargar el embedder; el shape se conserva para una fuente futura.
+            "dims": None,
             "provider": _provider_of(mode, config),
             "trust_remote_code": config.embedding.trust_remote_code,
         },

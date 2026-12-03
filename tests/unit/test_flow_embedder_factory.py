@@ -78,6 +78,7 @@ def test_local_provider_builds_sentence_transformer_with_the_stable_path_and_dev
     stable = config.embedding_model_path
     stable.mkdir(parents=True)
     (stable / "config.json").write_text("{}", encoding="utf-8")
+    (stable / "model.safetensors").write_bytes(b"pesos")  # snapshot COMPLETO (P1-a)
 
     embedder = flow_app._build_embedder(config)
 

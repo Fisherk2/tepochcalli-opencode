@@ -76,7 +76,7 @@ def _no_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     los sustituyen por dobles que registran los patrones y los bytes pendientes.
     """
     monkeypatch.setattr(
-        model_store, "_hub_tree_paths", lambda _repo, _rev: ["config.json", "model.safetensors"]
+        model_store, "hub_tree_paths", lambda _repo, _rev: ["config.json", "model.safetensors"]
     )
     monkeypatch.setattr(model_store, "_hub_dry_run", lambda *_args: [])
     monkeypatch.setattr(model_store, "_hub_snapshot", lambda *_args: None)
@@ -169,6 +169,32 @@ def test_empty_stable_directory_is_materialized_not_accepted(tmp_path: Path) -> 
     assert (written / "config.json").is_file()
 
 
+def test_interrupted_stable_snapshot_is_redownloaded_not_returned(tmp_path: Path) -> None:
+    """P1-a: un directorio con entradas pero SIN pesos (corte) se re-descarga, no se devuelve.
+
+    El early return del write path usaba «no vacío» y devolvía un path roto a
+    `SentenceTransformer`; ahora comparte el predicado `snapshot_defect == None`
+    del read path (TD-29). El defectuoso se descarta antes del rename atómico
+    (un destino no vacío haría fallar `os.replace`).
+    """
+    config = _config(tmp_path)
+    stable = config.embedding_model_path
+    stable.mkdir(parents=True)
+    (stable / "config.json").write_text("{}", encoding="utf-8")  # manifiesto sin pesos
+    calls: list[str] = []
+
+    def _loader(model: str, **_kwargs: str) -> _FakeModel:
+        calls.append(model)
+        return _FakeModel()
+
+    written = model_store.ensure_local_model(config, loader=_loader)
+
+    assert written == stable
+    assert calls == [MODEL], "un snapshot incompleto fuerza la re-descarga"
+    assert (stable / "model.safetensors").is_file(), "se publica un snapshot completo"
+    assert not list(config.models_dir.glob(".model-*")), "sin staging residual"
+
+
 def test_rename_failure_propagates_and_cleans_the_temporaries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -190,13 +216,19 @@ def test_rename_failure_propagates_and_cleans_the_temporaries(
 def test_rename_race_with_a_winner_returns_the_materialized_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Si otro proceso publicó el path antes del rename, se acepta el ganador (idempotencia)."""
+    """Si otro proceso publicó un snapshot COMPLETO antes del rename, se acepta.
+
+    El ganador deja el predicado `snapshot_defect` vacío (manifiesto + pesos): solo
+    entonces se devuelve; el staging perdedor no se mezcla.
+    """
     config = _config(tmp_path)
     stable = config.embedding_model_path
 
     def _race(_src: Path, dst: Path) -> None:
-        Path(dst).mkdir(parents=True)
-        (Path(dst) / "winner.json").write_text("{}", encoding="utf-8")
+        winner = Path(dst)
+        winner.mkdir(parents=True)
+        (winner / "config.json").write_text('{"winner": true}', encoding="utf-8")
+        (winner / "model.safetensors").write_bytes(b"winner-weights")
         raise OSError("destination exists (race)")
 
     monkeypatch.setattr(model_store.os, "replace", _race)
@@ -204,8 +236,10 @@ def test_rename_race_with_a_winner_returns_the_materialized_path(
     written = model_store.ensure_local_model(config, loader=lambda _m, **_k: _FakeModel())
 
     assert written == stable
-    assert (stable / "winner.json").is_file(), "se devuelve el snapshot del ganador"
-    assert not (stable / "config.json").exists(), "el staging perdedor no se mezcla"
+    assert (stable / "config.json").read_text(encoding="utf-8") == '{"winner": true}'
+    assert (stable / "model.safetensors").read_bytes() == b"winner-weights", (
+        "se conservan los artefactos del ganador; el staging perdedor no se mezcla"
+    )
     assert not list(config.models_dir.glob(".model-*"))
 
 
@@ -379,7 +413,11 @@ def test_pending_bytes_is_unknown_when_a_pending_file_has_no_size() -> None:
 def test_dry_run_denominator_and_patterns_exclude_the_heavy_formats(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """El total viene del dry-run y los patrones del tree, sin onnx/openvino/tf/pytorch."""
+    """El total viene del dry-run y los patrones del tree excluyen onnx/openvino/tf.
+
+    `pytorch_model.bin` es un peso REAL (`_WEIGHT_FILES`): NO se excluye — antes un
+    marcador de substring `"pytorch"` lo tiraba y el prefetch no lo bajaba.
+    """
     config = _config(tmp_path)
     tree = [
         "config.json",
@@ -390,7 +428,7 @@ def test_dry_run_denominator_and_patterns_exclude_the_heavy_formats(
         "pytorch_model.bin",
     ]
     recorded: dict[str, object] = {}
-    monkeypatch.setattr(model_store, "_hub_tree_paths", lambda _repo, _rev: list(tree))
+    monkeypatch.setattr(model_store, "hub_tree_paths", lambda _repo, _rev: list(tree))
 
     def _dry(_repo: str, _rev: str, _cache: str, allow: list[str]) -> list[object]:
         recorded["dry_patterns"] = list(allow)
@@ -402,12 +440,13 @@ def test_dry_run_denominator_and_patterns_exclude_the_heavy_formats(
 
     monkeypatch.setattr(model_store, "_hub_dry_run", _dry)
     monkeypatch.setattr(model_store, "_hub_snapshot", _snapshot)
-    expected = ["config.json", "model.safetensors"]
+    expected = ["config.json", "model.safetensors", "pytorch_model.bin"]
 
     with caplog.at_level(logging.INFO):
         model_store.ensure_local_model(config, loader=lambda _m, **_k: _FakeModel())
 
     assert recorded["dry_patterns"] == expected
+    assert "pytorch_model.bin" in recorded["dry_patterns"], "un peso real no se excluye"
     assert recorded["snap_patterns"] == expected
     assert "300 bytes" in caplog.text
     seen: dict[str, object] = {}

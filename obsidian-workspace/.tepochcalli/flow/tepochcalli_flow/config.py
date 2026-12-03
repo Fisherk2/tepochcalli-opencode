@@ -2,7 +2,7 @@
 
 Fuentes de verdad de claves y defaults:
 
-* specs/spec-embeddings.md §"Estructura de `tepochcalli.toml` (config/)" (D11):
+* specs/spec-embeddings.md §"Estructura de `tepochcalli.toml` (raíz de `.tepochcalli/`)" (D11):
   plantilla canónica — sin modelo default / 1536 bytes / 192 bytes / top_k 5.
 * specs/spec-rag-engine.md §Embeddings — E1: `[embedding] device`, default `"cpu"`.
 * ADR-020: embeddings sin modelo ni revisión por defecto (C5.5: sin fallback).
@@ -37,14 +37,19 @@ import re
 import tomllib
 from dataclasses import Field, dataclass, field, fields, replace
 from pathlib import Path
-from typing import Any, ClassVar, Final, Protocol
+from typing import Any, ClassVar, Final, Literal, Protocol
 
 logger = logging.getLogger(__name__)
 
 CONFIG_RELPATH: Final = Path(".tepochcalli/tepochcalli.toml")
 MODELS_RELPATH: Final = Path(".tepochcalli/models")
 
-DEFAULT_EMBEDDING_PROVIDER: Final = "none"
+type EmbeddingProvider = Literal["local", "litellm", "none"]
+"""Valores de `[embedding].provider` — dominio cerrado (D15/T6)."""
+
+DEFAULT_EMBEDDING_PROVIDER: Final[EmbeddingProvider] = "none"
+"""Proveedor por defecto; `none` = instalación degradada (D15/T6)."""
+
 DEFAULT_EMBEDDING_DIMS: Final = 384
 DEFAULT_EMBEDDING_DEVICE: Final = "cpu"
 DEFAULT_API_KEY_ENV: Final = "TEPOCHCALLI_EMBED_API_KEY"
@@ -113,7 +118,7 @@ class EmbeddingConfig:
     `provider = "litellm"` y SIEMPRE vía `resolve_api_key()`.
     """
 
-    provider: str = DEFAULT_EMBEDDING_PROVIDER
+    provider: EmbeddingProvider = DEFAULT_EMBEDDING_PROVIDER
     model: str = ""
     revision: str = ""
     """SHA de la revisión HF del modelo — `[embedding].revision` (T6/D59).

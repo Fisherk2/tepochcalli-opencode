@@ -289,10 +289,10 @@ def test_provider_is_null_except_in_api_mode_where_it_names_the_config_key() -> 
 
 
 def test_dims_are_never_invented() -> None:
-    """C5.5: sin modelo default, ningún id tiene dims conocidas sin cargarlo."""
-    assert status_handler._dims_of(SAMPLE_MODEL) is None
-    assert status_handler._dims_of("text-embedding-3-small") is None
-    assert status_handler._dims_of(None) is None
+    """C5.5: sin modelo default, el bloque `embedder` reporta `dims: null` en todo modo."""
+    for provider in ("local", "litellm", "none"):
+        embedder_block = _call(config=_config(provider=provider))["embedder"]
+        assert embedder_block["dims"] is None  # type: ignore[index]
 
 
 def test_trust_remote_code_is_additive_and_read_from_config() -> None:

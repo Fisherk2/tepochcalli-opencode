@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -45,6 +46,9 @@ ERROR_MODEL_DOWNLOAD_FAILED: Final = "E_MODEL_DOWNLOAD_FAILED"
 
 ERROR_MODEL_LOAD_FAILED: Final = "E_MODEL_LOAD_FAILED"
 """Fallo de carga/dispositivo; también el fallback de causa desconocida."""
+
+SHA40_DETAIL: Final = "revision must be a 40-hex commit SHA, never a branch or tag"
+"""Detalle canónico del rechazo de un `revision` que no es SHA40 (ADR-020 §4.5)."""
 
 # Heurística acotada, no una taxonomía de HF/transformers: basta con los nombres
 # de las excepciones de descarga (huggingface_hub 1.33.0, verificado en su doc)
@@ -71,8 +75,8 @@ _NOT_EMBEDDING_MARKERS: Final = (
 )
 
 
-def classify_embed_error(exc: Exception) -> str:
-    """Clasifica la causa del gate en un único punto (sin importar HF).
+def classify_hub_error(exc: Exception) -> str:
+    """Clasifica la causa (embed gate y sondeo) en un único punto (sin importar HF).
 
     Solo mira nombres de clase y marcadores de texto: red antes que identidad
     (un error HTTP puede nombrar el modelo), y carga como fallback seguro para
@@ -85,6 +89,18 @@ def classify_embed_error(exc: Exception) -> str:
     if any(marker in detail for marker in _NOT_EMBEDDING_MARKERS):
         return ERROR_MODEL_INVALID
     return ERROR_MODEL_LOAD_FAILED
+
+
+def _revision_rejection(revision: str | None) -> dict[str, str] | None:
+    """Payload del rechazo si `revision` no es SHA40; `None` si se acepta.
+
+    Guarda del borde de CLI (ADR-020 §4.5), compartida por `embed-check` y
+    `probe-custom-code`: un `--revision` no-SHA se rechaza ANTES de tocar la red.
+    `None` (revisión heredada) se acepta.
+    """
+    if revision is None or is_sha40(revision):
+        return None
+    return {"detail": SHA40_DETAIL}
 
 
 class EmbedCheckError(Exception):
@@ -124,11 +140,11 @@ def build_embedder_for_model(
     """
     from sentence_transformers import SentenceTransformer
 
+    from .app import resolve_vault_root
     from .config import load_config
     from .model_store import ensure_local_model
 
-    vault_root = Path(os.environ.get("TEPOCHCALLI_VAULT_ROOT", ""))
-    config = load_config(vault_root if vault_root else Path.cwd())
+    config = load_config(resolve_vault_root())
     config.apply_model_cache_env()
     candidate = replace(
         config,
@@ -162,11 +178,6 @@ def rss_peak_bytes() -> int:
     return peak * 1024
 
 
-def cmd_refresh() -> dict[str, int]:
-    """Ejecuta `refresh` y devuelve el payload JSON del contrato."""
-    return run_refresh()
-
-
 def cmd_embed_check(
     model: str, revision: str | None = None, *, trust_remote_code: bool = False
 ) -> dict[str, object]:
@@ -174,20 +185,14 @@ def cmd_embed_check(
 
     Materializa `<models>/<slug>@<revision>/` (una sola función,
     `model_store.ensure_local_model`) y valida con la frase de control. Un
-    único seam (`classify_embed_error`) separa tres causas con heurística
+    único seam (`classify_hub_error`) separa tres causas con heurística
     acotada: tags no-embedding (`E_MODEL_INVALID`), red/descarga
     (`E_MODEL_DOWNLOAD_FAILED`) y carga/dispositivo (`E_MODEL_LOAD_FAILED`,
     código de fallback). El `detail` real se conserva (≤300 chars).
     """
-    # Guarda del borde de CLI (ADR-020 §4.5): `--revision` no-SHA se rechaza
-    # ANTES de materializar (primer connect). Sin red, sin subprocess, sin config.
-    if revision is not None and not is_sha40(revision):
-        return {
-            "ok": False,
-            "model": model,
-            "error_code": ERROR_MODEL_INVALID,
-            "detail": "revision must be a 40-hex commit SHA, never a branch or tag",
-        }
+    rejection = _revision_rejection(revision)
+    if rejection is not None:
+        return {"ok": False, "model": model, "error_code": ERROR_MODEL_INVALID, **rejection}
     try:
         vector = build_embedder_for_model(
             model, revision, trust_remote_code=trust_remote_code
@@ -202,7 +207,7 @@ def cmd_embed_check(
         return {
             "ok": False,
             "model": model,
-            "error_code": classify_embed_error(exc),
+            "error_code": classify_hub_error(exc),
             "detail": str(exc)[:300],
         }
 
@@ -216,33 +221,33 @@ def _probe_hub_metadata(
     https://github.com/huggingface/huggingface_hub/blob/v1.33.0/docs/source/en/package_reference/hf_api.md
     (`HfApi.model_info`, `HfApi.list_repo_tree`) y el guide de descarga para
     `hf_hub_download` de UN solo fichero (`config.json`). Nunca se llama a
-    `snapshot_download` ni se importa el modelo.
+    `snapshot_download` ni se importa el modelo. La descarga del manifiesto va a
+    un caché TEMPORAL fuera del vault (ADR-017: nada fuera del vault, ni en
+    `~/.cache`), y el tree se lista con `model_store.hub_tree_paths`.
     """
-    from huggingface_hub import HfApi, RepoFile, hf_hub_download
+    from huggingface_hub import HfApi, hf_hub_download
+
+    from .model_store import hub_tree_paths
 
     api = HfApi()
     info = api.model_info(repo_id, revision=revision)
-    tags = frozenset(getattr(info, "tags", ()) or ())
-    # Un único fichero de metadata: jamás los pesos ni el snapshot completo.
-    config_path = hf_hub_download(repo_id, filename="config.json", revision=revision)
-    raw = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    tags = frozenset(info.tags or ())
+    # Un único fichero de metadata, en un caché temporal: jamás los pesos.
+    with tempfile.TemporaryDirectory() as hub_cache:
+        config_path = hf_hub_download(
+            repo_id, filename="config.json", revision=revision, cache_dir=hub_cache
+        )
+        raw = json.loads(Path(config_path).read_text(encoding="utf-8"))
     config: dict[str, object] = raw if isinstance(raw, dict) else {}
-    py_files = sorted(
-        item.path
-        for item in api.list_repo_tree(repo_id, revision=revision, recursive=True)
-        if isinstance(item, RepoFile) and item.path.endswith(".py")
-    )
+    py_files = hub_tree_paths(repo_id, revision, suffix=".py")
     return tags, config, py_files
 
 
 def cmd_probe_custom_code(repo_id: str, revision: str) -> dict[str, object]:
     """Veredicto de código remoto del repo pineado, sin descargar pesos ni importarlo."""
-    if not is_sha40(revision):
-        return {
-            "ok": False,
-            "error": ERROR_MODEL_INVALID,
-            "detail": "revision must be a 40-hex commit SHA, never a branch or tag",
-        }
+    rejection = _revision_rejection(revision)
+    if rejection is not None:
+        return {"ok": False, "error": ERROR_MODEL_INVALID, **rejection}
     try:
         tags, config, py_files = _probe_hub_metadata(repo_id, revision)
         return {
@@ -255,7 +260,7 @@ def cmd_probe_custom_code(repo_id: str, revision: str) -> dict[str, object]:
     except Exception as exc:  # noqa: BLE001 — el detalle viaja por el canal canónico
         return {
             "ok": False,
-            "error": classify_embed_error(exc),
+            "error": classify_hub_error(exc),
             "detail": str(exc)[:300],
         }
 
@@ -289,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     payload: object
     try:
         if args.command == "refresh":
-            payload = cmd_refresh()
+            payload = run_refresh()
         elif args.command == "probe-custom-code":
             payload = cmd_probe_custom_code(args.model, args.revision)
         else:
