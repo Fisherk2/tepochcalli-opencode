@@ -145,6 +145,7 @@ pub(crate) fn run_config_embedder(
         http: &http,
         // El watcher de `Ui::run_cancellable` dispara el token; la UI no decide el resultado.
         cancel: CancelToken::new(),
+        non_interactive,
     };
     let opts = SwapOptions {
         confirm,

@@ -11,7 +11,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
-use super::{host_16gb, seed_runtime, FakeHost, FakeHttp, RecordingProc, TapUi, UiEvent};
+use super::{host_16gb, probe_ok, seed_runtime, FakeHost, FakeHttp, RecordingProc, TapUi, UiEvent};
+use tepochcalli::application::flow_contract::PROBE_SUBCOMMAND;
 use tepochcalli::application::swap::{run_swap, SwapDeps, SwapOptions, SwapReport};
 use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{CommandOutput, CommandRunner, HttpClient, Ui};
@@ -191,6 +192,7 @@ pub fn deps<'a>(
         http,
         // Ninguna prueba del swap dispara la cancelación (T14).
         cancel: CancelToken::new(),
+        non_interactive: false,
     }
 }
 
@@ -433,10 +435,15 @@ impl CommandRunner for CheckingProc {
     fn run(
         &self,
         _program: &str,
-        _args: &[&str],
+        args: &[&str],
         _cwd: &Path,
         _env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError> {
+        // El probe es metadata-only: no es un spawn del gate/refresh y no
+        // consume el guion ni la captura de la config viva de este pin.
+        if args.contains(&PROBE_SUBCOMMAND) {
+            return Ok(probe_ok());
+        }
         let guard = self.expected.borrow();
         let (vault, config_fragment, meta, index, model, decoy) =
             guard.as_ref().expect("expect_live must be armed first");

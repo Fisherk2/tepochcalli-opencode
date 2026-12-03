@@ -107,6 +107,7 @@ fn deps<'a>(
         http,
         // Ninguna prueba del menú dispara la cancelación (S4/S6).
         cancel: CancelToken::new(),
+        non_interactive: false,
     }
 }
 

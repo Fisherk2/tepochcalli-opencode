@@ -28,8 +28,9 @@ use crate::ports::{
     CommandRunner, HostFacts, HostProbe, HttpClient, Progress, ProgressSpec, Ui, NO_DEFAULT,
 };
 
+use super::embedder_config::with_trust_remote_code;
 use super::embedder_estimate::{BYTES_PER_MB, HF_API_BASE};
-use super::embedder_gate::run_gate_cancellable;
+use super::embedder_gate::{run_gate_cancellable, take_remote_code_consent};
 use super::embedder_gc::gc_old_model;
 use super::embedder_menu::{
     ask_non_empty, ask_secret_non_empty, build_options, choose_device, config_path,
@@ -72,6 +73,9 @@ pub struct SwapDeps<'a> {
     /// `Ui::run_cancellable` dispara el token; la UI no decide el resultado.
     /// Clon del token de la corrida.
     pub cancel: CancelToken,
+    /// Flag `--non-interactive` del CLI: ante `custom_code` el guard deniega
+    /// sin descargar ni escribir (ADR-020 §4.4).
+    pub non_interactive: bool,
 }
 
 /// Swap flags (`tepochcalli config embedder [--confirm] [--keep-previous]`).
@@ -589,7 +593,15 @@ fn download_gate_and_reindex(
             picked.revision.as_deref(),
             token,
             &deps.cancel,
+            deps.non_interactive,
         )?;
+        // La config ya está viva (C1): si el usuario concedió en interactivo,
+        // la reescribimos con la constancia antes del commit del sidecar.
+        if take_remote_code_consent() {
+            let body =
+                with_trust_remote_code(&picked_config_body(picked, current.device.as_deref()));
+            write_config(vault, &body)?;
+        }
         deps.ui.panel(
             "Embedding OK",
             &format!(

@@ -68,6 +68,15 @@ pub(super) fn none_config(header: &str) -> String {
     )
 }
 
+/// Constancia de la concesión interactiva (ADR-020 §4.4). Solo se añade tras
+/// un `ui.select` explícito: el flag NO se hereda —bajo `--non-interactive` el
+/// guard rechaza cualquier descarga nueva aunque el TOML ya lo traiga—; lo
+/// único que autoriza sin preguntar es cargar un snapshot ya materializado
+/// (lo resuelve el runtime del flow, no el wizard).
+pub(super) fn with_trust_remote_code(body: &str) -> String {
+    format!("{body}trust_remote_code = true\n")
+}
+
 /// Temp file + rename: a failed write never leaves half a config, and a
 /// preexisting config stays byte-identical unless the gate passed. Ambas
 /// ramas de fallo limpian el `.tmp` best-effort (L2-5): el vacío no queda
@@ -139,7 +148,7 @@ pub fn compensate_phase6(vault: &Path) -> Result<(), WizardError> {
 mod tests {
     use super::{
         config_path, external_config, local_config, none_config, read_completed_report,
-        write_config, F6_EXTERNAL_HEADER, F6_LOCAL_HEADER, F6_NONE_HEADER,
+        with_trust_remote_code, write_config, F6_EXTERNAL_HEADER, F6_LOCAL_HEADER, F6_NONE_HEADER,
     };
 
     #[test]
@@ -194,6 +203,18 @@ mod tests {
         }
         let report = read_completed_report(vault.path()).expect("config local ⇒ reporte");
         assert_eq!(report.revision, None, "«main» no es SHA de 40 hex");
+    }
+
+    /// ADR-020 §4.4: la constancia es una clave más de `[embedding]`, escrita
+    /// por el mismo `write_config`; el cuerpo previo queda byte-idéntico.
+    #[test]
+    fn trust_remote_code_is_appended_inside_the_embedding_section() {
+        let body = local_config(F6_LOCAL_HEADER, "acme/embed", None, "cpu");
+        let with_consent = with_trust_remote_code(&body);
+        assert!(with_consent.starts_with(&body), "solo se añade al final");
+        assert!(with_consent.contains("[embedding]\n"));
+        assert!(with_consent.ends_with("trust_remote_code = true\n"));
+        assert_eq!(with_consent.matches("trust_remote_code").count(), 1);
     }
 
     /// H9/ADR-015 (b): el cuerpo escribe el device ELEGIDO, no un `cpu` fijo.

@@ -50,6 +50,7 @@ fn deps<'a>(
         proc,
         http,
         cancel: CancelToken::new(),
+        non_interactive: false,
     }
 }
 

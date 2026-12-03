@@ -24,6 +24,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use tepochcalli::adapters::SysHostProbe;
+use tepochcalli::application::flow_contract::PROBE_SUBCOMMAND;
 use tepochcalli::application::{installed_version, rollback_install, InstallSnapshot, Phase6Deps};
 use tepochcalli::domain::error::take_timeout_stderr;
 use tepochcalli::domain::{choose, CancelToken, MenuAction, VaultPath, WizardError};
@@ -224,6 +225,7 @@ fn int_failure_frame_contract_timeout_emite_un_solo_frame_con_la_causa_real() {
         proc: &TimeoutGate,
         http: &NoHf,
         cancel: CancelToken::new(),
+        non_interactive: false,
     };
 
     let mut gate_cause = None;
@@ -267,6 +269,7 @@ fn int_failure_frame_contract_cancelacion_emite_un_solo_frame_de_aborto() {
         proc: &TimeoutGate,
         http: &NoHf,
         cancel: CancelToken::new(),
+        non_interactive: false,
     };
 
     let mut gate_cause = None;
@@ -420,14 +423,21 @@ impl CommandRunner for OkGate {
     fn run_with_timeout(
         &self,
         _program: &str,
-        _args: &[&str],
+        args: &[&str],
         _cwd: &Path,
         _env: &[(&str, &str)],
         _timeout: Duration,
     ) -> Result<CommandOutput, WizardError> {
+        // El probe de metadatos corre ANTES del gate: el doble responde su
+        // contrato y deja el veredicto del gate para la misma ruta de siempre.
+        let stdout = if args.contains(&PROBE_SUBCOMMAND) {
+            "{\"ok\":true,\"custom_code\":false,\"py_files\":[],\"repo\":\"acme/embed\",\"revision\":\"1111111111111111111111111111111111111111\"}"
+        } else {
+            "{\"ok\":true,\"model\":\"paraphrase-multilingual-MiniLM-L12-v2\",\"dims\":384,\"rss_peak_bytes\":500000000}"
+        };
         Ok(CommandOutput {
             status: 0,
-            stdout: "{\"ok\":true,\"model\":\"paraphrase-multilingual-MiniLM-L12-v2\",\"dims\":384,\"rss_peak_bytes\":500000000}".to_string(),
+            stdout: stdout.to_string(),
             stderr: String::new(),
         })
     }
@@ -455,6 +465,7 @@ fn int_failure_frame_contract_gate_con_doble_termina_en_provider_local_sin_incom
         proc: &OkGate,
         http: &NoHf,
         cancel: CancelToken::new(),
+        non_interactive: false,
     };
     let picked = install::run_f6_or_degraded(&deps, &vault, false, &ui, &mut Vec::new(), &mut None)
         .expect("gate ok ⇒ instalación con embedder local");

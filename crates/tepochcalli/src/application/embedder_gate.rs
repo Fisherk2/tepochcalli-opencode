@@ -12,7 +12,10 @@ use crate::domain::{is_sha40_revision, CancelToken, WizardError};
 use crate::ports::{CommandRunner, Ui};
 
 use super::flow_cli::MODELS_DIR;
-use super::flow_contract::{spawn_gate, GateOk};
+use super::flow_contract::{
+    parse_probe, spawn_gate, spawn_gate_with_trust, spawn_probe, stash_gate_cause, GateCause,
+    GateOk,
+};
 use super::installer::RUNTIME_DIR;
 
 /// Guarda del borde del gate (ADR-020 §4.5): toda revisión declarada debe ser
@@ -44,10 +47,40 @@ pub(super) fn run_gate(
     parse_gate(&out.stdout)
 }
 
+/// Igual que `run_gate`, con el flag de confianza ya concedido en interactivo.
+/// El booleano explícito conserva la firma de los callers que no conceden
+/// nada (mantenimiento, reindex).
+pub(super) fn run_gate_with_trust(
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    model_id: &str,
+    revision: Option<&str>,
+    token: Option<&str>,
+    cancel: Option<&CancelToken>,
+    trust_remote_code: bool,
+) -> Result<GateOk, WizardError> {
+    validate_revision(revision)?;
+    let out = spawn_gate_with_trust(
+        proc,
+        vault,
+        model_id,
+        revision,
+        token,
+        cancel,
+        trust_remote_code,
+    )?;
+    parse_gate(&out.stdout)
+}
+
 /// Gate cancelable (R-offline-2): la descarga corre bajo la pantalla de
 /// cancelación de la UI (Esc/Ctrl+C disparan el token); una cancelación purga
 /// los snapshots que dejó a medias y NADA MÁS. Un gate roto conserva el
 /// comportamiento actual (sin purga: puede no haber descargado nada).
+/// `non_interactive` llega explícitamente desde las flags del CLI: nunca se
+/// adivina del argv global ni del tipo de UI.
+// El octavo argumento es el flag explícito: lo pasamos para no cambiar la
+// firma pública de los callers que no tienen consentimiento que dar.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_gate_cancellable(
     ui: &dyn Ui,
     proc: &dyn CommandRunner,
@@ -56,8 +89,20 @@ pub(super) fn run_gate_cancellable(
     revision: Option<&str>,
     token: Option<&str>,
     cancel: &CancelToken,
+    non_interactive: bool,
 ) -> Result<GateOk, WizardError> {
     validate_revision(revision)?;
+    set_remote_code_consent(false);
+    let trust_remote_code = consent_custom_code(
+        ui,
+        proc,
+        vault,
+        model_id,
+        revision,
+        token,
+        cancel,
+        non_interactive,
+    )?;
     let before = models_snapshot(vault);
     let mut outcome: Option<Result<GateOk, WizardError>> = None;
     // La ruta es la misma que `flow_cli` pasa como `HF_HOME`: así el usuario
@@ -71,13 +116,14 @@ pub(super) fn run_gate_cancellable(
         &format!("Descargando modelo en {models}/"),
         cancel,
         &mut || {
-            outcome = Some(run_gate(
+            outcome = Some(run_gate_with_trust(
                 proc,
                 vault,
                 model_id,
                 revision,
                 token,
                 Some(cancel),
+                trust_remote_code,
             ));
         },
     );
@@ -91,6 +137,106 @@ pub(super) fn run_gate_cancellable(
         }
         Some(other) => other,
         None => Err(WizardError::Internal),
+    }
+}
+
+thread_local! {
+    /// Constancia en memoria de UNA concesión interactiva (ADR-020 §4.4). El
+    /// caller la consume al escribir la config; se pone a `false` al empezar
+    /// cada gate para que una corrida no herede el «Sí» de la anterior.
+    static REMOTE_CODE_CONSENT: Cell<bool> = const { Cell::new(false) };
+}
+
+fn set_remote_code_consent(value: bool) {
+    REMOTE_CODE_CONSENT.with(|cell| cell.set(value));
+}
+
+/// Toma (y vacía) la concesión de esta corrida: el writer de `[embedding]`
+/// añade `trust_remote_code = true` SOLO si el usuario la dio en interactivo.
+#[must_use]
+pub(super) fn take_remote_code_consent() -> bool {
+    REMOTE_CODE_CONSENT.with(Cell::take)
+}
+
+/// Guarda de `custom_code`/`auto_map` antes de cualquier descarga o import
+/// (ADR-020 §4.4: denegar por omisión). El probe es metadata-only, así que
+/// puede correrse antes de saber si el usuario confía en el repo.
+// Misma costura que el gate: los collaborators siguen explícitos para poder
+// sustituirlos por fakes en los tests sin leer globals.
+#[allow(clippy::too_many_arguments)]
+fn consent_custom_code(
+    ui: &dyn Ui,
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    model_id: &str,
+    revision: Option<&str>,
+    token: Option<&str>,
+    cancel: &CancelToken,
+    non_interactive: bool,
+) -> Result<bool, WizardError> {
+    // shortcut: sin SHA de 40 hex no existe el contrato del probe (su argv lo
+    // exige); sin veredicto no hay concesión que pedir ni constancia que
+    // escribir. El gate sigue su camino previo hasta que haya SHA pineado.
+    let Some(sha) = revision else {
+        return Ok(false);
+    };
+    let out = spawn_probe(proc, vault, model_id, sha, token, cancel)?;
+    let probe = parse_probe(&out.stdout)?;
+    if !probe.custom_code {
+        return Ok(false);
+    }
+    let files = if probe.py_files.is_empty() {
+        "(sin ficheros .py declarados)".to_string()
+    } else {
+        probe
+            .py_files
+            .iter()
+            .map(|file| format!("  - {file}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let warning = format!(
+        "repo {} @ {} declara código personalizado (custom_code / auto_map):\n{}\n\
+         Ese código de terceros se ejecutaría DENTRO del venv del vault y podría leer \
+         00-resources/ (tu material), .tepochcalli/db/ (el índice) y \
+         .tepochcalli/tepochcalli.toml (la config con la API key en claro). \
+         Denegar es la opción por defecto.",
+        probe.repo, probe.revision, files
+    );
+    ui.panel("Código personalizado del modelo", &warning);
+
+    if non_interactive {
+        // Sin TTY no hay a quién advertir: la denegación es absoluta. Una
+        // constancia previa NO autoriza una descarga nueva aquí; solo permite
+        // al runtime cargar un snapshot ya materializado (lo resuelve el flow).
+        ui.panel(
+            "Modelo rechazado en --non-interactive",
+            "Sin TTY no hay confirmación posible: no se descarga ni se escribe nada. \
+             Re-ejecuta interactivamente y, si procede, usa `tepochcalli config embedder`.",
+        );
+        stash_gate_cause(Some(GateCause {
+            error: WizardError::ModelInvalid,
+            error_code: None,
+            detail: Some(format!(
+                "{} @ {} exige trust_remote_code; re-entrada: `tepochcalli config embedder`",
+                probe.repo, probe.revision
+            )),
+        }));
+        return Err(WizardError::ModelInvalid);
+    }
+
+    let choice = ui.select(
+        "¿Confiar en este código de terceros y continuar?",
+        &["No (recomendado)", "Sí, ejecutar el código y continuar"],
+        0,
+    )?;
+    match choice {
+        1 => {
+            set_remote_code_consent(true);
+            Ok(true)
+        }
+        // Cualquier otra respuesta (No, Esc, índice inesperado) deniega.
+        _ => Err(WizardError::UserAborted),
     }
 }
 
@@ -112,7 +258,7 @@ pub fn take_gate_stage() -> bool {
 }
 
 /// Nombres de los snapshots de `models/` antes del gate (R-offline-2).
-/// `.cache/` se excluye: `purge_partials` la conserva para reanudar, así que
+/// `.cache/` se excluye: `purge_partials` la conserva como workspace, así que
 /// compararla contra el snapshot la haría aparecer como resto (I-2).
 pub(super) fn models_snapshot(vault: &Path) -> BTreeSet<String> {
     std::fs::read_dir(vault.join(RUNTIME_DIR).join(MODELS_DIR))
@@ -126,13 +272,15 @@ pub(super) fn models_snapshot(vault: &Path) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// Caché HF reanudable del flow (`model_store.ensure_local_model`): sobrevive a
-/// la cancelación para que la próxima corrida reanude el blob parcial.
+/// Workspace `.cache/` del flow (`model_store.ensure_local_model`). NO sirve
+/// para continuar una descarga: huggingface_hub 1.33.0 limpia los blobs interrumpidos
+/// en su `finally`, y los reintentos con Range viven solo DENTRO de una misma
+/// corrida. Se conserva como workspace del vault, no como promesa de reanudar.
 const MODEL_CACHE_DIR: &str = ".cache";
 
-/// Borra SOLO los temporales que no estaban antes: el snapshot canónico de
-/// `before` y la caché HF reanudable nunca se tocan. Errores de fs se ignoran
-/// (higiene, no dato del usuario).
+/// Borra SOLO los snapshots nuevos que no estaban antes: el snapshot canónico
+/// de `before` y el workspace `.cache/` nunca se tocan. Errores de fs se
+/// ignoran (higiene, no dato del usuario).
 pub(super) fn purge_partials(vault: &Path, before: &BTreeSet<String>) {
     let dir = vault.join(RUNTIME_DIR).join(MODELS_DIR);
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -210,8 +358,19 @@ fn parse_gate(body: &str) -> Result<GateOk, WizardError> {
 mod tests {
     use super::{
         is_materialized, mark_gate_stage, model_dir, models_snapshot, parse_gate, purge_partials,
-        take_gate_stage,
+        set_remote_code_consent, take_gate_stage, take_remote_code_consent,
     };
+
+    /// La concesión es de UNA corrida: el writer la consume una sola vez y
+    /// el gate la pone a `false` al empezar (sin herencia entre corridas).
+    #[test]
+    fn embedder_gate_remote_code_consent_is_one_shot() {
+        set_remote_code_consent(false);
+        assert!(!take_remote_code_consent());
+        set_remote_code_consent(true);
+        assert!(take_remote_code_consent(), "el Sí llega al writer");
+        assert!(!take_remote_code_consent(), "una sola lectura");
+    }
 
     #[test]
     fn gate_marca_un_solo_hito_de_descarga_para_el_install() {
@@ -222,7 +381,7 @@ mod tests {
     }
 
     /// R-offline-2 / T4: la purga borra SOLO lo que nació durante la descarga
-    /// cancelada; el snapshot previo y la caché HF reanudable sobreviven.
+    /// cancelada; el snapshot previo y el workspace `.cache/` sobreviven.
     #[test]
     fn purge_partials_removes_only_the_new_snapshot() {
         let Ok(vault) = tempfile::tempdir() else {
@@ -254,7 +413,8 @@ mod tests {
         );
         assert!(
             cache.join("partial.incomplete").is_file(),
-            "`.cache/` se conserva para reanudar la descarga"
+            "`.cache/` se conserva como workspace: huggingface_hub 1.33.0 \
+             limpia los blobs interrumpidos en `finally`"
         );
     }
 

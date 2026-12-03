@@ -422,6 +422,8 @@ fn run_phases_stages(
         http: &http,
         // Mismo token que la barra exterior: su watcher cancela la descarga.
         cancel: cancel.clone(),
+        // El flag del CLI decide si el guard de `custom_code` puede preguntar.
+        non_interactive: flags.non_interactive,
     };
     // Descarta un aviso de gate de una corrida anterior en esta hebra (swap).
     let _ = tepochcalli::application::take_gate_stage();

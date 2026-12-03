@@ -24,9 +24,11 @@ use crate::config::{catalog_rows, parse_presets, Preset};
 use crate::domain::{is_sha40_revision, CancelToken, EmbedderChoice, WizardError};
 use crate::ports::{CommandRunner, HostFacts, HostProbe, HttpClient, Ui, NO_DEFAULT};
 
-use super::embedder_config::{F6_EXTERNAL_HEADER, F6_LOCAL_HEADER, F6_NONE_HEADER};
+use super::embedder_config::{
+    with_trust_remote_code, F6_EXTERNAL_HEADER, F6_LOCAL_HEADER, F6_NONE_HEADER,
+};
 use super::embedder_estimate::{estimate_row, BYTES_PER_MB, HF_API_BASE};
-use super::embedder_gate::{run_gate_cancellable, verify_materialized};
+use super::embedder_gate::{run_gate_cancellable, take_remote_code_consent, verify_materialized};
 use super::text::is_plausible_hf_id;
 
 pub use super::embedder_config::{
@@ -92,6 +94,9 @@ pub struct Phase6Deps<'a> {
     /// watcher de `Ui::run_cancellable`; la UI no decide el resultado.
     /// Clon del token de la corrida.
     pub cancel: CancelToken,
+    /// Flag `--non-interactive` del CLI (explícito, nunca argv global): sin
+    /// TTY el guard de `custom_code` deniega en vez de preguntar (ADR-020 §4.4).
+    pub non_interactive: bool,
 }
 
 /// What F6 established: the `[embedding]` choice plus gate evidence.
@@ -179,10 +184,13 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
             EmbedderChoice::PresetDefault => return finish_local(deps, vault, first, &facts),
             EmbedderChoice::PresetLarge => return finish_local(deps, vault, second, &facts),
             EmbedderChoice::HuggingFaceId => match finish_free_id(deps, vault, &facts) {
-                Err(WizardError::ModelInvalid) => {
+                // En headless no hay menú al que volver: propagar el rechazo
+                // tipado para que el panel correctivo nombre la re-entrada.
+                Err(WizardError::ModelInvalid) if !deps.non_interactive => {
                     deps.ui.panel(
                         "E_MODEL_INVALID",
-                        "Ese ID no es un modelo de embeddings; vuelve al menú sin escribir config.",
+                        "Ese ID no es un modelo de embeddings; vuelve al menú sin escribir config. \
+                         Re-entrada: `tepochcalli config embedder`.",
                     );
                     continue;
                 }
@@ -192,6 +200,25 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
             EmbedderChoice::ConfigureLater => return finish_later(vault),
         }
     }
+}
+
+/// Escribe la config local con la constancia de la concesión (si la hubo).
+/// El writer es el mismo de siempre (tmp+rename, permisos 600); la clave
+/// `trust_remote_code` solo aparece tras un «Sí» explícito en interactivo.
+fn write_local_config(
+    vault: &Path,
+    header: &str,
+    model: &str,
+    revision: Option<&str>,
+    device: &str,
+) -> Result<(), WizardError> {
+    let body = local_config(header, model, revision, device);
+    let body = if take_remote_code_consent() {
+        with_trust_remote_code(&body)
+    } else {
+        body
+    };
+    write_config(vault, &body)
 }
 
 fn finish_local(
@@ -210,6 +237,7 @@ fn finish_local(
         revision,
         None,
         &deps.cancel,
+        deps.non_interactive,
     )?;
     verify_materialized(vault, &preset.hf_id, revision)?;
     deps.ui.panel(
@@ -222,10 +250,7 @@ fn finish_local(
             Provenance::Measured.label()
         ),
     );
-    write_config(
-        vault,
-        &local_config(F6_LOCAL_HEADER, &preset.hf_id, revision, &device),
-    )?;
+    write_local_config(vault, F6_LOCAL_HEADER, &preset.hf_id, revision, &device)?;
     Ok(Phase6Report {
         provider: "local".to_string(),
         model: Some(preset.hf_id.clone()),
@@ -299,6 +324,7 @@ fn finish_free_id(
         revision.as_deref(),
         token.as_deref(),
         &deps.cancel,
+        deps.non_interactive,
     )?;
     verify_materialized(vault, &id, revision.as_deref())?;
     deps.ui.panel(
@@ -311,10 +337,7 @@ fn finish_free_id(
             Provenance::Measured.label()
         ),
     );
-    write_config(
-        vault,
-        &local_config(F6_LOCAL_HEADER, &id, revision.as_deref(), &device),
-    )?;
+    write_local_config(vault, F6_LOCAL_HEADER, &id, revision.as_deref(), &device)?;
     Ok(Phase6Report {
         provider: "local".to_string(),
         model: Some(id),

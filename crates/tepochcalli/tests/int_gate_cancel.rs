@@ -59,6 +59,7 @@ fn deps<'a>(
         proc,
         http,
         cancel,
+        non_interactive: false,
     }
 }
 

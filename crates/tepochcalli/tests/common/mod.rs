@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use tepochcalli::adapters::HeadlessUi;
+use tepochcalli::application::flow_contract::PROBE_SUBCOMMAND;
 use tepochcalli::domain::{choose, CancelToken, MenuAction, MenuSpec};
 use tepochcalli::ports::{
     CommandOutput, CommandRunner, GpuInfo, HostProbe, HttpClient, MenuView, MergeReport,
@@ -27,10 +28,52 @@ use tepochcalli::ports::{
 };
 use tepochcalli::WizardError;
 
+/// Respuesta metadata-only del probe del flow: los scripts antiguos solo
+/// modelaban `embed-check`/`refresh`, así que el fake responde el probe sin
+/// consumirlos (ni spawnea nada). Un test que quiera otra respuesta usa
+/// `with_probe`.
+#[must_use]
+pub fn probe_ok() -> CommandOutput {
+    CommandOutput {
+        status: 0,
+        stdout:
+            "{\"ok\":true,\"custom_code\":false,\"py_files\":[],\"repo\":\"acme/embed\",\"revision\":\"1111111111111111111111111111111111111111\"}"
+                .to_string(),
+        stderr: String::new(),
+    }
+}
+
+/// Probe con código personalizado: los ficheros `.py` que el guard debe
+/// listar en la advertencia, con el mismo SHA de 40 hex del fixture neutral.
+pub fn recording_probe_custom(
+    model: &str,
+    sha: &str,
+    files: &[&str],
+) -> Result<CommandOutput, WizardError> {
+    let entries = files
+        .iter()
+        .map(|file| format!("\"{file}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(CommandOutput {
+        status: 0,
+        stdout: format!(
+            "{{\"ok\":true,\"custom_code\":true,\"py_files\":[{entries}],\
+             \"repo\":\"{model}\",\"revision\":\"{sha}\"}}"
+        ),
+        stderr: String::new(),
+    })
+}
+
+fn is_probe(args: &[&str]) -> bool {
+    args.contains(&PROBE_SUBCOMMAND)
+}
+
 /// `CommandRunner` fake: replays a script of outputs/errors in order.
 /// Exhausted script (or unexpected call count) is `Internal` — a test bug.
 pub struct FakeProc {
     script: RefCell<VecDeque<Result<CommandOutput, WizardError>>>,
+    probe: RefCell<Option<Result<CommandOutput, WizardError>>>,
 }
 
 impl FakeProc {
@@ -38,7 +81,15 @@ impl FakeProc {
     pub fn scripted(script: impl IntoIterator<Item = Result<CommandOutput, WizardError>>) -> Self {
         Self {
             script: RefCell::new(script.into_iter().collect()),
+            probe: RefCell::new(None),
         }
+    }
+
+    /// Override the metadata probe response (one call).
+    #[must_use]
+    pub fn with_probe(self, out: Result<CommandOutput, WizardError>) -> Self {
+        *self.probe.borrow_mut() = Some(out);
+        self
     }
 }
 
@@ -46,10 +97,17 @@ impl CommandRunner for FakeProc {
     fn run(
         &self,
         _program: &str,
-        _args: &[&str],
+        args: &[&str],
         _cwd: &Path,
         _env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError> {
+        if is_probe(args) {
+            return self
+                .probe
+                .borrow_mut()
+                .take()
+                .unwrap_or_else(|| Ok(probe_ok()));
+        }
         self.script
             .borrow_mut()
             .pop_front()
@@ -351,6 +409,8 @@ pub struct Call {
 pub struct RecordingProc {
     script: RefCell<VecDeque<Result<CommandOutput, WizardError>>>,
     calls: RefCell<Vec<Call>>,
+    probe: RefCell<Option<Result<CommandOutput, WizardError>>>,
+    probe_calls: RefCell<Vec<Call>>,
 }
 
 impl RecordingProc {
@@ -359,12 +419,27 @@ impl RecordingProc {
         Self {
             script: RefCell::new(script.into_iter().collect()),
             calls: RefCell::new(Vec::new()),
+            probe: RefCell::new(None),
+            probe_calls: RefCell::new(Vec::new()),
         }
     }
 
-    /// Calls registradas hasta ahora (copias propias).
+    /// Override the metadata probe response (one call); the call is then
+    /// recorded in `probe_calls` instead of `calls`.
+    #[must_use]
+    pub fn with_probe(self, out: Result<CommandOutput, WizardError>) -> Self {
+        *self.probe.borrow_mut() = Some(out);
+        self
+    }
+
+    /// Calls registradas hasta ahora (copias propias), sin el probe.
     pub fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
+    }
+
+    /// Llamadas al probe de metadatos (argv completo, sin huesos).
+    pub fn probe_calls(&self) -> Vec<Call> {
+        self.probe_calls.borrow().clone()
     }
 }
 
@@ -376,7 +451,7 @@ impl CommandRunner for RecordingProc {
         cwd: &Path,
         env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError> {
-        self.calls.borrow_mut().push(Call {
+        let call = Call {
             program: program.to_string(),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
             cwd: cwd.to_path_buf(),
@@ -384,7 +459,16 @@ impl CommandRunner for RecordingProc {
                 .iter()
                 .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
                 .collect(),
-        });
+        };
+        if is_probe(args) {
+            self.probe_calls.borrow_mut().push(call);
+            return self
+                .probe
+                .borrow_mut()
+                .take()
+                .unwrap_or_else(|| Ok(probe_ok()));
+        }
+        self.calls.borrow_mut().push(call);
         self.script
             .borrow_mut()
             .pop_front()

@@ -279,6 +279,7 @@ fn f6_failure_compensates_to_degraded_path5() {
         proc: &proc,
         http: &FakeHttp::new(HashMap::new()),
         cancel: CancelToken::new(),
+        non_interactive: false,
     };
     let err = run_phase6(&deps, vault.path()).expect_err("crashed gate must fail F6");
     assert_eq!(err, WizardError::PhaseFailed);
@@ -324,7 +325,7 @@ fn f6_failure_reports_panel_and_log_with_exit_zero() {
     std::fs::write(rt.join(".install-intent"), "").expect("intent artifact");
     let python = rt.join("venv").join("bin").join("python");
     let script = format!(
-        "#!/bin/sh\ncase \"$*\" in\n  *embed-check*) echo '{{\"ok\":false,\"error_code\":\"E_MODEL_LOAD_FAILED\",\"detail\":\"{DETAIL}\"}}' ;;\n  *) echo '{{\"embedder\":null,\"index\":null,\"config\":null,\"health\":null,\"state\":\"degraded\",\"reason\":\"E_NO_EMBEDDER\",\"fix_hint\":\"run config embedder\",\"mode\":\"none\"}}' ;;\nesac\n"
+        "#!/bin/sh\ncase \"$*\" in\n  *probe-custom-code*) echo '{{\"ok\":true,\"custom_code\":false,\"py_files\":[],\"repo\":\"acme/embed\",\"revision\":\"1111111111111111111111111111111111111111\"}}' ;;\n  *embed-check*) echo '{{\"ok\":false,\"error_code\":\"E_MODEL_LOAD_FAILED\",\"detail\":\"{DETAIL}\"}}' ;;\n  *) echo '{{\"embedder\":null,\"index\":null,\"config\":null,\"health\":null,\"state\":\"degraded\",\"reason\":\"E_NO_EMBEDDER\",\"fix_hint\":\"run config embedder\",\"mode\":\"none\"}}' ;;\nesac\n"
     );
     std::fs::write(&python, script).expect("fake python fixture");
     std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755))
@@ -629,6 +630,7 @@ fn rerun_is_idempotent_with_zero_dupes() {
         proc: &FakeProc::scripted([]),
         http: &FakeHttp::new(HashMap::new()),
         cancel: CancelToken::new(),
+        non_interactive: false,
     };
     // --skip-model == salida 5 exacta: degraded config, no spawn, no index.
     let picked = run_phase6(&deps, vault.path()).expect("path 5 must succeed");
@@ -660,6 +662,7 @@ fn skip_model_writes_path5_config_without_spawning() {
         proc: &FakeProc::scripted([]),
         http: &FakeHttp::new(HashMap::new()),
         cancel: CancelToken::new(),
+        non_interactive: false,
     };
     let picked = run_phase6(&deps, vault.path()).expect("skip-model must succeed");
     assert_eq!(picked.provider, "none", "--skip-model == salida 5");

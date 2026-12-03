@@ -15,7 +15,7 @@ use std::path::Path;
 use crate::domain::{CancelToken, WizardError};
 use crate::ports::{CommandOutput, CommandRunner};
 
-use super::flow_cli::{run_flow_cli, GATE_TIMEOUT, REFRESH_TIMEOUT};
+use super::flow_cli::{run_flow_cli, GATE_TIMEOUT, PROBE_TIMEOUT, REFRESH_TIMEOUT};
 use super::text::{json_bool, json_string, json_u32, json_u64};
 
 /// Flow CLI module invoked through the venv interpreter (D24).
@@ -24,6 +24,11 @@ pub(super) const FLOW_MODULE: &str = "tepochcalli_flow";
 pub(super) const GATE_SUBCOMMAND: &str = "embed-check";
 /// `refresh` indexes the vault and prints its `RefreshReport` as one JSON line.
 pub(super) const REFRESH_SUBCOMMAND: &str = "refresh";
+/// Metadata-only probe of a candidate repo: no weights, no model import.
+/// Contrato C6: `{ok,custom_code,py_files,repo,revision}` on one stdout line.
+pub const PROBE_SUBCOMMAND: &str = "probe-custom-code";
+/// Optional gate flag, only after explicit interactive consent (ADR-020 §4.4).
+const TRUST_REMOTE_CODE_ARG: &str = "--trust-remote-code";
 
 /// Gate success payload (T12 programs the flow CLI against this shape).
 #[derive(Debug, PartialEq, Eq)]
@@ -53,6 +58,16 @@ impl From<WizardError> for GateCause {
             detail: None,
         }
     }
+}
+
+/// Resultado del probe de metadatos (ADR-020 §4.4): determina si el repo
+/// declara código de terceros ANTES de que el gate descargue o importe nada.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeOk {
+    pub custom_code: bool,
+    pub py_files: Vec<String>,
+    pub repo: String,
+    pub revision: String,
 }
 
 impl GateCause {
@@ -87,7 +102,7 @@ pub fn take_gate_cause() -> Option<GateCause> {
     LAST_GATE_CAUSE.with(|cell| cell.borrow_mut().take())
 }
 
-fn stash_gate_cause(cause: Option<GateCause>) {
+pub(super) fn stash_gate_cause(cause: Option<GateCause>) {
     LAST_GATE_CAUSE.with(|cell| {
         *cell.borrow_mut() = cause;
     });
@@ -113,12 +128,61 @@ pub(super) fn spawn_gate(
     token: Option<&str>,
     cancel: Option<&CancelToken>,
 ) -> Result<CommandOutput, WizardError> {
+    spawn_gate_with_trust(proc, vault, model_id, revision, token, cancel, false)
+}
+
+/// Igual que `spawn_gate`, pero añade el flag SOLO cuando el usuario ya
+/// confirmó en interactivo (ADR-020 §4.4). El booleano es explícito: los
+/// callers sin concesión conservan su firma y su argv anterior.
+pub(super) fn spawn_gate_with_trust(
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    model_id: &str,
+    revision: Option<&str>,
+    token: Option<&str>,
+    cancel: Option<&CancelToken>,
+    trust_remote_code: bool,
+) -> Result<CommandOutput, WizardError> {
     let mut args: Vec<&str> = vec!["-m", FLOW_MODULE, GATE_SUBCOMMAND, "--model", model_id];
     if let Some(sha) = revision {
         args.push("--revision");
         args.push(sha);
     }
+    if trust_remote_code {
+        args.push(TRUST_REMOTE_CODE_ARG);
+    }
     run_flow_cli(proc, vault, &args, &[], token, cancel, GATE_TIMEOUT)
+}
+
+/// Probe de metadatos del repo (C6): `venv python -m tepochcalli_flow
+/// probe-custom-code --model <id> --revision <sha40>`. Requiere SHA pineado;
+/// no descarga pesos ni importa el modelo, así que puede correr ANTES de
+/// cualquier consentimiento.
+pub(super) fn spawn_probe(
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    model_id: &str,
+    revision: &str,
+    token: Option<&str>,
+    cancel: &CancelToken,
+) -> Result<CommandOutput, WizardError> {
+    run_flow_cli(
+        proc,
+        vault,
+        &[
+            "-m",
+            FLOW_MODULE,
+            PROBE_SUBCOMMAND,
+            "--model",
+            model_id,
+            "--revision",
+            revision,
+        ],
+        &[],
+        token,
+        Some(cancel),
+        PROBE_TIMEOUT,
+    )
 }
 
 /// Spawn trunk del refresh (T12): `venv python -m tepochcalli_flow refresh`.
@@ -191,6 +255,65 @@ fn gate_verdict(body: &str) -> Result<(), WizardError> {
             Err(WizardError::PhaseFailed)
         }
     }
+}
+
+/// Probe C6: parser estricto del metadata-only contract. `ok:false` ⇒
+/// `ModelInvalid` (no se puede attest si el repo ejecuta código de terceros);
+/// falta de `ok` ⇒ `PhaseFailed`; campo ausente o de tipo incorrecto ⇒
+/// `Internal` — nunca un default inventado (`custom_code: false` por omisión
+/// sería una concesión silenciosa, ADR-020 §4.4).
+pub fn parse_probe(body: &str) -> Result<ProbeOk, WizardError> {
+    match json_bool(body, "ok") {
+        Some(true) => {
+            stash_gate_cause(None);
+            Ok(ProbeOk {
+                custom_code: json_bool(body, "custom_code").ok_or(WizardError::Internal)?,
+                py_files: json_string_array(body, "py_files").ok_or(WizardError::Internal)?,
+                repo: non_empty_string(body, "repo").ok_or(WizardError::Internal)?,
+                revision: non_empty_string(body, "revision").ok_or(WizardError::Internal)?,
+            })
+        }
+        Some(false) => {
+            stash_gate_cause(Some(GateCause {
+                error: WizardError::ModelInvalid,
+                error_code: json_string(body, "error"),
+                detail: json_string(body, "detail"),
+            }));
+            Err(WizardError::ModelInvalid)
+        }
+        None => {
+            stash_gate_cause(None);
+            Err(WizardError::PhaseFailed)
+        }
+    }
+}
+
+fn non_empty_string(body: &str, key: &str) -> Option<String> {
+    json_string(body, key).filter(|value| !value.is_empty())
+}
+
+/// Lector mínimo de `["a.py", "b.py"]` en la línea plana del contrato. Rechaza
+/// un array vacío de texto, un elemento que no sea string y un corchete sin
+/// cerrar; los paths con comillas escapadas se desescapen como `json_string`.
+fn json_string_array(body: &str, key: &str) -> Option<Vec<String>> {
+    let marker = format!("\"{key}\"");
+    let after_key = body.find(&marker).map(|i| &body[i + marker.len()..])?;
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    let inner = after_colon.strip_prefix('[')?.split_once(']')?.0;
+    if inner.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    inner
+        .split(',')
+        .map(|item| {
+            let quoted = item.trim();
+            let raw = quoted.strip_prefix('"')?.strip_suffix('"')?;
+            if raw.is_empty() {
+                return None;
+            }
+            Some(raw.replace("\\\"", "\"").replace("\\\\", "\\"))
+        })
+        .collect()
 }
 
 /// Refresh (T12): `{ok:false}` se mapea a `ModelInvalid` (paridad del
