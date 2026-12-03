@@ -311,7 +311,13 @@ def test_each_tool_returns_placeholder_with_exact_contract_shape(
             assert not result.is_error
             status = json.loads(result.content[0].text)
             # Orden exacto también dentro de cada bloque (plan §5).
-            assert list(status["embedder"]) == ["mode", "model", "dims", "provider"]
+            assert list(status["embedder"]) == [
+                "mode",
+                "model",
+                "dims",
+                "provider",
+                "trust_remote_code",  # C6: campo aditivo, último del bloque
+            ]
             assert list(status["index"]) == [
                 "rows",
                 "model_matches_config",
