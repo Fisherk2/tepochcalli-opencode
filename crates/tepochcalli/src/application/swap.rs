@@ -23,28 +23,23 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::config::{catalog_rows, parse_presets, Preset};
-use crate::domain::{is_sha40_revision, CancelToken, EmbedderChoice, WizardError};
-use crate::ports::{
-    CommandRunner, HostFacts, HostProbe, HttpClient, Progress, ProgressSpec, Ui, NO_DEFAULT,
-};
+use crate::domain::{CancelToken, EmbedderChoice, Provider, WizardError};
+use crate::ports::{CommandRunner, HostFacts, HostProbe, HttpClient, Progress, ProgressSpec, Ui};
 
 use super::embedder_config::with_trust_remote_code;
-use super::embedder_estimate::{BYTES_PER_MB, HF_API_BASE};
-use super::embedder_gate::{run_gate_cancellable, take_remote_code_consent};
+use super::embedder_estimate::{measured_mb, probe_free_id, HF_API_BASE};
+use super::embedder_gate::{gate_and_report, take_remote_code_consent, GateRequest};
 use super::embedder_gc::gc_old_model;
 use super::embedder_menu::{
-    ask_non_empty, ask_secret_non_empty, build_options, choose_device, config_path,
-    external_config, local_config, none_config, parse_hf_metadata, write_config, Phase6Report,
-    Provenance, EMBEDDER_PATHS,
+    ask_non_empty, ask_secret_non_empty, choose_device, config_path, external_config, local_config,
+    none_config, select_embedder, write_config, Phase6Report, Provenance,
 };
 use super::flow_contract::spawn_refresh_with_cancel;
 use super::installer::{set_user_private, RUNTIME_DIR};
 use super::phase7::index_meta_path;
 use super::phase8::RagHealth;
 use super::rollback::restore_or_remove;
-use super::text::{
-    config_value, is_plausible_hf_id, json_escape, json_string, json_u32, or_fallback,
-};
+use super::text::{config_value, json_escape, json_string, json_u32, or_fallback, provider_of};
 
 /// Header lines of the swap-written `[embedding]` configs (D8.4): identical
 /// shape to the F6 ones via the shared builders — the bytes stay the ones
@@ -112,7 +107,7 @@ struct Snapshot {
 
 /// Current embedder + index facts for step 1 (all `None`/zero when absent).
 struct CurrentState {
-    provider: Option<String>,
+    provider: Option<Provider>,
     model: Option<String>,
     /// `[embedding].device` vivo: preselección de la re-entrada (ADR-015 (c)).
     device: Option<String>,
@@ -124,11 +119,11 @@ struct CurrentState {
 
 impl CurrentState {
     fn describe(&self) -> String {
-        let (state, mode): (String, String) = match self.provider.as_deref() {
-            Some("local") => ("ok".to_string(), "local".to_string()),
+        let (state, mode): (String, String) = match self.provider {
+            Some(Provider::Local) => ("ok".to_string(), "local".to_string()),
             // Contrato real de phase8 (§rag_status): el provider interno es
             // `litellm`, el modo público es `api`.
-            Some("litellm") => ("ok".to_string(), "api".to_string()),
+            Some(Provider::Api) => ("ok".to_string(), "api".to_string()),
             _ => ("degraded".to_string(), "none".to_string()),
         };
         format!(
@@ -258,7 +253,7 @@ fn swap_from_pick(
                 picked.model.as_deref(),
                 opts.keep_previous,
             );
-            let health = if picked.provider == "none" {
+            let health = if picked.provider == Provider::None.as_str() {
                 RagHealth::Degraded
             } else {
                 RagHealth::Ok
@@ -295,7 +290,7 @@ fn confirm_or_abort(ui: &dyn Ui, confirm: bool) -> Result<(), WizardError> {
 
 /// R-offline-1 (T13): solo modelos locales (la ruta 5 no descarga).
 fn probe_local_model(http: &dyn HttpClient, picked: &Phase6Report) -> Result<(), WizardError> {
-    if picked.provider == "local" {
+    if picked.provider == Provider::Local.as_str() {
         if let Some(model) = picked.model.as_deref() {
             // Solo `local` llega aquí: `model\0key` solo lo empaqueta el externo.
             let name = model;
@@ -325,7 +320,7 @@ fn current_state(vault: &Path) -> CurrentState {
     let raw_meta = std::fs::read_to_string(index_meta_path(vault)).unwrap_or_default();
     let (db_file_count, db_bytes) = db_usage(vault);
     CurrentState {
-        provider: config_value(&raw_config, "provider"),
+        provider: provider_of(&raw_config),
         model: config_value(&raw_config, "model").or_else(|| json_string(&raw_meta, "model")),
         device: config_value(&raw_config, "device"),
         dims: json_u32(&raw_meta, "dims"),
@@ -363,7 +358,7 @@ fn warning(picked: &Phase6Report, current: &CurrentState) -> String {
     // El externo empaqueta `model\0api_key`: la forma empaquetada no se
     // paneliza nunca (la clave solo vive en la config gitignored).
     let name = picked.model.as_deref().unwrap_or("(sin modelo)");
-    let name = name.split_once('\u{0}').map_or(name, |(model, _)| model);
+    let (name, _) = unpack_external(name);
     format!(
         "El swap a {} exige un re-index COMPLETO (LanceDB no mezcla dimensiones).\n\
          Tiempo estimado: ≈{} s (ficheros en db/: {}, {} bytes).\n\
@@ -384,18 +379,9 @@ fn pick_embedder(
     deps: &SwapDeps<'_>,
     existing_device: Option<&str>,
 ) -> Result<(Phase6Report, Option<String>), WizardError> {
+    let (choice, facts) = select_embedder(deps.ui, deps.host)?;
     let presets = parse_presets().map_err(|_| WizardError::Internal)?;
     let (first, second) = catalog_rows(&presets).ok_or(WizardError::Internal)?;
-    // L5-1: un snapshot de facts por corrida — el menú deja de re-probar
-    // RAM/GPU por fila.
-    let facts = deps.host.snapshot();
-    let options = build_options(first, second, &facts);
-    let shown: Vec<&str> = options.iter().map(String::as_str).collect();
-    let index = deps.ui.select("Embedding provider", &shown, NO_DEFAULT)?;
-    let choice = EMBEDDER_PATHS
-        .get(index)
-        .copied()
-        .ok_or(WizardError::UserAborted)?;
     // shortcut: single-shot menu (no T11 retry loop) — an invalid free id
     // fails the swap with zero state instead of re-asking.
     match choice {
@@ -422,7 +408,7 @@ fn pending_local(
 ) -> Result<Phase6Report, WizardError> {
     let device = choose_device(deps.ui, facts, existing_device.unwrap_or(&preset.device))?;
     Ok(Phase6Report {
-        provider: "local".to_string(),
+        provider: Provider::Local.as_str().to_string(),
         model: Some(preset.hf_id.clone()),
         revision: Some(preset.revision.clone()),
         device: Some(device),
@@ -436,80 +422,25 @@ fn pending_free_id(
     facts: &HostFacts,
     existing_device: Option<&str>,
 ) -> Result<(Phase6Report, Option<String>), WizardError> {
-    let id = ask_non_empty(
-        deps.ui,
-        "HuggingFace model id (recommended: ibm-granite/granite-embedding-311m-multilingual-r2)",
-    )?;
-    if !is_plausible_hf_id(&id) {
-        deps.ui.panel(
-            "E_MODEL_INVALID",
-            "Ese ID no es plausible como modelo de HuggingFace; el swap se aborta sin escribir nada.",
-        );
-        return Err(WizardError::ModelInvalid);
-    }
-    let estimate = match deps.http.get(&format!("{HF_API_BASE}{id}")) {
-        Ok(body) => Some(parse_hf_metadata(&body)),
-        Err(_) => {
+    let free = probe_free_id(deps.ui, deps.http, facts, existing_device).inspect_err(|err| {
+        if *err == WizardError::ModelInvalid {
             deps.ui.panel(
-                "Sin estimación",
-                "La API de HF no responde (sin red): se intenta la descarga directa.",
+                "E_MODEL_INVALID",
+                "El ID se rechazó; el swap se aborta sin escribir nada.",
             );
-            None
         }
-    };
-    // La revisión pineada es el `sha` del repo (D59): el gate materializa ese
-    // snapshot y la config lo registra. Sin API queda `None` (default del flow).
-    let revision = estimate.as_ref().and_then(|estimate| estimate.sha.clone());
-    // Simetría con F6: un sha que no sea commit de 40 hex no puede escribir
-    // config aunque algún día este borde corra sin gate (ADR-020 §4.5).
-    if revision
-        .as_deref()
-        .is_some_and(|revision| !is_sha40_revision(revision))
-    {
-        return Err(WizardError::ModelInvalid);
-    }
-    // Misma lectura que el menú F6: la decisión vive en `HfEstimate`
-    // (`embedding_tag`/`gated`), con HF real (`"gated":"auto"`) el swap ya
-    // ofrece el token — el viejo `contains("\"gated\":true")` no lo veía.
-    if estimate
-        .as_ref()
-        .is_some_and(|estimate| estimate.embedding_tag == Some(false))
-    {
-        deps.ui.panel(
-            "E_MODEL_INVALID",
-            "Ese ID no es un modelo de embeddings; el swap se aborta sin escribir nada.",
-        );
-        return Err(WizardError::ModelInvalid);
-    }
-    // El device se pregunta tras validar el id (H9) y antes de descargar.
-    let device = choose_device(deps.ui, facts, existing_device.unwrap_or("cpu"))?;
-    let report_for = |model: String, revision: Option<String>| Phase6Report {
-        provider: "local".to_string(),
-        model: Some(model),
-        revision,
-        device: Some(device.clone()),
-        dims: None,
-        rss_peak_bytes: None,
-    };
-    if let Some(estimate) = &estimate {
-        if estimate.gated {
-            deps.ui.panel(
-                "Modelo gated",
-                "La API marca este repo como gated: la descarga pedirá HF_TOKEN.",
-            );
-            // shortcut: the token travels only in the gate child env (never
-            // in a panel, log or file — same redaction rule as T11g).
-            let raw = deps
-                .ui
-                .input_secret("HF_TOKEN (opcional, solo para esta descarga)")?;
-            let token = raw.trim().to_string();
-            if token.is_empty() {
-                return Ok((report_for(id, revision), None));
-            }
-            return Ok((report_for(id, revision), Some(token)));
-        }
-    }
-    Ok((report_for(id, revision), None))
+    })?;
+    Ok((
+        Phase6Report {
+            provider: Provider::Local.as_str().to_string(),
+            model: Some(free.id),
+            revision: free.revision,
+            device: Some(free.device),
+            dims: None,
+            rss_peak_bytes: None,
+        },
+        free.token,
+    ))
 }
 
 fn pending_external(deps: &SwapDeps<'_>) -> Result<Phase6Report, WizardError> {
@@ -523,7 +454,7 @@ fn pending_external(deps: &SwapDeps<'_>) -> Result<Phase6Report, WizardError> {
     // path 4).
     let api_key = ask_secret_non_empty(deps.ui, "API key (solo se guarda en config gitignored)")?;
     Ok(Phase6Report {
-        provider: "litellm".to_string(),
+        provider: Provider::Api.as_str().to_string(),
         model: Some(format!("{model}\u{0}{api_key}")),
         revision: None,
         device: None,
@@ -539,6 +470,16 @@ fn abort_swap(vault: &Path, before: &Snapshot) {
     cleanup_staged(vault);
 }
 
+/// Lectura única del par que empaqueta el externo (`model\0api_key`): la
+/// clave viaja solo en memoria hasta la config gitignored. Sin separador no
+/// hay clave (el caller decide si eso es un rechazo tipado).
+fn unpack_external(packed: &str) -> (&str, Option<&str>) {
+    match packed.split_once('\u{0}') {
+        Some((model, key)) => (model, Some(key)),
+        None => (packed, None),
+    }
+}
+
 /// Pick ya validado: el modelo vivo (nunca vacío) y, para `litellm`, la clave
 /// que viajaba empaquetada como `model\0api_key`.
 struct Unpacked<'a> {
@@ -551,14 +492,13 @@ struct Unpacked<'a> {
 /// provider con modelo faltante/vacío (o un `litellm` sin el par `\0`) es
 /// `ModelInvalid` — el mismo tipado del pre-filtro HF, nunca `model = ""`.
 fn unpack_model(picked: &Phase6Report) -> Result<Option<Unpacked<'_>>, WizardError> {
-    if picked.provider == "none" {
+    if picked.provider == Provider::None.as_str() {
         return Ok(None);
     }
     let packed = picked.model.as_deref().ok_or(WizardError::ModelInvalid)?;
-    if picked.provider == "litellm" {
-        let (model, key) = packed
-            .split_once('\u{0}')
-            .ok_or(WizardError::ModelInvalid)?;
+    if picked.provider == Provider::Api.as_str() {
+        let (model, key) = unpack_external(packed);
+        let key = key.ok_or(WizardError::ModelInvalid)?;
         if model.is_empty() || key.is_empty() {
             return Err(WizardError::ModelInvalid);
         }
@@ -586,7 +526,7 @@ fn picked_config_body(
     let Some(packed) = packed else {
         return none_config(SWAP_NONE_HEADER);
     };
-    if picked.provider == "litellm" {
+    if picked.provider == Provider::Api.as_str() {
         external_config(SWAP_EXTERNAL_HEADER, packed.model, packed.key)
     } else {
         local_config(
@@ -630,10 +570,6 @@ fn success_panel(partial: &PartialReport, keep_previous: bool) -> String {
     )
 }
 
-fn measured_mb(bytes: u64) -> u64 {
-    (bytes as f64 / BYTES_PER_MB) as u64
-}
-
 /// (4a) materializa con el gate, (4b) escribe la config y (4c) re-indexa.
 /// `packed` llega ya validado por [`unpack_model`]: la config viva nunca
 /// nombra un modelo ausente, y nunca se escribe antes de que el gate lo
@@ -659,27 +595,20 @@ fn materialize_configure_and_reindex(
     };
     // (4a) Materializar PRIMERO: el gate descarga y mide (dims/RSS) antes de
     // que ninguna config viva nombre el modelo.
-    let (dims, rss) = if picked.provider == "local" {
-        let gate = run_gate_cancellable(
+    let (dims, rss) = if picked.provider == Provider::Local.as_str() {
+        let gate = gate_and_report(
             deps.ui,
             deps.proc,
             vault,
-            packed.model,
-            picked.revision.as_deref(),
-            token,
+            GateRequest {
+                model_id: packed.model,
+                revision: picked.revision.as_deref(),
+                token,
+                verify: false,
+            },
             &deps.cancel,
             deps.non_interactive,
         )?;
-        deps.ui.panel(
-            "Embedding OK",
-            &format!(
-                "modelo {} · dims {} · RSS pico {}MB ({})",
-                gate.model,
-                gate.dims,
-                measured_mb(gate.rss_peak_bytes),
-                Provenance::Measured.label()
-            ),
-        );
         (Some(gate.dims), Some(gate.rss_peak_bytes))
     } else {
         (None, None)
@@ -688,7 +617,7 @@ fn materialize_configure_and_reindex(
     // que la lee para embeber con el modelo nuevo. La concesión interactiva de
     // `trust_remote_code` se consume solo en la rama local.
     let mut body = picked_config_body(picked, Some(&packed), current.device.as_deref());
-    if picked.provider == "local" && take_remote_code_consent() {
+    if picked.provider == Provider::Local.as_str() && take_remote_code_consent() {
         body = with_trust_remote_code(&body);
     }
     write_config(vault, &body)?;
@@ -719,7 +648,7 @@ fn materialize_configure_and_reindex(
 /// el caller clama el abortSwap (config al snapshot, temps fuera).
 fn commit_meta(vault: &Path, picked: &Phase6Report) -> Result<(), WizardError> {
     // shortcut: every fs failure maps to `PermissionDenied` (T7 convention).
-    if picked.provider != "none" {
+    if picked.provider != Provider::None.as_str() {
         let meta_live = index_meta_path(vault);
         let staged_meta = vault.join(RUNTIME_DIR).join("db").join(META_SWAP_SUFFIX);
         std::fs::rename(&staged_meta, &meta_live).map_err(map_fs_err)?;
@@ -856,7 +785,7 @@ mod tests {
     #[test]
     fn warning_names_the_model_and_the_estimate_without_the_api_key() {
         let picked = Phase6Report {
-            provider: "litellm".to_string(),
+            provider: Provider::Api.as_str().to_string(),
             model: Some("openai/text-embedding-3-small\u{0}sk-SECRETO".to_string()),
             revision: None,
             device: None,
@@ -864,7 +793,7 @@ mod tests {
             rss_peak_bytes: None,
         };
         let current = CurrentState {
-            provider: Some("local".to_string()),
+            provider: Some(Provider::Local),
             model: Some("viejo".to_string()),
             device: None,
             dims: Some(384),
@@ -888,7 +817,7 @@ mod tests {
 
     fn picked_local() -> Phase6Report {
         Phase6Report {
-            provider: "local".to_string(),
+            provider: Provider::Local.as_str().to_string(),
             model: Some("BAAI/bge-m3".to_string()),
             revision: Some("5617a9f61b028005a4858fdac845db406aefb181".to_string()),
             device: Some("cpu".to_string()),

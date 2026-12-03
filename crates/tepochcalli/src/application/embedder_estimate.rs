@@ -4,8 +4,12 @@
 //! la cifra y el gate sigue siendo la verdad de campo. Una API caída degrada a
 //! «sin dato», jamás a un fallo de instalación.
 
+use crate::domain::{is_sha40_revision, WizardError};
+use crate::ports::{HostFacts, HttpClient, Ui};
+
 use super::embedder_menu::Provenance;
-use super::text::{json_raw, json_string};
+use super::embedder_options::{ask_non_empty, choose_device};
+use super::text::{is_plausible_hf_id, json_raw, json_string};
 
 /// HF API base for pre-download estimates (D8.1).
 pub(super) const HF_API_BASE: &str = "https://huggingface.co/api/models/";
@@ -13,6 +17,12 @@ pub(super) const HF_API_BASE: &str = "https://huggingface.co/api/models/";
 const BYTES_PER_PARAM: f64 = 4.0;
 const RESIDENT_OVERHEAD: f64 = 1.3;
 pub(super) const BYTES_PER_MB: f64 = 1_000_000.0;
+
+/// Bytes → MB enteros (truncado). Una sola fórmula para todos los paneles:
+/// F6, id libre y swap muestran la MISMA cifra para el mismo RSS medido.
+pub(super) fn measured_mb(bytes: u64) -> u64 {
+    (bytes as f64 / BYTES_PER_MB) as u64
+}
 /// Tags that mark an HF repo as an embedding model (D8.1 pre-filter).
 const EMBEDDING_TAGS: &[&str] = &[
     "sentence-similarity",
@@ -117,6 +127,97 @@ pub(super) fn estimate_row(estimate: &HfEstimate) -> String {
         .map(|mb| format!("{mb}MB"))
         .unwrap_or_else(|| "sin dato".to_string());
     format!("💾 {disk} ({provenance}) · 🧠 {ram} ({provenance}) · 🎮 sin dato")
+}
+
+/// Datos que establece un id libre antes del gate (ADR-020 §4.4-4.5): modelo,
+/// revisión pineada, token de una descarga `gated` (solo al env del hijo) y
+/// dispositivo elegido. El gate y su consentimiento quedan en el caller.
+pub(super) struct FreeId {
+    pub(super) id: String,
+    pub(super) revision: Option<String>,
+    pub(super) token: Option<String>,
+    pub(super) device: String,
+}
+
+/// Única implementación de la política del id libre, compartida por F6 y el
+/// swap: plausible → estimación HF → pin SHA-40 → rechazo no-embeddings →
+/// panel `gated`/token → device. Un `ModelInvalid` vuelve sin tocar disco; el
+/// caller decide si añade su panel de re-entrada.
+pub(super) fn probe_free_id(
+    ui: &dyn Ui,
+    http: &dyn HttpClient,
+    facts: &HostFacts,
+    existing_device: Option<&str>,
+) -> Result<FreeId, WizardError> {
+    let id = ask_non_empty(
+        ui,
+        "HuggingFace model id (recommended: ibm-granite/granite-embedding-311m-multilingual-r2)",
+    )?;
+    if !is_plausible_hf_id(&id) {
+        // El motivo lo declara quien lo diagnostica; el caller solo declara la
+        // consecuencia (una causa por panel, sin generalizar a «no embeddings»).
+        ui.panel(
+            "ID no plausible",
+            "Un id de HF tiene la forma org/modelo, sin URL ni espacios.",
+        );
+        return Err(WizardError::ModelInvalid);
+    }
+    let estimate = match http.get(&format!("{HF_API_BASE}{id}")) {
+        Ok(body) => Some(parse_hf_metadata(&body)),
+        Err(_) => {
+            ui.panel(
+                "Sin estimación",
+                "La API de HF no responde (sin red): se intenta la descarga directa.",
+            );
+            None
+        }
+    };
+    // La revisión pineada es el `sha` del repo (provenance del snapshot); sin
+    // API es `None` y el CLI hereda el default del vault (como el read path).
+    let revision = estimate.as_ref().and_then(|estimate| estimate.sha.clone());
+    // Guarda antes del gate (primer connect de descarga): un sha que no sea
+    // commit de 40 hex vuelve sin spawn (ADR-020 §4.5).
+    if revision
+        .as_deref()
+        .is_some_and(|revision| !is_sha40_revision(revision))
+    {
+        ui.panel(
+            "Revisión no pineable",
+            "La API de HF no devolvió un SHA de 40 hex: se rechaza antes de conectar (ADR-020 §4.5).",
+        );
+        return Err(WizardError::ModelInvalid);
+    }
+    let mut token: Option<String> = None;
+    if let Some(estimate) = &estimate {
+        if estimate.embedding_tag == Some(false) {
+            ui.panel(
+                "No es un modelo de embeddings",
+                "Las etiquetas de HF no declaran un modelo de embeddings (ADR-020 §4.4).",
+            );
+            return Err(WizardError::ModelInvalid);
+        }
+        let row = estimate_row(estimate);
+        ui.panel("Estimación HuggingFace", &row);
+        if estimate.gated {
+            ui.panel(
+                "Modelo gated",
+                "La API marca este repo como gated: la descarga pedirá HF_TOKEN.",
+            );
+            let raw = ui.input_secret("HF_TOKEN (opcional, solo para esta descarga)")?;
+            let value = raw.trim().to_string();
+            token = if value.is_empty() { None } else { Some(value) };
+        }
+    }
+    // El dispositivo se pregunta tras validar el id y antes de descargar: un
+    // `cuda` elegido en un host sin GPU falla al cargar el modelo, no al
+    // configurar (D8.3).
+    let device = choose_device(ui, facts, existing_device.unwrap_or("cpu"))?;
+    Ok(FreeId {
+        id,
+        revision,
+        token,
+        device,
+    })
 }
 
 #[cfg(test)]

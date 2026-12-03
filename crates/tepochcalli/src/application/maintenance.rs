@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::domain::{CancelToken, WizardError};
+use crate::domain::{CancelToken, Provider, WizardError};
 use crate::ports::{advance_active_stage, CommandRunner, ProgressSpec, Ui};
 
 use super::embedder_gate::run_gate;
@@ -23,7 +23,9 @@ use super::phase7::{index_meta_path, write_index_meta};
 use super::phase8::OPENCODE_JSON;
 #[cfg(unix)]
 use super::removal::remove_scope;
-use super::text::{config_value, json_string, json_u32, or_fallback, provider_is_none};
+use super::text::{
+    config_value, json_string, json_u32, or_fallback, provider_is_none, provider_of,
+};
 
 /// What the confirmed rebuild established: the counts plus the embedder the
 /// fresh sidecar now describes.
@@ -95,11 +97,12 @@ pub fn run_reindex(
     vault: &Path,
 ) -> Result<ReindexReport, WizardError> {
     let raw_config = std::fs::read_to_string(config_path(vault)).unwrap_or_default();
-    let (provider, model) = match (
+    let configured = provider_of(&raw_config);
+    let model = match (
         config_value(&raw_config, "provider"),
         config_value(&raw_config, "model"),
     ) {
-        (Some(provider), Some(model)) if provider != "none" => (provider, model),
+        (Some(_), Some(model)) if configured != Some(Provider::None) => model,
         _ => {
             if provider_is_none(&raw_config) {
                 ui.panel(
@@ -148,7 +151,9 @@ pub fn run_reindex(
         json_u32(&raw_meta, "dims"),
     ) {
         (true, Some(dims)) => Some(dims),
-        _ if provider == "local" => Some(run_gate(proc, vault, &model, None, None, None)?.dims),
+        _ if configured == Some(Provider::Local) => {
+            Some(run_gate(proc, vault, &model, None, None, None)?.dims)
+        }
         _ => None,
     };
     let refreshed = run_refresh(proc, vault)?;

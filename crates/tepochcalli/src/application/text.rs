@@ -8,6 +8,8 @@
 //! dependency in the spawn path — and every reader/escaper here is covered
 //! by the round-trip tests below (`reader ↔ writer`, pinned in dd12cef).
 
+use crate::domain::Provider;
+
 /// Minimal `key = "value"` reader for the wizard-written config (same shape
 /// as the F6 writer — never hand-edited TOML). Undoes [`toml_escape`]'s
 /// escaping (`\"` first, then `\\`) so a model id reads back byte-identical,
@@ -95,7 +97,15 @@ pub(crate) fn json_escape(raw: &str) -> String {
 /// F7), el branch del panel de `reindex` y `read_completed_report` (vuelve a
 /// armar el reporte de salida 5 desde la config escrita).
 pub(crate) fn provider_is_none(body: &str) -> bool {
-    config_value(body, "provider").as_deref() == Some("none")
+    provider_of(body) == Some(Provider::None)
+}
+
+/// `provider` de la config cuando es uno de los bytes canónicos (ADR-021); un
+/// valor desconocido queda `None` y el caller conserva su comportamiento.
+pub(crate) fn provider_of(body: &str) -> Option<Provider> {
+    config_value(body, "provider")
+        .as_deref()
+        .and_then(|value| Provider::try_from(value).ok())
 }
 
 /// `true` cuando `raw` es plausible como id de modelo de HuggingFace

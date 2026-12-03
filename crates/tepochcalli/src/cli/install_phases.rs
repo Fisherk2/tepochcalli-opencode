@@ -18,7 +18,7 @@ use tepochcalli::application::{
     is_phase_done, mark_phase_done, read_completed_report, run_phase3, run_phase4, run_phase5,
     run_phase7, run_phase8, Phase6Deps, Phase7Report,
 };
-use tepochcalli::domain::{CancelToken, Phase, VaultPath, WizardError};
+use tepochcalli::domain::{CancelToken, Phase, Provider, VaultPath, WizardError};
 use tepochcalli::ports::{
     advance_active_stage, set_active_progress, CommandOutput, CommandRunner, HttpClient,
     ProgressSpec, Ui,
@@ -542,7 +542,7 @@ fn run_phases_stages(
     // Checklist degraded (4c-6): una salida 5 deja el RAG sin índice —
     // las órdenes exactas de re-entrada van en stdout (no se pierden entre
     // el ruido de stderr del install).
-    if picked.provider == "none" {
+    if picked.provider == Provider::None.as_str() {
         let _ = writeln!(
             stdout,
             "\n== RAG degradado: sin embedder (ruta 5) ==\n\

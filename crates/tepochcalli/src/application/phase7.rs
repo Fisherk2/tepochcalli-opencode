@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::domain::WizardError;
+use crate::domain::{Provider, WizardError};
 use crate::ports::CommandRunner;
 
 use super::embedder_menu::Phase6Report;
@@ -53,7 +53,7 @@ pub fn run_phase7(
     phase6: &Phase6Report,
 ) -> Result<Phase7Report, WizardError> {
     // Path 5 short-circuits before any spawn: degraded install, no index.
-    if phase6.provider == "none" {
+    if phase6.provider == Provider::None.as_str() {
         return Ok(Phase7Report {
             scanned: 0,
             indexed: 0,

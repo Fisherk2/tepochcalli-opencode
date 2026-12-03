@@ -6,11 +6,11 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::domain::{is_sha40_revision, WizardError};
+use crate::domain::{is_sha40_revision, Provider, WizardError};
 
 use super::embedder_menu::Phase6Report;
 use super::installer::{set_user_private, RUNTIME_DIR};
-use super::text::{config_value, provider_is_none, toml_escape};
+use super::text::{config_value, provider_is_none, provider_of, toml_escape};
 
 /// Config file name at the root of `.tepochcalli/` (gitignored by file, never
 /// committed — ADR-021). Written via temp + rename (never half-written).
@@ -37,7 +37,8 @@ pub(super) fn local_config(
     device: &str,
 ) -> String {
     let mut body = format!(
-        "# {header}\n[embedding]\nprovider = \"local\"\nmodel = \"{}\"\n",
+        "# {header}\n[embedding]\nprovider = \"{}\"\nmodel = \"{}\"\n",
+        Provider::Local.as_str(),
         toml_escape(model)
     );
     if let Some(sha) = revision {
@@ -51,9 +52,10 @@ pub(super) fn external_config(header: &str, model: &str, api_key: &str) -> Strin
     format!(
         "# {header}\n\
          [embedding]\n\
-         provider = \"litellm\"\n\
+         provider = \"{}\"\n\
          model = \"{}\"\n\
          api_key = \"{}\"\n",
+        Provider::Api.as_str(),
         toml_escape(model),
         toml_escape(api_key)
     )
@@ -63,7 +65,8 @@ pub(super) fn none_config(header: &str) -> String {
     format!(
         "# {header}\n\
          [embedding]\n\
-         provider = \"none\"\n"
+         provider = \"{}\"\n",
+        Provider::None.as_str()
     )
 }
 
@@ -113,7 +116,7 @@ pub fn config_path(vault: &Path) -> PathBuf {
 #[must_use]
 pub fn litellm_config_present(vault: &Path) -> bool {
     std::fs::read_to_string(config_path(vault))
-        .map(|body| config_value(&body, "provider").as_deref() == Some("litellm"))
+        .map(|body| provider_of(&body) == Some(Provider::Api))
         .unwrap_or(false)
 }
 

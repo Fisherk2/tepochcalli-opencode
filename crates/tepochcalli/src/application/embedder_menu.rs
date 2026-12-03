@@ -21,21 +21,19 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use crate::config::{catalog_rows, parse_presets, Preset};
-use crate::domain::{is_sha40_revision, CancelToken, EmbedderChoice, WizardError};
+use crate::domain::{CancelToken, EmbedderChoice, Provider, WizardError};
 use crate::ports::{CommandRunner, HostFacts, HostProbe, HttpClient, Ui, NO_DEFAULT};
 
 use super::embedder_config::{
     with_trust_remote_code, F6_EXTERNAL_HEADER, F6_LOCAL_HEADER, F6_NONE_HEADER,
 };
-use super::embedder_estimate::{estimate_row, BYTES_PER_MB, HF_API_BASE};
-use super::embedder_gate::{run_gate_cancellable, take_remote_code_consent, verify_materialized};
-use super::text::is_plausible_hf_id;
+use super::embedder_estimate::probe_free_id;
+use super::embedder_gate::{gate_and_report, take_remote_code_consent, GateRequest};
 
 pub use super::embedder_config::{
     compensate_phase6, config_path, litellm_config_present, read_completed_report,
 };
 pub(super) use super::embedder_config::{external_config, local_config, none_config, write_config};
-pub(super) use super::embedder_estimate::parse_hf_metadata;
 pub(super) use super::embedder_options::{
     ask_non_empty, ask_secret_non_empty, build_options, choose_device,
 };
@@ -122,8 +120,9 @@ pub struct Phase6Report {
 
 /// La elección del embedder, separada del gate: se pregunta al arrancar el
 /// install (antes de F3) bajo la barra única de `run_stages`, y F6 la reutiliza
-/// cuando el venv ya existe. Un probe de host por corrida (L5-1).
-fn select_embedder(
+/// cuando el venv ya existe. Un probe de host por corrida (L5-1). El swap
+/// también la reutiliza (`super::swap`).
+pub(super) fn select_embedder(
     ui: &dyn Ui,
     host: &dyn HostProbe,
 ) -> Result<(EmbedderChoice, HostFacts), WizardError> {
@@ -189,7 +188,7 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
                 Err(WizardError::ModelInvalid) if !deps.non_interactive => {
                     deps.ui.panel(
                         "E_MODEL_INVALID",
-                        "Ese ID no es un modelo de embeddings; vuelve al menú sin escribir config. \
+                        "El ID se rechazó; vuelve al menú sin escribir config. \
                          Re-entrada: `tepochcalli config embedder`.",
                     );
                     continue;
@@ -229,30 +228,22 @@ fn finish_local(
 ) -> Result<Phase6Report, WizardError> {
     let revision = Some(preset.revision.as_str());
     let device = choose_device(deps.ui, facts, &preset.device)?;
-    let gate = run_gate_cancellable(
+    let gate = gate_and_report(
         deps.ui,
         deps.proc,
         vault,
-        &preset.hf_id,
-        revision,
-        None,
+        GateRequest {
+            model_id: &preset.hf_id,
+            revision,
+            token: None,
+            verify: true,
+        },
         &deps.cancel,
         deps.non_interactive,
     )?;
-    verify_materialized(vault, &preset.hf_id, revision)?;
-    deps.ui.panel(
-        "Embedding OK",
-        &format!(
-            "modelo {} · dims {} · RSS pico {}MB ({})",
-            gate.model,
-            gate.dims,
-            gate.rss_peak_bytes / BYTES_PER_MB as u64,
-            Provenance::Measured.label()
-        ),
-    );
     write_local_config(vault, F6_LOCAL_HEADER, &preset.hf_id, revision, &device)?;
     Ok(Phase6Report {
-        provider: "local".to_string(),
+        provider: Provider::Local.as_str().to_string(),
         model: Some(preset.hf_id.clone()),
         revision: Some(preset.revision.clone()),
         device: Some(device),
@@ -266,83 +257,32 @@ fn finish_free_id(
     vault: &Path,
     facts: &HostFacts,
 ) -> Result<Phase6Report, WizardError> {
-    let id = ask_non_empty(
-        deps.ui,
-        "HuggingFace model id (recommended: ibm-granite/granite-embedding-311m-multilingual-r2)",
-    )?;
-    if !is_plausible_hf_id(&id) {
-        return Err(WizardError::ModelInvalid);
-    }
-    let estimate = match deps.http.get(&format!("{HF_API_BASE}{id}")) {
-        Ok(body) => Some(parse_hf_metadata(&body)),
-        Err(_) => None,
-    };
-    // La revisión pineada es el `sha` del repo (provenance del snapshot); sin
-    // API es `None` y el CLI hereda el default del vault (como el read path).
-    let revision = estimate.as_ref().and_then(|estimate| estimate.sha.clone());
-    // Guarda antes del gate (primer connect de descarga): un sha que no sea
-    // commit de 40 hex vuelve al menú sin spawn (ADR-020 §4.5).
-    if revision
-        .as_deref()
-        .is_some_and(|revision| !is_sha40_revision(revision))
-    {
-        return Err(WizardError::ModelInvalid);
-    }
-    let mut token: Option<String> = None;
-    if let Some(estimate) = &estimate {
-        if estimate.embedding_tag == Some(false) {
-            return Err(WizardError::ModelInvalid);
-        }
-        let row = estimate_row(estimate);
-        deps.ui.panel("Estimación HuggingFace", &row);
-        if estimate.gated {
-            deps.ui.panel(
-                "Modelo gated",
-                "La API marca este repo como gated: la descarga pedirá HF_TOKEN.",
-            );
-            let raw = deps
-                .ui
-                .input_secret("HF_TOKEN (opcional, solo para esta descarga)")?;
-            let value = raw.trim().to_string();
-            token = if value.is_empty() { None } else { Some(value) };
-        }
-    } else {
-        deps.ui.panel(
-            "Sin estimación",
-            "La API de HF no responde (sin red): se intenta la descarga directa.",
-        );
-    }
-    // El dispositivo se pregunta tras validar el id y antes de descargar: un
-    // `cuda` elegido en un host sin GPU falla al cargar el modelo, no al
-    // configurar (D8.3).
-    let device = choose_device(deps.ui, facts, "cpu")?;
-    let gate = run_gate_cancellable(
+    let free = probe_free_id(deps.ui, deps.http, facts, None)?;
+    let gate = gate_and_report(
         deps.ui,
         deps.proc,
         vault,
-        &id,
-        revision.as_deref(),
-        token.as_deref(),
+        GateRequest {
+            model_id: &free.id,
+            revision: free.revision.as_deref(),
+            token: free.token.as_deref(),
+            verify: true,
+        },
         &deps.cancel,
         deps.non_interactive,
     )?;
-    verify_materialized(vault, &id, revision.as_deref())?;
-    deps.ui.panel(
-        "Embedding OK",
-        &format!(
-            "modelo {} · dims {} · RSS pico {}MB ({})",
-            gate.model,
-            gate.dims,
-            gate.rss_peak_bytes / BYTES_PER_MB as u64,
-            Provenance::Measured.label()
-        ),
-    );
-    write_local_config(vault, F6_LOCAL_HEADER, &id, revision.as_deref(), &device)?;
+    write_local_config(
+        vault,
+        F6_LOCAL_HEADER,
+        &free.id,
+        free.revision.as_deref(),
+        &free.device,
+    )?;
     Ok(Phase6Report {
-        provider: "local".to_string(),
-        model: Some(id),
-        revision,
-        device: Some(device),
+        provider: Provider::Local.as_str().to_string(),
+        model: Some(free.id),
+        revision: free.revision,
+        device: Some(free.device),
         dims: Some(gate.dims),
         rss_peak_bytes: Some(gate.rss_peak_bytes),
     })
@@ -362,7 +302,7 @@ fn finish_external(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, 
         &external_config(F6_EXTERNAL_HEADER, &model, &api_key),
     )?;
     Ok(Phase6Report {
-        provider: "litellm".to_string(),
+        provider: Provider::Api.as_str().to_string(),
         model: Some(model),
         revision: None,
         device: None,
@@ -382,7 +322,7 @@ impl Phase6Report {
     #[must_use]
     pub fn configure_later() -> Self {
         Self {
-            provider: "none".to_string(),
+            provider: Provider::None.as_str().to_string(),
             model: None,
             revision: None,
             device: None,

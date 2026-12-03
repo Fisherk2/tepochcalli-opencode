@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use crate::domain::{is_sha40_revision, CancelToken, WizardError};
 use crate::ports::{CommandRunner, Ui};
 
+use super::embedder_estimate::measured_mb;
+use super::embedder_menu::Provenance;
 use super::flow_cli::MODELS_DIR;
 use super::flow_contract::{
     parse_probe, spawn_gate, spawn_gate_with_trust, spawn_probe, stash_gate_cause, GateCause,
@@ -72,37 +74,37 @@ pub(super) fn run_gate_with_trust(
     parse_gate(&out.stdout)
 }
 
+/// Parámetros del gate que viajan juntos: id del modelo, revisión pineada
+/// (opcional), token de una descarga `gated` (solo al env del hijo) y si se
+/// exige snapshot materializado. Evita la firma de 8 argumentos y el error de
+/// intercambiar `model_id` por `revision`.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct GateRequest<'a> {
+    pub(super) model_id: &'a str,
+    pub(super) revision: Option<&'a str>,
+    pub(super) token: Option<&'a str>,
+    /// `true` en F6: un `ok` sin snapshot es `PhaseFailed` y NO se anuncia. El
+    /// swap re-indexa a continuación y no exige el snapshot del gate.
+    pub(super) verify: bool,
+}
+
 /// Gate cancelable (R-offline-2): la descarga corre bajo la pantalla de
 /// cancelación de la UI (Esc/Ctrl+C disparan el token); una cancelación purga
 /// los snapshots que dejó a medias y NADA MÁS. Un gate roto conserva el
 /// comportamiento actual (sin purga: puede no haber descargado nada).
 /// `non_interactive` llega explícitamente desde las flags del CLI: nunca se
 /// adivina del argv global ni del tipo de UI.
-// El octavo argumento es el flag explícito: lo pasamos para no cambiar la
-// firma pública de los callers que no tienen consentimiento que dar.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_gate_cancellable(
     ui: &dyn Ui,
     proc: &dyn CommandRunner,
     vault: &Path,
-    model_id: &str,
-    revision: Option<&str>,
-    token: Option<&str>,
+    request: GateRequest<'_>,
     cancel: &CancelToken,
     non_interactive: bool,
 ) -> Result<GateOk, WizardError> {
-    validate_revision(revision)?;
+    validate_revision(request.revision)?;
     set_remote_code_consent(false);
-    let trust_remote_code = consent_custom_code(
-        ui,
-        proc,
-        vault,
-        model_id,
-        revision,
-        token,
-        cancel,
-        non_interactive,
-    )?;
+    let trust_remote_code = consent_custom_code(ui, proc, vault, request, cancel, non_interactive)?;
     let before = models_snapshot(vault);
     let mut outcome: Option<Result<GateOk, WizardError>> = None;
     // La ruta es la misma que `flow_cli` pasa como `HF_HOME`: así el usuario
@@ -119,9 +121,9 @@ pub(super) fn run_gate_cancellable(
             outcome = Some(run_gate_with_trust(
                 proc,
                 vault,
-                model_id,
-                revision,
-                token,
+                request.model_id,
+                request.revision,
+                request.token,
                 Some(cancel),
                 trust_remote_code,
             ));
@@ -138,6 +140,34 @@ pub(super) fn run_gate_cancellable(
         Some(other) => other,
         None => Err(WizardError::Internal),
     }
+}
+
+/// Gate + verificación + panel «Embedding OK»: la misma lectura (dims y RSS
+/// medidos) para F6 (preset e id libre) y para el swap. La verificación va
+/// antes del panel: un `ok` sin snapshot no se anuncia.
+pub(super) fn gate_and_report(
+    ui: &dyn Ui,
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    request: GateRequest<'_>,
+    cancel: &CancelToken,
+    non_interactive: bool,
+) -> Result<GateOk, WizardError> {
+    let gate = run_gate_cancellable(ui, proc, vault, request, cancel, non_interactive)?;
+    if request.verify {
+        verify_materialized(vault, request.model_id, request.revision)?;
+    }
+    ui.panel(
+        "Embedding OK",
+        &format!(
+            "modelo {} · dims {} · RSS pico {}MB ({})",
+            gate.model,
+            gate.dims,
+            measured_mb(gate.rss_peak_bytes),
+            Provenance::Measured.label()
+        ),
+    );
+    Ok(gate)
 }
 
 thread_local! {
@@ -161,26 +191,21 @@ pub(super) fn take_remote_code_consent() -> bool {
 /// Guarda de `custom_code`/`auto_map` antes de cualquier descarga o import
 /// (ADR-020 §4.4: denegar por omisión). El probe es metadata-only, así que
 /// puede correrse antes de saber si el usuario confía en el repo.
-// Misma costura que el gate: los collaborators siguen explícitos para poder
-// sustituirlos por fakes en los tests sin leer globals.
-#[allow(clippy::too_many_arguments)]
 fn consent_custom_code(
     ui: &dyn Ui,
     proc: &dyn CommandRunner,
     vault: &Path,
-    model_id: &str,
-    revision: Option<&str>,
-    token: Option<&str>,
+    request: GateRequest<'_>,
     cancel: &CancelToken,
     non_interactive: bool,
 ) -> Result<bool, WizardError> {
     // shortcut: sin SHA de 40 hex no existe el contrato del probe (su argv lo
     // exige); sin veredicto no hay concesión que pedir ni constancia que
     // escribir. El gate sigue su camino previo hasta que haya SHA pineado.
-    let Some(sha) = revision else {
+    let Some(sha) = request.revision else {
         return Ok(false);
     };
-    let out = spawn_probe(proc, vault, model_id, sha, token, cancel)?;
+    let out = spawn_probe(proc, vault, request.model_id, sha, request.token, cancel)?;
     let probe = parse_probe(&out.stdout)?;
     if !probe.custom_code {
         return Ok(false);

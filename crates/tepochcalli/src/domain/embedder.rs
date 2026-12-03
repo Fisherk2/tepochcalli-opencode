@@ -7,6 +7,74 @@ pub fn is_sha40_revision(revision: &str) -> bool {
     revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// `[embedding].provider` (ADR-021): los bytes exactos del TOML, sin
+/// duplicar literales. `as_str` es la fuente única; un valor desconocido en
+/// una config ajena no se inventa (`TryFrom` falla y el caller conserva su
+/// fallback).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+    /// `provider = "local"` (snapshot HF materializado en el vault).
+    Local,
+    /// `provider = "litellm"` (API externa; el modo público es `api`).
+    Api,
+    /// `provider = "none"` (instalación degradada, ruta 5).
+    None,
+}
+
+impl Provider {
+    /// Bytes exactos escritos en `tepochcalli.toml` (ADR-021).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Api => "litellm",
+            Self::None => "none",
+        }
+    }
+}
+
+/// Un `provider` que no es ninguno de los tres bytes canónicos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownProvider;
+
+impl TryFrom<&str> for Provider {
+    type Error = UnknownProvider;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "local" => Ok(Self::Local),
+            "litellm" => Ok(Self::Api),
+            "none" => Ok(Self::None),
+            _ => Err(UnknownProvider),
+        }
+    }
+}
+
+impl std::str::FromStr for Provider {
+    type Err = UnknownProvider;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Provider;
+
+    /// ADR-021: estos son los bytes de `tepochcalli.toml`; no se renombran.
+    #[test]
+    fn provider_as_str_pins_the_toml_bytes() {
+        assert_eq!(Provider::Local.as_str(), "local");
+        assert_eq!(Provider::Api.as_str(), "litellm");
+        assert_eq!(Provider::None.as_str(), "none");
+        for provider in [Provider::Local, Provider::Api, Provider::None] {
+            assert_eq!(Provider::try_from(provider.as_str()), Ok(provider));
+        }
+        assert!(Provider::try_from("otro").is_err());
+    }
+}
+
 /// The 5 menu exits from ADR-007 §D7.1, in menu order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmbedderChoice {
