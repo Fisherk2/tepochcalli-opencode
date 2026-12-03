@@ -322,6 +322,50 @@ fn swap_live_files_untouched_while_replacement_runs() {
     );
 }
 
+/// P0-2: la config viva NUNCA nombra el modelo nuevo antes de que el gate lo
+/// materialice. Si el gate falla, la config queda byte-idéntica al snapshot y
+/// jamás contuvo el modelo nuevo (invariante observable, no orden de líneas).
+#[test]
+fn swap_gate_failure_never_names_the_new_model_in_the_live_config() {
+    let vault = installed_vault();
+    let before = snapshot(vault.path());
+    let ui = TapUi::new(vec![1, 0], vec![]);
+    let host = host_16gb();
+    // El gate falla: ningún refresh llega a correr. `CheckingProc` captura la
+    // config viva en el spawn del gate y exige que no nombre todavía el nuevo
+    // modelo.
+    let proc = CheckingProc::scripted([Err(WizardError::PhaseFailed)]);
+    proc.expect_live(
+        vault.path(),
+        NEW_MODEL,
+        &before.1,
+        &before.2,
+        &before.3,
+        &before.4,
+    );
+
+    let got = run_swap(
+        &deps(&ui, &host, &proc, &empty_http()),
+        vault.path(),
+        &confirmed(),
+    );
+    assert_eq!(
+        got.expect_err("un gate fallido no puede completar el swap"),
+        WizardError::PhaseFailed
+    );
+    // Doble pin: la captura del fake (gate ⇒ sin modelo nuevo) y el estado
+    // final byte-idéntico al snapshot previo.
+    assert!(
+        proc.configs_seen()
+            .iter()
+            .all(|config| !config.contains(NEW_MODEL)),
+        "P0-2: la config viva nunca nombra el modelo nuevo durante el gate, \
+         vistas: {:?}",
+        proc.configs_seen()
+    );
+    assert_zero_state(vault.path(), &before);
+}
+
 #[test]
 fn swap_gc_maps_org_qualified_id_to_slug_dirs() {
     // RED: el GC viejo sanitizaba `BAAI/bge-m3` a `BAAI_bge-m3` y nunca

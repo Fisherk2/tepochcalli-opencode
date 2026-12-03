@@ -9,8 +9,8 @@
 //! model cache unless `--keep-previous`.
 //!
 //! Single-responsibility orchestrator over ports only — never `adapters/`.
-//! C1 (D7.3): la config ELEGIDA escribe VIVA (via tmp+rename) ANTES del
-//! gate/refresh — el refresh reconstruye ya con el nuevo embedder — y el
+//! (4) materializa el modelo con el gate, (4b) escribe la config viva DESPUÉS
+//! de materializarlo y ANTES del refresh (que la lee para embeber), y el
 //! commit final conmuta SOLO el index-meta. El índice (los ficheros de db/)
 //! no se toca antes del commit, así cualquier fallo se arrolla con el
 //! snapshot byte-identical (rollback + temps fuera, cero estado).
@@ -149,6 +149,28 @@ pub fn run_swap(
     vault: &Path,
     opts: &SwapOptions,
 ) -> Result<SwapReport, WizardError> {
+    run_swap_inner(deps, vault, opts, None)
+}
+
+/// Seam de test (no lo usa el CLI): ejecuta los pasos posteriores a la
+/// elección con un pick ya construido, bajo el mismo snapshot y rollback.
+/// Permite fijar la guarda P0-1 con un pick que el menú no puede producir.
+#[doc(hidden)]
+pub fn run_swap_with_pick(
+    deps: &SwapDeps<'_>,
+    vault: &Path,
+    opts: &SwapOptions,
+    picked: Phase6Report,
+) -> Result<SwapReport, WizardError> {
+    run_swap_inner(deps, vault, opts, Some(picked))
+}
+
+fn run_swap_inner(
+    deps: &SwapDeps<'_>,
+    vault: &Path,
+    opts: &SwapOptions,
+    preset: Option<Phase6Report>,
+) -> Result<SwapReport, WizardError> {
     let before = snapshot(vault);
     let current = current_state(vault);
     let spec = ProgressSpec {
@@ -158,7 +180,12 @@ pub fn run_swap(
     };
     let mut result = None;
     deps.ui.run_stages(&spec, &deps.cancel, &mut |progress| {
-        result = Some(swap_stages(deps, vault, opts, &before, &current, progress));
+        result = Some(match preset.clone() {
+            Some(picked) => {
+                swap_from_pick(deps, vault, opts, &before, &current, progress, picked, None)
+            }
+            None => swap_stages(deps, vault, opts, &before, &current, progress),
+        });
     });
     result.unwrap_or(Err(WizardError::Internal))
 }
@@ -181,25 +208,34 @@ fn swap_stages(
     // The optional HF token travels alongside (never in a panel or file).
     let (picked, token) = pick_embedder(deps, current.device.as_deref())?;
     progress.advance();
+    swap_from_pick(deps, vault, opts, before, current, progress, picked, token)
+}
+
+/// Pasos (3)-(6) sobre un pick ya elegido: advertencia + `--confirm`, sonda
+/// local, gate/re-index, commit atómico y GC.
+#[allow(clippy::too_many_arguments)]
+fn swap_from_pick(
+    deps: &SwapDeps<'_>,
+    vault: &Path,
+    opts: &SwapOptions,
+    before: &Snapshot,
+    current: &CurrentState,
+    progress: &Progress,
+    picked: Phase6Report,
+    token: Option<String>,
+) -> Result<SwapReport, WizardError> {
     // (3) Explicit full-reindex warning + estimate; `--confirm` is mandatory.
     deps.ui
         .panel("Advertencia de re-index", &warning(&picked, current));
     confirm_or_abort(deps.ui, opts.confirm)?;
     progress.advance();
+    // P0-1: la guarda del modelo corre antes de cualquier sonda, proceso o
+    // escritura; un pick sin modelo aborta con `ModelInvalid` y cero estado.
+    let packed = unpack_model(&picked)?;
     // C1: sin red no se escribe ni la config elegida.
     probe_local_model(deps.http, &picked)?;
-    // C1 (D7.3): la config ELEGIDA queda VIVA (tmp+rename, mismo tramo del
-    // write_config de F6) ANTES del gate/refresh — el refresh reconstruye ya
-    // con el nuevo embedder. La guarda E1-S3: un fallo aquí comparte el mismo
-    // abort del resto de ramas (rollback a los bytes previos del snapshot).
-    if let Err(err) = write_config(
-        vault,
-        &picked_config_body(&picked, current.device.as_deref()),
-    ) {
-        abort_swap(vault, before);
-        return Err(err);
-    }
-    let outcome = download_gate_and_reindex(deps, vault, &picked, token.as_deref(), current);
+    let outcome =
+        materialize_configure_and_reindex(deps, vault, &picked, packed, token.as_deref(), current);
     match outcome {
         Err(err) => {
             abort_swap(vault, before);
@@ -503,27 +539,59 @@ fn abort_swap(vault: &Path, before: &Snapshot) {
     cleanup_staged(vault);
 }
 
-/// Config body for the pick. The external path carries `model\0api_key`
-/// internally so the key never crosses a panel; it is split here, at the
-/// only place that writes the file.
-///
-/// El device sale de la elección del pick; si no la trae (defensivo), del
-/// valor vivo del vault y, en último término, del default del flow — nunca
-/// se pisa un `cuda:0` escrito a mano (ADR-015 §4.4 (c)).
-fn picked_config_body(picked: &Phase6Report, existing_device: Option<&str>) -> String {
+/// Pick ya validado: el modelo vivo (nunca vacío) y, para `litellm`, la clave
+/// que viajaba empaquetada como `model\0api_key`.
+struct Unpacked<'a> {
+    model: &'a str,
+    key: &'a str,
+}
+
+/// Guarda P0-1: un provider con embedder nunca puede quedar sin modelo vivo.
+/// `Ok(None)` es la ruta 5 (`none`, sin modelo legítimo); cualquier otro
+/// provider con modelo faltante/vacío (o un `litellm` sin el par `\0`) es
+/// `ModelInvalid` — el mismo tipado del pre-filtro HF, nunca `model = ""`.
+fn unpack_model(picked: &Phase6Report) -> Result<Option<Unpacked<'_>>, WizardError> {
+    if picked.provider == "none" {
+        return Ok(None);
+    }
+    let packed = picked.model.as_deref().ok_or(WizardError::ModelInvalid)?;
     if picked.provider == "litellm" {
-        let (model, key) = picked
-            .model
-            .as_deref()
-            .and_then(|packed| packed.split_once('\u{0}'))
-            .unwrap_or(("", ""));
-        external_config(SWAP_EXTERNAL_HEADER, model, key)
-    } else if picked.provider == "none" {
-        none_config(SWAP_NONE_HEADER)
+        let (model, key) = packed
+            .split_once('\u{0}')
+            .ok_or(WizardError::ModelInvalid)?;
+        if model.is_empty() || key.is_empty() {
+            return Err(WizardError::ModelInvalid);
+        }
+        return Ok(Some(Unpacked { model, key }));
+    }
+    if packed.is_empty() {
+        return Err(WizardError::ModelInvalid);
+    }
+    Ok(Some(Unpacked {
+        model: packed,
+        key: "",
+    }))
+}
+
+/// Config body for an ALREADY-validated pick: [`unpack_model`] split the
+/// external `model\0api_key` and guaranteed a non-empty model, so this builder
+/// cannot invent `model = ""`. El device sale de la elección del pick; si no
+/// la trae (defensivo), del valor vivo del vault y, en último término, del
+/// default del flow — nunca se pisa un `cuda:0` escrito a mano (ADR-015 §4.4 (c)).
+fn picked_config_body(
+    picked: &Phase6Report,
+    packed: Option<&Unpacked<'_>>,
+    existing_device: Option<&str>,
+) -> String {
+    let Some(packed) = packed else {
+        return none_config(SWAP_NONE_HEADER);
+    };
+    if picked.provider == "litellm" {
+        external_config(SWAP_EXTERNAL_HEADER, packed.model, packed.key)
     } else {
         local_config(
             SWAP_LOCAL_HEADER,
-            picked.model.as_deref().unwrap_or_default(),
+            packed.model,
             picked.revision.as_deref(),
             picked
                 .device
@@ -534,9 +602,11 @@ fn picked_config_body(picked: &Phase6Report, existing_device: Option<&str>) -> S
     }
 }
 
-/// Step 4: download + test-embed gate (measured RSS) then re-index with the
-/// new embedder. The live index stays servable: the replacement metadata is
-/// staged on a `.swap` temp, never written live here.
+/// Step 4, in the honest order: materialize (gate) → write config → re-index.
+/// The live config is only written once the model the gate names is on disk,
+/// and before the refresh that needs to read it. The live index stays
+/// servable: the replacement metadata is staged on a `.swap` temp, never
+/// written live here.
 struct PartialReport {
     model: String,
     dims: Option<u32>,
@@ -564,15 +634,22 @@ fn measured_mb(bytes: u64) -> u64 {
     (bytes as f64 / BYTES_PER_MB) as u64
 }
 
-fn download_gate_and_reindex(
+/// (4a) materializa con el gate, (4b) escribe la config y (4c) re-indexa.
+/// `packed` llega ya validado por [`unpack_model`]: la config viva nunca
+/// nombra un modelo ausente, y nunca se escribe antes de que el gate lo
+/// materialice (P0-2).
+fn materialize_configure_and_reindex(
     deps: &SwapDeps<'_>,
     vault: &Path,
     picked: &Phase6Report,
+    packed: Option<Unpacked<'_>>,
     token: Option<&str>,
     current: &CurrentState,
 ) -> Result<PartialReport, WizardError> {
-    let Some(model) = picked.model.clone() else {
-        // Path 5 (`none`): no download, no gate, no re-index — degraded.
+    let Some(packed) = packed else {
+        // Path 5 (`none`): no download, no gate, no re-index — degraded. La
+        // config degradada es lo único que se escribe.
+        write_config(vault, &none_config(SWAP_NONE_HEADER))?;
         return Ok(PartialReport {
             model: String::new(),
             dims: None,
@@ -580,28 +657,19 @@ fn download_gate_and_reindex(
             rows: current.db_file_count,
         });
     };
-    let (model_name, _api_key) = model
-        .split_once('\u{0}')
-        .map(|(name, key)| (name.to_string(), Some(key.to_string())))
-        .unwrap_or((model, None));
+    // (4a) Materializar PRIMERO: el gate descarga y mide (dims/RSS) antes de
+    // que ninguna config viva nombre el modelo.
     let (dims, rss) = if picked.provider == "local" {
         let gate = run_gate_cancellable(
             deps.ui,
             deps.proc,
             vault,
-            &model_name,
+            packed.model,
             picked.revision.as_deref(),
             token,
             &deps.cancel,
             deps.non_interactive,
         )?;
-        // La config ya está viva (C1): si el usuario concedió en interactivo,
-        // la reescribimos con la constancia antes del commit del sidecar.
-        if take_remote_code_consent() {
-            let body =
-                with_trust_remote_code(&picked_config_body(picked, current.device.as_deref()));
-            write_config(vault, &body)?;
-        }
         deps.ui.panel(
             "Embedding OK",
             &format!(
@@ -616,12 +684,20 @@ fn download_gate_and_reindex(
     } else {
         (None, None)
     };
-    let report_model = model_name.clone();
+    // (4b) La config se escribe DESPUÉS de materializar y ANTES del refresh,
+    // que la lee para embeber con el modelo nuevo. La concesión interactiva de
+    // `trust_remote_code` se consume solo en la rama local.
+    let mut body = picked_config_body(picked, Some(&packed), current.device.as_deref());
+    if picked.provider == "local" && take_remote_code_consent() {
+        body = with_trust_remote_code(&body);
+    }
+    write_config(vault, &body)?;
+    // (4c) Re-index con el embedder que la config viva ya nombra.
     let rows = run_refresh(deps.proc, vault, &deps.cancel)?;
     // Stage the replacement sidecar (live meta untouched until the commit).
     let body = format!(
         "{{\"model\":\"{}\",\"dims\":{}}}\n",
-        json_escape(&model_name),
+        json_escape(packed.model),
         dims.map(|dims| dims.to_string())
             .unwrap_or_else(|| "null".to_string())
     );
@@ -631,7 +707,7 @@ fn download_gate_and_reindex(
     std::fs::write(&staged_meta, body).map_err(|_| WizardError::PermissionDenied)?;
     set_user_private(&staged_meta)?;
     Ok(PartialReport {
-        model: report_model,
+        model: packed.model.to_string(),
         dims,
         rss_peak_bytes: rss,
         rows,

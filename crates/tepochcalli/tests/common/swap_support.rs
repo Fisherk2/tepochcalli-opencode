@@ -12,8 +12,11 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 use super::{host_16gb, probe_ok, seed_runtime, FakeHost, FakeHttp, RecordingProc, TapUi, UiEvent};
+use tepochcalli::application::embedder_menu::Phase6Report;
 use tepochcalli::application::flow_contract::PROBE_SUBCOMMAND;
-use tepochcalli::application::swap::{run_swap, SwapDeps, SwapOptions, SwapReport};
+use tepochcalli::application::swap::{
+    run_swap, run_swap_with_pick, SwapDeps, SwapOptions, SwapReport,
+};
 use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{CommandOutput, CommandRunner, HttpClient, Ui};
 
@@ -271,6 +274,23 @@ pub fn run_swap_case(
     (result, ui, proc)
 }
 
+/// Corrida con un pick YA construido (seam P0-1): mismos fakes y mismas
+/// aserciones que `run_swap_case`, saltando el menú para poder fijar la
+/// guarda del modelo con un pick que la UI no puede producir.
+pub fn run_swap_pick_case(
+    vault: &Path,
+    pick: Phase6Report,
+    script: Vec<Result<CommandOutput, WizardError>>,
+    http: FakeHttp,
+    opts: &SwapOptions,
+) -> (Result<SwapReport, WizardError>, TapUi, RecordingProc) {
+    let ui = TapUi::new(vec![], vec![]);
+    let host = host_16gb();
+    let proc = RecordingProc::scripted(script);
+    let result = run_swap_with_pick(&deps(&ui, &host, &proc, &http), vault, opts, pick);
+    (result, ui, proc)
+}
+
 /// El texto visible completo de la UI (títulos + cuerpos + prompts): la
 /// superficie sobre la que se aserta que clave/token nunca salen.
 pub fn visible_text(ui: &TapUi) -> String {
@@ -388,13 +408,15 @@ pub type LiveSnapshot = (PathBuf, String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 
 /// `CommandRunner` fake that proves the D8.4 servability invariant mid-flight:
 /// every proc call (gate, refresh) runs while the live sidecar, index and
-/// model cache are still byte-identical to the pre-swap snapshot, y la config
-/// viva ya lleva el nuevo embedder (captura + assert, pin del auditor).
-/// A swap que reconstruyera la db viva in place falla aquí.
+/// model cache are still byte-identical to the pre-swap snapshot. P0-2 fija
+/// además CUÁNDO puede nombrar el modelo nuevo la config viva: NUNCA durante
+/// el gate (que es lo que materializa) y SÍ durante el refresh (que lee el
+/// embedder ya conmutado). A swap que escribiera la config antes del gate
+/// falla en el spawn del gate.
 pub struct CheckingProc {
     script: RefCell<VecDeque<Result<CommandOutput, WizardError>>>,
     expected: RefCell<Option<LiveSnapshot>>,
-    /// C1: la config viva capturada EN CADA spawn (gate/refresh).
+    /// Config viva capturada EN CADA spawn (gate/refresh).
     config_seen: RefCell<Vec<String>>,
 }
 
@@ -448,16 +470,24 @@ impl CommandRunner for CheckingProc {
         let (vault, config_fragment, meta, index, model, decoy) =
             guard.as_ref().expect("expect_live must be armed first");
         let rt = vault.join(".tepochcalli");
-        // C1: la config viva YA lleva el nuevo embedder durante el
-        // gate/refresh — captura por spawn (pin del auditor).
+        // P0-2: la config viva capturada por spawn decide si el modelo nuevo
+        // puede estar ya nombrado: no antes del gate, sí en el refresh.
         let live_config_bytes =
             std::fs::read(rt.join("tepochcalli.toml")).expect("live config readable");
         let live_config = String::from_utf8_lossy(&live_config_bytes).into_owned();
         self.config_seen.borrow_mut().push(live_config.clone());
-        assert!(
-            live_config.contains(config_fragment),
-            "la config viva en el spawn debe llevar el nuevo embedder, got:\n{live_config}"
-        );
+        if args.contains(&"embed-check") {
+            assert!(
+                !live_config.contains(config_fragment),
+                "P0-2: la config viva no puede nombrar el modelo nuevo antes de \
+                 materializarlo, got:\n{live_config}"
+            );
+        } else {
+            assert!(
+                live_config.contains(config_fragment),
+                "el refresh debe ver la config viva con el nuevo embedder, got:\n{live_config}"
+            );
+        }
         // Lo vivo (sidecar, índice, modelo viejo, decoy) intacto en cada spawn.
         let read_eq = |path: std::path::PathBuf, expected: &[u8], why: &str| {
             assert_eq!(

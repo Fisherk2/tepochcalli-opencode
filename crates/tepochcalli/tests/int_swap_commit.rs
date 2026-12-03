@@ -17,27 +17,39 @@ use tepochcalli::RagHealth;
 /// E1-S3 (C1): un sabotaje de la escritura VIVA de la config (el `.tmp`
 /// ocupado por un directorio ⇒ rename falla) comparte el mismo abort del
 /// resto de ramas: rollback a los bytes previos y cero estado, jamás un
-/// half-swap.
+/// half-swap. P0-2: la escritura ya ocurre DESPUÉS del gate, así que el gate
+/// corre y solo el refresh queda fuera.
 #[test]
 fn swap_live_config_write_failure_rolls_back_to_zero_state_like_the_other_branches() {
     let vault = installed_vault();
     let rt = vault.path().join(".tepochcalli");
     std::fs::create_dir(rt.join("tepochcalli.toml.tmp")).expect("sabotaje del staging .tmp");
     let before = snapshot(vault.path());
-    // Guion vacío: si el swap intentara gate/refresh, fallaría con Internal
-    // y delataría que un write-config fallido no abortó a tiempo.
+    // El gate debe pasar para llegar a la escritura; el fallo es del staging.
     let (result, _ui, proc) = run_swap_case(
         vault.path(),
         vec![0, 0],
         vec![],
-        vec![],
+        vec![gate_ok(OLD_MODEL, 384, 1_000_000_000)],
         empty_http(),
         &confirmed(),
     );
     let err = result.expect_err("el staging saboteado debe abortar el swap");
     assert_eq!(err, WizardError::PermissionDenied);
     assert_byte_identical(vault.path(), &before);
-    assert_no_spawns(&proc, "un stage que falla no llega a ningún spawn");
+    // P0-2: la materialización precede a la escritura; el refresh nunca corre.
+    assert!(
+        gated(&proc),
+        "el gate materializa antes de escribir la config, argv: {:?}",
+        proc.calls()
+            .iter()
+            .map(|call| &call.args)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        !refreshed(&proc),
+        "una escritura de config fallida nunca llega al refresh"
+    );
     // El dir saboteador sobrevive por construcción (`remove_file` no borra
     // dirs); los demás temporales no quedan.
     for candidate in [

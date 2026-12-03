@@ -8,8 +8,10 @@ use common::gate_ok;
 use common::swap_support::{
     argv, assert_byte_identical, assert_no_spawns, bodies, confirmed, empty_http, gated,
     http_serving, installed_vault, no_stray_temps, panel_mentions, refresh_ok, refreshed,
-    run_swap_case, snapshot, titles, visible_text, EXTERNAL_MODEL, FAKE_KEY, GATED_ID, GATED_TOKEN,
+    run_swap_case, run_swap_pick_case, snapshot, titles, visible_text, EXTERNAL_MODEL, FAKE_KEY,
+    GATED_ID, GATED_TOKEN,
 };
+use tepochcalli::application::embedder_menu::Phase6Report;
 use tepochcalli::domain::WizardError;
 use tepochcalli::RagHealth;
 
@@ -315,4 +317,48 @@ fn free_id_missing_metadata_proceeds_to_download() {
         calls.iter().map(|call| &call.env).collect::<Vec<_>>()
     );
     no_stray_temps(vault.path());
+}
+
+/// P0-1: un pick de un provider con embedder pero sin modelo (`model: None`)
+/// JAMÁS puede convertirse en una config viva vacía. El guard es tipado
+/// (`ModelInvalid`, el mismo del pre-filtro HF) y corre antes de cualquier
+/// proceso o escritura: el vault queda byte-idéntico y sin temporales.
+#[test]
+fn pick_sin_modelo_no_se_convierte_en_config_vacia_ni_lanza_el_gate() {
+    let vault = installed_vault();
+    let before = snapshot(vault.path());
+    // `None` (faltante) y `Some("")` (vacío) en los dos providers con
+    // embedder: cualquier ausencia de modelo es un rechazo tipado, nunca
+    // `model = ""` vivo.
+    for provider in ["litellm", "local"] {
+        for model in [None, Some(String::new())] {
+            let pick = Phase6Report {
+                provider: provider.to_string(),
+                model,
+                revision: None,
+                device: None,
+                dims: None,
+                rss_peak_bytes: None,
+            };
+            let (result, _ui, proc) =
+                run_swap_pick_case(vault.path(), pick, vec![], empty_http(), &confirmed());
+
+            assert_eq!(
+                result.expect_err(&format!("un pick {provider} sin modelo no puede completar")),
+                WizardError::ModelInvalid,
+                "modelo faltante/vacío es E_MODEL_INVALID, no una config vacía"
+            );
+            assert_no_spawns(&proc, "el guard del modelo corre antes de gate/refresh");
+            assert_byte_identical(vault.path(), &before);
+            no_stray_temps(vault.path());
+        }
+    }
+
+    let config =
+        std::fs::read_to_string(vault.path().join(".tepochcalli").join("tepochcalli.toml"))
+            .expect("config viva tras los intentos");
+    assert!(
+        !config.contains("model = \"\""),
+        "la config viva nunca queda con model vacío, got:\n{config}"
+    );
 }
