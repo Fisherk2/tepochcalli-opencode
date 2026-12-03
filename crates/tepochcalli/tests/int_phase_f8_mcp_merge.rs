@@ -142,7 +142,7 @@ fn rag_ok() -> Result<CommandOutput, WizardError> {
         stdout: "{\"embedder\":{\"mode\":\"local\",\
          \"model\":\"paraphrase-multilingual-MiniLM-L12-v2\",\"dims\":384,\"provider\":null},\
          \"index\":{\"rows\":0,\"model_matches_config\":true,\"last_refresh\":null,\"db_size_bytes\":0},\
-         \"config\":{\"path\":\".tepochcalli/config/tepochcalli.toml\",\"valid\":true},\
+         \"config\":{\"path\":\".tepochcalli/tepochcalli.toml\",\"valid\":true},\
          \"health\":{\"state\":\"ok\",\"reason\":null,\"fix_hint\":null}}"
             .to_string(),
         stderr: String::new(),
@@ -155,7 +155,7 @@ fn rag_degraded() -> Result<CommandOutput, WizardError> {
         status: 0,
         stdout: "{\"embedder\":{\"mode\":\"none\",\"model\":null,\"dims\":null,\"provider\":null},\
          \"index\":{\"rows\":0,\"model_matches_config\":true,\"last_refresh\":null,\"db_size_bytes\":0},\
-         \"config\":{\"path\":\".tepochcalli/config/tepochcalli.toml\",\"valid\":true},\
+         \"config\":{\"path\":\".tepochcalli/tepochcalli.toml\",\"valid\":true},\
          \"health\":{\"state\":\"degraded\",\"reason\":\"E_NO_EMBEDDER\",\
          \"fix_hint\":\"Ejecuta `tepochcalli config embedder` y luego `index_refresh()`\"}}"
             .to_string(),
@@ -650,8 +650,8 @@ fn f8_real_venv_loopback_ok_then_degraded() {
     // El probe interno de `run_phase8` (`flow_cli::PROBE_TIMEOUT`) es 120 s,
     // menor que este warm-up; el riesgo real de tiempo es el envelope de 10
     // min del CI, que no se toca aquí.
-    std::fs::create_dir_all(runtime.join("config")).expect("config dir");
-    let config_path = runtime.join("config/tepochcalli.toml");
+    std::fs::create_dir_all(&runtime).expect("config dir");
+    let config_path = runtime.join("tepochcalli.toml");
 
     // Regresión C5.5/ADR-020: sin toml el default es `provider = "none"`, así
     // que un vault desnudo ES `degraded` — antes se daba por hecho `ok`.

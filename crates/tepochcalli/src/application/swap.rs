@@ -827,10 +827,8 @@ mod tests {
     fn vault_with_failing_meta_rename(config: Option<&[u8]>) -> tempfile::TempDir {
         let vault = temp_vault();
         let runtime = vault.path().join(RUNTIME_DIR);
-        for dir in ["config", "db"] {
-            if let Err(err) = std::fs::create_dir_all(runtime.join(dir)) {
-                panic!("fixture {dir}: {err}");
-            }
+        if let Err(err) = std::fs::create_dir_all(runtime.join("db")) {
+            panic!("fixture db: {err}");
         }
         if let Some(bytes) = config {
             if let Err(err) = std::fs::write(config_path(vault.path()), bytes) {

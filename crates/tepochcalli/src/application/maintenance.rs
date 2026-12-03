@@ -6,8 +6,9 @@
 //! clears the index first — the replacement pass completes before the sidecar
 //! goes live, so the old index stays servable until the new one is proven. A
 //! config/index model drift surfaces as an `E_MODEL_MISMATCH` panel, never a
-//! silent rebuild. `uninstall` removes `.opencode/`, `.tepochcalli/` and
-//! `opencode.json` (H8), backing them up first, and is idempotent.
+//! silent rebuild. `remove` (legacy aliases `uninstall`/`desinstall`) removes
+//! `.opencode/`, `.tepochcalli/` and `opencode.json` (H8), backing them up
+//! first, and is idempotent.
 
 use std::path::{Path, PathBuf};
 
@@ -54,7 +55,7 @@ pub const UNINSTALL_SCOPES: [&str; 3] = [".opencode", RUNTIME_DIR, OPENCODE_JSON
 pub const UNINSTALL_BACKUP_SCOPES: [&str; 4] = [
     ".opencode",
     "opencode.json",
-    ".tepochcalli/config",
+    ".tepochcalli/tepochcalli.toml",
     ".tepochcalli/pyproject.toml",
 ];
 /// Backup folder prefix (sibling of the scopes, inside the vault).
@@ -110,7 +111,7 @@ pub fn run_reindex(
             } else {
                 ui.panel(
                     "Sin instalación",
-                    "Este vault no tiene `.tepochcalli/config/tepochcalli.toml` (nunca se instaló). \
+                    "Este vault no tiene `.tepochcalli/tepochcalli.toml` (nunca se instaló). \
                      Ejecuta `tepochcalli install` primero; reindexar la nada no reconstruye nada.",
                 );
             }
@@ -206,7 +207,7 @@ pub fn run_uninstall(ui: &dyn Ui, vault: &Path) -> Result<UninstallReport, Wizar
             "Se eliminarán .opencode/, .tepochcalli/ y opencode.json de {}. AGENTS.md y tus \
              notas (00-resources/, 01-…05-, 10-templates/, .obsidian/) NO se tocan. Antes de \
              borrar se copia a una carpeta de backup junto al vault SOLO lo irreemplazable \
-             (.opencode/, opencode.json, .tepochcalli/config/ y .tepochcalli/pyproject.toml); \
+             (.opencode/, opencode.json, .tepochcalli/tepochcalli.toml y .tepochcalli/pyproject.toml); \
              venv/, db/, models/ y bin/ no se copian (son regenerables).",
             vault.display()
         ),
@@ -272,7 +273,7 @@ fn uninstall_inner(
                 "Desinstall interrumpido",
                 &format!(
                     "Se eliminó parte del payload. El backup con lo irreemplazable está en {} \
-                     (contiene .tepochcalli/config/, posible API key): no lo commitees.",
+                     (contiene .tepochcalli/tepochcalli.toml, posible API key): no lo commitees.",
                     backup_dir.display()
                 ),
             );
@@ -307,7 +308,7 @@ fn uninstall_inner(
                     "Desinstall interrumpido",
                     &format!(
                         "Se eliminó parte del payload. El backup con lo irreemplazable está en {} \
-                         (contiene .tepochcalli/config/, posible API key): no lo commitees.",
+                         (contiene .tepochcalli/tepochcalli.toml, posible API key): no lo commitees.",
                         backup_dir.display()
                     ),
                 );
@@ -321,7 +322,7 @@ fn uninstall_inner(
     ui.panel(
         "Desinstall completo",
         &format!(
-            "backup en {} — contiene .tepochcalli/config/ (posible API key): no lo commitees",
+            "backup en {} — contiene .tepochcalli/tepochcalli.toml (posible API key): no lo commitees",
             backup_dir.display()
         ),
     );
@@ -346,7 +347,7 @@ pub(crate) fn map_fs(err: std::io::Error) -> WizardError {
 
 /// `<vault>/.tepochcalli-backup-<unix-ts>` (a `-N` suffix if that second is
 /// already taken by a previous run), created 0700 and self-ignored by its own
-/// `.gitignore` (`*`) — it holds `config/`, which may carry an API key.
+/// `.gitignore` (`*`) — it holds `tepochcalli.toml`, which may carry an API key.
 fn create_backup_dir(vault: &Path) -> Result<PathBuf, WizardError> {
     let stamp = super::failure::now_secs();
     for seq in 0..100u32 {

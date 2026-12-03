@@ -277,11 +277,7 @@ fn reindex_explains_model_mismatch_then_rebuilds() {
 fn reindex_degraded_vault_fails_without_spawning() {
     let vault = installed_vault();
     std::fs::write(
-        vault
-            .path()
-            .join(".tepochcalli")
-            .join("config")
-            .join("tepochcalli.toml"),
+        vault.path().join(".tepochcalli").join("tepochcalli.toml"),
         "[embedding]\nprovider = \"none\"\n",
     )
     .expect("degraded config fixture");
@@ -422,11 +418,7 @@ fn reindex_external_provider_writes_null_dims_without_gate() {
     // Drift a propósito: el sidecar describe el índice viejo (modelo local).
     let vault = installed_vault_with(EXTERNAL_MODEL, OLD_MODEL);
     std::fs::write(
-        vault
-            .path()
-            .join(".tepochcalli")
-            .join("config")
-            .join("tepochcalli.toml"),
+        vault.path().join(".tepochcalli").join("tepochcalli.toml"),
         format!("[embedding]\nprovider = \"litellm\"\nmodel = \"{EXTERNAL_MODEL}\"\n"),
     )
     .expect("config externa fixture");
@@ -530,7 +522,7 @@ fn uninstall_removes_the_three_scopes_and_keeps_the_notes() {
     for kept in [
         ".opencode/agents/itzamna.md",
         "opencode.json",
-        ".tepochcalli/config/tepochcalli.toml",
+        ".tepochcalli/tepochcalli.toml",
         ".tepochcalli/pyproject.toml",
     ] {
         assert!(
@@ -691,7 +683,7 @@ fn reindex_confirm_without_vault_uses_cwd_and_fails_typed() {
 }
 
 #[test]
-fn uninstall_vault_forms_remove_runtime_and_keep_user_files() {
+fn remove_vault_forms_remove_runtime_and_keep_user_files() {
     for form in ["--vault", "--vault="] {
         let vault = installed_vault();
         let arg = if form == "--vault" {
@@ -701,7 +693,7 @@ fn uninstall_vault_forms_remove_runtime_and_keep_user_files() {
         };
         let args = if form == "--vault" {
             vec![
-                "uninstall".to_string(),
+                "remove".to_string(),
                 "--vault".to_string(),
                 arg,
                 "--confirm".to_string(),
@@ -709,7 +701,7 @@ fn uninstall_vault_forms_remove_runtime_and_keep_user_files() {
             ]
         } else {
             vec![
-                "uninstall".to_string(),
+                "remove".to_string(),
                 arg,
                 "--confirm".to_string(),
                 "--non-interactive".to_string(),
@@ -845,14 +837,14 @@ fn reindex_accepts_both_vault_forms_and_rejects_valueless_flag() {
     );
 }
 
-/// Mismo contrato para `uninstall`: `--vault` sin valor es exit 2 (las dos
+/// Mismo contrato para `remove`: `--vault` sin valor es exit 2 (las dos
 /// formas con valor ya están fijadas en el test anterior).
 #[test]
-fn uninstall_rejects_valueless_vault_flag() {
+fn remove_rejects_valueless_vault_flag() {
     let vault = installed_vault();
     let before = tree_snapshot(vault.path());
     let out = bin()
-        .args(["uninstall", "--confirm", "--non-interactive", "--vault"])
+        .args(["remove", "--confirm", "--non-interactive", "--vault"])
         .stdin(Stdio::null())
         .output()
         .expect("spawn binary");
@@ -879,7 +871,7 @@ fn uninstall_rejects_valueless_vault_flag() {
 }
 
 #[test]
-fn reindex_and_uninstall_help_document_their_flags() {
+fn reindex_and_remove_help_document_their_flags() {
     let out = bin()
         .args(["reindex", "--help"])
         .output()
@@ -893,7 +885,7 @@ fn reindex_and_uninstall_help_document_their_flags() {
         );
     }
     let out = bin()
-        .args(["uninstall", "--help"])
+        .args(["remove", "--help"])
         .output()
         .expect("spawn binary");
     assert_eq!(out.status.code(), Some(0));
@@ -901,10 +893,10 @@ fn reindex_and_uninstall_help_document_their_flags() {
     for flag in ["--confirm", "--vault", "--non-interactive"] {
         assert!(
             text.contains(flag),
-            "uninstall --help debe documentar `{flag}`:\n{text}"
+            "remove --help debe documentar `{flag}`:\n{text}"
         );
     }
-    for args in [vec!["reindex", "--bogus"], vec!["uninstall", "--bogus"]] {
+    for args in [vec!["reindex", "--bogus"], vec!["remove", "--bogus"]] {
         let out = bin().args(&args).output().expect("spawn binary");
         assert_eq!(
             out.status.code(),

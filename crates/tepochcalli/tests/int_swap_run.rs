@@ -64,8 +64,7 @@ fn swap_success_runs_six_steps_in_order_and_purges_old_model() {
 
     // Conmutación atómica: config + sidecar nuevos, índice vivo intacto.
     let rt = vault.path().join(".tepochcalli");
-    let config = std::fs::read_to_string(rt.join("config").join("tepochcalli.toml"))
-        .expect("config tras el swap");
+    let config = std::fs::read_to_string(rt.join("tepochcalli.toml")).expect("config tras el swap");
     assert!(
         config.contains(NEW_MODEL),
         "config conmutada, got:\n{config}"
@@ -283,14 +282,9 @@ fn swap_keep_previous_retains_old_model() {
 
     assert_eq!(report.model.as_str(), NEW_MODEL);
     assert_gc_outcome(vault.path(), OLD_MODEL, NEW_MODEL, false);
-    let config = std::fs::read_to_string(
-        vault
-            .path()
-            .join(".tepochcalli")
-            .join("config")
-            .join("tepochcalli.toml"),
-    )
-    .expect("config tras el swap");
+    let config =
+        std::fs::read_to_string(vault.path().join(".tepochcalli").join("tepochcalli.toml"))
+            .expect("config tras el swap");
     assert!(
         config.contains(NEW_MODEL),
         "la conmutación ocurre igual, got:\n{config}"

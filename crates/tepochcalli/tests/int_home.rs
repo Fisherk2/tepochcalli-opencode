@@ -195,11 +195,7 @@ fn embedder_label_follows_the_real_vault_state() {
 
     // Then the real detection: litellm config / models/ with content / neither.
     let external = vault(Some("0.1.0"));
-    let config = external
-        .path()
-        .join(RUNTIME_DIR)
-        .join("config")
-        .join("tepochcalli.toml");
+    let config = external.path().join(RUNTIME_DIR).join("tepochcalli.toml");
     std::fs::create_dir_all(config.parent().expect("config parent")).expect("config dir");
     std::fs::write(&config, "[embedding]\nprovider = \"litellm\"\n").expect("config fixture");
 

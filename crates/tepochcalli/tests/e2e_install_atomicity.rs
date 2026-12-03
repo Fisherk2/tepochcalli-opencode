@@ -53,7 +53,7 @@ fn rag_ok() -> Result<CommandOutput, WizardError> {
         stdout: "{\"embedder\":{\"mode\":\"local\",\
          \"model\":\"paraphrase-multilingual-MiniLM-L12-v2\",\"dims\":384,\"provider\":null},\
          \"index\":{\"rows\":0,\"model_matches_config\":true,\"last_refresh\":null,\"db_size_bytes\":0},\
-         \"config\":{\"path\":\".tepochcalli/config/tepochcalli.toml\",\"valid\":true},\
+         \"config\":{\"path\":\".tepochcalli/tepochcalli.toml\",\"valid\":true},\
          \"health\":{\"state\":\"ok\",\"reason\":null,\"fix_hint\":null}}"
             .to_string(),
         stderr: String::new(),
@@ -285,14 +285,8 @@ fn f6_failure_compensates_to_degraded_path5() {
     assert_eq!(err, WizardError::PhaseFailed);
 
     tepochcalli::compensate_phase6(vault.path()).expect("F6 compensation writes degraded config");
-    let body = std::fs::read_to_string(
-        vault
-            .path()
-            .join(".tepochcalli")
-            .join("config")
-            .join("tepochcalli.toml"),
-    )
-    .expect("degraded config exists");
+    let body = std::fs::read_to_string(vault.path().join(".tepochcalli").join("tepochcalli.toml"))
+        .expect("degraded config exists");
     assert!(
         body.contains("provider = \"none\""),
         "F6 falls back to salida 5, got:\n{body}"
@@ -351,8 +345,7 @@ fn f6_failure_reports_panel_and_log_with_exit_zero() {
     assert_eq!(out.status.code(), Some(0), "degradado = exit 0:\n{stderr}");
 
     // Política intacta: none_config marcado F6 done y checklist en stdout.
-    let config = std::fs::read_to_string(rt.join("config").join("tepochcalli.toml"))
-        .expect("degraded config");
+    let config = std::fs::read_to_string(rt.join("tepochcalli.toml")).expect("degraded config");
     assert!(config.contains("provider = \"none\""), "got:\n{config}");
     assert!(
         std::fs::read_to_string(rt.join(".install-state"))
@@ -527,11 +520,7 @@ fn resume_deduces_completed_phases_and_skips_them() {
     // Full-artifact vault reads as done for F6/F8 without any marker.
     venv_python(vault.path());
     write_path(
-        &vault
-            .path()
-            .join(".tepochcalli")
-            .join("config")
-            .join("tepochcalli.toml"),
+        &vault.path().join(".tepochcalli").join("tepochcalli.toml"),
         "[embedding]\nprovider = \"none\"\n",
     );
     write_path(
@@ -666,14 +655,8 @@ fn skip_model_writes_path5_config_without_spawning() {
     };
     let picked = run_phase6(&deps, vault.path()).expect("skip-model must succeed");
     assert_eq!(picked.provider, "none", "--skip-model == salida 5");
-    let body = std::fs::read_to_string(
-        vault
-            .path()
-            .join(".tepochcalli")
-            .join("config")
-            .join("tepochcalli.toml"),
-    )
-    .expect("config exists");
+    let body = std::fs::read_to_string(vault.path().join(".tepochcalli").join("tepochcalli.toml"))
+        .expect("config exists");
     assert!(body.contains("provider = \"none\""), "got:\n{body}");
     // Path 5 skips F7 entirely: no index dir, no spawn.
     let proc = FakeProc::scripted([]);
@@ -767,7 +750,7 @@ fn resume_reruns_phases_whose_artifact_was_deleted() {
     write_path(&payload.join("keep.md"), "# payload\n");
     let vault = dir.path().join("v-t14");
     let rt = vault.join(".tepochcalli");
-    std::fs::create_dir_all(rt.join("config")).expect("runtime config dir");
+    std::fs::create_dir_all(&rt).expect("runtime config dir");
     write_path(
         &vault.join(".tepochcalli").join(".install-intent"),
         "keep.md\n",
@@ -780,7 +763,7 @@ fn resume_reruns_phases_whose_artifact_was_deleted() {
     std::fs::create_dir_all(rt.join("bin")).expect("bin dir");
     std::fs::write(&uv_bin, b"fake-uv").expect("uv artifact fixture");
     write_path(
-        &rt.join("config").join("tepochcalli.toml"),
+        &rt.join("tepochcalli.toml"),
         "[embedding]\nprovider = \"none\"\n",
     );
     write_path(
@@ -865,7 +848,7 @@ fn offline_resume_with_litellm_config_does_not_veto() {
     let dir = tmp();
     let vault = dir.path().join("v-t14b");
     let rt = vault.join(".tepochcalli");
-    std::fs::create_dir_all(rt.join("config")).expect("config dir");
+    std::fs::create_dir_all(&rt).expect("config dir");
     std::fs::create_dir_all(rt.join("db")).expect("db dir");
     std::fs::create_dir_all(rt.join("bin")).expect("bin dir");
     std::fs::create_dir_all(rt.join("venv").join("bin")).expect("venv bin dir");
@@ -881,7 +864,7 @@ fn offline_resume_with_litellm_config_does_not_veto() {
     )
     .expect("intent artifact");
     std::fs::write(
-        rt.join("config").join("tepochcalli.toml"),
+        rt.join("tepochcalli.toml"),
         "\n[embedding]\nprovider = \"litellm\"\nmodel = \"openai/emb\"\napi_key = \"sk-fake\"\n",
     )
     .expect("config artifact");

@@ -35,9 +35,9 @@ const REINDEX_SPEC: FlagSpec = FlagSpec {
     boolean: &["--non-interactive", "--confirm"],
 };
 
-const UNINSTALL_SPEC: FlagSpec = FlagSpec {
-    prefix: "uninstall",
-    help_command: "uninstall",
+const REMOVE_SPEC: FlagSpec = FlagSpec {
+    prefix: "remove",
+    help_command: "remove",
     takes_value: &["--vault"],
     boolean: &["--non-interactive", "--confirm"],
 };
@@ -236,7 +236,7 @@ pub(crate) fn run_uninstall_cmd(
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
 ) -> u8 {
-    let flags = match parse_flags(&args, &UNINSTALL_SPEC, stdout, stderr) {
+    let flags = match parse_flags(&args, &REMOVE_SPEC, stdout, stderr) {
         Ok(Some(flags)) => flags,
         Ok(None) => return 0,
         Err(code) => return code,
@@ -250,7 +250,7 @@ pub(crate) fn run_uninstall_cmd(
         let _ = writeln!(
             stderr,
             "uninstall: nada que hacer sin --confirm — el uninstall borra \
-             .opencode/, .tepochcalli/ (venv, bin, db, models, config) y opencode.json. \
+             .opencode/, .tepochcalli/ (venv, bin, db, models, tepochcalli.toml) y opencode.json. \
              Re-ejecuta con `--confirm` para proceder."
         );
         return 2;
@@ -287,7 +287,7 @@ pub(crate) fn run_uninstall_cmd(
                     let _ = writeln!(stdout, "uninstall: backup en {}", backup.display());
                     let _ = writeln!(
                         stdout,
-                        "uninstall: el backup contiene .tepochcalli/config/ (posible API key); \
+                        "uninstall: el backup contiene .tepochcalli/tepochcalli.toml (posible API key); \
                          el directorio se auto-ignora con su propio .gitignore (`*`) — no lo \
                          commitees"
                     );

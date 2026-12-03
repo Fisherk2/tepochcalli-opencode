@@ -195,7 +195,7 @@ fn compensate(
     }
     if !snapshot.runtime_existed {
         // Todo el runtime (F4/F5/F6/F7, `bin/`, `venv/`, `db/`, `models/`,
-        // `config/`, markers) lo creó esta corrida: se va entero. El token es
+        // `tepochcalli.toml`, markers) lo creó esta corrida: se va entero. El token es
         // FRESCO: el rollback corre DESPUÉS del disparo de cancelación y no
         // debe volver a abortar a mitad del borrado.
         #[cfg(unix)]
@@ -337,10 +337,10 @@ mod tests {
     #[test]
     fn relative_keeps_the_path_readable_inside_the_vault() {
         let vault = Path::new("/vault");
-        let path = Path::new("/vault/.tepochcalli/config/tepochcalli.toml");
+        let path = Path::new("/vault/.tepochcalli/tepochcalli.toml");
         assert_eq!(
             super::relative(vault, path),
-            ".tepochcalli/config/tepochcalli.toml"
+            ".tepochcalli/tepochcalli.toml"
         );
     }
 }

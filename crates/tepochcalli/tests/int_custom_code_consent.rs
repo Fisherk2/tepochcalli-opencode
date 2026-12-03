@@ -36,10 +36,7 @@ fn create_venv_python(vault: &Path) {
 }
 
 fn config_path(vault: &Path) -> PathBuf {
-    vault
-        .join(".tepochcalli")
-        .join("config")
-        .join("tepochcalli.toml")
+    vault.join(".tepochcalli").join("tepochcalli.toml")
 }
 
 fn first_preset() -> (String, String) {

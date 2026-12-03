@@ -209,7 +209,7 @@ pub type FileSnapshot = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 pub fn snapshot(vault: &Path) -> FileSnapshot {
     let rt = vault.join(".tepochcalli");
     (
-        std::fs::read(rt.join("config").join("tepochcalli.toml")).expect("config snap"),
+        std::fs::read(rt.join("tepochcalli.toml")).expect("config snap"),
         std::fs::read(rt.join("db").join("index-meta.json")).expect("meta snap"),
         std::fs::read(rt.join("db").join("chunks.lance")).expect("index snap"),
         std::fs::read(
@@ -239,8 +239,8 @@ pub fn assert_byte_identical(vault: &Path, before: &FileSnapshot) {
 pub fn no_stray_temps(vault: &Path) {
     let rt = vault.join(".tepochcalli");
     for candidate in [
-        rt.join("config").join("tepochcalli.toml.tmp"),
-        rt.join("config").join("tepochcalli.toml.swap"),
+        rt.join("tepochcalli.toml.tmp"),
+        rt.join("tepochcalli.toml.swap"),
         rt.join("db").join("index-meta.json.tmp"),
         rt.join("db").join("index-meta.json.swap"),
     ] {
@@ -450,8 +450,8 @@ impl CommandRunner for CheckingProc {
         let rt = vault.join(".tepochcalli");
         // C1: la config viva YA lleva el nuevo embedder durante el
         // gate/refresh — captura por spawn (pin del auditor).
-        let live_config_bytes = std::fs::read(rt.join("config").join("tepochcalli.toml"))
-            .expect("live config readable");
+        let live_config_bytes =
+            std::fs::read(rt.join("tepochcalli.toml")).expect("live config readable");
         let live_config = String::from_utf8_lossy(&live_config_bytes).into_owned();
         self.config_seen.borrow_mut().push(live_config.clone());
         assert!(
@@ -522,14 +522,9 @@ pub fn config_inode(vault: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        std::fs::metadata(
-            vault
-                .join(".tepochcalli")
-                .join("config")
-                .join("tepochcalli.toml"),
-        )
-        .ok()
-        .map(|meta| meta.ino())
+        std::fs::metadata(vault.join(".tepochcalli").join("tepochcalli.toml"))
+            .ok()
+            .map(|meta| meta.ino())
     }
     #[cfg(not(unix))]
     {

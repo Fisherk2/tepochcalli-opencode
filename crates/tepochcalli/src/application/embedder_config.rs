@@ -12,9 +12,8 @@ use super::embedder_menu::Phase6Report;
 use super::installer::{set_user_private, RUNTIME_DIR};
 use super::text::{config_value, provider_is_none, toml_escape};
 
-/// Config dir under the vault runtime dir (gitignored, never committed).
-const CONFIG_DIR: &str = "config";
-/// Config file name; written via temp + rename (never half-written).
+/// Config file name at the root of `.tepochcalli/` (gitignored by file, never
+/// committed — ADR-021). Written via temp + rename (never half-written).
 const CONFIG_FILE: &str = "tepochcalli.toml";
 
 /// Header line of `[embedding]` configs this wizard writes — provenance is
@@ -80,11 +79,12 @@ pub(super) fn with_trust_remote_code(body: &str) -> String {
 /// Temp file + rename: a failed write never leaves half a config, and a
 /// preexisting config stays byte-identical unless the gate passed. Ambas
 /// ramas de fallo limpian el `.tmp` best-effort (L2-5): el vacío no queda
-/// como residuo del config dir (usuario lo ve en Obsidian).
+/// como residuo del runtime (usuario lo ve en Obsidian).
 pub(super) fn write_config(vault: &Path, body: &str) -> Result<(), WizardError> {
     // shortcut: every fs failure maps to `PermissionDenied` (T7 convention;
-    // T15 refines the panel).
-    let dir = vault.join(RUNTIME_DIR).join(CONFIG_DIR);
+    // T15 refines the panel). El `.tmp` vive junto al destino, en la raíz del
+    // runtime, para que el rename sea atómico dentro del mismo directorio.
+    let dir = vault.join(RUNTIME_DIR);
     std::fs::create_dir_all(&dir).map_err(|_| WizardError::PermissionDenied)?;
     let tmp = dir.join(format!("{CONFIG_FILE}.tmp"));
     std::fs::write(&tmp, body).map_err(|_| WizardError::PermissionDenied)?;
@@ -98,10 +98,12 @@ pub(super) fn write_config(vault: &Path, body: &str) -> Result<(), WizardError> 
     }
 }
 
-/// Vault-absolute config path (single source for the T14 artifact check).
+/// Vault-absolute config path at the root of `.tepochcalli/` (ADR-021).
+/// Single source for the T14 artifact check; there is no `config/` dir and no
+/// migration from it — the owner decided against both.
 #[must_use]
 pub fn config_path(vault: &Path) -> PathBuf {
-    vault.join(RUNTIME_DIR).join(CONFIG_DIR).join(CONFIG_FILE)
+    vault.join(RUNTIME_DIR).join(CONFIG_FILE)
 }
 
 /// `true` cuando la config del vault delega el embedding en un API externo
@@ -240,8 +242,40 @@ mod tests {
         assert_eq!(report.device.as_deref(), Some("cuda:0"));
     }
 
+    /// ADR-021: el config vive en la raíz de `.tepochcalli/` (sin `config/`),
+    /// y la clave en claro sigue siendo usuario-privada (0600).
+    #[cfg(unix)]
+    #[test]
+    fn config_is_written_at_the_runtime_root_with_mode_600() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let vault = tempfile::tempdir().expect("tempdir");
+        write_config(
+            vault.path(),
+            "[embedding]\nprovider = \"litellm\"\napi_key = \"sk-ficticia\"\n",
+        )
+        .expect("write_config");
+
+        let live = vault.path().join(".tepochcalli/tepochcalli.toml");
+        assert_eq!(config_path(vault.path()), live, "ruta canónica del config");
+        let body = std::fs::read_to_string(&live).expect("config en la raíz del runtime");
+        assert!(
+            body.contains("sk-ficticia"),
+            "config escrito y leído de vuelta"
+        );
+        let mode = std::fs::metadata(&live)
+            .expect("metadata del config")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "clave en claro ⇒ 600, mode {mode:o}");
+        assert!(
+            !vault.path().join(".tepochcalli/config").exists(),
+            "no se recrea el antiguo config/"
+        );
+    }
+
     /// L2-5: un rename que falla (destino ocupado por un dir) limpia el
-    /// `.tmp` best-effort — el config dir no queda con residuo.
+    /// `.tmp` best-effort — la raíz del runtime no queda con residuo.
     #[test]
     fn failed_rename_cleans_the_config_tmp() {
         let Ok(vault) = tempfile::tempdir() else {
@@ -255,7 +289,7 @@ mod tests {
             write_config(vault.path(), "[embedding]\nprovider = \"local\"\n"),
             Err(crate::domain::WizardError::PermissionDenied)
         );
-        let tmp = live.with_extension("tmp");
+        let tmp = live.with_extension("toml.tmp");
         assert!(
             !tmp.exists(),
             "el .tmp debe quedarse limpio tras el fallo, no como residuo"

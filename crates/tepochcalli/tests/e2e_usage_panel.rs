@@ -85,14 +85,14 @@ fn update_non_interactive_without_vault_uses_cwd_and_fails_for_missing_install()
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
-/// `uninstall --non-interactive` sin `--vault`: el cwd es el vault. `--confirm`
+/// `remove --non-interactive` sin `--vault`: el cwd es el vault. `--confirm`
 /// viaja porque su ausencia sigue siendo un gate de uso (2).
 #[test]
-fn uninstall_non_interactive_without_vault_uses_cwd_and_is_idempotent() {
+fn remove_non_interactive_without_vault_uses_cwd_and_is_idempotent() {
     let state = state();
     let cwd = tempfile::tempdir().expect("cwd fixture");
     let out = bin()
-        .args(["uninstall", "--non-interactive", "--confirm"])
+        .args(["remove", "--non-interactive", "--confirm"])
         .current_dir(cwd.path())
         .env("XDG_STATE_HOME", state.path())
         .env("LOCALAPPDATA", state.path())

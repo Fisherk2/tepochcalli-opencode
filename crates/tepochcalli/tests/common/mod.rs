@@ -639,11 +639,11 @@ pub fn host_16gb() -> FakeHost {
 /// fixture (caches HF, ficheros de usuario) queda en cada test.
 pub fn seed_runtime(vault: &Path, config_model: &str, meta_model: &str) {
     let rt = vault.join(".tepochcalli");
-    for dir in ["config", "db", "models", "bin", "venv/bin"] {
+    for dir in ["db", "models", "bin", "venv/bin"] {
         std::fs::create_dir_all(rt.join(dir)).expect("runtime dir fixture");
     }
     std::fs::write(
-        rt.join("config").join("tepochcalli.toml"),
+        rt.join("tepochcalli.toml"),
         format!("[embedding]\nprovider = \"local\"\nmodel = \"{config_model}\"\n"),
     )
     .expect("config fixture");

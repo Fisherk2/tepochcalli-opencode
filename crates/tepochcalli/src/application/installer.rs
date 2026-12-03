@@ -13,7 +13,7 @@
 //! never `std::env` globals). Compensations remove only what the phase
 //! wrote (`bin/` in the vault for F4 — the per-user state `bin/` is shared
 //! by every vault and is never removed here —, `venv/` for F5); `models/`,
-//! `db/` and `config/` are never touched (the full unwind is T14, not here).
+//! `db/` and `tepochcalli.toml` are never touched (the full unwind is T14, not here).
 //!
 //! The F1/F2 prerequisites live in `prereqs.rs` and the T14 resume state
 //! in `resume.rs`; both are re-exported here so the historical public
@@ -502,7 +502,7 @@ pub fn run_phase4_with_state(
 /// F4 compensation: remove the vault `bin/` only. `<state>/bin` is shared by
 /// every vault of this user and each stage belongs to the running
 /// `install_uv`, so neither is removed here. NEVER the whole state root
-/// (failure logs live there), nor `models/`, `db/` or `config/`; missing
+/// (failure logs live there), nor `models/`, `db/` or `tepochcalli.toml`; missing
 /// dirs are a no-op.
 pub fn compensate_phase4(vault: &Path) {
     compensate_phase4_in(vault, &state_dir());
@@ -584,7 +584,7 @@ pub fn run_phase5(proc: &dyn CommandRunner, vault: &Path) -> Result<Phase5Report
 }
 
 /// F5 compensation: remove `venv/` only. `bin/` stays; `models/`, `db/` and
-/// `config/` are never touched; missing dirs are a no-op. The failure is
+/// `tepochcalli.toml` are never touched; missing dirs are a no-op. The failure is
 /// returned so the caller never reports a half-removed venv as success.
 pub fn compensate_phase5(vault: &Path) -> Result<(), WizardError> {
     let venv = runtime_dir(vault).join(VENV_DIR_NAME);

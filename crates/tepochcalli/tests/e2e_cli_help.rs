@@ -14,8 +14,82 @@ fn top_level_help_mentions_all_subcommands() {
     let out = bin().arg("--help").output().expect("spawn binary");
     assert_eq!(out.status.code(), Some(0));
     let text = stdout_text(&out);
-    for sub in ["install", "update", "config", "reindex", "uninstall"] {
+    for sub in ["install", "update", "config", "reindex", "remove"] {
         assert!(text.contains(sub), "help must mention `{sub}`:\n{text}");
+    }
+}
+
+/// `remove` es la entrada canónica: el help de primer nivel la anuncia y
+/// `remove --help` documenta sus flags bajo ese nombre.
+#[test]
+fn remove_is_the_canonical_help_and_dispatch_entry() {
+    let out = bin()
+        .args(["remove", "--help"])
+        .output()
+        .expect("spawn binary");
+    assert_eq!(out.status.code(), Some(0));
+    let text = stdout_text(&out);
+    assert!(
+        text.starts_with("Usage: tepochcalli remove"),
+        "remove --help debe ser la entrada canónica:\n{text}"
+    );
+    for flag in ["--confirm", "--vault", "--non-interactive"] {
+        assert!(
+            text.contains(flag),
+            "remove --help debe documentar `{flag}`:\n{text}"
+        );
+    }
+
+    // Sin `--confirm` sigue siendo error de uso (mismo gate que reindex).
+    let out = bin()
+        .arg("remove")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn binary");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr_text(&out).contains("--confirm"),
+        "bare `remove` debe explicar el flag: {}",
+        stderr_text(&out)
+    );
+}
+
+/// Los alias `uninstall`/`desinstall` siguen despachando, pero avisan en
+/// stderr: nombran `remove` y la versión estable 0.1.0 en que expiran.
+#[test]
+fn deprecated_uninstall_and_desinstall_aliases_warn_and_still_work() {
+    for alias in ["uninstall", "desinstall"] {
+        let out = bin()
+            .args([alias, "--help"])
+            .output()
+            .expect("spawn binary");
+        assert_eq!(out.status.code(), Some(0), "{alias} --help must exit 0");
+        let warning = stderr_text(&out).to_lowercase();
+        assert!(
+            warning.contains("deprecad"),
+            "{alias} debe avisar de la deprecación: {warning}"
+        );
+        assert!(
+            warning.contains("remove"),
+            "{alias} debe nombrar `remove`: {warning}"
+        );
+        assert!(
+            warning.contains("0.1.0"),
+            "{alias} debe fechar el retiro en 0.1.0: {warning}"
+        );
+        assert!(
+            stdout_text(&out).starts_with("Usage: tepochcalli remove"),
+            "el alias debe enrutar al help canónico:\n{}",
+            stdout_text(&out)
+        );
+
+        // El alias todavía despacha: --confirm sin TTY da el abort tipado (41).
+        let out = bin()
+            .args([alias, "--confirm"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("spawn binary");
+        assert_eq!(out.status.code(), Some(41), "{alias} ya no despacha");
     }
 }
 
@@ -147,19 +221,19 @@ fn reindex_without_confirm_is_usage_error_not_stub() {
 }
 
 #[test]
-fn uninstall_without_confirm_is_usage_error_not_stub() {
-    // L4-3: bare `uninstall` es usage error (exit 2) — el gate `--confirm`
+fn remove_without_confirm_is_usage_error_not_stub() {
+    // L4-3: bare `remove` es usage error (exit 2) — el gate `--confirm`
     // corre antes del check TTY (patrón reindex) y `Stdio::null` mantiene
     // el resultado determinista.
     let out = bin()
-        .arg("uninstall")
+        .arg("remove")
         .stdin(Stdio::null())
         .output()
         .expect("spawn binary");
     assert_eq!(out.status.code(), Some(2));
     assert!(
         stderr_text(&out).contains("--confirm"),
-        "bare `uninstall` debe explicar el flag, got:\n{}",
+        "bare `remove` debe explicar el flag, got:\n{}",
         stderr_text(&out)
     );
     assert!(
@@ -169,7 +243,7 @@ fn uninstall_without_confirm_is_usage_error_not_stub() {
 
     // Con `--confirm` y sin TTY vuelve el abort tipado de siempre (41).
     let out = bin()
-        .args(["uninstall", "--confirm"])
+        .args(["remove", "--confirm"])
         .stdin(Stdio::null())
         .output()
         .expect("spawn binary");

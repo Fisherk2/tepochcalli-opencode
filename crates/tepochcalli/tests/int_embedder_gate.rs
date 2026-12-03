@@ -35,7 +35,7 @@ fn create_venv_python(vault: &Path) {
 }
 
 fn config_path(vault: &Path) -> std::path::PathBuf {
-    vault.join(".tepochcalli/config/tepochcalli.toml")
+    vault.join(".tepochcalli/tepochcalli.toml")
 }
 
 fn deps<'a>(
@@ -92,8 +92,8 @@ fn gate_ok_without_materialized_snapshot_fails_without_config() {
 fn failed_gate_leaves_preexisting_config_byte_identical() {
     let before = b"[embedding]\nprovider = \"local\"\nmodel = \"keep-me\"\n";
     let vault = tmp();
-    let dir = vault.path().join(".tepochcalli").join("config");
-    std::fs::create_dir_all(&dir).expect("config dir fixture");
+    let dir = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(&dir).expect("runtime dir fixture");
     std::fs::write(dir.join("tepochcalli.toml"), before).expect("config preexistente");
     create_venv_python(vault.path());
     let ui = TapUi::new(vec![0, 0], vec![]);

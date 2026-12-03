@@ -90,10 +90,9 @@ fn fixture() -> Fixture {
 
     // .tepochcalli/ con venv sintético: 4 paquetes × 8 módulos × 8 ficheros.
     let runtime = vault.path().join(".tepochcalli");
-    let config = runtime.join("config");
-    std::fs::create_dir_all(&config).expect("fixture config");
+    std::fs::create_dir_all(&runtime).expect("fixture runtime");
     std::fs::write(
-        config.join("tepochcalli.toml"),
+        runtime.join("tepochcalli.toml"),
         "[embedding]\nprovider = \"none\"\n",
     )
     .expect("config fixture");
@@ -160,9 +159,7 @@ fn assert_aftermath(fixture: &Fixture) {
     let backup = backup_dir(vault);
     assert!(
         backup.join(".opencode/agents/itzamna.md").is_file()
-            && backup
-                .join(".tepochcalli/config/tepochcalli.toml")
-                .is_file()
+            && backup.join(".tepochcalli/tepochcalli.toml").is_file()
             && backup.join("opencode.json").is_file(),
         "el backup conserva lo irreemplazable"
     );

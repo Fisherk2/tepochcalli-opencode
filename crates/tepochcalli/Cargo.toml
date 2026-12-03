@@ -1,6 +1,6 @@
 [package]
 name = "tepochcalli"
-version = "0.1.0-beta.6"
+version = "0.1.0-beta.7"
 edition = "2021"
 description = "Distributable Obsidian workspace with cited semantic search over notes and PDFs (OpenCode V2 + CocoIndex + LanceDB)"
 license = "MIT"
@@ -18,10 +18,8 @@ name = "tepochcalli"
 path = "src/main.rs"
 
 [dependencies]
-crossterm = "0.29"
 dialoguer = "0.12"
 indicatif = "0.18"
-ratatui = "0.30"
 tar = "0.4"
 zip = "9"
 flate2 = "1"

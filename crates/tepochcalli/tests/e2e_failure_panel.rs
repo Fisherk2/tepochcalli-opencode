@@ -209,8 +209,8 @@ fn sentinel_secret_absent_from_panel_log_and_opencode_json_text() {
 #[test]
 fn vault_config_key_is_collected_for_redaction() {
     let vault = tempfile::tempdir().expect("vault fixture");
-    let dir = vault.path().join(".tepochcalli/config");
-    std::fs::create_dir_all(&dir).expect("config dir fixture");
+    let dir = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(&dir).expect("runtime dir fixture");
     std::fs::write(
         dir.join("tepochcalli.toml"),
         format!("[embedding]\nprovider = \"litellm\"\napi_key = \"{SENTINEL}\"\n"),
@@ -389,7 +389,7 @@ const INSTALL_RETRY: &str = "tepochcalli install --resume";
 const MODEL: &str = "text-embedding-3-small";
 /// Fichero del fixture que sí contiene la clave por construcción (config
 /// gitignored donde `secrets_from_vault` la busca).
-const CONFIG_REL: &str = ".tepochcalli/config/tepochcalli.toml";
+const CONFIG_REL: &str = ".tepochcalli/tepochcalli.toml";
 
 /// Vault instalado con el proveedor externo (path 4): la clave vive en el
 /// config gitignored, el sidecar conoce el modelo (sin drift, sin panel
@@ -401,7 +401,7 @@ fn vault_with_api_key() -> tempfile::TempDir {
         std::fs::create_dir_all(rt.join(dir)).expect("runtime dir fixture");
     }
     std::fs::write(
-        rt.join("config").join("tepochcalli.toml"),
+        rt.join("tepochcalli.toml"),
         format!(
             "[embedding]\nprovider = \"litellm\"\nmodel = \"{MODEL}\"\napi_key = \"{API_KEY}\"\n"
         ),

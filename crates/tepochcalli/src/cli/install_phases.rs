@@ -627,9 +627,9 @@ mod tests {
         std::fs::write(root.join(".tepochcalli/.install-intent"), "done\n").expect("F3 fixture");
         std::fs::create_dir_all(root.join(".tepochcalli/bin")).expect("F4 dir fixture");
         std::fs::write(root.join(".tepochcalli/bin/uv"), b"fake").expect("F4 fixture");
-        std::fs::create_dir_all(root.join(".tepochcalli/config")).expect("F6 dir fixture");
+        std::fs::create_dir_all(root.join(".tepochcalli")).expect("runtime dir fixture");
         std::fs::write(
-            root.join(".tepochcalli/config/tepochcalli.toml"),
+            root.join(".tepochcalli/tepochcalli.toml"),
             "[embedding]\nprovider = \"none\"\n",
         )
         .expect("F6 fixture");

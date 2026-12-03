@@ -48,7 +48,7 @@ pub fn run_update(
             "Se sobrescribirán 5 rutas de {}: .opencode/, .tepochcalli/, .gitignore, \
              opencode.json y AGENTS.md. Antes de pisar cada fichero existente se guarda una \
              copia `<ruta>.bak`. Tus notas (00-resources/, 01-…05-), 10-templates/, .obsidian/ \
-             y el runtime (venv/, db/, models/, bin/, config/) NO se tocan.",
+             y el runtime (venv/, db/, models/, bin/, tepochcalli.toml) NO se tocan.",
             vault.display()
         ),
     );

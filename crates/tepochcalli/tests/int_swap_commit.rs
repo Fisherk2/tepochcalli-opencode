@@ -22,8 +22,7 @@ use tepochcalli::RagHealth;
 fn swap_live_config_write_failure_rolls_back_to_zero_state_like_the_other_branches() {
     let vault = installed_vault();
     let rt = vault.path().join(".tepochcalli");
-    std::fs::create_dir(rt.join("config").join("tepochcalli.toml.tmp"))
-        .expect("sabotaje del staging .tmp");
+    std::fs::create_dir(rt.join("tepochcalli.toml.tmp")).expect("sabotaje del staging .tmp");
     let before = snapshot(vault.path());
     // Guion vacío: si el swap intentara gate/refresh, fallaría con Internal
     // y delataría que un write-config fallido no abortó a tiempo.
@@ -87,8 +86,7 @@ fn swap_to_configure_later_keeps_meta_describing_the_old_index_and_never_refresh
     );
 
     // (b) la config refleja la salida 5: sin provider local y sin modelo.
-    let config = std::fs::read_to_string(rt.join("config").join("tepochcalli.toml"))
-        .expect("config tras el swap");
+    let config = std::fs::read_to_string(rt.join("tepochcalli.toml")).expect("config tras el swap");
     assert!(
         config.contains("provider = \"none\""),
         "config en modo none, got:\n{config}"
@@ -134,7 +132,7 @@ fn swap_to_configure_later_keeps_meta_describing_the_old_index_and_never_refresh
 fn swap_meta_rename_failure_restores_config_byte_identical() {
     let vault = installed_vault();
     let rt = vault.path().join(".tepochcalli");
-    let config_before = std::fs::read(rt.join("config").join("tepochcalli.toml")).expect("config");
+    let config_before = std::fs::read(rt.join("tepochcalli.toml")).expect("config");
     let index_before = std::fs::read(rt.join("db").join("chunks.lance")).expect("índice vivo");
     // El sidecar pasa a ser un directorio con contenido: el rename final muere.
     sidecar_becomes_nonempty_dir(&rt);
@@ -162,7 +160,7 @@ fn swap_meta_rename_failure_restores_config_byte_identical() {
 
     // Cero cambio de estado en lo vivo: config byte-idéntica, índice servable.
     assert_eq!(
-        std::fs::read(rt.join("config").join("tepochcalli.toml")).unwrap_or_default(),
+        std::fs::read(rt.join("tepochcalli.toml")).unwrap_or_default(),
         config_before,
         "la config debe volver byte-idéntica al snapshot pre-swap (ausente ⇒ difiere)"
     );
@@ -188,7 +186,7 @@ fn swap_meta_rename_failure_restores_config_byte_identical() {
 fn swap_meta_rename_failure_keeps_an_absent_config_absent() {
     let vault = installed_vault();
     let rt = vault.path().join(".tepochcalli");
-    std::fs::remove_file(rt.join("config").join("tepochcalli.toml")).expect("config fuera");
+    std::fs::remove_file(rt.join("tepochcalli.toml")).expect("config fuera");
     sidecar_becomes_nonempty_dir(&rt);
     let meta_path = rt.join("db").join("index-meta.json");
 
@@ -203,7 +201,7 @@ fn swap_meta_rename_failure_keeps_an_absent_config_absent() {
     let err = result.expect_err("un fallo en el segundo rename debe fallar el swap");
     assert_eq!(err, WizardError::PermissionDenied);
     assert!(
-        !rt.join("config").join("tepochcalli.toml").exists(),
+        !rt.join("tepochcalli.toml").exists(),
         "config ausente antes del swap debe seguir ausente"
     );
     assert_eq!(
@@ -238,7 +236,7 @@ fn swap_to_the_same_model_does_not_purge_models() {
     // El swap se completa igual (conmutación), solo se salta la purga.
     assert_gc_outcome(vault.path(), OLD_MODEL, OLD_MODEL, false);
     assert!(
-        std::fs::read_to_string(rt.join("config").join("tepochcalli.toml"))
+        std::fs::read_to_string(rt.join("tepochcalli.toml"))
             .expect("config tras el swap")
             .contains(OLD_MODEL),
         "el swap se completa igual (conmutación, no purga)"
@@ -274,11 +272,7 @@ fn swap_to_none_keeps_the_previous_model_cache() {
 #[test]
 fn swap_preserves_a_hand_written_device() {
     let vault = installed_vault();
-    let config = vault
-        .path()
-        .join(".tepochcalli")
-        .join("config")
-        .join("tepochcalli.toml");
+    let config = vault.path().join(".tepochcalli").join("tepochcalli.toml");
     // Elección manual fuera del catálogo (`cuda:N`): el caso que ADR-015 cita.
     std::fs::write(
         &config,

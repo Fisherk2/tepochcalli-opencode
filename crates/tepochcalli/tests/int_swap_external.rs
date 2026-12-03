@@ -33,8 +33,7 @@ fn external_api_swap_writes_key_once_and_never_in_panel() {
     let report = result.expect("el swap a API externa debe triunfar sin descarga local");
 
     // (a) config: provider litellm, modelo y clave exactamente una vez.
-    let config = std::fs::read_to_string(rt.join("config").join("tepochcalli.toml"))
-        .expect("config tras el swap");
+    let config = std::fs::read_to_string(rt.join("tepochcalli.toml")).expect("config tras el swap");
     assert!(
         config.contains("provider = \"litellm\""),
         "provider externo, got:\n{config}"
@@ -235,7 +234,7 @@ fn free_id_gated_repo_passes_hf_token_only_to_child_env() {
         !format!("{:?}", argv(&proc)).contains(GATED_TOKEN),
         "el token nunca viaja en argv"
     );
-    for file in ["config/tepochcalli.toml", "db/index-meta.json"] {
+    for file in ["tepochcalli.toml", "db/index-meta.json"] {
         let body = std::fs::read_to_string(rt.join(file)).expect("fichero escrito por el swap");
         assert!(
             !body.contains(GATED_TOKEN),
@@ -243,7 +242,7 @@ fn free_id_gated_repo_passes_hf_token_only_to_child_env() {
         );
     }
     assert!(
-        std::fs::read_to_string(rt.join("config").join("tepochcalli.toml"))
+        std::fs::read_to_string(rt.join("tepochcalli.toml"))
             .expect("config")
             .contains(GATED_ID),
         "la config sí nombra el modelo elegido"

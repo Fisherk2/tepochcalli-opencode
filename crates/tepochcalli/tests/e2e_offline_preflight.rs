@@ -257,7 +257,7 @@ fn install_offline_con_override_de_url_no_sondea() {
     let dir = tempfile::tempdir().expect("tempdir");
     let vault = dir.path().join("vault");
     let rt = vault.join(".tepochcalli");
-    std::fs::create_dir_all(rt.join("config")).expect("config dir");
+    std::fs::create_dir_all(&rt).expect("config dir");
     std::fs::create_dir_all(rt.join("db")).expect("db dir");
     std::fs::create_dir_all(rt.join("bin")).expect("bin dir");
     std::fs::create_dir_all(rt.join("venv").join("bin")).expect("venv bin dir");
@@ -269,7 +269,7 @@ fn install_offline_con_override_de_url_no_sondea() {
     .expect("venv artifact");
     std::fs::write(rt.join(".install-intent"), b"AGENTS.md\n").expect("intent artifact");
     std::fs::write(
-        rt.join("config").join("tepochcalli.toml"),
+        rt.join("tepochcalli.toml"),
         "[embedding]\nprovider = \"litellm\"\nmodel = \"openai/emb\"\napi_key = \"sk-fake\"\n",
     )
     .expect("config artifact");

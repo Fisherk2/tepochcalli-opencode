@@ -310,11 +310,11 @@ fn int_failure_frame_contract_esc_en_f7_muestra_frame_y_revierte() {
     fake_venv(root);
     std::fs::create_dir_all(runtime.join("bin")).expect("bin fixture");
     std::fs::write(runtime.join("bin/uv"), b"fake-uv").expect("uv fixture");
-    std::fs::create_dir_all(runtime.join("config")).expect("config fixture");
+    std::fs::create_dir_all(&runtime).expect("config fixture");
     // `provider = local` mantiene F7 pendiente (con `none` el resume la da por
     // hecha y el test mediría F8, no la cancelación del índice).
     std::fs::write(
-        runtime.join("config/tepochcalli.toml"),
+        runtime.join("tepochcalli.toml"),
         "[embedding]\nprovider = \"local\"\nmodel = \"paraphrase-multilingual-MiniLM-L12-v2\"\n",
     )
     .expect("config fixture");

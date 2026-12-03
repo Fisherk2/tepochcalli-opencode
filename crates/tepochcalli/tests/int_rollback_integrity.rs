@@ -62,10 +62,7 @@ fn prior_vault(marker: &str) -> (tempfile::TempDir, PathBuf) {
     let vault = dir.path().join("vault");
     write(&vault.join("00-resources/nota.md"), b"# nota del usuario\n");
     write(&vault.join(".obsidian/app.json"), b"{\"theme\":\"dark\"}");
-    write(
-        &vault.join(".tepochcalli/config/tepochcalli.toml"),
-        b"viejo",
-    );
+    write(&vault.join(".tepochcalli/tepochcalli.toml"), b"viejo");
     write(
         &vault.join(".tepochcalli/.install-state"),
         marker.as_bytes(),
@@ -91,10 +88,7 @@ fn install_fresco_fallido_no_deja_ni_el_directorio() {
     );
     write(&vault.join(".tepochcalli/bin/uv"), b"uv");
     write(&vault.join(".tepochcalli/venv/bin/python"), b"python");
-    write(
-        &vault.join(".tepochcalli/config/tepochcalli.toml"),
-        b"nuevo",
-    );
+    write(&vault.join(".tepochcalli/tepochcalli.toml"), b"nuevo");
 
     let report = rollback_install(&vault, &snapshot);
 
@@ -120,10 +114,7 @@ fn reinstalacion_no_toca_lo_del_usuario_y_restaura_los_bytes() {
 
     let payload_dir = payload(&dir.path().join("payload"));
     run_phase3(&LocalPayload::new(&payload_dir), &vault).expect("F3");
-    write(
-        &vault.join(".tepochcalli/config/tepochcalli.toml"),
-        b"nuevo",
-    );
+    write(&vault.join(".tepochcalli/tepochcalli.toml"), b"nuevo");
     write(
         &vault.join(".tepochcalli/db/index-meta.json"),
         b"{\"model\":\"nuevo\",\"dims\":1}\n",
@@ -166,10 +157,7 @@ fn resume_no_revierte_lo_que_ya_estaba() {
     let snapshot = InstallSnapshot::capture(&vault);
 
     // Solo F6/F7 se escriben en esta corrida.
-    write(
-        &vault.join(".tepochcalli/config/tepochcalli.toml"),
-        b"nuevo",
-    );
+    write(&vault.join(".tepochcalli/tepochcalli.toml"), b"nuevo");
     write(
         &vault.join(".tepochcalli/db/index-meta.json"),
         b"{\"model\":\"nuevo\",\"dims\":1}\n",
@@ -195,7 +183,7 @@ fn resume_no_revierte_lo_que_ya_estaba() {
         "el payload previo y los datos del usuario quedan intactos"
     );
     assert_eq!(
-        std::fs::read(vault.join(".tepochcalli/config/tepochcalli.toml")).expect("config"),
+        std::fs::read(vault.join(".tepochcalli/tepochcalli.toml")).expect("config"),
         b"viejo",
         "la config vuelve a sus bytes previos"
     );

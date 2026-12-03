@@ -60,3 +60,37 @@ fn uninstall_partial_desinstall_names_the_backup_dir() {
         "el fallo es parcial: el scope sigue ahí"
     );
 }
+
+/// La config del runtime lleva la API key en claro: el backup del `remove`
+/// debe conservarla en su ruta canónica (`.tepochcalli/tepochcalli.toml`).
+#[test]
+fn remove_backup_keeps_the_fictitious_api_key() {
+    const KEY: &str = "sk-ficticia-c7-wave-c";
+
+    let vault = tempfile::tempdir().expect("tempdir for the remove fixture");
+    std::fs::create_dir_all(vault.path().join(".opencode")).expect("opencode fixture");
+    std::fs::write(vault.path().join("opencode.json"), "{}\n").expect("opencode.json fixture");
+    let runtime = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(&runtime).expect("runtime fixture");
+    std::fs::write(
+        runtime.join("tepochcalli.toml"),
+        format!("[embedding]\nprovider = \"litellm\"\napi_key = \"{KEY}\"\n"),
+    )
+    .expect("config fixture");
+
+    let ui = TapUi::new(vec![], vec![]);
+    let report = run_uninstall(&ui, vault.path()).expect("remove debe triunfar");
+    assert!(report.removed, "había scopes que quitar");
+    let backup = report.backup_dir.expect("remove crea backup");
+
+    let kept = std::fs::read_to_string(backup.join(".tepochcalli/tepochcalli.toml"))
+        .expect("la config canónica debe viajar al backup");
+    assert!(
+        kept.contains(KEY),
+        "la clave del backup sobrevive al remove: {kept}"
+    );
+    assert!(
+        !vault.path().join(".tepochcalli").exists(),
+        "el runtime se elimina, solo el backup conserva la config"
+    );
+}

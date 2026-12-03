@@ -88,10 +88,7 @@ fn hf_meta_with_sha(
 }
 
 fn config_path(vault: &Path) -> PathBuf {
-    vault
-        .join(".tepochcalli")
-        .join("config")
-        .join("tepochcalli.toml")
+    vault.join(".tepochcalli").join("tepochcalli.toml")
 }
 
 fn deps<'a>(

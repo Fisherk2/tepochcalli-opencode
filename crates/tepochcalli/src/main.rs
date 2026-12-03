@@ -5,8 +5,8 @@
 //! F3 payload merge (T8) + F4 `uv` bootstrap and F5 venv/`sync` (T9) + F6
 //! embedder menu (T11) + F7 initial index (T12); `config embedder` runs the
 //! D8.4 atomic swap (T16); `reindex --confirm` rebuilds the index (T17),
-//! `update` overwrites the 5 payload scopes with `.bak` (H7) and `uninstall`
-//! removes them (H8).
+//! `update` overwrites the 5 payload scopes with `.bak` (H7) and `remove`
+//! removes them (H8). `uninstall`/`desinstall` are deprecated aliases.
 //!
 //! The command implementations live in the binary-private `cli/` modules
 //! (usage/report/install/install_phases/commands); the `application::*`
@@ -41,7 +41,15 @@ fn run(args: &[String], stdout: &mut dyn std::io::Write, stderr: &mut dyn std::i
         "install" => run_install(it.collect(), stdout, stderr),
         "update" => run_update_cmd(it.collect(), stdout, stderr),
         "reindex" => run_reindex_cmd(it.collect(), stdout, stderr),
-        "uninstall" => run_uninstall_cmd(it.collect(), stdout, stderr),
+        "remove" => run_uninstall_cmd(it.collect(), stdout, stderr),
+        "uninstall" | "desinstall" => {
+            let _ = writeln!(
+                stderr,
+                "AVISO: `{first}` está deprecado; usa `tepochcalli remove`. \
+                 Los alias `uninstall`/`desinstall` expiran en la versión estable 0.1.0."
+            );
+            run_uninstall_cmd(it.collect(), stdout, stderr)
+        }
         "config" => match it.next() {
             None => bare_config(stderr),
             Some("--help") => {

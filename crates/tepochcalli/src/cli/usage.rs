@@ -7,14 +7,14 @@ pub(crate) fn usage_top() -> &'static str {
     "Usage: tepochcalli [<command>] [options]\n\
      \n\
      Without a command, tepochcalli opens the H5 menu: install, update,\n\
-     change embedder, desinstall or exit (choosing touches nothing).\n\
+     change embedder, remove or exit (choosing touches nothing).\n\
      \n\
      Commands:\n  \
      install            install a vault\n  \
      update             overwrite the payload files (with .bak backups)\n  \
      config embedder    pick the embedding provider\n  \
      reindex            rebuild the index\n  \
-     uninstall          remove the runtime\n\
+     remove             remove the runtime\n\
      \n\
      Options:\n  \
      --help     print this help\n  \
@@ -80,11 +80,11 @@ pub(crate) fn usage_for(command: &str) -> String {
          --version  print the version\n"
             .to_string();
     }
-    if command == "uninstall" {
-        return "Usage: tepochcalli uninstall [options]\n\
+    if command == "remove" {
+        return "Usage: tepochcalli remove [options]\n\
          \nOptions:\n  \
          --vault <ruta>     vault directory (default: current directory)\n  \
-         --confirm          mandatory: the uninstall removes the whole runtime\n  \
+         --confirm          mandatory: the remove deletes the whole runtime\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \
          --help     print this help\n  \
          --version  print the version\n"
