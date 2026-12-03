@@ -43,7 +43,7 @@ TAR_EXCLUDES = [
     "./.tepochcalli/db",
     "./.tepochcalli/models",
     "./.tepochcalli/bin",
-    "./.tepochcalli/config",
+    "./.tepochcalli/tepochcalli.toml",
     "./.tepochcalli/.venv",
     "./.tepochcalli/.uv-stage",
     "./.tepochcalli/.payload-stage",
@@ -99,7 +99,7 @@ EXPECTED_GITIGNORE = {
     ".tepochcalli/bin/",
     ".tepochcalli/db/",
     ".tepochcalli/models/",
-    ".tepochcalli/config/",
+    "/.tepochcalli/tepochcalli.toml",
 }
 
 # Espejo file-local; madre de producto: `phase8.rs::expected_rag_entry`, misma shape D17.

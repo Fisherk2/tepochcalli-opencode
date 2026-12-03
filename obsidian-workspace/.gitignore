@@ -23,7 +23,7 @@
 .tepochcalli/bin/
 .tepochcalli/db/
 .tepochcalli/models/
-.tepochcalli/config/
+/.tepochcalli/tepochcalli.toml
 
 # Environment - Excludes credential files and local configurations
 .env

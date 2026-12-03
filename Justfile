@@ -420,7 +420,7 @@ rust-wheel target_dir=cargo_target:
         --exclude='obsidian-workspace/.tepochcalli/db' \
         --exclude='obsidian-workspace/.tepochcalli/models' \
         --exclude='obsidian-workspace/.tepochcalli/bin' \
-        --exclude='obsidian-workspace/.tepochcalli/config' \
+        --exclude='obsidian-workspace/.tepochcalli/tepochcalli.toml' \
         --exclude='obsidian-workspace/.tepochcalli/.venv' \
         --exclude='obsidian-workspace/.tepochcalli/.uv-stage' \
         --exclude='obsidian-workspace/.tepochcalli/.payload-stage' \
@@ -490,8 +490,15 @@ rust-wheel-verify: rust-wheel
     # Ningún artefacto de runtime ni ajustes de Obsidian pueden viajar: el
     # merge de F3 nunca debe pisar `.obsidian/` del usuario ni arrastrar venv.
     for forbidden in .obsidian/ .tepochcalli/venv/ .tepochcalli/db/ \
-                     .tepochcalli/models/ .tepochcalli/bin/ .tepochcalli/config/; do
-        if printf '%s\n' "${names}" | grep -qF "${prefix}/${forbidden}"; then
+                     .tepochcalli/models/ .tepochcalli/bin/ \
+                     .tepochcalli/tepochcalli.toml; do
+        # El config es un fichero exacto: `-Fx` evita que `.toml.example` case
+        # como substring del nombre en la lista de la rueda.
+        if [ "${forbidden}" = ".tepochcalli/tepochcalli.toml" ]; then
+            if printf '%s\n' "${names}" | grep -qFx "${prefix}/${forbidden}"; then
+                echo "FALLO: ${forbidden} no debe estar en el payload de la rueda" >&2; exit 1
+            fi
+        elif printf '%s\n' "${names}" | grep -qF "${prefix}/${forbidden}"; then
             echo "FALLO: ${forbidden} no debe estar en el payload de la rueda" >&2; exit 1
         fi
     done
@@ -503,6 +510,12 @@ rust-wheel-verify: rust-wheel
         | sed -n "s#^${prefix}/##p" \
         | grep -v '/$' \
         | LC_ALL=C sort -u > "${tmp}/wheel.txt"
+    # Verificación bidireccional también sobre el staging: ni un fichero copiado
+    # sin tracking ni un tracked descartado por `tar`. Se reutiliza tracked.txt;
+    # los dos `comm` de abajo hacen la comparación en ambos sentidos.
+    find "{{crate_dir}}/wheel-data/data/obsidian-workspace" -type f -printf '%P\n' \
+        >> "${tmp}/wheel.txt"
+    LC_ALL=C sort -u -o "${tmp}/wheel.txt" "${tmp}/wheel.txt"
     git ls-files -- obsidian-workspace \
         | sed 's#^obsidian-workspace/##' \
         | LC_ALL=C sort -u > "${tmp}/tracked.txt"
@@ -680,6 +693,15 @@ bench-scale-ratio args="": (python-bench-scale-ratio args)
 # Globs explícitos *.md: un directorio desnudo haría lintear también los PNG de docs/img/.
 md-lint:
     npx --yes markdownlint-cli2 "docs/**/*.md" "specs/**/*.md" "tasks/**/*.md" AGENTS.md SPEC.md README.md CHANGELOG.md
+
+# Chequeo estático de los bloques Mermaid de docs/*.md, specs/*.md, AGENTS.md,
+# SPEC.md y README.md: sin CLI nueva, corre scripts/mermaid-check.sh (awk).
+mermaid-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob
+    files=(docs/*.md specs/*.md AGENTS.md SPEC.md README.md)
+    bash scripts/mermaid-check.sh "${files[@]}"
 
 # `git ls-files` excluye por construcción los gitignored (venv/, db/, models/, target/) y
 # se filtra además el payload congelado `.opencode/`; se mide el árbol de trabajo.

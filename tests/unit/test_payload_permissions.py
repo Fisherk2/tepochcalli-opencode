@@ -47,8 +47,10 @@ SECRET_PATHS = (
     ".kube/config",
 )
 
-# GAP declarado en la Enmienda 2026-11-12: cae en el `read * allow` global.
-GAP_READ_PATH = ".tepochcalli/config/tepochcalli.toml"
+# Config real (ADR-021): la clave del embedder vive en la raíz del runtime.
+CONFIG_READ_PATH = ".tepochcalli/tepochcalli.toml"
+CONFIG_EXAMPLE_READ_PATH = ".tepochcalli/tepochcalli.toml.example"
+BACKUP_READ_PATH = ".tepochcalli-backup-20261201-101500/tepochcalli.toml"
 
 # Tabla explícita: (agente, acción, recurso, efecto esperado). 9+6+6+15+6 = 42.
 PROBES: tuple[tuple[str, str, str, str], ...] = (
@@ -118,7 +120,7 @@ def _agent_path(name: str) -> Path:
 
 @lru_cache(maxsize=1)
 def _global_rules() -> tuple[dict[str, str], ...]:
-    """Array `permissions` global de `opencode.json` (313 reglas)."""
+    """Array `permissions` global de `opencode.json` (316 reglas)."""
     doc = json.loads(GLOBAL_JSON.read_text(encoding="utf-8"))
     assert isinstance(doc, dict), "opencode.json no es un objeto"
     rules = doc["permissions"]
@@ -145,6 +147,8 @@ def _effective_rules(name: str) -> list[dict[str, str]]:
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     """Glob anclado: escapa el literal y traduce `*`→`.*` (cruza `/`) y `?`→`.`."""
     translated = re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
+    # `/**/` casa cero o más segmentos: cubre el toml en la raíz del backup (spec §S7).
+    translated = translated.replace("/.*.*/", "/(?:.*/)?")
     return re.compile(rf"^{translated}$")
 
 
@@ -167,8 +171,8 @@ def _candidate(rule: dict[str, str]) -> str:
 
 
 def test_global_block_holds_the_secret_policy() -> None:
-    """Hecho medido (Enmienda 2026-11-12): 313 globales y 0 reglas `read` inline."""
-    assert len(_global_rules()) == 313
+    """Hecho medido: 316 globales (las 3 reglas nuevas de la config) y 0 reglas `read` inline."""
+    assert len(_global_rules()) == 316
     for agent in PRIMARY_AGENTS:
         assert not [rule for rule in _inline_rules(agent) if rule["action"] == "read"], (
             f"{agent}: el bloque inline ya no declara `read`; la política vive en el global"
@@ -202,14 +206,12 @@ def test_secrets_are_never_readable(agent: str, path: str) -> None:
 
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
-def test_tepochcalli_config_is_a_declared_gap(agent: str) -> None:
-    """GAP declarado, no un fallo del test: la config del motor cae en `read * allow`.
-
-    El global no tiene `.tepochcalli/config/**`; el último `read` que casa es
-    `* allow` (opencode.json:1506), así que la lectura es `allow`, no `ask`.
-    Cerrarlo exige una regla global nueva (cambio de payload, fuera de Phase 6).
-    """
-    assert _decide(_effective_rules(agent), "read", GAP_READ_PATH) == "allow"
+def test_tepochcalli_config_is_denied(agent: str) -> None:
+    """ADR-021: ningún agente primario lee la config con la clave del embedder."""
+    rules = _effective_rules(agent)
+    assert _decide(rules, "read", CONFIG_READ_PATH) == "deny"
+    assert _decide(rules, "read", BACKUP_READ_PATH) == "deny"
+    assert _decide(rules, "read", CONFIG_EXAMPLE_READ_PATH) == "allow"
 
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
