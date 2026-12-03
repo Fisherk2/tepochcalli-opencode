@@ -95,30 +95,39 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
         "fn run_phases_stages(",
         "fn install_progress_spec(",
     );
+    // Una sola costura: F3/F4/F5/F7 corren su trabajo bajo `run_cancellable`
+    // con el mismo token; el sondeo vive en `cancelled`, no duplicado.
+    let seam = between(&phases, "fn run_phase_step<T>(", "/// Cierra un hito");
     assert_eq!(
-        count(f3_f8, "ui.run_cancellable("),
-        4,
-        "F3/F4/F5/F7 siguen pasando por la pantalla de cancelación"
+        count(&phases, "ui.run_cancellable("),
+        1,
+        "una sola pantalla de cancelación compartida: {seam}"
     );
-    let screens: Vec<&str> = f3_f8
-        .match_indices("ui.run_cancellable(")
-        .map(|(at, _)| &f3_f8[at..at + 160])
-        .collect();
     assert!(
-        screens.iter().all(|block| block
-            .lines()
-            .nth(2)
-            .is_some_and(|line| line.trim() == "cancel,")),
-        "las cuatro pantallas reciben EL MISMO token: {screens:?}"
+        seam.contains("ui.run_cancellable(&title, cancel,")
+            && seam.contains("cancelled(ui, path, phase, cancel)"),
+        "la costura recibe el token compartido y sondea la cancelación: {seam}"
     );
     assert_eq!(
-        count(f3_f8, "advance_active_stage();"),
+        count(&phases, "cancelled(ui, path,"),
+        2,
+        "un solo sondeo, usado por la costura de fase y por el hito"
+    );
+    for phase in ["F3", "F4", "F5", "F7"] {
+        assert!(
+            f3_f8.contains(&format!("run_phase_step(ui, path, Phase::{phase}, cancel,")),
+            "{phase} pasa por la costura con el token compartido"
+        );
+    }
+    assert_eq!(
+        count(f3_f8, "milestone(ui, path,"),
         7,
-        "los siete hitos de la barra siguen intactos"
+        "los siete hitos de la barra siguen intactos y sondean la cancelación"
     );
-    assert!(
-        count(f3_f8, "cancelled(ui, path,") >= 7,
-        "cada hito sondea la cancelación compartida"
+    assert_eq!(
+        count(&phases, "advance_active_stage();"),
+        1,
+        "el avance de la barra vive solo en `milestone`"
     );
 }
 
@@ -152,8 +161,8 @@ fn int_cancel_compartido_la_descarga_http_de_f3_y_f4_recibe_el_token() {
 
     let f3 = between(
         &phases,
-        "let mut f3:",
-        "advance_active_stage(); // hito 1/7",
+        "run_phase_step(ui, path, Phase::F3,",
+        "hito 1/7: F3 payload",
     );
     assert!(
         f3.contains("ReleasePayload::new(url, sha).with_cancel(cancel)"),
@@ -166,11 +175,7 @@ fn int_cancel_compartido_la_descarga_http_de_f3_y_f4_recibe_el_token() {
     // El resolvedor de sidecar de Releases (`fetch_release_payload*`) se retiró
     // (ADR-014, dueño 2026-12-03): el default de F3 ya solo lee el payload
     // embebido (assert positivo arriba), así que no queda ruta remota que negar.
-    let f4 = between(
-        &phases,
-        "let skip_f4",
-        "advance_active_stage(); // hito 2/7",
-    );
+    let f4 = between(&phases, "let skip_f4", "hito 2/7: F4 uv");
     assert!(
         f4.contains("run_phase4(&aware_http,"),
         "F4 descarga `uv` por el puerto con token compartido: {f4}"

@@ -1,8 +1,11 @@
 //! F3..F8 with `--resume` skips (marker + artifacts, never a re-download):
 //! the sequential phase runner shared by every `install` invocation.
 //!
-//! Umbral 501-700 justificado (CODE_STYLE): 11 sondeos de cancelación, los
-//! dos adaptadores de puerto que comparten el token y el test Tier 1 de F5.
+//! Umbral 701-1000 justificado (CODE_STYLE) con advertencia de refactorizar
+//! pronto: una sola costura de cancelación (`cancelled`, invocada desde
+//! `run_phase_step` y `milestone`), los dos adaptadores de puerto que comparten
+//! el token, el gate del mirror y el test Tier 1 de F5. Próximo corte natural:
+//! los adaptadores `CancelAware*` a su propio módulo.
 
 use std::io::IsTerminal;
 use std::path::Path;
@@ -16,7 +19,7 @@ use tepochcalli::application::{
     compensate_phase3, compensate_phase7,
     embedder_menu::{preselect_embedder, take_preselected},
     is_phase_done, mark_phase_done, read_completed_report, run_phase3, run_phase4, run_phase5,
-    run_phase7, run_phase8, Phase6Deps, Phase7Report,
+    run_phase7, run_phase8, Phase6Deps,
 };
 use tepochcalli::domain::{CancelToken, Phase, Provider, VaultPath, WizardError};
 use tepochcalli::ports::{
@@ -82,6 +85,59 @@ fn cancelled(ui: &dyn Ui, path: &VaultPath, phase: Phase, cancel: &CancelToken) 
         .then(|| phase_failed(ui, path, phase, WizardError::UserAborted))
 }
 
+/// Resultado de una fase corrida bajo la pantalla y el token compartido. La
+/// cola (compensar, marcar el hito, mapear offline) queda en el llamador: solo
+/// F3 compensa ANTES del panel, así que el helper no reporta por su cuenta.
+enum Step<T> {
+    /// El trabajo terminó bien.
+    Done(T),
+    /// El trabajo falló con el error tipado de la fase.
+    Failed(WizardError),
+    /// El token disparó: el panel ya se emitió y este es el código de salida.
+    Cancelled(u8),
+}
+
+/// Corre el trabajo de una fase bajo `ui.run_cancellable` y sondea el token
+/// compartido en cuanto la pantalla devuelve el control. El título conserva el
+/// contrato de las UIs (`F5 (venv)`, `F7 (índice)`): `F<n> (<etiqueta>)`.
+fn run_phase_step<T>(
+    ui: &dyn Ui,
+    path: &VaultPath,
+    phase: Phase,
+    cancel: &CancelToken,
+    label: &str,
+    // `FnMut` porque el puerto `Ui::run_cancellable` recibe `&mut dyn FnMut()`:
+    // las UIs reales llaman al trabajo una vez (o ninguna si cancelan).
+    mut work: impl FnMut() -> Result<T, WizardError>,
+) -> Step<T> {
+    let mut outcome = None;
+    let title = format!(
+        "Instalando {} ({label}) en {}",
+        phase.name(),
+        path.as_path().display()
+    );
+    ui.run_cancellable(&title, cancel, &mut || outcome = Some(work()));
+    // La cancelación gana al error del trabajo (mismo orden que antes).
+    if let Some(code) = cancelled(ui, path, phase, cancel) {
+        return Step::Cancelled(code);
+    }
+    match outcome {
+        Some(Ok(value)) => Step::Done(value),
+        Some(Err(err)) => Step::Failed(err),
+        // Una UI que no ejecuta el trabajo sin disparar el token no puede
+        // inventar un resultado: fallo interno tipado, como el sentinel previo.
+        None => Step::Failed(WizardError::Internal),
+    }
+}
+
+/// Cierra un hito de la barra y sondea el token en el mismo punto: el patrón
+/// que comparten las siete etapas (F6 incluida, que no pasa por
+/// `run_phase_step` porque su trabajo no corre bajo `run_cancellable`).
+fn milestone(ui: &dyn Ui, path: &VaultPath, phase: Phase, cancel: &CancelToken) -> Option<u8> {
+    advance_active_stage();
+    cancelled(ui, path, phase, cancel)
+}
+
 /// El `refresh` de F7 vive en `application::phase7`, que no recibe token:
 /// este adaptador hace que su `run_with_timeout` honre el token compartido
 /// sin cambiar la firma pública de esa fase (ni la del puerto).
@@ -135,6 +191,114 @@ impl HttpClient for CancelAwareHttp<'_> {
     fn probe(&self, url: &str) -> Result<(), WizardError> {
         self.inner.probe(url)
     }
+}
+
+/// L4-2: gate de consentimiento del mirror http sin TLS. `Ok(true)` = mirror
+/// autorizado (el cliente va con `https_only = false`); `Err(code)` = salida ya
+/// reportada (uso en `--non-interactive` o rechazo sin confianza).
+fn consent_mirror_http(
+    ui: &dyn Ui,
+    path: &VaultPath,
+    stderr: &mut dyn std::io::Write,
+    url: Option<&str>,
+    non_interactive: bool,
+) -> Result<bool, u8> {
+    let mirror = url.filter(|url| mirror_http_non_loopback(url));
+    if let Some(base) = mirror {
+        if non_interactive {
+            let _ = writeln!(
+                stderr,
+                "install: mirror http no-loopback ({base}) exige transporte sin TLS; \
+                 en --non-interactive no hay confirmación posible"
+            );
+            return Err(report_usage_failure(
+                ui,
+                "install",
+                Some(Phase::F3),
+                "mirror http sin consentimiento",
+                "un transporte TLS o aceptar el mirror en interactivo",
+                "re-ejecuta sin --non-interactive o usa --payload/--payload-url https",
+                WizardError::UserAborted,
+                Some(path.as_path()),
+            ));
+        }
+        // Sin respuesta clara (Esc/Ctrl-C): abortar — nunca confiar.
+        let choice = ui
+            .select(
+                "Mirror http (sin TLS) detectado",
+                &[
+                    "Abortar (recomendado)",
+                    "Confiar en este mirror para esta instalación",
+                ],
+                0,
+            )
+            .unwrap_or_default();
+        if choice != 1 {
+            let _ = writeln!(stderr, "install: el mirror http non-loopback se rechazó");
+            return Err(report_failure(
+                ui,
+                Some(Phase::F3),
+                "install: mirror http rechazado por el usuario",
+                WizardError::UserAborted,
+                Some(path.as_path()),
+            ));
+        }
+        let _ = writeln!(
+            stderr,
+            "payload: mirror http autorizado por el usuario: {base}"
+        );
+    }
+    Ok(mirror.is_some())
+}
+
+/// V-5 contracción: en pipe una sola línea (count + muestra), en tty el detalle.
+fn announce_skipped(stderr: &mut dyn std::io::Write, skipped: &[std::path::PathBuf]) {
+    if skipped.is_empty() {
+        return;
+    }
+    if std::io::stderr().is_terminal() {
+        for already in skipped {
+            let _ = writeln!(
+                stderr,
+                "warning: ya estaba (sin cambios): {}",
+                already.display()
+            );
+        }
+    } else {
+        let head = skipped
+            .iter()
+            .take(5)
+            .map(|p| {
+                p.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(
+            stderr,
+            "warning: {} ficheros ya estaban (sin cambios): {}…",
+            skipped.len(),
+            head
+        );
+    }
+}
+
+/// Checklist degraded (4c-6): una salida 5 deja el RAG sin índice — las
+/// órdenes exactas de re-entrada van en stdout (no se pierden entre el ruido
+/// de stderr del install).
+fn announce_degraded(stdout: &mut dyn std::io::Write, provider: &str) {
+    if provider != Provider::None.as_str() {
+        return;
+    }
+    let _ = writeln!(
+        stdout,
+        "\n== RAG degradado: sin embedder (ruta 5) ==\n\
+         El índice no se construyó. Re-entrada:\n  \
+         1) tepochcalli config embedder --confirm\n  \
+         2) tepochcalli reindex --confirm\n"
+    );
 }
 
 /// F3..F8 with `--resume` skips (marker + artifacts, never a re-download).
@@ -191,55 +355,18 @@ fn run_phases_stages(
     stderr: &mut dyn std::io::Write,
     cancel: &CancelToken,
 ) -> u8 {
-    // L4-2: el gate de mirror http sin TLS aplica SOLO al override `--payload-url`
-    // (la ruta por defecto lee el payload embebido y no toca transporte).
-    let override_url = payload.url.as_deref();
-    let mirror = override_url.filter(|url| mirror_http_non_loopback(url));
-    let mirror_http = mirror.is_some();
-    if let Some(base) = mirror {
-        if flags.non_interactive {
-            let _ = writeln!(
-                stderr,
-                "install: mirror http no-loopback ({base}) exige transporte sin TLS; \
-                 en --non-interactive no hay confirmación posible"
-            );
-            return report_usage_failure(
-                ui,
-                "install",
-                Some(Phase::F3),
-                "mirror http sin consentimiento",
-                "un transporte TLS o aceptar el mirror en interactivo",
-                "re-ejecuta sin --non-interactive o usa --payload/--payload-url https",
-                WizardError::UserAborted,
-                Some(path.as_path()),
-            );
-        }
-        // Sin respuesta clara (Esc/Ctrl-C): abortar — nunca confiar.
-        let choice = ui
-            .select(
-                "Mirror http (sin TLS) detectado",
-                &[
-                    "Abortar (recomendado)",
-                    "Confiar en este mirror para esta instalación",
-                ],
-                0,
-            )
-            .unwrap_or_default();
-        if choice != 1 {
-            let _ = writeln!(stderr, "install: el mirror http non-loopback se rechazó");
-            return report_failure(
-                ui,
-                Some(Phase::F3),
-                "install: mirror http rechazado por el usuario",
-                WizardError::UserAborted,
-                Some(path.as_path()),
-            );
-        }
-        let _ = writeln!(
-            stderr,
-            "payload: mirror http autorizado por el usuario: {base}"
-        );
-    }
+    // L4-2: el gate de consentimiento del mirror aplica SOLO al override
+    // `--payload-url` y devuelve si quedó autorizado (⇒ `https_only = false`).
+    let mirror_http = match consent_mirror_http(
+        ui,
+        path,
+        &mut *stderr,
+        payload.url.as_deref(),
+        flags.non_interactive,
+    ) {
+        Ok(authorized) => authorized,
+        Err(code) => return code,
+    };
     // The HTTP client lives before F3 now: the online payload source (T19)
     // needs it, the local one ignores it. L4-2: https_only salvo mirror
     // http autorizado (el guard del client deja pasar loopback siempre).
@@ -271,45 +398,35 @@ fn run_phases_stages(
     if let Some(what) = &announced {
         let _ = writeln!(stderr, "payload: {what}");
     }
-    let mut f3: Result<(Option<ReleasePayload>, Vec<std::path::PathBuf>), WizardError> =
-        Err(WizardError::Internal);
-    if !skip_f3 {
-        ui.run_cancellable(
-            &format!("Instalando F3 (payload) en {}", path.as_path().display()),
-            cancel,
-            &mut || {
-                // Todos los brazos son locales salvo el override con URL: el
-                // token de cancelación solo aplica a esa descarga.
-                let outcome = match (&payload.dir, &payload.url, &payload.sha) {
-                    (_, Some(url), Some(sha)) => {
-                        let release = ReleasePayload::new(url, sha).with_cancel(cancel);
-                        run_phase3(&release, path.as_path())
-                            .map(|report| (Some(release), report.skipped))
-                    }
-                    (Some(dir), None, None) => {
-                        run_phase3(&LocalPayload::new(Path::new(dir)), path.as_path())
-                            .map(|report| (None, report.skipped))
-                    }
-                    (None, None, None) => embedded_payload_dir().and_then(|dir| {
-                        run_phase3(&LocalPayload::new(&dir), path.as_path())
-                            .map(|report| (None, report.skipped))
-                    }),
-                    // Unreachable: `run_install` rejects half/conflicting overrides.
-                    _ => Err(WizardError::Internal),
-                };
-                f3 = outcome.inspect(|_| mark_phase_done(path.as_path(), Phase::F3));
-            },
-        );
-        if let Some(code) = cancelled(ui, path, Phase::F3, cancel) {
-            return code;
-        }
-    }
-    let (_, skipped) = if skip_f3 {
+    let f3 = if skip_f3 {
         (None, Vec::new())
     } else {
-        match f3 {
-            Ok(pair) => pair,
-            Err(err) => {
+        match run_phase_step(ui, path, Phase::F3, cancel, "payload", || {
+            // Todos los brazos son locales salvo el override con URL: el
+            // token de cancelación solo aplica a esa descarga.
+            let outcome = match (&payload.dir, &payload.url, &payload.sha) {
+                (_, Some(url), Some(sha)) => {
+                    let release = ReleasePayload::new(url, sha).with_cancel(cancel);
+                    run_phase3(&release, path.as_path())
+                        .map(|report| (Some(release), report.skipped))
+                }
+                (Some(dir), None, None) => {
+                    run_phase3(&LocalPayload::new(Path::new(dir)), path.as_path())
+                        .map(|report| (None, report.skipped))
+                }
+                (None, None, None) => embedded_payload_dir().and_then(|dir| {
+                    run_phase3(&LocalPayload::new(&dir), path.as_path())
+                        .map(|report| (None, report.skipped))
+                }),
+                // Unreachable: `run_install` rejects half/conflicting overrides.
+                _ => Err(WizardError::Internal),
+            };
+            // F3 marca dentro del trabajo, antes del sondeo (así era antes).
+            outcome.inspect(|_| mark_phase_done(path.as_path(), Phase::F3))
+        }) {
+            Step::Done(pair) => pair,
+            Step::Cancelled(code) => return code,
+            Step::Failed(err) => {
                 // L3-2: wiring del compensador antes del panel — un F3 que
                 // falló a mitad deja el vault como al entrar, sin intent.
                 compensate_phase3(path.as_path());
@@ -317,40 +434,13 @@ fn run_phases_stages(
             }
         }
     };
-    advance_active_stage(); // hito 1/7: F3 payload
-    if let Some(code) = cancelled(ui, path, Phase::F3, cancel) {
+    let (_, skipped) = f3;
+    // hito 1/7: F3 payload
+    if let Some(code) = milestone(ui, path, Phase::F3, cancel) {
         return code;
     }
     // V-5 contracción: en pipe una sola línea (count + muestra), en tty el detalle.
-    if !skipped.is_empty() {
-        if std::io::stderr().is_terminal() {
-            for already in &skipped {
-                let _ = writeln!(
-                    stderr,
-                    "warning: ya estaba (sin cambios): {}",
-                    already.display()
-                );
-            }
-        } else {
-            let head = skipped
-                .iter()
-                .take(5)
-                .map(|p| {
-                    p.file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let _ = writeln!(
-                stderr,
-                "warning: {} ficheros ya estaban (sin cambios): {}…",
-                skipped.len(),
-                head
-            );
-        }
-    }
+    announce_skipped(&mut *stderr, &skipped);
     // F4: pinned `uv` into `.tepochcalli/bin/` (+ version proof).
     // Compensates itself on failure.
     let proc = StdCommandRunner;
@@ -362,55 +452,39 @@ fn run_phases_stages(
     };
     let skip_f4 = flags.resume && resume_skip(stderr, path, Phase::F4, " (uv cached)");
     if !skip_f4 {
-        let mut f4: Result<String, WizardError> = Err(WizardError::Internal);
-        ui.run_cancellable(
-            &format!("Instalando F4 (uv) en {}", path.as_path().display()),
-            cancel,
-            &mut || {
-                f4 = run_phase4(&aware_http, &proc, path.as_path()).map(|phase4| phase4.version);
-            },
-        );
-        if let Some(code) = cancelled(ui, path, Phase::F4, cancel) {
-            return code;
-        }
-        match f4 {
-            Ok(version) => {
+        match run_phase_step(ui, path, Phase::F4, cancel, "uv", || {
+            run_phase4(&aware_http, &proc, path.as_path()).map(|phase4| phase4.version)
+        }) {
+            Step::Done(version) => {
                 mark_phase_done(path.as_path(), Phase::F4);
                 let _ = writeln!(stderr, "{version} ready");
             }
-            Err(err) => {
+            Step::Cancelled(code) => return code,
+            Step::Failed(err) => {
                 return phase_failed(ui, path, Phase::F4, offline_map(flags.offline, err));
             }
         }
     }
-    advance_active_stage(); // hito 2/7: F4 uv
-    if let Some(code) = cancelled(ui, path, Phase::F4, cancel) {
+    // hito 2/7: F4 uv
+    if let Some(code) = milestone(ui, path, Phase::F4, cancel) {
         return code;
     }
     // F5: venv + frozen sync + R6 import check. `bin/` stays when F5 fails
     // (each phase compensates only what it wrote).
     let skip_f5 = flags.resume && resume_skip(stderr, path, Phase::F5, " (venv cached)");
     if !skip_f5 {
-        let mut f5: Result<(), WizardError> = Err(WizardError::Internal);
-        ui.run_cancellable(
-            &format!("Instalando F5 (venv) en {}", path.as_path().display()),
-            cancel,
-            &mut || {
-                f5 = run_phase5(&aware, path.as_path()).map(|_| ());
-            },
-        );
-        if let Some(code) = cancelled(ui, path, Phase::F5, cancel) {
-            return code;
-        }
-        match f5 {
-            Ok(()) => mark_phase_done(path.as_path(), Phase::F5),
-            Err(err) => {
+        match run_phase_step(ui, path, Phase::F5, cancel, "venv", || {
+            run_phase5(&aware, path.as_path()).map(|_| ())
+        }) {
+            Step::Done(()) => mark_phase_done(path.as_path(), Phase::F5),
+            Step::Cancelled(code) => return code,
+            Step::Failed(err) => {
                 return phase_failed(ui, path, Phase::F5, offline_map(flags.offline, err));
             }
         }
     }
-    advance_active_stage(); // hito 3/7: F5 venv
-    if let Some(code) = cancelled(ui, path, Phase::F5, cancel) {
+    // hito 3/7: F5 venv
+    if let Some(code) = milestone(ui, path, Phase::F5, cancel) {
         return code;
     }
     // F6: embedder menu + test-embed gate + atomic config. `--skip-model`
@@ -445,16 +519,17 @@ fn run_phases_stages(
             }
         }
     };
-    advance_active_stage(); // hito 4/7: F6 selección + config
-    if let Some(code) = cancelled(ui, path, Phase::F6, cancel) {
+    // hito 4/7: F6 selección + config
+    if let Some(code) = milestone(ui, path, Phase::F6, cancel) {
         return code;
     }
     // El punto de UI de `embedder_gate` marca el gate de descarga; aquí se
     // consume el aviso. Sin descarga (resume / ruta 5) el hueco se cierra
     // igual: 100 % significa trabajo terminado, no "gate ejecutado".
     let _ = tepochcalli::application::take_gate_stage();
-    advance_active_stage(); // hito 5/7: gate de descarga
-    if let Some(code) = cancelled(ui, path, Phase::F6, cancel) {
+    // hito 5/7: gate de descarga (hito propio de F6: no pasa por
+    // `run_phase_step` porque no hay trabajo bajo `run_cancellable`).
+    if let Some(code) = milestone(ui, path, Phase::F6, cancel) {
         return code;
     }
     if let Some(cause) = degraded_cause {
@@ -478,20 +553,11 @@ fn run_phases_stages(
     // `run_phase7` (no spawn, no index).
     let skip_f7 = flags.resume && resume_skip(stderr, path, Phase::F7, "");
     if !skip_f7 {
-        let mut f7: Result<Phase7Report, WizardError> = Err(WizardError::Internal);
-        ui.run_cancellable(
-            &format!("Instalando F7 (índice) en {}", path.as_path().display()),
-            cancel,
-            &mut || {
-                // El refresh del flow recibe el MISMO token que la barra.
-                f7 = run_phase7(&aware, path.as_path(), &picked);
-            },
-        );
-        if let Some(code) = cancelled(ui, path, Phase::F7, cancel) {
-            return code;
-        }
-        match f7 {
-            Ok(indexed) => {
+        match run_phase_step(ui, path, Phase::F7, cancel, "índice", || {
+            // El refresh del flow recibe el MISMO token que la barra.
+            run_phase7(&aware, path.as_path(), &picked)
+        }) {
+            Step::Done(indexed) => {
                 mark_phase_done(path.as_path(), Phase::F7);
                 let _ = writeln!(
                     stderr,
@@ -499,7 +565,8 @@ fn run_phases_stages(
                     indexed.scanned, indexed.indexed, indexed.elapsed_ms
                 );
             }
-            Err(err) => {
+            Step::Cancelled(code) => return code,
+            Step::Failed(err) => {
                 // L3-2: wiring del compensador antes del panel — el sidecar
                 // y su temp fuera; el índice queda sin metadatos huérfanos.
                 compensate_phase7(path.as_path());
@@ -507,8 +574,8 @@ fn run_phases_stages(
             }
         }
     }
-    advance_active_stage(); // hito 6/7: F7 índice
-    if let Some(code) = cancelled(ui, path, Phase::F7, cancel) {
+    // hito 6/7: F7 índice
+    if let Some(code) = milestone(ui, path, Phase::F7, cancel) {
         return code;
     }
     // F8: merge `mcp.servers` (+ `.bak`) and verify `rag_status` end to end.
@@ -534,23 +601,12 @@ fn run_phases_stages(
             }
         }
     }
-    advance_active_stage(); // hito 7/7: F8 MCP
-    if let Some(code) = cancelled(ui, path, Phase::F8, cancel) {
+    // hito 7/7: F8 MCP
+    if let Some(code) = milestone(ui, path, Phase::F8, cancel) {
         return code;
     }
     let _ = writeln!(stdout, "{}", path.as_path().display());
-    // Checklist degraded (4c-6): una salida 5 deja el RAG sin índice —
-    // las órdenes exactas de re-entrada van en stdout (no se pierden entre
-    // el ruido de stderr del install).
-    if picked.provider == Provider::None.as_str() {
-        let _ = writeln!(
-            stdout,
-            "\n== RAG degradado: sin embedder (ruta 5) ==\n\
-             El índice no se construyó. Re-entrada:\n  \
-             1) tepochcalli config embedder --confirm\n  \
-             2) tepochcalli reindex --confirm\n"
-        );
-    }
+    announce_degraded(&mut *stdout, &picked.provider);
     0
 }
 
