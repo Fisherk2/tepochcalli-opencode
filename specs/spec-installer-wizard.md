@@ -491,6 +491,39 @@ refrendadas el 2026-12-01; **el FTR lo concedió el dueño el 2026-12-01**. Deci
 
 C6 (S6, **en curso**): la guarda de `custom_code`/`auto_map` deniega por omisión y solo un **Yes** explícito —tras el aviso con la lista de `.py`, repo+SHA y el riesgo de ejecutar código de tercero en el venv del vault— activa `--trust-remote-code` y escribe la constancia en `.tepochcalli/tepochcalli.toml` (raíz, ADR-021); bajo `--non-interactive` bloquea con error tipado 43-45 sin escribir modelo y sin heredar la concesión para una descarga nueva. El sondeo `probe-custom-code --model <id> --revision <40-hex sha>` es **metadata-only**: no baja pesos y no hace red más allá del mirror configurado; con `revision=None` no se puede sondear. Sin reanudación entre procesos ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.6).
 
+## Enmienda 2026-12-03 — V-10 elige modo de ejecución; el ID se teclea (Accepted)
+
+**Status: Accepted 2026-12-03** — orden del dueño sobre la instantánea
+[`docs/backlog/wizard-cli-instantanea-dueno-2026-12-01.md`](../docs/backlog/wizard-cli-instantanea-dueno-2026-12-01.md);
+prevalece sobre toda fila anterior que describa V-10 como selector de modelos.
+
+V-10 **no ofrece modelos**. Ofrece modo de ejecución, en este orden:
+
+| Fila | Efecto | Nota |
+| --- | --- | --- |
+| `CPU — usar procesador` | camino local, V-11 pide el ID, `device = "cpu"` | |
+| `CUDA — usar GPU` | idem, `device = "cuda"` (`cuda:N` previo se conserva) | **omitida si la sonda no ve GPU** |
+| `API Key — usar OpenAI's Embeddings API` | V-12: ID del proveedor + API key | |
+| `Configurar después (sin índice, RAG degraded)` | `provider = none`, `E_NO_EMBEDDER` ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.1/C5.5) | |
+| `Cancelar` | exit **41**, sin escrituras | `Esc` equivale |
+
+* **Ninguna fila preseleccionada** (`NO_DEFAULT`); el ejemplo de ID vive en el texto del prompt de
+  V-11/V-12, nunca como fila.
+* **El badge ✅/⚠️/⛔ se conserva y se recalcula**: al teclear el ID, el wizard lee los metadatos de
+  HuggingFace (`ram_mb`, `disk_mb`, `gated`, `embedding_tag`) y clasifica **ese** modelo contra el
+  hardware del host con los umbrales de D8.2 (≥1.5× ⇒ ✅, ≥1× ⇒ ⚠️, por debajo ⇒ ⛔, sin dato ⇒
+  `Unknown`); D8.3 intacto (el ⛔ avisa, no bloquea). La clasificación se muestra en la
+  **confirmación previa a la descarga**, y un «No» aborta con exit **41** sin descargar ni escribir
+  config.
+* **El catálogo embebido `presets.toml` se retira** junto con `Preset`/`catalog_rows` y
+  `EmbedderChoice::{PresetDefault, PresetLarge}`; los tiers de `README.md` son **documentación de
+  compatibilidad**, no opciones del wizard. TD-81 se cierra sin rename.
+* **Un pick local sin SHA-40 no escribe config**: falla tipado (banda 43-45 si el motivo es el
+  modelo, la salida de red si lo es la red) y `tepochcalli.toml` queda sin tocar. Escribir
+  `provider = "local"` sin `revision` degradaba el runtime a `none` mientras el panel decía `local`.
+* El device **no se vuelve a preguntar** en el camino local: la fila de V-10 lo decide. `H9`/ADR-015
+  se cumple con esa fila; la re-entrada `config embedder --device` conserva `cuda:N`.
+
 ## References
 
 * Fisherk2/codice-opencode (modelo `template/` → instalación) · uv — <https://docs.astral.sh/uv/>

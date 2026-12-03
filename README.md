@@ -256,7 +256,7 @@ cargo install --path crates/tepochcalli --locked
 
 Docs: [spec-installer-wizard](specs/spec-installer-wizard.md)
 
-### Recomended models
+### Recommended models
 
 The RAG does not accept every Hugging Face model. [CocoIndex's `SentenceTransformerEmbedder`](https://cocoindex.io/docs/ops/sentence_transformers) asks the model for **one fixed-size float32 vector per text chunk**, and our snapshot materializer loads it with `SentenceTransformer` under a pinned 40-hex commit SHA. The vector column takes its dimension from the embedder, so swapping models forces a re-index. These are compatibility requirements, not style preferences.
 
@@ -271,6 +271,8 @@ The RAG does not accept every Hugging Face model. [CocoIndex's `SentenceTransfor
 | Query convention | Symmetric models usable without prefixes | Asymmetric models needing `query:` / `passage:` prefixes | v1 sends the raw chunk and query text; such models install but rank worse |
 
 All models below are plain sentence-transformers text embedders (no `custom_code`), pinned to the commit SHA shown. Dimensions come from the embedder, so changing model forces a re-index.
+
+**These are suggestions, not menu rows.** The wizard never offers a model list and never preselects one: V-10 only asks how to run the embedder (CPU / CUDA / API key / configure later) and V-11 takes the Hugging Face ID as free text. When you type an ID, the wizard reads its metadata (weight and resident RAM) and shows a ✅/⚠️/⛔ classification against **your** hardware in the confirmation, before anything is downloaded. The table below is the compatibility reference for the ID you type — nothing here is installed or highlighted by default.
 
 | Tier | Model (Hugging Face) | Params | Dims | Languages | Pinned revision | When to pick it |
 | --- | --- | --- | --- | --- | --- | --- |

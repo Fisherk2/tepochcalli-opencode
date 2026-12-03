@@ -405,5 +405,47 @@ la constancia **no se hereda** para una descarga nueva no interactiva (solo para
 SHA. No hay reanudación entre procesos: `huggingface_hub` 1.33.0 borra los `.incomplete` en `finally`
 y reintenta con `Range:` solo dentro de una corrida (§4.6 intacto).
 
+## Enmienda 2026-12-03 — el menú no ofrece modelos: V-10 elige modo de ejecución
+
+**Status: Accepted** (orden del dueño 2026-12-03, sobre la instantánea
+[`docs/backlog/wizard-cli-instantanea-dueno-2026-12-01.md`](../backlog/wizard-cli-instantanea-dueno-2026-12-01.md) §V-10/§V-11/§V-12).
+El texto Accepted del 2026-12-01 y las enmiendas del 2026-12-02 quedan **intactos**; esta enmienda
+precisa cómo se leen §4.1 y §4.2.
+
+La instantánea fija V-10 como un selector de **modo de ejecución**, no de modelos:
+
+| Fila V-10 | Efecto |
+| --- | --- |
+| `CPU — usar procesador` | camino local; el ID se teclea en V-11; `device = "cpu"` |
+| `CUDA — usar GPU` | idem con `device = "cuda"`; **la fila no se ofrece si la sonda no ve GPU** |
+| `API Key — usar OpenAI's Embeddings API` | V-12: ID del proveedor + API key |
+| `Configurar después (sin índice, RAG degraded)` | sin embedder; `provider = none` (§4.1, C5.5) |
+| `Cancelar` | aborta con exit 41, sin escrituras |
+
+Ninguna fila queda preseleccionada (`NO_DEFAULT`) y **el ID de HuggingFace se teclea siempre** en
+V-11/V-12 con el ejemplo en el texto del prompt — que es exactamente lo que §4.2 ya declaraba: los
+IDs citados son ejemplos, no filas del contrato.
+
+**Retiro del catálogo embebido.** `crates/tepochcalli/src/config/presets.toml` y sus símbolos
+(`Preset`, `catalog_rows`, `parse_presets`, `EmbedderChoice::{PresetDefault, PresetLarge}`) **se
+eliminan**: el menú no ofrece modelos. La tabla de tiers de `README.md` es **documentación de
+compatibilidad** —qué modelos funcionan si los tecleas—, nunca la lista de opciones del wizard. El
+nombre `PresetDefault` desaparece, con lo que la deuda **TD-81 queda cerrada sin rename**.
+
+**El badge ✅/⚠️/⛔ sobrevive, con otra fuente.** No era un adorno del catálogo: es la clasificación
+del modelo **que el usuario tecleó** contra el hardware del host, y se muestra en la **confirmación
+previa a la descarga**. Su entrada pasa de las cifras curadas de `presets.toml` a los metadatos de
+HuggingFace que el sondeo ya lee (`ram_mb = params × 4 B × 1.3`, `disk_mb` = suma de `siblings[].size`,
+`gated`, `embedding_tag`), con los umbrales de D8.2 intactos (≥1.5× ⇒ ✅; ≥1× ⇒ ⚠️; por debajo ⇒ ⛔;
+sin dato de RAM ⇒ `Unknown`) y D8.3 intacto (el ⛔ avisa, no bloquea). Sin estimación no se pinta una
+cifra inventada. La confirmación ocurre **antes** de que el gate materialice el modelo: un «No»
+aborta con exit 41 sin descargar y sin escribir config.
+
+**Consecuencia obligatoria: un pick local sin SHA-40 no escribe config.** Con el catálogo fuera, ya
+no hay revisión de reserva. Si el sondeo de metadatos no fija una revisión de 40 hex, el wizard
+**falla tipado** y no escribe `tepochcalli.toml`; escribirlo sin `revision` producía un `provider =
+"local"` que el lector Python degrada a `none` (`config.py:381`) mientras el panel anunciaba `local`
+— una mentira de procedencia que §4.1/C5.5 prohíben. Sigue sin inventarse ningún SHA.
+
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

@@ -4,7 +4,7 @@
 
 Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, por qué existe, coste si se ignora, y acción/oráculo para pagarla.
 
-> Estado a 2026-12-03: **27 completadas** y **54 pendientes** (recuento medido sobre las tablas de
+> Estado a 2026-12-03: **28 completadas** y **53 pendientes** (recuento medido sobre las tablas de
 > este fichero; el lote wizard CLI dio las altas TD-74–77: caché HF, GAP de permisos del vault,
 > carga `custom_code`, rueda en Windows). La tabla de pendientes está ordenada de mayor a menor
 > complejidad (L → M → S); se considera pendiente toda deuda marcada «Acotada» o parcialmente
@@ -45,6 +45,7 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-63 | `split_once('\0')` sin ejercitador tras acotación | 2026-12-03 (`c5744f2`): CERRADA; `swap::unpack_external` es el único lector del par `model\0api_key` |
 | TD-67 | `payload.rs` 759 líneas; walker duplicado ~25-30 líneas | 2026-12-03 (`fbc77df`): CERRADA; `walk_tree` + `EntryPolicy` con las tres guardas en un solo sitio; 606 líneas |
 | TD-74 | La afirmación «caché HF reanudable» es falsa en `huggingface_hub` 1.33.0 | 2026-12-03 (`ffd2fb7`): CERRADA; `model_store.py:16` y `embedder_gate.rs:303` niegan la reanudación entre procesos |
+| TD-81 | `EmbedderChoice::PresetDefault` nombraba «default» lo que era la primera fila del catálogo, contra ADR-020 | 2026-12-03 (`88a1e74`): CERRADA sin rename; el catálogo y la variante se retiran y V-10 pasa a elegir modo de ejecución (Enmienda 2026-12-03 de ADR-020) |
 
 ## Deuda técnica pendiente
 
@@ -123,7 +124,6 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-78 | `parsers.py:225` (`model = "" if config is None else model_id(config)`) es la única rama que puede estampar `model: ""`, y ningún test fija su semántica aguas abajo: el read path compara contra `model_id(config)` no vacío y leería esas filas como `E_MODEL_MISMATCH`. Su único caller de producción (`app.py:295`) pasa config siempre | S | Eliminar la rama (exigir config) o cubrirla con un test que declare la semántica esperada |
 | TD-79 | Tres mappers `io::Error → WizardError` con defaults que discrepan: `payload.rs` (else→30), `maintenance.rs` (else→31) y `swap::map_fs_err`, que descarta el kind entero. Unificarlos con `From<std::io::Error>` **cambia códigos 30↔31** | M | Decidir el mapeo canónico, unificarlo y pinear el código por caso |
 | TD-80 | Flake en los dos tests `#[cfg(test)]` de `TEPOCHCALLI_PAYLOAD_DIR`: comparten la env var y `EnvGuard` restaura el valor del vecino, así que uno puede observar el `remove_var` del otro (~1 de 40 corridas) | S | Serializar ambos tests con un `Mutex` de módulo |
-| TD-81 | `EmbedderChoice::PresetDefault` ya no significa «default»: ADR-020 eliminó la preselección y el nombre ancla el contrato «sin default» sobre la primera fila del catálogo. El rename (`PresetFirst`/`PresetSmall`) toca menú, swap, tests y la prosa del ADR | S | Renombrar junto al próximo cambio de catálogo, con la prosa del ADR alineada |
 
 ## Deuda no aceptada (evitada por diseño)
 
