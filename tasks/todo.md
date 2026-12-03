@@ -158,9 +158,14 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 
 ## Cierre de fase (local, una vez)
 
-- [ ] Criterios de salida de `docs/WORKFLOW.md` §Phase 6.12 cumplidos (9 puntos, §7 del plan)
-- [ ] Recuento cerrado de los 71 tests UI: S1 14 · S2 10 · S3 15 · S4 16 · S5 16 (S1 bajó de 21 y S3 subió de 14 con el e2e PTY)
-- [ ] `just ci` verde (20:58–45m49s) — **solo local**, prohibido en CI
-- [ ] `just coverage` verde (50m46s) — **solo local**, una vez al cierre
-- [ ] `git status --short` limpio; sin tag, sin Release, sin PyPI
-- [ ] Push de `fix/tui-issues` **solo con autorización expresa del dueño** (55+ commits siguen locales)
+- [x] Criterios de salida de `docs/WORKFLOW.md` §Phase 6.12 cumplidos (9 puntos, §7 del plan)
+- [x] Recuento cerrado de los 71 tests UI: S1 14 · S2 10 · S3 15 · S4 16 · S5 16 (S1 bajó de 21 y S3 subió de 14 con el e2e PTY)
+- [x] `just ci` verde (exit 0; dos corridas previas fallaron por asertos obsoletos de C6/C5.5, corregidos en `f7378ed` y `a3171fe`) — **solo local**, prohibido en CI
+- [x] `just coverage` verde (exit 0, **96 %** sobre gate 95 %, una sola corrida) — **solo local**
+- [x] `git status --short` limpio; sin tag, sin Release, sin PyPI. Wheel local verificado en `0.1.0-beta.7`, sin publicar
+- [ ] Push de `fix/tui-issues` **solo con autorización expresa del dueño** (todos los commits siguen locales)
+
+**Phase 6.12 cerrada en local:** S1–S7 entregadas, 71 tests UI, `quality` 733, `rust-ci` 570,
+`test-mcp-wire` 28, `ci` exit 0 y `coverage` 96 %. Límites declarados: sin descarga HF real, sin
+Windows ni `uvx` desde PyPI, sin semántica globstar del harness verificada fuera del simulador, sin
+push/tag/Release/PyPI.

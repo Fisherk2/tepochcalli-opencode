@@ -95,7 +95,10 @@ declarada —Change Embedder y `%` de progreso HF— queda absorbida por las taj
 * **Gates finales de S7:** `just rust-wheel-verify` · `just rust-test-filter maintenance` ·
   `just test-mcp-wire` · `just python-test-file rag_status` · `just quality` · `just rust-ci` ·
   `just md-lint` · `just mermaid-check` (receta nueva) y `git diff --check`. `just ci` y
-  `just coverage` **no se ejecutaron**: quedan pendientes de corrida local autorizada por el dueño.
+  `just coverage` se ejecutaron en local y quedaron en verde: `just ci` exit 0 (dos corridas previas
+   destaparon asertos obsoletos de `trust_remote_code` y de `INDEX_EMPTY` sin modelo, corregidos en
+   `f7378ed`/`a3171fe`) y `just coverage` exit 0 con **96 %** (gate 95 %), una sola corrida. Ninguno
+   corrió en GitHub Actions.
 * **Límites declarados:** sin descarga HF real (corrida `#[ignore]` no ejecutada), sin Windows ni
   `uvx` desde PyPI, sin push/tag/Release/PyPI; primera release **target declarada** `0.1.0-beta.7`.
 * **Fuente (se cita, no se reescribe):** [adr-019](adr/adr-019-asistente-cli-consola.md),
