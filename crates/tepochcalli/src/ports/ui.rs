@@ -150,6 +150,4 @@ pub trait Ui {
         let progress = Progress::new(spec.steps);
         work(&progress);
     }
-    /// H11: bloquea hasta una tecla; por defecto no-op (headless).
-    fn wait_key(&self) {}
 }

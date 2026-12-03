@@ -132,9 +132,6 @@ fn map_fetch_error(error: FetchError) -> WizardError {
         FetchError::Http(_) => WizardError::NetDownload,
         FetchError::Cancelled => WizardError::UserAborted,
         FetchError::Io(e) => map_io_error(&e),
-        // Unreachable on the download path (`--version` runs via the
-        // `CommandRunner` port, never through `fetch`).
-        FetchError::VersionCheck { .. } | FetchError::BadVersionOutput(_) => WizardError::Internal,
     }
 }
 

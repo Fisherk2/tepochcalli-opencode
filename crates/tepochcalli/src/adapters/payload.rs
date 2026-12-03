@@ -7,9 +7,9 @@
 //! itself is join-checked against the canonical vault, and payload symlinks
 //! are never followed — only regular files are copied as plain files.
 //!
-//! Umbral de líneas (tramo 701-1000, justificado): dominio único — adapters
-//! de payload, contrato de rutas/URLs y pruebas Tier 1 del guard de escape;
-//! el walker compartido con `merge_tree` queda como TD-67.
+//! Umbral de líneas (tramo 501-700, justificado): dominio único — adapters
+//! de payload, merge/overwrite guard y sus pruebas Tier 1; el walker
+//! compartido con `merge_tree` queda como TD-67.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -74,81 +74,6 @@ fn validate_payload_dir(dir: &Path) -> Result<PathBuf, WizardError> {
     Ok(dir.to_path_buf())
 }
 
-/// Release repo hosting the versioned payload asset (one-version rule: the
-/// binary never follows a floating `latest` — it asks for its own version).
-pub const PAYLOAD_RELEASE_REPO: &str = "Fisherk2/tepochcalli-opencode";
-/// Asset stem: the published file is `{stem}-<ver>.tar.gz` + `.sha256`.
-pub const PAYLOAD_ASSET_STEM: &str = "tepochcalli-workspace";
-/// Release-base override: the same env var `installers/install.sh` documents
-/// for mirrors and loopback tests.
-pub const ENV_RELEASE_BASE_URL: &str = "TEPOCHCALLI_RELEASE_BASE_URL";
-
-/// Release tag carrying the payload for `version` (canonical form; the
-/// workflow publishes under this tag — see `release.yml`).
-#[must_use]
-pub fn payload_release_tag(version: &str) -> String {
-    format!("tepochcalli-v{version}")
-}
-
-/// Versioned asset name: `tepochcalli-workspace-<ver>.tar.gz` (T19 AC-b).
-#[must_use]
-pub fn payload_asset_name(version: &str) -> String {
-    format!("{PAYLOAD_ASSET_STEM}-{version}.tar.gz")
-}
-
-/// Checksum sidecar name (`sha256sum` format: `<hex>  <filename>`).
-#[must_use]
-pub fn payload_checksum_name(version: &str) -> String {
-    format!("{}.sha256", payload_asset_name(version))
-}
-
-/// Release base URL for the payload assets: GitHub's download dir for
-/// [`PAYLOAD_RELEASE_REPO`]'s tags, or the `TEPOCHCALLI_RELEASE_BASE_URL`
-/// override (empty/blank counts as unset, like `install.sh`'s `[ -n ]`).
-///
-/// A plain-`http` base is allowed here and only here: loopback mirrors have no
-/// TLS certificate, and the trust gate is the SHA-256 sidecar, never the
-/// transport. The default stays `https` and never `latest`.
-// shortcut: the scheme allowlist is `ureq`'s (http/https); a `file:` base
-// cannot read local files — upgrade only if a non-http transport is added.
-#[must_use]
-pub fn release_base_url_from(env: Option<&str>) -> String {
-    match env.map(str::trim) {
-        Some(base) if !base.is_empty() => base.trim_end_matches('/').to_string(),
-        _ => format!("https://github.com/{PAYLOAD_RELEASE_REPO}/releases/download"),
-    }
-}
-
-/// [`release_base_url_from`] reading the real environment.
-#[must_use]
-pub fn release_base_url() -> String {
-    release_base_url_from(std::env::var(ENV_RELEASE_BASE_URL).ok().as_deref())
-}
-
-/// Download URL of the versioned payload asset under `base` (pure).
-#[must_use]
-pub fn payload_asset_url_from(base: &str, version: &str) -> String {
-    format!(
-        "{}/{}/{}",
-        base.trim_end_matches('/'),
-        payload_release_tag(version),
-        payload_asset_name(version)
-    )
-}
-
-/// Download URL of the versioned payload asset (pinned to `version`,
-/// never `latest` — T19 AC-c, one-version rule).
-#[must_use]
-pub fn payload_asset_url(version: &str) -> String {
-    payload_asset_url_from(&release_base_url(), version)
-}
-
-/// Download URL of the asset's SHA-256 sidecar.
-#[must_use]
-pub fn payload_checksum_url(version: &str) -> String {
-    format!("{}.sha256", payload_asset_url(version))
-}
-
 /// Host de una URL form: `scheme://host[:port]/path`. Devuelve `""` cuando
 /// no lo sabe parsear (los callers tratan lo desconocido como NO loopback).
 fn host_of(url: &str) -> String {
@@ -178,20 +103,6 @@ pub fn mirror_http_non_loopback(url: &str) -> bool {
         .map(|(scheme, _)| scheme.eq_ignore_ascii_case("http"))
         .unwrap_or(false)
         && !is_loopback_base(url)
-}
-
-/// First token of a `sha256sum` sidecar; anything else is `PayloadCorrupt`
-/// (clean failure, exit 32 — never a partial install).
-pub fn parse_sha256_sidecar(sidecar: &[u8]) -> Result<String, WizardError> {
-    let text = std::str::from_utf8(sidecar).map_err(|_| WizardError::PayloadCorrupt)?;
-    let first = text
-        .split_whitespace()
-        .next()
-        .ok_or(WizardError::PayloadCorrupt)?;
-    if first.len() != 64 || !first.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(WizardError::PayloadCorrupt);
-    }
-    Ok(first.to_string())
 }
 
 /// Copies a local dir tree — `--payload <ruta>`, for dev and tests.
@@ -253,27 +164,6 @@ impl ReleasePayload {
     pub fn with_cancel(mut self, cancel: &CancelToken) -> Self {
         self.cancel = Some(cancel.clone());
         self
-    }
-
-    /// Release asset for an explicit version (one-version rule: callers pass
-    /// the binary's own version, never `latest`).
-    #[must_use]
-    pub fn for_version(version: &str, expected_sha256: &str) -> Self {
-        Self::new(&payload_asset_url(version), expected_sha256)
-    }
-
-    /// Release asset for this binary's own version (`CARGO_PKG_VERSION`):
-    /// vX.Y.Z always installs payload vX.Y.Z (T19 AC-c).
-    #[must_use]
-    pub fn for_current_version(expected_sha256: &str) -> Self {
-        Self::for_version(env!("CARGO_PKG_VERSION"), expected_sha256)
-    }
-
-    /// The asset URL this payload downloads (test seam for the one-version
-    /// rule: requested version must equal the binary version).
-    #[must_use]
-    pub fn url(&self) -> &str {
-        &self.url
     }
 
     /// Descarga verificada con el token opcional de esta corrida: en F3 el
@@ -364,60 +254,6 @@ impl PayloadSource for ReleasePayload {
             }
         }
         outcome
-    }
-}
-
-/// Build the versioned payload from an already-fetched checksum sidecar
-/// (pure: no network — the caller supplies the sidecar bytes).
-pub fn release_payload_from_sidecar(
-    version: &str,
-    sidecar: &[u8],
-) -> Result<ReleasePayload, WizardError> {
-    Ok(ReleasePayload::for_version(
-        version,
-        &parse_sha256_sidecar(sidecar)?,
-    ))
-}
-
-/// One-version online source: fetch the `<asset>.sha256` sidecar for
-/// `version`, then download the asset SHA-gated. Unknown sidecar URL is
-/// `NetDownload`; a bad sidecar or a SHA mismatch is `PayloadCorrupt`.
-///
-/// L4-2: el sidecar VA SIEMPRE del origin oficial de GitHub — un mirror
-/// no puede aliñar el hash que decide la confianza (solo roerce el
-/// transporte). La seam loopback queda (dev/tests: el mismo operador).
-pub fn fetch_release_payload(
-    http: &dyn HttpClient,
-    version: &str,
-) -> Result<ReleasePayload, WizardError> {
-    let base = release_base_url();
-    let sidecar = http.get(&sidecar_url_for(&base, version))?;
-    release_payload_from_sidecar(version, &sidecar)
-}
-
-/// Como `fetch_release_payload`, pero el asset resultante lleva el token
-/// compartido: `stage_and_merge` lo sondea mientras descarga (T2).
-pub fn fetch_release_payload_cancellable(
-    http: &dyn HttpClient,
-    version: &str,
-    cancel: &CancelToken,
-) -> Result<ReleasePayload, WizardError> {
-    Ok(fetch_release_payload(http, version)?.with_cancel(cancel))
-}
-
-/// URL del sidecar SHA-256 para la base de release `base` (L4-2): SIEMPRE
-/// del origin oficial de GitHub salvo base loopback (dev/tests — el mirror
-/// no puede aliñar el hash que decide la confianza).
-#[must_use]
-pub fn sidecar_url_for(base: &str, version: &str) -> String {
-    if is_loopback_base(base) {
-        format!("{}.sha256", payload_asset_url_from(base, version))
-    } else {
-        format!(
-            "https://github.com/{PAYLOAD_RELEASE_REPO}/releases/download/{}/{}.sha256",
-            payload_release_tag(version),
-            payload_asset_name(version)
-        )
     }
 }
 
@@ -666,19 +502,14 @@ pub fn overwrite_tree(
 
 #[cfg(test)]
 mod tests {
-    //! Tier 1: the asset names are the wire contract with `release.yml`, and
-    //! `join_checked` is the private gate that keeps a payload entry inside the
-    //! vault — both are unreachable or redundant from `tests/`.
+    //! Tier 1: `embedded_payload_dir` resolves the wheel payload without a
+    //! silent fallback, and `join_checked` is the private gate that keeps a
+    //! payload entry inside the vault — both are unreachable or redundant from
+    //! `tests/`.
 
-    use super::{
-        embedded_payload_dir, join_checked, overwrite_file, parse_sha256_sidecar,
-        payload_asset_name, payload_asset_url_from, payload_checksum_name, payload_release_tag,
-        release_base_url_from, ENV_PAYLOAD_DIR, PAYLOAD_RELEASE_REPO,
-    };
+    use super::{embedded_payload_dir, join_checked, overwrite_file, ENV_PAYLOAD_DIR};
     use crate::domain::WizardError;
     use std::path::{Path, PathBuf};
-
-    const VERSION: &str = "0.3.0";
 
     /// Restaura la variable de entorno aunque el test falle: los tests unitarios
     /// comparten proceso y un override filtrado haría trampas al hermano.
@@ -695,86 +526,6 @@ mod tests {
         let guard = EnvGuard(std::env::var_os(ENV_PAYLOAD_DIR));
         std::env::remove_var(ENV_PAYLOAD_DIR);
         guard
-    }
-
-    #[test]
-    fn asset_names_match_the_published_release() {
-        // Exactly what `release.yml` uploads: no tag prefix on the file, tag
-        // prefix on the release.
-        assert_eq!(payload_release_tag(VERSION), "tepochcalli-v0.3.0");
-        assert_eq!(
-            payload_asset_name(VERSION),
-            "tepochcalli-workspace-0.3.0.tar.gz"
-        );
-        assert_eq!(
-            payload_checksum_name(VERSION),
-            "tepochcalli-workspace-0.3.0.tar.gz.sha256"
-        );
-    }
-
-    #[test]
-    fn release_base_precedence_empty_counts_as_unset() {
-        let default = format!("https://github.com/{PAYLOAD_RELEASE_REPO}/releases/download");
-        assert_eq!(release_base_url_from(None), default);
-        assert_eq!(release_base_url_from(Some("")), default);
-        assert_eq!(release_base_url_from(Some("   ")), default);
-        assert_eq!(
-            release_base_url_from(Some(" http://127.0.0.1:1/dl/ ")),
-            "http://127.0.0.1:1/dl",
-            "an override is honoured with its edges trimmed"
-        );
-        assert_eq!(
-            release_base_url_from(Some("https://mirror.test/dl///")),
-            "https://mirror.test/dl",
-            "every trailing slash goes, so the join cannot double it"
-        );
-    }
-
-    #[test]
-    fn asset_url_never_doubles_the_separator() {
-        let expected =
-            "https://mirror.test/dl/tepochcalli-v0.3.0/tepochcalli-workspace-0.3.0.tar.gz";
-        for base in ["https://mirror.test/dl", "https://mirror.test/dl/"] {
-            assert_eq!(payload_asset_url_from(base, VERSION), expected);
-        }
-    }
-
-    #[test]
-    fn sidecar_parser_accepts_both_documented_forms() {
-        let hex = "a".repeat(64);
-        for sidecar in [
-            format!("{hex}  {}\n", payload_asset_name(VERSION)),
-            format!("{hex} *{}\n", payload_asset_name(VERSION)),
-            format!("{hex}\n"),
-        ] {
-            assert_eq!(
-                parse_sha256_sidecar(sidecar.as_bytes()),
-                Ok(hex.clone()),
-                "valid sidecar must parse: {sidecar:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn sidecar_parser_rejects_garbage_as_payload_corrupt() {
-        for bad in [
-            String::new(),
-            "\n".to_string(),
-            "not-a-hash  asset.tar.gz\n".to_string(),
-            format!("{}  asset.tar.gz\n", "0".repeat(63)),
-            format!("{}  asset.tar.gz\n", "g".repeat(64)),
-        ] {
-            assert_eq!(
-                parse_sha256_sidecar(bad.as_bytes()),
-                Err(WizardError::PayloadCorrupt),
-                "garbage must fail clean: {bad:?}"
-            );
-        }
-        assert_eq!(
-            parse_sha256_sidecar(&[0xff, 0xfe]),
-            Err(WizardError::PayloadCorrupt),
-            "non-UTF-8 sidecar must not panic"
-        );
     }
 
     /// El override explícito gana y se valida: un directorio incompleto es un

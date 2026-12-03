@@ -8,7 +8,7 @@ use std::net::TcpListener;
 use std::thread;
 
 use common::helpers::sha256_hex;
-use tepochcalli::adapters::fetch::{fetch_verified, make_executable, run_version, FetchError};
+use tepochcalli::adapters::fetch::{fetch_verified, FetchError};
 use tepochcalli::domain::CancelToken;
 
 /// Minimal HTTP server: serves `routes` once each, then exits.
@@ -118,20 +118,6 @@ fn fetch_verified_follows_bounded_redirect() {
     )
     .unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), payload);
-}
-
-#[test]
-#[cfg(unix)]
-fn make_executable_then_version_runs() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let dir = tempfile::tempdir().unwrap();
-    let fake = dir.path().join("uv");
-    std::fs::write(&fake, "#!/bin/sh\necho 'uv 0.9.0'\n").unwrap();
-    make_executable(&fake).unwrap();
-    let mode = std::fs::metadata(&fake).unwrap().permissions().mode();
-    assert!(mode & 0o111 != 0, "executable bit must be set");
-    let out = run_version(&fake).unwrap();
-    assert!(out.contains("uv 0.9.0"), "unexpected output: {out}");
 }
 
 /// Gap 4 del auditor Phase 6.12: la rama pre-flight de `fetch_verified`

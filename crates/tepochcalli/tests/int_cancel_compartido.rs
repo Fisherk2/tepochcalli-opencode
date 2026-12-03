@@ -163,10 +163,9 @@ fn int_cancel_compartido_la_descarga_http_de_f3_y_f4_recibe_el_token() {
         f3.contains("embedded_payload_dir().and_then(|dir|"),
         "el default lee el payload embebido sin descargar nada: {f3}"
     );
-    assert!(
-        !f3.contains("fetch_release_payload_cancellable"),
-        "la ruta por defecto no puede resolver un asset de Releases: {f3}"
-    );
+    // El resolvedor de sidecar de Releases (`fetch_release_payload*`) se retiró
+    // (ADR-014, dueño 2026-12-03): el default de F3 ya solo lee el payload
+    // embebido (assert positivo arriba), así que no queda ruta remota que negar.
     let f4 = between(
         &phases,
         "let skip_f4",

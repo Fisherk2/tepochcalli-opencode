@@ -11,12 +11,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use tepochcalli::adapters::payload::{
-    payload_asset_url_from, payload_release_tag, release_base_url_from,
-};
-
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 fn tool_available(tool: &str) -> bool {
     Command::new(tool)
         .arg("--version")
@@ -202,37 +196,4 @@ fn default_install_uses_the_embedded_payload_without_touching_releases() {
         stderr.contains("payload: directorio embebido"),
         "the install must name the embedded payload, got:\n{stderr}"
     );
-}
-
-#[test]
-fn release_base_url_defaults_to_https_and_plain_http_is_override_only() {
-    // Decision, matching `installers/install.sh` (which documents
-    // TEPOCHCALLI_RELEASE_BASE_URL as a mirror/loopback seam and drops the
-    // https pin for a non-https base): plain http is NEVER the release base —
-    // the default is https and never `latest` — but the explicit override may
-    // be plain http, because 127.0.0.1 cannot present a TLS certificate and
-    // the trust gate is the SHA-256 sidecar, not the transport.
-    let default = release_base_url_from(None);
-    assert!(
-        default.starts_with("https://"),
-        "the release base must be https: {default}"
-    );
-    assert!(
-        !default.contains("latest"),
-        "no floating `latest`: {default}"
-    );
-    let asset = payload_asset_url_from(&default, VERSION);
-    assert!(asset.starts_with(&format!("{default}/")), "planned {asset}");
-    assert!(
-        asset.contains(VERSION) && !asset.contains("latest"),
-        "planned {asset}"
-    );
-    // Empty counts as unset, exactly like the script's `[ -n "$BASE_URL" ]`.
-    assert_eq!(release_base_url_from(Some("  ")), default);
-    // The override is honoured verbatim (trailing slash trimmed), plain http
-    // included — that is the loopback-mirror seam, and the only way to get it.
-    let mirror = release_base_url_from(Some("http://127.0.0.1:1234/releases/download/"));
-    assert_eq!(mirror, "http://127.0.0.1:1234/releases/download");
-    assert!(payload_asset_url_from(&mirror, VERSION)
-        .starts_with(&format!("{mirror}/{}/", payload_release_tag(VERSION))));
 }

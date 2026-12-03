@@ -22,14 +22,6 @@ pub enum FetchError {
     },
     #[error("bad sha256 hex (want 64 hex chars)")]
     BadChecksumFormat,
-    #[error("running {bin}: {source}")]
-    VersionCheck {
-        bin: String,
-        #[source]
-        source: std::io::Error,
-    },
-    #[error("non-UTF8 --version output from {0}")]
-    BadVersionOutput(String),
     /// Transfer over the defensive cap (`MAX_TRANSFER_BYTES`): a hostile
     /// server cannot dictate allocation (payload real tens de MB).
     #[error("transfer of {url} exceeds the {max_bytes}-byte cap")]
@@ -203,39 +195,4 @@ pub fn fetch_verified(
     }
     fs::write(dest, &bytes)?;
     Ok(())
-}
-
-/// `chmod 755` on Unix; no-op where the bit doesn't exist (Windows).
-pub fn make_executable(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mut perms = fs::metadata(path)?.permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(path, perms)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
-}
-
-/// Run `bin --version`, return stdout. Proves the fetched binary executes.
-pub fn run_version(bin: &Path) -> Result<String, FetchError> {
-    let bin_str = bin.display().to_string();
-    let out = std::process::Command::new(bin)
-        .arg("--version")
-        .output()
-        .map_err(|source| FetchError::VersionCheck {
-            bin: bin_str.clone(),
-            source,
-        })?;
-    if !out.status.success() {
-        return Err(FetchError::VersionCheck {
-            bin: bin_str,
-            source: std::io::Error::other(format!("exit status {}", out.status)),
-        });
-    }
-    String::from_utf8(out.stdout).map_err(|_| FetchError::BadVersionOutput(bin_str))
 }

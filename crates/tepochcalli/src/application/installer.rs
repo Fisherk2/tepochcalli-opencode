@@ -39,9 +39,8 @@ pub use super::prereqs::{
     PrereqReport, DEFAULT_VAULT_DIR, MIN_DISK_FREE_GB, MIN_RAM_GB, SUPPORTED_OS,
 };
 pub use super::resume::{
-    compensate_phase1, compensate_phase2, compensate_phase3, completed_phases,
-    guard_offline_before_touch, is_phase_done, mark_phase_done, payload_local_ready,
-    INSTALL_STATE_PATH,
+    compensate_phase3, completed_phases, guard_offline_before_touch, is_phase_done,
+    mark_phase_done, payload_local_ready, INSTALL_STATE_PATH,
 };
 
 /// Canonical resources dir (exact case the flow indexes:

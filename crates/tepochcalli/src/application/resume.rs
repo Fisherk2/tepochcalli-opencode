@@ -18,12 +18,6 @@ pub const INSTALL_STATE_PATH: &str = ".tepochcalli/.install-state";
 /// F8 entry the resume check looks for in `opencode.json`.
 const MANAGED_RAG_KEY: &str = "tepochcalli-rag";
 
-/// F1 compensation: no-op — F1 never writes (T7).
-pub fn compensate_phase1(_vault: &Path) {}
-
-/// F2 compensation: no-op — F2 reuses the dir, never wipes (T7).
-pub fn compensate_phase2(_vault: &Path) {}
-
 /// F3 compensation: remove exactly the files `.install-intent` lists, prune
 /// the directories that quedaron vacíos y retira el intent. Pre-existing user
 /// files were never listed, so they survive; missing entries are a no-op.
