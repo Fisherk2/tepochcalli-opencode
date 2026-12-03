@@ -142,17 +142,19 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 
 ## C7 — S7 · `remove` canónico, config blindada y cierre
 
-- [ ] T1 `CONFIG_RELPATH`/`config_path()` → `.tepochcalli/tepochcalli.toml` (`config.py:42`; `embedder_config.rs:16,78,95`; permisos `600` intactos); contract tests de `rag_status.config.path` sincronizados
-- [ ] T2 Gitignore **por fichero** en `.gitignore:221–225` y `obsidian-workspace/.gitignore:22–26`; anclaje exacto del `forbidden` de `Justfile:492–494` (que `grep -qF` no cace el `.example`); verificador bidireccional en `just rust-wheel-verify`; `git ls-files -- obsidian-workspace | grep -x 'obsidian-workspace/.tepochcalli/tepochcalli.toml'` vacío
-- [ ] T3 **Sin migración y sin aviso** (dueño 2026-12-01: no hay versión estable): no detectar ni avisar de `config/` vieja; **no** existe `config --migrate`
-- [ ] T4 Regla **`deny`** global sobre la ruta en `obsidian-workspace/opencode.json` (hoy `read * allow` en `:1506`) con exclusión del `.example`; `tests/unit/test_payload_permissions.py:51,206–208` pasa de aserto GAP a aserto deny
-- [ ] T5 `UNINSTALL_BACKUP_SCOPES` (`maintenance.rs:54–59`) y los 3 textos de «posible API key» (`:275,310,324`; `commands.rs:289`) siguen la ruta nueva; test «instala → clave ficticia → remove → el backup contiene la clave»
-- [ ] T6 `remove` canónico (`main.rs:44`; spec gemela `cli/commands.rs:38–43`) + alias `uninstall`/`desinstall` con aviso que nombra `remove` y caduca en `0.1.0` estable; renombrar los 5 targets de test
-- [ ] T7 Borrado final de `ratatui`/`crossterm` de `Cargo.toml:21,23`; release target declarada `0.1.0-beta.7`
-- [ ] T8 Cierre documental: fila §8 del BACKLOG, §Phase 6.12 del WORKFLOW, y **nace `just mermaid-check`** (hoy no existe) para validar los diagramas del lote
-- [ ] Aceptación: config + gitignore + anclaje + verificador + `deny` en la misma tajada; `remove` manda y los alias avisan; build verde sin deps del TUI
-- [ ] Verificación: `just rust-wheel-verify` · `just rust-test-filter maintenance` · `just test-mcp-wire` · `just python-test-file rag_status` · `just quality` · `just rust-ci` · `just md-lint` · `just mermaid-check`
-- [ ] `code-reviewer` + `git-workflow-master` (commits) + `docs-writer` (cierre)
+- [x] T1 `CONFIG_RELPATH`/`config_path()` → `.tepochcalli/tepochcalli.toml` en Python y Rust; permisos `600` intactos; `rag_status.config.path` y los fixtures sincronizados. Espejos `cmp -s` idénticos
+- [x] T2 Gitignore **por fichero** en `.gitignore` y `obsidian-workspace/.gitignore`; anclaje exacto con `grep -qFx` en `rust-wheel-verify` (el `.example` no caza); verificador bidireccional; `git check-ignore` confirma TOML ignorado y `.example` trackeado
+- [x] T3 **Sin migración y sin aviso**: no se detecta ni avisa de `config/` vieja; no existe `config --migrate`. La única mención restante es una aserción que verifica que el directorio antiguo **no** se recrea
+- [x] T4 Tres reglas globales tras `read * allow` (last-match-wins): `deny` del TOML, `deny` del backup `.tepochcalli-backup-*/**/tepochcalli.toml` y `allow` explícito del `.example`; recuento 313 → **316**. `test_payload_permissions` y `test_opencode_payload_registration` sincronizados
+- [x] T5 `UNINSTALL_BACKUP_SCOPES` y los textos de «posible API key» siguen la ruta nueva; test «instala → clave ficticia → remove → el backup contiene la clave» en verde
+- [x] T6 `remove` canónico en help/dispatch; `uninstall`/`desinstall` avisan nombrando `remove` y caducan en `0.1.0`; renombrados los 5 targets de test
+- [x] T7 `ratatui`/`crossterm` fuera de `Cargo.toml` y `Cargo.lock`; versión `0.1.0-beta.7` alineada en crate, payload y `uv.lock`, **sin publicar**
+- [x] T8 Cierre documental: fila §8 del BACKLOG, §Phase 6.12 del WORKFLOW, enmienda ADR-021 y **`just mermaid-check`** nacido con `scripts/mermaid-check.sh` (0 defectos)
+- [x] Aceptación: config + gitignore + anclaje + verificador + `deny` en la misma tajada; `remove` manda y los alias avisan; build verde sin deps del TUI
+- [x] Verificación: `just rust-wheel-verify` (836 ficheros, beta.7) · `just rust-test-filter maintenance` · `just test-mcp-wire` (28 passed, 516 s) · `just quality` (733) · `just rust-ci` (exit 0) · `just md-lint` (0) · `just mermaid-check` · `just python-test-file payload_permissions` (133) · `git diff --check`. `just test-engine` queda como informativo local (TD-38)
+- [x] `code-reviewer` + `git-workflow-master` (commits) + `docs-writer` (cierre)
+
+**C7 cerrado:** commits `4b75b60` (docs), `c25de2f` (config Python), `5694fc5` (blindaje), `220f72e` (Rust). Residual declarado: la semántica real de `/**/` del harness OpenCode no se verificó fuera del simulador del repo; si su engine exige un segmento, haría falta un patrón literal adicional (subiría el recuento a 317). No se ejecutó `just ci`/`just coverage` aún.
 
 ## Cierre de fase (local, una vez)
 
