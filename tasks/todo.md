@@ -130,13 +130,15 @@ y registrar la banda 70–210 s en `docs/TECH_DEBT.md`. `just rust-ci` verde en 
 
 ## C6 — S6 · Descarga honesta y acotada
 
-- [ ] T1 `model_store.py`: `snapshot_download(dry_run=True)` ⇒ denominador real; `allow_patterns` de `list_repo_tree(revision=<sha>)` excluyendo `onnx|openvino|tf|pytorch`; sin total ⇒ **estado, no %**
-- [ ] T2 Comentarios y asserts de «caché reanudable» reescritos a verdad (`model_store.py:9–12,98`; `embedder_gate.rs:102,116–118,243–244`): en `huggingface_hub` 1.33.0 no hay reanudación entre procesos
-- [ ] T3 Test de regresión de clasificación por MRO para `IncompleteSnapshotError` (`__main__.py:66–77`; **no** añadir el nombre al frozenset)
-- [ ] T4 Guarda `custom_code`/`auto_map`: denegar por omisión, listar los `.py`, confirmación que nombre repo+SHA, SHA pineado, constancia; bajo `--non-interactive` ⇒ error tipado en la banda **43–45 sin código nuevo**
-- [ ] T5 Hook `tqdm_class` → stderr → barra V-13; campo aditivo `trust_remote_code` en `rag_status` + su contract test
-- [ ] Aceptación: corrida real `#[ignore]` contra repo chico (~90 MB) con % contra el `dry_run`; repo con `auto_map` bloqueado en `--non-interactive`; cero textos «se reanuda/retoma la descarga»
-- [ ] Verificación: `just python-test-file model_store` · `just python-typecheck` · `just quality` · `just rust-test-filter embedder_gate` · `just test-engine` y `just test-mcp-tools` locales e informativos (TD-38)
+- [x] T1 `model_store.py`: `snapshot_download(dry_run=True)` ⇒ denominador real (suma de `file_size` con `will_download`); `allow_patterns` de `list_repo_tree(revision=<sha>, recursive=True)` excluyendo `onnx|openvino|tf|pytorch`; sin total o tamaño `None` ⇒ **estado, no %**. API verificada en Context7 v1.33.0 y en el source del venv pineado
+- [x] T2 Comentarios y asserts de «caché reanudable» reescritos a verdad (`model_store.py` y `embedder_gate.rs`): en `huggingface_hub` 1.33.0 los blobs `.incomplete` se borran en `finally`; los reintentos `Range` solo viven dentro de una corrida. `.cache/` se conserva como workspace, no como promesa de reanudar
+- [x] T3 Test de regresión de clasificación por MRO para `IncompleteSnapshotError` vía `LocalEntryNotFoundError`, **sin** añadir el nombre al frozenset
+- [x] T4 Guarda `custom_code`/`auto_map`: probe metadata-only (`probe-custom-code`, sin bajar pesos), denegación por omisión, aviso con los `.py`, repo y SHA, constancia `[embedding] trust_remote_code = true` solo tras «Sí»; bajo `--non-interactive` ⇒ `ModelInvalid` (43-45, sin código nuevo), cero escritos y panel con `tepochcalli config embedder`. `non_interactive` se propaga desde flags, nunca del argv global; la constancia no autoriza descargas nuevas en no-interactivo. `revision=None` no puede sondearse (`shortcut:` declarado)
+- [x] T5 Hook `tqdm_class` a stderr sin `{percentage}` cuando no hay total real; campo aditivo `trust_remote_code` en `rag_status` (última clave de `embedder`, 4 claves y orden intactos) + contract test
+- [ ] Aceptación: se cubre con dobles el `auto_map` bloqueado en `--non-interactive` y cero textos «se reanuda/retoma»; **queda declarado el límite**: no se ejecutó la corrida real `#[ignore]` contra un repo pequeño con el porcentaje verificado (sin descargas autorizadas; `just rust-model-check` sigue disponible como gate explícito)
+- [x] Verificación: RED unit 25 failed + 2 contrato ⇒ GREEN 71 dirigidos · `just python-typecheck` · `just python-lint` · `just python-fmt-check` · `just quality` (731 passed) · `just rust-test-filter embedder_gate` (8) · `just rust-test-filter custom_code`/`consent` · `just rust-ci` (570 passed, 0 failed) · `just rust-fmt` · `just md-lint` (0 issues) · `git diff --check`. `just test-engine`/`test-mcp-tools` quedan como informativos locales (TD-38)
+
+**C6 cerrado en código:** commits `c71f480` (F8: vault sin TOML ⇒ `Degraded` según ADR-020), `954b7fa` (guarda Rust), `57ab7d0` (descarga Python), `e6008e9` (docs). El debugger demostró que el rojo de F8 no era C6 sino un test obsoleto tras C5.5: se arregló el test, no se relajó el contrato. Residual asumido: sin corrida real de red; la prueba F8 ahora tarda ~210 s locales por el probe extra.
 
 ## C7 — S7 · `remove` canónico, config blindada y cierre
 
