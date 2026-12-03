@@ -8,8 +8,7 @@
 //! are never followed — only regular files are copied as plain files.
 //!
 //! Umbral de líneas (tramo 501-700, justificado): dominio único — adapters
-//! de payload, merge/overwrite guard y sus pruebas Tier 1; el walker
-//! compartido con `merge_tree` queda como TD-67.
+//! de payload, walker único merge/overwrite y sus pruebas Tier 1.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -166,54 +165,45 @@ impl ReleasePayload {
         self
     }
 
-    /// Descarga verificada con el token opcional de esta corrida: en F3 el
-    /// watcher debe poder abortar sin esperar el timeout de red (T2).
-    fn download_asset(
-        &self,
-        asset: &Path,
-        cancel: Option<&CancelToken>,
-    ) -> Result<(), WizardError> {
-        let http = UreqHttpClient::new();
-        match cancel {
-            Some(cancel) => {
-                http.download_cancellable(&self.url, asset, &self.expected_sha256, cancel)
-            }
-            None => http.download(&self.url, asset, &self.expected_sha256),
-        }
-    }
-
-    fn stage_and_merge(&self, stage: &Path, dest: &Path) -> Result<MergeReport, WizardError> {
+    /// Descarga verificada (SHA-gated) → extrae en `stage`; el asset no se
+    /// queda en el stage (no debe llegar nunca al vault). En F3 el watcher
+    /// debe poder abortar la descarga sin esperar el timeout de red (T2).
+    fn stage(&self, stage: &Path, cancel: Option<&CancelToken>) -> Result<(), WizardError> {
         let asset = stage.join("asset.tar.gz");
-        self.download_asset(&asset, self.cancel.as_ref())?;
+        let http = UreqHttpClient::new();
+        match cancel.or(self.cancel.as_ref()) {
+            Some(token) => {
+                http.download_cancellable(&self.url, &asset, &self.expected_sha256, token)?
+            }
+            None => http.download(&self.url, &asset, &self.expected_sha256)?,
+        }
         let file = fs::File::open(&asset).map_err(|_| WizardError::PayloadCorrupt)?;
-        let extract_outcome = extract_tar_gz(file, stage).map_err(|_| WizardError::PayloadCorrupt);
+        let outcome = extract_tar_gz(file, stage).map_err(|_| WizardError::PayloadCorrupt);
         // The asset file itself must not be merged into the vault.
         let _ = fs::remove_file(&asset);
-        extract_outcome?;
-        let report = merge_tree(stage, dest)?;
-        // Best-effort: residue is harmless (T14 resume clears it).
-        let _ = fs::remove_dir_all(stage);
-        Ok(report)
+        outcome
     }
 
-    fn stage_and_overwrite(
+    /// Ciclo de dos fases compartido: stage limpio → descarga+extracción →
+    /// `run` (merge u overwrite) → stage borrado. Un fallo deja el vault como
+    /// estaba y borra el stage (y el runtime dir si quedó vacío).
+    fn with_stage<T>(
         &self,
-        stage: &Path,
         dest: &Path,
-        scopes: &[&str],
-        journal: &mut OverwriteJournal,
         cancel: Option<&CancelToken>,
-    ) -> Result<(), WizardError> {
-        let asset = stage.join("asset.tar.gz");
-        self.download_asset(&asset, cancel.or(self.cancel.as_ref()))?;
-        let file = fs::File::open(&asset).map_err(|_| WizardError::PayloadCorrupt)?;
-        let extract_outcome = extract_tar_gz(file, stage).map_err(|_| WizardError::PayloadCorrupt);
-        let _ = fs::remove_file(&asset);
-        extract_outcome?;
-        overwrite_tree(stage, dest, scopes, journal, cancel)?;
+        run: impl FnOnce(&Path) -> Result<T, WizardError>,
+    ) -> Result<T, WizardError> {
+        let stage = dest.join(STAGE_DIR);
+        reset_dir(&stage)?;
+        let outcome = self.stage(&stage, cancel).and_then(|()| run(&stage));
         // Best-effort: residue is harmless (T14 resume clears it).
-        let _ = fs::remove_dir_all(stage);
-        Ok(())
+        let _ = fs::remove_dir_all(&stage);
+        if outcome.is_err() {
+            if let Some(parent) = stage.parent() {
+                let _ = fs::remove_dir(parent);
+            }
+        }
+        outcome
     }
 }
 
@@ -223,18 +213,7 @@ impl PayloadSource for ReleasePayload {
         // remove stage, so a corrupt asset never touches the user's tree.
         // Any failure removes the stage again: rejection leaves the vault
         // exactly as it was (two-phase guarantee, same as `archive.rs`).
-        let stage = dest.join(STAGE_DIR);
-        reset_dir(&stage)?;
-        let outcome = self.stage_and_merge(&stage, dest);
-        if outcome.is_err() {
-            let _ = fs::remove_dir_all(&stage);
-            // Drop the runtime dir too if nothing else claimed it
-            // (`remove_dir` only succeeds when empty — user files are safe).
-            if let Some(parent) = stage.parent() {
-                let _ = fs::remove_dir(parent);
-            }
-        }
-        outcome
+        self.with_stage(dest, self.cancel.as_ref(), |stage| merge_tree(stage, dest))
     }
 
     fn materialize_overwrite(
@@ -244,16 +223,9 @@ impl PayloadSource for ReleasePayload {
         journal: &mut OverwriteJournal,
         cancel: Option<&CancelToken>,
     ) -> Result<(), WizardError> {
-        let stage = dest.join(STAGE_DIR);
-        reset_dir(&stage)?;
-        let outcome = self.stage_and_overwrite(&stage, dest, scopes, journal, cancel);
-        if outcome.is_err() {
-            let _ = fs::remove_dir_all(&stage);
-            if let Some(parent) = stage.parent() {
-                let _ = fs::remove_dir(parent);
-            }
-        }
-        outcome
+        self.with_stage(dest, cancel.or(self.cancel.as_ref()), |stage| {
+            overwrite_tree(stage, dest, scopes, journal, cancel)
+        })
     }
 }
 
@@ -311,12 +283,24 @@ fn reject_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), WizardError> 
     Ok(())
 }
 
-/// Merge the tree at `src` into `dest` without overwrite: pre-existing files
-/// stay byte-intact (recorded in `skipped`), `.obsidian/` and symlinks never
-/// cross, and every target is join-checked against the canonical `dest`.
-// shortcut: unlinkable entries (sockets, fifos, devices) are skipped, never
-// materialized; T14 owns the richer compensation policy.
-pub fn merge_tree(src: &Path, dest: &Path) -> Result<MergeReport, WizardError> {
+/// Política del walker compartido (excluyentes): `Merge` (F3) no pisa nada y
+/// acumula el [`MergeReport`]; `Overwrite` (H7) solo visita `scopes`, hace
+/// `.bak` y journal.
+enum EntryPolicy<'a> {
+    Merge(&'a mut MergeReport),
+    Overwrite(&'a [&'a str], &'a mut OverwriteJournal),
+}
+
+/// Walker único de F3/H7: canonicaliza la raíz, filtra `.obsidian/` (y
+/// `scopes` en H7), ignora symlinks y solo copia ficheros regulares, con
+/// `join_checked` + `reject_symlink_ancestors` antes de cada destino. El
+/// journal (H7) va antes del copy que protege y `cancel` se chequea por entrada.
+fn walk_tree(
+    src: &Path,
+    dest: &Path,
+    policy: &mut EntryPolicy<'_>,
+    cancel: Option<&CancelToken>,
+) -> Result<(), WizardError> {
     fs::create_dir_all(dest).map_err(map_io)?;
     // La raíz del vault no puede ser un enlace: escribiría el payload fuera.
     if fs::symlink_metadata(dest).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -326,64 +310,87 @@ pub fn merge_tree(src: &Path, dest: &Path) -> Result<MergeReport, WizardError> {
     let root = dest
         .canonicalize()
         .map_err(|_| WizardError::PermissionDenied)?;
-    let mut report = MergeReport::default();
     let mut stack = vec![src.to_path_buf()];
     while let Some(dir) = stack.pop() {
         // Unreadable source (bad `--payload`, corrupt stage) is `PayloadCorrupt`,
         // same convention as the `FakePayload` T4 fake.
         let entries = fs::read_dir(&dir).map_err(|_| WizardError::PayloadCorrupt)?;
         for entry in entries {
+            if cancel.is_some_and(CancelToken::is_cancelled) {
+                return Err(WizardError::UserAborted);
+            }
             let entry = entry.map_err(|_| WizardError::PayloadCorrupt)?;
             let rel = entry
                 .path()
                 .strip_prefix(src)
                 .map_err(|_| WizardError::PayloadCorrupt)?
                 .to_path_buf();
-            if rel
-                .components()
-                .next()
-                .is_some_and(|c| c.as_os_str() == OBSIDIAN_DIR)
-            {
-                continue; // whole subtree skipped: its dirs are never pushed
+            // Primer componente entero: `.opencode-evil/` no es `.opencode/`.
+            let admitted = rel.components().next().is_some_and(|first| {
+                let first = first.as_os_str();
+                first != std::ffi::OsStr::new(OBSIDIAN_DIR)
+                    && match policy {
+                        EntryPolicy::Merge(_) => true,
+                        EntryPolicy::Overwrite(scopes, _) => scopes
+                            .iter()
+                            .any(|scope| first == std::ffi::OsStr::new(scope)),
+                    }
+            });
+            if !admitted {
+                continue;
             }
-            // Lectura de la entrada SIN seguir enlaces (fs::symlink_metadata
-            // bajo el path de la entrada): un symlink colgante llega aquí
-            // como entrada y va por la rama de skip — nunca como "file" que
-            // copy debería materializar, jamás fuera del vault (L2-8).
-            let kind = std::fs::symlink_metadata(entry.path())
+            // Lectura SIN seguir enlaces: un symlink real o colgante cae en la
+            // rama de skip — nunca como fichero que `fs::copy` materialice (L2-8).
+            let kind = fs::symlink_metadata(entry.path())
                 .map_err(|_| WizardError::PayloadCorrupt)?
                 .file_type();
-            if kind.is_symlink() {
-                report.skipped.push(root.join(&rel));
-                continue;
-            }
-            if kind.is_dir() {
-                let target = join_checked(&root, &rel)?;
-                reject_symlink_ancestors(&root, &rel)?;
-                fs::create_dir_all(&target).map_err(map_io)?;
-                stack.push(entry.path());
-                continue;
-            }
-            if kind.is_file() {
-                let target = join_checked(&root, &rel)?;
-                reject_symlink_ancestors(&root, &rel)?;
-                if target.exists() {
-                    report.skipped.push(target);
-                } else {
-                    if let Some(parent) = target.parent() {
-                        fs::create_dir_all(parent).map_err(map_io)?;
-                    }
-                    fs::copy(entry.path(), &target).map_err(map_io)?;
-                    // Si el walk muere después, este report se pierde: un
-                    // parcial de F3 lo detecta la verificación de
-                    // `rollback_install` contra el snapshot, no el intent.
-                    report.written.push(target);
+            if !kind.is_dir() && !kind.is_file() {
+                if let EntryPolicy::Merge(report) = policy {
+                    report.skipped.push(root.join(&rel));
                 }
                 continue;
             }
-            report.skipped.push(root.join(&rel));
+            let target = join_checked(&root, &rel)?;
+            reject_symlink_ancestors(&root, &rel)?;
+            if kind.is_dir() {
+                fs::create_dir_all(&target).map_err(map_io)?;
+                stack.push(entry.path());
+            } else if let EntryPolicy::Merge(report) = policy {
+                merge_file(&entry.path(), &target, report)?;
+            } else if let EntryPolicy::Overwrite(_, journal) = policy {
+                // `overwrite_file` revalida (defensa en profundidad; se prueba solo).
+                overwrite_file(&entry.path(), &root, &rel, journal)?;
+            }
         }
     }
+    Ok(())
+}
+
+/// Política `Merge` para un fichero regular: un destino existente queda
+/// byte-intacto en `skipped`; si no existe, se copia y entra en `written`.
+fn merge_file(entry: &Path, target: &Path, report: &mut MergeReport) -> Result<(), WizardError> {
+    if target.exists() {
+        report.skipped.push(target.to_path_buf());
+        return Ok(());
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(map_io)?;
+    }
+    fs::copy(entry, target).map_err(map_io)?;
+    // Si el walk muere después, este report se pierde: un parcial de F3 lo
+    // detecta la verificación de `rollback_install` contra el snapshot.
+    report.written.push(target.to_path_buf());
+    Ok(())
+}
+
+/// Merge the tree at `src` into `dest` without overwrite: pre-existing files
+/// stay byte-intact (recorded in `skipped`), `.obsidian/` and symlinks never
+/// cross, and every target is join-checked against the canonical `dest`.
+// shortcut: unlinkable entries (sockets, fifos, devices) are skipped, never
+// materialized; T14 owns the richer compensation policy.
+pub fn merge_tree(src: &Path, dest: &Path) -> Result<MergeReport, WizardError> {
+    let mut report = MergeReport::default();
+    walk_tree(src, dest, &mut EntryPolicy::Merge(&mut report), None)?;
     report.written.sort();
     report.skipped.sort();
     Ok(report)
@@ -433,10 +440,9 @@ fn overwrite_file(
 
 /// Overwrite ONLY the entries under `scopes` (H7 `update`): every replaced
 /// file is backed up as `<ruta>.bak` first, identical content is a no-op,
-/// and nothing outside the scopes is even visited. Same defenses as
-/// [`merge_tree`] (join-checked against the canonical `dest`, symlinks never
-/// followed, `.obsidian/` never crossed). An error leaves `journal` with
-/// what was already done, for rollback by the caller (H7
+/// and nothing outside the scopes is even visited. Mismos guards que
+/// [`merge_tree`] (walker único). An error leaves `journal` with what was
+/// already done, for rollback by the caller (H7
 /// [`crate::application::update::rollback_overwrite`]). A cancelled `cancel`
 /// aborts at the next entry with [`WizardError::UserAborted`] (journal intact,
 /// rollback restores the bytes already replaced).
@@ -447,57 +453,12 @@ pub fn overwrite_tree(
     journal: &mut OverwriteJournal,
     cancel: Option<&CancelToken>,
 ) -> Result<(), WizardError> {
-    fs::create_dir_all(dest).map_err(map_io)?;
-    if fs::symlink_metadata(dest).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(WizardError::PayloadCorrupt); // raíz enlazada: escribiría fuera
-    }
-    let root = dest
-        .canonicalize()
-        .map_err(|_| WizardError::PermissionDenied)?;
-    let mut stack = vec![src.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let entries = fs::read_dir(&dir).map_err(|_| WizardError::PayloadCorrupt)?;
-        for entry in entries {
-            if cancel.is_some_and(CancelToken::is_cancelled) {
-                return Err(WizardError::UserAborted);
-            }
-            let entry = entry.map_err(|_| WizardError::PayloadCorrupt)?;
-            let rel = entry
-                .path()
-                .strip_prefix(src)
-                .map_err(|_| WizardError::PayloadCorrupt)?
-                .to_path_buf();
-            // Scope is the FIRST component, compared whole: `.opencode-evil/`
-            // is not `.opencode/`, and everything else is ignored silently.
-            let Some(Component::Normal(first)) = rel.components().next() else {
-                continue;
-            };
-            if first == std::ffi::OsStr::new(OBSIDIAN_DIR)
-                || !scopes
-                    .iter()
-                    .any(|scope| first == std::ffi::OsStr::new(scope))
-            {
-                continue;
-            }
-            let kind = fs::symlink_metadata(entry.path())
-                .map_err(|_| WizardError::PayloadCorrupt)?
-                .file_type();
-            if kind.is_symlink() {
-                continue; // never followed, never materialized
-            }
-            if kind.is_dir() {
-                let target = join_checked(&root, &rel)?;
-                reject_symlink_ancestors(&root, &rel)?;
-                fs::create_dir_all(&target).map_err(map_io)?;
-                stack.push(entry.path());
-                continue;
-            }
-            if kind.is_file() {
-                overwrite_file(&entry.path(), &root, &rel, journal)?;
-            }
-        }
-    }
-    Ok(())
+    walk_tree(
+        src,
+        dest,
+        &mut EntryPolicy::Overwrite(scopes, journal),
+        cancel,
+    )
 }
 
 #[cfg(test)]
