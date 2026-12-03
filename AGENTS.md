@@ -20,6 +20,10 @@ ADR-014; TD-51 cerró el retiro de `dist.toml`), que materializa `obsidian-works
 * **R2 — Cero asunción:** investigar y citar antes de decidir: `docs/` → `skills/` → MCPs
   (context7, gitmcp, vercel-grep) → websearch/webfetch. Sin cita no hay decisión.
 * **R3 — No asumir APIs instaladas:** leer la doc de la versión pineada, no la memoria del modelo.
+  Fuente externa citada en Phase 6.12 (C6): Context7 `/huggingface/huggingface_hub` v1.33.0 —
+  <https://github.com/huggingface/huggingface_hub/blob/v1.33.0/docs/source/en/guides/download.md>
+  (`snapshot_download` con `dry_run=True`/`allow_patterns`/`tqdm_class`, `list_repo_tree`),
+  contrastada con el source del venv pineado (`file_download.py`, `_snapshot_download.py`, `hf_api.py`).
 
 ## Architecture
 
