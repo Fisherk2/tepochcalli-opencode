@@ -86,8 +86,8 @@ Nota de convención: el nombre canónico de la carpeta de entrada —y raíz por
 ├── models/                    # cache de modelos de embeddings (SENTENCE_TRANSFORMERS_HOME/HF_HOME)
 ├── venv/                      # entorno Python aislado creado por uv — ADR-004
 ├── bin/                       # entrada `uv`: symlink Unix al ejecutable del state dir del SO — ADR-004/017
-├── config/                    # tepochcalli.toml (proveedor/modelo embeddings, chunk sizes,
-│                              #   claves de embedders externos) — NUNCA se commit-ear
+├── tepochcalli.toml           # proveedor/modelo embeddings, chunk sizes y claves de embedders
+│                              #   externos — NUNCA se commitea (gitignore por fichero, 600)
 └── pyproject.toml             # deps pineadas: cocoindex[lancedb,sentence-transformers],
                                #   markitdown[docx,pptx,xlsx,xls,pdf] (+ uv.lock) — ADR-011
 ```
@@ -102,12 +102,12 @@ pública y el venv no cambian: ADR-004 sigue vigente, solo se refina su ubicaci�
 | Ruta | ¿Commit? | Razón |
 | --- | --- | --- |
 | `.tepochcalli/venv/`, `bin/`, `db/`, `models/` | ❌ | Artefactos regenerables, pesados, platform-dependent |
-| `.tepochcalli/config/` | ❌ | Puede contener claves API — nunca al repo ni al vault privado compartido (docs/SECURITY.md) |
+| `.tepochcalli/tepochcalli.toml` | ❌ | Puede contener claves API — nunca al repo ni al vault privado compartido (docs/SECURITY.md) |
 | `.tepochcalli/flow/`, `mcp/`, `pyproject.toml`, `uv.lock` | ✅ | Son **código fuente** versionado: el vault distribuido los instala; auditable |
 | `00-resources/` | ✅ (usuario decide) | Contenido del investigador; el .gitignore template no lo fuerza |
 | `.obsidian/` | ⚠️ | Costumbre del usuario; el wizard no opina |
 
-El template de `.gitignore` del vault distribuido marca: `.tepochcalli/venv/`, `.tepochcalli/bin/`, `.tepochcalli/db/`, `.tepochcalli/models/`, `.tepochcalli/config/`.
+El template de `.gitignore` del vault distribuido marca: `.tepochcalli/venv/`, `.tepochcalli/bin/`, `.tepochcalli/db/`, `.tepochcalli/models/`, `.tepochcalli/tepochcalli.toml` (por fichero; el `.example` sí viaja).
 
 ### Reglas de no-interferencia con Obsidian (criterio 1)
 

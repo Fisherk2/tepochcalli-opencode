@@ -115,7 +115,7 @@ Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo de
                 "last_refresh": "2026-10-21T14:32:10Z", "db_size_bytes": 18400000,
                 "last_refresh_roots": ["00-resources"],
                 "available_roots": ["00-resources", "documentos", "materiales"] },
-  "config":   { "path": ".tepochcalli/config/tepochcalli.toml", "valid": true,
+  "config":   { "path": ".tepochcalli/tepochcalli.toml", "valid": true,
                 "problems": [], "unknown_env": [] },
   "health":   { "state": "ok", "reason": null, "fix_hint": null } }
 
@@ -124,7 +124,7 @@ Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo de
   "index":    { "rows": 0, "model_matches_config": true,
                 "last_refresh": null, "db_size_bytes": 0,
                 "last_refresh_roots": [], "available_roots": ["00-resources"] },
-  "config":   { "path": ".tepochcalli/config/tepochcalli.toml", "valid": true,
+  "config":   { "path": ".tepochcalli/tepochcalli.toml", "valid": true,
                 "problems": [], "unknown_env": [] },
   "health":   { "state": "degraded", "reason": "E_NO_EMBEDDER",
                 "fix_hint": "Ejecuta `tepochcalli config embedder` y luego `index_refresh()`" } }
@@ -246,7 +246,7 @@ Diseño determinista en el server (no depende del modelo):
 
 ### Carga de configuración
 
-* El server lee `.tepochcalli/config/tepochcalli.toml` en **cada llamada** (sin caché; así un swap de modelo se recoge sin reiniciar el server): `[embedding] provider/model/revision/device`, `[chunking] sizes`. Claves de API externas solo vía `{env:VAR}` o ese archivo (gitignored). La sección `[search]` está **jubilada**: si un toml viejo la trae, el loader avisa de sección desconocida y **no lanza** — el valor se ignora.
+* El server lee `.tepochcalli/tepochcalli.toml` en **cada llamada** (sin caché; así un swap de modelo se recoge sin reiniciar el server): `[embedding] provider/model/revision/device`, `[chunking] sizes`. Claves de API externas solo vía `{env:VAR}` o ese archivo (gitignored). La sección `[search]` está **jubilada**: si un toml viejo la trae, el loader avisa de sección desconocida y **no lanza** — el valor se ignora.
 * Rutas derivadas de una única `TEPOCHCALLI_ROOT` (cwd del vault inyectado por `opencode.json` → `cwd`): `db/`, `flow/`, `models/`.
 * Variables de entorno del harness (`opencode.json` → `mcp.servers.tepochcalli-rag.environment`):
 
@@ -294,7 +294,7 @@ Diseño determinista en el server (no depende del modelo):
 * **B′ (D31/ADR-009):** el conversor valida también el **destino**: `output_path` dentro del vault, sin `..` ni symlink que escape, evitando *arbitrary file write*. `paths.ensure_within` es la defensa en profundidad antes de `os.replace`.
 * La validación de existencia y tipo (raíces, `path`, padre de `output_path`) es **pura** (`paths.py`) y corre **antes** de tocar el disco; si el motor recibiera una ruta mal escrita, el `internal_guard` la convertiría en `INTERNAL`. Por eso el borde decide `VALIDATION_ERROR` (D64).
 * Errores `INTERNAL` nunca exponen stack traces al harness.
-* Las claves API nunca aparecen en logs ni en payloads de error: `E_API_AUTH` nombra solo el proveedor (D7.3/ADR-007); la clave vive únicamente en `.tepochcalli/config/tepochcalli.toml` (gitignored) o `{env:VAR}`.
+* Las claves API nunca aparecen en logs ni en payloads de error: `E_API_AUTH` nombra solo el proveedor (D7.3/ADR-007); la clave vive únicamente en `.tepochcalli/tepochcalli.toml` (gitignored por fichero) o `{env:VAR}`.
 
 ## Rollback / Monitoring
 

@@ -83,9 +83,21 @@ declarada —Change Embedder y `%` de progreso HF— queda absorbida por las taj
 
 ### Phase 6.12 — Wizard CLI de consola (7 tajadas verticales)
 
-* **Estado (2026-12-01): EN CURSO — gate C0 superado (FTR del dueño)**, que sustituye la TUI
-  full-screen por un wizard CLI de consola y presupuesta 7 tajadas verticales (S1–S7, orden
-  obligatorio). Precedente de fase iniciada con ADRs aún Proposed: Phase 6.5 (2026-11-18).
+* **Estado (2026-12-02): CERRADA — 7 tajadas S1–S7 entregadas**, con gate C0 superado por FTR del
+  dueño el 2026-12-01; sustituye la TUI full-screen por un wizard CLI de consola. El texto anterior
+  «EN CURSO» queda como historial; el precedente de fase iniciada con ADRs aún Proposed fue Phase 6.5
+  (2026-11-18).
+* **Cierre C7 (2026-12-02):** S1 menú en consola · S2 crate sin pantalla · S3 progreso `indicatif` ·
+  S4 Ctrl+C por alcance · S5 embedder sin preselección · S6 descarga honesta · S7 `remove` canónico,
+  config en la raíz y retiro de `ratatui`/`crossterm` (quedan `dialoguer`/`indicatif`). Recuento final
+  de **71 tests UI**: S1 14 · S2 10 · S3 15 · S4 16 · S5 16 (el plan preveía 77; `int_ui_screen_ownership`
+  se retiró y `e2e_progress_pty` se añadió en C3).
+* **Gates finales de S7:** `just rust-wheel-verify` · `just rust-test-filter maintenance` ·
+  `just test-mcp-wire` · `just python-test-file rag_status` · `just quality` · `just rust-ci` ·
+  `just md-lint` · `just mermaid-check` (receta nueva) y `git diff --check`. `just ci` y
+  `just coverage` **no se ejecutaron**: quedan pendientes de corrida local autorizada por el dueño.
+* **Límites declarados:** sin descarga HF real (corrida `#[ignore]` no ejecutada), sin Windows ni
+  `uvx` desde PyPI, sin push/tag/Release/PyPI; primera release **target declarada** `0.1.0-beta.7`.
 * **Fuente (se cita, no se reescribe):** [adr-019](adr/adr-019-asistente-cli-consola.md),
   [adr-020](adr/adr-020-catalogo-embedders-sin-default.md) y
   [adr-021](adr/adr-021-config-tepochcalli-toml.md) — los tres **Accepted 2026-12-01**; las
@@ -331,8 +343,8 @@ graph LR
   * Cero textos «se reanuda/retoma la descarga» — ojo: `--resume` del wizard es otra cosa y
     sobrevive.
   * `revision` no-SHA rechazada antes de tocar red.
-  * Los 77 tests UI quedan redistribuidos con recuento cerrado: S1 8+10+3 = 21, S2 6+4 = 10,
-    S3 7+6+1 = 14, S4 8+6+2 = 16, S5 16 → 77.
+  * Los 71 tests UI quedan redistribuidos con recuento cerrado: S1 8+6 = 14, S2 6+4 = 10,
+    S3 7+6+1+1 = 15, S4 8+6+2 = 16, S5 16 → 71 (S1 bajó de 21 y S3 subió de 14 con el e2e PTY).
 * **Gates:** `just rust-ci` verde por tajada; `just quality` si la tajada toca Python;
   `just ci` (20:58–45m49s) y `just coverage` (50m46s) **una vez al cierre de fase** — ambos
   prohibidos en CI por regla del dueño.

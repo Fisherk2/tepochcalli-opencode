@@ -4,6 +4,9 @@
   régimen de la clave (D-013) quedan **refrendados**, incluido el registro de la concesión
   `trust_remote_code` que exige [ADR-020](adr-020-catalogo-embedders-sin-default.md) §4.4 (patrón:
   ADR-014/015 nacieron *Proposed* el 2026-11-18 y quedaron *Accepted* el 2026-11-19)
+  · **Puntero:** la `## Enmienda 2026-12-02 (Accepted) — cierre C7` al final refrenda el gitignore
+  por fichero, el `deny` global y la **sin migración ni aviso** de la ruta vieja, sin reescribir
+  §4.1/§4.3.
 * **Date:** 2026-12-01
 * **Decision Makers:** Fisherk2 (dueño; orden 2026-12-01 y decisión D-013 en
   docs/backlog/decisiones.md); Arquitecto (redacción)
@@ -245,6 +248,24 @@ S7 (cierra TD-75). El dueño cierra las dos restantes:
 2. **Config vieja:** **sin aviso**, porque **no hay versión estable publicada**. No existe migración
    ni `tepochcalli config --migrate`; esto corrige la redacción original de §4.3, que sí pedía avisar
    (ver la `Enmienda 2026-12-02 (Accepted)` de §4.3, que prevalece).
+
+## Enmienda 2026-12-02 (Accepted) — cierre C7
+
+**Status: Accepted 2026-12-02** — orden del dueño registrada en `docs/BACKLOG.md` §8 (C7) y en
+`docs/WORKFLOW.md` §Phase 6.12. El texto Accepted 2026-12-01 queda intacto: esta enmienda solo
+refrenda tres puntos ya decididos y los da por cerrados en S7.
+
+* **Gitignore por fichero:** la ruta real `.tepochcalli/tepochcalli.toml` se ignora en las dos capas
+  (raíz del repo y payload) y **no viaja** en la rueda (`git ls-files -z -- obsidian-workspace`);
+  el `tepochcalli.toml.example` trackeado **sí viaja** — verificador bidireccional. Permisos `600`
+  en Unix (equivalente ACL en Windows).
+* **`deny` global:** los 5 agentes del vault tienen **denegada** la lectura de la config y de su
+  copia en el backup; el `.example` queda permitido (spec-payload-permissions §Enmienda 2026-12-01;
+  cierra TD-75).
+* **Sin migración ni aviso:** `.tepochcalli/config/` no se mueve, no se borra y no se copia; no
+  existe `config --migrate`. Como no hay versión estable publicada, el texto de §4.3 que pedía
+  «avisar» queda como historial: prevalecen su enmienda inline y §«Preguntas abiertas — resueltas».
+* `0.1.0-beta.7` es **solo target declarado**: sin tag, Release, PyPI ni push.
 
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

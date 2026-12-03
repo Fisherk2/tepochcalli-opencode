@@ -29,7 +29,7 @@ ADR-014; TD-51 cerró el retiro de `dist.toml`), que materializa `obsidian-works
   embedder, hardware/swap): cambiar una exige ADR nuevo que reemplace al anterior en `docs/adr/`;
   nunca re-editar un ADR Accepted.
 * Runtime **`.tepochcalli/` engine-neutral** (`flow/ mcp/ db/ models/ venv/ bin/` +
-  `pyproject.toml` + `tepochcalli.toml` en la raíz — adiós `config/`, ADR-021 Proposed); layout en
+  `pyproject.toml` + `tepochcalli.toml` en la raíz — adiós `config/`, ADR-021 Accepted 2026-12-01); layout en
   `specs/spec-vault-structure.md`. Sin demonios ni puertos: solo stdio
   local y archivos embebidos (ADR-002).
 * **MCP-first:** toda respuesta sobre `00-resources/` pasa por `search` de `tepochcalli-rag` antes

@@ -179,7 +179,7 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
 > [docs/BACKLOG.md](BACKLOG.md) (addenda del dueño, sin commitear al fechar este journey).
 
 1. **Motor de interfaz:** `dialoguer 0.12` + `indicatif` (nueva, **autorizada por el dueño el
-   2026-12-01**) sustituyen a `ratatui 0.30`/`crossterm 0.29` (retiradas). `libc`/`signal-hook` se
+   2026-12-01**) sustituyen a `ratatui 0.30`/`crossterm 0.29` (**retiro completado en S7**). `libc`/`signal-hook` se
    quedan (SIGINT + `killpg`). Render en **bloques secuenciales con scroll**: sin
    alternate-screen, sin `Clear`, sin `wait_key`.
 2. **Arranque:** `uvx tepochcalli` (canal único, ADR-014). Menú principal como prompt de
@@ -187,8 +187,9 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
    futura, con el comando exacto `uvx --refresh tepochcalli` o `uvx tepochcalli@latest`). El
    gating H5 sobrevive íntegro: todo bloqueo es opción deshabilitada con razón visible.
 3. **Acciones (5):** 🔵 Install · 🟢 Update · 🟣 Change Embedder · 🔴 Remove · 🟠 Exit.
-   Subcomando canónico `tepochcalli remove`; `uninstall`/`desinstall` quedan como alias
-   deprecados.
+   Subcomando canónico `tepochcalli remove` (primera release **target declarada** `0.1.0-beta.7`,
+   no publicada); `uninstall`/`desinstall` quedan como alias deprecados que **nombran `remove`** en
+   su aviso y **caducan en `0.1.0` estable** (ADR-019 §4.5).
 4. **Flujos (grafo del dueño):**
    * 🔵 Install: V-14 → V-11/V-12 → V-05 → V-15 → V-17 — **F1-F8 corren en V-15**.
    * 🟢 Update: V-05 → V-06 → V-17.

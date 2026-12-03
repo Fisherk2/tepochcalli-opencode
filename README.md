@@ -211,7 +211,7 @@ Alongside them, **164 subagents** ship in the payload (**169 agent files** total
 
 ## Install / Update / Uninstall
 
-**Tepochcalli** is a Rust CLI that materializes the Obsidian workspace into a target vault atomically. Its wizard prompts in console with sequential blocks (`dialoguer` + `indicatif`; [ADR-019](docs/adr/adr-019-asistente-cli-consola.md), Proposed 2026-12-01, replaces the full-screen `ratatui` TUI shipped 2026-11-19); Ctrl+C is the only interactive cancel trigger — during a prompt it exits **41**, during a write/download phase it runs the non-cancelable rollback.
+**Tepochcalli** is a Rust CLI that materializes the Obsidian workspace into a target vault atomically. Its wizard prompts in console with sequential blocks (`dialoguer` + `indicatif`; [ADR-019](docs/adr/adr-019-asistente-cli-consola.md), Accepted 2026-12-01, replaces the now-retired full-screen `ratatui` TUI shipped 2026-11-19); Ctrl+C is the only interactive cancel trigger — during a prompt it exits **41**, during a write/download phase it announces rollback V-18 and allows a forced exit (`EXIT=130`, leftovers possible).
 
 ### Quick install
 
@@ -237,7 +237,7 @@ cargo install --path crates/tepochcalli --locked
 | `update` | Overwrite payload files, saving each replaced file as `<file>.bak` |
 | `config embedder` | Pick provider / model / device; `--confirm` required; rebuilds the index |
 | `reindex` | Full re-index; `--confirm` required |
-| `uninstall` | Remove the installer artifacts; `--confirm` required. Canonical name will be `remove` per [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) (Proposed 2026-12-01); `uninstall`/`desinstall` become deprecated aliases expiring at stable `0.1.0` |
+| `remove` | Remove the installer artifacts; `--confirm` required. Canonical since `0.1.0-beta.7` (declared target, not published) per [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) (Accepted 2026-12-01); `uninstall`/`desinstall` are deprecated aliases that name `remove` and expire at stable `0.1.0` |
 
 ### Flags
 
@@ -250,7 +250,7 @@ cargo install --path crates/tepochcalli --locked
 | `--skip-model` | Preselect "configure later" (degraded, no index) |
 | `--resume` | Skip phases already done |
 | `--offline` | No network: local payload + cached model only |
-| `--confirm` | Mandatory for destructive operations (`config embedder`, `reindex`, `uninstall`) |
+| `--confirm` | Mandatory for destructive operations (`config embedder`, `reindex`, `remove`) |
 | `--keep-previous` | Retain the previous model cache after a swap |
 | `--help` / `--version` | Usage / version |
 
@@ -296,7 +296,7 @@ Download progress uses the real total from a `dry_run` listing, and heavy framew
 
 ## Configuration
 
-The RAG is configured in two non-overlapping places: the **harness environment** (`opencode.json` → `mcp.servers.tepochcalli-rag.environment`) and **`tepochcalli.toml`**, today in `.tepochcalli/config/` and moving to the `.tepochcalli/` root per [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md) (Proposed 2026-12-01: gitignored **per file**, `api_key` in clear text with `600` permissions).
+The RAG is configured in two non-overlapping places: the **harness environment** (`opencode.json` → `mcp.servers.tepochcalli-rag.environment`) and **`tepochcalli.toml`**, at the `.tepochcalli/` root per [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md) (Accepted 2026-12-01: gitignored **per file**, `api_key` in clear text with `600` permissions, global `deny` for vault agents except the `.example`). There is no migration or notice for the old `.tepochcalli/config/` path (no stable version).
 
 ### MCP environment
 
@@ -337,7 +337,7 @@ tepochcalli config embedder     # menu of 5 outputs; atomic swap with re-index
 
 > ⚠️ **Reinstalling does not erase your configuration**: The wizard's F8 phase **preserves** `environment` keys it does not manage and only imposes `TEPOCHCALLI_ROOT`, so your `INDEXER_DIR` and `TEPOCHCALLI_TOP_K` edits survive reinstalling.
 
-For `device` or `chunking`, edit `tepochcalli.toml` directly — `.tepochcalli/config/tepochcalli.toml` today, `.tepochcalli/tepochcalli.toml` under [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md) (Proposed 2026-12-01) (chunking forces re-index; device does not).
+For `device` or `chunking`, edit `.tepochcalli/tepochcalli.toml` directly ([ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md), Accepted 2026-12-01) (chunking forces re-index; device does not).
 
 | Key | Section | How it is changed |
 | --- | --- | --- |

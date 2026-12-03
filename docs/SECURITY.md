@@ -25,7 +25,7 @@
 | Ruta / dato | Motivo |
 | --- | --- |
 | Cualquier API key (`.env*`, claves LiteLLM/OpenAI embedders) | secreto en VCS = filtración permanente |
-| `.tepochcalli/config/` (incl. `tepochcalli.toml`) | puede contener claves y prefs del usuario |
+| `.tepochcalli/tepochcalli.toml` | puede contener claves y prefs del usuario; gitignore por fichero, `600` y `deny` global para los agentes del vault (excepto el `.example`) |
 | `.tepochcalli/db/` | contenido indexado del investigador = dato sensible |
 | `.tepochcalli/models/`, `venv/`, `bin/` | artefactos regenerables (no secreto, pero gigabytes) |
 | PDFs/notas bajo `00-resources/` que el usuario no quiera versionar | decisión del usuario; el template no fuerza git del contenido |
@@ -112,7 +112,7 @@ requeriría rewiring del conector, fuera del scope v1):
   del usuario de la máquina.
 * Configuración con secretos: sustitución `{env:VAR}` en `opencode.json` — nunca literal de
   clave en el JSON commiteado; o `api_key_env` apuntando a variable en
-  `.tepochcalli/config/` local.
+  `.tepochcalli/tepochcalli.toml` local (raíz del runtime).
 * **Clave de API (camino `litellm`):** `api_key_env` guarda **solo el nombre** de la
   variable, nunca el valor. La clave no aparece en logs, en el `repr()` de embedder/config ni
   en ningún payload MCP (test de no-fuga, T6); las excepciones de API se reescriben con el
@@ -150,7 +150,7 @@ Estado: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
   `00-resources/` intocados (regla maestra de APPFLOW §e: ningún fallo ni operación pierde datos
   del usuario).
 * **Clave literal del wizard:** el `api_key` de `[embedding]` sigue viviendo **solo** en
-  `.tepochcalli/config/tepochcalli.toml` (gitignored, §Nunca se commitea); en `opencode.json` solo
+  `.tepochcalli/tepochcalli.toml` (raíz del runtime, gitignored por fichero, §Nunca se commitea); en `opencode.json` solo
   `{env:VAR}` o `api_key_env` con el **nombre** de la variable, nunca el valor.
 * **Anti-exfiltración en `model` (cross-ref):** la guarda que rechaza `://`, `http` y `@` dentro del
   `model` de LiteLLM está **implementada** (`.tepochcalli/flow/tepochcalli_flow/config.py:357-369`) y se
@@ -191,7 +191,7 @@ corrida y `.cache/` es un workspace, no una descarga reanudable.
 
 | Amenaza | Prob. | Impacto | Mitigación vigente |
 | --- | --- | --- | --- |
-| Filtro de claves al commitear el vault | media | alto | gitignore config/ + checklist AGENTS.md + `{env:VAR}` |
+| Filtro de claves al commitear el vault | media | alto | gitignore por fichero de `tepochcalli.toml` + checklist AGENTS.md + `{env:VAR}` |
 | Inyección de prompt vía material ingerido | media | medio | regla de datos-como-citas + `/validate`/`/cite` |
 | Lectura de archivos sensibles por markitdown | media | medio-alto | §MarkItDown arriba; **B′** — entrada y salida validadas dentro del vault (`paths`), `file:` fuera ⇒ `VALIDATION_ERROR`; uso guiado por petición explícita |
 | `arbitrary file write` vía el conversor | baja | alto | `writer.write_atomic` (temp + rename) + idempotencia D66: nunca sobrescribe material del usuario; destino por defecto `00-resources/` (ADR-009) |

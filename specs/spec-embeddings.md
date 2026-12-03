@@ -74,7 +74,7 @@ El wizard incluye un paso **"Embedding provider"** (ubicación y rollback en spe
 | 1 | Fila del catálogo, sin preselección (p. ej. `paraphrase-multilingual-MiniLM-L12-v2`) | `local` / ID elegido | ~470MB en el ejemplo | El usuario elige; indexación inicial corre al terminar el paso (ADR-020) |
 | 2 | Preset local alternativo: `BAAI/bge-m3` o `all-MiniLM-L6-v2` | `local` / id del preset | ~2.3GB / ~90MB | Peso estimado + detección de GPU en la UI; advertencia (no bloqueo) si no hay GPU para `BAAI/bge-m3`; `all-MiniLM-L6-v2` avisa EN-only, calidad ES limitada |
 | 3 | ID libre de HuggingFace | `local` / id escrito por el usuario | variable | Pasa el **gate test-embed** (§abajo); campo opcional `HF_TOKEN` para modelos gated |
-| 4 | API externa vía LiteLLM (OpenAI/Cohere/Voyage/Ollama-compatible) | `litellm` / model del proveedor | ninguna | Clave en `.tepochcalli/config/tepochcalli.toml` (gitignored, nunca en logs); sin descarga local; coste por token advertido |
+| 4 | API externa vía LiteLLM (OpenAI/Cohere/Voyage/Ollama-compatible) | `litellm` / model del proveedor | ninguna | Clave en `.tepochcalli/tepochcalli.toml` (gitignored por fichero, nunca en logs); sin descarga local; coste por token advertido |
 | 5 | "Configurar después" | ninguno — `mode: none` | ninguna | el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config |
 
 #### Gate test-embed y prueba de footprint (salidas locales — D7.1 + D8.1)
@@ -160,7 +160,7 @@ Para CUALQUIER id de HF (preset o libre), el wizard consulta la API pública ANT
 Las salidas 2-3 aceptan `HF_TOKEN` opcional para modelos gated: se usa solo durante la corrida
 del wizard (env del proceso de descarga) y **nunca** se loggea ni se persiste sin que el usuario
 lo pida explícitamente. La API key de la salida 4 sí se persiste, solo en
-`.tepochcalli/config/tepochcalli.toml` (gitignored) bajo `[embedding].api_key`, y el motor la
+`.tepochcalli/tepochcalli.toml` (gitignored por fichero) bajo `[embedding].api_key`, y el motor la
 resuelve con precedencia env-var > fichero (§Upgrade path); el flow y el MCP comparten esa regla.
 
 #### Matriz de edge cases (D7)
@@ -178,10 +178,10 @@ resuelve con precedencia env-var > fichero (§Upgrade path); el flow y el MCP co
 La observabilidad de todos estos estados vive en el tool `rag_status()` y el dialecto `E_*` de
 specs/spec-mcp-server.md §Códigos de error estructurados (ADR-007 §4.3).
 
-### Estructura de `tepochcalli.toml` (config/)
+### Estructura de `tepochcalli.toml` (raíz de `.tepochcalli/`)
 
 ```toml
-# .tepochcalli/config/tepochcalli.toml — NUNCA se commitea
+# .tepochcalli/tepochcalli.toml — NUNCA se commitea (gitignore por fichero, 600)
 [embedding]
 provider = "local"            # local | litellm | none (sin valor por omisión; D15)
 model = "<id-de-hf-elegido>"  # el usuario elige el ID; sin modelo inventado si falta
@@ -336,7 +336,7 @@ runtime **no cambia**.
   temporal de descarga, el wizard comprueba la conectividad mínima que la operación necesita
   (API/host de HuggingFace para el snapshot; proveedor LiteLLM si la salida es API externa).
 * Sin red ⇒ **cancelar la operación con rollback** antes de escribir `[embedding]` en
-  `config/tepochcalli.toml`: error tipado con razón y acción correctiva (reconectar o usar
+  `.tepochcalli/tepochcalli.toml`: error tipado con razón y acción correctiva (reconectar o usar
   `--offline` con snapshot ya cacheado). No se crea ni se modifica `.tepochcalli/models/`, no se
   toca `.tepochcalli/db/` y cualquier índice previo sigue servible. No hay instalación degradada
   ni parcial por falta de red.
@@ -374,7 +374,7 @@ runtime **no cambia**.
 ### Verificación exigida a la implementación
 
 * Sin red antes del primer escrito → cancelación tipada, `.tepochcalli/models/` sin cambios y
-  `config/tepochcalli.toml` sin `[embedding]` nuevo.
+  `.tepochcalli/tepochcalli.toml` sin `[embedding]` nuevo.
 * Cancelación vía botón y vía `Ctrl+C` a mitad de descarga → cero parcial en `models/`, rollback
   aplicado y verificación «sin restos».
 * No regresión: `rag_status()` con `provider = "none"` → `degraded` + `fix_hint`, `search` del MCP

@@ -162,10 +162,10 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
 
 ### Re-entrada y superficie CLI post-instalación (D7.4/ADR-007)
 
-* `tepochcalli config embedder` — reabre el menú "Embedding provider" (D7.1) sobre un vault ya instalado; escribe `[embedding]` en `config/tepochcalli.toml`, corre el gate test-embed para IDs libres, y si hay un embedder activo ejecuta el flujo completo de swap atómico D8.4 (§Swap de modelo atómico; flags `--confirm`, `--keep-previous`).
+* `tepochcalli config embedder` — reabre el menú "Embedding provider" (D7.1) sobre un vault ya instalado; escribe `[embedding]` en `.tepochcalli/tepochcalli.toml`, corre el gate test-embed para IDs libres, y si hay un embedder activo ejecuta el flujo completo de swap atómico D8.4 (§Swap de modelo atómico; flags `--confirm`, `--keep-previous`).
 * `tepochcalli reindex --confirm` — swap de modelo = re-index completo **destructivo** (vacía y regenera `chunks` en `.tepochcalli/db/`); requiere confirmación explícita; procedimiento alineado con specs/spec-embeddings.md §Procedimiento de swap de modelo.
 * `tepochcalli install [--resume]` — corrida atómica de 8 fases (arriba); `--resume` reusa artefactos válidos.
-* `tepochcalli uninstall --vault <ruta>` — ver §Rollback / Monitoring.
+* `tepochcalli remove --vault <ruta>` — canónico (`0.1.0-beta.7` **declarado**, no publicado); `uninstall`/`desinstall` son alias deprecados que nombran `remove` y caducan en `0.1.0` estable (ADR-019 §4.5); retiro de `ratatui`/`crossterm` completado en S7, quedan `dialoguer 0.12` + `indicatif` — ver §Rollback / Monitoring.
 * (P2, nice-to-have D8.4) `tepochcalli models list` / `tepochcalli models prune` — higiene de la cache `models/` tras swaps: inventario con procedencia (medido/declarado) y limpieza de modelos huérfanos.
 * Checklist de re-entrada (salida 5): `tepochcalli config embedder` → provider + descarga/API → `index_refresh()` (o re-ejecutar `install --resume`) → smoke-test `search`. El wizard lo imprime al terminar la instalación degraded.
 
@@ -207,11 +207,11 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
   payload no se descarga: viaja dentro de la rueda (§Enmienda 2026-12-01). Histórico: `cargo
   binstall` y `curl | sh` con el caveat de inspección (docs/SECURITY.md).
 * El modelo se descarga de HuggingFace; uv baja wheels de PyPI — ambas provenancias declaradas en SECURITY.
-* El wizard solo escribe la clave API de la salida 4 (LiteLLM) en `.tepochcalli/config/tepochcalli.toml` (gitignored) — nunca en logs, `opencode.json` ni fuera del vault; `HF_TOKEN` vive solo en el entorno del proceso de descarga (specs/spec-embeddings.md §HF_TOKEN).
+* El wizard solo escribe la clave API de la salida 4 (LiteLLM) en `.tepochcalli/tepochcalli.toml` (gitignored por fichero) — nunca en logs, `opencode.json` ni fuera del vault; `HF_TOKEN` vive solo en el entorno del proceso de descarga (specs/spec-embeddings.md §HF_TOKEN).
 
 ## Rollback / Monitoring
 
-* Desinstalación: `tepochcalli uninstall --vault <ruta>` elimina `.tepochcalli/` y deja notas (payload de usuario no se borra); telemetría: ninguna por default, solo logs locales para soporte.
+* Remove: `tepochcalli remove --vault <ruta>` elimina `.tepochcalli/` y deja notas (payload de usuario no se borra); telemetría: ninguna por default, solo logs locales para soporte.
 
 ## Open Questions
 
