@@ -76,8 +76,9 @@ pub(crate) fn resolve_vault_or_report(
 }
 
 /// `config embedder` (T16, D8.4): six-step atomic swap on an installed vault —
-/// current-state display, same D7.1 menu, `--confirm` warning, gate + reindex,
-/// atomic config/metadata switch, auto-GC unless `--keep-previous`.
+/// current-state display, el mismo menú V-10 del install, `--confirm` warning,
+/// gate + reindex, atomic config/metadata switch, auto-GC unless
+/// `--keep-previous`.
 pub(crate) fn run_config_embedder(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -97,11 +98,12 @@ pub(crate) fn run_config_embedder(
         return WizardError::UserAborted.exit_code();
     }
     let ui: Box<dyn Ui> = if non_interactive {
-        // Non-interactive answers: first catalog path (row 0; ADR-020 §sin
-        // preselección) más la fila del dispositivo (`0` = cpu, H9); no
-        // scripted vault (must come from `--vault`, never a guess).
+        // Non-interactive: la fila 0 de V-10 (CPU). El ID de HuggingFace se
+        // teclea en V-11 y un guion no lo inventa: sin respuesta, el swap
+        // aborta tipado (41) sin escribir nada — nunca un modelo supuesto.
+        // No scripted vault (must come from `--vault`, never a guess).
         Box::new(HeadlessUi::new(
-            vec![0, 0].into(),
+            vec![0].into(),
             std::collections::VecDeque::new(),
         ))
     } else {

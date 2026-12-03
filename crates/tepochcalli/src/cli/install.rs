@@ -15,7 +15,7 @@ use tepochcalli::adapters::{
     UreqHttpClient,
 };
 use tepochcalli::application::{
-    check_prereqs_on, compensate_phase6, embedder_presence, ensure_vault_dir,
+    check_prereqs_on, compensate_phase6, embedder_presence, embedder_rows, ensure_vault_dir,
     guard_offline_before_touch, installed_version, is_phase_done, litellm_config_present,
     mark_phase_done, payload_endpoint, payload_local_ready, resolve_vault_dir, rollback_install,
     run_phase6, take_gate_cause, EmbedderPresence, GateCause, InstallSnapshot, Phase6Deps,
@@ -23,8 +23,7 @@ use tepochcalli::application::{
 };
 use tepochcalli::domain::error::take_timeout_stderr;
 use tepochcalli::domain::{CancelToken, EmbedderChoice, Phase, VaultPath, WizardError};
-use tepochcalli::ports::Ui;
-use tepochcalli::EMBEDDER_PATHS;
+use tepochcalli::ports::{HostProbe, Ui};
 
 use super::flags::{parse_flags, tty_ok, FlagSpec};
 use super::install_phases::{run_phases, PayloadArgs, RunFlags};
@@ -138,25 +137,28 @@ fn prepare_install(
     })
 }
 
-/// El `Ui` del instalador: [`HeadlessUi`] con las filas reales del menú (D7.1)
-/// en `--non-interactive`, [`TtyUi`] en interactivo.
+/// El `Ui` del instalador: [`HeadlessUi`] con las filas reales del menú V-10 en
+/// `--non-interactive`, [`TtyUi`] en interactivo.
 fn install_ui(non_interactive: bool, skip_model: bool) -> Box<dyn Ui> {
     if non_interactive {
-        // Índices reales de EMBEDDER_PATHS (D7.1, L3-4): el acoplamiento del
-        // constructor hardcodeado muere — reordenar el menú se rompe aquí.
-        let skip_row = match EMBEDDER_PATHS
+        // Las filas de V-10 dependen de la GPU: la misma lista que ve el menú
+        // se resuelve aquí (el snapshot del probe está memoizado por corrida),
+        // así `--skip-model` apunta a la fila «Configurar después» de verdad y
+        // reordenar el menú rompe esta búsqueda en vez de remapear el flag.
+        let rows = embedder_rows(&SysHostProbe.snapshot());
+        let skip_row = match rows
             .iter()
-            .position(|choice| *choice == EmbedderChoice::ConfigureLater)
+            .position(|(choice, _)| *choice == EmbedderChoice::ConfigureLater)
         {
             Some(row) => row,
             None => {
-                // D7.1 exige la fila «Configurar después»; sin ella
+                // V-10 exige la fila «Configurar después»; sin ella
                 // `--skip-model` caería en una descarga de ~470 MB.
-                debug_assert!(false, "D7.1: EMBEDDER_PATHS debe conservar ConfigureLater");
+                debug_assert!(false, "V-10: embedder_rows debe conservar ConfigureLater");
                 0
             }
         };
-        let default_row = 0; // EMBEDDER_PATHS[0] == PresetDefault (D7.1)
+        let default_row = 0; // V-10[0] == LocalCpu (sin preselección, ADR-020)
         Box::new(HeadlessUi::for_install(skip_row, default_row, skip_model))
     } else {
         Box::new(TtyUi)

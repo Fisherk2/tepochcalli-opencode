@@ -18,7 +18,7 @@ use tepochcalli::application::swap::{
     run_swap, run_swap_with_pick, SwapDeps, SwapOptions, SwapReport,
 };
 use tepochcalli::domain::{CancelToken, WizardError};
-use tepochcalli::ports::{CommandOutput, CommandRunner, HttpClient, Ui};
+use tepochcalli::ports::{CommandOutput, CommandRunner, GpuInfo, HttpClient, Ui};
 
 pub const OLD_MODEL: &str = "paraphrase-multilingual-MiniLM-L12-v2";
 pub const NEW_MODEL: &str = "BAAI/bge-m3";
@@ -382,8 +382,42 @@ pub fn refreshed(proc: &RecordingProc) -> bool {
         .any(|call| call.args.iter().any(|arg| arg == "refresh"))
 }
 
-/// HF API base del pre-chequeo D8.1 (contrato de `pending_free_id`).
+/// HF API base del pre-chequeo D8.1 (contrato de `probe_free_id`).
 pub const HF_API: &str = "https://huggingface.co/api/models/";
+
+/// SHA-40 que la API de HF devuelve en los fixtures: sin él un pick local no
+/// escribe config (ADR-020 §4.5), así que todo test del camino local lo sirve.
+pub const HF_SHA: &str = "1111111111111111111111111111111111111111";
+
+/// Metadata HF mínima que pasa el pre-filtro de etiquetas: id de embeddings con
+/// `sha` pineable. El id se teclea siempre (V-11/V-12); el catálogo ya no existe.
+pub fn hf_meta(sha: &str) -> String {
+    format!(
+        "{{\"gated\":false,\"sha\":\"{sha}\",\"pipeline_tag\":\"sentence-similarity\",\
+         \"tags\":[\"sentence-transformers\"],\
+         \"safetensors\":{{\"parameters\":{{\"total\":50000000}}}},\
+         \"siblings\":[{{\"rfilename\":\"model.safetensors\",\"size\":200000000}}]}}"
+    )
+}
+
+/// Metadata con las etiquetas indicadas: el test del pre-filtro decide si
+/// pasan o no, siempre con un `sha` pineable servido.
+pub fn hf_meta_from_tags(sha: &str, tags: &[&str]) -> String {
+    let tags: Vec<String> = tags.iter().map(|tag| format!("\"{tag}\"")).collect();
+    format!("{{\"sha\":\"{sha}\",\"tags\":[{}]}}", tags.join(","))
+}
+
+/// Host con GPU: V-10 ofrece la fila CUDA (y `cuda:N` se conserva).
+pub fn host_with_gpu() -> FakeHost {
+    FakeHost::new(
+        Some(16.0),
+        Some(16.0),
+        Some(100.0),
+        Some(GpuInfo {
+            name: "nvidia".to_string(),
+        }),
+    )
+}
 
 /// `FakeHttp` sirviendo exactamente la metadata de ese id.
 pub fn http_serving(id: &str, body: &str) -> FakeHttp {
@@ -391,6 +425,11 @@ pub fn http_serving(id: &str, body: &str) -> FakeHttp {
         format!("{HF_API}{id}"),
         body.as_bytes().to_vec(),
     )]))
+}
+
+/// Atajo para el camino local de F6/swap: id plausible con su SHA-40.
+pub fn local_http(id: &str) -> FakeHttp {
+    http_serving(id, &hf_meta(HF_SHA))
 }
 
 pub const EXTERNAL_MODEL: &str = "openai/text-embedding-3-small";

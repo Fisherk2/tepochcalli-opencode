@@ -1,4 +1,6 @@
-//! Embedder menu (D7.1): the 5 paths, hardware badges, resource facts.
+//! Embedder V-10 (ADR-020, enmienda 2026-12-03): modos de ejecución y el
+//! dispositivo que cada uno fija. Ni catálogo de modelos ni badges: el menú no
+//! ofrece modelos, y el ID de HuggingFace se teclea siempre (V-11/V-12).
 
 /// ADR-020 §4.5: `revision` es commit SHA de 40 hex — nunca branch ni tag.
 /// Compartido por catálogo, gate y re-entrada; una sola regla pura, sin I/O.
@@ -58,9 +60,68 @@ impl std::str::FromStr for Provider {
     }
 }
 
+/// Las salidas de decisión de V-10, en el orden en que se ofrecen.
+///
+/// «Cancelar» no es una variante: es [`crate::domain::WizardError::UserAborted`]
+/// y no hay elección que escribir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbedderChoice {
+    /// `CPU — usar procesador`: embedder local en `device = "cpu"`.
+    LocalCpu,
+    /// `CUDA — usar GPU`: embedder local en GPU (la fila no se ofrece sin GPU).
+    LocalCuda,
+    /// `API Key — usar OpenAI's Embeddings API` (clave en config gitignored).
+    ExternalApi,
+    /// `Configurar después`: instalación degradada, sin índice.
+    ConfigureLater,
+}
+
+impl EmbedderChoice {
+    /// Dispositivo que fija la fila elegida (H9/ADR-015), o `None` en las filas
+    /// que no llevan embedder local. Al elegir GPU se conserva el sufijo ya
+    /// configurado (`cuda:0` sigue siendo `cuda:0`): la re-entrada no pisa una
+    /// elección manual ni degrada un índice a otro device.
+    #[must_use]
+    pub fn device(self, existing: Option<&str>) -> Option<&str> {
+        match self {
+            Self::LocalCpu => Some("cpu"),
+            Self::LocalCuda => Some(
+                existing
+                    .filter(|device| device.starts_with("cuda"))
+                    .unwrap_or("cuda"),
+            ),
+            Self::ExternalApi | Self::ConfigureLater => None,
+        }
+    }
+}
+
+/// Clasificación del modelo elegido contra el hardware del host (D8.2). Es el
+/// badge que el usuario ve en la confirmación previa a la descarga.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Badge {
+    /// Comfortable margin (≥50 % over the estimated resident weight).
+    Recommended,
+    /// Fits but tight.
+    Viable,
+    /// Exceeds RAM or needs a missing GPU — still selectable (D8.3).
+    NotRecommended,
+    /// No RAM/weight figure: se declara sin datos, nunca se inventa una cifra.
+    Unknown,
+}
+
+/// Cifras del modelo que acompañan al badge (D8.1). `None` cuando la API de HF
+/// no las dio: la procedencia viaja siempre, y un `None` se pinta «sin dato».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ResourceFacts {
+    /// Estimated disk footprint in MB (suma de `siblings[].size`).
+    pub disk_mb: Option<u64>,
+    /// Estimated resident RAM in MB (`params × 4 B × 1.3`).
+    pub ram_mb: Option<u64>,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Provider;
+    use super::{EmbedderChoice, Provider};
 
     /// ADR-021: estos son los bytes de `tepochcalli.toml`; no se renombran.
     #[test]
@@ -73,42 +134,24 @@ mod tests {
         }
         assert!(Provider::try_from("otro").is_err());
     }
-}
 
-/// The 5 menu exits from ADR-007 §D7.1, in menu order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EmbedderChoice {
-    /// Path 1: primera fila del catálogo (sin preselección, ADR-020 §4.1).
-    PresetDefault,
-    /// Path 2: larger preset (`BAAI/bge-m3` / `all-MiniLM-L6-v2`).
-    PresetLarge,
-    /// Path 3: free HuggingFace model id (gate test-embed decides).
-    HuggingFaceId,
-    /// Path 4: external API via LiteLLM (key lives in gitignored config).
-    ExternalApi,
-    /// Path 5: configure later — degraded install, no initial index.
-    ConfigureLater,
-}
-
-/// Hardware badge per menu row (D8.2; computed in T10, type frozen here).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Badge {
-    /// Comfortable margin (≥50% headroom over declared `rec_ram_gb`).
-    Recommended,
-    /// Fits but tight.
-    Viable,
-    /// Exceeds RAM or needs a missing GPU — still selectable (D8.3).
-    NotRecommended,
-    /// Host probe failed; showing declared numbers without a badge.
-    Unknown,
-}
-
-/// Numbers shown before selecting a row (D8.1); every figure carries its
-/// provenance (`medido` | `estimado` | `declarado`) at render time (T11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ResourceFacts {
-    /// Disk footprint in MB.
-    pub disk_mb: u64,
-    /// RAM needed in MB.
-    pub ram_mb: u64,
+    /// H9/ADR-015: la fila de V-10 decide el device y no hay segundo prompt;
+    /// `cuda:N` ya configurado sobrevive a la re-entrada.
+    #[test]
+    fn local_rows_fix_the_device_and_cuda_keeps_its_index() {
+        assert_eq!(EmbedderChoice::LocalCpu.device(None), Some("cpu"));
+        assert_eq!(EmbedderChoice::LocalCuda.device(None), Some("cuda"));
+        assert_eq!(
+            EmbedderChoice::LocalCuda.device(Some("cuda:0")),
+            Some("cuda:0"),
+            "un cuda:N escrito a mano no se degrada a `cuda`"
+        );
+        assert_eq!(
+            EmbedderChoice::LocalCuda.device(Some("cpu")),
+            Some("cuda"),
+            "un cpu previo no impide elegir GPU"
+        );
+        assert_eq!(EmbedderChoice::ExternalApi.device(Some("cuda:0")), None);
+        assert_eq!(EmbedderChoice::ConfigureLater.device(None), None);
+    }
 }

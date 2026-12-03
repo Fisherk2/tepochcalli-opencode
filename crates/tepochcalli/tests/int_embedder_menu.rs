@@ -1,5 +1,6 @@
-//! C5/S5: menú D7.1 sin preselección, badge por peso + hardware, guarda de
-//! revisión SHA y filtro de etiquetas HF (ADR-020 §4.1/§4.4/§4.5).
+//! C5/S5: menú V-10 sin preselección, elección de modo de ejecución, guarda de
+//! revisión SHA y filtro de etiquetas HF (ADR-020 §4.1/§4.4/§4.5, enmienda
+//! 2026-12-03: el menú no ofrece modelos).
 //!
 //! Sin hijo y sin red: `tempfile` real (D26), fakes locales (`TapUi`,
 //! `FakeProc`/`RecordingProc`, `FakeHttp`, `FakeHost`). Los tests de avance
@@ -13,17 +14,24 @@ use std::path::{Path, PathBuf};
 
 use common::{gate_ok, host_16gb, FakeHost, FakeHttp, FakeProc, RecordingProc, TapUi, UiEvent};
 use tepochcalli::application::embedder_menu::{preselect_embedder, take_preselected, Phase6Deps};
-use tepochcalli::config::{catalog_rows, parse_presets};
-use tepochcalli::domain::{is_sha40_revision, CancelToken, WizardError};
+use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{CommandOutput, CommandRunner, GpuInfo, Ui};
 
-/// Los dos presets embebidos y su SHA pineada (espejo de `presets.toml`).
-const MINILM: &str = "paraphrase-multilingual-MiniLM-L12-v2";
-const MINILM_SHA: &str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
-const BGE: &str = "BAAI/bge-m3";
-const BGE_SHA: &str = "5617a9f61b028005a4858fdac845db406aefb181";
+/// Id local que el test teclea en V-11 y SHA de 40 hex que sirve la API falsa.
+const LOCAL_ID: &str = "paraphrase-multilingual-MiniLM-L12-v2";
+const LOCAL_SHA: &str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
 /// `sha` que la API de HF devuelve en los fixtures de id libre.
 const HF_SHA: &str = "1111111111111111111111111111111111111111";
+
+/// Filas de V-10 sin GPU (host_16gb): CPU, API Key, Configurar después.
+const ROW_CPU: usize = 0;
+const ROW_API: usize = 1;
+const ROW_LATER: usize = 2;
+/// Con GPU la fila CUDA se intercala después de CPU.
+const ROW_CUDA_WITH_GPU: usize = 1;
+const ROW_CANCEL_NO_GPU: usize = 3;
+/// Confirmación de descarga: fila 0 = «Sí».
+const CONFIRM_YES: usize = 0;
 
 fn tmp() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir para fixtures de C5")
@@ -87,6 +95,20 @@ fn hf_meta_with_sha(
     .into_bytes()
 }
 
+/// `FakeHttp` con la metadata de `id` y el `sha` indicado.
+fn http_meta(id: &str, sha: &str) -> FakeHttp {
+    FakeHttp::new(HashMap::from([(
+        format!("https://huggingface.co/api/models/{id}"),
+        hf_meta_with_sha(
+            false,
+            "sentence-similarity",
+            &["sentence-transformers"],
+            sha,
+            117_600_000,
+        ),
+    )]))
+}
+
 fn config_path(vault: &Path) -> PathBuf {
     vault.join(".tepochcalli").join("tepochcalli.toml")
 }
@@ -117,18 +139,15 @@ fn host_without_gpu() -> FakeHost {
     FakeHost::new(Some(16.0), Some(16.0), Some(100.0), None)
 }
 
-fn device_select(ui: &TapUi) -> (Vec<String>, usize) {
-    ui.events()
-        .into_iter()
-        .find_map(|event| match event {
-            UiEvent::Select {
-                prompt,
-                options,
-                default,
-            } if prompt.contains("Dispositivo") => Some((options, default)),
-            _ => None,
-        })
-        .expect("el menú de dispositivo debe preguntarse")
+fn host_with_gpu() -> FakeHost {
+    FakeHost::new(
+        Some(16.0),
+        Some(16.0),
+        Some(100.0),
+        Some(GpuInfo {
+            name: "nvidia".to_string(),
+        }),
+    )
 }
 
 fn menu_rows(ui: &TapUi) -> String {
@@ -138,9 +157,21 @@ fn menu_rows(ui: &TapUi) -> String {
         .expect("el menú debe mostrarse")
 }
 
+/// El device NO tiene segundo prompt: la fila de V-10 ya lo decide (H9).
+fn assert_no_device_prompt(ui: &TapUi) {
+    assert!(
+        !ui.events().into_iter().any(|event| matches!(
+            event,
+            UiEvent::Select { ref prompt, .. } if prompt.contains("Dispositivo")
+        )),
+        "no se vuelve a preguntar el dispositivo: {:?}",
+        ui.events()
+    );
+}
+
 #[test]
 fn el_menu_de_embedder_no_preselecciona_ninguna_fila() {
-    let ui = TapUi::new(vec![4], vec![]);
+    let ui = TapUi::new(vec![ROW_LATER], vec![]);
     let host = host_16gb();
     let proc = FakeProc::scripted([]);
     let http = empty_http();
@@ -166,32 +197,18 @@ fn el_menu_de_embedder_no_preselecciona_ninguna_fila() {
         .to_lowercase();
     assert!(!rows.contains("default"), "sin texto «default»: {rows}");
     assert!(!rows.contains("por defecto"), "{rows}");
-    assert_eq!(menu.split(" | ").count(), 5, "5 salidas, got: {menu}");
+    assert_eq!(
+        menu.split(" | ").count(),
+        4,
+        "sin GPU: CPU, API, después y cancelar, got: {menu}"
+    );
 }
 
+/// ADR-020 (enmienda 2026-12-03): sin GPU la fila CUDA no existe; con GPU sí,
+/// y su elección escribe `device = "cuda"` sin segundo prompt.
 #[test]
-fn el_catalogo_no_exponia_default_ni_flag() {
-    let toml = include_str!("../src/config/presets.toml");
-    assert!(
-        !toml.contains("recommended_flag"),
-        "la flag salió del contrato"
-    );
-    assert!(
-        !toml.contains("(default)"),
-        "ningún nombre anuncia un default"
-    );
-
-    let presets = parse_presets().expect("catálogo embebido válido");
-    let (first, second) = catalog_rows(&presets).expect("dos filas de catálogo");
-    assert_eq!(first.name, "MiniLM multilingüe");
-    assert_eq!(second.name, "BGE-M3 (GPU)");
-    assert!(is_sha40_revision(&first.revision));
-    assert!(is_sha40_revision(&second.revision));
-}
-
-#[test]
-fn badge_recomendable_refleja_peso_y_hardware() {
-    let ui = TapUi::new(vec![4], vec![]);
+fn cuda_row_exists_only_when_the_probe_saw_a_gpu() {
+    let ui = TapUi::new(vec![ROW_LATER], vec![]);
     let host = host_without_gpu();
     let proc = FakeProc::scripted([]);
     let http = empty_http();
@@ -200,56 +217,208 @@ fn badge_recomendable_refleja_peso_y_hardware() {
         &deps(&ui, &host, &proc, &http),
         vault.path(),
     )
-    .expect("path 5 sin gate");
-    let rows = menu_rows(&ui);
+    .expect("«configurar después» cierra sin GPU");
+    let menu = menu_rows(&ui);
     assert!(
-        rows.contains("MiniLM multilingüe Recomendable: ✅"),
-        "preset ligero con RAM holgada: {rows}"
-    );
-    assert!(
-        rows.contains("BGE-M3 (GPU) Recomendable: ⛔")
-            && rows.contains("GPU no detectada: aviso, no bloqueo"),
-        "GPU requerida sin GPU ⇒ ⛔ + aviso, nunca bloqueo: {rows}"
+        !menu.contains("CUDA"),
+        "sin GPU no se ofrece una fila que no puede correr: {menu}"
     );
 
-    // Con GPU y RAM justa, el mismo preset pesado pasa a ⚠️ (viable).
-    let ui = TapUi::new(vec![4], vec![]);
-    let host = FakeHost::new(
-        Some(3.5),
-        Some(3.5),
-        Some(100.0),
-        Some(GpuInfo {
-            name: "nvidia".to_string(),
-        }),
+    let ui = TapUi::new(
+        vec![ROW_CUDA_WITH_GPU, CONFIRM_YES],
+        vec![LOCAL_ID.to_string()],
     );
-    tepochcalli::application::embedder_menu::run_phase6(
-        &deps(&ui, &host, &proc, &http),
-        vault.path(),
-    )
-    .expect("path 5 sin gate");
-    assert!(
-        menu_rows(&ui).contains("BGE-M3 (GPU) Recomendable: ⚠️"),
-        "badge debe moverse con el hardware: {}",
-        menu_rows(&ui)
-    );
-}
-
-#[test]
-fn path1_ok_writes_local_config_after_gate() {
-    let ui = TapUi::new(vec![0, 0], vec![]);
-    let host = host_16gb();
-    let proc = RecordingProc::scripted([gate_ok(MINILM, 384, 650_000_000)]);
-    let http = empty_http();
+    let host = host_with_gpu();
+    let proc = FakeProc::scripted([gate_ok(LOCAL_ID, 384, 650_000_000)]);
+    let http = http_meta(LOCAL_ID, LOCAL_SHA);
     let vault = tmp();
     create_venv_python(vault.path());
-    materialize(vault.path(), MINILM, MINILM_SHA);
+    materialize(vault.path(), LOCAL_ID, LOCAL_SHA);
     let report = tepochcalli::application::embedder_menu::run_phase6(
         &deps(&ui, &host, &proc, &http),
         vault.path(),
     )
-    .expect("path 1 con gate válido debe cerrar F6");
+    .expect("con GPU la fila CUDA existe y cierra el gate");
+    assert_eq!(report.device.as_deref(), Some("cuda"));
+    assert!(
+        menu_rows(&ui).contains("CUDA — usar GPU"),
+        "con GPU la fila CUDA ocupa la segunda posición: {}",
+        menu_rows(&ui)
+    );
+    assert_no_device_prompt(&ui);
+    let body = std::fs::read_to_string(config_path(vault.path())).expect("config written");
+    assert!(body.contains("device = \"cuda\""), "got:\n{body}");
+}
+
+/// ADR-020 (enmienda 2026-12-03): `Cancelar` es la última fila y aborta con
+/// `UserAborted` sin escribir nada.
+#[test]
+fn cancelar_aborta_typed_sin_escrituras() {
+    let ui = TapUi::new(vec![ROW_CANCEL_NO_GPU], vec![]);
+    let host = host_without_gpu();
+    let proc = RecordingProc::scripted([]);
+    let http = empty_http();
+    let vault = tmp();
+    let err = tepochcalli::application::embedder_menu::run_phase6(
+        &deps(&ui, &host, &proc, &http),
+        vault.path(),
+    )
+    .expect_err("cancelar no completa F6");
+    assert_eq!(
+        err,
+        WizardError::UserAborted,
+        "cancelar es el aborto tipado"
+    );
+    assert!(
+        ui.captured().iter().any(|line| line.ends_with("Cancelar")),
+        "la fila Cancelar se ofrece: {:?}",
+        ui.captured()
+    );
+    assert!(
+        !config_path(vault.path()).exists(),
+        "cancelar no escribe config"
+    );
+    assert!(
+        !vault.path().join(".tepochcalli").exists(),
+        "cancelar no crea ni el runtime"
+    );
+    assert!(proc.calls().is_empty(), "cancelar no lanza el gate");
+}
+
+/// D8.2: la clasificación se emite en la confirmación PREVIA a la descarga, y
+/// un «No» aborta sin config y sin snapshot — el gate (quien descarga) no
+/// corre. El orden se mide sobre los eventos de la UI y sobre los spawns.
+#[test]
+fn confirmacion_del_badge_precede_a_la_descarga_y_el_no_no_escribe() {
+    let ui = TapUi::new(vec![ROW_CPU, 1], vec![LOCAL_ID.to_string()]);
+    let host = host_16gb();
+    let proc = RecordingProc::scripted([gate_ok(LOCAL_ID, 384, 650_000_000)]);
+    let http = http_meta(LOCAL_ID, LOCAL_SHA);
+    let vault = tmp();
+    create_venv_python(vault.path());
+    let err = tepochcalli::application::embedder_menu::run_phase6(
+        &deps(&ui, &host, &proc, &http),
+        vault.path(),
+    )
+    .expect_err("«No» en la confirmación no completa F6");
+
+    assert_eq!(err, WizardError::UserAborted, "aborto tipado, sin config");
+    assert!(
+        proc.calls().is_empty(),
+        "el «No» ocurre antes del spawn del gate: {:?}",
+        proc.calls()
+    );
+    assert!(
+        !config_path(vault.path()).exists(),
+        "«No» no escribe tepochcalli.toml"
+    );
+    assert!(
+        !vault.path().join(".tepochcalli").join("models").exists(),
+        "«No» no deja snapshot en models/"
+    );
+
+    // Orden: panel de recomendación ANTES del select de confirmación, y
+    // ambos después del input del ID y antes de cualquier spawn.
+    let events = ui.events();
+    let panel_at = events
+        .iter()
+        .position(|event| {
+            matches!(event, UiEvent::Panel { title, .. } if title == "Recomendación del modelo")
+        })
+        .expect("la clasificación se emite");
+    let confirm_at = events
+        .iter()
+        .position(|event| {
+            matches!(event, UiEvent::Select { prompt, .. } if prompt.contains("Descargar el modelo"))
+        })
+        .expect("se pide la confirmación de descarga");
+    let input_at = events
+        .iter()
+        .position(|event| matches!(event, UiEvent::Input { .. }))
+        .expect("el id se teclea");
+    assert!(
+        input_at < panel_at && panel_at < confirm_at,
+        "ID → clasificación → confirmación: {events:?}"
+    );
+    let UiEvent::Panel { body, .. } = &events[panel_at] else {
+        unreachable!("panel localizado por título")
+    };
+    assert!(
+        body.contains("Recomendable: ✅"),
+        "un modelo ligero en 16 GB es recomendable: {body}"
+    );
+
+    // Y el select de confirmación no preselecciona ninguna fila.
+    let UiEvent::Select {
+        options, default, ..
+    } = &events[confirm_at]
+    else {
+        unreachable!("select localizado por prompt")
+    };
+    assert_eq!(options, &vec!["Sí".to_string(), "No".to_string()]);
+    assert_eq!(*default, tepochcalli::ports::NO_DEFAULT);
+}
+
+/// Un modelo estimado demasiado grande para el host sin GPU se anuncia ⛔ con
+/// aviso (no bloqueo) en la confirmación previa a la descarga.
+#[test]
+fn el_badge_avisa_sin_bloquear_cuando_el_modelo_no_cabe_sin_gpu() {
+    let id = "org/modelo-enorme";
+    let mut files = HashMap::new();
+    files.insert(
+        format!("https://huggingface.co/api/models/{id}"),
+        hf_meta_with_sha(
+            false,
+            "sentence-similarity",
+            &["sentence-transformers"],
+            HF_SHA,
+            // ~32 GB residentes (params × 4 B × 1.3) en un host de 16 GB.
+            6_150_000_000,
+        ),
+    );
+    // El «No» evita descargar el modelo enorme en el test.
+    let ui = TapUi::new(vec![ROW_CPU, 1], vec![id.to_string()]);
+    let host = host_without_gpu();
+    let proc = RecordingProc::scripted([]);
+    let http = FakeHttp::new(files);
+    let vault = tmp();
+    let err = tepochcalli::application::embedder_menu::run_phase6(
+        &deps(&ui, &host, &proc, &http),
+        vault.path(),
+    )
+    .expect_err("«No» cierra sin descargar");
+    assert_eq!(err, WizardError::UserAborted);
+    let panel = ui
+        .captured()
+        .into_iter()
+        .find(|line| line.starts_with("PANEL Recomendación del modelo"))
+        .expect("la clasificación se emite");
+    assert!(panel.contains("⛔"), "no recomendado: {panel}");
+    assert!(
+        panel.contains("no se detectó GPU") && panel.contains("aviso"),
+        "D8.3: aviso explícito, nunca bloqueo: {panel}"
+    );
+    assert!(proc.calls().is_empty(), "no se descargó nada");
+    assert!(!config_path(vault.path()).exists());
+}
+
+/// Proxy de la fila CPU: el id tecleado en V-11 llega al gate con su SHA.
+#[test]
+fn local_cpu_writes_config_after_gate() {
+    let ui = TapUi::new(vec![ROW_CPU, CONFIRM_YES], vec![LOCAL_ID.to_string()]);
+    let host = host_16gb();
+    let proc = RecordingProc::scripted([gate_ok(LOCAL_ID, 384, 650_000_000)]);
+    let http = http_meta(LOCAL_ID, LOCAL_SHA);
+    let vault = tmp();
+    create_venv_python(vault.path());
+    materialize(vault.path(), LOCAL_ID, LOCAL_SHA);
+    let report = tepochcalli::application::embedder_menu::run_phase6(
+        &deps(&ui, &host, &proc, &http),
+        vault.path(),
+    )
+    .expect("CPU + id tecleado + gate válido cierra F6");
     assert_eq!(report.provider, "local");
-    assert_eq!(report.model.as_deref(), Some(MINILM));
+    assert_eq!(report.model.as_deref(), Some(LOCAL_ID));
     assert_eq!(report.dims, Some(384));
     assert_eq!(report.rss_peak_bytes, Some(650_000_000));
 
@@ -268,9 +437,9 @@ fn path1_ok_writes_local_config_after_gate() {
             "tepochcalli_flow",
             "embed-check",
             "--model",
-            MINILM,
+            LOCAL_ID,
             "--revision",
-            MINILM_SHA
+            LOCAL_SHA
         ]
     );
     assert!(
@@ -281,14 +450,15 @@ fn path1_ok_writes_local_config_after_gate() {
         call.env
     );
 
+    assert_no_device_prompt(&ui);
     let body = std::fs::read_to_string(config_path(vault.path())).expect("config written");
     assert!(body.contains("provider = \"local\""), "got:\n{body}");
     assert!(
-        body.contains(&format!("model = \"{MINILM}\"")),
+        body.contains(&format!("model = \"{LOCAL_ID}\"")),
         "got:\n{body}"
     );
     assert!(
-        body.contains(&format!("revision = \"{MINILM_SHA}\"")),
+        body.contains(&format!("revision = \"{LOCAL_SHA}\"")),
         "la config debe pinear la misma revisión que el snapshot: {body}"
     );
     assert_eq!(report.device.as_deref(), Some("cpu"));
@@ -301,32 +471,7 @@ fn path1_ok_writes_local_config_after_gate() {
 }
 
 #[test]
-fn path2_ok_writes_large_preset() {
-    let ui = TapUi::new(vec![1, 0], vec![]);
-    let host = host_16gb();
-    let proc = FakeProc::scripted([gate_ok(BGE, 1024, 3_000_000_000)]);
-    let http = empty_http();
-    let vault = tmp();
-    create_venv_python(vault.path());
-    materialize(vault.path(), BGE, BGE_SHA);
-    let report = tepochcalli::application::embedder_menu::run_phase6(
-        &deps(&ui, &host, &proc, &http),
-        vault.path(),
-    )
-    .expect("path 2 con gate válido debe cerrar F6");
-    assert_eq!(report.provider, "local");
-    assert_eq!(report.model.as_deref(), Some(BGE));
-    assert_eq!(report.dims, Some(1024));
-    let body = std::fs::read_to_string(config_path(vault.path())).expect("config written");
-    assert!(body.contains(&format!("model = \"{BGE}\"")), "got:\n{body}");
-    assert!(
-        body.contains(&format!("revision = \"{BGE_SHA}\"")),
-        "got:\n{body}"
-    );
-}
-
-#[test]
-fn path3_free_id_estimates_then_gates_ok() {
+fn id_libre_estima_antes_del_gate() {
     let id = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2";
     let mut files = HashMap::new();
     files.insert(
@@ -338,7 +483,7 @@ fn path3_free_id_estimates_then_gates_ok() {
             117_600_000,
         ),
     );
-    let ui = TapUi::new(vec![2, 0], vec![id.to_string()]);
+    let ui = TapUi::new(vec![ROW_CPU, CONFIRM_YES], vec![id.to_string()]);
     let host = host_16gb();
     let proc = RecordingProc::scripted([gate_ok(id, 384, 650_000_000)]);
     let http = FakeHttp::new(files);
@@ -349,7 +494,7 @@ fn path3_free_id_estimates_then_gates_ok() {
         &deps(&ui, &host, &proc, &http),
         vault.path(),
     )
-    .expect("path 3 con estimación y gate válido");
+    .expect("id libre con estimación y gate válido");
     assert_eq!(report.model.as_deref(), Some(id));
     assert!(
         ui.captured()
@@ -379,7 +524,7 @@ fn path3_free_id_estimates_then_gates_ok() {
 }
 
 #[test]
-fn path3_las_cuatro_etiquetas_hf_pasan_el_filtro() {
+fn las_cuatro_etiquetas_hf_pasan_el_filtro() {
     // ADR-020 §4.4: filtro de SUGERENCIA, verificado con dobles locales; el
     // gate `test-embed` sigue siendo la verdad (no se descarga nada aquí).
     for (n, tag) in [
@@ -397,7 +542,7 @@ fn path3_las_cuatro_etiquetas_hf_pasan_el_filtro() {
             format!("https://huggingface.co/api/models/{id}"),
             hf_meta(false, "feature-extraction", &[tag], 50_000_000),
         );
-        let ui = TapUi::new(vec![2, 0], vec![id.clone()]);
+        let ui = TapUi::new(vec![ROW_CPU, CONFIRM_YES], vec![id.clone()]);
         let host = host_16gb();
         let proc = RecordingProc::scripted([gate_ok(&id, 384, 300_000_000)]);
         let http = FakeHttp::new(files);
@@ -423,14 +568,15 @@ fn path3_las_cuatro_etiquetas_hf_pasan_el_filtro() {
 }
 
 #[test]
-fn path3_non_embedding_returns_to_menu_without_config() {
+fn non_embedding_returns_to_menu_without_config() {
     let id = "org/not-an-embedder";
     let mut files = HashMap::new();
     files.insert(
         format!("https://huggingface.co/api/models/{id}"),
         hf_meta(false, "text-generation", &["text-generation"], 1_000_000),
     );
-    let ui = TapUi::new(vec![2, 4], vec![id.to_string()]);
+    // Rechazo en la primera pasada y «configurar después» en la segunda.
+    let ui = TapUi::new(vec![ROW_CPU, ROW_LATER], vec![id.to_string()]);
     let host = host_16gb();
     let proc = FakeProc::scripted([]);
     let http = FakeHttp::new(files);
@@ -454,11 +600,14 @@ fn path3_non_embedding_returns_to_menu_without_config() {
 }
 
 #[test]
-fn path3_gate_failure_propagates_typed_without_writing_config() {
-    let ui = TapUi::new(vec![2, 0], vec!["org/mystery-model".to_string()]);
+fn gate_failure_propagates_typed_without_writing_config() {
+    let ui = TapUi::new(
+        vec![ROW_CPU, CONFIRM_YES],
+        vec!["org/mystery-model".to_string()],
+    );
     let host = host_16gb();
     let proc = FakeProc::scripted([gate_invalid()]);
-    let http = empty_http();
+    let http = http_meta("org/mystery-model", HF_SHA);
     let vault = tmp();
     create_venv_python(vault.path());
     let err = tepochcalli::application::embedder_menu::run_phase6(
@@ -474,7 +623,7 @@ fn path3_gate_failure_propagates_typed_without_writing_config() {
 }
 
 #[test]
-fn path3_gated_repo_asks_token_and_passes_it_to_gate_env() {
+fn gated_repo_asks_token_and_passes_it_to_gate_env() {
     let id = "org/gated-model";
     let mut files = HashMap::new();
     files.insert(
@@ -487,7 +636,10 @@ fn path3_gated_repo_asks_token_and_passes_it_to_gate_env() {
         ),
     );
     let token = "hf-test-token-never-logged";
-    let ui = TapUi::new(vec![2, 0], vec![id.to_string(), token.to_string()]);
+    let ui = TapUi::new(
+        vec![ROW_CPU, CONFIRM_YES],
+        vec![id.to_string(), token.to_string()],
+    );
     let host = host_16gb();
     let proc = RecordingProc::scripted([gate_ok(id, 384, 300_000_000)]);
     let http = FakeHttp::new(files);
@@ -524,10 +676,10 @@ fn path3_gated_repo_asks_token_and_passes_it_to_gate_env() {
 }
 
 #[test]
-fn path4_key_lands_only_in_gitignored_config() {
+fn api_key_lands_only_in_gitignored_config() {
     let secret = "sk-test-4f8a2c9e-key-must-never-leak";
     let ui = TapUi::new(
-        vec![3],
+        vec![ROW_API],
         vec![
             "openai/text-embedding-3-small".to_string(),
             secret.to_string(),
@@ -541,7 +693,7 @@ fn path4_key_lands_only_in_gitignored_config() {
         &deps(&ui, &host, &proc, &http),
         vault.path(),
     )
-    .expect("path 4 no invoca el gate");
+    .expect("API Key no invoca el gate");
     assert_eq!(report.provider, "litellm");
     let body = std::fs::read_to_string(config_path(vault.path())).expect("config written");
     assert!(body.contains("provider = \"litellm\""), "got:\n{body}");
@@ -555,8 +707,8 @@ fn path4_key_lands_only_in_gitignored_config() {
 }
 
 #[test]
-fn path5_skips_gate_and_writes_none() {
-    let ui = TapUi::new(vec![4], vec![]);
+fn configure_later_skips_gate_and_writes_none() {
+    let ui = TapUi::new(vec![ROW_LATER], vec![]);
     let host = host_16gb();
     let proc = FakeProc::scripted([]);
     let http = empty_http();
@@ -565,7 +717,7 @@ fn path5_skips_gate_and_writes_none() {
         &deps(&ui, &host, &proc, &http),
         vault.path(),
     )
-    .expect("path 5 sin gate");
+    .expect("configurar después no invoca el gate");
     assert_eq!(report.provider, "none");
     assert_eq!(report.model, None);
     assert_eq!(report.dims, None);
@@ -573,119 +725,56 @@ fn path5_skips_gate_and_writes_none() {
     assert!(body.contains("provider = \"none\""), "got:\n{body}");
 }
 
-/// H9 / ADR-015 §4.1: sin GPU el dispositivo no ofrece `cuda`, dice por qué y
-/// la fila preseleccionada sigue siendo `cpu` (no es un default de embedder).
+/// ADR-020 (enmienda 2026-12-03): sin catálogo no hay SHA de reserva. Un id
+/// libre cuya metadata no se puede leer (sin red) falla tipado y no escribe
+/// `tepochcalli.toml`: `local` sin `revision` degradaba el runtime a `none`.
 #[test]
-fn device_without_gpu_offers_only_cpu_and_shows_the_reason() {
-    let ui = TapUi::new(vec![0, 0], vec![]);
-    let host = host_without_gpu();
-    let proc = FakeProc::scripted([gate_ok(MINILM, 384, 650_000_000)]);
-    let http = empty_http();
-    let vault = tmp();
-    create_venv_python(vault.path());
-    materialize(vault.path(), MINILM, MINILM_SHA);
-    let report = tepochcalli::application::embedder_menu::run_phase6(
-        &deps(&ui, &host, &proc, &http),
-        vault.path(),
-    )
-    .expect("sin GPU el camino 1 sigue siendo válido con cpu");
-
-    assert_eq!(report.device.as_deref(), Some("cpu"));
-    let (options, default) = device_select(&ui);
-    assert_eq!(options, vec!["cpu".to_string()], "sin GPU: solo cpu");
-    assert_eq!(default, 0, "cpu va preseleccionado en el menú de device");
-    assert!(
-        ui.captured().iter().any(|line| line
-            == "PANEL Dispositivo de inferencia :: \
-                GPU no detectada: cuda no se ofrece en este equipo (puedes forzarla en el TOML)."),
-        "la razón debe ser visible antes de elegir: {:?}",
-        ui.captured()
-    );
-    let body = std::fs::read_to_string(config_path(vault.path())).expect("config written");
-    assert!(body.contains("device = \"cpu\""), "got:\n{body}");
-}
-
-/// H9 / ADR-015 §4.1: con GPU la fila `cuda` existe y la elección llega al TOML.
-#[test]
-fn device_with_gpu_offers_cuda_and_writes_the_choice() {
-    let ui = TapUi::new(vec![0, 1], vec![]);
-    let host = FakeHost::new(
-        Some(16.0),
-        Some(16.0),
-        Some(100.0),
-        Some(GpuInfo {
-            name: "nvidia".to_string(),
-        }),
-    );
-    let proc = FakeProc::scripted([gate_ok(MINILM, 384, 650_000_000)]);
-    let http = empty_http();
-    let vault = tmp();
-    create_venv_python(vault.path());
-    materialize(vault.path(), MINILM, MINILM_SHA);
-    let report = tepochcalli::application::embedder_menu::run_phase6(
-        &deps(&ui, &host, &proc, &http),
-        vault.path(),
-    )
-    .expect("con GPU el camino 1 acepta cuda");
-
-    assert_eq!(report.device.as_deref(), Some("cuda"));
-    let (options, default) = device_select(&ui);
-    assert_eq!(options, vec!["cpu".to_string(), "cuda".to_string()]);
-    assert_eq!(
-        default, 0,
-        "el catálogo sugiere cpu: sin autoselección de GPU"
-    );
-    assert!(
-        !ui.captured()
-            .iter()
-            .any(|line| line.contains("GPU no detectada")),
-        "con GPU no hay razón que mostrar: {:?}",
-        ui.captured()
-    );
-    let body = std::fs::read_to_string(config_path(vault.path())).expect("config written");
-    assert!(body.contains("device = \"cuda\""), "got:\n{body}");
-}
-
-/// `--resume` con F6 hecha no llama a `preselect_embedder`: el buzón queda
-/// vacío y ninguna fila de la cola headless se consume en nombre del embedder.
-#[test]
-fn preselected_mailbox_is_single_read() {
-    let ui = TapUi::new(vec![4], vec![]);
+fn local_pick_without_network_writes_no_config() {
+    let ui = TapUi::new(vec![ROW_CPU, CONFIRM_YES], vec![LOCAL_ID.to_string()]);
     let host = host_16gb();
-    assert!(take_preselected().is_none(), "buzón vacío al empezar");
-    preselect_embedder(&ui, &host).expect("path 5 preseleccionado por el usuario");
-    assert!(take_preselected().is_some(), "F6 toma la elección");
-    assert!(take_preselected().is_none(), "una sola lectura");
+    let proc = RecordingProc::scripted([gate_ok(LOCAL_ID, 384, 1)]);
+    let http = empty_http();
+    let vault = tmp();
+    create_venv_python(vault.path());
+    // El gate real SÍ materializa el snapshot (hereda el default del vault sin
+    // API): la verificación `slug@*` pasaría y la config se escribiría sin
+    // `revision` — el bug que el guard cierra.
+    materialize(vault.path(), LOCAL_ID, "sin-pin");
+    let err = tepochcalli::application::embedder_menu::run_phase6(
+        &deps(&ui, &host, &proc, &http),
+        vault.path(),
+    )
+    .expect_err("sin API de HF no hay revisión que pinear");
+    assert_eq!(
+        err,
+        WizardError::NetDownload,
+        "la causa de red se conserva tipada (no se inventa un SHA)"
+    );
+    assert!(
+        !config_path(vault.path()).exists(),
+        "un local sin revisión no escribe config"
+    );
+    assert!(
+        proc.calls().is_empty(),
+        "ni siquiera se lanza el gate: {:?}",
+        proc.calls()
+    );
 }
 
-/// ADR-020 §4.5 / C5-T3: una revisión que no es SHA de 40 hex se rechaza en el
-/// borde del gate, ANTES de spawn (primer connect de descarga). El doble local
-/// registra cualquier llamada: cero llamadas = cero descarga.
+/// Un `sha` que no es commit de 40 hex tampoco pincha config: el rechazo es
+/// del modelo (`E_MODEL_INVALID`) y vuelve al menú sin escribir.
 #[test]
-fn revision_no_sha_no_llega_a_red() {
-    let id = "org/sha-no-hex";
-    let mut files = HashMap::new();
-    files.insert(
-        format!("https://huggingface.co/api/models/{id}"),
-        hf_meta_with_sha(
-            false,
-            "sentence-similarity",
-            &["embeddings"],
-            "main",
-            50_000_000,
-        ),
-    );
-    // Rechazo en la primera pasada y "configurar después" en la segunda.
-    let ui = TapUi::new(vec![2, 4], vec![id.to_string()]);
+fn local_pick_with_non_sha_revision_writes_no_config() {
+    let ui = TapUi::new(vec![ROW_CPU, ROW_LATER], vec![LOCAL_ID.to_string()]);
     let host = host_16gb();
     let proc = RecordingProc::scripted([]);
-    let http = FakeHttp::new(files);
+    let http = http_meta(LOCAL_ID, "main");
     let vault = tmp();
     let report = tepochcalli::application::embedder_menu::run_phase6(
         &deps(&ui, &host, &proc, &http),
         vault.path(),
     )
-    .expect("una revisión no-SHA vuelve al menú sin descargar");
+    .expect("una revisión no-SHA vuelve al menú sin escribir");
     assert_eq!(report.provider, "none");
     assert!(
         proc.calls().is_empty(),
@@ -701,11 +790,27 @@ fn revision_no_sha_no_llega_a_red() {
     );
     let body = std::fs::read_to_string(config_path(vault.path())).expect("config degradada");
     assert!(
-        !body.contains(id),
-        "la revisión inválida nunca llega a config"
+        !body.contains(LOCAL_ID),
+        "el id rechazado no llega a config"
     );
     assert!(
         !body.contains("main"),
         "«main» nunca se pinea como revisión"
     );
+    assert!(
+        !body.contains("provider = \"local\""),
+        "nunca queda un local sin SHA: {body}"
+    );
+}
+
+/// `--resume` con F6 hecha no llama a `preselect_embedder`: el buzón queda
+/// vacío y ninguna fila de la cola headless se consume en nombre del embedder.
+#[test]
+fn preselected_mailbox_is_single_read() {
+    let ui = TapUi::new(vec![ROW_LATER], vec![]);
+    let host = host_16gb();
+    assert!(take_preselected().is_none(), "buzón vacío al empezar");
+    preselect_embedder(&ui, &host).expect("«configurar después» preseleccionado");
+    assert!(take_preselected().is_some(), "F6 toma la elección");
+    assert!(take_preselected().is_none(), "una sola lectura");
 }

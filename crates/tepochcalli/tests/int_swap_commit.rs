@@ -8,9 +8,12 @@ mod common;
 use common::gate_ok;
 use common::swap_support::{
     assert_byte_identical, assert_gc_outcome, assert_no_spawns, assert_old_slug_dirs_present,
-    confirmed, empty_http, gated, installed_vault, no_stray_temps, refresh_ok, refreshed,
-    run_swap_case, sidecar_becomes_nonempty_dir, snapshot, NEW_MODEL, OLD_MODEL,
+    confirmed, deps, empty_http, gated, host_with_gpu, installed_vault, local_http, no_stray_temps,
+    refresh_ok, refreshed, run_swap_case, sidecar_becomes_nonempty_dir, snapshot, NEW_MODEL,
+    OLD_MODEL,
 };
+use common::{RecordingProc, TapUi};
+use tepochcalli::application::swap::run_swap;
 use tepochcalli::domain::WizardError;
 use tepochcalli::RagHealth;
 
@@ -28,10 +31,10 @@ fn swap_live_config_write_failure_rolls_back_to_zero_state_like_the_other_branch
     // El gate debe pasar para llegar a la escritura; el fallo es del staging.
     let (result, _ui, proc) = run_swap_case(
         vault.path(),
-        vec![0, 0],
-        vec![],
+        vec![0],
+        vec![OLD_MODEL.to_string()],
         vec![gate_ok(OLD_MODEL, 384, 1_000_000_000)],
-        empty_http(),
+        local_http(OLD_MODEL),
         &confirmed(),
     );
     let err = result.expect_err("el staging saboteado debe abortar el swap");
@@ -80,7 +83,7 @@ fn swap_to_configure_later_keeps_meta_describing_the_old_index_and_never_refresh
     let before = snapshot(vault.path());
     let (result, _ui, proc) = run_swap_case(
         vault.path(),
-        vec![4],
+        vec![2],
         vec![],
         vec![],
         empty_http(),
@@ -152,10 +155,10 @@ fn swap_meta_rename_failure_restores_config_byte_identical() {
 
     let (result, _ui, _proc) = run_swap_case(
         vault.path(),
-        vec![1, 0],
-        vec![],
+        vec![0],
+        vec![NEW_MODEL.to_string()],
         vec![gate_ok(NEW_MODEL, 1024, 3_000_000_000), refresh_ok(2)],
-        empty_http(),
+        local_http(NEW_MODEL),
         &confirmed(),
     );
     let err = result.expect_err("un fallo en el segundo rename debe fallar el swap");
@@ -204,10 +207,10 @@ fn swap_meta_rename_failure_keeps_an_absent_config_absent() {
 
     let (result, _ui, _proc) = run_swap_case(
         vault.path(),
-        vec![1, 0],
-        vec![],
+        vec![0],
+        vec![NEW_MODEL.to_string()],
         vec![gate_ok(NEW_MODEL, 1024, 3_000_000_000), refresh_ok(2)],
-        empty_http(),
+        local_http(NEW_MODEL),
         &confirmed(),
     );
     let err = result.expect_err("un fallo en el segundo rename debe fallar el swap");
@@ -236,10 +239,10 @@ fn swap_to_the_same_model_does_not_purge_models() {
     let rt = vault.path().join(".tepochcalli");
     let (result, _ui, _proc) = run_swap_case(
         vault.path(),
-        vec![0, 0],
-        vec![],
+        vec![0],
+        vec![OLD_MODEL.to_string()],
         vec![gate_ok(OLD_MODEL, 384, 1_000_000_000), refresh_ok(2)],
-        empty_http(),
+        local_http(OLD_MODEL),
         &confirmed(),
     );
     let report = result.expect("re-elegir el mismo modelo debe completar el swap");
@@ -267,7 +270,7 @@ fn swap_to_none_keeps_the_previous_model_cache() {
     let vault = installed_vault();
     let (result, _ui, _proc) = run_swap_case(
         vault.path(),
-        vec![4],
+        vec![2],
         vec![],
         vec![],
         empty_http(),
@@ -279,44 +282,38 @@ fn swap_to_none_keeps_the_previous_model_cache() {
 }
 
 /// TD-47 / ADR-015 §4.4 (c): un `device` escrito a mano sobrevive a la
-/// re-entrada `config embedder`. Aceptar la preselección reescribe el MISMO
-/// valor — el swap deja de ser destructivo con la elección manual.
+/// re-entrada `config embedder`. Elegir la fila CUDA de V-10 reescribe el
+/// MISMO valor (`cuda:0`, no `cuda`) y no hay segundo prompt de device.
 #[test]
 fn swap_preserves_a_hand_written_device() {
     let vault = installed_vault();
     let config = vault.path().join(".tepochcalli").join("tepochcalli.toml");
-    // Elección manual fuera del catálogo (`cuda:N`): el caso que ADR-015 cita.
+    // Elección manual con índice de GPU: el caso que ADR-015 cita.
     std::fs::write(
         &config,
         "[embedding]\nprovider = \"local\"\nmodel = \"paraphrase-multilingual-MiniLM-L12-v2\"\ndevice = \"cuda:0\"\n",
     )
     .expect("config con device manual");
-    let (result, ui, _proc) = run_swap_case(
+    // Fila 1 de V-10 con GPU = CUDA.
+    let ui = TapUi::new(vec![1], vec![OLD_MODEL.to_string()]);
+    let host = host_with_gpu();
+    let proc = RecordingProc::scripted([gate_ok(OLD_MODEL, 384, 1_000_000_000), refresh_ok(2)]);
+    run_swap(
+        &deps(&ui, &host, &proc, &local_http(OLD_MODEL)),
         vault.path(),
-        vec![0, 1],
-        vec![],
-        vec![gate_ok(OLD_MODEL, 384, 1_000_000_000), refresh_ok(2)],
-        empty_http(),
         &confirmed(),
+    )
+    .expect("el swap local debe completarse conservando el device");
+
+    // Sin segundo prompt: la fila de V-10 ya decidió el dispositivo.
+    assert!(
+        !ui.events().into_iter().any(|event| matches!(
+            event,
+            common::UiEvent::Select { ref prompt, .. } if prompt.contains("Dispositivo")
+        )),
+        "el device no se vuelve a preguntar: {:?}",
+        ui.events()
     );
-    result.expect("el swap local debe completarse conservando el device");
-
-    // Opciones ["cpu", "cuda:0"] con la elección manual preseleccionada.
-    let select = ui
-        .events()
-        .into_iter()
-        .find_map(|event| match event {
-            common::UiEvent::Select {
-                prompt,
-                options,
-                default,
-            } if prompt.contains("Dispositivo") => Some((options, default)),
-            _ => None,
-        })
-        .expect("la re-entrada pregunta el dispositivo");
-    assert_eq!(select.0, vec!["cpu".to_string(), "cuda:0".to_string()]);
-    assert_eq!(select.1, 1, "cuda:0 va preseleccionado");
-
     let after = std::fs::read_to_string(&config).expect("config tras el swap");
     assert!(
         after.contains("device = \"cuda:0\""),

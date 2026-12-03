@@ -95,10 +95,7 @@ fn preflight_local_sondea_exactamente_la_url_del_id() {
         gated_meta("2222222222222222222222222222222222222222"),
     );
     let http = RecordingHttp::new(FakeHttp::new(files));
-    let ui = TapUi::new(
-        vec![2, 0],
-        vec![GATED_ID.to_string(), GATED_TOKEN.to_string()],
-    );
+    let ui = TapUi::new(vec![0], vec![GATED_ID.to_string(), GATED_TOKEN.to_string()]);
     let host = host_16gb();
     // El gate falla DESPUÉS del preflight: el swap aborta y solo importa
     // qué se sondeó (y en qué orden).
@@ -129,8 +126,8 @@ fn preflight_local_sondea_exactamente_la_url_del_id() {
     );
 }
 
-/// Hueco #12(b) — path 5 (`provider = "none"`, fila «configurar más
-/// tarde»): CERO URLs sondeadas. La ruta 5 no descarga nada, así que no
+/// Hueco #12(b) — `provider = "none"` (fila «Configurar después» de V-10):
+/// CERO URLs sondeadas. La ruta 5 no descarga nada, así que no
 /// hay red que comprobar (R-offline-4).
 ///
 /// Regresión que detecta: si el guard `provider == "local"` del preflight
@@ -141,7 +138,7 @@ fn preflight_local_sondea_exactamente_la_url_del_id() {
 fn path5_no_sondea_ninguna_url() {
     let vault = installed_vault();
     let http = RecordingHttp::new(FakeHttp::new(HashMap::new()));
-    let ui = TapUi::new(vec![4], vec![]);
+    let ui = TapUi::new(vec![2], vec![]);
     let host = host_16gb();
     let proc = RecordingProc::scripted([]);
 
@@ -168,7 +165,7 @@ fn provider_externo_no_sondea_ninguna_url() {
     let vault = installed_vault();
     let http = RecordingHttp::new(FakeHttp::new(HashMap::new()));
     let ui = TapUi::new(
-        vec![3],
+        vec![1],
         vec![EXTERNAL_MODEL.to_string(), FAKE_KEY.to_string()],
     );
     let host = host_16gb();

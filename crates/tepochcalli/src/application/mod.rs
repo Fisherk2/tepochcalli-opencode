@@ -30,8 +30,8 @@ pub mod swap;
 pub mod text;
 pub mod update;
 pub use embedder_menu::{
-    compensate_phase6, config_path, litellm_config_present, read_completed_report, run_phase6,
-    Phase6Deps, Phase6Report, Provenance, EMBEDDER_PATHS,
+    compensate_phase6, config_path, embedder_rows, litellm_config_present, read_completed_report,
+    run_phase6, Phase6Deps, Phase6Report, Provenance,
 };
 pub use home::{choose_action, embedder_label, home_view, HomeView};
 pub use installed::{embedder_presence, installed_version, wizard_version, EmbedderPresence};

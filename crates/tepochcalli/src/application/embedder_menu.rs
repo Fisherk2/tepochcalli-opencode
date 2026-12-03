@@ -1,9 +1,10 @@
-//! F6b: 5-exit embedder menu + test-embed gate + materialización verificada
-//! del snapshot + atomic config (T11, T6/D59).
+//! F6b: V-10 menu + test-embed gate + materialización verificada del snapshot
+//! + atomic config (T11, T6/D59).
 //!
 //! Single-responsibility orchestrator over ports only (`Ui`, `HostProbe`,
-//! `CommandRunner`, `HttpClient`) plus `domain` + `config` — never
-//! `adapters/`. The menu order is [`EMBEDDER_PATHS`]; the gate contract
+//! `CommandRunner`, `HttpClient`) plus `domain` — never `adapters/`. The menu
+//! rows are [`embedder_rows`] (V-10: modo de ejecución, sin catálogo de
+//! modelos); the gate contract
 //! (`venv python -m tepochcalli_flow embed-check --model <id> --revision
 //! <sha>` returning `{ok,…}`) is implemented by the flow in T12 — aquí
 //! `FakeProc` stands in. El wizard NO descarga modelos (D25): invoca el CLI
@@ -20,39 +21,23 @@
 use std::cell::RefCell;
 use std::path::Path;
 
-use crate::config::{catalog_rows, parse_presets, Preset};
 use crate::domain::{CancelToken, EmbedderChoice, Provider, WizardError};
 use crate::ports::{CommandRunner, HostFacts, HostProbe, HttpClient, Ui, NO_DEFAULT};
 
 use super::embedder_config::{
     with_trust_remote_code, F6_EXTERNAL_HEADER, F6_LOCAL_HEADER, F6_NONE_HEADER,
 };
-use super::embedder_estimate::probe_free_id;
+use super::embedder_estimate::{badge_row, probe_free_id};
 use super::embedder_gate::{gate_and_report, take_remote_code_consent, GateRequest};
 
 pub use super::embedder_config::{
     compensate_phase6, config_path, litellm_config_present, read_completed_report,
 };
 pub(super) use super::embedder_config::{external_config, local_config, none_config, write_config};
+pub use super::embedder_options::embedder_rows;
 pub(super) use super::embedder_options::{
-    ask_non_empty, ask_secret_non_empty, build_options, choose_device,
+    ask_confirm, ask_non_empty, ask_secret_non_empty, CANCEL_LABEL,
 };
-
-/// Menu order = UI index contract (D7.1, ADR-007).
-///
-/// Index anchor: 0 = `PresetDefault` (primera fila del catálogo, sin
-/// preselección), …, 4 = `ConfigureLater`. [`crate::adapters::HeadlessUi::for_install`]
-/// hardcodes this same contract (`skip_model` → 4, otherwise → 0), and
-/// `tests/ui.rs` pins the 5-row shape — reordering rows here without
-/// updating that constructor silently remaps `--skip-model` to a download
-/// path. El menú interactivo no marca ninguna fila como default (ADR-020).
-pub const EMBEDDER_PATHS: [EmbedderChoice; 5] = [
-    EmbedderChoice::PresetDefault,
-    EmbedderChoice::PresetLarge,
-    EmbedderChoice::HuggingFaceId,
-    EmbedderChoice::ExternalApi,
-    EmbedderChoice::ConfigureLater,
-];
 
 /// Figure provenance shown on every menu row (D8.1: never present an
 /// estimate as a promise).
@@ -62,7 +47,7 @@ pub enum Provenance {
     Measured,
     /// Formula over HF API metadata (`params × 4 B × 1.3`).
     Estimated,
-    /// Curated `presets.toml` fields (fallback when host/net fail).
+    /// Sin cifra de este host: la ruta no mide (API externa / degradada).
     Declared,
 }
 
@@ -126,15 +111,18 @@ pub(super) fn select_embedder(
     ui: &dyn Ui,
     host: &dyn HostProbe,
 ) -> Result<(EmbedderChoice, HostFacts), WizardError> {
-    let presets = parse_presets().map_err(|_| WizardError::Internal)?;
-    let (first, second) = catalog_rows(&presets).ok_or(WizardError::Internal)?;
+    // Un solo snapshot por corrida (L5-1): alimenta las filas y la
+    // clasificación del modelo en la confirmación de descarga.
     let facts = host.snapshot();
-    let options = build_options(first, second, &facts);
-    let shown: Vec<&str> = options.iter().map(String::as_str).collect();
-    let index = ui.select("Embedding provider", &shown, NO_DEFAULT)?;
-    let choice = EMBEDDER_PATHS
+    let rows = embedder_rows(&facts);
+    let mut options: Vec<&str> = rows.iter().map(|(_, label)| *label).collect();
+    options.push(CANCEL_LABEL);
+    let index = ui.select("Embedding provider", &options, NO_DEFAULT)?;
+    // La última fila (y cualquier índice fuera de rango) cancela: no hay
+    // elección que escribir.
+    let choice = rows
         .get(index)
-        .copied()
+        .map(|(choice, _)| *choice)
         .ok_or(WizardError::UserAborted)?;
     Ok((choice, facts))
 }
@@ -166,12 +154,10 @@ pub fn take_preselected() -> Option<(EmbedderChoice, HostFacts)> {
     PRESELECTED.with(RefCell::take)
 }
 
-/// F6b: menu → gate → atomic config. Path 3 rejections (`E_MODEL_INVALID`
-/// from the tag pre-filter or the gate) return to the menu without writing
-/// anything; every other failure propagates typed (§5.4).
+/// F6b: menu → gate → atomic config. Un id rechazado (`E_MODEL_INVALID` del
+/// pre-filtro o del gate) vuelve al menú sin escribir nada; cualquier otro
+/// fallo propaga tipado (§5.4).
 pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, WizardError> {
-    let presets = parse_presets().map_err(|_| WizardError::Internal)?;
-    let (first, second) = catalog_rows(&presets).ok_or(WizardError::Internal)?;
     loop {
         // El re-enter por id inválido vuelve a preguntar: el buzón solo se
         // consume una vez (L5-1: un probe real por corrida).
@@ -180,21 +166,24 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
             None => select_embedder(deps.ui, deps.host)?,
         };
         match choice {
-            EmbedderChoice::PresetDefault => return finish_local(deps, vault, first, &facts),
-            EmbedderChoice::PresetLarge => return finish_local(deps, vault, second, &facts),
-            EmbedderChoice::HuggingFaceId => match finish_free_id(deps, vault, &facts) {
-                // En headless no hay menú al que volver: propagar el rechazo
-                // tipado para que el panel correctivo nombre la re-entrada.
-                Err(WizardError::ModelInvalid) if !deps.non_interactive => {
-                    deps.ui.panel(
-                        "E_MODEL_INVALID",
-                        "El ID se rechazó; vuelve al menú sin escribir config. \
-                         Re-entrada: `tepochcalli config embedder`.",
-                    );
-                    continue;
+            EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda => {
+                // La fila de V-10 decide el device: no hay segundo prompt (H9).
+                let device = choice.device(None).unwrap_or("cpu");
+                match finish_free_id(deps, vault, device, &facts) {
+                    // En headless no hay menú al que volver: propagar el
+                    // rechazo tipado para que el panel correctivo nombre la
+                    // re-entrada.
+                    Err(WizardError::ModelInvalid) if !deps.non_interactive => {
+                        deps.ui.panel(
+                            "E_MODEL_INVALID",
+                            "El ID se rechazó; vuelve al menú sin escribir config. \
+                             Re-entrada: `tepochcalli config embedder`.",
+                        );
+                        continue;
+                    }
+                    outcome => return outcome,
                 }
-                outcome => return outcome,
-            },
+            }
             EmbedderChoice::ExternalApi => return finish_external(deps, vault),
             EmbedderChoice::ConfigureLater => return finish_later(vault),
         }
@@ -220,51 +209,29 @@ fn write_local_config(
     write_config(vault, &body)
 }
 
-fn finish_local(
-    deps: &Phase6Deps<'_>,
-    vault: &Path,
-    preset: &Preset,
-    facts: &HostFacts,
-) -> Result<Phase6Report, WizardError> {
-    let revision = Some(preset.revision.as_str());
-    let device = choose_device(deps.ui, facts, &preset.device)?;
-    let gate = gate_and_report(
-        deps.ui,
-        deps.proc,
-        vault,
-        GateRequest {
-            model_id: &preset.hf_id,
-            revision,
-            token: None,
-            verify: true,
-        },
-        &deps.cancel,
-        deps.non_interactive,
-    )?;
-    write_local_config(vault, F6_LOCAL_HEADER, &preset.hf_id, revision, &device)?;
-    Ok(Phase6Report {
-        provider: Provider::Local.as_str().to_string(),
-        model: Some(preset.hf_id.clone()),
-        revision: Some(preset.revision.clone()),
-        device: Some(device),
-        dims: Some(gate.dims),
-        rss_peak_bytes: Some(gate.rss_peak_bytes),
-    })
-}
-
 fn finish_free_id(
     deps: &Phase6Deps<'_>,
     vault: &Path,
+    device: &str,
     facts: &HostFacts,
 ) -> Result<Phase6Report, WizardError> {
-    let free = probe_free_id(deps.ui, deps.http, facts, None)?;
+    let free = probe_free_id(deps.ui, deps.http, device)?;
+    // La clasificación va en la confirmación PREVIA a la descarga: el gate es
+    // quien baja el modelo. «No» no escribe config ni materializa nada.
+    deps.ui.panel(
+        "Recomendación del modelo",
+        &badge_row(&free.estimate, facts),
+    );
+    if !deps.non_interactive && !ask_confirm(deps.ui, "¿Descargar el modelo y continuar?")? {
+        return Err(WizardError::UserAborted);
+    }
     let gate = gate_and_report(
         deps.ui,
         deps.proc,
         vault,
         GateRequest {
             model_id: &free.id,
-            revision: free.revision.as_deref(),
+            revision: Some(&free.revision),
             token: free.token.as_deref(),
             verify: true,
         },
@@ -275,13 +242,13 @@ fn finish_free_id(
         vault,
         F6_LOCAL_HEADER,
         &free.id,
-        free.revision.as_deref(),
+        Some(&free.revision),
         &free.device,
     )?;
     Ok(Phase6Report {
         provider: Provider::Local.as_str().to_string(),
         model: Some(free.id),
-        revision: free.revision,
+        revision: Some(free.revision),
         device: Some(free.device),
         dims: Some(gate.dims),
         rss_peak_bytes: Some(gate.rss_peak_bytes),
@@ -329,27 +296,5 @@ impl Phase6Report {
             dims: None,
             rss_peak_bytes: None,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::EMBEDDER_PATHS;
-    use crate::domain::EmbedderChoice;
-
-    /// Fuente única del orden del menú (tras retirar `EmbedderChoice::all()`):
-    /// el array ES el contrato D7.1; un reorden silencioso rompe esta igualdad.
-    #[test]
-    fn menu_order_is_the_adr_numbering() {
-        assert_eq!(
-            EMBEDDER_PATHS,
-            [
-                EmbedderChoice::PresetDefault,
-                EmbedderChoice::PresetLarge,
-                EmbedderChoice::HuggingFaceId,
-                EmbedderChoice::ExternalApi,
-                EmbedderChoice::ConfigureLater,
-            ]
-        );
     }
 }

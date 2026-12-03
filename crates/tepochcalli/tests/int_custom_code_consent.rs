@@ -9,12 +9,12 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
+use common::swap_support::{hf_meta, http_serving};
 use common::{
     gate_ok, host_16gb, recording_probe_custom, FakeHost, FakeHttp, RecordingProc, TapUi, UiEvent,
 };
 use tepochcalli::application::embedder_menu::{run_phase6, Phase6Deps};
 use tepochcalli::application::flow_contract::{parse_probe, PROBE_SUBCOMMAND};
-use tepochcalli::config::{catalog_rows, parse_presets};
 use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{CommandRunner, Ui};
 
@@ -39,10 +39,13 @@ fn config_path(vault: &Path) -> PathBuf {
     vault.join(".tepochcalli").join("tepochcalli.toml")
 }
 
-fn first_preset() -> (String, String) {
-    let presets = parse_presets().expect("presets embebidos");
-    let (first, _) = catalog_rows(&presets).expect("catálogo con dos filas");
-    (first.hf_id.clone(), first.revision.clone())
+/// Id que el test teclea en V-11 y su SHA-40: el catálogo ya no existe, así
+/// que la elección local es siempre un id + la revisión que sirve la API.
+const MODEL: &str = "org/test-embed";
+const SHA: &str = "1111111111111111111111111111111111111111";
+
+fn typed_id() -> (String, String) {
+    (MODEL.to_string(), SHA.to_string())
 }
 
 /// Snapshot que el gate dice haber materializado (misma fórmula que el flow).
@@ -72,8 +75,8 @@ fn deps<'a>(
     }
 }
 
-fn no_hf() -> FakeHttp {
-    FakeHttp::new(std::collections::HashMap::new())
+fn meta_http() -> FakeHttp {
+    http_serving(MODEL, &hf_meta(SHA))
 }
 
 fn panels(ui: &TapUi) -> Vec<String> {
@@ -97,10 +100,10 @@ fn non_interactive_custom_code_is_model_invalid_with_no_writes_and_names_reentry
     std::fs::create_dir_all(&models).expect("models fixture");
     std::fs::write(models.join("sentinel"), b"keep").expect("sentinel fixture");
 
-    let (model, sha) = first_preset();
-    let ui = TapUi::new(vec![0, 0], vec![]);
+    let (model, sha) = typed_id();
+    let ui = TapUi::new(vec![0], vec![MODEL.to_string()]);
     let host = host_16gb();
-    let http = no_hf();
+    let http = meta_http();
     let proc = RecordingProc::scripted([gate_ok(&model, 384, 650_000_000)]).with_probe(
         recording_probe_custom(&model, &sha, &["configuration_embed.py"]),
     );
@@ -155,10 +158,10 @@ fn non_interactive_does_not_inherit_recorded_trust_remote_code() {
     )
     .expect("config con concesión previa");
 
-    let (model, sha) = first_preset();
-    let ui = TapUi::new(vec![0, 0], vec![]);
+    let (model, sha) = typed_id();
+    let ui = TapUi::new(vec![0], vec![MODEL.to_string()]);
     let host = host_16gb();
-    let http = no_hf();
+    let http = meta_http();
     let proc = RecordingProc::scripted([gate_ok(&model, 384, 650_000_000)])
         .with_probe(recording_probe_custom(&model, &sha, &["modeling_embed.py"]));
 
@@ -171,12 +174,12 @@ fn non_interactive_does_not_inherit_recorded_trust_remote_code() {
 /// Denegar (fila 0, la preseleccionada) no escribe config ni completa F6.
 #[test]
 fn interactive_denial_writes_nothing_and_never_spawns_the_gate() {
-    let (model, sha) = first_preset();
+    let (model, sha) = typed_id();
     let vault = tmp();
     create_venv_python(vault.path());
-    let ui = TapUi::new(vec![0, 0, 0], vec![]);
+    let ui = TapUi::new(vec![0, 0, 0], vec![MODEL.to_string()]);
     let host = host_16gb();
-    let http = no_hf();
+    let http = meta_http();
     let proc = RecordingProc::scripted([gate_ok(&model, 384, 650_000_000)]).with_probe(
         recording_probe_custom(&model, &sha, &["configuration_embed.py"]),
     );
@@ -206,14 +209,14 @@ fn interactive_denial_writes_nothing_and_never_spawns_the_gate() {
 /// `[embedding]`, con la advertencia completa en el panel.
 #[test]
 fn interactive_consent_forwards_flag_and_records_constancia() {
-    let (model, sha) = first_preset();
+    let (model, sha) = typed_id();
     let vault = tmp();
     create_venv_python(vault.path());
     materialize(vault.path(), &model, &sha);
     let files = ["configuration_embed.py", "modeling_embed.py"];
-    let ui = TapUi::new(vec![0, 0, 1], vec![]);
+    let ui = TapUi::new(vec![0, 0, 1], vec![MODEL.to_string()]);
     let host = host_16gb();
-    let http = no_hf();
+    let http = meta_http();
     let proc = RecordingProc::scripted([gate_ok(&model, 384, 650_000_000)])
         .with_probe(recording_probe_custom(&model, &sha, &files));
 
@@ -255,13 +258,13 @@ fn interactive_consent_forwards_flag_and_records_constancia() {
 /// extra ni constancia (el script de la UI solo trae menú + dispositivo).
 #[test]
 fn probe_without_custom_code_proceeds_without_prompt_or_constancia() {
-    let (model, sha) = first_preset();
+    let (model, sha) = typed_id();
     let vault = tmp();
     create_venv_python(vault.path());
     materialize(vault.path(), &model, &sha);
-    let ui = TapUi::new(vec![0, 0], vec![]);
+    let ui = TapUi::new(vec![0, 0], vec![MODEL.to_string()]);
     let host = host_16gb();
-    let http = no_hf();
+    let http = meta_http();
     let proc = RecordingProc::scripted([gate_ok(&model, 384, 650_000_000)]);
     let report =
         run_phase6(&deps(&ui, &host, &proc, &http, false), vault.path()).expect("gate normal");

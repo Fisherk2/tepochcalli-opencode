@@ -14,10 +14,11 @@ use common::swap_support::{assert_zero_state, installed_vault, snapshot};
 ///
 /// El hijo nace con la red TIRADA: `ureq` lee el proxy del env
 /// (`Proxy::try_from_env`, `ALL_PROXY` primero), el puerto es un loopback
-/// cerrado y `NO_PROXY` se retira, así que la sonda HF del preflight de H9
-/// (T13) —su primer uso de red— muere igual con o sin red en el host. Sin
-/// eso el test pasaba «por casualidad» con red viva (exit 42) y fallaba en
-/// `just rust-test-nonet` (exit 20).
+/// cerrado y `NO_PROXY` se retira. Desde la retirada del catálogo (ADR-020,
+/// enmienda 2026-12-03) `--non-interactive` no puede teclear el ID de V-11,
+/// así que el guion se agota en el input (41) antes de cualquier red: el test
+/// sigue siendo determinista con o sin red, y el proxy muerto queda como
+/// segunda barrera para el día que exista un `--model`.
 fn run_embedder_cli(state: &Path, args: &[String]) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_tepochcalli"))
         .args(args)
@@ -36,20 +37,16 @@ fn run_embedder_cli(state: &Path, args: &[String]) -> std::process::Output {
 /// subcomandos — `--vault X` ≡ `--vault=X`, y un `--vault` sin valor es error
 /// de uso (exit 2) sin efectos.
 ///
-/// Hermeticidad: el hijo nace con la red tirada (`run_embedder_cli`), así que
-/// la sonda HF del preflight de H9 (`swap.rs:173`) —su primer uso de red—
-/// muere con `NetDownload` (20) ANTES de `write_config` y antes del gate. Por
-/// eso el exit ya no es 42: el 42 lo daba el gate test-embed (el vault del
-/// fixture no tiene intérprete ejecutable) y el preflight lo corta antes.
+/// Hermeticidad: `--non-interactive` responde la fila CPU de V-10 y no puede
+/// teclear el ID de HuggingFace de V-11 (no hay `--model`), así que el guion se
+/// agota con `UserAborted` (41) ANTES de cualquier red, gate o escritura. Ese
+/// aborto es la misma salida que un vault sin resolver, así que el
+/// discriminador es el panel: «config embedder: operación cancelada» prueba que
+/// `--vault` resolvió el directorio y el swap corrió; «vault selection failed»
+/// sería el flag ignorado.
 ///
-/// Regresión que detecta: si el preflight de H9 volviera a tocar la red viva,
-/// este test dejaría de ser determinista —con red el hijo llegaría al gate y
-/// saldría con 42 en vez de 20 (fallaría en `rust-ci`, pasaría en `nonet`).
-///
-/// Discriminador de GAP 12: 41-vs-no-41, no 42-vs-41. Si el flag `--vault` no
-/// resolviera el directorio, aparecería el panel «vault selection failed» (41);
-/// el exit 20 con «config embedder failed» prueba que el directorio llegó desde
-/// el flag y el swap corrió (sin flag, el cwd tampoco pregunta nada).
+/// Regresión que detecta: si el flag dejara de resolverse, aparecería el panel
+/// de selección de vault y cambiaría el texto de stderr.
 #[test]
 fn config_embedder_accepts_both_vault_forms_and_rejects_valueless_flag() {
     let state = tempfile::tempdir().expect("state home fixture");
@@ -68,11 +65,11 @@ fn config_embedder_accepts_both_vault_forms_and_rejects_valueless_flag() {
         }
         let out = run_embedder_cli(state.path(), &args);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        // Medido con proxies muertos: la sonda HF del preflight (T13) es el
-        // primer uso de red y falla antes del gate ⇒ `NetDownload` (20).
-        assert_eq!(out.status.code(), Some(20), "args {args:?}:\n{stderr}");
+        // Sin `--model`, el guion headless no puede teclear el ID: 41 tipado.
+        assert_eq!(out.status.code(), Some(41), "args {args:?}:\n{stderr}");
         assert!(
-            stderr.contains("config embedder failed"),
+            stderr.contains("config embedder: operación cancelada")
+                && stderr.contains("no se modificó nada"),
             "el swap debe haber corrido con el vault del flag, args {args:?}:\n{stderr}"
         );
         assert!(

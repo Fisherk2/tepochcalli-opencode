@@ -2,8 +2,8 @@
 //! that already has an embedder.
 //!
 //! Six steps in order: (1) current-state display (model, dims, db usage,
-//! `rag_status` shape); (2) the same D7.1 menu with D8.1 figures and D8.2
-//! badges; (3) explicit full-reindex warning + time estimate with mandatory
+//! `rag_status` shape); (2) el mismo menú V-10 del install (modo de ejecución,
+//! sin catálogo de modelos); (3) explicit full-reindex warning + time estimate with mandatory
 //! `--confirm`; (4) new-model download + test-embed gate (measured RSS) then
 //! re-index; (5) atomic config/metadata switch; (6) auto-GC of the previous
 //! model cache unless `--keep-previous`.
@@ -22,17 +22,16 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::config::{catalog_rows, parse_presets, Preset};
 use crate::domain::{CancelToken, EmbedderChoice, Provider, WizardError};
-use crate::ports::{CommandRunner, HostFacts, HostProbe, HttpClient, Progress, ProgressSpec, Ui};
+use crate::ports::{CommandRunner, HostProbe, HttpClient, Progress, ProgressSpec, Ui};
 
 use super::embedder_config::with_trust_remote_code;
-use super::embedder_estimate::{measured_mb, probe_free_id, HF_API_BASE};
+use super::embedder_estimate::{badge_row, measured_mb, probe_free_id, HF_API_BASE};
 use super::embedder_gate::{gate_and_report, take_remote_code_consent, GateRequest};
 use super::embedder_gc::gc_old_model;
 use super::embedder_menu::{
-    ask_non_empty, ask_secret_non_empty, choose_device, config_path, external_config, local_config,
-    none_config, select_embedder, write_config, Phase6Report, Provenance,
+    ask_non_empty, ask_secret_non_empty, config_path, external_config, local_config, none_config,
+    select_embedder, write_config, Phase6Report, Provenance,
 };
 use super::flow_contract::spawn_refresh_with_cancel;
 use super::installer::{set_user_private, RUNTIME_DIR};
@@ -58,7 +57,7 @@ const META_SWAP_SUFFIX: &str = "index-meta.json.swap";
 pub struct SwapDeps<'a> {
     /// Menu, inputs, failure panels.
     pub ui: &'a dyn Ui,
-    /// RAM/GPU facts for badges (D8.2).
+    /// GPU del host: decide si V-10 ofrece la fila CUDA.
     pub host: &'a dyn HostProbe,
     /// Runs the venv `embed-check` gate and `refresh` (T11/T12).
     pub proc: &'a dyn CommandRunner,
@@ -372,57 +371,33 @@ fn warning(picked: &Phase6Report, current: &CurrentState) -> String {
     )
 }
 
-/// Step 2: the D7.1 menu with D8.1 figures and D8.2 badges. Selection only —
-/// nothing is written here; the gate (step 4) decides. Returns the pick plus
-/// an optional HF token for a gated free id (child-env only, never logged).
+/// Step 2: the V-10 menu with the current device as re-entry memory. Selection
+/// only — nothing is written here; the gate (step 4) decides. Returns the pick
+/// plus an optional HF token for a gated id (child-env only, never logged).
 fn pick_embedder(
     deps: &SwapDeps<'_>,
     existing_device: Option<&str>,
 ) -> Result<(Phase6Report, Option<String>), WizardError> {
     let (choice, facts) = select_embedder(deps.ui, deps.host)?;
-    let presets = parse_presets().map_err(|_| WizardError::Internal)?;
-    let (first, second) = catalog_rows(&presets).ok_or(WizardError::Internal)?;
-    // shortcut: single-shot menu (no T11 retry loop) — an invalid free id
+    // shortcut: single-shot menu (no T11 retry loop) — an invalid id
     // fails the swap with zero state instead of re-asking.
     match choice {
-        EmbedderChoice::PresetDefault => {
-            Ok((pending_local(deps, &facts, first, existing_device)?, None))
+        EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda => {
+            // La fila de V-10 fija el device; un `cuda:N` vivo se conserva.
+            let device = choice.device(existing_device).unwrap_or("cpu");
+            pending_free_id(deps, device, &facts)
         }
-        EmbedderChoice::PresetLarge => {
-            Ok((pending_local(deps, &facts, second, existing_device)?, None))
-        }
-        EmbedderChoice::HuggingFaceId => pending_free_id(deps, &facts, existing_device),
         EmbedderChoice::ExternalApi => pending_external(deps).map(|report| (report, None)),
         EmbedderChoice::ConfigureLater => Ok((Phase6Report::configure_later(), None)),
     }
 }
 
-/// Local pick before the gate: dims/RSS arrive in step 4 (measured, D8.1).
-/// El device se pregunta aquí (H9): la preselección es la elección viva del
-/// vault y, sin ella, la sugerencia del catálogo (ADR-015 §4.4 (c)).
-fn pending_local(
-    deps: &SwapDeps<'_>,
-    facts: &HostFacts,
-    preset: &Preset,
-    existing_device: Option<&str>,
-) -> Result<Phase6Report, WizardError> {
-    let device = choose_device(deps.ui, facts, existing_device.unwrap_or(&preset.device))?;
-    Ok(Phase6Report {
-        provider: Provider::Local.as_str().to_string(),
-        model: Some(preset.hf_id.clone()),
-        revision: Some(preset.revision.clone()),
-        device: Some(device),
-        dims: None,
-        rss_peak_bytes: None,
-    })
-}
-
 fn pending_free_id(
     deps: &SwapDeps<'_>,
-    facts: &HostFacts,
-    existing_device: Option<&str>,
+    device: &str,
+    facts: &crate::ports::HostFacts,
 ) -> Result<(Phase6Report, Option<String>), WizardError> {
-    let free = probe_free_id(deps.ui, deps.http, facts, existing_device).inspect_err(|err| {
+    let free = probe_free_id(deps.ui, deps.http, device).inspect_err(|err| {
         if *err == WizardError::ModelInvalid {
             deps.ui.panel(
                 "E_MODEL_INVALID",
@@ -430,11 +405,17 @@ fn pending_free_id(
             );
         }
     })?;
+    // Clasificación del modelo elegido, antes de la descarga: el swap pide su
+    // consentimiento con `--confirm` (paso 3), que precede al gate.
+    deps.ui.panel(
+        "Recomendación del modelo",
+        &badge_row(&free.estimate, facts),
+    );
     Ok((
         Phase6Report {
             provider: Provider::Local.as_str().to_string(),
             model: Some(free.id),
-            revision: free.revision,
+            revision: Some(free.revision),
             device: Some(free.device),
             dims: None,
             rss_peak_bytes: None,

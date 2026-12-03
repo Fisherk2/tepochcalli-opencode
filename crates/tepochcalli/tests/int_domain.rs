@@ -1,11 +1,12 @@
 //! Domain unit tests (T3): phase ordering, exit-code ranges and `E_*` mapping (§5.4).
 
-use tepochcalli::application::EMBEDDER_PATHS;
 use tepochcalli::domain::version::compare;
 use tepochcalli::domain::{
-    installed_state, menu_spec, Badge, EmbedderChoice, InstalledState, MenuAction, Phase, Version,
+    installed_state, menu_spec, EmbedderChoice, InstalledState, MenuAction, Phase, Version,
     WizardError,
 };
+use tepochcalli::embedder_rows;
+use tepochcalli::ports::{GpuInfo, HostFacts};
 
 #[test]
 fn phase_ordering_f1_before_f8() {
@@ -92,23 +93,41 @@ fn e_star_mapping_table() {
 }
 
 #[test]
-fn embedder_menu_has_five_paths_in_d7_1_order() {
-    // Tras retirar EmbedderChoice::all()/default_path(), EMBEDDER_PATHS es la
-    // única fuente del orden D7.1 decidido; ADR-020: el menú arranca sin cursor.
-    assert_eq!(EMBEDDER_PATHS.len(), 5, "D7.1 fixes exactly 5 menu paths");
+fn embedder_rows_are_the_v10_execution_modes() {
+    // ADR-020 (enmienda 2026-12-03): V-10 no ofrece modelos; la primera fila
+    // es CPU y CUDA solo aparece cuando la sonda vio GPU.
+    let facts = |gpu: bool| HostFacts {
+        ram_total_gb: Some(16.0),
+        ram_available_gb: Some(16.0),
+        gpu: gpu.then(|| GpuInfo {
+            name: "nvidia".to_string(),
+        }),
+    };
+    let sin_gpu: Vec<EmbedderChoice> = embedder_rows(&facts(false))
+        .into_iter()
+        .map(|(choice, _)| choice)
+        .collect();
     assert_eq!(
-        EMBEDDER_PATHS.first(),
-        Some(&EmbedderChoice::PresetDefault),
-        "D7.1 starts with the PresetDefault path; no row is preselected"
+        sin_gpu,
+        [
+            EmbedderChoice::LocalCpu,
+            EmbedderChoice::ExternalApi,
+            EmbedderChoice::ConfigureLater,
+        ]
     );
-}
-
-#[test]
-fn badge_variants_exist() {
-    let _ = Badge::Recommended;
-    let _ = Badge::Viable;
-    let _ = Badge::NotRecommended;
-    let _ = Badge::Unknown;
+    let con_gpu: Vec<EmbedderChoice> = embedder_rows(&facts(true))
+        .into_iter()
+        .map(|(choice, _)| choice)
+        .collect();
+    assert_eq!(
+        con_gpu,
+        [
+            EmbedderChoice::LocalCpu,
+            EmbedderChoice::LocalCuda,
+            EmbedderChoice::ExternalApi,
+            EmbedderChoice::ConfigureLater,
+        ]
+    );
 }
 
 // ---- H5 menu matrix (spec-installer-wizard.md §TUI full-screen) ----------

@@ -96,8 +96,8 @@ fn assert_free_id_prompt_contract(ui: &TapUi) {
 /// ejemplo en el texto, cero default en el input, cero preselección en el menú.
 #[test]
 fn el_prompt_de_id_libre_sugiere_granite_sin_default_en_f6_y_swap() {
-    // --- F6: id libre → rechazo por sha no-hex → vuelta al menú → fin. ---
-    let ui = TapUi::new(vec![2, 4], vec![FREE_ID.to_string()]);
+    // --- F6: fila CPU → id libre → rechazo por sha no-hex → menú → fin. ---
+    let ui = TapUi::new(vec![0, 2], vec![FREE_ID.to_string()]);
     let host = host_16gb();
     let proc = FakeProc::scripted([]);
     let http = http_serving(FREE_ID, SHA_MAIN);
@@ -110,7 +110,7 @@ fn el_prompt_de_id_libre_sugiere_granite_sin_default_en_f6_y_swap() {
     let vault = installed_vault();
     let (result, ui, proc) = run_swap_case(
         vault.path(),
-        vec![2],
+        vec![0],
         vec![FREE_ID.to_string()],
         vec![],
         http_serving(FREE_ID, SHA_MAIN),

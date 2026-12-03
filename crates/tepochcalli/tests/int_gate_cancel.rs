@@ -13,16 +13,17 @@
 mod common;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use common::{host_16gb, FakeHost, FakeHttp, RecordingProc};
+use common::swap_support::{hf_meta, http_serving};
+use common::{host_16gb, FakeHost, RecordingProc};
 use tepochcalli::domain::{CancelToken, MenuAction, WizardError};
 use tepochcalli::ports::{CommandOutput, CommandRunner, HttpClient, MenuView, Ui};
 use tepochcalli::Phase6Deps;
 
-/// Los dos valores del preset default de `presets.toml` (espejo de
-/// `int_embedder_menu`): el snapshot del gate es `<slug>@<sha>`.
+/// Id y revisión que el test teclea en V-11 y sirve la API falsa: el snapshot
+/// del gate es `<slug>@<sha>`.
 const MINILM: &str = "paraphrase-multilingual-MiniLM-L12-v2";
 const MINILM_SHA: &str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
 
@@ -105,7 +106,9 @@ impl Ui for GateUi {
     }
 
     fn input(&self, _prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {
-        Err(WizardError::UserAborted)
+        // V-11: el id tecleado. Sin él no hay pick local (el catálogo no
+        // existe), así que el guion lo entrega aquí.
+        Ok(MINILM.to_string())
     }
 
     fn input_secret(&self, _prompt: &str) -> Result<String, WizardError> {
@@ -165,7 +168,7 @@ fn ui_que_no_ejecuta_work_falla_con_internal_sin_spawn() {
     let ui = GateUi::new(vec![0, 0], Screen::NeverRunWork);
     let host = host_16gb();
     let proc = RecordingProc::scripted([]);
-    let http = FakeHttp::new(HashMap::new());
+    let http = http_serving(MINILM, &hf_meta(MINILM_SHA));
 
     let got = tepochcalli::run_phase6(
         &deps(&ui, &host, &proc, &http, CancelToken::new()),
@@ -185,6 +188,57 @@ fn ui_que_no_ejecuta_work_falla_con_internal_sin_spawn() {
     assert!(
         !tepochcalli::config_path(vault.path()).exists(),
         "no se escribe media config cuando el gate ni corrió"
+    );
+}
+
+/// R-offline-2 (`.cache/`): el workspace HF nace durante la descarga cancelada
+/// y el rollback NO lo cuenta como resto — `models_snapshot` lo excluye porque
+/// huggingface_hub 1.33.0 lo usa como workspace, no como snapshot reanudable.
+/// (Antes lo cubría un e2e que llegaba al gate; retirado el catálogo, un
+/// install hermético ya no puede teclear el ID ni servir la metadata de HF.)
+#[test]
+fn cache_del_gate_cancelado_no_es_un_resto_del_rollback() {
+    let vault = tmp();
+    create_venv_python(vault.path());
+    let snapshot = tepochcalli::InstallSnapshot::capture(vault.path());
+    // El gate crea el workspace mientras descarga; el parcial del snapshot
+    // nuevo lo deja el doble y lo purga la cancelación.
+    let cache = vault
+        .path()
+        .join(".tepochcalli")
+        .join("models")
+        .join(".cache");
+    std::fs::create_dir_all(&cache).expect("cache fixture");
+    std::fs::write(cache.join("partial.incomplete"), b"x").expect("parcial del workspace");
+    let partial = vault
+        .path()
+        .join(".tepochcalli")
+        .join("models")
+        .join(format!("{MINILM}@{MINILM_SHA}"));
+    let ui = GateUi::new(vec![0, 0], Screen::RunWork);
+    let host = host_16gb();
+    let proc = AbortingDownload {
+        partial: partial.clone(),
+    };
+    let http = http_serving(MINILM, &hf_meta(MINILM_SHA));
+    let cancel = CancelToken::new();
+    cancel.cancel();
+
+    let got = tepochcalli::run_phase6(&deps(&ui, &host, &proc, &http, cancel), vault.path());
+    assert_eq!(got, Err(WizardError::UserAborted));
+
+    let report = tepochcalli::application::rollback_install(vault.path(), &snapshot);
+    assert!(
+        !partial.exists(),
+        "el parcial del snapshot nuevo no sobrevive"
+    );
+    assert!(
+        cache.join("partial.incomplete").is_file(),
+        "`.cache/` es workspace, no resto: se conserva"
+    );
+    assert!(
+        report.leftovers.is_empty(),
+        "ningún resto declarado por `.cache/`: {report:?}"
     );
 }
 
@@ -221,7 +275,7 @@ fn gate_abortado_purga_el_parcial_y_conserva_el_modelo_previo() {
     let proc = AbortingDownload {
         partial: partial.clone(),
     };
-    let http = FakeHttp::new(HashMap::new());
+    let http = http_serving(MINILM, &hf_meta(MINILM_SHA));
     let cancel = CancelToken::new();
     cancel.cancel();
 

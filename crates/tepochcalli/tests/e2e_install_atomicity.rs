@@ -267,17 +267,19 @@ fn f4_f5_failures_compensate_without_touching_user_data() {
 fn f6_failure_compensates_to_degraded_path5() {
     let vault = tmp();
     venv_python(vault.path());
-    // Path 1 gate crashes ⇒ run_phase6 fails ⇒ compensation writes path-5 config.
+    // Fila CPU + id tecleado ⇒ el gate del id revienta ⇒ run_phase6 falla ⇒
+    // la compensación escribe la config de la salida 5.
+    let id = "org/f6-gate-crash";
     let ui = ScriptedUi::new(FakeUiScript {
         selects: [0_usize, 0].into_iter().collect(),
-        ..FakeUiScript::default()
+        inputs: [id.to_string()].into_iter().collect(),
     });
     let proc = FakeProc::scripted([Err(WizardError::PhaseFailed)]);
     let deps = Phase6Deps {
         ui: &ui,
         host: &host_16gb(),
         proc: &proc,
-        http: &FakeHttp::new(HashMap::new()),
+        http: &common::swap_support::local_http(id),
         cancel: CancelToken::new(),
         non_interactive: false,
     };
@@ -293,15 +295,19 @@ fn f6_failure_compensates_to_degraded_path5() {
     );
 }
 
-// shortcut: 951 líneas (tramo 701–1000); el test de F6 degradado se añadió aquí para reutilizar el harness de este fichero; refactorizar a <500 extrayendo el harness a tests/common/ antes de la próxima fase.
-/// T18 (D69/2): un gate `ok:false` en F6 NO cambia la política degradada —
-/// exit 0 + `provider = "none"` + checklist en stdout — pero ahora deja panel,
-/// log y la causa real del flow en ambos. Sin este test el fallo A era silencioso.
+// shortcut: 923 líneas (tramo 701–1000); el harness de este fichero se reutiliza para los e2e de F6; refactorizar a <500 extrayendo el harness a tests/common/ antes de la próxima fase.
+/// F6 sin ID en `--non-interactive` (ADR-020, enmienda 2026-12-03): retirado el
+/// catálogo, un install headless no tiene modelo que elegir sin teclear el ID
+/// de V-11, así que aborta tipado (41) con panel y log — sin ejecutar el gate,
+/// sin escribir config y con el vault restaurado por el rollback.
+///
+/// La rama degradada de F6 (gate `ok:false` ⇒ exit 0 con `provider = "none"`)
+/// se fija en `int_failure_frame_contract_gate_rechazado_degrada_a_salida_5`,
+/// donde el doble de HTTP puede servir el SHA-40 que el binario real pide a HF:
+/// con el catálogo fuera, el e2e hermético ya no puede llegar al gate.
 #[test]
-fn f6_failure_reports_panel_and_log_with_exit_zero() {
+fn f6_headless_without_an_id_aborts_typed_without_writing() {
     use std::os::unix::fs::PermissionsExt as _;
-
-    const DETAIL: &str = "cuda error: device not ready (sm_90)";
 
     let dir = tmp();
     let payload = dir.path().join("payload-f6");
@@ -314,12 +320,16 @@ fn f6_failure_reports_panel_and_log_with_exit_zero() {
     std::fs::create_dir_all(rt.join("bin")).expect("bin dir");
     std::fs::create_dir_all(rt.join("venv").join("bin")).expect("venv bin dir");
     std::fs::write(rt.join("bin").join("uv"), b"fake-uv").expect("uv artifact");
-    // F6 no está en el marker: se ejecuta y el gate devuelve la causa real.
+    // F6 no está en el marker: se intenta ejecutar y aborta en el input del ID.
     std::fs::write(rt.join(".install-state"), "F1\nF2\nF3\nF4\nF5\nF8\n").expect("state marker");
     std::fs::write(rt.join(".install-intent"), "").expect("intent artifact");
+    // Marca de spawn del gate: si el aborto ocurriera DESPUÉS del gate, el
+    // fichero existiría.
+    let spawned = dir.path().join("gate-spawned");
     let python = rt.join("venv").join("bin").join("python");
     let script = format!(
-        "#!/bin/sh\ncase \"$*\" in\n  *probe-custom-code*) echo '{{\"ok\":true,\"custom_code\":false,\"py_files\":[],\"repo\":\"acme/embed\",\"revision\":\"1111111111111111111111111111111111111111\"}}' ;;\n  *embed-check*) echo '{{\"ok\":false,\"error_code\":\"E_MODEL_LOAD_FAILED\",\"detail\":\"{DETAIL}\"}}' ;;\n  *) echo '{{\"embedder\":null,\"index\":null,\"config\":null,\"health\":null,\"state\":\"degraded\",\"reason\":\"E_NO_EMBEDDER\",\"fix_hint\":\"run config embedder\",\"mode\":\"none\"}}' ;;\nesac\n"
+        "#!/bin/sh\ntouch {}\necho '{{\"ok\":true}}'\n",
+        spawned.display()
     );
     std::fs::write(&python, script).expect("fake python fixture");
     std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755))
@@ -340,57 +350,27 @@ fn f6_failure_reports_panel_and_log_with_exit_zero() {
         .stdin(std::process::Stdio::null())
         .output()
         .expect("spawn install");
-    let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "degradado = exit 0:\n{stderr}");
-
-    // Política intacta: none_config marcado F6 done y checklist en stdout.
-    let config = std::fs::read_to_string(rt.join("tepochcalli.toml")).expect("degraded config");
-    assert!(config.contains("provider = \"none\""), "got:\n{config}");
-    assert!(
-        std::fs::read_to_string(rt.join(".install-state"))
-            .expect("state marker")
-            .contains("F6"),
-        "F6 queda marcado done"
+    assert_eq!(
+        out.status.code(),
+        Some(41),
+        "sin ID tecleado el install headless aborta tipado:\n{stderr}"
     );
-    for expected in [
-        "RAG degradado",
-        "tepochcalli config embedder --confirm",
-        "tepochcalli reindex --confirm",
-    ] {
-        assert!(
-            stdout.contains(expected),
-            "checklist en stdout ({expected}):\n{stdout}"
-        );
-    }
 
-    // Novedad T18: panel(log+stderr) con la causa real, NUNCA el pre-filtro HF.
-    for expected in [
-        "install failed (F6)",
-        "E_MODEL_LOAD_FAILED",
-        DETAIL,
-        "model failed to load",
-        "log: ",
-    ] {
+    // Panel + log con la fase y la causa, como todo fallo de fase.
+    for expected in ["install failed (F6)", "log: "] {
         assert!(
             stderr.contains(expected),
             "panel sin {expected:?}:\n{stderr}"
         );
     }
     assert!(
-        !stderr.contains("not an embedding model"),
-        "el gate no es el pre-filtro HF:\n{stderr}"
+        !spawned.exists(),
+        "el gate no se lanzó: el aborto ocurre en el input del ID"
     );
-    let log_path = stderr
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("log: "))
-        .expect("el panel nombra su log");
-    let log = std::fs::read_to_string(log_path).expect("log leído");
-    assert!(log.contains("E_MODEL_LOAD_FAILED"), "log sin código: {log}");
-    assert!(log.contains(DETAIL), "log sin detalle real: {log}");
     assert!(
-        Path::new(log_path).starts_with(&state),
-        "el log vive fuera del vault: {log_path}"
+        !rt.join("tepochcalli.toml").exists(),
+        "ningún half-config tras el aborto"
     );
 }
 
@@ -610,7 +590,7 @@ fn rerun_is_idempotent_with_zero_dupes() {
 
     // F7 rerun: second pass indexes zero.
     let ui = ScriptedUi::new(FakeUiScript {
-        selects: [4_usize].into_iter().collect(),
+        selects: [2_usize].into_iter().collect(),
         ..FakeUiScript::default()
     });
     let deps = Phase6Deps {
@@ -637,12 +617,12 @@ fn skip_model_writes_path5_config_without_spawning() {
     use tepochcalli::adapters::HeadlessUi;
 
     // The headless constructor is the CLI contract (L3-4): skip_model + the
-    // row indices main passes ⇒ same row 4.
-    let _ui = HeadlessUi::for_install(4, 0, true);
+    // row index main passes ⇒ «Configurar después» (2 sin GPU, 3 con GPU).
+    let _ui = HeadlessUi::for_install(2, 0, true);
     let vault = tmp();
     // Drive path 5 through the scripted row directly (same index HeadlessUi uses).
     let ui = ScriptedUi::new(FakeUiScript {
-        selects: [4_usize].into_iter().collect(),
+        selects: [2_usize].into_iter().collect(),
         ..FakeUiScript::default()
     });
     let deps = Phase6Deps {

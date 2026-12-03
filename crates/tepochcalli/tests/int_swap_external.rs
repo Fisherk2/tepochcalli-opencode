@@ -9,13 +9,13 @@ use common::swap_support::{
     argv, assert_byte_identical, assert_no_spawns, bodies, confirmed, empty_http, gated,
     http_serving, installed_vault, no_stray_temps, panel_mentions, refresh_ok, refreshed,
     run_swap_case, run_swap_pick_case, snapshot, titles, visible_text, EXTERNAL_MODEL, FAKE_KEY,
-    GATED_ID, GATED_TOKEN,
+    GATED_ID, GATED_TOKEN, HF_SHA,
 };
 use tepochcalli::application::embedder_menu::Phase6Report;
 use tepochcalli::domain::WizardError;
 use tepochcalli::RagHealth;
 
-/// GAP 2: el camino de API externa (índice 3) nunca se ejercitaba. La clave
+/// GAP 2: el camino de API externa (fila API Key de V-10) nunca se ejercitaba. La clave
 /// viaja empaquetada como `model\0api_key` y solo `picked_config_body` la
 /// separa; aquí se prueba que (a) cae exactamente una vez en la config, (b)
 /// no sale por ningún panel, (c) no hay descarga/gate de dims y (d) el
@@ -26,7 +26,7 @@ fn external_api_swap_writes_key_once_and_never_in_panel() {
     let rt = vault.path().join(".tepochcalli");
     let (result, ui, proc) = run_swap_case(
         vault.path(),
-        vec![3],
+        vec![1],
         vec![EXTERNAL_MODEL.to_string(), FAKE_KEY.to_string()],
         vec![refresh_ok(2)],
         empty_http(),
@@ -144,7 +144,7 @@ fn external_api_swap_with_empty_key_is_refused_before_writing() {
     // que el swap siguió adelante sin clave.
     let (result, ui, proc) = run_swap_case(
         vault.path(),
-        vec![3],
+        vec![1],
         vec![EXTERNAL_MODEL.to_string(), "   ".to_string()],
         vec![],
         empty_http(),
@@ -176,12 +176,12 @@ fn free_id_non_embedding_repo_aborts_with_model_invalid() {
     let id = "microsoft/phi-3-mini-4k-instruct";
     let (result, ui, proc) = run_swap_case(
         vault.path(),
-        vec![2],
+        vec![0],
         vec![id.to_string()],
         vec![],
         http_serving(
             id,
-            "{\"tags\":[\"text-generation\"],\"pipeline_tag\":\"text-generation\"}",
+            &common::swap_support::hf_meta_from_tags(HF_SHA, &["text-generation"]),
         ),
         &confirmed(),
     );
@@ -209,7 +209,7 @@ fn el_sha_no_40_hex_del_swap_se_rechaza_sin_escribir() {
     let id = "org/sha-no-hex";
     let (result, _ui, proc) = run_swap_case(
         vault.path(),
-        vec![2],
+        vec![0],
         vec![id.to_string()],
         vec![],
         http_serving(id, "{\"sha\":\"main\"}"),
@@ -231,12 +231,13 @@ fn free_id_gated_repo_passes_hf_token_only_to_child_env() {
     let rt = vault.path().join(".tepochcalli");
     let (result, ui, proc) = run_swap_case(
         vault.path(),
-        vec![2, 0],
+        vec![0],
         vec![GATED_ID.to_string(), GATED_TOKEN.to_string()],
         vec![gate_ok(GATED_ID, 768, 1_500_000_000), refresh_ok(2)],
         http_serving(
             GATED_ID,
-            "{\"tags\":[\"sentence-similarity\"],\"gated\":true}",
+            "{\"sha\":\"1111111111111111111111111111111111111111\",\
+             \"tags\":[\"sentence-similarity\"],\"gated\":true}",
         ),
         &confirmed(),
     );
@@ -292,45 +293,29 @@ fn free_id_gated_repo_passes_hf_token_only_to_child_env() {
     no_stray_temps(vault.path());
 }
 
-/// GAP 5c: metadata inalcanzable (404) degrada la estimación a «sin dato» —
-/// nunca bloquea. Comportamiento intencionado (D8.1): la instalación no falla
-/// por falta de red y el gate test-embed queda como única fuente de verdad.
+/// ADR-020 §4.5 (enmienda 2026-12-03): sin metadatos no hay SHA que pinear, y
+/// un `local` sin `revision` degradaba el runtime a `none` mientras el panel
+/// decía `local`. La API caída aborta el swap tipada y sin escribir nada — la
+/// estimación ya no es «solo una cifra».
 #[test]
-fn free_id_missing_metadata_proceeds_to_download() {
+fn free_id_missing_metadata_aborts_without_writing() {
     let vault = installed_vault();
+    let before = snapshot(vault.path());
     let id = "acme/unlisted-embed";
     // Sin entradas: cualquier GET devuelve NetDownload (404/API caída).
-    let (result, ui, proc) = run_swap_case(
+    let (result, _ui, proc) = run_swap_case(
         vault.path(),
-        vec![2, 0],
+        vec![0],
         vec![id.to_string()],
         vec![gate_ok(id, 512, 900_000_000), refresh_ok(2)],
         empty_http(),
         &confirmed(),
     );
-    let report = result.expect("sin metadatos de la API el swap sigue por el gate");
+    let err = result.expect_err("sin SHA-40 el swap no puede escribir un local");
 
-    assert_eq!(report.model, id);
-    assert_eq!(report.dims, Some(512), "las dims las mide el gate");
-    assert!(
-        panel_mentions(&ui, "Sin estimación"),
-        "explica que la estimación no llegó, títulos: {:?}",
-        titles(&ui)
-    );
-    let calls = proc.calls();
-    assert!(
-        calls[0].args.iter().any(|arg| arg == "embed-check"),
-        "la descarga se intenta igual, argv: {:?}",
-        argv(&proc)
-    );
-    assert!(
-        calls
-            .iter()
-            .flat_map(|call| call.env.iter())
-            .all(|(key, _)| key != "HF_TOKEN"),
-        "sin dato `gated` no se pide token, envs: {:?}",
-        calls.iter().map(|call| &call.env).collect::<Vec<_>>()
-    );
+    assert_eq!(err, WizardError::NetDownload, "la causa de red se conserva");
+    assert_no_spawns(&proc, "sin revisión no se llega ni al gate");
+    assert_byte_identical(vault.path(), &before);
     no_stray_temps(vault.path());
 }
 

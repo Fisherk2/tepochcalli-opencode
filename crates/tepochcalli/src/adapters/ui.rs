@@ -205,21 +205,19 @@ impl HeadlessUi {
         }
     }
 
-    /// Answers derived from `install` flags (L3-4): rows come from `main`
-    /// as real EMBEDDER_PATHS indices — the constructor no longer hardcodes
-    /// the D7.1 numbering. `skip_row` answers the single F6 menu row under
-    /// `--skip-model`; `default_row` (path 0) otherwise, followed by the
-    /// device row (`0` = `cpu`, H9/ADR-015). The former vault
-    /// param was dead: the vault comes from `--vault` or the process cwd,
-    /// so no queue entry ever helped.
+    /// Answers derived from `install` flags (L3-4): rows come from `main` as
+    /// real V-10 indices (`embedder_rows`), not a hardcoded numbering, and the
+    /// device is not a second prompt (H9/ADR-015: the row decides it).
+    /// `skip_row` answers the single F6 menu row under `--skip-model`;
+    /// `default_row` (`LocalCpu`) otherwise. The former vault param was dead:
+    /// the vault comes from `--vault` or the process cwd, so no queue entry
+    /// ever helped.
     #[must_use]
     pub fn for_install(skip_row: usize, default_row: usize, skip_model: bool) -> Self {
-        // El menú de dispositivo solo se pregunta en los paths locales: `cpu`
-        // es la fila 0 y la elección explícita sigue siendo del usuario.
         let rows = if skip_model {
             vec![skip_row]
         } else {
-            vec![default_row, 0]
+            vec![default_row]
         };
         Self {
             selects: RefCell::new(VecDeque::from(rows)),

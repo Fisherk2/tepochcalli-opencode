@@ -5,8 +5,9 @@ mod common;
 
 use common::swap_support::{
     assert_gc_outcome, assert_no_spawns, assert_old_slug_dirs_gone, assert_zero_state, bodies,
-    config_inode, confirmed, db_listing, deps, empty_http, installed_vault, installed_vault_with,
-    refresh_ok, run_swap_case, snapshot, titles, CheckingProc, NEW_MODEL, OLD_MODEL, OLD_MODEL_ST,
+    config_inode, confirmed, db_listing, deps, installed_vault, installed_vault_with, local_http,
+    refresh_ok, run_swap_case, snapshot, titles, CheckingProc, HF_SHA, NEW_MODEL, OLD_MODEL,
+    OLD_MODEL_ST,
 };
 use common::{gate_ok, host_16gb, DeadNetwork, RecordingProc, TapUi};
 use tepochcalli::application::swap::{run_swap, SwapOptions};
@@ -18,10 +19,10 @@ fn swap_success_runs_six_steps_in_order_and_purges_old_model() {
     let vault = installed_vault();
     let (result, ui, _proc) = run_swap_case(
         vault.path(),
-        vec![1, 0],
-        vec![],
+        vec![0],
+        vec![NEW_MODEL.to_string()],
         vec![gate_ok(NEW_MODEL, 1024, 3_000_000_000), refresh_ok(2)],
-        empty_http(),
+        local_http(NEW_MODEL),
         &confirmed(),
     );
     let report = result.expect("el swap confirmado con gate+refresh OK debe triunfar");
@@ -75,11 +76,11 @@ fn swap_success_runs_six_steps_in_order_and_purges_old_model() {
         config.contains(NEW_MODEL),
         "config conmutada, got:\n{config}"
     );
-    // El swap pinea la revisión del preset (D59): sin ella el read path
+    // El swap pinea la revisión que sirvió la API (D59): sin ella el read path
     // resolvería otro snapshot que el que materializó el gate.
     assert!(
-        config.contains("revision = \"5617a9f61b028005a4858fdac845db406aefb181\""),
-        "la config debe pinear el SHA del preset, got:\n{config}"
+        config.contains(&format!("revision = \"{HF_SHA}\"")),
+        "la config debe pinear el SHA servido por la API, got:\n{config}"
     );
     let meta = std::fs::read_to_string(rt.join("db").join("index-meta.json"))
         .expect("sidecar tras el swap");
@@ -106,10 +107,10 @@ fn swap_missing_confirm_explains_and_mutates_nothing() {
     // luego `Ok` aquí prueba que sin --confirm nada se descarga ni reindexa.
     let (result, ui, _proc) = run_swap_case(
         vault.path(),
-        vec![1, 0],
+        vec![0],
+        vec![NEW_MODEL.to_string()],
         vec![],
-        vec![],
-        empty_http(),
+        local_http(NEW_MODEL),
         &SwapOptions {
             confirm: false,
             keep_previous: false,
@@ -138,7 +139,7 @@ fn swap_sin_red_no_escribe_ni_la_config() {
     let before = snapshot(vault.path());
     let db = db_listing(vault.path());
     let inode = config_inode(vault.path());
-    let ui = TapUi::new(vec![1, 0], vec![]);
+    let ui = TapUi::new(vec![0], vec![NEW_MODEL.to_string()]);
     let host = host_16gb();
     // Guion vacío: si el flujo llegara al gate, `RecordingProc` devolvería
     // `Internal` y el error no sería `NetDownload`.
@@ -166,10 +167,10 @@ fn swap_interrupted_download_rolls_back_to_zero_state() {
     let before = snapshot(vault.path());
     let (result, _ui, _proc) = run_swap_case(
         vault.path(),
-        vec![1, 0],
-        vec![],
+        vec![0],
+        vec![NEW_MODEL.to_string()],
         vec![Err(WizardError::NetDownload)],
-        empty_http(),
+        local_http(NEW_MODEL),
         &confirmed(),
     );
     let err = result.expect_err("la descarga interrumpida debe fallar el swap");
@@ -208,10 +209,10 @@ fn swap_cancelado_en_el_gate_no_deja_modelo_parcial() {
     // se corta antes de materializar el snapshot.
     let (result, _ui, _proc) = run_swap_case(
         vault.path(),
-        vec![1, 0],
-        vec![],
+        vec![0],
+        vec![NEW_MODEL.to_string()],
         vec![Err(WizardError::UserAborted)],
-        empty_http(),
+        local_http(NEW_MODEL),
         &confirmed(),
     );
     assert_eq!(
@@ -229,13 +230,13 @@ fn swap_failed_refresh_rolls_back_to_zero_state() {
     let before = snapshot(vault.path());
     let (result, _ui, _proc) = run_swap_case(
         vault.path(),
-        vec![1, 0],
-        vec![],
+        vec![0],
+        vec![NEW_MODEL.to_string()],
         vec![
             gate_ok(NEW_MODEL, 1024, 3_000_000_000),
             Err(WizardError::PhaseFailed),
         ],
-        empty_http(),
+        local_http(NEW_MODEL),
         &confirmed(),
     );
     let err = result.expect_err("el refresh fallido debe fallar el swap");
@@ -250,14 +251,14 @@ fn swap_rejected_gate_rolls_back_to_zero_state() {
     let before = snapshot(vault.path());
     let (result, _ui, _proc) = run_swap_case(
         vault.path(),
-        vec![1, 0],
-        vec![],
+        vec![0],
+        vec![NEW_MODEL.to_string()],
         vec![Ok(CommandOutput {
             status: 0,
             stdout: "{\"ok\":false,\"code\":\"E_MODEL_INVALID\"}".to_string(),
             stderr: String::new(),
         })],
-        empty_http(),
+        local_http(NEW_MODEL),
         &confirmed(),
     );
     let err = result.expect_err("el gate rechazado debe fallar el swap");
@@ -275,10 +276,10 @@ fn swap_keep_previous_retains_old_model() {
     let vault = installed_vault();
     let (result, _ui, _proc) = run_swap_case(
         vault.path(),
-        vec![1, 0],
-        vec![],
+        vec![0],
+        vec![NEW_MODEL.to_string()],
         vec![gate_ok(NEW_MODEL, 1024, 3_000_000_000), refresh_ok(2)],
-        empty_http(),
+        local_http(NEW_MODEL),
         &SwapOptions {
             confirm: true,
             keep_previous: true,
@@ -301,13 +302,13 @@ fn swap_keep_previous_retains_old_model() {
 fn swap_live_files_untouched_while_replacement_runs() {
     let vault = installed_vault();
     let (_, meta, index, model, decoy) = snapshot(vault.path());
-    let ui = TapUi::new(vec![1, 0], vec![]);
+    let ui = TapUi::new(vec![0], vec![NEW_MODEL.to_string()]);
     let host = host_16gb();
     let proc = CheckingProc::scripted([gate_ok(NEW_MODEL, 1024, 3_000_000_000), refresh_ok(2)]);
     proc.expect_live(vault.path(), NEW_MODEL, &meta, &index, &model, &decoy);
 
     run_swap(
-        &deps(&ui, &host, &proc, &empty_http()),
+        &deps(&ui, &host, &proc, &local_http(NEW_MODEL)),
         vault.path(),
         &confirmed(),
     )
@@ -335,7 +336,7 @@ fn swap_live_files_untouched_while_replacement_runs() {
 fn swap_gate_failure_never_names_the_new_model_in_the_live_config() {
     let vault = installed_vault();
     let before = snapshot(vault.path());
-    let ui = TapUi::new(vec![1, 0], vec![]);
+    let ui = TapUi::new(vec![0], vec![NEW_MODEL.to_string()]);
     let host = host_16gb();
     // El gate falla: ningún refresh llega a correr. `CheckingProc` captura la
     // config viva en el spawn del gate y exige que no nombre todavía el nuevo
@@ -351,7 +352,7 @@ fn swap_gate_failure_never_names_the_new_model_in_the_live_config() {
     );
 
     let got = run_swap(
-        &deps(&ui, &host, &proc, &empty_http()),
+        &deps(&ui, &host, &proc, &local_http(NEW_MODEL)),
         vault.path(),
         &confirmed(),
     );
@@ -379,10 +380,10 @@ fn swap_gc_maps_org_qualified_id_to_slug_dirs() {
     let vault = installed_vault_with(NEW_MODEL, &[OLD_MODEL]);
     let (result, _ui, _proc) = run_swap_case(
         vault.path(),
-        vec![0, 0],
-        vec![],
+        vec![0],
+        vec![OLD_MODEL.to_string()],
         vec![gate_ok(OLD_MODEL, 384, 1_000_000_000), refresh_ok(2)],
-        empty_http(),
+        local_http(OLD_MODEL),
         &confirmed(),
     );
     let report = result.expect("el swap desde un id con org debe triunfar");
@@ -398,10 +399,10 @@ fn swap_gc_maps_st_qualified_id_to_both_slug_variants() {
     let vault = installed_vault_with(OLD_MODEL_ST, &[NEW_MODEL]);
     let (result, _ui, _proc) = run_swap_case(
         vault.path(),
-        vec![1, 0],
-        vec![],
+        vec![0],
+        vec![NEW_MODEL.to_string()],
         vec![gate_ok(NEW_MODEL, 1024, 3_000_000_000), refresh_ok(2)],
-        empty_http(),
+        local_http(NEW_MODEL),
         &confirmed(),
     );
     let report = result.expect("el swap desde un id sentence-transformers debe triunfar");

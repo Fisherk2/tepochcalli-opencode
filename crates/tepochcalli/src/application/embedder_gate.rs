@@ -457,9 +457,8 @@ mod tests {
 
     /// El path estable del snapshot es el MISMO que resuelven write y read del
     /// flow (`config.py`: `model_slug` + `embedding_model_path`). Los dos
-    /// literales son los SHAs de `presets.toml`; si la fórmula cambia en un
-    /// lado, este test lo dice antes de que el read path devuelva
-    /// `E_MODEL_INVALID`.
+    /// literales son SHAs reales de HF; si la fórmula cambia en un lado, este
+    /// test lo dice antes de que el read path devuelva `E_MODEL_INVALID`.
     #[test]
     fn model_dir_is_the_flow_snapshot_path() {
         let vault = std::path::Path::new("/v");

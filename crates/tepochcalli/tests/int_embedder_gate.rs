@@ -7,9 +7,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 use std::path::Path;
 
+use common::swap_support::local_http;
 use common::{gate_ok, host_16gb, FakeHost, FakeHttp, RecordingProc, TapUi};
 use tepochcalli::application::embedder_menu::Phase6Deps;
 use tepochcalli::domain::{CancelToken, WizardError};
@@ -58,10 +58,10 @@ fn deps<'a>(
 /// Ni panel «Embedding OK» ni config: el modelo no está en disco.
 #[test]
 fn gate_ok_without_materialized_snapshot_fails_without_config() {
-    let ui = TapUi::new(vec![0, 0], vec![]);
+    let ui = TapUi::new(vec![0, 0], vec![MINILM.to_string()]);
     let host = host_16gb();
     let proc = RecordingProc::scripted([gate_ok(MINILM, 384, 650_000_000)]);
-    let http = FakeHttp::new(HashMap::new());
+    let http = local_http(MINILM);
     let vault = tmp();
     create_venv_python(vault.path());
     // El gate dijo ok pero no dejó snapshot: no se materializó ningún modelo.
@@ -96,10 +96,10 @@ fn failed_gate_leaves_preexisting_config_byte_identical() {
     std::fs::create_dir_all(&dir).expect("runtime dir fixture");
     std::fs::write(dir.join("tepochcalli.toml"), before).expect("config preexistente");
     create_venv_python(vault.path());
-    let ui = TapUi::new(vec![0, 0], vec![]);
+    let ui = TapUi::new(vec![0, 0], vec![MINILM.to_string()]);
     let host = host_16gb();
     let proc = RecordingProc::scripted([Err(WizardError::PhaseFailed)]);
-    let http = FakeHttp::new(HashMap::new());
+    let http = local_http(MINILM);
 
     let err = tepochcalli::application::embedder_menu::run_phase6(
         &deps(&ui, &host, &proc, &http),

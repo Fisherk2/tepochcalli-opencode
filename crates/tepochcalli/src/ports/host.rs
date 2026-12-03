@@ -1,4 +1,4 @@
-//! `HostProbe`: RAM / disk / GPU facts for the badge table (D8.1/D8.2).
+//! `HostProbe`: RAM / disk / GPU facts del host (F1 y fila CUDA de V-10).
 
 use std::path::Path;
 
@@ -10,9 +10,9 @@ pub struct GpuInfo {
 }
 
 /// Snapshot de los facts RAM/GPU capturados UNA VEZ por corrida (L5-1):
-/// `System::new_all()` + la sonda GPU son la parte cara del menú D8; el
-/// snapshot deja de re-probar por fila — `badge_for` consume facts, el
-/// probe se toca una vez (el disco se sonda aparte, es por-ruta).
+/// `System::new_all()` + la sonda GPU son la parte cara del arranque; el
+/// snapshot deja de re-probar por pregunta — las filas de V-10 lo consumen y
+/// el probe se toca una vez (el disco se sonda aparte, es por-ruta).
 #[derive(Debug, Clone, PartialEq)]
 pub struct HostFacts {
     /// Total RAM in GiB (`None` = probe failed).

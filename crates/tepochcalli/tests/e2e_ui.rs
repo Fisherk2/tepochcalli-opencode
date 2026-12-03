@@ -58,14 +58,14 @@ fn headless_out_of_range_select_is_a_typed_error() {
 }
 
 #[test]
-fn for_install_answers_the_d7_1_row_indices_from_main() {
-    // L3-4: el constructor ya no hardcodea el 4/0 — main pasa índices
-    // EMBEDDER_PATHS. skip-model ⇒ fila "configure later" (4).
-    let ui = HeadlessUi::for_install(4, 0, true);
+fn for_install_answers_the_v10_row_indices_from_main() {
+    // L3-4: el constructor no hardcodea índices — main pasa la fila real de
+    // `embedder_rows`. skip-model ⇒ la fila «Configurar después» (2 sin GPU).
+    let ui = HeadlessUi::for_install(2, 0, true);
     assert_eq!(
-        ui.select("embedder?", &["m", "b", "h", "a", "later"], 0)
+        ui.select("embedder?", &["cpu", "api", "later", "cancel"], 0)
             .unwrap(),
-        4
+        2
     );
     // El param vault era muerto: `--vault`/cwd resuelven el directorio,
     // así que la cola de `input` no se gasta en preguntarlo.
@@ -73,14 +73,19 @@ fn for_install_answers_the_d7_1_row_indices_from_main() {
         ui.input("vault?", None).unwrap_err(),
         WizardError::UserAborted
     );
-
-    // Sin skip-model: la respuesta headless es la fila 0 (`PresetDefault`);
-    // el TUI no preselecciona (ADR-020).
-    let ui = HeadlessUi::for_install(4, 0, false);
+    // Sin skip-model la respuesta es la fila 0 (`LocalCpu`) y no hay segundo
+    // prompt de device: la fila de V-10 ya lo decide (H9/ADR-015).
+    let ui = HeadlessUi::for_install(2, 0, false);
     assert_eq!(
-        ui.select("embedder?", &["m", "b", "h", "a", "later"], 0)
+        ui.select("embedder?", &["cpu", "api", "later", "cancel"], 0)
             .unwrap(),
         0
+    );
+    assert_eq!(
+        ui.select("Dispositivo de inferencia", &["cpu"], 0)
+            .unwrap_err(),
+        WizardError::UserAborted,
+        "el device no se vuelve a preguntar"
     );
 }
 

@@ -102,7 +102,9 @@ impl Ui for CountingUi {
     }
 
     fn input(&self, _prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {
-        Err(WizardError::UserAborted)
+        // V-11: el id tecleado. El catálogo no existe, así que el camino local
+        // empieza por esta respuesta.
+        Ok(MODEL.to_string())
     }
 
     fn input_secret(&self, _prompt: &str) -> Result<String, WizardError> {
@@ -143,6 +145,11 @@ impl Ui for CountingUi {
     }
 }
 
+/// Id y SHA que el doble teclea y sirve (el snapshot del gate se materializa
+/// en `<models>/<id>@<sha>`).
+const MODEL: &str = "paraphrase-multilingual-MiniLM-L12-v2";
+const SHA: &str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
+
 /// Doble del gate: entrega el veredicto de plazo vencido con el stderr vivo
 /// que el adapter real pierde al matar al hijo (fix05 causa 1).
 struct TimeoutGate;
@@ -174,12 +181,13 @@ impl CommandRunner for TimeoutGate {
     }
 }
 
-/// Sin HF: la estimación de la ruta 3 no debe llegar a la red.
-struct NoHf;
+/// API de HF con la revisión pineable del `MODEL` tecleado: sin SHA-40 no hay
+/// pick local (ADR-020 §4.5), así que el doble sirve la metadata sin red.
+struct HfMeta;
 
-impl HttpClient for NoHf {
+impl HttpClient for HfMeta {
     fn get(&self, _url: &str) -> Result<Vec<u8>, WizardError> {
-        Err(WizardError::NetDownload)
+        Ok(format!(r#"{{"sha":"{SHA}","tags":["sentence-transformers"]}}"#).into_bytes())
     }
 
     fn download(
@@ -223,7 +231,7 @@ fn int_failure_frame_contract_timeout_emite_un_solo_frame_con_la_causa_real() {
         ui: &ui,
         host: &SysHostProbe,
         proc: &TimeoutGate,
-        http: &NoHf,
+        http: &HfMeta,
         cancel: CancelToken::new(),
         non_interactive: false,
     };
@@ -267,7 +275,7 @@ fn int_failure_frame_contract_cancelacion_emite_un_solo_frame_de_aborto() {
         ui: &ui,
         host: &SysHostProbe,
         proc: &TimeoutGate,
-        http: &NoHf,
+        http: &HfMeta,
         cancel: CancelToken::new(),
         non_interactive: false,
     };
@@ -405,6 +413,74 @@ fn int_failure_frame_contract_esc_en_f7_muestra_frame_y_revierte() {
     );
 }
 
+/// Doble del gate que rechaza con `ok:false`: el caller degrada a salida 5
+/// (compensación + `provider = "none"`), nunca propaga el código del gate.
+struct FailedGate;
+
+impl CommandRunner for FailedGate {
+    fn run(
+        &self,
+        _program: &str,
+        _args: &[&str],
+        _cwd: &Path,
+        _env: &[(&str, &str)],
+    ) -> Result<CommandOutput, WizardError> {
+        panic!("el gate usa el plazo del port");
+    }
+
+    fn run_with_timeout(
+        &self,
+        _program: &str,
+        args: &[&str],
+        _cwd: &Path,
+        _env: &[(&str, &str)],
+        _timeout: Duration,
+    ) -> Result<CommandOutput, WizardError> {
+        let stdout = if args.contains(&PROBE_SUBCOMMAND) {
+            "{\"ok\":true,\"custom_code\":false,\"py_files\":[],\"repo\":\"acme/embed\",\"revision\":\"1111111111111111111111111111111111111111\"}"
+        } else {
+            "{\"ok\":false,\"error_code\":\"E_MODEL_LOAD_FAILED\",\"detail\":\"cuda error\"}"
+        };
+        Ok(CommandOutput {
+            status: 0,
+            stdout: stdout.to_string(),
+            stderr: String::new(),
+        })
+    }
+}
+
+/// T18 (D69/2) en la capa donde el doble de HTTP sí sirve el SHA-40: un gate
+/// `ok:false` en F6 degrada a salida 5 (compensación + `provider = "none"`) y
+/// deja la causa real capturada para el panel/log del caller.
+#[test]
+fn int_failure_frame_contract_gate_rechazado_degrada_a_salida_5() {
+    let dir = tempfile::tempdir().expect("vault fixture");
+    fake_venv(dir.path());
+    let ui = CountingUi::normal();
+    let vault = VaultPath::new(dir.path().to_str().expect("utf8 tmp")).expect("vault path");
+    let deps = Phase6Deps {
+        ui: &ui,
+        host: &SysHostProbe,
+        proc: &FailedGate,
+        http: &HfMeta,
+        cancel: CancelToken::new(),
+        non_interactive: false,
+    };
+    let mut cause = None;
+    let picked =
+        install::run_f6_or_degraded(&deps, &vault, false, &ui, &mut Vec::new(), &mut cause)
+            .expect("un gate rechazado degrada: exit 0 con provider none");
+
+    assert_eq!(picked.provider, "none", "salida 5 exacta");
+    let body = std::fs::read_to_string(dir.path().join(".tepochcalli").join("tepochcalli.toml"))
+        .expect("degraded config");
+    assert!(body.contains("provider = \"none\""), "got:\n{body}");
+    assert!(
+        cause.is_some(),
+        "la causa real del gate se captura para el panel/log"
+    );
+}
+
 /// Doble del gate que termina bien: el snapshot que el flow habría materializado
 /// ya está en disco, así que no hay descarga HF real ni red.
 struct OkGate;
@@ -445,9 +521,6 @@ impl CommandRunner for OkGate {
 
 #[test]
 fn int_failure_frame_contract_gate_con_doble_termina_en_provider_local_sin_incomplete() {
-    const MODEL: &str = "paraphrase-multilingual-MiniLM-L12-v2";
-    const SHA: &str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
-
     let dir = tempfile::tempdir().expect("vault fixture");
     fake_venv(dir.path());
     let snapshot = dir
@@ -463,7 +536,7 @@ fn int_failure_frame_contract_gate_con_doble_termina_en_provider_local_sin_incom
         ui: &ui,
         host: &SysHostProbe,
         proc: &OkGate,
-        http: &NoHf,
+        http: &HfMeta,
         cancel: CancelToken::new(),
         non_interactive: false,
     };
