@@ -10,8 +10,10 @@
 //!
 //! The last test is a REAL loopback (not a fake): it symlinks the repo dev
 //! venv into a `tempfile` vault and runs the unmodified `run_phase8`
-//! through `StdCommandRunner`, first bare (healthy `ok`, `rows: 0`) and
-//! then with `provider = "none"` (`degraded` + `E_NO_EMBEDDER`). Unix-only
+//! through `StdCommandRunner` over the three `rag_status` states of the
+//! current contract (ADR-020 C5.5): bare vault ⇒ `degraded` (`E_NO_EMBEDDER`,
+//! no model is invented), a declared local embedder ⇒ `ok` (`rows: 0`), and
+//! `provider = "none"` ⇒ `degraded`. Unix-only
 //! and skipped without the repo venv — loudly, naming `just python-sync`:
 //! a full `uv sync` per cargo run would be the T14/T18 matrix job, not a
 //! unit gate. The probe↔`server.py` seam is guarded statically instead by
@@ -591,9 +593,10 @@ fn f8_missing_opencode_json_is_created_and_compensated() {
 }
 
 /// REAL loopback (unix + repo dev venv only): the unmodified `run_phase8`
-/// spawns the vault venv python and validates both spec states for real —
-/// bare vault ⇒ `ok` (`rows: 0`), then `provider = "none"` ⇒ `degraded` +
-/// `E_NO_EMBEDDER`, with the merge idempotent across the rerun.
+/// spawns the vault venv python and validates the spec states for real —
+/// bare vault ⇒ `degraded` + `E_NO_EMBEDDER` (C5.5/ADR-020: sin modelo no se
+/// inventa ninguno), then a declared local embedder ⇒ `ok` (`rows: 0`), then
+/// `provider = "none"` ⇒ `degraded`, with the merge idempotent across reruns.
 #[cfg(unix)]
 #[test]
 fn f8_real_venv_loopback_ok_then_degraded() {
@@ -647,18 +650,36 @@ fn f8_real_venv_loopback_ok_then_degraded() {
     // El probe interno de `run_phase8` (`flow_cli::PROBE_TIMEOUT`) es 120 s,
     // menor que este warm-up; el riesgo real de tiempo es el envelope de 10
     // min del CI, que no se toca aquí.
+    std::fs::create_dir_all(runtime.join("config")).expect("config dir");
+    let config_path = runtime.join("config/tepochcalli.toml");
+
+    // Regresión C5.5/ADR-020: sin toml el default es `provider = "none"`, así
+    // que un vault desnudo ES `degraded` — antes se daba por hecho `ok`.
+    let bare =
+        run_phase8(&proc, vault.path(), None).expect("real bare-vault loopback must succeed");
+    assert_eq!(
+        bare.health,
+        RagHealth::Degraded,
+        "ADR-020: sin modelo configurado, E_NO_EMBEDDER"
+    );
+    assert!(bare.changed);
+
+    // Estado `ok`: config realista de post-install con un embedder local y su
+    // SHA de 40 hex (el loader no inventa modelo ni revisión).
+    std::fs::write(
+        &config_path,
+        "[embedding]\nprovider = \"local\"\n\
+         model = \"sentence-transformers/all-MiniLM-L6-v2\"\n\
+         revision = \"0123456789abcdef0123456789abcdef01234567\"\n",
+    )
+    .expect("local embedder config");
     let first = run_phase8(&proc, vault.path(), None).expect("real ok loopback must succeed");
     assert_eq!(first.health, RagHealth::Ok);
-    assert!(first.changed);
+    assert!(!first.changed, "merge is idempotent across the rerun");
     let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged");
     assert_eq!(occurrences(&merged, MANAGED_RAG), 1);
 
-    std::fs::create_dir_all(runtime.join("config")).expect("config dir");
-    std::fs::write(
-        runtime.join("config/tepochcalli.toml"),
-        "[embedding]\nprovider = \"none\"\n",
-    )
-    .expect("none config");
+    std::fs::write(&config_path, "[embedding]\nprovider = \"none\"\n").expect("none config");
     let second =
         run_phase8(&proc, vault.path(), None).expect("real degraded loopback must succeed");
     assert_eq!(second.health, RagHealth::Degraded);
