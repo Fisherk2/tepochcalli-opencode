@@ -55,7 +55,6 @@ def test_defaults_when_no_config_file(tmp_path: Path, caplog: pytest.LogCaptureF
     assert cfg.embedding.provider == "none"
     assert cfg.embedding.model == ""
     assert cfg.embedding.revision == ""
-    assert flow_config.DEFAULT_EMBEDDING_DIMS == 384  # ADR-006; no es clave TOML
     assert cfg.embedding.device == "cpu"  # E1 (D11)
     assert cfg.embedding.api_key_env == "TEPOCHCALLI_EMBED_API_KEY"
     assert cfg.chunking.max_chunk_size == 1536  # BYTES, no chars (F4/D11)
@@ -185,6 +184,8 @@ def test_removed_model_default_symbols_are_not_imported_from_config() -> None:
     """C5.5: ni el id MiniLM ni su SHA siguen vivos como símbolos del loader."""
     assert not hasattr(flow_config, "DEFAULT_EMBEDDING_MODEL")
     assert not hasattr(flow_config, "MODEL_REVISION")
+    # ADR-020: las dims dependen del modelo elegido; no hay 384 de fábrica.
+    assert not hasattr(flow_config, "DEFAULT_EMBEDDING_DIMS")
 
 
 def test_unknown_key_warns_and_is_ignored(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

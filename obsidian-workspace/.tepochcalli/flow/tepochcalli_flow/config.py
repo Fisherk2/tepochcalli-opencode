@@ -50,7 +50,6 @@ type EmbeddingProvider = Literal["local", "litellm", "none"]
 DEFAULT_EMBEDDING_PROVIDER: Final[EmbeddingProvider] = "none"
 """Proveedor por defecto; `none` = instalación degradada (D15/T6)."""
 
-DEFAULT_EMBEDDING_DIMS: Final = 384
 DEFAULT_EMBEDDING_DEVICE: Final = "cpu"
 DEFAULT_API_KEY_ENV: Final = "TEPOCHCALLI_EMBED_API_KEY"
 DEFAULT_MAX_CHUNK_SIZE: Final = 1536

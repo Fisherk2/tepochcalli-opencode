@@ -348,7 +348,8 @@ def test_model_matches_configured_embedder_and_vector_dimension_is_384_m2(
     for row in indexed_run.rows:
         assert row["model"] == citation.model_id(config) == SAMPLE_MODEL
         embedding = row["embedding"]
-        assert len(embedding) == flow_config.DEFAULT_EMBEDDING_DIMS == 384
+        # 384 = dims reales de SAMPLE_MODEL (no hay dims de fábrica, ADR-020).
+        assert len(embedding) == 384
     assert indexed_run.rows[0]["indexed_at"] is not None
     indexed_at = indexed_run.rows[0]["indexed_at"]
     assert isinstance(indexed_at, str)
