@@ -1,6 +1,6 @@
 # Spec: Permisos de los 5 agentes del payload (OpenCode V2)
 
-* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): bloques inline + global 313 reglas; D-P4-2 SUPERSEDED — ver §Enmienda 2026-11-11 al final) · **Enmendada 2026-11-12** (alineación con el bloque global — ver §Enmienda 2026-11-12) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `deny` sobre `.tepochcalli/tepochcalli.toml`** (ADR-021/TD-75, aplicación en S7) · **Enmienda 2026-12-02 (Accepted) — `deny` vigente** (§Enmienda 2026-12-02)
+* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): bloques inline + global 313 reglas; D-P4-2 SUPERSEDED — ver §Enmienda 2026-11-11 al final) · **Enmendada 2026-11-12** (alineación con el bloque global — ver §Enmienda 2026-11-12) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `deny` sobre `.tepochcalli/tepochcalli.toml`** (ADR-021/TD-75, aplicación en S7) · **Enmienda 2026-12-02 (Accepted) — `deny` vigente** (§Enmienda 2026-12-02) · **Enmienda 2026-12-03 (orden del dueño) — espejo `shell` del TOML** (§Enmienda 2026-12-03)
 * **Fase:** Phase 4 (diseño) — especificación hermana de [specs/spec-payload-vault.md](spec-payload-vault.md) (D-P4-4/D-P4-11); Phase 5 ejecuta literal
 * **Date:** 2026-11-04
 * **Author:** Arquitecto (calpulli T4, Phase 4)
@@ -438,7 +438,8 @@ ellas `read`, y **0** reglas en los 5 `.opencode/agents/*.md` que nombren `.tepo
 | Posición | tras `read * allow` (1506) y junto a `*.env`/`*.env.*` (1512/1517); la excepción `.example` **después** del `deny` — last-match-wins decide, no la intención |
 | Anclaje exacto | ruta literal del fichero, sin globs de extensión: `*.toml` cazaría `pyproject.toml` y `.tepochcalli/tepochcalli.toml.example` (plantilla trackeada que **viaja en la rueda**) |
 | Cobertura del backup | el backup de Remove vive dentro del vault como `.tepochcalli-backup-<stamp>/` (`maintenance.rs:61`) y contiene la config con la clave: sin la segunda regla, el `deny` se evade con `read .tepochcalli-backup-*/…` |
-| Recuento | 313 reglas globales (medido `grep -c '"action"' obsidian-workspace/opencode.json` = 313) pasan a **316**; el freeze del blueprint y el listado de 313 quedan documentados en [spec-payload-vault](spec-payload-vault.md) y §Enmienda 2026-11-12 |
+| Espejo `shell` (2026-12-03) | 5 reglas nuevas tras `* ./.env.example allow` y antes de `* .npmrc`: `* .tepochcalli/tepochcalli.toml` deny, `* ./.tepochcalli/tepochcalli.toml` deny, `* .tepochcalli-backup-*/**/tepochcalli.toml` deny, `* .tepochcalli/tepochcalli.toml.example` allow, `* ./.tepochcalli/tepochcalli.toml.example` allow; los allow van detrás de los deny para que last-match-wins deje legible la plantilla trackeada |
+| Recuento | 313 reglas globales (medido `grep -c '"action"' obsidian-workspace/opencode.json` = 313) pasan a **316** con las 3 reglas `read` de S7 y a **321** con las 5 reglas `shell` ordenadas el 2026-12-03; el freeze del blueprint y el listado de 313 quedan documentados en [spec-payload-vault](spec-payload-vault.md) y §Enmienda 2026-11-12 |
 | Test | `tests/unit/test_payload_permissions.py:51,206-208`: `GAP_READ_PATH` cambia a `.tepochcalli/tepochcalli.toml` y `test_tepochcalli_config_is_a_declared_gap` (aserto `allow`) pasa a aserto `deny` + un probe del `.example` que aserte `allow` y otro del backup que aserte `deny` |
 
 ### Criterios de aceptación medibles (S7)
@@ -473,3 +474,14 @@ ellas `read`, y **0** reglas en los 5 `.opencode/agents/*.md` que nombren `.tepo
   llevando `api_key` en claro con `600` y sigue siendo ilegible para los 5 agentes.
 * Config vieja: **sin aviso**, sin migración ni `tepochcalli config --migrate` (ADR-021
   §Preguntas abiertas); la ruta vieja no recibe ninguna regla nueva.
+
+## Enmienda 2026-12-03 — espejo `shell` del TOML (orden del dueño)
+
+**Orden del dueño 2026-12-03:** extender las 3 reglas `read` de la §Enmienda 2026-12-01 a la
+superficie `shell`, porque un agente puede eludir el `deny` de lectura con `cat` u otros comandos de
+terminal. Se insertan 5 reglas en el bloque global de `obsidian-workspace/opencode.json` detrás de
+`* ./.env.example allow` y antes de `* .npmrc` (mismo patrón que el bloque `.env`): deny de la ruta,
+deny de `./`, deny del backup `.tepochcalli-backup-*`, y los dos allow del `.example` trackeado al
+final para que last-match-wins lo mantenga legible. Total: **321** reglas globales; sin cambios en
+los bloques inline, en el bloque MCP ni en los probes existentes. Cobertura:
+`tests/unit/test_payload_permissions.py::test_tepochcalli_config_is_denied_via_shell` (5 agentes).

@@ -120,7 +120,7 @@ def _agent_path(name: str) -> Path:
 
 @lru_cache(maxsize=1)
 def _global_rules() -> tuple[dict[str, str], ...]:
-    """Array `permissions` global de `opencode.json` (316 reglas)."""
+    """Array `permissions` global de `opencode.json` (321 reglas)."""
     doc = json.loads(GLOBAL_JSON.read_text(encoding="utf-8"))
     assert isinstance(doc, dict), "opencode.json no es un objeto"
     rules = doc["permissions"]
@@ -171,8 +171,8 @@ def _candidate(rule: dict[str, str]) -> str:
 
 
 def test_global_block_holds_the_secret_policy() -> None:
-    """Hecho medido: 316 globales (las 3 reglas nuevas de la config) y 0 reglas `read` inline."""
-    assert len(_global_rules()) == 316
+    """321 globales (3 `read` de la config + 5 `shell` del toml) y 0 reglas `read` inline."""
+    assert len(_global_rules()) == 321
     for agent in PRIMARY_AGENTS:
         assert not [rule for rule in _inline_rules(agent) if rule["action"] == "read"], (
             f"{agent}: el bloque inline ya no declara `read`; la política vive en el global"
@@ -212,6 +212,17 @@ def test_tepochcalli_config_is_denied(agent: str) -> None:
     assert _decide(rules, "read", CONFIG_READ_PATH) == "deny"
     assert _decide(rules, "read", BACKUP_READ_PATH) == "deny"
     assert _decide(rules, "read", CONFIG_EXAMPLE_READ_PATH) == "allow"
+
+
+@pytest.mark.parametrize("agent", PRIMARY_AGENTS)
+def test_tepochcalli_config_is_denied_via_shell(agent: str) -> None:
+    """Orden del dueño 2026-12-03: espejo shell de las 3 reglas `read` (ADR-021)."""
+    rules = _effective_rules(agent)
+    assert _decide(rules, "shell", f"cat {CONFIG_READ_PATH}") == "deny"
+    assert _decide(rules, "shell", f"cat ./{CONFIG_READ_PATH}") == "deny"
+    assert _decide(rules, "shell", f"cat {BACKUP_READ_PATH}") == "deny"
+    assert _decide(rules, "shell", f"cat {CONFIG_EXAMPLE_READ_PATH}") == "allow"
+    assert _decide(rules, "shell", f"cat ./{CONFIG_EXAMPLE_READ_PATH}") == "allow"
 
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)

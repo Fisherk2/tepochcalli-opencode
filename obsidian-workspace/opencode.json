@@ -749,6 +749,31 @@
   },
   {
     "action": "shell",
+    "resource": "* .tepochcalli/tepochcalli.toml",
+    "effect": "deny"
+  },
+  {
+    "action": "shell",
+    "resource": "* ./.tepochcalli/tepochcalli.toml",
+    "effect": "deny"
+  },
+  {
+    "action": "shell",
+    "resource": "* .tepochcalli-backup-*/**/tepochcalli.toml",
+    "effect": "deny"
+  },
+  {
+    "action": "shell",
+    "resource": "* .tepochcalli/tepochcalli.toml.example",
+    "effect": "allow"
+  },
+  {
+    "action": "shell",
+    "resource": "* ./.tepochcalli/tepochcalli.toml.example",
+    "effect": "allow"
+  },
+  {
+    "action": "shell",
     "resource": "* .npmrc",
     "effect": "deny"
   },
