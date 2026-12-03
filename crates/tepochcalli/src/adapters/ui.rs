@@ -62,11 +62,6 @@ impl Ui for TtyUi {
         self.line_menu(view)
     }
 
-    fn run_cancellable(&self, title: &str, cancel: &CancelToken, work: &mut dyn FnMut()) {
-        let _ = (title, cancel);
-        work();
-    }
-
     fn run_stages(
         &self,
         spec: &ProgressSpec,

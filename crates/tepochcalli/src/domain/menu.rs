@@ -1,9 +1,12 @@
 //! H5 menu as a pure state machine: which button is enabled and why.
 //!
-//! The matrix is pinned by specs/spec-installer-wizard.md §TUI full-screen.
+//! The matrix is pinned by `specs/spec-installer-wizard.md` §Enmienda
+//! 2026-12-01 — wizard CLI de consola.
 //! No I/O here: T8 renders this contract, T9 wires each action to its
 //! use-case. `Exit` is enabled in every state — H10 is "leave touching
 //! nothing", never a blocked action.
+
+use crate::{UNINSTALL_SCOPES, UPDATE_SCOPES};
 
 use super::{version, WizardError};
 
@@ -37,6 +40,39 @@ impl MenuAction {
             MenuAction::ChangeEmbedder => "🟣",
             MenuAction::Desinstall => "🔴",
             MenuAction::Exit => "🟠",
+        }
+    }
+
+    /// V-05: nombre de la acción en la pregunta «¿Deseas …?». La copia la
+    /// congela ADR-019: moverla aquí no cambia un carácter.
+    #[must_use]
+    pub fn verb_phrase(self) -> &'static str {
+        match self {
+            MenuAction::Install => "instalar Tepochcalli",
+            MenuAction::Update => "actualizar Tepochcalli",
+            MenuAction::ChangeEmbedder => "cambiar el embedder",
+            MenuAction::Desinstall => "desinstalar Tepochcalli",
+            MenuAction::Exit => "salir",
+        }
+    }
+
+    /// V-05: resumen y rutas que la acción tocará (copia congelada por
+    /// ADR-019, movida byte a byte desde `cli/home.rs`).
+    #[must_use]
+    pub fn summary_scopes(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            MenuAction::Install => ("Instalar el payload y el runtime", &UPDATE_SCOPES),
+            MenuAction::Update => ("Reemplazar el payload y el runtime", &UPDATE_SCOPES),
+            MenuAction::ChangeEmbedder => (
+                "Reescribir el embedder y reconstruir el índice",
+                &[
+                    ".tepochcalli/tepochcalli.toml",
+                    ".tepochcalli/models/",
+                    ".tepochcalli/db/",
+                ],
+            ),
+            MenuAction::Desinstall => ("Eliminar el harness y el runtime", &UNINSTALL_SCOPES),
+            MenuAction::Exit => ("Salir sin cambios", &[]),
         }
     }
 }
@@ -203,5 +239,46 @@ mod tests {
         assert_eq!(MenuAction::ChangeEmbedder.icon(), "🟣");
         assert_eq!(MenuAction::Desinstall.icon(), "🔴");
         assert_eq!(MenuAction::Exit.icon(), "🟠");
+    }
+
+    /// ADR-019 congela la copia de V-05: el `Move Method` no puede cambiar
+    /// ni una palabra del resumen ni del verbo.
+    #[test]
+    fn v05_copy_matches_the_frozen_contract() {
+        for (action, verb, summary) in [
+            (
+                MenuAction::Install,
+                "instalar Tepochcalli",
+                "Instalar el payload y el runtime",
+            ),
+            (
+                MenuAction::Update,
+                "actualizar Tepochcalli",
+                "Reemplazar el payload y el runtime",
+            ),
+            (
+                MenuAction::ChangeEmbedder,
+                "cambiar el embedder",
+                "Reescribir el embedder y reconstruir el índice",
+            ),
+            (
+                MenuAction::Desinstall,
+                "desinstalar Tepochcalli",
+                "Eliminar el harness y el runtime",
+            ),
+            (MenuAction::Exit, "salir", "Salir sin cambios"),
+        ] {
+            assert_eq!(action.verb_phrase(), verb, "{action:?} verb");
+            assert_eq!(action.summary_scopes().0, summary, "{action:?} summary");
+        }
+        assert_eq!(
+            MenuAction::ChangeEmbedder.summary_scopes().1,
+            &[
+                ".tepochcalli/tepochcalli.toml",
+                ".tepochcalli/models/",
+                ".tepochcalli/db/",
+            ],
+            "las rutas del swap están congeladas"
+        );
     }
 }

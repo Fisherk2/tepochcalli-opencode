@@ -13,7 +13,6 @@ use tepochcalli::adapters::{HeadlessUi, TtyUi};
 use tepochcalli::application::choose_action;
 use tepochcalli::domain::{CancelToken, MenuAction, WizardError};
 use tepochcalli::ports::Ui;
-use tepochcalli::{UNINSTALL_SCOPES, UPDATE_SCOPES};
 
 use super::commands::{
     resolve_vault_or_report, run_config_embedder, run_uninstall_cmd, run_update_cmd,
@@ -126,7 +125,7 @@ pub(crate) fn run_home_cmd(
         // `--non-interactive` no hay prompt nuevo: manda la flag de siempre.
         if !non_interactive {
             ui.panel("V-05 — Confirmación", &v05_summary(action, path));
-            match tty.confirm_action(&format!("¿Deseas {}?", v05_action_name(action))) {
+            match tty.confirm_action(&format!("¿Deseas {}?", action.verb_phrase())) {
                 Ok(true) if !prompt.is_cancelled() => {}
                 Ok(false) => continue, // «No» vuelve al menú sin tocar nada.
                 // Err (Ctrl+C) o una señal justo al responder: no despachar.
@@ -151,20 +150,7 @@ pub(crate) fn run_home_cmd(
 
 /// V-05: resumen y lista de rutas afectadas antes de pedir consentimiento.
 fn v05_summary(action: MenuAction, vault: &Path) -> String {
-    let (summary, scopes): (&str, &[&str]) = match action {
-        MenuAction::Install => ("Instalar el payload y el runtime", &UPDATE_SCOPES),
-        MenuAction::Update => ("Reemplazar el payload y el runtime", &UPDATE_SCOPES),
-        MenuAction::ChangeEmbedder => (
-            "Reescribir el embedder y reconstruir el índice",
-            &[
-                ".tepochcalli/tepochcalli.toml",
-                ".tepochcalli/models/",
-                ".tepochcalli/db/",
-            ],
-        ),
-        MenuAction::Desinstall => ("Eliminar el harness y el runtime", &UNINSTALL_SCOPES),
-        MenuAction::Exit => ("Salir sin cambios", &[]),
-    };
+    let (summary, scopes) = action.summary_scopes();
     let files: String = scopes
         .iter()
         .map(|scope| format!("  - {scope}\n"))
@@ -174,17 +160,6 @@ fn v05_summary(action: MenuAction, vault: &Path) -> String {
          ⚠️ Realiza backup de tu vault en caso de corrupción de ficheros\nVault: {}",
         vault.display()
     )
-}
-
-/// V-05: nombre de la acción en la pregunta «¿Deseas …?».
-fn v05_action_name(action: MenuAction) -> &'static str {
-    match action {
-        MenuAction::Install => "instalar Tepochcalli",
-        MenuAction::Update => "actualizar Tepochcalli",
-        MenuAction::ChangeEmbedder => "cambiar el embedder",
-        MenuAction::Desinstall => "desinstalar Tepochcalli",
-        MenuAction::Exit => "salir",
-    }
 }
 
 /// H11/V-17: imprime la despedida siempre salvo `Exit` (H10) y termina sin

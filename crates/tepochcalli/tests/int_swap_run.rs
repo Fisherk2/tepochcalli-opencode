@@ -51,6 +51,12 @@ fn swap_success_runs_six_steps_in_order_and_purges_old_model() {
     );
     // El estado actual muestra modelo, dims y tamaño; la advertencia nombra
     // el re-index completo y exige --confirm con tiempo estimado.
+    // D8.1: el camino local corrió el gate, así que la cifra ES medida.
+    let success_body = &bodies(&ui)[pos("Swap completo")];
+    assert!(
+        success_body.contains("medido"),
+        "el cierre del camino local declara las cifras como medidas: {success_body}"
+    );
     let bodies = bodies(&ui).join("\n");
     assert!(
         bodies.contains(OLD_MODEL),

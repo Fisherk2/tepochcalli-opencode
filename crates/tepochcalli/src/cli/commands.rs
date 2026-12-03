@@ -97,8 +97,8 @@ pub(crate) fn run_config_embedder(
         return WizardError::UserAborted.exit_code();
     }
     let ui: Box<dyn Ui> = if non_interactive {
-        // Non-interactive answers: first catalog path (row 0; ADR-020: the TUI
-        // preselects no row) más la fila del dispositivo (`0` = cpu, H9); no
+        // Non-interactive answers: first catalog path (row 0; ADR-020 §sin
+        // preselección) más la fila del dispositivo (`0` = cpu, H9); no
         // scripted vault (must come from `--vault`, never a guess).
         Box::new(HeadlessUi::new(
             vec![0, 0].into(),

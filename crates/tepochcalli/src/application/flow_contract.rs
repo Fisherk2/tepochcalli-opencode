@@ -225,7 +225,7 @@ fn spawn_refresh_impl(
 /// (`ModelLoadFailed`, con su causa real en [`take_gate_cause`]); un gate roto
 /// o ilegible es `PhaseFailed`; un campo ausente no se inventa (`Internal`).
 pub fn parse_gate(body: &str) -> Result<GateOk, WizardError> {
-    gate_verdict(body)?;
+    verdict(body, WizardError::ModelLoadFailed, "error_code")?;
     Ok(GateOk {
         model: json_string(body, "model").ok_or(WizardError::Internal)?,
         dims: json_u32(body, "dims").ok_or(WizardError::Internal)?,
@@ -233,22 +233,23 @@ pub fn parse_gate(body: &str) -> Result<GateOk, WizardError> {
     })
 }
 
-/// `ok:true` ⇒ sigue el parser del caller; `ok:false` ⇒ fallo de carga, con
-/// `error_code`/`detail` guardados en el portador; sin `ok` ⇒ fase rota.
-fn gate_verdict(body: &str) -> Result<(), WizardError> {
+/// Veredicto común de `ok` (T18): `Some(true)` limpia el portador y cede el
+/// turno al parser; `Some(false)` guarda la causa con `err` y la clave de
+/// código que usa cada shape (`error_code` en el gate, `error` en el probe);
+/// sin `ok` la fase está rota.
+fn verdict(body: &str, err: WizardError, code_key: &str) -> Result<(), WizardError> {
     match json_bool(body, "ok") {
         Some(true) => {
             stash_gate_cause(None);
             Ok(())
         }
         Some(false) => {
-            let error = WizardError::ModelLoadFailed;
             stash_gate_cause(Some(GateCause {
-                error,
-                error_code: json_string(body, "error_code"),
+                error: err,
+                error_code: json_string(body, code_key),
                 detail: json_string(body, "detail"),
             }));
-            Err(error)
+            Err(err)
         }
         None => {
             stash_gate_cause(None);
@@ -263,29 +264,13 @@ fn gate_verdict(body: &str) -> Result<(), WizardError> {
 /// `Internal` — nunca un default inventado (`custom_code: false` por omisión
 /// sería una concesión silenciosa, ADR-020 §4.4).
 pub fn parse_probe(body: &str) -> Result<ProbeOk, WizardError> {
-    match json_bool(body, "ok") {
-        Some(true) => {
-            stash_gate_cause(None);
-            Ok(ProbeOk {
-                custom_code: json_bool(body, "custom_code").ok_or(WizardError::Internal)?,
-                py_files: json_string_array(body, "py_files").ok_or(WizardError::Internal)?,
-                repo: non_empty_string(body, "repo").ok_or(WizardError::Internal)?,
-                revision: non_empty_string(body, "revision").ok_or(WizardError::Internal)?,
-            })
-        }
-        Some(false) => {
-            stash_gate_cause(Some(GateCause {
-                error: WizardError::ModelInvalid,
-                error_code: json_string(body, "error"),
-                detail: json_string(body, "detail"),
-            }));
-            Err(WizardError::ModelInvalid)
-        }
-        None => {
-            stash_gate_cause(None);
-            Err(WizardError::PhaseFailed)
-        }
-    }
+    verdict(body, WizardError::ModelInvalid, "error")?;
+    Ok(ProbeOk {
+        custom_code: json_bool(body, "custom_code").ok_or(WizardError::Internal)?,
+        py_files: json_string_array(body, "py_files").ok_or(WizardError::Internal)?,
+        repo: non_empty_string(body, "repo").ok_or(WizardError::Internal)?,
+        revision: non_empty_string(body, "revision").ok_or(WizardError::Internal)?,
+    })
 }
 
 fn non_empty_string(body: &str, key: &str) -> Option<String> {

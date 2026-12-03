@@ -53,7 +53,7 @@ pub(crate) fn report_maintenance_failure(
         ui,
         &title,
         body,
-        &inputs.secrets,
+        &inputs.masked(),
         &inputs.log,
         err.exit_code(),
     )
@@ -70,13 +70,16 @@ pub(crate) fn report(
     ui: &dyn Ui,
     title: &str,
     body: String,
-    secrets: &[String],
+    secrets: &[&str],
     log_path: &Path,
     code: u8,
 ) -> u8 {
-    let masked: Vec<&str> = secrets.iter().map(String::as_str).collect();
-    write_failure_log(log_path, &redact(&format!("{title}\n{body}"), &masked));
-    ui.panel(title, &redact(&body, &masked));
+    // Una sola pasada de redacción: el cuerpo redactado alimenta el log (con
+    // el título delante) y el panel. `redact` es idempotente y el título es
+    // texto fijo sin secretos, así los bytes del log no cambian.
+    let body = redact(&body, secrets);
+    write_failure_log(log_path, &format!("{title}\n{body}"));
+    ui.panel(title, &body);
     code
 }
 
@@ -92,14 +95,7 @@ pub(crate) fn report_failure(
     let masked = inputs.masked();
     let title = failure_title(phase);
     let body = failure_body(context, phase, err, &inputs.log, &masked);
-    report(
-        ui,
-        &title,
-        body,
-        &inputs.secrets,
-        &inputs.log,
-        err.exit_code(),
-    )
+    report(ui, &title, body, &masked, &inputs.log, err.exit_code())
 }
 
 /// Usage-failure exit (#10b, P0-2): mismo esqueleto compartido que
@@ -135,14 +131,7 @@ pub(crate) fn report_usage_failure(
         &inputs.log,
         &masked,
     );
-    report(
-        ui,
-        &title,
-        body,
-        &inputs.secrets,
-        &inputs.log,
-        err.exit_code(),
-    )
+    report(ui, &title, body, &masked, &inputs.log, err.exit_code())
 }
 
 /// Cancelación genuina (Esc / Ctrl-C en interactivo): nadie falló, así que el

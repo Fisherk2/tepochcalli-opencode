@@ -144,11 +144,16 @@ fn install_ui(non_interactive: bool, skip_model: bool) -> Box<dyn Ui> {
     if non_interactive {
         // Índices reales de EMBEDDER_PATHS (D7.1, L3-4): el acoplamiento del
         // constructor hardcodeado muere — reordenar el menú se rompe aquí.
-        let skip_row = {
-            let last = EMBEDDER_PATHS.len() - 1;
-            match EMBEDDER_PATHS[last] {
-                EmbedderChoice::ConfigureLater => last,
-                _ => 0, // no atingible: D7.1 fija la fila 4 al final
+        let skip_row = match EMBEDDER_PATHS
+            .iter()
+            .position(|choice| *choice == EmbedderChoice::ConfigureLater)
+        {
+            Some(row) => row,
+            None => {
+                // D7.1 exige la fila «Configurar después»; sin ella
+                // `--skip-model` caería en una descarga de ~470 MB.
+                debug_assert!(false, "D7.1: EMBEDDER_PATHS debe conservar ConfigureLater");
+                0
             }
         };
         let default_row = 0; // EMBEDDER_PATHS[0] == PresetDefault (D7.1)

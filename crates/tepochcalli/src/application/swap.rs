@@ -119,12 +119,12 @@ struct CurrentState {
 
 impl CurrentState {
     fn describe(&self) -> String {
-        let (state, mode): (String, String) = match self.provider {
-            Some(Provider::Local) => ("ok".to_string(), "local".to_string()),
+        let (state, mode): (&'static str, &'static str) = match self.provider {
+            Some(Provider::Local) => ("ok", "local"),
             // Contrato real de phase8 (§rag_status): el provider interno es
             // `litellm`, el modo público es `api`.
-            Some(Provider::Api) => ("ok".to_string(), "api".to_string()),
-            _ => ("degraded".to_string(), "none".to_string()),
+            Some(Provider::Api) => ("ok", "api"),
+            _ => ("degraded", "none"),
         };
         format!(
             "model: {}\ndims: {}\nficheros en db/: {}\ntamaño de db: {} bytes\n\
@@ -560,13 +560,20 @@ fn success_panel(partial: &PartialReport, keep_previous: bool) -> String {
     } else {
         "; modelo anterior purgado de models/"
     };
+    // D8.1: solo el camino local corre el gate y puede decir «medido»; el
+    // externo y `none` no traen cifra medida y se presentan como declaradas.
+    let provenance = if partial.dims.is_some() {
+        Provenance::Measured
+    } else {
+        Provenance::Declared
+    };
     format!(
         "modelo {} · dims {} · RSS pico {}MB ({})\n\
          config y metadatos conmutados atómicamente{previous}",
         partial.model,
         or_fallback(partial.dims),
         or_fallback(partial.rss_peak_bytes.map(measured_mb)),
-        Provenance::Measured.label(),
+        provenance.label(),
     )
 }
 
@@ -675,14 +682,6 @@ fn cleanup_staged(vault: &Path) {
     let _ = std::fs::remove_file(index_meta_path(vault).with_extension("json.tmp"));
 }
 
-/// Gate del swap (trunk y parser del contrato compartido, T12). La descarga
-/// del modelo (y su cancelación, R-offline-2) la orquesta
-/// `embedder_gate::run_gate_cancellable`; aquí solo el parser.
-#[cfg(test)]
-fn parse_gate(body: &str) -> Result<super::flow_contract::GateOk, WizardError> {
-    super::flow_contract::parse_gate(body)
-}
-
 /// `venv python -m tepochcalli_flow refresh` (T12 contract): returns the
 /// replacement `scanned` count. `ok:false` maps to `ModelInvalid`, matching
 /// the F7 portero parity.
@@ -703,6 +702,8 @@ fn parse_refresh(body: &str) -> Result<u64, WizardError> {
 
 #[cfg(test)]
 mod tests {
+    use crate::application::flow_contract::parse_gate;
+
     use super::*;
 
     fn temp_vault() -> tempfile::TempDir {

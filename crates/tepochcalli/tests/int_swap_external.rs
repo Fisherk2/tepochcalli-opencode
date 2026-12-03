@@ -92,6 +92,21 @@ fn external_api_swap_writes_key_once_and_never_in_panel() {
         "el re-index corre para el externo, argv: {:?}",
         argv(&proc)
     );
+    // D8.1: el externo no corre el gate, así que no hay cifra medida: el
+    // panel de cierre presenta dims/RSS como «declarado», nunca «medido».
+    let success_index = titles(&ui)
+        .iter()
+        .position(|title| title == "Swap completo")
+        .expect("el externo también cierra con el panel de éxito");
+    let success = &bodies(&ui)[success_index];
+    assert!(
+        !success.contains("medido"),
+        "sin cifra medida el panel no puede decir «medido»: {success}"
+    );
+    assert!(
+        success.contains("declarado"),
+        "sin cifra medida el panel declara la procedencia: {success}"
+    );
     for call in proc.calls() {
         assert!(
             call.env.iter().all(|(key, value)| key != "HF_TOKEN"
