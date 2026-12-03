@@ -27,7 +27,7 @@ UNKNOWN_TOML = '[embedding]\nprovider = "gpt-no-existe"\nmodel = "modelo-de-prue
 
 def _write_config(vault: Path, content: str) -> None:
     """Escribe `tepochcalli.toml` en el vault temporal."""
-    config_dir = vault / ".tepochcalli" / "config"
+    config_dir = vault / ".tepochcalli"
     config_dir.mkdir(parents=True)
     (config_dir / "tepochcalli.toml").write_text(content, encoding="utf-8")
 

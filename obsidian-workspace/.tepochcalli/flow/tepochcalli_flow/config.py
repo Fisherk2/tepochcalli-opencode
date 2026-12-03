@@ -41,7 +41,7 @@ from typing import Any, ClassVar, Final, Protocol
 
 logger = logging.getLogger(__name__)
 
-CONFIG_RELPATH: Final = Path(".tepochcalli/config/tepochcalli.toml")
+CONFIG_RELPATH: Final = Path(".tepochcalli/tepochcalli.toml")
 MODELS_RELPATH: Final = Path(".tepochcalli/models")
 
 DEFAULT_EMBEDDING_PROVIDER: Final = "none"
@@ -205,7 +205,7 @@ class Config:
 def load_config(vault_root: Path) -> Config:
     """Resuelve la config del flow para `vault_root` (ver docstring del módulo).
 
-    Lee `<vault_root>/.tepochcalli/config/tepochcalli.toml` (opcional) y lo mergea
+    Lee `<vault_root>/.tepochcalli/tepochcalli.toml` (opcional) y lo mergea
     sobre los defaults canónicos; devuelve un `Config` inmutable listo para el
     entrypoint, que debe llamar a `config.apply_model_cache_env()` antes de
     construir el embedder.

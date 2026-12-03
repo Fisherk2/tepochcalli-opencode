@@ -1,9 +1,9 @@
 # Plantilla de configuración del flow Tepochcalli (spec-embeddings.md §"Estructura
 # de `tepochcalli.toml` (config/)", D11).
 #
-# El archivo REAL vive en `.tepochcalli/config/tepochcalli.toml`, está en .gitignore
+# El archivo REAL vive en `.tepochcalli/tepochcalli.toml`, está en .gitignore
 # y NUNCA se commitea (puede contener la variable de una API key). Para usar esta
-# plantilla: mkdir -p config && cp tepochcalli.toml.example config/tepochcalli.toml
+# plantilla: cp tepochcalli.toml.example tepochcalli.toml
 # (relativo a este directorio `.tepochcalli/`).
 #
 # Claves ausentes = default; TOML malformado o claves desconocidas = warning + default

@@ -51,7 +51,7 @@ def test_backend_rebuilds_after_a_config_swap_in_the_same_session(
     """Swap (ADR-008) en la misma sesión ⇒ backend NUEVO con la config NUEVA (R2)."""
     _wire_vault(tmp_path, monkeypatch)
     first = server._backend()
-    config_dir = tmp_path / ".tepochcalli" / "config"
+    config_dir = tmp_path / ".tepochcalli"
     config_dir.mkdir(parents=True)
     (config_dir / "tepochcalli.toml").write_text(
         f'[embedding]\nprovider = "litellm"\nmodel = "{NEW_MODEL}"\n',

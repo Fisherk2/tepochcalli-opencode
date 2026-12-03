@@ -102,7 +102,7 @@ INVALID_SEARCH_ARGUMENTS = {
 
 def _write_toml(vault: Path, content: str) -> None:
     """Escribe `tepochcalli.toml` — la config PROPIA de cada escenario (aislamiento)."""
-    config_dir = vault / ".tepochcalli" / "config"
+    config_dir = vault / ".tepochcalli"
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "tepochcalli.toml").write_text(content, encoding="utf-8")
 

@@ -515,7 +515,7 @@ def test_litellm_provider_wires_lifespan_with_lite_llm_embedder(
     monkeypatch.setenv(flow_app.VAULT_ROOT_ENV, str(tmp_path))
     monkeypatch.setenv("COCOINDEX_DB", str(tmp_path / "engine-state"))
     monkeypatch.setenv("TEPOCHCALLI_EMBED_API_KEY", "sk-t6-fake-key")
-    config_dir = tmp_path / ".tepochcalli" / "config"
+    config_dir = tmp_path / ".tepochcalli"
     config_dir.mkdir(parents=True)
     (config_dir / "tepochcalli.toml").write_text(
         '[embedding]\nprovider = "litellm"\nmodel = "openai/text-embedding-3-small"\n',

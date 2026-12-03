@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from tepochcalli_flow import config as flow_config
 
-CONFIG_RELPATH = Path(".tepochcalli/config/tepochcalli.toml")
+CONFIG_RELPATH = Path(".tepochcalli/tepochcalli.toml")
 LEAK_SECRET = "sk-LEAK-TEST-no-debe-aparecer-en-repr-ni-logs"
 """Clave FALSA: el wizard escribe la clave literal en `[embedding].api_key` (gitignored)."""
 EXAMPLE_PATH = (
@@ -90,6 +90,36 @@ def test_partial_section_merges_with_defaults(tmp_path: Path) -> None:
     assert cfg.chunking.overlap == 192  # default de la misma sección
     assert cfg.embedding.model == ""
     assert cfg.embedding.device == "cpu"
+
+
+def test_config_is_read_from_the_runtime_root(tmp_path: Path) -> None:
+    """ADR-021: el TOML se lee de `<vault>/.tepochcalli/tepochcalli.toml` (raíz del runtime)."""
+    path = tmp_path / ".tepochcalli" / "tepochcalli.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text("[chunking]\nmax_chunk_size = 1024\n", encoding="utf-8")
+
+    cfg = flow_config.load_config(tmp_path)
+
+    assert cfg.chunking.max_chunk_size == 1024
+
+
+def test_legacy_config_path_is_ignored_without_warning_or_migration(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """El toml heredado en `.tepochcalli/config/` se IGNORA: sin aviso ni migración."""
+    caplog.set_level(logging.DEBUG, logger="tepochcalli_flow.config")
+    legacy = tmp_path / ".tepochcalli" / "config" / "tepochcalli.toml"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("[chunking]\nmax_chunk_size = 777\n", encoding="utf-8")
+
+    cfg = flow_config.load_config(tmp_path)
+
+    assert cfg.chunking.max_chunk_size == 1536  # la ruta vieja no se lee
+    messages = [record.getMessage() for record in caplog.records]
+    assert not any("config/tepochcalli.toml" in message for message in messages), (
+        "ningún aviso nombra la ruta heredada"
+    )
+    assert not any("migra" in message.lower() for message in messages), "sin migración"
 
 
 def test_malformed_toml_warns_and_falls_back_to_defaults(

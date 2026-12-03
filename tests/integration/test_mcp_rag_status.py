@@ -37,7 +37,7 @@ from support.mcp_server import running_server, server_env, warm_model
 from tepochcalli_flow import citation
 from tepochcalli_mcp import budget, errors
 
-TOML_RELPATH = ".tepochcalli/config/tepochcalli.toml"
+TOML_RELPATH = ".tepochcalli/tepochcalli.toml"
 """Literal de `config.path` (spec §rag_status) — relativo, con `/` en todo SO."""
 
 ALPHA = (

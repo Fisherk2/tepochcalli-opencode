@@ -5,7 +5,7 @@ merge se demuestra sobre una entrada **fabricada**
 (`tests/fixtures/opencode_payload_synthetic.json`) que ningún paso del producto
 genera, y el payload real se audita contra el contrato de D-P5-4:
 
-* el array global `permissions` (313 reglas, last-match-wins) **sí** existe y se
+* el array global `permissions` (316 reglas, last-match-wins) **sí** existe y se
   concatena antes del bloque inline de cada agente (ADR-012; ver
   `spec-payload-permissions` §Enmienda 2026-11-12);
 * `instructions` son rutas **relativas al vault** y cada una existe dentro de
@@ -101,11 +101,12 @@ def test_merge_on_synthetic_input_leaves_the_rest_untouched() -> None:
 
 
 def test_payload_is_clean_and_contractual() -> None:
-    """El payload real cumple el contrato: global 313, instructions resolubles."""
+    """El payload real cumple el contrato: global 316, instructions resolubles."""
     doc = json.loads(PAYLOAD_JSON.read_text(encoding="utf-8"))
 
-    assert len(doc["permissions"]) == 313, (
-        "el bloque global de 313 reglas es la política de secretos"
+    # ADR-021 / C7: +3 reglas globales (deny del toml y del backup, allow del .example).
+    assert len(doc["permissions"]) == 316, (
+        "el bloque global de 316 reglas es la política de secretos"
     )
     assert doc["default_agent"] == "itzamna"
     assert tuple(doc["instructions"]) == INSTRUCTIONS

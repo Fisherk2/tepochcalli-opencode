@@ -171,7 +171,7 @@ def test_config_path_is_the_relative_toml_literal() -> None:
 
     config_block = payload["config"]
     assert config_block == {
-        "path": ".tepochcalli/config/tepochcalli.toml",
+        "path": ".tepochcalli/tepochcalli.toml",
         "valid": True,
         "problems": [],
         "unknown_env": [],
