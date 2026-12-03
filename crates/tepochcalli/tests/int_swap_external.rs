@@ -181,6 +181,31 @@ fn free_id_non_embedding_repo_aborts_with_model_invalid() {
     no_stray_temps(vault.path());
 }
 
+/// ADR-020 §4.5 / C5-T3 (gemelo del guard de F6 `revision_no_sha_no_llega_a_red`):
+/// un `sha` servido por la API de HF que no es commit de 40 hex (p. ej.
+/// `"main"`) se rechaza en el swap ANTES de tocar disco — ni gate, ni refresh,
+/// ni config nueva; el vault queda byte-idéntico.
+#[test]
+fn el_sha_no_40_hex_del_swap_se_rechaza_sin_escribir() {
+    let vault = installed_vault();
+    let before = snapshot(vault.path());
+    let id = "org/sha-no-hex";
+    let (result, _ui, proc) = run_swap_case(
+        vault.path(),
+        vec![2],
+        vec![id.to_string()],
+        vec![],
+        http_serving(id, "{\"sha\":\"main\"}"),
+        &confirmed(),
+    );
+    let err = result.expect_err("un sha que no es commit de 40 hex debe abortar el swap");
+
+    assert_eq!(err, WizardError::ModelInvalid);
+    assert_no_spawns(&proc, "ni descarga ni gate: el rechazo ocurre antes");
+    assert_byte_identical(vault.path(), &before);
+    no_stray_temps(vault.path());
+}
+
 /// GAP 5b: repo `gated` ⇒ se pide HF_TOKEN y viaja SOLO en el env del hijo
 /// del gate (spec-embeddings §HF_TOKEN: nunca se loggea ni se persiste).
 #[test]

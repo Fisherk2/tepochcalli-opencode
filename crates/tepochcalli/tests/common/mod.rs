@@ -491,10 +491,13 @@ pub enum UiEvent {
         /// Fila preseleccionada.
         default: usize,
     },
-    /// `input`: prompt (canal con eco).
+    /// `input`: prompt (canal con eco) y el relleno por omisión ofrecido
+    /// (`None` = sin default — pin ADR-020 de los prompts de id libre).
     Input {
         /// Prompt mostrado.
         prompt: String,
+        /// Valor por omisión ofrecido al usuario, si lo hay.
+        default: Option<String>,
     },
     /// `input_secret`: prompt (canal SIN eco).
     Secret {
@@ -552,7 +555,7 @@ impl TapUi {
                     "SELECT default={default} {prompt} :: {}",
                     options.join(" | ")
                 ),
-                UiEvent::Input { prompt } => format!("INPUT {prompt}"),
+                UiEvent::Input { prompt, .. } => format!("INPUT {prompt}"),
                 UiEvent::Secret { prompt } => format!("SECRET INPUT {prompt}"),
                 UiEvent::Panel { title, body } => format!("PANEL {title} :: {body}"),
             })
@@ -578,9 +581,10 @@ impl Ui for TapUi {
             .ok_or(WizardError::UserAborted)
     }
 
-    fn input(&self, prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {
+    fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
         self.events.borrow_mut().push(UiEvent::Input {
             prompt: prompt.to_string(),
+            default: default.map(str::to_string),
         });
         self.inputs
             .borrow_mut()

@@ -275,3 +275,57 @@ fn domain_has_no_infra_imports() {
         violations.join("\n")
     );
 }
+
+/// C7 / ADR-019 (Accepted 2026-12-01): la TUI `ratatui`/`crossterm` salió
+/// del manifest del wizard de consola. El guard de `use` solo mira `src/`,
+/// así que una dependencia reintroducida en silencio pasaría sin más. Parseo
+/// textual por secciones (std only): el nombre retirado no puede aparecer en
+/// `[dependencies]` ni `[dev-dependencies]`, ni siquiera como clave de tabla
+/// `[dependencies.ratatui]`.
+#[test]
+fn el_manifest_no_reintegra_ratatui_ni_crossterm() {
+    let manifest =
+        std::fs::read_to_string(manifest_dir().join("Cargo.toml")).expect("Cargo.toml legible");
+    const RETIRADAS: &[&str] = &["ratatui", "crossterm"];
+    let mut en_dependencias = false;
+    let mut violaciones = Vec::new();
+    for (n, line) in manifest.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let seccion = trimmed.trim_start_matches('[').trim_end_matches(']');
+            // `[dependencies]`, `[dev-dependencies]` y sus variantes de
+            // tabla (`[dependencies.x]`) o por target (`[target.…​.dependencies]`).
+            en_dependencias = matches!(seccion, "dependencies" | "dev-dependencies")
+                || seccion.starts_with("dependencies.")
+                || seccion.starts_with("dev-dependencies.")
+                || seccion.ends_with(".dependencies")
+                || seccion.ends_with(".dev-dependencies");
+            if en_dependencias {
+                let clave = seccion.rsplit('.').next().unwrap_or(seccion);
+                if RETIRADAS.contains(&clave) {
+                    violaciones.push(format!(
+                        "línea {}: dependencia retirada como tabla: {trimmed}",
+                        n + 1
+                    ));
+                }
+            }
+            continue;
+        }
+        if !en_dependencias || trimmed.starts_with('#') {
+            continue;
+        }
+        for nombre in RETIRADAS {
+            let es_clave = trimmed
+                .strip_prefix(nombre)
+                .is_some_and(|resto| resto.starts_with([' ', '=', '.', '\t']));
+            if es_clave {
+                violaciones.push(format!("línea {}: {trimmed}", n + 1));
+            }
+        }
+    }
+    assert!(
+        violaciones.is_empty(),
+        "ratatui/crossterm siguen retirados del manifest (ADR-019/C7):\n{}",
+        violaciones.join("\n")
+    );
+}

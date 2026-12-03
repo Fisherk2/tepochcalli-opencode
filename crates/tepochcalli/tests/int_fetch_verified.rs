@@ -9,6 +9,7 @@ use std::thread;
 
 use common::helpers::sha256_hex;
 use tepochcalli::adapters::fetch::{fetch_verified, make_executable, run_version, FetchError};
+use tepochcalli::domain::CancelToken;
 
 /// Minimal HTTP server: serves `routes` once each, then exits.
 /// Each route is (path, status_line, body). Unknown path -> 404.
@@ -131,6 +132,38 @@ fn make_executable_then_version_runs() {
     assert!(mode & 0o111 != 0, "executable bit must be set");
     let out = run_version(&fake).unwrap();
     assert!(out.contains("uv 0.9.0"), "unexpected output: {out}");
+}
+
+/// Gap 4 del auditor Phase 6.12: la rama pre-flight de `fetch_verified`
+/// (cancelación YA activa antes de la petición) nunca recibía `Some(&token)`
+/// — solo se cubría el aborto por chunk. El listener NO acepta nada: si la
+/// petición se emitiera, la conexión quedaría en la cola del backlog.
+#[test]
+fn el_token_cancelado_corta_antes_de_emitir_la_peticion() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let token = CancelToken::new();
+    token.cancel();
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("uv.tar.gz");
+
+    let err = fetch_verified(
+        &format!("http://{addr}/uv.tar.gz"),
+        &dest,
+        &"0".repeat(64),
+        Some(&token),
+    )
+    .unwrap_err();
+
+    assert!(matches!(err, FetchError::Cancelled), "{err:?}");
+    assert!(!dest.exists(), "nada llega a disco tras la cancelación");
+    assert!(
+        listener
+            .accept()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock),
+        "el token cancelado corta ANTES de emitir la petición"
+    );
 }
 
 /// L2-2: un servidor de loopback que vierte un stream >2 GiB vence el cap

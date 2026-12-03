@@ -337,7 +337,7 @@ pub fn bodies(ui: &TapUi) -> Vec<String> {
         .map(|event| match event {
             UiEvent::Panel { body, .. } => body.clone(),
             UiEvent::Select { prompt, .. }
-            | UiEvent::Input { prompt }
+            | UiEvent::Input { prompt, .. }
             | UiEvent::Secret { prompt } => prompt.clone(),
         })
         .collect()
