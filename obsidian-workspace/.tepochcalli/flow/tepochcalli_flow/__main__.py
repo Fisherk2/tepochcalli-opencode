@@ -11,7 +11,12 @@ parsea); los errores inesperados van a stderr con código distinto de cero.
 * `embed-check --model <id>`: descarga el modelo con la ruta del flow
   (`config.apply_model_cache_env` + `SentenceTransformer`), incrusta la frase
   de control e imprime `{ok, model, dims, rss_peak_bytes}` o `{ok: false,
-  error_code}`. El RSS pico se mide EN ESTE PROCESO (D25).
+  error_code}`. El RSS pico se mide EN ESTE PROCESO (D25). El flag opcional
+  `--trust-remote-code` solo se activa tras consentimiento explícito del wizard;
+  no hay activación automática ni en modo no-interactivo.
+* `probe-custom-code --model <id> --revision <sha>`: SOLO metadata de HF (tag
+  `custom_code`, `auto_map` de `config.json` y rutas `.py` del tree); nunca
+  descarga pesos ni importa el modelo. Imprime una línea JSON con el veredicto.
 """
 
 from __future__ import annotations
@@ -106,13 +111,16 @@ def run_refresh() -> dict[str, int]:
     }
 
 
-def build_embedder_for_model(model: str, revision: str | None = None) -> SentenceTransformer:
+def build_embedder_for_model(
+    model: str, revision: str | None = None, *, trust_remote_code: bool = False
+) -> SentenceTransformer:
     """Materializa el snapshot de `model@revision` y lo carga desde el path estable.
 
     Es la MISMA materialización del write path (`model_store.ensure_local_model`):
     `<models>/<slug>@<sha>/` con `revision` pineada. El `embed-check` del wizard
     (F6) usa esta función; el read path nunca descarga. Sin `revision`, se
     hereda la del vault: debe venir declarada en el TOML como SHA de 40 hex.
+    `trust_remote_code` llega SOLO del flag explícito tras consentimiento Rust.
     """
     from sentence_transformers import SentenceTransformer
 
@@ -128,9 +136,12 @@ def build_embedder_for_model(model: str, revision: str | None = None) -> Sentenc
             config.embedding,
             model=model,
             revision=revision or config.embedding.revision,
+            trust_remote_code=trust_remote_code,
         ),
     )
-    return SentenceTransformer(str(ensure_local_model(candidate)))
+    return SentenceTransformer(
+        str(ensure_local_model(candidate)), trust_remote_code=trust_remote_code
+    )
 
 
 def rss_peak_bytes() -> int:
@@ -156,7 +167,9 @@ def cmd_refresh() -> dict[str, int]:
     return run_refresh()
 
 
-def cmd_embed_check(model: str, revision: str | None = None) -> dict[str, object]:
+def cmd_embed_check(
+    model: str, revision: str | None = None, *, trust_remote_code: bool = False
+) -> dict[str, object]:
     """Ejecuta `embed-check` para `model` y devuelve el veredicto JSON.
 
     Materializa `<models>/<slug>@<revision>/` (una sola función,
@@ -176,7 +189,9 @@ def cmd_embed_check(model: str, revision: str | None = None) -> dict[str, object
             "detail": "revision must be a 40-hex commit SHA, never a branch or tag",
         }
     try:
-        vector = build_embedder_for_model(model, revision).encode(CONTROL_PHRASE)
+        vector = build_embedder_for_model(
+            model, revision, trust_remote_code=trust_remote_code
+        ).encode(CONTROL_PHRASE)
         return {
             "ok": True,
             "model": model,
@@ -192,11 +207,64 @@ def cmd_embed_check(model: str, revision: str | None = None) -> dict[str, object
         }
 
 
+def _probe_hub_metadata(
+    repo_id: str, revision: str
+) -> tuple[frozenset[str], dict[str, object], list[str]]:
+    """Tag HF + `auto_map` del config.json + rutas `.py` del tree, SIN pesos.
+
+    APIs verificadas en `huggingface_hub 1.33.0`:
+    https://github.com/huggingface/huggingface_hub/blob/v1.33.0/docs/source/en/package_reference/hf_api.md
+    (`HfApi.model_info`, `HfApi.list_repo_tree`) y el guide de descarga para
+    `hf_hub_download` de UN solo fichero (`config.json`). Nunca se llama a
+    `snapshot_download` ni se importa el modelo.
+    """
+    from huggingface_hub import HfApi, RepoFile, hf_hub_download
+
+    api = HfApi()
+    info = api.model_info(repo_id, revision=revision)
+    tags = frozenset(getattr(info, "tags", ()) or ())
+    # Un único fichero de metadata: jamás los pesos ni el snapshot completo.
+    config_path = hf_hub_download(repo_id, filename="config.json", revision=revision)
+    raw = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    config: dict[str, object] = raw if isinstance(raw, dict) else {}
+    py_files = sorted(
+        item.path
+        for item in api.list_repo_tree(repo_id, revision=revision, recursive=True)
+        if isinstance(item, RepoFile) and item.path.endswith(".py")
+    )
+    return tags, config, py_files
+
+
+def cmd_probe_custom_code(repo_id: str, revision: str) -> dict[str, object]:
+    """Veredicto de código remoto del repo pineado, sin descargar pesos ni importarlo."""
+    if not is_sha40(revision):
+        return {
+            "ok": False,
+            "error": ERROR_MODEL_INVALID,
+            "detail": "revision must be a 40-hex commit SHA, never a branch or tag",
+        }
+    try:
+        tags, config, py_files = _probe_hub_metadata(repo_id, revision)
+        return {
+            "ok": True,
+            "custom_code": "custom_code" in tags or bool(config.get("auto_map")),
+            "py_files": py_files,
+            "repo": repo_id,
+            "revision": revision,
+        }
+    except Exception as exc:  # noqa: BLE001 — el detalle viaja por el canal canónico
+        return {
+            "ok": False,
+            "error": classify_embed_error(exc),
+            "detail": str(exc)[:300],
+        }
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entrypoint: parsea el subcomando, imprime su JSON en stdout, devuelve el exit."""
     parser = argparse.ArgumentParser(
         prog="python -m tepochcalli_flow",
-        description="CLI mínimo del flow (T12/D24): refresh + embed-check.",
+        description="CLI mínimo del flow: refresh + embed-check + probe-custom-code.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("refresh", help="indexa el vault e imprime el RefreshReport en JSON")
@@ -207,13 +275,27 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="SHA de la revisión HF (40 hex; debe venir de tepochcalli.toml)",
     )
+    embed.add_argument(
+        "--trust-remote-code",
+        action="store_true",
+        help="solo tras consentimiento informado explícito del usuario en el wizard",
+    )
+    probe = sub.add_parser(
+        "probe-custom-code", help="consulta tag/auto_map/.py del repo sin descargar pesos"
+    )
+    probe.add_argument("--model", required=True, help="id del modelo de HuggingFace")
+    probe.add_argument("--revision", required=True, help="SHA de 40 hex del commit")
     args = parser.parse_args(argv)
+    payload: object
     try:
-        payload = (
-            cmd_refresh()
-            if args.command == "refresh"
-            else cmd_embed_check(args.model, args.revision)
-        )
+        if args.command == "refresh":
+            payload = cmd_refresh()
+        elif args.command == "probe-custom-code":
+            payload = cmd_probe_custom_code(args.model, args.revision)
+        else:
+            payload = cmd_embed_check(
+                args.model, args.revision, trust_remote_code=args.trust_remote_code
+            )
     except Exception as exc:  # noqa: BLE001 — el traceback íntegro va a stderr, nunca al JSON
         print(f"tepochcalli_flow {args.command}: {exc!r}", file=sys.stderr)
         return 1

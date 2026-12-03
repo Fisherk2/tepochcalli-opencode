@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import json
 import sys
+import types
 from pathlib import Path
 
 import pytest
 import tepochcalli_flow.__main__ as cli
+from huggingface_hub.errors import IncompleteSnapshotError
 
 
 def test_refresh_prints_report_json(
@@ -44,9 +46,15 @@ def test_embed_check_ok_reports_dims_and_rss(
         def encode(self, _text: str) -> list[float]:
             return [0.1] * 384
 
-    monkeypatch.setattr(
-        cli, "build_embedder_for_model", lambda _model, _revision=None: _FakeEmbedder()
-    )
+    flags: list[bool] = []
+
+    def _build(
+        _model: str, _revision: str | None = None, *, trust_remote_code: bool = False
+    ) -> _FakeEmbedder:
+        flags.append(trust_remote_code)
+        return _FakeEmbedder()
+
+    monkeypatch.setattr(cli, "build_embedder_for_model", _build)
     monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 1_234_567)
     assert cli.main(["embed-check", "--model", "paraphrase-multilingual-MiniLM-L12-v2"]) == 0
     payload = json.loads(capsys.readouterr().out)
@@ -56,6 +64,7 @@ def test_embed_check_ok_reports_dims_and_rss(
         "dims": 384,
         "rss_peak_bytes": 1_234_567,
     }
+    assert flags == [False], "sin el flag, remote code sigue desautorizado"
 
 
 def test_embed_check_bad_model_reports_e_model_invalid(
@@ -64,7 +73,9 @@ def test_embed_check_bad_model_reports_e_model_invalid(
     """Un repo que no es de embeddings ⇒ `ok: false` con `E_MODEL_INVALID`."""
     monkeypatch.setattr(cli, "CONTROL_PHRASE", "tepochcalli embedding check")
 
-    def _boom(_model: str, _revision: str | None = None) -> object:
+    def _boom(
+        _model: str, _revision: str | None = None, *, trust_remote_code: bool = False
+    ) -> object:
         raise ValueError("not a sentence-transformers repo")
 
     monkeypatch.setattr(cli, "build_embedder_for_model", _boom)
@@ -83,7 +94,9 @@ def test_embed_check_download_failure_reports_download_code(
     class HfHubHTTPError(Exception):
         """Doble del error HTTP de `huggingface_hub` (v1.33.0, sin red)."""
 
-    def _boom(_model: str, _revision: str | None = None) -> object:
+    def _boom(
+        _model: str, _revision: str | None = None, *, trust_remote_code: bool = False
+    ) -> object:
         raise HfHubHTTPError("Connection to huggingface.co failed")
 
     monkeypatch.setattr(cli, "build_embedder_for_model", _boom)
@@ -99,7 +112,9 @@ def test_embed_check_device_load_failure_reports_load_code(
 ) -> None:
     """Fallo de carga en el dispositivo (CUDA) ⇒ `E_MODEL_LOAD_FAILED`."""
 
-    def _boom(_model: str, _revision: str | None = None) -> object:
+    def _boom(
+        _model: str, _revision: str | None = None, *, trust_remote_code: bool = False
+    ) -> object:
         raise RuntimeError("cuda: device not ready")
 
     monkeypatch.setattr(cli, "build_embedder_for_model", _boom)
@@ -118,7 +133,9 @@ def test_embed_check_unknown_error_falls_back_to_load_code(
     class UnexpectedError(Exception):
         """Causa fuera de la heurística acotada del seam."""
 
-    def _boom(_model: str, _revision: str | None = None) -> object:
+    def _boom(
+        _model: str, _revision: str | None = None, *, trust_remote_code: bool = False
+    ) -> object:
         raise UnexpectedError("x" * 400)
 
     monkeypatch.setattr(cli, "build_embedder_for_model", _boom)
@@ -138,7 +155,9 @@ def test_revision_no_sha_no_llega_a_red(monkeypatch: pytest.MonkeyPatch) -> None
     """
     llamadas: list[tuple[str, str | None]] = []
 
-    def _boom(model: str, revision: str | None = None) -> object:
+    def _boom(
+        model: str, revision: str | None = None, *, trust_remote_code: bool = False
+    ) -> object:
         llamadas.append((model, revision))
         raise AssertionError("el materializador (primer connect) no debió llamarse")
 
@@ -162,7 +181,9 @@ def test_embed_check_uses_control_phrase(monkeypatch: pytest.MonkeyPatch) -> Non
             return [0.0] * 8
 
     monkeypatch.setattr(
-        cli, "build_embedder_for_model", lambda _model, _revision=None: _FakeEmbedder()
+        cli,
+        "build_embedder_for_model",
+        lambda _model, _revision=None, **_kwargs: _FakeEmbedder(),
     )
     monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
     assert cli.cmd_embed_check("some-model")["ok"] is True
@@ -198,7 +219,7 @@ def test_embed_check_materializes_the_candidate_model_at_the_stable_path(
     monkeypatch.setitem(
         sys.modules,
         "sentence_transformers",
-        types.SimpleNamespace(SentenceTransformer=lambda _path: _FakeEmbedder()),
+        types.SimpleNamespace(SentenceTransformer=lambda _path, **_kwargs: _FakeEmbedder()),
     )
     monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
 
@@ -236,3 +257,174 @@ def test_rss_peak_bytes_macos_is_already_bytes(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(resource, "getrusage", lambda _who: _Usage())
     assert cli.rss_peak_bytes() == 1024
+
+
+# --- C6 W1: subclass de error de HF y sondeo de custom_code sin pesos --------------------
+
+
+def test_incomplete_snapshot_error_classifies_as_download_by_mro() -> None:
+    """`IncompleteSnapshotError` se clasifica por su base, sin añadir su nombre al frozenset.
+
+    `huggingface_hub 1.33.0`: `IncompleteSnapshotError(LocalEntryNotFoundError)`.
+    """
+    assert "IncompleteSnapshotError" not in cli._DOWNLOAD_ERROR_NAMES
+    assert issubclass(IncompleteSnapshotError, FileNotFoundError)
+    exc = IncompleteSnapshotError("snapshot incompleto", "/tmp/snapshot")
+    assert "LocalEntryNotFoundError" in {base.__name__ for base in type(exc).__mro__}
+    assert cli.classify_embed_error(exc) == cli.ERROR_MODEL_DOWNLOAD_FAILED
+
+
+SHA = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+
+
+def test_probe_reports_custom_code_without_downloading_weights(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Solo metadata: tag + `auto_map` + paths `.py`; `snapshot_download` NUNCA se llama."""
+    from huggingface_hub import RepoFile
+
+    config_file = tmp_path / "config.json"
+    config_file.write_text('{"auto_map": {"AutoModel": "custom_model.MyModel"}}', encoding="utf-8")
+    calls: list[str] = []
+
+    class _FakeApi:
+        def model_info(self, repo_id: str, revision: str) -> object:
+            calls.append("model_info")
+            return types.SimpleNamespace(tags=["custom_code"])
+
+        def list_repo_tree(self, repo_id: str, **_kwargs: object) -> object:
+            calls.append("list_repo_tree")
+            return iter(
+                [
+                    RepoFile(path="config.json", size=10, oid="a"),
+                    RepoFile(path="custom_model.py", size=20, oid="b"),
+                    RepoFile(path="model.safetensors", size=999, oid="c"),
+                    types.SimpleNamespace(path="subfolder"),  # no es RepoFile
+                ]
+            )
+
+    def _download(repo_id: str, filename: str, **_kwargs: object) -> str:
+        calls.append(f"file:{filename}")
+        assert filename == "config.json", "solo el manifiesto, jamás los pesos"
+        return str(config_file)
+
+    def _forbidden(**_kwargs: object) -> None:
+        raise AssertionError("snapshot_download descargaría pesos: prohibido en el sondeo")
+
+    fake_hub = types.ModuleType("huggingface_hub")
+    fake_hub.HfApi = _FakeApi  # type: ignore[attr-defined]
+    fake_hub.RepoFile = RepoFile  # type: ignore[attr-defined]
+    fake_hub.hf_hub_download = _download  # type: ignore[attr-defined]
+    fake_hub.snapshot_download = _forbidden  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hub)
+
+    assert cli.main(["probe-custom-code", "--model", "org/custom", "--revision", SHA]) == 0
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1, "una sola línea JSON para el wizard"
+    assert json.loads(out) == {
+        "ok": True,
+        "custom_code": True,
+        "py_files": ["custom_model.py"],
+        "repo": "org/custom",
+        "revision": SHA,
+    }
+    assert calls == ["model_info", "file:config.json", "list_repo_tree"]
+
+
+@pytest.mark.parametrize(
+    ("tags", "config", "expected"),
+    [
+        (frozenset({"custom_code"}), {}, True),
+        (frozenset(), {"auto_map": {"AutoModel": "x.Y"}}, True),
+        (frozenset(), {}, False),
+    ],
+)
+def test_probe_custom_code_signal_is_tag_or_auto_map(
+    monkeypatch: pytest.MonkeyPatch, tags: frozenset[str], config: dict[str, object], expected: bool
+) -> None:
+    """El booleano sale del tag HF o del `auto_map` del config.json, nunca de pesos."""
+    monkeypatch.setattr(cli, "_probe_hub_metadata", lambda _model, _rev: (tags, config, []))
+    assert cli.cmd_probe_custom_code("org/model", SHA) == {
+        "ok": True,
+        "custom_code": expected,
+        "py_files": [],
+        "repo": "org/model",
+        "revision": SHA,
+    }
+
+
+def test_probe_revision_no_sha_fails_before_any_metadata_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """El guarda de SHA40 se aplica también al sondeo, sin un solo connect."""
+
+    def _forbidden(_model: str, _rev: str) -> object:
+        raise AssertionError("el sondeo no debió tocar la red")
+
+    monkeypatch.setattr(cli, "_probe_hub_metadata", _forbidden)
+    assert cli.cmd_probe_custom_code("org/model", "main") == {
+        "ok": False,
+        "error": cli.ERROR_MODEL_INVALID,
+        "detail": "revision must be a 40-hex commit SHA, never a branch or tag",
+    }
+
+
+def test_probe_failure_uses_the_existing_error_channel(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Un fallo de metadata ⇒ `{ok, error, detail}` con la taxonomía del gate."""
+
+    class HfHubHTTPError(Exception):
+        """Doble del error HTTP de HF (v1.33.0)."""
+
+    def _boom(_model: str, _rev: str) -> object:
+        raise HfHubHTTPError("Hub no disponible")
+
+    monkeypatch.setattr(cli, "_probe_hub_metadata", _boom)
+    assert cli.cmd_probe_custom_code("org/model", SHA) == {
+        "ok": False,
+        "error": cli.ERROR_MODEL_DOWNLOAD_FAILED,
+        "detail": "Hub no disponible",
+    }
+
+
+def test_trust_remote_code_flag_reaches_the_loader_without_changing_the_json(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`--trust-remote-code` es el ÚNICO camino a `trust_remote_code=True` (consentimiento Rust)."""
+    from tepochcalli_flow import config as flow_config
+    from tepochcalli_flow import model_store
+
+    monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
+    monkeypatch.setattr(flow_config.Config, "apply_model_cache_env", lambda _self: None)
+    candidates: list[object] = []
+    loaded: list[tuple[str, bool]] = []
+
+    def _ensure(config: object) -> Path:
+        candidates.append(config)
+        return Path("/models/estable")
+
+    class _FakeSentenceTransformer:
+        def __init__(self, path: str, *, trust_remote_code: bool = False) -> None:
+            loaded.append((path, trust_remote_code))
+
+        def encode(self, _text: str) -> list[float]:
+            return [0.0] * 8
+
+    monkeypatch.setattr(model_store, "ensure_local_model", _ensure)
+    monkeypatch.setitem(
+        sys.modules,
+        "sentence_transformers",
+        types.SimpleNamespace(SentenceTransformer=_FakeSentenceTransformer),
+    )
+    monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
+
+    assert (
+        cli.main(["embed-check", "--model", "org/x", "--revision", SHA, "--trust-remote-code"]) == 0
+    )
+    assert json.loads(capsys.readouterr().out) == {
+        "ok": True,
+        "model": "org/x",
+        "dims": 8,
+        "rss_peak_bytes": 0,
+    }
+    assert candidates[0].embedding.trust_remote_code is True  # type: ignore[attr-defined]
+    assert loaded == [("/models/estable", True)]

@@ -132,6 +132,14 @@ class EmbeddingConfig:
     `resolve_api_key()`, nunca leyendo el campo a pelo.
     """
 
+    trust_remote_code: bool = False
+    """Constancia del consentimiento informado para ejecutar código del repo HF.
+
+    Aditivo y `false` por defecto: NO autoriza a descargar ni a ejecutar código
+    remoto en modo no-interactivo. Solo el wizard, tras consentimiento explícito,
+    activa el flag `--trust-remote-code` del gate; Python se limita a registrarlo.
+    """
+
     def resolve_api_key(self) -> str | None:
         """Clave del proveedor: env nombrada por `api_key_env`, si no `api_key`, si no `None`.
 

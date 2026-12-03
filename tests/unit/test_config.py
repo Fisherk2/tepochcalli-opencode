@@ -64,6 +64,22 @@ def test_defaults_when_no_config_file(tmp_path: Path, caplog: pytest.LogCaptureF
     assert any("model" in message for message in _module_messages(caplog))
 
 
+def test_trust_remote_code_defaults_false_and_is_only_a_recorded_consent(
+    tmp_path: Path,
+) -> None:
+    """Constancia del consentimiento informado: `false` por defecto, nunca autoriza descargas.
+
+    El flag lo activa el wizard SOLO tras consentimiento explícito; en modo
+    non-interactive nadie lo activa. Python solo lo registra y lo reporta.
+    """
+    assert flow_config.EmbeddingConfig().trust_remote_code is False
+
+    _write_config(tmp_path, '[embedding]\nprovider = "none"\ntrust_remote_code = true\n')
+    cfg = flow_config.load_config(tmp_path)
+
+    assert cfg.embedding.trust_remote_code is True
+
+
 def test_partial_section_merges_with_defaults(tmp_path: Path) -> None:
     """Una sección parcial no pisa el resto: lo demás conserva sus defaults."""
     _write_config(tmp_path, "[chunking]\nmax_chunk_size = 1024\n")

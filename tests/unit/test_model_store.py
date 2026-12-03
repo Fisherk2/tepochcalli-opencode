@@ -16,6 +16,7 @@ marcador en el directorio estable.
 
 from __future__ import annotations
 
+import logging
 import sys
 import types
 from pathlib import Path
@@ -65,6 +66,25 @@ def _config(tmp_path: Path) -> Config:
 
 def _never_api(_model: str, _key: str) -> _FakeOp:
     raise AssertionError("la rama local no construye la op de API")
+
+
+@pytest.fixture(autouse=True)
+def _no_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ningún test de materialización toca HuggingFace: dry-run/tree/snapshot son costuras.
+
+    Los fakes por defecto no descargan; los tests que verifican el denominador
+    los sustituyen por dobles que registran los patrones y los bytes pendientes.
+    """
+    monkeypatch.setattr(
+        model_store, "_hub_tree_paths", lambda _repo, _rev: ["config.json", "model.safetensors"]
+    )
+    monkeypatch.setattr(model_store, "_hub_dry_run", lambda *_args: [])
+    monkeypatch.setattr(model_store, "_hub_snapshot", lambda *_args: None)
+
+
+def _dry_entry(size: int | None, *, will_download: bool = True) -> object:
+    """Doble mínimo de `DryRunFileInfo` (solo los dos campos que consumimos)."""
+    return types.SimpleNamespace(file_size=size, will_download=will_download)
 
 
 def test_stable_path_is_slug_at_sha_under_models(tmp_path: Path) -> None:
@@ -192,7 +212,7 @@ def test_rename_race_with_a_winner_returns_the_materialized_path(
 def test_loader_failure_cleans_only_the_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Un fallo del loader borra el staging, pero conserva la caché para reanudar."""
+    """Un fallo del loader borra el staging; HF ya borró su blob parcial en su `finally`."""
     config = _config(tmp_path)
     calls: list[tuple[Path, bool]] = []
     real_rmtree = model_store.shutil.rmtree
@@ -204,41 +224,54 @@ def test_loader_failure_cleans_only_the_staging(
     monkeypatch.setattr(model_store.shutil, "rmtree", _tracking_rmtree)
 
     def _boom(_model: str, **kwargs: str) -> _FakeModel:
-        Path(kwargs["cache_folder"]).mkdir(parents=True, exist_ok=True)
-        (Path(kwargs["cache_folder"]) / "partial.incomplete").write_bytes(b"x")
-        raise RuntimeError("download failed")
+        cache = Path(kwargs["cache_folder"])
+        partial = cache / "partial.incomplete"
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            partial.write_bytes(b"x")
+            raise RuntimeError("download failed")
+        finally:
+            # huggingface_hub 1.33.0: `tmp_path.unlink(missing_ok=True)` en el `finally`
+            # de `_download_to_tmp_and_move` — el blob parcial NO sobrevive al proceso.
+            partial.unlink(missing_ok=True)
 
     with pytest.raises(RuntimeError, match="download failed"):
         model_store.ensure_local_model(config, loader=_boom)
 
     assert not list(config.models_dir.glob(".model-*"))
-    assert len(calls) == 1, "solo se limpia el staging; la caché se deja para reanudar"
+    assert len(calls) == 1, "solo se limpia el staging; la caché no se borra entera"
     assert all(ignore_errors for _path, ignore_errors in calls), (
         "la limpieza no puede enmascarar el fallo del loader con un error de borrado"
     )
-    assert (
-        config.models_dir / ".cache" / "org__custom-model@abc123" / "partial.incomplete"
-    ).is_file()
+    assert not list(config.models_dir.rglob("*.incomplete")), "sin blobs parciales reutilizables"
 
 
-def test_canceled_download_resumes_from_the_same_cache_path(tmp_path: Path) -> None:
-    """Un gate que mata la descarga conserva la caché HF en la MISMA ruta al reanudar."""
+def test_retry_uses_the_same_cache_dir_but_not_a_resumable_partial_blob(tmp_path: Path) -> None:
+    """La caché es estable; el blob `.incomplete` NO se reanuda entre corridas.
+
+    `huggingface_hub 1.33.0` descarga a `<etag>.<uuid>.incomplete` y lo borra en su
+    `finally`: los reintentos con `Range` solo existen DENTRO de una corrida. El
+    wizard posee la cancelación (SIGINT/rollback); aquí solo se comprueba que una
+    segunda llamada no encuentra restos del intento anterior.
+    """
     config = _config(tmp_path)
     cache_paths: list[Path] = []
-    resumed_with_partial: list[bool] = []
+    partial_seen_on_retry: list[bool] = []
 
     def _loader(model: str, **kwargs: str) -> _FakeModel:
         cache = Path(kwargs["cache_folder"])
         cache_paths.append(cache)
         blobs = cache / "models--org--custom-model" / "blobs"
-        incomplete = blobs / "model.safetensors.incomplete"
-        if len(cache_paths) == 1:
+        incomplete = blobs / "model.safetensors.<uuid>.incomplete"
+        try:
             blobs.mkdir(parents=True, exist_ok=True)
             incomplete.write_bytes(b"parcial")
-            raise RuntimeError("gate killed the download")
-        resumed_with_partial.append(incomplete.is_file())
+            if len(cache_paths) == 1:
+                raise RuntimeError("gate killed the download")
+        finally:
+            incomplete.unlink(missing_ok=True)  # limpieza real de HF (v1.33.0)
+        partial_seen_on_retry.append(incomplete.is_file())
         (blobs / "model.safetensors").write_bytes(b"completo")
-        incomplete.unlink(missing_ok=True)
         return _FakeModel()
 
     with pytest.raises(RuntimeError, match="gate killed the download"):
@@ -247,8 +280,8 @@ def test_canceled_download_resumes_from_the_same_cache_path(tmp_path: Path) -> N
     written = model_store.ensure_local_model(config, loader=_loader)
 
     expected_cache = config.models_dir / ".cache" / "org__custom-model@abc123"
-    assert cache_paths == [expected_cache, expected_cache], "la reanudación usa la MISMA ruta"
-    assert resumed_with_partial == [True], "el blob parcial sobrevive al gate cancelado"
+    assert cache_paths == [expected_cache, expected_cache], "la caché es estable entre intentos"
+    assert partial_seen_on_retry == [False], "el reintento NO reanuda el blob parcial"
     assert expected_cache.is_dir(), "la caché no se borra en el finally"
     assert (written / "config.json").is_file()
     assert not list(config.models_dir.rglob("*.incomplete")), "sin *.incomplete al completar"
@@ -320,3 +353,115 @@ def test_complete_snapshot_is_accepted_by_the_read_path(tmp_path: Path) -> None:
     written = _write_snapshot(config.embedding_model_path)
 
     assert embedder.require_local_model(config) == written
+
+
+# --- C6 W1: denominador REAL del progreso, sin porcentajes inventados --------------------
+
+
+def test_pending_bytes_sums_only_files_that_will_download() -> None:
+    """`dry_run=True`: la suma usa `file_size` SOLO de entradas con `will_download`."""
+    entries = [
+        _dry_entry(10_000, will_download=False),  # ya en caché
+        _dry_entry(250),
+        _dry_entry(750),
+    ]
+
+    assert model_store._pending_download_bytes(entries) == 1_000
+
+
+def test_pending_bytes_is_unknown_when_a_pending_file_has_no_size() -> None:
+    """Un `file_size: None` vuelve desconocido el total: inventarlo sería un `%` falso."""
+    entries = [_dry_entry(250), _dry_entry(None)]
+
+    assert model_store._pending_download_bytes(entries) is None
+
+
+def test_dry_run_denominator_and_patterns_exclude_the_heavy_formats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """El total viene del dry-run y los patrones del tree, sin onnx/openvino/tf/pytorch."""
+    config = _config(tmp_path)
+    tree = [
+        "config.json",
+        "model.safetensors",
+        "onnx/model.onnx",
+        "openvino/model.xml",
+        "tf_model.h5",
+        "pytorch_model.bin",
+    ]
+    recorded: dict[str, object] = {}
+    monkeypatch.setattr(model_store, "_hub_tree_paths", lambda _repo, _rev: list(tree))
+
+    def _dry(_repo: str, _rev: str, _cache: str, allow: list[str]) -> list[object]:
+        recorded["dry_patterns"] = list(allow)
+        return [_dry_entry(300), _dry_entry(9_999, will_download=False)]
+
+    def _snapshot(_repo: str, _rev: str, _cache: str, allow: list[str], tqdm_class: type) -> None:
+        recorded["snap_patterns"] = list(allow)
+        recorded["tqdm_class"] = tqdm_class
+
+    monkeypatch.setattr(model_store, "_hub_dry_run", _dry)
+    monkeypatch.setattr(model_store, "_hub_snapshot", _snapshot)
+    expected = ["config.json", "model.safetensors"]
+
+    with caplog.at_level(logging.INFO):
+        model_store.ensure_local_model(config, loader=lambda _m, **_k: _FakeModel())
+
+    assert recorded["dry_patterns"] == expected
+    assert recorded["snap_patterns"] == expected
+    assert "300 bytes" in caplog.text
+    seen: dict[str, object] = {}
+    real_init = model_store.hub_tqdm.__init__
+
+    def _spy(self: object, *args: object, **kwargs: object) -> None:
+        seen.update(kwargs)
+        real_init(self, *args, **kwargs)  # type: ignore[arg-type, no-untyped-call]
+
+    monkeypatch.setattr(model_store.hub_tqdm, "__init__", _spy)
+    recorded["tqdm_class"](desc="x", total=1, disable=True)  # type: ignore[operator]
+    assert seen["file"] is sys.stderr, "el progreso va a stderr, nunca a stdout"
+
+
+def test_unknown_total_emits_status_text_without_a_percentage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Sin total conocido: texto de estado y barra sin `{percentage}` (nunca un % falso)."""
+    config = _config(tmp_path)
+    recorded: dict[str, object] = {}
+    monkeypatch.setattr(model_store, "_hub_dry_run", lambda *_args: [_dry_entry(None)])
+
+    def _snapshot(_repo: str, _rev: str, _cache: str, _allow: list[str], tqdm_class: type) -> None:
+        recorded["tqdm_class"] = tqdm_class
+
+    monkeypatch.setattr(model_store, "_hub_snapshot", _snapshot)
+
+    with caplog.at_level(logging.INFO):
+        model_store.ensure_local_model(config, loader=lambda _m, **_k: _FakeModel())
+
+    assert "tamaño desconocido" in caplog.text
+    assert "%" not in caplog.text
+    seen: dict[str, object] = {}
+    real_init = model_store.hub_tqdm.__init__
+
+    def _spy(self: object, *args: object, **kwargs: object) -> None:
+        seen.update(kwargs)
+        real_init(self, *args, **kwargs)  # type: ignore[arg-type, no-untyped-call]
+
+    monkeypatch.setattr(model_store.hub_tqdm, "__init__", _spy)
+    recorded["tqdm_class"](desc="x", total=1, disable=True)  # type: ignore[operator]
+    assert "{percentage}" not in str(seen["bar_format"])
+    assert seen["file"] is sys.stderr
+
+
+@pytest.mark.parametrize(
+    ("total", "expected"),
+    [(None, "tamaño desconocido"), (0, "sin descargas pendientes")],
+)
+def test_status_is_text_only_without_a_known_positive_total(
+    total: int | None, expected: str
+) -> None:
+    """Ni `None` ni cero pueden convertirse en un porcentaje."""
+    message = model_store._download_status("org/model", REVISION, total)
+
+    assert expected in message
+    assert "%" not in message

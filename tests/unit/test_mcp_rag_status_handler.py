@@ -55,11 +55,15 @@ SANE_META: status_handler.IndexMeta = {
 }
 
 
-def _config(*, provider: str = "local", model: str = SAMPLE_MODEL) -> Config:
+def _config(
+    *, provider: str = "local", model: str = SAMPLE_MODEL, trust_remote_code: bool = False
+) -> Config:
     """Config construida a mano — el loader real no puede expresar `none` (D15/T6)."""
     return Config(
         models_dir=Path("/vault/.tepochcalli/models"),
-        embedding=EmbeddingConfig(provider=provider, model=model),
+        embedding=EmbeddingConfig(
+            provider=provider, model=model, trust_remote_code=trust_remote_code
+        ),
     )
 
 
@@ -104,7 +108,13 @@ def test_four_blocks_with_exact_key_order_inside_each_block() -> None:
     payload = _call()
 
     assert list(payload) == ["embedder", "index", "config", "health"]
-    assert list(payload["embedder"]) == ["mode", "model", "dims", "provider"]  # type: ignore[arg-type]
+    assert list(payload["embedder"]) == [  # type: ignore[arg-type]
+        "mode",
+        "model",
+        "dims",
+        "provider",
+        "trust_remote_code",
+    ]
     assert list(payload["index"]) == [
         "rows",
         "model_matches_config",
@@ -126,6 +136,7 @@ def test_sane_install_reports_ok_with_the_spec_values() -> None:
     assert embedder["model"] == SAMPLE_MODEL
     assert embedder["dims"] is None  # sin default, la tool no conoce dims
     assert embedder["provider"] is None  # ej. literal: local ⇒ provider null
+    assert embedder["trust_remote_code"] is False  # constancia, no autorización
     index = payload["index"]
     assert index["rows"] == 5
     assert index["model_matches_config"] is True
@@ -207,7 +218,8 @@ def test_no_embedder_state_is_degraded_with_the_exact_fix_hint() -> None:
         "model": None,
         "dims": None,
         "provider": None,
-    }  # ej. literal 2 de la spec
+        "trust_remote_code": False,
+    }  # ej. literal 2 de la spec + campo aditivo
     assert payload["health"] == {
         "state": "degraded",
         "reason": "E_NO_EMBEDDER",
@@ -283,6 +295,16 @@ def test_dims_are_never_invented() -> None:
     assert status_handler._dims_of(None) is None
 
 
+def test_trust_remote_code_is_additive_and_read_from_config() -> None:
+    """El campo es aditivo: `dims` sigue null y ninguna clave anterior se mueve."""
+    payload = _call(config=_config(trust_remote_code=True))
+
+    embedder_block = payload["embedder"]
+    assert embedder_block["trust_remote_code"] is True
+    assert embedder_block["dims"] is None
+    assert list(embedder_block) == ["mode", "model", "dims", "provider", "trust_remote_code"]  # type: ignore[arg-type]
+
+
 # --- presupuesto: <200 tokens (D7.3: barata por diseño) ---------------------------------
 
 
@@ -304,7 +326,7 @@ def test_payload_stays_under_200_tokens_in_every_state() -> None:
             problems=(
                 "INDEXER_DIR: 'documentos' no existe (¿'documentos'?)",
                 "INDEXER_DIR: fuera del vault: '/etc'",
-                "TEPOCHCALLI_TOP_K: 'cinco' fuera de [1,20] (se usa 5)",
+                "TEPOCHCALLI_TOP_K: 'cinco' fuera de [1,20]",
             ),
             unknown_env=("INDEXER_DRI", "TEPOCHALLI_ROOT", "TEPOCHALLI_TOPX"),
         ),

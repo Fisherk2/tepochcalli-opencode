@@ -17,6 +17,9 @@ descripción de la tool (lo que el agente lee):**
   §rag_status); en `api` = `config.embedding.provider`, hoy solo `litellm`
   (lo único que la config D11 puede nombrar; si nombra el upstream en el
   futuro, este campo lo seguirá — T8 fija el shape, solo aditivo).
+* **`trust_remote_code`** (C6 W1) — constancia del consentimiento informado
+  registrado en la config; `false` por defecto. No autoriza ejecutar código
+  remoto ni descargar en modo no-interactivo: solo lo reporta.
 * **`dims`** — `null`: sin modelo default (ADR-020/C5.5) la tool no conoce
   las dims de ningún embedder sin cargarlo o preguntar a la red. El shape del
   campo se conserva; una futura fuente de dims lo enriquecerá sin cambiarlo.
@@ -142,6 +145,7 @@ async def rag_status(
             "model": model,
             "dims": _dims_of(model),
             "provider": _provider_of(mode, config),
+            "trust_remote_code": config.embedding.trust_remote_code,
         },
         "index": {
             "rows": meta["rows"],

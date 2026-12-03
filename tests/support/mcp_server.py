@@ -89,7 +89,7 @@ RAG_STATUS_BLOCKS = ["embedder", "index", "config", "health"]
 """Los 4 bloques exactos de `rag_status` — D7.3/ADR-007."""
 
 RAG_STATUS_INNER_KEYS = {
-    "embedder": ["mode", "model", "dims", "provider"],
+    "embedder": ["mode", "model", "dims", "provider", "trust_remote_code"],
     "index": [
         "rows",
         "model_matches_config",

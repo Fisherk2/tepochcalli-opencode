@@ -226,6 +226,10 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
             shapes["rag_status"] = list(status)
             for block, keys in RAG_STATUS_INNER_KEYS.items():
                 assert list(status[block]) == keys, block
+            # C6 W1: campo aditivo, booleano, sin reordenar el resto del bloque.
+            assert isinstance(status["embedder"]["trust_remote_code"], bool)
+            assert status["embedder"]["trust_remote_code"] is False
+            assert status["embedder"]["dims"] is None
             assert status["health"] == {"state": "ok", "reason": None, "fix_hint": None}
             last_refresh = status["index"]["last_refresh"]
             assert isinstance(last_refresh, str) and last_refresh, "derivado de indexed_at real"
@@ -353,7 +357,13 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
     assert list(status) == RAG_STATUS_BLOCKS
     for block, keys in RAG_STATUS_INNER_KEYS.items():
         assert list(status[block]) == keys, block
-    assert status["embedder"] == {"mode": "none", "model": None, "dims": None, "provider": None}
+    assert status["embedder"] == {
+        "mode": "none",
+        "model": None,
+        "dims": None,
+        "provider": None,
+        "trust_remote_code": False,
+    }
     assert status["index"] == {
         "rows": 0,
         "model_matches_config": True,

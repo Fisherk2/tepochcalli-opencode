@@ -103,7 +103,13 @@ def test_sane_install_reports_the_full_block_contract(
     payload = asyncio.run(go())
 
     assert list(payload) == ["embedder", "index", "config", "health"]
-    assert list(payload["embedder"]) == ["mode", "model", "dims", "provider"]
+    assert list(payload["embedder"]) == [
+        "mode",
+        "model",
+        "dims",
+        "provider",
+        "trust_remote_code",
+    ]
     assert list(payload["index"]) == [
         "rows",
         "model_matches_config",
@@ -121,6 +127,7 @@ def test_sane_install_reports_the_full_block_contract(
         "model": SAMPLE_MODEL,
         "dims": None,  # sin default, la tool no inventa dims
         "provider": None,
+        "trust_remote_code": False,  # constancia aditiva, no autoriza remote code
     }
     assert payload["health"] == {"state": "ok", "reason": None, "fix_hint": None}
 
