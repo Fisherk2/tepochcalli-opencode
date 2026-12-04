@@ -145,10 +145,20 @@ fn int_cancel_compartido_el_refresh_recibe_el_token() {
         swap.contains("run_refresh(deps.proc, vault, &deps.cancel)"),
         "el swap pasa su token al refresh"
     );
-    let f7 = between(&phases, "// F7: initial index", "// F8: merge");
+    let f7 = between(
+        &phases,
+        "// F7: the index metadata only",
+        "// hito 6/7: F7 índice",
+    );
     assert!(
         f7.contains("cancel") && !f7.contains("CancelToken::new()"),
         "F7 usa el token compartido, nunca uno nuevo: {f7}"
+    );
+    assert!(
+        !f7.contains("run_flow_cli(")
+            && !f7.contains("spawn_refresh")
+            && f7.contains("run_phase7("),
+        "F7 ya no lanza Python: solo escribe la metadata: {f7}"
     );
 }
 

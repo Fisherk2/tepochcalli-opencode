@@ -56,7 +56,7 @@ pub use maintenance::{
 pub use phase7::{compensate_phase7, index_meta_path, run_phase7, Phase7Report};
 pub use phase8::{
     mcp_python_command, mcp_python_command_for, run_phase8, Phase8Report, RagHealth, MANAGED_RAG,
-    OPENCODE_JSON, RAG_STATUS_PROBE, STALE_MARKITDOWN,
+    OPENCODE_JSON, STALE_MARKITDOWN,
 };
 pub use preflight::payload_endpoint;
 pub use rollback::{rollback_install, rollback_install_with_progress, InstallSnapshot};

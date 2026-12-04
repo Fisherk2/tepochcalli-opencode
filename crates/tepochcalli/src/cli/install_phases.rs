@@ -564,31 +564,24 @@ fn run_phases_stages(
     if let Some(code) = milestone(ui, path, Phase::F7, cancel) {
         return code;
     }
-    // F8: merge `mcp.servers` and verify `rag_status` end to end (atomic
-    // temp+rename; no backup copy, ADR-022).
+    // F8: merge `mcp.servers` and verify the artifacts structurally (atomic
+    // temp+rename; no backup copy, ADR-022; no Python, see `run_phase8`).
     if flags.resume && resume_skip(stderr, path, Phase::F8, "") {
         // MCP registration already merged on a previous run.
     } else {
-        match run_phase8(&proc, path.as_path(), Some(ui)) {
+        match run_phase8(path.as_path(), Some(ui)) {
             Ok(f8) => {
                 mark_phase_done(path.as_path(), Phase::F8);
-                log_milestone(&format!(
-                    "F8 mcp: tepochcalli-rag {}",
-                    if f8.changed {
-                        "registered"
-                    } else {
-                        "up to date"
-                    }
-                ));
+                let state = if f8.changed {
+                    "registered"
+                } else {
+                    "up to date"
+                };
+                log_milestone(&format!("F8 mcp: tepochcalli-rag {state} · verified"));
                 let _ = writeln!(
                     stderr,
-                    "mcp: tepochcalli-rag {} (rag_status={})",
-                    if f8.changed {
-                        "registered"
-                    } else {
-                        "up to date"
-                    },
-                    f8.health.as_str()
+                    "mcp: tepochcalli-rag {state} · Configuration verified \
+                     (opencode.json, venv, runtime config)"
                 );
             }
             Err(err) => {

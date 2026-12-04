@@ -3,12 +3,12 @@
 //! With no subcommand it opens the H5 menu (`run_home_cmd`), which routes
 //! each button to the use-case below. `install` runs F1→F2 for real (T7) +
 //! F3 payload merge (T8) + F4 `uv` bootstrap and F5 venv/`sync` (T9) + F6
-//! embedder menu (T11) + F7 initial index (T12); `config embedder` runs the
-//! D8.4 atomic swap (T16); `reindex --confirm` rebuilds the index (T17),
-//! `update` stages and publishes the payload scopes with `rename` (ADR-022)
-//! and `remove` renames the managed entries into the staging dir before
-//! deleting it.
-//! removes them (H8). `uninstall`/`desinstall` are deprecated aliases.
+//! embedder menu (T11) + F7 index metadata (the harness builds the index on
+//! demand, `index_refresh`) + F8 `mcp.servers` merge and a structural
+//! verification with no Python; `config embedder` runs the D8.4 atomic swap
+//! (T16); `reindex --confirm` rebuilds the index (T17), `update` stages and
+//! publishes the payload scopes with `rename` (ADR-022) and `remove` renames
+//! the managed entries into the staging dir before deleting it.
 //!
 //! The command implementations live in the binary-private `cli/` modules
 //! (usage/report/install/install_phases/commands); the `application::*`

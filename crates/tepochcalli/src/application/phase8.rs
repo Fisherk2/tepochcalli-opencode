@@ -1,8 +1,8 @@
-//! F8 `mcp.servers` merge (T13): conservative merge, verification, atomic
-//! publication.
+//! F8 `mcp.servers` merge (T13): conservative merge, structural verification,
+//! atomic publication.
 //!
-//! Single-responsibility orchestrator over the `CommandRunner` port plus
-//! `domain` — never `adapters/`. Two steps, in order:
+//! Single-responsibility orchestrator over the filesystem plus `domain` —
+//! never `adapters/`. Two steps, in order:
 //!
 //! 1. **Merge:** conservative JSON merge — every unrelated user server is
 //!    preserved byte-for-value; only `tepochcalli-rag` is (re)written (its
@@ -14,19 +14,24 @@
 //!    write, values that look like plaintext secrets require explicit TUI
 //!    consent (I11a). The bytes captured at entry are restored in memory if
 //!    the phase fails (ADR-022: no backup copy).
-//! 2. **Verify:** run the vault venv python with the registered cwd + env
-//!    (`TEPOCHCALLI_ROOT=.`) calling the raw `rag_status` handler — the
-//!    stdio transport the `CommandRunner` port cannot speak (no stdin seam;
-//!    T4 froze the port) is bypassed, but interpreter, cwd and env are
-//!    exactly the harness's.
+//! 2. **Verify (no process):** the artifacts the harness needs to start
+//!    `tepochcalli-rag` are checked in Rust — the managed `opencode.json`
+//!    entry, the venv interpreter, `tepochcalli_mcp` under the venv's
+//!    `site-packages`, the runtime config and an optional readable
+//!    `index-meta.json`. The old `rag_status` probe spawned a fresh Python
+//!    that imported lancedb (before checking the DB exists) from fuseblk:
+//!    300+ s measured against a 120 s timeout, so a healthy install could
+//!    fail F8 after writing everything. F5 already proves the real import
+//!    (`import markitdown, tepochcalli_mcp…`), and `rag_status` stays the
+//!    harness's own tool at runtime.
 
 use std::path::Path;
 
+use crate::domain::error::stash_phase_detail;
 use crate::domain::WizardError;
-use crate::ports::{CommandRunner, Ui};
+use crate::ports::Ui;
 
-use super::flow_cli::run_flow_cli;
-use super::text::json_raw;
+use super::text::config_value;
 
 /// The only `mcp.servers` key F8 owns (spec-installer-wizard §Merge, D19).
 pub const MANAGED_RAG: &str = "tepochcalli-rag";
@@ -40,21 +45,8 @@ const OPENCODE_TMP: &str = "opencode.json.tmp";
 /// Contract env var (spec-mcp-server §Carga de configuración).
 const CONTRACT_ROOT_ENV: &str = "TEPOCHCALLI_ROOT";
 
-/// Probe argv[1]: calls the raw `rag_status` handler through the vault venv
-/// and prints its payload as one JSON line. Couples to `server.py` seam
-/// names (`_vault_config`/`_meta_seam`/`_config_valid`); the one-version
-/// rule keeps wizard and payload in lockstep, and the composition root —
-/// not this probe — owns the backend wiring (ADR-005).
-pub const RAG_STATUS_PROBE: &str = "import asyncio, json; \
- from tepochcalli_mcp.server import _vault_config, _meta_seam, _config_valid, \
- _last_refresh_roots_seam, _available_roots_seam, _config_problems_seam, _unknown_env_seam; \
- from tepochcalli_mcp.tools import rag_status as _rs; \
- print(json.dumps(asyncio.run(_rs.rag_status(\
- config_factory=_vault_config, index_meta=_meta_seam, config_valid=_config_valid, \
- last_refresh_roots=_last_refresh_roots_seam, available_roots=_available_roots_seam, \
- problems=_config_problems_seam, unknown_env=_unknown_env_seam))))";
-
-/// `rag_status` health, the only F8 outcome the install summary needs.
+/// RAG health the swap summary publishes; derived from the provider it just
+/// wrote (F8 no longer executes the `rag_status` probe).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RagHealth {
     /// Embedder configured and index consistent.
@@ -74,13 +66,12 @@ impl RagHealth {
     }
 }
 
-/// What F8 established: whether the file changed plus the verified health.
+/// What F8 established: whether the merge wrote, plus the artifacts it
+/// verified (never a `rag_status` verdict: that probe is the harness's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Phase8Report {
     /// `true` when the merge wrote (new/rewrote entry or removed markitdown).
     pub changed: bool,
-    /// End-to-end `rag_status` health through the registered registration.
-    pub health: RagHealth,
 }
 
 /// Venv interpreter path, relative to the vault, portable by OS (D20).
@@ -213,55 +204,148 @@ fn atomic_write(target: &Path, body: &[u8]) -> Result<(), WizardError> {
     })
 }
 
-/// The four frozen `rag_status` blocks plus the health semantics of
-/// spec-mcp-server §rag_status: `degraded` needs an `E_*` reason and a
-/// non-empty `fix_hint`; `ok` needs both null; a guard error envelope is a
-/// handler failure, never a health verdict.
-fn parse_rag_status(body: &str) -> Result<RagHealth, WizardError> {
-    if json_raw(body, "error").is_some() {
-        return Err(WizardError::PhaseFailed);
-    }
-    for block in ["embedder", "index", "config", "health"] {
-        if json_raw(body, block).is_none() {
-            return Err(WizardError::PhaseFailed);
-        }
-    }
-    match json_raw(body, "mode") {
-        Some("local" | "api" | "none") => {}
-        _ => return Err(WizardError::PhaseFailed),
-    }
-    match json_raw(body, "state") {
-        Some("ok") => match (json_raw(body, "reason"), json_raw(body, "fix_hint")) {
-            (Some("null"), Some("null")) => Ok(RagHealth::Ok),
-            _ => Err(WizardError::PhaseFailed),
-        },
-        Some("degraded") => match (json_raw(body, "reason"), json_raw(body, "fix_hint")) {
-            (Some(reason), Some(hint))
-                if reason.starts_with("E_") && !hint.is_empty() && hint != "null" =>
-            {
-                Ok(RagHealth::Degraded)
-            }
-            _ => Err(WizardError::PhaseFailed),
-        },
-        _ => Err(WizardError::PhaseFailed),
-    }
+/// A failed structural check: typed failure plus the reason in the panel's
+/// `detail:` (the user sees which artifact is missing, not just a 42).
+fn verify_failed(detail: &str) -> WizardError {
+    stash_phase_detail("F8 verification failed".to_string(), detail);
+    WizardError::PhaseFailed
 }
 
-/// Run the registered registration's interpreter with its cwd + env and
-/// validate the `rag_status` shape end to end (spec-mcp-server §rag_status).
-/// The contract env rides `extra_env`: the probe speaks `TEPOCHCALLI_ROOT`,
-/// not the flow sandbox.
-fn verify_rag_status(proc: &dyn CommandRunner, vault: &Path) -> Result<RagHealth, WizardError> {
-    let out = run_flow_cli(
-        proc,
-        vault,
-        &["-c", RAG_STATUS_PROBE],
-        &[(CONTRACT_ROOT_ENV, ".")],
-        None,
-        None,
-        super::flow_cli::probe_timeout(),
-    )?;
-    parse_rag_status(out.stdout.trim())
+/// The managed `mcp.servers.tepochcalli-rag` entry the harness will read.
+fn check_mcp_entry(vault: &Path) -> Result<(), WizardError> {
+    let path = vault.join(OPENCODE_JSON);
+    let body = std::fs::read_to_string(&path)
+        .map_err(|err| verify_failed(&format!("{OPENCODE_JSON}: {err}")))?;
+    let doc: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|err| verify_failed(&format!("{OPENCODE_JSON}: {err}")))?;
+    let entry = doc
+        .get("mcp")
+        .and_then(|mcp| mcp.get("servers"))
+        .and_then(|servers| servers.get(MANAGED_RAG))
+        .ok_or_else(|| verify_failed(&format!("{OPENCODE_JSON}: no mcp.servers.{MANAGED_RAG}")))?;
+    let command = entry
+        .get("command")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| {
+            verify_failed(&format!(
+                "{OPENCODE_JSON}: {MANAGED_RAG}.command is not an array"
+            ))
+        })?;
+    let has_module = command
+        .iter()
+        .any(|arg| arg.as_str() == Some("tepochcalli_mcp"));
+    if !(command.iter().any(|arg| arg.as_str() == Some("-m")) && has_module) {
+        return Err(verify_failed(&format!(
+            "{OPENCODE_JSON}: {MANAGED_RAG}.command does not run `python -m tepochcalli_mcp`"
+        )));
+    }
+    if entry.get("cwd").and_then(|value| value.as_str()).is_none() {
+        return Err(verify_failed(&format!(
+            "{OPENCODE_JSON}: {MANAGED_RAG}.cwd is missing"
+        )));
+    }
+    let environment = entry
+        .get("environment")
+        .and_then(|value| value.as_object())
+        .ok_or_else(|| {
+            verify_failed(&format!(
+                "{OPENCODE_JSON}: {MANAGED_RAG}.environment is not an object"
+            ))
+        })?;
+    if environment
+        .get(CONTRACT_ROOT_ENV)
+        .and_then(|value| value.as_str())
+        .is_none()
+    {
+        return Err(verify_failed(&format!(
+            "{OPENCODE_JSON}: {MANAGED_RAG}.environment lacks {CONTRACT_ROOT_ENV}"
+        )));
+    }
+    Ok(())
+}
+
+/// The interpreter the registered command names, present and executable.
+fn check_interpreter(vault: &Path) -> Result<(), WizardError> {
+    let relative = mcp_python_command();
+    let python = vault.join(relative);
+    if !python.is_file() {
+        return Err(verify_failed(&format!("{relative}: missing")));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&python)
+            .map_err(|err| verify_failed(&format!("{relative}: {err}")))?
+            .permissions()
+            .mode();
+        if mode & 0o111 == 0 {
+            return Err(verify_failed(&format!("{relative}: not executable")));
+        }
+    }
+    Ok(())
+}
+
+/// `tepochcalli_mcp` inside the venv's `site-packages` (POSIX
+/// `lib/python*/site-packages`, Windows `Lib/site-packages`).
+fn check_package(vault: &Path) -> Result<(), WizardError> {
+    const PACKAGE: &str = "tepochcalli_mcp";
+    let venv = vault
+        .join(super::installer::RUNTIME_DIR)
+        .join(super::installer::VENV_DIR_NAME);
+    let windows = venv.join("Lib").join("site-packages").join(PACKAGE);
+    if windows.is_dir() {
+        return Ok(());
+    }
+    if let Ok(entries) = std::fs::read_dir(venv.join("lib")) {
+        for entry in entries.flatten() {
+            if entry.path().join("site-packages").join(PACKAGE).is_dir() {
+                return Ok(());
+            }
+        }
+    }
+    Err(verify_failed(&format!(
+        "{}: {PACKAGE} not found under site-packages",
+        super::installer::VENV_DIR_NAME
+    )))
+}
+
+/// The runtime config the registered server loads (`provider` is its anchor).
+fn check_runtime_config(vault: &Path) -> Result<(), WizardError> {
+    const CONFIG: &str = "tepochcalli.toml";
+    let path = super::embedder_menu::config_path(vault);
+    let body = std::fs::read_to_string(&path).map_err(|err| {
+        verify_failed(&format!(
+            "{}/{CONFIG}: {err}",
+            super::installer::RUNTIME_DIR
+        ))
+    })?;
+    if config_value(&body, "provider").is_none() {
+        return Err(verify_failed(&format!(
+            "{}/{CONFIG}: no `provider` line",
+            super::installer::RUNTIME_DIR
+        )));
+    }
+    Ok(())
+}
+
+/// `index-meta.json` is optional (path 5 has no index) but must be readable.
+fn check_index_meta(vault: &Path) -> Result<(), WizardError> {
+    let path = super::phase7::index_meta_path(vault);
+    if !path.exists() {
+        return Ok(());
+    }
+    std::fs::read_to_string(&path)
+        .map(|_| ())
+        .map_err(|err| verify_failed(&format!("index-meta.json: {err}")))
+}
+
+/// F8 verification without a subprocess: milliseconds, no venv import.
+fn verify_installation(vault: &Path) -> Result<(), WizardError> {
+    check_mcp_entry(vault)?;
+    check_interpreter(vault)?;
+    check_package(vault)?;
+    check_runtime_config(vault)?;
+    check_index_meta(vault)
 }
 
 /// I11a consent: warn (never the values, only the key names) and require an
@@ -291,14 +375,11 @@ fn confirm_secret_environment(ui: &dyn Ui, keys: &[String]) -> Result<(), Wizard
 }
 
 /// F8: conservative merge (atomic, only when different, with the I11a
-/// secret-literal consent before any write) → `rag_status` end-to-end. On any
-/// failure the `opencode.json` bytes captured at entry are restored, so the
-/// user file survives byte-identical without a backup copy (ADR-022).
-pub fn run_phase8(
-    proc: &dyn CommandRunner,
-    vault: &Path,
-    ui: Option<&dyn Ui>,
-) -> Result<Phase8Report, WizardError> {
+/// secret-literal consent before any write) → structural verification in
+/// Rust (`verify_installation`), no Python. On any failure the
+/// `opencode.json` bytes captured at entry are restored, so the user file
+/// survives byte-identical without a backup copy (ADR-022).
+pub fn run_phase8(vault: &Path, ui: Option<&dyn Ui>) -> Result<Phase8Report, WizardError> {
     // shortcut: every fs failure maps `PermissionDenied` (T7 convention).
     let target = vault.join(OPENCODE_JSON);
     // A symlinked config would make the merge read (and the restore write)
@@ -316,7 +397,7 @@ pub fn run_phase8(
     } else {
         None
     };
-    let outcome = merge_and_verify(proc, vault, &target, original.as_deref(), ui);
+    let outcome = merge_and_verify(vault, &target, original.as_deref(), ui);
     if outcome.is_err() {
         restore_opencode(&target, original.as_deref(), ui);
     }
@@ -324,7 +405,6 @@ pub fn run_phase8(
 }
 
 fn merge_and_verify(
-    proc: &dyn CommandRunner,
     vault: &Path,
     target: &Path,
     original: Option<&[u8]>,
@@ -358,8 +438,8 @@ fn merge_and_verify(
         body.push('\n');
         atomic_write(target, body.as_bytes())?;
     }
-    let health = verify_rag_status(proc, vault)?;
-    Ok(Phase8Report { changed, health })
+    verify_installation(vault)?;
+    Ok(Phase8Report { changed })
 }
 
 /// Best-effort restore of the bytes captured before the merge; a restore that
@@ -391,6 +471,134 @@ mod tests {
     /// I11a: pure heuristic — real provider markers win; long unpunctuated
     /// tokens read as secrets; paths/format lists with punctuation or short
     /// values never do.
+    /// Vault con los artefactos que F5/F6 dejan: intérprete, paquete en
+    /// `site-packages` y config del runtime.
+    fn installed_vault() -> tempfile::TempDir {
+        let vault = tempfile::tempdir().expect("tempdir");
+        let python = vault.path().join(mcp_python_command());
+        std::fs::create_dir_all(python.parent().expect("venv bin")).expect("venv dir");
+        std::fs::write(&python, b"python").expect("python fixture");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755))
+                .expect("ejecutable");
+        }
+        let package = vault
+            .path()
+            .join(super::super::installer::RUNTIME_DIR)
+            .join(super::super::installer::VENV_DIR_NAME)
+            .join("lib/python3.13/site-packages/tepochcalli_mcp");
+        std::fs::create_dir_all(&package).expect("site-packages");
+        let config = super::super::embedder_menu::config_path(vault.path());
+        std::fs::write(config, "[embedding]\nprovider = \"none\"\n").expect("config");
+        let entry = expected_rag_entry(super::merged_environment(None).expect("env"));
+        let doc = serde_json::json!({"mcp": {"servers": {MANAGED_RAG: entry}}});
+        std::fs::write(
+            vault.path().join(OPENCODE_JSON),
+            serde_json::to_vec_pretty(&doc).expect("json"),
+        )
+        .expect("opencode.json");
+        vault
+    }
+
+    fn verify_error(vault: &Path) -> (WizardError, String) {
+        let _ = crate::domain::error::take_phase_detail();
+        let err = super::verify_installation(vault).expect_err("la verificación falla");
+        let detail = crate::domain::error::take_phase_detail().expect("detalle");
+        (err, detail.tail)
+    }
+
+    #[test]
+    fn verify_installation_accepts_the_artifacts_the_installer_leaves() {
+        let vault = installed_vault();
+        super::verify_installation(vault.path()).expect("todo presente ⇒ ok");
+        // El sidecar del índice es opcional y, si existe, debe ser legible.
+        let meta = super::super::phase7::index_meta_path(vault.path());
+        std::fs::create_dir_all(meta.parent().expect("db dir")).expect("db dir");
+        std::fs::write(&meta, b"{\"model\":null,\"dims\":null}\n").expect("index-meta");
+        super::verify_installation(vault.path()).expect("index-meta legible ⇒ ok");
+    }
+
+    /// `(nombre, daño del documento, fragmento del motivo)`.
+    type EntryCase = (&'static str, fn(&mut serde_json::Value), &'static str);
+
+    #[test]
+    fn verify_installation_rejects_an_entry_the_harness_cannot_start() {
+        let cases: [EntryCase; 4] = [
+            (
+                "sin entrada gestionada",
+                |doc| {
+                    doc["mcp"]["servers"] = serde_json::json!({});
+                },
+                "no mcp.servers",
+            ),
+            (
+                "command sin `-m`",
+                |doc| {
+                    doc["mcp"]["servers"][MANAGED_RAG]["command"] = serde_json::json!(["python"]);
+                },
+                "does not run",
+            ),
+            (
+                "sin cwd",
+                |doc| {
+                    let entry = doc["mcp"]["servers"][MANAGED_RAG]
+                        .as_object_mut()
+                        .expect("entry");
+                    entry.remove("cwd");
+                },
+                ".cwd is missing",
+            ),
+            (
+                "sin TEPOCHCALLI_ROOT",
+                |doc| {
+                    doc["mcp"]["servers"][MANAGED_RAG]["environment"] = serde_json::json!({});
+                },
+                "lacks TEPOCHCALLI_ROOT",
+            ),
+        ];
+        for (name, damage, expected) in cases {
+            let vault = installed_vault();
+            let path = vault.path().join(OPENCODE_JSON);
+            let mut doc: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("parse");
+            damage(&mut doc);
+            std::fs::write(&path, serde_json::to_vec(&doc).expect("json")).expect("write");
+            let (err, tail) = verify_error(vault.path());
+            assert_eq!(err, WizardError::PhaseFailed, "case: {name}");
+            assert!(tail.contains(expected), "case {name}: {tail}");
+        }
+    }
+
+    #[test]
+    fn verify_installation_rejects_missing_artifacts() {
+        // Intérprete ausente.
+        let vault = installed_vault();
+        std::fs::remove_file(vault.path().join(mcp_python_command())).expect("remove python");
+        let (err, tail) = verify_error(vault.path());
+        assert_eq!(err, WizardError::PhaseFailed);
+        assert!(tail.contains("python: missing"), "{tail}");
+
+        // Paquete ausente (el intérprete sigue en su sitio).
+        let vault = installed_vault();
+        let site = vault
+            .path()
+            .join(super::super::installer::RUNTIME_DIR)
+            .join(super::super::installer::VENV_DIR_NAME)
+            .join("lib/python3.13/site-packages");
+        std::fs::remove_dir_all(&site).expect("remove site-packages");
+        let (_, tail) = verify_error(vault.path());
+        assert!(tail.contains("tepochcalli_mcp not found"), "{tail}");
+
+        // Config del runtime ausente.
+        let vault = installed_vault();
+        std::fs::remove_file(super::super::embedder_menu::config_path(vault.path()))
+            .expect("remove config");
+        let (_, tail) = verify_error(vault.path());
+        assert!(tail.contains("tepochcalli.toml"), "{tail}");
+    }
+
     #[test]
     fn secret_env_keys_matches_markers_and_entropy() {
         let secrets: &[&str] = &[
@@ -436,16 +644,6 @@ mod tests {
         assert!(
             secret_env_keys(serde_json::json!({"N": 1}).as_object().unwrap()).is_empty(),
             "non-string values are never flagged"
-        );
-    }
-
-    #[test]
-    fn parse_rag_status_rejects_error_envelopes() {
-        // El envoltorio de error del guard es un fallo de handler, nunca un
-        // veredicto de salud (cubre el `json_raw` compartido en el camino).
-        assert_eq!(
-            parse_rag_status(r#"{"error":"E_X","reason":"boom"}"#),
-            Err(WizardError::PhaseFailed)
         );
     }
 }

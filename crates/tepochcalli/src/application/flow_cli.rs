@@ -1,7 +1,8 @@
 //! Shared flow-CLI subprocess trunk: every phase that talks to
-//! `tepochcalli_flow` (F6 gate, refresh, F7, reindex, swap) and the F8
-//! `rag_status` probe convenes here (was: five hand-copied interpreter/env/
-//! status blocks — H1: only swap and phase7 carried the interpreter guard).
+//! `tepochcalli_flow` (F6 gate, the metadata probe, reindex and swap
+//! refreshes) convenes here (was: five hand-copied interpreter/env/status
+//! blocks — H1: only swap and phase7 carried the interpreter guard). F8 no
+//! longer spawns Python at all.
 //!
 //! The caller keeps its parser and its locals; only the spawn trunk is
 //! shared. `HF_TOKEN` travels only in the child env, never logged.
@@ -22,8 +23,8 @@ pub(super) const MODELS_DIR: &str = "models";
 /// Plazos de subprocess (L3-6): el gate mide RSS de un embed (generoso:
 /// descarga de modelo incluida, 900 s — en fuseblk los imports comen ~250 s);
 /// el refresh reconstruye el índice sobre vaults grandes (900 s); el probe
-/// `rag_status` de F8 es una llamada local (120 s). Un cuelgue de infarto se
-/// mata tipado, nunca cuelga el instalador.
+/// el probe de metadatos del repo (sin pesos) es una llamada corta (120 s).
+/// Un cuelgue de infarto se mata tipado, nunca cuelga el instalador.
 pub(super) const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
 
 /// Status reservado en `CommandOutput` para un veredicto de plazo vencido
@@ -33,10 +34,11 @@ pub(super) const TIMEOUT_STATUS: i32 = i32::MIN;
 pub(super) const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
 pub(super) const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Plazo efectivo del probe `rag_status`: el default de producción, salvo que
-/// `TEPOCHCALLI_PROBE_TIMEOUT_SECS` lo suba — en fuseblk la suite completa
-/// estira el import en frío por encima de 120 s y el gate quedaba rojo por
-/// latencia, no por cableado. Valores inválidos o 0 caen al default.
+/// Plazo efectivo del probe de metadatos (ADR-020 §4.4): el default de
+/// producción, salvo que `TEPOCHCALLI_PROBE_TIMEOUT_SECS` lo suba — en
+/// fuseblk la suite completa estira los imports en frío por encima de 120 s y
+/// el gate quedaba rojo por latencia, no por cableado. Valores inválidos o 0
+/// caen al default.
 pub(super) fn probe_timeout() -> std::time::Duration {
     std::env::var("TEPOCHCALLI_PROBE_TIMEOUT_SECS")
         .ok()

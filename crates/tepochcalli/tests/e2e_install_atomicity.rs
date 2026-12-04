@@ -39,19 +39,6 @@ fn payload_tree(base: &Path) {
     write_path(&base.join("b.md"), "# fresh file\n");
 }
 
-fn rag_ok() -> Result<CommandOutput, WizardError> {
-    Ok(CommandOutput {
-        status: 0,
-        stdout: "{\"embedder\":{\"mode\":\"local\",\
-         \"model\":\"paraphrase-multilingual-MiniLM-L12-v2\",\"dims\":384,\"provider\":null},\
-         \"index\":{\"rows\":0,\"model_matches_config\":true,\"last_refresh\":null,\"db_size_bytes\":0},\
-         \"config\":{\"path\":\".tepochcalli/tepochcalli.toml\",\"valid\":true},\
-         \"health\":{\"state\":\"ok\",\"reason\":null,\"fix_hint\":null}}"
-            .to_string(),
-        stderr: String::new(),
-    })
-}
-
 fn venv_python(vault: &Path) -> PathBuf {
     let python = vault
         .join(".tepochcalli")
@@ -60,7 +47,26 @@ fn venv_python(vault: &Path) -> PathBuf {
         .join("python");
     std::fs::create_dir_all(python.parent().expect("venv bin parent")).expect("venv fixture dir");
     std::fs::write(&python, b"fake-python").expect("venv python fixture");
+    // F8 verifica que el intérprete es ejecutable (sin lanzarlo).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755))
+            .expect("fake python executable");
+    }
     python
+}
+
+/// Artifacts F5/F6 leave behind, so F8's structural verification passes:
+/// the interpreter, `tepochcalli_mcp` under `site-packages` and the runtime
+/// `tepochcalli.toml`.
+fn installed_runtime(vault: &Path) {
+    venv_python(vault);
+    let package = vault.join(".tepochcalli/venv/lib/python3.13/site-packages/tepochcalli_mcp");
+    std::fs::create_dir_all(&package).expect("site-packages fixture");
+    let config = vault.join(".tepochcalli/tepochcalli.toml");
+    std::fs::create_dir_all(config.parent().expect("runtime dir")).expect("runtime dir");
+    std::fs::write(config, "[embedding]\nprovider = \"none\"\n").expect("config fixture");
 }
 
 fn snapshot_tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
@@ -404,21 +410,18 @@ fn f7_leaves_no_index_and_keeps_placeholders() {
     );
 }
 
-// --- F8: induced verification failure restores user config ---
+// --- F8: a failed verification restores user config byte-identical ---
 
 #[test]
 fn f8_failure_restores_user_config_byte_identical() {
     let vault = tmp();
     let original = "{\"mcp\":{\"servers\":{\"excel\":{\"type\":\"local\",\"command\":[\"uvx\",\"x\"],\"disabled\":true}}}}\n";
     write_path(&vault.path().join("opencode.json"), original);
+    // Interpreter present, installation broken: no `tepochcalli_mcp` package
+    // and no runtime config ⇒ the structural verification fails (no Python).
     venv_python(vault.path());
-    let proc = FakeProc::scripted([Ok(CommandOutput {
-        status: 1,
-        stdout: String::new(),
-        stderr: "Traceback".to_string(),
-    })]);
     assert_eq!(
-        run_phase8(&proc, vault.path(), None).expect_err("crashed probe must fail"),
+        run_phase8(vault.path(), None).expect_err("broken installation must fail F8"),
         WizardError::PhaseFailed
     );
     assert_eq!(
@@ -554,16 +557,15 @@ fn rerun_is_idempotent_with_zero_dupes() {
     );
 
     // F8 rerun: byte-identical file, single managed entry.
-    venv_python(vault.path());
+    installed_runtime(vault.path());
     write_path(
         &vault.path().join("opencode.json"),
         "{\"mcp\":{\"servers\":{}}}",
     );
-    let proc = FakeProc::scripted([rag_ok(), rag_ok()]);
-    let r1 = run_phase8(&proc, vault.path(), None).expect("first F8");
+    let r1 = run_phase8(vault.path(), None).expect("first F8");
     assert!(r1.changed);
     let bytes_first = std::fs::read(vault.path().join("opencode.json")).expect("merged");
-    let r2 = run_phase8(&proc, vault.path(), None).expect("second F8");
+    let r2 = run_phase8(vault.path(), None).expect("second F8");
     assert!(!r2.changed, "identical entry ⇒ no rewrite");
     let bytes_second = std::fs::read(vault.path().join("opencode.json")).expect("merged");
     assert_eq!(bytes_first, bytes_second);
@@ -633,12 +635,10 @@ fn skip_model_writes_path5_config_without_spawning() {
 
 /// L4-4 (4c-6): un install salida 5 (provider none) imprime en STDOUT el
 /// checklist de re-entrada (`config embedder` + `reindex`). Fixture con
-/// F4/F5/F8 servidas por artefactos (uv/venv fakes + rag_status JSON fake
-/// del interpreter) para que el camino quede hermético.
+/// F4/F5/F8 servidas por artefactos (uv/venv fakes + runtime ya verificado)
+/// para que el camino quede hermético.
 #[test]
 fn degraded_install_prints_the_reentry_checklist_on_stdout() {
-    use std::io::Write as _;
-
     let dir = tmp();
     let payload = dir.path().join("payload-checklist");
     std::fs::create_dir_all(&payload).expect("payload dir");
@@ -648,18 +648,27 @@ fn degraded_install_prints_the_reentry_checklist_on_stdout() {
     std::fs::create_dir_all(rt.join("bin")).expect("bin dir");
     std::fs::create_dir_all(rt.join("venv").join("bin")).expect("venv bin dir");
     std::fs::write(rt.join("bin").join("uv"), b"fake-uv").expect("uv artifact");
-    let mut fake_python =
-        std::fs::File::create(rt.join("venv").join("bin").join("python")).expect("venv artifact");
-    // Interpreter fake que habla el contrato rag_status (degraded).
-    let script = "#!/bin/sh\necho '{\"embedder\":null,\"index\":null,\"config\":null,\"health\":null,\"state\":\"degraded\",\"reason\":\"E_NO_EMBEDDER\",\"fix_hint\":\"run config embedder\",\"mode\":\"none\"}'\n";
-    let _ = fake_python.write_all(script.as_bytes());
-    drop(fake_python);
+    // Interpreter fixture: F8 solo comprueba que existe y es ejecutable (ya
+    // no lo lanza; el probe `rag_status` se retiró).
+    std::fs::write(
+        rt.join("venv").join("bin").join("python"),
+        b"#!/bin/sh\nexit 0\n",
+    )
+    .expect("venv artifact");
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(
         rt.join("venv").join("bin").join("python"),
         std::fs::Permissions::from_mode(0o755),
     )
     .expect("chmod fake python");
+    // Artefactos F5/F6 que la verificación estructural de F8 comprueba.
+    std::fs::create_dir_all(rt.join("venv/lib/python3.13/site-packages/tepochcalli_mcp"))
+        .expect("site-packages fixture");
+    std::fs::write(
+        rt.join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"none\"\n",
+    )
+    .expect("runtime config fixture");
     std::fs::write(
         vault.join(".tepochcalli").join(".install-state"),
         "F1\nF2\nF3\nF4\nF5\nF8\n",
