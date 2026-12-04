@@ -388,9 +388,27 @@ fn pick_embedder(
     existing_device: Option<&str>,
 ) -> Result<(Phase6Report, Option<String>), WizardError> {
     let preselected = take_preselected();
-    if let Some(preset) = preselected.as_ref().and_then(|p| p.preset.as_ref()) {
-        let facts = deps.host.snapshot();
-        return pending_free_id_named(deps, preset, &facts);
+    if let Some(chosen) = preselected.as_ref() {
+        if chosen.choice == EmbedderChoice::ExternalApi {
+            if let Some(preset) = chosen.preset.as_ref() {
+                let key = preset.api_key.clone().ok_or(WizardError::UserAborted)?;
+                return Ok((
+                    Phase6Report {
+                        provider: Provider::Api.as_str().to_string(),
+                        model: Some(format!("{}\u{0}{key}", preset.model)),
+                        revision: None,
+                        device: None,
+                        dims: None,
+                        rss_peak_bytes: None,
+                    },
+                    None,
+                ));
+            }
+        }
+        if let Some(preset) = chosen.preset.as_ref() {
+            let facts = deps.host.snapshot();
+            return pending_free_id_named(deps, preset, &facts);
+        }
     }
     let (choice, facts) = match preselected {
         Some(preselected) => (preselected.choice, preselected.facts),

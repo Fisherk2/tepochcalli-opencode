@@ -13,8 +13,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use common::{gate_ok, host_16gb, FakeHost, FakeHttp, FakeProc, RecordingProc, TapUi, UiEvent};
-use tepochcalli::application::embedder_menu::{preselect_embedder, take_preselected, Phase6Deps};
-use tepochcalli::domain::{CancelToken, WizardError};
+use tepochcalli::application::embedder_menu::{
+    preselect_choice, preselect_embedder, preselect_external_model, preselect_local_model,
+    set_embedder_device, take_preselected, Phase6Deps,
+};
+use tepochcalli::domain::{CancelToken, EmbedderChoice, WizardError};
 use tepochcalli::ports::{CommandOutput, CommandRunner, GpuInfo, Ui};
 
 /// Id local que el test teclea en V-11 y SHA de 40 hex que sirve la API falsa.
@@ -814,4 +817,78 @@ fn preselected_mailbox_is_single_read() {
     preselect_embedder(&ui, &host).expect("«configurar después» preseleccionado");
     assert!(take_preselected().is_some(), "F6 toma la elección");
     assert!(take_preselected().is_none(), "una sola lectura");
+}
+
+/// V-14/V-11/V-12 respondidas ANTES de V-05: el buzón guarda la decisión sin
+/// volver a preguntar y sin escribir nada en el vault.
+#[test]
+fn v14_v11_v12_llenan_el_buzon_sin_escribir_config() {
+    let host = host_16gb();
+    let ui = TapUi::new(vec![], vec![]);
+
+    assert!(take_preselected().is_none(), "buzón vacío al empezar");
+    preselect_choice(EmbedderChoice::ConfigureLater, &host);
+    let later = take_preselected().expect("V-14 «configurar después»");
+    assert_eq!(later.choice, EmbedderChoice::ConfigureLater);
+
+    preselect_local_model("org/embed", "cpu", &host);
+    let local = take_preselected().expect("V-11 respondida");
+    assert_eq!(local.choice, EmbedderChoice::LocalCpu);
+    let preset = local.preset.expect("ID local ya decidido");
+    assert_eq!(preset.model, "org/embed");
+    assert_eq!(preset.device, "cpu");
+    assert!(preset.api_key.is_none(), "el local no lleva clave");
+
+    preselect_external_model("go-embed", "clave-de-prueba", &host);
+    let api = take_preselected().expect("V-12 respondida");
+    assert_eq!(api.choice, EmbedderChoice::ExternalApi);
+    let preset = api.preset.expect("ID y clave ya decididos");
+    assert_eq!(preset.model, "go-embed");
+    assert_eq!(preset.api_key.as_deref(), Some("clave-de-prueba"));
+    assert!(
+        ui.events().is_empty(),
+        "ninguna de estas tres funciones pregunta a la UI"
+    );
+}
+
+/// V-08: cambiar el device no descarga, no re-indexa y conserva el resto de
+/// la config (modelo y clave) con permisos 600.
+#[test]
+fn v08_cambia_solo_el_device_y_conserva_la_config() {
+    let vault = tmp();
+    let runtime = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(&runtime).expect("runtime dir");
+    let config = runtime.join("tepochcalli.toml");
+    std::fs::write(
+        &config,
+        "[embedding]\nprovider = \"local\"\nmodel = \"org/embed\"\ndevice = \"cpu\"\napi_key = \"clave-de-prueba\"\n",
+    )
+    .expect("config fixture");
+
+    set_embedder_device(vault.path(), "cuda:0").expect("device reescrito");
+    let body = std::fs::read_to_string(&config).expect("config tras V-08");
+    assert!(body.contains("device = \"cuda:0\""), "{body}");
+    assert!(body.contains("model = \"org/embed\""), "{body}");
+    assert!(body.contains("api_key = \"clave-de-prueba\""), "{body}");
+    assert_eq!(body.matches("device =").count(), 1, "sin filas duplicadas");
+    assert_eq!(
+        set_embedder_device(vault.path(), "cuda:0"),
+        Ok(()),
+        "idempotente"
+    );
+    assert_eq!(
+        set_embedder_device(vault.path(), "gpu"),
+        Err(WizardError::ModelInvalid),
+        "un device inventado se rechaza en el borde"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&config)
+            .expect("metadata config")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "la config sigue con 600");
+    }
 }

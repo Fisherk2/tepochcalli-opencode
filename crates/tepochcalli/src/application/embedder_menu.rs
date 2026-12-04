@@ -147,6 +147,8 @@ pub struct PresetModel {
     pub revision: Option<String>,
     /// Dispositivo resuelto (`cuda[:N]` configurado, o `cpu`).
     pub device: String,
+    /// Clave de V-12: viaja solo en memoria hasta la config gitignored.
+    pub api_key: Option<String>,
 }
 
 /// Contenido del buzón: la fila de V-10 con sus hechos y, si `--model` llegó
@@ -178,6 +180,84 @@ pub fn preselect_embedder(ui: &dyn Ui, host: &dyn HostProbe) -> Result<(), Wizar
     Ok(())
 }
 
+/// V-14/V-10 ya respondida: guarda la fila elegida SIN volver a preguntar.
+/// El llamador (CLI) es quien pintó la pantalla y recogió la tecla.
+pub fn preselect_choice(choice: EmbedderChoice, host: &dyn HostProbe) {
+    PRESELECTED.with(|cell| {
+        *cell.borrow_mut() = Some(Preselected {
+            choice,
+            facts: host.snapshot(),
+            preset: None,
+        });
+    });
+}
+
+/// V-12 ya respondida: ID y clave viajan en memoria (`api_key` nunca se
+/// imprime ni se escribe antes de V-05). `run_phase6` y el swap consumen el
+/// buzón en vez de volver a preguntar bajo la barra de progreso.
+pub fn preselect_external_model(model: &str, api_key: &str, host: &dyn HostProbe) {
+    PRESELECTED.with(|cell| {
+        *cell.borrow_mut() = Some(Preselected {
+            choice: EmbedderChoice::ExternalApi,
+            facts: host.snapshot(),
+            preset: Some(PresetModel {
+                model: model.to_string(),
+                revision: None,
+                device: "cpu".to_string(),
+                api_key: Some(api_key.to_string()),
+            }),
+        });
+    });
+}
+
+/// V-11 ya respondida: fija el ID local con el dispositivo de la fila V-14.
+pub fn preselect_local_model(model: &str, device: &str, host: &dyn HostProbe) {
+    PRESELECTED.with(|cell| {
+        *cell.borrow_mut() = Some(Preselected {
+            choice: if device.starts_with("cuda") {
+                EmbedderChoice::LocalCuda
+            } else {
+                EmbedderChoice::LocalCpu
+            },
+            facts: host.snapshot(),
+            preset: Some(PresetModel {
+                model: model.to_string(),
+                revision: None,
+                device: device.to_string(),
+                api_key: None,
+            }),
+        });
+    });
+}
+
+/// V-08: cambiar SOLO `[embedding].device`; sin descarga, sin re-index y sin
+/// tocar el modelo ni la clave. Reescritura atómica con permisos 600.
+pub fn set_embedder_device(vault: &Path, device: &str) -> Result<(), WizardError> {
+    if !matches!(device, "cpu" | "cuda") && !device.starts_with("cuda:") {
+        return Err(WizardError::ModelInvalid);
+    }
+    let path = config_path(vault);
+    let body = std::fs::read_to_string(&path).map_err(|_| WizardError::Internal)?;
+    let mut out = String::new();
+    let mut replaced = false;
+    for line in body.lines() {
+        if line.trim_start().starts_with("device") && line.contains('=') {
+            out.push_str(&format!("device = \"{device}\"\n"));
+            replaced = true;
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if !replaced {
+        if !out.contains("[embedding]") {
+            out.push_str("[embedding]\n");
+        }
+        out.push_str(&format!("device = \"{device}\"\n"));
+    }
+    write_config(vault, &out)
+}
+
 /// `--model`: fija la fila local con el device ya configurado (o `cpu`) y
 /// encola el ID/revisión explícitos. No pregunta nada; el gate sigue siendo
 /// quien materializa y verifica antes de escribir la config.
@@ -200,6 +280,7 @@ pub fn preselect_model(vault: &Path, model: &str, revision: Option<&str>, host: 
                 model: model.to_string(),
                 revision: revision.map(str::to_string),
                 device,
+                api_key: None,
             }),
         });
     });
@@ -270,7 +351,9 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
                     outcome => return outcome,
                 }
             }
-            EmbedderChoice::ExternalApi => return finish_external(deps, vault),
+            EmbedderChoice::ExternalApi => {
+                return finish_external(deps, vault, preselected.preset.as_ref())
+            }
             EmbedderChoice::ConfigureLater => return finish_later(vault),
         }
     }
@@ -355,15 +438,30 @@ fn finish_free_id(
     })
 }
 
-fn finish_external(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, WizardError> {
-    let model = ask_non_empty(
-        deps.ui,
-        "Modelo externo (p. ej. openai/text-embedding-3-small)",
-    )?;
-    // shortcut: no provider-wide key check exists; a mistyped key surfaces as
-    // E_API_AUTH at first embed (spec-embeddings edge table). Re-ask loop is
-    // the retry-without-continuing the spec asks for.
-    let api_key = ask_secret_non_empty(deps.ui, "API key (solo se guarda en config gitignored)")?;
+fn finish_external(
+    deps: &Phase6Deps<'_>,
+    vault: &Path,
+    preset: Option<&PresetModel>,
+) -> Result<Phase6Report, WizardError> {
+    // V-12 ya respondió antes de V-05: el ID y la clave viven en el buzón y
+    // no se vuelven a pedir bajo la barra (grafo del dueño).
+    let (model, api_key) = match preset {
+        Some(preset) => (
+            preset.model.clone(),
+            preset.api_key.clone().ok_or(WizardError::UserAborted)?,
+        ),
+        None => {
+            let model = ask_non_empty(
+                deps.ui,
+                "Modelo externo (p. ej. openai/text-embedding-3-small)",
+            )?;
+            // shortcut: no provider-wide key check exists; a mistyped key
+            // surfaces as E_API_AUTH at first embed (spec-embeddings edge table).
+            let key =
+                ask_secret_non_empty(deps.ui, "API key (solo se guarda en config gitignored)")?;
+            (model, key)
+        }
+    };
     write_config(
         vault,
         &external_config(F6_EXTERNAL_HEADER, &model, &api_key),
