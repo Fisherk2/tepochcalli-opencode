@@ -235,6 +235,12 @@ pub(crate) fn run_home_cmd(
                                 continue 'menu;
                             }
                             Ok(_) | Err(_) => {
+                                // V-18 compensó (41): vuelve al menú principal
+                                // según el estado ya materializado en el vault.
+                                if result == Some(WizardError::UserAborted.exit_code()) {
+                                    prompt_guard = Some(SigintGuard::new(&prompt));
+                                    continue 'menu;
+                                }
                                 write_farewell(action, stdout);
                                 break 'menu result.unwrap_or(0);
                             }
