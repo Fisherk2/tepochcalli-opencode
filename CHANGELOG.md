@@ -7,36 +7,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed (payload embebido en la rueda, 2026-12-01)
+## [0.1.0-beta.7] - 2026-12-03
 
-- El payload `obsidian-workspace/` viaja **dentro de la misma rueda** que el wizard de `uvx`:
-  `[tool.maturin] data = "wheel-data"` con el árbol en `wheel-data/data/obsidian-workspace/`;
-  F3 usa ese árbol, sin descargar el `tar.gz` de GitHub Releases ni sondear su sidecar.
-  Resolución: `TEPOCHCALLI_PAYLOAD_DIR` → `current_exe().canonicalize()/../..` →
-  `CARGO_MANIFEST_DIR/../../obsidian-workspace` (fallback de desarrollo); validación de
-  `AGENTS.md`, `opencode.json`, `.tepochcalli/uv.lock`, `.tepochcalli/flow/` y
-  `.tepochcalli/mcp/` con `PayloadCorrupt` si falta algo. `--payload-url`, `--payload-sha256`
-  e `installers/install.sh` quedan solo como compatibilidad con releases antiguas. Corrige un
-  drift frente a [ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) §4.2/§2, sin ADR nuevo.
-- **Sin publicar**: cambio documental sobre `0.1.0-beta.6`, sin código, tag, Release ni PyPI.
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
 
-### Docs (especificación 2026-12-01 — sin código)
+- **Wizard CLI de consola ([ADR-019](docs/adr/adr-019-asistente-cli-consola.md))**: la TUI
+  full-screen se retira (`ratatui 0.30`/`crossterm 0.29`) y el asistente pasa a bloques de consola
+  con `dialoguer 0.12` + `indicatif`. Siete tajadas S1–S7 y 71 tests UI con menú V-01…V-18,
+  `remove` canónico (`uninstall`/`desinstall` quedan como alias deprecados que caducan en `0.1.0`
+  estable), Ctrl+C por alcance y V-18 que avisa antes de compensar y admite salida forzada (130).
+- **Embedders sin default ([ADR-020](docs/adr/adr-020-catalogo-embedders-sin-default.md))**: no hay
+  modelo default ni preseleccionado. V-10 pregunta **cómo ejecutar** (CPU, CUDA solo si hay GPU,
+  API Key, Configurar después o Cancelar) y el ID de HuggingFace se teclea en V-11/V-12, saneado a
+  etiquetas de embedding y verificado por el gate `test-embed`; sin modelo, RAG `degraded` con
+  `provider none` y `E_NO_EMBEDDER`.
+- **Badge ✅/⚠️/⛔ sobre el ID tecleado**: la clasificación contra el hardware del host usa metadatos
+  reales de HF — `ram_mb` desde `safetensors.parameters.total`, `disk_mb` desde `siblings[].size`
+  con `?blobs=true` y, sin `safetensors`, estimación por peso de ficheros — y se muestra en la
+  confirmación previa al gate; sin dato el badge es `Unknown`, nunca una cifra inventada.
+- **`install --non-interactive --model <id> --revision <sha40>`**: el modo headless vuelve a poder
+  instalar un modelo; los cuatro usos inválidos salen 2 antes de tocar red o TTY.
+- **Payload embebido en la rueda**: `[tool.maturin] data = "wheel-data"` con el árbol en
+  `wheel-data/data/obsidian-workspace/`; resolución `TEPOCHCALLI_PAYLOAD_DIR` →
+  `current_exe().canonicalize()/../..` → `CARGO_MANIFEST_DIR/../../obsidian-workspace` (fallback de
+  desarrollo) y `PayloadCorrupt` si falta alguna pieza. `--payload-url`/`--payload-sha256` e
+  `installers/install.sh` quedan solo como compatibilidad con releases antiguas.
 
-- Registro de especificación, no de funciones: **ADR-019/020/021 nacen Proposed 2026-12-01**
-  (wizard CLI de consola `dialoguer 0.12` + `indicatif` con retiro de `ratatui 0.30`/`crossterm 0.29`,
-  `remove` canónico con alias `uninstall`/`desinstall` deprecados, Ctrl+C/SIGINT como único disparador
-  con rollback V-18 no cancelable; catálogo de embedders **sin default** con guarda `custom_code` y
-  `dry_run` sobre `huggingface_hub` 1.33.0; config en `.tepochcalli/tepochcalli.toml` con `api_key`
-  en claro, `600` y gitignore por fichero) y las enmiendas correspondientes a `spec-installer-wizard`,
-  `spec-embeddings`, `spec-mcp-server` y `spec-vault-structure` quedan **Proposed** — ningún código
-  nuevo viaja en este lote.
-- **Journey destino v2**: `docs/APPFLOW.md` con la tabla V↔F y las 18 pantallas V-01…V-18; requisitos
-  US-V01…US-V18 y grafo de transiciones en `docs/backlog/wizard-cli-flujo-consola.md`; split del
-  BACKLOG (972 líneas → índice + 6 ficheros en `docs/backlog/`) con decisiones D-011/D-012/D-013.
-- **Documentación de estado corriente alineada**: `docs/ARCHITECTURE.md`, `docs/PRD.md`, `docs/TRD.md`,
-  `docs/TECH_DEBT.md` (TD-61 reetiquetado; altas TD-74–77), `CONTRIBUTING.md` y `README.md` dejan de
-  presentar la TUI como interfaz vigente y consignan el canal real: **`0.1.0b6` publicado a PyPI el
-  2026-12-01 sin tag ni GitHub Release** (rueda manylinux de 6.180.208 B con el payload embebido).
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Config en `.tepochcalli/tepochcalli.toml`** (raíz del runtime,
+  [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md)): gitignore por fichero, `api_key` en claro
+  con permisos `600` y regla global `deny` para los agentes, con excepción del `.example`.
+- **`rag_status`** gana el campo aditivo `trust_remote_code` (bool); shape y taxonomía `E_*` no
+  cambian.
+- **Progreso honesto**: el `%` solo aparece con el total real de `snapshot_download(dry_run=True)`;
+  sin total se muestra texto de estado, nunca un porcentaje inventado.
+- **Un solo camino por concepto** (refactor de cierre): un walker de payload (`walk_tree` +
+  `EntryPolicy`, cierra TD-67), una costura de cancelación (`run_phases_stages` 371→263 líneas), una
+  política de id libre, un `gate_and_report` y un medidor de tokens.
+- El wizard deja de honrar `TEPOCHCALLI_RELEASE_BASE_URL` y se retira el clúster de resolución por
+  sidecar/tag de GitHub Releases (19 símbolos sin caller de producción); `release.yml` sigue
+  publicando el tar + sha256 como artefacto de compatibilidad.
+
+### Removed
+
+- El catálogo embebido de presets (`presets.toml`, `Preset`, `catalog_rows`, `parse_presets` y
+  `EmbedderChoice::{PresetDefault, PresetLarge}`): sin catálogo no hay SHA de reserva y un pick local
+  sin `revision` SHA-40 ya no escribe `provider = "local"` — el error es tipado.
+- El código muerto de la TUI y del canal de GitHub Releases.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- Un config ilegible ya no se borra al abortar un swap: `read_optional` solo devuelve `None` en
+  `NotFound` y el resto se propaga.
+- Esc dentro de F6 compensa si F3–F5 escribieron (`should_compensate` decide por evidencia de
+  escritura) y Ctrl+C llega por igual a `swap`, `remove`, `update` y `reindex`.
+- El `.tmp` del config nace `0600` en vez de `0644` con la API key dentro, y la plantilla documenta
+  `install -m 600` en lugar de un `cp` que dejaba el fichero legible por todos.
+- `install --non-interactive` sin modelo ya no escribe `model = ""` con exit 0: el swap materializa
+  con el gate antes de escribir la config.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Security
+
+- **La descarga no hereda `trust_remote_code`**: solo lo recibe por parámetro explícito, así que un
+  `index_refresh` no puede descargar y ejecutar el `.py` de un repo sin consentimiento por corrida;
+  la carga de un snapshot ya materializado sí honra el flag registrado (ADR-020 §4.4).
+- `publish.yml` fija `astral-sh/setup-uv` con la misma revisión que `ci.yml` en el job que maneja
+  `PYPI_API_TOKEN`.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Docs
+
+- [ADR-019](docs/adr/adr-019-asistente-cli-consola.md)/
+  [020](docs/adr/adr-020-catalogo-embedders-sin-default.md)/
+  [021](docs/adr/adr-021-config-tepochcalli-toml.md) **Accepted 2026-12-01**, con enmiendas in place
+  del 2026-12-02 y 2026-12-03, y cinco specs enmendadas. `docs/APPFLOW.md` con la tabla V↔F y las 18
+  pantallas; BACKLOG dividido en índice + 6 ficheros (`docs/backlog/`, D-011/D-012/D-013) con la
+  instantánea del dueño congelada íntegra. `TECH_DEBT` reetiqueta TD-61, da de alta TD-74 a TD-80 y
+  cierra TD-81 sin rename.
+- Bump one-version `0.1.0-beta.6` → `0.1.0-beta.7` en los 11 ficheros canónicos y en el default de
+  `pypi-publish-beta` del Justfile. **Sin publicar**: sin tag, Release ni PyPI.
 
 ## [0.1.0-beta.6] - 2026-11-30
 
@@ -184,6 +238,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Wizard: diagnósticos de cwd y payload.** El reporte de fallo muestra el directorio corriente y
   el payload usado.
 
+<!-- markdownlint-disable-next-line MD024 -->
 ### Changed
 
 - **Restricciones de dependencias del payload** ([ADR-018](docs/adr/adr-018-refresco-pines-dependencias-payload.md)):
@@ -192,12 +247,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `soupsieve>=4.0.0` y `opentelemetry-api>=1.45.2` (un advisory cada uno). Verificado contra OSV
   el 2026-11-24.
 
+<!-- markdownlint-disable-next-line MD024 -->
 ### Docs
 
 - **README en inglés** con tarjetas de agentes y procedencia de los benchmarks.
 
 ## [0.1.0-beta.1] - 2026-11-23
 
+<!-- markdownlint-disable-next-line MD024 -->
 ### Added
 
 - **Phase 6.6 — resiliencia offline del wizard (ADR-016, 2026-11-20):** preflight de red antes del
@@ -605,6 +662,7 @@ Windows sigue sin probar. Detalle en `docs/WORKFLOW.md` §Phase 3.5.
 - **Seguridad de ficheros:** symlinks rechazados en `.bak`, raíz del vault y miembros del tar;
   `ENOSPC` mapeado a `DiskFull` (exit 30).
 
+<!-- markdownlint-disable-next-line MD024 -->
 ### Security
 
 - **`zip` 2.6.1 → 9.8.2** por `CVE-2026-115905` (CVSS4 crítico, corregido en 9.0.5) y 8 advisories

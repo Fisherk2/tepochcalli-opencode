@@ -26,7 +26,7 @@ el bump `beta.2→beta.3` está diferido al prep de release.
 | 6.8 | Fallos visibles, desinstall acotado y progreso honesto | Corregir 3 bugs y añadir 3 mejoras UX de cara a `beta.3`, sin desplegar | **CERRADA EN LOCAL 2026-11-25 — GO, sin desplegar** — gate: C8–C12 verdes + `just rust-ci` y `just quality`; bump y tag diferidos al prep de release |
 | 6.9 | — | *(hueco — fase terminada el 2026-11-25; ver §2)* | — |
 | 6.10 | — | *(hueco — fase terminada el 2026-11-27; ver §2)* | — |
-| 6.12 | Wizard CLI de consola (7 tajadas S1–S7) | Retirar la TUI full-screen (`ratatui`/`crossterm`) por consola (`dialoguer` + `indicatif`): menú V-01…V-17, progreso y descarga honestos, Ctrl+C por alcance, embedder sin preselección, config en `.tepochcalli/tepochcalli.toml` y `remove` canónico | EN CURSO — gate C0 superado 2026-12-01 (ADR-019/020/021 Accepted); summary y criterios de salida en §2 |
+| 6.12 | Wizard CLI de consola (7 tajadas S1–S7) | Retirar la TUI full-screen (`ratatui`/`crossterm`) por consola (`dialoguer` + `indicatif`): menú V-01…V-17, progreso y descarga honestos, Ctrl+C por alcance, embedder sin preselección, config en `.tepochcalli/tepochcalli.toml` y `remove` canónico | **CERRADA 2026-12-02** (ADR-019/020/021 Accepted); `0.1.0-beta.7` preparada 2026-12-03 (bump + CHANGELOG, sin tag ni publicación); summary y criterios de salida en §2 |
 
 ## 2. Phase Breakdown
 
@@ -62,6 +62,7 @@ el bump `beta.2→beta.3` está diferido al prep de release.
 | 6.9 | Terminada | Doble dueño del TTY en F6; ETA dentro del spinner; banner con guion; k/j no escribibles en diálogos; foco invisible a 20x6 | Watcher único dueño del frame, tres zonas responsive, banner semántico, selección antes de F3 con gate tras F5, secretos sin eco, avisos con ack; bump `0.1.0-beta.4` en 11 ficheros; `just ci` 9/9 verde + PTY real; GO sin deploy (`docs/diagnosis/fix04-tui-f6-solapamiento-y-eta.md`; `specs/spec-installer-wizard.md` enmienda 2026-11-25; `docs/BACKLOG.md` §8; commits `03525ac`..`61c5a70`) |
 | 6.10 | Terminada | F6 agotaba el plazo de 300 s y aplanaba la causa a «compensated»; Esc/Ctrl+C no era cooperativo, dejaba `uv` huérfano y el rollback secuencial tardaba minutos | Timeout 900 s + `WizardError::Timeout` (salida 46, stderr real); `CancelToken` compartido en F3/F4/F5/F7 + refresh, watcher vivo, SIGINT→token y `process_group(0)`/`kill(-pid)`; caché HF `.cache/` reanudable; rollback paralelo con `elapsed_ms` y aviso visible. **Mediana 15,0 s** (12.203 / 15.285 / 15.007 ms sobre 101.505 entradas) aceptada, NO <5 s; sin progreso por entrada y compensación fuera de `work()`; HF real no demostrada (demo con dobles), sin `%`; banner duplicado, teclas k/j, mensaje 📂, Change Embedder y progreso HF con % quedan para 6.11 (Fase B). Bump `0.1.0-beta.5` en 11 ficheros; `rust-ci`, `quality`, `md-lint` 0 issues y los 9 tramos de `just ci` locales en verde; sin tag/Release/PyPI ([fix05](diagnosis/fix05-regresiones-wizard-beta4.md); spec enmienda 2026-11-27; `docs/BACKLOG.md` §8) |
 | 6.11 (ronda QA parcial) | Cerrada en local · 2026-11-30 (`0.1.0-beta.6`, sin desplegar) | De la Fase B de 6.10 quedaban banner/k/j/📂; además un 404 del asset agotaba el timeout de descarga y el aviso de cancelación esperaba tecla | A1 ruta resuelta `📂` en la franja inferior + `sin instalar` en el header, sin banner duplicado; A2 navegación ↑/↓/Tab sin `k`/`j` (inputs intactos); B1 `probe_asset` HEAD ~8 s status-aware ⇒ 404 = salida 20 con URL antes del primer write; B2 `Cancel ⇒ Aborted` + SIGINT en el watcher y H11 sin espera de tecla (**300,7 ms** al resolver el diálogo). Bump one-version a beta.6; `just rust-ci` verde (565 tests), sin ADR nuevo. 404 verificado para beta.5: Install sigue fallando hasta que exista el asset; **sin tag, Release ni PyPI**. Siguen abiertos Change Embedder y `%` de progreso HF ([fix05](diagnosis/fix05-regresiones-wizard-beta4.md); spec enmienda 2026-11-30; `docs/BACKLOG.md` §8) |
+| 6.12 (wizard CLI de consola) | Cerrada en local · 2026-12-02 (`0.1.0-beta.7` preparada 2026-12-03, sin publicar) | La TUI full-screen, el catálogo de presets y el default MiniLM contradecían ADR-019/020; el review de cinco ejes destapó que la descarga heredaba `trust_remote_code` y que un config ilegible se borraba al abortar un swap | 7 tajadas S1–S7 y 71 tests UI: menú de consola V-01…V-18, retiro de `ratatui`/`crossterm`, `indicatif` con `%` solo sobre total real, Ctrl+C por alcance y `remove` canónico; embedders sin default con badge ✅/⚠️/⛔ sobre metadatos HF reales y config `600` en la raíz del runtime. Correcciones del review en `52a6602`, `c3ecf1a`, `9ca87a5` y `262bb43`; `just ci` exit 0 y `just coverage` 96 %. Bump one-version en 11 ficheros y `## [0.1.0-beta.7]` en el CHANGELOG; **sin tag, Release ni PyPI** (`docs/BACKLOG.md` §8) |
 
 ### Fases pendientes
 
@@ -77,9 +78,10 @@ Plantilla para el summary de una fase pendiente (copiar la fila; no es una fase 
 | --- | --- | --- | --- | --- | --- |
 | `<N>` | `<nombre>` | `<objetivo>` | `<entregables>` | `<dependencias>` | `<gate medible>` |
 
-A 2026-12-01 hay una fase pendiente con summary: **Phase 6.12 — Wizard CLI de consola**
-(sección abajo). La ronda QA de 6.11 sigue cerrada en local (beta.6, sin desplegar); su deuda
-declarada —Change Embedder y `%` de progreso HF— queda absorbida por las tajadas S5 y S6 de 6.12.
+A 2026-12-03 no hay fases pendientes: la **Phase 6.12** se cerró el 2026-12-02 con
+`0.1.0-beta.7` preparada, y su summary queda abajo como registro. La ronda QA de 6.11 sigue cerrada
+en local (beta.6, sin desplegar); su deuda declarada —Change Embedder y `%` de progreso HF— quedó
+absorbida por las tajadas S5 y S6 de 6.12.
 
 ### Phase 6.12 — Wizard CLI de consola (7 tajadas verticales)
 
