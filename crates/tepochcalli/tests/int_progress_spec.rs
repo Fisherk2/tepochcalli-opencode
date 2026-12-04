@@ -68,11 +68,11 @@ fn progress_la_eta_declarada_y_el_cronometro_inyectado_van_en_la_misma_linea() {
         "la ETA viene del llamador: {line}"
     );
     assert!(
-        line.contains("transcurrido 02:05"),
+        line.contains("elapsed 02:05"),
         "el cronómetro es el tiempo recibido: {line}"
     );
     assert!(
-        line.find("transcurrido")
+        line.find("elapsed")
             .is_some_and(|clock| line.find("ETA").is_some_and(|eta| eta > clock)),
         "ETA a la derecha del cronómetro: {line}"
     );

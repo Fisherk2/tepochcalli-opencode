@@ -87,7 +87,7 @@ pub fn failure_body(
     // R-offline-3: tras una cancelación deliberada la acción correctiva no es
     // reintentar, sino confirmar que el workspace quedó intacto.
     if err == WizardError::UserAborted {
-        body.push_str("estado: cancelado por el usuario — deshaciendo los cambios aplicados\n");
+        body.push_str("status: cancelled by the user — undoing the applied changes\n");
     } else {
         body.push_str("retry: ");
         body.push_str(RETRY_COMMAND);
@@ -122,10 +122,10 @@ pub fn failure_body_usage(
     body.push_str(": ");
     body.push_str(context);
     body.push('\n');
-    body.push_str("falta: ");
+    body.push_str("missing: ");
     body.push_str(missing);
     body.push('\n');
-    body.push_str("uso: ");
+    body.push_str("usage: ");
     body.push_str(usage);
     body.push('\n');
     push_log(&mut body, log_path);
@@ -268,11 +268,11 @@ mod tests {
             &[],
         );
         assert!(
-            body.contains("estado: cancelado por el usuario — deshaciendo los cambios aplicados"),
+            body.contains("status: cancelled by the user — undoing the applied changes"),
             "{body}"
         );
         assert!(
-            !body.contains("quedó como estaba"),
+            !body.contains("as it was"),
             "el panel no puede afirmar un resultado que no midió: {body}"
         );
         assert!(!body.contains("retry:"), "{body}");
@@ -291,10 +291,10 @@ mod tests {
             &[],
         );
         assert!(
-            !body.contains("quedó como estaba"),
+            !body.contains("as it was"),
             "afirmación no medida en el panel: {body}"
         );
-        assert!(body.contains("deshaciendo los cambios aplicados"), "{body}");
+        assert!(body.contains("undoing the applied changes"), "{body}");
     }
 
     /// Hueco #10a(a) — panel con fase AUSENTE (`phase: None`) y cancelación:
@@ -324,7 +324,7 @@ mod tests {
             "sin fase conocida no hay línea phase: {body}"
         );
         assert!(
-            body.contains("estado: cancelado por el usuario — deshaciendo los cambios aplicados"),
+            body.contains("status: cancelled by the user — undoing the applied changes"),
             "{body}"
         );
         assert!(!body.contains("retry:"), "{body}");
@@ -356,7 +356,7 @@ mod tests {
             body.contains(expected_retry.as_str()),
             "un fallo real reintenta aunque no se sepa la fase: {body}"
         );
-        assert!(!body.contains("estado: cancelado"), "{body}");
+        assert!(!body.contains("status: cancelled"), "{body}");
         assert!(body.contains("log: /tmp/state/install-0.log"), "{body}");
     }
 
@@ -407,8 +407,8 @@ mod tests {
         for (phase, has_phase) in [(None, false), (Some(Phase::F2), true)] {
             let body = failure_body_usage(
                 "tepochcalli",
-                "--vault <directorio>",
-                "tepochcalli --vault <directorio> --non-interactive <subcomando>",
+                "--vault <directory>",
+                "tepochcalli --vault <directory> --non-interactive <subcommand>",
                 "vault selection failed",
                 phase,
                 log,
@@ -423,14 +423,14 @@ mod tests {
                 body.contains("cause: tepochcalli: vault selection failed"),
                 "cause = command: context (sin el Display del err): {body}"
             );
-            assert!(body.contains("falta: --vault <directorio>"), "{body}");
+            assert!(body.contains("missing: --vault <directory>"), "{body}");
             assert!(
                 body.contains(
-                    "uso: tepochcalli --vault <directorio> --non-interactive <subcomando>"
+                    "usage: tepochcalli --vault <directory> --non-interactive <subcommand>"
                 ),
                 "{body}"
             );
-            assert!(!body.contains("estado:"), "{body}");
+            assert!(!body.contains("status:"), "{body}");
             assert!(!body.contains("cancelled by user"), "{body}");
             assert!(!body.contains(RETRY_COMMAND), "{body}");
             assert!(!body.contains("retry:"), "{body}");
@@ -445,8 +445,8 @@ mod tests {
         let context = format!("vault selection failed {SECRET}");
         let body = failure_body_usage(
             "tepochcalli",
-            "--vault <directorio>",
-            "tepochcalli --vault <directorio> --non-interactive <subcomando>",
+            "--vault <directory>",
+            "tepochcalli --vault <directory> --non-interactive <subcommand>",
             &context,
             None,
             Path::new("/tmp/state/install-9.log"),

@@ -656,13 +656,13 @@ fn install_reports_skips_as_one_contracted_line_without_tty() {
         .expect("spawn install");
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(
-        stderr.contains("100 ficheros ya estaban"),
+        stderr.contains("100 files were already present"),
         "el aviso contraído debe aparecer, got:\n{stderr}"
     );
     assert_eq!(
         stderr
             .lines()
-            .filter(|line| line.contains("ya estaban"))
+            .filter(|line| line.contains("already present"))
             .count(),
         1,
         "una SOLA línea de skip en pipe, got:\n{stderr}"

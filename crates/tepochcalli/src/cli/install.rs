@@ -134,7 +134,7 @@ fn prepare_install(
     // One line naming the absolute target before the first write (F2 probe).
     let target =
         std::path::absolute(Path::new(&raw)).unwrap_or_else(|_| Path::new(&raw).to_path_buf());
-    let _ = writeln!(stderr, "install: destino: {}", target.display());
+    let _ = writeln!(stderr, "install: target: {}", target.display());
     let payload_dir = payload.dir.as_deref();
     let url_override = payload.url.as_deref();
     offline_guard(&*ui, &raw, offline, resume, skip_model, payload_dir)?;
@@ -260,8 +260,8 @@ fn resolve_vault_for_install(ui: &dyn Ui, vault: Option<&str>) -> Result<String,
             "install",
             Some(Phase::F2),
             "vault selection failed",
-            "--vault <directorio>",
-            "tepochcalli install --vault <directorio> --non-interactive",
+            "--vault <directory>",
+            "tepochcalli install --vault <directory> --non-interactive",
             WizardError::UserAborted,
             None,
         )),
@@ -332,7 +332,7 @@ fn network_preflight(
                     return Err(report_failure(
                         ui,
                         Some(Phase::F2),
-                        &format!("install: preflight: no existe el asset para esta versión: {url}"),
+                        &format!("install: preflight: no asset exists for this version: {url}"),
                         WizardError::NetDownload,
                         None,
                     ));
@@ -341,7 +341,7 @@ fn network_preflight(
                     return Err(report_failure(
                         ui,
                         Some(Phase::F2),
-                        &format!("install: sin red (preflight): {url}"),
+                        &format!("install: no network (preflight): {url}"),
                         err,
                         None,
                     ));
@@ -369,7 +369,7 @@ fn capture_and_ensure(
             return Err(report_failure(
                 ui,
                 Some(Phase::F2),
-                "install: no se pudo leer el estado previo del vault",
+                "install: could not read the previous vault state",
                 err,
                 None,
             ))
@@ -430,7 +430,7 @@ fn allow_forced_exit(stderr: &mut dyn std::io::Write) {
         // prometer una salida que no existe.
         let _ = writeln!(
             stderr,
-            "install: aviso: no se pudo registrar la salida forzada de V-18"
+            "install: warning: could not register the forced V-18 exit"
         );
     }
 }
@@ -441,7 +441,7 @@ fn allow_forced_exit(stderr: &mut dyn std::io::Write) {
 fn cancel_notice(stderr: &mut dyn std::io::Write) {
     let _ = writeln!(
         stderr,
-        "install: no cierres la terminal durante la compensación (V-18)"
+        "install: do not close the terminal during compensation (V-18)"
     );
 }
 
@@ -536,28 +536,28 @@ fn announce_rollback(
         );
     }
     if !compensated.is_empty() {
-        let _ = writeln!(stderr, "install: deshecho: {}", compensated.join(", "));
+        let _ = writeln!(stderr, "install: undone: {}", compensated.join(", "));
     }
     if let Some(err) = error {
-        let _ = writeln!(stderr, "install: error al deshacer: {err}");
+        let _ = writeln!(stderr, "install: error while undoing: {err}");
     }
     if !preserved.is_empty() {
         let _ = writeln!(
             stderr,
-            "install: se conservó {} (no era del instalador)",
+            "install: kept {} (it was not from the installer)",
             preserved.join(", ")
         );
     }
     if leftovers.is_empty() {
         let _ = writeln!(
             stderr,
-            "install: rollback aplicado — el vault quedó como estaba (verificado)"
+            "install: rollback applied — the vault is as it was (verified)"
         );
         true
     } else {
         let _ = writeln!(
             stderr,
-            "install: rollback INCOMPLETO — quedan restos: {}",
+            "install: rollback INCOMPLETE — leftovers remain: {}",
             leftovers.join(", ")
         );
         false
@@ -755,7 +755,7 @@ mod tests {
             !text.contains("reverted after cancel"),
             "sin motivo de cancelación no se afirma: {text}"
         );
-        assert!(text.contains("rollback aplicado"), "{text}");
+        assert!(text.contains("rollback applied"), "{text}");
     }
 
     #[test]
@@ -773,13 +773,13 @@ mod tests {
             Some("permission denied")
         ));
         let text = String::from_utf8(stderr).expect("utf-8");
-        assert!(text.contains("install: deshecho: F3"), "{text}");
+        assert!(text.contains("install: undone: F3"), "{text}");
         assert!(
-            !text.contains("deshecho: error al deshacer"),
+            !text.contains("undone: error while undoing"),
             "el error no es una fase deshecha: {text}"
         );
         assert!(
-            text.contains("install: error al deshacer: permission denied"),
+            text.contains("install: error while undoing: permission denied"),
             "{text}"
         );
     }

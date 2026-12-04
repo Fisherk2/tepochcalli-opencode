@@ -59,7 +59,7 @@ fn user_aborted_panel_states_the_workspace_was_untouched_and_drops_retry() {
         &[],
     );
     assert!(
-        body.contains("estado: cancelado por el usuario — deshaciendo los cambios aplicados"),
+        body.contains("status: cancelled by the user — undoing the applied changes"),
         "a cancellation must state it is undoing the changes: {body}"
     );
     assert!(
@@ -313,7 +313,7 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
     // Fallo de fase genuino: nadie canceló, y el reintento con `--resume` sí
     // es la acción correctiva (a diferencia del antiguo fallo de uso).
     assert!(
-        !stderr.contains("estado: cancelado"),
+        !stderr.contains("status: cancelled"),
         "a phase failure cannot claim a cancellation:\n{stderr}"
     );
     assert!(

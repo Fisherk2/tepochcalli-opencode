@@ -307,7 +307,7 @@ fn verify(vault: &Path, snapshot: &InstallSnapshot) -> (Vec<String>, Vec<String>
             } else if !managed {
                 // Una raíz gestionada que sigue aquí es un resto, no
                 // contenido del usuario: la verificación de abajo lo declara.
-                preserved.push(format!("contenido del usuario en {}", vault.display()));
+                preserved.push(format!("user content at {}", vault.display()));
             }
         }
     }

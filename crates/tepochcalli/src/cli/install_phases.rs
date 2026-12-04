@@ -113,7 +113,7 @@ fn run_phase_step<T>(
 ) -> Step<T> {
     let mut outcome = None;
     let title = format!(
-        "Instalando {} ({label}) en {}",
+        "Installing {} ({label}) into {}",
         phase.name(),
         path.as_path().display()
     );
@@ -154,15 +154,15 @@ fn consent_mirror_http(
         if non_interactive {
             let _ = writeln!(
                 stderr,
-                "install: mirror http no-loopback ({base}) exige transporte sin TLS; \
-                 en --non-interactive no hay confirmación posible"
+                "install: non-loopback http mirror ({base}) requires a non-TLS transport; \
+                 in --non-interactive there is no possible confirmation"
             );
             return Err(report_usage_failure(
                 ui,
                 "install",
                 Some(Phase::F3),
-                "mirror http sin consentimiento",
-                "un transporte TLS o aceptar el mirror en interactivo",
+                "http mirror without consent",
+                "a TLS transport or accepting the mirror interactively",
                 "re-run without --non-interactive or use --payload/--payload-url https",
                 WizardError::UserAborted,
                 Some(path.as_path()),
@@ -171,27 +171,27 @@ fn consent_mirror_http(
         // Sin respuesta clara (Esc/Ctrl-C): abortar — nunca confiar.
         let choice = ui
             .select(
-                "Mirror http (sin TLS) detectado",
+                "Http mirror (no TLS) detected",
                 &[
-                    "Abortar (recomendado)",
-                    "Confiar en este mirror para esta instalación",
+                    "Abort (recommended)",
+                    "Trust this mirror for this installation",
                 ],
                 0,
             )
             .unwrap_or_default();
         if choice != 1 {
-            let _ = writeln!(stderr, "install: el mirror http non-loopback se rechazó");
+            let _ = writeln!(stderr, "install: the non-loopback http mirror was rejected");
             return Err(report_failure(
                 ui,
                 Some(Phase::F3),
-                "install: mirror http rechazado por el usuario",
+                "install: http mirror rejected by the user",
                 WizardError::UserAborted,
                 Some(path.as_path()),
             ));
         }
         let _ = writeln!(
             stderr,
-            "payload: mirror http autorizado por el usuario: {base}"
+            "payload: http mirror authorized by the user: {base}"
         );
     }
     Ok(mirror.is_some())
@@ -206,7 +206,7 @@ fn announce_skipped(stderr: &mut dyn std::io::Write, skipped: &[std::path::PathB
         for already in skipped {
             let _ = writeln!(
                 stderr,
-                "warning: ya estaba (sin cambios): {}",
+                "warning: already present (unchanged): {}",
                 already.display()
             );
         }
@@ -224,7 +224,7 @@ fn announce_skipped(stderr: &mut dyn std::io::Write, skipped: &[std::path::PathB
             .join(", ");
         let _ = writeln!(
             stderr,
-            "warning: {} ficheros ya estaban (sin cambios): {}…",
+            "warning: {} files were already present (unchanged): {}…",
             skipped.len(),
             head
         );
@@ -261,7 +261,7 @@ pub(crate) fn run_phases(
 ) -> u8 {
     // El token viene del composition root: lo comparten la barra, el SIGINT
     // (T3) y los gates. Cancelar desde la pantalla detiene la descarga.
-    let spec = install_progress_spec(format!("Instalando en {}", path.as_path().display()));
+    let spec = install_progress_spec(format!("Installing into {}", path.as_path().display()));
     let mut result = None;
     ui.run_stages(&spec, cancel, &mut |progress| {
         set_active_progress(Some(progress));
@@ -349,7 +349,7 @@ fn run_phases_stages(
             (None, Some(url)) => Some(format!("asset {url} (override)")),
             (None, None) => embedded_payload_dir()
                 .ok()
-                .map(|dir| format!("directorio embebido: {}", dir.display())),
+                .map(|dir| format!("embedded directory: {}", dir.display())),
             _ => None,
         }
     };
@@ -515,7 +515,7 @@ fn run_phases_stages(
     // `run_phase7` (no spawn, no index).
     let skip_f7 = flags.resume && resume_skip(stderr, path, Phase::F7, "");
     if !skip_f7 {
-        match run_phase_step(ui, path, Phase::F7, cancel, "índice", || {
+        match run_phase_step(ui, path, Phase::F7, cancel, "index", || {
             // El refresh del flow recibe el MISMO token que la barra.
             run_phase7(&aware, path.as_path(), &picked)
         }) {

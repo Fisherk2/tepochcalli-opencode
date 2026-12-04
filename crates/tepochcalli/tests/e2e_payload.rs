@@ -193,7 +193,7 @@ fn default_install_uses_the_embedded_payload_without_touching_releases() {
         "{\"mcp\": {\"servers\": {\"tepochcalli-rag\": {}}}}\n"
     );
     assert!(
-        stderr.contains("payload: directorio embebido"),
+        stderr.contains("payload: embedded directory"),
         "the install must name the embedded payload, got:\n{stderr}"
     );
 }

@@ -40,7 +40,7 @@ pub fn stage_line(spec: &ProgressSpec, done: usize, elapsed: Duration) -> String
     let done = done.min(spec.steps);
     let eta = spec.eta.map_or_else(|| "—".to_string(), format_clock);
     format!(
-        "{done}/{} · transcurrido {} · ETA {eta}",
+        "{done}/{} · elapsed {} · ETA {eta}",
         spec.steps,
         format_clock(elapsed)
     )
@@ -318,7 +318,7 @@ mod tests {
             eta: None,
         };
         let line = stage_line(&spec, 2, Duration::from_secs(65));
-        assert_eq!(line, "2/4 · transcurrido 01:05 · ETA —");
+        assert_eq!(line, "2/4 · elapsed 01:05 · ETA —");
     }
 
     #[test]
@@ -377,6 +377,6 @@ mod tests {
             eta: Some(Duration::from_secs(3_661)),
         };
         let line = stage_line(&spec, 9, Duration::from_secs(3_660));
-        assert_eq!(line, "1/1 · transcurrido 01:01:00 · ETA 01:01:01");
+        assert_eq!(line, "1/1 · elapsed 01:01:00 · ETA 01:01:01");
     }
 }

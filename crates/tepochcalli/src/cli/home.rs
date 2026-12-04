@@ -80,7 +80,7 @@ pub(crate) fn run_home_cmd(
         &*ui,
         vault.as_deref(),
         "tepochcalli",
-        "tepochcalli --vault <directory> --non-interactive <subcomando>",
+        "tepochcalli --vault <directory> --non-interactive <subcommand>",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,
@@ -105,7 +105,7 @@ pub(crate) fn run_home_cmd(
                     "tepochcalli",
                     None,
                     "menu selection failed",
-                    "un subcomando",
+                    "a subcommand",
                     "tepochcalli install|update|uninstall|config embedder …",
                     err,
                     Some(path),

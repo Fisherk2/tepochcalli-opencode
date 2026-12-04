@@ -41,10 +41,10 @@ fn home_non_interactive_without_vault_reports_menu_usage_not_cancel() {
         "the only missing answer is the menu button:\n{stderr}"
     );
     assert!(
-        !stderr.contains("falta: --vault <directorio>"),
+        !stderr.contains("missing: --vault"),
         "the vault is no longer a question:\n{stderr}"
     );
-    assert!(!stderr.contains("estado: cancelado"), "{stderr}");
+    assert!(!stderr.contains("status: cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
     assert!(
         !stderr.contains("tepochcalli failed"),
@@ -79,7 +79,7 @@ fn update_non_interactive_without_vault_uses_cwd_and_fails_for_missing_install()
         "the cwd must be named as the target:\n{stderr}"
     );
     assert!(
-        !stderr.contains("falta: --vault <directorio>") && !stderr.contains("estado: cancelado"),
+        !stderr.contains("missing: --vault") && !stderr.contains("status: cancelled"),
         "no vault question was asked:\n{stderr}"
     );
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
@@ -113,10 +113,10 @@ fn remove_non_interactive_without_vault_uses_cwd_and_is_idempotent() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        !stderr.contains("falta: --vault <directorio>"),
+        !stderr.contains("missing: --vault"),
         "no vault question was asked:\n{stderr}"
     );
-    assert!(!stderr.contains("cancelado"), "{stderr}");
+    assert!(!stderr.contains("cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
@@ -147,10 +147,10 @@ fn reindex_non_interactive_without_vault_uses_cwd_and_fails_typed() {
         "the empty cwd must be reported as an uninstalled vault:\n{stderr}"
     );
     assert!(
-        !stderr.contains("falta: --vault <directorio>"),
+        !stderr.contains("missing: --vault"),
         "no vault question was asked:\n{stderr}"
     );
-    assert!(!stderr.contains("cancelado"), "{stderr}");
+    assert!(!stderr.contains("cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
@@ -184,10 +184,10 @@ fn install_mirror_http_non_interactive_reports_usage() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(41), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("falta:"),
+        stderr.contains("missing:"),
         "el panel debe nombrar lo que falta:\n{stderr}"
     );
-    assert!(!stderr.contains("cancelado"), "{stderr}");
+    assert!(!stderr.contains("cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
@@ -215,10 +215,10 @@ fn config_embedder_non_interactive_without_confirm_reports_usage() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("falta:") && stderr.contains("--confirm"),
+        stderr.contains("missing:") && stderr.contains("--confirm"),
         "el panel debe nombrar el flag que falta:\n{stderr}"
     );
-    assert!(!stderr.contains("cancelado"), "{stderr}");
+    assert!(!stderr.contains("cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
@@ -306,7 +306,7 @@ fn config_embedder_without_confirm_and_without_tty_exits_41_before_2() {
         "el TTY se consulta antes del gate de `--confirm`:\n{stderr}"
     );
     assert!(
-        !stderr.contains("falta: --confirm"),
+        !stderr.contains("missing: --confirm"),
         "el gate de uso no se emite: ganó el TTY:\n{stderr}"
     );
 }

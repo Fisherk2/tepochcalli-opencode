@@ -127,7 +127,7 @@ impl Ui for CountingUi {
     }
 
     fn run_cancellable(&self, title: &str, cancel: &CancelToken, work: &mut dyn FnMut()) {
-        if self.cancel_at_f7 && title.contains("F7 (índice)") {
+        if self.cancel_at_f7 && title.contains("F7 (index)") {
             cancel.cancel();
             return;
         }
@@ -302,7 +302,7 @@ fn int_failure_frame_contract_cancelacion_emite_un_solo_frame_de_aborto() {
         "una cancelación no se disfraza de fallo de fase: {cause}"
     );
     assert!(
-        frames[0].1.contains("estado: cancelado por el usuario"),
+        frames[0].1.contains("status: cancelled by the user"),
         "el frame dice lo que ocurrió: {:?}",
         frames[0]
     );
@@ -392,7 +392,7 @@ fn int_failure_frame_contract_esc_en_f7_muestra_frame_y_revierte() {
     let cause = cause_of(&panel.1);
     assert!(!cause.is_empty(), "el panel lleva causa real: {panel:?}");
     assert!(
-        panel.1.contains("estado: cancelado por el usuario"),
+        panel.1.contains("status: cancelled by the user"),
         "el panel dice lo que ocurrió: {panel:?}"
     );
     assert!(

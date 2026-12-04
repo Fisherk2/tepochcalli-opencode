@@ -250,7 +250,7 @@ fn install_offline_fails_at_f4_and_rolls_back_the_vault() {
         );
     }
     assert!(
-        stderr.contains("rollback aplicado"),
+        stderr.contains("rollback applied"),
         "the failure must confirm the rollback, got:\n{stderr}"
     );
     // R-offline-3: el contenido del usuario queda intacto, el payload y el

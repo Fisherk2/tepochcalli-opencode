@@ -364,12 +364,12 @@ fn rollback_permite_salida_forzada_tras_el_aviso() {
     );
     let notice_fn = between(INSTALL_SRC, "fn cancel_notice(", "\n}\n");
     assert!(
-        notice_fn.contains("no cierres la terminal durante la compensación (V-18)"),
+        notice_fn.contains("do not close the terminal during compensation (V-18)"),
         "el aviso disuade de interrumpir, pero no lo impide: {notice_fn}"
     );
     let announce = between(INSTALL_SRC, "fn announce_rollback(", "\n}\n");
     assert!(
-        !announce.contains("no cierres la terminal"),
+        !announce.contains("do not close the terminal"),
         "el aviso va antes, no se reimprime después: {announce}"
     );
 }
@@ -435,7 +435,7 @@ fn rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms() {
         "verify declara la nota: {report:?}"
     );
     assert!(
-        report.preserved[0].contains("contenido del usuario"),
+        report.preserved[0].contains("user content"),
         "la nota es contenido conservado, no un resto: {report:?}"
     );
     assert!(!runtime.exists(), "el runtime se deshizo por completo");
@@ -456,9 +456,7 @@ fn rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms() {
     let elapsed_at = announce
         .find("install: rollback elapsed_ms=")
         .expect("elapsed_ms se emite en announce_rollback");
-    let done_at = announce
-        .find("install: deshecho:")
-        .unwrap_or(announce.len());
+    let done_at = announce.find("install: undone:").unwrap_or(announce.len());
     assert!(
         elapsed_at < done_at,
         "elapsed_ms es la PRIMERA línea: {announce}"

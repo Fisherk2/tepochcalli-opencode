@@ -135,7 +135,7 @@ fn install_non_interactive_with_closed_stdin_uses_cwd_and_terminates() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains(&format!(
-            "install: destino: {}",
+            "install: target: {}",
             target.to_str().expect("utf8 tmp")
         )),
         "the absolute cwd must be announced before any write, got:\n{stderr}"
@@ -339,7 +339,7 @@ fn install_non_interactive_no_escribe_estados_de_progreso() {
         .recv_timeout(Duration::from_secs(60))
         .expect("install --non-interactive debe terminar sin TTY");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    for marker in ["transcurrido", "ETA ", "█", "Cancelar — Esc"] {
+    for marker in [" elapsed ", "ETA ", "█", "Cancelar — Esc"] {
         assert!(
             !stderr.contains(marker),
             "sin TTY no se dibuja progreso; encontrado `{marker}`:\n{stderr}"

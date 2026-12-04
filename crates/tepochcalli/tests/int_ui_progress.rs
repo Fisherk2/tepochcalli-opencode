@@ -114,7 +114,7 @@ fn progress_con_eta_la_linea_muestra_la_estimacion_y_el_cronometro() {
 
     assert!(line.contains("ETA 00:12"), "la ETA es la declarada: {line}");
     assert!(
-        line.contains("transcurrido 02:05"),
+        line.contains("elapsed 02:05"),
         "el cronómetro usa el tiempo recibido: {line}"
     );
     assert!(line.contains("6/6"), "el último hito se marca: {line}");

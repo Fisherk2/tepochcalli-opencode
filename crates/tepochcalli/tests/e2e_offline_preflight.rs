@@ -383,7 +383,7 @@ fn install_con_asset_404_falla_rapido_y_sin_escribir() {
         "stderr:\n{stderr}"
     );
     assert!(
-        stderr.contains("no existe el asset para esta versión"),
+        stderr.contains("no asset exists for this version"),
         "el fallo debe nombrar la causa, no solo `download failed`: {stderr}"
     );
     assert!(

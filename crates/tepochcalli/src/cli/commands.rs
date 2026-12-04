@@ -414,7 +414,7 @@ pub(crate) fn run_update_cmd(
                 return report_maintenance_failure(
                     &*ui,
                     "update",
-                    "update: payload embebido corrupto",
+                    "update: embedded payload corrupt",
                     err,
                     Some(path),
                 );
