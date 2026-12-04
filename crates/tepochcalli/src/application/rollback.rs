@@ -19,6 +19,9 @@ use std::time::Instant;
 use crate::domain::CancelToken;
 use crate::domain::{Phase, WizardError};
 
+#[cfg(unix)]
+use super::removal::deleting_line;
+
 use super::embedder_gate::{models_snapshot, purge_partials};
 use super::embedder_menu::config_path;
 use super::installer::{
@@ -173,12 +176,23 @@ fn is_managed_root(name: &OsStr) -> bool {
 /// resultado. En orden inverso: primero lo que escribe fuera del runtime
 /// (F8 → F3), después el runtime. Un `--resume` NO revierte lo que ya estaba:
 /// solo las fases que esta corrida añadió más allá de `snapshot.completed`.
+///
+/// Publica su avance por `emit_progress`: borrar el runtime entero (51k
+/// entradas medidas) tarda minutos y una compensación muda parece un cuelgue.
 pub fn rollback_install(vault: &Path, snapshot: &InstallSnapshot) -> RollbackReport {
+    rollback_install_with_progress(vault, snapshot, &mut crate::ports::emit_progress)
+}
+
+/// Igual que [`rollback_install`] con un sumidero de avance explícito (los
+/// tests capturan las líneas; producción usa el stderr del puerto).
+pub fn rollback_install_with_progress(
+    vault: &Path,
+    snapshot: &InstallSnapshot,
+    on_progress: &mut dyn FnMut(&str),
+) -> RollbackReport {
     let started = Instant::now();
     let mut compensated = Vec::new();
-    let error = compensate(vault, snapshot, &mut compensated)
-        .err()
-        .map(|err| err.to_string());
+    let error = compensate(vault, snapshot, &mut compensated, on_progress).err();
     // Un error de borrado NO puede callar la medición: `verify` corre igual y
     // declara los restos; el error viaja en su propia clave del informe.
     let (leftovers, preserved) = verify(vault, snapshot);
@@ -193,25 +207,30 @@ pub fn rollback_install(vault: &Path, snapshot: &InstallSnapshot) -> RollbackRep
 
 /// Deshace lo que esta corrida añadió más allá del snapshot y acumula los
 /// rótulos de lo que efectivamente se deshizo. Los fallos de borrado se
-/// propagan; `rollback_install` los convierte en parte del informe medido.
+/// propagan con la ruta y el motivo (`<ruta>: <causa>`): el informe medido los
+/// publica tal cual. `Err` es un `String`: el `WizardError` es `Copy` y no
+/// puede nombrar qué ruta falló.
 fn compensate(
     vault: &Path,
     snapshot: &InstallSnapshot,
     compensated: &mut Vec<String>,
-) -> Result<(), WizardError> {
+    on_progress: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    #[cfg(windows)]
+    let _ = &on_progress;
     let executed: Vec<Phase> = completed_phases(vault)
         .into_iter()
         .filter(|phase| !snapshot.completed.contains(phase))
         .collect();
     // Un fallo no corta las compensaciones posteriores (el orden inverso y
     // los restos medidos se conservan): se guarda y se propaga al final.
-    let mut failure: Option<WizardError> = None;
+    let mut failure: Option<String> = None;
     // ADR-022: a staging dir is never user content. A cancelled install may
     // leave one (forced exit); the rollback removes it and reports it.
     match staging::clear_stale(vault) {
         Ok(true) => compensated.push("staging".to_string()),
         Ok(false) => {}
-        Err(err) => failure = Some(err),
+        Err(err) => failure = Some(format!("{}: {err}", staging::STAGING_DIR)),
     }
     // F8/F7/F3 dejan rastro fuera (o antes) del runtime: compensan primero.
     if executed.contains(&Phase::F8) {
@@ -238,13 +257,22 @@ fn compensate(
         #[cfg(unix)]
         let cancel = CancelToken::new();
         let runtime = vault.join(RUNTIME_DIR);
+        let name = relative(vault, &runtime);
         #[cfg(unix)]
-        let outcome = super::removal::remove_scope(vault, &runtime, &cancel).map(|_| ());
+        let outcome = {
+            // El avance va por líneas (`rollback: removing … — n/total`): la
+            // barra ya se cerró y un borrado mudo de minutos parece cuelgue.
+            let deleting = format!("rollback: removing {name}");
+            super::removal::remove_scope_with_progress(vault, &runtime, &cancel, &mut |advance| {
+                on_progress(&deleting_line(&deleting, advance))
+            })
+            .map(|_| ())
+        };
         #[cfg(windows)]
         let outcome = std::fs::remove_dir_all(&runtime).map_err(super::maintenance::map_fs);
         match outcome {
             Ok(()) => compensated.push("runtime".to_string()),
-            Err(err) => failure = Some(err),
+            Err(err) => failure = Some(format!("{name}: {err}")),
         }
     } else {
         // Config/meta/state van SIEMPRE a los bytes del snapshot: escribirlos
@@ -257,7 +285,7 @@ fn compensate(
         restore_or_remove(&config, snapshot.config.as_deref());
         if executed.contains(&Phase::F5) {
             if let Err(err) = compensate_phase5(vault) {
-                failure = Some(err);
+                failure = Some(format!("{RUNTIME_DIR}/venv: {err}"));
             }
         }
         if executed.contains(&Phase::F4) {

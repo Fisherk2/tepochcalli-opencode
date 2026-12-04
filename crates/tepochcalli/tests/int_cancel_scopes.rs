@@ -413,13 +413,31 @@ fn rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms() {
     assert!(cancel.is_cancelled(), "disparo por cancelación");
 
     let started = Instant::now();
-    let report = rollback_install(&vault, &snapshot);
+    let mut progress: Vec<String> = Vec::new();
+    let report = tepochcalli::rollback_install_with_progress(&vault, &snapshot, &mut |line| {
+        progress.push(line.to_string());
+    });
     let wall = started.elapsed();
     eprintln!(
-        "rollback_tiempo: elapsed_ms={} wall_ms={} compensado={:?}",
+        "rollback_tiempo: elapsed_ms={} wall_ms={} compensado={:?} lineas={}",
         report.elapsed_ms,
         wall.as_millis(),
-        report.compensated
+        report.compensated,
+        progress.len()
+    );
+
+    // (p) la compensación no queda muda: líneas reales, con la ruta y el total.
+    assert!(
+        progress
+            .iter()
+            .any(|line| line.starts_with("rollback: removing .tepochcalli")),
+        "el borrado del runtime publica su avance: {progress:?}"
+    );
+    assert!(
+        progress
+            .iter()
+            .any(|line| line.contains("entries") && line.contains('/')),
+        "el avance lleva conteos reales: {progress:?}"
     );
 
     // (a) `verify()` sigue midiendo lo mismo: cero restos del instalador y la
@@ -643,5 +661,30 @@ fn los_cuatro_comandos_instalan_su_propio_sigint_guard() {
     assert!(
         guard < dropped && dropped < dispatch,
         "el guard del menú muere antes de cada comando: {HOME_SRC}"
+    );
+}
+
+/// Un borrado que falla durante la compensación nombra la RUTA y el MOTIVO:
+/// `.tepochcalli` como fichero hace que `remove_scope` rechace el scope sin
+/// tocar permisos (determinista también como root).
+#[cfg(unix)]
+#[test]
+fn un_error_de_borrado_nombra_la_ruta_y_la_causa() {
+    let dir = tmp();
+    let vault = dir.path().join("vault");
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    ensure_vault_dir(&vault).expect("vault nuevo");
+    std::fs::write(vault.join(".tepochcalli"), b"not-a-directory").expect("runtime fichero");
+
+    let report = rollback_install(&vault, &snapshot);
+
+    let error = report.error.clone().unwrap_or_default();
+    assert!(
+        error.starts_with(".tepochcalli: "),
+        "el error de borrado nombra la ruta: {error:?}"
+    );
+    assert!(
+        error.contains("permission denied"),
+        "y el motivo tipado: {error:?}"
     );
 }

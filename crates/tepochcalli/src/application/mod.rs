@@ -59,7 +59,7 @@ pub use phase8::{
     OPENCODE_JSON, RAG_STATUS_PROBE, STALE_MARKITDOWN,
 };
 pub use preflight::payload_endpoint;
-pub use rollback::{rollback_install, InstallSnapshot};
+pub use rollback::{rollback_install, rollback_install_with_progress, InstallSnapshot};
 pub use staging::STAGING_DIR;
 pub use swap::{run_swap, SwapDeps, SwapOptions, SwapReport};
 pub use update::{
