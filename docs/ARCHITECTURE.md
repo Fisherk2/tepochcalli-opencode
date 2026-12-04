@@ -137,9 +137,9 @@ sequenceDiagram
 > tipada con rollback, sin modo degradado ni instalación parcial) y una **señal de cancelación**
 > (entonces botón TUI / Ctrl+C; hoy SIGINT como único disparador interactivo — [ADR-019](adr/adr-019-asistente-cli-consola.md)
 > Accepted 2026-12-01, R-offline-2 intacto) propagada a la descarga del modelo que compensa vía el
-> **backup + journal**
-> ya existente de H7/H8 y verifica que no quedan restos. No cambia la topología de capas ni el
-> contrato MCP: solo se refuerza la frontera de fallo en la capa de Distribución. Detalle:
+> **staging atómico** de [ADR-022](adr/adr-022-instalacion-staging-atomico.md) (Accepted 2026-12-04;
+> sustituye el journal + backup de H7/H8) y verifica que no quedan restos. No cambia la topología de
+> capas ni el contrato MCP: solo se refuerza la frontera de fallo en la capa de Distribución. Detalle:
 > [PRD.md](PRD.md) §Nota 2026-11-20 y [TRD.md](TRD.md) §7.1.
 
 ## Engine components (hexagonal view)

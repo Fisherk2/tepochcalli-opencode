@@ -24,9 +24,14 @@ Aplican a las 18 pantallas; las secciones por pantalla no las repiten.
   flujo derivado original por orden del dueño del **2026-12-04**
   ([ADR-019](../adr/adr-019-asistente-cli-consola.md) §Enmienda 2026-12-04 (Accepted) y
   `docs/BACKLOG.md` §8); implementado en los commits `df0a502`…`198a3f8` de `fix/tui-issues`.
+* **Idioma:** todo lo visible al usuario (pantallas, menús, prompts, progreso, errores y `--help`)
+  se escribe en **inglés**; la documentación del repo sigue en español y las citas en español de
+  este documento son glosa del requisito, no literales de UI
+  ([ADR-019](../adr/adr-019-asistente-cli-consola.md) §Enmienda 2026-12-04 (2)).
 * **Teclado:** ↑/↓/Tab mueven el selector (`->`), Enter elige; Esc = cancelar/salir según la
-  pantalla: en menús e inputs ⇒ salir/cancelar hacia el menú principal; en vistas de operación
-  (V-06/V-09/V-13/V-15/V-16) ⇒ cancelar hacia el rollback V-18.
+  pantalla: en menús e inputs ⇒ volver al menú principal **sin cancelar la instalación** (en cajas
+  de texto, 2026-12-04); en vistas de operación (V-06/V-09/V-13/V-15/V-16) ⇒ cancelar hacia el
+  rollback V-18.
 * **Ctrl+C:** en un prompt abierto —incluida la confirmación V-05— ⇒ aborta con **exit 41** sin
   rollback; durante una fase que escribe o descarga ⇒ dispara el rollback V-18, que **avisa antes de
   compensar** y admite **salida forzada** por un segundo SIGINT/Esc (`EXIT=130`, puede dejar restos;
@@ -140,7 +145,7 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
   velocidad, **ETA**, cronómetro transcurrido desde `00:00`, spinner y logs del instalador
   (`indicatif`).
 * Alcance heredado de D-008: sobrescribe `.opencode/`, `.tepochcalli/`, `.gitignore`,
-  `opencode.json` y `AGENTS.md` con backup previo.
+  `opencode.json` y `AGENTS.md` con staging atómico (ADR-022; sin journal ni backup previo).
 * Aviso visible: «Si decides cancelar con ESC, el instalador entrara en modo rollback…»;
   Esc/Ctrl+C ⇒ V-18.
 
@@ -202,6 +207,10 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
   herencia D8.1/8.3).
 * Tras aceptar, el flujo sigue por V-05 (confirmación) con estimación de requisitos por la API
   de HF (R-020); API sin respuesta ⇒ `sin dato`, sin fallar (herencia H9, solo estimación).
+* **Antes de la confirmación** se muestra el **tamaño real de descarga** del modelo (bytes de
+  `dry_run=True` filtrados por `allow_patterns`) y el **espacio libre necesario**, contando el
+  staging de la operación (≈2×); si la sonda de metadatos falla, `unknown (offline)`. Nunca un
+  valor inventado ni un modelo por defecto (enmienda 2026-12-04 de `spec-installer-wizard`).
 
 ### US-V12 — Input de API (OpenCode Go)
 
@@ -238,12 +247,17 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
   (→ menú); **sin default preseleccionado** (D-012); CUDA bloqueada con razón si la sonda no
   detecta GPU (herencia H9).
 * El flujo no baja nada aún: CPU/CUDA ⇒ V-11 → V-05; API Key ⇒ V-12 → V-05.
+* **Antes de la confirmación** muestra el **tamaño real de descarga** del modelo (bytes de
+  `dry_run=True` filtrados por `allow_patterns`) y el **espacio libre necesario** con el staging
+  (≈2×); si la sonda falla, `unknown (offline)` (enmienda 2026-12-04 de
+  `spec-installer-wizard`).
 
 ### US-V15 — Instalación en curso
 
 * Vista de operación (%, velocidad, ETA, cronómetro, spinner, logs) sobre la lista de
   ficheros/directorios instalados; aviso de rollback por Esc (⇒ V-18).
-* Pre-flight de red antes del primer escrito y compensación por backup + journal: R-offline-1..3
+* Pre-flight de red antes del primer escrito y compensación por **staging atómico** (ADR-022;
+  sin journal ni backup): R-offline-1..3
   (D-009) adaptados a consola — el progreso visible es texto secuencial, no repintado.
 * Materializa el payload de la rueda (default embebido, §Enmienda 2026-12-01 de
   `spec-installer-wizard`) incluido `.tepochcalli/pyproject.toml` fuente de la versión
@@ -269,8 +283,8 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
 
 ### US-V18 — Rollback de cancelación
 
-* Vista «⚠️ Rollback ⚠️» con la lista de ficheros/directorios «restaurados a su version
-  original», barra %, cronómetro, spinner y logs.
+* Vista «⚠️ Rollback ⚠️» con la lista de ficheros/directorios «descartados del staging»,
+  barra %, cronómetro, spinner y logs.
 * **Aviso y salida forzada:** antes de `rollback_install` se imprime
   `install: no cierres la terminal durante la compensación (V-18)`; un segundo SIGINT/Esc permite
   la **salida forzada** (`register_conditional_shutdown(SIGINT, 130, …)`, `EXIT=130` demostrado).
@@ -281,8 +295,8 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
   tarda más, **el log debe explicar por qué** durante la corrida.
 * Aviso «⚠️ En caso de corrupción, restaura el vault con tu backup»; al terminar, retorno
   automático al menú principal (V-01…V-04 según estado).
-* Integridad R-offline-3: restaura vía backup + journal, sin restos, sin tocar el contenido del
-  usuario.
+* Integridad R-offline-3: descarta el staging atómico (ADR-022), sin restos, sin tocar el contenido
+  del usuario.
 
 ## Grafo de transiciones
 

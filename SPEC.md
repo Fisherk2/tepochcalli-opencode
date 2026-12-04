@@ -84,11 +84,12 @@ rustfmt+clippy wizard, specs kebab, ADRs `adr-NNN-kebab`, prosa en español).
 
 ## Estrategia de testing
 
-* **Integridad ante sin red (2026-11-20, D-009 / ADR-016):** verificar en H6/H7/H9 que el preflight
+* **Integridad ante sin red (2026-11-20, D-009 / ADR-016; mecanismo revisado 2026-12-04, ADR-022):** verificar en H6/H7/H9 que el preflight
   cancela antes del primer escrito, que Ctrl+C (SIGINT + `killpg`, consola desde el wizard CLI
-  v2 de 2026-12-01) detiene la descarga y compensa vía backup +
-  journal, y que el rollback no deja restos ni toca notas/PDFs/`.obsidian/`; el degradado sigue
-  siendo solo de runtime (`rag_status`), nunca una salida de instalación.
+  v2 de 2026-12-01) detiene la descarga y compensa vía staging atómico
+  (`.tepochcalli-staging/`, sin journal ni backup), y que el rollback no deja restos ni toca
+  notas/PDFs/`.obsidian/`; el degradado sigue siendo solo de runtime (`rag_status`), nunca una
+  salida de instalación.
 * **Unit por capa:** transformaciones del flow (puras, sin red); parsers de config; helpers de truncado/token-budget del MCP.
 * **Contract tests MCP:** vault fixture → shape exacto de `search/index_refresh/add_source`, códigos de error, globs de `path_filter`.
 * **Fixtures de performance (los 4 criterios numéricos):** delta <30s; `search` <500ms p95; payload ≤~1600 tokens/call (cota ≤2000 con overhead); stress sintético 10k notas + 1k PDFs (metodología en [docs/TRD.md](docs/TRD.md)).

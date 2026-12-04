@@ -347,7 +347,8 @@ runtime **no cambia**.
 
 * El botón **Cancel** del TUI y `Ctrl+C` comparten el manejador de cancelación cooperativa de
   `specs/spec-installer-wizard.md` §Enmienda 2026-11-20: detienen el stream, descartan el fichero
-  en escritura y compensan todo cambio ya aplicado (backup + journal de H7/H8), cancelando la
+  en escritura y descartan el **staging atómico** de la operación
+  ([ADR-022](../docs/adr/adr-022-instalacion-staging-atomico.md), Accepted 2026-12-04), cancelando la
   instalación completa — no solo el paso embedder.
 * El directorio estable `<slug>@<revision>/` sigue publicándose por **rename atómico** solo tras
   pasar el gate `test-embed` (§Gate test-embed, T6/D59). Un snapshot cancelado no se publica: se

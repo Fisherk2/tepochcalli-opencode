@@ -62,9 +62,9 @@ fija el estado **vigente** de F5/F6, aprobado por el FTR del dueño el 2026-11-1
   visible) en lugar del `dialoguer` line-based (D23). [ADR-019](adr/adr-019-asistente-cli-consola.md)
   (**Accepted 2026-12-01**) la sustituye por menú secuencial de consola con la misma gating: la
   razón de una opción bloqueada se imprime como texto y `Esc` queda solo para navegación/salida.
-* **Update (H7) y Desinstall (H8)**: operaciones nuevas/ampliadas que sobrescriben o remueven
-  material del vault **con backup obligatorio y advertencia visible** (excepción del dueño
-  2026-11-18 en [docs/CODE_STYLE.md](CODE_STYLE.md)).
+* **Update (H7) y Remove (H8)**: operaciones nuevas/ampliadas que sobrescriben o remueven
+  material del vault **con staging atómico y advertencia visible** ([ADR-022](adr/adr-022-instalacion-staging-atomico.md),
+  Accepted 2026-12-04; sustituye el backup obligatorio de la excepción del dueño 2026-11-18).
 * **Device de inferencia explícito** (`cpu`/`cuda`/`cuda:N`, H9) —
   [ADR-015](adr/adr-015-dispositivo-inferencia-wizard.md).
 

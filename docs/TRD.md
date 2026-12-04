@@ -81,7 +81,8 @@ Estructura usada por el wizard (fuente: <https://opencode.ai/v2/docs/mcp-servers
 ```
 
 * El wizard **fusiona** estas entradas conservando servers previos del usuario (fase 8,
-  spec-installer-wizard) y hace backup `.bak` atómico.
+  spec-installer-wizard) y publica el fichero con `<fichero>.tmp` + `rename` atómico
+  ([ADR-022](adr/adr-022-instalacion-staging-atomico.md)).
 * `tepochcalli-rag` corre bajo el venv del vault (ADR-004): el mismo `uv sync` lo instala;
   sin `uvx` en el default (razón offline en spec-markitdown). `markitdown` es una **librería
   en proceso** de ese venv, no un server: no hay entrada `mcp.servers.markitdown` (ADR-011).
@@ -275,7 +276,11 @@ Mecánica ordenada el 2026-11-20 para **H6/H7/H9** (no H8); detalle de producto 
 
 * **Preflight de red (R-offline-1):** antes del primer escrito, sonda la conectividad mínima que exige la operación (fuentes de wheels/modelo). Sin red ⇒ abortar con error tipado `E_OFFLINE_*` con razón y acción correctiva, **sin crear** `.tepochcalli/`, backups ni markers. No aplica `--offline`/degradado a la fase de instalación.
 * **Señal de cancelación (R-offline-2):** token de cancelación compartido —entonces disparado por el TUI (botón) y el manejador de Ctrl+C; desde [ADR-019](adr/adr-019-asistente-cli-consola.md) (Accepted 2026-12-01) **SIGINT/Ctrl+C es el único disparador interactivo**, recogido por `SigintGuard` (`crates/tepochcalli/src/adapters/std_proc.rs:29-58`) con `kill_group` al grupo de proceso del hijo (`process_group(0)` + `libc::kill(-pid, SIGKILL)`, `:103,124-131`); los prompts corren en `dialoguer` y el progreso en `indicatif`, sin dueño de pantalla—, propagado al hilo/llamada de descarga; al dispararse se detiene el stream, se eliminan los ficheros parciales y se ejecuta la compensación completa, cancelando la operación entera. Verificar que `models/` no retiene un modelo a medias.
-* **Compensación (R-offline-3):** reutilizar el **backup + journal** ya existentes de H7/H8 para deshacer en orden inverso los ficheros gestionados; no tocar notas, PDFs, `.obsidian/` ni configuración propia del usuario. Tras el rollback, verificar que no quedan restos (ficheros, `.bak`, markers de estado).
+* **Compensación (R-offline-3):** descartar el **staging atómico** (`.tepochcalli-staging/`) para
+  deshacer la operación: el destino no se tocó hasta el `rename` y se borra el staging; no tocar
+  notas, PDFs, `.obsidian/` ni configuración propia del usuario. Sin journal ni backup nombrado
+  ([ADR-022](adr/adr-022-instalacion-staging-atomico.md), Accepted 2026-12-04). Tras el rollback,
+  verificar que no quedan restos (staging, markers de estado).
 * **Distinción (R-offline-4):** el modo degradado de runtime (ADR-007 / `rag_status`) queda intacto. «Sin dato» de la API de estimación de requisitos afecta **solo** a la estimación previa; la descarga real sin red se cancela.
 
 ## 8. Dependencias de construcción (dev)

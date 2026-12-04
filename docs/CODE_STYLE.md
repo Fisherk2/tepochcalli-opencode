@@ -166,15 +166,16 @@ umbral de su propio tramo**, no a <500:
 
 * `obsidian-workspace/opencode.json`: el wizard solo puede tocar `mcp.servers.*` de las
   entradas gestionadas; el resto del JSON se preserva byte-a-byte (merge conservador).
-  **Excepción aprobada por el dueño (2026-11-18):** en el flujo destino, **Update (H7)**
-  sobrescribe `.opencode/`, `.tepochcalli/`, `.gitignore`, `opencode.json` y `AGENTS.md`;
-  **Desinstall (H8)** remueve `.opencode/`, `.tepochcalli/` y `opencode.json` — **no**
-  `AGENTS.md` (BACKLOG.md §2 / US-H8) —; en ambos, **backup obligatorio del fichero existente antes de
-  pisarlo/quitarlo y advertencia
-  visible**; la primera Install y las re-entradas `config` siguen con merge conservador
-  byte-a-byte salvo los `mcp.servers.*` gestionados. Referencias:
-  specs/spec-installer-wizard.md §Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19) y ADR-014
-  (Accepted 2026-11-19).
+  **Excepción aprobada por el dueño (2026-11-18, revisada 2026-12-04):** en el flujo destino,
+  **Update (H7)** sobrescribe `.opencode/`, `.tepochcalli/`, `.gitignore`, `opencode.json` y
+  `AGENTS.md`; **Remove (H8)** remueve `.opencode/`, `.tepochcalli/` y `opencode.json` — **no**
+  `AGENTS.md` (BACKLOG.md §2 / US-H8) —; en ambos la escritura es por **staging atómico**
+  ([ADR-022](adr/adr-022-instalacion-staging-atomico.md)): el contenido nuevo se materializa y
+  valida en `.tepochcalli-staging/` y se publica por `rename`; **sin journal ni backup previo**.
+  Remove borra directo (renombra al staging y lo elimina) y su cancelación deja el staging para
+  borrar. La primera Install y las re-entradas `config` siguen con merge conservador byte-a-byte
+  salvo los `mcp.servers.*` gestionados. Referencias:
+  specs/spec-installer-wizard.md §Enmienda 2026-12-04 y ADR-022 (Accepted 2026-12-04).
 * Nunca commitear artefactos: `.tepochcalli/{venv,db,models,bin,config}` (gitignore del vault,
   spec-vault-structure).
 * `docs/BACKLOG.md` es la fuente de verdad: todo cambio se registra en su §8 y, si es decisión, exige ADR/enmienda; el detalle nuevo vive en `docs/PRD.md`/specs.

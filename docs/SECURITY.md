@@ -120,13 +120,14 @@ requeriría rewiring del conector, fuera del scope v1):
   arrastrar el traceback, y el fallo de credencial sale como `E_API_AUTH` con `fix_hint` que
   nombra la variable — jamás su contenido.
 
-## Wizard sobre el vault: sobrescritura, backup y endpoint (flujo destino, Accepted 2026-11-19)
+## Wizard sobre el vault: sobrescritura, staging y endpoint (flujo destino, Accepted 2026-11-19; mecanismo revisado 2026-12-04)
 
 Excepción aprobada por el dueño (2026-11-18, [docs/CODE_STYLE.md](CODE_STYLE.md) §Reglas
-específicas del payload): en el flujo vigente desde el 2026-11-19, **Update (H7)** sobrescribe `.opencode/`,
-`.tepochcalli/`, `.gitignore`, `opencode.json` y `AGENTS.md`; **Desinstall (H8)** remueve
+específicas del payload; mecanismo sustituido por [ADR-022](adr/adr-022-instalacion-staging-atomico.md)
+el 2026-12-04): en el flujo vigente desde el 2026-11-19, **Update (H7)** sobrescribe `.opencode/`,
+`.tepochcalli/`, `.gitignore`, `opencode.json` y `AGENTS.md`; **Remove (H8)** remueve
 `.opencode/`, `.tepochcalli/` y `opencode.json` — **no** `AGENTS.md` (BACKLOG.md §2 / US-H8) —, ambos con
-backup obligatorio antes de pisar/quitar y advertencia visible — amplían el alcance
+**staging atómico** (`.tepochcalli-staging/` → validar → `rename`) y advertencia visible — amplían el alcance
 anterior (no existía `update`; `uninstall` solo borraba `.tepochcalli/`). La primera Install y las
 re-entradas `config` siguen con merge conservador byte-a-byte salvo los `mcp.servers.*` gestionados.
 Estado: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
@@ -134,15 +135,14 @@ Estado: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
 **COMPLETADA 2026-11-19** en [WORKFLOW.md](WORKFLOW.md) (verificada en Linux; Windows/TD-52 y
 `uvx` desde PyPI siguen `declarado`). Reglas:
 
-* **Backup obligatorio antes de pisar + advertencia visible** con el directorio objetivo. El `.bak`
-  vive en el vault del usuario: no introduce secretos nuevos, pero **hereda el contenido** del
-  fichero respaldado — si el usuario puso claves literales en `opencode.json` (la política manda
-  `{env:VAR}`, §MCP arriba), esas claves quedan también en el `.bak` y le aplica §Nunca se commitea.
-* **Rollback como control de integridad (2026-11-20, D-009 / ADR-016):** en H6/H7/H9, el
+* **Staging atómico antes de pisar + advertencia visible** con el directorio objetivo. Mientras
+  existe, el staging contiene el mismo material que el destino —incluida la config con `api_key`—;
+  se borra al publicar y en cancelación/error, y las reglas `deny` del payload deben cubrirlo.
+* **Rollback como control de integridad (2026-11-20, D-009 / ADR-016; mecanismo 2026-12-04, ADR-022):** en H6/H7/H9, el
   **preflight de red** ocurre antes de cualquier escrito — sin red ⇒ cancelación con error tipado
-  y cero cambios; la cancelación de la descarga (TUI o Ctrl+C) detiene el stream, borra parciales
-  y compensa lo aplicado usando el **backup + journal** de H7/H8, verificando después que no quedan
-  restos (incluidos `.bak` y markers). Es una garantía de **no-destrucción**: notas, PDFs,
+  y cero cambios; la cancelación de la descarga (Ctrl+C) detiene el stream, borra parciales
+  y descarta el **staging**, verificando después que no quedan
+  restos (incluidos staging y markers). Es una garantía de **no-destrucción**: notas, PDFs,
   `.obsidian/` y configuración propia del usuario nunca se tocan, y no se admite modo degradado
   ni instalación parcial en tiempo de instalación (el degradado es solo de runtime). Ver
   [APPFLOW.md](APPFLOW.md) §6 y [PRD.md](PRD.md) §Nota 2026-11-20.

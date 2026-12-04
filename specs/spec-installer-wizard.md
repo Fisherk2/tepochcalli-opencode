@@ -1,6 +1,6 @@
 # Spec: Wizard de instalación (TUI Rust atomico y versionado)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo**
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -523,6 +523,38 @@ V-10 **no ofrece modelos**. Ofrece modo de ejecución, en este orden:
   `provider = "local"` sin `revision` degradaba el runtime a `none` mientras el panel decía `local`.
 * El device **no se vuelve a preguntar** en el camino local: la fila de V-10 lo decide. `H9`/ADR-015
   se cumple con esa fila; la re-entrada `config embedder --device` conserva `cuda:N`.
+
+## Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga
+
+**Status: Accepted 2026-12-04** — orden del dueño tras probar la rueda `0.1.0b8`, registrada en
+`docs/BACKLOG.md` §8 y `docs/WORKFLOW.md` §2 (ola b9). Decisiones de fondo:
+[ADR-022](../docs/adr/adr-022-instalacion-staging-atomico.md) (staging) y
+[ADR-019](../docs/adr/adr-019-asistente-cli-consola.md) §Enmienda 2026-12-04 (2) (idioma y Esc).
+**Reemplaza** los anclajes que dicen «backup obligatorio», «journal» o `.bak` en §Fases (fila 8),
+§Casos de uso destino (H7/H8), §Enmienda 2026-11-20 (R-offline-3), §Enmienda 2026-11-27 (fila
+Rollback) y §Enmienda 2026-11-25 (C1, «Esc/Ctrl+C cancela y compensa con el journal»); esos pasajes
+se conservan como historial. El resto del contrato (8 fases, preflight R-offline-1, cancelación
+tipada R-offline-2 con exit 41, frontera con `degraded` R-offline-4, canal `uvx`, flags, códigos de
+salida y contrato MCP) queda intacto.
+
+| Contrato tocado | Regla verificable |
+| --- | --- |
+| **Staging atómico** | Install/Update materializan y validan cada entrada gestionada en `.tepochcalli-staging/` (raíz del vault, mismo filesystem) y publican con `rename` atómico por entrada; escrituras de un fichero con `<fichero>.tmp` + `rename`. **Sin journal, sin `.bak` y sin `.tepochcalli-backup-<ts>/`.** |
+| **Remove** | Borra directo, sin copia previa: renombra las entradas gestionadas al staging y borra el staging; una cancelación deja el staging para borrarlo en la siguiente corrida. No toca `AGENTS.md` ni `00-resources/`. |
+| **Cancelación y error** | Se borra el staging y el destino queda intacto; exit **41** (SIGINT/Ctrl+C) sin cambios. El staging sobrante se borra al inicio de la operación siguiente. |
+| **Atomicidad declarada** | El `rename` es atómico **por entrada**, no un commit global del vault: una entrada publicada está completa, nunca a medias; el resto sigue en su versión anterior hasta su `rename`. |
+| **Seguridad del staging** | Mientras existe, el staging contiene `.tepochcalli/tepochcalli.toml` con la `api_key`; las reglas `deny` del payload deben cubrir `.tepochcalli-staging/**` igual que la config viva. |
+| **Interfaz en inglés** | Todo lo visible al usuario —pantallas V-01…V-18, menús, prompts, confirmaciones, progreso, errores y `--help`— se escribe en **inglés**; la documentación del repo sigue en español. |
+| **Esc en cajas de texto** | `Esc` en un `input`/`secret` (V-11 ID, V-12 API key) **vuelve al menú principal sin cancelar la instalación** y sin escrituras; `Ctrl+C` sigue siendo la cancelación global (exit 41 en prompt; rollback V-18 en fase que escribe/descarga). En menús y vistas de operación `Esc` conserva su papel por pantalla. |
+| **Tamaño antes de confirmar** | V-14 y V-11/V-12 muestran, **antes de la confirmación**, el tamaño de descarga del modelo —bytes reales de `dry_run=True` filtrados por `allow_patterns` (ADR-020)— y el espacio libre necesario, contando el staging de la operación (≈2× del tamaño descargado). Si la sonda de metadatos falla: `unknown (offline)`. **Nunca** un valor inventado ni un modelo por defecto. |
+| **Hitos y logs** | H6/H7/H8 y la descarga del modelo emiten hitos por subfase (nombre, inicio/fin, `elapsed_ms` y bytes/ficheros cuando se conozcan) al log fuera del vault. Objetivo: **≤15 min** para instalar el modelo recomendado (repo de 4,06 GB), **pendiente de medición**; no se promete una cifra. |
+
+* **V-05 conserva** el aviso al usuario de hacer su propio backup del vault; el wizard ya no crea un
+  backup nombrado propio.
+* **Evidencia `declarado`** hasta la implementación: cancelar Update/Remove deja el destino
+  byte-idéntico y solo el staging pendiente; `grep` sin `journal`/`.bak`/`tepochcalli-backup` en
+  `crates/tepochcalli/src` (salvo el aviso de backup del usuario); el log muestra los hitos por
+  subfase; el tamaño se muestra antes de la confirmación o `unknown (offline)`.
 
 ## References
 

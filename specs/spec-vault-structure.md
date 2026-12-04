@@ -229,8 +229,10 @@ bandejas, `INDEXER_DIR` ni las reglas de no-interferencia 1-7.
 * El fichero real sale del staging de la rueda (`git ls-files -z -- obsidian-workspace`, `Justfile:416`)
   y `obsidian-workspace/.tepochcalli/tepochcalli.toml.example` **sigue dentro** — verificador en los dos
   sentidos ([ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) §4.1 a).
-* Remove copia el fichero con la clave a su backup y el panel nombra la ruta nueva
-  (`UNINSTALL_BACKUP_SCOPES`).
+* Remove **borra directo, sin copia previa** ([ADR-022](../docs/adr/adr-022-instalacion-staging-atomico.md),
+  Accepted 2026-12-04): renombra las entradas gestionadas a `.tepochcalli-staging/` y lo elimina; la
+  `api_key` de `.tepochcalli/tepochcalli.toml` se va con la config (el aviso de V-05 recomienda al
+  usuario su propio backup).
 
 ### Tabla de impacto (inventario anterior → destino)
 

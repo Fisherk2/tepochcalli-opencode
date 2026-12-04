@@ -152,12 +152,13 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
    y `markitdown`) → fase del embedder con extracción de requisitos y detección de hardware →
    barra de progreso.
 4. **🟢 Update (H7):** sobrescribe `.opencode/` y `.tepochcalli/` y **advierte** que también se
-   pisarán `.gitignore`, `opencode.json` y `AGENTS.md`; **backup obligatorio antes de escribir**
-   (excepción del dueño 2026-11-18, [docs/CODE_STYLE.md](CODE_STYLE.md)); muestra el directorio
+   pisarán `.gitignore`, `opencode.json` y `AGENTS.md`; **staging atómico antes de escribir**
+   ([ADR-022](adr/adr-022-instalacion-staging-atomico.md), Accepted 2026-12-04; sustituye el backup
+   obligatorio de la excepción del dueño 2026-11-18); muestra el directorio
    objetivo y progresa.
-5. **🔴 Desinstall (H8):** remueve `.opencode/`, `.tepochcalli/` y `opencode.json` — nada más —
+5. **🔴 Remove (H8):** remueve `.opencode/`, `.tepochcalli/` y `opencode.json` — nada más —
    tras advertencia y confirmación, dejando `AGENTS.md` y `00-resources/` intactos (medido:
-   1,44 s, backup `.tepochcalli-backup-<ts>/` con permisos `drwx------`).
+   1,44 s con el backup antiguo; sin copia previa tras ADR-022, pendiente de re-medición).
 6. **🟣 Change Embedder (H9):** catálogo **sugerido** de `presets.toml` (filas sin preselección,
    p. ej. `paraphrase-multilingual-MiniLM-L12-v2` o `BAAI/bge-m3`) e ID libre de
    HuggingFace con gate `test-embed` y `HF_TOKEN` opcional; requisitos 💾/🧠/🎮 etiquetados
@@ -223,7 +224,7 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
 | V-03 | Menú (versión actual) | arranque | ninguna | 🔵🟢 bloqueadas con razón; 🟣🔴 hábiles | Ctrl+C → exit 41 |
 | V-04 | Menú (versión futura) | arranque | ninguna | comando exacto para refrescar `uvx`; 🔵 bloqueada; 🟢 no bloqueada (permite bajar de versión) | Ctrl+C → exit 41 |
 | V-05 | Confirmación | toda acción que escribe (🔵🟢🔴, 🟣 cambiar o borrar modelo) | preflight de red antes del primer escrito (sin red ⇒ exit 20-22) | resumen de cambios; «No» regresa al menú | «No» → menú; Ctrl+C → exit 41 sin rollback |
-| V-06 | Update en curso | «Sí» en V-05 (🟢) | F3-F5 y F8 (backup previo de `.opencode/`, `.tepochcalli/`, `.gitignore`, `opencode.json`, `AGENTS.md`); F6/F7 solo si cambia la config | barra + cronómetro + logs | Ctrl+C → V-18 |
+| V-06 | Update en curso | «Sí» en V-05 (🟢) | F3-F5 y F8 (staging atómico de `.opencode/`, `.tepochcalli/`, `.gitignore`, `opencode.json`, `AGENTS.md`, ADR-022); F6/F7 solo si cambia la config | barra + cronómetro + logs | Ctrl+C → V-18 |
 | V-07 | 🟣 Change Embedder | elegir 🟣 | ninguna (lectura en forma `rag_status`) | modelo, peso, ID HF, ejecución, RAM/VRAM/CPU, Recomendable ✅/⚠️/⛔ | Cancelar → menú; Ctrl+C → exit 41 |
 | V-08 | Cambiar ejecución | «Cambiar modo de ejecución» en V-07 (requiere modelo local) | F6 persiste el device en `.tepochcalli/tepochcalli.toml` — **no toca F3-F5 ni F7** (mismo modelo y dims: el índice sigue válido) | elección CPU/CUDA persistida | Cancelar → V-07; Ctrl+C → exit 41 |
 | V-09 | Borrar modelo en curso | «Sí» en V-05 tras «Eliminar Modelo Local» | F6 inverso | borra de `.tepochcalli/models/`; embedder queda `degraded` con `fix_hint` | Ctrl+C → V-18 |
@@ -235,7 +236,7 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
 | V-15 | Install en curso | «Sí» en V-05 (🔵) | **F1-F8 aquí** (F6 con los insumos de V-11/V-12) | progreso por fase + cronómetro + logs | Ctrl+C → V-18 |
 | V-16 | Remove en curso | «Sí» en V-05 (🔴) | inverso de F3-F7 + desregistro MCP de F8 | borra `.opencode/`, `.tepochcalli/`, `opencode.json`; deja `AGENTS.md` y `00-resources/` | Ctrl+C → V-18 |
 | V-17 | Resumen final | fin de cualquier acción | ninguna | ficheros modificados + «Gracias por usar Tepochcalli»; «Salir / Ir al menú» | — (operación ya cerrada) |
-| V-18 | Rollback de cancelación | Ctrl+C en V-06/V-09/V-13/V-15/V-16 | compensa la fase alcanzada (journal + backups) | restauración con barra y logs; «sin restos» y ≤15 s solo si se completa, demora explicada en el log | aviso antes de compensar + salida forzada posible; al terminar → menú |
+| V-18 | Rollback de cancelación | Ctrl+C en V-06/V-09/V-13/V-15/V-16 | descarta el staging de la operación (ADR-022) | «sin restos» y ≤15 s solo si se completa, demora explicada en el log | aviso antes de compensar + salida forzada posible; al terminar → menú |
 
 #### Navegación por acción
 
@@ -323,7 +324,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    E["V-06, V-09, V-13, V-15 o V-16"] -->|"Ctrl+C a mitad de fase"| V18["V-18 — compensa journal y backups"]
+    E["V-06, V-09, V-13, V-15 o V-16"] -->|"Ctrl+C a mitad de fase"| V18["V-18 — descarta el staging (ADR-022)"]
     V18 -->|"si completa: sin restos, ≤15 s"| M["Menú V-01 a V-04 (estado original)"]
 ```
 
@@ -380,8 +381,9 @@ flowchart TD
    (menú, confirmación V-05, selección V-07/V-10/V-14) Ctrl+C aborta con **exit 41**
    (`UserAborted`) **sin rollback** — todavía no se escribió nada. Durante una **fase que escribe
    o descarga** (V-06/V-13/V-15, o V-16), el wizard propaga la señal, detiene el trabajo hijo
-   (`libc`/`signal-hook` mantienen SIGINT + `killpg`) y **compensa** vía el backup + journal ya
-   existente de H7/H8; si la compensación se completa, verifica que no quedan restos ni un modelo a
+   (`libc`/`signal-hook` mantienen SIGINT + `killpg`) y **descarta el staging atómico**
+   ([ADR-022](adr/adr-022-instalacion-staging-atomico.md)); si la compensación se completa, verifica
+   que no quedan restos ni un modelo a
    medias en `.tepochcalli/models/`. El **rollback (V-18) avisa antes de compensar y permite salida
    forzada** (segundo SIGINT/Esc, `EXIT=130`; puede dejar restos); «sin restos» y objetivo ≤15 s
    aplican solo si se completa; si tarda, el log explica el porqué. Mensaje de cancelación, no de
