@@ -65,7 +65,7 @@ pub(crate) fn run_home_cmd(
     // de matar el proceso con el handler por omisión, así que `dialoguer`
     // devuelve Err y `report_cancel` entrega 41 sin tocar nada.
     let prompt = CancelToken::new();
-    let _prompt_guard = SigintGuard::new(&prompt);
+    let prompt_guard = SigintGuard::new(&prompt);
     let tty = TtyUi;
     let ui: Box<dyn Ui> = if non_interactive {
         // Sin guion no hay respuesta: el menú aborta tipado, nunca adivina.
@@ -133,6 +133,10 @@ pub(crate) fn run_home_cmd(
             }
         }
         closing = Some(action);
+        // El guard del menú muere ANTES de despachar: cada comando instala el
+        // suyo sobre su propio token (swap, reindex, update y remove). Si
+        // sobreviviera, absorbería el SIGINT en un token que nadie sondea.
+        drop(prompt_guard);
         break match target {
             Target::Install => run_install(args, stdout, stderr),
             Target::Update => run_update_cmd(args, stdout, stderr),

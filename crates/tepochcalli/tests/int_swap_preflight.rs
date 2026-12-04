@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use common::swap_support::{
-    assert_no_spawns, confirmed, deps, installed_vault, refresh_ok, EXTERNAL_MODEL, FAKE_KEY,
+    assert_no_spawns, confirmed, deps, installed_vault, refresh_ok, tmp, EXTERNAL_MODEL, FAKE_KEY,
     GATED_ID, GATED_TOKEN, HF_API,
 };
 use common::{host_16gb, FakeHttp, RecordingProc, TapUi};
@@ -151,6 +151,34 @@ fn path5_no_sondea_ninguna_url() {
         http.probes()
     );
     assert_no_spawns(&proc, "la ruta 5 no descarga ni re-indexa");
+}
+
+/// P0 (pérdida de datos): un `tepochcalli.toml` que EXISTE y no se puede leer
+/// (`EISDIR`, sin depender de permisos ni de root) no es «ausente». El
+/// snapshot debe abortar tipado ANTES de promptear o escribir; hoy lo registra
+/// como `None` y el swap sigue hasta el menú (el rollback lo borraría).
+#[test]
+fn swap_aborta_si_el_config_existe_y_no_se_puede_leer() {
+    let vault = tmp();
+    let config = vault.path().join(".tepochcalli").join("tepochcalli.toml");
+    std::fs::create_dir_all(&config).expect("config ilegible: EISDIR");
+    std::fs::write(config.join("marca"), b"no se borra").expect("marca del fixture");
+    let http = FakeHttp::new(HashMap::new());
+    let ui = TapUi::new(vec![], vec![]);
+    let host = host_16gb();
+    let proc = RecordingProc::scripted([]);
+
+    let got = tepochcalli::run_swap(&deps(&ui, &host, &proc, &http), vault.path(), &confirmed());
+
+    assert_eq!(
+        got,
+        Err(WizardError::PermissionDenied),
+        "un config ilegible es un fallo tipado, no «no existía»"
+    );
+    assert!(
+        config.join("marca").is_file(),
+        "un config ilegible NUNCA se borra"
+    );
 }
 
 /// Hueco #12(c) — provider `litellm` (externo): CERO URLs sondeadas. El

@@ -200,7 +200,8 @@ fn ui_que_no_ejecuta_work_falla_con_internal_sin_spawn() {
 fn cache_del_gate_cancelado_no_es_un_resto_del_rollback() {
     let vault = tmp();
     create_venv_python(vault.path());
-    let snapshot = tepochcalli::InstallSnapshot::capture(vault.path());
+    let snapshot =
+        tepochcalli::InstallSnapshot::capture(vault.path()).expect("snapshot del vault fixture");
     // El gate crea el workspace mientras descarga; el parcial del snapshot
     // nuevo lo deja el doble y lo purga la cancelación.
     let cache = vault

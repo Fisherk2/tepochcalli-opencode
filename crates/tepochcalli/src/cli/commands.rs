@@ -3,14 +3,15 @@
 
 use std::path::Path;
 
+use tepochcalli::adapters::std_proc::SigintGuard;
 use tepochcalli::adapters::{
     embedded_payload_dir, HeadlessUi, LocalPayload, ReleasePayload, StdCommandRunner, SysHostProbe,
     TtyUi, UreqHttpClient,
 };
 use tepochcalli::application::text::or_fallback;
 use tepochcalli::application::{
-    installed_version, resolve_vault_dir, run_reindex, run_swap, run_uninstall, run_update,
-    SwapDeps, SwapOptions,
+    installed_version, resolve_vault_dir, run_reindex_with_cancel, run_swap,
+    run_uninstall_with_cancel, run_update_with_cancel, SwapDeps, SwapOptions,
 };
 use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{HttpClient, PayloadSource, Ui};
@@ -140,13 +141,18 @@ pub(crate) fn run_config_embedder(
     let path = Path::new(&raw);
     let http = UreqHttpClient::new();
     let proc = StdCommandRunner;
+    // Alcance SIGINT del comando: el guard traduce la señal al token PROPIO
+    // de este swap (la UI y el watcher del gate/refresh lo sondean). Sin él,
+    // Ctrl+C desde el menú moría en el guard del menú y no llegaba al swap.
+    let cancel = CancelToken::new();
+    let _sigint = SigintGuard::new(&cancel);
     let deps = SwapDeps {
         ui: &*ui,
         host: &SysHostProbe,
         proc: &proc,
         http: &http,
         // El watcher de `Ui::run_cancellable` dispara el token; la UI no decide el resultado.
-        cancel: CancelToken::new(),
+        cancel: cancel.clone(),
         non_interactive,
     };
     let opts = SwapOptions {
@@ -213,7 +219,11 @@ pub(crate) fn run_reindex_cmd(
         Err(code) => return code,
     };
     let path = Path::new(&raw);
-    match run_reindex(&StdCommandRunner, &*ui, path) {
+    // Alcance SIGINT del reindex: guard sobre su token propio; el gate y el
+    // refresh cancelables lo sondean y el proceso termina con 41, no con 130.
+    let cancel = CancelToken::new();
+    let _sigint = SigintGuard::new(&cancel);
+    match run_reindex_with_cancel(&StdCommandRunner, &*ui, path, &cancel) {
         Ok(report) => {
             let _ = writeln!(
                 stdout,
@@ -225,6 +235,7 @@ pub(crate) fn run_reindex_cmd(
             );
             0
         }
+        Err(WizardError::UserAborted) => report_cancel(&*ui, "reindex"),
         Err(err) => report_maintenance_failure(&*ui, "reindex", "reindex failed", err, Some(path)),
     }
 }
@@ -277,7 +288,12 @@ pub(crate) fn run_uninstall_cmd(
         Err(code) => return code,
     };
     let path = Path::new(&raw);
-    match run_uninstall(&*ui, path) {
+    // Alcance SIGINT del remove: la copia del backup y el borrado sondean
+    // este token; un Ctrl+C cancela con 41 (backup parcial descartado) en vez
+    // de matar el proceso a mitad de copia sin journal.
+    let cancel = CancelToken::new();
+    let _sigint = SigintGuard::new(&cancel);
+    match run_uninstall_with_cancel(&*ui, path, &cancel) {
         Ok(report) => {
             if report.removed {
                 let _ = writeln!(
@@ -399,7 +415,12 @@ pub(crate) fn run_update_cmd(
         // Unreachable: `validate_payload_flags` rejects half/conflicting sets.
         _ => return 2,
     };
-    match run_update(&*source, &*ui, path) {
+    // Alcance SIGINT del update: el journal de overwrite se sondea con este
+    // token; Ctrl+C restaura los `.bak` y sale 41 en vez de morir con 130 a
+    // mitad de la copia.
+    let cancel = CancelToken::new();
+    let _sigint = SigintGuard::new(&cancel);
+    match run_update_with_cancel(&*source, &*ui, path, &cancel) {
         Ok(report) => {
             let _ = writeln!(
                 stdout,

@@ -165,7 +165,7 @@ fn run_swap_inner(
     opts: &SwapOptions,
     preset: Option<Phase6Report>,
 ) -> Result<SwapReport, WizardError> {
-    let before = snapshot(vault);
+    let before = snapshot(vault)?;
     let current = current_state(vault);
     let spec = ProgressSpec {
         title: "Cambiando embedder (swap D8.4)".to_string(),
@@ -236,6 +236,12 @@ fn swap_from_pick(
             Err(err)
         }
         Ok(partial) => {
+            // Un SIGINT tras el refresh no se disfraza de swap completo: las
+            // escrituras vivas (config) vuelven al snapshot y sale 41.
+            if deps.cancel.is_cancelled() {
+                abort_swap(vault, before);
+                return Err(WizardError::UserAborted);
+            }
             // (4) gate + re-index terminados.
             progress.advance();
             if commit_meta(vault, &picked).is_err() {
@@ -306,11 +312,11 @@ impl Snapshot {
     }
 }
 
-fn snapshot(vault: &Path) -> Snapshot {
-    Snapshot {
-        config: std::fs::read(config_path(vault)).ok(),
-        meta: std::fs::read(index_meta_path(vault)).ok(),
-    }
+fn snapshot(vault: &Path) -> Result<Snapshot, WizardError> {
+    Ok(Snapshot {
+        config: super::rollback::read_optional(&config_path(vault))?,
+        meta: super::rollback::read_optional(&index_meta_path(vault))?,
+    })
 }
 
 /// Live config + index sidecar + db usage (missing files ⇒ degraded zeros).

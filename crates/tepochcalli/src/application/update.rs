@@ -42,6 +42,17 @@ pub fn run_update(
     ui: &dyn Ui,
     vault: &Path,
 ) -> Result<UpdateReport, WizardError> {
+    run_update_with_cancel(payload, ui, vault, &CancelToken::new())
+}
+
+/// Igual que [`run_update`], con el token del composition root (SIGINT): el
+/// walk de la sobrescritura lo sondea por entrada y el journal se revierte.
+pub fn run_update_with_cancel(
+    payload: &dyn PayloadSource,
+    ui: &dyn Ui,
+    vault: &Path,
+    cancel: &CancelToken,
+) -> Result<UpdateReport, WizardError> {
     ui.panel(
         "Update (H7)",
         &format!(
@@ -55,7 +66,7 @@ pub fn run_update(
     // Survivors: out-of-scope trees are never walked; runtime artifacts never
     // travel in the payload asset, so they are never written either.
     let mut journal = OverwriteJournal::default();
-    let cancel = CancelToken::new();
+    let cancel = cancel.clone();
     let mut outcome: Option<Result<(), WizardError>> = None;
     let spec = ProgressSpec {
         title: "Actualizando (H7)".to_string(),

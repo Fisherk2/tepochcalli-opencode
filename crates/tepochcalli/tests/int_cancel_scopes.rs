@@ -171,8 +171,9 @@ fn uninstall_cancelado_antes_del_backup_conserva_los_tres_scopes() {
 }
 
 /// C4 · alcance prompt: un `UserAborted` SIN token disparado proviene de
-/// `dialoguer`; sale 41 sin compensar. El guard del prompt se retira antes de
-/// que exista el alcance de fase, y el 41 inmediato precede a cualquier fase.
+/// `dialoguer`; con el snapshot sin escrituras de fase sale 41 sin compensar.
+/// El guard del prompt se retira antes de que exista el alcance de fase, y el
+/// 41 inmediato precede a cualquier fase.
 #[cfg(unix)]
 #[test]
 fn cancel_en_prompt_sale_41_sin_rollback() {
@@ -180,11 +181,11 @@ fn cancel_en_prompt_sale_41_sin_rollback() {
     let abort = WizardError::UserAborted.exit_code();
     assert_eq!(abort, 41, "el contrato fija la salida 41");
     assert!(
-        !prompt.should_compensate(abort),
-        "un 41 sin token disparado es un prompt: no compensa"
+        !prompt.should_compensate(abort, false),
+        "un 41 de prompt sin token ni escrituras: no compensa"
     );
     assert!(
-        prompt.should_compensate(WizardError::PhaseFailed.exit_code()),
+        prompt.should_compensate(WizardError::PhaseFailed.exit_code(), false),
         "los fallos de fase sí compensan"
     );
 
@@ -280,7 +281,7 @@ fn cancel_tardia_despues_de_f2_no_deja_marcadores() {
     // La compensación sobre un snapshot vacío retira ambos marcadores.
     let dir = tmp();
     let vault = dir.path().join("vault");
-    let snapshot = InstallSnapshot::capture(&vault);
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
     ensure_vault_dir(&vault).expect("vault nuevo");
     mark_phase_done(vault.as_path(), Phase::F1);
     mark_phase_done(vault.as_path(), Phase::F2);
@@ -307,7 +308,7 @@ fn rollback_permite_salida_forzada_tras_el_aviso() {
     // token de fase (la señal real se dispara en la demo PTY).
     phase.cancel();
     assert!(
-        phase.should_compensate(WizardError::UserAborted.exit_code()),
+        phase.should_compensate(WizardError::UserAborted.exit_code(), false),
         "un SIGINT en fase sí compensa"
     );
 
@@ -373,7 +374,7 @@ fn rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms() {
 
     let dir = tmp();
     let vault = dir.path().join("vault");
-    let snapshot = InstallSnapshot::capture(&vault); // vault inexistente
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture"); // vault inexistente
     ensure_vault_dir(&vault).expect("vault nuevo");
 
     let runtime = vault.join(".tepochcalli");
@@ -460,5 +461,177 @@ fn rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms() {
         announce.matches(MESSAGE).count(),
         1,
         "una sola emisión del aviso, dentro de la guarda"
+    );
+}
+
+/// P1: Esc en el confirm de F6 (tras F3-F5) es un `UserAborted` con el token
+/// VIVO (no hubo SIGINT). La decisión no puede depender de dónde vino el 41:
+/// hay escrituras de fase, así que el rollback debe compensar.
+#[test]
+fn esc_en_f6_tras_f3_f5_compensa_aunque_el_token_este_vivo() {
+    const ABORT: u8 = 41;
+
+    let dir = tmp();
+    let vault = dir.path().join("vault");
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    ensure_vault_dir(&vault).expect("vault nuevo");
+    for phase in [Phase::F1, Phase::F2, Phase::F3, Phase::F4, Phase::F5] {
+        mark_phase_done(vault.as_path(), phase);
+    }
+    std::fs::write(vault.join(".tepochcalli/.install-intent"), b"AGENTS.md\n")
+        .expect("intent de F3");
+    let esc = CancelToken::new();
+    assert!(
+        !esc.is_cancelled(),
+        "Esc vuelve de dialoguer sin disparar el token"
+    );
+    let wrote = snapshot.wrote_phases(&vault);
+    assert!(wrote, "F3-F5 son escrituras de ESTA corrida");
+
+    assert_eq!(
+        WizardError::UserAborted.exit_code(),
+        ABORT,
+        "la tabla 10-46 no cambia"
+    );
+    assert!(
+        esc.should_compensate(ABORT, wrote),
+        "con F3-F5 escritos, el 41 del prompt tiene algo que deshacer"
+    );
+
+    // La compensación retira lo que esta corrida escribió (marcadores e
+    // intent) y lo declara medido: el vault vuelve al snapshot.
+    let report = rollback_install(&vault, &snapshot);
+    assert_eq!(report.leftovers, Vec::<String>::new(), "{report:?}");
+    for phase in [Phase::F3, Phase::F4, Phase::F5] {
+        assert!(
+            !is_phase_done(vault.as_path(), phase),
+            "{phase:?} no puede sobrevivir al rollback"
+        );
+    }
+    assert!(
+        !vault.join(".tepochcalli/.install-intent").exists(),
+        "el intent de F3 tampoco sobrevive"
+    );
+}
+
+/// V-05/V-10 intacto: un Esc ANTES de F3 no dejó escrituras de fase (solo los
+/// marcadores F1/F2, que el snapshot no cuenta) ⇒ 41 sin rollback.
+#[test]
+fn esc_antes_de_f3_sale_41_sin_compensar_y_sin_escrituras() {
+    let dir = tmp();
+    let vault = dir.path().join("vault");
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    ensure_vault_dir(&vault).expect("vault nuevo");
+    mark_phase_done(vault.as_path(), Phase::F1);
+    mark_phase_done(vault.as_path(), Phase::F2);
+    assert!(
+        !vault.join(".tepochcalli/.install-intent").exists(),
+        "antes de F3 no hay artefacto de payload"
+    );
+    let esc = CancelToken::new();
+
+    assert!(
+        !snapshot.wrote_phases(&vault),
+        "F1/F2 no son escrituras de fase"
+    );
+    assert!(
+        !esc.should_compensate(WizardError::UserAborted.exit_code(), false),
+        "sin escrituras de fase, el 41 del prompt no compensa"
+    );
+}
+
+/// El cableado no puede volver a decidir por el código solo: la evidencia de
+/// escritura viaja al `should_compensate` desde el snapshot de la corrida.
+#[cfg(unix)]
+#[test]
+fn run_phases_and_rollback_pasa_la_evidencia_de_escritura() {
+    let run = between(
+        INSTALL_SRC,
+        "fn run_phases_and_rollback(",
+        "fn announce_rollback(",
+    );
+    let evidence = run
+        .find("wrote_phases(")
+        .unwrap_or_else(|| panic!("la evidencia de escritura no se consulta: {run}"));
+    let decision = run
+        .find("should_compensate(code, wrote)")
+        .unwrap_or_else(|| panic!("la decisión no recibe la evidencia: {run}"));
+    assert!(
+        evidence < decision,
+        "la evidencia se mide ANTES de decidir: {run}"
+    );
+}
+
+/// Fuente del despacho de los comandos (guard por comando).
+#[cfg(unix)]
+const COMMANDS_SRC: &str = include_str!("../src/cli/commands.rs");
+
+/// Cuerpo de `start` hasta la siguiente función `pub(crate) fn`.
+#[cfg(unix)]
+fn command_body<'a>(src: &'a str, start: &str) -> &'a str {
+    let from = src
+        .find(start)
+        .unwrap_or_else(|| panic!("sin inicio {start:?}"));
+    let tail = &src[from..];
+    match tail.find("\npub(crate) fn ") {
+        Some(to) => &tail[..to],
+        None => tail,
+    }
+}
+
+/// P1: los CUATRO comandos instalan su `SigintGuard` sobre un token propio y
+/// se lo pasan a su operación. El guard del menú (`home`) muere antes del
+/// despacho: si sobreviviera absorbería la señal en un token que nadie sondea.
+#[cfg(unix)]
+#[test]
+fn los_cuatro_comandos_instalan_su_propio_sigint_guard() {
+    // (comando, operación que debe recibir el token, fragmento del cableado)
+    let cases = [
+        ("run_config_embedder", "run_swap(", "cancel: cancel.clone()"),
+        ("run_reindex_cmd", "run_reindex_with_cancel(", "&cancel)"),
+        (
+            "run_uninstall_cmd",
+            "run_uninstall_with_cancel(",
+            "&cancel)",
+        ),
+        ("run_update_cmd", "run_update_with_cancel(", "&cancel)"),
+    ];
+    for (command, operation, wiring) in cases {
+        let body = command_body(COMMANDS_SRC, &format!("pub(crate) fn {command}("));
+        let token = body
+            .find("CancelToken::new()")
+            .unwrap_or_else(|| panic!("{command}: no crea su token propio: {body}"));
+        let guard = body
+            .find("SigintGuard::new(&cancel)")
+            .unwrap_or_else(|| panic!("{command}: sin SigintGuard sobre su token: {body}"));
+        let call = body
+            .find(operation)
+            .unwrap_or_else(|| panic!("{command}: no llama {operation}: {body}"));
+        assert!(
+            token < guard && guard < call,
+            "{command}: token, guard y operación, en ese orden: {body}"
+        );
+        let wired = if command == "run_config_embedder" {
+            body[guard..].contains(wiring)
+        } else {
+            body.lines()
+                .find(|line| line.contains(operation))
+                .is_some_and(|line| line.contains(wiring))
+        };
+        assert!(wired, "{command}: la operación no recibe el token: {body}");
+    }
+
+    let guard = HOME_SRC
+        .find("let prompt_guard = SigintGuard::new(&prompt);")
+        .expect("el menú traduce SIGINT al token del prompt");
+    let dropped = HOME_SRC
+        .find("drop(prompt_guard);")
+        .expect("el guard del menú se retira antes de despachar");
+    let dispatch = HOME_SRC
+        .find("break match target {")
+        .expect("el despacho del menú");
+    assert!(
+        guard < dropped && dropped < dispatch,
+        "el guard del menú muere antes de cada comando: {HOME_SRC}"
     );
 }

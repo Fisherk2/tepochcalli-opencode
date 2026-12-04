@@ -47,9 +47,12 @@ pub struct InstallSnapshot {
 impl InstallSnapshot {
     /// Captura read-only (nunca crea nada). Se llama ANTES de
     /// `ensure_vault_dir`: un vault inexistente es un estado válido.
-    #[must_use]
-    pub fn capture(vault: &Path) -> Self {
-        Self {
+    ///
+    /// Un fichero que existe y no se puede leer (EACCES, EISDIR, EMFILE, EIO)
+    /// es un error tipado, nunca «no existía»: registrarlo como ausente haría
+    /// que el rollback lo borrase, con el modelo/device/API key dentro.
+    pub fn capture(vault: &Path) -> Result<Self, WizardError> {
+        Ok(Self {
             vault_existed: vault.is_dir(),
             runtime_existed: vault.join(RUNTIME_DIR).is_dir(),
             resources_existed: vault.join(RESOURCES_DIR).is_dir(),
@@ -57,13 +60,35 @@ impl InstallSnapshot {
                 .into_iter()
                 .map(|scope| (scope, vault.join(scope).exists()))
                 .collect(),
-            config: std::fs::read(config_path(vault)).ok(),
-            opencode_json: std::fs::read(vault.join(OPENCODE_JSON)).ok(),
-            index_meta: std::fs::read(index_meta_path(vault)).ok(),
-            state: std::fs::read(vault.join(INSTALL_STATE_PATH)).ok(),
+            config: read_optional(&config_path(vault))?,
+            opencode_json: read_optional(&vault.join(OPENCODE_JSON))?,
+            index_meta: read_optional(&index_meta_path(vault))?,
+            state: read_optional(&vault.join(INSTALL_STATE_PATH))?,
             completed: completed_phases(vault),
             models: models_snapshot(vault),
-        }
+        })
+    }
+
+    /// Evidencia de escritura de ESTA corrida: una fase ≥F3 (marcador o
+    /// artefacto) que el snapshot no tenía. Decide si un 41 compensa: un Esc
+    /// en un prompt previo a F3 no deja nada que deshacer; un Esc tras F3-F5
+    /// sí. Las fases F1/F2 no cuentan (se marcan antes del primer prompt).
+    #[must_use]
+    pub fn wrote_phases(&self, vault: &Path) -> bool {
+        completed_phases(vault).into_iter().any(|phase| {
+            phase.order_index() >= Phase::F3.order_index() && !self.completed.contains(&phase)
+        })
+    }
+}
+
+/// Lee un fichero vivo para el snapshot: `Ok(None)` SOLO si no existe. Un
+/// fichero ilegible es un error tipado (nunca «ausente»), y `NotFound` es el
+/// único kind que puede significar «no existía». Compartido con el swap.
+pub(super) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, WizardError> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(super::maintenance::map_fs(err)),
     }
 }
 
@@ -314,6 +339,27 @@ fn verify(vault: &Path, snapshot: &InstallSnapshot) -> (Vec<String>, Vec<String>
 mod tests {
     use super::bytes_match;
     use std::path::Path;
+
+    #[cfg(unix)]
+    #[test]
+    fn read_optional_solo_es_none_cuando_el_fichero_no_existe() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("no-existe");
+        assert_eq!(
+            super::read_optional(&missing),
+            Ok(None),
+            "ausente es el ÚNICO caso que vale None"
+        );
+        let legible = dir.path().join("legible");
+        std::fs::write(&legible, b"vivo").expect("fixture");
+        assert_eq!(super::read_optional(&legible), Ok(Some(b"vivo".to_vec())));
+        // EISDIR (Linux): existe y no se puede leer ⇒ error tipado, no `None`.
+        assert_eq!(
+            super::read_optional(dir.path()),
+            Err(crate::domain::WizardError::PermissionDenied),
+            "un directorio no es un fichero ausente"
+        );
+    }
 
     #[test]
     fn bytes_match_compares_bytes_and_absence() {

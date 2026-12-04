@@ -313,7 +313,7 @@ fn int_failure_frame_contract_esc_en_f7_muestra_frame_y_revierte() {
     let dir = tempfile::tempdir().expect("vault fixture");
     let root = dir.path();
     // La huella se toma ANTES del primer write, como el composition root.
-    let snapshot = InstallSnapshot::capture(root);
+    let snapshot = InstallSnapshot::capture(root).expect("snapshot del vault fixture");
     let runtime = root.join(".tepochcalli");
     fake_venv(root);
     std::fs::create_dir_all(runtime.join("bin")).expect("bin fixture");

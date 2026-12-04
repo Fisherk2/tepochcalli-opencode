@@ -25,14 +25,15 @@ impl CancelToken {
         self.0.load(Ordering::SeqCst)
     }
 
-    /// Decide si un código de salida debe compensar, con el token como única
-    /// fuente de verdad: un `UserAborted` sin token disparado viene de un
-    /// prompt (`dialoguer`) ⇒ sale 41 sin rollback; con el token disparado
-    /// viene de un SIGINT en fase ⇒ compensa. Los demás fallos compensan.
+    /// Decide si un código de salida debe compensar. Un 41 (cancelación) solo
+    /// compensa si la corrida dejó ESCRITURAS de fase (`wrote`: marcador o
+    /// artefacto ≥F3 que el snapshot no tenía) o si el SIGINT disparó el token
+    /// a mitad de una fase. Un Esc que vuelve de un prompt sin haber escrito
+    /// (V-05, V-10/V-11) sale 41 sin rollback. Los demás fallos compensan.
     #[must_use]
-    pub fn should_compensate(&self, code: u8) -> bool {
+    pub fn should_compensate(&self, code: u8, wrote: bool) -> bool {
         let aborted = WizardError::UserAborted.exit_code();
-        code != 0 && (code != aborted || self.is_cancelled())
+        code != 0 && (code != aborted || wrote || self.is_cancelled())
     }
 }
 

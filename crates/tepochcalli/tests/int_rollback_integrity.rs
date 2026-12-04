@@ -77,7 +77,7 @@ fn install_fresco_fallido_no_deja_ni_el_directorio() {
     let dir = tmp();
     let vault = dir.path().join("vault");
     let payload_dir = payload(&dir.path().join("payload"));
-    let snapshot = InstallSnapshot::capture(&vault);
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
 
     ensure_vault_dir(&vault).expect("vault nuevo");
     run_phase3(&LocalPayload::new(&payload_dir), &vault).expect("F3");
@@ -110,7 +110,7 @@ fn install_fresco_fallido_no_deja_ni_el_directorio() {
 fn reinstalacion_no_toca_lo_del_usuario_y_restaura_los_bytes() {
     let (dir, vault) = prior_vault("F1\nF2\n");
     let before = tree(&vault);
-    let snapshot = InstallSnapshot::capture(&vault);
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
 
     let payload_dir = payload(&dir.path().join("payload"));
     run_phase3(&LocalPayload::new(&payload_dir), &vault).expect("F3");
@@ -138,7 +138,7 @@ fn modelo_previo_sobrevive() {
     let (dir, vault) = prior_vault("F1\nF2\n");
     let old = vault.join(".tepochcalli/models/old@sha");
     write(&old.join("config.json"), b"{}");
-    let snapshot = InstallSnapshot::capture(&vault);
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
 
     let payload_dir = payload(&dir.path().join("payload"));
     run_phase3(&LocalPayload::new(&payload_dir), &vault).expect("F3");
@@ -154,7 +154,7 @@ fn modelo_previo_sobrevive() {
 #[test]
 fn resume_no_revierte_lo_que_ya_estaba() {
     let (_dir, vault) = prior_vault("F1\nF2\nF3\nF4\nF5\n");
-    let snapshot = InstallSnapshot::capture(&vault);
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
 
     // Solo F6/F7 se escriben en esta corrida.
     write(&vault.join(".tepochcalli/tepochcalli.toml"), b"nuevo");
@@ -212,7 +212,7 @@ fn resume_no_revierte_lo_que_ya_estaba() {
 fn rollback_sin_fases_ejecutadas_es_un_no_op_byte_identico() {
     let (_dir, vault) = prior_vault("F1\nF2\n");
     let before = tree(&vault);
-    let snapshot = InstallSnapshot::capture(&vault);
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
 
     let report = rollback_install(&vault, &snapshot);
 
@@ -256,7 +256,7 @@ fn rollback_compens_f8_y_restaura_opencode_json_desde_su_backup() {
     // en el momento del snapshot.
     let original: &[u8] = b"{\"mcp\":{\"servers\":{\"otro-server\":{}}}}\n";
     write(&vault.join(OPENCODE_JSON), original);
-    let snapshot = InstallSnapshot::capture(&vault);
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
     let before = tree(&vault);
 
     // F8 «corrió»: backup de los bytes previos + merge con la key.
@@ -295,7 +295,7 @@ fn rollback_compens_f8_y_restaura_opencode_json_desde_su_backup() {
 fn rollback_no_borra_el_contenido_del_usuario_creado_tras_el_snapshot() {
     let dir = tmp();
     let vault = dir.path().join("vault");
-    let snapshot = InstallSnapshot::capture(&vault); // no existía
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture"); // no existía
 
     ensure_vault_dir(&vault).expect("vault nuevo");
     write(&vault.join(".tepochcalli/bin/uv"), b"uv");
@@ -329,7 +329,7 @@ fn rollback_declara_resto_cuando_f3_dejo_ficheros_sin_intent() {
     let dir = tmp();
     let vault = dir.path().join("vault");
     std::fs::create_dir_all(&vault).expect("vault preexistente vacío");
-    let snapshot = InstallSnapshot::capture(&vault);
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
 
     // F3 a medias: mergeó parte del payload y murió antes de write_intent.
     write(&vault.join(".opencode/agents/x.md"), b"# agente\n");
@@ -354,7 +354,7 @@ fn rollback_detecta_opencode_json_modificado() {
     let dir = tmp();
     let vault = dir.path().join("vault");
     write(&vault.join(OPENCODE_JSON), b"{\"mcp\":{\"servers\":{}}}\n");
-    let snapshot = InstallSnapshot::capture(&vault);
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
 
     // Pisado tras el snapshot sin marcar F8 ni dejar .bak.
     write(
@@ -385,7 +385,7 @@ fn rollback_incompleto_cuando_el_runtime_no_se_puede_borrar() {
 
     let dir = tmp();
     let vault = dir.path().join("vault");
-    let snapshot = InstallSnapshot::capture(&vault);
+    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
     ensure_vault_dir(&vault).expect("vault nuevo");
     let runtime = vault.join(".tepochcalli");
     write(&runtime.join("bin/uv"), b"uv");
@@ -406,4 +406,30 @@ fn rollback_incompleto_cuando_el_runtime_no_se_puede_borrar() {
         "un runtime que no se pudo borrar deja resto: {report:?}"
     );
     assert!(!report.leftovers.is_empty(), "{report:?}");
+}
+
+/// P0 (pérdida de datos): un `tepochcalli.toml` que EXISTE y no se puede leer
+/// (`EISDIR`, sin permisos ni root) aborta el snapshot con error tipado. Sin
+/// snapshot no hay compensación posible — y por tanto el fichero ilegible
+/// nunca se borra «porque no existía».
+#[cfg(unix)]
+#[test]
+fn capture_aborta_con_un_config_ilegible_y_no_lo_borra() {
+    let dir = tmp();
+    let vault = dir.path().join("vault");
+    let config = vault.join(".tepochcalli/tepochcalli.toml");
+    std::fs::create_dir_all(&config).expect("config ilegible (EISDIR)");
+    std::fs::write(config.join("api-key"), b"secreto").expect("marca del fixture");
+
+    let got = InstallSnapshot::capture(&vault);
+
+    assert_eq!(
+        got.err(),
+        Some(tepochcalli::WizardError::PermissionDenied),
+        "un fichero ilegible es un error tipado, no «ausente»"
+    );
+    assert!(
+        config.join("api-key").is_file(),
+        "el snapshot abortado no borra el config ilegible"
+    );
 }

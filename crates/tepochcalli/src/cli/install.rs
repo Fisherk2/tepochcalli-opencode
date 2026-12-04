@@ -320,7 +320,21 @@ fn capture_and_ensure(
     prompt: &CancelToken,
     prompt_guard: &mut Option<SigintGuard>,
 ) -> Result<(VaultPath, InstallSnapshot), u8> {
-    let snapshot = InstallSnapshot::capture(Path::new(raw));
+    // Un config/fichero vivo ilegible aborta AQUÍ, antes del primer write:
+    // sin snapshot no hay rollback fiable y el rollback no puede borrar lo
+    // que el snapshot no pudo leer.
+    let snapshot = match InstallSnapshot::capture(Path::new(raw)) {
+        Ok(snapshot) => snapshot,
+        Err(err) => {
+            return Err(report_failure(
+                ui,
+                Some(Phase::F2),
+                "install: no se pudo leer el estado previo del vault",
+                err,
+                None,
+            ))
+        }
+    };
     // Alcance prompt: un Ctrl+C apenas antes del primer write no toca nada.
     if prompt.is_cancelled() {
         return Err(WizardError::UserAborted.exit_code());
@@ -425,7 +439,11 @@ fn run_phases_and_rollback(
     drop(sigint);
     allow_forced_exit(stderr);
 
-    if cancel.should_compensate(code) {
+    // La evidencia de escritura decide si un 41 compensa (ADR-019: «vault
+    // byte-idéntico» solo vale si no se escribió nada). Esc en V-10 sale 41
+    // sin rollback; Esc en el confirm de F6, tras F3-F5, compensa.
+    let wrote = prepared.snapshot.wrote_phases(prepared.vault.as_path());
+    if cancel.should_compensate(code, wrote) {
         // El motivo se captura ANTES del rollback (I-3): un Ctrl+C durante la
         // compensación no puede decir «revertida tras cancelar» cuando la
         // fase ya había fallado con otro código.

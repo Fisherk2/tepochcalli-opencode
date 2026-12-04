@@ -17,7 +17,7 @@ use crate::ports::{advance_active_stage, CommandRunner, ProgressSpec, Ui};
 
 use super::embedder_gate::run_gate;
 use super::embedder_menu::config_path;
-use super::flow_contract::{parse_refresh, spawn_refresh, Refreshed};
+use super::flow_contract::{parse_refresh, spawn_refresh_with_cancel, Refreshed};
 use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 use super::phase7::{index_meta_path, write_index_meta};
 use super::phase8::OPENCODE_JSON;
@@ -96,6 +96,18 @@ pub fn run_reindex(
     ui: &dyn Ui,
     vault: &Path,
 ) -> Result<ReindexReport, WizardError> {
+    run_reindex_with_cancel(proc, ui, vault, &CancelToken::new())
+}
+
+/// Igual que [`run_reindex`], con el token del composition root: el gate y el
+/// `refresh` corren cancelables, así un SIGINT mata al hijo y sale 41 sin
+/// reescribir el sidecar.
+pub fn run_reindex_with_cancel(
+    proc: &dyn CommandRunner,
+    ui: &dyn Ui,
+    vault: &Path,
+    cancel: &CancelToken,
+) -> Result<ReindexReport, WizardError> {
     let raw_config = std::fs::read_to_string(config_path(vault)).unwrap_or_default();
     let configured = provider_of(&raw_config);
     let model = match (
@@ -152,11 +164,16 @@ pub fn run_reindex(
     ) {
         (true, Some(dims)) => Some(dims),
         _ if configured == Some(Provider::Local) => {
-            Some(run_gate(proc, vault, &model, None, None, None)?.dims)
+            Some(run_gate(proc, vault, &model, None, None, Some(cancel))?.dims)
         }
         _ => None,
     };
-    let refreshed = run_refresh(proc, vault)?;
+    let refreshed = run_refresh(proc, vault, cancel)?;
+    // Una señal justo tras el refresh no se disfraza de éxito: el sidecar
+    // viejo sigue sirviendo (mismo modelo) y el proceso sale 41.
+    if cancel.is_cancelled() {
+        return Err(WizardError::UserAborted);
+    }
     write_index_meta(vault, Some(&model), dims)?;
     ui.panel(
         "Reindex completo",
@@ -193,6 +210,17 @@ pub fn run_reindex(
 /// the cancel screen; cancelling before the backup touches nothing, cancelling
 /// mid-delete leaves a PARTIAL workspace recoverable from the named backup.
 pub fn run_uninstall(ui: &dyn Ui, vault: &Path) -> Result<UninstallReport, WizardError> {
+    run_uninstall_with_cancel(ui, vault, &CancelToken::new())
+}
+
+/// Igual que [`run_uninstall`], con el token del composition root (SIGINT):
+/// la copia del backup y el borrado lo sondean; cancelar antes del backup no
+/// toca nada y a mitad de la copia descarta el backup parcial.
+pub fn run_uninstall_with_cancel(
+    ui: &dyn Ui,
+    vault: &Path,
+    cancel: &CancelToken,
+) -> Result<UninstallReport, WizardError> {
     let present: Vec<(&str, PathBuf)> = UNINSTALL_SCOPES
         .iter()
         .map(|scope| (*scope, vault.join(scope)))
@@ -217,7 +245,7 @@ pub fn run_uninstall(ui: &dyn Ui, vault: &Path) -> Result<UninstallReport, Wizar
             vault.display()
         ),
     );
-    let cancel = CancelToken::new();
+    let cancel = cancel.clone();
     // Backup + solo los scopes presentes: no se anuncia lo que no existe.
     let spec = ProgressSpec {
         title: "Desinstalando (H8)".to_string(),
@@ -437,9 +465,14 @@ fn copy_tree(source: &Path, target: &Path, cancel: &CancelToken) -> Result<(), W
 
 /// Replacement `refresh` (T12 contract, parser compartido). `ok:false` maps
 /// to `ModelInvalid`, matching the F7 portero parity; anything else
-/// unparseable is `PhaseFailed`.
-fn run_refresh(proc: &dyn CommandRunner, vault: &Path) -> Result<Refreshed, WizardError> {
-    let out = spawn_refresh(proc, vault)?;
+/// unparseable is `PhaseFailed`. La variante cancelable mata al hijo si el
+/// token dispara.
+fn run_refresh(
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    cancel: &CancelToken,
+) -> Result<Refreshed, WizardError> {
+    let out = spawn_refresh_with_cancel(proc, vault, cancel)?;
     parse_refresh(&out.stdout)
 }
 
