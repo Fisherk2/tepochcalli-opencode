@@ -228,7 +228,7 @@ def test_tepochcalli_config_is_denied_via_shell(agent: str) -> None:
 # Efecto real de `edit` sobre el runtime, por agente: el deny global de
 # `opencode.json` solo manda donde el bloque inline no lo reescribe después
 # (V2: «Agent rules are appended after global rules»). Decisión del dueño
-# 2026-12-03: no tocar agentes; TD-82 registra el hueco.
+# 2026-12-03: no tocar agentes; el bloque inline de cada agente gana por orden.
 INLINE_EDIT_OVERRIDES = {
     "itzamna": "ask",
     "chilam": "allow",

@@ -389,8 +389,7 @@ los tres criterios numéricos. Lo que sí apareció:
   `.tmp` del config a 0644 con la clave dentro · plantilla que enseña a crear 0644 · `uv` sin pin
   en `publish.yml` · headless sin forma de instalar un modelo.
 * **No arreglado por decisión del dueño**: `shell` deny de ruta exacta y `edit` inline por agente
-  que gana al global (TD-82). El límite está pineado por test para que un cambio futuro lo
-  actualice a propósito.
+  que gana al global; el límite está pineado por test para que un cambio futuro lo actualice a propósito.
 
 Gates del cierre: `just quality` (750 tests) y `just ci` completos antes de integrar.
 
