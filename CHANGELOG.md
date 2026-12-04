@@ -7,6 +7,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.9] - 2026-12-04
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **Interfaz completa en inglés** —pantallas, menús, prompts, progreso, errores y `--help`— con la
+  documentación del repositorio en español (`73f2dc2`, `3d9a3af`, `32f4bd9`).
+- **`Esc` en las cajas de texto** (V-11 ID, V-12 API key) vuelve al menú principal sin cancelar la
+  instalación; `Ctrl+C` sigue siendo la cancelación global (exit 41 en prompt, V-18 en fases que
+  escriben o descargan).
+- **Cabecera con modelo y device instalados** en el menú y las pantallas, y más feedback/logs en
+  Update, Remove y la descarga (`1b35105`).
+- **Peso real de descarga antes de confirmar**: bytes de `dry_run=True` filtrados por
+  `allow_patterns`, derivados del modelo + revisión elegidos, con el espacio libre necesario
+  (staging ≈2×) y `unknown (offline)` si la sonda falla — nunca un valor inventado ni un modelo
+  por defecto.
+- **stderr en vivo**: stdout y stderr del hijo se drenan en hilos paralelos; la línea `tqdm`
+  (`\r`, ANSI fuera, 100 columnas) actualiza la barra y el resto va como log encima; sin TTY las
+  mismas líneas salen en texto plano, una por segundo como mucho (`b91947a`).
+- **Sub-hitos con tiempo real** en F5 (venv, paquetes, imports), F6 (ML stack, descarga, carga,
+  escritura) y F7 (índice), en H7 (scope a scope) y en H8 (lotes de 512 entradas, ≤4 informes/s,
+  `%` solo con el total del recorrido previo) (`b91947a`, `67ad351`).
+- **`TEPOCHCALLI_PROBE_TIMEOUT_SECS`**: default 120 s en producción; solo el test F8 lo sube para
+  el probe `rag_status` sobre fuseblk (>300 s medidos), que ponía el gate rojo por latencia y no
+  por cableado (`f06cba1`).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Descarga filtrada por peso**: `openvino_model.*` queda fuera de los patrones junto a
+  `onnx`/`tf`/`pytorch`, así que el peso mostrado y el descargado coinciden. Medición puntual de
+  referencia: **1.905 GB → 0.658 GB** — cifra medida, no requisito ni constante de código.
+  La barra se fuerza en stderr cuando no hay TTY y la caché hub se borra tras publicar el
+  snapshot estable (`075d639`).
+- **Staging atómico** (ADR-022): el contenido nuevo se materializa y valida en
+  `.tepochcalli-staging/` y se publica por `rename` por entrada; **sin journal ni backup**. Remove
+  borra directo (renombra al staging y lo elimina) y su cancelación deja el staging para borrar
+  (`df08222`).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- La barra `tqdm` ya no queda muda en pipe: se dibuja en stderr cuando no hay TTY (`075d639`).
+- Flake del gate F8 en fuseblk por el timeout fijo de 120 s del probe (ahora configurable por
+  entorno, default intacto en producción) (`f06cba1`).
+
+### Limitations
+
+- En Windows la publicación por `rename` usa `Replace`, que no es atómica; el staging queda
+  escrito pero la sustitución puede no serlo.
+- `remove` sigue borrando ~45.000 ficheros: los lotes informan el avance, no aceleran el borrado.
+- El **venv permanece dentro del vault** (decisión del dueño 2026-12-04): se evaluó moverlo a
+  `state_dir()` para evitar ~45.000 inodos en NTFS y se rechazó; el coste de F5/H8 en fuseblk
+  queda declarado.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Docs
+
+- [ADR-022](docs/adr/adr-022-instalacion-staging-atomico.md) Accepted 2026-12-04 (sustituye el
+  journal + backup de ADR-016) y enmiendas in place de ADR-019 (`Esc`→menú, UI inglesa) y
+  `spec-installer-wizard`; `docs/BACKLOG.md` §8 registra descarga filtrada, progreso y la
+  decisión del venv.
+- Bump one-version `0.1.0-beta.8` → `0.1.0-beta.9` en los 11 ficheros canónicos (`0.1.0b9` en
+  `uv.lock`) y en el default de `pypi-publish-beta` del Justfile. **Solo local**: sin tag,
+  Release ni PyPI; `0.1.0b8` publicada no se retira.
+
 ## [0.1.0-beta.8] - 2026-12-04
 
 <!-- markdownlint-disable-next-line MD024 -->
