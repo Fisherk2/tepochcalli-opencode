@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.10] - 2026-12-04
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **Aviso de re-indexado al cambiar de modelo**: F6 (y el swap de `config embedder`) avisa de que
+  el índice debe reconstruirse con el embedder nuevo (`039bd3f`).
+- **Log incremental `install-<pid>.log`** desde el arranque del wizard, no solo desde la fase que
+  lo abre (`7a98d14`).
+- **Progreso de compensación**: `rollback: removing … n/total · N%` con la causa por ruta
+  (`54712d0`).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **El install ya no construye el índice**: F7 solo escribe `index-meta.json` y el build del
+  índice se aplaza al harness (`index_refresh` del MCP, idempotente y reconstruible desde cero);
+  `index-meta.json` pasa a significar «embedder configurado» (`039bd3f`).
+- **Verificación F8 estructural en Rust**, sin arrancar Python: entrada MCP, intérprete,
+  `tepochcalli_mcp` en `site-packages`, `provider` e `index-meta.json` — **1,1 s** medidos frente
+  a los **>300 s** del probe `rag_status` (`ab18b0b`).
+- La **primera búsqueda** del harness paga el import del stack ML (~250 s medidos): el install ya
+  no lo paga, el primer `search` sí. F5 sigue copiando **2,1 GB** por install, sin `--resume`.
+  **Solo local**: sin tag, Release ni PyPI.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- El **panel de fallo muestra `status:` y `detail:` reales** (stderr, exit o señal), en pantalla y
+  en el log (`8cb53dc`).
+- El **Summary solo celebra con exit 0**; ya no informa de éxito tras una compensación (`4d63990`).
+- **`(compensated)` no se afirma antes de tiempo**: `PhaseFailed` se reporta sin ese sufijo hasta
+  que la compensación termina (`8cb53dc`).
+
 ## [0.1.0-beta.9] - 2026-12-04
 
 <!-- markdownlint-disable-next-line MD024 -->
