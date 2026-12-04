@@ -373,6 +373,27 @@ ADR-014) y alinea `model_store` con el predicado del read path.
   (flake de `TEPOCHCALLI_PAYLOAD_DIR`).
 * **Gates:** `just quality`, `just rust-ci` por lote y `just ci` completo al cierre del pase.
 
+#### Review de cinco ejes (2026-12-03)
+
+Segunda orden del dueño: revisar **todo** lo implementado en la fase con el protocolo de cinco
+ejes (correctitud, legibilidad, arquitectura, seguridad y rendimiento), no solo simplificarlo.
+Arquitectura salió limpia de fondo —los cinco puertos tienen implementación de producción, de
+test y se reciben como `&dyn`; la TUI no deja código—, y el motor Python no amenaza ninguno de
+los tres criterios numéricos. Lo que sí apareció:
+
+* **Crítico**: la descarga del motor honraba `trust_remote_code` del TOML, de modo que un
+  `index_refresh` podía ejecutar el `.py` de un repo sin consentimiento por corrida.
+* **P1**: pérdida del config en un swap abortado con el fichero ilegible · Esc en F6 sin rollback
+  tras escribir F3-F5 · Ctrl+C sin efecto en swap/remove/update/reindex · badge imposible de
+  calcular (sin `?blobs=true` no llega ningún tamaño; `bge-m3` no publica `safetensors`) ·
+  `.tmp` del config a 0644 con la clave dentro · plantilla que enseña a crear 0644 · `uv` sin pin
+  en `publish.yml` · headless sin forma de instalar un modelo.
+* **No arreglado por decisión del dueño**: `shell` deny de ruta exacta y `edit` inline por agente
+  que gana al global (TD-82). El límite está pineado por test para que un cambio futuro lo
+  actualice a propósito.
+
+Gates del cierre: `just quality` (750 tests) y `just ci` completos antes de integrar.
+
 ## 3. Testing Strategy per Phase
 
 | Fase | Herramienta | Alcance | Éxito |

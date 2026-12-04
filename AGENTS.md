@@ -24,6 +24,11 @@ ADR-014; TD-51 cerró el retiro de `dist.toml`), que materializa `obsidian-works
   <https://github.com/huggingface/huggingface_hub/blob/v1.33.0/docs/source/en/guides/download.md>
   (`snapshot_download` con `dry_run=True`/`allow_patterns`/`tqdm_class`, `list_repo_tree`),
   contrastada con el source del venv pineado (`file_download.py`, `_snapshot_download.py`, `hf_api.py`).
+  Review de cierre 2026-12-03: la API de metadatos de HF **solo** devuelve `siblings[].size` con
+  `?blobs=true` (medido contra `/api/models/BAAI/bge-m3`: sin el flag, cero `"size"`; con él, 39), y
+  `BAAI/bge-m3` no publica `safetensors`; las reglas de permisos de OpenCode V2 (orden global →
+  agente, `edit` cubre `edit`/`write`/`patch`, `*` cruza `/`) están en
+  <https://opencode.ai/docs/permissions>.
 
 ## Architecture
 

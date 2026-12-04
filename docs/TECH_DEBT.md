@@ -4,7 +4,7 @@
 
 Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, por qué existe, coste si se ignora, y acción/oráculo para pagarla.
 
-> Estado a 2026-12-03: **28 completadas** y **53 pendientes** (recuento medido sobre las tablas de
+> Estado a 2026-12-03: **28 completadas** y **54 pendientes** (recuento medido sobre las tablas de
 > este fichero; el lote wizard CLI dio las altas TD-74–77: caché HF, GAP de permisos del vault,
 > carga `custom_code`, rueda en Windows). La tabla de pendientes está ordenada de mayor a menor
 > complejidad (L → M → S); se considera pendiente toda deuda marcada «Acotada» o parcialmente
@@ -82,7 +82,7 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-32 | `installer.rs` 795 y `int_phase_f8_mcp_merge.rs` 854 líneas | M | Extraer a <500 y `RecordingProc` a `tests/common/` |
 | TD-38 | `mcp-tools` 15:33 y `engine` 13:53 sobre tope 10 min | M | Partir de nuevo o re-baselinear con medición |
 | TD-39 | Segundo `os.walk` + lstat por fichero en `walk_skips` | M | Tras reasentar tests, iterar `DirEntry` de `scandir` |
-| TD-40 | `index_models()` materializa ~100-200k dicts por `search` | M | Cachear por mtime/`table.version()` + `to_arrow().unique()` |
+| TD-40 | `index_models()` materializa ~100-200k dicts por `search` (**medido 2026-12-03**: 36,5 ms de un p95 de 97 ms, el 38 %; O(chunks), amenaza los criterios de `<500 ms` y de escala a 10k notas) | M | Cachear por mtime/`table.version()` + `to_arrow().unique()` |
 | TD-41 | Extracción two-phase retiene hasta 2 GiB en RAM | M | Streaming al stage cuando el payload se acerque al cap |
 | TD-42 | Brazo `{ok:false}` de `parse_refresh` inalcanzable en wire | M | Reasentar 4 tests a la forma real o documentar defensa |
 | TD-53 | `--payload` del checkout arrastra `venv/` de 2,1 GB | M | Excluir runtime en `LocalPayload` o validar y abortar |
@@ -124,6 +124,7 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-78 | `parsers.py:225` (`model = "" if config is None else model_id(config)`) es la única rama que puede estampar `model: ""`, y ningún test fija su semántica aguas abajo: el read path compara contra `model_id(config)` no vacío y leería esas filas como `E_MODEL_MISMATCH`. Su único caller de producción (`app.py:295`) pasa config siempre | S | Eliminar la rama (exigir config) o cubrirla con un test que declare la semántica esperada |
 | TD-79 | Tres mappers `io::Error → WizardError` con defaults que discrepan: `payload.rs` (else→30), `maintenance.rs` (else→31) y `swap::map_fs_err`, que descarta el kind entero. Unificarlos con `From<std::io::Error>` **cambia códigos 30↔31** | M | Decidir el mapeo canónico, unificarlo y pinear el código por caso |
 | TD-80 | Flake en los dos tests `#[cfg(test)]` de `TEPOCHCALLI_PAYLOAD_DIR`: comparten la env var y `EnvGuard` restaura el valor del vecino, así que uno puede observar el `remove_var` del otro (~1 de 40 corridas) | S | Serializar ambos tests con un `Mutex` de módulo |
+| TD-82 | `opencode.json` no tiene **ninguna** regla `edit`: la política base `* allow` deja a los agentes escribir `.tepochcalli/tepochcalli.toml`, y las `deny` de `shell` son de ruta exacta, así que `cat .tepochcalli/*` o `rg api_key .tepochcalli` leen la API key. El daño de ejecución queda cortado porque el runtime ya no honra `trust_remote_code` en la ruta de descarga, pero el fichero sigue escribible y legible. **Decisión del dueño 2026-12-03: no tocar el payload ahora** | M | `edit` deny sobre `*.tepochcalli/tepochcalli.toml` y `*.tepochcalli-backup-*`; `shell` deny `* .tepochcalli/*` y `* */.tepochcalli/*` antes de los allow del `.example`; ampliar `test_payload_permissions.py` con los bypass y subir el recuento global |
 
 ## Deuda no aceptada (evitada por diseño)
 
