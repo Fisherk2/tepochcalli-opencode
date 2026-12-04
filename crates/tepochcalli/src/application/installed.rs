@@ -53,6 +53,23 @@ pub fn embedder_presence(vault: &Path) -> EmbedderPresence {
     }
 }
 
+/// Header detail for `.tepochcalli/tepochcalli.toml`: `<model-id> (<device>)`.
+/// Missing model ⇒ `not configured`; a model without `device` (external API)
+/// ⇒ `device: not set`. Reads the real config only — never a default model
+/// (ADR-020).
+#[must_use]
+pub fn embedder_header(vault: &Path) -> String {
+    let body = std::fs::read_to_string(config_path(vault)).unwrap_or_default();
+    let model = config_value(&body, "model").filter(|model| !model.is_empty());
+    let Some(model) = model else {
+        return "not configured".to_string();
+    };
+    let device = config_value(&body, "device")
+        .filter(|device| !device.is_empty())
+        .unwrap_or_else(|| "device: not set".to_string());
+    format!("{model} ({device})")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +117,38 @@ mod tests {
             .expect("create models");
 
         assert_eq!(embedder_presence(dir.path()), EmbedderPresence::LocalModel);
+    }
+
+    #[test]
+    fn embedder_header_reads_the_model_and_device_from_the_config() {
+        let dir = vault();
+        let config = config_path(dir.path());
+        fs::create_dir_all(config.parent().expect("config parent")).expect("create config dir");
+        fs::write(
+            &config,
+            "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cuda:0\"\n",
+        )
+        .expect("write config");
+        assert_eq!(embedder_header(dir.path()), "BAAI/bge-m3 (cuda:0)");
+    }
+
+    #[test]
+    fn embedder_header_is_honest_when_the_config_is_missing_or_partial() {
+        let missing = vault();
+        assert_eq!(embedder_header(missing.path()), "not configured");
+
+        let external = vault();
+        let config = config_path(external.path());
+        fs::create_dir_all(config.parent().expect("config parent")).expect("create config dir");
+        fs::write(
+            &config,
+            "[embedding]\nprovider = \"litellm\"\nmodel = \"openai/text-embedding-3-small\"\n",
+        )
+        .expect("write config");
+        assert_eq!(
+            embedder_header(external.path()),
+            "openai/text-embedding-3-small (device: not set)"
+        );
     }
 
     #[test]

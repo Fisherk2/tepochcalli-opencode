@@ -31,11 +31,14 @@ pub mod swap;
 pub mod text;
 pub mod update;
 pub use embedder_menu::{
-    compensate_phase6, config_path, embedder_rows, litellm_config_present, read_completed_report,
-    run_phase6, Phase6Deps, Phase6Report, Provenance,
+    compensate_phase6, config_path, download_preview, embedder_rows, litellm_config_present,
+    probe_download_line, read_completed_report, remember_download_preview, run_phase6, Phase6Deps,
+    Phase6Report, Provenance,
 };
 pub use home::{choose_action, embedder_label, home_view, HomeView};
-pub use installed::{embedder_presence, installed_version, wizard_version, EmbedderPresence};
+pub use installed::{
+    embedder_header, embedder_presence, installed_version, wizard_version, EmbedderPresence,
+};
 pub use installer::{
     check_prereqs_on, compensate_phase3, compensate_phase4, compensate_phase5, completed_phases,
     ensure_vault_dir, guard_offline_before_touch, is_phase_done, is_supported_os, mark_phase_done,

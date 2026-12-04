@@ -15,9 +15,9 @@ use crate::ports::{HostFacts, MenuView};
 /// Separador bajo la cabecera (guía visual de la instantánea del dueño).
 pub const SEPARATOR: &str = "────────────────────────────────────";
 /// Ayuda de las pantallas con selector.
-pub const KEYS_MENU: &str = "↑/↓/Tab = mover · Enter = elegir · Esc = salir";
+pub const KEYS_MENU: &str = "↑/↓/Tab = move · Enter = select · Esc = exit";
 /// Ayuda de las vistas de operación: no hay filas que elegir.
-pub const KEYS_OPERATION: &str = "↑/↓/Tab = mover · Esc = salir";
+pub const KEYS_OPERATION: &str = "↑/↓/Tab = move · Esc = exit";
 /// Pie: enlace del repositorio (R-017).
 pub const REPO_FOOTER: &str = "⭐ https://github.com/Fisherk2/tepochcalli-opencode";
 /// Pie: correo de contacto (R-017).
@@ -54,8 +54,8 @@ impl Decoration {
 #[must_use]
 pub fn header_line(wizard: &str, installed: Option<&str>, embedder: &str) -> String {
     let installed = match installed {
-        Some(version) => format!("Version instalada {version}"),
-        None => "sin instalar".to_string(),
+        Some(version) => format!("Installed version {version}"),
+        None => "not installed".to_string(),
     };
     format!("Tepochcalli {wizard} · {installed} · embedder: {embedder}")
 }
@@ -65,7 +65,7 @@ pub fn header_line(wizard: &str, installed: Option<&str>, embedder: &str) -> Str
 pub fn menu_status(view: &MenuView<'_>) -> String {
     match installed_state(view.installed, view.wizard) {
         InstalledState::NotInstalled => {
-            let notice = view.spec.notice.unwrap_or("directorio listo para instalar");
+            let notice = view.spec.notice.unwrap_or("directory ready to install");
             let mut chars = notice.chars();
             match chars.next() {
                 Some(first) => format!("✅ {}{}", first.to_uppercase(), chars.as_str()),
@@ -73,14 +73,14 @@ pub fn menu_status(view: &MenuView<'_>) -> String {
             }
         }
         InstalledState::UpToDate => format!(
-            "✔️ El directorio tiene la ultima version instalada {}",
+            "✔️ The directory already has the latest installed version {}",
             view.installed.unwrap_or_default()
         ),
         InstalledState::Outdated => {
-            format!("🔃 Directorio listo para actualizar a {}", view.wizard)
+            format!("🔃 Directory ready to update to {}", view.wizard)
         }
-        InstalledState::Ahead => "❌ Tienes una version mas nueva que el que proporciona \
-             este instalador, asegurate de ejecutar uvx --refresh tepochcalli ó \
+        InstalledState::Ahead => "❌ You have a newer version than this installer \
+             provides; make sure to run uvx --refresh tepochcalli or \
              uvx tepochcalli@latest"
             .to_string(),
     }
@@ -94,18 +94,18 @@ pub fn hardware_lines(facts: &HostFacts) -> Vec<String> {
         format!(
             "- RAM: {}",
             facts.ram_total_gb.map_or_else(
-                || "sin dato".to_string(),
-                |gb| format!("{gb:.1} GiB (medido)")
+                || "unknown".to_string(),
+                |gb| format!("{gb:.1} GiB (measured)")
             )
         ),
         format!(
             "- VRAM: {}",
             facts.gpu.as_ref().map_or_else(
-                || "sin GPU detectada".to_string(),
-                |gpu| format!("{} (medido)", gpu.name)
+                || "no GPU detected".to_string(),
+                |gpu| format!("{} (measured)", gpu.name)
             )
         ),
-        format!("- CPU: {} (arquitectura del host)", std::env::consts::ARCH),
+        format!("- CPU: {} (host architecture)", std::env::consts::ARCH),
     ]
 }
 
@@ -114,7 +114,7 @@ pub fn hardware_lines(facts: &HostFacts) -> Vec<String> {
 #[must_use]
 pub fn menu_screen(view: &MenuView<'_>, body: String) -> Screen {
     Screen {
-        title: "Menú principal".to_string(),
+        title: "Main menu".to_string(),
         wizard: view.wizard.to_string(),
         installed: view.installed.map(str::to_string),
         embedder: view.embedder.to_string(),
@@ -213,26 +213,26 @@ mod tests {
             title: title.to_string(),
             wizard: "0.1.0-beta.7".to_string(),
             installed: Some("0.1.0-beta.6".to_string()),
-            embedder: "sin configurar".to_string(),
+            embedder: "not configured".to_string(),
             vault: "/tmp/vault".to_string(),
             keys: KEYS_MENU,
-            notice: Some("⚠️ Realiza backup de tu vault".to_string()),
+            notice: Some("⚠️ Back up your vault".to_string()),
             decoration,
-            body: "❔ ¿Deseas instalar Tepochcalli?\n\n-> Si\n   No".to_string(),
+            body: "❔ Do you want to install Tepochcalli?\n\n-> Yes\n   No".to_string(),
         }
     }
 
     #[test]
     fn every_screen_carries_the_common_block() {
-        let rendered = screen("❔ Confirmación ❔", Decoration::Angles).render();
+        let rendered = screen("❔ Confirmation ❔", Decoration::Angles).render();
         assert!(rendered.starts_with(
-            "Tepochcalli 0.1.0-beta.7 · Version instalada 0.1.0-beta.6 · embedder: sin configurar"
+            "Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6 · embedder: not configured"
         ));
         for expected in [
             SEPARATOR,
             KEYS_MENU,
             "📂 /tmp/vault",
-            "⚠️ Realiza backup de tu vault",
+            "⚠️ Back up your vault",
             REPO_FOOTER,
             CONTACT_FOOTER,
         ] {
@@ -249,10 +249,10 @@ mod tests {
 
     #[test]
     fn decorative_frame_comes_from_the_guide_and_v17_has_its_own() {
-        let plain = screen(" menú ", Decoration::None).render();
+        let plain = screen(" menu ", Decoration::None).render();
         assert!(!plain.contains("◢◤"), "el menú no lleva marco: {plain}");
-        let angles = screen("❔ Confirmación ❔", Decoration::Angles).render();
-        assert!(angles.contains("⎡ ❔ Confirmación ❔ ⎦"));
+        let angles = screen("❔ Confirmation ❔", Decoration::Angles).render();
+        assert!(angles.contains("⎡ ❔ Confirmation ❔ ⎦"));
         assert!(angles.contains("◢◤"), "{angles}");
         let summary = screen("Resumen", Decoration::Summary).render();
         assert!(summary.contains("📋 Resumen 📋"), "{summary}");
@@ -264,7 +264,7 @@ mod tests {
         view.installed = None;
         assert!(
             view.render()
-                .starts_with("Tepochcalli 0.1.0-beta.7 · sin instalar · embedder:"),
+                .starts_with("Tepochcalli 0.1.0-beta.7 · not installed · embedder:"),
             "sin `.tepochcalli/pyproject.toml` no se inventa versión"
         );
     }

@@ -43,36 +43,34 @@ impl MenuAction {
         }
     }
 
-    /// V-05: nombre de la acción en la pregunta «¿Deseas …?». La copia la
-    /// congela ADR-019: moverla aquí no cambia un carácter.
+    /// V-05: action name in the "Do you want to …?" question (English UI).
     #[must_use]
     pub fn verb_phrase(self) -> &'static str {
         match self {
-            MenuAction::Install => "instalar Tepochcalli",
-            MenuAction::Update => "actualizar Tepochcalli",
-            MenuAction::ChangeEmbedder => "cambiar el embedder",
-            MenuAction::Desinstall => "desinstalar Tepochcalli",
-            MenuAction::Exit => "salir",
+            MenuAction::Install => "install Tepochcalli",
+            MenuAction::Update => "update Tepochcalli",
+            MenuAction::ChangeEmbedder => "change the embedder",
+            MenuAction::Desinstall => "uninstall Tepochcalli",
+            MenuAction::Exit => "exit",
         }
     }
 
-    /// V-05: resumen y rutas que la acción tocará (copia congelada por
-    /// ADR-019, movida byte a byte desde `cli/home.rs`).
+    /// V-05: summary and paths the action will touch (English UI).
     #[must_use]
     pub fn summary_scopes(self) -> (&'static str, &'static [&'static str]) {
         match self {
-            MenuAction::Install => ("Instalar el payload y el runtime", &UPDATE_SCOPES),
-            MenuAction::Update => ("Reemplazar el payload y el runtime", &UPDATE_SCOPES),
+            MenuAction::Install => ("Install the payload and runtime", &UPDATE_SCOPES),
+            MenuAction::Update => ("Replace the payload and runtime", &UPDATE_SCOPES),
             MenuAction::ChangeEmbedder => (
-                "Reescribir el embedder y reconstruir el índice",
+                "Rewrite the embedder and rebuild the index",
                 &[
                     ".tepochcalli/tepochcalli.toml",
                     ".tepochcalli/models/",
                     ".tepochcalli/db/",
                 ],
             ),
-            MenuAction::Desinstall => ("Eliminar el harness y el runtime", &UNINSTALL_SCOPES),
-            MenuAction::Exit => ("Salir sin cambios", &[]),
+            MenuAction::Desinstall => ("Remove the harness and runtime", &UNINSTALL_SCOPES),
+            MenuAction::Exit => ("Exit without changes", &[]),
         }
     }
 }
@@ -102,13 +100,13 @@ pub struct MenuSpec {
     pub notice: Option<&'static str>,
 }
 
-const NO_INSTALL: &str = "no hay instalación aún";
-const UP_TO_DATE: &str = "versión al día";
-const ALREADY_INSTALLED: &str = "ya existe instalación";
-const AHEAD: &str = "versión instalada mayor que la del wizard";
+const NO_INSTALL: &str = "nothing installed yet";
+const UP_TO_DATE: &str = "version up to date";
+const ALREADY_INSTALLED: &str = "an installation already exists";
+const AHEAD: &str = "installed version is newer than the wizard";
 const AHEAD_NOTICE: &str =
-    "versión instalada mayor que la del wizard: refresca la caché de uvx con `uvx --refresh tepochcalli`";
-const READY_NOTICE: &str = "directorio listo para instalar";
+    "installed version is newer than the wizard: refresh the uvx cache with `uvx --refresh tepochcalli`";
+const READY_NOTICE: &str = "directory ready to install";
 
 type Button = (bool, Option<&'static str>);
 
@@ -241,32 +239,31 @@ mod tests {
         assert_eq!(MenuAction::Exit.icon(), "🟠");
     }
 
-    /// ADR-019 congela la copia de V-05: el `Move Method` no puede cambiar
-    /// ni una palabra del resumen ni del verbo.
+    /// V-05 copy is the English UI contract for beta.9.
     #[test]
     fn v05_copy_matches_the_frozen_contract() {
         for (action, verb, summary) in [
             (
                 MenuAction::Install,
-                "instalar Tepochcalli",
-                "Instalar el payload y el runtime",
+                "install Tepochcalli",
+                "Install the payload and runtime",
             ),
             (
                 MenuAction::Update,
-                "actualizar Tepochcalli",
-                "Reemplazar el payload y el runtime",
+                "update Tepochcalli",
+                "Replace the payload and runtime",
             ),
             (
                 MenuAction::ChangeEmbedder,
-                "cambiar el embedder",
-                "Reescribir el embedder y reconstruir el índice",
+                "change the embedder",
+                "Rewrite the embedder and rebuild the index",
             ),
             (
                 MenuAction::Desinstall,
-                "desinstalar Tepochcalli",
-                "Eliminar el harness y el runtime",
+                "uninstall Tepochcalli",
+                "Remove the harness and runtime",
             ),
-            (MenuAction::Exit, "salir", "Salir sin cambios"),
+            (MenuAction::Exit, "exit", "Exit without changes"),
         ] {
             assert_eq!(action.verb_phrase(), verb, "{action:?} verb");
             assert_eq!(action.summary_scopes().0, summary, "{action:?} summary");

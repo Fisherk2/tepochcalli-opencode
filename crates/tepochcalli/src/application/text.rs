@@ -140,7 +140,7 @@ pub fn is_plausible_hf_id(raw: &str) -> bool {
 pub fn or_fallback<T: ToString>(value: Option<T>) -> String {
     value
         .map(|v| v.to_string())
-        .unwrap_or_else(|| "(sin dato)".to_string())
+        .unwrap_or_else(|| "(unknown)".to_string())
 }
 
 #[cfg(test)]
@@ -290,6 +290,6 @@ mod tests {
     #[test]
     fn or_fallback_names_absent_figures_and_passes_present_ones() {
         assert_eq!(or_fallback(Some(384u32)), "384");
-        assert_eq!(or_fallback::<u32>(None), "(sin dato)");
+        assert_eq!(or_fallback::<u32>(None), "(unknown)");
     }
 }

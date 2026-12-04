@@ -7,11 +7,14 @@
 use std::path::Path;
 
 use tepochcalli::adapters::std_proc::SigintGuard;
+use tepochcalli::adapters::ui::take_back_requested;
 use tepochcalli::adapters::ui_wizard::{
     ask_device, ask_mode, ask_submenu, plan_input, v05_screen, VStep,
 };
-use tepochcalli::adapters::{HeadlessUi, SysHostProbe, TtyUi};
-use tepochcalli::application::embedder_menu::{preselect_choice, set_embedder_device};
+use tepochcalli::adapters::{HeadlessUi, SysHostProbe, TtyUi, UreqHttpClient};
+use tepochcalli::application::embedder_menu::{
+    download_preview, preselect_choice, set_embedder_device,
+};
 use tepochcalli::application::home_view;
 use tepochcalli::domain::{CancelToken, EmbedderChoice, MenuAction, WizardError};
 use tepochcalli::ports::Ui;
@@ -77,7 +80,7 @@ pub(crate) fn run_home_cmd(
         &*ui,
         vault.as_deref(),
         "tepochcalli",
-        "tepochcalli --vault <directorio> --non-interactive <subcomando>",
+        "tepochcalli --vault <directory> --non-interactive <subcomando>",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,
@@ -91,6 +94,7 @@ pub(crate) fn run_home_cmd(
         sha: payload_sha256.as_deref(),
     };
 
+    let http = UreqHttpClient::new();
     'menu: loop {
         let view = home_view(path);
         let action = match ui.menu(&view.menu_view()) {
@@ -152,15 +156,31 @@ pub(crate) fn run_home_cmd(
                             Err(_) => return report_cancel(&*ui, "tepochcalli"),
                         }
                     }
-                    VStep::EmbedderInput => match plan_input(&*ui, &view, mode) {
-                        Ok(true) => {}
-                        Ok(false) => continue 'menu, // «Cancelar» ⇒ menú.
-                        Err(_) => return report_cancel(&*ui, "tepochcalli"),
-                    },
+                    VStep::EmbedderInput => {
+                        match plan_input(&*ui, &view, mode, &http) {
+                            Ok(true) => {}
+                            Ok(false) => continue 'menu, // «Cancel» ⇒ menú.
+                            // Esc en V-11/V-12 vuelve al menú sin escribir nada.
+                            Err(_) if take_back_requested() => continue 'menu,
+                            Err(_) => return report_cancel(&*ui, "tepochcalli"),
+                        }
+                    }
                     VStep::Confirm => {
                         let screen = v05_screen(action, &view);
                         ui.panel(&screen.title, &screen.render());
-                        match tty.confirm_action(&format!("¿Deseas {}?", action.verb_phrase())) {
+                        // El peso a descargar ya se sondeó tras teclear el ID
+                        // en V-11/V-12: se repite aquí, antes de confirmar.
+                        if matches!(
+                            mode,
+                            Some(EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda)
+                        ) {
+                            if let Some(line) = download_preview() {
+                                ui.panel("Download", &line);
+                            }
+                        }
+                        match tty
+                            .confirm_action(&format!("Do you want to {}?", action.verb_phrase()))
+                        {
                             Ok(true) if !prompt.is_cancelled() => {}
                             Ok(false) => continue 'menu, // «No» no toca nada.
                             _ => return report_cancel(&*ui, "tepochcalli"),
@@ -173,7 +193,7 @@ pub(crate) fn run_home_cmd(
                                     return report_failure(
                                         &*ui,
                                         None,
-                                        "config embedder: no se pudo cambiar el device",
+                                        "config embedder: could not change the device",
                                         err,
                                         Some(path),
                                     );
@@ -229,7 +249,7 @@ pub(crate) fn run_home_cmd(
                     VStep::Summary => {
                         let screen = summary_screen(action, &view);
                         ui.panel(&screen.title, &screen.render());
-                        match ui.select("¿Que deseas hacer?", &["Salir", "Ir al menú"], 0) {
+                        match ui.select("What do you want to do?", &["Exit", "Go to menu"], 0) {
                             Ok(1) => {
                                 prompt_guard = Some(SigintGuard::new(&prompt));
                                 continue 'menu;
@@ -279,7 +299,7 @@ fn write_farewell(action: MenuAction, stdout: &mut dyn std::io::Write) {
     if action == MenuAction::Exit {
         return;
     }
-    let _ = writeln!(stdout, "Gracias por usar Tepochcalli.");
+    let _ = writeln!(stdout, "Thank you for using Tepochcalli.");
 }
 
 /// The subcommand a menu button routes to (H6..H9). `Exit` has none (H10).
@@ -430,7 +450,7 @@ mod tests {
             write_farewell(action, &mut out);
             let text = String::from_utf8(out).expect("utf8 farewell");
             assert!(
-                text.trim_end() == "Gracias por usar Tepochcalli.",
+                text.trim_end() == "Thank you for using Tepochcalli.",
                 "{action:?} farewell debe agradecer sin pedir tecla, got: {text:?}"
             );
         }

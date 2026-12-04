@@ -13,12 +13,14 @@ use std::path::Path;
 
 use crate::adapters::ui_screen::{hardware_lines, Decoration, Screen, KEYS_MENU, KEYS_OPERATION};
 use crate::adapters::SysHostProbe;
+use crate::adapters::UreqHttpClient;
 use crate::application::embedder_menu::{
-    preselect_choice, preselect_external_model, preselect_local_model,
+    preselect_choice, preselect_external_model, preselect_local_model, probe_download_line,
+    remember_download_preview,
 };
 use crate::application::{embedder_label, embedder_rows, EmbedderPresence, HomeView};
 use crate::domain::{EmbedderChoice, MenuAction, WizardError};
-use crate::ports::{HostFacts, HostProbe, Ui, NO_DEFAULT};
+use crate::ports::{HostFacts, HostProbe, HttpClient, Ui, NO_DEFAULT};
 
 /// Pantallas que el grafo puede recorrer después del menú. `EmbedderInput`
 /// se resuelve en V-11 (ID de HF) o V-12 (ID + clave de API) según la fila.
@@ -97,7 +99,7 @@ fn base(
         title: title.to_string(),
         wizard: view.wizard.clone(),
         installed: view.installed.clone(),
-        embedder: embedder_label(view.embedder).to_string(),
+        embedder: view.embedder_detail.clone(),
         vault: absolute_vault(Path::new(&view.vault)),
         keys,
         notice,
@@ -119,15 +121,15 @@ fn files_block(scopes: &[&str], heading: &str) -> String {
 #[must_use]
 pub fn v05_screen(action: MenuAction, view: &HomeView) -> Screen {
     let (summary, scopes) = action.summary_scopes();
-    let mut body = files_block(scopes, "→ Resumen de cambios:");
+    let mut body = files_block(scopes, "→ Summary of changes:");
     body.push_str(&format!(
-        "\n{summary}\n\n❔ ¿Deseas {}?\n",
+        "\n{summary}\n\n❔ Do you want to {}?\n",
         action.verb_phrase()
     ));
     base(
         view,
-        "❔ Confirmación ❔",
-        Some("⚠️ Realiza backup de tu vault en caso de corrupción de ficheros".to_string()),
+        "❔ Confirmation ❔",
+        Some("⚠️ Back up your vault in case of file corruption".to_string()),
         KEYS_MENU,
         Decoration::Angles,
         body,
@@ -140,7 +142,7 @@ pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen 
     let (scopes, heading, title) = if install {
         (
             &crate::UPDATE_SCOPES[..],
-            "El vault destino instalara los siguientes ficheros:",
+            "The target vault will install these files:",
             "🔵 Install 🔵",
         )
     } else {
@@ -150,17 +152,17 @@ pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen 
                 ".tepochcalli/models/",
                 ".tepochcalli/db/",
             ][..],
-            "Los siguientes ficheros/directorios seran tocados:",
+            "The following files/directories will be touched:",
             "🟣 Change Embedder 🟣",
         )
     };
     let mut body = files_block(scopes, &format!("📂 -> {heading}"));
-    body.push_str("\n💻 Hardware disponible:\n");
+    body.push_str("\n💻 Hardware available:\n");
     for line in hardware_lines(facts) {
         body.push_str(&line);
         body.push('\n');
     }
-    body.push_str("\n¿Como deseas correr el modelo embedder?\n");
+    body.push_str("\nHow do you want to run the embedder model?\n");
     base(view, title, None, KEYS_MENU, Decoration::Angles, body)
 }
 
@@ -173,11 +175,11 @@ pub fn hf_id_screen(view: &HomeView) -> Screen {
         None,
         KEYS_MENU,
         Decoration::Angles,
-        "Ingrese ID del modelo embedder de HuggingFace\n\
-         (recomendado: ibm-granite/granite-embedding-311m-multilingual-r2):\n\n\
-         ▶️ Escribe el ID del modelo\n\n\
-         ⚠️ Solo se aceptan modelos con etiquetas de embedding; \
-         el gate `test-embed` decide.\n"
+        "Enter the HuggingFace embedder model ID\n\
+         (recommended: ibm-granite/granite-embedding-311m-multilingual-r2):\n\n\
+         ▶️ Type the model ID\n\n\
+         ⚠️ Only models with embedding tags are accepted; \
+         the `test-embed` gate decides.\n"
             .to_string(),
     )
 }
@@ -191,12 +193,12 @@ pub fn api_screen(view: &HomeView) -> Screen {
         None,
         KEYS_MENU,
         Decoration::Angles,
-        "Ingrese ID del modelo de tu OpenAI API (e.g. qwen3-embedding-8b):\n\n\
-         ▶️ Escribe el ID del modelo\n\n\
+        "Enter your OpenAI API model ID (e.g. qwen3-embedding-8b):\n\n\
+         ▶️ Type the model ID\n\n\
          API Key:\n\n\
-         ▶️ Escribe la clave (no se muestra en pantalla)\n\n\
-         ⚠️ Solo se aceptan modelos dedicados al embedding. Tu clave queda en \
-         `.tepochcalli/tepochcalli.toml` (permisos 600 y gitignored).\n"
+         ▶️ Type the key (it is not shown on screen)\n\n\
+         ⚠️ Only embedding-dedicated models are accepted. Your key is stored in \
+         `.tepochcalli/tepochcalli.toml` (mode 600 and gitignored).\n"
             .to_string(),
     )
 }
@@ -204,16 +206,16 @@ pub fn api_screen(view: &HomeView) -> Screen {
 /// V-07: estado del embedder + hardware y las tres salidas del submenú.
 #[must_use]
 pub fn change_embedder_screen(view: &HomeView, facts: &HostFacts) -> Screen {
-    let mut body = format!("Tu modelo embedder: {}\n\n", embedder_label(view.embedder));
+    let mut body = format!("Your embedder model: {}\n\n", embedder_label(view.embedder));
     for line in hardware_lines(facts) {
         body.push_str(&line);
         body.push('\n');
     }
-    body.push_str("\n¿Que desea configurar?\n");
+    body.push_str("\nWhat do you want to configure?\n");
     base(
         view,
         "🟣 Change Embedder 🟣",
-        Some("⚠️ Realiza backup de tu vault en caso de corrupción de ficheros".to_string()),
+        Some("⚠️ Back up your vault in case of file corruption".to_string()),
         KEYS_MENU,
         Decoration::Angles,
         body,
@@ -224,14 +226,14 @@ pub fn change_embedder_screen(view: &HomeView, facts: &HostFacts) -> Screen {
 #[must_use]
 pub fn execution_screen(view: &HomeView, facts: &HostFacts) -> Screen {
     let mut body = format!(
-        "Tu modelo embedder esta configurado como {}\n\n",
+        "Your embedder model is configured as {}\n\n",
         embedder_label(view.embedder)
     );
     for line in hardware_lines(facts) {
         body.push_str(&line);
         body.push('\n');
     }
-    body.push_str("\n¿Como deseas correrlo?\n");
+    body.push_str("\nHow do you want to run it?\n");
     base(
         view,
         "🟣 Change Embedder 🟣",
@@ -250,13 +252,13 @@ pub fn progress_screen(view: &HomeView, title: &str, scopes: &[&str]) -> Screen 
         view,
         title,
         Some(
-            "⚠️ Si cancelas con ESC, el instalador entrará en modo rollback \
-             y descartará todos los cambios realizados."
+            "⚠️ If you cancel with ESC, the installer enters rollback mode \
+             and discards all changes made."
                 .to_string(),
         ),
         KEYS_OPERATION,
         Decoration::Angles,
-        files_block(scopes, "Los siguientes ficheros/directorios seran tocados:"),
+        files_block(scopes, "The following files/directories will be touched:"),
     )
 }
 
@@ -264,20 +266,20 @@ pub fn progress_screen(view: &HomeView, title: &str, scopes: &[&str]) -> Screen 
 #[must_use]
 pub fn rollback_screen(view: &HomeView, restored: &[String]) -> Screen {
     let mut body = String::from(
-        "Los siguientes ficheros/directorios serán restaurados a su version original:\n\n",
+        "The following files/directories will be restored to their original version:\n\n",
     );
     if restored.is_empty() {
-        body.push_str("  - (nada que restaurar)\n");
+        body.push_str("  - (nothing to restore)\n");
     } else {
         for path in restored {
             body.push_str(&format!("  - {path}\n"));
         }
     }
-    body.push_str("\n⚠️ En caso de corrupción, restaura el vault con tu backup.");
+    body.push_str("\n⚠️ In case of corruption, restore the vault from your backup.");
     base(
         view,
         "⚠️ Rollback ⚠️",
-        Some("⚠️ No cierres la terminal durante la compensación (V-18)".to_string()),
+        Some("⚠️ Do not close the terminal during compensation (V-18)".to_string()),
         KEYS_OPERATION,
         Decoration::Angles,
         body,
@@ -288,15 +290,12 @@ pub fn rollback_screen(view: &HomeView, restored: &[String]) -> Screen {
 #[must_use]
 pub fn summary_screen(action: MenuAction, view: &HomeView) -> Screen {
     let (_, scopes) = action.summary_scopes();
-    let mut body = files_block(
-        scopes,
-        "Los siguientes ficheros/directorios fueron modificados:",
-    );
+    let mut body = files_block(scopes, "The following files/directories were modified:");
     body.push_str(&format!(
-        "\n🎉 Realizaste el {:?} exitosamente 🎉\n\nGracias por usar Tepochcalli\n",
+        "\n🎉 You completed the {:?} successfully 🎉\n\nThank you for using Tepochcalli\n",
         action
     ));
-    base(view, "Resumen", None, KEYS_MENU, Decoration::Summary, body)
+    base(view, "Summary", None, KEYS_MENU, Decoration::Summary, body)
 }
 
 /// Pinta la pantalla y pide una fila: único punto donde V-* pasa a `Ui`.
@@ -317,20 +316,20 @@ pub fn ask_submenu(ui: &dyn Ui, view: &HomeView) -> Result<Option<EmbedderSub>, 
     let screen = change_embedder_screen(view, &facts);
     let local = view.embedder == EmbedderPresence::LocalModel;
     let options = [
-        "Cambiar Modelo - Local o API Key",
+        "Change Model - Local or API Key",
         if local {
-            "Cambiar modo de ejecución - CUDA o CPU"
+            "Change execution mode - CUDA or CPU"
         } else {
-            "Cambiar modo de ejecución - bloqueado: sin modelo local"
+            "Change execution mode - blocked: no local model"
         },
         if local {
-            "Eliminar Modelo Local"
+            "Delete Local Model"
         } else {
-            "Eliminar Modelo Local - bloqueado: sin modelo local"
+            "Delete Local Model - blocked: no local model"
         },
-        "Cancelar",
+        "Cancel",
     ];
-    let picked = select_on(ui, &screen, "¿Que desea configurar?", &options)?;
+    let picked = select_on(ui, &screen, "What do you want to configure?", &options)?;
     if !local && (picked == 1 || picked == 2) {
         return Ok(None);
     }
@@ -353,11 +352,11 @@ pub fn ask_mode(
     let screen = mode_screen(view, &facts, install);
     let rows = embedder_rows(&facts);
     let mut labels: Vec<&str> = rows.iter().map(|(_, label)| *label).collect();
-    labels.push("Cancelar");
+    labels.push("Cancel");
     let picked = select_on(
         ui,
         &screen,
-        "¿Como deseas correr el modelo embedder?",
+        "How do you want to run the embedder model?",
         &labels,
     )?;
     Ok(rows.get(picked).map(|(choice, _)| *choice))
@@ -369,28 +368,37 @@ pub fn plan_input(
     ui: &dyn Ui,
     view: &HomeView,
     mode: Option<EmbedderChoice>,
+    http: &dyn HttpClient,
 ) -> Result<bool, WizardError> {
     let host = SysHostProbe;
     match mode {
         Some(EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda) => {
             let screen = hf_id_screen(view);
             ui.panel(&screen.title, &screen.render());
-            let id = ui.input("ID del modelo embedder de HuggingFace", None)?;
+            let id = ui.input("HuggingFace embedder model ID", None)?;
             let id = id.trim();
             if id.is_empty() {
                 return Err(WizardError::UserAborted);
             }
+            // El peso de la descarga (filtrado, del modelo elegido) se muestra
+            // ANTES de confirmar V-05. La sonda usa el presupuesto corto del
+            // puerto y su resultado se guarda para la confirmación.
+            let line = probe_download_line(http, id);
+            ui.panel("Download", &line);
+            remember_download_preview(line);
             let device = mode.and_then(|choice| choice.device(None)).unwrap_or("cpu");
             preselect_local_model(id, device, &host);
         }
         Some(EmbedderChoice::ExternalApi) => {
             let screen = api_screen(view);
             ui.panel(&screen.title, &screen.render());
-            let id = ui.input("ID del modelo de tu API", None)?;
+            let id = ui.input("Embedding model ID of your API", None)?;
             let key = ui.input_secret("API Key")?;
             if id.trim().is_empty() || key.trim().is_empty() {
                 return Err(WizardError::UserAborted);
             }
+            // Un proveedor API no descarga pesos locales.
+            ui.panel("Download", "Download: none (API model)");
             preselect_external_model(id.trim(), key.trim(), &host);
         }
         Some(EmbedderChoice::ConfigureLater) => {
@@ -398,21 +406,21 @@ pub fn plan_input(
         }
         None => return Err(WizardError::UserAborted),
     }
-    // V-11/V-12 ofrecen «Aceptar» y «Cancelar»; Cancelar vuelve al menú sin
-    // haber escrito nada (el buzón ya está lleno, pero nadie lo consume).
-    Ok(ui.select("¿Aceptar?", &["Aceptar", "Cancelar"], 0)? == 0)
+    // V-11/V-12 ofrecen «Yes» y «Cancel»; Cancel vuelve al menú sin haber
+    // escrito nada (el buzón ya está lleno, pero nadie lo consume).
+    Ok(ui.select("Accept?", &["Accept", "Cancel"], 0)? == 0)
 }
 
 /// V-08: CPU o CUDA, nunca autoselección (ADR-015).
 pub fn ask_device(ui: &dyn Ui, view: &HomeView) -> Result<Option<&'static str>, WizardError> {
     let facts = SysHostProbe.snapshot();
     let screen = execution_screen(view, &facts);
-    let mut options = vec!["CPU - Usar procesador"];
+    let mut options = vec!["CPU - Use the processor"];
     if facts.gpu.is_some() {
-        options.push("CUDA - Usar GPU");
+        options.push("CUDA - Use the GPU");
     }
-    options.push("Cancelar");
-    let picked = select_on(ui, &screen, "¿Como deseas correrlo?", &options)?;
+    options.push("Cancel");
+    let picked = select_on(ui, &screen, "How do you want to run it?", &options)?;
     Ok(match picked {
         0 => Some("cpu"),
         1 if facts.gpu.is_some() => Some("cuda"),
@@ -425,7 +433,7 @@ pub fn ask_device(ui: &dyn Ui, view: &HomeView) -> Result<Option<&'static str>, 
 pub fn plan_embedder_interactively(ui: &dyn Ui, path: &Path) -> Result<bool, WizardError> {
     let view = crate::application::home_view(path);
     let mode = ask_mode(ui, &view, true)?;
-    plan_input(ui, &view, mode)
+    plan_input(ui, &view, mode, &UreqHttpClient::new())
 }
 
 #[cfg(test)]
@@ -484,6 +492,7 @@ mod tests {
             wizard: "0.1.0-beta.7".to_string(),
             installed: None,
             embedder: crate::application::EmbedderPresence::None,
+            embedder_detail: "not configured".to_string(),
             vault: dir.path().to_string_lossy().into_owned(),
         };
         let facts = HostFacts {
@@ -494,11 +503,11 @@ mod tests {
         let body = mode_screen(&view, &facts, true).render();
         for expected in [
             "📂 ",
-            "💻 Hardware disponible:",
-            "- RAM: 16.0 GiB (medido)",
-            "- VRAM: sin GPU detectada",
+            "💻 Hardware available:",
+            "- RAM: 16.0 GiB (measured)",
+            "- VRAM: no GPU detected",
             "- CPU: ",
-            "¿Como deseas correr el modelo embedder?",
+            "How do you want to run the embedder model?",
             "⭐ https://github.com/Fisherk2/tepochcalli-opencode",
         ] {
             assert!(body.contains(expected), "falta `{expected}`:\n{body}");

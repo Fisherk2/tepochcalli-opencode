@@ -7,10 +7,24 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::IsTerminal;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use dialoguer::console::{Key, Term};
 
 use crate::adapters::ui_screen::{self, menu_screen};
 use crate::domain::{choose, CancelToken, MenuAction, WizardError};
 use crate::ports::{MenuView, Progress, ProgressSpec, Ui, NO_DEFAULT};
+
+/// Marca que el último `Input`/`input_secret` se cerró con Esc (volver al
+/// menú) y no con Ctrl+C (cancelación/41). `cli/home.rs` la consulta para
+/// distinguir «volver» de «salir».
+static BACK_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// `true` si el usuario pulsó Esc en un campo de texto; limpia la marca.
+#[must_use]
+pub fn take_back_requested() -> bool {
+    BACK_REQUESTED.swap(false, Ordering::SeqCst)
+}
 
 /// Interactive dialogue: `dialoguer` line-based menu, no alternate screen.
 ///
@@ -20,8 +34,8 @@ use crate::ports::{MenuView, Progress, ProgressSpec, Ui, NO_DEFAULT};
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TtyUi;
 
-/// Filas de V-05: «Si» es la inicial, «No» devuelve al menú sin escribir.
-const CONFIRM_ROWS: [&str; 2] = ["Si", "No"];
+/// Filas de V-05: «Yes» es la inicial, «No» devuelve al menú sin escribir.
+const CONFIRM_ROWS: [&str; 2] = ["Yes", "No"];
 
 impl Ui for TtyUi {
     fn select(
@@ -50,19 +64,12 @@ impl Ui for TtyUi {
     }
 
     fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
-        let mut asked = dialoguer::Input::<String>::new().with_prompt(prompt);
-        if let Some(fallback) = default {
-            asked = asked.default(fallback.to_string());
-        }
-        asked.interact_text().map_err(|_| WizardError::UserAborted)
+        read_line(prompt, default, false)
     }
 
     fn input_secret(&self, prompt: &str) -> Result<String, WizardError> {
-        // Password::interact no repite el secreto en el terminal (L2-7).
-        dialoguer::Password::new()
-            .with_prompt(prompt)
-            .interact()
-            .map_err(|_| WizardError::UserAborted)
+        // Sin eco: la clave no se repite en el terminal (L2-7).
+        read_line(prompt, None, true)
     }
 
     fn panel(&self, title: &str, body: &str) {
@@ -271,6 +278,57 @@ impl Ui for HeadlessUi {
     }
 }
 
+/// Lee una línea del terminal con Eco opcional (secreto). Esc devuelve
+/// `UserAborted` y marca «volver»; Ctrl+C llega como error del terminal
+/// (SIGINT lo traduce el guard al token de cancelación ⇒ 41).
+///
+/// Por qué no `dialoguer::Input`: en `dialoguer 0.12.0` la tecla Esc cae en
+/// `_ => ()` (`src/prompts/input.rs:566`, tras `Key::Enter => break`) y se
+/// ignora; `console 0.16.6` sí la entrega como `Key::Escape`
+/// (`src/unix_term.rs:300`), así que el wizard lee las teclas aquí.
+fn read_line(prompt: &str, default: Option<&str>, secret: bool) -> Result<String, WizardError> {
+    let term = Term::stderr();
+    if !term.is_term() {
+        return Err(WizardError::UserAborted);
+    }
+    term.write_str(&format!("{prompt}: "))
+        .and_then(|()| term.flush())
+        .map_err(|_| WizardError::UserAborted)?;
+    let mut buffer = default.map(str::to_string).unwrap_or_default();
+    if !secret && !buffer.is_empty() {
+        let _ = term.write_str(&buffer);
+    }
+    loop {
+        match term.read_key() {
+            Ok(Key::Enter) => {
+                let _ = term.write_line("");
+                return Ok(buffer);
+            }
+            Ok(Key::Escape) => {
+                BACK_REQUESTED.store(true, Ordering::SeqCst);
+                let _ = term.write_line("");
+                return Err(WizardError::UserAborted);
+            }
+            Ok(Key::Backspace) => {
+                if buffer.pop().is_some() && !secret {
+                    let _ = term.clear_chars(1);
+                    let _ = term.flush();
+                }
+            }
+            Ok(Key::Char(c)) if !c.is_control() => {
+                buffer.push(c);
+                if !secret {
+                    let _ = term.write_str(&c.to_string());
+                    let _ = term.flush();
+                }
+            }
+            // Ctrl+C y cierres del terminal: cancelación global (41).
+            Ok(_) => {}
+            Err(_) => return Err(WizardError::UserAborted),
+        }
+    }
+}
+
 /// Error/failure block on stderr; ANSI only on a real terminal (and never
 /// with `NO_COLOR` set), plain text otherwise so pipes stay parseable.
 fn render_panel(title: &str, body: &str) {
@@ -295,7 +353,7 @@ mod tests {
             spec,
             wizard: "0.1.0",
             installed: Some("0.1.0"),
-            embedder: "sin configurar",
+            embedder: "not configured",
             vault: "/vault",
         }
     }
@@ -357,7 +415,7 @@ mod tests {
         let rendered = menu_screen(&view, plan.body).render();
         assert!(
             rendered.starts_with(
-                "Tepochcalli 0.1.0 · Version instalada 0.1.0 · embedder: sin configurar"
+                "Tepochcalli 0.1.0 · Installed version 0.1.0 · embedder: not configured"
             ),
             "header first:\n{rendered}"
         );
@@ -366,24 +424,24 @@ mod tests {
             spec: &spec,
             wizard: "0.1.0",
             installed: None,
-            embedder: "sin configurar",
+            embedder: "not configured",
             vault: "/vault",
         };
         let plan = line_menu_plan(&absent).expect("Install keeps the menu alive");
         let rendered = menu_screen(&absent, plan.body).render();
         assert!(
-            rendered.starts_with("Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar"),
+            rendered.starts_with("Tepochcalli 0.1.0 · not installed · embedder: not configured"),
             "no installed version is named honestly, never a dash:\n{rendered}"
         );
         assert!(
-            rendered.contains("✅ Directorio listo para instalar"),
+            rendered.contains("✅ Directory ready to install"),
             "the notice reaches the panel:\n{rendered}"
         );
     }
 
     #[test]
-    fn v05_rows_are_visible_si_first_and_no_returns_to_the_menu() {
-        assert_eq!(CONFIRM_ROWS, ["Si", "No"]);
+    fn v05_rows_are_visible_yes_first_and_no_returns_to_the_menu() {
+        assert_eq!(CONFIRM_ROWS, ["Yes", "No"]);
     }
 
     #[test]
@@ -394,7 +452,7 @@ mod tests {
             buttons: vec![MenuButton {
                 action: MenuAction::Exit,
                 enabled: false,
-                reason: Some("nada habilitado"),
+                reason: Some("nothing enabled"),
             }],
             notice: None,
         };

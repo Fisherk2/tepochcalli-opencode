@@ -31,7 +31,7 @@ use crate::ports::{CommandRunner, HostFacts, HostProbe, HttpClient, Ui, NO_DEFAU
 use super::embedder_config::{
     with_trust_remote_code, F6_EXTERNAL_HEADER, F6_LOCAL_HEADER, F6_NONE_HEADER,
 };
-use super::embedder_estimate::{badge_row, probe_free_id, probe_free_id_named};
+use super::embedder_estimate::{badge_row, download_line, probe_free_id, probe_free_id_named};
 use super::embedder_gate::{gate_and_report, take_remote_code_consent, GateRequest};
 use super::text::config_value;
 
@@ -57,13 +57,13 @@ pub enum Provenance {
 }
 
 impl Provenance {
-    /// Spanish label rendered next to the figure it qualifies.
+    /// Label rendered next to the figure it qualifies (English UI).
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Measured => "medido",
-            Self::Estimated => "estimado",
-            Self::Declared => "declarado",
+            Self::Measured => "measured",
+            Self::Estimated => "estimated",
+            Self::Declared => "declared",
         }
     }
 }
@@ -304,6 +304,32 @@ pub fn has_preselected() -> bool {
     PRESELECTED.with(|cell| cell.borrow().is_some())
 }
 
+thread_local! {
+    /// Línea de descarga calculada en V-11/V-12 para que la confirmación V-05
+    /// de la MISMA corrida la muestre sin repetir la sonda de red.
+    static DOWNLOAD_PREVIEW: RefCell<Option<String>> = const {
+        RefCell::new(None)
+    };
+}
+
+/// Guarda la línea de descarga de V-11/V-12 para la confirmación V-05.
+pub fn remember_download_preview(line: String) {
+    DOWNLOAD_PREVIEW.with(|cell| *cell.borrow_mut() = Some(line));
+}
+
+/// Línea de descarga ya calculada en esta corrida, si la hay.
+#[must_use]
+pub fn download_preview() -> Option<String> {
+    DOWNLOAD_PREVIEW.with(|cell| cell.borrow().clone())
+}
+
+/// Sonda el modelo tecleado en V-11 y devuelve su línea de descarga (filtrada,
+/// del modelo y revisión elegidos) para mostrarla ANTES de confirmar.
+#[must_use]
+pub fn probe_download_line(http: &dyn HttpClient, model: &str) -> String {
+    super::embedder_estimate::probe_download_line(http, model)
+}
+
 /// `true` cuando el buzón trae un `--model` (sin consumirlo): un modelo
 /// explícito no degrada a `none`, porque el usuario pidió ese modelo.
 #[must_use]
@@ -354,8 +380,8 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
                     Err(WizardError::ModelInvalid) if !deps.non_interactive => {
                         deps.ui.panel(
                             "E_MODEL_INVALID",
-                            "El ID se rechazó; vuelve al menú sin escribir config. \
-                             Re-entrada: `tepochcalli config embedder`.",
+                            "The ID was rejected; returning to the menu without writing config. \
+                             Re-enter with: `tepochcalli config embedder`.",
                         );
                         continue;
                     }
@@ -408,14 +434,16 @@ fn finish_free_id(
     };
     // La clasificación va en la confirmación PREVIA a la descarga: el gate es
     // quien baja el modelo. «No» no escribe config ni materializa nada.
-    deps.ui.panel(
-        "Recomendación del modelo",
-        &badge_row(&free.estimate, facts),
-    );
+    deps.ui
+        .panel("Model recommendation", &badge_row(&free.estimate, facts));
+    // El peso a descargar (filtrado, del modelo y revisión elegidos) se dice
+    // ANTES de tocar la red de descarga: entre la confirmación y el primer
+    // byte. Sin metadatos ⇒ `unknown (offline)`, nunca un cero.
+    deps.ui.panel("Download", &download_line(&free.estimate));
     // `--model` ya es la decisión explícita del usuario: sin confirmación.
     if preset.is_none()
         && !deps.non_interactive
-        && !ask_confirm(deps.ui, "¿Descargar el modelo y continuar?")?
+        && !ask_confirm(deps.ui, "Download the model and continue?")?
     {
         return Err(WizardError::UserAborted);
     }
@@ -464,12 +492,12 @@ fn finish_external(
         None => {
             let model = ask_non_empty(
                 deps.ui,
-                "Modelo externo (p. ej. openai/text-embedding-3-small)",
+                "External model (e.g. openai/text-embedding-3-small)",
             )?;
             // shortcut: no provider-wide key check exists; a mistyped key
             // surfaces as E_API_AUTH at first embed (spec-embeddings edge table).
             let key =
-                ask_secret_non_empty(deps.ui, "API key (solo se guarda en config gitignored)")?;
+                ask_secret_non_empty(deps.ui, "API key (only stored in the gitignored config)")?;
             (model, key)
         }
     };

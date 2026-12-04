@@ -35,8 +35,8 @@ pub(crate) fn usage_for(command: &str) -> String {
          and the download confirmation (implies consent)\n  \
          --revision <sha40> pin the HuggingFace commit (with --model; otherwise\n  \
          the HF API fixes the SHA, and no SHA means no config)\n  \
-         --vault <ruta>     vault directory (default: current directory)\n  \
-         --payload <ruta>   local payload tree (default: obsidian-workspace/\n  \
+         --vault <path>     vault directory (default: current directory)\n  \
+         --payload <path>   local payload tree (default: obsidian-workspace/\n  \
          embedded in the wheel; no download from GitHub Releases)\n  \
          --payload-url <url>   override the payload asset URL (dev/tests;\n  \
          needs --payload-sha256)\n  \
@@ -50,7 +50,7 @@ pub(crate) fn usage_for(command: &str) -> String {
     if command == "config embedder" {
         return "Usage: tepochcalli config embedder [options]\n\
          \nOptions:\n  \
-         --vault <ruta>      vault directory (default: current directory)\n  \
+         --vault <path>      vault directory (default: current directory)\n  \
          --model <id>        local embedder already chosen: skips the V-10 menu\n  \
          and the ID prompt\n  \
          --revision <sha40>  pin the HuggingFace commit (with --model; otherwise\n  \
@@ -66,7 +66,7 @@ pub(crate) fn usage_for(command: &str) -> String {
         return "Usage: tepochcalli reindex [options]\n\
          \nOptions:\n  \
          --confirm          mandatory: the rebuild is destructive (full re-index)\n  \
-         --vault <ruta>     vault directory (default: current directory)\n  \
+         --vault <path>     vault directory (default: current directory)\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \
          --help     print this help\n  \
          --version  print the version\n"
@@ -78,8 +78,8 @@ pub(crate) fn usage_for(command: &str) -> String {
          in .tepochcalli-staging/ and publishes them by rename (no backup copy).\n\
          Runtime artifacts (venv/, db/, models/, bin/, tepochcalli.toml) are excluded.\n\
          \nOptions:\n  \
-         --vault <ruta>     vault directory (default: current directory)\n  \
-         --payload <ruta>   local payload tree (default: obsidian-workspace/\n  \
+         --vault <path>     vault directory (default: current directory)\n  \
+         --payload <path>   local payload tree (default: obsidian-workspace/\n  \
          embedded in the wheel; no download from GitHub Releases)\n  \
          --payload-url <url>   override the payload asset URL (dev/tests;\n  \
          needs --payload-sha256)\n  \
@@ -92,7 +92,7 @@ pub(crate) fn usage_for(command: &str) -> String {
     if command == "remove" {
         return "Usage: tepochcalli remove [options]\n\
          \nOptions:\n  \
-         --vault <ruta>     vault directory (default: current directory)\n  \
+         --vault <path>     vault directory (default: current directory)\n  \
          --confirm          mandatory: the remove deletes the whole runtime\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \
          --help     print this help\n  \

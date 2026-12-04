@@ -67,7 +67,7 @@ pub(crate) fn resolve_vault_or_report(
             command,
             None,
             "vault selection failed",
-            "--vault <directorio>",
+            "--vault <directory>",
             usage,
             WizardError::UserAborted,
             None,
@@ -132,9 +132,9 @@ pub(crate) fn run_config_embedder(
             &*ui,
             "config embedder",
             None,
-            "falta el consentimiento del re-index",
+            "missing re-index consent",
             "--confirm",
-            "tepochcalli config embedder --vault <directorio> --non-interactive --confirm",
+            "tepochcalli config embedder --vault <directory> --non-interactive --confirm",
             WizardError::UserAborted,
             None,
         );
@@ -146,7 +146,7 @@ pub(crate) fn run_config_embedder(
         &*ui,
         vault.as_deref(),
         "config embedder",
-        "tepochcalli config embedder --vault <directorio> --non-interactive --confirm",
+        "tepochcalli config embedder --vault <directory> --non-interactive --confirm",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,
@@ -211,8 +211,8 @@ pub(crate) fn run_reindex_cmd(
     if !confirm {
         let _ = writeln!(
             stderr,
-            "reindex: nada que hacer sin --confirm — el re-index completo es destructivo \
-             (reconstruye el índice con el modelo actual). Re-ejecuta con `--confirm` para proceder."
+            "reindex: nothing to do without --confirm — a full re-index is destructive \
+             (it rebuilds the index with the current model). Re-run with `--confirm` to proceed."
         );
         return 2;
     }
@@ -231,7 +231,7 @@ pub(crate) fn run_reindex_cmd(
         &*ui,
         vault.as_deref(),
         "reindex",
-        "tepochcalli reindex --vault <directorio> --non-interactive --confirm",
+        "tepochcalli reindex --vault <directory> --non-interactive --confirm",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,
@@ -245,7 +245,7 @@ pub(crate) fn run_reindex_cmd(
         Ok(report) => {
             let _ = writeln!(
                 stdout,
-                "reindex: modelo {} · dims {} · indexed {} ({} ms)",
+                "reindex: model {} · dims {} · indexed {} ({} ms)",
                 report.model,
                 or_fallback(report.dims),
                 report.indexed,
@@ -301,7 +301,7 @@ pub(crate) fn run_uninstall_cmd(
         &*ui,
         vault.as_deref(),
         "uninstall",
-        "tepochcalli uninstall --vault <directorio> --non-interactive --confirm",
+        "tepochcalli uninstall --vault <directory> --non-interactive --confirm",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,

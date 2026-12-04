@@ -91,26 +91,31 @@ impl UreqHttpClient {
 
     fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, WizardError> {
         self.transport_allowed(url)?;
-        let mut response = self
+        let response = self
             .agent()
             .get(url)
             .call()
             .map_err(|_| WizardError::NetDownload)?;
-        // Cap RAM (L2-2): sidecar/HF metadata son respuestas de KB; un
-        // servidor malicioso no dicta la asignación. 1 MiB ⇒ margen x10.
-        const MAX_FETCH_BYTES: u64 = 1024 * 1024;
-        let mut bytes = Vec::new();
-        response
-            .body_mut()
-            .as_reader()
-            .take(MAX_FETCH_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| WizardError::NetDownload)?;
-        if bytes.len() as u64 > MAX_FETCH_BYTES {
-            return Err(WizardError::NetDownload);
-        }
-        Ok(bytes)
+        read_capped(response)
     }
+}
+
+/// Cap RAM (L2-2): sidecar/HF metadata son respuestas de KB; un servidor
+/// malicioso no dicta la asignación. 1 MiB ⇒ margen x10.
+const MAX_FETCH_BYTES: u64 = 1024 * 1024;
+
+fn read_capped(mut response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, WizardError> {
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(MAX_FETCH_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| WizardError::NetDownload)?;
+    if bytes.len() as u64 > MAX_FETCH_BYTES {
+        return Err(WizardError::NetDownload);
+    }
+    Ok(bytes)
 }
 
 impl Default for UreqHttpClient {
@@ -177,6 +182,16 @@ impl HttpClient for UreqHttpClient {
     fn get(&self, url: &str) -> Result<Vec<u8>, WizardError> {
         self.transport_allowed(url)?;
         self.fetch_bytes(url)
+    }
+
+    fn get_bounded(&self, url: &str) -> Result<Vec<u8>, WizardError> {
+        self.transport_allowed(url)?;
+        let response = self
+            .probe_agent()
+            .get(url)
+            .call()
+            .map_err(|_| WizardError::NetDownload)?;
+        read_capped(response)
     }
 
     fn download(&self, url: &str, dest: &Path, expected_sha256: &str) -> Result<(), WizardError> {

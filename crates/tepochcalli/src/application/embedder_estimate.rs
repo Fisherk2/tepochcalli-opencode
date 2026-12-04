@@ -48,6 +48,55 @@ const EMBEDDING_TAGS: &[&str] = &[
 /// Sufijos de los ficheros de pesos que aproximan los parámetros publicados.
 const WEIGHT_SUFFIXES: &[&str] = &[".safetensors", ".bin", ".pt", ".ckpt", ".pth"];
 
+/// Formatos alternativos que la descarga real NO baja (globs en minúsculas).
+/// Espejo de `model_store.py::_HEAVY_FORMAT_GLOBS` (incluye el fix pendiente
+/// `openvino_model.*`): la cifra del panel es la descarga FILTRADA, no el total
+/// del repo. Los pesos `model.safetensors`/`pytorch_model.bin` sí entran.
+const HEAVY_FORMAT_GLOBS: &[&str] = &[
+    "onnx/*",
+    "openvino/*",
+    "openvino_model.*",
+    "*.h5",
+    "*.onnx",
+    "*.msgpack",
+];
+
+/// `fnmatch` mínimo (solo `*`, que casa cualquier secuencia incluido `/`),
+/// suficiente para los globs de [`HEAVY_FORMAT_GLOBS`] sin añadir dependencia.
+fn glob_match(pattern: &str, name: &str) -> bool {
+    let pat: Vec<char> = pattern.chars().collect();
+    let txt: Vec<char> = name.chars().collect();
+    let (mut p, mut n, mut star, mut mark) = (0usize, 0usize, None::<usize>, 0usize);
+    while n < txt.len() {
+        if p < pat.len() && pat[p] == '*' {
+            star = Some(p);
+            mark = n;
+            p += 1;
+        } else if p < pat.len() && pat[p] == txt[n] {
+            p += 1;
+            n += 1;
+        } else if let Some(s) = star {
+            p = s + 1;
+            mark += 1;
+            n = mark;
+        } else {
+            return false;
+        }
+    }
+    while p < pat.len() && pat[p] == '*' {
+        p += 1;
+    }
+    p == pat.len()
+}
+
+/// `true` para onnx/openvino/tf(`.h5`)/flax(`.msgpack`): no se descargan.
+fn is_heavy_format(path: &str) -> bool {
+    let lowered = path.to_ascii_lowercase();
+    HEAVY_FORMAT_GLOBS
+        .iter()
+        .any(|pattern| glob_match(pattern, &lowered))
+}
+
 /// HF metadata reading for the free-id estimate (D8.1). `embedding_tag` is
 /// `None` when the metadata carries no tag signal at all (the gate then
 /// decides); `Some(false)` with a positive tag signal rejects before any
@@ -60,23 +109,41 @@ pub(super) struct HfEstimate {
     pub(super) sha: Option<String>,
     ram_mb: Option<u64>,
     disk_mb: Option<u64>,
+    /// Nº de ficheros que la descarga filtrada baja (los con `size`).
+    files: Option<u64>,
 }
 
 fn sibling_size(sibling: &Value) -> Option<u64> {
     sibling.get("size").and_then(Value::as_u64)
 }
 
-/// Suma de todos los `siblings[].size` numéricos; `None` sin ninguno.
-fn disk_mb(siblings: Option<&[Value]>) -> Option<u64> {
-    let (total, found) = siblings?
-        .iter()
-        .fold((0u64, false), |(sum, found), sibling| {
-            match sibling_size(sibling) {
-                Some(size) => (sum + size, true),
-                None => (sum, found),
-            }
-        });
-    found.then_some((total as f64 / BYTES_PER_MB) as u64)
+/// Suma y número de los `siblings` que la descarga real incluye (excluye
+/// [`is_heavy_format`]); `None` si no hay ninguno con `size` conocido.
+fn filtered_sizes(siblings: Option<&[Value]>) -> (Option<u64>, Option<u64>) {
+    let Some(siblings) = siblings else {
+        return (None, None);
+    };
+    let (total, files, found) =
+        siblings
+            .iter()
+            .fold((0u64, 0u64, false), |(sum, files, found), sibling| {
+                let name = sibling
+                    .get("rfilename")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if is_heavy_format(name) {
+                    return (sum, files, found);
+                }
+                match sibling_size(sibling) {
+                    Some(size) => (sum + size, files + 1, true),
+                    None => (sum, files, found),
+                }
+            });
+    if found {
+        (Some((total as f64 / BYTES_PER_MB) as u64), Some(files))
+    } else {
+        (None, None)
+    }
 }
 
 /// Parámetros declarados por `safetensors.parameters.total`, si existen.
@@ -96,10 +163,15 @@ fn weights_ram_mb(siblings: Option<&[Value]>) -> Option<u64> {
     let (total, found) = siblings?
         .iter()
         .fold((0u64, false), |(sum, found), sibling| {
-            let is_weight = sibling
+            let name = sibling
                 .get("rfilename")
                 .and_then(Value::as_str)
-                .is_some_and(|name| WEIGHT_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)));
+                .unwrap_or_default();
+            // Los formatos pesados no se cargan: tampoco cuentan como peso.
+            if is_heavy_format(name) {
+                return (sum, found);
+            }
+            let is_weight = WEIGHT_SUFFIXES.iter().any(|suffix| name.ends_with(suffix));
             match sibling_size(sibling).filter(|_| is_weight) {
                 Some(size) => (sum + size, true),
                 None => (sum, found),
@@ -119,6 +191,7 @@ pub(super) fn parse_hf_metadata(body: &[u8]) -> HfEstimate {
             sha: None,
             ram_mb: None,
             disk_mb: None,
+            files: None,
         };
     };
     let gated = match root.get("gated") {
@@ -147,12 +220,14 @@ pub(super) fn parse_hf_metadata(body: &[u8]) -> HfEstimate {
     let ram_mb = parameters_total(&root)
         .map(|params| (params * BYTES_PER_PARAM * RESIDENT_OVERHEAD / BYTES_PER_MB) as u64)
         .or_else(|| weights_ram_mb(siblings));
+    let (disk_mb, files) = filtered_sizes(siblings);
     HfEstimate {
         gated,
         embedding_tag,
         sha: root.get("sha").and_then(Value::as_str).map(str::to_string),
         ram_mb,
-        disk_mb: disk_mb(siblings),
+        disk_mb,
+        files,
     }
 }
 
@@ -161,17 +236,57 @@ pub(super) fn estimate_row(estimate: &HfEstimate) -> String {
     let provenance = if known {
         Provenance::Estimated.label()
     } else {
-        "sin dato"
+        "unknown"
     };
     let disk = estimate
         .disk_mb
         .map(|mb| format!("{mb}MB"))
-        .unwrap_or_else(|| "sin dato".to_string());
+        .unwrap_or_else(|| "unknown".to_string());
     let ram = estimate
         .ram_mb
         .map(|mb| format!("{mb}MB"))
-        .unwrap_or_else(|| "sin dato".to_string());
-    format!("💾 {disk} ({provenance}) · 🧠 {ram} ({provenance}) · 🎮 sin dato")
+        .unwrap_or_else(|| "unknown".to_string());
+    format!("💾 {disk} ({provenance}) · 🧠 {ram} ({provenance}) · 🎮 unknown")
+}
+
+/// Bytes → "635 MB" (<1000) o "1.3 GB" (≥1000, un decimal). Una sola escala
+/// para la descarga y el espacio libre, como el ejemplo del contrato.
+fn human_size(mb: u64) -> String {
+    if mb >= 1000 {
+        format!("{:.1} GB", mb as f64 / 1000.0)
+    } else {
+        format!("{mb} MB")
+    }
+}
+
+/// Línea de descarga mostrada ANTES de que empiece la descarga: cifra
+/// FILTRADA (misma respuesta HF que el plan ya parsea — sin segunda red) y
+/// espacio libre exigido (2× la descarga para extracción + snapshot). Sin
+/// `size` conocido ⇒ `unknown (offline)`, nunca un cero inventado.
+#[must_use]
+pub(super) fn download_line(estimate: &HfEstimate) -> String {
+    let Some(disk_mb) = estimate.disk_mb else {
+        return "Download: unknown (offline)".to_string();
+    };
+    let files = estimate.files.unwrap_or(0);
+    let unit = if files == 1 { "file" } else { "files" };
+    let free_mb = disk_mb.saturating_mul(2);
+    format!(
+        "Download: {} ({files} {unit}) · free space needed: {}",
+        human_size(disk_mb),
+        human_size(free_mb)
+    )
+}
+
+/// Sonda los metadatos del modelo ya tecleado en V-11 y devuelve la línea de
+/// descarga para mostrarla ANTES de confirmar. Usa el presupuesto corto del
+/// puerto (`get_bounded`); sin respuesta ⇒ `unknown (offline)`, nunca un cero.
+#[must_use]
+pub(super) fn probe_download_line(http: &dyn HttpClient, id: &str) -> String {
+    match http.get_bounded(&metadata_url(id)) {
+        Ok(body) => download_line(&parse_hf_metadata(&body)),
+        Err(_) => "Download: unknown (offline)".to_string(),
+    }
 }
 
 /// Clasifica el modelo **estimado** contra el hardware del host (D8.2). Mismos
@@ -221,12 +336,12 @@ pub(super) fn badge_row(estimate: &HfEstimate, facts: &HostFacts) -> String {
     let avail = facts.ram_available_gb.or(facts.ram_total_gb);
     let ram = resource
         .ram_mb
-        .map(|mb| format!("~{mb}MB residentes"))
-        .unwrap_or_else(|| "peso residente sin dato".to_string());
+        .map(|mb| format!("~{mb}MB resident"))
+        .unwrap_or_else(|| "resident weight unknown".to_string());
     let reason = match badge {
         Badge::Recommended | Badge::Viable => match avail {
-            Some(gb) => format!("{ram} frente a {gb:.1} GB disponibles"),
-            None => format!("{ram} (sin dato de RAM del host)"),
+            Some(gb) => format!("{ram} vs {gb:.1} GB available"),
+            None => format!("{ram} (host RAM unknown)"),
         },
         Badge::NotRecommended => {
             let exceeds_host_ram = facts
@@ -235,20 +350,20 @@ pub(super) fn badge_row(estimate: &HfEstimate, facts: &HostFacts) -> String {
                 .is_some_and(|(total, mb)| mb as f64 / 1024.0 > total);
             if exceeds_host_ram && facts.gpu.is_none() {
                 format!(
-                    "{ram}: no cabe en la RAM del host y no se detectó GPU \
-                     (aviso, no bloqueo — D8.3)"
+                    "{ram}: does not fit host RAM and no GPU detected \
+                     (warning, not a block — D8.3)"
                 )
             } else {
                 match avail {
-                    Some(gb) => format!("{ram} frente a {gb:.1} GB disponibles"),
-                    None => format!("{ram} (sin dato de RAM del host)"),
+                    Some(gb) => format!("{ram} vs {gb:.1} GB available"),
+                    None => format!("{ram} (host RAM unknown)"),
                 }
             }
         }
-        Badge::Unknown => "sin datos de RAM del modelo o del host: no se clasifica".to_string(),
+        Badge::Unknown => "no model or host RAM data: not classified".to_string(),
     };
     format!(
-        "Recomendable: {} {} — {reason}",
+        "Recommendation: {} {} — {reason}",
         recommendation_marker(badge),
         badge_label(badge)
     )
@@ -287,8 +402,8 @@ pub(super) fn probe_free_id(
         // El motivo lo declara quien lo diagnostica; el caller solo declara la
         // consecuencia (una causa por panel, sin generalizar a «no embeddings»).
         ui.panel(
-            "ID no plausible",
-            "Un id de HF tiene la forma org/modelo, sin URL ni espacios.",
+            "Invalid model ID",
+            "A HuggingFace id looks like org/model, with no URL or spaces.",
         );
         return Err(WizardError::ModelInvalid);
     }
@@ -314,9 +429,9 @@ pub(super) fn probe_free_id_named(
         Err(err) => {
             if revision.is_none() {
                 ui.panel(
-                    "Sin revisión",
-                    "La API de HF no responde: sin SHA de 40 hex no se fija la revisión \
-                     ni se escribe config (ADR-020 §4.5).",
+                    "No revision",
+                    "The HF API is not responding: without a 40-hex SHA the revision \
+                     cannot be pinned and no config is written (ADR-020 §4.5).",
                 );
                 return Err(err);
             }
@@ -328,6 +443,7 @@ pub(super) fn probe_free_id_named(
                 sha: None,
                 ram_mb: None,
                 disk_mb: None,
+                files: None,
             }
         }
     };
@@ -338,26 +454,26 @@ pub(super) fn probe_free_id_named(
         // Guarda antes del gate (primer connect de descarga): un sha que no
         // sea commit de 40 hex vuelve sin spawn (ADR-020 §4.5).
         ui.panel(
-            "Revisión no pineable",
-            "La API de HF no devolvió un SHA de 40 hex: se rechaza antes de conectar (ADR-020 §4.5).",
+            "Revision not pinnable",
+            "The HF API did not return a 40-hex SHA: rejected before connecting (ADR-020 §4.5).",
         );
         return Err(WizardError::ModelInvalid);
     };
     let mut token: Option<String> = None;
     if estimate.embedding_tag == Some(false) {
         ui.panel(
-            "No es un modelo de embeddings",
-            "Las etiquetas de HF no declaran un modelo de embeddings (ADR-020 §4.4).",
+            "Not an embedding model",
+            "The HF tags do not declare an embedding model (ADR-020 §4.4).",
         );
         return Err(WizardError::ModelInvalid);
     }
-    ui.panel("Estimación HuggingFace", &estimate_row(&estimate));
+    ui.panel("HuggingFace estimate", &estimate_row(&estimate));
     if estimate.gated {
         ui.panel(
-            "Modelo gated",
-            "La API marca este repo como gated: la descarga pedirá HF_TOKEN.",
+            "Gated model",
+            "The API marks this repo as gated: the download will ask for HF_TOKEN.",
         );
-        let raw = ui.input_secret("HF_TOKEN (opcional, solo para esta descarga)")?;
+        let raw = ui.input_secret("HF_TOKEN (optional, only for this download)")?;
         let value = raw.trim().to_string();
         token = if value.is_empty() { None } else { Some(value) };
     }
@@ -372,7 +488,9 @@ pub(super) fn probe_free_id_named(
 
 #[cfg(test)]
 mod tests {
-    use super::{badge_for_estimate, badge_row, estimate_row, parse_hf_metadata, HfEstimate};
+    use super::{
+        badge_for_estimate, badge_row, download_line, estimate_row, parse_hf_metadata, HfEstimate,
+    };
     use crate::domain::{Badge, ResourceFacts};
     use crate::ports::{GpuInfo, HostFacts};
 
@@ -393,6 +511,7 @@ mod tests {
             sha: Some("1".repeat(40)),
             ram_mb,
             disk_mb: Some(470),
+            files: Some(1),
         }
     }
 
@@ -434,10 +553,10 @@ mod tests {
         assert_eq!(resource.ram_mb, None);
         let row = badge_row(&estimate(None), &host(16.0, 16.0, false));
         assert!(
-            row.contains("❔") && row.contains("sin datos"),
+            row.contains("❔") && row.contains("not classified"),
             "row: {row}"
         );
-        assert!(!row.contains("MB residentes"), "no se inventa cifra: {row}");
+        assert!(!row.contains("resident"), "no se inventa cifra: {row}");
     }
 
     /// D8.3: un modelo que no cabe en la RAM del host y sin GPU se marca ⛔ con
@@ -449,11 +568,11 @@ mod tests {
         assert_eq!(badge, Badge::NotRecommended);
         let row = badge_row(&est, &host(16.0, 16.0, false));
         assert!(
-            row.contains("no se detectó GPU") && row.contains("aviso"),
+            row.contains("no GPU detected") && row.contains("warning"),
             "D8.3: aviso, no bloqueo: {row}"
         );
         let with_gpu = badge_row(&est, &host(16.0, 16.0, true));
-        assert!(!with_gpu.contains("no se detectó GPU"), "{with_gpu}");
+        assert!(!with_gpu.contains("no GPU detected"), "{with_gpu}");
     }
 
     #[test]
@@ -468,7 +587,7 @@ mod tests {
         assert_eq!(estimate.ram_mb, Some(611));
         assert_eq!(estimate.disk_mb, Some(470));
         let row = estimate_row(&estimate);
-        assert!(row.contains("estimado"), "row: {row}");
+        assert!(row.contains("estimated"), "row: {row}");
         assert!(row.contains("611"), "row: {row}");
     }
 
@@ -539,6 +658,67 @@ mod tests {
         assert_eq!(est.sha, None);
         assert_eq!(est.ram_mb, None);
         assert_eq!(est.disk_mb, None);
+        assert_eq!(est.files, None);
+    }
+
+    /// La cifra mostrada es la descarga FILTRADA (espejo de
+    /// `model_store.py::_HEAVY_FORMAT_GLOBS`), no el total del repo: onnx y
+    /// openvino NO se bajan, los pesos sí.
+    #[test]
+    fn download_size_is_the_filtered_download_not_the_whole_repo() {
+        let est = parse_hf_metadata(
+            br#"{"siblings":[
+                {"rfilename":"model.safetensors","size":600000000},
+                {"rfilename":"config.json","size":2000},
+                {"rfilename":"tokenizer.json","size":17000000},
+                {"rfilename":"openvino_model.bin","size":700000000},
+                {"rfilename":"openvino_model.xml","size":3000000},
+                {"rfilename":"onnx/model.onnx","size":650000000}
+            ]}"#,
+        );
+        // 600e6 + 2000 + 17e6 = 617_002_000 bytes ⇒ 617 MB, 3 ficheros.
+        assert_eq!(est.disk_mb, Some(617));
+        assert_eq!(est.files, Some(3));
+        let line = download_line(&est);
+        assert!(line.contains("617 MB"), "{line}");
+        assert!(line.contains("3 files"), "{line}");
+        assert!(
+            !line.contains("700") && !line.contains("650"),
+            "excluye: {line}"
+        );
+    }
+
+    /// El peso cambia con el modelo elegido: nunca una constante. Dos repos
+    /// sintéticos distintos (≈300 MB y 2 GB, uno con `openvino_model.*` en la
+    /// raíz) dan cifras distintas y correctas; sin `size` ⇒ `unknown (offline)`.
+    #[test]
+    fn download_line_is_per_model_and_never_a_constant() {
+        let a = parse_hf_metadata(
+            br#"{"siblings":[
+                {"rfilename":"model.safetensors","size":290000000},
+                {"rfilename":"config.json","size":1000000},
+                {"rfilename":"openvino_model.bin","size":400000000},
+                {"rfilename":"openvino_model.xml","size":9000000}
+            ]}"#,
+        );
+        let b = parse_hf_metadata(
+            br#"{"siblings":[{"rfilename":"model.safetensors","size":2000000000}]}"#,
+        );
+        let la = download_line(&a);
+        let lb = download_line(&b);
+        // A: 291 MB en 2 ficheros, 582 MB de espacio (2×).
+        assert!(la.contains("291 MB") && la.contains("2 files"), "{la}");
+        assert!(la.contains("582 MB"), "{la}");
+        // B: 2.0 GB en 1 fichero, 4.0 GB de espacio.
+        assert!(lb.contains("2.0 GB") && lb.contains("1 file"), "{lb}");
+        assert!(lb.contains("4.0 GB"), "{lb}");
+        assert_ne!(
+            la, lb,
+            "dos modelos distintos ⇒ cifras distintas, no una constante"
+        );
+        // Sin tamaños ⇒ unknown, nunca un cero inventado.
+        let c = parse_hf_metadata(br#"{"siblings":[{"rfilename":"model.safetensors"}]}"#);
+        assert_eq!(download_line(&c), "Download: unknown (offline)");
     }
 
     /// Sin `?blobs=true` la API no devuelve `siblings[].size` (medido

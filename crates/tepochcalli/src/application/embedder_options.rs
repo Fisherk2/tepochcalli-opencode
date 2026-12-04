@@ -15,32 +15,32 @@ use crate::ports::{Ui, NO_DEFAULT};
 /// puede correr. `Configurar después` y `Cancelar` cierran el menú siempre.
 #[must_use]
 pub fn embedder_rows(facts: &crate::ports::HostFacts) -> Vec<(EmbedderChoice, &'static str)> {
-    let mut rows = vec![(EmbedderChoice::LocalCpu, "CPU — usar procesador")];
+    let mut rows = vec![(EmbedderChoice::LocalCpu, "CPU — use the processor")];
     if facts.gpu.is_some() {
-        rows.push((EmbedderChoice::LocalCuda, "CUDA — usar GPU"));
+        rows.push((EmbedderChoice::LocalCuda, "CUDA — use the GPU"));
     }
     rows.push((
         EmbedderChoice::ExternalApi,
-        "API Key — usar OpenAI's Embeddings API",
+        "API Key — use OpenAI's Embeddings API",
     ));
     rows.push((
         EmbedderChoice::ConfigureLater,
-        "Configurar después (sin índice, RAG degraded)",
+        "Configure later (no index, RAG degraded)",
     ));
     rows
 }
 
 /// Última fila de V-10: cancelar no elige nada (`UserAborted`), así que no es
 /// una variante de [`EmbedderChoice`].
-pub const CANCEL_LABEL: &str = "Cancelar";
+pub const CANCEL_LABEL: &str = "Cancel";
 
 /// Texto del badge que ve el usuario (D8.2), uno por estado.
 pub(super) fn badge_label(badge: Badge) -> &'static str {
     match badge {
-        Badge::Recommended => "recomendado",
+        Badge::Recommended => "recommended",
         Badge::Viable => "viable",
-        Badge::NotRecommended => "no recomendado",
-        Badge::Unknown => "sin datos",
+        Badge::NotRecommended => "not recommended",
+        Badge::Unknown => "unknown",
     }
 }
 
@@ -57,7 +57,7 @@ pub(super) fn recommendation_marker(badge: Badge) -> &'static str {
 /// Confirmación de dos vías sobre el puerto existente (ADR-019 §4.2 no tiene
 /// `confirm`): fila 0 = «Sí». `No`, Esc o un script agotado abortan tipado.
 pub(super) fn ask_confirm(ui: &dyn Ui, prompt: &str) -> Result<bool, WizardError> {
-    let index = ui.select(prompt, &["Sí", "No"], NO_DEFAULT)?;
+    let index = ui.select(prompt, &["Yes", "No"], NO_DEFAULT)?;
     Ok(index == 0)
 }
 
@@ -71,8 +71,8 @@ pub(super) fn ask_non_empty(ui: &dyn Ui, prompt: &str) -> Result<String, WizardE
             return Ok(value);
         }
         ui.panel(
-            "Falta un dato",
-            "El valor no puede estar vacío; pulsa Ctrl-C para volver al menú.",
+            "Missing value",
+            "The value cannot be empty; press Esc to go back to the menu.",
         );
     }
 }
@@ -87,8 +87,8 @@ pub(super) fn ask_secret_non_empty(ui: &dyn Ui, prompt: &str) -> Result<String, 
             return Ok(value);
         }
         ui.panel(
-            "Falta un dato",
-            "El valor no puede estar vacío; pulsa Ctrl-C para volver al menú.",
+            "Missing value",
+            "The value cannot be empty; press Esc to go back to the menu.",
         );
     }
 }
@@ -116,10 +116,10 @@ mod tests {
         use super::{badge_label, recommendation_marker};
         use crate::domain::Badge;
         for (badge, marker, label) in [
-            (Badge::Recommended, "✅", "recomendado"),
+            (Badge::Recommended, "✅", "recommended"),
             (Badge::Viable, "⚠️", "viable"),
-            (Badge::NotRecommended, "⛔", "no recomendado"),
-            (Badge::Unknown, "❔", "sin datos"),
+            (Badge::NotRecommended, "⛔", "not recommended"),
+            (Badge::Unknown, "❔", "unknown"),
         ] {
             assert_eq!(recommendation_marker(badge), marker);
             assert_eq!(badge_label(badge), label);

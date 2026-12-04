@@ -119,8 +119,8 @@ pub(crate) fn report_usage_failure(
     let inputs = ReportInputs::capture(vault);
     let masked = inputs.masked();
     let title = match phase {
-        Some(phase) => format!("{command}: uso incorrecto ({})", phase.name()),
-        None => format!("{command}: uso incorrecto"),
+        Some(phase) => format!("{command}: invalid usage ({})", phase.name()),
+        None => format!("{command}: invalid usage"),
     };
     let body = failure_body_usage(
         command,
@@ -139,8 +139,8 @@ pub(crate) fn report_usage_failure(
 /// `UserAborted`.
 pub(crate) fn report_cancel(ui: &dyn Ui, command: &str) -> u8 {
     ui.panel(
-        "Cancelado",
-        &format!("{command}: operación cancelada o sin respuesta; no se modificó nada."),
+        "Cancelled",
+        &format!("{command}: operation cancelled or unanswered; nothing was modified."),
     );
     WizardError::UserAborted.exit_code()
 }
