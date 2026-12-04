@@ -18,6 +18,7 @@ fn view(installed: Option<&str>, presence: EmbedderPresence) -> HomeView {
         wizard: "0.1.0-beta.7".to_string(),
         installed: installed.map(str::to_string),
         embedder: presence,
+        embedder_detail: "not configured".to_string(),
         vault: "/tmp/tepochcalli-vault".to_string(),
     }
 }
@@ -51,7 +52,7 @@ fn all_v_screens_carry_the_common_block() {
     assert!(
         v05_screen(MenuAction::Install, &installed)
             .render()
-            .starts_with("Tepochcalli 0.1.0-beta.7 · Version instalada 0.1.0-beta.6 · embedder:"),
+            .starts_with("Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6 · embedder:"),
         "la versión instalada sale solo de `.tepochcalli/pyproject.toml`"
     );
     for (screen, keys) in screens {
@@ -144,11 +145,11 @@ fn v14_keeps_configure_later_and_shows_hardware_without_a_bar() {
     let v = view(None, EmbedderPresence::None);
     let rendered = mode_screen(&v, &facts(), true).render();
     for expected in [
-        "💻 Hardware disponible:",
-        "- RAM: 16.0 GiB (medido)",
-        "- VRAM: sin GPU detectada",
+        "💻 Hardware available:",
+        "- RAM: 16.0 GiB (measured)",
+        "- VRAM: no GPU detected",
         "- CPU: ",
-        "¿Como deseas correr el modelo embedder?",
+        "How do you want to run the embedder model?",
     ] {
         assert!(
             rendered.contains(expected),
@@ -168,7 +169,7 @@ fn v14_keeps_configure_later_and_shows_hardware_without_a_bar() {
     assert!(
         rows.iter().any(|(choice, label)| *choice
             == tepochcalli::domain::EmbedderChoice::ConfigureLater
-            && label.contains("Configurar después")),
+            && label.contains("Configure later")),
         "la fila de RAG degraded se conserva"
     );
 }
@@ -199,14 +200,14 @@ fn v18_named_restored_files_and_keeps_the_common_block() {
     )
     .render();
     for expected in [
-        "Tepochcalli 0.1.0-beta.7 · Version instalada 0.1.0-beta.6",
+        "Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6",
         SEPARATOR,
         KEYS_OPERATION,
         "📂 /tmp/tepochcalli-vault",
         "⎡ ⚠️ Rollback ⚠️ ⎦",
         "- .tepochcalli/venv",
         "- opencode.json",
-        "⚠️ En caso de corrupción, restaura el vault con tu backup",
+        "⚠️ In case of corruption, restore the vault from your backup",
         REPO_FOOTER,
         CONTACT_FOOTER,
     ] {

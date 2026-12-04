@@ -185,37 +185,46 @@ fn embedder_label_follows_the_real_vault_state() {
     // Pure mapping first: the three H5 words, no I/O.
     assert_eq!(
         embedder_label(EmbedderPresence::ExternalApi),
-        "externo (API key)"
+        "external (API key)"
     );
     assert_eq!(
         embedder_label(EmbedderPresence::LocalModel),
         "local (.tepochcalli/models/)"
     );
-    assert_eq!(embedder_label(EmbedderPresence::None), "sin configurar");
+    assert_eq!(embedder_label(EmbedderPresence::None), "not configured");
 
     // Then the real detection: litellm config / models/ with content / neither.
     let external = vault(Some("0.1.0"));
     let config = external.path().join(RUNTIME_DIR).join("tepochcalli.toml");
     std::fs::create_dir_all(config.parent().expect("config parent")).expect("config dir");
-    std::fs::write(&config, "[embedding]\nprovider = \"litellm\"\n").expect("config fixture");
+    std::fs::write(
+        &config,
+        "[embedding]\nprovider = \"litellm\"\nmodel = \"openai/text-embedding-3-small\"\n",
+    )
+    .expect("config fixture");
 
     let local = vault(None);
     std::fs::create_dir_all(local.path().join(RUNTIME_DIR).join("models").join("hub"))
         .expect("models fixture");
+    std::fs::write(
+        local.path().join(RUNTIME_DIR).join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cpu\"\n",
+    )
+    .expect("local config fixture");
 
     let bare = vault(None);
 
     assert_eq!(
         home_view(external.path()).menu_view().embedder,
-        "externo (API key)"
+        "openai/text-embedding-3-small (device: not set)"
     );
     assert_eq!(
         home_view(local.path()).menu_view().embedder,
-        "local (.tepochcalli/models/)"
+        "BAAI/bge-m3 (cpu)"
     );
     assert_eq!(
         home_view(bare.path()).menu_view().embedder,
-        "sin configurar"
+        "not configured"
     );
 }
 

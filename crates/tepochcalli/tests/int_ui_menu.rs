@@ -33,38 +33,33 @@ fn spec(state: InstalledState) -> MenuSpec {
 fn menu_header_carries_the_resolved_versions_and_embedder_never_a_placeholder() {
     // El caller resuelve los hechos (`home_view`); el panel solo los imprime.
     let spec_up = spec(InstalledState::UpToDate);
-    let v = view(&spec_up, Some(WIZARD), "local (.tepochcalli/models/)");
+    let v = view(&spec_up, Some(WIZARD), "BAAI/bge-m3 (cpu)");
     let ready = menu_screen(
         &v,
-        plan(
-            InstalledState::UpToDate,
-            Some(WIZARD),
-            "local (.tepochcalli/models/)",
-        )
-        .body,
+        plan(InstalledState::UpToDate, Some(WIZARD), "BAAI/bge-m3 (cpu)").body,
     )
     .render();
     assert!(
         ready.starts_with(&format!(
-            "Tepochcalli {WIZARD} · Version instalada {WIZARD} · embedder: local (.tepochcalli/models/)"
+            "Tepochcalli {WIZARD} · Installed version {WIZARD} · embedder: BAAI/bge-m3 (cpu)"
         )),
         "el header debe traer los tres hechos:\n{ready}"
     );
     assert!(
-        !ready.contains("directorio listo para instalar"),
+        !ready.contains("directory ready to install"),
         "con versión instalada no se anuncia el aviso de directorio listo:\n{ready}"
     );
 
     let spec_none = spec(InstalledState::NotInstalled);
-    let v = view(&spec_none, None, "sin configurar");
+    let v = view(&spec_none, None, "not configured");
     let absent = menu_screen(
         &v,
-        plan(InstalledState::NotInstalled, None, "sin configurar").body,
+        plan(InstalledState::NotInstalled, None, "not configured").body,
     )
     .render();
     assert!(
-        absent.starts_with("Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar"),
-        "sin instalación se dice `sin instalar`, nunca un guion:\n{absent}"
+        absent.starts_with("Tepochcalli 0.1.0 · not installed · embedder: not configured"),
+        "sin instalación se dice `not installed`, nunca un guion:\n{absent}"
     );
     assert!(
         !absent.contains("instalada: —"),
@@ -76,7 +71,7 @@ fn menu_header_carries_the_resolved_versions_and_embedder_never_a_placeholder() 
 fn menu_select_offers_only_enabled_rows_in_spec_order() {
     // Outdated: Update/Change Embedder/Desinstall/Exit sí; Install no.
     let spec = spec(InstalledState::Outdated);
-    let panel = plan(InstalledState::Outdated, Some("0.0.9"), "sin configurar");
+    let panel = plan(InstalledState::Outdated, Some("0.0.9"), "not configured");
     assert_eq!(
         panel.labels,
         vec![
@@ -108,7 +103,7 @@ fn menu_first_enabled_row_is_the_initial_selection_without_a_saved_cursor() {
         (InstalledState::Ahead, MenuAction::Exit),
     ] {
         let spec = spec(state);
-        let panel = plan(state, Some("0.1.0"), "sin configurar");
+        let panel = plan(state, Some("0.1.0"), "not configured");
         let expected = spec
             .buttons
             .iter()
@@ -127,7 +122,7 @@ fn menu_first_enabled_row_is_the_initial_selection_without_a_saved_cursor() {
 fn menu_each_disabled_row_prints_its_reason_in_plain_text() {
     // NotInstalled: tres filas bloqueadas, cada una con su razón visible.
     let spec = spec(InstalledState::NotInstalled);
-    let panel = plan(InstalledState::NotInstalled, None, "sin configurar");
+    let panel = plan(InstalledState::NotInstalled, None, "not configured");
     for button in spec.buttons.iter().filter(|button| !button.enabled) {
         let reason = button
             .reason
@@ -144,7 +139,7 @@ fn menu_each_disabled_row_prints_its_reason_in_plain_text() {
         );
     }
     assert_eq!(
-        panel.body.matches("no hay instalación aún").count(),
+        panel.body.matches("nothing installed yet").count(),
         3,
         "Update/Change Embedder/Desinstall explican cada uno su bloqueo:\n{}",
         panel.body
@@ -154,16 +149,16 @@ fn menu_each_disabled_row_prints_its_reason_in_plain_text() {
 #[test]
 fn menu_ahead_prints_the_exact_uvx_refresh_command_from_the_notice() {
     // El bloqueo de V-05 llega en texto: la razón y el comando de refresco.
-    let panel = plan(InstalledState::Ahead, Some("9.9.9"), "sin configurar");
+    let panel = plan(InstalledState::Ahead, Some("9.9.9"), "not configured");
     assert!(
         panel
             .body
-            .contains("versión instalada mayor que la del wizard"),
+            .contains("installed version is newer than the wizard"),
         "toda fila bloqueada comparte la razón:\n{}",
         panel.body
     );
     let spec = spec(InstalledState::Ahead);
-    let v = view(&spec, Some("9.9.9"), "sin configurar");
+    let v = view(&spec, Some("9.9.9"), "not configured");
     let rendered = menu_screen(&v, panel.body).render();
     assert!(
         rendered.contains("uvx --refresh tepochcalli"),
@@ -173,12 +168,12 @@ fn menu_ahead_prints_the_exact_uvx_refresh_command_from_the_notice() {
 
 #[test]
 fn menu_not_installed_prints_the_ready_notice_and_offers_only_install_and_exit() {
-    let panel = plan(InstalledState::NotInstalled, None, "sin configurar");
+    let panel = plan(InstalledState::NotInstalled, None, "not configured");
     let spec = spec(InstalledState::NotInstalled);
-    let v = view(&spec, None, "sin configurar");
+    let v = view(&spec, None, "not configured");
     let rendered = menu_screen(&v, panel.body).render();
     assert!(
-        rendered.contains("✅ Directorio listo para instalar"),
+        rendered.contains("✅ Directory ready to install"),
         "el aviso de estado llega al panel:\n{rendered}"
     );
     assert_eq!(
@@ -190,9 +185,9 @@ fn menu_not_installed_prints_the_ready_notice_and_offers_only_install_and_exit()
 
 #[test]
 fn menu_up_to_date_blocks_update_and_install_with_the_same_reason() {
-    let panel = plan(InstalledState::UpToDate, Some(WIZARD), "sin configurar");
+    let panel = plan(InstalledState::UpToDate, Some(WIZARD), "not configured");
     assert_eq!(
-        panel.body.matches("versión al día").count(),
+        panel.body.matches("version up to date").count(),
         2,
         "Update e Install comparten razón:\n{}",
         panel.body
@@ -206,12 +201,12 @@ fn menu_a_menu_with_nothing_enabled_has_no_plan() {
         buttons: vec![MenuButton {
             action: MenuAction::Exit,
             enabled: false,
-            reason: Some("nada habilitado"),
+            reason: Some("nothing enabled"),
         }],
         notice: None,
     };
     assert!(
-        line_menu_plan(&view(&spec, Some(WIZARD), "sin configurar")).is_none(),
+        line_menu_plan(&view(&spec, Some(WIZARD), "not configured")).is_none(),
         "sin filas habilitadas no se dibuja nada"
     );
 }

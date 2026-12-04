@@ -68,8 +68,8 @@ fn config_embedder_accepts_both_vault_forms_and_rejects_valueless_flag() {
         // Sin `--model`, el guion headless no puede teclear el ID: 41 tipado.
         assert_eq!(out.status.code(), Some(41), "args {args:?}:\n{stderr}");
         assert!(
-            stderr.contains("config embedder: operación cancelada")
-                && stderr.contains("no se modificó nada"),
+            stderr.contains("config embedder: operation cancelled")
+                && stderr.contains("nothing was modified"),
             "el swap debe haber corrido con el vault del flag, args {args:?}:\n{stderr}"
         );
         assert!(

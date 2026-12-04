@@ -245,7 +245,7 @@ fn cuda_row_exists_only_when_the_probe_saw_a_gpu() {
     .expect("con GPU la fila CUDA existe y cierra el gate");
     assert_eq!(report.device.as_deref(), Some("cuda"));
     assert!(
-        menu_rows(&ui).contains("CUDA — usar GPU"),
+        menu_rows(&ui).contains("CUDA — use the GPU"),
         "con GPU la fila CUDA ocupa la segunda posición: {}",
         menu_rows(&ui)
     );
@@ -274,7 +274,7 @@ fn cancelar_aborta_typed_sin_escrituras() {
         "cancelar es el aborto tipado"
     );
     assert!(
-        ui.captured().iter().any(|line| line.ends_with("Cancelar")),
+        ui.captured().iter().any(|line| line.ends_with("Cancel")),
         "la fila Cancelar se ofrece: {:?}",
         ui.captured()
     );
@@ -327,13 +327,13 @@ fn confirmacion_del_badge_precede_a_la_descarga_y_el_no_no_escribe() {
     let panel_at = events
         .iter()
         .position(|event| {
-            matches!(event, UiEvent::Panel { title, .. } if title == "Recomendación del modelo")
+            matches!(event, UiEvent::Panel { title, .. } if title == "Model recommendation")
         })
         .expect("la clasificación se emite");
     let confirm_at = events
         .iter()
         .position(|event| {
-            matches!(event, UiEvent::Select { prompt, .. } if prompt.contains("Descargar el modelo"))
+            matches!(event, UiEvent::Select { prompt, .. } if prompt.contains("Download the model"))
         })
         .expect("se pide la confirmación de descarga");
     let input_at = events
@@ -348,7 +348,7 @@ fn confirmacion_del_badge_precede_a_la_descarga_y_el_no_no_escribe() {
         unreachable!("panel localizado por título")
     };
     assert!(
-        body.contains("Recomendable: ✅"),
+        body.contains("Recommendation: ✅"),
         "un modelo ligero en 16 GB es recomendable: {body}"
     );
 
@@ -359,7 +359,7 @@ fn confirmacion_del_badge_precede_a_la_descarga_y_el_no_no_escribe() {
     else {
         unreachable!("select localizado por prompt")
     };
-    assert_eq!(options, &vec!["Sí".to_string(), "No".to_string()]);
+    assert_eq!(options, &vec!["Yes".to_string(), "No".to_string()]);
     assert_eq!(*default, tepochcalli::ports::NO_DEFAULT);
 }
 
@@ -395,11 +395,11 @@ fn el_badge_avisa_sin_bloquear_cuando_el_modelo_no_cabe_sin_gpu() {
     let panel = ui
         .captured()
         .into_iter()
-        .find(|line| line.starts_with("PANEL Recomendación del modelo"))
+        .find(|line| line.starts_with("PANEL Model recommendation"))
         .expect("la clasificación se emite");
-    assert!(panel.contains("⛔"), "no recomendado: {panel}");
+    assert!(panel.contains("⛔"), "not recommended: {panel}");
     assert!(
-        panel.contains("no se detectó GPU") && panel.contains("aviso"),
+        panel.contains("no GPU detected") && panel.contains("warning"),
         "D8.3: aviso explícito, nunca bloqueo: {panel}"
     );
     assert!(proc.calls().is_empty(), "no se descargó nada");
@@ -468,7 +468,7 @@ fn local_cpu_writes_config_after_gate() {
     assert_eq!(report.device.as_deref(), Some("cpu"));
     assert!(body.contains("device = \"cpu\""), "got:\n{body}");
     assert!(
-        ui.captured().iter().any(|line| line.contains("medido")),
+        ui.captured().iter().any(|line| line.contains("measured")),
         "RSS del gate etiquetado como medido: {:?}",
         ui.captured()
     );
@@ -503,7 +503,7 @@ fn id_libre_estima_antes_del_gate() {
     assert!(
         ui.captured()
             .iter()
-            .any(|line| line.contains("estimado") && line.contains("611")),
+            .any(|line| line.contains("estimated") && line.contains("611")),
         "RAM estimada con procedencia: {:?}",
         ui.captured()
     );

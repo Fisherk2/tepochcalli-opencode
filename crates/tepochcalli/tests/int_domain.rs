@@ -140,10 +140,10 @@ fn h5_menu_matrix_matches_the_spec() {
     use InstalledState::{Ahead, NotInstalled, Outdated, UpToDate};
     use MenuAction::{ChangeEmbedder, Desinstall, Exit, Install, Update};
 
-    const NO_INSTALL: &str = "no hay instalación aún";
-    const UP_TO_DATE: &str = "versión al día";
-    const ALREADY_INSTALLED: &str = "ya existe instalación";
-    const AHEAD: &str = "versión instalada mayor que la del wizard";
+    const NO_INSTALL: &str = "nothing installed yet";
+    const UP_TO_DATE: &str = "version up to date";
+    const ALREADY_INSTALLED: &str = "an installation already exists";
+    const AHEAD: &str = "installed version is newer than the wizard";
 
     let cases: [(InstalledState, Expected); 4] = [
         (

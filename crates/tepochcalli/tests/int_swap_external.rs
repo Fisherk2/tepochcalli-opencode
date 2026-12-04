@@ -100,11 +100,11 @@ fn external_api_swap_writes_key_once_and_never_in_panel() {
         .expect("el externo también cierra con el panel de éxito");
     let success = &bodies(&ui)[success_index];
     assert!(
-        !success.contains("medido"),
-        "sin cifra medida el panel no puede decir «medido»: {success}"
+        !success.contains("measured"),
+        "sin cifra medida el panel no puede decir «measured»: {success}"
     );
     assert!(
-        success.contains("declarado"),
+        success.contains("declared"),
         "sin cifra medida el panel declara la procedencia: {success}"
     );
     for call in proc.calls() {
@@ -158,7 +158,7 @@ fn external_api_swap_with_empty_key_is_refused_before_writing() {
         "el rechazo es tipado (re-pregunta agotada), nunca un half-swap"
     );
     assert!(
-        panel_mentions(&ui, "Falta un dato"),
+        panel_mentions(&ui, "Missing value"),
         "explica que el valor no puede ir vacío, títulos: {:?}",
         titles(&ui)
     );

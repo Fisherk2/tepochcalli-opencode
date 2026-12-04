@@ -15,12 +15,14 @@ use tepochcalli::WizardError;
 /// Texto que el panel de `dialoguer` escribe en stderr antes del `Select`.
 const MENU_MARKER: &str = "== Tepochcalli ==";
 /// Texto del prompt V-05 y del panel de remove y de la despedida V-17.
-const CONFIRM_MARKER: &str = "¿Deseas ";
-/// V-14 (ficheros + hardware) y V-17 (`Salir`/`Ir al menú`).
-const MODE_MARKER: &str = "¿Como deseas correr el modelo embedder?";
-const SUMMARY_MARKER: &str = "¿Que deseas hacer?";
-const COMPLETE_MARKER: &str = "Desinstall completo";
-const FAREWELL_MARKER: &str = "Gracias por usar Tepochcalli";
+const CONFIRM_MARKER: &str = "Do you want to ";
+/// V-14 (ficheros + hardware) y V-17 (`Exit`/`Go to menu`).
+const MODE_MARKER: &str = "How do you want to run the embedder model?";
+const SUMMARY_MARKER: &str = "What do you want to do?";
+const COMPLETE_MARKER: &str = "Remove complete";
+const FAREWELL_MARKER: &str = "Thank you for using Tepochcalli";
+/// V-11: caja de texto del id de HuggingFace.
+const EMBEDDER_ID_MARKER: &str = "Enter the HuggingFace embedder model ID";
 
 /// Mata primero al wizard (PID anotado por el propio `sh -c`) y después a
 /// `script(1)`: un timeout no debe dejar un proceso esperando tecla huérfano.
@@ -188,8 +190,7 @@ fn e2e_install_tty_menu_consola_muestra_filas_y_razones_y_navega_con_flecha() {
         "el `Select` de dialoguer debe preguntar en consola: {output:?}"
     );
     assert!(
-        output.contains("no hay instalación aún")
-            && output.contains("Directorio listo para instalar"),
+        output.contains("nothing installed yet") && output.contains("Directory ready to install"),
         "las razones de V-05 y el aviso van en texto plano: {output:?}"
     );
     assert!(
@@ -212,9 +213,9 @@ fn e2e_install_tty_v01_bloque_comun_y_selector_marcado_sin_tecla() {
 
     for expected in [
         "────────────────────────────────────",
-        "↑/↓/Tab = mover · Enter = elegir · Esc = salir",
+        "↑/↓/Tab = move · Enter = select · Esc = exit",
         "📂 ",
-        "✅ Directorio listo para instalar",
+        "✅ Directory ready to install",
         "⭐ https://github.com/Fisherk2/tepochcalli-opencode",
         "✉️ dev@fisherk2.com",
         "> 🔵 Install",
@@ -236,11 +237,16 @@ fn e2e_install_tty_v01_bloque_comun_y_selector_marcado_sin_tecla() {
 }
 
 #[test]
-fn e2e_install_tty_menu_muestra_la_ruta_models_del_embedder_local() {
+fn e2e_install_tty_menu_shows_the_installed_embedder_model_and_device() {
     let vault = tempfile::tempdir().expect("vault fixture");
     let models = vault.path().join(".tepochcalli").join("models");
     std::fs::create_dir_all(&models).expect("fixture models/");
     std::fs::write(models.join("MiniLM@fixture"), "snapshot").expect("entrada del modelo");
+    std::fs::write(
+        vault.path().join(".tepochcalli/tepochcalli.toml"),
+        "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cpu\"\n",
+    )
+    .expect("config fixture");
 
     let mut pty = PtySession::spawn(vault.path(), 120, "", &[MENU_MARKER]);
     pty.wait_marker(0);
@@ -248,8 +254,8 @@ fn e2e_install_tty_menu_muestra_la_ruta_models_del_embedder_local() {
     let (status, output) = pty.finish();
 
     assert!(
-        output.contains("models/"),
-        "el header del menú PTY debe mostrar la ruta del modelo: {output:?}"
+        output.contains("embedder: BAAI/bge-m3 (cpu)"),
+        "el header del menú PTY debe mostrar el modelo y su device: {output:?}"
     );
     assert_eq!(status, Some(0), "elegir Exit debe cerrar limpio");
 }
@@ -362,7 +368,7 @@ fn e2e_install_tty_la_despedida_cierra_sin_esperar_una_tecla() {
         "V-17 no debe invitar a pulsar tecla: {output:?}"
     );
     assert!(
-        output.contains("> Salir") && output.contains("Ir al menú"),
+        output.contains("> Exit") && output.contains("Go to menu"),
         "V-17 ofrece las dos filas del grafo: {output:?}"
     );
     assert_eq!(status, Some(0), "la despedida debe cerrar limpio");
@@ -483,15 +489,15 @@ fn e2e_install_tty_no_de_v05_no_toca_el_vault() {
         "«No» no debe escribir ni borrar nada: {output:?}"
     );
     assert!(
-        output.contains("¿Deseas desinstalar Tepochcalli?"),
+        output.contains("Do you want to uninstall Tepochcalli?"),
         "el prompt nombra la acción: {output:?}"
     );
     assert!(
-        output.contains("⚠️ Realiza backup de tu vault en caso de corrupción de ficheros"),
+        output.contains("⚠️ Back up your vault in case of file corruption"),
         "el aviso de backup debe ser visible: {output:?}"
     );
     assert!(
-        output.contains("> Si") && output.contains("No"),
+        output.contains("> Yes") && output.contains("No"),
         "V-05 debe mostrar las filas Si/No marcadas, sin `[Y/n]`: {output:?}"
     );
     assert!(!output.contains("[Y/n]"), "sin confirm oculto: {output:?}");
@@ -507,4 +513,64 @@ fn e2e_install_tty_no_de_v05_no_toca_el_vault() {
         !output.contains(COMPLETE_MARKER),
         "«No» no debe despachar `remove`: {output:?}"
     );
+}
+
+/// Esc en la caja de texto de V-11 vuelve al menú principal (sin escribir ni
+/// descargar nada); desde el menú, Esc cierra con 0.
+#[test]
+fn e2e_install_tty_esc_en_v11_vuelve_al_menu() {
+    let vault = tempfile::tempdir().expect("vault fixture");
+    let before = snapshot(vault.path());
+
+    let mut pty = PtySession::spawn(
+        vault.path(),
+        120,
+        "",
+        &[MENU_MARKER, MODE_MARKER, EMBEDDER_ID_MARKER, MENU_MARKER],
+    );
+    pty.wait_marker(0); // menú principal
+    pty.send(b"\r"); // Install
+    pty.wait_marker(1); // V-14
+    pty.send(b"\r"); // CPU
+    pty.wait_marker(2); // V-11 input
+    pty.send(b"\x1b"); // Esc: volver al menú, sin probe ni escrituras
+    pty.wait_marker(3); // menú principal otra vez
+    pty.send(b"\x1b"); // Exit
+    let (status, output) = pty.finish();
+
+    assert_eq!(
+        status,
+        Some(0),
+        "Esc vuelve y luego sale limpio: {output:?}"
+    );
+    assert_eq!(snapshot(vault.path()), before, "sin escrituras: {output:?}");
+    assert!(
+        output.matches(MENU_MARKER).count() >= 2,
+        "V-11 Esc debe volver al menú: {output:?}"
+    );
+}
+
+/// Ctrl+C en la caja de texto de V-11 mantiene la cancelación global (41),
+/// sin crear ni borrar nada.
+#[test]
+fn e2e_install_tty_ctrl_c_en_v11_sale_41() {
+    let vault = tempfile::tempdir().expect("vault fixture");
+    let before = snapshot(vault.path());
+
+    let mut pty = PtySession::spawn(
+        vault.path(),
+        120,
+        "",
+        &[MENU_MARKER, MODE_MARKER, EMBEDDER_ID_MARKER],
+    );
+    pty.wait_marker(0);
+    pty.send(b"\r");
+    pty.wait_marker(1);
+    pty.send(b"\r");
+    pty.wait_marker(2);
+    pty.send(b"\x03"); // Ctrl+C
+    let (status, output) = pty.finish();
+
+    assert_eq!(status, Some(41), "Ctrl+C cancela con 41: {output:?}");
+    assert_eq!(snapshot(vault.path()), before, "sin escrituras: {output:?}");
 }
