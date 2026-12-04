@@ -9,7 +9,8 @@ y nunca descarga.
 modelos; ejecuta el CLI Python (`embed-check`), que es el único que habla con
 HuggingFace. La descarga usa `revision=<sha>` y una caché ESTABLE dentro de
 `<models>/.cache/<slug>@<sha>/`; después `SentenceTransformer.save(<stable>)`
-materializa el directorio estable y solo el staging del intento se borra. Si el
+materializa el directorio estable, se borra el staging del intento y, ya
+publicado el snapshot, la caché (que no se vuelve a usar). Si el
 estable ya está COMPLETO (`snapshot_defect` vacío) no se descarga nada; si quedó
 defectuoso por un corte, se descarta y se re-materializa (idempotencia honesta).
 
@@ -63,12 +64,27 @@ soportados tienen pesos de un solo fichero — añadirlo si se adopta uno con sh
 _HUB_SNAPSHOTS_DIR: Final = "snapshots"
 """Nivel del layout de caché hub de HuggingFace: `models--<slug>/snapshots/<sha>/`."""
 
-_HEAVY_FORMAT_GLOBS: Final = ("onnx/*", "openvino/*", "*.h5", "*.onnx", "*.msgpack")
+_HEAVY_FORMAT_GLOBS: Final = (
+    "onnx/*",
+    "openvino/*",
+    "openvino_model.*",
+    "*.h5",
+    "*.onnx",
+    "*.msgpack",
+)
 """Formatos alternativos que NO se descargan (globs en minúsculas): el tree del
-repo los excluye de `allow_patterns`.
+repo los excluye de `allow_patterns`. Son patrones de FORMATO, agnósticos al repo:
+lo descargado se deriva siempre del tree real del modelo elegido, nunca de una
+lista de ficheros ni de un tamaño fijo.
+
+`openvino_model.*` es la variante de OpenVINO en la RAÍZ del repo, que `openvino/*`
+no cubre: medido en un embedder del catálogo con ambos, `allow_patterns` bajaba
+1,905 GB cuando lo necesario eran 0,658 GB — la diferencia eran `openvino_model.bin`
+y `openvino_model.xml`, formatos que la librería no carga.
 
 Los pesos reales (`_WEIGHT_FILES`) no caen en ningún glob: `pytorch_model.bin`
-SÍ se prefetchea — antes un marcador de substring lo excluía por error.
+SÍ se prefetchea — antes un marcador de substring lo excluía por error, y un
+`*.bin` los tiraría también.
 
 shortcut: cubre onnx/openvino/tensorflow(`.h5`)/flax(`.msgpack`); añadir otro
 glob si aparece un formato pesado nuevo.
@@ -95,10 +111,19 @@ type ModelLoader = Callable[..., _LoadableModel]
 
 
 class _StderrTqdm(hub_tqdm):
-    """Barra de HF con salida forzada a stderr: stdout es el canal del protocolo."""
+    """Barra de HF en stderr, visible aunque stderr sea un pipe (no-TTY).
+
+    HF inyecta `disable=is_tqdm_disabled(log_level)`, que con el logger en WARNING
+    vale `None` (`huggingface_hub/utils/tqdm.py:342` del pin), y entonces `tqdm`
+    4.70.1 apaga la barra por no-TTY (`tqdm/std.py:979-980`). El wizard lee stderr
+    por un pipe: sin este `disable=False` explícito el usuario no ve la descarga.
+    `HF_HUB_DISABLE_PROGRESS_BARS`/`disable_progress_bars()` siguen mandando:
+    `hub_tqdm.__init__` los reaplica después (`utils/tqdm.py:242`).
+    """
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         kwargs["file"] = sys.stderr
+        kwargs["disable"] = False
         super().__init__(*args, **kwargs)  # type: ignore[no-untyped-call]  # HF tqdm sin anotar
 
 
@@ -297,7 +322,8 @@ def ensure_local_model(
     excluir los formatos pesados, mide los bytes pendientes con `dry_run=True` y
     descarga con `tqdm_class` a stderr (sin `%` si el total es desconocido).
     Luego guarda con `save()` en un staging temporal por intento y lo renombra al
-    path estable. Solo el staging se borra siempre.
+    path estable; publicado, se descarta la caché de descarga (best effort). El
+    staging se borra siempre.
     La cancelación y el rollback son del wizard Rust; este módulo no instala señales.
 
     `trust_remote_code` es el consentimiento explícito por corrida (wizard, tras
@@ -342,6 +368,10 @@ def ensure_local_model(
             if _is_complete(config):
                 return stable
             raise
+        # Publicado: la caché hub no se reutiliza (un snapshot completo no vuelve a
+        # descargar) y pesa más que el modelo. Un save() fallido no llega aquí y
+        # conserva la caché para el reintento; el borrado nunca falla la instalación.
+        shutil.rmtree(download_cache, ignore_errors=True)
         return stable
     finally:
         # `.cache/` es estable, pero HF borra sus blobs `.incomplete` en SU

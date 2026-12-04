@@ -317,10 +317,32 @@ def test_retry_uses_the_same_cache_dir_but_not_a_resumable_partial_blob(tmp_path
     expected_cache = config.models_dir / ".cache" / "org__custom-model@abc123"
     assert cache_paths == [expected_cache, expected_cache], "la caché es estable entre intentos"
     assert partial_seen_on_retry == [False], "el reintento NO reanuda el blob parcial"
-    assert expected_cache.is_dir(), "la caché no se borra en el finally"
+    assert not expected_cache.exists(), "publicado el snapshot, la caché ya no se reutiliza"
     assert (written / "config.json").is_file()
     assert not list(config.models_dir.rglob("*.incomplete")), "sin *.incomplete al completar"
     assert not list(config.models_dir.glob(".model-*")), "solo el staging es temporal"
+
+
+def test_hub_cache_is_dropped_only_after_the_snapshot_is_published(tmp_path: Path) -> None:
+    """La caché hub pesa más que el modelo: se borra al publicar, no antes.
+
+    Un `save()` fallido conserva la caché para el reintento (los blobs válidos no
+    se vuelven a bajar); publicado el snapshot estable, nadie la reutiliza.
+    """
+    config = _config(tmp_path)
+    cache = config.models_dir / ".cache" / "org__custom-model@abc123"
+
+    def _boom(_model: str, **_kwargs: str) -> _FakeModel:
+        raise RuntimeError("download failed")
+
+    with pytest.raises(RuntimeError, match="download failed"):
+        model_store.ensure_local_model(config, loader=_boom)
+
+    assert cache.is_dir(), "un fallo deja la caché intacta para el reintento"
+
+    model_store.ensure_local_model(config, loader=lambda _m, **_k: _FakeModel())
+
+    assert not cache.exists(), "publicado el snapshot, la caché de descarga se descarta"
 
 
 def test_default_loader_pins_the_revision_and_the_temp_cache(
@@ -523,6 +545,75 @@ def test_dry_run_denominator_and_patterns_exclude_the_heavy_formats(
     monkeypatch.setattr(model_store.hub_tqdm, "__init__", _spy)
     recorded["tqdm_class"](desc="x", total=1, disable=True)  # type: ignore[operator]
     assert seen["file"] is sys.stderr, "el progreso va a stderr, nunca a stdout"
+
+
+def test_stderr_tqdm_keeps_writing_when_stderr_is_not_a_tty(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """El wizard drena stderr por un pipe: la barra no puede auto-desactivarse.
+
+    HF pasa `disable=None` (`_create_progress_bar`, pin v1.33.0) y `tqdm` 4.70.1
+    apaga la barra cuando `file` no es una TTY (`tqdm/std.py:979-980`).
+    """
+    assert not sys.stderr.isatty(), "el escenario bajo prueba es stderr no-TTY"
+
+    bar = model_store._StderrTqdm(total=4, disable=None)  # lo que inyecta HF
+    # Se mira ANTES de `close()`: tqdm se auto-desactiva en `close()` (guard de
+    # doble cierre), así que después siempre valdría True y el test no probaría nada.
+    assert bar.disable is False, "el no-TTY no puede desactivar la barra"
+    bar.update(2)
+    bar.close()
+
+    err = capsys.readouterr().err
+    assert "50%" in err, "una actualización deja su línea de estado"
+    assert "\r" in err, "tqdm separa actualizaciones con \\r"
+    assert "\x1b" not in err, "sin ANSI: el drenaje no interpreta colores"
+
+
+@pytest.mark.parametrize(
+    ("tree", "expected"),
+    [
+        (
+            [
+                "config.json",
+                "model.safetensors",
+                "onnx/model.onnx",
+                "openvino/model.onnx",
+                "openvino_model.bin",
+                "openvino_model.xml",
+                "tokenizer.json",
+            ],
+            ["config.json", "model.safetensors", "tokenizer.json"],
+        ),
+        (
+            [
+                "1_Pooling/config.json",
+                "config.json",
+                "flax_model.msgpack",
+                "pytorch_model.bin",
+                "sentence_bert_config.json",
+                "tf_model.h5",
+            ],
+            [
+                "1_Pooling/config.json",
+                "config.json",
+                "pytorch_model.bin",
+                "sentence_bert_config.json",
+            ],
+        ),
+    ],
+)
+def test_allow_patterns_come_only_from_the_tree_and_the_format_globs(
+    tree: list[str], expected: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El filtro es de FORMATO: sin IDs ni tamaños, el mismo código sirve a todo repo.
+
+    Dos árboles distintos (uno con `openvino_model.*` en la RAÍZ, otro sin él): lo
+    descargado es exactamente `tree - globs`, y los pesos reales sobreviven.
+    """
+    monkeypatch.setattr(model_store, "hub_tree_paths", lambda _repo, _rev: list(tree))
+
+    assert model_store._download_allow_patterns(MODEL, REVISION) == expected
 
 
 def test_unknown_total_emits_status_text_without_a_percentage(
