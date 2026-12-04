@@ -39,21 +39,21 @@ fn swap_success_runs_six_steps_in_order_and_purges_old_model() {
             .unwrap_or_else(|| panic!("falta el paso «{needle}», títulos: {titles:?}"))
     };
     assert!(
-        pos("Estado actual") < pos("MENU"),
+        pos("Current embedder state") < pos("MENU"),
         "el estado actual precede al menú, títulos: {titles:?}"
     );
     assert!(
-        pos("MENU") < pos("re-index"),
+        pos("MENU") < pos("Re-index warning"),
         "la advertencia sigue al menú, títulos: {titles:?}"
     );
     assert!(
-        pos("re-index") < pos("Swap completo"),
+        pos("Re-index warning") < pos("Swap complete"),
         "el cierre sigue a la advertencia, títulos: {titles:?}"
     );
     // El estado actual muestra modelo, dims y tamaño; la advertencia nombra
     // el re-index completo y exige --confirm con tiempo estimado.
     // D8.1: el camino local corrió el gate, así que la cifra ES medida.
-    let success_body = &bodies(&ui)[pos("Swap completo")];
+    let success_body = &bodies(&ui)[pos("Swap complete")];
     assert!(
         success_body.contains("measured"),
         "el cierre del camino local declara las cifras como medidas: {success_body}"

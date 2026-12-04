@@ -96,7 +96,7 @@ fn external_api_swap_writes_key_once_and_never_in_panel() {
     // panel de cierre presenta dims/RSS como «declarado», nunca «medido».
     let success_index = titles(&ui)
         .iter()
-        .position(|title| title == "Swap completo")
+        .position(|title| title == "Swap complete")
         .expect("el externo también cierra con el panel de éxito");
     let success = &bodies(&ui)[success_index];
     assert!(

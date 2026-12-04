@@ -272,19 +272,16 @@ fn verify_rag_status(proc: &dyn CommandRunner, vault: &Path) -> Result<RagHealth
 /// adapters' documented prompt-failure invariant).
 fn confirm_secret_environment(ui: &dyn Ui, keys: &[String]) -> Result<(), WizardError> {
     ui.panel(
-        "Posibles secretos literales en opencode.json",
+        "Possible literal secrets in opencode.json",
         &format!(
-            "Estos valores del environment de {MANAGED_RAG} parecen secretos en claro \
-             y quedarían escritos sin cifrar en opencode.json:\n  {}",
+            "These environment values for {MANAGED_RAG} look like plaintext secrets \
+             and would be written unencrypted into opencode.json:\n  {}",
             keys.join(", ")
         ),
     );
     let choice = ui.select(
-        "¿Persistir opencode.json con esos valores?",
-        &[
-            "No: cancelar (recomendado)",
-            "Sí: persistir de todas formas",
-        ],
+        "Persist opencode.json with these values?",
+        &["No: cancel (recommended)", "Yes: persist anyway"],
         0,
     )?;
     if choice != 1 {

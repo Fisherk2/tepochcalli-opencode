@@ -119,7 +119,7 @@ pub(super) fn run_gate_cancellable(
         .to_string_lossy()
         .replace('\\', "/");
     ui.run_cancellable(
-        &format!("Descargando modelo en {models}/"),
+        &format!("Downloading model to {models}/"),
         cancel,
         &mut || {
             outcome = Some(run_gate_with_trust(
@@ -164,7 +164,7 @@ pub(super) fn gate_and_report(
     ui.panel(
         "Embedding OK",
         &format!(
-            "modelo {} · dims {} · RSS pico {}MB ({})",
+            "model {} · dims {} · RSS peak {}MB ({})",
             gate.model,
             gate.dims,
             measured_mb(gate.rss_peak_bytes),
@@ -215,7 +215,7 @@ fn consent_custom_code(
         return Ok(false);
     }
     let files = if probe.py_files.is_empty() {
-        "(sin ficheros .py declarados)".to_string()
+        "(no .py files declared)".to_string()
     } else {
         probe
             .py_files
@@ -225,29 +225,30 @@ fn consent_custom_code(
             .join("\n")
     };
     let warning = format!(
-        "repo {} @ {} declara código personalizado (custom_code / auto_map):\n{}\n\
-         Ese código de terceros se ejecutaría DENTRO del venv del vault y podría leer \
-         00-resources/ (tu material), .tepochcalli/db/ (el índice) y \
-         .tepochcalli/tepochcalli.toml (la config con la API key en claro). \
-         Denegar es la opción por defecto.",
+        "repo {} @ {} declares custom code (custom_code / auto_map):\n{}\n\
+         That third-party code would run INSIDE the vault's venv and could read \
+         00-resources/ (your material), .tepochcalli/db/ (the index) and \
+         .tepochcalli/tepochcalli.toml (the config with the API key in plaintext). \
+         Denying is the default option.",
         probe.repo, probe.revision, files
     );
-    ui.panel("Código personalizado del modelo", &warning);
+    ui.panel("Custom model code", &warning);
 
     if non_interactive {
         // Sin TTY no hay a quién advertir: la denegación es absoluta. Una
         // constancia previa NO autoriza una descarga nueva aquí; solo permite
         // al runtime cargar un snapshot ya materializado (lo resuelve el flow).
         ui.panel(
-            "Modelo rechazado en --non-interactive",
-            "Sin TTY no hay confirmación posible: no se descarga ni se escribe nada. \
-             Re-ejecuta interactivamente y, si procede, usa `tepochcalli config embedder`.",
+            "Model rejected in --non-interactive",
+            "Without a TTY there is no possible confirmation: nothing is downloaded \
+             or written. Re-run interactively and, if appropriate, use \
+             `tepochcalli config embedder`.",
         );
         stash_gate_cause(Some(GateCause {
             error: WizardError::ModelInvalid,
             error_code: None,
             detail: Some(format!(
-                "{} @ {} exige trust_remote_code; re-entrada: `tepochcalli config embedder`",
+                "{} @ {} requires trust_remote_code; re-enter with: `tepochcalli config embedder`",
                 probe.repo, probe.revision
             )),
         }));
@@ -255,8 +256,8 @@ fn consent_custom_code(
     }
 
     let choice = ui.select(
-        "¿Confiar en este código de terceros y continuar?",
-        &["No (recomendado)", "Sí, ejecutar el código y continuar"],
+        "Trust this third-party code and continue?",
+        &["No (recommended)", "Yes, run the code and continue"],
         0,
     )?;
     match choice {

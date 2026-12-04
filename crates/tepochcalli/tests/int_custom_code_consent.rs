@@ -197,7 +197,7 @@ fn interactive_denial_writes_nothing_and_never_spawns_the_gate() {
                 prompt,
                 options,
                 default,
-            } if prompt.contains("código de terceros") => Some((options, default)),
+            } if prompt.contains("third-party code") => Some((options, default)),
             _ => None,
         })
         .expect("se preguntó por el código de terceros");
@@ -272,7 +272,7 @@ fn probe_without_custom_code_proceeds_without_prompt_or_constancia() {
     assert_eq!(proc.probe_calls().len(), 1, "el probe corre igual");
     assert!(!ui.events().into_iter().any(|event| matches!(
         event,
-        UiEvent::Select { ref prompt, .. } if prompt.contains("código de terceros")
+        UiEvent::Select { ref prompt, .. } if prompt.contains("third-party code")
     )));
     let body = std::fs::read_to_string(config_path(vault.path())).expect("config escrita");
     assert!(!body.contains("trust_remote_code"), "sin concesión: {body}");

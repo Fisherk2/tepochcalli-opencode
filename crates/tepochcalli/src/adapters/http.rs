@@ -324,12 +324,12 @@ mod tests {
         assert_eq!(
             UreqHttpClient::new().transport_allowed("http://mirror-public.test/x"),
             Err(WizardError::NetDownload),
-            "http no-loopback sin autorización"
+            "http non-loopback without authorization"
         );
         assert_eq!(
             UreqHttpClient::with_https_only(false).transport_allowed("http://mirror-public.test/x"),
             Ok(()),
-            "con mirror autorizado el transporte http vale"
+            "with an authorized mirror the http transport is allowed"
         );
     }
 
