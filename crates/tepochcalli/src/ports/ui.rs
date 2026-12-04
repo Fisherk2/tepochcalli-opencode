@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::domain::{CancelToken, MenuAction, MenuSpec, WizardError};
 
@@ -151,6 +151,34 @@ pub fn emit_milestone(label: &str, elapsed: Duration) {
         Some(live) => live.milestone(label, elapsed),
         None => eprintln!("{}", milestone_line(label, elapsed)),
     }
+}
+
+/// Publica una línea de avance de un trabajo en proceso (lotes de borrado):
+/// mensaje vivo de la barra con salida viva, texto plano sin TTY.
+pub fn emit_progress(line: &str) {
+    match current_live_output() {
+        Some(live) => live.progress(line),
+        None => eprintln!("{line}"),
+    }
+}
+
+/// Corre un sub-hito de trabajo EN PROCESO (sin hijo que observar): la barra
+/// muestra `label` mientras corre y, si termina bien, se cierra con
+/// `✔ label (Ns)` y avanza un hito. Un fallo o cancelación no lo da por hecho.
+pub fn run_stage<T>(
+    progress: &Progress,
+    label: &str,
+    work: impl FnOnce() -> Result<T, WizardError>,
+) -> Result<T, WizardError> {
+    progress.set_stage(Some(label));
+    let started = Instant::now();
+    let outcome = work();
+    progress.set_stage(None);
+    if outcome.is_ok() {
+        emit_milestone(label, started.elapsed());
+        progress.advance();
+    }
+    outcome
 }
 
 /// Normaliza una línea de stderr: quita ANSI, ignora vacías y trunca a

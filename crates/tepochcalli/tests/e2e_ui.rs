@@ -246,30 +246,49 @@ impl Ui for StagesUi {
     }
 }
 
-/// Update declara UN hito y lo marca al terminar la materialización.
+/// Payload de los 5 scopes gestionados, cada uno en su forma real.
+fn five_scope_payload() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("payload fixture");
+    for (rel, body) in [
+        (".opencode/agents/a.md", "a\n"),
+        (".tepochcalli/pyproject.toml", "version = \"0.1.0\"\n"),
+        (".gitignore", "*.bak\n"),
+        ("opencode.json", "{}\n"),
+        ("AGENTS.md", "# a\n"),
+    ] {
+        let path = dir.path().join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("payload dirs");
+        std::fs::write(path, body).expect("payload file");
+    }
+    dir
+}
+
+/// Update declara el staging, la validación, un hito por scope publicado y el
+/// cierre: 8 sub-hitos, todos marcados al terminar.
 #[test]
-fn update_progress_declara_un_hito_y_llena_la_barra() {
+fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
     let vault = tempfile::tempdir().expect("vault fixture");
-    let payload = tempfile::tempdir().expect("payload fixture");
+    let payload = five_scope_payload();
     let ui = StagesUi::default();
 
     let report = tepochcalli::run_update(&FakePayload::new(payload.path()), &ui, vault.path());
 
-    assert!(
-        report.is_ok(),
-        "update sin ficheros debe terminar: {report:?}"
-    );
+    assert!(report.is_ok(), "update debe terminar: {report:?}");
     assert_eq!(
         ui.specs.borrow().len(),
         1,
         "update debe declarar una sola pantalla de progreso"
     );
-    assert_eq!(ui.specs.borrow()[0].steps, 1, "un hito para H7");
-    assert_eq!(ui.done.borrow()[0], 1, "el hito se marca al terminar");
+    assert_eq!(
+        ui.specs.borrow()[0].steps,
+        8,
+        "staging + validación + 5 scopes + Done"
+    );
+    assert_eq!(ui.done.borrow()[0], 8, "todos los sub-hitos se marcan");
 }
 
-/// Con un solo scope presente, desinstall declara backup + ese scope (2),
-/// nunca los tres scopes del contrato (no anuncia lo que no existe).
+/// Con un solo scope presente, remove declara ese scope + el cierre del
+/// staging (2), nunca los tres scopes del contrato (no anuncia lo que no existe).
 #[test]
 fn uninstall_progress_declara_backup_y_solo_los_scopes_presentes() {
     let vault = tempfile::tempdir().expect("vault fixture");

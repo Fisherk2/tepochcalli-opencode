@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::domain::{CancelToken, WizardError};
 
@@ -19,6 +20,23 @@ use super::maintenance::{map_fs, Removal};
 
 /// Techo de workers por fase (decisión T19; sin dependencias).
 const WORKERS: usize = 8;
+
+/// Tope de rutas por lote: el llamador ve avance real entre lotes sin que el
+/// coste de lanzar workers por lote pese.
+const BATCH: usize = 512;
+
+/// Cadencia máxima de los informes de avance (≈4 por segundo).
+const REPORT_EVERY: Duration = Duration::from_millis(250);
+
+/// Avance del borrado: entradas desvinculadas y total conocido del scope
+/// (`files + dirs + raíz`, calculado en el recorrido previo).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemovalProgress {
+    /// Entradas desvinculadas hasta este informe.
+    pub done: u64,
+    /// Total que este scope tenía al empezar; `0` solo si aún no se contó.
+    pub total: u64,
+}
 
 #[derive(Clone, Copy)]
 enum Op {
@@ -33,6 +51,17 @@ pub fn remove_scope(
     vault: &Path,
     scope: &Path,
     cancel: &CancelToken,
+) -> Result<Removal, WizardError> {
+    remove_scope_with_progress(vault, scope, cancel, &mut |_| {})
+}
+
+/// Igual que [`remove_scope`] y, además, informa del avance por lotes REALES
+/// (entradas desvinculadas y total del scope) como mucho ~4 veces/s.
+pub fn remove_scope_with_progress(
+    vault: &Path,
+    scope: &Path,
+    cancel: &CancelToken,
+    on_progress: &mut dyn FnMut(&RemovalProgress),
 ) -> Result<Removal, WizardError> {
     let kind = match std::fs::symlink_metadata(scope) {
         Ok(metadata) => metadata.file_type(),
@@ -52,8 +81,17 @@ pub fn remove_scope(
     collect(&root, &vault_root, 0, cancel, &mut files, &mut dirs)?;
     files.sort();
     dirs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let total_entries = (files.len() + dirs.len() + 1) as u64;
 
-    let mut total = accumulate(Removal::default(), run_batch(&files, Op::File, cancel)?);
+    let mut reporter = Reporter {
+        on_progress,
+        last: None,
+    };
+    let mut total = Removal::default();
+    for batch in files.chunks(BATCH) {
+        total = accumulate(total, run_batch(batch, Op::File, cancel)?);
+        reporter.report(total.entries_removed, total_entries);
+    }
     let mut start = 0;
     while start < dirs.len() {
         let depth = dirs[start].0;
@@ -67,7 +105,10 @@ pub fn remove_scope(
             .iter()
             .map(|(_, path)| path.clone())
             .collect();
-        total = accumulate(total, run_batch(&level, Op::Dir, cancel)?);
+        for batch in level.chunks(BATCH) {
+            total = accumulate(total, run_batch(batch, Op::Dir, cancel)?);
+            reporter.report(total.entries_removed, total_entries);
+        }
         start = end;
     }
     match std::fs::remove_dir(&root) {
@@ -75,7 +116,61 @@ pub fn remove_scope(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
         Err(err) => return Err(map_fs(err)),
     }
+    reporter.finish(total.entries_removed, total_entries);
     Ok(total)
+}
+
+/// `Deleting .tepochcalli/ (12,340/45,001 entries · 27%)`: entradas reales y,
+/// con total conocido del recorrido previo, porcentaje real. Sin total, solo
+/// el conteo — nunca un porcentaje inventado.
+#[must_use]
+pub fn deleting_line(label: &str, advance: &RemovalProgress) -> String {
+    let done = thousands(advance.done);
+    if advance.total == 0 {
+        return format!("{label} ({done} entries)");
+    }
+    let percent = (u128::from(advance.done) * 100 / u128::from(advance.total)) as u64;
+    format!(
+        "{label} ({done}/{} entries · {percent}%)",
+        thousands(advance.total)
+    )
+}
+
+/// `12340` → `12,340`.
+fn thousands(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Informes de avance acotados en frecuencia; el último siempre se emite.
+struct Reporter<'a> {
+    on_progress: &'a mut dyn FnMut(&RemovalProgress),
+    last: Option<Instant>,
+}
+
+impl Reporter<'_> {
+    fn report(&mut self, done: u64, total: u64) {
+        let due = self.last.is_none_or(|at| at.elapsed() >= REPORT_EVERY);
+        if due {
+            self.emit(done, total);
+        }
+    }
+
+    fn finish(&mut self, done: u64, total: u64) {
+        self.emit(done, total);
+    }
+
+    fn emit(&mut self, done: u64, total: u64) {
+        self.last = Some(Instant::now());
+        (self.on_progress)(&RemovalProgress { done, total });
+    }
 }
 
 /// Recorrido previo (un solo hilo): clasifica rutas Canónicas y comprueba la
@@ -188,5 +283,87 @@ fn accumulate(total: Removal, batch: Removal) -> Removal {
     Removal {
         entries_removed: total.entries_removed + batch.entries_removed,
         workers_used: total.workers_used.max(batch.workers_used),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn el_borrado_reporta_lotes_reales_y_cierra_en_el_total() {
+        let vault = tempfile::tempdir().expect("vault");
+        let scope = vault.path().join("scope");
+        std::fs::create_dir_all(scope.join("sub")).expect("dirs");
+        for index in 0..600 {
+            std::fs::write(scope.join(format!("f{index}")), b"x").expect("file");
+        }
+        let cancel = CancelToken::new();
+        let mut reports: Vec<RemovalProgress> = Vec::new();
+        let removal = remove_scope_with_progress(vault.path(), &scope, &cancel, &mut |advance| {
+            reports.push(*advance);
+        })
+        .expect("remove");
+
+        assert!(!scope.exists(), "el scope desaparece");
+        let total = removal.entries_removed;
+        assert!(total >= 602, "600 ficheros + sub/ + raíz: {total}");
+        let first = reports.first().copied().expect("hay informes");
+        assert_eq!(
+            first.total, total,
+            "el total se conoce desde el primer informe"
+        );
+        assert!(
+            first.done > 0 && first.done < total,
+            "el primer informe es un lote real, no el final: {first:?}"
+        );
+        assert_eq!(
+            reports.last().map(|advance| advance.done),
+            Some(total),
+            "el último informe cierra en el total: {reports:?}"
+        );
+        assert!(
+            reports.windows(2).all(|pair| pair[0].done <= pair[1].done),
+            "los conteos nunca retroceden: {reports:?}"
+        );
+    }
+
+    #[test]
+    fn la_linea_de_avance_lleva_conteos_reales_y_porcentaje_solo_con_total() {
+        let with_total = deleting_line(
+            "Deleting .tepochcalli/",
+            &RemovalProgress {
+                done: 12_340,
+                total: 45_001,
+            },
+        );
+        assert_eq!(
+            with_total,
+            "Deleting .tepochcalli/ (12,340/45,001 entries · 27%)"
+        );
+        let without_total = deleting_line("Deleting x/", &RemovalProgress { done: 7, total: 0 });
+        assert_eq!(without_total, "Deleting x/ (7 entries)");
+        assert!(
+            !without_total.contains('%'),
+            "sin total no se inventa porcentaje: {without_total}"
+        );
+    }
+
+    #[test]
+    fn un_scope_ausente_es_noop_sin_informes() {
+        let vault = tempfile::tempdir().expect("vault");
+        let cancel = CancelToken::new();
+        let mut reports = 0usize;
+        let removal = remove_scope_with_progress(
+            vault.path(),
+            &vault.path().join("nada"),
+            &cancel,
+            &mut |_| {
+                reports += 1;
+            },
+        )
+        .expect("un scope ausente no es un error");
+        assert_eq!(removal.entries_removed, 0);
+        assert_eq!(reports, 0, "sin trabajo no se informa avance");
     }
 }

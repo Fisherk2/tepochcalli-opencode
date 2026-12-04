@@ -11,9 +11,12 @@
 //! first, and is idempotent.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::domain::{CancelToken, Provider, WizardError};
-use crate::ports::{advance_active_stage, CommandRunner, ProgressSpec, Ui};
+use crate::ports::{
+    emit_milestone, emit_progress, run_stage, CommandRunner, Progress, ProgressSpec, Ui,
+};
 
 use super::embedder_gate::run_gate;
 use super::embedder_menu::config_path;
@@ -22,7 +25,7 @@ use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 use super::phase7::{index_meta_path, write_index_meta};
 use super::phase8::OPENCODE_JSON;
 #[cfg(unix)]
-use super::removal::remove_scope;
+use super::removal::{deleting_line, remove_scope_with_progress, RemovalProgress};
 use super::staging;
 use super::text::{
     config_value, json_string, json_u32, or_fallback, provider_is_none, provider_of,
@@ -236,8 +239,15 @@ pub fn run_uninstall_with_cancel(
         eta: None,
     };
     let mut outcome: Option<Result<UninstallReport, WizardError>> = None;
-    ui.run_stages(&spec, &cancel, &mut |_| {
-        uninstall_stages(ui, vault, present.clone(), cancel.clone(), &mut outcome);
+    ui.run_stages(&spec, &cancel, &mut |progress| {
+        uninstall_stages(
+            ui,
+            vault,
+            present.clone(),
+            cancel.clone(),
+            progress,
+            &mut outcome,
+        );
     });
     match outcome {
         Some(result) => result,
@@ -246,29 +256,33 @@ pub fn run_uninstall_with_cancel(
 }
 
 /// Pantalla de cancelación de H8 con la barra exterior ya activa (contrato
-/// `run_cancellable` intacto): los hitos los marca `uninstall_inner`.
+/// `run_cancellable` intacto): cada scope borrado cierra su sub-hito.
 fn uninstall_stages(
     ui: &dyn Ui,
     vault: &Path,
     present: Vec<(&str, PathBuf)>,
     cancel: CancelToken,
+    progress: &Progress,
     slot: &mut Option<Result<UninstallReport, WizardError>>,
 ) {
     let mut outcome: Option<Result<UninstallReport, WizardError>> = None;
     ui.run_cancellable("Removing (H8)", &cancel, &mut || {
-        outcome = Some(uninstall_inner(ui, vault, &present, &cancel));
+        outcome = Some(uninstall_inner(ui, vault, &present, &cancel, progress));
     });
     *slot = outcome;
 }
 
 /// H8 under the cancel token: rename each present scope into the staging dir,
-/// then delete the staging. A failed rename restores what was already moved so
-/// the destination stays whole; a cancel leaves the staging for the next run.
+/// then delete each staged scope (by real batches, one named milestone per
+/// scope) and finally the staging root. A failed rename restores what was
+/// already moved so the destination stays whole; a cancel leaves the remaining
+/// staging for the next run (ADR-022).
 fn uninstall_inner(
     ui: &dyn Ui,
     vault: &Path,
     present: &[(&str, PathBuf)],
     cancel: &CancelToken,
+    progress: &Progress,
 ) -> Result<UninstallReport, WizardError> {
     if cancel.is_cancelled() {
         return Err(WizardError::UserAborted);
@@ -297,10 +311,10 @@ fn uninstall_inner(
             return Err(err);
         }
         moved.push((path.clone(), staged));
-        advance_active_stage(); // one milestone per present scope
     }
-    // The staging now holds every managed scope: delete it as a whole.
-    let removal = match discard_staging(vault, &staging, cancel) {
+    // The staging now holds every managed scope: delete them one by one so the
+    // bar names the scope and reports real entries as they disappear.
+    let removal = match discard_staging(vault, &staging, present, cancel, progress) {
         Ok(removal) => removal,
         Err(err) => {
             ui.panel(
@@ -313,7 +327,6 @@ fn uninstall_inner(
             return Err(err);
         }
     };
-    advance_active_stage();
     ui.panel(
         "Remove complete",
         &format!(
@@ -329,21 +342,80 @@ fn uninstall_inner(
     })
 }
 
-/// Delete the staging tree bottom-up (parallel on Unix). Cancelling keeps the
-/// remaining staging for the next run, as ADR-022 requires.
+/// Delete each staged scope with `✔ Removed <scope> (Ns)` and real batch
+/// progress, then the (now empty) staging root. Cancelling keeps whatever is
+/// left of the staging for the next run, as ADR-022 requires.
 fn discard_staging(
     vault: &Path,
     staging: &Path,
+    present: &[(&str, PathBuf)],
     cancel: &CancelToken,
+    progress: &Progress,
 ) -> Result<Removal, WizardError> {
+    let mut total = Removal::default();
+    for (scope, _) in present {
+        let staged = staging.join(scope);
+        let kind = match std::fs::symlink_metadata(&staged) {
+            Ok(meta) => meta.file_type(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(map_fs(err)),
+        };
+        // Mismo nombre en el avance y en el cierre: `Deleting .tepochcalli/` →
+        // `✔ Removed .tepochcalli/`.
+        let label = if kind.is_dir() {
+            format!("{scope}/")
+        } else {
+            (*scope).to_string()
+        };
+        let started = Instant::now();
+        let removal = delete_staged_scope(vault, &staged, kind.is_dir(), cancel, &label)?;
+        emit_milestone(&format!("Removed {label}"), started.elapsed());
+        progress.advance();
+        total.entries_removed += removal.entries_removed;
+        total.workers_used = total.workers_used.max(removal.workers_used);
+    }
+    // La raíz del staging también es una entrada desvinculada: el contador
+    // determinista de H8 sigue contando TODO lo que desaparece.
+    let staging_present = staging.exists();
+    run_stage(progress, "Cleaning staging", || staging::close(staging))?;
+    if staging_present {
+        total.entries_removed += 1;
+    }
+    Ok(total)
+}
+
+/// Delete one staged scope: a directory goes through the batched,
+/// progress-reporting helper; a plain file is one entry.
+fn delete_staged_scope(
+    vault: &Path,
+    staged: &Path,
+    is_dir: bool,
+    cancel: &CancelToken,
+    label: &str,
+) -> Result<Removal, WizardError> {
+    if !is_dir {
+        return match std::fs::remove_file(staged) {
+            Ok(()) => Ok(Removal {
+                entries_removed: 1,
+                workers_used: 0,
+            }),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Removal::default()),
+            Err(err) => Err(map_fs(err)),
+        };
+    }
     #[cfg(unix)]
     {
-        remove_scope(vault, staging, cancel)
+        let deleting = format!("Deleting {label}");
+        remove_scope_with_progress(vault, staged, cancel, &mut |advance: &RemovalProgress| {
+            emit_progress(&deleting_line(&deleting, advance));
+        })
     }
     #[cfg(windows)]
     {
+        // Windows: el helper paralelo es Unix-only; se respeta el mismo
+        // contrato de cancelación y el staging queda para la corrida siguiente.
         let _ = cancel;
-        std::fs::remove_dir_all(staging)
+        std::fs::remove_dir_all(staged)
             .map_err(map_fs)
             .map(|()| Removal::default())
     }

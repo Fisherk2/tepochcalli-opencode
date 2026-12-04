@@ -136,14 +136,52 @@ pub fn publish(
         .map_err(|_| WizardError::PermissionDenied)?;
     let mut files = Vec::new();
     collect_files(staging, staging, &mut files)?;
+    publish_files(files, &root, mode, cancel)
+}
+
+/// Publish ONE top-level `scope` of the staged tree (a staged dir or file).
+/// The update names each published scope, so the whole-tree [`publish`] stays
+/// untouched for the callers that do not need that granularity.
+pub fn publish_scope(
+    staging: &Path,
+    vault: &Path,
+    scope: &str,
+    mode: PublishMode,
+    cancel: Option<&CancelToken>,
+) -> Result<PublishReport, WizardError> {
+    let root = vault
+        .canonicalize()
+        .map_err(|_| WizardError::PermissionDenied)?;
+    let base = staging.join(scope);
+    let mut files = Vec::new();
+    match fs::symlink_metadata(&base) {
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return Ok(PublishReport::default());
+        }
+        Err(_) => return Err(WizardError::PayloadCorrupt),
+        Ok(meta) if meta.file_type().is_symlink() => return Err(WizardError::PayloadCorrupt),
+        Ok(meta) if meta.is_dir() => collect_files(&base, staging, &mut files)?,
+        Ok(_) => files.push((base, PathBuf::from(scope))),
+    }
+    publish_files(files, &root, mode, cancel)
+}
+
+/// The single publication loop: sorted targets, symlink-checked ancestors,
+/// identical bytes left untouched on `Replace`.
+fn publish_files(
+    mut files: Vec<(PathBuf, PathBuf)>,
+    root: &Path,
+    mode: PublishMode,
+    cancel: Option<&CancelToken>,
+) -> Result<PublishReport, WizardError> {
     files.sort();
     let mut report = PublishReport::default();
     for (source, rel) in files {
         if cancel.is_some_and(CancelToken::is_cancelled) {
             return Err(WizardError::UserAborted);
         }
-        let target = join_checked(&root, &rel)?;
-        reject_symlink_ancestors(&root, &rel)?;
+        let target = join_checked(root, &rel)?;
+        reject_symlink_ancestors(root, &rel)?;
         if target.exists() {
             match mode {
                 PublishMode::Merge => {
