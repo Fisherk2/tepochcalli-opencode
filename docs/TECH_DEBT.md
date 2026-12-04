@@ -124,6 +124,7 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-78 | `parsers.py:225` (`model = "" if config is None else model_id(config)`) es la única rama que puede estampar `model: ""`, y ningún test fija su semántica aguas abajo: el read path compara contra `model_id(config)` no vacío y leería esas filas como `E_MODEL_MISMATCH`. Su único caller de producción (`app.py:295`) pasa config siempre | S | Eliminar la rama (exigir config) o cubrirla con un test que declare la semántica esperada |
 | TD-79 | Tres mappers `io::Error → WizardError` con defaults que discrepan: `payload.rs` (else→30), `maintenance.rs` (else→31) y `swap::map_fs_err`, que descarta el kind entero. Unificarlos con `From<std::io::Error>` **cambia códigos 30↔31** | M | Decidir el mapeo canónico, unificarlo y pinear el código por caso |
 | TD-80 | Flake en los dos tests `#[cfg(test)]` de `TEPOCHCALLI_PAYLOAD_DIR`: comparten la env var y `EnvGuard` restaura el valor del vecino, así que uno puede observar el `remove_var` del otro (~1 de 40 corridas) | S | Serializar ambos tests con un `Mutex` de módulo |
+| TD-82 | `specs/spec-installer-wizard.md` en 563 líneas supera el umbral de 500 de `docs/CODE_STYLE.md` (ya venía de 531; la enmienda 2026-12-04 sumó el staging, el idioma y el tamaño de descarga) | S | Dividir el histórico de enmiendas a `specs/spec-installer-wizard-enmiendas.md` y dejar el contrato vigente bajo 500 |
 
 ## Deuda no aceptada (evitada por diseño)
 
