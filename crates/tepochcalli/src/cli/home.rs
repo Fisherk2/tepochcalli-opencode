@@ -247,7 +247,20 @@ pub(crate) fn run_home_cmd(
                         result = Some(dispatch(target, args.clone(), stdout, stderr));
                     }
                     VStep::Summary => {
-                        let screen = summary_screen(action, &view);
+                        // El subcomando ya emitió su panel de fallo y compensó:
+                        // pintar V-17 con «completed successfully» sería mentir.
+                        let succeeded = result == Some(0);
+                        if !succeeded {
+                            // V-18 compensó (41): vuelve al menú principal
+                            // según el estado ya materializado en el vault.
+                            if result == Some(WizardError::UserAborted.exit_code()) {
+                                prompt_guard = Some(SigintGuard::new(&prompt));
+                                continue 'menu;
+                            }
+                            write_farewell(action, stdout);
+                            break 'menu result.unwrap_or(WizardError::Internal.exit_code());
+                        }
+                        let screen = summary_screen(action, &view, succeeded);
                         ui.panel(&screen.title, &screen.render());
                         match ui.select("What do you want to do?", &["Exit", "Go to menu"], 0) {
                             Ok(1) => {
@@ -255,14 +268,8 @@ pub(crate) fn run_home_cmd(
                                 continue 'menu;
                             }
                             Ok(_) | Err(_) => {
-                                // V-18 compensó (41): vuelve al menú principal
-                                // según el estado ya materializado en el vault.
-                                if result == Some(WizardError::UserAborted.exit_code()) {
-                                    prompt_guard = Some(SigintGuard::new(&prompt));
-                                    continue 'menu;
-                                }
                                 write_farewell(action, stdout);
-                                break 'menu result.unwrap_or(0);
+                                break 'menu 0;
                             }
                         }
                     }

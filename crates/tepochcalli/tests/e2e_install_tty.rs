@@ -260,9 +260,10 @@ fn e2e_install_tty_menu_shows_the_installed_embedder_model_and_device() {
     assert_eq!(status, Some(0), "elegir Exit debe cerrar limpio");
 }
 
-/// B2 (H11): un fallo de `install` bajo TTY debe cerrar sin esperar una tecla.
-/// Se elige `Install` (primera fila), se acepta V-05 con `y` y NO se envía más
-/// entrada: cualquier espera de cierre haría fallar el timeout de `finish()`.
+/// B2 (H11): un fallo de `install` bajo TTY debe cerrar sin esperar una tecla
+/// y sin pintar el resumen de éxito. Se elige `Install` (primera fila), se
+/// acepta V-05 con `y` y NO se envía más entrada: cualquier espera de cierre
+/// haría fallar el timeout de `finish()`.
 #[test]
 fn e2e_install_tty_un_fallo_cierra_sin_esperar_una_tecla() {
     let vault = tempfile::tempdir().expect("vault fixture");
@@ -281,13 +282,7 @@ fn e2e_install_tty_un_fallo_cierra_sin_esperar_una_tecla() {
         vault.path(),
         80,
         &extra,
-        &[
-            MENU_MARKER,
-            MODE_MARKER,
-            CONFIRM_MARKER,
-            SUMMARY_MARKER,
-            FAREWELL_MARKER,
-        ],
+        &[MENU_MARKER, MODE_MARKER, CONFIRM_MARKER, FAREWELL_MARKER],
     );
     pty.wait_marker(0);
     pty.send(b"\r"); // menú: Install.
@@ -296,9 +291,7 @@ fn e2e_install_tty_un_fallo_cierra_sin_esperar_una_tecla() {
     pty.send(b"org/embed\r\r"); // V-11: ID de HF + «Aceptar».
     pty.wait_marker(2); // V-05.
     pty.send(b"\r"); // Sí en V-05: fila 0 marcada desde el primer render.
-    pty.wait_marker(3); // V-17 ofrece Salir / Ir al menú.
-    pty.send(b"\r"); // Salir: no hay tecla de cierre después.
-    pty.wait_marker(4);
+    pty.wait_marker(3); // Despedida: el resumen de éxito NO se pinta.
     let start = Instant::now();
     let (status, output) = pty.finish();
 
@@ -309,7 +302,16 @@ fn e2e_install_tty_un_fallo_cierra_sin_esperar_una_tecla() {
     );
     assert!(
         output.contains(FAREWELL_MARKER),
-        "el resumen debe quedar en scrollback: {output}"
+        "la despedida debe quedar en scrollback: {output}"
+    );
+    // Regresión: tras un fallo no hay pantalla de éxito ni selector de salida.
+    assert!(
+        !output.contains("completed the Install successfully"),
+        "el resumen no puede afirmar un éxito tras el fallo: {output}"
+    );
+    assert!(
+        !output.contains("The following files/directories were modified:"),
+        "el resumen de V-17 no se pinta cuando la operación falló: {output}"
     );
     eprintln!("T5 B2: terminó tras {:?} sin otra tecla", start.elapsed());
 }

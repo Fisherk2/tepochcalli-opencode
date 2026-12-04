@@ -287,14 +287,21 @@ pub fn rollback_screen(view: &HomeView, restored: &[String]) -> Screen {
 }
 
 /// V-17: resumen final con `-> Salir` / `Ir al menú` (sin espera de tecla).
+/// `succeeded` es el resultado REAL de la operación: el resumen nunca afirma
+/// un éxito que no ocurrió (tras una compensación el panel de fallo ya se
+/// emitió y esta pantalla no se pinta).
 #[must_use]
-pub fn summary_screen(action: MenuAction, view: &HomeView) -> Screen {
+pub fn summary_screen(action: MenuAction, view: &HomeView, succeeded: bool) -> Screen {
     let (_, scopes) = action.summary_scopes();
     let mut body = files_block(scopes, "The following files/directories were modified:");
-    body.push_str(&format!(
-        "\n🎉 You completed the {:?} successfully 🎉\n\nThank you for using Tepochcalli\n",
-        action
-    ));
+    if succeeded {
+        body.push_str(&format!(
+            "\n🎉 You completed the {:?} successfully 🎉\n\nThank you for using Tepochcalli\n",
+            action
+        ));
+    } else {
+        body.push_str("\n⚠️ The operation did not complete: see the failure panel above.\n");
+    }
     base(view, "Summary", None, KEYS_MENU, Decoration::Summary, body)
 }
 
@@ -514,5 +521,27 @@ mod tests {
         }
         assert!(!body.contains("%"), "sin barra ni porcentaje: {body}");
         assert!(!body.contains("ETA"), "sin ETA antes de confirmar: {body}");
+    }
+
+    /// V-17 recibe el resultado: sin éxito no hay frase de logro.
+    #[test]
+    fn summary_screen_never_claims_a_success_it_was_not_given() {
+        let dir = tempfile::tempdir().expect("vault fixture");
+        let view = HomeView {
+            spec: crate::domain::menu_spec(crate::domain::InstalledState::NotInstalled),
+            wizard: "0.1.0-beta.7".to_string(),
+            installed: None,
+            embedder: crate::application::EmbedderPresence::None,
+            embedder_detail: "not configured".to_string(),
+            vault: dir.path().to_string_lossy().into_owned(),
+        };
+        let done = summary_screen(MenuAction::Install, &view, true).render();
+        assert!(
+            done.contains("completed the Install successfully"),
+            "{done}"
+        );
+        let failed = summary_screen(MenuAction::Install, &view, false).render();
+        assert!(!failed.contains("successfully"), "{failed}");
+        assert!(failed.contains("did not complete"), "{failed}");
     }
 }

@@ -47,7 +47,10 @@ fn all_v_screens_carry_the_common_block() {
             progress_screen(&installed, "🟢 Update 🟢", &[]),
             KEYS_OPERATION,
         ),
-        (summary_screen(MenuAction::Install, &installed), KEYS_MENU),
+        (
+            summary_screen(MenuAction::Install, &installed, true),
+            KEYS_MENU,
+        ),
     ];
     assert!(
         v05_screen(MenuAction::Install, &installed)
