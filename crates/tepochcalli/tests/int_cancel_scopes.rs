@@ -384,7 +384,7 @@ fn rollback_permite_salida_forzada_tras_el_aviso() {
 fn rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms() {
     use std::time::{Duration, Instant};
 
-    const MESSAGE: &str = "instalación revertida tras cancelar — inspecciona";
+    const MESSAGE: &str = "reverted after cancel — inspect";
 
     let dir = tmp();
     let vault = dir.path().join("vault");

@@ -163,7 +163,7 @@ fn consent_mirror_http(
                 Some(Phase::F3),
                 "mirror http sin consentimiento",
                 "un transporte TLS o aceptar el mirror en interactivo",
-                "re-ejecuta sin --non-interactive o usa --payload/--payload-url https",
+                "re-run without --non-interactive or use --payload/--payload-url https",
                 WizardError::UserAborted,
                 Some(path.as_path()),
             ));

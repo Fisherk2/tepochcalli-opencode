@@ -531,7 +531,7 @@ fn announce_rollback(
         let target = std::path::absolute(vault).unwrap_or_else(|_| vault.to_path_buf());
         let _ = writeln!(
             stderr,
-            "install: instalación revertida tras cancelar — inspecciona {}",
+            "install: reverted after cancel — inspect {}",
             target.display()
         );
     }
@@ -752,7 +752,7 @@ mod tests {
         ));
         let text = String::from_utf8(stderr).expect("utf-8");
         assert!(
-            !text.contains("revertida tras cancelar"),
+            !text.contains("reverted after cancel"),
             "sin motivo de cancelación no se afirma: {text}"
         );
         assert!(text.contains("rollback aplicado"), "{text}");
