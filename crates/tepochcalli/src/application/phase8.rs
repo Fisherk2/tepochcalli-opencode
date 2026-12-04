@@ -259,7 +259,7 @@ fn verify_rag_status(proc: &dyn CommandRunner, vault: &Path) -> Result<RagHealth
         &[(CONTRACT_ROOT_ENV, ".")],
         None,
         None,
-        super::flow_cli::PROBE_TIMEOUT,
+        super::flow_cli::probe_timeout(),
     )?;
     parse_rag_status(out.stdout.trim())
 }

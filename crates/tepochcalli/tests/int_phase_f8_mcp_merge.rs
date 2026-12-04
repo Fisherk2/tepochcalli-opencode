@@ -42,6 +42,29 @@ fn tmp() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir for T13 fixtures")
 }
 
+/// Sube `TEPOCHCALLI_PROBE_TIMEOUT_SECS` y lo restaura al soltar (`set_var`
+/// es global al proceso de test).
+struct ProbeTimeoutEnv(Option<std::ffi::OsString>);
+
+impl ProbeTimeoutEnv {
+    const KEY: &'static str = "TEPOCHCALLI_PROBE_TIMEOUT_SECS";
+
+    fn set(secs: u64) -> Self {
+        let previous = std::env::var_os(Self::KEY);
+        std::env::set_var(Self::KEY, secs.to_string());
+        Self(previous)
+    }
+}
+
+impl Drop for ProbeTimeoutEnv {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(value) => std::env::set_var(Self::KEY, value),
+            None => std::env::remove_var(Self::KEY),
+        }
+    }
+}
+
 /// Minimal user `opencode.json`: two unrelated servers, no managed keys.
 fn user_config() -> String {
     "{\"mcp\":{\"servers\":{\
@@ -611,11 +634,17 @@ fn f8_real_venv_loopback_ok_then_degraded() {
     write_config(vault.path(), &user_config());
     let proc = StdCommandRunner;
 
+    // El probe interno de `run_phase8` usa `flow_cli::PROBE_TIMEOUT` (120 s
+    // por defecto); en fuseblk la suite completa lo estira más allá y el test
+    // se pone rojo por latencia, no por cableado. El override da holgura sin
+    // relajar ninguna aserción: sigue probando `ok_then_degraded` de verdad.
+    let _probe_timeout = ProbeTimeoutEnv::set(300);
+
     // Warm-up (medido en corrida 2026-11-09/10): el repo vive en fuseblk (NTFS-3g) y la
     // importación en frío del venv bloquea al hijo en I/O FUSE
     // (`fuse_chan_send` / `folio_wait_bit_common`, CPU 7s en 40s de vida)
-    // hasta >120 s: el PROBE_TIMEOUT lo mata y el gate se pone rojo sin que
-    // el cableado esté mal. Este test verifica intérprete/cwd/env/JSON, no
+    // hasta >120 s: sin calentar, el probe muere por plazo sin que el
+    // cableado esté mal. Este test verifica intérprete/cwd/env/JSON, no
     // latencia en frío — se calienta la caché con el mismo hijo, cwd y env
     // del probe real antes de cronometrar nada.
     let models = runtime.join("models").to_string_lossy().into_owned();
@@ -634,9 +663,9 @@ fn f8_real_venv_loopback_ok_then_degraded() {
         .expect("warm-up import must complete (>300s en frío ⇒ montaje FUSE roto, no cableado)");
     assert_eq!(warm.status, 0, "warm-up import failed: {}", warm.stderr);
 
-    // El probe interno de `run_phase8` (`flow_cli::PROBE_TIMEOUT`) es 120 s,
-    // menor que este warm-up; el riesgo real de tiempo es el envelope de 10
-    // min del CI, que no se toca aquí.
+    // El probe interno de `run_phase8` (`flow_cli::probe_timeout`) usa el
+    // override de 300 s fijado arriba; el techo duro sigue siendo el envelope
+    // de 10 min del CI, que no se toca aquí.
     std::fs::create_dir_all(&runtime).expect("config dir");
     let config_path = runtime.join("tepochcalli.toml");
 

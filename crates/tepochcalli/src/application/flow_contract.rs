@@ -15,7 +15,7 @@ use std::path::Path;
 use crate::domain::{CancelToken, WizardError};
 use crate::ports::{CommandOutput, CommandRunner};
 
-use super::flow_cli::{run_flow_cli, GATE_TIMEOUT, PROBE_TIMEOUT, REFRESH_TIMEOUT};
+use super::flow_cli::{probe_timeout, run_flow_cli, GATE_TIMEOUT, REFRESH_TIMEOUT};
 use super::text::{json_bool, json_string, json_u32, json_u64};
 
 /// Flow CLI module invoked through the venv interpreter (D24).
@@ -181,7 +181,7 @@ pub(super) fn spawn_probe(
         &[],
         token,
         Some(cancel),
-        PROBE_TIMEOUT,
+        probe_timeout(),
     )
 }
 

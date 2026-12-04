@@ -33,6 +33,18 @@ pub(super) const TIMEOUT_STATUS: i32 = i32::MIN;
 pub(super) const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
 pub(super) const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// Plazo efectivo del probe `rag_status`: el default de producción, salvo que
+/// `TEPOCHCALLI_PROBE_TIMEOUT_SECS` lo suba — en fuseblk la suite completa
+/// estira el import en frío por encima de 120 s y el gate quedaba rojo por
+/// latencia, no por cableado. Valores inválidos o 0 caen al default.
+pub(super) fn probe_timeout() -> std::time::Duration {
+    std::env::var("TEPOCHCALLI_PROBE_TIMEOUT_SECS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .map_or(PROBE_TIMEOUT, std::time::Duration::from_secs)
+}
+
 /// Run the vault venv interpreter with its model-cache sandbox and the
 /// caller's argv. A vault without the interpreter means F5 never ran: typed
 /// `Internal`, never a spawn attempt. A non-zero child status is
@@ -325,5 +337,47 @@ mod tests {
             env.iter().all(|(k, _)| k != "HF_TOKEN"),
             "sin token: {env:?}"
         );
+    }
+
+    /// Restaura la variable al soltar: `set_var` muta el proceso de test entero.
+    struct ProbeEnv(Option<std::ffi::OsString>);
+
+    impl ProbeEnv {
+        const KEY: &'static str = "TEPOCHCALLI_PROBE_TIMEOUT_SECS";
+
+        fn set(value: Option<&str>) -> Self {
+            let previous = std::env::var_os(Self::KEY);
+            match value {
+                Some(value) => std::env::set_var(Self::KEY, value),
+                None => std::env::remove_var(Self::KEY),
+            }
+            Self(previous)
+        }
+    }
+
+    impl Drop for ProbeEnv {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(value) => std::env::set_var(Self::KEY, value),
+                None => std::env::remove_var(Self::KEY),
+            }
+        }
+    }
+
+    #[test]
+    fn probe_timeout_defaults_to_120s_and_only_a_positive_int_overrides_it() {
+        let unset = ProbeEnv::set(None);
+        assert_eq!(probe_timeout(), PROBE_TIMEOUT, "default de producción");
+        drop(unset);
+
+        let valid = ProbeEnv::set(Some("300"));
+        assert_eq!(probe_timeout(), std::time::Duration::from_secs(300));
+        drop(valid);
+
+        for bad in ["0", "soon", "-5", ""] {
+            let guard = ProbeEnv::set(Some(bad));
+            assert_eq!(probe_timeout(), PROBE_TIMEOUT, "inválido {bad:?}");
+            drop(guard);
+        }
     }
 }
