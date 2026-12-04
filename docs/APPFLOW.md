@@ -91,10 +91,11 @@ Regla transversal: todo paso que consulte material propio pasa primero por `sear
    "Embedding provider" (5 salidas, sin modelo preseleccionado: el usuario teclea un ID de HF
    o elige API; cada fila con
    💾/🧠/🎮 y etiqueta `medido`/`estimado`/`declarado` + badges; gate test-embed con
-   RSS pico medido) → F7 indexa `00-resources/` vía `python -m tepochcalli_flow`
-   (chunks + `model`/`dims` en metadatos; 2.ª corrida ⇒ `indexed: 0`) → F8 merge
-   conservador de `mcp.servers` (con `.bak`, comando portable por SO, sin registrar
-   `markitdown`, verificación `rag_status`).
+   RSS pico medido) → F7 escribe `index-meta.json` con `model`/`dims` **sin indexar**
+   (el harness construye el índice con `index_refresh`; 2.ª corrida ⇒ `INDEX_EMPTY` se
+   resuelve con un refresh idempotente) → F8 merge conservador de `mcp.servers`
+   (staging atómico, comando portable por SO, sin registrar `markitdown`) + verificación
+   estructural en Rust, sin arrancar Python.
 5. Fin: "abre Obsidian en `<ruta>`, ejecuta `opencode`, prueba /rubric". El usuario NO
    instaló Python/Node ni tecleó comandos de dependencias.
 6. Smoke: usuario añade una nota a `00-resources/` → journey (b) funciona.
@@ -231,7 +232,7 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
 | V-10 | Cambiar modelo (CPU/CUDA/API Key) | «Cambiar Modelo» en V-07 | ninguna (subselección de F6) | selector a tres vías, bloqueos con razón | Cancelar → menú; Ctrl+C → exit 41 |
 | V-11 | ID de modelo HuggingFace | elegir CPU/CUDA en V-10 (🟣) o en V-14 (🔵) | captura insumo de F6 | input de una línea saneado: solo IDs con etiquetas de embedding en HF | Cancelar → menú; Ctrl+C → exit 41 |
 | V-12 | API key | elegir API Key en V-10 (🟣) o en V-14 (🔵) | captura insumo de F6 | ID del modelo + secret (input oculto); clave al toml con `600` | Cancelar → menú; Ctrl+C → exit 41 |
-| V-13 | Descarga/swap en curso | «Sí» en V-05 (🟣 cambiar modelo) | F6 (gate `test-embed` + descarga) y F7 (re-index swap=full; el índice viejo sigue servible) | `%` solo con total real del `dry_run`; velocidad; logs | Ctrl+C → V-18 (`killpg` corta la descarga) |
+| V-13 | Descarga/swap en curso | «Sí» en V-05 (🟣 cambiar modelo) | F6 (gate `test-embed` + descarga) y re-index del swap (swap=full; el índice viejo sigue servible) | `%` solo con total real del `dry_run`; velocidad; logs | Ctrl+C → V-18 (`killpg` corta la descarga) |
 | V-14 | Install — hardware y ejecución | elegir 🔵 | ninguna (prepara F6) | listado de ficheros del payload + RAM/VRAM/CPU detectados | Cancelar → menú; Ctrl+C → exit 41 |
 | V-15 | Install en curso | «Sí» en V-05 (🔵) | **F1-F8 aquí** (F6 con los insumos de V-11/V-12) | progreso por fase + cronómetro + logs | Ctrl+C → V-18 |
 | V-16 | Remove en curso | «Sí» en V-05 (🔴) | inverso de F3-F7 + desregistro MCP de F8 | borra `.opencode/`, `.tepochcalli/`, `opencode.json`; deja `AGENTS.md` y `00-resources/` | Ctrl+C → V-18 |
@@ -290,7 +291,7 @@ flowchart LR
     V10 --> V12["V-12 — API key"]
     V11 --> V05["V-05 — confirmación"]
     V12 --> V05
-    V05 -->|"Sí"| V13["V-13 — descarga y swap (F6 y F7)"]
+    V05 -->|"Sí"| V13["V-13 — descarga y re-index del swap"]
     V05 -->|"No"| M
     V13 --> V17["V-17 — resumen"]
     V13 -->|"Ctrl+C a mitad"| V18["V-18 — avisa y permite salida forzada"]
@@ -337,16 +338,16 @@ flowchart TD
     F3 --> F4["F4 uv — verificado, ejecutado desde state_dir()"]
     F4 --> F5["F5 venv — uv venv + uv sync --frozen"]
     F5 --> F6["F6 embedder — modelo local o API key"]
-    F6 --> F7["F7 índice — 00-resources vía flow"]
-    F7 --> F8["F8 merge MCP — opencode.json con .bak"]
+    F6 --> F7["F7 index-meta — sin indexar; el harness indexa con index_refresh"]
+    F7 --> F8["F8 merge MCP + verificación estructural (sin Python)"]
     F1 -.->|"abortar aquí: exit 41, cero escritos"| C0["sin compensación necesaria"]
     F2 -.->|"abortar aquí: exit 41, cero escritos"| C0
     F3 -.->|"compensa: revoca payload copiado e .install-intent"| RB["V-18 rollback con aviso y salida forzada"]
     F4 -.->|"compensa: retira .tepochcalli/bin"| RB
     F5 -.->|"compensa: retira .tepochcalli/venv"| RB
     F6 -.->|"compensa: retira models y la clave del toml (600)"| RB
-    F7 -.->|"compensa: retira .tepochcalli/db"| RB
-    F8 -.->|"compensa: restaura opencode.json desde .bak"| RB
+    F7 -.->|"compensa: retira index-meta.json y su .tmp"| RB
+    F8 -.->|"compensa: restaura opencode.json (staging, sin .bak)"| RB
 ```
 
 ## 6. Journey (e) — fallo y recuperación
