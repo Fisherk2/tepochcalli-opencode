@@ -71,11 +71,11 @@ El wizard incluye un paso **"Embedding provider"** (ubicación y rollback en spe
 
 | # | Salida del menú | provider/model en config | Descarga | Comportamiento |
 | --- | --- | --- | --- | --- |
-| 1 | Fila del catálogo, sin preselección (p. ej. `paraphrase-multilingual-MiniLM-L12-v2`) | `local` / ID elegido | ~470MB en el ejemplo | El usuario elige; indexación inicial corre al terminar el paso (ADR-020) |
+| 1 | Fila del catálogo, sin preselección (p. ej. `paraphrase-multilingual-MiniLM-L12-v2`) | `local` / ID elegido | ~470MB en el ejemplo | El usuario elige; F7 registra el embedder en `index-meta.json`; el índice lo construye `index_refresh` en el harness (ADR-020) |
 | 2 | Preset local alternativo: `BAAI/bge-m3` o `all-MiniLM-L6-v2` | `local` / id del preset | ~2.3GB / ~90MB | Peso estimado + detección de GPU en la UI; advertencia (no bloqueo) si no hay GPU para `BAAI/bge-m3`; `all-MiniLM-L6-v2` avisa EN-only, calidad ES limitada |
 | 3 | ID libre de HuggingFace | `local` / id escrito por el usuario | variable | Pasa el **gate test-embed** (§abajo); campo opcional `HF_TOKEN` para modelos gated |
 | 4 | API externa vía LiteLLM (OpenAI/Cohere/Voyage/Ollama-compatible) | `litellm` / model del proveedor | ninguna | Clave en `.tepochcalli/tepochcalli.toml` (gitignored por fichero, nunca en logs); sin descarga local; coste por token advertido |
-| 5 | "Configurar después" | ninguno — `mode: none` | ninguna | el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config |
+| 5 | "Configurar después" | ninguno — `mode: none` | ninguna | el vault se instala COMPLETO (todas las demás fases del wizard corren), F7 no escribe `index-meta.json`, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config |
 
 #### Gate test-embed y prueba de footprint (salidas locales — D7.1 + D8.1)
 
