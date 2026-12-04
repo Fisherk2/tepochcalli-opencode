@@ -5,9 +5,10 @@
   `remove` con caducidad de alias en `0.1.0` estable y el presupuesto de 7 tajadas quedan
   **refrendadas** (patrón del repo: ADR-014/015 nacieron *Proposed* el 2026-11-18 y quedaron
   *Accepted* el 2026-11-19)
-  · **Puntero:** la `## Enmienda 2026-12-02 (Accepted)` al final prevalece sobre §4.5/§4.6 y sobre el
-  mermaid donde dice «no cancelable» (`:61`, `:113`, `:125`, `:169`, `:268`, `:288`), que se conservan
-  como historial.
+  · **Puntero:** las `## Enmienda 2026-12-02 (Accepted)` y `## Enmienda 2026-12-04 (Accepted)` al final
+  prevalecen, la primera sobre §4.5/§4.6 y sobre el mermaid donde dice «no cancelable» (`:61`, `:113`,
+  `:125`, `:169`, `:268`, `:288`), y la segunda sobre §2/§4.1 donde dice «sin Clear / scroll natural»;
+  todos esos pasajes se conservan como historial.
 * **Date:** 2026-12-01
 * **Decision Makers:** Fisherk2 (dueño del repo; orden de 2026-12-01 de retirar la TUI full-screen); Arquitecto (redacción)
 * **Consulted:** [ADR-015](adr-015-dispositivo-inferencia-wizard.md) §6 `:168-169` (la decisión de
@@ -368,6 +369,33 @@ conservan como historial y no se reescriben. Sin código, tag, Release ni PyPI e
 * V-05 es la **confirmación anterior a ejecutar una tarea**. Salir de esa pantalla **no hace nada**:
   exit **41**, **sin rollback** y con el vault **byte-idéntico**.
 * La selección de embedder dentro de `run_stages` es **V-10/V-11**, no V-05: V-05 no elige modelo.
+
+## Enmienda 2026-12-04 (Accepted)
+
+**Status: Accepted 2026-12-04** — orden del dueño tras probar la rueda `0.1.0-beta.7` (publicada):
+vio las pantallas V-* acumuladas como un log. Registrada en `docs/BACKLOG.md` §8 y en
+`docs/backlog/wizard-cli-flujo-consola.md` §Reglas transversales. **Prevalece sobre §2 y §4.1**
+(«sin alternate screen, sin `Clear`, sin repintado», «bloques secuenciales con scroll natural»,
+«lo anterior queda en el historial del terminal») y sobre la consecuencia de §5 «el scroll conserva
+lo impreso»: esos pasajes se conservan como historial del texto *Accepted 2026-12-01*, no se
+reescriben. Sin cambio de canal, de contrato MCP ni de D1-D8.
+
+### Limpieza entre pantallas V-*
+
+* Cada transición V-* borra la pantalla anterior **antes** de pintar la siguiente en la **misma
+  terminal**: secuencia `\x1b[H\x1b[2J\x1b[3J` (home + pantalla + scrollback) emitida por
+  `adapters/ui_screen.rs::clear_screen` y compartida con las vistas de operación V-06/V-09/V-13/
+  V-15/V-16 (`adapters/ui_progress.rs`). No hay alternate-screen ni repintado por watcher.
+* **No-op en pipe o con `NO_COLOR`** (`stdout.is_terminal() && stderr.is_terminal()` sin `NO_COLOR`):
+  la salida redirectada sigue siendo texto plano y parseable, sin secuencias de control.
+* **Por qué:** con la regla derivada del pegado del 2026-12-01 cada pantalla se sumaba al buffer y
+  el dueño percibía el diálogo como un log; el wizard debe mostrar solo la pantalla vigente. El
+  bloque común (cabecera, separador, ayuda, `📂` y pie) y el selector `->` pasan a ser visibles en
+  cada pantalla, incluidas V-01/V-05 y V-18.
+* **Código ya entregado** en la rama `fix/tui-issues`: `df0a502` (limpieza y bloque común en
+  V-01/V-05), `3da5616` (V-11/V-12 antes de V-05), `c5833a8` (V-07…V-17 y grafo), `6ece9eb`
+  (el menú recorre el grafo), `81a522c` (V-18 limpia) y `198a3f8` (V-18 compensada vuelve al menú).
+  Esta enmienda es solo documental: no publica nada, no crea tag ni GitHub Release.
 
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

@@ -180,8 +180,9 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
 
 1. **Motor de interfaz:** `dialoguer 0.12` + `indicatif` (nueva, **autorizada por el dueño el
    2026-12-01**) sustituyen a `ratatui 0.30`/`crossterm 0.29` (**retiro completado en S7**). `libc`/`signal-hook` se
-   quedan (SIGINT + `killpg`). Render en **bloques secuenciales con scroll**: sin
-   alternate-screen, sin `Clear`, sin `wait_key`.
+   quedan (SIGINT + `killpg`). Render en **bloques secuenciales con limpieza entre pantallas**
+   (enmienda 2026-12-04 de [ADR-019](adr/adr-019-asistente-cli-consola.md)): `\x1b[H\x1b[2J\x1b[3J`
+   sobre la misma terminal, sin alternate-screen ni `wait_key`; no-op en pipe/`NO_COLOR`.
 2. **Arranque:** `uvx tepochcalli` (canal único, ADR-014). Menú principal como prompt de
    consola: V-01 (sin instalar) · V-02 (versión antigua) · V-03 (versión actual) · V-04 (versión
    futura, con el comando exacto `uvx --refresh tepochcalli` o `uvx tepochcalli@latest`). El

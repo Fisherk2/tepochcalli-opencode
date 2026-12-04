@@ -18,8 +18,12 @@
 Aplican a las 18 pantallas; las secciones por pantalla no las repiten.
 
 * **Interfaz:** wizard CLI de prompts inline con `dialoguer 0.12` + `indicatif` (D-011).
-  Pantallas como **bloques secuenciales con scroll natural**: sin alternate-screen, sin
-  repintado, sin `Clear`, sin esperar tecla. La salida anterior queda visible en el buffer.
+  Pantallas como **bloques secuenciales con limpieza entre pantallas**: cada transición V-*
+  borra la anterior en la misma terminal (`\x1b[H\x1b[2J\x1b[3J`), sin alternate-screen ni
+  espera de tecla; no-op en pipe o con `NO_COLOR`. Deroga el «scroll natural / sin Clear» del
+  flujo derivado original por orden del dueño del **2026-12-04**
+  ([ADR-019](../adr/adr-019-asistente-cli-consola.md) §Enmienda 2026-12-04 (Accepted) y
+  `docs/BACKLOG.md` §8); implementado en los commits `df0a502`…`198a3f8` de `fix/tui-issues`.
 * **Teclado:** ↑/↓/Tab mueven el selector (`->`), Enter elige; Esc = cancelar/salir según la
   pantalla: en menús e inputs ⇒ salir/cancelar hacia el menú principal; en vistas de operación
   (V-06/V-09/V-13/V-15/V-16) ⇒ cancelar hacia el rollback V-18.
@@ -92,8 +96,8 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
   disponibles 🔵 Install y 🟠 Exit.
 * V-01…V-04 son **un mismo menú con cuatro estados de versión**, no cuatro menús: el estado se
   deriva de la presencia de `.tepochcalli/` y la comparación semver (D-007).
-* Demoable: en un directorio sin `.tepochcalli/` el menú renderiza en un solo paso de scroll,
-  sin repintado.
+* Demoable: en un directorio sin `.tepochcalli/` el menú renderiza en un solo bloque, con
+  limpieza previa de la pantalla según la enmienda 2026-12-04 (sin repintado dentro del bloque).
 
 ### US-V02 — Menú principal · versión instalada antigua
 
