@@ -143,7 +143,7 @@ fn reindex_non_interactive_without_vault_uses_cwd_and_fails_typed() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("Sin instalación"),
+        stderr.contains("No installation"),
         "the empty cwd must be reported as an uninstalled vault:\n{stderr}"
     );
     assert!(

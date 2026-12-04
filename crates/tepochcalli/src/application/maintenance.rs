@@ -108,16 +108,16 @@ pub fn run_reindex_with_cancel(
         _ => {
             if provider_is_none(&raw_config) {
                 ui.panel(
-                    "Sin embedder",
-                    "Este vault no tiene embedder configurado (instalación degraded: provider = \"none\"). \
-                     Ejecuta `tepochcalli config embedder` para elegir uno antes de reindexar; \
-                     sin modelo no hay nada que reconstruir.",
+                    "No embedder",
+                    "This vault has no embedder configured (degraded install: provider = \"none\"). \
+                     Run `tepochcalli config embedder` to pick one before reindexing; \
+                     without a model there is nothing to rebuild.",
                 );
             } else {
                 ui.panel(
-                    "Sin instalación",
-                    "Este vault no tiene `.tepochcalli/tepochcalli.toml` (nunca se instaló). \
-                     Ejecuta `tepochcalli install` primero; reindexar la nada no reconstruye nada.",
+                    "No installation",
+                    "This vault has no `.tepochcalli/tepochcalli.toml` (it was never installed). \
+                     Run `tepochcalli install` first; reindexing nothing rebuilds nothing.",
                 );
             }
             return Err(WizardError::PhaseFailed);
@@ -132,10 +132,10 @@ pub fn run_reindex_with_cancel(
         ui.panel(
             "E_MODEL_MISMATCH",
             &format!(
-                "La config pide `{model}` pero el índice se construyó con `{}` \
-                 (dims {}). LanceDB no mezcla dimensiones: el re-index completo lo \
-                 reconstruye con el modelo actual.",
-                meta_model.as_deref().unwrap_or("(desconocido)"),
+                "The config asks for `{model}` but the index was built with `{}` \
+                 (dims {}). LanceDB never mixes dimensions: the full re-index \
+                 rebuilds it with the current model.",
+                meta_model.as_deref().unwrap_or("(unknown)"),
                 or_fallback(json_u32(&raw_meta, "dims")),
             ),
         );
@@ -166,15 +166,15 @@ pub fn run_reindex_with_cancel(
     }
     write_index_meta(vault, Some(&model), dims)?;
     ui.panel(
-        "Reindex completo",
+        "Reindex complete",
         &format!(
-            "modelo {model} · dims {} · scanned {} · indexed {} ({} ms){}",
+            "model {model} · dims {} · scanned {} · indexed {} ({} ms){}",
             or_fallback(dims),
             refreshed.scanned,
             refreshed.indexed,
             refreshed.elapsed_ms,
             if mismatch {
-                " · E_MODEL_MISMATCH resuelto: el índice ya coincide con la config"
+                " · E_MODEL_MISMATCH resolved: the index now matches the config"
             } else {
                 ""
             },

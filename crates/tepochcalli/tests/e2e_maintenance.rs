@@ -617,7 +617,7 @@ fn reindex_confirm_without_vault_uses_cwd_and_fails_typed() {
         stderr_text(&out)
     );
     assert!(
-        stderr_text(&out).contains("Sin instalación"),
+        stderr_text(&out).contains("No installation"),
         "el panel debe explicar que el cwd no está instalado:\n{}",
         stderr_text(&out)
     );
