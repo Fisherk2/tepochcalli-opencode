@@ -10,7 +10,7 @@
 use std::io::{IsTerminal, Write};
 
 use crate::domain::{installed_state, InstalledState};
-use crate::ports::MenuView;
+use crate::ports::{HostFacts, MenuView};
 
 /// Separador bajo la cabecera (guía visual de la instantánea del dueño).
 pub const SEPARATOR: &str = "────────────────────────────────────";
@@ -84,6 +84,29 @@ pub fn menu_status(view: &MenuView<'_>) -> String {
              uvx tepochcalli@latest"
             .to_string(),
     }
+}
+
+/// `💻 Hardware disponible:` de V-07/V-14: cifras medidas por `HostProbe`,
+/// nunca estimaciones presentadas como promesas (D8.1).
+#[must_use]
+pub fn hardware_lines(facts: &HostFacts) -> Vec<String> {
+    vec![
+        format!(
+            "- RAM: {}",
+            facts.ram_total_gb.map_or_else(
+                || "sin dato".to_string(),
+                |gb| format!("{gb:.1} GiB (medido)")
+            )
+        ),
+        format!(
+            "- VRAM: {}",
+            facts.gpu.as_ref().map_or_else(
+                || "sin GPU detectada".to_string(),
+                |gpu| format!("{} (medido)", gpu.name)
+            )
+        ),
+        format!("- CPU: {} (arquitectura del host)", std::env::consts::ARCH),
+    ]
 }
 
 /// V-01…V-04: el menú con el bloque común completo y las razones de filas

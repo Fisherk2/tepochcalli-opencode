@@ -12,6 +12,7 @@ pub mod std_proc;
 pub mod ui;
 pub mod ui_progress;
 pub mod ui_screen;
+pub mod ui_wizard;
 
 pub use host::{find_tool_in, path_dirs, SysHostProbe};
 pub use http::UreqHttpClient;
