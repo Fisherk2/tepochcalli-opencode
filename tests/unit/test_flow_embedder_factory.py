@@ -88,6 +88,50 @@ def test_local_provider_builds_sentence_transformer_with_the_stable_path_and_dev
     assert embedder._device == DEFAULT_EMBEDDING_DEVICE
 
 
+def test_local_load_honors_the_recorded_consent_without_re_downloading(
+    tmp_path: Path,
+) -> None:
+    """Cargar un snapshot ya materializado honra `trust_remote_code` del TOML.
+
+    La descarga nunca lo honra (ADR-020 §4.4): aquí el snapshot está completo,
+    así que `ensure_local_model` se limita a devolver la ruta — no hay red ni
+    materialización — y el flag solo gobierna la carga del código ya en disco.
+    """
+    config = Config(
+        models_dir=tmp_path / ".tepochcalli" / "models",
+        embedding=EmbeddingConfig(
+            provider="local",
+            model=SAMPLE_MODEL,
+            revision=SAMPLE_REVISION,
+            trust_remote_code=True,
+        ),
+    )
+    stable = config.embedding_model_path
+    stable.mkdir(parents=True)
+    (stable / "config.json").write_text("{}", encoding="utf-8")
+    (stable / "model.safetensors").write_bytes(b"pesos")
+
+    embedder = flow_app._build_embedder(config)
+
+    assert embedder._trust_remote_code is True
+
+
+def test_local_load_keeps_the_deny_by_default(tmp_path: Path) -> None:
+    """Sin constancia en el TOML, la carga no habilita código de terceros."""
+    config = Config(
+        models_dir=tmp_path / ".tepochcalli" / "models",
+        embedding=EmbeddingConfig(provider="local", model=SAMPLE_MODEL, revision=SAMPLE_REVISION),
+    )
+    stable = config.embedding_model_path
+    stable.mkdir(parents=True)
+    (stable / "config.json").write_text("{}", encoding="utf-8")
+    (stable / "model.safetensors").write_bytes(b"pesos")
+
+    embedder = flow_app._build_embedder(config)
+
+    assert embedder._trust_remote_code is False
+
+
 def test_litellm_provider_builds_lite_llm_embedder_with_key_from_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

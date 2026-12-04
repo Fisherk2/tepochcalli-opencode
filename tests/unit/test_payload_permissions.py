@@ -120,7 +120,7 @@ def _agent_path(name: str) -> Path:
 
 @lru_cache(maxsize=1)
 def _global_rules() -> tuple[dict[str, str], ...]:
-    """Array `permissions` global de `opencode.json` (321 reglas)."""
+    """Array `permissions` global de `opencode.json` (323 reglas)."""
     doc = json.loads(GLOBAL_JSON.read_text(encoding="utf-8"))
     assert isinstance(doc, dict), "opencode.json no es un objeto"
     rules = doc["permissions"]
@@ -171,8 +171,8 @@ def _candidate(rule: dict[str, str]) -> str:
 
 
 def test_global_block_holds_the_secret_policy() -> None:
-    """321 globales (3 `read` de la config + 5 `shell` del toml) y 0 reglas `read` inline."""
-    assert len(_global_rules()) == 321
+    """323 globales (3 `read` + 5 `shell` + 2 `edit` del runtime) y 0 `read` inline."""
+    assert len(_global_rules()) == 323
     for agent in PRIMARY_AGENTS:
         assert not [rule for rule in _inline_rules(agent) if rule["action"] == "read"], (
             f"{agent}: el bloque inline ya no declara `read`; la política vive en el global"
@@ -223,6 +223,31 @@ def test_tepochcalli_config_is_denied_via_shell(agent: str) -> None:
     assert _decide(rules, "shell", f"cat {BACKUP_READ_PATH}") == "deny"
     assert _decide(rules, "shell", f"cat {CONFIG_EXAMPLE_READ_PATH}") == "allow"
     assert _decide(rules, "shell", f"cat ./{CONFIG_EXAMPLE_READ_PATH}") == "allow"
+
+
+# Efecto real de `edit` sobre el runtime, por agente: el deny global de
+# `opencode.json` solo manda donde el bloque inline no lo reescribe después
+# (V2: «Agent rules are appended after global rules»). Decisión del dueño
+# 2026-12-03: no tocar agentes; TD-82 registra el hueco.
+INLINE_EDIT_OVERRIDES = {
+    "itzamna": "ask",
+    "chilam": "allow",
+    "tlacuilo": "allow",
+}
+
+
+@pytest.mark.parametrize("agent", PRIMARY_AGENTS)
+def test_tepochcalli_runtime_edit_policy_is_pinned(agent: str) -> None:
+    """Pina quién puede escribir el runtime — incluido el hueco conocido.
+
+    Los dos agentes cuyo inline no reescribe el deny global quedan protegidos.
+    Los tres de `INLINE_EDIT_OVERRIDES` ganan por orden de reglas; si alguien
+    añade el deny inline, este test falla y hay que actualizarlo a propósito.
+    """
+    rules = _effective_rules(agent)
+    expected = INLINE_EDIT_OVERRIDES.get(agent, "deny")
+    assert _decide(rules, "edit", CONFIG_READ_PATH) == expected
+    assert _decide(rules, "edit", BACKUP_READ_PATH) == expected
 
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)

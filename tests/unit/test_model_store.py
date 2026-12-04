@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import sys
 import types
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -139,7 +140,7 @@ def test_write_and_read_resolve_the_exact_same_path(
     monkeypatch.setattr(
         flow_app,
         "SentenceTransformerEmbedder",
-        lambda path, device=None: write_paths.append(path) or object(),
+        lambda path, device=None, **_kwargs: write_paths.append(path) or object(),
     )
     flow_app._build_embedder(config)
 
@@ -351,6 +352,69 @@ def test_default_loader_pins_the_revision_and_the_temp_cache(
     assert str(recorded["cache_folder"]).startswith(str(config.models_dir))
     assert recorded["device"] == config.embedding.device
     assert not list(config.models_dir.glob(".model-*"))
+
+
+# --- ADR-020 §4.4: el TOML NUNCA autoriza una descarga con código de terceros -------------
+
+
+def _config_with_toml_consent(tmp_path: Path) -> Config:
+    """Config como si el TOML trajera `[embedding] trust_remote_code = true`."""
+    config = _config(tmp_path)
+    return replace(config, embedding=replace(config.embedding, trust_remote_code=True))
+
+
+def test_toml_trust_remote_code_never_reaches_the_download_loader(tmp_path: Path) -> None:
+    """TOML `trust_remote_code = true` + snapshot incompleto ⇒ la descarga recibe False.
+
+    La constancia del TOML solo autoriza CARGAR un snapshot ya materializado
+    (ADR-020 §4.4); una descarga nueva —y por tanto la ejecución de código de
+    terceros— exige el consentimiento por corrida del wizard, que llega como
+    parámetro explícito y nunca desde `config.embedding.trust_remote_code`.
+    """
+    config = _config_with_toml_consent(tmp_path)
+    recorded: list[dict[str, object]] = []
+
+    def _loader(model: str, **kwargs: object) -> _FakeModel:
+        recorded.append(dict(kwargs))
+        return _FakeModel()
+
+    model_store.ensure_local_model(config, loader=_loader)
+
+    assert recorded[0]["trust_remote_code"] is False, "una descarga jamás honra el TOML"
+
+
+def test_complete_snapshot_is_returned_without_download_even_with_toml_consent(
+    tmp_path: Path,
+) -> None:
+    """TOML `true` + snapshot COMPLETO ⇒ no se descarga: se devuelve para cargarlo.
+
+    Es el único caso que la constancia autoriza sin preguntar (ADR-020 §4.4):
+    reutilizar lo ya materializado, sin ejecutar nada nuevo desde la red.
+    """
+    config = _config_with_toml_consent(tmp_path)
+    stable = _write_snapshot(config.embedding_model_path)
+    downloaded: list[str] = []
+
+    def _loader(model: str, **_kwargs: object) -> _FakeModel:
+        downloaded.append(model)
+        return _FakeModel()
+
+    assert model_store.ensure_local_model(config, loader=_loader) == stable
+    assert downloaded == [], "un snapshot completo no se re-descarga"
+
+
+def test_explicit_per_run_consent_still_reaches_the_download_loader(tmp_path: Path) -> None:
+    """El consentimiento por corrida (el «Sí» del wizard) sí pasa True a la descarga."""
+    config = _config(tmp_path)
+    recorded: list[dict[str, object]] = []
+
+    def _loader(model: str, **kwargs: object) -> _FakeModel:
+        recorded.append(dict(kwargs))
+        return _FakeModel()
+
+    model_store.ensure_local_model(config, loader=_loader, trust_remote_code=True)
+
+    assert recorded[0]["trust_remote_code"] is True, "el consentimiento explícito no se pierde"
 
 
 # --- TD-29: el read path exige el snapshot COMPLETO, no un directorio con algo -------------

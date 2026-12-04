@@ -101,12 +101,12 @@ def test_merge_on_synthetic_input_leaves_the_rest_untouched() -> None:
 
 
 def test_payload_is_clean_and_contractual() -> None:
-    """El payload real cumple el contrato: global 321, instructions resolubles."""
+    """El payload real cumple el contrato: global 323, instructions resolubles."""
     doc = json.loads(PAYLOAD_JSON.read_text(encoding="utf-8"))
 
-    # ADR-021 / C7 + orden del dueño 2026-12-03: +3 `read` y +5 `shell` (mismo orden).
-    assert len(doc["permissions"]) == 321, (
-        "el bloque global de 321 reglas es la política de secretos"
+    # ADR-021 / C7 + órdenes del dueño 2026-12-03: +3 `read`, +5 `shell` y +2 `edit`.
+    assert len(doc["permissions"]) == 323, (
+        "el bloque global de 323 reglas es la política de secretos y de escritura"
     )
     assert doc["default_agent"] == "itzamna"
     assert tuple(doc["instructions"]) == INSTRUCTIONS

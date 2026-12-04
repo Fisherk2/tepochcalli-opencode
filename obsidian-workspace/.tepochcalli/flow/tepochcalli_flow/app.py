@@ -181,8 +181,17 @@ def _build_embedder(config: flow_config.Config) -> object:
             "provider='none' (D15): sin embedder configurado — el MCP lo reporta "
             "como E_NO_EMBEDDER ANTES de llegar aquí"
         )
+    # La DESCARGA de aquí nunca honra el TOML (`trust_remote_code`): sin
+    # consentimiento por corrida, un repo que exija código remoto falla y el
+    # usuario debe pasar por el wizard (`config embedder`), que sí lo pide —
+    # ADR-020 §4.4. La CARGA de un snapshot ya materializado sí lo honra: ese
+    # código está en disco porque alguien consintió al descargarlo.
     model_path = ensure_local_model(config)
-    return SentenceTransformerEmbedder(str(model_path), device=config.embedding.device)
+    return SentenceTransformerEmbedder(
+        str(model_path),
+        device=config.embedding.device,
+        trust_remote_code=config.embedding.trust_remote_code,
+    )
 
 
 def _observe_component_failure(exc: BaseException, ctx: coco.ExceptionContext) -> None:

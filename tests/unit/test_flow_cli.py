@@ -208,7 +208,7 @@ def test_embed_check_materializes_the_candidate_model_at_the_stable_path(
     monkeypatch.setattr(flow_config.Config, "apply_model_cache_env", lambda _self: None)
     calls: list[object] = []
 
-    def _ensure(config: object) -> Path:
+    def _ensure(config: object, *, trust_remote_code: bool = False) -> Path:
         calls.append(config)
         return Path("/models/estable")
 
@@ -436,10 +436,12 @@ def test_trust_remote_code_flag_reaches_the_loader_without_changing_the_json(
     monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
     monkeypatch.setattr(flow_config.Config, "apply_model_cache_env", lambda _self: None)
     candidates: list[object] = []
+    consents: list[bool] = []
     loaded: list[tuple[str, bool]] = []
 
-    def _ensure(config: object) -> Path:
+    def _ensure(config: object, *, trust_remote_code: bool = False) -> Path:
         candidates.append(config)
+        consents.append(trust_remote_code)
         return Path("/models/estable")
 
     class _FakeSentenceTransformer:
@@ -467,4 +469,5 @@ def test_trust_remote_code_flag_reaches_the_loader_without_changing_the_json(
         "rss_peak_bytes": 0,
     }
     assert candidates[0].embedding.trust_remote_code is True  # type: ignore[attr-defined]
+    assert consents == [True], "el consentimiento por corrida gobierna la descarga, no el TOML"
     assert loaded == [("/models/estable", True)]

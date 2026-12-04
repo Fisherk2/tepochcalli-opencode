@@ -33,8 +33,13 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - name: Instala uv (no viene en `ubuntu-latest`)
-        run: pipx install uv
+      # Misma acción y misma revisión que `ci.yml:111`: `pipx install uv` sin
+      # pin ejecutaba la última release de uv dentro del job que tiene
+      # `PYPI_API_TOKEN`, así que un uv comprometido backdooreaba cada
+      # `uvx tepochcalli`. La acción va por SHA de commit y la versión por tag.
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.12.9"
 
       - name: Verifica tag, versión y changelog
         run: |

@@ -155,8 +155,11 @@ def build_embedder_for_model(
             trust_remote_code=trust_remote_code,
         ),
     )
+    # El consentimiento por corrida gobierna la descarga y la carga; el TOML
+    # (`config.embedding.trust_remote_code`) NO autoriza descargar (ADR-020 §4.4).
     return SentenceTransformer(
-        str(ensure_local_model(candidate)), trust_remote_code=trust_remote_code
+        str(ensure_local_model(candidate, trust_remote_code=trust_remote_code)),
+        trust_remote_code=trust_remote_code,
     )
 
 

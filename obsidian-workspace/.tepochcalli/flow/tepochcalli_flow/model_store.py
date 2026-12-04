@@ -259,8 +259,17 @@ def _fetch_and_save(
     total: int | None,
     staging: Path,
     loader: ModelLoader | None,
+    *,
+    trust_remote_code: bool,
 ) -> None:
-    """Descarga lo pendiente y guarda el modelo cargado en `staging`."""
+    """Descarga lo pendiente y guarda el modelo cargado en `staging`.
+
+    `trust_remote_code` llega SOLO como consentimiento explícito por corrida
+    (el «Sí» del wizard, ADR-020 §4.4); NUNCA desde `config.embedding.trust_remote_code`:
+    la constancia del TOML no autoriza una descarga, solo cargar un snapshot ya
+    materializado. Descargar implica ejecutar el `.py` del repo: sin el «Sí» explícito
+    de esta corrida, la descarga falla y el usuario debe re-entrar por el wizard.
+    """
     if total != 0:  # todo en caché ⇒ no hay barra que mostrar
         _hub_snapshot(repo_id, revision, str(download_cache), allow, _progress_class(total))
     model = (loader or _default_loader)(
@@ -268,12 +277,17 @@ def _fetch_and_save(
         device=config.embedding.device,
         revision=revision,
         cache_folder=str(download_cache),
-        trust_remote_code=config.embedding.trust_remote_code,
+        trust_remote_code=trust_remote_code,
     )
     model.save(str(staging))
 
 
-def ensure_local_model(config: Config, *, loader: ModelLoader | None = None) -> Path:
+def ensure_local_model(
+    config: Config,
+    *,
+    loader: ModelLoader | None = None,
+    trust_remote_code: bool = False,
+) -> Path:
     """Materializa (si falta) y devuelve el path estable `<models>/<slug>@<sha>/`.
 
     Idempotente **solo** con un snapshot COMPLETO (`snapshot_defect` vacío, el
@@ -285,6 +299,11 @@ def ensure_local_model(config: Config, *, loader: ModelLoader | None = None) -> 
     Luego guarda con `save()` en un staging temporal por intento y lo renombra al
     path estable. Solo el staging se borra siempre.
     La cancelación y el rollback son del wizard Rust; este módulo no instala señales.
+
+    `trust_remote_code` es el consentimiento explícito por corrida (wizard, tras
+    el «Sí» visible) y solo gobierna la DESCARGA; el arranque automático del MCP
+    no lo pasa, de modo que `[embedding] trust_remote_code = true` del TOML jamás
+    autoriza descargar y ejecutar el `.py` de un repo (ADR-020 §4.4).
     """
     stable = config.embedding_model_path
     if _is_complete(config):
@@ -304,7 +323,17 @@ def ensure_local_model(config: Config, *, loader: ModelLoader | None = None) -> 
     try:
         allow, total = _prepare_download(repo_id, revision, download_cache)
         logger.info("%s", _download_status(repo_id, revision, total))
-        _fetch_and_save(config, repo_id, revision, download_cache, allow, total, staging, loader)
+        _fetch_and_save(
+            config,
+            repo_id,
+            revision,
+            download_cache,
+            allow,
+            total,
+            staging,
+            loader,
+            trust_remote_code=trust_remote_code,
+        )
         try:
             os.replace(staging, stable)
         except OSError:

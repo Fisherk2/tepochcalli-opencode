@@ -748,6 +748,16 @@
     "effect": "allow"
   },
   {
+    "action": "edit",
+    "resource": "*.tepochcalli/*",
+    "effect": "deny"
+  },
+  {
+    "action": "edit",
+    "resource": "*.tepochcalli-backup-*",
+    "effect": "deny"
+  },
+  {
     "action": "shell",
     "resource": "* .tepochcalli/tepochcalli.toml",
     "effect": "deny"
