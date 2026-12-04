@@ -186,7 +186,7 @@ fn e2e_install_tty_menu_consola_muestra_filas_y_razones_y_navega_con_flecha() {
     );
     assert!(
         output.contains("no hay instalación aún")
-            && output.contains("directorio listo para instalar"),
+            && output.contains("Directorio listo para instalar"),
         "las razones de V-05 y el aviso van en texto plano: {output:?}"
     );
     assert!(
@@ -194,6 +194,42 @@ fn e2e_install_tty_menu_consola_muestra_filas_y_razones_y_navega_con_flecha() {
         "el menú debe ofrecer Install y Exit: {output:?}"
     );
     assert_eq!(status, Some(0), "elegir Exit debe cerrar limpio");
+}
+
+/// RED V-01 (guía visual del dueño): bloque completo y fila inicial marcada
+/// ANTES de que el usuario pulse nada. `dialoguer 0.12` impone `>` como
+/// prefijo; la limpieza entre pantallas usa `clear` de la misma terminal.
+#[test]
+fn e2e_install_tty_v01_bloque_comun_y_selector_marcado_sin_tecla() {
+    let vault = tempfile::tempdir().expect("vault fixture");
+    let mut pty = PtySession::spawn(vault.path(), 100, "", &[MENU_MARKER]);
+    pty.wait_marker(0);
+    pty.send(b"\x1b"); // Esc: salir sin escribir nada.
+    let (status, output) = pty.finish();
+
+    for expected in [
+        "────────────────────────────────────",
+        "↑/↓/Tab = mover · Enter = elegir · Esc = salir",
+        "📂 ",
+        "✅ Directorio listo para instalar",
+        "⭐ https://github.com/Fisherk2/tepochcalli-opencode",
+        "✉️ dev@fisherk2.com",
+        "> 🔵 Install",
+    ] {
+        assert!(
+            output.contains(expected),
+            "V-01 debe mostrar `{expected}` antes de pulsar tecla:\n{output:?}"
+        );
+    }
+    assert!(
+        output.contains("\x1b[H\x1b[2J\x1b[3J"),
+        "limpieza de pantalla en TTY: {output:?}"
+    );
+    assert!(
+        !output.contains("\x1b[?1049"),
+        "sin alternate-screen: {output:?}"
+    );
+    assert_eq!(status, Some(0), "Esc sale limpio: {output}");
 }
 
 #[test]
@@ -236,7 +272,7 @@ fn e2e_install_tty_un_fallo_cierra_sin_esperar_una_tecla() {
     pty.wait_marker(0);
     pty.send(b"\r");
     pty.wait_marker(1);
-    pty.send(b"y\r"); // Sí en V-05, confirmado con Enter.
+    pty.send(b"\r"); // Sí en V-05: fila 0 marcada desde el primer render.
     let start = Instant::now();
     let (status, output) = pty.finish();
 
@@ -284,7 +320,7 @@ fn e2e_install_tty_la_despedida_cierra_sin_esperar_una_tecla() {
     pty.wait_marker(0);
     pty.send(b"\x1b[B\r"); // ↓ + Enter: segunda fila habilitada.
     pty.wait_marker(1);
-    pty.send(b"y\r"); // Sí en V-05, confirmado con Enter.
+    pty.send(b"\r"); // Sí en V-05: fila 0 marcada desde el primer render.
     pty.wait_marker(2);
     pty.wait_marker(3);
     let start = Instant::now();
@@ -379,7 +415,7 @@ fn e2e_install_tty_no_de_v05_no_toca_el_vault() {
     pty.wait_marker(0); // menú principal
     pty.send(b"\x1b[B\r"); // ↓ + Enter: `Desinstall`
     pty.wait_marker(1); // V-05
-    pty.send(b"n\r"); // No confirmado con Enter: sin tecla pendiente.
+    pty.send(b"\x1b[B\r"); // ↓ + Enter: fila «No» de V-05.
     pty.wait_marker(2); // vuelve al menú principal
     pty.send(b"\x1b"); // Esc desde el menú
     let (status, output) = pty.finish();
@@ -397,6 +433,15 @@ fn e2e_install_tty_no_de_v05_no_toca_el_vault() {
     assert!(
         output.contains("⚠️ Realiza backup de tu vault en caso de corrupción de ficheros"),
         "el aviso de backup debe ser visible: {output:?}"
+    );
+    assert!(
+        output.contains("> Si") && output.contains("No"),
+        "V-05 debe mostrar las filas Si/No marcadas, sin `[Y/n]`: {output:?}"
+    );
+    assert!(!output.contains("[Y/n]"), "sin confirm oculto: {output:?}");
+    assert!(
+        output.matches("\x1b[H\x1b[2J\x1b[3J").count() >= 2,
+        "cada transición V-* limpia la pantalla: {output:?}"
     );
     assert!(
         output.matches(MENU_MARKER).count() >= 2,

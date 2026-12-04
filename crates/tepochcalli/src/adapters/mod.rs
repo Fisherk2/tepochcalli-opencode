@@ -11,6 +11,7 @@ pub mod payload;
 pub mod std_proc;
 pub mod ui;
 pub mod ui_progress;
+pub mod ui_screen;
 
 pub use host::{find_tool_in, path_dirs, SysHostProbe};
 pub use http::UreqHttpClient;
@@ -20,3 +21,4 @@ pub use payload::{
 };
 pub use std_proc::StdCommandRunner;
 pub use ui::{HeadlessUi, TtyUi};
+pub use ui_screen::clear_screen;

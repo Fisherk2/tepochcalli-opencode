@@ -9,8 +9,9 @@
 use std::path::Path;
 
 use tepochcalli::adapters::std_proc::SigintGuard;
+use tepochcalli::adapters::ui_screen::{Decoration, Screen, KEYS_MENU};
 use tepochcalli::adapters::{HeadlessUi, TtyUi};
-use tepochcalli::application::choose_action;
+use tepochcalli::application::{embedder_label, home_view, HomeView};
 use tepochcalli::domain::{CancelToken, MenuAction, WizardError};
 use tepochcalli::ports::Ui;
 
@@ -92,7 +93,8 @@ pub(crate) fn run_home_cmd(
     };
     let mut closing = None;
     let code = loop {
-        let action = match choose_action(&*ui, path) {
+        let view = home_view(path);
+        let action = match ui.menu(&view.menu_view()) {
             Ok(action) => action,
             Err(err) if non_interactive => {
                 return report_usage_failure(
@@ -124,7 +126,8 @@ pub(crate) fn run_home_cmd(
         // V-05: el consentimiento se pregunta antes de despachar. Bajo
         // `--non-interactive` no hay prompt nuevo: manda la flag de siempre.
         if !non_interactive {
-            ui.panel("V-05 — Confirmación", &v05_summary(action, path));
+            let screen = v05_screen(action, &view);
+            ui.panel("V-05 — Confirmación", &screen.render());
             match tty.confirm_action(&format!("¿Deseas {}?", action.verb_phrase())) {
                 Ok(true) if !prompt.is_cancelled() => {}
                 Ok(false) => continue, // «No» vuelve al menú sin tocar nada.
@@ -152,18 +155,32 @@ pub(crate) fn run_home_cmd(
     code
 }
 
-/// V-05: resumen y lista de rutas afectadas antes de pedir consentimiento.
-fn v05_summary(action: MenuAction, vault: &Path) -> String {
+/// V-05: pantalla completa —resumen, rutas y selector `Si`/`No` visible—
+/// con el bloque común (cabecera, separador, ayuda, `📂`, pie).
+fn v05_screen(action: MenuAction, view: &HomeView) -> Screen {
     let (summary, scopes) = action.summary_scopes();
     let files: String = scopes
         .iter()
         .map(|scope| format!("  - {scope}\n"))
         .collect();
-    format!(
-        "Resumen: {summary}\nFicheros y directorios que se tocarán:\n{files}\
-         ⚠️ Realiza backup de tu vault en caso de corrupción de ficheros\nVault: {}",
-        vault.display()
-    )
+    let absolute = std::path::absolute(Path::new(&view.vault))
+        .unwrap_or_else(|_| Path::new(&view.vault).to_path_buf());
+    let vault = absolute.to_string_lossy().into_owned();
+    Screen {
+        title: "❔ Confirmación ❔".to_string(),
+        wizard: view.wizard.clone(),
+        installed: view.installed.clone(),
+        embedder: embedder_label(view.embedder).to_string(),
+        vault,
+        keys: KEYS_MENU,
+        notice: Some("⚠️ Realiza backup de tu vault en caso de corrupción de ficheros".to_string()),
+        decoration: Decoration::Angles,
+        body: format!(
+            "→ Resumen de cambios:\n\n{summary}\n\nFicheros y directorios que se tocarán:\n{files}\
+             \n❔ ¿Deseas {}?\n\n-> Si\n   No",
+            action.verb_phrase()
+        ),
+    }
 }
 
 /// H11/V-17: imprime la despedida siempre salvo `Exit` (H10) y termina sin

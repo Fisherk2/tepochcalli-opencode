@@ -68,6 +68,9 @@ fn has_tty() -> bool {
 /// El token no se toca: sigue siendo el único disparador de cancelación.
 pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMut(&Progress)) {
     let _ = cancel;
+    // V-06/V-09/V-13/V-15/V-16: la vista de operación entra limpia, sin el
+    // log de la pantalla anterior (decisión del dueño 2026-12-03).
+    crate::adapters::ui_screen::clear_screen();
     eprintln!("{}", stage_header(spec));
     let progress = Progress::new(spec.steps);
     let watcher = Watcher::start(spec, &progress, has_tty());

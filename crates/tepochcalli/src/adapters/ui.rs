@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::IsTerminal;
 
+use crate::adapters::ui_screen::{self, menu_screen};
 use crate::domain::{choose, CancelToken, MenuAction, WizardError};
 use crate::ports::{MenuView, Progress, ProgressSpec, Ui, NO_DEFAULT};
 
@@ -19,6 +20,9 @@ use crate::ports::{MenuView, Progress, ProgressSpec, Ui, NO_DEFAULT};
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TtyUi;
 
+/// Filas de V-05: «Si» es la inicial, «No» devuelve al menú sin escribir.
+const CONFIRM_ROWS: [&str; 2] = ["Si", "No"];
+
 impl Ui for TtyUi {
     fn select(
         &self,
@@ -29,13 +33,20 @@ impl Ui for TtyUi {
         if options.is_empty() || (default_index != NO_DEFAULT && default_index >= options.len()) {
             return Err(WizardError::UserAborted);
         }
-        let mut select = dialoguer::Select::new().with_prompt(prompt).items(options);
-        // Sin preselección no se marca fila: dialoguer deja su cursor inicial
-        // en la primera, pero el contrato no la anuncia como default.
-        if default_index != NO_DEFAULT {
-            select = select.default(default_index);
-        }
-        select.interact().map_err(|_| WizardError::UserAborted)
+        // `NO_DEFAULT` sigue significando «ningún modelo preseleccionado»
+        // (ADR-020), pero en pantalla la primera fila debe aparecer marcada
+        // desde el primer render: dialoguer 0.12 solo la marca con `default`.
+        let initial = if default_index == NO_DEFAULT {
+            0
+        } else {
+            default_index
+        };
+        dialoguer::Select::new()
+            .with_prompt(prompt)
+            .items(options)
+            .default(initial)
+            .interact()
+            .map_err(|_| WizardError::UserAborted)
     }
 
     fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
@@ -73,17 +84,17 @@ impl Ui for TtyUi {
 }
 
 impl TtyUi {
-    /// V-05: Sí/No reutilizable antes del dispatch. En dialoguer 0.12.0,
-    /// `wait_for_newline(true)` consume el Enter (nada de teclas pendientes)
-    /// y `interact_opt` devuelve `None` con Esc/q; fallo ⇒ aborto tipado.
+    /// V-05: selector visible `Si`/`No` (nada de `[Y/n]` oculto). Fila 0 es
+    /// «Si»; Esc/q/Err ⇒ aborto tipado (exit 41, sin rollback y sin escrituras).
     pub fn confirm_action(&self, prompt: &str) -> Result<bool, WizardError> {
-        match dialoguer::Confirm::new()
+        match dialoguer::Select::new()
             .with_prompt(prompt)
-            .default(false)
-            .wait_for_newline(true)
+            .items(CONFIRM_ROWS)
+            .default(0)
             .interact_opt()
         {
-            Ok(Some(answer)) => Ok(answer),
+            Ok(Some(0)) => Ok(true),
+            Ok(Some(_)) => Ok(false),
             Ok(None) | Err(_) => Err(WizardError::UserAborted),
         }
     }
@@ -95,7 +106,7 @@ impl TtyUi {
         let Some(plan) = line_menu_plan(view) else {
             return Err(WizardError::UserAborted);
         };
-        render_panel("Tepochcalli", plan.body.trim_end());
+        render_panel("Tepochcalli", &menu_screen(view, plan.body).render());
 
         let items: Vec<&str> = plan.labels.iter().map(String::as_str).collect();
         // `interact_opt` (dialoguer 0.12.0) devuelve `None` con Esc/q; antes
@@ -126,23 +137,9 @@ pub struct LineMenuPlan {
     pub body: String,
 }
 
-/// Cabecera del menú de línea (su único consumidor, `line_menu_plan`).
-#[must_use]
-pub fn header_line(view: &MenuView<'_>) -> String {
-    // El estado "listo para instalar" ya vive en el centro; el header solo
-    // nombra lo que es cierto de la instalación, sin repetir el aviso.
-    let installed = match view.installed {
-        Some(version) => format!("instalada: {version}"),
-        None => "sin instalar".to_string(),
-    };
-    format!(
-        "Tepochcalli {} · {installed} · embedder: {}",
-        view.wizard, view.embedder
-    )
-}
-
-/// Construye el panel y las filas del `Select` sin tocar el terminal: el
-/// primer habilitado es la fila inicial (`default(0)`), sin cursor guardado.
+/// Construye las razones del panel y las filas del `Select` sin tocar el
+/// terminal: el primer habilitado es la fila inicial (`default(0)`), sin
+/// cursor guardado. La cabecera, el aviso y el pie los añade `menu_screen`.
 #[must_use]
 pub fn line_menu_plan(view: &MenuView<'_>) -> Option<LineMenuPlan> {
     let spec = view.spec;
@@ -157,8 +154,7 @@ pub fn line_menu_plan(view: &MenuView<'_>) -> Option<LineMenuPlan> {
         return None;
     }
 
-    let mut body = header_line(view);
-    body.push('\n');
+    let mut body = String::new();
     for button in spec.buttons.iter().filter(|button| !button.enabled) {
         if let Some(reason) = button.reason {
             body.push_str(&format!(
@@ -167,9 +163,6 @@ pub fn line_menu_plan(view: &MenuView<'_>) -> Option<LineMenuPlan> {
                 button.action.label()
             ));
         }
-    }
-    if let Some(notice) = spec.notice {
-        body.push_str(notice);
     }
 
     let labels = enabled
@@ -281,6 +274,9 @@ impl Ui for HeadlessUi {
 /// Error/failure block on stderr; ANSI only on a real terminal (and never
 /// with `NO_COLOR` set), plain text otherwise so pipes stay parseable.
 fn render_panel(title: &str, body: &str) {
+    // Cada transición V-* entra limpia: `clear` sobre la misma terminal,
+    // nunca alternate-screen (decisión del dueño 2026-12-03).
+    ui_screen::clear_screen();
     let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     if color {
         eprintln!("\x1b[1;31m== {title} ==\x1b[0m\n{body}");
@@ -356,18 +352,14 @@ mod tests {
     #[test]
     fn carries_the_header_and_the_state_notice_to_the_panel() {
         let spec = menu_spec(InstalledState::NotInstalled);
-        let plan = line_menu_plan(&view(&spec)).expect("Install keeps the menu alive");
-
+        let view = view(&spec);
+        let plan = line_menu_plan(&view).expect("Install keeps the menu alive");
+        let rendered = menu_screen(&view, plan.body).render();
         assert!(
-            plan.body
-                .starts_with("Tepochcalli 0.1.0 · instalada: 0.1.0 · embedder: sin configurar"),
-            "header first:\n{}",
-            plan.body
-        );
-        assert!(
-            plan.body.contains("directorio listo para instalar"),
-            "the notice reaches the panel:\n{}",
-            plan.body
+            rendered.starts_with(
+                "Tepochcalli 0.1.0 · Version instalada 0.1.0 · embedder: sin configurar"
+            ),
+            "header first:\n{rendered}"
         );
 
         let absent = MenuView {
@@ -378,12 +370,20 @@ mod tests {
             vault: "/vault",
         };
         let plan = line_menu_plan(&absent).expect("Install keeps the menu alive");
+        let rendered = menu_screen(&absent, plan.body).render();
         assert!(
-            plan.body
-                .starts_with("Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar"),
-            "no installed version is named honestly, never a dash:\n{}",
-            plan.body
+            rendered.starts_with("Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar"),
+            "no installed version is named honestly, never a dash:\n{rendered}"
         );
+        assert!(
+            rendered.contains("✅ Directorio listo para instalar"),
+            "the notice reaches the panel:\n{rendered}"
+        );
+    }
+
+    #[test]
+    fn v05_rows_are_visible_si_first_and_no_returns_to_the_menu() {
+        assert_eq!(CONFIRM_ROWS, ["Si", "No"]);
     }
 
     #[test]

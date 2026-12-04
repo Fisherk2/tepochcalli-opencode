@@ -3,6 +3,7 @@
 //! `Select` de `dialoguer`. Sin proceso hijo, sin pantalla full-screen.
 
 use tepochcalli::adapters::ui::{line_menu_plan, LineMenuPlan};
+use tepochcalli::adapters::ui_screen::menu_screen;
 use tepochcalli::domain::{menu_spec, InstalledState, MenuAction, MenuButton, MenuSpec};
 use tepochcalli::ports::MenuView;
 
@@ -31,36 +32,43 @@ fn spec(state: InstalledState) -> MenuSpec {
 #[test]
 fn menu_header_carries_the_resolved_versions_and_embedder_never_a_placeholder() {
     // El caller resuelve los hechos (`home_view`); el panel solo los imprime.
-    let ready = plan(
-        InstalledState::UpToDate,
-        Some(WIZARD),
-        "local (.tepochcalli/models/)",
-    );
+    let spec_up = spec(InstalledState::UpToDate);
+    let v = view(&spec_up, Some(WIZARD), "local (.tepochcalli/models/)");
+    let ready = menu_screen(
+        &v,
+        plan(
+            InstalledState::UpToDate,
+            Some(WIZARD),
+            "local (.tepochcalli/models/)",
+        )
+        .body,
+    )
+    .render();
     assert!(
-        ready.body.starts_with(&format!(
-            "Tepochcalli {WIZARD} · instalada: {WIZARD} · embedder: local (.tepochcalli/models/)"
+        ready.starts_with(&format!(
+            "Tepochcalli {WIZARD} · Version instalada {WIZARD} · embedder: local (.tepochcalli/models/)"
         )),
-        "el header debe traer los tres hechos:\n{}",
-        ready.body
+        "el header debe traer los tres hechos:\n{ready}"
     );
     assert!(
-        !ready.body.contains("directorio listo para instalar"),
-        "con versión instalada no se anuncia el aviso de directorio listo:\n{}",
-        ready.body
+        !ready.contains("directorio listo para instalar"),
+        "con versión instalada no se anuncia el aviso de directorio listo:\n{ready}"
     );
 
-    let absent = plan(InstalledState::NotInstalled, None, "sin configurar");
+    let spec_none = spec(InstalledState::NotInstalled);
+    let v = view(&spec_none, None, "sin configurar");
+    let absent = menu_screen(
+        &v,
+        plan(InstalledState::NotInstalled, None, "sin configurar").body,
+    )
+    .render();
     assert!(
-        absent
-            .body
-            .starts_with("Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar"),
-        "sin instalación se dice `sin instalar`, nunca un guion:\n{}",
-        absent.body
+        absent.starts_with("Tepochcalli 0.1.0 · sin instalar · embedder: sin configurar"),
+        "sin instalación se dice `sin instalar`, nunca un guion:\n{absent}"
     );
     assert!(
-        !absent.body.contains("instalada: —"),
-        "el guion no aparece en el panel:\n{}",
-        absent.body
+        !absent.contains("instalada: —"),
+        "el guion no aparece en el panel:\n{absent}"
     );
 }
 
@@ -154,20 +162,24 @@ fn menu_ahead_prints_the_exact_uvx_refresh_command_from_the_notice() {
         "toda fila bloqueada comparte la razón:\n{}",
         panel.body
     );
+    let spec = spec(InstalledState::Ahead);
+    let v = view(&spec, Some("9.9.9"), "sin configurar");
+    let rendered = menu_screen(&v, panel.body).render();
     assert!(
-        panel.body.contains("uvx --refresh tepochcalli"),
-        "el aviso debe dar el comando exacto:\n{}",
-        panel.body
+        rendered.contains("uvx --refresh tepochcalli"),
+        "el aviso debe dar el comando exacto:\n{rendered}"
     );
 }
 
 #[test]
 fn menu_not_installed_prints_the_ready_notice_and_offers_only_install_and_exit() {
     let panel = plan(InstalledState::NotInstalled, None, "sin configurar");
+    let spec = spec(InstalledState::NotInstalled);
+    let v = view(&spec, None, "sin configurar");
+    let rendered = menu_screen(&v, panel.body).render();
     assert!(
-        panel.body.contains("directorio listo para instalar"),
-        "el aviso de estado llega al panel:\n{}",
-        panel.body
+        rendered.contains("✅ Directorio listo para instalar"),
+        "el aviso de estado llega al panel:\n{rendered}"
     );
     assert_eq!(
         panel.labels,
