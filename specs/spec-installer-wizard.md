@@ -1,6 +1,6 @@
 # Spec: Wizard de instalación (TUI Rust atomico y versionado)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04)
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04) · **Enmienda 2026-12-04 — b10: F7 sin indexación y F8 estructural**
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -8,8 +8,8 @@
 
 ## Summary
 
-`tepochcalli` es una TUI en Rust distribuida con `uvx tepochcalli` (ADR-014) que materializa un
-vault de Obsidian listo-para-usar: instala el payload `obsidian-workspace/` **embebido en la misma rueda** (§Enmienda 2026-12-01; espejo del modelo `template/` de Fisherk2/codice-opencode), bootea `uv`, crea el venv del proyecto, presenta el paso **"Embedding provider"** (menú de cinco salidas de ADR-007/D7.1 **sin modelo preseleccionado**: el usuario teclea un ID de HF o elige API), ejecuta la indexación inicial de `00-resources/` y valida/fusiona las entradas `mcp.servers` de `opencode.json`. Cada corrida es atómica con rollback en fallo; la salida 5 del menú ("Configurar después") degrada RAG honestamente sin abortar la instalación.
+`tepochcalli` es un wizard CLI en Rust distribuido con `uvx tepochcalli` (ADR-014) que materializa un
+vault de Obsidian listo-para-usar: instala el payload `obsidian-workspace/` **embebido en la misma rueda** (§Enmienda 2026-12-01; espejo del modelo `template/` de Fisherk2/codice-opencode), bootea `uv`, crea el venv del proyecto, presenta el paso **"Embedding provider"** (menú de cinco salidas de ADR-007/D7.1 **sin modelo preseleccionado**: el usuario teclea un ID de HF o elige API), registra el embedder en `index-meta.json` **sin construir el índice** (§Enmienda 2026-12-04 b10: lo construye el harness con `index_refresh`) y valida/fusiona las entradas `mcp.servers` de `opencode.json`. Cada corrida es atómica con rollback en fallo; la salida 5 del menú ("Configurar después") degrada RAG honestamente sin abortar la instalación.
 
 ## Problem / Motivation
 
@@ -51,9 +51,9 @@ flowchart TD
     F3 --> F4["4 uv verificado y ejecutado en el state dir del SO; el vault recibe un symlink en .tepochcalli/bin/ (uv instala CPython gestionado)"]
     F4 --> F5["5 uv venv + uv sync en .tepochcalli/venv/ (deps pineadas)"]
     F5 --> F6["6 Paso Embedding provider — menú D7.1 (preselección, presets, test-embed, API LiteLLM, Configurar después)"]
-    F6 -->|"salidas 1-4"| F7["7 Indexación inicial de 00-resources/ (muestra incluida)"]
+    F6 -->|"salidas 1-4"| F7["7 index-meta.json del embedder (sin indexar; index_refresh lo construye)"]
     F6 -.->|"salida 5 o fallback por fallo de descarga/validación"| F8
-    F7 --> F8["8 Merge/validar mcp.servers en opencode.json + verificación end-to-end"]
+    F7 --> F8["8 Merge mcp.servers + verificación estructural (sin Python)"]
     F8 --> OK["Listo: abrir el vault y usar OpenCode"]
     F8 -.->|"estado degraded"| CHK["Checklist final de re-entrada: tepochcalli config embedder + index_refresh"]
     F1 -. fallo .-> X["Rollback compensado + log + exit code"]
@@ -64,10 +64,10 @@ flowchart TD
     F2 -. usuario cancela .-> X
 ```
 
-Nota D7: el paso "Embedding provider" (fase 6) va **entre** el venv sync (fase 5) y la indexación
-inicial (fase 7) para las salidas 1-4 del menú; la salida 5 ("Configurar después") **omite la
-fase 7** y termina con el checklist degraded. Un fallo de descarga o validación del modelo en la
-fase 6 **no aborta la instalación**: hace fallback a la salida 5 (ver §Fases, fila 6).
+Nota D7: el paso "Embedding provider" (fase 6) va **entre** el venv sync (fase 5) y F7 para las
+salidas 1-4 del menú; F7 solo escribe `index-meta.json` (el índice lo construye el harness) y la
+salida 5 la omite y termina con el checklist degraded. Un fallo de descarga o validación del modelo
+en la fase 6 **no aborta la instalación**: hace fallback a la salida 5 (ver §Fases, fila 6).
 
 | # | Fase | Compensación en fallo |
 | --- | --- | --- |
@@ -77,14 +77,14 @@ fase 6 **no aborta la instalación**: hace fallback a la salida 5 (ver §Fases, 
 | 4 | Descargar y verificar (SHA-256) el binario `uv`; chmod y ejecución desde `state_dir()` del SO (fuera del vault); `.tepochcalli/bin/uv` = symlink en Unix; uv asegura CPython gestionado (el usuario NO necesita Python) | eliminar `bin/` del vault y del state root y `.uv-stage` — nunca el state root (logs) |
 | 5 | `uv venv .tepochcalli/venv` + `uv sync` desde `pyproject.toml` (`cocoindex[lancedb,sentence-transformers,litellm]`, `markitdown[docx,pptx,xlsx,xls,pdf]` — ADR-011) | `rm -rf venv/` |
 | 6 | Paso **"Embedding provider"** (menú D7.1/ADR-007) con filas de transparencia de hardware (D8.1) y badges de detección del host (D8.2): salida 1 fila del catálogo sin preselección (p. ej. `paraphrase-multilingual-MiniLM-L12-v2`, ~470MB a `models/`), salida 2 presets `BAAI/bge-m3` / `all-MiniLM-L6-v2` de `presets.toml` con peso estimado y detección de GPU (advertencia, no bloqueo), salida 3 ID libre de HuggingFace tras el gate **test-embed** (`HF_TOKEN` opcional para gated), salida 4 API LiteLLM con clave en `.tepochcalli/tepochcalli.toml` (gitignored), salida 5 "Configurar después" | un fallo de descarga/validación **no aborta**: `rm -rf models/` parcial + fallback a salida 5 (instalación completa en estado `degraded`) |
-| 7 | Correr flow: index inicial de `00-resources/` (incluye parse Docling de PDF de muestra; **omitida en salida 5**) | `rm -rf db/ flow state` |
-| 8 | Fusionar entradas MCP en `opencode.json` (ver abajo) y smoke-test `search` sobre la muestra | revertir `opencode.json` desde backup `.bak` |
+| 7 | Escribir `.tepochcalli/db/index-meta.json` con `{model, dims}` de F6 (temp+rename; **omitida en salida 5**). **No indexa**: el harness lo hace con `index_refresh` | borrar el sidecar y su `.tmp` |
+| 8 | Fusionar `mcp.servers` en `opencode.json` (ver abajo) y verificar en Rust los artefactos de arranque del MCP (sin proceso Python) | restaurar en memoria los bytes de `opencode.json` (ADR-022: sin `.bak`) |
 
 * La fase 1 no puede "deshacerse"; las fases 3-8 crean solo artefactos propios → la compensación es puramente de archivos bajo rutas del runtime/payload de esta corrida. Nunca se tocan `.obsidian/` ni archivos previos del usuario (la merge del payload omite existentes salvo plantillas gestionadas).
 * Si la fase 8 detecta una entrada `tepochcalli-rag` previa, la valida (comando apunta al venv actual) y solo la reescribe si difiere, conservando las demás servers del usuario **y las claves de `environment` que no gestiona**: solo impone `TEPOCHCALLI_ROOT`, así que `INDEXER_DIR` y `TEPOCHCALLI_TOP_K` (declaradas en el payload) sobreviven a reinstalar.
-* **Contenido inicial de `00-resources/` (D22):** la fase 3 crea `00-resources/` con el case exacto que indexa el flow y deja 2 placeholders — 1 `.md` y 1 `.pdf` válido y parseable por markitdown — para que la fase 7 siempre tenga qué indexar.
+* **Contenido inicial de `00-resources/` (D22):** la fase 3 crea `00-resources/` con el case exacto que indexa el flow y deja 2 placeholders — 1 `.md` y 1 `.pdf` válido y parseable por markitdown — para que el primer `index_refresh` tenga material.
 * **Materialización del modelo (T6/D59, ADR-011):** F6 no descarga desde Rust (D25). Invoca el CLI del flow `python -m tepochcalli_flow embed-check --model <id> --revision <sha>`: ese comando descarga con la revisión pineada (de `presets.toml`, o el `sha` que devuelve la API de HF para un id libre) y materializa el directorio estable `<models>/<slug>@<sha>/` (`slug` = id con `/`→`__`). Tras el gate, el wizard **verifica** que el directorio existe y no está vacío **antes** de escribir `[embedding]` (`provider`, `model`, `revision`, `device`); si no, F6 falla y compensa a la salida 5. `rag_status.embedder.model` sigue reportando el **id**. Sin SHA conocido (API caída) la verificación acepta cualquier `<slug>@*` no vacío — `shortcut:` con falso positivo posible si coexiste un snapshot viejo del mismo modelo.
-* **Semántica de rollback del provider (D7.1):** si la descarga o el gate test-embed de la fase 6 fallan tras el reintento, el wizard **cae a la salida 5 en vez de abortar**: el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config.
+* **Semántica de rollback del provider (D7.1):** si la descarga o el gate test-embed de la fase 6 fallan tras el reintento, el wizard **cae a la salida 5 en vez de abortar**: el vault se instala COMPLETO (todas las demás fases del wizard corren), F7 no escribe `index-meta.json`, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config.
 
 ### Transparencia de hardware y detección de host en el paso embedder (D8.1-D8.3/ADR-008)
 
@@ -157,7 +157,7 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
 ### Flags
 
 * `--offline`: omite fases que requieren red (modelo/wheels — el payload viaja en la rueda, §Enmienda 2026-12-01): requiere caché previa (`models/`, cache uv). Regla D7.3: `--offline` solo es válido si existe `models/` cacheado **o** una config de API externa presente; si falta lo necesario, fallo limpio con `E_OFFLINE_NO_CACHE` nombrando qué se necesita descargar.
-* `--skip-model`: equivale no-interactivamente a la salida 5 del menú embedder ("Configurar después"): el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config. `search` responderá `E_NO_EMBEDDER` hasta completar la re-entrada.
+* `--skip-model`: equivale no-interactivamente a la salida 5 del menú embedder ("Configurar después"): el vault se instala COMPLETO (todas las demás fases del wizard corren), F7 no escribe `index-meta.json`, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config. `search` responderá `E_NO_EMBEDDER` hasta completar la re-entrada.
 * (v2 sugerido) `--vault <ruta>`, `--non-interactive` para CI.
 
 ### Re-entrada y superficie CLI post-instalación (D7.4/ADR-007)
@@ -178,7 +178,7 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
 
 ### UX de fallo
 
-* Panel final rojo con: fase fallida, causa resumida, comando de reintento (`tepochcalli install --resume`, reusa artefactos válidos), ruta del log (`$XDG_STATE_HOME/tepochcalli/install-<ts>.log` o `%LOCALAPPDATA%` equivalente — el log NO vive en el vault, para no ensuciar git/status).
+* Panel final rojo con: fase fallida, `status:` (exit code o «killed by a signal»), `detail:` (cola del stderr, 20 líneas/4 KB), comando de reintento (`tepochcalli install --resume`) y ruta del log abierto al arrancar (`$XDG_STATE_HOME/tepochcalli/install-<pid>.log` o el equivalente de `%LOCALAPPDATA%`; el log NO vive en el vault).
 * Códigos de salida: 0 ok; 10-19 prereqs; 20-29 red; 30-39 disco/permisos; 40+ fallo interno del motor.
 
 ## Alternatives Considered
@@ -555,6 +555,32 @@ salida y contrato MCP) queda intacto.
   byte-idéntico y solo el staging pendiente; `grep` sin `journal`/`.bak`/`tepochcalli-backup` en
   `crates/tepochcalli/src` (salvo el aviso de backup del usuario); el log muestra los hitos por
   subfase; el tamaño se muestra antes de la confirmación o `unknown (offline)`.
+
+## Enmienda 2026-12-04 — b10: F7 sin indexación y F8 estructural
+
+**Status: Accepted 2026-12-04** — orden del dueño tras la instalación real de `0.1.0b9`; entrega
+en seis commits de `fix/tui-issues` (`039bd3f`, `8cb53dc`, `4d63990`, `54712d0`, `7a98d14`,
+`ab18b0b`), registrada en `docs/BACKLOG.md` §8. **Refina** las filas 7-8 de §Fases y §UX de fallo,
+sin reescribir ADRs. No cambian el contrato MCP, el canal `uvx`, las 8 fases, el
+preflight/cancelación (ADR-016) ni el staging (ADR-022).
+
+| Contrato tocado | Regla verificable |
+| --- | --- |
+| **F7 no indexa** | No lanza Python ni importa `cocoindex`/torch: escribe `.tepochcalli/db/index-meta.json` (`{model, dims}` de `Phase6Report`, temp+rename) y muestra `Index step skipped — the harness builds the index on demand (index_refresh)`. La salida 5 no escribe sidecar. `index-meta.json` significa «embedder configurado», **no** «índice construido»: `search` sin índice responde `INDEX_EMPTY` con la guía de llamar `index_refresh()`, y el MCP reconstruye desde cero (idempotente). `resume` (F7 hecho ⇔ sidecar), rollback, `reindex` y `swap` no cambian. |
+| **Aviso de re-indexado** | El panel `Embedding OK` de F6 y el éxito de `config embedder` avisan de que cambiar de modelo exige `index_refresh` desde el harness (o `tepochcalli reindex`). |
+| **Panel de fallo** | Publica `status:` (exit code o `killed by a signal (no exit code)`) y `detail:` (cola del stderr de 20 líneas/4 KB, o snippet del stdout ilegible). `PhaseFailed` ya no dice `(compensated)`: el resultado de la compensación lo publica el rollback cuando lo mide. |
+| **Summary** | Solo se pinta con exit code 0; tras una compensación no hay frase de éxito ni lista de rutas. |
+| **Compensación** | Publica `rollback: removing <dir> (n/total entries · N%)`; un borrado fallido informa `<ruta>: <causa>`. |
+| **Log incremental** | `state_dir()/install-<pid>.log` existe desde el arranque: una línea `[unix +elapsed_ms] …` por hito y sub-hito (F1, F2, barra, uv, embedder, F7 —también al fallar— y F8); el panel de fallo publica esa ruta. |
+| **F8 sin Python** | Verifica en Rust: entrada gestionada de `opencode.json`, intérprete del venv ejecutable, `tepochcalli_mcp` en `site-packages`, `tepochcalli.toml` con `provider` e `index-meta.json` legible (opcional). La importabilidad real la cubre F5 (`import markitdown, tepochcalli_mcp.tools.search`). |
+
+* **Motivos medidos (b9):** install de 22:36 hasta fallar en F7 + 4:24 de compensación; F7 pagaba
+  un segundo import del stack ML (~250 s) y cargaba el modelo con 0 ficheros; F8 importaba
+  `lancedb`+`pyarrow` antes de mirar si la DB existía (>300 s frente a timeout de 120 s: un install
+  sano podía fallar tras escribir todo y compensar entero). F8 mide ahora **1,1 s**.
+* **Objetivo temporal (declarado, no medido):** modelo <10 min y primera instalación completa
+  <15 min; estimación b10 = F5 2–5,5 min + F6 5–7,5 min + F8 ~1 s ⇒ 7,3–13,5 min. La corrida real
+  de b10 queda pendiente de medición; no se publica cifra de b10 hasta tenerla.
 
 ## References
 
