@@ -610,7 +610,9 @@ fn success_panel(partial: &PartialReport, keep_previous: bool) -> String {
     };
     format!(
         "model {} · dims {} · RSS peak {}MB ({})\n\
-         config and metadata switched atomically{previous}",
+         config and metadata switched atomically{previous}\n\
+         Changing the embedder later requires re-indexing your materials: run \
+         index_refresh from the harness (or tepochcalli reindex).",
         partial.model,
         or_fallback(partial.dims),
         or_fallback(partial.rss_peak_bytes.map(measured_mb)),

@@ -511,20 +511,22 @@ fn run_phases_stages(
         picked.provider,
         picked.model.as_deref().unwrap_or("(none)")
     );
-    // F7: initial index via the flow CLI. Path 5 short-circuits inside
-    // `run_phase7` (no spawn, no index).
+    // F7: the index metadata only. The harness builds the index on demand
+    // (`index_refresh`): F7 no longer spawns a Python that would import
+    // cocoindex + torch and load the model with zero files to index.
     let skip_f7 = flags.resume && resume_skip(stderr, path, Phase::F7, "");
     if !skip_f7 {
+        let started = std::time::Instant::now();
         match run_phase_step(ui, path, Phase::F7, cancel, "index", || {
-            // El refresh del flow recibe el MISMO token que la barra.
-            run_phase7(&aware, path.as_path(), &picked)
+            run_phase7(path.as_path(), &picked)
         }) {
-            Step::Done(indexed) => {
+            Step::Done(_deferred) => {
                 mark_phase_done(path.as_path(), Phase::F7);
                 let _ = writeln!(
                     stderr,
-                    "index: scanned={} indexed={} ({} ms)",
-                    indexed.scanned, indexed.indexed, indexed.elapsed_ms
+                    "Index step skipped — the harness builds the index on demand \
+                     (index_refresh) ({} ms)",
+                    started.elapsed().as_millis()
                 );
             }
             Step::Cancelled(code) => return code,

@@ -1,26 +1,21 @@
-//! F7 initial index (T12): run the flow CLI `refresh` and persist index metadata.
+//! F7 index metadata: record `{model, dims}` and leave the index to the harness.
 //!
-//! Single-responsibility orchestrator over the `CommandRunner` port only —
-//! never `adapters/`. Path 5 (`provider == "none"`, degraded install)
-//! short-circuits before any process spawn: no index dir is created and no
-//! metadata is written. Every other path runs `venv python -m
-//! tepochcalli_flow refresh` (cwd = vault, model cache sandboxed under the
-//! vault) and records `{model, dims}` in `.tepochcalli/db/index-meta.json`
-//! (atomically, temp + rename) for the T17 mismatch guard to read back.
+//! F7 used to run the flow CLI `refresh` mid-install: a fresh Python that
+//! imported cocoindex + torch and loaded the embedding model even with zero
+//! files to hash. The harness now builds the index on demand
+//! (`index_refresh`), so this phase only writes
+//! `.tepochcalli/db/index-meta.json` (atomically, temp + rename) with the
+//! embedder `Phase6Report` already measured — `resume` (F7 done ⇔ sidecar
+//! exists), rollback, `reindex` and `swap` keep reading it back.
 //!
-//! The CLI JSON shapes (`{scanned, indexed, skipped, elapsed_ms}`,
-//! gate-style `{ok: false, …}`) are parsed by the shared contract parsers
-//! (`application::flow_contract`); a refusal maps to the same typed
-//! `ModelInvalid`, anything else unparseable to `PhaseFailed` — never an
-//! `Ok` report built on garbage.
+//! Path 5 (`provider == "none"`, degraded install) writes nothing: without an
+//! embedder no index will ever exist, so there is no metadata to name.
 
 use std::path::{Path, PathBuf};
 
 use crate::domain::{Provider, WizardError};
-use crate::ports::CommandRunner;
 
 use super::embedder_menu::Phase6Report;
-use super::flow_contract::spawn_refresh;
 use super::installer::{set_user_private, RUNTIME_DIR};
 use super::text::json_escape;
 
@@ -29,88 +24,41 @@ const DB_DIR: &str = "db";
 /// Sidecar with the embedder that produced the index (T17 reads it back).
 const INDEX_META_FILE: &str = "index-meta.json";
 
-/// What F7 established: the refresh counts plus the embedder they belong to.
+/// What F7 established: no refresh counts (the harness indexes) plus the
+/// embedder the future index must belong to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Phase7Report {
-    /// Entries visited by the pass (placeholders + anything else indexed).
+    /// Entries visited by the pass: always 0, F7 no longer walks the vault.
     pub scanned: u64,
-    /// Files whose chunks were (re)written by this pass.
+    /// Files whose chunks were (re)written: always 0 (harness-owned).
     pub indexed: u64,
-    /// Visited entries that needed no rewrite.
+    /// Visited entries that needed no rewrite: always 0 (harness-owned).
     pub skipped: u64,
-    /// Pass duration in milliseconds, measured inside the flow CLI.
+    /// Pass duration in milliseconds: always 0 — nothing is indexed here.
     pub elapsed_ms: u64,
     /// Embedder that produced the index (`None` for the path-5 skip).
     pub model: Option<String>,
     /// Its vector width (`None` for path 5 and the external-API path).
     pub dims: Option<u32>,
+    /// `true`: the index build was deferred to the harness (`index_refresh`).
+    pub build_deferred: bool,
 }
 
-/// F7: refresh the index, then persist `{model, dims}` next to it.
-pub fn run_phase7(
-    proc: &dyn CommandRunner,
-    vault: &Path,
-    phase6: &Phase6Report,
-) -> Result<Phase7Report, WizardError> {
-    // Path 5 short-circuits before any spawn: degraded install, no index.
-    if phase6.provider == Provider::None.as_str() {
-        return Ok(Phase7Report {
-            scanned: 0,
-            indexed: 0,
-            skipped: 0,
-            elapsed_ms: 0,
-            model: None,
-            dims: None,
-        });
+/// F7: persist `{model, dims}` for the index the harness will build on demand.
+pub fn run_phase7(vault: &Path, phase6: &Phase6Report) -> Result<Phase7Report, WizardError> {
+    // Path 5 has no embedder: no index will ever exist, so no sidecar either.
+    if phase6.provider != Provider::None.as_str() {
+        write_index_meta(vault, phase6.model.as_deref(), phase6.dims)?;
     }
-    let out = spawn_refresh(proc, vault)?;
-    match parse_refresh(&out.stdout)? {
-        RefreshParsed::Refused => Err(WizardError::ModelInvalid),
-        RefreshParsed::Ok {
-            scanned,
-            indexed,
-            skipped,
-            elapsed_ms,
-        } => {
-            write_index_meta(vault, phase6.model.as_deref(), phase6.dims)?;
-            Ok(Phase7Report {
-                scanned,
-                indexed,
-                skipped,
-                elapsed_ms,
-                model: phase6.model.clone(),
-                dims: phase6.dims,
-            })
-        }
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum RefreshParsed {
-    Ok {
-        scanned: u64,
-        indexed: u64,
-        skipped: u64,
-        elapsed_ms: u64,
-    },
-    /// Gate-style `{ok: false, …}`: the same portero verdict F6 maps to
-    /// `ModelInvalid` (parity with the T11 `embed-check` fixture).
-    Refused,
-}
-
-fn parse_refresh(body: &str) -> Result<RefreshParsed, WizardError> {
-    match super::flow_contract::parse_refresh(body) {
-        Ok(refreshed) => Ok(RefreshParsed::Ok {
-            scanned: refreshed.scanned,
-            indexed: refreshed.indexed,
-            skipped: refreshed.skipped,
-            elapsed_ms: refreshed.elapsed_ms,
-        }),
-        // Paridad del portero: el `{ok:false}` del contrato compartido llega
-        // aquí como `ModelInvalid`; F7 lo escala como rechazo tipado.
-        Err(WizardError::ModelInvalid) => Ok(RefreshParsed::Refused),
-        Err(err) => Err(err),
-    }
+    Ok(Phase7Report {
+        scanned: 0,
+        indexed: 0,
+        skipped: 0,
+        elapsed_ms: 0,
+        model: phase6.model.clone(),
+        dims: phase6.dims,
+        build_deferred: true,
+    })
 }
 
 /// Vault-absolute metadata sidecar path (T14 artifact check + compensation).
@@ -162,28 +110,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_refresh_maps_the_three_verdicts() {
-        match parse_refresh(
-            "{\"ok\":true,\"scanned\":10,\"indexed\":3,\"skipped\":7,\"elapsed_ms\":120}",
-        ) {
-            Ok(RefreshParsed::Ok {
-                scanned,
-                indexed,
-                skipped,
-                elapsed_ms,
-            }) => {
-                assert_eq!((scanned, indexed, skipped, elapsed_ms), (10, 3, 7, 120));
-            }
-            other => panic!("refresh válido debe parsear, got: {other:?}"),
-        }
-        assert!(matches!(
-            parse_refresh("{\"ok\":false,\"code\":\"E_MODEL_INVALID\"}"),
-            Ok(RefreshParsed::Refused)
-        ));
-        assert_eq!(parse_refresh("garabato"), Err(WizardError::PhaseFailed));
+    fn f7_persists_the_embedder_and_defers_the_build_to_the_harness() {
+        let Ok(vault) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let phase6 = Phase6Report {
+            provider: "local".to_string(),
+            model: Some("org/model".to_string()),
+            revision: Some("a".repeat(40)),
+            device: Some("cpu".to_string()),
+            dims: Some(384),
+            rss_peak_bytes: Some(1),
+        };
+        let report = match run_phase7(vault.path(), &phase6) {
+            Ok(report) => report,
+            Err(err) => panic!("F7 sin índice no puede fallar: {err:?}"),
+        };
+        assert_eq!((report.scanned, report.indexed, report.skipped), (0, 0, 0));
         assert_eq!(
-            parse_refresh("{\"ok\":true,\"scanned\":1}"),
-            Err(WizardError::PhaseFailed)
+            report.elapsed_ms, 0,
+            "no se inventa un tiempo de indexación"
+        );
+        assert!(report.build_deferred, "el índice lo construye el harness");
+        assert_eq!(report.model.as_deref(), Some("org/model"));
+        assert_eq!(report.dims, Some(384));
+        // El sidecar sigue existiendo: `resume`, rollback, reindex y swap lo leen.
+        let body = match std::fs::read_to_string(index_meta_path(vault.path())) {
+            Ok(body) => body,
+            Err(err) => panic!("leer el sidecar: {err}"),
+        };
+        assert_eq!(body, "{\"model\":\"org/model\",\"dims\":384}\n");
+    }
+
+    #[test]
+    fn f7_path5_writes_no_sidecar_and_no_index_dir() {
+        let Ok(vault) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let phase6 = Phase6Report {
+            provider: "none".to_string(),
+            model: None,
+            revision: None,
+            device: None,
+            dims: None,
+            rss_peak_bytes: None,
+        };
+        let report = match run_phase7(vault.path(), &phase6) {
+            Ok(report) => report,
+            Err(err) => panic!("la ruta 5 no puede fallar: {err:?}"),
+        };
+        assert!(report.build_deferred);
+        assert!(!index_meta_path(vault.path()).exists(), "sin sidecar");
+        assert!(
+            !vault.path().join(RUNTIME_DIR).join(DB_DIR).exists(),
+            "sin embedder no se crea el directorio del índice"
         );
     }
 

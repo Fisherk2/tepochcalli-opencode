@@ -185,18 +185,10 @@ pub(super) fn spawn_probe(
     )
 }
 
-/// Spawn trunk del refresh (T12): `venv python -m tepochcalli_flow refresh`.
-pub(super) fn spawn_refresh(
-    proc: &dyn CommandRunner,
-    vault: &Path,
-) -> Result<CommandOutput, WizardError> {
-    spawn_refresh_impl(proc, vault, None)
-}
-
-/// Igual que `spawn_refresh`, pero con la cancelación compartida (T2): el
+/// Igual que el trunk del gate, pero con la cancelación compartida (T2): el
 /// watcher del runner mata al hijo cuando el usuario cancela; los plazos no
-/// cambian. `run_reindex`/F7 siguen usando la variante sin token: su firma
-/// pública no se toca.
+/// cambian. Lo usan `reindex` y `swap`; F7 ya no lanza Python (el harness
+/// construye el índice bajo demanda).
 pub fn spawn_refresh_with_cancel(
     proc: &dyn CommandRunner,
     vault: &Path,

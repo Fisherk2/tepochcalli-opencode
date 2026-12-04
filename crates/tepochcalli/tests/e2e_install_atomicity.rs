@@ -39,14 +39,6 @@ fn payload_tree(base: &Path) {
     write_path(&base.join("b.md"), "# fresh file\n");
 }
 
-fn refresh_ok(indexed: u64) -> Result<CommandOutput, WizardError> {
-    Ok(CommandOutput {
-        status: 0,
-        stdout: format!("{{\"scanned\":2,\"indexed\":{indexed},\"skipped\":0,\"elapsed_ms\":9}}"),
-        stderr: String::new(),
-    })
-}
-
 fn rag_ok() -> Result<CommandOutput, WizardError> {
     Ok(CommandOutput {
         status: 0,
@@ -374,17 +366,18 @@ fn f6_headless_without_an_id_aborts_typed_without_writing() {
     );
 }
 
-// --- F7: failure leaves no index residue, placeholders survive ---
+// --- F7: no index residue, placeholders survive ---
 
+/// F7 no longer runs Python (the harness builds the index): the only write is
+/// the metadata sidecar, and a compensation removes exactly that.
 #[test]
-fn f7_failure_leaves_no_index_and_keeps_placeholders() {
+fn f7_leaves_no_index_and_keeps_placeholders() {
     use tepochcalli::application::Phase6Report;
 
     let vault = tmp();
     let dir = vault.path().join("00-resources");
     std::fs::create_dir_all(&dir).expect("resources fixture");
     write_path(&dir.join("ejemplo.md"), "# Ejemplo\n");
-    venv_python(vault.path());
     let report = Phase6Report {
         provider: "local".to_string(),
         model: Some("paraphrase-multilingual-MiniLM-L12-v2".to_string()),
@@ -393,15 +386,8 @@ fn f7_failure_leaves_no_index_and_keeps_placeholders() {
         dims: Some(384),
         rss_peak_bytes: Some(1),
     };
-    let proc = FakeProc::scripted([Ok(CommandOutput {
-        status: 1,
-        stdout: String::new(),
-        stderr: "boom".to_string(),
-    })]);
-    assert_eq!(
-        run_phase7(&proc, vault.path(), &report).expect_err("crashed refresh must fail"),
-        WizardError::PhaseFailed
-    );
+    let indexed = run_phase7(vault.path(), &report).expect("F7 persists the metadata");
+    assert!(indexed.build_deferred);
     tepochcalli::compensate_phase7(vault.path());
     assert!(
         !vault
@@ -410,11 +396,11 @@ fn f7_failure_leaves_no_index_and_keeps_placeholders() {
             .join("db")
             .join("index-meta.json")
             .exists(),
-        "failed F7 must leave no metadata"
+        "compensated F7 must leave no metadata"
     );
     assert!(
         dir.join("ejemplo.md").is_file(),
-        "placeholders survive F7 failure"
+        "placeholders survive F7 compensation"
     );
 }
 
@@ -588,7 +574,8 @@ fn rerun_is_idempotent_with_zero_dupes() {
         1
     );
 
-    // F7 rerun: second pass indexes zero.
+    // F7 no longer refreshes: the sidecar is the whole observable job, and
+    // the harness indexes later with the same embedder.
     let ui = ScriptedUi::new(FakeUiScript {
         selects: [2_usize].into_iter().collect(),
         ..FakeUiScript::default()
@@ -606,8 +593,6 @@ fn rerun_is_idempotent_with_zero_dupes() {
     assert_eq!(picked.provider, "none");
     assert_eq!(picked.model, None);
     assert_eq!(picked.dims, None);
-    let proc = FakeProc::scripted([refresh_ok(2), refresh_ok(0)]);
-    let _ = (proc, picked);
 }
 
 // --- --skip-model == salida 5 exacta ---
@@ -638,9 +623,8 @@ fn skip_model_writes_path5_config_without_spawning() {
     let body = std::fs::read_to_string(vault.path().join(".tepochcalli").join("tepochcalli.toml"))
         .expect("config exists");
     assert!(body.contains("provider = \"none\""), "got:\n{body}");
-    // Path 5 skips F7 entirely: no index dir, no spawn.
-    let proc = FakeProc::scripted([]);
-    let report = run_phase7(&proc, vault.path(), &picked).expect("path 5 skips F7");
+    // Path 5 skips F7 entirely: no index dir, no metadata.
+    let report = run_phase7(vault.path(), &picked).expect("path 5 skips F7");
     assert_eq!(report.indexed, 0);
     assert!(!vault.path().join(".tepochcalli").join("db").exists());
 }

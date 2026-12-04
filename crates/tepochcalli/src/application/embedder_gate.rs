@@ -164,7 +164,9 @@ pub(super) fn gate_and_report(
     ui.panel(
         "Embedding OK",
         &format!(
-            "model {} · dims {} · RSS peak {}MB ({})",
+            "model {} · dims {} · RSS peak {}MB ({})\n\
+             Changing the embedder later requires re-indexing your materials: run \
+             index_refresh from the harness (or tepochcalli reindex).",
             gate.model,
             gate.dims,
             measured_mb(gate.rss_peak_bytes),
