@@ -8,6 +8,8 @@
 
 #![allow(dead_code)] // módulos incluidos: el test solo ejercita `install`.
 
+#[path = "../src/cli/cancel_aware.rs"]
+mod cancel_aware;
 #[path = "../src/cli/flags.rs"]
 mod flags;
 #[path = "../src/cli/install.rs"]

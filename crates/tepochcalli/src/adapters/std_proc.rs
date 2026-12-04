@@ -3,6 +3,7 @@
 //! Never `sh -c`: `program` is the executed binary itself. A caller that
 //! needs a shell passes it explicitly as `program` (e.g. `sh`, `-c`, …).
 
+use std::io::Read as _;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -14,7 +15,9 @@ use std::time::Duration;
 
 use crate::domain::error::stash_timeout_stderr;
 use crate::domain::{CancelToken, WizardError};
-use crate::ports::{CommandOutput, CommandRunner};
+use crate::ports::{
+    current_live_output, is_progress_line, normalize_line, CommandOutput, CommandRunner, LiveOutput,
+};
 
 /// [`CommandRunner`] over [`std::process::Command`] (no shell wrapping).
 #[derive(Debug, Default, Clone, Copy)]
@@ -145,14 +148,25 @@ impl CommandRunner for StdCommandRunner {
         cwd: &Path,
         env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError> {
-        let output = build_command(program, args, cwd, env)
-            .output()
+        let mut child = build_command(program, args, cwd, env)
+            // `.output()` dejaba stdin en null: un hijo nunca espera por nuestro TTY.
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .map_err(|_| WizardError::PhaseFailed)?;
+        let text_rx = spawn_reader(
+            child.stdout.take(),
+            child.stderr.take(),
+            current_live_output(),
+        );
+        let status = child.wait().map_err(|_| WizardError::PhaseFailed)?;
+        let (stdout, stderr) = text_rx.recv().unwrap_or_default();
         Ok(CommandOutput {
             // `code()` is `None` on Unix signal death; keep it numeric.
-            status: output.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            status: status.code().unwrap_or(-1),
+            stdout,
+            stderr,
         })
     }
 
@@ -193,27 +207,85 @@ enum Verdict {
     Cancelled,
 }
 
-/// Lector: drena stdout y stderr (EOF al morir el hijo, natural o killed).
-/// Abandonado pasado el plazo — los buffers no se fugan.
+/// Lector: stdout y stderr en hilos PARALELOS (el orden anterior —stdout
+/// entero y después stderr— dejaba la barra tqdm muda hasta el EOF).
+/// El stderr se entrega en vivo a la salida activa; al cerrarse los pipes se
+/// publica el `(stdout, stderr)` completo para el llamador.
 fn spawn_reader(
     stdout_pipe: Option<ChildStdout>,
     stderr_pipe: Option<ChildStderr>,
+    live: Option<Arc<dyn LiveOutput>>,
 ) -> Receiver<(String, String)> {
     let (text_tx, text_rx) = mpsc::channel::<(String, String)>();
+    let (out_tx, out_rx) = mpsc::channel::<String>();
+    let (err_tx, err_rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
         let mut out = String::new();
-        let mut err = String::new();
         if let Some(mut pipe) = stdout_pipe {
-            use std::io::Read as _;
             let _ = pipe.read_to_string(&mut out);
         }
-        if let Some(mut pipe) = stderr_pipe {
-            use std::io::Read as _;
-            let _ = pipe.read_to_string(&mut err);
-        }
+        let _ = out_tx.send(out);
+    });
+    std::thread::spawn(move || {
+        let err = drain_stderr(stderr_pipe, live.as_deref());
+        let _ = err_tx.send(err);
+    });
+    std::thread::spawn(move || {
+        let out = out_rx.recv().unwrap_or_default();
+        let err = err_rx.recv().unwrap_or_default();
         let _ = text_tx.send((out, err));
     });
     text_rx
+}
+
+/// Drena stderr sin esperar al EOF: separa por `\r`/`\n` (tqdm usa `\r`), sanea
+/// cada línea y la entrega a la salida viva. Devuelve el texto COMPLETO tal cual
+/// llegó, que es lo que recibe el llamador en `CommandOutput`.
+fn drain_stderr(pipe: Option<ChildStderr>, live: Option<&dyn LiveOutput>) -> String {
+    let Some(mut pipe) = pipe else {
+        return String::new();
+    };
+    let mut full = String::new();
+    let mut pending = String::new();
+    let mut last_progress = String::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let read = match pipe.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read,
+        };
+        let chunk = String::from_utf8_lossy(&buf[..read]);
+        full.push_str(&chunk);
+        pending.push_str(&chunk);
+        let mut from = 0;
+        for (at, ch) in pending.char_indices() {
+            if ch == '\n' || ch == '\r' {
+                emit_line(&pending[from..at], live, &mut last_progress);
+                from = at + 1;
+            }
+        }
+        pending.drain(..from);
+    }
+    emit_line(&pending, live, &mut last_progress);
+    full
+}
+
+/// Una línea ya separada: tqdm ⇒ mensaje de la barra (una sola vez por texto);
+/// el resto ⇒ log. Sin salida viva no se imprime nada (el texto ya viaja en el
+/// `CommandOutput`).
+fn emit_line(raw: &str, live: Option<&dyn LiveOutput>, last_progress: &mut String) {
+    let Some(live) = live else {
+        return;
+    };
+    let Some(line) = normalize_line(raw) else {
+        return;
+    };
+    if !is_progress_line(&line) {
+        live.log(&line);
+    } else if line != *last_progress {
+        *last_progress = line.clone();
+        live.progress(&line);
+    }
 }
 
 /// Watcher: sondea el status con el lock tomado en ráfagas (así el padre
@@ -260,6 +332,7 @@ fn run_inner(
         return Err(WizardError::UserAborted);
     }
     let mut child = build_command(program, args, cwd, env)
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -268,7 +341,7 @@ fn run_inner(
     let stderr_pipe = child.stderr.take();
     let child = Arc::new(Mutex::new(child));
 
-    let text_rx = spawn_reader(stdout_pipe, stderr_pipe);
+    let text_rx = spawn_reader(stdout_pipe, stderr_pipe, current_live_output());
     let status_rx = spawn_watcher(Arc::clone(&child), cancel.cloned());
 
     match status_rx.recv_timeout(timeout) {

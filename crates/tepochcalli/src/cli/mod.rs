@@ -2,6 +2,7 @@
 //! messages, exit codes and phase order are byte-identical). They never
 //! cross `lib.rs` — the `application::*` public exports are unchanged.
 
+mod cancel_aware;
 mod commands;
 mod flags;
 mod home;

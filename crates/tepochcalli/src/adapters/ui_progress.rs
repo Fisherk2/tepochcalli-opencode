@@ -10,14 +10,14 @@
 
 use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use indicatif::{ProgressBar, ProgressStyle};
 
 use crate::domain::CancelToken;
-use crate::ports::{Progress, ProgressSpec};
+use crate::ports::{milestone_line, set_live_output, LiveOutput, Progress, ProgressSpec};
 
 /// La barra muestra el hito y el mensaje; `{msg}` lleva la línea compartida
 /// con el modo texto. Sin `{percent}`: el avance es real, no una estimación.
@@ -74,8 +74,88 @@ pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMu
     eprintln!("{}", stage_header(spec));
     let progress = Progress::new(spec.steps);
     let watcher = Watcher::start(spec, &progress, has_tty());
+    set_live_output(Some(Arc::new(ActiveOutput::new(
+        progress.clone(),
+        watcher.bar.clone(),
+    ))));
+    // El guard retira la salida viva también si el trabajo entra en pánico.
+    let _live = LiveGuard;
     work(&progress);
     drop(watcher);
+}
+
+/// Retira la salida viva al salir de `run_stages` (también con pánico).
+struct LiveGuard;
+
+impl Drop for LiveGuard {
+    fn drop(&mut self) {
+        set_live_output(None);
+    }
+}
+
+/// Salida viva de la pantalla: convierte el stderr del hijo en mensaje de la
+/// barra (tqdm) o en líneas de log, y cierra los sub-hitos con su tiempo.
+struct ActiveOutput {
+    progress: Progress,
+    bar: Option<ProgressBar>,
+    /// Sin TTY el dibujante imprime cada cambio: una línea tqdm por segundo
+    /// basta para ver el avance sin inundar el pipe.
+    last_progress: Mutex<Option<Instant>>,
+}
+
+impl ActiveOutput {
+    fn new(progress: Progress, bar: Option<ProgressBar>) -> Self {
+        Self {
+            progress,
+            bar,
+            last_progress: Mutex::new(None),
+        }
+    }
+}
+
+impl LiveOutput for ActiveOutput {
+    fn log(&self, line: &str) {
+        match &self.bar {
+            // `println` no rompe el redibujado de la barra (pinta encima).
+            Some(bar) => bar.println(line),
+            None => eprintln!("{line}"),
+        }
+    }
+
+    fn progress(&self, line: &str) {
+        let message = match self.progress.stage() {
+            Some(stage) => format!("{stage} · {line}"),
+            None => line.to_string(),
+        };
+        if let Some(bar) = &self.bar {
+            bar.set_message(message.clone());
+            self.progress.set_live(Some(message));
+            return;
+        }
+        let Ok(mut last) = self.last_progress.lock() else {
+            return;
+        };
+        if last.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            *last = Some(Instant::now());
+            self.progress.set_live(Some(message));
+        }
+    }
+
+    fn stage(&self, label: Option<&str>) {
+        self.progress.set_stage(label);
+        // Un sub-hito nuevo manda sobre la última línea tqdm del anterior.
+        self.progress.set_live(None);
+    }
+
+    fn milestone(&self, label: &str, elapsed: Duration) {
+        self.progress.set_stage(None);
+        self.progress.set_live(None);
+        let text = milestone_line(label, elapsed);
+        match &self.bar {
+            Some(bar) => bar.println(text),
+            None => eprintln!("{text}"),
+        }
+    }
 }
 
 /// Costura de la carrera final: producción no hace nada; el test bloquea aquí
@@ -192,7 +272,9 @@ fn watch(
         if let Some(bar) = bar {
             bar.set_position(u64::try_from(done).unwrap_or(u64::MAX));
         }
-        let line = stage_line(spec, done, started.elapsed());
+        let line = progress
+            .live()
+            .unwrap_or_else(|| display_line(spec, progress, done, started.elapsed()));
         if line != last {
             match bar {
                 Some(bar) => bar.set_message(line.clone()),
@@ -205,6 +287,20 @@ fn watch(
             break;
         }
         thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// Línea base de la barra: sub-hito en curso (si lo hay) + hitos y reloj.
+fn display_line(
+    spec: &ProgressSpec,
+    progress: &Progress,
+    done: usize,
+    elapsed: Duration,
+) -> String {
+    let base = stage_line(spec, done, elapsed);
+    match progress.stage() {
+        Some(stage) => format!("{stage} · {base}"),
+        None => base,
     }
 }
 

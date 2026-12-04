@@ -1,15 +1,14 @@
 //! F3..F8 with `--resume` skips (marker + artifacts, never a re-download):
 //! the sequential phase runner shared by every `install` invocation.
 //!
-//! Umbral 701-1000 justificado (CODE_STYLE) con advertencia de refactorizar
-//! pronto: una sola costura de cancelación (`cancelled`, invocada desde
-//! `run_phase_step` y `milestone`), los dos adaptadores de puerto que comparten
-//! el token, el gate del mirror y el test Tier 1 de F5. Próximo corte natural:
-//! los adaptadores `CancelAware*` a su propio módulo.
+//! Umbral 501-700 justificado (CODE_STYLE): una sola costura de cancelación
+//! (`cancelled`, invocada desde `run_phase_step` y `milestone`), el gate del
+//! mirror y el test Tier 1 de F5. Los adaptadores `CancelAware*` y sus
+//! sub-hitos viven en `super::cancel_aware` (el corte que esta cabecera ya
+//! anticipaba).
 
 use std::io::IsTerminal;
 use std::path::Path;
-use std::time::Duration;
 
 use tepochcalli::adapters::{
     embedded_payload_dir, mirror_http_non_loopback, LocalPayload, ReleasePayload, StdCommandRunner,
@@ -22,11 +21,9 @@ use tepochcalli::application::{
     run_phase7, run_phase8, Phase6Deps,
 };
 use tepochcalli::domain::{CancelToken, Phase, Provider, VaultPath, WizardError};
-use tepochcalli::ports::{
-    advance_active_stage, set_active_progress, CommandOutput, CommandRunner, HttpClient,
-    ProgressSpec, Ui,
-};
+use tepochcalli::ports::{advance_active_stage, set_active_progress, ProgressSpec, Ui};
 
+use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
 use super::install::{offline_map, run_f6_or_degraded};
 use super::report::{report_failure, report_usage_failure};
 
@@ -140,61 +137,6 @@ fn run_phase_step<T>(
 fn milestone(ui: &dyn Ui, path: &VaultPath, phase: Phase, cancel: &CancelToken) -> Option<u8> {
     advance_active_stage();
     cancelled(ui, path, phase, cancel)
-}
-
-/// El `refresh` de F7 vive en `application::phase7`, que no recibe token:
-/// este adaptador hace que su `run_with_timeout` honre el token compartido
-/// sin cambiar la firma pública de esa fase (ni la del puerto).
-struct CancelAwareProc<'a> {
-    inner: &'a StdCommandRunner,
-    cancel: &'a CancelToken,
-}
-
-impl CommandRunner for CancelAwareProc<'_> {
-    fn run(
-        &self,
-        program: &str,
-        args: &[&str],
-        cwd: &Path,
-        env: &[(&str, &str)],
-    ) -> Result<CommandOutput, WizardError> {
-        self.inner.run(program, args, cwd, env)
-    }
-
-    fn run_with_timeout(
-        &self,
-        program: &str,
-        args: &[&str],
-        cwd: &Path,
-        env: &[(&str, &str)],
-        timeout: Duration,
-    ) -> Result<CommandOutput, WizardError> {
-        self.inner
-            .run_cancellable(program, args, cwd, env, timeout, self.cancel)
-    }
-}
-
-/// Lo mismo para el puerto HTTP: `run_phase4` pide `&dyn HttpClient` y llama
-/// a `download`; aquí se enruta a `download_cancellable` sin tocar
-/// `application::installer` ni la firma del puerto.
-struct CancelAwareHttp<'a> {
-    inner: &'a dyn HttpClient,
-    cancel: &'a CancelToken,
-}
-
-impl HttpClient for CancelAwareHttp<'_> {
-    fn get(&self, url: &str) -> Result<Vec<u8>, WizardError> {
-        self.inner.get(url)
-    }
-
-    fn download(&self, url: &str, dest: &Path, expected_sha256: &str) -> Result<(), WizardError> {
-        self.inner
-            .download_cancellable(url, dest, expected_sha256, self.cancel)
-    }
-
-    fn probe(&self, url: &str) -> Result<(), WizardError> {
-        self.inner.probe(url)
-    }
 }
 
 /// L4-2: gate de consentimiento del mirror http sin TLS. `Ok(true)` = mirror
@@ -462,9 +404,11 @@ fn run_phases_stages(
     let proc = StdCommandRunner;
     // F5 y F7 pasan por `run_with_timeout`: el adaptador lo convierte en
     // `run_cancellable` para que `uv sync` y el `refresh` mueran al cancelar.
+    // También nombra sus sub-hitos en la barra (F5, gate de F6 y F7).
     let aware = CancelAwareProc {
         inner: &proc,
         cancel,
+        vault: path.as_path(),
     };
     let skip_f4 = flags.resume && resume_skip(stderr, path, Phase::F4, " (uv cached)");
     if !skip_f4 {
@@ -508,7 +452,9 @@ fn run_phases_stages(
     let deps = Phase6Deps {
         ui,
         host: &SysHostProbe,
-        proc: &proc,
+        // El gate pasa por el adaptador para nombrar sus sub-hitos
+        // (import → descarga → carga → escritura) en la barra activa.
+        proc: &aware,
         http: &http,
         // Mismo token que la barra exterior: su watcher cancela la descarga.
         cancel: cancel.clone(),
@@ -594,7 +540,8 @@ fn run_phases_stages(
     if let Some(code) = milestone(ui, path, Phase::F7, cancel) {
         return code;
     }
-    // F8: merge `mcp.servers` (+ `.bak`) and verify `rag_status` end to end.
+    // F8: merge `mcp.servers` and verify `rag_status` end to end (atomic
+    // temp+rename; no backup copy, ADR-022).
     if flags.resume && resume_skip(stderr, path, Phase::F8, "") {
         // MCP registration already merged on a previous run.
     } else {
