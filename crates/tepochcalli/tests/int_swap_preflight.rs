@@ -73,12 +73,14 @@ fn gated_meta(sha: &str) -> Vec<u8> {
 
 /// Hueco #12(a) — provider `local` (id libre gated): la sonda del preflight
 /// es EXACTAMENTE `https://huggingface.co/api/models/<id>` — sin clave,
-/// sin `\0`, sin query, y una sola.
+/// sin `\0`, sin query, y una sola. El `get` de metadatos sí lleva
+/// `?blobs=true` (sin el flag HF no da `siblings[].size`), pero la sonda de
+/// alcanzabilidad no.
 ///
-/// Regresión que detecta: si la URL se construyera con el `model` crudo (o
-/// con cualquier sufijo), el `assert_eq!` contra la lista COMPLETA sale en
-/// rojo. El `HF_TOKEN` del id gated viaja por su canal (env del hijo del
-/// gate, nunca la URL) y el aserto de no-fuga lo fija.
+/// Regresión que detecta: si la URL de la sonda se construyera con el `model`
+/// crudo (o con cualquier sufijo), el `assert_eq!` contra la lista COMPLETA
+/// sale en rojo. El `HF_TOKEN` del id gated viaja por su canal (env del hijo
+/// del gate, nunca la URL) y el aserto de no-fuga lo fija.
 ///
 /// Límite declarado (auditoría): el `split_once('\u{0}')` de `swap.rs:172`
 /// es DEFENSIVO para `provider == "local"` — ningún pick local empaqueta
@@ -91,7 +93,7 @@ fn preflight_local_sondea_exactamente_la_url_del_id() {
     let vault = installed_vault();
     let mut files = HashMap::new();
     files.insert(
-        format!("{HF_API}{GATED_ID}"),
+        format!("{HF_API}{GATED_ID}?blobs=true"),
         gated_meta("2222222222222222222222222222222222222222"),
     );
     let http = RecordingHttp::new(FakeHttp::new(files));

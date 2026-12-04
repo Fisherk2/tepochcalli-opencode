@@ -5,15 +5,24 @@
 //! cifra: de ella sale el SHA-40 que se pinea, así que sin respuesta no hay
 //! pick local (el error se propaga tipado, nunca se escribe `local` sin pin).
 
+use serde_json::Value;
+
 use crate::domain::{is_sha40_revision, Badge, ResourceFacts, WizardError};
 use crate::ports::{HostFacts, HttpClient, Ui};
 
 use super::embedder_menu::Provenance;
 use super::embedder_options::ask_non_empty;
-use super::text::{is_plausible_hf_id, json_raw, json_string};
+use super::text::is_plausible_hf_id;
 
 /// HF API base for pre-download estimates (D8.1).
 pub(super) const HF_API_BASE: &str = "https://huggingface.co/api/models/";
+
+/// URL de metadatos del repo. `?blobs=true` es obligatorio: sin el flag la
+/// API no devuelve `siblings[].size` (medido 2026-12-03).
+fn metadata_url(id: &str) -> String {
+    format!("{HF_API_BASE}{id}?blobs=true")
+}
+
 /// fp32 resident estimate: params × 4 B × 1.3 overhead, shown in MB.
 const BYTES_PER_PARAM: f64 = 4.0;
 const RESIDENT_OVERHEAD: f64 = 1.3;
@@ -36,6 +45,9 @@ const EMBEDDING_TAGS: &[&str] = &[
     "embedding",
 ];
 
+/// Sufijos de los ficheros de pesos que aproximan los parámetros publicados.
+const WEIGHT_SUFFIXES: &[&str] = &[".safetensors", ".bin", ".pt", ".ckpt", ".pth"];
+
 /// HF metadata reading for the free-id estimate (D8.1). `embedding_tag` is
 /// `None` when the metadata carries no tag signal at all (the gate then
 /// decides); `Some(false)` with a positive tag signal rejects before any
@@ -50,65 +62,97 @@ pub(super) struct HfEstimate {
     disk_mb: Option<u64>,
 }
 
-fn after<'a>(text: &'a str, marker: &str) -> Option<&'a str> {
-    text.find(marker).map(|i| &text[i + marker.len()..])
+fn sibling_size(sibling: &Value) -> Option<u64> {
+    sibling.get("size").and_then(Value::as_u64)
 }
 
-fn json_number_after(text: &str, marker: &str) -> Option<f64> {
-    let value = after(text, marker)?
-        .trim_start()
-        .strip_prefix(':')?
-        .trim_start();
-    let digits: String = value
-        .chars()
-        .take_while(|c| {
-            c.is_ascii_digit() || *c == '.' || *c == 'e' || *c == 'E' || *c == '+' || *c == '-'
-        })
-        .collect();
-    digits.parse().ok()
+/// Suma de todos los `siblings[].size` numéricos; `None` sin ninguno.
+fn disk_mb(siblings: Option<&[Value]>) -> Option<u64> {
+    let (total, found) = siblings?
+        .iter()
+        .fold((0u64, false), |(sum, found), sibling| {
+            match sibling_size(sibling) {
+                Some(size) => (sum + size, true),
+                None => (sum, found),
+            }
+        });
+    found.then_some((total as f64 / BYTES_PER_MB) as u64)
 }
 
+/// Parámetros declarados por `safetensors.parameters.total`, si existen.
+fn parameters_total(root: &Value) -> Option<f64> {
+    let total = root.get("safetensors")?.get("parameters")?.get("total")?;
+    total
+        .as_u64()
+        .map(|params| params as f64)
+        .or_else(|| total.as_f64())
+}
+
+/// Fallback para repos sin `safetensors` (p. ej. `BAAI/bge-m3`): suma los pesos
+/// publicados y asume fp32. Es una SOBREESTIMACIÓN deliberada (fp16 pesa la
+/// mitad): para un badge que avisa «no te cabe», avisar de más es el error
+/// correcto. Sin tamaños ⇒ `None`, nunca una cifra inventada.
+fn weights_ram_mb(siblings: Option<&[Value]>) -> Option<u64> {
+    let (total, found) = siblings?
+        .iter()
+        .fold((0u64, false), |(sum, found), sibling| {
+            let is_weight = sibling
+                .get("rfilename")
+                .and_then(Value::as_str)
+                .is_some_and(|name| WEIGHT_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)));
+            match sibling_size(sibling).filter(|_| is_weight) {
+                Some(size) => (sum + size, true),
+                None => (sum, found),
+            }
+        });
+    found.then_some((total as f64 * RESIDENT_OVERHEAD / BYTES_PER_MB) as u64)
+}
+
+/// Lee la respuesta de la API de HF con `serde_json` (un solo parseo). Un
+/// cuerpo malformado o de otra forma deja todos los campos en `None`: nunca
+/// un pánico ni una cifra inventada.
 pub(super) fn parse_hf_metadata(body: &[u8]) -> HfEstimate {
-    // shortcut: substring match on the tag block; the gate stays the ground
-    // truth, so a future HF shape change only costs an extra download.
-    let text = String::from_utf8_lossy(body);
-    let gated = !matches!(json_raw(&text, "gated"), None | Some("false"));
-    let embedding_tag = if EMBEDDING_TAGS.iter().any(|tag| text.contains(*tag)) {
+    let Ok(root) = serde_json::from_slice::<Value>(body) else {
+        return HfEstimate {
+            gated: false,
+            embedding_tag: None,
+            sha: None,
+            ram_mb: None,
+            disk_mb: None,
+        };
+    };
+    let gated = match root.get("gated") {
+        Some(Value::Bool(value)) => *value,
+        Some(Value::String(_)) => true,
+        _ => false,
+    };
+    let tags = root.get("tags").and_then(Value::as_array);
+    let pipeline_tag = root.get("pipeline_tag").and_then(Value::as_str);
+    let matches_tag = tags.is_some_and(|tags| {
+        tags.iter()
+            .filter_map(Value::as_str)
+            .any(|tag| EMBEDDING_TAGS.contains(&tag))
+    }) || pipeline_tag.is_some_and(|tag| EMBEDDING_TAGS.contains(&tag));
+    let embedding_tag = if matches_tag {
         Some(true)
-    } else if text.contains("\"tags\"") || text.contains("\"pipeline_tag\"") {
+    } else if tags.is_some() || pipeline_tag.is_some() {
         Some(false)
     } else {
         None
     };
-    let ram_mb = after(&text, "\"parameters\"")
-        .and_then(|params| json_number_after(params, "\"total\""))
-        .map(|params| (params * BYTES_PER_PARAM * RESIDENT_OVERHEAD / BYTES_PER_MB) as u64);
-    let disk_mb = after(&text, "\"siblings\"").and_then(|siblings| {
-        let array = siblings.split(']').next().unwrap_or_default();
-        let mut total = 0u64;
-        let mut found = false;
-        for chunk in array.split("\"size\"").skip(1) {
-            let digits: String = chunk
-                .trim_start()
-                .strip_prefix(':')
-                .map(str::trim_start)
-                .unwrap_or_default()
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
-            if let Ok(size) = digits.parse::<u64>() {
-                total += size;
-                found = true;
-            }
-        }
-        found.then_some((total as f64 / BYTES_PER_MB) as u64)
-    });
+    let siblings = root
+        .get("siblings")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice);
+    let ram_mb = parameters_total(&root)
+        .map(|params| (params * BYTES_PER_PARAM * RESIDENT_OVERHEAD / BYTES_PER_MB) as u64)
+        .or_else(|| weights_ram_mb(siblings));
     HfEstimate {
         gated,
         embedding_tag,
-        sha: json_string(&text, "sha"),
+        sha: root.get("sha").and_then(Value::as_str).map(str::to_string),
         ram_mb,
-        disk_mb,
+        disk_mb: disk_mb(siblings),
     }
 }
 
@@ -252,7 +296,7 @@ pub(super) fn probe_free_id(
     // API no hay SHA de reserva: escribir `local` sin `revision` degradaba el
     // read path a `none` mientras el panel decía `local` (ADR-020 §4.1/C5.5),
     // así que la causa de red se propaga tipada en vez de seguir sin pin.
-    let estimate = match http.get(&format!("{HF_API_BASE}{id}")) {
+    let estimate = match http.get(&metadata_url(&id)) {
         Ok(body) => parse_hf_metadata(&body),
         Err(err) => {
             ui.panel(
@@ -418,5 +462,65 @@ mod tests {
     fn hf_metadata_marks_auto_gated_repos() {
         assert!(parse_hf_metadata(br#"{"gated":"auto","tags":["text-generation"]}"#).gated);
         assert!(parse_hf_metadata(br#"{"gated":"manual","tags":["text-generation"]}"#).gated);
+    }
+
+    /// La respuesta real trae `cardData` antes que `safetensors`; un lector por
+    /// substring tomaba el primer `"total"` y daba 0 MB.
+    #[test]
+    fn card_data_parameters_do_not_shadow_safetensors_total() {
+        let estimate = parse_hf_metadata(
+            br#"{"cardData":{"parameters":{"total":1}},
+                "safetensors":{"parameters":{"total":7000000000}}}"#,
+        );
+        assert_eq!(
+            estimate.ram_mb,
+            Some(36400),
+            "la cifra sale de safetensors, no de cardData"
+        );
+    }
+
+    /// Nombres de fichero con `[` y `]`: el lector por substring cortaba el
+    /// array en el primer `]` del nombre y perdía el `size`.
+    #[test]
+    fn sibling_filename_brackets_do_not_truncate_the_size_list() {
+        let estimate =
+            parse_hf_metadata(br#"{"siblings":[{"rfilename":"a[1].bin","size":1000000000}]}"#);
+        assert_eq!(estimate.disk_mb, Some(1000));
+    }
+
+    /// bge-m3 no publica `safetensors`: el fallback suma los pesos publicados y
+    /// asume fp32, así que SOBREESTIMA a propósito (fp16 pesa la mitad).
+    #[test]
+    fn ram_falls_back_to_published_weights_when_safetensors_is_absent() {
+        let weights = parse_hf_metadata(
+            br#"{"tags":["sentence-transformers"],"siblings":[
+                {"rfilename":"pytorch_model.bin","size":2270000000},
+                {"rfilename":"tokenizer.json","size":17000000}]}"#,
+        );
+        assert_eq!(weights.ram_mb, Some(2951), "2270000000 × 1.3 / 1e6");
+        let no_sizes = parse_hf_metadata(br#"{"siblings":[{"rfilename":"pytorch_model.bin"}]}"#);
+        assert_eq!(no_sizes.ram_mb, None, "sin tamaño no se inventa cifra");
+    }
+
+    /// Un cuerpo malformado deja todos los campos sin dato: ni pánico ni
+    /// cifra inventada.
+    #[test]
+    fn malformed_metadata_degrades_to_no_data() {
+        let est = parse_hf_metadata(b"{not json");
+        assert!(!est.gated);
+        assert_eq!(est.embedding_tag, None);
+        assert_eq!(est.sha, None);
+        assert_eq!(est.ram_mb, None);
+        assert_eq!(est.disk_mb, None);
+    }
+
+    /// Sin `?blobs=true` la API no devuelve `siblings[].size` (medido
+    /// 2026-12-03): `disk_mb` quedaría siempre `None`.
+    #[test]
+    fn metadata_url_asks_for_blob_sizes() {
+        assert!(
+            super::metadata_url("BAAI/bge-m3").ends_with("?blobs=true"),
+            "sin ?blobs=true no llega ningún tamaño de fichero"
+        );
     }
 }

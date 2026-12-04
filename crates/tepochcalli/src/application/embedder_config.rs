@@ -79,6 +79,26 @@ pub(super) fn with_trust_remote_code(body: &str) -> String {
     format!("{body}trust_remote_code = true\n")
 }
 
+/// Escribe el `.tmp` sin ventana legible: la API key no debe existir un
+/// instante con el modo de la umask. En Unix nace 0600 directamente
+/// (`OpenOptions::mode`); Windows conserva el `set_user_private` posterior.
+fn write_private(tmp: &Path, body: &str) -> Result<(), WizardError> {
+    use std::io::Write as _;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(tmp)
+        .map_err(|_| WizardError::PermissionDenied)?;
+    file.write_all(body.as_bytes())
+        .map_err(|_| WizardError::PermissionDenied)
+}
+
 /// Temp file + rename: a failed write never leaves half a config, and a
 /// preexisting config stays byte-identical unless the gate passed. Ambas
 /// ramas de fallo limpian el `.tmp` best-effort (L2-5): el vacío no queda
@@ -90,7 +110,7 @@ pub(super) fn write_config(vault: &Path, body: &str) -> Result<(), WizardError> 
     let dir = vault.join(RUNTIME_DIR);
     std::fs::create_dir_all(&dir).map_err(|_| WizardError::PermissionDenied)?;
     let tmp = dir.join(format!("{CONFIG_FILE}.tmp"));
-    std::fs::write(&tmp, body).map_err(|_| WizardError::PermissionDenied)?;
+    write_private(&tmp, body)?;
     set_user_private(&tmp)?;
     match std::fs::rename(&tmp, dir.join(CONFIG_FILE)) {
         Ok(()) => Ok(()),
@@ -153,7 +173,8 @@ pub fn compensate_phase6(vault: &Path) -> Result<(), WizardError> {
 mod tests {
     use super::{
         config_path, external_config, local_config, none_config, read_completed_report,
-        with_trust_remote_code, write_config, F6_EXTERNAL_HEADER, F6_LOCAL_HEADER, F6_NONE_HEADER,
+        with_trust_remote_code, write_config, write_private, F6_EXTERNAL_HEADER, F6_LOCAL_HEADER,
+        F6_NONE_HEADER,
     };
 
     #[test]
@@ -316,5 +337,22 @@ mod tests {
         };
         let mode = meta.permissions().mode();
         assert_eq!(mode & 0o077, 0, "sin rwx para grupo/otros, mode {mode:o}");
+    }
+
+    /// El `.tmp` lleva la API key: debe nacer 0600, no 0666 & ~umask con un
+    /// `chmod` posterior (esa ventana era legible por grupo/otros).
+    #[cfg(unix)]
+    #[test]
+    fn config_tmp_is_created_user_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let vault = tempfile::tempdir().expect("tempdir");
+        let tmp = vault.path().join("tepochcalli.toml.tmp");
+        write_private(&tmp, "api_key = \"sk-ficticia\"\n").expect("write_private");
+        let mode = std::fs::metadata(&tmp)
+            .expect("metadata del .tmp")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "el .tmp nace 0600, mode {mode:o}");
     }
 }

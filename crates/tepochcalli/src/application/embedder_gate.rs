@@ -3,6 +3,10 @@
 //! Ejecuta `venv python -m tepochcalli_flow embed-check --model <id>
 //! [--revision <sha>]` y verifica que `<models>/<slug>@<sha>/` quedó
 //! materializado antes de escribir la config.
+//!
+//! Tramo 501-700 de CODE_STYLE (545 líneas): un solo tema — gate, snapshot
+//! verificado/purgado y consentimiento one-shot del código remoto. Corte
+//! natural pendiente: separar `models_snapshot` + `purge_partials`.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;

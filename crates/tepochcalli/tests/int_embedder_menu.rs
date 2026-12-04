@@ -95,10 +95,11 @@ fn hf_meta_with_sha(
     .into_bytes()
 }
 
-/// `FakeHttp` con la metadata de `id` y el `sha` indicado.
+/// `FakeHttp` con la metadata de `id` y el `sha` indicado. La URL lleva
+/// `?blobs=true`, como la pide `probe_free_id`.
 fn http_meta(id: &str, sha: &str) -> FakeHttp {
     FakeHttp::new(HashMap::from([(
-        format!("https://huggingface.co/api/models/{id}"),
+        format!("https://huggingface.co/api/models/{id}?blobs=true"),
         hf_meta_with_sha(
             false,
             "sentence-similarity",
@@ -366,7 +367,7 @@ fn el_badge_avisa_sin_bloquear_cuando_el_modelo_no_cabe_sin_gpu() {
     let id = "org/modelo-enorme";
     let mut files = HashMap::new();
     files.insert(
-        format!("https://huggingface.co/api/models/{id}"),
+        format!("https://huggingface.co/api/models/{id}?blobs=true"),
         hf_meta_with_sha(
             false,
             "sentence-similarity",
@@ -475,7 +476,7 @@ fn id_libre_estima_antes_del_gate() {
     let id = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2";
     let mut files = HashMap::new();
     files.insert(
-        format!("https://huggingface.co/api/models/{id}"),
+        format!("https://huggingface.co/api/models/{id}?blobs=true"),
         hf_meta(
             false,
             "sentence-similarity",
@@ -539,7 +540,7 @@ fn las_cuatro_etiquetas_hf_pasan_el_filtro() {
         let id = format!("org/etiqueta-{n}");
         let mut files = HashMap::new();
         files.insert(
-            format!("https://huggingface.co/api/models/{id}"),
+            format!("https://huggingface.co/api/models/{id}?blobs=true"),
             hf_meta(false, "feature-extraction", &[tag], 50_000_000),
         );
         let ui = TapUi::new(vec![ROW_CPU, CONFIRM_YES], vec![id.clone()]);
@@ -572,7 +573,7 @@ fn non_embedding_returns_to_menu_without_config() {
     let id = "org/not-an-embedder";
     let mut files = HashMap::new();
     files.insert(
-        format!("https://huggingface.co/api/models/{id}"),
+        format!("https://huggingface.co/api/models/{id}?blobs=true"),
         hf_meta(false, "text-generation", &["text-generation"], 1_000_000),
     );
     // Rechazo en la primera pasada y «configurar después» en la segunda.
@@ -627,7 +628,7 @@ fn gated_repo_asks_token_and_passes_it_to_gate_env() {
     let id = "org/gated-model";
     let mut files = HashMap::new();
     files.insert(
-        format!("https://huggingface.co/api/models/{id}"),
+        format!("https://huggingface.co/api/models/{id}?blobs=true"),
         hf_meta(
             true,
             "sentence-similarity",

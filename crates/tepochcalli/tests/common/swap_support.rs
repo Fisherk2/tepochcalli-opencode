@@ -419,10 +419,11 @@ pub fn host_with_gpu() -> FakeHost {
     )
 }
 
-/// `FakeHttp` sirviendo exactamente la metadata de ese id.
+/// `FakeHttp` sirviendo exactamente la metadata de ese id. La URL lleva
+/// `?blobs=true`: sin el flag la API real no devuelve `siblings[].size`.
 pub fn http_serving(id: &str, body: &str) -> FakeHttp {
     FakeHttp::new(HashMap::from([(
-        format!("{HF_API}{id}"),
+        format!("{HF_API}{id}?blobs=true"),
         body.as_bytes().to_vec(),
     )]))
 }

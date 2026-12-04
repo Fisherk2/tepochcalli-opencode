@@ -126,7 +126,7 @@ pub struct LineMenuPlan {
     pub body: String,
 }
 
-/// Header line shared by the full-screen menu and the line fallback.
+/// Cabecera del menú de línea (su único consumidor, `line_menu_plan`).
 #[must_use]
 pub fn header_line(view: &MenuView<'_>) -> String {
     // El estado "listo para instalar" ya vive en el centro; el header solo
