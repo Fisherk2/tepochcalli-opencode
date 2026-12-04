@@ -66,13 +66,13 @@ impl std::str::FromStr for Provider {
 /// y no hay elección que escribir.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmbedderChoice {
-    /// `CPU — usar procesador`: embedder local en `device = "cpu"`.
+    /// `CPU — use the processor`: embedder local en `device = "cpu"`.
     LocalCpu,
-    /// `CUDA — usar GPU`: embedder local en GPU (la fila no se ofrece sin GPU).
+    /// `CUDA — use the GPU`: embedder local en GPU (la fila no se ofrece sin GPU).
     LocalCuda,
-    /// `API Key — usar OpenAI's Embeddings API` (clave en config gitignored).
+    /// `API Key — use OpenAI's Embeddings API` (clave en config gitignored).
     ExternalApi,
-    /// `Configurar después`: instalación degradada, sin índice.
+    /// `Configure later`: instalación degradada, sin índice.
     ConfigureLater,
 }
 
@@ -110,7 +110,7 @@ pub enum Badge {
 }
 
 /// Cifras del modelo que acompañan al badge (D8.1). `None` cuando la API de HF
-/// no las dio: la procedencia viaja siempre, y un `None` se pinta «sin dato».
+/// no las dio: la procedencia viaja siempre, y un `None` se pinta `unknown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ResourceFacts {
     /// Estimated disk footprint in MB (suma de `siblings[].size`).
