@@ -1,4 +1,4 @@
-//! F8 `mcp.servers` merge + `.bak` + portable command + `rag_status` e2e (T13).
+//! F8 `mcp.servers` merge + portable command + `rag_status` e2e (T13).
 //!
 //! RED-first: every behavior here failed before
 //! `application::phase8::run_phase8` existed. Real `tempfile` vaults
@@ -32,8 +32,8 @@ use std::path::{Path, PathBuf};
 use common::RecordingProc;
 
 use tepochcalli::application::phase8::{
-    compensate_phase8, mcp_python_command, mcp_python_command_for, run_phase8, Phase8Report,
-    RagHealth, MANAGED_RAG, OPENCODE_BAK, OPENCODE_JSON, RAG_STATUS_PROBE, STALE_MARKITDOWN,
+    mcp_python_command, mcp_python_command_for, run_phase8, Phase8Report, RagHealth, MANAGED_RAG,
+    OPENCODE_JSON, RAG_STATUS_PROBE, STALE_MARKITDOWN,
 };
 use tepochcalli::domain::WizardError;
 use tepochcalli::ports::{CommandOutput, CommandRunner};
@@ -181,7 +181,7 @@ fn managed_entry(environment: serde_json::Value) -> String {
 }
 
 #[test]
-fn f8_backup_before_write_and_compensation_restores_byte_identical() {
+fn f8_merges_and_never_writes_a_bak() {
     let vault = tmp();
     let original = user_config();
     write_config(vault.path(), &original);
@@ -191,31 +191,9 @@ fn f8_backup_before_write_and_compensation_restores_byte_identical() {
     let report: Phase8Report =
         run_phase8(&proc, vault.path(), None).expect("F8 must succeed on a user config");
     assert!(report.changed, "new entry ⇒ changed");
-
-    // I11b: success means the merge is verified, so the `.bak`'s protection
-    // window is closed and the cleanup removes it.
     assert!(
-        !vault.path().join(OPENCODE_BAK).exists(),
-        "successful run cleans its own .bak"
-    );
-
-    // Compensation semantics stay pinned separately (a run that dies before
-    // success): a `.bak` present restores the user file byte-identical and
-    // leaves no residue.
-    std::fs::write(vault.path().join(OPENCODE_BAK), &original).expect("fixture .bak");
-    std::fs::write(vault.path().join(OPENCODE_JSON), b"{\"trashed\":true}")
-        .expect("trash the merged file");
-    compensate_phase8(vault.path());
-    let restored =
-        std::fs::read(vault.path().join(OPENCODE_JSON)).expect("config must exist again");
-    assert_eq!(
-        restored,
-        original.as_bytes(),
-        "compensation restores byte-identical"
-    );
-    assert!(
-        !vault.path().join(OPENCODE_BAK).exists(),
-        "compensated run leaves no backup residue"
+        !vault.path().join("opencode.json.bak").exists(),
+        "ADR-022: no .bak, the bytes live in memory during the phase"
     );
 }
 
@@ -568,27 +546,36 @@ fn f8_rag_status_violations_fail_safe_with_compensation() {
 }
 
 #[test]
-fn f8_missing_opencode_json_is_created_and_compensated() {
+fn f8_missing_opencode_json_is_created_and_removed_on_failure() {
     // F3 always lays the base, but a missing file must still install
-    // (recovery, not a crash); compensation removes exactly what F8 made.
+    // (recovery, not a crash); a failed run restores the pre-run absence.
     let vault = tmp();
     assert!(!vault.path().join(OPENCODE_JSON).exists());
     venv_python(vault.path());
-    let proc = RecordingProc::scripted([rag_ok(), rag_degraded()]);
+    let proc = RecordingProc::scripted([rag_ok()]);
 
     let report = run_phase8(&proc, vault.path(), None).expect("missing file must be created");
     assert!(report.changed);
     let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("created");
     assert_eq!(occurrences(&merged, MANAGED_RAG), 1);
     assert!(
-        !vault.path().join(OPENCODE_BAK).exists(),
-        "nothing pre-existed ⇒ no backup to restore from"
+        !vault.path().join("opencode.json.bak").exists(),
+        "nothing pre-existed ⇒ no backup needed"
     );
 
-    compensate_phase8(vault.path());
+    // A run on a vault that never had the file, with a failing probe, removes
+    // exactly what it created (ADR-022: restore = in-memory bytes/absence).
+    let fresh = tmp();
+    venv_python(fresh.path());
+    let proc = RecordingProc::scripted([Ok(CommandOutput {
+        status: 1,
+        stdout: String::new(),
+        stderr: "boom".to_string(),
+    })]);
+    assert!(run_phase8(&proc, fresh.path(), None).is_err());
     assert!(
-        !vault.path().join(OPENCODE_JSON).exists(),
-        "compensation removes the file F8 created"
+        !fresh.path().join(OPENCODE_JSON).exists(),
+        "a failed run removes the file it created"
     );
 }
 
@@ -717,8 +704,8 @@ fn f8_secret_environment_decline_fails_clean_and_writes_nothing() {
         "decline ⇒ nothing persisted, byte-identical"
     );
     assert!(
-        !vault.path().join(OPENCODE_BAK).exists(),
-        "compensation cleaned the backup of the failed run"
+        !vault.path().join("opencode.json.bak").exists(),
+        "a failed run leaves no .bak"
     );
     assert!(
         proc.calls().is_empty(),

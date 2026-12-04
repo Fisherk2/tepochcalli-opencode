@@ -258,10 +258,11 @@ pub(crate) fn run_reindex_cmd(
     }
 }
 
-/// `uninstall` (H8): remove `.opencode/`, `.tepochcalli/` and
-/// `opencode.json` — nothing else (`AGENTS.md`, the notes, the trays,
-/// `10-templates/` and `.obsidian/` survive by construction). Each removed
-/// scope is backed up first. Idempotent: missing scopes are a no-op `Ok`.
+/// `remove` (H8): remove `.opencode/`, `.tepochcalli/` and `opencode.json` —
+/// nothing else (`AGENTS.md`, the notes, the trays, `10-templates/` and
+/// `.obsidian/` survive by construction). The managed entries are renamed into
+/// `.tepochcalli-staging/` and deleted from there; there is no backup.
+/// Idempotent: missing scopes are a no-op `Ok`.
 pub(crate) fn run_uninstall_cmd(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -280,9 +281,9 @@ pub(crate) fn run_uninstall_cmd(
     if !confirm {
         let _ = writeln!(
             stderr,
-            "uninstall: nada que hacer sin --confirm — el uninstall borra \
-             .opencode/, .tepochcalli/ (venv, bin, db, models, tepochcalli.toml) y opencode.json. \
-             Re-ejecuta con `--confirm` para proceder."
+            "remove: nothing to do without --confirm — remove deletes .opencode/, .tepochcalli/ \
+             (venv, bin, db, models, tepochcalli.toml) and opencode.json. Re-run with \
+             `--confirm` to proceed."
         );
         return 2;
     }
@@ -306,9 +307,8 @@ pub(crate) fn run_uninstall_cmd(
         Err(code) => return code,
     };
     let path = Path::new(&raw);
-    // Alcance SIGINT del remove: la copia del backup y el borrado sondean
-    // este token; un Ctrl+C cancela con 41 (backup parcial descartado) en vez
-    // de matar el proceso a mitad de copia sin journal.
+    // Alcance SIGINT del remove: renombrar al staging y borrarlo sondean este
+    // token; un Ctrl+C sale 41 y deja el staging para la corrida siguiente.
     let cancel = CancelToken::new();
     let _sigint = SigintGuard::new(&cancel);
     match run_uninstall_with_cancel(&*ui, path, &cancel) {
@@ -316,35 +316,25 @@ pub(crate) fn run_uninstall_cmd(
             if report.removed {
                 let _ = writeln!(
                     stdout,
-                    "uninstall: removed .opencode/, .tepochcalli/ and opencode.json from {}",
+                    "remove: removed .opencode/, .tepochcalli/ and opencode.json from {} \
+                     (no backup; AGENTS.md and your notes were not touched)",
                     path.display()
                 );
-                if let Some(backup) = &report.backup_dir {
-                    let _ = writeln!(stdout, "uninstall: backup en {}", backup.display());
-                    let _ = writeln!(
-                        stdout,
-                        "uninstall: el backup contiene .tepochcalli/tepochcalli.toml (posible API key); \
-                         el directorio se auto-ignora con su propio .gitignore (`*`) — no lo \
-                         commitees"
-                    );
-                }
             } else {
                 let _ = writeln!(
                     stdout,
-                    "uninstall: nothing to remove (no .opencode/, .tepochcalli/ or opencode.json)"
+                    "remove: nothing to remove (no .opencode/, .tepochcalli/ or opencode.json)"
                 );
             }
             0
         }
-        Err(WizardError::UserAborted) => report_cancel(&*ui, "uninstall"),
-        Err(err) => {
-            report_maintenance_failure(&*ui, "uninstall", "uninstall failed", err, Some(path))
-        }
+        Err(WizardError::UserAborted) => report_cancel(&*ui, "remove"),
+        Err(err) => report_maintenance_failure(&*ui, "remove", "remove failed", err, Some(path)),
     }
 }
 
-/// `update` (H7): overwrite the 5 payload scopes of an installed vault with a
-/// `.bak` per replaced file and a rollback on failure. The payload is
+/// `update` (H7): stage the 5 payload scopes of an installed vault and
+/// publish them by `rename` (ADR-022). The payload is
 /// resolved like `install` (`--payload` → `--payload-url`+sha → the payload
 /// embedded in the wheel).
 pub(crate) fn run_update_cmd(
@@ -384,7 +374,7 @@ pub(crate) fn run_update_cmd(
         &*ui,
         vault.as_deref(),
         "update",
-        "tepochcalli update --vault <directorio> --non-interactive",
+        "tepochcalli update --vault <directory> --non-interactive",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,
@@ -396,8 +386,8 @@ pub(crate) fn run_update_cmd(
     if installed_version(path).is_none() {
         let _ = writeln!(
             stderr,
-            "update: no hay instalación en {} — ejecuta `tepochcalli install` primero \
-             (update solo actualiza un workspace instalado).",
+            "update: no installation in {} — run `tepochcalli install` first \
+             (update only upgrades an installed workspace).",
             path.display()
         );
         return 2;
@@ -411,7 +401,7 @@ pub(crate) fn run_update_cmd(
                 return report_maintenance_failure(
                     &*ui,
                     "update",
-                    "update: sin red (preflight)",
+                    "update: no network (preflight)",
                     err,
                     Some(path),
                 );
@@ -433,17 +423,17 @@ pub(crate) fn run_update_cmd(
         // Unreachable: `validate_payload_flags` rejects half/conflicting sets.
         _ => return 2,
     };
-    // Alcance SIGINT del update: el journal de overwrite se sondea con este
-    // token; Ctrl+C restaura los `.bak` y sale 41 en vez de morir con 130 a
-    // mitad de la copia.
+    // Alcance SIGINT del update: el staging y la publicación sondean este
+    // token; Ctrl+C descarta el staging y sale 41.
     let cancel = CancelToken::new();
     let _sigint = SigintGuard::new(&cancel);
     match run_update_with_cancel(&*source, &*ui, path, &cancel) {
         Ok(report) => {
             let _ = writeln!(
                 stdout,
-                "update: {} ficheros escritos · {} backups (.bak)",
-                report.written, report.backed_up
+                "update: {} files published by staging + rename in {}",
+                report.written,
+                path.display()
             );
             0
         }

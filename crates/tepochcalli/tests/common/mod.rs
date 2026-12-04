@@ -266,16 +266,16 @@ impl PayloadSource for FakePayload {
         })
     }
 
-    // El fake no reimplementa la semántica de sobrescritura: delega en el
-    // adaptador real (los tests de H7 ejercitan el camino de producción).
-    fn materialize_overwrite(
+    // El fake no reimplementa la semántica de staging: delega en el adaptador
+    // real (los tests de H7 ejercitan el camino de producción).
+    fn stage_scopes(
         &self,
         dest: &Path,
         scopes: &[&str],
-        journal: &mut tepochcalli::ports::OverwriteJournal,
+        excludes: &[&str],
         cancel: Option<&CancelToken>,
     ) -> Result<(), WizardError> {
-        tepochcalli::adapters::payload::overwrite_tree(&self.src, dest, scopes, journal, cancel)
+        tepochcalli::adapters::payload::stage_tree(&self.src, dest, scopes, excludes, cancel)
     }
 }
 

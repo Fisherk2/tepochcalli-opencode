@@ -16,7 +16,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::adapters::archive::extract_tar_gz;
 use crate::domain::{CancelToken, WizardError};
-use crate::ports::{backup_path, HttpClient, MergeReport, OverwriteJournal, PayloadSource};
+use crate::ports::{HttpClient, MergeReport, PayloadSource};
 
 use super::http::UreqHttpClient;
 
@@ -125,14 +125,14 @@ impl PayloadSource for LocalPayload {
         merge_tree(&self.src, dest)
     }
 
-    fn materialize_overwrite(
+    fn stage_scopes(
         &self,
         dest: &Path,
         scopes: &[&str],
-        journal: &mut OverwriteJournal,
+        excludes: &[&str],
         cancel: Option<&CancelToken>,
     ) -> Result<(), WizardError> {
-        overwrite_tree(&self.src, dest, scopes, journal, cancel)
+        stage_tree(&self.src, dest, scopes, excludes, cancel)
     }
 }
 
@@ -216,15 +216,15 @@ impl PayloadSource for ReleasePayload {
         self.with_stage(dest, self.cancel.as_ref(), |stage| merge_tree(stage, dest))
     }
 
-    fn materialize_overwrite(
+    fn stage_scopes(
         &self,
         dest: &Path,
         scopes: &[&str],
-        journal: &mut OverwriteJournal,
+        excludes: &[&str],
         cancel: Option<&CancelToken>,
     ) -> Result<(), WizardError> {
         self.with_stage(dest, cancel.or(self.cancel.as_ref()), |stage| {
-            overwrite_tree(stage, dest, scopes, journal, cancel)
+            stage_tree(stage, dest, scopes, excludes, cancel)
         })
     }
 }
@@ -284,17 +284,21 @@ fn reject_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), WizardError> 
 }
 
 /// Política del walker compartido (excluyentes): `Merge` (F3) no pisa nada y
-/// acumula el [`MergeReport`]; `Overwrite` (H7) solo visita `scopes`, hace
-/// `.bak` y journal.
+/// acumula el [`MergeReport`]; `Stage` (H7) copia solo `scopes` a un staging
+/// vacío, sin `.obsidian/`, sin artefactos de runtime (`excludes`) y sin
+/// seguir symlinks.
 enum EntryPolicy<'a> {
     Merge(&'a mut MergeReport),
-    Overwrite(&'a [&'a str], &'a mut OverwriteJournal),
+    Stage {
+        scopes: &'a [&'a str],
+        excludes: &'a [&'a str],
+    },
 }
 
 /// Walker único de F3/H7: canonicaliza la raíz, filtra `.obsidian/` (y
-/// `scopes` en H7), ignora symlinks y solo copia ficheros regulares, con
-/// `join_checked` + `reject_symlink_ancestors` antes de cada destino. El
-/// journal (H7) va antes del copy que protege y `cancel` se chequea por entrada.
+/// `scopes`/`excludes` en H7), ignora symlinks y solo copia ficheros
+/// regulares, con `join_checked` + `reject_symlink_ancestors` antes de cada
+/// destino. `cancel` se chequea por entrada.
 fn walk_tree(
     src: &Path,
     dest: &Path,
@@ -331,9 +335,14 @@ fn walk_tree(
                 first != std::ffi::OsStr::new(OBSIDIAN_DIR)
                     && match policy {
                         EntryPolicy::Merge(_) => true,
-                        EntryPolicy::Overwrite(scopes, _) => scopes
-                            .iter()
-                            .any(|scope| first == std::ffi::OsStr::new(scope)),
+                        EntryPolicy::Stage { scopes, excludes } => {
+                            scopes
+                                .iter()
+                                .any(|scope| first == std::ffi::OsStr::new(scope))
+                                && !excludes
+                                    .iter()
+                                    .any(|exclude| rel.starts_with(Path::new(exclude)))
+                        }
                     }
             });
             if !admitted {
@@ -357,9 +366,12 @@ fn walk_tree(
                 stack.push(entry.path());
             } else if let EntryPolicy::Merge(report) = policy {
                 merge_file(&entry.path(), &target, report)?;
-            } else if let EntryPolicy::Overwrite(_, journal) = policy {
-                // `overwrite_file` revalida (defensa en profundidad; se prueba solo).
-                overwrite_file(&entry.path(), &root, &rel, journal)?;
+            } else if let EntryPolicy::Stage { .. } = policy {
+                // Staging is empty by construction: a plain copy, no merge.
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).map_err(map_io)?;
+                }
+                fs::copy(entry.path(), &target).map_err(map_io)?;
             }
         }
     }
@@ -396,67 +408,20 @@ pub fn merge_tree(src: &Path, dest: &Path) -> Result<MergeReport, WizardError> {
     Ok(report)
 }
 
-/// `true` when both files hold the same bytes (idempotent update: an
-/// unchanged file is neither rewritten nor backed up).
-fn same_bytes(left: &Path, right: &Path) -> bool {
-    // Lengths differ ⇒ contents differ: never read multi-GB files to see it.
-    let len = |path: &Path| fs::metadata(path).map(|meta| meta.len()).ok();
-    if len(left) != len(right) || len(left).is_none() {
-        return false;
-    }
-    fs::read(left).is_ok_and(|a| fs::read(right).is_ok_and(|b| a == b))
-}
-
-/// Copy `src` over `root/rel`, saving the previous bytes as `<ruta>.bak`
-/// and journaling both halves. Identical content is a no-op.
-fn overwrite_file(
-    src: &Path,
-    root: &Path,
-    rel: &Path,
-    journal: &mut OverwriteJournal,
-) -> Result<(), WizardError> {
-    let target = join_checked(root, rel)?;
-    reject_symlink_ancestors(root, rel)?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(map_io)?;
-    }
-    if target.exists() {
-        if same_bytes(src, &target) {
-            return Ok(());
-        }
-        let backup = backup_path(&target);
-        // Un `.bak` preexistente puede ser un enlace: borrarlo (el enlace, no su
-        // destino) antes del copy evita escribir a través de él fuera del vault.
-        let _ = fs::remove_file(&backup);
-        fs::copy(&target, &backup).map_err(map_io)?;
-        journal.backed_up.push(target.clone());
-    }
-    // Journal BEFORE the copy: a copy that dies half-way still leaves the
-    // partial deletable by the caller's rollback.
-    journal.written.push(target.clone());
-    fs::copy(src, &target).map_err(map_io)?;
-    Ok(())
-}
-
-/// Overwrite ONLY the entries under `scopes` (H7 `update`): every replaced
-/// file is backed up as `<ruta>.bak` first, identical content is a no-op,
-/// and nothing outside the scopes is even visited. Mismos guards que
-/// [`merge_tree`] (walker único). An error leaves `journal` with what was
-/// already done, for rollback by the caller (H7
-/// [`crate::application::update::rollback_overwrite`]). A cancelled `cancel`
-/// aborts at the next entry with [`WizardError::UserAborted`] (journal intact,
-/// rollback restores the bytes already replaced).
-pub fn overwrite_tree(
+/// Copy ONLY the scoped entries into an empty staging dir (`dest`): no
+/// `.obsidian/`, no excluded runtime artifacts, no symlinks, cancelable per
+/// entry. Nothing outside `scopes` is visited.
+pub fn stage_tree(
     src: &Path,
     dest: &Path,
     scopes: &[&str],
-    journal: &mut OverwriteJournal,
+    excludes: &[&str],
     cancel: Option<&CancelToken>,
 ) -> Result<(), WizardError> {
     walk_tree(
         src,
         dest,
-        &mut EntryPolicy::Overwrite(scopes, journal),
+        &mut EntryPolicy::Stage { scopes, excludes },
         cancel,
     )
 }
@@ -468,9 +433,14 @@ mod tests {
     //! payload entry inside the vault — both are unreachable or redundant from
     //! `tests/`.
 
-    use super::{embedded_payload_dir, join_checked, overwrite_file, ENV_PAYLOAD_DIR};
+    use super::{embedded_payload_dir, join_checked, ENV_PAYLOAD_DIR};
     use crate::domain::WizardError;
     use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
+
+    /// `std::env` is process-wide: the two env tests must not interleave or one
+    /// removes the override the other just set.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     /// Restaura la variable de entorno aunque el test falle: los tests unitarios
     /// comparten proceso y un override filtrado haría trampas al hermano.
@@ -493,6 +463,7 @@ mod tests {
     /// fallo tipado, no un salto silencioso al payload del repo (ni a la red).
     #[test]
     fn embedded_payload_dir_prefers_a_validated_env_override() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let tmp = tempfile::tempdir().expect("tempdir");
         let payload = tmp.path().join("payload");
         std::fs::create_dir_all(payload.join(".tepochcalli/flow")).expect("flow");
@@ -512,6 +483,7 @@ mod tests {
     /// dos padres) y el fallback del manifest encuentra el payload del repo.
     #[test]
     fn embedded_payload_dir_falls_back_to_the_repo_tree() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let _guard = clean_env();
 
         let dir = embedded_payload_dir().expect("repo payload");
@@ -558,49 +530,5 @@ mod tests {
                 "{escape} escapes the root"
             );
         }
-    }
-
-    /// Si el copy falla, el journal debe permitir a `rollback_overwrite`
-    /// borrar el parcial: sin entrada, el fichero a medias (o el destino
-    /// recién creado) quedaría huérfano tras un rollback de H7.
-    #[test]
-    fn overwrite_file_journals_the_target_before_copying() {
-        let Ok(root) = tempfile::tempdir() else {
-            panic!("tempdir");
-        };
-        let missing = root.path().join("no-existe.md");
-        let mut journal = crate::ports::OverwriteJournal::default();
-
-        let outcome = overwrite_file(&missing, root.path(), Path::new("x.md"), &mut journal);
-
-        assert!(outcome.is_err(), "copiar un src inexistente falla");
-        assert_eq!(
-            journal.written,
-            vec![root.path().join("x.md")],
-            "el destino entra al journal ANTES del copy"
-        );
-    }
-
-    #[test]
-    fn overwrite_file_rejects_escape_entries() {
-        // Escritura: un `rel` con `..` (inalcanzable desde un walk real, pero
-        // defensa en profundidad) jamás escribe fuera del vault.
-        let src = std::env::temp_dir().join("tepochcalli-overwrite-escape");
-        let _ = std::fs::remove_dir_all(&src);
-        std::fs::create_dir_all(&src).expect("src fixture");
-        std::fs::write(src.join("evil.md"), b"x").expect("fixture write");
-        let root = std::env::temp_dir().join("tepochcalli-overwrite-root");
-        std::fs::create_dir_all(&root).expect("root fixture");
-        let mut journal = crate::ports::OverwriteJournal::default();
-        for rel in ["../evil.md", "/etc/passwd"] {
-            assert_eq!(
-                overwrite_file(&src.join("evil.md"), &root, Path::new(rel), &mut journal),
-                Err(WizardError::PayloadCorrupt),
-                "{rel} escapes the vault"
-            );
-        }
-        assert!(journal.written.is_empty() && journal.backed_up.is_empty());
-        let _ = std::fs::remove_dir_all(&src);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -32,6 +32,7 @@ use crate::domain::CancelToken;
 use crate::domain::WizardError;
 
 use super::failure::{ensure_private_dir, state_dir};
+use super::staging::{self, PublishMode};
 use crate::ports::{CommandOutput, CommandRunner, HttpClient, MergeReport, PayloadSource};
 
 pub use super::prereqs::{
@@ -149,20 +150,41 @@ fn write_intent(vault: &Path, written: &[PathBuf]) -> Result<(), WizardError> {
     std::fs::write(vault.join(INSTALL_INTENT_PATH), body).map_err(|_| WizardError::PermissionDenied)
 }
 
-/// F3: merge the payload without overwrite, create `00-resources/` with
-/// its 2 placeholders, write `.install-intent` listing exactly the files
-/// written. Pre-existing user files stay byte-intact.
+/// F3: materialize the payload + placeholders in `<vault>/.tepochcalli-staging/`,
+/// validate the staged tree, then publish it by `rename` without replacing a
+/// single pre-existing user file. Pre-existing user files stay byte-intact.
 pub fn run_phase3(payload: &dyn PayloadSource, vault: &Path) -> Result<Phase3Report, WizardError> {
-    let mut merge = payload.materialize_report(vault)?;
-    let placeholders = ensure_placeholders(vault)?;
-    merge.written.extend(placeholders.written);
-    merge.skipped.extend(placeholders.skipped);
-    merge.written.sort();
-    merge.skipped.sort();
-    write_intent(vault, &merge.written)?;
+    let staging = staging::open(vault)?;
+    let outcome = stage_and_publish(payload, vault, &staging);
+    let closed = staging::close(&staging);
+    let report = outcome?;
+    closed?;
+    Ok(report)
+}
+
+fn stage_and_publish(
+    payload: &dyn PayloadSource,
+    vault: &Path,
+    staging: &Path,
+) -> Result<Phase3Report, WizardError> {
+    let merge = payload.materialize_report(staging)?;
+    ensure_placeholders(staging)?;
+    staging::validate(staging)?;
+    let published = staging::publish(staging, vault, PublishMode::Merge, None)?;
+    // Policy skips (`.obsidian/`, symlinks) were recorded under staging:
+    // report them with their vault-relative destination.
+    let mut skipped = published.skipped;
+    for path in merge.skipped {
+        if let Ok(rel) = path.strip_prefix(staging) {
+            skipped.push(vault.join(rel));
+        }
+    }
+    skipped.sort();
+    skipped.dedup();
+    write_intent(vault, &published.written)?;
     Ok(Phase3Report {
-        written: merge.written,
-        skipped: merge.skipped,
+        written: published.written,
+        skipped,
     })
 }
 

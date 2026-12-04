@@ -23,6 +23,7 @@ use super::phase7::{index_meta_path, write_index_meta};
 use super::phase8::OPENCODE_JSON;
 #[cfg(unix)]
 use super::removal::remove_scope;
+use super::staging;
 use super::text::{
     config_value, json_string, json_u32, or_fallback, provider_is_none, provider_of,
 };
@@ -50,18 +51,6 @@ pub struct ReindexReport {
 /// `.tepochcalli/` (runtime) is one of the three H8 scopes; the two others
 /// are the harness root and its registration file.
 pub const UNINSTALL_SCOPES: [&str; 3] = [".opencode", RUNTIME_DIR, OPENCODE_JSON];
-/// What the backup keeps (owner's decision 2026-11-19): only the
-/// irreplaceable. `venv/`, `db/`, `models/` and `bin/` are regenerable
-/// (re-sync / re-index / re-download) and copying them can burn GB and abort
-/// the desinstall on a full disk.
-pub const UNINSTALL_BACKUP_SCOPES: [&str; 4] = [
-    ".opencode",
-    "opencode.json",
-    ".tepochcalli/tepochcalli.toml",
-    ".tepochcalli/pyproject.toml",
-];
-/// Backup folder prefix (sibling of the scopes, inside the vault).
-const BACKUP_PREFIX: &str = ".tepochcalli-backup-";
 
 /// Evidencia determinista del borrado de un scope (T19): entradas reales
 /// desvinculadas y workers simultáneos, sin aseveraciones de tiempo.
@@ -79,8 +68,6 @@ pub struct UninstallReport {
     /// `true` when at least one of the three scopes existed and is now gone;
     /// `false` is the idempotent no-op (nothing that was there could be lost).
     pub removed: bool,
-    /// Backup folder holding the removed scopes (`None` on a no-op).
-    pub backup_dir: Option<PathBuf>,
     /// Entradas borradas por el helper (Unix; `0` en no-op y en Windows).
     pub entries_removed: u64,
     /// Workers simultáneos usados por el helper (`0` cuando no hubo trabajo).
@@ -203,24 +190,23 @@ pub fn run_reindex_with_cancel(
 
 /// H8 scope: remove `.opencode/`, `.tepochcalli/` and `opencode.json` — and
 /// NOTHING else (`AGENTS.md`, the notes, the trays, `10-templates/` and
-/// `.obsidian/` survive by construction: they are never enumerated). Before
-/// removing, the IRREPLACEABLE subset ([`UNINSTALL_BACKUP_SCOPES`]) is copied
-/// to `<vault>/.tepochcalli-backup-<ts>/` preserving its relative path.
-/// Absent scopes ⇒ no-op `Ok` (idempotencia). R-offline-2: the work runs under
-/// the cancel screen; cancelling before the backup touches nothing, cancelling
-/// mid-delete leaves a PARTIAL workspace recoverable from the named backup.
+/// `.obsidian/` survive by construction: they are never enumerated). Each
+/// scope is renamed into `<vault>/.tepochcalli-staging/` (O(1), no copy) and
+/// the staging is deleted. Absent scopes ⇒ no-op `Ok` (idempotencia).
 pub fn run_uninstall(ui: &dyn Ui, vault: &Path) -> Result<UninstallReport, WizardError> {
     run_uninstall_with_cancel(ui, vault, &CancelToken::new())
 }
 
 /// Igual que [`run_uninstall`], con el token del composition root (SIGINT):
-/// la copia del backup y el borrado lo sondean; cancelar antes del backup no
-/// toca nada y a mitad de la copia descarta el backup parcial.
+/// cancelar antes de renombrar no toca nada; a mitad del borrado el staging
+/// queda para la corrida siguiente (ADR-022 §2).
 pub fn run_uninstall_with_cancel(
     ui: &dyn Ui,
     vault: &Path,
     cancel: &CancelToken,
 ) -> Result<UninstallReport, WizardError> {
+    // A staging left by a cancelled remove is discarded before anything else.
+    staging::clear_stale(vault)?;
     let present: Vec<(&str, PathBuf)> = UNINSTALL_SCOPES
         .iter()
         .map(|scope| (*scope, vault.join(scope)))
@@ -229,26 +215,23 @@ pub fn run_uninstall_with_cancel(
     if present.is_empty() {
         return Ok(UninstallReport {
             removed: false,
-            backup_dir: None,
             entries_removed: 0,
             workers_used: 0,
         });
     }
     ui.panel(
-        "Desinstall (H8)",
+        "Remove (H8)",
         &format!(
-            "Se eliminarán .opencode/, .tepochcalli/ y opencode.json de {}. AGENTS.md y tus \
-             notas (00-resources/, 01-…05-, 10-templates/, .obsidian/) NO se tocan. Antes de \
-             borrar se copia a una carpeta de backup junto al vault SOLO lo irreemplazable \
-             (.opencode/, opencode.json, .tepochcalli/tepochcalli.toml y .tepochcalli/pyproject.toml); \
-             venv/, db/, models/ y bin/ no se copian (son regenerables).",
+            "Removing .opencode/, .tepochcalli/ and opencode.json from {}. AGENTS.md and your \
+             notes (00-resources/, 01-…05-, 10-templates/, .obsidian/) are NOT touched. There \
+             is no backup: the managed entries are renamed into .tepochcalli-staging/ and \
+             deleted from there.",
             vault.display()
         ),
     );
     let cancel = cancel.clone();
-    // Backup + solo los scopes presentes: no se anuncia lo que no existe.
     let spec = ProgressSpec {
-        title: "Desinstalando (H8)".to_string(),
+        title: "Removing (H8)".to_string(),
         steps: present.len() + 1,
         eta: None,
     };
@@ -272,16 +255,15 @@ fn uninstall_stages(
     slot: &mut Option<Result<UninstallReport, WizardError>>,
 ) {
     let mut outcome: Option<Result<UninstallReport, WizardError>> = None;
-    ui.run_cancellable("Desinstalando (H8)", &cancel, &mut || {
+    ui.run_cancellable("Removing (H8)", &cancel, &mut || {
         outcome = Some(uninstall_inner(ui, vault, &present, &cancel));
     });
     *slot = outcome;
 }
 
-/// H8 under the cancel token: [cancelar antes del backup] no toca nada; a
-/// mitad del backup se descarta el backup parcial (best effort) y el vault
-/// sigue intacto; a mitad del borrado el workspace queda parcial, recuperable
-/// desde `backup_dir` — que el panel «Desinstall interrumpido» nombra.
+/// H8 under the cancel token: rename each present scope into the staging dir,
+/// then delete the staging. A failed rename restores what was already moved so
+/// the destination stays whole; a cancel leaves the staging for the next run.
 fn uninstall_inner(
     ui: &dyn Ui,
     vault: &Path,
@@ -291,80 +273,80 @@ fn uninstall_inner(
     if cancel.is_cancelled() {
         return Err(WizardError::UserAborted);
     }
-    // Backup FIRST: a failed copy aborts with the vault still complete.
-    let backup_dir = create_backup_dir(vault)?;
-    if let Err(err) = copy_into_backup(vault, &backup_dir, cancel) {
-        let _ = std::fs::remove_dir_all(&backup_dir);
-        return Err(err);
-    }
-    advance_active_stage(); // hito 1: backup listo
-    let mut entries_removed = 0;
-    let mut workers_used = 0;
+    let staging = staging::open(vault)?;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
     for (scope, path) in present {
         if cancel.is_cancelled() {
-            ui.panel(
-                "Desinstall interrumpido",
-                &format!(
-                    "Se eliminó parte del payload. El backup con lo irreemplazable está en {} \
-                     (contiene .tepochcalli/tepochcalli.toml, posible API key): no lo commitees.",
-                    backup_dir.display()
-                ),
-            );
+            // ADR-022: the staging stays for the next run; do not unlink it.
             return Err(WizardError::UserAborted);
         }
-        // Scope → kind is fixed: the two roots are dirs, `opencode.json` is a
-        // file. A corrupted tree (a file named `.tepochcalli`) fails typed
-        // instead of silently deleting the wrong thing.
-        let outcome: Result<Removal, WizardError> = if *scope == OPENCODE_JSON {
-            match std::fs::remove_file(path) {
-                Ok(()) => Ok(Removal::default()),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Removal::default()),
-                Err(err) => Err(map_fs(err)),
+        let staged = staging.join(scope);
+        if let Err(err) = staging::rename_into(path, &staged) {
+            // Put back what this run already moved: the vault stays whole.
+            for (original, staged) in moved.iter().rev() {
+                let _ = std::fs::rename(staged, original);
             }
-        } else {
-            #[cfg(unix)]
-            let removal = remove_scope(vault, path, cancel);
-            #[cfg(windows)]
-            let removal = std::fs::remove_dir_all(path)
-                .map_err(map_fs)
-                .map(|()| Removal::default());
-            removal
-        };
-        match outcome {
-            Ok(removal) => {
-                entries_removed += removal.entries_removed;
-                workers_used = workers_used.max(removal.workers_used);
-                advance_active_stage(); // un hito por scope presente
-            }
-            Err(err) => {
-                ui.panel(
-                    "Desinstall interrumpido",
-                    &format!(
-                        "Se eliminó parte del payload. El backup con lo irreemplazable está en {} \
-                         (contiene .tepochcalli/tepochcalli.toml, posible API key): no lo commitees.",
-                        backup_dir.display()
-                    ),
-                );
-                return Err(match err {
-                    WizardError::DiskFull | WizardError::UserAborted => err,
-                    _ => WizardError::PermissionDenied,
-                });
-            }
+            let _ = staging::close(&staging);
+            ui.panel(
+                "Remove interrupted",
+                &format!(
+                    "Could not move `{scope}` into the staging directory. The entries already \
+                     moved were put back; the vault is unchanged."
+                ),
+            );
+            return Err(err);
         }
+        moved.push((path.clone(), staged));
+        advance_active_stage(); // one milestone per present scope
     }
+    // The staging now holds every managed scope: delete it as a whole.
+    let removal = match discard_staging(vault, &staging, cancel) {
+        Ok(removal) => removal,
+        Err(err) => {
+            ui.panel(
+                "Remove interrupted",
+                &format!(
+                    "The managed entries are in {}; rerun `tepochcalli remove` to finish.",
+                    staging.display()
+                ),
+            );
+            return Err(err);
+        }
+    };
+    advance_active_stage();
     ui.panel(
-        "Desinstall completo",
+        "Remove complete",
         &format!(
-            "backup en {} — contiene .tepochcalli/tepochcalli.toml (posible API key): no lo commitees",
-            backup_dir.display()
+            "Removed .opencode/, .tepochcalli/ and opencode.json from {}. AGENTS.md, your notes \
+             and 10-templates/ were not touched.",
+            vault.display()
         ),
     );
     Ok(UninstallReport {
         removed: true,
-        backup_dir: Some(backup_dir),
-        entries_removed,
-        workers_used,
+        entries_removed: removal.entries_removed,
+        workers_used: removal.workers_used,
     })
+}
+
+/// Delete the staging tree bottom-up (parallel on Unix). Cancelling keeps the
+/// remaining staging for the next run, as ADR-022 requires.
+fn discard_staging(
+    vault: &Path,
+    staging: &Path,
+    cancel: &CancelToken,
+) -> Result<Removal, WizardError> {
+    #[cfg(unix)]
+    {
+        remove_scope(vault, staging, cancel)
+    }
+    #[cfg(windows)]
+    {
+        let _ = cancel;
+        std::fs::remove_dir_all(staging)
+            .map_err(map_fs)
+            .map(|()| Removal::default())
+    }
 }
 
 /// ENOSPC es `DiskFull` (30), no `PermissionDenied` (31): la convención T7
@@ -376,91 +358,6 @@ pub(crate) fn map_fs(err: std::io::Error) -> WizardError {
     } else {
         WizardError::PermissionDenied
     }
-}
-
-/// `<vault>/.tepochcalli-backup-<unix-ts>` (a `-N` suffix if that second is
-/// already taken by a previous run), created 0700 and self-ignored by its own
-/// `.gitignore` (`*`) — it holds `tepochcalli.toml`, which may carry an API key.
-fn create_backup_dir(vault: &Path) -> Result<PathBuf, WizardError> {
-    let stamp = super::failure::now_secs();
-    for seq in 0..100u32 {
-        let name = if seq == 0 {
-            format!("{BACKUP_PREFIX}{stamp}")
-        } else {
-            format!("{BACKUP_PREFIX}{stamp}-{seq}")
-        };
-        let dir = vault.join(name);
-        match create_private_dir(&dir) {
-            Ok(()) => {
-                // `*` blocks the whole folder whatever the vault's .gitignore
-                // says; the payload's .gitignore is frozen, this one is ours.
-                let marker = dir.join(".gitignore");
-                std::fs::write(&marker, "*\n").map_err(map_fs)?;
-                super::installer::set_user_private(&marker)?;
-                return Ok(dir);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(map_fs(err)),
-        }
-    }
-    Err(WizardError::PermissionDenied)
-}
-
-/// `create_dir` with 0700 on Unix (0600 for files lives in
-/// [`super::installer::set_user_private`]).
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        std::fs::DirBuilder::new().mode(0o700).create(dir)
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::create_dir(dir)
-    }
-}
-
-/// Copy the irreplaceable scopes under `backup` preserving vault-relative
-/// paths; a scope that does not exist is simply absent. A cancelled `cancel`
-/// stops at the next entry (`UserAborted`): the caller discards the partial
-/// backup and the vault is still whole.
-fn copy_into_backup(vault: &Path, backup: &Path, cancel: &CancelToken) -> Result<(), WizardError> {
-    for scope in UNINSTALL_BACKUP_SCOPES {
-        let source = vault.join(scope);
-        if !source.exists() {
-            continue;
-        }
-        copy_tree(&source, &backup.join(scope), cancel)?;
-    }
-    Ok(())
-}
-
-/// Recursive copy that never follows symlinks (a symlinked model dir must
-/// not drag the backup outside the vault). Checks `cancel` per entry.
-fn copy_tree(source: &Path, target: &Path, cancel: &CancelToken) -> Result<(), WizardError> {
-    if cancel.is_cancelled() {
-        return Err(WizardError::UserAborted);
-    }
-    let kind = std::fs::symlink_metadata(source)
-        .map_err(map_fs)?
-        .file_type();
-    if kind.is_symlink() {
-        return Ok(());
-    }
-    if kind.is_dir() {
-        std::fs::create_dir_all(target).map_err(map_fs)?;
-        let entries = std::fs::read_dir(source).map_err(map_fs)?;
-        for entry in entries {
-            let entry = entry.map_err(map_fs)?;
-            copy_tree(&entry.path(), &target.join(entry.file_name()), cancel)?;
-        }
-        return Ok(());
-    }
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(map_fs)?;
-    }
-    std::fs::copy(source, target).map_err(map_fs)?;
-    Ok(())
 }
 
 /// Replacement `refresh` (T12 contract, parser compartido). `ok:false` maps

@@ -123,10 +123,13 @@ fn update_sin_red_no_escribe_nada() {
     let entries = std::fs::read_dir(&vault).expect("vault readable").count();
     assert_eq!(
         entries, 1,
-        "sin red el update no escribe nada: ni .bak, ni .opencode/, ni opencode.json; \
+        "sin red el update no escribe nada: ni staging, ni .opencode/, ni opencode.json; \
          got {entries} entradas"
     );
-    assert!(!vault.join("AGENTS.md.bak").exists());
+    assert!(
+        !vault.join(tepochcalli::STAGING_DIR).exists(),
+        "el preflight corta antes de crear el staging"
+    );
     assert!(!vault.join(".gitignore").exists());
 }
 
@@ -232,10 +235,13 @@ fn update_con_payload_local_y_red_muerta_lo_aplica() {
         "# AGENTS nuevo\n",
         "el payload local se aplica aunque la red esté caída"
     );
-    assert_eq!(
-        std::fs::read_to_string(vault.join("AGENTS.md.bak")).expect("backup del update"),
-        "# AGENTS viejo\n",
-        "el update respalda antes de pisar"
+    assert!(
+        !vault.join("AGENTS.md.bak").exists(),
+        "el update no crea .bak (staging + rename)"
+    );
+    assert!(
+        !vault.join(tepochcalli::STAGING_DIR).exists(),
+        "el staging se borra tras publicar"
     );
 }
 

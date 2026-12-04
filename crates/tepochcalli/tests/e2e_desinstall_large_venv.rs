@@ -8,14 +8,12 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 
 use common::helpers::{bin, stderr_text};
 use common::TapUi;
 use tepochcalli::application::maintenance::run_uninstall;
-
-const BACKUP_PREFIX: &str = ".tepochcalli-backup-";
 
 /// Vault con tres scopes, un venv sintético de cientos de entradas y un
 /// symlink saliente; devuelve también el material que debe quedar intacto.
@@ -63,16 +61,38 @@ fn user_snapshot(vault: &Path) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-fn backup_dir(vault: &Path) -> PathBuf {
-    std::fs::read_dir(vault)
+fn assert_aftermath(fixture: &Fixture) {
+    let vault = fixture.vault.path();
+    for scope in [".opencode", ".tepochcalli", "opencode.json"] {
+        assert!(!vault.join(scope).exists(), "{scope} debe desaparecer");
+    }
+    assert_eq!(
+        user_snapshot(vault),
+        fixture.user_files,
+        "notas, PDF, .obsidian/ y AGENTS.md byte-idénticos"
+    );
+    assert_eq!(
+        std::fs::read(fixture.outside.path().join("secreto.txt")).expect("destino externo intacto"),
+        fixture.outside_bytes,
+        "el symlink saliente nunca se sigue"
+    );
+    let names: Vec<String> = std::fs::read_dir(vault)
         .expect("vault legible")
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with(BACKUP_PREFIX))
-        })
-        .expect("el backup con nombre se crea antes de borrar")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.starts_with(".tepochcalli-backup-")),
+        "el remove no crea backups con nombre: {names:?}"
+    );
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.starts_with(tepochcalli::STAGING_DIR)),
+        "el staging se borra tras el remove: {names:?}"
+    );
 }
 
 fn fixture() -> Fixture {
@@ -141,52 +161,6 @@ fn fixture() -> Fixture {
     }
 }
 
-fn assert_aftermath(fixture: &Fixture) {
-    let vault = fixture.vault.path();
-    for scope in [".opencode", ".tepochcalli", "opencode.json"] {
-        assert!(!vault.join(scope).exists(), "{scope} debe desaparecer");
-    }
-    assert_eq!(
-        user_snapshot(vault),
-        fixture.user_files,
-        "notas, PDF, .obsidian/ y AGENTS.md byte-idénticos"
-    );
-    assert_eq!(
-        std::fs::read(fixture.outside.path().join("secreto.txt")).expect("destino externo intacto"),
-        fixture.outside_bytes,
-        "el symlink saliente nunca se sigue"
-    );
-    let backup = backup_dir(vault);
-    assert!(
-        backup.join(".opencode/agents/itzamna.md").is_file()
-            && backup.join(".tepochcalli/tepochcalli.toml").is_file()
-            && backup.join("opencode.json").is_file(),
-        "el backup conserva lo irreemplazable"
-    );
-    assert!(
-        !backup.join(".tepochcalli/venv").exists(),
-        "venv es regenerable: no viaja al backup"
-    );
-    assert_eq!(
-        std::fs::read_to_string(backup.join(".gitignore")).expect("auto-ignore"),
-        "*\n"
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(&backup)
-            .expect("backup")
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o077, 0, "backup 0700, got {mode:o}");
-        let marker = std::fs::metadata(backup.join(".gitignore"))
-            .expect("marker")
-            .permissions()
-            .mode();
-        assert_eq!(marker & 0o077, 0, "marker 0600, got {marker:o}");
-    }
-}
-
 #[test]
 fn e2e_desinstall_large_venv_through_binary_keeps_user_and_external_files() {
     let fixture = fixture();
@@ -214,8 +188,9 @@ fn e2e_desinstall_large_venv_reports_deterministic_removal_counters() {
     assert!(report.removed);
     assert_aftermath(&fixture);
     assert_eq!(
-        report.entries_removed, fixture.scope_entries,
-        "contador determinista de entradas borradas en los dos scopes directorio"
+        report.entries_removed,
+        fixture.scope_entries + 2,
+        "contador determinista: los dos scopes directorio + opencode.json + el staging"
     );
     assert_eq!(
         report.workers_used, 8,

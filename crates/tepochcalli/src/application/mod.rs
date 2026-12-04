@@ -26,6 +26,7 @@ mod prereqs;
 mod removal;
 mod resume;
 mod rollback;
+pub mod staging;
 pub mod swap;
 pub mod text;
 pub mod update;
@@ -47,16 +48,17 @@ pub use installer::{
 };
 pub use maintenance::{
     run_reindex, run_reindex_with_cancel, run_uninstall, run_uninstall_with_cancel, ReindexReport,
-    UninstallReport, UNINSTALL_BACKUP_SCOPES, UNINSTALL_SCOPES,
+    UninstallReport, UNINSTALL_SCOPES,
 };
 pub use phase7::{compensate_phase7, index_meta_path, run_phase7, Phase7Report};
 pub use phase8::{
-    compensate_phase8, mcp_python_command, mcp_python_command_for, run_phase8, Phase8Report,
-    RagHealth, MANAGED_RAG, OPENCODE_BAK, OPENCODE_JSON, RAG_STATUS_PROBE, STALE_MARKITDOWN,
+    mcp_python_command, mcp_python_command_for, run_phase8, Phase8Report, RagHealth, MANAGED_RAG,
+    OPENCODE_JSON, RAG_STATUS_PROBE, STALE_MARKITDOWN,
 };
 pub use preflight::payload_endpoint;
 pub use rollback::{rollback_install, InstallSnapshot};
+pub use staging::STAGING_DIR;
 pub use swap::{run_swap, SwapDeps, SwapOptions, SwapReport};
 pub use update::{
-    rollback_overwrite, run_update, run_update_with_cancel, UpdateReport, UPDATE_SCOPES,
+    run_update, run_update_with_cancel, UpdateReport, UPDATE_EXCLUDES, UPDATE_SCOPES,
 };

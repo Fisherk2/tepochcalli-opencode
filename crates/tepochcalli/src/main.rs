@@ -5,7 +5,9 @@
 //! F3 payload merge (T8) + F4 `uv` bootstrap and F5 venv/`sync` (T9) + F6
 //! embedder menu (T11) + F7 initial index (T12); `config embedder` runs the
 //! D8.4 atomic swap (T16); `reindex --confirm` rebuilds the index (T17),
-//! `update` overwrites the 5 payload scopes with `.bak` (H7) and `remove`
+//! `update` stages and publishes the payload scopes with `rename` (ADR-022)
+//! and `remove` renames the managed entries into the staging dir before
+//! deleting it.
 //! removes them (H8). `uninstall`/`desinstall` are deprecated aliases.
 //!
 //! The command implementations live in the binary-private `cli/` modules

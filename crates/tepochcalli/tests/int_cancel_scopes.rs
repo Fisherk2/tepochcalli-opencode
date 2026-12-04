@@ -40,13 +40,14 @@ fn tmp() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir para la cancelación")
 }
 
-/// Payload que completa UNA escritura (con su `.bak` y su journal, como
-/// `overwrite_file`) y cancela antes de la siguiente: el caso «cancelé a mitad».
-struct CancelAfterOneWrite {
+/// Payload que materializa parte del staging y cancela después: el caso
+/// «cancelé a mitad». Nada se publica porque la publicación va después de la
+/// validación (ADR-022).
+struct CancelDuringStage {
     src: std::path::PathBuf,
 }
 
-impl tepochcalli::ports::PayloadSource for CancelAfterOneWrite {
+impl tepochcalli::ports::PayloadSource for CancelDuringStage {
     fn materialize_report(
         &self,
         dest: &std::path::Path,
@@ -54,23 +55,18 @@ impl tepochcalli::ports::PayloadSource for CancelAfterOneWrite {
         tepochcalli::ports::PayloadSource::materialize_report(&FakePayload::new(&self.src), dest)
     }
 
-    fn materialize_overwrite(
+    fn stage_scopes(
         &self,
         dest: &std::path::Path,
-        scopes: &[&str],
-        journal: &mut tepochcalli::ports::OverwriteJournal,
+        _scopes: &[&str],
+        _excludes: &[&str],
         cancel: Option<&CancelToken>,
     ) -> Result<(), WizardError> {
-        // Mismo journal que `overwrite_file`: backup + written antes del copy.
-        let target = dest.join("AGENTS.md");
-        let original = std::fs::read(&target).map_err(|_| WizardError::DiskFull)?;
-        std::fs::write(tepochcalli::ports::backup_path(&target), original)
+        std::fs::create_dir_all(dest.join(".opencode")).map_err(|_| WizardError::DiskFull)?;
+        std::fs::write(dest.join(".opencode/staged.md"), b"staged\n")
             .map_err(|_| WizardError::DiskFull)?;
-        journal.backed_up.push(target.clone());
-        std::fs::write(&target, b"nuevo\n").map_err(|_| WizardError::DiskFull)?;
-        journal.written.push(target);
         cancel.expect("run_update pasa token").cancel();
-        tepochcalli::adapters::payload::overwrite_tree(&self.src, dest, scopes, journal, cancel)
+        Err(WizardError::UserAborted)
     }
 }
 
@@ -92,24 +88,27 @@ fn update_cancelado_antes_de_escribir_deja_el_vault_intacto() {
     assert_eq!(
         std::fs::read_to_string(vault.path().join("AGENTS.md")).expect("leer AGENTS.md"),
         "mío\n",
-        "un overwrite cancelado no pisa nada"
+        "un update cancelado no pisa nada"
     );
     assert!(
         !vault.path().join("AGENTS.md.bak").exists(),
         "sin escritura no hay backup"
     );
+    assert!(
+        !vault.path().join(tepochcalli::STAGING_DIR).exists(),
+        "cancelar descarta el staging"
+    );
 }
 
 #[test]
-fn update_cancelado_tras_una_escritura_revierte_esa_escritura() {
+fn update_cancelado_tras_una_escritura_no_publica_nada() {
     let payload = tmp();
     let vault = tmp();
     std::fs::write(payload.path().join("AGENTS.md"), "nuevo\n").expect("fixture payload");
-    std::fs::write(payload.path().join("otro.md"), "otro\n").expect("fixture payload");
     std::fs::write(vault.path().join("AGENTS.md"), "mío\n").expect("fixture vault");
 
     let err = run_update(
-        &CancelAfterOneWrite {
+        &CancelDuringStage {
             src: payload.path().to_path_buf(),
         },
         &CancellingUi::default(),
@@ -121,11 +120,15 @@ fn update_cancelado_tras_una_escritura_revierte_esa_escritura() {
     assert_eq!(
         std::fs::read_to_string(vault.path().join("AGENTS.md")).expect("leer AGENTS.md"),
         "mío\n",
-        "el journal conserva la escritura y rollback_overwrite la revierte"
+        "lo staged nunca se publica: el destino queda como estaba"
     );
     assert!(
         !vault.path().join("AGENTS.md.bak").exists(),
-        "el rollback retira el backup tras restaurar"
+        "el staging no crea backups"
+    );
+    assert!(
+        !vault.path().join(tepochcalli::STAGING_DIR).exists(),
+        "el staging se borra al abortar"
     );
 }
 
@@ -161,13 +164,15 @@ fn uninstall_cancelado_antes_del_backup_conserva_los_tres_scopes() {
         .expect("leer vault")
         .filter_map(Result::ok)
         .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".tepochcalli-backup-")
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name == tepochcalli::STAGING_DIR
+                || name
+                    .strip_prefix(tepochcalli::STAGING_DIR)
+                    .is_some_and(|rest| rest.starts_with('-'))
         })
         .count();
-    assert_eq!(leftovers, 0, "cancelar antes del backup no deja residuo");
+    assert_eq!(leftovers, 0, "cancelar antes de mover no deja staging");
 }
 
 /// C4 · alcance prompt: un `UserAborted` SIN token disparado proviene de

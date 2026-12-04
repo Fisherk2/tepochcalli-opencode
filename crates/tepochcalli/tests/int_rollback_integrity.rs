@@ -13,7 +13,7 @@ use common::helpers;
 
 use tepochcalli::adapters::LocalPayload;
 use tepochcalli::application::{ensure_vault_dir, rollback_install, run_phase3, InstallSnapshot};
-use tepochcalli::{OPENCODE_BAK, OPENCODE_JSON};
+use tepochcalli::OPENCODE_JSON;
 
 /// Ruta relativa → bytes, recursivo. Los directorios vacíos no aparecen en el
 /// mapa: la igualdad es de FICHEROS, no de estructura vacía.
@@ -239,18 +239,14 @@ fn rollback_sin_fases_ejecutadas_es_un_no_op_byte_identico() {
 /// ejercitado antes). Runtime preexistente para no disparar el
 /// `remove_dir_all` del runtime; el snapshot se captura SIN F8 completado y
 /// después F8 «corre»: `opencode.json` con la key gestionada
-/// (`completed_phases` lo detecta por su artefacto, no por marker) más su
-/// `.bak` con los bytes previos.
+/// (`completed_phases` lo detecta por su artefacto, no por marker).
 ///
-/// Regresión que detecta: si `rollback_install` no llamara a
-/// `compensate_phase8` (rollback.rs:77), `opencode.json` seguiría con el
-/// merge y sobreviviría `opencode.json.bak` ⇒ `tree()` deja de ser
-/// byte-idéntico. También distingue los dos brazos del contrato de
-/// `compensate_phase8`: con `.bak` RESTAURA los bytes previos y retira el
-/// backup (sin `.bak` borraría el fichero que F8 creó — caso que este test
-/// no ejercita a propósito, para no mezclar ramas).
+/// Regresión que detecta: si `rollback_install` no restaurara `opencode.json`
+/// desde el snapshot, el merge sobreviviría y `tree()` dejaría de ser
+/// byte-idéntico. Sin `.bak`: la restauración usa los bytes del snapshot
+/// (ADR-022).
 #[test]
-fn rollback_compens_f8_y_restaura_opencode_json_desde_su_backup() {
+fn rollback_compens_f8_y_restaura_opencode_json_desde_el_snapshot() {
     let (_dir, vault) = prior_vault("F1\nF2\n");
     // El fichero del USUARIO, SIN la key gestionada: F8 no está completado
     // en el momento del snapshot.
@@ -259,8 +255,7 @@ fn rollback_compens_f8_y_restaura_opencode_json_desde_su_backup() {
     let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
     let before = tree(&vault);
 
-    // F8 «corrió»: backup de los bytes previos + merge con la key.
-    write(&vault.join(OPENCODE_BAK), original);
+    // F8 «corrió»: merge con la key, sin `.bak`.
     write(
         &vault.join(OPENCODE_JSON),
         b"{\"mcp\":{\"servers\":{\"otro-server\":{},\"tepochcalli-rag\":{\"type\":\"local\"}}}}\n",
@@ -275,11 +270,11 @@ fn rollback_compens_f8_y_restaura_opencode_json_desde_su_backup() {
     assert_eq!(
         std::fs::read(vault.join(OPENCODE_JSON)).expect("opencode.json"),
         original,
-        "compensate_phase8 restaura los bytes previos desde el .bak"
+        "el snapshot restaura los bytes previos de opencode.json"
     );
     assert!(
-        !vault.join(OPENCODE_BAK).exists(),
-        "el backup de F8 se retira al restaurar"
+        !vault.join("opencode.json.bak").exists(),
+        "no hay .bak que retirar"
     );
     assert_eq!(
         tree(&vault),

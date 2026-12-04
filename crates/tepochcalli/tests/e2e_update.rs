@@ -1,9 +1,8 @@
 //! H7 `update` end to end: the binary is spawned against a real vault.
 //!
-//! Pins the user-visible contract: exactly 5 scopes are overwritten (with
-//! `.bak`), `.obsidian/`, `00-resources/`, `10-templates/` and the runtime
-//! artifacts survive, a second run is a no-op, and a mid-flight failure
-//! leaves the vault with its ORIGINAL bytes (rollback).
+//! Pins the user-visible contract: exactly 5 scopes are published by
+//! staging + rename (no `.bak`), `.obsidian/`, `00-resources/`, `10-templates/`
+//! and the runtime artifacts survive, and a second run is a no-op.
 
 mod common;
 
@@ -86,6 +85,10 @@ fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
     out
 }
 
+fn no_bak(root: &Path) -> bool {
+    !snapshot(root).iter().any(|(rel, _)| rel.ends_with(".bak"))
+}
+
 fn run_update(vault: &Path, payload: &Path) -> std::process::Output {
     bin()
         .args([
@@ -102,7 +105,7 @@ fn run_update(vault: &Path, payload: &Path) -> std::process::Output {
 }
 
 #[test]
-fn update_overwrites_the_five_scopes_and_keeps_everything_else() {
+fn update_publishes_the_five_scopes_and_keeps_everything_else() {
     let vault = vault_fixture();
     let payload = payload_fixture();
 
@@ -127,13 +130,8 @@ fn update_overwrites_the_five_scopes_and_keeps_everything_else() {
         "version = \"0.1.0\"\n"
     );
 
-    // 2. Backup obligatorio del contenido anterior.
-    assert_eq!(read(vault.path(), "AGENTS.md.bak"), "# AGENTS viejo\n");
-    assert_eq!(
-        read(vault.path(), "opencode.json.bak"),
-        "{\"viejo\": true}\n"
-    );
-    assert_eq!(read(vault.path(), ".gitignore.bak"), "/venv\n");
+    // 2. Sin backups: staging + rename no deja `.bak`.
+    assert!(no_bak(vault.path()), "update must not leave .bak files");
 
     // 3. Un fichero que no viaja en el payload NO se borra (el update pisa
     //    ficheros, no sincroniza árboles): el runtime y las skills del usuario
@@ -164,6 +162,10 @@ fn update_overwrites_the_five_scopes_and_keeps_everything_else() {
     );
     assert!(!vault.path().join("00-resources/ejemplo.md").exists());
     assert!(!vault.path().join("10-templates/base.md").exists());
+    assert!(
+        !vault.path().join(tepochcalli::STAGING_DIR).exists(),
+        "the staging is removed after publishing"
+    );
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
@@ -192,21 +194,21 @@ fn second_update_is_a_noop() {
     assert_eq!(
         snapshot(vault.path()),
         before,
-        "un segundo update idéntico no escribe nada (ni .bak nuevos)"
+        "un segundo update idéntico no escribe nada"
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("update: 0 ficheros escritos · 0 backups (.bak)"),
+        stdout.contains("update: 0 files published by staging + rename"),
         "el resumen declara cero escrituras:\n{stdout}"
     );
 }
 
 #[test]
-fn midway_failure_restores_the_original_vault() {
+fn publish_failure_is_typed_and_never_writes_bak() {
     let vault = vault_fixture();
     let payload = payload_fixture();
     // Trampa determinista: el payload trae `.opencode/agents/itzamna.md` como
-    // fichero y el vault ya lo tiene como DIRECTORIO (fs::copy falla EISDIR).
+    // fichero y el vault ya lo tiene como DIRECTORIO (el rename falla).
     std::fs::remove_file(vault.path().join(".opencode/agents/itzamna.md"))
         .expect("remove fixture file");
     std::fs::create_dir_all(vault.path().join(".opencode/agents/itzamna.md")).expect("trap dir");
@@ -215,7 +217,6 @@ fn midway_failure_restores_the_original_vault() {
         ".opencode/agents/itzamna.md/hijo.md",
         "trampa\n",
     );
-    let before = snapshot(vault.path());
 
     let out = run_update(vault.path(), payload.path());
     assert!(
@@ -227,10 +228,21 @@ fn midway_failure_restores_the_original_vault() {
         "el panel nombra el comando:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    // ADR-022 §2.1: the entries already published are complete; the trap dir
+    // and the runtime survive, and no `.bak` is ever written.
+    assert!(vault.path().join(".opencode/agents/itzamna.md").is_dir());
     assert_eq!(
-        snapshot(vault.path()),
-        before,
-        "rollback: el vault queda byte a byte como estaba"
+        read(vault.path(), ".opencode/agents/itzamna.md/hijo.md"),
+        "trampa\n"
+    );
+    assert_eq!(
+        read(vault.path(), ".tepochcalli/venv/bin/python"),
+        "fake-python\n"
+    );
+    assert!(no_bak(vault.path()), "publish failure leaves no .bak");
+    assert!(
+        !vault.path().join(tepochcalli::STAGING_DIR).exists(),
+        "the staging is discarded on failure"
     );
 }
 

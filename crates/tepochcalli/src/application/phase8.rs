@@ -1,27 +1,24 @@
-//! F8 `mcp.servers` merge (T13): backup, conservative merge, verification.
+//! F8 `mcp.servers` merge (T13): conservative merge, verification, atomic
+//! publication.
 //!
 //! Single-responsibility orchestrator over the `CommandRunner` port plus
-//! `domain` — never `adapters/`. Three steps, in order:
+//! `domain` — never `adapters/`. Two steps, in order:
 //!
-//! 1. **Backup:** byte-copy `opencode.json` → `opencode.json.bak` (only when
-//!    the file pre-exists; a backup failure aborts BEFORE any mutation, so
-//!    there is nothing to compensate). On success the `.bak` is removed
-//!    again (its protection window closed — I11b); a failed removal is only
-//!    a `Ui` warning, never a phase failure.
-//! 2. **Merge:** conservative JSON merge — every unrelated user server is
+//! 1. **Merge:** conservative JSON merge — every unrelated user server is
 //!    preserved byte-for-value; only `tepochcalli-rag` is (re)written (its
 //!    `environment` keeps every key the user added, imposing only
 //!    `TEPOCHCALLI_ROOT`), and a stale `markitdown` entry is removed (D19).
 //!    The merged doc keeps key order (`preserve_order`) and the payload's
-//!    2-space form, and lands
-//!    atomically (temp + rename in the same dir). A byte-identical entry is
-//!    left untouched (`changed: false`). BEFORE any write, values that look
-//!    like plaintext secrets require explicit TUI consent (I11a).
-//! 3. **Verify:** run the vault venv python with the registered cwd + env
+//!    2-space form, and lands atomically (temp + rename in the same dir). A
+//!    byte-identical entry is left untouched (`changed: false`). BEFORE any
+//!    write, values that look like plaintext secrets require explicit TUI
+//!    consent (I11a). The bytes captured at entry are restored in memory if
+//!    the phase fails (ADR-022: no backup copy).
+//! 2. **Verify:** run the vault venv python with the registered cwd + env
 //!    (`TEPOCHCALLI_ROOT=.`) calling the raw `rag_status` handler — the
 //!    stdio transport the `CommandRunner` port cannot speak (no stdin seam;
 //!    T4 froze the port) is bypassed, but interpreter, cwd and env are
-//!    exactly the harness's. Any failure compensates (restore `.bak`).
+//!    exactly the harness's.
 
 use std::path::Path;
 
@@ -38,8 +35,6 @@ pub const MANAGED_RAG: &str = "tepochcalli-rag";
 pub const STALE_MARKITDOWN: &str = "markitdown";
 /// Vault-top config file F8 merges.
 pub const OPENCODE_JSON: &str = "opencode.json";
-/// Byte backup taken before any write; compensation restores from it.
-pub const OPENCODE_BAK: &str = "opencode.json.bak";
 /// Temp file for the atomic rename (same dir ⇒ same filesystem).
 const OPENCODE_TMP: &str = "opencode.json.tmp";
 /// Contract env var (spec-mcp-server §Carga de configuración).
@@ -298,31 +293,35 @@ fn confirm_secret_environment(ui: &dyn Ui, keys: &[String]) -> Result<(), Wizard
     Ok(())
 }
 
-/// F8: backup → conservative merge (atomic, only when different, with the
-/// I11a secret-literal consent before any write) → `rag_status` end-to-end.
-/// A backup failure aborts before any mutation; any later failure
-/// compensates (the user file is restored byte-identical).
+/// F8: conservative merge (atomic, only when different, with the I11a
+/// secret-literal consent before any write) → `rag_status` end-to-end. On any
+/// failure the `opencode.json` bytes captured at entry are restored, so the
+/// user file survives byte-identical without a backup copy (ADR-022).
 pub fn run_phase8(
     proc: &dyn CommandRunner,
     vault: &Path,
     ui: Option<&dyn Ui>,
 ) -> Result<Phase8Report, WizardError> {
-    // shortcut: every fs failure maps to `PermissionDenied` (T7 convention).
+    // shortcut: every fs failure maps `PermissionDenied` (T7 convention).
     let target = vault.join(OPENCODE_JSON);
-    let original: Option<Vec<u8>> = if target.is_file() {
+    // A symlinked config would make the merge read (and the restore write)
+    // outside the vault; it is rejected like every other write boundary.
+    let kind = match std::fs::symlink_metadata(&target) {
+        Ok(meta) => Some(meta.file_type()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err(WizardError::PermissionDenied),
+    };
+    if kind.is_some_and(|kind| kind.is_symlink()) {
+        return Err(WizardError::PayloadCorrupt);
+    }
+    let original: Option<Vec<u8>> = if kind.is_some_and(|kind| kind.is_file()) {
         Some(std::fs::read(&target).map_err(|_| WizardError::PermissionDenied)?)
     } else {
         None
     };
-    if let Some(bytes) = &original {
-        // Un `.bak` enlazado no debe recibir el backup (escribiría fuera).
-        let _ = std::fs::remove_file(vault.join(OPENCODE_BAK));
-        std::fs::write(vault.join(OPENCODE_BAK), bytes)
-            .map_err(|_| WizardError::PermissionDenied)?;
-    }
     let outcome = merge_and_verify(proc, vault, &target, original.as_deref(), ui);
     if outcome.is_err() {
-        compensate_phase8(vault);
+        restore_opencode(&target, original.as_deref(), ui);
     }
     outcome
 }
@@ -344,9 +343,7 @@ fn merge_and_verify(
     // explicit TUI consent right before the write. Without a TUI (`None`,
     // headless) there is no confirmation possible: fail typed instead of
     // guessing (same rule as the mirror-http door). A decline or Esc/EOF
-    // propagates from `ui.select` before `atomic_write` ⇒ compensation only
-    // rewrites identical bytes. Idempotent reruns (`changed == false`) never
-    // re-ask: nothing would be persisted.
+    // propagates from `ui.select` before `atomic_write`.
     if changed {
         let environment = &doc["mcp"]["servers"][MANAGED_RAG]["environment"];
         if let Some(environment) = environment.as_object() {
@@ -365,44 +362,27 @@ fn merge_and_verify(
         atomic_write(target, body.as_bytes())?;
     }
     let health = verify_rag_status(proc, vault)?;
-    // I11b: success closes the .bak's protection window — remove it. A failed
-    // removal is only a warning (the residue breaks nothing); failures of the
-    // phase itself keep the backup via `compensate_phase8`.
-    if original.is_some() && std::fs::remove_file(vault.join(OPENCODE_BAK)).is_err() {
-        if let Some(ui) = ui {
-            ui.panel(
-                "Backup residual",
-                "No se pudo borrar opencode.json.bak tras el éxito; es inofensivo \
-                 (la instalación quedó correcta) y se puede borrar a mano.",
-            );
-        }
-    }
     Ok(Phase8Report { changed, health })
 }
 
-/// F8 compensation: restore the pre-merge bytes (or remove the file F8
-/// created when none pre-existed); the backup is removed ONLY when the
-/// restore succeeded — a failed write keeps the `.bak` as the last good
-/// copy (mailing user data is never the compensation's outcome). Missing
-/// backup + missing file is a no-op.
-pub fn compensate_phase8(vault: &Path) {
-    let target = vault.join(OPENCODE_JSON);
-    let backup = vault.join(OPENCODE_BAK);
-    // Un `.bak` enlazado es ajeno: no se lee; se deja y el panel lo reporta.
-    if std::fs::symlink_metadata(&backup).is_ok_and(|m| m.file_type().is_symlink()) {
-        return;
-    }
-    match std::fs::read(&backup) {
-        Ok(bytes) => {
-            if std::fs::write(&target, &bytes).is_ok() {
-                let _ = std::fs::remove_file(&backup);
-            }
-        }
-        Err(_) => {
-            // No backup ⇒ F8 created the file (absent at entry); remove it.
-            // A pre-existing user file always leaves a backup, so this never
-            // deletes user data (single-threaded installer, seconds apart).
-            let _ = std::fs::remove_file(&target);
+/// Best-effort restore of the bytes captured before the merge; a restore that
+/// fails is reported, never silent (the user file is the only copy).
+fn restore_opencode(target: &Path, original: Option<&[u8]>, ui: Option<&dyn Ui>) {
+    let outcome = match original {
+        Some(bytes) => atomic_write(target, bytes),
+        None => match std::fs::remove_file(target) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(WizardError::PermissionDenied),
+        },
+    };
+    if outcome.is_err() {
+        if let Some(ui) = ui {
+            ui.panel(
+                "Restore failed",
+                "F8 failed and the original opencode.json could not be restored. \
+                 Inspect the file before retrying.",
+            );
         }
     }
 }
@@ -470,30 +450,5 @@ mod tests {
             parse_rag_status(r#"{"error":"E_X","reason":"boom"}"#),
             Err(WizardError::PhaseFailed)
         );
-    }
-
-    /// L2-3: si la restauración del `.bak` falla (destino ocupado por un
-    /// directorio ⇒ EISDIR con cualquier uid), el backup SOBREVIVE: nunca
-    /// queda una copia de los bytes del usuario sola en un write que falló.
-    #[test]
-    fn failed_restore_keeps_the_backup() {
-        let Ok(vault) = tempfile::tempdir() else {
-            panic!("tempdir");
-        };
-        let backup = vault.path().join(OPENCODE_BAK);
-        if let Err(err) = std::fs::write(&backup, b"# original\n") {
-            panic!("fixture .bak: {err}");
-        }
-        let target = vault.path().join(OPENCODE_JSON);
-        if let Err(err) = std::fs::create_dir(&target) {
-            panic!("fixture target dir (IEID saboteado): {err}");
-        }
-
-        compensate_phase8(vault.path());
-
-        match std::fs::read(&backup) {
-            Ok(bytes) => assert_eq!(bytes, b"# original\n", "el .bak sobrevive"),
-            Err(err) => panic!("el .bak no puede perderse: {err}"),
-        }
     }
 }

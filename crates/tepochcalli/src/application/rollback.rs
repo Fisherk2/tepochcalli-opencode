@@ -26,7 +26,8 @@ use super::installer::{
     GITIGNORE, INSTALL_STATE_PATH, OPENCODE_DIR, RESOURCES_DIR, RUNTIME_DIR, TEMPLATES_DIR,
 };
 use super::phase7::{compensate_phase7, index_meta_path};
-use super::phase8::{compensate_phase8, OPENCODE_JSON};
+use super::phase8::OPENCODE_JSON;
+use super::staging;
 
 /// Estado del vault justo ANTES del primer write de una corrida de install.
 #[derive(Debug)]
@@ -205,9 +206,20 @@ fn compensate(
     // Un fallo no corta las compensaciones posteriores (el orden inverso y
     // los restos medidos se conservan): se guarda y se propaga al final.
     let mut failure: Option<WizardError> = None;
+    // ADR-022: a staging dir is never user content. A cancelled install may
+    // leave one (forced exit); the rollback removes it and reports it.
+    match staging::clear_stale(vault) {
+        Ok(true) => compensated.push("staging".to_string()),
+        Ok(false) => {}
+        Err(err) => failure = Some(err),
+    }
     // F8/F7/F3 dejan rastro fuera (o antes) del runtime: compensan primero.
     if executed.contains(&Phase::F8) {
-        compensate_phase8(vault);
+        // The snapshot holds the pre-merge bytes.
+        restore_or_remove(
+            &vault.join(OPENCODE_JSON),
+            snapshot.opencode_json.as_deref(),
+        );
         compensated.push("F8".to_string());
     }
     if executed.contains(&Phase::F7) {
@@ -287,7 +299,8 @@ fn verify(vault: &Path, snapshot: &InstallSnapshot) -> (Vec<String>, Vec<String>
             let mut managed = false;
             for entry in entries.flatten() {
                 empty = false;
-                managed |= is_managed_root(&entry.file_name());
+                managed |= is_managed_root(&entry.file_name())
+                    || staging::is_staging_name(&entry.file_name());
             }
             if empty {
                 let _ = std::fs::remove_dir(vault);
@@ -300,6 +313,13 @@ fn verify(vault: &Path, snapshot: &InstallSnapshot) -> (Vec<String>, Vec<String>
     }
     // R-offline-3 medido: no se afirma un estado sin comprobarlo.
     let mut leftovers = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(vault) {
+        for entry in entries.flatten() {
+            if staging::is_staging_name(&entry.file_name()) {
+                leftovers.push(relative(vault, &entry.path()));
+            }
+        }
+    }
     let runtime_dir = vault.join(RUNTIME_DIR);
     if runtime_dir.is_dir() != snapshot.runtime_existed {
         leftovers.push(relative(vault, &runtime_dir));

@@ -11,7 +11,7 @@ pub(crate) fn usage_top() -> &'static str {
      \n\
      Commands:\n  \
      install            install a vault\n  \
-     update             overwrite the payload files (with .bak backups)\n  \
+     update             update the payload files (staging + rename)\n  \
      config embedder    pick the embedding provider\n  \
      reindex            rebuild the index\n  \
      remove             remove the runtime\n\
@@ -74,8 +74,9 @@ pub(crate) fn usage_for(command: &str) -> String {
     }
     if command == "update" {
         return "Usage: tepochcalli update [options]\n\
-         \nOverwrites .opencode/, .tepochcalli/, .gitignore, opencode.json and AGENTS.md\n\
-         in the target vault, saving every replaced file as `<ruta>.bak` first.\n\
+         \nStages .opencode/, .tepochcalli/, .gitignore, opencode.json and AGENTS.md\n\
+         in .tepochcalli-staging/ and publishes them by rename (no backup copy).\n\
+         Runtime artifacts (venv/, db/, models/, bin/, tepochcalli.toml) are excluded.\n\
          \nOptions:\n  \
          --vault <ruta>     vault directory (default: current directory)\n  \
          --payload <ruta>   local payload tree (default: obsidian-workspace/\n  \

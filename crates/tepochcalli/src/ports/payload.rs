@@ -14,47 +14,21 @@ pub struct MergeReport {
     pub skipped: Vec<PathBuf>,
 }
 
-/// What an overwrite wrote and backed up (H7 `update`). Feeds
-/// [`crate::application::update::rollback_overwrite`] when a run fails midway:
-/// `backed_up` are the originals saved as `<ruta>.bak`, `written` every file
-/// the overwrite created or replaced.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OverwriteJournal {
-    /// Files written by the overwrite (new or replaced).
-    pub written: Vec<PathBuf>,
-    /// Pre-existing files copied to `<ruta>.bak` before being replaced.
-    pub backed_up: Vec<PathBuf>,
-}
-
 /// Materializes the workspace payload: `LocalPayload` serving the tree
 /// embedded in the wheel (default) or `--payload`, and `ReleasePayload` for
-/// the explicit `--payload-url` override. Returns exactly written + skipped
-/// (pre-existing user files, `.obsidian/`, symlinks) — basis of `.install-intent`.
+/// the explicit `--payload-url` override.
 pub trait PayloadSource {
-    /// Copy/extract the payload under `dest`; return written + skipped.
+    /// Copy/extract the payload under `dest`, never overwriting an existing
+    /// file; return written + skipped.
     fn materialize_report(&self, dest: &Path) -> Result<MergeReport, WizardError>;
-    /// Overwrite ONLY the entries whose first component is in `scopes`
-    /// (H7 `update`): every replaced file is saved as `<ruta>.bak` first and
-    /// journaled, identical content is a no-op. On error the journal keeps
-    /// what was done so the caller can roll back. A cancelled `cancel`
-    /// stops the walk at the next entry with [`WizardError::UserAborted`],
-    /// journal intact.
-    fn materialize_overwrite(
+    /// Copy ONLY the entries whose first component is in `scopes` into `dest`
+    /// (an empty staging dir), skipping `excludes` and `.obsidian/`. No merge
+    /// semantics: the destination is staging, published later by `rename`.
+    fn stage_scopes(
         &self,
         dest: &Path,
         scopes: &[&str],
-        journal: &mut OverwriteJournal,
+        excludes: &[&str],
         cancel: Option<&CancelToken>,
     ) -> Result<(), WizardError>;
-}
-
-/// `<ruta>.bak`: the byte backup taken before an overwrite (H7). Part of the
-/// journal contract — whichever side writes it, [`rollback_overwrite`] reads
-/// it back by the same name.
-///
-/// [`rollback_overwrite`]: crate::application::update::rollback_overwrite
-pub fn backup_path(target: &Path) -> PathBuf {
-    let mut name = target.as_os_str().to_os_string();
-    name.push(".bak");
-    PathBuf::from(name)
 }

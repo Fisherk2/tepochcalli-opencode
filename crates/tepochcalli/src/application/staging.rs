@@ -1,0 +1,329 @@
+//! Atomic staging (ADR-022): materialize + validate under
+//! `<vault>/.tepochcalli-staging[-N]/` — the vault's own filesystem — and
+//! publish with `rename`. Cancelling or failing discards the staging; the
+//! destination is never written before validation passes.
+//!
+//! `rename` is the ONLY publication path: a failed or cross-device rename is a
+//! typed error, never a silent copy. Atomicity is per published file (§2.1 of
+//! the ADR), not a global vault commit.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
+
+use crate::domain::{CancelToken, WizardError};
+
+/// Staging directory name, sibling of the managed entries inside the vault.
+pub const STAGING_DIR: &str = ".tepochcalli-staging";
+
+/// Why a staged tree is being published.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishMode {
+    /// Never replace an existing destination (install: user content wins).
+    Merge,
+    /// Replace a different destination; identical bytes stay untouched (update).
+    Replace,
+}
+
+/// What a publish wrote vs. left byte-intact.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PublishReport {
+    /// Destinations this run created or replaced.
+    pub written: Vec<PathBuf>,
+    /// Destinations left untouched (pre-existing on merge, identical on replace).
+    pub skipped: Vec<PathBuf>,
+}
+
+/// `true` for `.tepochcalli-staging` and its `-N` siblings.
+#[must_use]
+pub fn is_staging_name(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    name == STAGING_DIR
+        || name.strip_prefix(STAGING_DIR).is_some_and(|rest| {
+            rest.strip_prefix('-')
+                .is_some_and(|seq| !seq.is_empty() && seq.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
+/// Remove every staging dir left by a cancelled run (ADR-022 §2). Returns
+/// whether anything was removed, so a rollback can report it.
+pub fn clear_stale(vault: &Path) -> Result<bool, WizardError> {
+    let entries = match fs::read_dir(vault) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(map_fs(err)),
+    };
+    let mut removed = false;
+    for entry in entries {
+        let entry = entry.map_err(map_fs)?;
+        if entry.file_type().map_err(map_fs)?.is_dir() && is_staging_name(&entry.file_name()) {
+            fs::remove_dir_all(entry.path()).map_err(map_fs)?;
+            removed = true;
+        }
+    }
+    Ok(removed)
+}
+
+/// A clean staging dir inside the vault (same filesystem as every target).
+/// A stale staging is discarded first; the `-N` suffix only covers a
+/// concurrent run that already claimed the plain name.
+pub fn open(vault: &Path) -> Result<PathBuf, WizardError> {
+    clear_stale(vault)?;
+    let base = vault.join(STAGING_DIR);
+    for seq in 0..100u32 {
+        let dir = if seq == 0 {
+            base.clone()
+        } else {
+            vault.join(format!("{STAGING_DIR}-{seq}"))
+        };
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(map_fs(err)),
+        }
+    }
+    Err(WizardError::PermissionDenied)
+}
+
+/// Recursively discard one staging dir.
+pub fn close(staging: &Path) -> Result<(), WizardError> {
+    match fs::remove_dir_all(staging) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(map_fs(err)),
+    }
+}
+
+/// Validate that the staged tree is a real directory with no symlink entry.
+/// The payload walker already skips symlinks; this is the last gate before
+/// anything is published.
+pub fn validate(staging: &Path) -> Result<(), WizardError> {
+    let meta = fs::symlink_metadata(staging).map_err(|_| WizardError::PayloadCorrupt)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(WizardError::PayloadCorrupt);
+    }
+    let mut stack = vec![staging.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).map_err(|_| WizardError::PayloadCorrupt)? {
+            let entry = entry.map_err(|_| WizardError::PayloadCorrupt)?;
+            let kind = entry.file_type().map_err(|_| WizardError::PayloadCorrupt)?;
+            if kind.is_symlink() {
+                return Err(WizardError::PayloadCorrupt);
+            }
+            if kind.is_dir() {
+                stack.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Publish the staged tree by renaming every staged file over `vault/rel`.
+/// Missing parent dirs are created; every target is join-checked and its
+/// ancestors are symlink-checked. The first rename failure aborts typed —
+/// never a copy fallback.
+pub fn publish(
+    staging: &Path,
+    vault: &Path,
+    mode: PublishMode,
+    cancel: Option<&CancelToken>,
+) -> Result<PublishReport, WizardError> {
+    let root = vault
+        .canonicalize()
+        .map_err(|_| WizardError::PermissionDenied)?;
+    let mut files = Vec::new();
+    collect_files(staging, staging, &mut files)?;
+    files.sort();
+    let mut report = PublishReport::default();
+    for (source, rel) in files {
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return Err(WizardError::UserAborted);
+        }
+        let target = join_checked(&root, &rel)?;
+        reject_symlink_ancestors(&root, &rel)?;
+        if target.exists() {
+            match mode {
+                PublishMode::Merge => {
+                    report.skipped.push(target);
+                    continue;
+                }
+                PublishMode::Replace if same_bytes(&source, &target) => {
+                    report.skipped.push(target);
+                    continue;
+                }
+                PublishMode::Replace => {}
+            }
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(map_fs)?;
+        }
+        replace_by_rename(&source, &target)?;
+        report.written.push(target);
+    }
+    Ok(report)
+}
+
+/// Rename one managed entry (dir or file) into the staging dir (H8). O(1):
+/// no bytes are copied before the delete.
+pub fn rename_into(source: &Path, staged: &Path) -> Result<(), WizardError> {
+    match fs::rename(source, staged) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(map_rename(err)),
+    }
+}
+
+/// `rename` replaces a file atomically on Unix; Windows refuses an existing
+/// target, so the link entry is removed first (documented non-atomic edge).
+fn replace_by_rename(source: &Path, target: &Path) -> Result<(), WizardError> {
+    #[cfg(windows)]
+    match fs::remove_file(target) {
+        Ok(()) => {}
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => return Err(map_rename(err)),
+    }
+    fs::rename(source, target).map_err(map_rename)
+}
+
+/// Recursively collect `(absolute, vault-relative)` regular files. Symlinks
+/// are never followed.
+fn collect_files(
+    dir: &Path,
+    root: &Path,
+    out: &mut Vec<(PathBuf, PathBuf)>,
+) -> Result<(), WizardError> {
+    for entry in fs::read_dir(dir).map_err(|_| WizardError::PayloadCorrupt)? {
+        let entry = entry.map_err(|_| WizardError::PayloadCorrupt)?;
+        let kind = entry.file_type().map_err(|_| WizardError::PayloadCorrupt)?;
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(root)
+            .map_err(|_| WizardError::PayloadCorrupt)?
+            .to_path_buf();
+        if kind.is_symlink() {
+            return Err(WizardError::PayloadCorrupt);
+        }
+        if kind.is_dir() {
+            collect_files(&path, root, out)?;
+        } else if kind.is_file() {
+            out.push((path, rel));
+        }
+    }
+    Ok(())
+}
+
+/// Join `rel` onto the canonical `root`; escape is `PayloadCorrupt`.
+fn join_checked(root: &Path, rel: &Path) -> Result<PathBuf, WizardError> {
+    let has_escape = rel
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
+    let target = root.join(rel);
+    if has_escape || !target.starts_with(root) {
+        Err(WizardError::PayloadCorrupt)
+    } else {
+        Ok(target)
+    }
+}
+
+/// Reject an existing symlink anywhere on `rel`'s path: `rename` would replace
+/// the link entry, but a symlinked parent would write outside the vault.
+fn reject_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), WizardError> {
+    let mut current = root.to_path_buf();
+    for component in rel.components() {
+        let Component::Normal(part) = component else {
+            continue;
+        };
+        current.push(part);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(WizardError::PayloadCorrupt),
+            Ok(_) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(WizardError::PayloadCorrupt),
+        }
+    }
+    Ok(())
+}
+
+/// Same bytes ⇒ no rewrite (an idempotent update keeps mtime and leaves the
+/// file untouched).
+fn same_bytes(left: &Path, right: &Path) -> bool {
+    let len = |path: &Path| fs::metadata(path).map(|meta| meta.len()).ok();
+    if len(left) != len(right) || len(left).is_none() {
+        return false;
+    }
+    fs::read(left).is_ok_and(|a| fs::read(right).is_ok_and(|b| a == b))
+}
+
+fn map_fs(err: std::io::Error) -> WizardError {
+    if err.kind() == ErrorKind::StorageFull {
+        WizardError::DiskFull
+    } else {
+        WizardError::PermissionDenied
+    }
+}
+
+/// A rename is the only publication: EXDEV means the staging escaped the
+/// vault's filesystem and there is no safe fallback (ADR-022 §4).
+fn map_rename(err: std::io::Error) -> WizardError {
+    map_fs(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_staging_name, open, publish, PublishMode, STAGING_DIR};
+    use std::ffi::OsStr;
+
+    #[test]
+    fn staging_names_are_the_plain_dir_and_its_suffixed_siblings() {
+        assert!(is_staging_name(OsStr::new(STAGING_DIR)));
+        assert!(is_staging_name(OsStr::new(".tepochcalli-staging-1")));
+        assert!(!is_staging_name(OsStr::new(".tepochcalli-staging-evil")));
+        assert!(!is_staging_name(OsStr::new(".tepochcalli")));
+    }
+
+    #[test]
+    fn merge_publish_never_replaces_user_bytes() {
+        let vault = tempfile::tempdir().expect("vault");
+        let staging = open(vault.path()).expect("staging");
+        std::fs::create_dir_all(staging.join("sub")).expect("staged dir");
+        std::fs::write(staging.join("nuevo.md"), b"nuevo").expect("staged file");
+        std::fs::write(staging.join("sub/user.md"), b"staged").expect("staged file");
+        std::fs::create_dir_all(vault.path().join("sub")).expect("user dir");
+        std::fs::write(vault.path().join("sub/user.md"), b"mio").expect("user file");
+
+        let report = publish(&staging, vault.path(), PublishMode::Merge, None).expect("publish");
+
+        assert_eq!(report.written.len(), 1);
+        assert_eq!(report.skipped.len(), 1);
+        assert_eq!(
+            std::fs::read(vault.path().join("sub/user.md")).expect("user file"),
+            b"mio"
+        );
+        assert_eq!(
+            std::fs::read(vault.path().join("nuevo.md")).expect("new file"),
+            b"nuevo"
+        );
+    }
+
+    #[test]
+    fn replace_publish_skips_identical_and_replaces_changed() {
+        let vault = tempfile::tempdir().expect("vault");
+        let staging = open(vault.path()).expect("staging");
+        std::fs::write(staging.join("same.md"), b"igual").expect("staged file");
+        std::fs::write(staging.join("changed.md"), b"nuevo").expect("staged file");
+        std::fs::write(vault.path().join("same.md"), b"igual").expect("user file");
+        std::fs::write(vault.path().join("changed.md"), b"viejo").expect("user file");
+
+        let report = publish(&staging, vault.path(), PublishMode::Replace, None).expect("publish");
+
+        assert_eq!(report.written.len(), 1);
+        assert_eq!(report.skipped.len(), 1);
+        assert_eq!(
+            std::fs::read(vault.path().join("changed.md")).expect("changed"),
+            b"nuevo"
+        );
+    }
+}

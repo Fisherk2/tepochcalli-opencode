@@ -75,7 +75,7 @@ fn update_non_interactive_without_vault_uses_cwd_and_fails_for_missing_install()
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("no hay instalación") && stderr.contains(cwd.path().to_str().unwrap()),
+        stderr.contains("no installation") && stderr.contains(cwd.path().to_str().unwrap()),
         "the cwd must be named as the target:\n{stderr}"
     );
     assert!(
@@ -249,7 +249,7 @@ fn reindex_without_confirm_and_without_tty_exits_2_before_41() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("sin --confirm"),
+        stderr.contains("--confirm"),
         "el gate de uso nombra el flag ausente:\n{stderr}"
     );
     assert!(
@@ -275,7 +275,7 @@ fn remove_without_confirm_and_without_tty_exits_2_before_41() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("sin --confirm"),
+        stderr.contains("--confirm"),
         "el gate de uso nombra el flag ausente:\n{stderr}"
     );
     assert!(

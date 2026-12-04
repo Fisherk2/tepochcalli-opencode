@@ -466,7 +466,7 @@ fn reindex_external_provider_writes_null_dims_without_gate() {
     );
     assert!(report.mismatch, "el drift del sidecar se cura y se marca");
     assert!(
-        panel_bodies(&ui).contains("indexed 2") && panel_bodies(&ui).contains("dims (sin dato)"),
+        panel_bodies(&ui).contains("indexed 2") && panel_bodies(&ui).contains("dims (unknown)"),
         "el reporte del refresh se paneliza con sus conteos, got:\n{}",
         panel_bodies(&ui)
     );
@@ -511,73 +511,20 @@ fn uninstall_removes_the_three_scopes_and_keeps_the_notes() {
         before,
         "notas, AGENTS.md, 10-templates/ y .obsidian/ intactos"
     );
-    // Backup obligatorio: solo lo irreemplazable (decisión del dueño,
-    // 2026-11-19), preservando su ruta relativa.
-    let backup = report.backup_dir.expect("uninstall crea backup");
     assert!(
-        backup.starts_with(vault.path()),
-        "el backup vive junto al vault: {}",
-        backup.display()
+        !vault.path().join(tepochcalli::STAGING_DIR).exists(),
+        "el staging se borra tras el remove"
     );
-    for kept in [
-        ".opencode/agents/itzamna.md",
-        "opencode.json",
-        ".tepochcalli/tepochcalli.toml",
-        ".tepochcalli/pyproject.toml",
-    ] {
-        assert!(
-            backup.join(kept).is_file(),
-            "{kept} es irreemplazable y debe estar en el backup"
-        );
-    }
-    // venv/db/models/bin son regenerables (re-sync / re-index / re-descarga):
-    // NO se copian — es la decisión explícita del dueño.
-    for skipped in [
-        ".tepochcalli/venv",
-        ".tepochcalli/db",
-        ".tepochcalli/models",
-        ".tepochcalli/bin",
-    ] {
-        assert!(
-            !backup.join(skipped).exists(),
-            "{skipped} es regenerable: no viaja al backup"
-        );
-    }
-    // Fuga de secreto cerrada: el directorio se auto-ignora sea cual sea el
-    // .gitignore del vault.
-    assert_eq!(
-        std::fs::read_to_string(backup.join(".gitignore")).expect(".gitignore del backup"),
-        "*\n"
+    assert!(
+        std::fs::read_dir(vault.path())
+            .expect("vault readable")
+            .filter_map(Result::ok)
+            .all(|entry| !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".tepochcalli-backup-")),
+        "el remove ya no crea backups con nombre"
     );
-    assert_eq!(
-        std::fs::read_to_string(backup.join("opencode.json")).expect("backup json"),
-        "{\"mcp\": {\"servers\": {\"tepochcalli-rag\": {}}}}\n"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn uninstall_backup_dir_is_private_to_the_user() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let vault = installed_vault();
-    let ui = TapUi::new(vec![], vec![]);
-    let report = run_uninstall(&ui, vault.path()).expect("uninstall");
-    let backup = report.backup_dir.expect("backup");
-
-    let mode = std::fs::metadata(&backup)
-        .expect("backup metadata")
-        .permissions()
-        .mode();
-    assert_eq!(
-        mode & 0o077,
-        0,
-        "0700: ni grupo ni otros pueden leer el config (posible API key), got {mode:o}"
-    );
-    let marker = std::fs::metadata(backup.join(".gitignore"))
-        .expect("marker metadata")
-        .permissions()
-        .mode();
-    assert_eq!(marker & 0o077, 0, "el marker nace 0600, got {marker:o}");
 }
 
 #[test]
@@ -589,7 +536,6 @@ fn uninstall_without_scopes_is_noop_ok() {
     let ui = TapUi::new(vec![], vec![]);
     let report = run_uninstall(&ui, vault.path()).expect("sin scopes es no-op, no error");
     assert!(!report.removed);
-    assert!(report.backup_dir.is_none(), "un no-op no crea backup vacío");
     assert_eq!(
         std::fs::read(vault.path().join("nota.md")).expect("note survives"),
         "# mía\n".as_bytes()
@@ -613,11 +559,10 @@ fn second_uninstall_is_a_noop() {
 
     let second = run_uninstall(&ui, vault.path()).expect("segundo uninstall");
     assert!(!second.removed, "ya no hay nada que quitar");
-    assert!(second.backup_dir.is_none());
     assert_eq!(
         tree_snapshot(vault.path()),
         after_first,
-        "el segundo uninstall no crea backup ni toca nada"
+        "el segundo uninstall no crea backups ni toca nada"
     );
 }
 

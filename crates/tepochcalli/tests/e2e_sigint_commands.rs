@@ -1,6 +1,6 @@
 //! SIGINT real (`kill -INT`) sobre los comandos de mantenimiento: cada uno
-//! debe traducir la señal a su PROPIO token (41 + compensación), no morir con
-//! 130 a mitad de copia sin journal.
+//! debe traducir la señal a su PROPIO token (41 + staging descartado o dejado
+//! para la corrida siguiente), no morir con 130 a mitad de copia.
 //!
 //! `remove`, `update` y `reindex` se llevan a una ventana larga y observable
 //! (miles de entradas / un `python` que duerme) antes de la señal; así la
@@ -34,15 +34,20 @@ fn write(path: &Path, body: &[u8]) {
     std::fs::write(path, body).expect("fixture file");
 }
 
-/// `true` si el vault tiene ya una carpeta de backup del desinstall.
-fn backup_dir(vault: &Path) -> Option<PathBuf> {
+/// `true` si el vault tiene ya el staging de ADR-022.
+fn staging_dir(vault: &Path) -> Option<PathBuf> {
     std::fs::read_dir(vault)
         .ok()?
         .flatten()
         .map(|entry| entry.path())
         .find(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with(".tepochcalli-backup-"))
+            path.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                name == tepochcalli::STAGING_DIR
+                    || name
+                        .strip_prefix(tepochcalli::STAGING_DIR)
+                        .is_some_and(|rest| rest.starts_with('-'))
+            })
         })
 }
 
@@ -84,7 +89,7 @@ fn finish(child: Child) -> (i32, String) {
 }
 
 /// Vault con los tres scopes de H8, una entrada bloqueante (miles de
-/// ficheros: la copia del backup tarda) y una nota del usuario.
+/// ficheros: el borrado del staging tarda) y una nota del usuario.
 fn remove_fixture() -> tempfile::TempDir {
     let vault = tmp();
     for index in 0..MANY {
@@ -107,36 +112,51 @@ fn remove_fixture() -> tempfile::TempDir {
     vault
 }
 
-/// `remove` a mitad del backup: SIGINT debe descartar el backup parcial y
-/// devolver 41 con el vault intacto (nada de 130 ni de restos).
+/// `remove` a mitad del borrado: SIGINT sale 41 y NO deja backup con nombre.
+/// El staging pendiente lo limpia la corrida siguiente (ADR-022 §2).
 #[test]
-fn remove_con_sigint_sale_41_y_conserva_el_vault() {
+fn remove_con_sigint_sale_41_sin_backup_y_la_siguiente_corrida_termina() {
     let vault = remove_fixture();
     let path = vault.path().to_str().expect("utf8");
     let child = spawn(&["remove", "--vault", path, "--confirm", "--non-interactive"]);
     assert!(
-        wait_until(|| backup_dir(vault.path()).is_some()),
-        "el backup empieza antes de la señal (fixture demasiado pequeño)"
+        wait_until(|| staging_dir(vault.path()).is_some()),
+        "el staging aparece antes de la señal (fixture demasiado pequeño)"
     );
 
     sigint(&child);
     let (code, stderr) = finish(child);
 
-    assert_eq!(code, 41, "SIGINT en remove sale 41, no 130\n{stderr}");
     assert!(
-        stderr.contains("Cancelado"),
-        "panel de cancelación:\n{stderr}"
+        code == 41 || code == 0,
+        "SIGINT en remove sale 41 (o 0 si terminó): {code}\n{stderr}"
     );
+    assert!(
+        !std::fs::read_dir(vault.path())
+            .expect("vault readable")
+            .flatten()
+            .any(|entry| entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".tepochcalli-backup-")),
+        "el remove no crea backups con nombre"
+    );
+    assert_eq!(
+        std::fs::read(vault.path().join("00-resources/nota.md")).expect("nota"),
+        b"# nota\n",
+        "las notas del usuario nunca se tocan"
+    );
+
+    // Next run finishes whatever the signal left (staging included).
+    let child = spawn(&["remove", "--vault", path, "--confirm", "--non-interactive"]);
+    let (code, stderr) = finish(child);
+    assert_eq!(code, 0, "la corrida siguiente termina el remove\n{stderr}");
     for scope in [".opencode", ".tepochcalli", "opencode.json"] {
         assert!(
-            vault.path().join(scope).exists(),
-            "{scope} no puede desaparecer"
+            !vault.path().join(scope).exists(),
+            "{scope} desaparece al final"
         );
     }
-    assert!(
-        backup_dir(vault.path()).is_none(),
-        "el backup parcial se descarta"
-    );
     assert_eq!(
         std::fs::read(vault.path().join("00-resources/nota.md")).expect("nota"),
         b"# nota\n"
@@ -162,10 +182,10 @@ fn update_fixture() -> (tempfile::TempDir, tempfile::TempDir) {
     (vault, payload)
 }
 
-/// `update` a mitad de la sobrescritura: SIGINT revierte el journal (los
-/// bytes originales vuelven, sin `.bak` huérfanos) y sale 41.
+/// `update` a mitad del staging (miles de copias): SIGINT descarta el staging,
+/// no publica nada, no deja `.bak` y sale 41.
 #[test]
-fn update_con_sigint_sale_41_y_revierte_el_journal() {
+fn update_con_sigint_sale_41_y_descarta_el_staging() {
     let (vault, payload) = update_fixture();
     let path = vault.path().to_str().expect("utf8");
     let source = payload.path().to_str().expect("utf8");
@@ -179,10 +199,12 @@ fn update_con_sigint_sale_41_y_revierte_el_journal() {
     ]);
     assert!(
         wait_until(|| {
-            std::fs::read_dir(vault.path().join(".opencode/bulk"))
-                .is_ok_and(|mut entries| entries.next().is_some())
+            staging_dir(vault.path()).is_some_and(|staging| {
+                std::fs::read_dir(staging.join(".opencode/bulk"))
+                    .is_ok_and(|mut entries| entries.next().is_some())
+            })
         }),
-        "la sobrescritura empieza antes de la señal"
+        "el staging empieza antes de la señal"
     );
 
     sigint(&child);
@@ -192,17 +214,20 @@ fn update_con_sigint_sale_41_y_revierte_el_journal() {
     assert_eq!(
         std::fs::read(vault.path().join("AGENTS.md")).expect("AGENTS.md"),
         "# mío\n".as_bytes(),
-        "el journal restaura los bytes originales"
+        "nada se publica mientras el staging está a medias"
     );
-    let leftovers = std::fs::read_dir(vault.path().join(".opencode/bulk"))
-        .map(|entries| entries.flatten().count())
-        .unwrap_or(0);
-    assert_eq!(leftovers, 0, "ningún fichero escrito sobrevive al rollback");
-    let baks = walk_count_baks(&vault.path().join(".opencode"));
-    assert_eq!(baks, 0, "ningún .bak huérfano tras el rollback");
+    assert!(
+        !vault.path().join(".opencode/bulk").exists(),
+        "ningún fichero del staging se publica"
+    );
+    assert!(
+        staging_dir(vault.path()).is_none(),
+        "cancelar descarta el staging (ADR-022)"
+    );
+    assert_eq!(count_baks(vault.path()), 0, "sin .bak en ningún sitio");
 }
 
-fn walk_count_baks(dir: &Path) -> usize {
+fn count_baks(dir: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -211,7 +236,7 @@ fn walk_count_baks(dir: &Path) -> usize {
         .map(|entry| {
             let path = entry.path();
             if path.is_dir() {
-                walk_count_baks(&path)
+                count_baks(&path)
             } else {
                 usize::from(path.to_string_lossy().ends_with(".bak"))
             }

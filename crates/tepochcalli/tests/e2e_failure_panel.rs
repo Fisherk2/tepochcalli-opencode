@@ -546,13 +546,13 @@ fn reindex_failure_panel_names_reindex_and_never_leaks_api_key() {
 }
 
 #[test]
-fn uninstall_failure_panel_names_uninstall_without_install_retry() {
-    // `.tepochcalli` como fichero regular: `remove_dir_all` falla con
-    // `NotADirectory` de forma determinista (también como root), sin depender
-    // de permisos del sandbox.
-    let vault = tempfile::tempdir().expect("vault fixture");
-    let runtime = vault.path().join(".tepochcalli");
-    std::fs::write(&runtime, b"not-a-directory").expect("runtime fixture");
+fn remove_failure_panel_names_remove_without_install_retry() {
+    // El `--vault` es un fichero regular: `clear_stale` no puede leerlo como
+    // directorio y falla con `NotADirectory` de forma determinista (también
+    // como root), sin depender de permisos del sandbox.
+    let dir = tempfile::tempdir().expect("vault fixture");
+    let vault = dir.path().join("vault-file");
+    std::fs::write(&vault, b"not-a-directory").expect("vault fixture");
     let state = tempfile::tempdir().expect("state home fixture");
 
     let out = bin()
@@ -561,7 +561,7 @@ fn uninstall_failure_panel_names_uninstall_without_install_retry() {
             "--confirm",
             "--non-interactive",
             "--vault",
-            vault.path().to_str().expect("utf8 tmp"),
+            vault.to_str().expect("utf8 tmp"),
         ])
         .env("XDG_STATE_HOME", state.path())
         .env("LOCALAPPDATA", state.path())
@@ -578,12 +578,12 @@ fn uninstall_failure_panel_names_uninstall_without_install_retry() {
     );
     let stderr = stderr_text(&out);
     assert!(
-        stderr.contains("uninstall failed"),
+        stderr.contains("remove failed"),
         "el panel debe nombrar el comando real:\n{stderr}"
     );
     assert!(
         !stderr.contains(INSTALL_RETRY),
-        "un fallo de uninstall no puede ofrecer el reintento de install:\n{stderr}"
+        "un fallo de remove no puede ofrecer el reintento de install:\n{stderr}"
     );
     assert!(
         stdout_text(&out).is_empty(),
@@ -598,7 +598,7 @@ fn uninstall_failure_panel_names_uninstall_without_install_retry() {
         log.display()
     );
     assert!(
-        !log.starts_with(vault.path()),
+        !log.starts_with(dir.path()),
         "el log nunca vive dentro del vault, got: {}",
         log.display()
     );
@@ -606,7 +606,7 @@ fn uninstall_failure_panel_names_uninstall_without_install_retry() {
 
     // Cero efectos: el fichero que provocó el fallo sigue intacto.
     assert_eq!(
-        std::fs::read(&runtime).expect("runtime legible"),
+        std::fs::read(&vault).expect("vault legible"),
         b"not-a-directory"
     );
 }
