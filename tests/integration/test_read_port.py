@@ -89,6 +89,10 @@ UNDERSCORE_CONTENT = (
 
 UPDATE_SCRIPT = "from tepochcalli_flow.app import app; app.update_blocking()"
 
+VERIFY_TIMEOUT_S = 900
+# 900 s, no 300: el import de cocoindex+lancedb+pyarrow mide ~250 s en fuseblk y
+# `test-engine` corre con 3 workers xdist (el producto usa 900 s por lo mismo).
+
 GOLDEN_QUERIES = [
     "whitelist de extensiones indexables",
     "citas con offsets de carácter exactos",
@@ -487,7 +491,7 @@ def test_verify_cli_counts_rows_and_prints_cited_chunks_read_only(
         env=env,
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=VERIFY_TIMEOUT_S,
         check=False,
     )
     assert proc.returncode == 0, f"verificador falló:\n{proc.stdout}\n{proc.stderr}"
@@ -511,7 +515,7 @@ def test_verify_cli_exits_nonzero_on_missing_vault(tmp_path: Path) -> None:
         [sys.executable, "-m", "tepochcalli_flow.verify", str(tmp_path)],
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=VERIFY_TIMEOUT_S,
         check=False,
     )
     assert proc.returncode == 2
@@ -530,7 +534,7 @@ def test_verify_cli_exits_3_on_broken_db(tmp_path: Path) -> None:
         env=env,
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=VERIFY_TIMEOUT_S,
         check=False,
     )
     assert proc.returncode == 3, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
@@ -544,7 +548,7 @@ def test_verify_cli_rejects_top_k_below_one(tmp_path: Path) -> None:
         [sys.executable, "-m", "tepochcalli_flow.verify", str(tmp_path), "--top-k", "0"],
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=VERIFY_TIMEOUT_S,
         check=False,
     )
     assert proc.returncode == 2
