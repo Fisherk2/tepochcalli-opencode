@@ -5,10 +5,11 @@
   `remove` con caducidad de alias en `0.1.0` estable y el presupuesto de 7 tajadas quedan
   **refrendadas** (patrón del repo: ADR-014/015 nacieron *Proposed* el 2026-11-18 y quedaron
   *Accepted* el 2026-11-19)
-  · **Puntero:** las `## Enmienda 2026-12-02 (Accepted)` y `## Enmienda 2026-12-04 (Accepted)` al final
-  prevalecen, la primera sobre §4.5/§4.6 y sobre el mermaid donde dice «no cancelable» (`:61`, `:113`,
-  `:125`, `:169`, `:268`, `:288`), y la segunda sobre §2/§4.1 donde dice «sin Clear / scroll natural»;
-  todos esos pasajes se conservan como historial.
+  · **Puntero:** las `## Enmienda 2026-12-02 (Accepted)`, `## Enmienda 2026-12-04 (Accepted)` y
+  `## Enmienda 2026-12-04 (2) (Accepted)` al final prevalecen, la primera sobre §4.5/§4.6 y sobre el
+  mermaid donde dice «no cancelable» (`:61`, `:113`, `:125`, `:169`, `:268`, `:288`), la segunda sobre
+  §2/§4.1 donde dice «sin Clear / scroll natural», y la tercera sobre §4.1/§6 donde dice «backup +
+  journal» y sobre el idioma de la interfaz; todos esos pasajes se conservan como historial.
 * **Date:** 2026-12-01
 * **Decision Makers:** Fisherk2 (dueño del repo; orden de 2026-12-01 de retirar la TUI full-screen); Arquitecto (redacción)
 * **Consulted:** [ADR-015](adr-015-dispositivo-inferencia-wizard.md) §6 `:168-169` (la decisión de
@@ -396,6 +397,34 @@ reescriben. Sin cambio de canal, de contrato MCP ni de D1-D8.
   V-01/V-05), `3da5616` (V-11/V-12 antes de V-05), `c5833a8` (V-07…V-17 y grafo), `6ece9eb`
   (el menú recorre el grafo), `81a522c` (V-18 limpia) y `198a3f8` (V-18 compensada vuelve al menú).
   Esta enmienda es solo documental: no publica nada, no crea tag ni GitHub Release.
+
+## Enmienda 2026-12-04 (2) (Accepted) — interfaz en inglés y Esc en prompts
+
+**Status: Accepted 2026-12-04** — orden del dueño tras probar la rueda `0.1.0b8`, registrada en
+`docs/BACKLOG.md` §8 y en `docs/backlog/wizard-cli-flujo-consola.md` §Reglas transversales.
+**Prevalece sobre §4.1 y §6** donde nombran el idioma de la interfaz y el mecanismo «backup +
+journal»: los pasajes se conservan como historial del texto *Accepted 2026-12-01*. Sin cambio de
+canal, de contrato MCP ni de D1-D8.
+
+### Interfaz en inglés
+
+* **Todo lo visible al usuario se escribe en inglés:** pantallas V-01…V-18, menús, prompts,
+  confirmaciones, barras y mensajes de progreso, errores y `--help`. Incluye los textos de los
+  subcomandos `install`/`update`/`remove`/`config embedder`.
+* **La documentación del repo sigue en español** (specs, ADRs, docs, BACKLOG); las citas de UI en
+  español de `docs/backlog/wizard-cli-flujo-consola.md` son **glosa del requisito**, no literales.
+* El idioma no altera códigos de salida, contrato MCP ni nombres de tools.
+
+### Esc en cajas de texto
+
+* **`Esc` en una caja de texto** (`input` de ID de modelo en V-11, `secret` de API key en V-12)
+  **vuelve al menú principal** y **no cancela la instalación**; no hay escrituras.
+* **`Ctrl+C` sigue siendo la cancelación global** con la semántica de §4.1 (prompt ⇒ exit **41**
+  sin rollback; fase que escribe/descarga ⇒ rollback V-18). En menús y vistas de operación `Esc`
+  conserva su papel por pantalla (navegación o V-18).
+* El mecanismo de rollback que este ADR nombra como «backup + journal» (§4.1 mermaid, §6) queda
+  superado por [ADR-022](adr-022-instalacion-staging-atomico.md) (staging atómico); el disparador
+  SIGINT y el exit 41 no cambian.
 
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

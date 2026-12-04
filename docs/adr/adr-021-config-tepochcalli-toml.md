@@ -267,5 +267,15 @@ refrenda tres puntos ya decididos y los da por cerrados en S7.
   «avisar» queda como historial: prevalecen su enmienda inline y §«Preguntas abiertas — resueltas».
 * `0.1.0-beta.7` es **solo target declarado**: sin tag, Release, PyPI ni push.
 
+## Enmienda 2026-12-04 (Accepted) — Remove sin backup de la config
+
+**Status: Accepted 2026-12-04** — orden del dueño; decisión de fondo:
+[ADR-022](adr-022-instalacion-staging-atomico.md). El **backup de Remove** que esta decisión pedía
+para no perder la `api_key` (`UNINSTALL_BACKUP_SCOPES`, §b del plan de impacto) **desaparece**:
+Remove borra directo, sin copia previa, y la config se va con el resto de `.tepochcalli/`. La
+ubicación `.tepochcalli/tepochcalli.toml`, los permisos `600`, el gitignore por fichero y las reglas
+`deny` del payload siguen vigentes; las reglas `deny` deben cubrir además
+`.tepochcalli-staging/**` mientras exista.
+
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*
