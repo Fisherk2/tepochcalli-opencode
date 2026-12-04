@@ -10,14 +10,14 @@ use tepochcalli::adapters::{
 };
 use tepochcalli::application::text::or_fallback;
 use tepochcalli::application::{
-    installed_version, resolve_vault_dir, run_reindex_with_cancel, run_swap,
-    run_uninstall_with_cancel, run_update_with_cancel, SwapDeps, SwapOptions,
+    embedder_menu::preselect_model, installed_version, resolve_vault_dir, run_reindex_with_cancel,
+    run_swap, run_uninstall_with_cancel, run_update_with_cancel, SwapDeps, SwapOptions,
 };
 use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{HttpClient, PayloadSource, Ui};
 
 use super::flags::{parse_flags, tty_ok, FlagSpec};
-use super::install::validate_payload_flags;
+use super::install::{validate_model_flags, validate_payload_flags};
 use super::report::{
     report_cancel, report_failure, report_maintenance_failure, report_usage_failure,
 };
@@ -25,7 +25,7 @@ use super::report::{
 const SWAP_SPEC: FlagSpec = FlagSpec {
     prefix: "config embedder",
     help_command: "config embedder",
-    takes_value: &["--vault"],
+    takes_value: &["--vault", "--model", "--revision"],
     boolean: &["--non-interactive", "--confirm", "--keep-previous"],
 };
 
@@ -94,6 +94,19 @@ pub(crate) fn run_config_embedder(
     let confirm = flags.is_set("--confirm");
     let keep_previous = flags.is_set("--keep-previous");
     let vault = flags.value("--vault").map(str::to_string);
+    let model = flags.value("--model").map(str::to_string);
+    let revision = flags.value("--revision").map(str::to_string);
+    // El borde valida `--model`/`--revision` antes de la red: un valor
+    // inválido es uso (2), no un error de modelo del gate.
+    if let Err(code) = validate_model_flags(
+        "config embedder",
+        model.as_deref(),
+        revision.as_deref(),
+        false,
+        stderr,
+    ) {
+        return code;
+    }
     // T6 rule: no TTY means no prompts — fail fast instead of hanging.
     if !tty_ok(stderr, non_interactive, "config embedder") {
         return WizardError::UserAborted.exit_code();
@@ -139,6 +152,11 @@ pub(crate) fn run_config_embedder(
         Err(code) => return code,
     };
     let path = Path::new(&raw);
+    // `--model`: el swap recibe la elección ya decidida (buzón de una sola
+    // lectura), con el device configurado o `cpu`; sin menú ni prompt de ID.
+    if let Some(model) = model.as_deref() {
+        preselect_model(path, model, revision.as_deref(), &SysHostProbe);
+    }
     let http = UreqHttpClient::new();
     let proc = StdCommandRunner;
     // Alcance SIGINT del comando: el guard traduce la señal al token PROPIO

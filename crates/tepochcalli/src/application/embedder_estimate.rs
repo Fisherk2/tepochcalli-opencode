@@ -292,22 +292,49 @@ pub(super) fn probe_free_id(
         );
         return Err(WizardError::ModelInvalid);
     }
+    probe_free_id_named(ui, http, device, &id, None)
+}
+
+/// Igual que [`probe_free_id`] con el id ya decidido por `--model` (el borde
+/// del CLI validó su forma): sin prompt. `--revision` explícita gana al SHA de
+/// la API; sin ella, la metadata debe traer un SHA-40 o no se escribe config.
+pub(super) fn probe_free_id_named(
+    ui: &dyn Ui,
+    http: &dyn HttpClient,
+    device: &str,
+    id: &str,
+    revision: Option<&str>,
+) -> Result<FreeId, WizardError> {
     // La revisión pineada es el `sha` del repo (provenance del snapshot). Sin
     // API no hay SHA de reserva: escribir `local` sin `revision` degradaba el
     // read path a `none` mientras el panel decía `local` (ADR-020 §4.1/C5.5),
     // así que la causa de red se propaga tipada en vez de seguir sin pin.
-    let estimate = match http.get(&metadata_url(&id)) {
+    let estimate = match http.get(&metadata_url(id)) {
         Ok(body) => parse_hf_metadata(&body),
         Err(err) => {
-            ui.panel(
-                "Sin revisión",
-                "La API de HF no responde: sin SHA de 40 hex no se fija la revisión \
-                 ni se escribe config (ADR-020 §4.5).",
-            );
-            return Err(err);
+            if revision.is_none() {
+                ui.panel(
+                    "Sin revisión",
+                    "La API de HF no responde: sin SHA de 40 hex no se fija la revisión \
+                     ni se escribe config (ADR-020 §4.5).",
+                );
+                return Err(err);
+            }
+            // `--revision` explícita: la API no hacía falta para el pin; el
+            // badge se queda «sin dato» y el gate sigue siendo la verdad.
+            HfEstimate {
+                gated: false,
+                embedding_tag: None,
+                sha: None,
+                ram_mb: None,
+                disk_mb: None,
+            }
         }
     };
-    let Some(revision) = estimate.sha.clone().filter(|sha| is_sha40_revision(sha)) else {
+    let pinned = revision
+        .map(str::to_string)
+        .or_else(|| estimate.sha.clone().filter(|sha| is_sha40_revision(sha)));
+    let Some(revision) = pinned else {
         // Guarda antes del gate (primer connect de descarga): un sha que no
         // sea commit de 40 hex vuelve sin spawn (ADR-020 §4.5).
         ui.panel(
@@ -335,7 +362,7 @@ pub(super) fn probe_free_id(
         token = if value.is_empty() { None } else { Some(value) };
     }
     Ok(FreeId {
-        id,
+        id: id.to_string(),
         revision,
         token,
         device: device.to_string(),

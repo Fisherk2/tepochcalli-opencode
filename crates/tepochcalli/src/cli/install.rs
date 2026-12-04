@@ -1,9 +1,12 @@
 //! `install` flag parsing (T6) + F1→F2 execution (T7): gates, vault dir
 //! selection, offline pre-check and the hand-off to `run_phases` — plus the
-//! offline error mapping and the F6 degraded fallback.
+//! offline error mapping, `--model`/`--revision` usage validation and the F6
+//! degraded fallback.
 //!
-//! Umbral 501-700 justificado (CODE_STYLE): aquí vive el composition root,
-//! con el registro de SIGINT (D-009) y el punto único de rollback.
+//! Umbral 701-1000 con advertencia de refactorizar lo antes posible
+//! (CODE_STYLE): aquí vive el composition root, con el registro de SIGINT
+//! (D-009) y el punto único de rollback; corte natural pendiente: separar
+//! `announce_rollback`/`capture_and_ensure` a un módulo de ciclo de vida.
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -32,7 +35,14 @@ use super::report::{report_failure, report_usage_failure};
 const INSTALL_SPEC: FlagSpec = FlagSpec {
     prefix: "install",
     help_command: "install",
-    takes_value: &["--vault", "--payload", "--payload-url", "--payload-sha256"],
+    takes_value: &[
+        "--vault",
+        "--payload",
+        "--payload-url",
+        "--payload-sha256",
+        "--model",
+        "--revision",
+    ],
     boolean: &["--non-interactive", "--skip-model", "--resume", "--offline"],
 };
 
@@ -90,6 +100,8 @@ fn prepare_install(
     let resume = flags.is_set("--resume");
     let offline = flags.is_set("--offline");
     let vault = flags.value("--vault").map(str::to_string);
+    let model = flags.value("--model").map(str::to_string);
+    let revision = flags.value("--revision").map(str::to_string);
     let payload = PayloadArgs {
         dir: flags.value("--payload").map(str::to_string),
         url: flags.value("--payload-url").map(str::to_string),
@@ -101,6 +113,13 @@ fn prepare_install(
         payload.dir.as_deref(),
         payload.url.as_deref(),
         payload.sha.as_deref(),
+        stderr,
+    )?;
+    validate_model_flags(
+        "install",
+        model.as_deref(),
+        revision.as_deref(),
+        skip_model,
         stderr,
     )?;
     // T6 rule: no TTY means no prompts — fail fast instead of hanging.
@@ -131,6 +150,8 @@ fn prepare_install(
             resume,
             offline,
             non_interactive,
+            model,
+            revision,
         },
         ui,
         snapshot,
@@ -423,7 +444,7 @@ fn run_phases_and_rollback(
     let mut code = run_phases(
         &prepared.vault,
         &prepared.payload,
-        prepared.flags,
+        prepared.flags.clone(),
         prepared.ui.as_ref(),
         stdout,
         stderr,
@@ -563,6 +584,52 @@ pub(crate) fn validate_payload_flags(
     Ok(())
 }
 
+/// `--model`/`--revision` usage validation (install + `config embedder`, exit
+/// 2, no network touched). La forma se comprueba en el borde con las mismas
+/// reglas del wizard (`is_plausible_hf_id`, `is_sha40_revision`): un valor
+/// inválido es uso, nunca un error de modelo del gate.
+pub(crate) fn validate_model_flags(
+    command: &str,
+    model: Option<&str>,
+    revision: Option<&str>,
+    skip_model: bool,
+    stderr: &mut dyn std::io::Write,
+) -> Result<(), u8> {
+    if model.is_none() && revision.is_some() {
+        let _ = writeln!(
+            stderr,
+            "{command}: --revision needs --model (a pin without a model names nothing)"
+        );
+        return Err(2);
+    }
+    if let Some(model) = model {
+        if !tepochcalli::application::text::is_plausible_hf_id(model) {
+            let _ = writeln!(
+                stderr,
+                "{command}: --model is not a HuggingFace id (org/model, no URL or spaces): {model:?}"
+            );
+            return Err(2);
+        }
+        if skip_model {
+            let _ = writeln!(
+                stderr,
+                "{command}: --model conflicts with --skip-model (local model or degraded install, not both)"
+            );
+            return Err(2);
+        }
+    }
+    if let Some(revision) = revision {
+        if !tepochcalli::domain::is_sha40_revision(revision) {
+            let _ = writeln!(
+                stderr,
+                "{command}: --revision must be a 40-hex commit SHA, got: {revision:?}"
+            );
+            return Err(2);
+        }
+    }
+    Ok(())
+}
+
 /// Offline mapping: a network failure under `--offline` is the typed offline
 /// error (exit 21), never a generic download failure.
 pub(crate) fn offline_map(offline: bool, err: WizardError) -> WizardError {
@@ -575,6 +642,8 @@ pub(crate) fn offline_map(offline: bool, err: WizardError) -> WizardError {
 
 /// F6 with T14(f) fallback: any failure but an explicit abort (or a missing
 /// offline cache) compensates to salida 5 — a COMPLETE degraded install.
+/// Un `--model` explícito tampoco degrada: pedir un modelo concreto y acabar
+/// en `none` contradiría la petición; el fallo se propaga tipado sin escribir.
 pub(crate) fn run_f6_or_degraded(
     deps: &Phase6Deps<'_>,
     path: &VaultPath,
@@ -583,6 +652,7 @@ pub(crate) fn run_f6_or_degraded(
     stderr: &mut dyn std::io::Write,
     cause: &mut Option<GateCause>,
 ) -> Result<Phase6Report, u8> {
+    let explicit_model = tepochcalli::application::embedder_menu::preset_requested();
     match run_phase6(deps, path.as_path()) {
         Ok(picked) => {
             mark_phase_done(path.as_path(), Phase::F6);
@@ -592,7 +662,8 @@ pub(crate) fn run_f6_or_degraded(
             let err = offline_map(offline, err);
             // shortcut: Internal/UserAborted/OfflineNoCache/Timeout never
             // degrade — un timeout no es salida 5: no escribe provider=none.
-            if err == WizardError::UserAborted
+            if explicit_model
+                || err == WizardError::UserAborted
                 || err == WizardError::Internal
                 || err == WizardError::OfflineNoCache
                 || err == WizardError::Timeout

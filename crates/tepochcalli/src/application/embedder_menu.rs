@@ -27,8 +27,9 @@ use crate::ports::{CommandRunner, HostFacts, HostProbe, HttpClient, Ui, NO_DEFAU
 use super::embedder_config::{
     with_trust_remote_code, F6_EXTERNAL_HEADER, F6_LOCAL_HEADER, F6_NONE_HEADER,
 };
-use super::embedder_estimate::{badge_row, probe_free_id};
+use super::embedder_estimate::{badge_row, probe_free_id, probe_free_id_named};
 use super::embedder_gate::{gate_and_report, take_remote_code_consent, GateRequest};
+use super::text::config_value;
 
 pub use super::embedder_config::{
     compensate_phase6, config_path, litellm_config_present, read_completed_report,
@@ -130,10 +131,34 @@ pub(super) fn select_embedder(
 thread_local! {
     /// Buzón de una sola lectura para la elección temprana: el mismo patrón
     /// que `take_gate_stage`, para no cambiar la firma pública de `run_phase6`
-    /// ni la de `run_f6_or_degraded`. Swap nunca lo llena.
-    static PRESELECTED: RefCell<Option<(EmbedderChoice, HostFacts)>> = const {
+    /// ni la de `run_f6_or_degraded`. Lo vacían el install y el swap.
+    static PRESELECTED: RefCell<Option<Preselected>> = const {
         RefCell::new(None)
     };
+}
+
+/// Modelo ya decidido por `--model` (install y `config embedder`): el ID no
+/// se pregunta y la revisión explícita gana al SHA que sirva la API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetModel {
+    /// Id de HuggingFace, validado en el borde del CLI.
+    pub model: String,
+    /// `--revision` (40 hex) o `None` para que la metadata fije el SHA.
+    pub revision: Option<String>,
+    /// Dispositivo resuelto (`cuda[:N]` configurado, o `cpu`).
+    pub device: String,
+}
+
+/// Contenido del buzón: la fila de V-10 con sus hechos y, si `--model` llegó
+/// por flag, el modelo ya decidido (sin menú ni prompt de ID).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Preselected {
+    /// Fila de V-10 (con GPU el device puede ser CUDA).
+    pub choice: EmbedderChoice,
+    /// Hechos del host de la corrida (L5-1: un probe por ejecución).
+    pub facts: HostFacts,
+    /// `--model`, si el usuario ya decidió el ID.
+    pub preset: Option<PresetModel>,
 }
 
 /// Primera interacción del install (V-10/V-11): elige embedder y guarda la
@@ -143,15 +168,59 @@ thread_local! {
 /// de `cli/home.rs`.
 pub fn preselect_embedder(ui: &dyn Ui, host: &dyn HostProbe) -> Result<(), WizardError> {
     let (choice, facts) = select_embedder(ui, host)?;
-    PRESELECTED.with(|cell| *cell.borrow_mut() = Some((choice, facts)));
+    PRESELECTED.with(|cell| {
+        *cell.borrow_mut() = Some(Preselected {
+            choice,
+            facts,
+            preset: None,
+        });
+    });
     Ok(())
+}
+
+/// `--model`: fija la fila local con el device ya configurado (o `cpu`) y
+/// encola el ID/revisión explícitos. No pregunta nada; el gate sigue siendo
+/// quien materializa y verifica antes de escribir la config.
+pub fn preselect_model(vault: &Path, model: &str, revision: Option<&str>, host: &dyn HostProbe) {
+    // Read-only: la config puede no existir todavía (install nuevo ⇒ cpu).
+    let body = std::fs::read_to_string(config_path(vault)).unwrap_or_default();
+    let existing = config_value(&body, "device");
+    let (choice, device) = match existing
+        .as_deref()
+        .filter(|device| device.starts_with("cuda"))
+    {
+        Some(device) => (EmbedderChoice::LocalCuda, device.to_string()),
+        None => (EmbedderChoice::LocalCpu, "cpu".to_string()),
+    };
+    PRESELECTED.with(|cell| {
+        *cell.borrow_mut() = Some(Preselected {
+            choice,
+            facts: host.snapshot(),
+            preset: Some(PresetModel {
+                model: model.to_string(),
+                revision: revision.map(str::to_string),
+                device,
+            }),
+        });
+    });
 }
 
 /// Toma (y vacía) la elección hecha antes de F3; `None` si no hubo preselección
 /// (resume con F6 hecha, o llamada directa a `run_phase6`).
 #[must_use]
-pub fn take_preselected() -> Option<(EmbedderChoice, HostFacts)> {
+pub fn take_preselected() -> Option<Preselected> {
     PRESELECTED.with(RefCell::take)
+}
+
+/// `true` cuando el buzón trae un `--model` (sin consumirlo): un modelo
+/// explícito no degrada a `none`, porque el usuario pidió ese modelo.
+#[must_use]
+pub fn preset_requested() -> bool {
+    PRESELECTED.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|preselected| preselected.preset.is_some())
+    })
 }
 
 /// F6b: menu → gate → atomic config. Un id rechazado (`E_MODEL_INVALID` del
@@ -161,15 +230,32 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
     loop {
         // El re-enter por id inválido vuelve a preguntar: el buzón solo se
         // consume una vez (L5-1: un probe real por corrida).
-        let (choice, facts) = match take_preselected() {
-            Some(pair) => pair,
-            None => select_embedder(deps.ui, deps.host)?,
+        let preselected = match take_preselected() {
+            Some(preselected) => preselected,
+            None => {
+                let (choice, facts) = select_embedder(deps.ui, deps.host)?;
+                Preselected {
+                    choice,
+                    facts,
+                    preset: None,
+                }
+            }
         };
-        match choice {
+        match preselected.choice {
             EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda => {
                 // La fila de V-10 decide el device: no hay segundo prompt (H9).
-                let device = choice.device(None).unwrap_or("cpu");
-                match finish_free_id(deps, vault, device, &facts) {
+                // `--model` ya lo resolvió (configurado o cpu) en el buzón.
+                let device = match preselected.preset.as_ref() {
+                    Some(preset) => preset.device.as_str(),
+                    None => preselected.choice.device(None).unwrap_or("cpu"),
+                };
+                match finish_free_id(
+                    deps,
+                    vault,
+                    device,
+                    &preselected.facts,
+                    preselected.preset.as_ref(),
+                ) {
                     // En headless no hay menú al que volver: propagar el
                     // rechazo tipado para que el panel correctivo nombre la
                     // re-entrada.
@@ -214,15 +300,29 @@ fn finish_free_id(
     vault: &Path,
     device: &str,
     facts: &HostFacts,
+    preset: Option<&PresetModel>,
 ) -> Result<Phase6Report, WizardError> {
-    let free = probe_free_id(deps.ui, deps.http, device)?;
+    let free = match preset {
+        Some(preset) => probe_free_id_named(
+            deps.ui,
+            deps.http,
+            device,
+            &preset.model,
+            preset.revision.as_deref(),
+        )?,
+        None => probe_free_id(deps.ui, deps.http, device)?,
+    };
     // La clasificación va en la confirmación PREVIA a la descarga: el gate es
     // quien baja el modelo. «No» no escribe config ni materializa nada.
     deps.ui.panel(
         "Recomendación del modelo",
         &badge_row(&free.estimate, facts),
     );
-    if !deps.non_interactive && !ask_confirm(deps.ui, "¿Descargar el modelo y continuar?")? {
+    // `--model` ya es la decisión explícita del usuario: sin confirmación.
+    if preset.is_none()
+        && !deps.non_interactive
+        && !ask_confirm(deps.ui, "¿Descargar el modelo y continuar?")?
+    {
         return Err(WizardError::UserAborted);
     }
     let gate = gate_and_report(

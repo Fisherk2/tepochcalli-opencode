@@ -26,12 +26,14 @@ use crate::domain::{CancelToken, EmbedderChoice, Provider, WizardError};
 use crate::ports::{CommandRunner, HostProbe, HttpClient, Progress, ProgressSpec, Ui};
 
 use super::embedder_config::with_trust_remote_code;
-use super::embedder_estimate::{badge_row, measured_mb, probe_free_id, HF_API_BASE};
+use super::embedder_estimate::{
+    badge_row, measured_mb, probe_free_id, probe_free_id_named, HF_API_BASE,
+};
 use super::embedder_gate::{gate_and_report, take_remote_code_consent, GateRequest};
 use super::embedder_gc::gc_old_model;
 use super::embedder_menu::{
     ask_non_empty, ask_secret_non_empty, config_path, external_config, local_config, none_config,
-    select_embedder, write_config, Phase6Report, Provenance,
+    select_embedder, take_preselected, write_config, Phase6Report, PresetModel, Provenance,
 };
 use super::flow_contract::spawn_refresh_with_cancel;
 use super::installer::{set_user_private, RUNTIME_DIR};
@@ -380,11 +382,20 @@ fn warning(picked: &Phase6Report, current: &CurrentState) -> String {
 /// Step 2: the V-10 menu with the current device as re-entry memory. Selection
 /// only — nothing is written here; the gate (step 4) decides. Returns the pick
 /// plus an optional HF token for a gated id (child-env only, never logged).
+/// Con `--model` el buzón trae la elección ya decidida: sin menú ni prompt.
 fn pick_embedder(
     deps: &SwapDeps<'_>,
     existing_device: Option<&str>,
 ) -> Result<(Phase6Report, Option<String>), WizardError> {
-    let (choice, facts) = select_embedder(deps.ui, deps.host)?;
+    let preselected = take_preselected();
+    if let Some(preset) = preselected.as_ref().and_then(|p| p.preset.as_ref()) {
+        let facts = deps.host.snapshot();
+        return pending_free_id_named(deps, preset, &facts);
+    }
+    let (choice, facts) = match preselected {
+        Some(preselected) => (preselected.choice, preselected.facts),
+        None => select_embedder(deps.ui, deps.host)?,
+    };
     // shortcut: single-shot menu (no T11 retry loop) — an invalid id
     // fails the swap with zero state instead of re-asking.
     match choice {
@@ -413,6 +424,37 @@ fn pending_free_id(
     })?;
     // Clasificación del modelo elegido, antes de la descarga: el swap pide su
     // consentimiento con `--confirm` (paso 3), que precede al gate.
+    deps.ui.panel(
+        "Recomendación del modelo",
+        &badge_row(&free.estimate, facts),
+    );
+    Ok((
+        Phase6Report {
+            provider: Provider::Local.as_str().to_string(),
+            model: Some(free.id),
+            revision: Some(free.revision),
+            device: Some(free.device),
+            dims: None,
+            rss_peak_bytes: None,
+        },
+        free.token,
+    ))
+}
+
+/// `--model`: mismo pick local con el id ya decidido (validado en el CLI) y
+/// `--revision` opcional; la sonda de metadata solo aporta el badge.
+fn pending_free_id_named(
+    deps: &SwapDeps<'_>,
+    preset: &PresetModel,
+    facts: &crate::ports::HostFacts,
+) -> Result<(Phase6Report, Option<String>), WizardError> {
+    let free = probe_free_id_named(
+        deps.ui,
+        deps.http,
+        &preset.device,
+        &preset.model,
+        preset.revision.as_deref(),
+    )?;
     deps.ui.panel(
         "Recomendación del modelo",
         &badge_row(&free.estimate, facts),

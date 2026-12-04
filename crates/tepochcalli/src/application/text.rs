@@ -115,7 +115,7 @@ pub(crate) fn provider_of(body: &str) -> Option<Provider> {
 ///
 /// No es validación de HF: el gate sigue siendo ground truth; esto solo
 /// cierra el margen del transporte (URLs → `HF_API_BASE{id}`).
-pub(crate) fn is_plausible_hf_id(raw: &str) -> bool {
+pub fn is_plausible_hf_id(raw: &str) -> bool {
     let plausible_segment = |segment: &str| {
         !segment.is_empty()
             && !segment.starts_with('-')

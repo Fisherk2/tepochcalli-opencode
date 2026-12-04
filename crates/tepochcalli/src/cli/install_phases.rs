@@ -17,7 +17,7 @@ use tepochcalli::adapters::{
 };
 use tepochcalli::application::{
     compensate_phase3, compensate_phase7,
-    embedder_menu::{preselect_embedder, take_preselected},
+    embedder_menu::{preselect_embedder, preselect_model, take_preselected},
     is_phase_done, mark_phase_done, read_completed_report, run_phase3, run_phase4, run_phase5,
     run_phase7, run_phase8, Phase6Deps,
 };
@@ -57,12 +57,16 @@ pub(crate) struct PayloadArgs {
     pub sha: Option<String>,
 }
 
-/// The three booleans that change how every phase runs.
-#[derive(Clone, Copy)]
+/// The flags that change how every phase runs.
+#[derive(Clone)]
 pub(crate) struct RunFlags {
     pub resume: bool,
     pub offline: bool,
     pub non_interactive: bool,
+    /// `--model`: el embedder local ya decidido (sin menú ni prompt de ID).
+    pub model: Option<String>,
+    /// `--revision`: SHA-40 que fija el pin (opcional con `--model`).
+    pub revision: Option<String>,
 }
 
 /// The one failure exit of F3..F8: same panel, phase and vault path; the
@@ -325,7 +329,20 @@ pub(crate) fn run_phases(
         let f6_cached = flags.resume && is_phase_done(path.as_path(), Phase::F6);
         let _ = take_preselected();
         if !f6_cached {
-            if let Err(err) = preselect_embedder(ui, &SysHostProbe) {
+            let selected: Result<(), WizardError> = match flags.model.as_deref() {
+                Some(model) => {
+                    // `--model` fija la fila local y el ID: sin menú ni V-11.
+                    preselect_model(
+                        path.as_path(),
+                        model,
+                        flags.revision.as_deref(),
+                        &SysHostProbe,
+                    );
+                    Ok(())
+                }
+                None => preselect_embedder(ui, &SysHostProbe),
+            };
+            if let Err(err) = selected {
                 result = Some(phase_failed(ui, path, Phase::F6, err));
                 set_active_progress(None);
                 return;
@@ -334,7 +351,7 @@ pub(crate) fn run_phases(
         result = Some(run_phases_stages(
             path,
             payload,
-            flags,
+            &flags,
             ui,
             &mut *stdout,
             &mut *stderr,
@@ -349,7 +366,7 @@ pub(crate) fn run_phases(
 fn run_phases_stages(
     path: &VaultPath,
     payload: &PayloadArgs,
-    flags: RunFlags,
+    flags: &RunFlags,
     ui: &dyn Ui,
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
@@ -704,6 +721,8 @@ mod tests {
                 resume: true,
                 offline: true,
                 non_interactive: true,
+                model: None,
+                revision: None,
             },
             &ui,
             &mut Vec::new(),

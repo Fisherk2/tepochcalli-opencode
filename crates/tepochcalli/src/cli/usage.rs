@@ -31,6 +31,10 @@ pub(crate) fn usage_for(command: &str) -> String {
          \nOptions:\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \
          --skip-model       preselect \"configure later\" (degraded, no index)\n  \
+         --model <id>       local embedder already chosen: skips the ID prompt\n  \
+         and the download confirmation (implies consent)\n  \
+         --revision <sha40> pin the HuggingFace commit (with --model; otherwise\n  \
+         the HF API fixes the SHA, and no SHA means no config)\n  \
          --vault <ruta>     vault directory (default: current directory)\n  \
          --payload <ruta>   local payload tree (default: obsidian-workspace/\n  \
          embedded in the wheel; no download from GitHub Releases)\n  \
@@ -47,6 +51,10 @@ pub(crate) fn usage_for(command: &str) -> String {
         return "Usage: tepochcalli config embedder [options]\n\
          \nOptions:\n  \
          --vault <ruta>      vault directory (default: current directory)\n  \
+         --model <id>        local embedder already chosen: skips the V-10 menu\n  \
+         and the ID prompt\n  \
+         --revision <sha40>  pin the HuggingFace commit (with --model; otherwise\n  \
+         the HF API fixes the SHA)\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \
          --confirm          mandatory: the swap rebuilds the whole index\n  \
          --keep-previous    retain the previous model cache (no auto-GC)\n  \

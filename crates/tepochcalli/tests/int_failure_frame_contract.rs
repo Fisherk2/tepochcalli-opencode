@@ -357,6 +357,8 @@ fn int_failure_frame_contract_esc_en_f7_muestra_frame_y_revierte() {
             resume: true,
             offline: true,
             non_interactive: true,
+            model: None,
+            revision: None,
         },
         &ui,
         &mut Vec::new(),
