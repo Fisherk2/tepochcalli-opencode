@@ -3,6 +3,11 @@
 //! El grafo es dato puro ([`graph`]): el `cli/home.rs` lo recorre y cada paso
 //! pinta una pantalla con el bloque común de `adapters/ui_screen`. Las rutas
 //! son las del pegado del dueño y se comprueban aquí sin Terminal.
+//!
+//! Umbral 501-700 justificado (CODE_STYLE): un solo módulo tiene las 12
+//! pantallas V-05…V-18, el grafo y las preguntas que las recorren; partirlo
+//! por pantallas duplicaría el bloque común y rompería la comparación con la
+//! instantánea del dueño.
 
 use std::path::Path;
 
@@ -252,6 +257,30 @@ pub fn progress_screen(view: &HomeView, title: &str, scopes: &[&str]) -> Screen 
         KEYS_OPERATION,
         Decoration::Angles,
         files_block(scopes, "Los siguientes ficheros/directorios seran tocados:"),
+    )
+}
+
+/// V-18: rollback con aviso, ficheros restaurados y bloque común.
+#[must_use]
+pub fn rollback_screen(view: &HomeView, restored: &[String]) -> Screen {
+    let mut body = String::from(
+        "Los siguientes ficheros/directorios serán restaurados a su version original:\n\n",
+    );
+    if restored.is_empty() {
+        body.push_str("  - (nada que restaurar)\n");
+    } else {
+        for path in restored {
+            body.push_str(&format!("  - {path}\n"));
+        }
+    }
+    body.push_str("\n⚠️ En caso de corrupción, restaura el vault con tu backup.");
+    base(
+        view,
+        "⚠️ Rollback ⚠️",
+        Some("⚠️ No cierres la terminal durante la compensación (V-18)".to_string()),
+        KEYS_OPERATION,
+        Decoration::Angles,
+        body,
     )
 }
 

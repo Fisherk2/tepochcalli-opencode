@@ -6,7 +6,7 @@ use tepochcalli::adapters::ui_screen::{
 };
 use tepochcalli::adapters::ui_wizard::{
     api_screen, change_embedder_screen, execution_screen, graph, hf_id_screen, mode_screen,
-    progress_screen, summary_screen, v05_screen, EmbedderSub, VStep,
+    progress_screen, rollback_screen, summary_screen, v05_screen, EmbedderSub, VStep,
 };
 use tepochcalli::application::{EmbedderPresence, HomeView};
 use tepochcalli::domain::{installed_state, menu_spec, MenuAction};
@@ -187,5 +187,32 @@ fn v18_progress_screens_have_the_operation_help_and_no_enter() {
         assert!(rendered.contains(KEYS_OPERATION), "{title}: {rendered}");
         assert!(!rendered.contains("Enter = elegir"), "{title}: {rendered}");
         assert!(rendered.contains("rollback"), "aviso de V-18 en {title}");
+    }
+}
+
+#[test]
+fn v18_named_restored_files_and_keeps_the_common_block() {
+    let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
+    let rendered = rollback_screen(
+        &v,
+        &[".tepochcalli/venv".to_string(), "opencode.json".to_string()],
+    )
+    .render();
+    for expected in [
+        "Tepochcalli 0.1.0-beta.7 · Version instalada 0.1.0-beta.6",
+        SEPARATOR,
+        KEYS_OPERATION,
+        "📂 /tmp/tepochcalli-vault",
+        "⎡ ⚠️ Rollback ⚠️ ⎦",
+        "- .tepochcalli/venv",
+        "- opencode.json",
+        "⚠️ En caso de corrupción, restaura el vault con tu backup",
+        REPO_FOOTER,
+        CONTACT_FOOTER,
+    ] {
+        assert!(
+            rendered.contains(expected),
+            "falta `{expected}`:\n{rendered}"
+        );
     }
 }

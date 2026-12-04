@@ -20,10 +20,10 @@ use tepochcalli::adapters::{
 use tepochcalli::application::{
     check_prereqs_on, compensate_phase6, embedder_menu::has_preselected,
     embedder_menu::preselect_choice, embedder_presence, embedder_rows, ensure_vault_dir,
-    guard_offline_before_touch, installed_version, is_phase_done, litellm_config_present,
-    mark_phase_done, payload_endpoint, payload_local_ready, resolve_vault_dir, rollback_install,
-    run_phase6, take_gate_cause, EmbedderPresence, GateCause, InstallSnapshot, Phase6Deps,
-    Phase6Report,
+    guard_offline_before_touch, home_view, installed_version, is_phase_done,
+    litellm_config_present, mark_phase_done, payload_endpoint, payload_local_ready,
+    resolve_vault_dir, rollback_install, run_phase6, take_gate_cause, EmbedderPresence, GateCause,
+    InstallSnapshot, Phase6Deps, Phase6Report,
 };
 use tepochcalli::domain::error::take_timeout_stderr;
 use tepochcalli::domain::{CancelToken, EmbedderChoice, Phase, VaultPath, WizardError};
@@ -522,6 +522,10 @@ fn announce_rollback(
     preserved: &[String],
     error: Option<&str>,
 ) -> bool {
+    // V-18 entra limpia con el bloque común; la lista de restaurados es la
+    // evidencia MEDIDA del rollback, no una promesa (P0-1).
+    let screen = tepochcalli::adapters::ui_wizard::rollback_screen(&home_view(vault), compensated);
+    let _ = writeln!(stderr, "{}", screen.render());
     let _ = writeln!(stderr, "install: rollback elapsed_ms={elapsed_ms}");
     if cancelled && installed_version(vault).is_none() {
         let target = std::path::absolute(vault).unwrap_or_else(|_| vault.to_path_buf());
