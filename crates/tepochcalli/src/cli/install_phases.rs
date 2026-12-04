@@ -17,7 +17,7 @@ use tepochcalli::adapters::{
 };
 use tepochcalli::application::{
     compensate_phase3, compensate_phase7,
-    embedder_menu::{preselect_embedder, preselect_model, take_preselected},
+    embedder_menu::{has_preselected, preselect_embedder, preselect_model},
     is_phase_done, mark_phase_done, read_completed_report, run_phase3, run_phase4, run_phase5,
     run_phase7, run_phase8, Phase6Deps,
 };
@@ -323,12 +323,11 @@ pub(crate) fn run_phases(
     let mut result = None;
     ui.run_stages(&spec, cancel, &mut |progress| {
         set_active_progress(Some(progress));
-        // T2: la elección de embedder es la PRIMERA interacción, todavía bajo
-        // la barra única (T1). Con F6 ya resuelta por `--resume` no se pregunta
-        // ni se consume una fila de la cola de `HeadlessUi::for_install`.
+        // V-14/V-11/V-12 ya se pintaron FUERA de la barra (CLI/home o
+        // `prepare_install`) y su respuesta está en el buzón: no se toca.
+        // Aquí solo queda el camino headless, sin pantalla ni V-05.
         let f6_cached = flags.resume && is_phase_done(path.as_path(), Phase::F6);
-        let _ = take_preselected();
-        if !f6_cached {
+        if !f6_cached && !has_preselected() {
             let selected: Result<(), WizardError> = match flags.model.as_deref() {
                 Some(model) => {
                     // `--model` fija la fila local y el ID: sin menú ni V-11.

@@ -213,34 +213,43 @@ fn cancel_en_prompt_sale_41_sin_rollback() {
         "el 41 del prompt precede a cualquier fase: {root}"
     );
 
-    // V-05 es la confirmación «¿Deseas …?» de `home.rs`, ANTES de despachar:
-    // un aborto ahí es 41 y no se ejecuta ninguna fase (vault byte-idéntico).
+    // V-05 es la confirmación «¿Deseas …?» del paso `VStep::Confirm`, ANTES de
+    // despachar: un aborto ahí es 41 y no se ejecuta ninguna fase.
     let consent = HOME_SRC
-        .find("ui.panel(\"V-05 — Confirmación\"")
-        .expect("V-05 existe antes del dispatch");
-    let dispatch = HOME_SRC
-        .find("Target::Install => run_install(")
-        .expect("el dispatch de install");
-    assert!(consent < dispatch, "V-05 precede a cualquier ejecución");
-    let v05 = &HOME_SRC[consent..dispatch];
+        .find("VStep::Confirm =>")
+        .expect("V-05 existe como paso del grafo");
+    let end = HOME_SRC
+        .find("/// Dispatch de la orden")
+        .expect("fin del grafo");
+    let v05 = &HOME_SRC[consent..end];
     assert!(
-        v05.contains("confirm_action(") && v05.contains("report_cancel("),
+        v05.contains("v05_screen(action, &view)")
+            && v05.contains("confirm_action(")
+            && v05.contains("report_cancel("),
         "un aborto en V-05 se mapea a 41 sin tocar nada: {v05}"
     );
 
-    // Evidencia del orden real: la selección de embedder (V-10/V-11) está
-    // dentro de `run_stages`, ANTES de `run_phases_stages` (F3). Solo existen
-    // los marcadores F1/F2 creados por la preparación, que `rollback_install`
-    // retira; por eso la demo PTY termina con el vault byte-idéntico.
-    let preselect = PHASES_SRC
-        .find("preselect_embedder(ui, &SysHostProbe)")
-        .expect("la selección de embedder");
+    // V-14/V-11/V-12 se pintan en el alcance prompt, ANTES del primer write;
+    // dentro de `run_stages` solo queda el camino headless (sin pantalla).
+    let planned = INSTALL_SRC
+        .find("plan_embedder_interactively(")
+        .expect("V-14/V-11 en prepare_install");
+    let snapshot = INSTALL_SRC
+        .find("capture_and_ensure(")
+        .expect("primera huella del vault");
+    assert!(
+        planned < snapshot,
+        "la selección de embedder precede a cualquier escritura"
+    );
+    let guarded = PHASES_SRC
+        .find("!has_preselected()")
+        .expect("la barra no repite la pregunta del menú");
     let f3 = PHASES_SRC
         .find("run_phases_stages(")
         .expect("el inicio de F3");
     assert!(
-        preselect < f3,
-        "la selección de embedder ocurre antes de cualquier escritura de fase"
+        guarded < f3,
+        "el buzón ya respondido no se vuelve a preguntar bajo la barra"
     );
 }
 
@@ -622,14 +631,12 @@ fn los_cuatro_comandos_instalan_su_propio_sigint_guard() {
     }
 
     let guard = HOME_SRC
-        .find("let prompt_guard = SigintGuard::new(&prompt);")
+        .find("let mut prompt_guard = Some(SigintGuard::new(&prompt));")
         .expect("el menú traduce SIGINT al token del prompt");
     let dropped = HOME_SRC
-        .find("drop(prompt_guard);")
+        .find("drop(prompt_guard.take());")
         .expect("el guard del menú se retira antes de despachar");
-    let dispatch = HOME_SRC
-        .find("break match target {")
-        .expect("el despacho del menú");
+    let dispatch = HOME_SRC.find("fn dispatch(").expect("el despacho del menú");
     assert!(
         guard < dropped && dropped < dispatch,
         "el guard del menú muere antes de cada comando: {HOME_SRC}"

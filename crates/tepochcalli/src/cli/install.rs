@@ -18,7 +18,8 @@ use tepochcalli::adapters::{
     UreqHttpClient,
 };
 use tepochcalli::application::{
-    check_prereqs_on, compensate_phase6, embedder_presence, embedder_rows, ensure_vault_dir,
+    check_prereqs_on, compensate_phase6, embedder_menu::has_preselected,
+    embedder_menu::preselect_choice, embedder_presence, embedder_rows, ensure_vault_dir,
     guard_offline_before_touch, installed_version, is_phase_done, litellm_config_present,
     mark_phase_done, payload_endpoint, payload_local_ready, resolve_vault_dir, rollback_install,
     run_phase6, take_gate_cause, EmbedderPresence, GateCause, InstallSnapshot, Phase6Deps,
@@ -138,6 +139,24 @@ fn prepare_install(
     let url_override = payload.url.as_deref();
     offline_guard(&*ui, &raw, offline, resume, skip_model, payload_dir)?;
     network_preflight(&*ui, offline, payload_dir, url_override)?;
+    // V-14 → V-11/V-12: en interactivo se pregunta aquí, en el alcance prompt
+    // y ANTES del primer write. El menú (`home`) ya dejó la respuesta en el
+    // buzón, así que allí no se pregunta dos veces. `--model`/headless siguen
+    // sin prompts y `--skip-model` elige «Configurar después» directamente.
+    if !non_interactive && !has_preselected() && model.is_none() {
+        let f6_cached = resume && is_phase_done(Path::new(&raw), Phase::F6);
+        if !f6_cached {
+            let planned = if skip_model {
+                preselect_choice(EmbedderChoice::ConfigureLater, &SysHostProbe);
+                Ok(true)
+            } else {
+                tepochcalli::adapters::ui_wizard::plan_embedder_interactively(&*ui, Path::new(&raw))
+            };
+            if !planned.unwrap_or(false) {
+                return Err(WizardError::UserAborted.exit_code());
+            }
+        }
+    }
     // R-offline-3 (T15): huella read-only del vault ANTES del primer write.
     let (vault_path, snapshot) = capture_and_ensure(&*ui, &raw, stderr, prompt, prompt_guard)?;
     // Los marcadores F1/F2 se escriben en el alcance FASE (ver

@@ -1,18 +1,19 @@
-//! `tepochcalli` with no subcommand: the H5 menu, each button routed to its
-//! use-case, plus the H11 close.
+//! `tepochcalli` sin subcomando: menú V-01…V-04, grafo V-07…V-17 y dispatch.
 //!
-//! Choosing is read-only; `Exit` returns 0 without creating or writing
-//! anything (H10). Every other action delegates to the existing command
-//! implementation with the vault already resolved, so nothing is asked twice.
-//! V-17 imprime el resumen y devuelve el control: no lee tecla al salir.
+//! Elegir no escribe nada. El grafo pinta cada pantalla con el bloque común
+//! antes de despachar la orden; `--non-interactive` no pregunta nada y sigue
+//! mandando las flags de siempre a los subcomandos.
 
 use std::path::Path;
 
 use tepochcalli::adapters::std_proc::SigintGuard;
-use tepochcalli::adapters::ui_screen::{Decoration, Screen, KEYS_MENU};
-use tepochcalli::adapters::{HeadlessUi, TtyUi};
-use tepochcalli::application::{embedder_label, home_view, HomeView};
-use tepochcalli::domain::{CancelToken, MenuAction, WizardError};
+use tepochcalli::adapters::ui_wizard::{
+    ask_device, ask_mode, ask_submenu, plan_input, v05_screen, VStep,
+};
+use tepochcalli::adapters::{HeadlessUi, SysHostProbe, TtyUi};
+use tepochcalli::application::embedder_menu::{preselect_choice, set_embedder_device};
+use tepochcalli::application::home_view;
+use tepochcalli::domain::{CancelToken, EmbedderChoice, MenuAction, WizardError};
 use tepochcalli::ports::Ui;
 
 use super::commands::{
@@ -20,20 +21,20 @@ use super::commands::{
 };
 use super::flags::{parse_flags, tty_ok, FlagSpec};
 use super::install::{run_install, validate_payload_flags};
-use super::report::{report_cancel, report_maintenance_failure, report_usage_failure};
+use super::report::{
+    report_cancel, report_failure, report_maintenance_failure, report_usage_failure,
+};
+use tepochcalli::adapters::ui_wizard::{graph, progress_screen, summary_screen};
 
 const HOME_SPEC: FlagSpec = FlagSpec {
     prefix: "tepochcalli",
-    // Empty: `--help` here prints the top usage — there is no `home` command.
     help_command: "",
     takes_value: &["--vault", "--payload", "--payload-url", "--payload-sha256"],
     boolean: &["--non-interactive"],
 };
 
-/// H5 → H6..H11: resolve the vault, ask the menu, route the button.
-/// `--non-interactive` without a script is a typed `UserAborted` (never a
-/// hang); `Exit` touches nothing; any other action, whatever its outcome,
-/// prints the thank-you and exits without waiting for a key (H11/V-17).
+/// Menú → grafo de pantallas → dispatch. Un aborto en cualquier prompt es
+/// 41 sin rollback: todavía no se ha escrito nada. `Exit` no despacha.
 pub(crate) fn run_home_cmd(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -58,18 +59,16 @@ pub(crate) fn run_home_cmd(
     ) {
         return code;
     }
-    // T6 rule: no TTY means no prompts — fail fast instead of hanging.
     if !tty_ok(stderr, non_interactive, "tepochcalli") {
         return WizardError::UserAborted.exit_code();
     }
-    // V-05 y el menú son alcance prompt: SIGINT se traduce al token en vez
-    // de matar el proceso con el handler por omisión, así que `dialoguer`
-    // devuelve Err y `report_cancel` entrega 41 sin tocar nada.
+    // V-05 y el menú son alcance prompt: SIGINT se traduce al token, no mata
+    // el proceso. El guard se retira ANTES de despachar; cada comando pone el
+    // suyo y V-18 registra la salida forzada (130).
     let prompt = CancelToken::new();
-    let prompt_guard = SigintGuard::new(&prompt);
+    let mut prompt_guard = Some(SigintGuard::new(&prompt));
     let tty = TtyUi;
     let ui: Box<dyn Ui> = if non_interactive {
-        // Sin guion no hay respuesta: el menú aborta tipado, nunca adivina.
         Box::new(HeadlessUi::new(Default::default(), Default::default()))
     } else {
         Box::new(tty)
@@ -91,8 +90,8 @@ pub(crate) fn run_home_cmd(
         url: payload_url.as_deref(),
         sha: payload_sha256.as_deref(),
     };
-    let mut closing = None;
-    let code = loop {
+
+    'menu: loop {
         let view = home_view(path);
         let action = match ui.menu(&view.menu_view()) {
             Ok(action) => action,
@@ -119,72 +118,157 @@ pub(crate) fn run_home_cmd(
                 )
             }
         };
-        // H10: `Exit` dispatches nothing.
         let Some((target, args)) = route(action, &forward) else {
             break 0;
         };
-        // V-05: el consentimiento se pregunta antes de despachar. Bajo
-        // `--non-interactive` no hay prompt nuevo: manda la flag de siempre.
-        if !non_interactive {
-            let screen = v05_screen(action, &view);
-            ui.panel("V-05 — Confirmación", &screen.render());
-            match tty.confirm_action(&format!("¿Deseas {}?", action.verb_phrase())) {
-                Ok(true) if !prompt.is_cancelled() => {}
-                Ok(false) => continue, // «No» vuelve al menú sin tocar nada.
-                // Err (Ctrl+C) o una señal justo al responder: no despachar.
-                _ => return report_cancel(&*ui, "tepochcalli"),
+
+        let outcome = if non_interactive {
+            drop(prompt_guard.take());
+            dispatch(target, args, stdout, stderr)
+        } else {
+            // V-07 se pregunta antes de saber el submenú: es el único paso
+            // que no está en `graph` (que arranca justo después).
+            let sub = if action == MenuAction::ChangeEmbedder {
+                match ask_submenu(&*ui, &view) {
+                    Ok(Some(sub)) => Some(sub),
+                    Ok(None) => continue 'menu, // «Cancelar» ⇒ menú, sin escribir.
+                    Err(_) => return report_cancel(&*ui, "tepochcalli"),
+                }
+            } else {
+                None
+            };
+            let mut mode = None;
+            let mut result = None;
+            for step in graph(action, sub) {
+                match step {
+                    // V-07 se pintó antes de calcular el grafo; si aparece
+                    // aquí es una ruta sin submenú: volver al menú, sin writes.
+                    VStep::ChangeEmbedderMenu => continue 'menu,
+                    VStep::InstallMode | VStep::ChangeMode => {
+                        let install = step == VStep::InstallMode;
+                        match ask_mode(&*ui, &view, install) {
+                            Ok(Some(choice)) => mode = Some(choice),
+                            Ok(None) => continue 'menu,
+                            Err(_) => return report_cancel(&*ui, "tepochcalli"),
+                        }
+                    }
+                    VStep::EmbedderInput => match plan_input(&*ui, &view, mode) {
+                        Ok(true) => {}
+                        Ok(false) => continue 'menu, // «Cancelar» ⇒ menú.
+                        Err(_) => return report_cancel(&*ui, "tepochcalli"),
+                    },
+                    VStep::Confirm => {
+                        let screen = v05_screen(action, &view);
+                        ui.panel(&screen.title, &screen.render());
+                        match tty.confirm_action(&format!("¿Deseas {}?", action.verb_phrase())) {
+                            Ok(true) if !prompt.is_cancelled() => {}
+                            Ok(false) => continue 'menu, // «No» no toca nada.
+                            _ => return report_cancel(&*ui, "tepochcalli"),
+                        }
+                    }
+                    VStep::ChangeExecution => {
+                        match ask_device(&*ui, &view) {
+                            Ok(Some(device)) => {
+                                if let Err(err) = set_embedder_device(path, device) {
+                                    return report_failure(
+                                        &*ui,
+                                        None,
+                                        "config embedder: no se pudo cambiar el device",
+                                        err,
+                                        Some(path),
+                                    );
+                                }
+                            }
+                            Ok(None) => continue 'menu,
+                            Err(_) => return report_cancel(&*ui, "tepochcalli"),
+                        }
+                        // V-08 no descarga ni re-indexa: no hay dispatch.
+                        result = Some(0);
+                    }
+                    VStep::DeleteModel => {
+                        // «Eliminar Modelo Local»: el swap con provider=none
+                        // reescribe la config y purga el snapshot anterior.
+                        preselect_choice(EmbedderChoice::ConfigureLater, &SysHostProbe);
+                        let screen = progress_screen(
+                            &view,
+                            "🟣 Change Embedder 🟣",
+                            &[".tepochcalli/models/", ".tepochcalli/tepochcalli.toml"],
+                        );
+                        ui.panel(&screen.title, &screen.render());
+                        drop(prompt_guard.take());
+                        result = Some(dispatch(target, args.clone(), stdout, stderr));
+                    }
+                    VStep::InstallProgress
+                    | VStep::UpdateProgress
+                    | VStep::RemoveProgress
+                    | VStep::Download => {
+                        let (title, scopes): (&str, &[&str]) = match step {
+                            VStep::InstallProgress => {
+                                ("🔵 Install 🔵", &tepochcalli::UPDATE_SCOPES[..])
+                            }
+                            VStep::UpdateProgress => {
+                                ("🟢 Update 🟢", &tepochcalli::UPDATE_SCOPES[..])
+                            }
+                            VStep::RemoveProgress => {
+                                ("🔴 Remove 🔴", &tepochcalli::UNINSTALL_SCOPES[..])
+                            }
+                            _ => (
+                                "🟣 Change Embedder 🟣",
+                                &[
+                                    ".tepochcalli/models/",
+                                    ".tepochcalli/tepochcalli.toml",
+                                    ".tepochcalli/db/",
+                                ][..],
+                            ),
+                        };
+                        let screen = progress_screen(&view, title, scopes);
+                        ui.panel(&screen.title, &screen.render());
+                        drop(prompt_guard.take());
+                        result = Some(dispatch(target, args.clone(), stdout, stderr));
+                    }
+                    VStep::Summary => {
+                        let screen = summary_screen(action, &view);
+                        ui.panel(&screen.title, &screen.render());
+                        match ui.select("¿Que deseas hacer?", &["Salir", "Ir al menú"], 0) {
+                            Ok(1) => {
+                                prompt_guard = Some(SigintGuard::new(&prompt));
+                                continue 'menu;
+                            }
+                            Ok(_) | Err(_) => {
+                                write_farewell(action, stdout);
+                                break 'menu result.unwrap_or(0);
+                            }
+                        }
+                    }
+                }
             }
-        }
-        closing = Some(action);
-        // El guard del menú muere ANTES de despachar: cada comando instala el
-        // suyo sobre su propio token (swap, reindex, update y remove). Si
-        // sobreviviera, absorbería el SIGINT en un token que nadie sondea.
-        drop(prompt_guard);
-        break match target {
-            Target::Install => run_install(args, stdout, stderr),
-            Target::Update => run_update_cmd(args, stdout, stderr),
-            // El swap muestra además su propio panel de aviso y resumen.
-            Target::ConfigEmbedder => run_config_embedder(args, stdout, stderr),
-            Target::Remove => run_uninstall_cmd(args, stdout, stderr),
+            result.unwrap_or(WizardError::Internal.exit_code())
         };
-    };
-    // V-17: la despedida se imprime y el proceso termina; ninguna tecla de cierre.
-    if let Some(action) = closing {
-        write_farewell(action, stdout);
-    }
-    code
-}
-
-/// V-05: pantalla completa —resumen, rutas y selector `Si`/`No` visible—
-/// con el bloque común (cabecera, separador, ayuda, `📂`, pie).
-fn v05_screen(action: MenuAction, view: &HomeView) -> Screen {
-    let (summary, scopes) = action.summary_scopes();
-    let files: String = scopes
-        .iter()
-        .map(|scope| format!("  - {scope}\n"))
-        .collect();
-    let absolute = std::path::absolute(Path::new(&view.vault))
-        .unwrap_or_else(|_| Path::new(&view.vault).to_path_buf());
-    let vault = absolute.to_string_lossy().into_owned();
-    Screen {
-        title: "❔ Confirmación ❔".to_string(),
-        wizard: view.wizard.clone(),
-        installed: view.installed.clone(),
-        embedder: embedder_label(view.embedder).to_string(),
-        vault,
-        keys: KEYS_MENU,
-        notice: Some("⚠️ Realiza backup de tu vault en caso de corrupción de ficheros".to_string()),
-        decoration: Decoration::Angles,
-        body: format!(
-            "→ Resumen de cambios:\n\n{summary}\n\nFicheros y directorios que se tocarán:\n{files}\
-             \n❔ ¿Deseas {}?\n\n-> Si\n   No",
-            action.verb_phrase()
-        ),
+        if non_interactive {
+            write_farewell(action, stdout);
+            break outcome;
+        }
+        break outcome;
     }
 }
 
-/// H11/V-17: imprime la despedida siempre salvo `Exit` (H10) y termina sin
-/// esperar tecla.
+/// Dispatch de la orden ya confirmada. Los guardes de fase son propios de
+/// cada subcomando; aquí solo se entrega el argv resuelto.
+fn dispatch(
+    target: Target,
+    args: Vec<&str>,
+    stdout: &mut dyn std::io::Write,
+    stderr: &mut dyn std::io::Write,
+) -> u8 {
+    match target {
+        Target::Install => run_install(args, stdout, stderr),
+        Target::Update => run_update_cmd(args, stdout, stderr),
+        Target::ConfigEmbedder => run_config_embedder(args, stdout, stderr),
+        Target::Remove => run_uninstall_cmd(args, stdout, stderr),
+    }
+}
+
+/// H11/V-17: la despedida se imprime al cerrar, sin esperar tecla.
 fn write_farewell(action: MenuAction, stdout: &mut dyn std::io::Write) {
     if action == MenuAction::Exit {
         return;
@@ -201,9 +285,6 @@ enum Target {
     Remove,
 }
 
-/// The dispatch glue: a chosen button becomes the subcommand it runs plus the
-/// argv it re-sends (the vault already resolved, never asked twice). `None`
-/// for `Exit` — it dispatches nothing and touches nothing (H10).
 fn route<'a>(action: MenuAction, forward: &'a Forwarded<'_>) -> Option<(Target, Vec<&'a str>)> {
     match action {
         MenuAction::Exit => None,
@@ -214,8 +295,6 @@ fn route<'a>(action: MenuAction, forward: &'a Forwarded<'_>) -> Option<(Target, 
     }
 }
 
-/// The flags the menu forwards to the command it routes to: the vault it
-/// already resolved (never asked twice) plus what the user typed.
 struct Forwarded<'a> {
     vault: &'a str,
     non_interactive: bool,
@@ -225,7 +304,6 @@ struct Forwarded<'a> {
 }
 
 impl Forwarded<'_> {
-    /// `install`/`update` argv: vault + payload overrides.
     fn payload_args(&self) -> Vec<&str> {
         let mut args = self.base();
         for (flag, value) in [
@@ -241,8 +319,6 @@ impl Forwarded<'_> {
         args
     }
 
-    /// `config embedder`/`uninstall` argv: vault + the mandatory `--confirm`
-    /// the menu click already answered.
     fn confirm_args(&self) -> Vec<&str> {
         let mut args = self.base();
         args.push("--confirm");
@@ -320,14 +396,12 @@ mod tests {
 
     #[test]
     fn exit_dispatches_nothing() {
-        // H10: leaving touches nothing, so there is no argv to re-send.
         let forward = forwarded(false);
         assert_eq!(route(MenuAction::Exit, &forward), None);
     }
 
     #[test]
     fn the_non_interactive_flag_travels_with_every_dispatch() {
-        // The subcommand must never ask again what the menu already resolved.
         let forward = forwarded(true);
         let (routed, args) =
             route(MenuAction::Desinstall, &forward).expect("the menu click dispatches");
@@ -340,8 +414,6 @@ mod tests {
 
     #[test]
     fn every_action_but_exit_closes_with_the_farewell() {
-        // H11: whichever button was clicked — whatever its outcome — the
-        // wizard thanks the user before closing.
         for action in [
             MenuAction::Install,
             MenuAction::Update,
@@ -360,7 +432,6 @@ mod tests {
 
     #[test]
     fn exit_leaves_without_the_farewell() {
-        // H10: leaving touches nothing — not even a goodbye line.
         let mut out = Vec::new();
         write_farewell(MenuAction::Exit, &mut out);
         assert!(out.is_empty(), "Exit must write nothing, got: {out:?}");

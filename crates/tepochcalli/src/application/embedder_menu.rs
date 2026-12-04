@@ -1,6 +1,10 @@
 //! F6b: V-10 menu + test-embed gate + materialización verificada del snapshot
 //! + atomic config (T11, T6/D59).
 //!
+//! Umbral 501-700 justificado (CODE_STYLE): el buzón de preselección de
+//! V-14/V-11/V-12 y el cambio de device de V-08 viven aquí para que F6 y el
+//! swap consuman la MISMA respuesta sin duplicar prompts ni estado.
+//!
 //! Single-responsibility orchestrator over ports only (`Ui`, `HostProbe`,
 //! `CommandRunner`, `HttpClient`) plus `domain` — never `adapters/`. The menu
 //! rows are [`embedder_rows`] (V-10: modo de ejecución, sin catálogo de
@@ -291,6 +295,13 @@ pub fn preselect_model(vault: &Path, model: &str, revision: Option<&str>, host: 
 #[must_use]
 pub fn take_preselected() -> Option<Preselected> {
     PRESELECTED.with(RefCell::take)
+}
+
+/// `true` cuando el CLI ya pintó V-14/V-10 y dejó la respuesta en el buzón.
+/// Se consulta sin consumir: `run_phases` decide así si debe preguntar.
+#[must_use]
+pub fn has_preselected() -> bool {
+    PRESELECTED.with(|cell| cell.borrow().is_some())
 }
 
 /// `true` cuando el buzón trae un `--model` (sin consumirlo): un modelo

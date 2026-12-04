@@ -16,6 +16,9 @@ use tepochcalli::WizardError;
 const MENU_MARKER: &str = "== Tepochcalli ==";
 /// Texto del prompt V-05 y del panel de remove y de la despedida V-17.
 const CONFIRM_MARKER: &str = "¿Deseas ";
+/// V-14 (ficheros + hardware) y V-17 (`Salir`/`Ir al menú`).
+const MODE_MARKER: &str = "¿Como deseas correr el modelo embedder?";
+const SUMMARY_MARKER: &str = "¿Que deseas hacer?";
 const COMPLETE_MARKER: &str = "Desinstall completo";
 const FAREWELL_MARKER: &str = "Gracias por usar Tepochcalli";
 
@@ -268,11 +271,28 @@ fn e2e_install_tty_un_fallo_cierra_sin_esperar_una_tecla() {
         " --payload-url http://127.0.0.1:{port}/p.tar.gz --payload-sha256 {}",
         "0".repeat(64)
     );
-    let mut pty = PtySession::spawn(vault.path(), 80, &extra, &[MENU_MARKER, CONFIRM_MARKER]);
+    let mut pty = PtySession::spawn(
+        vault.path(),
+        80,
+        &extra,
+        &[
+            MENU_MARKER,
+            MODE_MARKER,
+            CONFIRM_MARKER,
+            SUMMARY_MARKER,
+            FAREWELL_MARKER,
+        ],
+    );
     pty.wait_marker(0);
-    pty.send(b"\r");
-    pty.wait_marker(1);
+    pty.send(b"\r"); // menú: Install.
+    pty.wait_marker(1); // V-14: ficheros + hardware, sin barra.
+    pty.send(b"\r"); // CPU en V-14.
+    pty.send(b"org/embed\r\r"); // V-11: ID de HF + «Aceptar».
+    pty.wait_marker(2); // V-05.
     pty.send(b"\r"); // Sí en V-05: fila 0 marcada desde el primer render.
+    pty.wait_marker(3); // V-17 ofrece Salir / Ir al menú.
+    pty.send(b"\r"); // Salir: no hay tecla de cierre después.
+    pty.wait_marker(4);
     let start = Instant::now();
     let (status, output) = pty.finish();
 
@@ -314,6 +334,7 @@ fn e2e_install_tty_la_despedida_cierra_sin_esperar_una_tecla() {
             MENU_MARKER,
             CONFIRM_MARKER,
             COMPLETE_MARKER,
+            SUMMARY_MARKER,
             FAREWELL_MARKER,
         ],
     );
@@ -321,8 +342,10 @@ fn e2e_install_tty_la_despedida_cierra_sin_esperar_una_tecla() {
     pty.send(b"\x1b[B\r"); // ↓ + Enter: segunda fila habilitada.
     pty.wait_marker(1);
     pty.send(b"\r"); // Sí en V-05: fila 0 marcada desde el primer render.
-    pty.wait_marker(2);
-    pty.wait_marker(3);
+    pty.wait_marker(2); // Remove completo.
+    pty.wait_marker(3); // V-17: selector Salir / Ir al menú.
+    pty.send(b"\r"); // Salir; después no se envía ninguna tecla.
+    pty.wait_marker(4);
     let start = Instant::now();
     let (status, output) = pty.finish();
 
@@ -338,11 +361,44 @@ fn e2e_install_tty_la_despedida_cierra_sin_esperar_una_tecla() {
         !output.contains("Pulsa cualquier tecla"),
         "V-17 no debe invitar a pulsar tecla: {output:?}"
     );
+    assert!(
+        output.contains("> Salir") && output.contains("Ir al menú"),
+        "V-17 ofrece las dos filas del grafo: {output:?}"
+    );
     assert_eq!(status, Some(0), "la despedida debe cerrar limpio");
     eprintln!(
         "V-17: terminó tras {:?} sin tecla de cierre",
         start.elapsed()
     );
+}
+
+/// RED V-05: Esc en la confirmación sale 41 sin rollback y sin tocar nada
+/// (ADR-019 §Enmienda 2026-12-02), aunque el vault ya estuviera instalado.
+#[test]
+fn e2e_install_tty_esc_en_v05_sale_41_sin_tocar_el_vault() {
+    let vault = tempfile::tempdir().expect("vault fixture");
+    let runtime = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(&runtime).expect("runtime fixture");
+    std::fs::write(
+        runtime.join("pyproject.toml"),
+        format!(
+            "[project]\nname = \"tepochcalli-flow\"\nversion = \"{}\"\n",
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .expect("fixture pyproject");
+    let before = snapshot(vault.path());
+
+    let mut pty = PtySession::spawn(vault.path(), 120, "", &[MENU_MARKER, CONFIRM_MARKER]);
+    pty.wait_marker(0);
+    pty.send(b"\x1b[B\r"); // ↓ + Enter: `Desinstall`.
+    pty.wait_marker(1); // V-05.
+    pty.send(b"\x1b"); // Esc: 41 sin rollback.
+    let (status, output) = pty.finish();
+
+    assert_eq!(status, Some(41), "Esc en V-05 aborta: {output}");
+    assert_eq!(snapshot(vault.path()), before, "sin rollback ni escrituras");
+    assert!(!output.contains(COMPLETE_MARKER), "no se despachó remove");
 }
 
 /// RED V-01: Esc en el menú debe salir con `MenuAction::Exit`, sin crear ni

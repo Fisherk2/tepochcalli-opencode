@@ -494,32 +494,27 @@ fn resume_con_f6_hecha_no_roba_la_respuesta_del_embedder() {
 }
 
 #[test]
-fn resume_con_f6_hecha_la_guarda_envuelve_la_preseleccion_y_el_take() {
+fn resume_con_f6_hecha_no_pregunta_ni_consumela_cola() {
     let src = install_phases_source();
     let f6_at = src
         .find("let f6_cached = flags.resume && is_phase_done(path.as_path(), Phase::F6);")
         .expect("f6_cached se calcula con resume y F6");
     let select_at = src
         .find("preselect_embedder(ui")
-        .expect("la selección sigue en install_phases");
+        .expect("el camino headless sigue en install_phases");
     let guarded = &src[f6_at..select_at];
-    let condition = guarded.lines().next().expect("línea de la guarda");
     assert!(
-        condition.contains("flags.resume") && condition.contains("Phase::F6"),
-        "la condición debe ser resume && F6: {condition}"
-    );
-    let guard_at = guarded
-        .find("if !f6_cached {")
-        .expect("la guarda niega f6_cached");
-    let take_at = guarded
-        .find("let _ = take_preselected();")
-        .expect("el buzón se vacía antes de preguntar");
-    assert!(
-        take_at < guard_at,
-        "el buzón se vacía antes de decidir si se pregunta: {take_at} vs {guard_at}"
+        guarded.contains("flags.resume") && guarded.contains("Phase::F6"),
+        "la condición debe ser resume && F6: {guarded}"
     );
     assert!(
-        guarded.contains("if !f6_cached {") && guarded.contains("take_preselected();"),
-        "guarda y vaciado del buzón deben envolver la preselección"
+        guarded.contains("if !f6_cached && !has_preselected() {"),
+        "con F6 hecha o respuesta ya dada no se pregunta bajo la barra: {guarded}"
+    );
+    assert!(
+        src.find("V-14/V-11/V-12")
+            .expect("comentario del orden new")
+            < src.find("preselect_embedder(ui").expect("headless"),
+        "las pantallas del menú van fuera de la barra"
     );
 }
