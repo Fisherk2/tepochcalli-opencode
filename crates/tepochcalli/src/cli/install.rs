@@ -17,6 +17,7 @@ use tepochcalli::adapters::{
     embedded_payload_dir, mirror_http_non_loopback, path_dirs, HeadlessUi, SysHostProbe, TtyUi,
     UreqHttpClient,
 };
+use tepochcalli::application::failure::log_milestone;
 use tepochcalli::application::{
     check_prereqs_on, compensate_phase6, embedder_menu::has_preselected,
     embedder_menu::preselect_choice, embedder_presence, embedder_rows, ensure_vault_dir,
@@ -128,13 +129,19 @@ fn prepare_install(
         return Err(WizardError::UserAborted.exit_code());
     }
     let ui = install_ui(non_interactive, skip_model);
+    // Log incremental desde el arranque: el panel de fallo reutiliza esta
+    // misma ruta, así el fichero lleva los hitos y no solo el diagnóstico.
+    let log = tepochcalli::application::failure::begin_run_log();
+    log_milestone(&format!("install start — log {}", log.display()));
     prereqs_gate(&*ui, stderr)?;
+    log_milestone("F1 prerequisites ok");
     // F2: vault directory (`--vault` wins; otherwise the process cwd).
     let raw = resolve_vault_for_install(&*ui, vault.as_deref())?;
     // One line naming the absolute target before the first write (F2 probe).
     let target =
         std::path::absolute(Path::new(&raw)).unwrap_or_else(|_| Path::new(&raw).to_path_buf());
     let _ = writeln!(stderr, "install: target: {}", target.display());
+    log_milestone(&format!("F2 target {}", target.display()));
     let payload_dir = payload.dir.as_deref();
     let url_override = payload.url.as_deref();
     offline_guard(&*ui, &raw, offline, resume, skip_model, payload_dir)?;

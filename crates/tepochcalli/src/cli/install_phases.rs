@@ -14,6 +14,7 @@ use tepochcalli::adapters::{
     embedded_payload_dir, mirror_http_non_loopback, LocalPayload, ReleasePayload, StdCommandRunner,
     SysHostProbe, UreqHttpClient,
 };
+use tepochcalli::application::failure::log_milestone;
 use tepochcalli::application::{
     compensate_phase3, compensate_phase7,
     embedder_menu::{has_preselected, preselect_embedder, preselect_model},
@@ -43,6 +44,7 @@ fn resume_skip(
             "resume: {} already done, skipping{note}",
             phase.name()
         );
+        log_milestone(&format!("resume: {} already done", phase.name()));
     }
     done
 }
@@ -69,6 +71,9 @@ pub(crate) struct RunFlags {
 /// The one failure exit of F3..F8: same panel, phase and vault path; the
 /// caller only decides the mapping (some phases are not offline-mapped).
 fn phase_failed(ui: &dyn Ui, path: &VaultPath, phase: Phase, err: WizardError) -> u8 {
+    // El log ya está abierto: el panel añade su bloque de diagnóstico y la
+    // línea de la fase deja el motivo y el tiempo acumulado antes de él.
+    log_milestone(&format!("phase {} failed", phase.name()));
     report_failure(
         ui,
         Some(phase),
@@ -136,6 +141,7 @@ fn run_phase_step<T>(
 /// `run_phase_step` porque su trabajo no corre bajo `run_cancellable`).
 fn milestone(ui: &dyn Ui, path: &VaultPath, phase: Phase, cancel: &CancelToken) -> Option<u8> {
     advance_active_stage();
+    log_milestone(&format!("milestone {} done", phase.name()));
     cancelled(ui, path, phase, cancel)
 }
 
@@ -399,6 +405,7 @@ fn run_phases_stages(
     }
     // V-5 contracción: en pipe una sola línea (count + muestra), en tty el detalle.
     announce_skipped(&mut *stderr, &skipped);
+    log_milestone(&format!("F3 payload: {} file(s) unchanged", skipped.len()));
     // F4: pinned `uv` into `.tepochcalli/bin/` (+ version proof).
     // Compensates itself on failure.
     let proc = StdCommandRunner;
@@ -418,6 +425,7 @@ fn run_phases_stages(
             Step::Done(version) => {
                 mark_phase_done(path.as_path(), Phase::F4);
                 let _ = writeln!(stderr, "{version} ready");
+                log_milestone(&format!("F4 {version} ready"));
             }
             Step::Cancelled(code) => return code,
             Step::Failed(err) => {
@@ -511,6 +519,11 @@ fn run_phases_stages(
         picked.provider,
         picked.model.as_deref().unwrap_or("(none)")
     );
+    log_milestone(&format!(
+        "F6 embedder: provider={} {}",
+        picked.provider,
+        picked.model.as_deref().unwrap_or("(none)")
+    ));
     // F7: the index metadata only. The harness builds the index on demand
     // (`index_refresh`): F7 no longer spawns a Python that would import
     // cocoindex + torch and load the model with zero files to index.
@@ -528,9 +541,18 @@ fn run_phases_stages(
                      (index_refresh) ({} ms)",
                     started.elapsed().as_millis()
                 );
+                log_milestone(&format!(
+                    "F7 index step skipped ({} ms)",
+                    started.elapsed().as_millis()
+                ));
             }
             Step::Cancelled(code) => return code,
             Step::Failed(err) => {
+                // El tiempo del paso también se mide cuando falla.
+                log_milestone(&format!(
+                    "F7 failed after {} ms",
+                    started.elapsed().as_millis()
+                ));
                 // L3-2: wiring del compensador antes del panel — el sidecar
                 // y su temp fuera; el índice queda sin metadatos huérfanos.
                 compensate_phase7(path.as_path());
@@ -550,6 +572,14 @@ fn run_phases_stages(
         match run_phase8(&proc, path.as_path(), Some(ui)) {
             Ok(f8) => {
                 mark_phase_done(path.as_path(), Phase::F8);
+                log_milestone(&format!(
+                    "F8 mcp: tepochcalli-rag {}",
+                    if f8.changed {
+                        "registered"
+                    } else {
+                        "up to date"
+                    }
+                ));
                 let _ = writeln!(
                     stderr,
                     "mcp: tepochcalli-rag {} (rag_status={})",

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use tepochcalli::application::failure::{
-    log_path_in, now_secs, secrets_from_vault, state_dir, write_failure_log,
+    current_run_log, log_path_in, now_secs, secrets_from_vault, state_dir, write_failure_log,
 };
 use tepochcalli::domain::failure::{
     append_phase_detail, failure_body, failure_body_usage, failure_title, redact,
@@ -24,7 +24,10 @@ impl ReportInputs {
     fn capture(vault: Option<&Path>) -> Self {
         Self {
             secrets: vault.map(secrets_from_vault).unwrap_or_default(),
-            log: log_path_in(&state_dir(), now_secs()),
+            // El log abierto al arrancar (install) manda: es el que ya lleva
+            // los hitos. Los comandos de mantenimiento no lo abren y estrenan
+            // uno con marca de tiempo.
+            log: current_run_log().unwrap_or_else(|| log_path_in(&state_dir(), now_secs())),
         }
     }
 

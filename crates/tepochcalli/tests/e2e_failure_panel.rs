@@ -328,9 +328,15 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
         stderr.contains("install-") && stderr.contains(".log"),
         "panel must carry the log path:\n{stderr}"
     );
+    // La línea `log:` nunca apunta dentro del vault. El avance del rollback sí
+    // nombra el runtime que está borrando: eso no es una ruta de log.
+    let log_line = stderr
+        .lines()
+        .find(|line| line.trim_start().starts_with("log: "))
+        .unwrap_or_default();
     assert!(
-        !stderr.contains(".tepochcalli"),
-        "log path must not point inside the vault:\n{stderr}"
+        !log_line.contains(vault.path().to_str().unwrap_or_default()),
+        "log path must not point inside the vault:\n{log_line}"
     );
     // The log file itself lands under the state base.
     let mut found = Vec::new();
@@ -340,6 +346,26 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
             .iter()
             .any(|name| name.starts_with("install-") && name.ends_with(".log")),
         "a timestamped log must exist under the state base: {found:?}"
+    );
+    // El log nace al arrancar: lleva los hitos MEDIDOS, no solo el panel.
+    let log = stderr
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("log: "))
+        .map(std::path::PathBuf::from)
+        .expect("el panel publica su ruta de log");
+    let logged = std::fs::read_to_string(&log).expect("log legible");
+    for expected in ["install start", "F1 prerequisites ok", "F2 target"] {
+        assert!(logged.contains(expected), "falta `{expected}`:\n{logged}");
+    }
+    assert!(
+        logged.contains("phase F4 failed"),
+        "el log nombra la fase que falló:\n{logged}"
+    );
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.starts_with('[') && line.contains("ms] ")),
+        "cada línea lleva timestamp y elapsed acumulado:\n{logged}"
     );
 }
 

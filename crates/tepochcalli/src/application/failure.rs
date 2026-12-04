@@ -4,6 +4,7 @@
 //! `%LOCALAPPDATA%/tepochcalli` on Windows) — never inside the vault. Reads
 //! the vault config only to scrub the path-4 key from failure output.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use super::embedder_menu::config_path;
@@ -120,6 +121,70 @@ pub fn write_failure_log(path: &Path, entry: &str) {
     }
 }
 
+thread_local! {
+    /// Log de la corrida abierto al arrancar: `(ruta, instante de apertura)`.
+    /// Es el MISMO fichero que el panel de fallo publica, así que los hitos
+    /// medidos sobreviven al fallo en vez de nacer con él.
+    static RUN_LOG: RefCell<Option<(PathBuf, std::time::Instant)>> = const { RefCell::new(None) };
+}
+
+/// Abre (una sola vez por corrida) el log bajo el state dir:
+/// `install-<pid>.log`.
+#[must_use]
+pub fn begin_run_log() -> PathBuf {
+    begin_run_log_in(&state_dir(), u64::from(std::process::id()))
+}
+
+/// Igual que [`begin_run_log`] con base e id explícitos (tests sin tocar el
+/// state dir real). Abrir dos veces devuelve la misma ruta y no trunca.
+pub fn begin_run_log_in(base: &Path, id: u64) -> PathBuf {
+    RUN_LOG.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if let Some((path, _)) = slot.as_ref() {
+            return path.clone();
+        }
+        let path = log_path_in(base, id);
+        if let Some(parent) = path.parent() {
+            let _ = ensure_private_dir(parent);
+        }
+        // El fichero existe desde el arranque: el panel no anuncia un log que
+        // todavía no se escribió.
+        let _ = std::fs::File::create(&path);
+        *slot = Some((path.clone(), std::time::Instant::now()));
+        path
+    })
+}
+
+/// `[{unix-secs} +{elapsed}ms] {line}` en el log de la corrida. Sin log
+/// abierto es un no-op (comandos distintos de `install` no lo abren).
+pub fn log_milestone(line: &str) {
+    RUN_LOG.with(|cell| {
+        if let Some((path, started)) = cell.borrow().as_ref() {
+            write_failure_log(
+                path,
+                &format!(
+                    "[{} +{}ms] {line}",
+                    now_secs(),
+                    started.elapsed().as_millis()
+                ),
+            );
+        }
+    });
+}
+
+/// Ruta del log de esta corrida; el panel de fallo publica exactamente esta.
+#[must_use]
+pub fn current_run_log() -> Option<PathBuf> {
+    RUN_LOG.with(|cell| cell.borrow().as_ref().map(|(path, _)| path.clone()))
+}
+
+/// Cierra el log de la corrida (solo tests: producción vive hasta el exit).
+pub fn end_run_log() {
+    RUN_LOG.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
 /// Secrets to scrub: the path-4 `api_key` when the vault config holds one.
 /// Best-effort: a missing/unreadable config yields no secrets.
 #[must_use]
@@ -156,6 +221,39 @@ mod tests {
             Some("sk-\"a\\b"),
             "leer la clave debe devolver el valor original"
         );
+    }
+
+    /// El log nace al arrancar y acumula una línea por hito con su
+    /// timestamp y el tiempo transcurrido desde la apertura.
+    #[test]
+    fn the_run_log_records_each_milestone_with_timestamp_and_elapsed() {
+        end_run_log();
+        let dir = tempfile::tempdir().expect("base del state dir");
+        let path = begin_run_log_in(dir.path(), 42);
+        assert_eq!(current_run_log().as_deref(), Some(path.as_path()));
+        log_milestone("F3 payload");
+        log_milestone("F7 index step skipped (0 ms)");
+        // Abrir de nuevo no trunca ni cambia de fichero.
+        assert_eq!(begin_run_log_in(dir.path(), 42), path);
+        end_run_log();
+        assert_eq!(current_run_log(), None, "cerrado tras end_run_log");
+
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        assert_eq!(name, "install-42.log");
+        let body = std::fs::read_to_string(&path).expect("log escrito");
+        let lines: Vec<&str> = body.lines().collect();
+        assert_eq!(lines.len(), 2, "una línea por hito: {body}");
+        for (line, expected) in lines
+            .iter()
+            .zip(["F3 payload", "F7 index step skipped (0 ms)"])
+        {
+            assert!(line.starts_with('['), "timestamp: {line}");
+            assert!(line.contains(" +"), "elapsed acumulado: {line}");
+            assert!(line.contains("ms] "), "milisegundos: {line}");
+            assert!(line.ends_with(expected), "{line}");
+        }
+        // Sin log abierto, escribir un hito es un no-op.
+        log_milestone("sin log");
     }
 
     #[test]
