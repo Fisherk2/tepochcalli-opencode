@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.8] - 2026-12-04
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **Grafo del wizard como dato puro**: las 6 rutas del flujo (Install, Change Embedder ×3, Update,
+  Remove) se pintan desde una única fuente y el menú las recorre antes de despachar; V-07…V-17
+  comparten cabecera, separador, ayuda, `📂` y pie con el resto de pantallas.
+- **Selector `->` visible en V-01/V-05** y en cada pantalla; V-05 muestra `Si`/`No` de forma
+  explícita y V-18 nombra los ficheros restaurados.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Pantallas limpias (orden del dueño 2026-12-04)**: cada transición V-* borra la anterior con
+  `\x1b[H\x1b[2J\x1b[3J` sobre la misma terminal, sin alternate-screen; no-op en pipe o con
+  `NO_COLOR`. Deroga «scroll natural / sin Clear; la salida anterior queda visible»
+  ([ADR-019](docs/adr/adr-019-asistente-cli-consola.md) §Enmienda 2026-12-04, Accepted).
+- **V-14 detrás de la confirmación**: las respuestas de V-11/V-12 viajan al buzón en memoria antes
+  de V-05, así que la pantalla de ficheros/hardware ya no se pinta bajo la barra; V-18 entra con el
+  bloque común y, tras un 41, vuelve al menú según el estado restaurado.
+- **Limitaciones declaradas** (sin TD nuevo): las entradas directas a `install`/`update`/
+  `remove`/`config embedder` siguen con `stage_header` simple y no pintan el bloque común; V-09
+  reutiliza el swap con `provider=none` + GC; el retorno a menú tras V-18 por un 41 está cubierto
+  por rama de código, no por PTY.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- Corrección de UI entregada en 6 commits (`df0a502`, `3da5616`, `c5833a8`, `6ece9eb`, `81a522c`,
+  `198a3f8`) sobre la rueda `0.1.0-beta.7` que probó el dueño: pantallas acumuladas como un log,
+  selector invisible, V-14 antes de la confirmación y V-18 sin bloque común ni retorno al menú.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Docs
+
+- [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) enmendada in place con
+  `## Enmienda 2026-12-04 (Accepted)` (texto Accepted original intacto); `docs/BACKLOG.md` §8,
+  `docs/WORKFLOW.md`, `docs/backlog/wizard-cli-flujo-consola.md`, `decisiones.md`, `APPFLOW.md`,
+  `ARCHITECTURE.md` y `spec-installer-wizard.md` alineados. La instantánea del dueño sigue
+  byte-idéntica: es guía visual, no inventario literal — se conserva `Configurar después (sin
+  índice, RAG degraded)` en V-10/V-14 aunque el pegado muestre solo 4 filas.
+- Bump one-version `0.1.0-beta.7` → `0.1.0-beta.8` en los 11 ficheros canónicos (`0.1.0b8` en
+  `uv.lock`) y en el default de `pypi-publish-beta` del Justfile. **Solo local**: sin tag,
+  Release ni PyPI; la rueda `0.1.0b7` publicada no se retira.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Security
+
+- Sin credenciales nuevas ni cambios de permisos: la limpieza emite ANSI solo en TTY con color y
+  es no-op en pipe/`NO_COLOR`, así que la salida redirigida sigue siendo texto plano y parseable.
+
 ## [0.1.0-beta.7] - 2026-12-03
 
 <!-- markdownlint-disable-next-line MD024 -->
