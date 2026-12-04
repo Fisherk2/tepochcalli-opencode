@@ -509,6 +509,15 @@ fn reindex_failure_panel_names_reindex_and_never_leaks_api_key() {
         stderr.contains("reindex"),
         "el panel debe nombrar `reindex`:\n{stderr}"
     );
+    // El status REAL del hijo reemplaza al Display genérico de la fase.
+    assert!(
+        stderr.contains("status: exit 1"),
+        "el panel debe publicar el status del subproceso:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("install phase failed (compensated)"),
+        "el panel no afirma una compensación que no midió:\n{stderr}"
+    );
     assert!(
         !stderr.contains(INSTALL_RETRY),
         "un fallo de reindex no puede ofrecer el reintento de install:\n{stderr}"

@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use crate::domain::error::stash_timeout_stderr;
+use crate::domain::error::{stash_phase_detail, stash_timeout_stderr, status_label};
 use crate::domain::{CancelToken, WizardError};
 use crate::ports::{CommandOutput, CommandRunner};
 
@@ -96,6 +96,9 @@ pub(super) fn run_flow_cli(
         return Err(WizardError::Timeout);
     }
     if out.status != 0 {
+        // El status real y la cola del stderr viajan al panel (T15): sin
+        // ellos, un traceback de Python o un OOM se veían como un 42 mudo.
+        stash_phase_detail(status_label(out.status), &out.stderr);
         return Err(WizardError::PhaseFailed);
     }
     Ok(out)
@@ -305,10 +308,11 @@ mod tests {
             Err(err) => panic!("tempdir: {err}"),
         };
         fake_venv(vault.path());
+        let _ = crate::domain::error::take_phase_detail();
         let proc = proc_with(VecDeque::from(vec![Ok(CommandOutput {
             status: 3,
             stdout: String::new(),
-            stderr: String::new(),
+            stderr: "ModuleNotFoundError: torch".to_string(),
         })]));
         assert_eq!(
             run_flow_cli(
@@ -321,6 +325,13 @@ mod tests {
                 PROBE_TIMEOUT,
             ),
             Err(WizardError::PhaseFailed)
+        );
+        // El status real y la cola del stderr sobreviven al enum `Copy`.
+        let detail = crate::domain::error::take_phase_detail().expect("detalle del hijo");
+        assert_eq!(detail.status, "exit 3");
+        assert!(
+            detail.tail.contains("ModuleNotFoundError: torch"),
+            "el panel recibe la causa real: {detail:?}"
         );
         let calls = proc.calls.borrow();
         assert_eq!(calls.len(), 1, "una sola llamada");
@@ -337,6 +348,37 @@ mod tests {
             env.iter().all(|(k, _)| k != "HF_TOKEN"),
             "sin token: {env:?}"
         );
+    }
+
+    /// OOM (`SIGKILL`, `status.code() == None` → `-1` en el puerto): el panel
+    /// debe decir señal, nunca un exit code inventado.
+    #[test]
+    fn a_signal_death_is_labelled_as_a_signal_not_an_exit_code() {
+        let vault = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("tempdir: {err}"),
+        };
+        fake_venv(vault.path());
+        let proc = proc_with(VecDeque::from(vec![Ok(CommandOutput {
+            status: -1,
+            stdout: String::new(),
+            stderr: "Killed".to_string(),
+        })]));
+        assert_eq!(
+            run_flow_cli(
+                &proc,
+                vault.path(),
+                &["-m", "tepochcalli_flow", "refresh"],
+                &[],
+                None,
+                None,
+                REFRESH_TIMEOUT,
+            ),
+            Err(WizardError::PhaseFailed)
+        );
+        let detail = crate::domain::error::take_phase_detail().expect("detalle del hijo");
+        assert_eq!(detail.status, "killed by a signal (no exit code)");
+        assert!(detail.tail.contains("Killed"), "{detail:?}");
     }
 
     /// Restaura la variable al soltar: `set_var` muta el proceso de test entero.

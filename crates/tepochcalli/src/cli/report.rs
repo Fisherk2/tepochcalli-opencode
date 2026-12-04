@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use tepochcalli::application::failure::{
     log_path_in, now_secs, secrets_from_vault, state_dir, write_failure_log,
 };
-use tepochcalli::domain::failure::{failure_body, failure_body_usage, failure_title, redact};
+use tepochcalli::domain::failure::{
+    append_phase_detail, failure_body, failure_body_usage, failure_title, redact,
+};
 use tepochcalli::domain::{Phase, WizardError};
 use tepochcalli::ports::Ui;
 
@@ -45,6 +47,7 @@ pub(crate) fn report_maintenance_failure(
     let inputs = ReportInputs::capture(vault);
     let title = format!("{command} failed");
     let mut body = format!("cause: {context}: {err}\n");
+    append_phase_detail(&mut body);
     if let Some(code) = err.e_star() {
         body.push_str(&format!("code: {code}\n"));
     }

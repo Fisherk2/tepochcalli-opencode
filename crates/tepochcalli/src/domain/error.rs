@@ -13,6 +13,10 @@ thread_local! {
     /// puede portar un `String`: el adaptador lo deja aquí y `install` lo
     /// lee para el panel, igual que `GateCause` para el veredicto JSON.
     static LAST_TIMEOUT_STDERR: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Veredicto crudo del último subproceso que falló: el status real y la
+    /// cola de su stderr (un traceback de Python, un OOM sin código de
+    /// salida). Mismo motivo que arriba: `WizardError` es `Copy`.
+    static LAST_PHASE_DETAIL: RefCell<Option<PhaseDetail>> = const { RefCell::new(None) };
 }
 
 /// Guarda el stderr leído del subprocesso antes de matarlo por timeout.
@@ -26,6 +30,59 @@ pub fn stash_timeout_stderr(stderr: String) {
 #[must_use]
 pub fn take_timeout_stderr() -> Option<String> {
     LAST_TIMEOUT_STDERR.with(|cell| cell.borrow_mut().take())
+}
+
+/// Cola del subproceso que falló: 20 líneas y 4 KB como máximo, siempre el
+/// final (donde vive el traceback, no el banner de import).
+pub const DETAIL_TAIL_LINES: usize = 20;
+pub const DETAIL_TAIL_CHARS: usize = 4096;
+
+/// Veredicto crudo que el panel no puede reconstruir desde `WizardError`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhaseDetail {
+    /// `exit <code>` o `killed by a signal (no exit code)`.
+    pub status: String,
+    /// Últimas líneas del stderr del hijo (o un snippet del stdout ilegible).
+    pub tail: String,
+}
+
+/// `CommandOutput::status` → etiqueta legible. Los dos adaptadores entregan
+/// `-1` cuando el hijo murió sin código de salida (OOM/`SIGKILL`).
+#[must_use]
+pub fn status_label(status: i32) -> String {
+    if status < 0 {
+        "killed by a signal (no exit code)".to_string()
+    } else {
+        format!("exit {status}")
+    }
+}
+
+/// Guarda el status y la cola de `text` para el panel de fallo.
+pub fn stash_phase_detail(status: String, text: &str) {
+    LAST_PHASE_DETAIL.with(|cell| {
+        *cell.borrow_mut() = Some(PhaseDetail {
+            status,
+            tail: bounded_tail(text),
+        });
+    });
+}
+
+/// Toma y vacía el detalle del último subproceso fallido de esta hebra.
+#[must_use]
+pub fn take_phase_detail() -> Option<PhaseDetail> {
+    LAST_PHASE_DETAIL.with(|cell| cell.borrow_mut().take())
+}
+
+/// Últimas [`DETAIL_TAIL_LINES`] líneas, recortadas a [`DETAIL_TAIL_CHARS`].
+fn bounded_tail(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(DETAIL_TAIL_LINES);
+    let joined = lines[start..].join("\n");
+    let count = joined.chars().count();
+    if count <= DETAIL_TAIL_CHARS {
+        return joined;
+    }
+    joined.chars().skip(count - DETAIL_TAIL_CHARS).collect()
 }
 
 /// Every way the wizard can fail, with its exit code and `E_*` mapping.
@@ -72,8 +129,9 @@ pub enum WizardError {
     /// portador `take_timeout_stderr`, no en este enum `Copy`.
     #[error("gate timeout tras 900 s")]
     Timeout,
-    /// A phase failed after its compensation ran (user data intact).
-    #[error("install phase failed (compensated)")]
+    /// A phase failed; whether its compensation ran is measured by the caller
+    /// (`RollbackReport`), never claimed here.
+    #[error("install phase failed")]
     PhaseFailed,
     /// Bug in the wizard itself (unreachable states, stub paths in T3).
     #[error("internal wizard error")]

@@ -12,6 +12,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 
+use crate::domain::error::stash_phase_detail;
 use crate::domain::{CancelToken, WizardError};
 use crate::ports::{CommandOutput, CommandRunner};
 
@@ -245,6 +246,8 @@ fn verdict(body: &str, err: WizardError, code_key: &str) -> Result<(), WizardErr
         }
         None => {
             stash_gate_cause(None);
+            // stdout ilegible: el snippet es la única pista de qué dijo el flow.
+            stash_phase_detail("exit 0 (unparseable output)".to_string(), body);
             Err(WizardError::PhaseFailed)
         }
     }
@@ -313,6 +316,10 @@ pub(super) fn parse_refresh(body: &str) -> Result<Refreshed, WizardError> {
             skipped,
             elapsed_ms,
         }),
-        _ => Err(WizardError::PhaseFailed),
+        _ => {
+            // Un JSON refresh incompleto tampoco puede morir mudo (reindex/swap).
+            stash_phase_detail("exit 0 (unparseable output)".to_string(), body);
+            Err(WizardError::PhaseFailed)
+        }
     }
 }

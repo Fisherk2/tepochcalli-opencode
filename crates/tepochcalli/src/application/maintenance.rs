@@ -490,7 +490,12 @@ mod tests {
             parse_refresh("{\"ok\":false,\"code\":\"E_MODEL_INVALID\"}"),
             Err(WizardError::ModelInvalid)
         );
+        let _ = crate::domain::error::take_phase_detail();
         assert_eq!(parse_refresh("garabato"), Err(WizardError::PhaseFailed));
+        // El stdout ilegible no muere mudo: su snippet llega al panel.
+        let detail = crate::domain::error::take_phase_detail()
+            .expect("el snippet del stdout se guarda para el panel");
+        assert!(detail.tail.contains("garabato"), "{detail:?}");
         assert_eq!(
             parse_refresh("{\"ok\":true,\"scanned\":1}"),
             Err(WizardError::PhaseFailed),

@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use super::error::WizardError;
+use super::error::{take_phase_detail, WizardError};
 use super::phase::Phase;
 
 /// Retry command every failure panel carries (graded contract — keep exact).
@@ -79,6 +79,7 @@ pub fn failure_body(
     body.push_str(": ");
     body.push_str(&err.to_string());
     body.push('\n');
+    append_phase_detail(&mut body);
     if let Some(code) = err.e_star() {
         body.push_str("code: ");
         body.push_str(code);
@@ -141,6 +142,26 @@ fn push_phase(out: &mut String, phase: Option<Phase>) {
     }
 }
 
+/// `status:` + `detail:` con el veredicto REAL del subproceso que falló
+/// (una sola lectura del portador). Sin portador no se inventa ninguna línea:
+/// el panel solo publica lo que el hijo o el parser dejaron.
+pub fn append_phase_detail(out: &mut String) {
+    let Some(detail) = take_phase_detail() else {
+        return;
+    };
+    out.push_str("status: ");
+    out.push_str(&detail.status);
+    out.push('\n');
+    if detail.tail.is_empty() {
+        return;
+    }
+    for (index, line) in detail.tail.lines().enumerate() {
+        out.push_str(if index == 0 { "detail: " } else { "  " });
+        out.push_str(line);
+        out.push('\n');
+    }
+}
+
 /// `log:` line — the panel always names the file it wrote.
 fn push_log(out: &mut String, log_path: &Path) {
     out.push_str("log: ");
@@ -155,6 +176,7 @@ mod tests {
     //! pinned here rather than through the CLI.
 
     use super::{failure_body, failure_body_usage, failure_title, redact, RETRY_COMMAND};
+    use crate::domain::error::{stash_phase_detail, status_label, take_phase_detail};
     use crate::domain::{Phase, WizardError};
     use std::path::Path;
 
@@ -454,5 +476,85 @@ mod tests {
         );
         assert!(!body.contains(SECRET), "secret leaked: {body}");
         assert!(body.contains("[redacted]"), "{body}");
+    }
+
+    /// El portador de fase: el panel publica el status crudo y la cola real
+    /// del stderr (traceback incluido) y lo hace UNA sola vez.
+    #[test]
+    fn body_publishes_the_real_status_and_the_stderr_tail_once() {
+        let _ = take_phase_detail();
+        stash_phase_detail(
+            status_label(1),
+            "Traceback (most recent call last):\n  File \"app.py\", line 342\nRuntimeError: boom",
+        );
+        let body = failure_body(
+            "install: phase F7 failed",
+            Some(Phase::F7),
+            WizardError::PhaseFailed,
+            Path::new("/tmp/state/install-2.log"),
+            &[],
+        );
+        assert!(body.contains("status: exit 1"), "{body}");
+        assert!(
+            body.contains("detail: Traceback (most recent call last):"),
+            "{body}"
+        );
+        assert!(
+            body.contains("  File \"app.py\", line 342"),
+            "las líneas siguientes se indentan: {body}"
+        );
+        assert!(body.contains("RuntimeError: boom"), "{body}");
+
+        // Una sola lectura del portador: el panel siguiente no lo repite.
+        let second = failure_body(
+            "install: phase F7 failed",
+            Some(Phase::F7),
+            WizardError::PhaseFailed,
+            Path::new("/tmp/state/install-2.log"),
+            &[],
+        );
+        assert!(!second.contains("detail:"), "{second}");
+        assert!(!second.contains("status:"), "{second}");
+    }
+
+    /// Sin portador no se inventa ninguna línea: el panel solo publica lo que
+    /// el hijo o el parser dejaron.
+    #[test]
+    fn body_without_a_carrier_invents_no_status_line() {
+        let _ = take_phase_detail();
+        let body = failure_body(
+            "install: phase F4 failed",
+            Some(Phase::F4),
+            WizardError::NetDownload,
+            Path::new("/tmp/state/install-3.log"),
+            &[],
+        );
+        assert!(!body.contains("status:"), "{body}");
+        assert!(!body.contains("detail:"), "{body}");
+    }
+
+    /// El detalle se redacta como el resto del cuerpo: un token HF dentro del
+    /// stderr del hijo no puede llegar al panel ni al log.
+    #[test]
+    fn the_stderr_tail_is_redacted_too() {
+        let token = "hf_aBcDeF1234567890XyZ";
+        let _ = take_phase_detail();
+        stash_phase_detail(status_label(1), &format!("ValueError: bad token {token}"));
+        let body = failure_body(
+            "install: phase F6 failed",
+            Some(Phase::F6),
+            WizardError::PhaseFailed,
+            Path::new("/tmp/state/install-4.log"),
+            &[],
+        );
+        assert!(!body.contains(token), "token filtrado: {body}");
+        assert!(body.contains("ValueError: bad token"), "{body}");
+    }
+
+    #[test]
+    fn the_status_label_separates_an_exit_code_from_a_signal() {
+        assert_eq!(status_label(1), "exit 1");
+        assert_eq!(status_label(0), "exit 0");
+        assert_eq!(status_label(-1), "killed by a signal (no exit code)");
     }
 }
