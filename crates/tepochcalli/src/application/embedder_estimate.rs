@@ -29,7 +29,7 @@ const RESIDENT_OVERHEAD: f64 = 1.3;
 pub(super) const BYTES_PER_MB: f64 = 1_000_000.0;
 
 /// Bytes → MB enteros (truncado). Una sola fórmula para todos los paneles:
-/// F6, id libre y swap muestran la MISMA cifra para el mismo RSS medido.
+/// I2/I3, id libre y swap muestran la MISMA cifra para el mismo RSS medido.
 pub(super) fn measured_mb(bytes: u64) -> u64 {
     (bytes as f64 / BYTES_PER_MB) as u64
 }
@@ -104,7 +104,7 @@ fn is_heavy_format(path: &str) -> bool {
 pub(super) struct HfEstimate {
     pub(super) gated: bool,
     pub(super) embedding_tag: Option<bool>,
-    /// SHA de la revisión que sirve HF para este repo: el pin que F6 pasa al
+    /// SHA de la revisión que sirve HF para este repo: el pin que I2 pasa al
     /// gate y escribe en `[embedding].revision` (D59).
     pub(super) sha: Option<String>,
     ram_mb: Option<u64>,
@@ -384,7 +384,7 @@ pub(super) struct FreeId {
     pub(super) estimate: HfEstimate,
 }
 
-/// Única implementación de la política del id libre, compartida por F6 y el
+/// Única implementación de la política del id libre, compartida por I2 y el
 /// swap: plausible → estimación HF → pin SHA-40 → rechazo no-embeddings →
 /// panel `gated`/token. El dispositivo llega decidido (V-10: no se vuelve a
 /// preguntar). Un `ModelInvalid` vuelve sin tocar disco; el caller decide si

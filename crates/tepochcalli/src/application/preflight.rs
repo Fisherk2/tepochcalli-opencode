@@ -2,7 +2,7 @@
 //! su primer write. Decisión pura: el sondeo lo hace el adapter `HttpClient`.
 
 /// Endpoint del preflight de red de `install`/`update`. `None` = payload
-/// local (el embebido en la rueda por defecto, o `--payload`): F3 no toca la
+/// local (el embebido en la rueda por defecto, o `--payload`): I1 no toca la
 /// red en esa rama. Solo el override `--payload-url` se sondea.
 #[must_use]
 pub fn payload_endpoint(payload_dir: Option<&str>, payload_url: Option<&str>) -> Option<String> {

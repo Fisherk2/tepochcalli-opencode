@@ -197,11 +197,11 @@ fn application_has_no_infra_imports() {
         "use crate::adapters::ui_ratatui",
         "use crate::adapters::ui_selection",
     ];
-    // Composition root: `installer.rs` (bootstrap de `uv`) y `prereqs.rs`
-    // (`find_tool_in`) son los dos puntos donde la aplicación construye infra
-    // a mano — decisión ya documentada. Cualquier otro fichero que nombre
+    // Composition root: `installer.rs` + `installer_venv.rs` (bootstrap de `uv`) y
+    // `prereqs.rs` (`find_tool_in`) son los puntos donde la aplicación construye
+    // infra a mano — decisión ya documentada. Cualquier otro fichero que nombre
     // `crate::adapters` rompe la frontera.
-    const COMPOSITION_ROOT: &[&str] = &["installer.rs", "prereqs.rs"];
+    const COMPOSITION_ROOT: &[&str] = &["installer.rs", "installer_venv.rs", "prereqs.rs"];
     let mut violations = Vec::new();
     for file in &files {
         if COMPOSITION_ROOT.iter().any(|name| file_name(file) == *name) {

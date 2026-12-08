@@ -1,10 +1,11 @@
 //! `tepochcalli` entrypoint: hand-rolled argv dispatch (no clap until T6).
 //!
 //! With no subcommand it opens the H5 menu (`run_home_cmd`), which routes
-//! each button to the use-case below. `install` runs F1→F2 for real (T7) +
-//! F3 payload merge (T8) + F4 `uv` bootstrap and F5 venv/`sync` (T9) + F6
-//! embedder menu (T11) + F7 index metadata (the harness builds the index on
-//! demand, `index_refresh`) + F8 `mcp.servers` merge and a structural
+//! each button to the use-case below. `install` runs the preamble (prereqs +
+//! vault dir) for real + I1 payload union and `mcp.servers` merge (MODEL_DIR
+//! first) + I2 model download via the HF CLI + I3 `tepochcalli.toml` +
+//! I4 dependency gate (V-19), `uv` bootstrap and venv + I5 deps, `test-embed`
+//! gate, `index-meta.json` with `revision` and structural verification.
 //! verification with no Python; `config embedder` runs the D8.4 atomic swap
 //! (T16); `reindex --confirm` rebuilds the index (T17), `update` stages and
 //! publishes the payload scopes with `rename` (ADR-022) and `remove` renames

@@ -231,8 +231,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("base del state dir");
         let path = begin_run_log_in(dir.path(), 42);
         assert_eq!(current_run_log().as_deref(), Some(path.as_path()));
-        log_milestone("F3 payload");
-        log_milestone("F7 index step skipped (0 ms)");
+        log_milestone("I1 workspace files");
+        log_milestone("I5 deps + index-meta");
         // Abrir de nuevo no trunca ni cambia de fichero.
         assert_eq!(begin_run_log_in(dir.path(), 42), path);
         end_run_log();
@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(lines.len(), 2, "una línea por hito: {body}");
         for (line, expected) in lines
             .iter()
-            .zip(["F3 payload", "F7 index step skipped (0 ms)"])
+            .zip(["I1 workspace files", "I5 deps + index-meta"])
         {
             assert!(line.starts_with('['), "timestamp: {line}");
             assert!(line.contains(" +"), "elapsed acumulado: {line}");

@@ -10,7 +10,7 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 > complejidad (L → M → S); se considera pendiente toda deuda marcada «Acotada» o parcialmente
 > pagada. **Actualizado 2026-12-07:** altas TD-83–85 (ola «etapas por operación»,
 > [ADR-023](adr/adr-023-instalacion-por-etapas.md)/[ADR-024](adr/adr-024-update-backup-merge.md)
-> Accepted 2026-12-07) ⇒ **56 pendientes**; el recuento del 2026-12-03 queda como histórico.
+> Accepted 2026-12-07) ⇒ **56 pendientes**; el recuento del 2026-12-03 queda como histórico. **Actualizado 2026-12-08:** cierres TD-82/TD-83 + parte-S3 de TD-85 (TD-85 sigue pendiente por `embedder_gc.rs`/S5) ⇒ **54 pendientes**, 30 completadas.
 
 ## Deuda técnica completada
 
@@ -49,6 +49,9 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-74 | La afirmación «caché HF reanudable» es falsa en `huggingface_hub` 1.33.0 | 2026-12-03 (`ffd2fb7`): CERRADA; `model_store.py:16` y `embedder_gate.rs:303` niegan la reanudación entre procesos |
 | TD-81 | `EmbedderChoice::PresetDefault` nombraba «default» lo que era la primera fila del catálogo, contra ADR-020 | 2026-12-03 (`88a1e74`): CERRADA sin rename; el catálogo y la variante se retiran y V-10 pasa a elegir modo de ejecución (Enmienda 2026-12-03 de ADR-020) |
 | TD-84 | Payload MODEL_DIR canónico (ADR-023 §4.3, ADR-024 §4.1): plural en ambos `opencode.json`, deny `edit` sobre staging (global 324) y 2 líneas P5 en el template `.gitignore` | 2026-12-08 (S1 Phase 6.13): CERRADA; `config.py` (`MODEL_DIR_ENV` + `resolve_models_dir` + `ModelDirError`), `diagnostics.py` (`KNOWN_ENV` + `model_dir_problems`), `rag_status` relativo con `ValueError`→`VALIDATION_ERROR`; `payload_permissions` 143 + `model_dir` 17 + `opencode_payload_registration` 2 en verde, `quality` y `md-lint` 0 issues |
+| TD-82 | `specs/spec-installer-wizard.md` en 589 líneas supera el umbral de 500 de `docs/CODE_STYLE.md` | 2026-12-08 (S3 Phase 6.13): CERRADA de paso (vía TD-83); split a `specs/spec-installer-wizard.md` 365 + `specs/spec-installer-historial.md` 375 (ambas <500), histórico 2026-11-13…2026-12-04 (b10) intacto; `just md-lint` + `just mermaid-check` verdes |
+| TD-83 | División de `specs/spec-installer-wizard.md` por la Enmienda 2026-12-07 (etapas I/U/C/D/R, V-19, log D-018, `MODEL_DIR`) | 2026-12-08 (S3 Phase 6.13): CERRADA; contrato vigente (etapas + Enmienda S3 Install I1–I5) 365 líneas e histórico 375, enlaces re-indexados (`SPEC.md`, `WORKFLOW.md` S3); `just md-lint` + `just mermaid-check` verdes |
+| TD-85-parte-S3 | Renombrado a etapas: enum F1–F8 → `Stage` (I/U/C/D/R) + `.install-state` legacy b10 mapeado | 2026-12-08 (S3 Phase 6.13): CERRADA la parte-S3; 323 tests a `Stage`, `just rust-ci` (64 targets) verde; `embedder_gc.rs` (auto-GC retirado por D-019/ADR-023 §4.5) **muere en S5, no aquí** — TD-85 sigue pendiente por esa resta |
 
 ## Deuda técnica pendiente
 
@@ -129,7 +132,7 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-80 | Flake en los dos tests `#[cfg(test)]` de `TEPOCHCALLI_PAYLOAD_DIR`: comparten la env var y `EnvGuard` restaura el valor del vecino, así que uno puede observar el `remove_var` del otro (~1 de 40 corridas) | S | Serializar ambos tests con un `Mutex` de módulo |
 | TD-82 | `specs/spec-installer-wizard.md` en 589 líneas supera el umbral de 500 de `docs/CODE_STYLE.md` (ya venía de 563; la enmienda 2026-12-04 (b10) sumó F7/F8 y siete comportamientos) | S | Dividir el histórico de enmiendas a `specs/spec-installer-wizard-enmiendas.md` y dejar el contrato vigente bajo 500 |
 | TD-83 | `specs/spec-installer-wizard.md` superará de nuevo el umbral con la Enmienda 2026-12-07 (etapas I/U/C/D/R, puerta V-19, log por niveles D-018, `MODEL_DIR`): 589 líneas + la ola (la exigencia de división ya estaba en TD-82) | M | División fijada en `docs/backlog/wizard-etapas-instalacion.md` §8: contrato nuevo a `specs/spec-installer-etapas.md` o histórico a `specs/spec-installer-historial.md`, re-indexando enlaces (específica y cierra TD-82 de paso) |
-| TD-85 | Renombrado de código a etapas: `crates/tepochcalli/src/domain/phase.rs` conserva la enum F1–F8 que el contrato vivo ya no nombra (D-014); `.install-state` (formato b10) queda con ids de fase legacy; `application/embedder_gc.rs` implementa el auto-GC retirado por D-019/ADR-023 §4.5 y debe desaparecer | M | Renombrar `phase.rs` a etapas por operación (I/U/C/D/R), mapear el `.install-state` legacy (corridas b10 ⇒ nueva nomenclatura sin abortar re-entrada) y retirar `embedder_gc.rs` con sus tests; verificación: grep de `F1..F8` vacío en `src/` salvo histórico comentado |
+| TD-85 | Renombrado de código a etapas: `crates/tepochcalli/src/domain/phase.rs` conserva la enum F1–F8 que el contrato vivo ya no nombra (D-014); `.install-state` (formato b10) queda con ids de fase legacy; `application/embedder_gc.rs` implementa el auto-GC retirado por D-019/ADR-023 §4.5 y debe desaparecer | M | Renombrar `phase.rs` a etapas por operación (I/U/C/D/R) — **parte-S3 cerrada 2026-12-08** (enum→`Stage`, legacy b10 mapeado); resta S5: retirar `embedder_gc.rs` con sus tests; verificación: grep de `F1..F8` vacío en `src/` salvo histórico comentado |
 
 ## Deuda no aceptada (evitada por diseño)
 

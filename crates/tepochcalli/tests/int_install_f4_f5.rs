@@ -1,10 +1,10 @@
-//! F4 `uv` bootstrap + F5 `uv venv`/`uv sync` + R6 (T9).
+//! I4 `uv` bootstrap + venv, I5 `uv sync` + R6 (etapas por operación).
 //!
-//! RED-first: every behavior here failed before `installer::run_phase4` and
-//! `run_phase5` existed. Real `tempfile` vaults (D26: no FS port); fakes only
-//! (`FakeProc`/`FakeHttp` plus the `common::RecordingProc` that pins the exact
-//! argv + cwd + env — no `sh -c` anywhere). The single real-network test is
-//! `#[ignore]`d and never syncs (torch would be ~1 GB).
+//! RED-first: every behavior here failed before `installer::run_venv_setup`
+//! and `run_deps_sync` existed. Real `tempfile` vaults (D26: no FS port);
+//! fakes only (`FakeProc`/`FakeHttp` plus the `common::RecordingProc` that
+//! pins the exact argv + cwd + env — no `sh -c` anywhere). The single
+//! real-network test is `#[ignore]`d and never syncs (torch would be ~1 GB).
 
 // Shared fakes: this target only needs two of them.
 mod common;
@@ -18,8 +18,8 @@ use common::{FakeHttp, FakeProc, RecordingProc};
 use tepochcalli::adapters::fetch::{self, UvAsset};
 use tepochcalli::adapters::{StdCommandRunner, UreqHttpClient};
 use tepochcalli::application::installer::{
-    compensate_phase4_in, compensate_phase5, run_phase4, run_phase4_with_state, run_phase5,
-    UV_STAGE_DIR,
+    compensate_phase4_in, compensate_phase5, run_deps_sync, run_phase4, run_phase4_with_state,
+    run_venv_setup, UV_STAGE_DIR,
 };
 use tepochcalli::ports::CommandOutput;
 use tepochcalli::WizardError;
@@ -97,7 +97,7 @@ fn ok_status() -> Result<CommandOutput, WizardError> {
 }
 
 fn runtime_sentinels(vault: &Path) {
-    // models/ + db/ + config/ fixtures: F4/F5 compensations must never touch
+    // models/ + db/ + config/ fixtures: I4 compensations must never touch
     // them (the unwind-total is T14, not here).
     for dir in ["models", "db", "config"] {
         let file = vault.join(".tepochcalli").join(dir).join("sentinel.txt");
@@ -113,7 +113,7 @@ fn assert_sentinels_intact(vault: &Path) {
         assert_eq!(
             std::fs::read_to_string(&file).expect("sentinel readable"),
             format!("keep {dir}\n"),
-            "{dir} must survive F4/F5"
+            "{dir} must survive I4/I5"
         );
     }
 }
@@ -302,7 +302,7 @@ fn f4_spawn_failure_propagates_typed_and_compensates() {
 }
 
 #[test]
-fn f5_ok_runs_sync_frozen_with_project_env() {
+fn i4_ok_creates_venv_with_project_env() {
     let vault = tmp();
     let project = vault.path().join(".tepochcalli");
     let uv = project.join("bin").join(UV_BIN);
@@ -310,24 +310,24 @@ fn f5_ok_runs_sync_frozen_with_project_env() {
     std::fs::write(&uv, b"fake-uv-binary").expect("uv fixture");
     runtime_sentinels(vault.path());
 
-    let proc = RecordingProc::scripted([ok_status(), ok_status(), ok_status(), ok_status()]);
-    let report = run_phase5(&proc, vault.path()).expect("F5 must succeed");
+    let proc = RecordingProc::scripted([ok_status(), ok_status()]);
+    let report = run_venv_setup(&proc, vault.path()).expect("I4 must succeed");
 
     let venv = project.join("venv");
     assert_eq!(report.venv, venv);
-    assert!(venv.is_dir(), "F5 must leave the venv dir behind");
+    assert!(venv.is_dir(), "I4 must leave the venv dir behind");
 
     let calls = proc.calls();
     assert_eq!(
         calls.len(),
-        4,
-        "python-install + venv + sync + import check, got: {calls:?}"
+        2,
+        "python-install + venv --clear, got: {calls:?}"
     );
     let uv_str = uv.to_str().expect("utf8 tmp").to_string();
     // Every `uv` call runs in the project dir (pyproject.toml + uv.lock live
     // there) with the uv 0.12.9 quirk env (the venv location is ONLY honored
     // via `UV_PROJECT_ENVIRONMENT`, same as the repo's own Justfile).
-    for call in &calls[..3] {
+    for call in &calls {
         assert_eq!(
             call.program, uv_str,
             "uv runs from .tepochcalli/bin, got: {}",
@@ -344,10 +344,45 @@ fn f5_ok_runs_sync_frozen_with_project_env() {
     }
     assert_eq!(calls[0].args, ["python", "install", "3.12"]);
     assert_eq!(calls[1].args, ["venv", "--clear", "venv"]);
-    assert_eq!(calls[2].args, ["sync", "--frozen"]);
+    assert_sentinels_intact(vault.path());
+}
+
+#[test]
+fn i5_ok_runs_sync_frozen_with_project_env() {
+    let vault = tmp();
+    let project = vault.path().join(".tepochcalli");
+    let uv = project.join("bin").join(UV_BIN);
+    std::fs::create_dir_all(uv.parent().expect("bin parent")).expect("bin fixture");
+    std::fs::write(&uv, b"fake-uv-binary").expect("uv fixture");
+    runtime_sentinels(vault.path());
+
+    let proc = RecordingProc::scripted([ok_status(), ok_status()]);
+    run_deps_sync(&proc, vault.path()).expect("I5 must succeed");
+
+    let calls = proc.calls();
+    assert_eq!(calls.len(), 2, "sync + import check, got: {calls:?}");
+    let uv_str = uv.to_str().expect("utf8 tmp").to_string();
+    // Every `uv` call runs in the project dir (pyproject.toml + uv.lock live
+    // there) with the uv 0.12.9 quirk env (the venv location is ONLY honored
+    // via `UV_PROJECT_ENVIRONMENT`, same as the repo's own Justfile).
+    assert_eq!(
+        calls[0].program, uv_str,
+        "uv runs from .tepochcalli/bin, got: {}",
+        calls[0].program
+    );
+    assert_eq!(calls[0].cwd, project, "uv cwd must be the project dir");
+    assert!(
+        calls[0]
+            .env
+            .iter()
+            .any(|(k, v)| k == "UV_PROJECT_ENVIRONMENT" && v == "venv"),
+        "missing project env in {:?}",
+        calls[0].env
+    );
+    assert_eq!(calls[0].args, ["sync", "--frozen"]);
     // The import check runs the venv interpreter (R6/T4: the tools subpackage
     // and the flow's document extractor must import), never the system python.
-    let import_call = &calls[3];
+    let import_call = &calls[1];
     let (python, import_args) = (&import_call.program, &import_call.args);
     assert!(
         python.ends_with("python") || python.ends_with("python.exe"),
@@ -365,24 +400,25 @@ fn f5_ok_runs_sync_frozen_with_project_env() {
 }
 
 #[test]
-fn f5_sync_failure_removes_venv_but_keeps_f4_bin() {
+fn i5_sync_failure_removes_venv_but_keeps_i4_bin() {
     let vault = tmp();
     let project = vault.path().join(".tepochcalli");
     let uv = project.join("bin").join(UV_BIN);
     std::fs::create_dir_all(uv.parent().expect("bin parent")).expect("bin fixture");
     std::fs::write(&uv, b"fake-uv-binary").expect("uv fixture");
+    std::fs::create_dir_all(project.join("venv")).expect("venv fixture");
     runtime_sentinels(vault.path());
 
-    let proc = FakeProc::scripted([ok_status(), ok_status(), Err(WizardError::PhaseFailed)]);
-    let err = run_phase5(&proc, vault.path()).expect_err("sync failure must fail");
+    let proc = FakeProc::scripted([Err(WizardError::PhaseFailed)]);
+    let err = run_deps_sync(&proc, vault.path()).expect_err("sync failure must fail");
     assert_eq!(err, WizardError::PhaseFailed);
     assert!(
         !project.join("venv").exists(),
-        "failed F5 must compensate venv/"
+        "failed I5 must compensate venv/"
     );
-    // F4 stays: unwinding the whole runtime is T14, not F5.
+    // I4 stays: unwinding the whole runtime is T14, not I5.
     assert_eq!(
-        std::fs::read(&uv).expect("F4 uv must survive F5 failure"),
+        std::fs::read(&uv).expect("I4 uv must survive I5 failure"),
         b"fake-uv-binary"
     );
     assert_sentinels_intact(vault.path());
@@ -447,69 +483,75 @@ fn real_uv_asset_downloads_and_reports_version() {
 /// Guard de orden del install (Solution 4). El `cli` es privado al binario: la
 /// secuencia se fija aquí como guard textual, igual que `int_architecture.rs`
 /// fija las fronteras de capas. La selección va dentro de `run_stages`, antes
-/// de F3; el gate sigue dentro de F6, después de F5.
-fn install_phases_source() -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli/install_phases.rs");
-    std::fs::read_to_string(path).expect("install_phases.rs legible")
+/// de I1; el gate corre dentro de I5, después del venv de I4.
+fn cli_source(rel: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
+    std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+}
+
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text
+        .find(start)
+        .unwrap_or_else(|| panic!("sin inicio {start:?}"));
+    let tail = &text[from..];
+    let to = tail[start.len()..]
+        .find(end)
+        .unwrap_or_else(|| panic!("sin fin {end:?}"));
+    &tail[..start.len() + to + end.len()]
 }
 
 #[test]
-fn install_pregunta_el_embedder_antes_de_f3_y_deja_el_gate_tras_f5() {
-    let src = install_phases_source();
-    let select_at = src
+fn install_pregunta_el_embedder_antes_de_i1_y_deja_el_gate_en_i5() {
+    let phases = cli_source("src/cli/install_phases.rs");
+    let tree = cli_source("src/cli/install_tree.rs");
+    let venv_deps = cli_source("src/cli/install_venv_deps.rs");
+    // El preámbulo elige el embedder antes de entrar en las etapas.
+    let select_at = phases
         .find("preselect_embedder(ui")
         .expect("la selección debe ser la primera interacción del install");
-    let f3_at = src
-        .find("let skip_f3 =")
-        .expect("F3 sigue en install_phases");
+    let stages_at = phases
+        .find("run_phases_stages(")
+        .expect("el preámbulo entrega a las etapas");
     assert!(
-        select_at < f3_at,
-        "el embedder se elige antes de F3, no durante F6: {select_at} vs {f3_at}"
+        select_at < stages_at,
+        "el embedder se elige antes de I1, no durante I5: {select_at} vs {stages_at}"
     );
-    let f5_at = src
-        .find("hito 3/7: F5 venv")
-        .expect("el hito 3/7 marca F5 terminado");
-    let gate_at = src
-        .find("match run_f6_or_degraded(")
-        .expect("el gate se invoca desde F6");
+    // I1 sigue abriendo el install con su skip por artefacto.
+    assert!(tree.contains("let skip_i1 ="), "I1 sigue en install_tree");
+    // El orquestador corre I1–I5 en orden con sus cinco hitos.
+    let stages = between(
+        &phases,
+        "fn run_phases_stages(",
+        "fn install_progress_spec(",
+    );
+    let mut cursor = 0;
+    for stage in ["run_i1(", "run_i2(", "run_i3(", "run_i4(", "run_i5("] {
+        let at = stages[cursor..]
+            .find(stage)
+            .unwrap_or_else(|| panic!("{stage} debe correrse en run_phases_stages"));
+        cursor += at + stage.len();
+    }
+    for hito in ["hito 1/5", "hito 2/5", "hito 3/5", "hito 4/5", "hito 5/5"] {
+        assert!(stages.contains(hito), "el {hito} marca su etapa terminada");
+    }
     assert!(
-        f5_at < gate_at,
-        "el gate test-embed va tras el venv (ADR-015): {f5_at} vs {gate_at}"
+        venv_deps.contains("run_install_gate("),
+        "el gate se invoca desde I5 (install_venv_deps), tras el venv de I4"
     );
 }
 
 #[test]
-fn resume_con_f6_hecha_no_roba_la_respuesta_del_embedder() {
-    let src = install_phases_source();
+fn el_buzon_ya_respondido_no_se_vuelve_a_preguntar_bajo_la_barra() {
+    let src = cli_source("src/cli/install_phases.rs");
     let guard_at = src
-        .find("f6_cached")
-        .expect("debe haber una guarda de resume antes de preguntar");
+        .find("!has_preselected()")
+        .expect("la guarda del buzón precede a la selección");
     let select_at = src
         .find("preselect_embedder(ui")
         .expect("la selección debe estar en install_phases");
     assert!(
         guard_at < select_at,
-        "con F6 ya hecha no se consume la cola de respuestas: {guard_at} vs {select_at}"
-    );
-}
-
-#[test]
-fn resume_con_f6_hecha_no_pregunta_ni_consumela_cola() {
-    let src = install_phases_source();
-    let f6_at = src
-        .find("let f6_cached = flags.resume && is_phase_done(path.as_path(), Phase::F6);")
-        .expect("f6_cached se calcula con resume y F6");
-    let select_at = src
-        .find("preselect_embedder(ui")
-        .expect("el camino headless sigue en install_phases");
-    let guarded = &src[f6_at..select_at];
-    assert!(
-        guarded.contains("flags.resume") && guarded.contains("Phase::F6"),
-        "la condición debe ser resume && F6: {guarded}"
-    );
-    assert!(
-        guarded.contains("if !f6_cached && !has_preselected() {"),
-        "con F6 hecha o respuesta ya dada no se pregunta bajo la barra: {guarded}"
+        "con respuesta ya dada no se pregunta bajo la barra: {guard_at} vs {select_at}"
     );
     assert!(
         src.find("V-14/V-11/V-12")

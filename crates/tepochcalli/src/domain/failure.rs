@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use super::error::{take_phase_detail, WizardError};
-use super::phase::Phase;
+use super::phase::Stage;
 
 /// Retry command every failure panel carries (graded contract — keep exact).
 pub const RETRY_COMMAND: &str = "tepochcalli install --resume";
@@ -53,9 +53,9 @@ fn redact_hf_tokens(text: &str) -> String {
     out
 }
 
-/// Panel heading: names the failed phase (`"install failed (F4)"`).
+/// Panel heading: names the failed stage (`"install failed (I4)"`).
 #[must_use]
-pub fn failure_title(phase: Option<Phase>) -> String {
+pub fn failure_title(phase: Option<Stage>) -> String {
     match phase {
         Some(phase) => format!("install failed ({})", phase.name()),
         None => "install failed".to_string(),
@@ -67,7 +67,7 @@ pub fn failure_title(phase: Option<Phase>) -> String {
 #[must_use]
 pub fn failure_body(
     context: &str,
-    phase: Option<Phase>,
+    phase: Option<Stage>,
     err: WizardError,
     log_path: &Path,
     secrets: &[&str],
@@ -112,7 +112,7 @@ pub fn failure_body_usage(
     missing: &str,
     usage: &str,
     context: &str,
-    phase: Option<Phase>,
+    phase: Option<Stage>,
     log_path: &Path,
     secrets: &[&str],
 ) -> String {
@@ -133,8 +133,8 @@ pub fn failure_body_usage(
     redact(&body, secrets)
 }
 
-/// `phase:` line — only when the failed phase is known.
-fn push_phase(out: &mut String, phase: Option<Phase>) {
+/// `phase:` line — only when the failed stage is known.
+fn push_phase(out: &mut String, phase: Option<Stage>) {
     if let Some(phase) = phase {
         out.push_str("phase: ");
         out.push_str(phase.name());
@@ -177,7 +177,7 @@ mod tests {
 
     use super::{failure_body, failure_body_usage, failure_title, redact, RETRY_COMMAND};
     use crate::domain::error::{stash_phase_detail, status_label, take_phase_detail};
-    use crate::domain::{Phase, WizardError};
+    use crate::domain::{Stage, WizardError};
     use std::path::Path;
 
     const SECRET: &str = "sk-live-3f8a-path4-secret";
@@ -236,7 +236,7 @@ mod tests {
         let token = "hf_aBcDeF1234567890XyZ";
         let body = failure_body(
             &format!("hf_xet: auth failed with {token}"),
-            Some(Phase::F6),
+            Some(Stage::I2),
             WizardError::Timeout,
             Path::new("/tmp/state/install.log"),
             &[],
@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn title_names_the_phase_only_when_one_is_known() {
         assert_eq!(failure_title(None), "install failed");
-        for phase in Phase::all() {
+        for phase in Stage::all() {
             let title = failure_title(Some(phase));
             assert_eq!(title, format!("install failed ({})", phase.name()));
         }
@@ -284,7 +284,7 @@ mod tests {
         // cancel; the panel states the workspace is untouched instead.
         let body = failure_body(
             "install: cancelled",
-            Some(Phase::F6),
+            Some(Stage::I2),
             WizardError::UserAborted,
             Path::new("/tmp/state/install-4.log"),
             &[],
@@ -307,7 +307,7 @@ mod tests {
     fn cancel_panel_never_claims_the_workspace_was_restored() {
         let body = failure_body(
             "install: cancelled",
-            Some(Phase::F6),
+            Some(Stage::I2),
             WizardError::UserAborted,
             Path::new("/tmp/state/install-4.log"),
             &[],
@@ -321,9 +321,9 @@ mod tests {
 
     /// Hueco #10a(a) — panel con fase AUSENTE (`phase: None`) y cancelación:
     /// la única combinación que ningún test cubría (los existentes llevan
-    /// `Some(F6)` o `Some(F7)`).
+    /// `Some(I2)` o `Some(I5)`).
     ///
-    /// El contexto es de una cancelación GENUINA (F6): el `vault selection
+    /// El contexto es de una cancelación GENUINA (I2): el `vault selection
     /// failed` headless ya no pasa por `failure_body` (es un fallo de uso —
     /// `failure_body_usage`, #10b), y fijarlo aquí acoplaba el shape de
     /// cancelación a un caso que ya no lo es.
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn body_without_phase_and_user_aborted_states_the_cancel_without_retry() {
         let body = failure_body(
-            "install: phase F6 failed",
+            "install: phase I2 failed",
             None,
             WizardError::UserAborted,
             Path::new("/tmp/state/install-0.log"),
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn body_without_phase_keeps_the_retry_command_for_a_real_failure() {
         let body = failure_body(
-            "install: phase F4 failed",
+            "install: phase I4 failed",
             None,
             WizardError::NetDownload,
             Path::new("/tmp/state/install-0.log"),
@@ -385,13 +385,13 @@ mod tests {
     #[test]
     fn body_with_phase_names_it_and_skips_the_code_line_without_e_star() {
         let body = failure_body(
-            "install: phase F7 failed",
-            Some(Phase::F7),
+            "install: phase I5 failed",
+            Some(Stage::I5),
             WizardError::Internal,
             Path::new("/tmp/state/install-2.log"),
             &[],
         );
-        assert!(body.starts_with("phase: F7\n"), "{body}");
+        assert!(body.starts_with("phase: I5\n"), "{body}");
         assert!(body.contains("internal wizard error"), "{body}");
         assert!(
             !body.contains("code:"),
@@ -405,7 +405,7 @@ mod tests {
         let log = format!("/tmp/state/{SECRET}/install-3.log");
         let body = failure_body(
             &context,
-            Some(Phase::F6),
+            Some(Stage::I2),
             WizardError::ApiAuth,
             Path::new(&log),
             &[SECRET],
@@ -426,7 +426,7 @@ mod tests {
     #[test]
     fn body_usage_names_the_missing_flag_and_never_claims_a_cancel() {
         let log = Path::new("/tmp/state/install-9.log");
-        for (phase, has_phase) in [(None, false), (Some(Phase::F2), true)] {
+        for (phase, has_phase) in [(None, false), (Some(Stage::I1), true)] {
             let body = failure_body_usage(
                 "tepochcalli",
                 "--vault <directory>",
@@ -488,8 +488,8 @@ mod tests {
             "Traceback (most recent call last):\n  File \"app.py\", line 342\nRuntimeError: boom",
         );
         let body = failure_body(
-            "install: phase F7 failed",
-            Some(Phase::F7),
+            "install: phase I5 failed",
+            Some(Stage::I5),
             WizardError::PhaseFailed,
             Path::new("/tmp/state/install-2.log"),
             &[],
@@ -507,8 +507,8 @@ mod tests {
 
         // Una sola lectura del portador: el panel siguiente no lo repite.
         let second = failure_body(
-            "install: phase F7 failed",
-            Some(Phase::F7),
+            "install: phase I5 failed",
+            Some(Stage::I5),
             WizardError::PhaseFailed,
             Path::new("/tmp/state/install-2.log"),
             &[],
@@ -523,8 +523,8 @@ mod tests {
     fn body_without_a_carrier_invents_no_status_line() {
         let _ = take_phase_detail();
         let body = failure_body(
-            "install: phase F4 failed",
-            Some(Phase::F4),
+            "install: phase I4 failed",
+            Some(Stage::I4),
             WizardError::NetDownload,
             Path::new("/tmp/state/install-3.log"),
             &[],
@@ -541,8 +541,8 @@ mod tests {
         let _ = take_phase_detail();
         stash_phase_detail(status_label(1), &format!("ValueError: bad token {token}"));
         let body = failure_body(
-            "install: phase F6 failed",
-            Some(Phase::F6),
+            "install: phase I2 failed",
+            Some(Stage::I2),
             WizardError::PhaseFailed,
             Path::new("/tmp/state/install-4.log"),
             &[],

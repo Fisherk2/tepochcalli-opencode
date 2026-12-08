@@ -1,4 +1,4 @@
-//! F3 payload adapters: [`LocalPayload`] copies a tree (the one embedded in
+//! I1 payload adapters: [`LocalPayload`] copies a tree (the one embedded in
 //! the wheel by default, or `--payload`), [`ReleasePayload`] fetches an
 //! explicit `--payload-url` asset with SHA-256. Both merge WITHOUT overwrite
 //! and never write outside the vault.
@@ -31,7 +31,7 @@ const STAGE_DIR: &str = ".tepochcalli/.payload-stage";
 const PAYLOAD_DIR_NAME: &str = "obsidian-workspace";
 /// Override de depuración/e2e: apunta el payload embebido a otro directorio.
 pub const ENV_PAYLOAD_DIR: &str = "TEPOCHCALLI_PAYLOAD_DIR";
-/// Ficheros/dirs que deben existir para que el payload sea utilizable en F3.
+/// Ficheros/dirs que deben existir para que el payload sea utilizable en I1.
 const PAYLOAD_REQUIRED: &[&str] = &[
     "AGENTS.md",
     "opencode.json",
@@ -142,7 +142,7 @@ impl PayloadSource for LocalPayload {
 pub struct ReleasePayload {
     url: String,
     expected_sha256: String,
-    /// Token de la corrida (F3/H7): la descarga verificada lo sondea por chunk.
+    /// Token de la corrida (I1/H7): la descarga verificada lo sondea por chunk.
     cancel: Option<CancelToken>,
 }
 
@@ -166,7 +166,7 @@ impl ReleasePayload {
     }
 
     /// Descarga verificada (SHA-gated) → extrae en `stage`; el asset no se
-    /// queda en el stage (no debe llegar nunca al vault). En F3 el watcher
+    /// queda en el stage (no debe llegar nunca al vault). En I1 el watcher
     /// debe poder abortar la descarga sin esperar el timeout de red (T2).
     fn stage(&self, stage: &Path, cancel: Option<&CancelToken>) -> Result<(), WizardError> {
         let asset = stage.join("asset.tar.gz");
@@ -229,7 +229,7 @@ impl PayloadSource for ReleasePayload {
     }
 }
 
-/// Empty `dir`, creating it (an interrupted F3 may leave a stale stage).
+/// Empty `dir`, creating it (an interrupted I1 may leave a stale stage).
 fn reset_dir(dir: &Path) -> Result<(), WizardError> {
     match fs::remove_dir_all(dir) {
         Ok(()) => {}
@@ -283,7 +283,7 @@ fn reject_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), WizardError> 
     Ok(())
 }
 
-/// Política del walker compartido (excluyentes): `Merge` (F3) no pisa nada y
+/// Política del walker compartido (excluyentes): `Merge` (I1) no pisa nada y
 /// acumula el [`MergeReport`]; `Stage` (H7) copia solo `scopes` a un staging
 /// vacío, sin `.obsidian/`, sin artefactos de runtime (`excludes`) y sin
 /// seguir symlinks.
@@ -295,7 +295,7 @@ enum EntryPolicy<'a> {
     },
 }
 
-/// Walker único de F3/H7: canonicaliza la raíz, filtra `.obsidian/` (y
+/// Walker único de I1/H7: canonicaliza la raíz, filtra `.obsidian/` (y
 /// `scopes`/`excludes` en H7), ignora symlinks y solo copia ficheros
 /// regulares, con `join_checked` + `reject_symlink_ancestors` antes de cada
 /// destino. `cancel` se chequea por entrada.
@@ -389,7 +389,7 @@ fn merge_file(entry: &Path, target: &Path, report: &mut MergeReport) -> Result<(
         fs::create_dir_all(parent).map_err(map_io)?;
     }
     fs::copy(entry, target).map_err(map_io)?;
-    // Si el walk muere después, este report se pierde: un parcial de F3 lo
+    // Si el walk muere después, este report se pierde: un parcial de I1 lo
     // detecta la verificación de `rollback_install` contra el snapshot.
     report.written.push(target.to_path_buf());
     Ok(())

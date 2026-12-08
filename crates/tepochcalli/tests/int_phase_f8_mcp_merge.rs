@@ -1,9 +1,9 @@
-//! F8 `mcp.servers` merge + portable command + structural verification (T13).
+//! I1 `mcp.servers` merge + portable command + I5 structural verification.
 //!
-//! Real `tempfile` vaults (D26: no FS port); no process at all: F8 verifies
+//! Real `tempfile` vaults (D26: no FS port); no process at all: I5 verifies
 //! the installation in Rust instead of spawning a `rag_status` probe (which
 //! imported lancedb from fuseblk and blew the 120 s timeout on a healthy
-//! install). The fixtures lay the same artifacts F5/F6/F7 leave behind: the
+//! install). The fixtures lay the same artifacts I4/I3/I5 leave behind: the
 //! venv interpreter, `tepochcalli_mcp` under its `site-packages` and the
 //! runtime `tepochcalli.toml`.
 
@@ -14,8 +14,8 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use tepochcalli::application::phase8::{
-    mcp_python_command, mcp_python_command_for, run_phase8, Phase8Report, MANAGED_RAG,
-    OPENCODE_JSON, STALE_MARKITDOWN,
+    mcp_python_command, mcp_python_command_for, merge_mcp_config, verify_installation,
+    Phase8Report, MANAGED_RAG, MODEL_DIR_ENV, OPENCODE_JSON, STALE_MARKITDOWN,
 };
 use tepochcalli::domain::error::take_phase_detail;
 use tepochcalli::domain::WizardError;
@@ -104,7 +104,7 @@ impl tepochcalli::ports::Ui for ConsentUi {
     }
 }
 
-/// Vault venv interpreter fixture (F5 artifact).
+/// Vault venv interpreter fixture (I4 artifact).
 fn venv_python(vault: &Path) -> PathBuf {
     let python = vault.join(mcp_python_command());
     std::fs::create_dir_all(python.parent().expect("venv bin parent")).expect("venv fixture dir");
@@ -118,7 +118,7 @@ fn venv_python(vault: &Path) -> PathBuf {
     python
 }
 
-/// `tepochcalli_mcp` under the venv's `site-packages` (F5 artifact).
+/// `tepochcalli_mcp` under the venv's `site-packages` (I4 artifact).
 fn site_packages(vault: &Path) -> PathBuf {
     let package = vault
         .join(".tepochcalli/venv")
@@ -130,7 +130,7 @@ fn site_packages(vault: &Path) -> PathBuf {
     package
 }
 
-/// `tepochcalli.toml` (F6 artifact): `provider` is the anchor F8 re-checks.
+/// `tepochcalli.toml` (I3 artifact): `provider` is the anchor I5 re-checks.
 fn runtime_config(vault: &Path, body: &str) -> PathBuf {
     let target = vault.join(".tepochcalli/tepochcalli.toml");
     std::fs::create_dir_all(target.parent().expect("runtime dir")).expect("runtime dir fixture");
@@ -138,7 +138,7 @@ fn runtime_config(vault: &Path, body: &str) -> PathBuf {
     target
 }
 
-/// Everything F5/F6 leave behind, so F8 verification passes.
+/// Everything I4/I3 leave behind, so I5 verification passes.
 fn installed_vault() -> tempfile::TempDir {
     let vault = tmp();
     venv_python(vault.path());
@@ -151,7 +151,7 @@ fn occurrences(haystack: &str, needle: &str) -> usize {
     haystack.matches(needle).count()
 }
 
-/// The managed entry exactly as F8 writes it, with a caller-supplied
+/// The managed entry exactly as I1 writes it, with a caller-supplied
 /// `environment` (so a test can pre-seed user keys).
 fn managed_entry(environment: serde_json::Value) -> String {
     serde_json::json!({"mcp": {"servers": {MANAGED_RAG: {
@@ -165,12 +165,12 @@ fn managed_entry(environment: serde_json::Value) -> String {
 }
 
 #[test]
-fn f8_merges_and_never_writes_a_bak() {
+fn i1_merges_and_never_writes_a_bak() {
     let vault = installed_vault();
     write_config(vault.path(), &user_config());
 
     let report: Phase8Report =
-        run_phase8(vault.path(), None).expect("F8 must succeed on a user config");
+        merge_mcp_config(vault.path(), None).expect("I1 must succeed on a user config");
     assert!(report.changed, "new entry ⇒ changed");
     assert!(
         !vault.path().join("opencode.json.bak").exists(),
@@ -179,12 +179,12 @@ fn f8_merges_and_never_writes_a_bak() {
 }
 
 #[test]
-fn f8_preserves_unrelated_servers_and_manages_only_rag() {
+fn i1_preserves_unrelated_servers_and_manages_only_rag() {
     let vault = installed_vault();
     let original = user_config();
     write_config(vault.path(), &original);
 
-    run_phase8(vault.path(), None).expect("F8 must succeed");
+    merge_mcp_config(vault.path(), None).expect("I1 must succeed");
 
     let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged config");
     let doc: serde_json::Value = serde_json::from_str(&merged).expect("merged must parse");
@@ -217,11 +217,15 @@ fn f8_preserves_unrelated_servers_and_manages_only_rag() {
     assert_eq!(entry["command"][2], "tepochcalli_mcp");
     assert_eq!(entry["cwd"], ".");
     assert_eq!(entry["environment"]["TEPOCHCALLI_ROOT"], ".");
+    assert_eq!(
+        entry["environment"][MODEL_DIR_ENV], ".tepochcalli/models",
+        "I1 defines MODEL_DIR before I2"
+    );
     assert_eq!(entry["disabled"], false);
 }
 
 #[test]
-fn f8_rewrites_only_when_different_second_run_is_noop() {
+fn i1_rewrites_only_when_different_second_run_is_noop() {
     let vault = installed_vault();
     // Stale form: console-script command instead of `python -m` (D17).
     write_config(
@@ -232,12 +236,12 @@ fn f8_rewrites_only_when_different_second_run_is_noop() {
          \"cwd\":\".\",\"environment\":{\"TEPOCHCALLI_ROOT\":\".\"},\"disabled\":false}}}}",
     );
 
-    let first = run_phase8(vault.path(), None).expect("first F8 must succeed");
+    let first = merge_mcp_config(vault.path(), None).expect("first I1 must succeed");
     assert!(first.changed, "stale entry must be rewritten");
     let after_first =
         std::fs::read(vault.path().join(OPENCODE_JSON)).expect("merged config exists");
 
-    let second = run_phase8(vault.path(), None).expect("second F8 must succeed");
+    let second = merge_mcp_config(vault.path(), None).expect("second I1 must succeed");
     assert!(!second.changed, "identical entry ⇒ no rewrite");
     let after_second =
         std::fs::read(vault.path().join(OPENCODE_JSON)).expect("config still exists");
@@ -253,18 +257,20 @@ fn f8_rewrites_only_when_different_second_run_is_noop() {
 }
 
 #[test]
-fn f8_keeps_user_environment_keys() {
+fn i1_keeps_user_environment_keys_and_defines_model_dir() {
     // User-added env vars (INDEXER_DIR, TEPOCHCALLI_TOP_K…) are data, not
-    // drift: re-running the installer must not delete them.
+    // drift: re-running the installer must not delete them. MODEL_DIR is
+    // imposed (ADR-023 §4.3) even when the user never set it.
     let vault = installed_vault();
     let original = managed_entry(serde_json::json!({
         "TEPOCHCALLI_ROOT": ".",
+        "MODEL_DIR": ".tepochcalli/models",
         "INDEXER_DIR": "00-resources,03-Citations",
         "TEPOCHCALLI_TOP_K": "9"
     }));
     write_config(vault.path(), &original);
 
-    let report = run_phase8(vault.path(), None).expect("F8 must succeed");
+    let report = merge_mcp_config(vault.path(), None).expect("I1 must succeed");
     assert!(!report.changed, "a satisfied entry is not a change");
     let merged =
         std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("config still exists");
@@ -274,24 +280,26 @@ fn f8_keeps_user_environment_keys() {
     let env = doc["mcp"]["servers"][MANAGED_RAG]["environment"]
         .as_object()
         .expect("environment object");
-    assert_eq!(env.len(), 3, "same three keys survive, got: {env:?}");
+    assert_eq!(env.len(), 4, "same four keys survive, got: {env:?}");
     assert_eq!(env["TEPOCHCALLI_ROOT"], ".");
+    assert_eq!(env[MODEL_DIR_ENV], ".tepochcalli/models");
     assert_eq!(env["INDEXER_DIR"], "00-resources,03-Citations");
     assert_eq!(env["TEPOCHCALLI_TOP_K"], "9");
 }
 
 #[test]
-fn f8_environment_preservation_is_idempotent() {
+fn i1_environment_preservation_is_idempotent() {
     let vault = installed_vault();
     let original = managed_entry(serde_json::json!({
         "INDEXER_DIR": "00-resources,03-Citations",
+        "MODEL_DIR": ".tepochcalli/models",
         "TEPOCHCALLI_ROOT": "."
     }));
     write_config(vault.path(), &original);
 
-    let first = run_phase8(vault.path(), None).expect("first pass must succeed");
+    let first = merge_mcp_config(vault.path(), None).expect("first pass must succeed");
     assert!(!first.changed, "already-canonical entry ⇒ no rewrite");
-    let second = run_phase8(vault.path(), None).expect("second pass must succeed");
+    let second = merge_mcp_config(vault.path(), None).expect("second pass must succeed");
     assert!(!second.changed, "strict idempotency across reruns");
     assert_eq!(
         std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("config exists"),
@@ -301,7 +309,7 @@ fn f8_environment_preservation_is_idempotent() {
 }
 
 #[test]
-fn f8_non_object_environment_fails_and_writes_nothing() {
+fn i1_non_object_environment_fails_and_writes_nothing() {
     // Never guess: a malformed `environment` is a typed failure, and
     // compensation leaves the user file byte-identical.
     let vault = installed_vault();
@@ -310,7 +318,7 @@ fn f8_non_object_environment_fails_and_writes_nothing() {
     let _ = take_phase_detail();
 
     assert_eq!(
-        run_phase8(vault.path(), None).expect_err("non-object environment must fail"),
+        merge_mcp_config(vault.path(), None).expect_err("non-object environment must fail"),
         WizardError::PhaseFailed
     );
     assert_eq!(
@@ -321,7 +329,7 @@ fn f8_non_object_environment_fails_and_writes_nothing() {
 }
 
 #[test]
-fn f8_entry_without_environment_gains_only_the_contract_root() {
+fn i1_entry_without_environment_gains_roots_and_model_dir() {
     let vault = installed_vault();
     let original = serde_json::json!({"mcp": {"servers": {MANAGED_RAG: {
         "type": "local",
@@ -332,20 +340,20 @@ fn f8_entry_without_environment_gains_only_the_contract_root() {
     .to_string();
     write_config(vault.path(), &original);
 
-    let report = run_phase8(vault.path(), None).expect("F8 must succeed");
+    let report = merge_mcp_config(vault.path(), None).expect("I1 must succeed");
     assert!(report.changed, "adding the environment is a change");
 
     let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged config");
     let doc: serde_json::Value = serde_json::from_str(&merged).expect("merged parses");
     assert_eq!(
         doc["mcp"]["servers"][MANAGED_RAG]["environment"],
-        serde_json::json!({ "TEPOCHCALLI_ROOT": "." }),
-        "no invented keys"
+        serde_json::json!({ "TEPOCHCALLI_ROOT": ".", "MODEL_DIR": ".tepochcalli/models" }),
+        "only the imposed keys"
     );
 }
 
 #[test]
-fn f8_removes_stale_markitdown_and_never_registers_it() {
+fn i1_removes_stale_markitdown_and_never_registers_it() {
     let vault = installed_vault();
     write_config(
         vault.path(),
@@ -354,7 +362,7 @@ fn f8_removes_stale_markitdown_and_never_registers_it() {
          \"markitdown\":{\"type\":\"local\",\"command\":[\"uvx\",\"markitdown-mcp\"],\"disabled\":false}}}}",
     );
 
-    let report = run_phase8(vault.path(), None).expect("F8 must succeed");
+    let report = merge_mcp_config(vault.path(), None).expect("I1 must succeed");
     assert!(
         report.changed,
         "removing the stale entry counts as a change"
@@ -387,11 +395,11 @@ fn f8_venv_command_is_portable_by_os() {
 }
 
 #[test]
-fn f8_write_is_atomic_and_legible() {
+fn i1_write_is_atomic_and_legible() {
     let vault = installed_vault();
     write_config(vault.path(), &user_config());
 
-    run_phase8(vault.path(), None).expect("F8 must succeed");
+    merge_mcp_config(vault.path(), None).expect("I1 must succeed");
 
     assert!(
         !vault.path().join("opencode.json.tmp").exists(),
@@ -406,16 +414,17 @@ fn f8_write_is_atomic_and_legible() {
 }
 
 #[test]
-fn f8_verifies_the_installation_in_milliseconds_without_python() {
+fn i1_merges_and_i5_verifies_in_milliseconds_without_python() {
     let vault = installed_vault();
     write_config(vault.path(), &user_config());
 
     let started = std::time::Instant::now();
-    let report = run_phase8(vault.path(), None).expect("F8 must succeed");
+    let report = merge_mcp_config(vault.path(), None).expect("I1 must succeed");
+    verify_installation(vault.path()).expect("I5 must verify");
     let elapsed = started.elapsed();
 
     assert!(report.changed);
-    eprintln!("F8 verification (no process): {elapsed:?}");
+    eprintln!("I5 verification (no process): {elapsed:?}");
     assert!(
         elapsed < std::time::Duration::from_secs(1),
         "la verificación es en Rust, sin importar el venv: {elapsed:?}"
@@ -427,9 +436,9 @@ fn f8_verifies_the_installation_in_milliseconds_without_python() {
 }
 
 /// Each missing artifact is a typed failure whose reason reaches the panel's
-/// `detail:` line, and the user file is restored byte-identical.
+/// `detail:` line. The merge already wrote; the check only reads.
 #[test]
-fn f8_missing_artifacts_fail_typed_with_a_legible_reason() {
+fn i5_missing_artifacts_fail_typed_with_a_legible_reason() {
     struct Case {
         name: &'static str,
         break_vault: fn(&Path),
@@ -464,10 +473,11 @@ fn f8_missing_artifacts_fail_typed_with_a_legible_reason() {
         let vault = installed_vault();
         let original = user_config();
         write_config(vault.path(), &original);
+        merge_mcp_config(vault.path(), None).expect("I1 merges before the check");
         (case.break_vault)(vault.path());
         let _ = take_phase_detail();
 
-        let err = run_phase8(vault.path(), None).expect_err(case.name);
+        let err = verify_installation(vault.path()).expect_err(case.name);
         assert_eq!(err, WizardError::PhaseFailed, "case: {}", case.name);
         let detail = take_phase_detail().expect("el motivo llega al panel");
         assert!(
@@ -477,27 +487,22 @@ fn f8_missing_artifacts_fail_typed_with_a_legible_reason() {
             detail.tail
         );
         assert_eq!(
-            detail.status, "F8 verification failed",
+            detail.status, "I5 verification failed",
             "case {}: {:?}",
             case.name, detail.status
-        );
-        assert_eq!(
-            std::fs::read(vault.path().join(OPENCODE_JSON)).expect("config must still exist"),
-            original.as_bytes(),
-            "case {}: compensation restores byte-identical",
-            case.name
         );
     }
 }
 
 #[test]
-fn f8_missing_opencode_json_is_created_and_removed_on_failure() {
-    // F3 always lays the base, but a missing file must still install
-    // (recovery, not a crash); a failed run restores the pre-run absence.
+fn i1_missing_opencode_json_is_created_and_i5_verifies_afterwards() {
+    // I1 lays the base (the payload may or may not ship one); a failed I5
+    // check leaves the merged file in place — the install-level rollback
+    // (snapshot bytes) owns the restore, not the check.
     let vault = installed_vault();
     assert!(!vault.path().join(OPENCODE_JSON).exists());
 
-    let report = run_phase8(vault.path(), None).expect("missing file must be created");
+    let report = merge_mcp_config(vault.path(), None).expect("missing file must be created");
     assert!(report.changed);
     let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("created");
     assert_eq!(occurrences(&merged, MANAGED_RAG), 1);
@@ -505,16 +510,18 @@ fn f8_missing_opencode_json_is_created_and_removed_on_failure() {
         !vault.path().join("opencode.json.bak").exists(),
         "nothing pre-existed ⇒ no backup needed"
     );
+    verify_installation(vault.path()).expect("I5 verifies the merged file");
 
-    // A run on a vault that never had the file, with a broken installation,
-    // removes exactly what it created (ADR-022: restore = in-memory bytes).
+    // A broken installation fails the check but keeps the merged file: the
+    // restore belongs to the install rollback (snapshot bytes).
     let fresh = installed_vault();
+    merge_mcp_config(fresh.path(), None).expect("I1 merges");
     std::fs::remove_dir_all(fresh.path().join(".tepochcalli/venv"))
         .expect("break the installation");
-    assert!(run_phase8(fresh.path(), None).is_err());
+    assert!(verify_installation(fresh.path()).is_err());
     assert!(
-        !fresh.path().join(OPENCODE_JSON).exists(),
-        "a failed run removes the file it created"
+        fresh.path().join(OPENCODE_JSON).exists(),
+        "the check never deletes user files"
     );
 }
 
@@ -527,14 +534,15 @@ fn secret_config() -> String {
 }
 
 #[test]
-fn f8_secret_environment_decline_fails_clean_and_writes_nothing() {
+fn i1_secret_environment_decline_fails_clean_and_writes_nothing() {
     let vault = installed_vault();
     let original = secret_config();
     write_config(vault.path(), &original);
     let ui = ConsentUi::declining();
 
     assert_eq!(
-        run_phase8(vault.path(), Some(&ui)).expect_err("a declined consent is a typed failure"),
+        merge_mcp_config(vault.path(), Some(&ui))
+            .expect_err("a declined consent is a typed failure"),
         WizardError::PhaseFailed
     );
     assert_eq!(
@@ -564,19 +572,19 @@ fn f8_secret_environment_decline_fails_clean_and_writes_nothing() {
 }
 
 #[test]
-fn f8_secret_environment_confirm_persists_and_rerun_is_noop() {
+fn i1_secret_environment_confirm_persists_and_rerun_is_noop() {
     let vault = installed_vault();
     write_config(vault.path(), &secret_config());
     // Two passes: both confirm (every pass that would WRITE asks again).
     let ui = ConsentUi::confirming();
 
-    let first = run_phase8(vault.path(), Some(&ui)).expect("consent ⇒ F8 succeeds");
+    let first = merge_mcp_config(vault.path(), Some(&ui)).expect("consent ⇒ I1 succeeds");
     assert!(first.changed, "the confirmed merge is written");
     let after_first =
         std::fs::read(vault.path().join(OPENCODE_JSON)).expect("merged config exists");
     let doc: serde_json::Value =
         serde_json::from_str(&String::from_utf8_lossy(&after_first)).expect("merged parses");
-    // The secret stays (D32: user keys are data) and gains only the contract root.
+    // The secret stays (D32: user keys are data) and gains the imposed keys.
     assert_eq!(
         doc["mcp"]["servers"][MANAGED_RAG]["environment"]["TEPOCHCALLI_EMBED_API_KEY"],
         "sk-proj-this-would-be-a-real-literal-secret"
@@ -585,9 +593,13 @@ fn f8_secret_environment_confirm_persists_and_rerun_is_noop() {
         doc["mcp"]["servers"][MANAGED_RAG]["environment"]["TEPOCHCALLI_ROOT"],
         "."
     );
+    assert_eq!(
+        doc["mcp"]["servers"][MANAGED_RAG]["environment"][MODEL_DIR_ENV],
+        ".tepochcalli/models"
+    );
 
     // Identical rerun: nothing to persist ⇒ no gate, byte-identical file.
-    let second = run_phase8(vault.path(), Some(&ui)).expect("second F8");
+    let second = merge_mcp_config(vault.path(), Some(&ui)).expect("second I1");
     assert!(!second.changed, "idempotent rerun never re-asks");
     let after_second =
         std::fs::read(vault.path().join(OPENCODE_JSON)).expect("config still exists");
@@ -595,7 +607,7 @@ fn f8_secret_environment_confirm_persists_and_rerun_is_noop() {
 }
 
 #[test]
-fn f8_secret_environment_without_tui_fails_instead_of_persisting() {
+fn i1_secret_environment_without_tui_fails_instead_of_persisting() {
     // Headless has no confirmation surface: fail typed, never persist the
     // secret silently (same rule as the mirror-http door in main).
     let vault = installed_vault();
@@ -603,7 +615,7 @@ fn f8_secret_environment_without_tui_fails_instead_of_persisting() {
     write_config(vault.path(), &original);
 
     assert_eq!(
-        run_phase8(vault.path(), None).expect_err("no TUI ⇒ no persistence of secrets"),
+        merge_mcp_config(vault.path(), None).expect_err("no TUI ⇒ no persistence of secrets"),
         WizardError::PhaseFailed
     );
     assert_eq!(

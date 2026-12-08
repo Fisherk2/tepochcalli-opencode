@@ -1,7 +1,7 @@
 //! I-3: un SIGINT durante la compensación no puede convertir un timeout (46)
 //! en aborto (41) ni afirmar «revertida tras cancelar» si la causa fue un fallo.
 
-const INSTALL_SRC: &str = include_str!("../src/cli/install.rs");
+const INSTALL_SRC: &str = include_str!("../src/cli/install_lifecycle.rs");
 
 fn section(start: &str, end: &str) -> String {
     let from = INSTALL_SRC
@@ -16,7 +16,7 @@ fn section(start: &str, end: &str) -> String {
 
 #[test]
 fn int_rollback_cause_el_motivo_se_captura_antes_de_deshacer() {
-    let run = section("fn run_phases_and_rollback(", "\nfn announce_rollback(");
+    let run = section("fn run_phases_and_rollback(", "fn announce_rollback(");
     let reason_at = run
         .find("cancel.is_cancelled()")
         .unwrap_or_else(|| panic!("no se captura el motivo antes del rollback:\n{run}"));
@@ -37,7 +37,7 @@ fn int_rollback_cause_el_motivo_se_captura_antes_de_deshacer() {
 fn int_rollback_cause_una_senal_tardia_no_reetiqueta_la_salida_de_fase() {
     // I-3 vive en el alcance FASE: el token de prompt ya no está aquí, así
     // que el sondeo tardío se hace tras `run_phases`, antes de compensar.
-    let run = section("fn run_phases_and_rollback(", "\nfn announce_rollback(");
+    let run = section("fn run_phases_and_rollback(", "fn announce_rollback(");
     let phase_at = run
         .find("run_phases(")
         .unwrap_or_else(|| panic!("falta la fase en el alcance:\n{run}"));

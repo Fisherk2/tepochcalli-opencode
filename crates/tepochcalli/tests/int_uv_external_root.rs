@@ -15,7 +15,7 @@ use tepochcalli::adapters::fetch::{self, UvAsset};
 use tepochcalli::application::failure::state_dir_from;
 use tepochcalli::application::installer::{run_phase4_with_state, UV_STAGE_DIR};
 use tepochcalli::application::{is_phase_done, mark_phase_done};
-use tepochcalli::domain::Phase;
+use tepochcalli::domain::Stage;
 use tepochcalli::ports::{CommandOutput, CommandRunner};
 use tepochcalli::WizardError;
 
@@ -303,17 +303,17 @@ fn symlinked_state_root_is_rejected() {
     assert_eq!(err, WizardError::PermissionDenied);
 }
 
-/// A link whose target vanished is not a done F4: `--resume` must re-run.
+/// A link whose target vanished is not a done I4: `--resume` must re-run.
 #[cfg(unix)]
 #[test]
-fn dangling_link_is_not_a_done_phase() {
+fn dangling_link_is_not_a_done_stage() {
     let vault = tmp();
     let bin = vault.path().join(".tepochcalli").join("bin");
     std::fs::create_dir_all(&bin).expect("bin fixture");
     std::os::unix::fs::symlink("/nonexistent/uv", bin.join(UV_BIN)).expect("dangling link");
-    mark_phase_done(vault.path(), Phase::F4);
+    mark_phase_done(vault.path(), Stage::I4);
     assert!(
-        !is_phase_done(vault.path(), Phase::F4),
-        "a dangling link must force F4 to re-run, never skip"
+        !is_phase_done(vault.path(), Stage::I4),
+        "a dangling link must force I4 to re-run, never skip"
     );
 }

@@ -2,7 +2,7 @@
 //!
 //! Single-responsibility orchestrators over ports only — never `adapters/`.
 //! `reindex` rebuilds the live index through the venv `refresh` CLI (the same
-//! T12 contract F7 uses) and rewrites `{model, dims}` atomically; it never
+//! T12 contract I5 uses) and rewrites `{model, dims}` atomically; it never
 //! clears the index first — the replacement pass completes before the sidecar
 //! goes live, so the old index stays servable until the new one is proven. A
 //! config/index model drift surfaces as an `E_MODEL_MISMATCH` panel, never a
@@ -37,7 +37,7 @@ use super::text::{
 pub struct ReindexReport {
     /// HF id or external model name the rebuilt index belongs to.
     pub model: String,
-    /// Its vector width (`None` for the external-API path, F7 parity).
+    /// Its vector width (`None` for the external-API path, I5 parity).
     pub dims: Option<u32>,
     /// Entries visited by the replacement pass.
     pub scanned: u64,
@@ -140,8 +140,8 @@ pub fn run_reindex_with_cancel(
             ),
         );
     }
-    // shortcut: a vault without the venv interpreter means F5 never ran;
-    // same class as F5's missing-`uv` check (typed, never a spawn attempt).
+    // shortcut: a vault without the venv interpreter means I4 never ran;
+    // same class as I4's missing-`uv` check (typed, never a spawn attempt).
     let python = venv_python(&vault.join(RUNTIME_DIR).join(VENV_DIR_NAME));
     if !python.is_file() {
         return Err(WizardError::Internal);
@@ -164,7 +164,12 @@ pub fn run_reindex_with_cancel(
     if cancel.is_cancelled() {
         return Err(WizardError::UserAborted);
     }
-    write_index_meta(vault, Some(&model), dims)?;
+    write_index_meta(
+        vault,
+        Some(&model),
+        dims,
+        config_value(&raw_config, "revision").as_deref(),
+    )?;
     ui.panel(
         "Reindex complete",
         &format!(
@@ -433,7 +438,7 @@ pub(crate) fn map_fs(err: std::io::Error) -> WizardError {
 }
 
 /// Replacement `refresh` (T12 contract, parser compartido). `ok:false` maps
-/// to `ModelInvalid`, matching the F7 portero parity; anything else
+/// to `ModelInvalid`, matching the I5 portero parity; anything else
 /// unparseable is `PhaseFailed`. La variante cancelable mata al hijo si el
 /// token dispara.
 fn run_refresh(

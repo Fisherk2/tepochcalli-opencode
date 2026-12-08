@@ -1,7 +1,7 @@
-//! F1 prereqs + F2 vault dir (T7): `FakeHost` fixtures, real `tempfile`
+//! Preamble (prereqs + vault dir): `FakeHost` fixtures, real `tempfile`
 //! vaults, `ScriptedUi` answers, plus one real-binary smoke test.
 //!
-//! F1/F2 never touch user data, so they have no compensation (todo T7).
+//! The preamble never touches user data, so it has no compensation.
 
 // Shared fakes: this target only needs three of them.
 mod common;
@@ -36,7 +36,7 @@ fn ram_4gb_aborts_with_code_10() {
 fn ram_16gb_passes_prereqs() {
     let dir = tmp();
     let report = check_prereqs_on(&host(16.0, 100.0), "linux", dir.path(), &[])
-        .expect("16 GB RAM must pass F1");
+        .expect("16 GB RAM must pass the preamble");
     assert_eq!(report.os, "linux");
 }
 
@@ -66,7 +66,7 @@ fn supported_platforms_pass() {
     for os in ["linux", "macos", "windows"] {
         assert!(is_supported_os(os), "os={os}");
         check_prereqs_on(&host(16.0, 100.0), os, dir.path(), &[])
-            .expect("supported OS must pass F1");
+            .expect("supported OS must pass the preamble");
     }
     assert!(!is_supported_os("freebsd"));
 }
@@ -76,7 +76,7 @@ fn missing_optional_tools_never_fail_prereqs() {
     // `obsidian`/`opencode` detection is best-effort: absence only warns.
     let dir = tmp();
     check_prereqs_on(&host(16.0, 100.0), "linux", dir.path(), &[])
-        .expect("missing optional tools must not fail F1");
+        .expect("missing optional tools must not fail the preamble");
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn existing_vault_dir_is_reused_without_deleting() {
     assert_eq!(
         std::fs::read_to_string(&sentinel).expect("sentinel readable"),
         before,
-        "F2 must never delete user content"
+        "the destination must never delete user content"
     );
 }
 
@@ -161,7 +161,7 @@ fn vault_path_through_file_fails_typed() {
 }
 
 /// Fixture shared by both real-binary install tests: an empty payload tree
-/// (F3 still writes the placeholders + intent, T8) and a missing vault dir.
+/// (I1 still writes the placeholders + intent) and a missing vault dir.
 fn install_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let dir = tmp();
     let target = dir.path().join("tepochcalli-vault");
@@ -172,7 +172,7 @@ fn install_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathB
 
 /// The install command with the network forced down: `ureq` reads the proxy
 /// from the environment (`ALL_PROXY`/`HTTPS_PROXY`), and the port below is a
-/// bound-then-dropped loopback listener, so the F4 `uv` download dies at the
+/// bound-then-dropped loopback listener, so the I4 `uv` download dies at the
 /// proxy connect — no DNS and no real network involved, deterministic offline
 /// or online.
 fn forced_offline_install(target: &Path, payload: &Path) -> std::process::Command {
@@ -186,6 +186,7 @@ fn forced_offline_install(target: &Path, payload: &Path) -> std::process::Comman
     cmd.args([
         "install",
         "--non-interactive",
+        "--skip-model",
         "--vault",
         target.to_str().expect("utf8 tmp"),
         "--payload",
@@ -198,12 +199,12 @@ fn forced_offline_install(target: &Path, payload: &Path) -> std::process::Comman
     cmd
 }
 
-/// F4 always downloads the pinned `uv` (`installer.rs:413`), so a blocked
-/// network must be reported as the network failure — never as a full disk —
-/// and R-offline-3 rolls the vault back: F1–F3 wrote the payload and the
-/// runtime, and a failed install leaves neither.
+/// I4 always downloads the pinned `uv`, so a blocked network must be
+/// reported as the network failure — never as a full disk — and R-offline-3
+/// rolls the vault back: I1–I3 wrote the payload and the runtime, and a
+/// failed install leaves neither.
 #[test]
-fn install_offline_fails_at_f4_and_rolls_back_the_vault() {
+fn install_offline_fails_at_i4_and_rolls_back_the_vault() {
     let (dir, target, payload) = install_fixture();
     // Vault que YA existía: su nota es del usuario y debe sobrevivir.
     std::fs::create_dir_all(&target).expect("vault preexistente");
@@ -231,17 +232,17 @@ fn install_offline_fails_at_f4_and_rolls_back_the_vault() {
         "stderr:\n{stderr}"
     );
     assert!(
-        stderr.contains("install: phase F4 failed") && stderr.contains("download failed"),
-        "the failure must name F4 and the network cause, got:\n{stderr}"
+        stderr.contains("install: stage I4 failed") && stderr.contains("download failed"),
+        "the failure must name I4 and the network cause, got:\n{stderr}"
     );
     // R-offline-1 (T13) — hueco #11(b): con `--payload` local el preflight
     // NO puede sondear (`payload_endpoint` ⇒ `None`). Si devolviera la
-    // release URL, el hijo moriría en F2 con contexto `preflight` antes de
-    // F4: `phase F4` presente y `preflight` ausente lo discriminan (el
-    // exit 20 solo no basta — F4 muere con el mismo código).
+    // release URL, el hijo moriría en el preámbulo con contexto `preflight`
+    // antes de I4: `stage I4` presente y `preflight` ausente lo discriminan
+    // (el exit 20 solo no basta — I4 muere con el mismo código).
     assert!(
-        stderr.contains("phase F4") && !stderr.contains("preflight"),
-        "local payload ⇒ sin sonda; el fallo es de F4 y nunca del preflight, got:\n{stderr}"
+        stderr.contains("stage I4") && !stderr.contains("preflight"),
+        "local payload ⇒ sin sonda; el fallo es de I4 y nunca del preflight, got:\n{stderr}"
     );
     for wrong in ["disk", "espacio"] {
         assert!(
@@ -266,22 +267,23 @@ fn install_offline_fails_at_f4_and_rolls_back_the_vault() {
     );
     assert!(
         !target.join("00-resources").exists(),
-        "el payload/placeholders de F3 se revierten"
+        "el payload/placeholders de I1 se revierten"
     );
 }
 
-/// T9: install runs F1→F2→F3→F4→F5 for real. The empty fixture payload
-/// carries no pyproject.toml/uv.lock, so the real F5 `uv sync --frozen`
-/// fails AFTER F1–F4 succeeded (F4 proves the pinned download, the
-/// executable bit and `uv --version`); F5 compensates `venv/`.
+/// T9: install runs the preamble + I1–I4 for real with `--skip-model`. The
+/// empty fixture payload carries no pyproject.toml/uv.lock, so the real I5
+/// `uv sync --frozen` fails AFTER I1–I4 succeeded (I4 proves the pinned
+/// download, the executable bit and `uv --version`); I5 compensates `venv/`.
 #[test]
-#[ignore = "needs network: F4 downloads uv and F5 a managed CPython"]
-fn install_non_interactive_vault_runs_f1_f2_for_real() {
+#[ignore = "needs network: I4 downloads uv and I5 a managed CPython"]
+fn install_non_interactive_vault_runs_preamble_and_i1_i4_for_real() {
     let (_dir, target, payload) = install_fixture();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_tepochcalli"))
         .args([
             "install",
             "--non-interactive",
+            "--skip-model",
             "--vault",
             target.to_str().expect("utf8 tmp"),
             "--payload",
@@ -295,17 +297,20 @@ fn install_non_interactive_vault_runs_f1_f2_for_real() {
         "stderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(target.is_dir(), "F2 must create the vault dir for real");
+    assert!(
+        target.is_dir(),
+        "the preamble must create the vault dir for real"
+    );
     assert!(
         target.join("00-resources").join("ejemplo.md").is_file(),
-        "F3 must leave the markdown placeholder"
+        "I1 must leave the markdown placeholder"
     );
     assert!(
         target
             .join(".tepochcalli")
             .join(".install-intent")
             .is_file(),
-        "F3 must write the intent file"
+        "I1 must write the intent file"
     );
     assert!(
         target.join(".tepochcalli").join("bin").join("uv").is_file()
@@ -314,15 +319,15 @@ fn install_non_interactive_vault_runs_f1_f2_for_real() {
                 .join("bin")
                 .join("uv.exe")
                 .is_file(),
-        "F4 must leave the bootstrapped uv behind"
+        "I4 must leave the bootstrapped uv behind"
     );
     assert!(
         !target.join(".tepochcalli").join("venv").exists(),
-        "failed F5 must compensate venv/"
+        "failed I5 must compensate venv/"
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("phase F5 failed"),
-        "the failure must name F5, got:\n{stderr}"
+        stderr.contains("stage I5 failed"),
+        "the failure must name I5, got:\n{stderr}"
     );
 }

@@ -18,6 +18,6 @@ pub use error::WizardError;
 pub use menu::{
     choose, installed_state, menu_spec, InstalledState, MenuAction, MenuButton, MenuSpec,
 };
-pub use phase::Phase;
+pub use phase::Stage;
 pub use plan::VaultPath;
 pub use version::Version;

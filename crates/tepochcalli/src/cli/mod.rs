@@ -7,7 +7,11 @@ mod commands;
 mod flags;
 mod home;
 mod install;
+mod install_lifecycle;
+mod install_model;
 mod install_phases;
+mod install_tree;
+mod install_venv_deps;
 mod report;
 mod usage;
 

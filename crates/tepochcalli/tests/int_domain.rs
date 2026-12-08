@@ -2,29 +2,38 @@
 
 use tepochcalli::domain::version::compare;
 use tepochcalli::domain::{
-    installed_state, menu_spec, EmbedderChoice, InstalledState, MenuAction, Phase, Version,
+    installed_state, menu_spec, EmbedderChoice, InstalledState, MenuAction, Stage, Version,
     WizardError,
 };
 use tepochcalli::embedder_rows;
 use tepochcalli::ports::{GpuInfo, HostFacts};
 
 #[test]
-fn phase_ordering_f1_before_f8() {
-    assert!(Phase::F1.order_index() < Phase::F8.order_index());
+fn stage_ordering_install_before_remove() {
+    assert!(Stage::I1.order_index() < Stage::R4.order_index());
     // Full chain is strictly increasing.
-    let all = Phase::all();
-    assert_eq!(all.len(), 8);
+    let all = Stage::all();
+    assert_eq!(all.len(), 20);
     let mut prev = all[0].order_index();
-    for phase in &all[1..] {
-        assert!(phase.order_index() > prev);
-        prev = phase.order_index();
+    for stage in &all[1..] {
+        assert!(stage.order_index() > prev);
+        prev = stage.order_index();
     }
 }
 
 #[test]
-fn phase_names_cover_f1_to_f8() {
-    let names: Vec<&str> = Phase::all().iter().copied().map(Phase::name).collect();
-    assert_eq!(names, ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8",]);
+fn stage_names_cover_install_and_ui_labels_are_english() {
+    let names: Vec<&str> = Stage::install_all()
+        .iter()
+        .copied()
+        .map(Stage::name)
+        .collect();
+    assert_eq!(names, ["I1", "I2", "I3", "I4", "I5",]);
+    assert_eq!(Stage::I1.ui_label(), "Copying workspace files…");
+    assert_eq!(Stage::I2.ui_label(), "Downloading embedding model…");
+    assert_eq!(Stage::I3.ui_label(), "Writing configuration…");
+    assert_eq!(Stage::I4.ui_label(), "Creating virtual environment…");
+    assert_eq!(Stage::I5.ui_label(), "Installing dependencies…");
 }
 
 #[test]

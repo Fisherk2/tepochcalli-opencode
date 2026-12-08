@@ -139,8 +139,8 @@ fn update_sin_red_no_escribe_nada() {
 ///
 /// Regresión que detecta: si el wiring del preflight de H6 desapareciera
 /// (o `payload_endpoint` dejara de devolver el override), el fallo llegaría
-/// en F3 con contexto `phase F3` — no `preflight` — tras haber entrado en
-/// la fase que escribe. El exit 20 por sí solo no basta: F3 moriría con el
+/// en I1 con contexto `stage I1` — no `preflight` — tras haber entrado en
+/// la etapa que escribe. El exit 20 por sí solo no basta: I1 moriría con el
 /// mismo código.
 #[test]
 fn install_con_payload_url_muerto_corta_en_preflight_sin_tocar_el_vault() {
@@ -247,7 +247,7 @@ fn update_con_payload_local_y_red_muerta_lo_aplica() {
 
 /// Hueco #1 — R-offline-1 (T13): `--offline` OMITE la sonda. La ventana
 /// con endpoint `Some` es un `--offline --resume` con override `--payload-url`
-/// cuyo F3 está resuelto por artefacto: el endpoint es la URL muerta, el
+/// cuya I1 está resuelta por artefacto: el endpoint es la URL muerta, el
 /// guard pasa por el brazo resume y el install completa en 0.
 ///
 /// Regresión que detecta: si el término `!offline` desapareciera de la
@@ -256,7 +256,7 @@ fn update_con_payload_local_y_red_muerta_lo_aplica() {
 /// URL muerta el fallo sería determinista.
 ///
 /// Fixture: el de `offline_resume_with_litellm_config_does_not_veto`
-/// (`e2e_install_atomicity.rs`) — litellm + artefactos F3..F8 ⇒ guard en
+/// (`e2e_install_atomicity.rs`) — litellm + artefactos I1–I5 ⇒ guard en
 /// verde y todas las fases saltan.
 #[test]
 fn install_offline_con_override_de_url_no_sondea() {
@@ -288,7 +288,7 @@ fn install_offline_con_override_de_url_no_sondea() {
         vault.join("opencode.json"),
         b"{\"mcp\": {\"servers\": {\"tepochcalli-rag\": {}}}}\n",
     )
-    .expect("f8 artifact");
+    .expect("I1 artifact");
     assert!(!rt.join("models").exists(), "el pin exige models/ ausente");
 
     let dead = dead_base_url();
@@ -322,15 +322,15 @@ fn install_offline_con_override_de_url_no_sondea() {
         "`--offline` debe omitir la sonda, got:\n{stderr}"
     );
     assert!(
-        stderr.contains("resume: F3 already done"),
-        "F3 por artefacto ⇒ override con URL pero sin sonda, got:\n{stderr}"
+        stderr.contains("resume: I1 already done"),
+        "I1 por artefacto ⇒ override con URL pero sin sonda, got:\n{stderr}"
     );
 }
 
 /// B1 (ahora solo para `--payload-url`): un 404 del asset del override es
 /// «no existe el asset», no un problema de transporte. El preflight
 /// status-aware corta en ~ms (HEAD con presupuesto de 8 s), antes del primer
-/// write; F3 nunca entra en escena. El default embebido no tiene sidecar.
+/// write; I1 nunca entra en escena. El default embebido no tiene sidecar.
 #[test]
 fn install_con_asset_404_falla_rapido_y_sin_escribir() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");

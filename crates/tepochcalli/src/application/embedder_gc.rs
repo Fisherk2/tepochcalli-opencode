@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::installer::RUNTIME_DIR;
 
-/// Model cache dir, sandboxed under the vault (same dir the F6 gate uses).
+/// Model cache dir, sandboxed under the vault (same dir I2 downloads to).
 const MODELS_DIR: &str = "models";
 
 /// Step 6: purge the previous model cache — only after the atomic switch, and

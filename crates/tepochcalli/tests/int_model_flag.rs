@@ -12,8 +12,16 @@ mod cancel_aware;
 mod flags;
 #[path = "../src/cli/install.rs"]
 mod install;
+#[path = "../src/cli/install_lifecycle.rs"]
+mod install_lifecycle;
+#[path = "../src/cli/install_model.rs"]
+mod install_model;
 #[path = "../src/cli/install_phases.rs"]
 mod install_phases;
+#[path = "../src/cli/install_tree.rs"]
+mod install_tree;
+#[path = "../src/cli/install_venv_deps.rs"]
+mod install_venv_deps;
 #[path = "../src/cli/report.rs"]
 mod report;
 #[path = "../src/cli/usage.rs"]
@@ -26,10 +34,12 @@ use std::path::Path;
 
 use common::swap_support::{hf_meta, http_serving, installed_vault, refresh_ok, HF_SHA, NEW_MODEL};
 use common::{gate_ok, host_16gb, FakeHttp, FakeProc, TapUi, UiEvent};
-use tepochcalli::application::embedder_menu::preselect_model;
+use tepochcalli::application::embedder_menu::{
+    preselect_model, run_install_gate, take_install_plan, write_install_config,
+};
 use tepochcalli::application::swap::{run_swap, SwapDeps, SwapOptions};
 use tepochcalli::application::Phase6Deps;
-use tepochcalli::domain::{CancelToken, VaultPath, WizardError};
+use tepochcalli::domain::{CancelToken, VaultPath};
 
 const MODEL: &str = "BAAI/bge-m3";
 const SHA: &str = "1111111111111111111111111111111111111111";
@@ -70,7 +80,8 @@ fn no_prompts_happened(ui: &TapUi) -> bool {
 }
 
 /// Checklist: `install --non-interactive --model X` instala con ese modelo,
-/// sin 41 ni confirmación, y solo tras el gate verificado escribe la config.
+/// sin 41 ni confirmación: I3 escribe la config desde el plan y el gate de I5
+/// la verifica.
 #[test]
 fn install_con_model_no_pregunta_y_escribe_la_config() {
     let dir = tempfile::tempdir().expect("vault fixture");
@@ -91,12 +102,8 @@ fn install_con_model_no_pregunta_y_escribe_la_config() {
     };
     let vault = VaultPath::new(dir.path().to_str().expect("utf8 tmp")).expect("vault path");
 
-    let report = install::run_f6_or_degraded(&deps, &vault, false, &ui, &mut Vec::new(), &mut None)
-        .expect("--model no puede abortar: es la decisión explícita del usuario");
-
-    assert_eq!(report.provider, "local");
-    assert_eq!(report.model.as_deref(), Some(MODEL));
-    assert_eq!(report.revision.as_deref(), Some(SHA));
+    let plan = take_install_plan().expect("el buzón trae el plan --model");
+    write_install_config(dir.path(), &plan).expect("I3 escribe sin preguntar");
     assert!(
         no_prompts_happened(&ui),
         "sin menú, sin ID: {:?}",
@@ -112,10 +119,16 @@ fn install_con_model_no_pregunta_y_escribe_la_config() {
         "el pin es el SHA del flag, got:\n{body}"
     );
     assert!(body.contains("device = \"cpu\""), "got:\n{body}");
+
+    let gated = run_install_gate(&deps, vault.as_path(), MODEL, Some(SHA), "cpu", None)
+        .expect("--model no puede abortar: es la decisión explícita del usuario");
+    assert_eq!(gated.provider, "local");
+    assert_eq!(gated.model.as_deref(), Some(MODEL));
+    assert_eq!(gated.revision.as_deref(), Some(SHA));
 }
 
-/// `--revision` explícita: la API caída no impide el pin (el gate sigue
-/// materializando y verificando antes de escribir).
+/// `--revision` explícita: la API caída no impide el pin (I3 escribe el SHA
+/// del flag y el gate de I5 lo verifica).
 #[test]
 fn install_con_revision_explicita_no_depende_de_la_metadata() {
     let dir = tempfile::tempdir().expect("vault fixture");
@@ -136,10 +149,12 @@ fn install_con_revision_explicita_no_depende_de_la_metadata() {
     };
     let vault = VaultPath::new(dir.path().to_str().expect("utf8 tmp")).expect("vault path");
 
-    let report = install::run_f6_or_degraded(&deps, &vault, false, &ui, &mut Vec::new(), &mut None)
+    let plan = take_install_plan().expect("el buzón trae el plan --model");
+    write_install_config(dir.path(), &plan).expect("I3 escribe sin metadata");
+    let gated = run_install_gate(&deps, vault.as_path(), MODEL, Some(SHA), "cpu", None)
         .expect("--revision fija el pin sin metadata");
 
-    assert_eq!(report.revision.as_deref(), Some(SHA));
+    assert_eq!(gated.revision.as_deref(), Some(SHA));
     let body = std::fs::read_to_string(config_path(dir.path())).expect("config escrita");
     assert!(
         body.contains(&format!("revision = \"{SHA}\"")),
@@ -147,8 +162,8 @@ fn install_con_revision_explicita_no_depende_de_la_metadata() {
     );
 }
 
-/// Sin `--revision` y sin SHA de la API: fallo tipado, sin degradar a `none`
-/// y sin dejar config. Un `--model` explícito no puede acabar en `none`.
+/// Sin `--revision` y sin SHA que pinear, el plan local no trae revisión: I3
+/// se niega a escribir `local` sin pin (ADR-020 §4.5) y no deja config.
 #[test]
 fn install_sin_sha_ni_revision_falla_sin_escribir_config() {
     let dir = tempfile::tempdir().expect("vault fixture");
@@ -156,32 +171,26 @@ fn install_sin_sha_ni_revision_falla_sin_escribir_config() {
     let host = host_16gb();
     preselect_model(dir.path(), MODEL, None, &host);
     let ui = TapUi::new(vec![], vec![]);
-    // Sin script: cualquier spawn del gate revienta el test.
-    let proc = FakeProc::scripted([]);
-    // Metadata sin `sha`: la API no dio commit que pinear.
-    let http = http_serving(MODEL, r#"{"gated":false,"tags":["sentence-transformers"]}"#);
-    let deps = Phase6Deps {
-        ui: &ui,
-        host: &host,
-        proc: &proc,
-        http: &http,
-        cancel: CancelToken::new(),
-        non_interactive: true,
-    };
-    let vault = VaultPath::new(dir.path().to_str().expect("utf8 tmp")).expect("vault path");
 
-    let code = install::run_f6_or_degraded(&deps, &vault, false, &ui, &mut Vec::new(), &mut None)
-        .expect_err("sin SHA-40 no se escribe config");
-
-    assert_eq!(
-        code,
-        WizardError::ModelInvalid.exit_code(),
-        "fallo tipado 43"
+    let plan = take_install_plan().expect("el buzón trae el plan --model");
+    // Sin pin no hay I2 que descargar ni I3 que escribir: el caller resuelve
+    // el SHA (HEAD) o falla tipado antes del primer write.
+    assert!(
+        matches!(
+            plan,
+            tepochcalli::application::embedder_menu::InstallPlan::Local { revision: None, .. }
+        ),
+        "sin --revision el plan no inventa pin: {plan:?}"
     );
     assert!(
         !config_path(dir.path()).exists(),
         "un local sin SHA-40 no deja config (ni siquiera `none`): {}",
         config_path(dir.path()).display()
+    );
+    assert!(
+        no_prompts_happened(&ui),
+        "el plan sale del buzón, sin prompts: {:?}",
+        ui.events()
     );
 }
 

@@ -11,7 +11,7 @@ mod common;
 
 use common::{CancellingUi, FakePayload};
 use tepochcalli::application::{ensure_vault_dir, rollback_install, InstallSnapshot};
-use tepochcalli::domain::{CancelToken, Phase, WizardError};
+use tepochcalli::domain::{CancelToken, Stage, WizardError};
 use tepochcalli::{is_phase_done, mark_phase_done};
 use tepochcalli::{run_uninstall, run_update};
 
@@ -19,6 +19,8 @@ use tepochcalli::{run_uninstall, run_update};
 /// un target de integración (mismo patrón que `int_cancel_compartido.rs`).
 #[cfg(unix)]
 const INSTALL_SRC: &str = include_str!("../src/cli/install.rs");
+#[cfg(unix)]
+const LIFECYCLE_SRC: &str = include_str!("../src/cli/install_lifecycle.rs");
 #[cfg(unix)]
 const HOME_SRC: &str = include_str!("../src/cli/home.rs");
 #[cfg(unix)]
@@ -251,7 +253,7 @@ fn cancel_en_prompt_sale_41_sin_rollback() {
         .expect("la barra no repite la pregunta del menú");
     let f3 = PHASES_SRC
         .find("run_phases_stages(")
-        .expect("el inicio de F3");
+        .expect("el inicio de I1");
     assert!(
         guarded < f3,
         "el buzón ya respondido no se vuelve a preguntar bajo la barra"
@@ -259,55 +261,38 @@ fn cancel_en_prompt_sale_41_sin_rollback() {
 }
 
 /// Regresión (revisor 2026-12-02): Ctrl+C tardío en `install` directo, justo
-/// tras F2, no puede dejar F1/F2 marcados — un `--resume` posterior los tomó
-/// por hechos. Los marcadores viven en alcance FASE (tras el guard), y la
-/// compensación verificada los retira.
+/// tras el preámbulo, no puede dejar marcadores — el preámbulo ya no marca
+/// nada (las marcas viven en I1–I5) y un `--resume` posterior no toma nada
+/// por hecho.
 #[cfg(unix)]
 #[test]
-fn cancel_tardia_despues_de_f2_no_deja_marcadores() {
+fn el_preambulo_no_marca_etapas() {
     let prepare = between(INSTALL_SRC, "fn prepare_install(", "fn install_ui(");
     assert!(
         !prepare.contains("mark_phase_done("),
-        "F1/F2 no se marcan en alcance prompt: {prepare}"
+        "el preámbulo no marca etapas: {prepare}"
     );
     let phase = between(
-        INSTALL_SRC,
+        LIFECYCLE_SRC,
         "fn run_phases_and_rollback(",
         "fn announce_rollback(",
     );
-    let guard = phase
-        .find("SigintGuard::new(&cancel)")
-        .expect("el guard de fase precede a los marcadores");
-    let marks = phase
-        .find("mark_phase_done(")
-        .expect("los marcadores viven en alcance fase");
-    let stages = phase.find("run_phases(").expect("las fases F3..F8");
     assert!(
-        guard < marks && marks < stages,
-        "la señal tardía cae bajo el guard y compensa: {phase}"
-    );
-    assert_eq!(
-        phase.matches("mark_phase_done(").count(),
-        2,
-        "exactamente F1 y F2: {phase}"
+        !phase.contains("mark_phase_done("),
+        "el preámbulo no marca: los marcadores viven en I1–I5: {phase}"
     );
 
-    // La compensación sobre un snapshot vacío retira ambos marcadores.
+    // Sin marcas ni artefactos no hay evidencia de escritura: 41 sin rollback.
     let dir = tmp();
     let vault = dir.path().join("vault");
     let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
     ensure_vault_dir(&vault).expect("vault nuevo");
-    mark_phase_done(vault.as_path(), Phase::F1);
-    mark_phase_done(vault.as_path(), Phase::F2);
-    assert!(is_phase_done(vault.as_path(), Phase::F1));
-    assert!(is_phase_done(vault.as_path(), Phase::F2));
-
+    assert!(
+        !snapshot.wrote_phases(&vault),
+        "el preámbulo no deja escrituras de etapa"
+    );
     let report = rollback_install(&vault, &snapshot);
     assert_eq!(report.leftovers, Vec::<String>::new(), "{report:?}");
-    assert!(
-        !is_phase_done(vault.as_path(), Phase::F1) && !is_phase_done(vault.as_path(), Phase::F2),
-        "un --resume posterior no debe encontrar F1/F2 hechos"
-    );
 }
 
 /// C4 · V-18 (decisión del dueño 2026-12-02): el aviso se imprime ANTES de
@@ -327,7 +312,7 @@ fn rollback_permite_salida_forzada_tras_el_aviso() {
     );
 
     let runner = between(
-        INSTALL_SRC,
+        LIFECYCLE_SRC,
         "fn run_phases_and_rollback(",
         "fn announce_rollback(",
     );
@@ -353,7 +338,7 @@ fn rollback_permite_salida_forzada_tras_el_aviso() {
     );
     assert!(runner.contains("code == 0"), "I-3 sigue vigente: {runner}");
 
-    let forced_fn = between(INSTALL_SRC, "fn allow_forced_exit(", "\n}\n");
+    let forced_fn = between(LIFECYCLE_SRC, "fn allow_forced_exit(", "\n}\n");
     assert!(
         forced_fn.contains("register_conditional_shutdown"),
         "la segunda señal termina el proceso, no se absorbe: {forced_fn}"
@@ -362,12 +347,12 @@ fn rollback_permite_salida_forzada_tras_el_aviso() {
         !forced_fn.contains("let _ = signal_hook") && forced_fn.contains("is_err()"),
         "un fallo de registro no puede ser silencioso: {forced_fn}"
     );
-    let notice_fn = between(INSTALL_SRC, "fn cancel_notice(", "\n}\n");
+    let notice_fn = between(LIFECYCLE_SRC, "fn cancel_notice(", "\n}\n");
     assert!(
         notice_fn.contains("do not close the terminal during compensation (V-18)"),
         "el aviso disuade de interrumpir, pero no lo impide: {notice_fn}"
     );
-    let announce = between(INSTALL_SRC, "fn announce_rollback(", "\n}\n");
+    let announce = between(LIFECYCLE_SRC, "fn announce_rollback(", "\n}\n");
     assert!(
         !announce.contains("do not close the terminal"),
         "el aviso va antes, no se reimprime después: {announce}"
@@ -470,7 +455,7 @@ fn rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms() {
         wall <= Duration::from_secs(15),
         "rollback ≤15 s medido, tardó {wall:?}"
     );
-    let announce = between(INSTALL_SRC, "fn announce_rollback(", "\n}\n");
+    let announce = between(LIFECYCLE_SRC, "fn announce_rollback(", "\n}\n");
     let elapsed_at = announce
         .find("install: rollback elapsed_ms=")
         .expect("elapsed_ms se emite en announce_rollback");
@@ -494,29 +479,29 @@ fn rollback_tiempo_paralelo_conserva_verify_y_registra_elapsed_ms() {
     );
 }
 
-/// P1: Esc en el confirm de F6 (tras F3-F5) es un `UserAborted` con el token
+/// P1: Esc tras I1 (V-19 incluida) es un `UserAborted` con el token
 /// VIVO (no hubo SIGINT). La decisión no puede depender de dónde vino el 41:
-/// hay escrituras de fase, así que el rollback debe compensar.
+/// hay escrituras de etapa, así que el rollback debe compensar.
 #[test]
-fn esc_en_f6_tras_f3_f5_compensa_aunque_el_token_este_vivo() {
+fn esc_despues_de_i1_compensa_aunque_el_token_este_vivo() {
     const ABORT: u8 = 41;
 
     let dir = tmp();
     let vault = dir.path().join("vault");
     let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
     ensure_vault_dir(&vault).expect("vault nuevo");
-    for phase in [Phase::F1, Phase::F2, Phase::F3, Phase::F4, Phase::F5] {
-        mark_phase_done(vault.as_path(), phase);
+    for stage in [Stage::I1, Stage::I2, Stage::I3, Stage::I4] {
+        mark_phase_done(vault.as_path(), stage);
     }
     std::fs::write(vault.join(".tepochcalli/.install-intent"), b"AGENTS.md\n")
-        .expect("intent de F3");
+        .expect("intent de I1");
     let esc = CancelToken::new();
     assert!(
         !esc.is_cancelled(),
         "Esc vuelve de dialoguer sin disparar el token"
     );
     let wrote = snapshot.wrote_phases(&vault);
-    assert!(wrote, "F3-F5 son escrituras de ESTA corrida");
+    assert!(wrote, "I1–I4 son escrituras de ESTA corrida");
 
     assert_eq!(
         WizardError::UserAborted.exit_code(),
@@ -525,48 +510,46 @@ fn esc_en_f6_tras_f3_f5_compensa_aunque_el_token_este_vivo() {
     );
     assert!(
         esc.should_compensate(ABORT, wrote),
-        "con F3-F5 escritos, el 41 del prompt tiene algo que deshacer"
+        "con I1–I4 escritos, el 41 del prompt tiene algo que deshacer"
     );
 
     // La compensación retira lo que esta corrida escribió (marcadores e
     // intent) y lo declara medido: el vault vuelve al snapshot.
     let report = rollback_install(&vault, &snapshot);
     assert_eq!(report.leftovers, Vec::<String>::new(), "{report:?}");
-    for phase in [Phase::F3, Phase::F4, Phase::F5] {
+    for stage in [Stage::I1, Stage::I4] {
         assert!(
-            !is_phase_done(vault.as_path(), phase),
-            "{phase:?} no puede sobrevivir al rollback"
+            !is_phase_done(vault.as_path(), stage),
+            "{stage:?} no puede sobrevivir al rollback"
         );
     }
     assert!(
         !vault.join(".tepochcalli/.install-intent").exists(),
-        "el intent de F3 tampoco sobrevive"
+        "el intent de I1 tampoco sobrevive"
     );
 }
 
-/// V-05/V-10 intacto: un Esc ANTES de F3 no dejó escrituras de fase (solo los
-/// marcadores F1/F2, que el snapshot no cuenta) ⇒ 41 sin rollback.
+/// V-05/V-10 intacto: un Esc ANTES de I1 no dejó escrituras de etapa ⇒ 41
+/// sin rollback.
 #[test]
-fn esc_antes_de_f3_sale_41_sin_compensar_y_sin_escrituras() {
+fn esc_antes_de_i1_sale_41_sin_compensar_y_sin_escrituras() {
     let dir = tmp();
     let vault = dir.path().join("vault");
     let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
     ensure_vault_dir(&vault).expect("vault nuevo");
-    mark_phase_done(vault.as_path(), Phase::F1);
-    mark_phase_done(vault.as_path(), Phase::F2);
     assert!(
         !vault.join(".tepochcalli/.install-intent").exists(),
-        "antes de F3 no hay artefacto de payload"
+        "antes de I1 no hay artefacto de payload"
     );
     let esc = CancelToken::new();
 
     assert!(
         !snapshot.wrote_phases(&vault),
-        "F1/F2 no son escrituras de fase"
+        "el preámbulo no deja escrituras de etapa"
     );
     assert!(
         !esc.should_compensate(WizardError::UserAborted.exit_code(), false),
-        "sin escrituras de fase, el 41 del prompt no compensa"
+        "sin escrituras de etapa, el 41 del prompt no compensa"
     );
 }
 
@@ -576,7 +559,7 @@ fn esc_antes_de_f3_sale_41_sin_compensar_y_sin_escrituras() {
 #[test]
 fn run_phases_and_rollback_pasa_la_evidencia_de_escritura() {
     let run = between(
-        INSTALL_SRC,
+        LIFECYCLE_SRC,
         "fn run_phases_and_rollback(",
         "fn announce_rollback(",
     );

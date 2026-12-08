@@ -410,7 +410,7 @@ fn reindex_missing_venv_is_internal_without_spawning() {
 
 /// GAP 6: `reindex` con `provider = "litellm"`. El gate test-embed solo mide
 /// modelos locales, así que se omite y el sidecar queda con `"dims": null` —
-/// misma forma que escribe F7 en la instalación para un modelo sin dims
+/// misma forma que escribe I5 en la instalación para un modelo sin dims
 /// conocidas. `null` es legible por los lectores del repo (`json_u32` ⇒ sin
 /// dato; `rag_status` deriva las dims del modelo pineado, no del sidecar).
 #[test]
@@ -437,7 +437,7 @@ fn reindex_external_provider_writes_null_dims_without_gate() {
         "el externo no corre el gate test-embed, got: {calls:?}"
     );
 
-    // (b) forma del sidecar: dims null, modelo externo.
+    // (b) forma del sidecar: dims y revision null, modelo externo.
     let meta = std::fs::read_to_string(
         vault
             .path()
@@ -448,8 +448,8 @@ fn reindex_external_provider_writes_null_dims_without_gate() {
     .expect("sidecar reescrito");
     assert_eq!(
         meta,
-        format!("{{\"model\":\"{EXTERNAL_MODEL}\",\"dims\":null}}\n"),
-        "sin dims medidas el sidecar las declara null"
+        format!("{{\"model\":\"{EXTERNAL_MODEL}\",\"dims\":null,\"revision\":null}}\n"),
+        "sin dims ni pin el sidecar los declara null"
     );
 
     // (c) el refresh corre y su reporte se surfacea.

@@ -99,13 +99,13 @@ fn tty_ui_panel_renders_without_panicking_off_terminal() {
 
 /// `install --non-interactive --skip-model` with stdin closed and no `--vault`
 /// must target the process cwd (never prompt) and terminate fast. The dead
-/// proxy makes F4 fail deterministically before any real download.
+/// proxy makes I4 fail deterministically before any real download.
 #[test]
 fn install_non_interactive_with_closed_stdin_uses_cwd_and_terminates() {
     let cwd = tempfile::tempdir().expect("cwd fixture");
     let target = cwd.path().to_path_buf();
     let payload = tempfile::tempdir().expect("payload fixture dir");
-    // The F4 state root is per user: keep the child off the developer's real
+    // The I4 state root is per user: keep the child off the developer's real
     // `~/.local/state` (which may predate the private-root check).
     let state = tempfile::tempdir().expect("state fixture");
     let (tx, rx) = std::sync::mpsc::channel();
@@ -147,19 +147,19 @@ fn install_non_interactive_with_closed_stdin_uses_cwd_and_terminates() {
     assert_eq!(
         out.status.code(),
         Some(20),
-        "the dead proxy must fail F4 fast, got:\n{stderr}"
+        "the dead proxy must fail I4 fast, got:\n{stderr}"
     );
 }
 
-/// Same, with explicit `--vault` + `--payload`: the install phases run for
+/// Same, with explicit `--vault` + `--payload`: the install stages run for
 /// real with closed stdin, and the binary must TERMINATE — never block on a
-/// prompt. What it exits with depends on the network (online F4 downloads
-/// `uv` and the empty fixture payload then fails F5 ⇒ 42; offline F4 fails
+/// prompt. What it exits with depends on the network (online I4 downloads
+/// `uv` and the empty fixture payload then fails I5 ⇒ 42; offline I4 fails
 /// first ⇒ 20), so only the documented exit ranges are asserted, never a
 /// specific reason.
 #[test]
 fn install_non_interactive_with_vault_flag_terminates() {
-    // T8: F3 needs a payload tree; an empty dir still yields placeholders.
+    // I1 needs a payload tree; an empty dir still yields placeholders.
     let payload = tempfile::tempdir().expect("payload fixture dir");
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -178,7 +178,7 @@ fn install_non_interactive_with_vault_flag_terminates() {
             .expect("spawn binary");
         let _ = tx.send(out);
     });
-    // A hang detector, not a performance budget: F4/F5 are real downloads.
+    // A hang detector, not a performance budget: I4/I5 are real downloads.
     let out = rx.recv_timeout(Duration::from_secs(180)).expect(
         "install --non-interactive --vault blocked on closed stdin (still running after 180 s)",
     );

@@ -1,4 +1,4 @@
-//! `HostProbe`: RAM / disk / GPU facts del host (F1 y fila CUDA de V-10).
+//! `HostProbe`: RAM / disk / GPU facts del host (preámbulo y fila CUDA de V-10).
 
 use std::path::Path;
 

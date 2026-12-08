@@ -17,8 +17,16 @@ use crate::domain::error::{stash_phase_detail, status_label};
 use crate::domain::{is_sha40_revision, CancelToken, WizardError};
 use crate::ports::CommandRunner;
 
-use super::flow_cli::{GATE_TIMEOUT, PROBE_TIMEOUT};
+use super::flow_cli::{GATE_TIMEOUT, MODELS_DIR, PROBE_TIMEOUT};
+use super::installer::RUNTIME_DIR;
 use super::prereqs::find_tool_path_in;
+
+/// Base canónica de modelos del vault (`<vault>/.tepochcalli/models`, ADR-023
+/// §4.3 default): I2 descarga aquí, el gate y el rollback la comparten.
+#[must_use]
+pub fn models_base_dir(vault: &Path) -> PathBuf {
+    vault.join(RUNTIME_DIR).join(MODELS_DIR)
+}
 
 /// Pin del CLI de HuggingFace (ADR-023 §4.4; `click` es dependencia núcleo,
 // errata documentada: el extra `huggingface_hub[cli]` no existe en v1.33.0).
@@ -30,7 +38,7 @@ const UVX_PROGRAM: &str = "uvx";
 /// Workspace `.cache/` del flow: la librería limpia los blobs
 /// interrumpidos en su `finally`, así que no sirve para reanudar entre
 /// procesos; se conserva como workspace, nunca se purga.
-const MODEL_CACHE_DIR: &str = ".cache";
+pub(super) const MODEL_CACHE_DIR: &str = ".cache";
 
 /// `BAAI/bge-m3` → `BAAI__bge-m3`: un id con `/` no puede anidar el
 /// directorio del snapshot. Espejo de `tepochcalli_flow.config.model_slug`.
@@ -74,6 +82,69 @@ pub fn purge_new_snapshots(models_base: &Path, before: &BTreeSet<String>) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
+}
+
+/// `true` cuando el snapshot existe y trae pesos (cualquier entrada que no
+/// sea el bookkeeping `.cache/`): la misma regla que el read path del flow
+/// (`model_store.is_materialized`).
+#[must_use]
+pub fn snapshot_is_materialized(dir: &Path) -> bool {
+    dir.is_dir()
+        && std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .any(|entry| entry.file_name().to_string_lossy() != MODEL_CACHE_DIR)
+            })
+            .unwrap_or(false)
+}
+
+/// V-18/P2: conserva los snapshots materializados y purga el resto de lo
+/// nuevo (parciales de una descarga cancelada, sueltos o directorios a
+/// medias). Un snapshot es `<slug>@<sha-40>` con pesos (cualquier entrada
+/// que no sea el bookkeeping `.cache/`); cualquier otro nombre nuevo se
+/// purga aunque tenga contenido (nunca lo materializó el instalador).
+/// Devuelve `true` si borró algo.
+#[must_use]
+pub fn retain_complete_purge_new(models_base: &Path, before: &BTreeSet<String>) -> bool {
+    let Ok(entries) = std::fs::read_dir(models_base) else {
+        return false;
+    };
+    let mut removed = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == MODEL_CACHE_DIR || before.contains(&name) {
+            continue;
+        }
+        let path = entry.path();
+        let complete =
+            path.is_dir() && snapshot_name_is_pinned(&name) && snapshot_is_materialized(&path);
+        if complete {
+            continue;
+        }
+        let outcome = if path.is_dir() && !is_symlink(&path) {
+            std::fs::remove_dir_all(&path).map_err(|_| ())
+        } else {
+            // Suelto o enlace: se desvincula sin seguirlo.
+            std::fs::remove_file(&path).map_err(|_| ())
+        };
+        if outcome.is_ok() {
+            removed = true;
+        }
+    }
+    removed
+}
+
+/// `true` cuando el nombre es un snapshot pineado (`<slug>@<sha-40>`, la
+/// MISMA fórmula de `snapshot_dir`/D59).
+fn snapshot_name_is_pinned(name: &str) -> bool {
+    name.rsplit_once('@')
+        .is_some_and(|(_, sha)| is_sha40_revision(sha))
+}
+
+/// `true` cuando `path` es un enlace (nunca se sigue para decidir el borrado).
+fn is_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
 /// Prefijo `uvx --from <pin> hf` compartido por los tres subprocesos.
@@ -447,6 +518,41 @@ mod tests {
             base.path().join(".cache/partial.incomplete").is_file(),
             "`.cache/` se conserva como workspace"
         );
+    }
+
+    /// V-18/P2: el rollback conserva el snapshot completo y purga solo el
+    /// parcial; el workspace `.cache/` y lo previo sobreviven.
+    #[test]
+    fn retain_conserva_el_snapshot_completo_y_purga_el_parcial() {
+        let Ok(base) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        const OLD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const DONE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let old = base.path().join(format!("old@{OLD}"));
+        let done = base.path().join(format!("new@{DONE}"));
+        let partial = base.path().join("half@incomplete");
+        for dir in [&old, &done, &partial, &base.path().join(".cache")] {
+            if let Err(err) = std::fs::create_dir_all(dir) {
+                panic!("mkdir: {err}");
+            }
+        }
+        if let Err(err) = std::fs::write(done.join("model.safetensors"), b"x") {
+            panic!("write: {err}");
+        }
+        assert!(snapshot_is_materialized(&done));
+        assert!(!snapshot_is_materialized(&partial));
+        assert!(!snapshot_is_materialized(&base.path().join(".cache")));
+        let before: BTreeSet<String> = BTreeSet::from([format!("old@{OLD}")]);
+        assert!(retain_complete_purge_new(base.path(), &before));
+        assert!(old.is_dir(), "lo previo nunca se toca");
+        assert!(done.is_dir(), "el snapshot completo se conserva");
+        assert!(!partial.exists(), "el parcial se purga");
+        assert!(
+            base.path().join(".cache").is_dir(),
+            "`.cache/` se conserva como workspace"
+        );
+        assert!(!retain_complete_purge_new(base.path(), &before));
     }
 
     #[test]

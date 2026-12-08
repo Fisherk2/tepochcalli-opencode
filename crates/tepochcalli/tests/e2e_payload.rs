@@ -1,5 +1,5 @@
 //! El payload por defecto (sin ningún flag `--payload*`) viaja en la rueda:
-//! F3 lo fusiona desde el directorio embebido y NINGÚN request llega a la base
+//! I1 lo fusiona desde el directorio embebido y NINGÚN request llega a la base
 //! de Releases. `TEPOCHCALLI_PAYLOAD_DIR` fija un fixture local; el loopback
 //! registrador demodra que no hay sidecar ni GET de asset.
 
@@ -136,13 +136,13 @@ fn default_install_uses_the_embedded_payload_without_touching_releases() {
     let server = Loopback::serve(vec![]);
 
     let vault = dir.path().join("vault");
-    // F4/F5/F8 need the real network and a venv; pre-marking them done keeps
-    // this run hermetic. F3 stays unmarked: it is the phase under test.
+    // I4/I5/I2/I3 se saltean por marker + artefacto y queda hermético; I1
+    // queda sin marcar: es la etapa bajo test (fusión local, sin red).
     // L3-3 artifact-first: el fixture sirve los artefactos que el probe exige.
     std::fs::create_dir_all(vault.join(".tepochcalli")).expect("state dir");
     std::fs::write(
         vault.join(".tepochcalli").join(".install-state"),
-        "F1\nF2\nF4\nF5\nF8\n",
+        "I2\nI3\nI4\nI5\n",
     )
     .expect("state marker");
     std::fs::create_dir_all(vault.join(".tepochcalli").join("bin")).expect("uv bin dir");
@@ -183,15 +183,19 @@ fn default_install_uses_the_embedded_payload_without_touching_releases() {
         "el path embebido no puede sondear ni descargar: {requests:?}"
     );
     assert_eq!(out.status.code(), Some(0), "stderr:\n{stderr}");
-    // F3 merged the tree from the local fixture, not from a tarball.
+    // I1 merged the tree from the local fixture, not from a tarball, and
+    // defined MODEL_DIR in the managed entry.
     assert_eq!(
         std::fs::read_to_string(vault.join("AGENTS.md")).expect("merged AGENTS"),
         "# vault agent rules\n"
     );
-    assert_eq!(
-        std::fs::read_to_string(vault.join("opencode.json")).expect("merged opencode"),
-        "{\"mcp\": {\"servers\": {\"tepochcalli-rag\": {}}}}\n"
-    );
+    let merged: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(vault.join("opencode.json")).expect("merged opencode"),
+    )
+    .expect("merged opencode parses");
+    let env = &merged["mcp"]["servers"]["tepochcalli-rag"]["environment"];
+    assert_eq!(env["TEPOCHCALLI_ROOT"], ".");
+    assert_eq!(env["MODEL_DIR"], ".tepochcalli/models");
     assert!(
         stderr.contains("payload: embedded directory"),
         "the install must name the embedded payload, got:\n{stderr}"

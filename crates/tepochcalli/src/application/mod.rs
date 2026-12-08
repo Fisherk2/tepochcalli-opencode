@@ -5,6 +5,7 @@
 
 mod embedder_config;
 mod embedder_estimate;
+mod embedder_flow;
 mod embedder_gate;
 mod embedder_gc;
 pub mod embedder_menu;
@@ -17,23 +18,27 @@ pub use flow_contract::{take_gate_cause, GateCause};
 mod home;
 mod installed;
 pub mod installer;
+mod installer_venv;
 pub mod maintenance;
 pub mod model_download;
 pub mod phase7;
 pub mod phase8;
+mod phase8_verify;
 mod preflight;
 mod prereqs;
 #[cfg(unix)]
 mod removal;
 mod resume;
 mod rollback;
+mod rollback_verify;
 pub mod staging;
 pub mod swap;
 pub mod text;
 pub mod update;
 pub use embedder_menu::{
-    compensate_phase6, config_path, download_preview, embedder_rows, litellm_config_present,
-    probe_download_line, read_completed_report, remember_download_preview, run_phase6, Phase6Deps,
+    apply_trust_consent, compensate_phase6, config_path, download_preview, embedder_rows,
+    litellm_config_present, probe_download_line, read_completed_report, remember_download_preview,
+    run_install_gate, run_phase6, take_install_plan, write_install_config, InstallPlan, Phase6Deps,
     Phase6Report, Provenance,
 };
 pub use home::{choose_action, embedder_label, home_view, HomeView};
@@ -43,12 +48,12 @@ pub use installed::{
 pub use installer::{
     check_prereqs_on, compensate_phase3, compensate_phase4, compensate_phase5, completed_phases,
     ensure_vault_dir, guard_offline_before_touch, is_phase_done, is_supported_os, mark_phase_done,
-    payload_local_ready, resolve_vault_dir, run_phase3, run_phase4, run_phase4_with, run_phase5,
-    tool_present_in, venv_python, Phase3Report, Phase4Report, Phase5Report, PrereqReport,
-    DEFAULT_VAULT_DIR, IMPORT_CHECK, INSTALL_INTENT_PATH, INSTALL_STATE_PATH, MIN_DISK_FREE_GB,
-    MIN_RAM_GB, PLACEHOLDER_MD_NAME, PLACEHOLDER_PDF_NAME, RESOURCES_DIR, RUNTIME_DIR,
-    SUPPORTED_OS, UV_BIN_DIR, UV_MANAGED_PYTHON, UV_PROJECT_ENVIRONMENT, UV_STAGE_DIR,
-    VENV_DIR_NAME,
+    payload_local_ready, resolve_vault_dir, run_deps_sync, run_phase3, run_phase4, run_phase4_with,
+    run_venv_setup, tool_present_in, uv_binary_name, venv_python, Phase3Report, Phase4Report,
+    Phase5Report, PrereqReport, DEFAULT_VAULT_DIR, IMPORT_CHECK, INSTALL_INTENT_PATH,
+    INSTALL_STATE_PATH, MIN_DISK_FREE_GB, MIN_RAM_GB, PLACEHOLDER_MD_NAME, PLACEHOLDER_PDF_NAME,
+    RESOURCES_DIR, RUNTIME_DIR, SUPPORTED_OS, UV_BIN_DIR, UV_MANAGED_PYTHON,
+    UV_PROJECT_ENVIRONMENT, UV_STAGE_DIR, VENV_DIR_NAME,
 };
 pub use maintenance::{
     run_reindex, run_reindex_with_cancel, run_uninstall, run_uninstall_with_cancel, ReindexReport,
@@ -56,8 +61,8 @@ pub use maintenance::{
 };
 pub use phase7::{compensate_phase7, index_meta_path, run_phase7, Phase7Report};
 pub use phase8::{
-    mcp_python_command, mcp_python_command_for, run_phase8, Phase8Report, RagHealth, MANAGED_RAG,
-    OPENCODE_JSON, STALE_MARKITDOWN,
+    mcp_python_command, mcp_python_command_for, merge_mcp_config, verify_installation,
+    Phase8Report, RagHealth, MANAGED_RAG, MODEL_DIR_ENV, OPENCODE_JSON, STALE_MARKITDOWN,
 };
 pub use preflight::payload_endpoint;
 pub use rollback::{rollback_install, rollback_install_with_progress, InstallSnapshot};

@@ -1,8 +1,8 @@
-//! T2 — cancelación compartida del install (F3/F4/F5/F7 + refresh).
+//! T2 — cancelación compartida del install (I1/I2/I4/I5).
 //!
 //! El orquestador `run_phases` vive en el binario (`src/cli/`, binary-private)
 //! y devuelve `u8`, así que no es llamable desde un target de integración:
-//! aquí se fijan las costuras observables (mismo token, siete hitos y refresh
+//! aquí se fijan las costuras observables (mismo token, cinco hitos y gate
 //! cancelable) y el comportamiento tipado se ejerce en el test Tier 1 de
 //! `src/cli/install_phases.rs`. Espejo de `int_architecture.rs`: guard textual,
 //! sin processes.
@@ -41,7 +41,11 @@ fn count(text: &str, needle: &str) -> usize {
 #[test]
 fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
     let install = src("src/cli/install.rs");
+    let lifecycle = src("src/cli/install_lifecycle.rs");
     let phases = src("src/cli/install_phases.rs");
+    let tree = src("src/cli/install_tree.rs");
+    let model = src("src/cli/install_model.rs");
+    let venv_deps = src("src/cli/install_venv_deps.rs");
 
     let composition = between(
         &install,
@@ -56,9 +60,13 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
         composition.contains("&prompt"),
         "el token del prompt se sondea antes del primer write"
     );
+    assert!(
+        composition.contains("run_phases_and_rollback("),
+        "el alcance prompt entrega al ciclo de vida: {composition}"
+    );
     let runner = between(
-        &install,
-        "fn run_phases_and_rollback(",
+        &lifecycle,
+        "pub(crate) fn run_phases_and_rollback(",
         "fn announce_rollback(",
     );
     assert!(
@@ -77,8 +85,13 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
     );
     assert_eq!(
         count(&install, "CancelToken::new()"),
-        2,
-        "dos alcances, un token cada uno: prompt y fase (V-18 ya no absorbe)"
+        1,
+        "el prompt tiene su token propio: {install}"
+    );
+    assert_eq!(
+        count(&lifecycle, "CancelToken::new()"),
+        1,
+        "la fase tiene su token propio (V-18 ya no absorbe): {lifecycle}"
     );
     let orchestration = between(
         &phases,
@@ -95,8 +108,15 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
         "fn run_phases_stages(",
         "fn install_progress_spec(",
     );
-    // Una sola costura: F3/F4/F5/F7 corren su trabajo bajo `run_cancellable`
-    // con el mismo token; el sondeo vive en `cancelled`, no duplicado.
+    // Los cinco hitos de la barra siguen intactos y sondean la cancelación.
+    assert_eq!(
+        count(f3_f8, "milestone(ui, path,"),
+        5,
+        "los cinco hitos de la barra siguen intactos y sondean la cancelación"
+    );
+    // Una sola costura: I1/I4/I5 corren su trabajo bajo `run_cancellable`
+    // con el mismo token; I2 descarga con el mismo token sin pantalla propia.
+    // El sondeo vive en `cancelled`, no duplicado.
     let seam = between(&phases, "fn run_phase_step<T>(", "/// Cierra un hito");
     assert_eq!(
         count(&phases, "ui.run_cancellable("),
@@ -105,7 +125,7 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
     );
     assert!(
         seam.contains("ui.run_cancellable(&title, cancel,")
-            && seam.contains("cancelled(ui, path, phase, cancel)"),
+            && seam.contains("cancelled(ui, path, stage, cancel)"),
         "la costura recibe el token compartido y sondea la cancelación: {seam}"
     );
     assert_eq!(
@@ -113,16 +133,19 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
         2,
         "un solo sondeo, usado por la costura de fase y por el hito"
     );
-    for phase in ["F3", "F4", "F5", "F7"] {
+    for (stage, module) in [("I1", &tree), ("I4", &venv_deps), ("I5", &venv_deps)] {
         assert!(
-            f3_f8.contains(&format!("run_phase_step(ui, path, Phase::{phase}, cancel,")),
-            "{phase} pasa por la costura con el token compartido"
+            module.contains(&format!("run_phase_step(ui, path, Stage::{stage},")),
+            "{stage} pasa por la costura con el token compartido"
         );
     }
-    assert_eq!(
-        count(f3_f8, "milestone(ui, path,"),
-        7,
-        "los siete hitos de la barra siguen intactos y sondean la cancelación"
+    assert!(
+        model.contains("resolve_and_download(") && model.contains(", cancel, flags.offline)"),
+        "I2 descarga el modelo con el token compartido"
+    );
+    assert!(
+        !model.contains("CancelToken::new()"),
+        "I2 no crea un token propio"
     );
     assert_eq!(
         count(&phases, "advance_active_stage();"),
@@ -135,7 +158,7 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
 fn int_cancel_compartido_el_refresh_recibe_el_token() {
     let contract = src("src/application/flow_contract.rs");
     let swap = src("src/application/swap.rs");
-    let phases = src("src/cli/install_phases.rs");
+    let venv_deps = src("src/cli/install_venv_deps.rs");
 
     assert!(
         contract.contains("Some(cancel)") && contract.contains("REFRESH_TIMEOUT"),
@@ -145,50 +168,40 @@ fn int_cancel_compartido_el_refresh_recibe_el_token() {
         swap.contains("run_refresh(deps.proc, vault, &deps.cancel)"),
         "el swap pasa su token al refresh"
     );
-    let f7 = between(
-        &phases,
-        "// F7: the index metadata only",
-        "// hito 6/7: F7 índice",
+    assert!(
+        venv_deps.contains("cancel") && !venv_deps.contains("CancelToken::new()"),
+        "I5 usa el token compartido, nunca uno nuevo"
     );
     assert!(
-        f7.contains("cancel") && !f7.contains("CancelToken::new()"),
-        "F7 usa el token compartido, nunca uno nuevo: {f7}"
-    );
-    assert!(
-        !f7.contains("run_flow_cli(")
-            && !f7.contains("spawn_refresh")
-            && f7.contains("run_phase7("),
-        "F7 ya no lanza Python: solo escribe la metadata: {f7}"
+        !venv_deps.contains("run_flow_cli(")
+            && !venv_deps.contains("spawn_refresh")
+            && venv_deps.contains("run_phase7("),
+        "I5 ya no lanza Python directo: deps, gate, sidecar y verificación"
     );
 }
 
 #[test]
-fn int_cancel_compartido_la_descarga_http_de_f3_y_f4_recibe_el_token() {
-    let phases = src("src/cli/install_phases.rs");
+fn int_cancel_compartido_la_descarga_http_de_i1_y_el_uv_recibe_el_token() {
+    let tree = src("src/cli/install_tree.rs");
+    let venv_deps = src("src/cli/install_venv_deps.rs");
     let payload = src("src/adapters/payload.rs");
     let port = src("src/ports/net.rs");
     let http = src("src/adapters/http.rs");
 
-    let f3 = between(
-        &phases,
-        "run_phase_step(ui, path, Phase::F3,",
-        "hito 1/7: F3 payload",
+    assert!(
+        tree.contains("ReleasePayload::new(url, sha).with_cancel(cancel)"),
+        "el override --payload-url adhiere el token a su descarga"
     );
     assert!(
-        f3.contains("ReleasePayload::new(url, sha).with_cancel(cancel)"),
-        "el override --payload-url adhiere el token a su descarga: {f3}"
-    );
-    assert!(
-        f3.contains("embedded_payload_dir().and_then(|dir|"),
-        "el default lee el payload embebido sin descargar nada: {f3}"
+        tree.contains("embedded_payload_dir()"),
+        "el default lee el payload embebido sin descargar nada"
     );
     // El resolvedor de sidecar de Releases (`fetch_release_payload*`) se retiró
-    // (ADR-014, dueño 2026-12-03): el default de F3 ya solo lee el payload
+    // (ADR-014, dueño 2026-12-03): el default de I1 ya solo lee el payload
     // embebido (assert positivo arriba), así que no queda ruta remota que negar.
-    let f4 = between(&phases, "let skip_f4", "hito 2/7: F4 uv");
     assert!(
-        f4.contains("run_phase4(&aware_http,"),
-        "F4 descarga `uv` por el puerto con token compartido: {f4}"
+        venv_deps.contains("let skip_i4") && venv_deps.contains("run_phase4(aware_http,"),
+        "I4 descarga `uv` por el puerto con token compartido"
     );
     assert!(
         port.contains("fn download_cancellable("),
@@ -255,7 +268,7 @@ fn slow_loopback() -> String {
     url
 }
 
-/// La ruta de F3/F4 bajo cancelación es la variante del puerto `HttpClient`.
+/// La ruta de I1/I4 bajo cancelación es la variante del puerto `HttpClient`.
 fn descarga_bajo_token(
     http: &UreqHttpClient,
     url: &str,

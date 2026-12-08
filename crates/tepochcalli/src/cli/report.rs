@@ -10,7 +10,7 @@ use tepochcalli::application::failure::{
 use tepochcalli::domain::failure::{
     append_phase_detail, failure_body, failure_body_usage, failure_title, redact,
 };
-use tepochcalli::domain::{Phase, WizardError};
+use tepochcalli::domain::{Stage, WizardError};
 use tepochcalli::ports::Ui;
 
 /// Lo que los tres informes de fallo piden por igual: los secretos a redactar
@@ -92,7 +92,7 @@ pub(crate) fn report(
 /// Centralized install-failure exit (T15): log + `failure_*` panel shape.
 pub(crate) fn report_failure(
     ui: &dyn Ui,
-    phase: Option<Phase>,
+    phase: Option<Stage>,
     context: &str,
     err: WizardError,
     vault: Option<&Path>,
@@ -115,7 +115,7 @@ pub(crate) fn report_failure(
 pub(crate) fn report_usage_failure(
     ui: &dyn Ui,
     command: &str,
-    phase: Option<Phase>,
+    phase: Option<Stage>,
     context: &str,
     missing: &str,
     usage: &str,
@@ -204,7 +204,7 @@ mod tests {
         let token = "hf_aBcDeF1234567890XyZ";
         let body = format!("cause: gate {token}: gate timeout tras 900 s\n");
         let ui = CaptureUi::default();
-        assert_eq!(report(&ui, "install failed (F6)", body, &[], &log, 46), 46);
+        assert_eq!(report(&ui, "install failed (I2)", body, &[], &log, 46), 46);
 
         let (_, panel) = ui.panel.borrow().clone();
         assert!(

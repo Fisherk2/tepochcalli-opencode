@@ -1,7 +1,7 @@
-//! Shared flow-CLI subprocess trunk: every phase that talks to
-//! `tepochcalli_flow` (F6 gate, the metadata probe, reindex and swap
+//! Shared flow-CLI subprocess trunk: every stage that talks to
+//! `tepochcalli_flow` (I5 gate, the metadata probe, reindex and swap
 //! refreshes) convenes here (was: five hand-copied interpreter/env/status
-//! blocks — H1: only swap and phase7 carried the interpreter guard). F8 no
+//! blocks — H1: only swap and phase7 carried the interpreter guard). I1 no
 //! longer spawns Python at all.
 //!
 //! The caller keeps its parser and its locals; only the spawn trunk is
@@ -16,8 +16,8 @@ use crate::ports::{CommandOutput, CommandRunner};
 use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 
 /// Model cache dir, sandboxed under the vault via `HF_HOME` (same dir the
-/// F6 gate, F7 and the swap pass: the download happens once, every pass
-/// reuses it). `pub(super)`: F6 deriva de aquí el path estable del snapshot.
+/// I5 gate, I5 and the swap pass: the download happens once, every pass
+/// reuses it). `pub(super)`: I2 deriva de aquí el path estable del snapshot.
 pub(super) const MODELS_DIR: &str = "models";
 
 /// Plazos de subprocess (L3-6): el gate mide RSS de un embed (generoso:
@@ -48,7 +48,7 @@ pub(super) fn probe_timeout() -> std::time::Duration {
 }
 
 /// Run the vault venv interpreter with its model-cache sandbox and the
-/// caller's argv. A vault without the interpreter means F5 never ran: typed
+/// caller's argv. A vault without the interpreter means I4 never ran: typed
 /// `Internal`, never a spawn attempt. A non-zero child status is
 /// `PhaseFailed`; the caller owns parsing the stdout payload.
 pub(super) fn run_flow_cli(
@@ -60,8 +60,8 @@ pub(super) fn run_flow_cli(
     cancel: Option<&CancelToken>,
     timeout: std::time::Duration,
 ) -> Result<CommandOutput, WizardError> {
-    // shortcut: a vault without the venv interpreter means F5 never ran;
-    // same class as F5's missing-`uv` check (typed, never a spawn attempt).
+    // shortcut: a vault without the venv interpreter means I4 never ran;
+    // same class as I4's missing-`uv` check (typed, never a spawn attempt).
     let python = venv_python(&vault.join(RUNTIME_DIR).join(VENV_DIR_NAME));
     if !python.is_file() {
         return Err(WizardError::Internal);

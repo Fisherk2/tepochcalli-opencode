@@ -436,7 +436,7 @@ pub fn ask_device(ui: &dyn Ui, view: &HomeView) -> Result<Option<&'static str>, 
 }
 
 /// El `install` directo (sin menú) ejecuta V-14 → V-11/V-12 en el alcance
-/// prompt, antes de F3 y de la barra.
+/// prompt, antes de I1 y de la barra.
 pub fn plan_embedder_interactively(ui: &dyn Ui, path: &Path) -> Result<bool, WizardError> {
     let view = crate::application::home_view(path);
     let mode = ask_mode(ui, &view, true)?;

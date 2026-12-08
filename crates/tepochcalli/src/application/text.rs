@@ -2,7 +2,7 @@
 //! config reader with its TOML escape, and the minimal JSON readers for the
 //! one-line flow CLI contracts (`embed-check`, `refresh`, `rag_status`).
 //!
-//! One copy each — shared by the F6 menu, the swap, maintenance, F7 and F8
+//! One copy each — shared by the I3 menu, the swap, maintenance, I5 and I1
 //! (antes: cinco copias idénticas del mismo lector). Hand-rolled on purpose:
 //! the contracts are flat one-line JSON — smaller than invoking a serde
 //! dependency in the spawn path — and every reader/escaper here is covered
@@ -11,7 +11,7 @@
 use crate::domain::Provider;
 
 /// Minimal `key = "value"` reader for the wizard-written config (same shape
-/// as the F6 writer — never hand-edited TOML). Undoes [`toml_escape`]'s
+/// as the I3 writer — never hand-edited TOML). Undoes [`toml_escape`]'s
 /// escaping (`\"` first, then `\\`) so a model id reads back byte-identical,
 /// and returns `Some("")` for an empty value (the consumer decides whether
 /// blank means "absent"; see [`super::failure`] for the filtering example).
@@ -39,7 +39,7 @@ pub(crate) fn toml_escape(raw: &str) -> String {
 }
 
 /// Minimal JSON reader for the one-line flow contracts (same hand-rolled
-/// shape as the F6 gate and F7 refresh parsers: flat top-level keys).
+/// shape as the I5 gate and refresh parsers: flat top-level keys).
 ///
 /// Quote discipline: inside a quoted value the whitespace is part of the
 /// data (no trim); bare values are trimmed unquoted-style.
@@ -94,7 +94,7 @@ pub(crate) fn json_escape(raw: &str) -> String {
 
 /// `true` cuando el cuerpo de config pide la ruta 5 degradada
 /// (`provider = "none"`). Fuente única del chequeo: `--resume` (artefacto
-/// F7), el branch del panel de `reindex` y `read_completed_report` (vuelve a
+/// I5), el branch del panel de `reindex` y `read_completed_report` (vuelve a
 /// armar el reporte de salida 5 desde la config escrita).
 pub(crate) fn provider_is_none(body: &str) -> bool {
     provider_of(body) == Some(Provider::None)
@@ -151,7 +151,7 @@ mod tests {
     const RAW: &str = "modelo \"con comillas\" y \\ barra";
 
     /// Cuerpo TOML mínimo con la misma forma que escriben a la vez las tres
-    /// escritoras reales (F6, swap, maintenance) — solo el escape importa
+    /// escritoras reales (I3, swap, maintenance) — solo el escape importa
     /// aquí.
     fn toml_body(model: &str) -> String {
         format!(
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn provider_is_none_flags_only_the_none_provider() {
-        // Formas reales que las tres escritoras del wizard producen: F6/swap
+        // Formas reales que las tres escritoras del wizard producen: I3/swap
         // camino 5 (none), camino 1 (local) y camino 4 (litellm) — y un
         // cuerpo sin la clave (config ajena o corrupta) no es exit 5.
         assert!(provider_is_none("[embedding]\nprovider = \"none\"\n"));

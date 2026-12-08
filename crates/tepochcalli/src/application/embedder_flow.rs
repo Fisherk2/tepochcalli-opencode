@@ -1,0 +1,318 @@
+//! Etapas I2/I3: menú → gate → config atómica (split de `embedder_menu.rs`,
+//! S3). El buzón de preselección y el menú V-10 quedan en `embedder_menu.rs`;
+//! aquí viven el plan resuelto, los remates por ruta y los gates. Se
+//! re-exporta desde `embedder_menu.rs` para conservar sus caminos públicos.
+
+use std::path::Path;
+
+use crate::domain::{EmbedderChoice, Provider, WizardError};
+use crate::ports::HostFacts;
+
+use super::embedder_config::{
+    external_config, local_config, none_config, with_trust_remote_code, write_config,
+    I3_EXTERNAL_HEADER, I3_LOCAL_HEADER, I3_NONE_HEADER,
+};
+use super::embedder_estimate::{badge_row, download_line, probe_free_id, probe_free_id_named};
+use super::embedder_gate::{gate_and_report, take_remote_code_consent, GateRequest};
+use super::embedder_menu::{take_preselected, Phase6Deps, Phase6Report, Preselected, PresetModel};
+use super::embedder_options::{ask_confirm, ask_non_empty, ask_secret_non_empty};
+
+/// Install (I2/I3): menu → gate → atomic config. Un id rechazado (`E_MODEL_INVALID` del
+/// pre-filtro o del gate) vuelve al menú sin escribir nada; cualquier otro
+/// fallo propaga tipado (§5.4).
+pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, WizardError> {
+    loop {
+        // El re-enter por id inválido vuelve a preguntar: el buzón solo se
+        // consume una vez (L5-1: un probe real por corrida).
+        let preselected = match take_preselected() {
+            Some(preselected) => preselected,
+            None => {
+                let (choice, facts) = super::embedder_menu::select_embedder(deps.ui, deps.host)?;
+                Preselected {
+                    choice,
+                    facts,
+                    preset: None,
+                }
+            }
+        };
+        match preselected.choice {
+            EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda => {
+                // La fila de V-10 decide el device: no hay segundo prompt (H9).
+                // `--model` ya lo resolvió (configurado o cpu) en el buzón.
+                let device = match preselected.preset.as_ref() {
+                    Some(preset) => preset.device.as_str(),
+                    None => preselected.choice.device(None).unwrap_or("cpu"),
+                };
+                match finish_free_id(
+                    deps,
+                    vault,
+                    device,
+                    &preselected.facts,
+                    preselected.preset.as_ref(),
+                ) {
+                    // En headless no hay menú al que volver: propagar el
+                    // rechazo tipado para que el panel correctivo nombre la
+                    // re-entrada.
+                    Err(WizardError::ModelInvalid) if !deps.non_interactive => {
+                        deps.ui.panel(
+                            "E_MODEL_INVALID",
+                            "The ID was rejected; returning to the menu without writing config. \
+                             Re-enter with: `tepochcalli config embedder`.",
+                        );
+                        continue;
+                    }
+                    outcome => return outcome,
+                }
+            }
+            EmbedderChoice::ExternalApi => {
+                return finish_external(deps, vault, preselected.preset.as_ref())
+            }
+            EmbedderChoice::ConfigureLater => return finish_later(vault),
+        }
+    }
+}
+
+/// Escribe la config local con la constancia de la concesión (si la hubo).
+/// El writer es el mismo de siempre (tmp+rename, permisos 600); la clave
+/// `trust_remote_code` solo aparece tras un «Sí» explícito en interactivo.
+fn write_local_config(
+    vault: &Path,
+    header: &str,
+    model: &str,
+    revision: Option<&str>,
+    device: &str,
+) -> Result<(), WizardError> {
+    let body = local_config(header, model, revision, device);
+    let body = if take_remote_code_consent() {
+        with_trust_remote_code(&body)
+    } else {
+        body
+    };
+    write_config(vault, &body)
+}
+
+fn finish_free_id(
+    deps: &Phase6Deps<'_>,
+    vault: &Path,
+    device: &str,
+    facts: &HostFacts,
+    preset: Option<&PresetModel>,
+) -> Result<Phase6Report, WizardError> {
+    let free = match preset {
+        Some(preset) => probe_free_id_named(
+            deps.ui,
+            deps.http,
+            device,
+            &preset.model,
+            preset.revision.as_deref(),
+        )?,
+        None => probe_free_id(deps.ui, deps.http, device)?,
+    };
+    // La clasificación va en la confirmación PREVIA a la descarga: el gate es
+    // quien baja el modelo. «No» no escribe config ni materializa nada.
+    deps.ui
+        .panel("Model recommendation", &badge_row(&free.estimate, facts));
+    // El peso a descargar (filtrado, del modelo y revisión elegidos) se dice
+    // ANTES de tocar la red de descarga: entre la confirmación y el primer
+    // byte. Sin metadatos ⇒ `unknown (offline)`, nunca un cero.
+    deps.ui.panel("Download", &download_line(&free.estimate));
+    // `--model` ya es la decisión explícita del usuario: sin confirmación.
+    if preset.is_none()
+        && !deps.non_interactive
+        && !ask_confirm(deps.ui, "Download the model and continue?")?
+    {
+        return Err(WizardError::UserAborted);
+    }
+    let gate = gate_and_report(
+        deps.ui,
+        deps.proc,
+        vault,
+        GateRequest {
+            model_id: &free.id,
+            revision: Some(&free.revision),
+            token: free.token.as_deref(),
+            verify: true,
+        },
+        &deps.cancel,
+        deps.non_interactive,
+    )?;
+    write_local_config(
+        vault,
+        I3_LOCAL_HEADER,
+        &free.id,
+        Some(&free.revision),
+        &free.device,
+    )?;
+    Ok(Phase6Report {
+        provider: Provider::Local.as_str().to_string(),
+        model: Some(free.id),
+        revision: Some(free.revision),
+        device: Some(free.device),
+        dims: Some(gate.dims),
+        rss_peak_bytes: Some(gate.rss_peak_bytes),
+    })
+}
+
+fn finish_external(
+    deps: &Phase6Deps<'_>,
+    vault: &Path,
+    preset: Option<&PresetModel>,
+) -> Result<Phase6Report, WizardError> {
+    // V-12 ya respondió antes de V-05: el ID y la clave viven en el buzón y
+    // no se vuelven a pedir bajo la barra (grafo del dueño).
+    let (model, api_key) = match preset {
+        Some(preset) => (
+            preset.model.clone(),
+            preset.api_key.clone().ok_or(WizardError::UserAborted)?,
+        ),
+        None => {
+            let model = ask_non_empty(
+                deps.ui,
+                "External model (e.g. openai/text-embedding-3-small)",
+            )?;
+            // shortcut: no provider-wide key check exists; a mistyped key
+            // surfaces as E_API_AUTH at first embed (spec-embeddings edge table).
+            let key =
+                ask_secret_non_empty(deps.ui, "API key (only stored in the gitignored config)")?;
+            (model, key)
+        }
+    };
+    write_config(
+        vault,
+        &external_config(I3_EXTERNAL_HEADER, &model, &api_key),
+    )?;
+    Ok(Phase6Report {
+        provider: Provider::Api.as_str().to_string(),
+        model: Some(model),
+        revision: None,
+        device: None,
+        dims: None,
+        rss_peak_bytes: None,
+    })
+}
+
+fn finish_later(vault: &Path) -> Result<Phase6Report, WizardError> {
+    write_config(vault, &none_config(I3_NONE_HEADER))?;
+    Ok(Phase6Report::configure_later())
+}
+
+impl Phase6Report {
+    /// Path-5 report (degraded, no embedder): the exact value `finish_later`
+    /// writes, reused by the T14 I3 compensation and `--resume` reconstruction.
+    #[must_use]
+    pub fn configure_later() -> Self {
+        Self {
+            provider: Provider::None.as_str().to_string(),
+            model: None,
+            revision: None,
+            device: None,
+            dims: None,
+            rss_peak_bytes: None,
+        }
+    }
+}
+
+/// Plan resuelto para I2/I3: lo que el buzón (V-14/V-11/V-12, `--model`)
+/// decidió, sin volver a preguntar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallPlan {
+    /// Descargar este modelo en I2 y escribirlo en I3.
+    Local {
+        model: String,
+        revision: Option<String>,
+        device: String,
+    },
+    /// Sin pesos locales: I3 escribe la config con la clave.
+    External { model: String, api_key: String },
+    /// Ruta 5: config `none`, sin modelo ni gate.
+    Later,
+}
+
+/// Toma el buzón UNA vez y lo devuelve como plan (`None` = buzón vacío o
+/// elección local sin modelo — el caller lo diagnostica como uso, nunca
+/// como degradado silencioso).
+#[must_use]
+pub fn take_install_plan() -> Option<InstallPlan> {
+    let preselected = take_preselected()?;
+    match (preselected.choice, preselected.preset) {
+        (EmbedderChoice::ConfigureLater, _) => Some(InstallPlan::Later),
+        (EmbedderChoice::ExternalApi, Some(preset)) => Some(InstallPlan::External {
+            model: preset.model,
+            api_key: preset.api_key?,
+        }),
+        (EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda, Some(preset)) => {
+            Some(InstallPlan::Local {
+                model: preset.model,
+                revision: preset.revision,
+                device: preset.device,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// I3: escribe SOLO `tepochcalli.toml` desde el plan ya resuelto — sin
+/// prompts, sin descarga, sin gate. La constancia `trust_remote_code` llega
+/// en I5 (`apply_trust_consent`), tras el consentimiento del gate.
+pub fn write_install_config(vault: &Path, plan: &InstallPlan) -> Result<(), WizardError> {
+    match plan {
+        InstallPlan::Local {
+            model,
+            revision,
+            device,
+        } => write_config(
+            vault,
+            &local_config(I3_LOCAL_HEADER, model, revision.as_deref(), device),
+        ),
+        InstallPlan::External { model, api_key } => {
+            write_config(vault, &external_config(I3_EXTERNAL_HEADER, model, api_key))
+        }
+        InstallPlan::Later => write_config(vault, &none_config(I3_NONE_HEADER)),
+    }
+}
+
+/// I5: gate `test-embed` sobre el venv ya construido y el snapshot que dejó
+/// I2 — sin preguntar, sin escribir config. Verifica el snapshot
+/// materializado y publica el panel «Embedding OK».
+pub fn run_install_gate(
+    deps: &Phase6Deps<'_>,
+    vault: &Path,
+    model: &str,
+    revision: Option<&str>,
+    device: &str,
+    token: Option<&str>,
+) -> Result<Phase6Report, WizardError> {
+    let gate = gate_and_report(
+        deps.ui,
+        deps.proc,
+        vault,
+        GateRequest {
+            model_id: model,
+            revision,
+            token,
+            verify: true,
+        },
+        &deps.cancel,
+        deps.non_interactive,
+    )?;
+    Ok(Phase6Report {
+        provider: Provider::Local.as_str().to_string(),
+        model: Some(model.to_string()),
+        revision: revision.map(str::to_string),
+        device: Some(device.to_string()),
+        dims: Some(gate.dims),
+        rss_peak_bytes: Some(gate.rss_peak_bytes),
+    })
+}
+
+/// I5: aplica la constancia `trust_remote_code` que el gate consintió en
+/// interactivo (`true` = se añadió). Sin concesión no toca la config.
+pub fn apply_trust_consent(vault: &Path) -> Result<bool, WizardError> {
+    if !take_remote_code_consent() {
+        return Ok(false);
+    }
+    let body = std::fs::read_to_string(super::embedder_menu::config_path(vault))
+        .map_err(|_| WizardError::Internal)?;
+    write_config(vault, &with_trust_remote_code(&body))?;
+    Ok(true)
+}

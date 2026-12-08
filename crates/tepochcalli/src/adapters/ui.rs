@@ -208,7 +208,7 @@ impl HeadlessUi {
     /// Answers derived from `install` flags (L3-4): rows come from `main` as
     /// real V-10 indices (`embedder_rows`), not a hardcoded numbering, and the
     /// device is not a second prompt (H9/ADR-015: the row decides it).
-    /// `skip_row` answers the single F6 menu row under `--skip-model`;
+    /// `skip_row` answers the single configure-later row under `--skip-model`;
     /// `default_row` (`LocalCpu`) otherwise. The former vault param was dead:
     /// the vault comes from `--vault` or the process cwd, so no queue entry
     /// ever helped.

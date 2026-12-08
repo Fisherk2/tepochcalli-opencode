@@ -27,7 +27,7 @@ impl CancelToken {
 
     /// Decide si un código de salida debe compensar. Un 41 (cancelación) solo
     /// compensa si la corrida dejó ESCRITURAS de fase (`wrote`: marcador o
-    /// artefacto ≥F3 que el snapshot no tenía) o si el SIGINT disparó el token
+    /// artefacto de etapa que el snapshot no tenía) o si el SIGINT disparó el token
     /// a mitad de una fase. Un Esc que vuelve de un prompt sin haber escrito
     /// (V-05, V-10/V-11) sale 41 sin rollback. Los demás fallos compensan.
     #[must_use]

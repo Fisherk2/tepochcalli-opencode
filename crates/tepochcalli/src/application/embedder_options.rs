@@ -1,4 +1,4 @@
-//! Filas de V-10 y entradas de teclado del F6.
+//! Filas de V-10 y entradas de teclado de las etapas de embedder.
 //!
 //! El menú no ofrece modelos: ofrece **cómo ejecutar** el embedder. El orden
 //! de filas es [`embedder_rows`] (datos puros) y el ID de HuggingFace se

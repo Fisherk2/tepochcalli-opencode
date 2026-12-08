@@ -1,4 +1,4 @@
-//! F3 payload merge + `00-resources/` + placeholders (T8).
+//! I1 payload merge + `00-resources/` + placeholders.
 //!
 //! RED-first: every behavior here failed before `adapters::payload` and
 //! `installer::run_phase3` existed. Real `tempfile` vaults (D26: no FS
@@ -34,7 +34,7 @@ fn payload_tree(base: &Path) {
 
 fn intent_lines(vault: &Path) -> Vec<String> {
     let intent = vault.join(".tepochcalli").join(".install-intent");
-    let body = std::fs::read_to_string(&intent).expect("intent must exist after F3");
+    let body = std::fs::read_to_string(&intent).expect("intent must exist after I1");
     let mut lines: Vec<String> = body.lines().map(str::to_string).collect();
     lines.sort();
     lines
@@ -178,7 +178,7 @@ fn placeholders_use_exact_resources_case_and_no_phase5_dirs() {
         .join("00-resources")
         .join("ejemplo.pdf")
         .is_file());
-    // Phase 5 owns the agent trays — F3 must not create them (TD-8).
+    // The install stages own the agent trays — I1 must not create them.
     for tray in ["02-drafts", "03-citations", "04-review", "05-outputs"] {
         assert!(
             !vault.path().join(tray).exists(),
@@ -425,11 +425,11 @@ fn release_payload_rejects_traversal_member() {
     );
 }
 
-/// L3-2: un F3 que falla (payload ilegible) corre su compensador ANTES del
+/// L3-2: una I1 que falla (payload ilegible) corre su compensador ANTES del
 /// panel — cero residuo: ni `.install-intent`, ni `00-resources/`, ni
-/// placeholders. El `.install-state` queda con F1/F2 (fases previas reales).
+/// placeholders. La I1 fallada no se marca done.
 #[test]
-fn install_f3_failure_compensates_before_the_panel() {
+fn install_i1_failure_compensates_before_the_panel() {
     let dir = tmp();
     let payload = dir.path().join("payload");
     std::fs::create_dir_all(&payload).expect("payload dir");
@@ -464,13 +464,13 @@ fn install_f3_failure_compensates_before_the_panel() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("install: phase F3 failed"),
-        "el panel debe nombrar la fase, got:\n{}",
+        String::from_utf8_lossy(&out.stderr).contains("install: stage I1 failed"),
+        "el panel debe nombrar la etapa, got:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
         !vault.join(".tepochcalli").join(".install-intent").exists(),
-        "la compensación de F3 no deja intent suelto"
+        "la compensación de I1 no deja intent suelto"
     );
     assert!(
         !vault.join("00-resources").exists(),
@@ -479,8 +479,8 @@ fn install_f3_failure_compensates_before_the_panel() {
     let state = std::fs::read_to_string(vault.join(".tepochcalli").join(".install-state"))
         .unwrap_or_default();
     assert!(
-        !state.lines().any(|line| line.trim() == "F3"),
-        "un F3 fallado no se marca done: {state}"
+        !state.lines().any(|line| line.trim() == "I1"),
+        "una I1 fallada no se marca done: {state}"
     );
 }
 
@@ -502,8 +502,8 @@ fn install_help_mentions_payload_flag() {
 fn install_without_payload_offline_fails_clean_before_touch() {
     // El payload por defecto es local (embebido en la rueda), así que para
     // ejercitar el guard `E_OFFLINE_NO_CACHE` se fuerza un override de
-    // directorio INVÁLIDO: sin payload utilizable ni caché, falla en F2 antes
-    // de crear el vault — nunca un half-write ni una descarga.
+    // directorio INVÁLIDO: sin payload utilizable ni caché, falla en el
+    // preámbulo antes de crear el vault — nunca un half-write ni una descarga.
     let dir = tmp();
     let target = dir.path().join("vault-no-payload");
     let missing = dir.path().join("payload-inexistente");
@@ -531,7 +531,7 @@ fn install_without_payload_offline_fails_clean_before_touch() {
     );
     assert!(
         !target.exists(),
-        "the offline guard runs before F2: no vault dir may exist"
+        "the offline guard runs before the destination: no vault dir may exist"
     );
 }
 

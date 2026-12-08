@@ -39,7 +39,7 @@ fn progress_pty_la_barra_redibuja_y_deja_prompt_legible() {
         let cancel = tepochcalli::domain::CancelToken::new();
         tepochcalli::adapters::TtyUi.run_stages(&spec, &cancel, &mut |progress| {
             progress.advance();
-            // Misma costura que F6 dentro de `run_stages`: el prompt convive
+            // Misma costura que la selección del embedder dentro de `run_stages`: el prompt convive
             // con la barra en lugar de esperar a que termine.
             let answer = tepochcalli::adapters::TtyUi
                 .select(PROMPT, &["alpha", "beta"], 0)

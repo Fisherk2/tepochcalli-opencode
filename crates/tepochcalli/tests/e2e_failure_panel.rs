@@ -11,26 +11,26 @@ use std::process::Stdio;
 
 use common::helpers::bin;
 use common::helpers::{stderr_text, stdout_text};
-use tepochcalli::domain::{Phase, WizardError};
+use tepochcalli::domain::{Stage, WizardError};
 
 const SENTINEL: &str = "sk-t15-sentinel-9f8a2c-key-must-never-leak";
 const RETRY: &str = "tepochcalli install --resume";
 
 #[test]
-fn panel_contains_phase_cause_retry_and_log_path() {
+fn panel_contains_stage_cause_retry_and_log_path() {
     let log = std::path::Path::new("/tmp/state/tepochcalli/install-123.log");
-    let title = tepochcalli::domain::failure::failure_title(Some(Phase::F4));
+    let title = tepochcalli::domain::failure::failure_title(Some(Stage::I4));
     let body = tepochcalli::domain::failure::failure_body(
-        "install: phase F4 failed",
-        Some(Phase::F4),
+        "install: stage I4 failed",
+        Some(Stage::I4),
         WizardError::NetDownload,
         log,
         &[],
     );
-    assert!(title.contains("F4"), "title must name the phase: {title}");
+    assert!(title.contains("I4"), "title must name the stage: {title}");
     assert!(
-        body.contains("F4"),
-        "body must name the failed phase: {body}"
+        body.contains("I4"),
+        "body must name the failed stage: {body}"
     );
     assert!(
         body.contains("download failed"),
@@ -52,8 +52,8 @@ fn panel_contains_phase_cause_retry_and_log_path() {
 fn user_aborted_panel_states_the_workspace_was_untouched_and_drops_retry() {
     let log = std::path::Path::new("/tmp/state/tepochcalli/install-41.log");
     let body = tepochcalli::domain::failure::failure_body(
-        "install: phase F6 failed",
-        Some(Phase::F6),
+        "install: stage I2 failed",
+        Some(Stage::I2),
         WizardError::UserAborted,
         log,
         &[],
@@ -75,18 +75,18 @@ fn user_aborted_panel_states_the_workspace_was_untouched_and_drops_retry() {
 /// T18: un fallo de carga del gate y uno de red tienen causas distintas en
 /// el panel —y ninguno puede reclamar el significado del pre-filtro HF (ruta 3).
 #[test]
-fn f6_degraded_panel_distinguishes_network_from_load_failure() {
+fn i2_panel_distinguishes_network_from_load_failure() {
     let log = std::path::Path::new("/tmp/state/tepochcalli/install-t18.log");
     let network = tepochcalli::domain::failure::failure_body(
-        "install: phase F6 failed (download failed)",
-        Some(Phase::F6),
+        "install: stage I2 failed (download failed)",
+        Some(Stage::I2),
         WizardError::NetDownload,
         log,
         &[],
     );
     let load = tepochcalli::domain::failure::failure_body(
-        "install: phase F6 failed (E_MODEL_LOAD_FAILED: cuda: device not ready)",
-        Some(Phase::F6),
+        "install: stage I2 failed (E_MODEL_LOAD_FAILED: cuda: device not ready)",
+        Some(Stage::I2),
         WizardError::ModelLoadFailed,
         log,
         &[],
@@ -117,7 +117,7 @@ fn e_star_surfaces_where_the_contract_defines_one() {
     let log = std::path::Path::new("/tmp/state/tepochcalli/install-1.log");
     let offline = tepochcalli::domain::failure::failure_body(
         "install: offline without local payload/cache",
-        Some(Phase::F2),
+        None,
         WizardError::OfflineNoCache,
         log,
         &[],
@@ -127,8 +127,8 @@ fn e_star_surfaces_where_the_contract_defines_one() {
         "offline body must name E_*: {offline}"
     );
     let plain = tepochcalli::domain::failure::failure_body(
-        "install: phase F4 failed",
-        Some(Phase::F4),
+        "install: stage I4 failed",
+        Some(Stage::I4),
         WizardError::NetDownload,
         log,
         &[],
@@ -186,10 +186,10 @@ fn state_dir_is_absolute_and_never_the_vault() {
 fn sentinel_secret_absent_from_panel_log_and_opencode_json_text() {
     let log = std::path::Path::new("/tmp/state/tepochcalli/install-9.log");
     let secrets = [SENTINEL];
-    let title = tepochcalli::domain::failure::failure_title(Some(Phase::F6));
+    let title = tepochcalli::domain::failure::failure_title(Some(Stage::I2));
     let body = tepochcalli::domain::failure::failure_body(
-        &format!("install: phase F6 failed for {SENTINEL}"),
-        Some(Phase::F6),
+        &format!("install: stage I2 failed for {SENTINEL}"),
+        Some(Stage::I2),
         WizardError::ApiAuth,
         log,
         &secrets,
@@ -222,8 +222,8 @@ fn vault_config_key_is_collected_for_redaction() {
         "path-4 key must be collected, got: {found:?}"
     );
     let body = tepochcalli::domain::failure::failure_body(
-        "install: phase F8 failed",
-        Some(Phase::F8),
+        "install: stage I5 failed",
+        Some(Stage::I5),
         WizardError::PhaseFailed,
         std::path::Path::new("/tmp/state/tepochcalli/install-2.log"),
         &found.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -256,7 +256,7 @@ fn render_helpers_never_touch_stdout() {
     let log = std::path::Path::new("/tmp/state/tepochcalli/install-3.log");
     let body = tepochcalli::domain::failure::failure_body(
         "install: vault selection failed",
-        Some(Phase::F2),
+        None,
         WizardError::UserAborted,
         log,
         &[],
@@ -268,7 +268,7 @@ fn render_helpers_never_touch_stdout() {
 }
 
 /// Failing `install` keeps stdout empty and puts the panel on stderr, with
-/// the log outside the vault. A real F4 network failure (dead proxy) replaces
+/// the log outside the vault. A real I4 network failure (dead proxy) replaces
 /// the old missing-`--vault` usage case: the cwd is now a valid target.
 #[test]
 fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
@@ -297,7 +297,7 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
     assert_eq!(
         out.status.code(),
         Some(20),
-        "the dead proxy must fail F4 fast:\n{}",
+        "the dead proxy must fail I4 fast:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -307,8 +307,8 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
         "stdout must stay empty on failure: {stdout}"
     );
     assert!(
-        stderr.contains("F4") && stderr.contains("download failed"),
-        "panel must name the phase and the cause:\n{stderr}"
+        stderr.contains("I4") && stderr.contains("download failed"),
+        "panel must name the stage and the cause:\n{stderr}"
     );
     // Fallo de fase genuino: nadie canceló, y el reintento con `--resume` sí
     // es la acción correctiva (a diferencia del antiguo fallo de uso).
@@ -354,12 +354,16 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
         .map(std::path::PathBuf::from)
         .expect("el panel publica su ruta de log");
     let logged = std::fs::read_to_string(&log).expect("log legible");
-    for expected in ["install start", "F1 prerequisites ok", "F2 target"] {
+    for expected in [
+        "install start",
+        "preamble: prerequisites ok",
+        "preamble: target",
+    ] {
         assert!(logged.contains(expected), "falta `{expected}`:\n{logged}");
     }
     assert!(
-        logged.contains("phase F4 failed"),
-        "el log nombra la fase que falló:\n{logged}"
+        logged.contains("stage I4 failed"),
+        "el log nombra la etapa que falló:\n{logged}"
     );
     assert!(
         logged

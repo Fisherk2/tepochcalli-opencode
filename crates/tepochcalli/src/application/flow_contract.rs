@@ -1,5 +1,5 @@
 //! Contrato del CLI del flow compartido (T11/T12): `embed-check` y
-//! `refresh` consumidos por F6, F7, reindex y swap.
+//! `refresh` consumidos por I5, reindex y swap.
 //!
 //! Los tres orquestadores repetían el mismo trunk de spawn y los mismos
 //! parsers casi byte-idénticos (S5); este módulo los define UNA vez: los
@@ -93,7 +93,7 @@ impl GateCause {
 thread_local! {
     /// Buzón de una sola lectura para el veredicto del gate: las capas
     /// intermedias están tipadas a `WizardError` (`Copy`) y no pueden portar
-    /// el `detail`; `install_phases` lo toma justo después del F6.
+    /// el `detail`; `install_phases` lo toma justo después de I5.
     static LAST_GATE_CAUSE: RefCell<Option<GateCause>> = const { RefCell::new(None) };
 }
 
@@ -120,7 +120,7 @@ pub(super) struct Refreshed {
 
 /// Spawn trunk del gate (T11): `venv python -m tepochcalli_flow embed-check
 /// --model <id> [--revision <sha>]`. La revisión y el token son parámetros
-/// explícitos: F7/reindex no conocen ninguna de las dos, F6/swap pueden.
+/// explícitos: reindex no conoce ninguna de las dos, I5/swap pueden.
 pub(super) fn spawn_gate(
     proc: &dyn CommandRunner,
     vault: &Path,
@@ -188,7 +188,7 @@ pub(super) fn spawn_probe(
 
 /// Igual que el trunk del gate, pero con la cancelación compartida (T2): el
 /// watcher del runner mata al hijo cuando el usuario cancela; los plazos no
-/// cambian. Lo usan `reindex` y `swap`; F7 ya no lanza Python (el harness
+/// cambian. Lo usan `reindex` y `swap`; I5 ya no lanza Python (el harness
 /// construye el índice bajo demanda).
 pub fn spawn_refresh_with_cancel(
     proc: &dyn CommandRunner,
@@ -297,7 +297,7 @@ fn json_string_array(body: &str, key: &str) -> Option<Vec<String>> {
 }
 
 /// Refresh (T12): `{ok:false}` se mapea a `ModelInvalid` (paridad del
-/// portero F7); cualquier otra cosa ilegible es `PhaseFailed`.
+/// portero I5); cualquier otra cosa ilegible es `PhaseFailed`.
 pub(super) fn parse_refresh(body: &str) -> Result<Refreshed, WizardError> {
     // unreachable: el flow CLI nunca emite {ok:false} (solo embed-check); los
     // tests lo pinnean como contrato defensivo.

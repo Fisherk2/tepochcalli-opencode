@@ -1,8 +1,8 @@
-//! Adaptadores `CancelAware*` de F4-F7 y sus sub-hitos (nombre + tiempo real):
+//! Adaptadores `CancelAware*` de I4-I5 y sus sub-hitos (nombre + tiempo real):
 //! corte del tramo 701-1000 que la cabecera de `install_phases` ya anticipaba.
 //!
-//! `CancelAwareProc` convierte el `run_with_timeout` de F5/F7 en
-//! `run_cancellable` y nombra sus sub-hitos en la barra; el gate de F6 añade
+//! `CancelAwareProc` convierte el `run_with_timeout` del venv/I5 en
+//! `run_cancellable` y nombra sus sub-hitos en la barra; el gate de I5 añade
 //! una pequeña máquina de estados alimentada por señales REALES del hijo.
 
 use std::path::{Path, PathBuf};
@@ -18,10 +18,10 @@ use tepochcalli::ports::{
     LiveOutput,
 };
 
-/// El `refresh` de F7 vive en `application::phase7`, que no recibe token:
+/// El sidecar de I5 vive en `application::phase7`, que no recibe token:
 /// este adaptador hace que su `run_with_timeout` honre el token compartido
 /// sin cambiar la firma pública de esa fase (ni la del puerto). Además nombra
-/// los sub-hitos de F5/F6/F7 (nombre + tiempo real) en la barra activa.
+/// los sub-hitos del venv/I5 (nombre + tiempo real) en la barra activa.
 pub(crate) struct CancelAwareProc<'a> {
     pub(crate) inner: &'a dyn CommandRunner,
     pub(crate) cancel: &'a CancelToken,
@@ -63,7 +63,7 @@ impl CommandRunner for CancelAwareProc<'_> {
     }
 }
 
-/// Sub-hitos de F5/F6/F7: el MISMO nombre en la barra, en el log y en el cierre.
+/// Sub-hitos del venv/I5: el MISMO nombre en la barra, en el log y en el cierre.
 const CREATING_PYTHON: &str = "Creating Python environment";
 const INSTALLING_PACKAGES: &str = "Installing packages";
 const CHECKING_IMPORTS: &str = "Checking imports";
@@ -83,8 +83,8 @@ enum Milestone {
     Plain,
 }
 
-/// Sub-hito por argv: F5 (`uv python/venv/sync` + import check), F6 (gate) y
-/// F7 (`refresh`). Cualquier otro spawn queda en `Plain` (sin etiqueta falsa).
+/// Sub-hito por argv: I4 (`uv python`/`venv`) e I5 (`sync` + import check,
+/// gate y sidecar). Cualquier otro spawn queda en `Plain` (sin etiqueta falsa).
 fn step_for(args: &[&str]) -> Milestone {
     match args.first().copied() {
         // `uv python install` baja el CPython; `uv venv` es su cierre (mismo

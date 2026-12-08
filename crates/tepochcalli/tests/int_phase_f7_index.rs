@@ -1,10 +1,10 @@
-//! F7: writes the index metadata and leaves the index to the harness.
+//! I5: writes the index metadata and leaves the index to the harness.
 //!
-//! F7 used to shell out to the flow CLI `refresh` mid-install. The harness
-//! builds the index on demand now (`index_refresh`), so the only observable
-//! job of this phase is the `{model, dims}` sidecar that `resume`, rollback,
-//! `reindex` and `swap` read back. The proof that no Python runs is a real
-//! `venv/bin/python` fixture that fails if anybody executes it.
+//! The harness builds the index on demand now (`index_refresh`), so the only
+//! observable job of this stage is the `{model, dims, revision}` sidecar that
+//! `resume`, rollback, `reindex` and `swap` read back. The proof that no
+//! Python runs is a real `venv/bin/python` fixture that fails if anybody
+//! executes it.
 
 mod common;
 
@@ -17,7 +17,7 @@ fn tmp() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir for T12 fixtures")
 }
 
-/// Vault with the two F3 placeholders (D22): F7 must leave them untouched.
+/// Vault with the two I1 placeholders (D22): I5 must leave them untouched.
 fn vault_with_placeholders() -> tempfile::TempDir {
     let vault = tmp();
     let dir = vault.path().join("00-resources");
@@ -56,8 +56,8 @@ fn index_meta(vault: &Path) -> PathBuf {
         .join("index-meta.json")
 }
 
-/// Interpreter fixture that leaves a marker and fails when executed: if F7
-/// (or anything under it) spawns the flow, the marker appears and the phase
+/// Interpreter fixture that leaves a marker and fails when executed: if I5
+/// (or anything under it) spawns the flow, the marker appears and the stage
 /// fails. The marker path travels in the script, not in the vault.
 #[cfg(unix)]
 fn failing_python(vault: &Path, marker: &Path) -> PathBuf {
@@ -73,18 +73,18 @@ fn failing_python(vault: &Path, marker: &Path) -> PathBuf {
 
 #[cfg(unix)]
 #[test]
-fn f7_never_executes_the_venv_interpreter_and_persists_the_metadata() {
+fn i5_never_executes_the_venv_interpreter_and_persists_the_metadata() {
     let vault = vault_with_placeholders();
     let marker = tmp();
     let marker_path = marker.path().join("spawned");
     failing_python(vault.path(), &marker_path);
 
     let report: Phase7Report =
-        run_phase7(vault.path(), &path1_report()).expect("F7 must succeed with no index");
+        run_phase7(vault.path(), &path1_report()).expect("I5 must succeed with no index");
 
     assert!(
         !marker_path.exists(),
-        "F7 must not spawn the flow CLI (the interpreter would have failed)"
+        "I5 must not spawn the flow CLI (the interpreter would have failed)"
     );
     assert!(report.build_deferred, "el índice lo construye el harness");
     assert_eq!((report.scanned, report.indexed), (0, 0));
@@ -95,13 +95,18 @@ fn f7_never_executes_the_venv_interpreter_and_persists_the_metadata() {
     );
     assert_eq!(report.dims, Some(384));
 
-    // Model + dims land in the sidecar (resume/rollback/reindex/swap read it).
+    // Model + dims + revision land in the sidecar (I5 pins name + SHA for
+    // the mismatch guard, ADR-023 §4.5).
     let meta = std::fs::read_to_string(index_meta(vault.path())).expect("index metadata written");
     assert!(
         meta.contains("paraphrase-multilingual-MiniLM-L12-v2"),
         "got:\n{meta}"
     );
     assert!(meta.contains("384"), "got:\n{meta}");
+    assert!(
+        meta.contains("e8f8c211226b894fcb81acc59f3b34ba3efd5f42"),
+        "revision pins the snapshot SHA, got:\n{meta}"
+    );
 
     // The placeholders survive untouched: nothing indexed here.
     assert!(vault
@@ -117,12 +122,12 @@ fn f7_never_executes_the_venv_interpreter_and_persists_the_metadata() {
 }
 
 #[test]
-fn f7_second_run_rewrites_the_same_sidecar_without_temp_leaks() {
+fn i5_second_run_rewrites_the_same_sidecar_without_temp_leaks() {
     let vault = vault_with_placeholders();
 
-    run_phase7(vault.path(), &path1_report()).expect("first F7 must succeed");
+    run_phase7(vault.path(), &path1_report()).expect("first I5 must succeed");
     let first = std::fs::read(index_meta(vault.path())).expect("metadata after first run");
-    run_phase7(vault.path(), &path1_report()).expect("second F7 must succeed");
+    run_phase7(vault.path(), &path1_report()).expect("second I5 must succeed");
     let second = std::fs::read(index_meta(vault.path())).expect("metadata after second run");
 
     assert_eq!(first, second, "metadata must be byte-identical");
@@ -138,23 +143,23 @@ fn f7_second_run_rewrites_the_same_sidecar_without_temp_leaks() {
 }
 
 #[test]
-fn f7_path5_skips_everything_without_spawning() {
+fn i5_path5_skips_everything_without_spawning() {
     let vault = vault_with_placeholders();
 
     let report: Phase7Report =
-        run_phase7(vault.path(), &path5_report()).expect("path 5 must skip F7 cleanly");
+        run_phase7(vault.path(), &path5_report()).expect("path 5 must skip I5 cleanly");
 
     assert!(report.build_deferred);
     assert_eq!(report.model, None);
     assert_eq!(report.dims, None);
     assert!(
         !vault.path().join(".tepochcalli").join("db").exists(),
-        "skipped F7 must not create any index dir"
+        "skipped I5 must not create any index dir"
     );
 }
 
 #[test]
-fn f7_external_provider_persists_model_with_null_dims() {
+fn i5_external_provider_persists_model_with_null_dims_and_null_revision() {
     // Path 4 (`litellm`) has no gate-measured dims: the sidecar records the
     // model with `dims: null` for the mismatch guard to interpret.
     let vault = vault_with_placeholders();
@@ -178,7 +183,7 @@ fn f7_external_provider_persists_model_with_null_dims() {
         "got:\n{meta}"
     );
     assert!(
-        meta.contains("null"),
-        "dims must be explicit null, got:\n{meta}"
+        meta.contains("\"dims\":null") && meta.contains("\"revision\":null"),
+        "dims and revision must be explicit null, got:\n{meta}"
     );
 }
