@@ -157,7 +157,7 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
 #[test]
 fn int_cancel_compartido_el_refresh_recibe_el_token() {
     let contract = src("src/application/flow_contract.rs");
-    let swap = src("src/application/swap.rs");
+    let stages = src("src/application/embedder_stages.rs");
     let venv_deps = src("src/cli/install_venv_deps.rs");
 
     assert!(
@@ -165,8 +165,8 @@ fn int_cancel_compartido_el_refresh_recibe_el_token() {
         "el trunk del refresh reenvía el token a run_flow_cli"
     );
     assert!(
-        swap.contains("run_refresh(deps.proc, vault, &deps.cancel)"),
-        "el swap pasa su token al refresh"
+        stages.contains("run_download(") && stages.contains("&deps.cancel"),
+        "el cambio C2 pasa su token a la descarga del subprocess"
     );
     assert!(
         venv_deps.contains("cancel") && !venv_deps.contains("CancelToken::new()"),

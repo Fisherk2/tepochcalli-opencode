@@ -3,10 +3,10 @@
 //!
 //! Este módulo es el orquestador y el modelo de datos: el buzón de preselección de
 //! V-14/V-11/V-12 y el cambio de device de V-08 viven aquí para que I2/I3 y el
-//! swap consuman la MISMA respuesta sin duplicar prompts ni estado. El plan
+//! cambio C1–C3 consuman la MISMA respuesta sin duplicar prompts ni estado. El plan
 //! resuelto y los remates por ruta viven al lado, en `embedder_flow.rs`.
 //!
-//! Los `pub use` de abajo conservan los caminos que ya consumían `swap`,
+//! Los `pub use` de abajo conservan los caminos que ya consumían el cambio,
 //! `installer` y `main`.
 
 use std::cell::RefCell;
@@ -22,10 +22,10 @@ pub use super::embedder_flow::{
     InstallPlan,
 };
 
+use super::embedder_config::write_config;
 pub use super::embedder_config::{
     compensate_phase6, config_path, litellm_config_present, read_completed_report,
 };
-pub(super) use super::embedder_config::{external_config, local_config, none_config, write_config};
 pub use super::embedder_options::embedder_rows;
 pub(super) use super::embedder_options::{ask_non_empty, ask_secret_non_empty, CANCEL_LABEL};
 
@@ -95,8 +95,8 @@ pub struct Phase6Report {
 
 /// La elección del embedder, separada del gate: se pregunta al arrancar el
 /// install (antes de I1) bajo la barra única de `run_stages`, e I2/I3 la reutilizan
-/// cuando el venv ya existe. Un probe de host por corrida (L5-1). El swap
-/// también la reutiliza (`super::swap`).
+/// cuando el venv ya existe. Un probe de host por corrida (L5-1). El cambio
+/// C1–C3 también la reutiliza (`super::embedder_stages`).
 pub(super) fn select_embedder(
     ui: &dyn Ui,
     host: &dyn HostProbe,
@@ -120,7 +120,7 @@ pub(super) fn select_embedder(
 thread_local! {
     /// Buzón de una sola lectura para la elección temprana: el mismo patrón
     /// que `take_gate_stage`, para no cambiar la firma pública de `run_phase6`
-    /// ni la de `run_f6_or_degraded`. Lo vacían el install y el swap.
+    /// ni la de `run_f6_or_degraded`. Lo vacían el install y el cambio.
     static PRESELECTED: RefCell<Option<Preselected>> = const {
         RefCell::new(None)
     };
@@ -182,7 +182,7 @@ pub fn preselect_choice(choice: EmbedderChoice, host: &dyn HostProbe) {
 }
 
 /// V-12 ya respondida: ID y clave viajan en memoria (`api_key` nunca se
-/// imprime ni se escribe antes de V-05). `run_phase6` y el swap consumen el
+/// imprime ni se escribe antes de V-05). `run_phase6` y el cambio consumen el
 /// buzón en vez de volver a preguntar bajo la barra de progreso.
 pub fn preselect_external_model(model: &str, api_key: &str, host: &dyn HostProbe) {
     PRESELECTED.with(|cell| {

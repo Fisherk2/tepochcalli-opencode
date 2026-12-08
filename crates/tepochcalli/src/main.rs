@@ -6,8 +6,8 @@
 //! first) + I2 model download via the HF CLI + I3 `tepochcalli.toml` +
 //! I4 dependency gate (V-19), `uv` bootstrap and venv + I5 deps, `test-embed`
 //! gate, `index-meta.json` with `revision` and structural verification.
-//! verification with no Python; `config embedder` runs the D8.4 atomic swap
-//! (T16); `reindex --confirm` rebuilds the index (T17), `update` stages and
+//! verification with no Python; `config embedder` runs change C1–C3 /
+//! delete D1–D3 with accumulation (ADR-023 §4.5, no auto-GC); `reindex --confirm` rebuilds the index (T17), `update` stages and
 //! publishes the payload scopes with `rename` (ADR-022) and `remove` renames
 //! the managed entries into the staging dir before deleting it.
 //!

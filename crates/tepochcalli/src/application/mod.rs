@@ -4,12 +4,15 @@
 //! rule, same direction as `domain/`).
 
 mod embedder_config;
+mod embedder_delete;
 mod embedder_estimate;
 mod embedder_flow;
 mod embedder_gate;
-mod embedder_gc;
 pub mod embedder_menu;
 mod embedder_options;
+mod embedder_pick;
+mod embedder_snapshots;
+pub mod embedder_stages;
 pub mod failure;
 pub(crate) mod flow_cli;
 pub mod flow_contract;
@@ -32,15 +35,19 @@ mod resume;
 mod rollback;
 mod rollback_verify;
 pub mod staging;
-pub mod swap;
 pub mod text;
 pub mod update;
 mod update_backup;
+pub use embedder_delete::DeleteReport;
 pub use embedder_menu::{
     apply_trust_consent, compensate_phase6, config_path, download_preview, embedder_rows,
     litellm_config_present, probe_download_line, read_completed_report, remember_download_preview,
     run_install_gate, run_phase6, take_install_plan, write_install_config, InstallPlan, Phase6Deps,
     Phase6Report, Provenance,
+};
+pub use embedder_snapshots::{format_gb, list_snapshots, SnapshotEntry};
+pub use embedder_stages::{
+    run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome, ChangeReport,
 };
 pub use home::{choose_action, embedder_label, home_view, HomeView};
 pub use installed::{
@@ -68,7 +75,6 @@ pub use phase8::{
 pub use preflight::payload_endpoint;
 pub use rollback::{rollback_install, rollback_install_with_progress, InstallSnapshot};
 pub use staging::STAGING_DIR;
-pub use swap::{run_swap, SwapDeps, SwapOptions, SwapReport};
 pub use update::{
     run_update, run_update_with_cancel, UpdateDeps, UpdateReport, UPDATE_BACKUP_PREFIX,
     UPDATE_EXCLUDES, UPDATE_SCOPES,

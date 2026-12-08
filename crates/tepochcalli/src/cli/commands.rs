@@ -5,15 +5,17 @@ use std::path::Path;
 
 use tepochcalli::adapters::std_proc::SigintGuard;
 use tepochcalli::adapters::{
-    embedded_payload_dir, HeadlessUi, LocalPayload, ReleasePayload, StdCommandRunner, SysHostProbe,
-    TtyUi, UreqHttpClient,
+    embedded_payload_dir, path_dirs, HeadlessUi, LocalPayload, ReleasePayload, StdCommandRunner,
+    SysHostProbe, TtyUi, UreqHttpClient,
 };
+use tepochcalli::application::model_download::resolve_uvx as resolve_host_uvx;
 use tepochcalli::application::text::or_fallback;
 use tepochcalli::application::{
-    embedder_menu::preselect_model, installed_version, resolve_vault_dir, run_reindex_with_cancel,
-    run_swap, run_uninstall_with_cancel, run_update_with_cancel, SwapDeps, SwapOptions, UpdateDeps,
+    embedder_menu::preselect_model, installed_version, resolve_vault_dir, run_embedder_change,
+    run_reindex_with_cancel, run_uninstall_with_cancel, run_update_with_cancel, ChangeDeps,
+    ChangeOptions, ChangeOutcome, UpdateDeps,
 };
-use tepochcalli::domain::{CancelToken, WizardError};
+use tepochcalli::domain::{error::stash_phase_detail, CancelToken, WizardError};
 use tepochcalli::ports::{HttpClient, PayloadSource, Ui};
 
 use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
@@ -27,7 +29,7 @@ const SWAP_SPEC: FlagSpec = FlagSpec {
     prefix: "config embedder",
     help_command: "config embedder",
     takes_value: &["--vault", "--model", "--revision"],
-    boolean: &["--non-interactive", "--confirm", "--keep-previous"],
+    boolean: &["--non-interactive", "--confirm"],
 };
 
 const REINDEX_SPEC: FlagSpec = FlagSpec {
@@ -77,10 +79,10 @@ pub(crate) fn resolve_vault_or_report(
     }
 }
 
-/// `config embedder` (T16, D8.4): six-step atomic swap on an installed vault —
-/// current-state display, el mismo menú V-10 del install, `--confirm` warning,
-/// gate + reindex, atomic config/metadata switch, auto-GC unless
-/// `--keep-previous`.
+/// `config embedder` (C1–C3/D1–D3, ADR-023 §4.5): cambia el modelo (descarga
+/// el snapshot nuevo y actualiza `[embedding]`, sin re-index) o borra el
+/// snapshot del modelo activo y vacía la config. Los modelos se acumulan en
+/// `MODEL_DIR`: no hay auto-GC.
 pub(crate) fn run_config_embedder(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -93,7 +95,6 @@ pub(crate) fn run_config_embedder(
     };
     let non_interactive = flags.is_set("--non-interactive");
     let confirm = flags.is_set("--confirm");
-    let keep_previous = flags.is_set("--keep-previous");
     let vault = flags.value("--vault").map(str::to_string);
     let model = flags.value("--model").map(str::to_string);
     let revision = flags.value("--revision").map(str::to_string);
@@ -113,10 +114,8 @@ pub(crate) fn run_config_embedder(
         return WizardError::UserAborted.exit_code();
     }
     let ui: Box<dyn Ui> = if non_interactive {
-        // Non-interactive: la fila 0 de V-10 (CPU). El ID de HuggingFace se
-        // teclea en V-11 y un guion no lo inventa: sin respuesta, el swap
-        // aborta tipado (41) sin escribir nada — nunca un modelo supuesto.
-        // No scripted vault (must come from `--vault`, never a guess).
+        // Sin TTY la fila 0 de V-10 (CPU) responde; el ID de V-11 no se
+        // inventa: sin respuesta el cambio aborta tipado (41) sin escribir.
         Box::new(HeadlessUi::new(
             vec![0].into(),
             std::collections::VecDeque::new(),
@@ -124,16 +123,14 @@ pub(crate) fn run_config_embedder(
     } else {
         Box::new(TtyUi)
     };
-    // Un `--confirm` ausente es uso, no cancelación: sin él `run_swap` no
-    // escribe ni descarga, pero el panel debe nombrar el flag (mismo
-    // contrato que install/update/uninstall). En interactivo lo explica el
-    // propio run_swap antes de abortar.
+    // Un `--confirm` ausente es uso (2), no cancelación: sin él nada se
+    // escribe ni descarga (mismo contrato que install/update/uninstall).
     if non_interactive && !confirm {
         let _ = report_usage_failure(
             &*ui,
             "config embedder",
             None,
-            "missing re-index consent",
+            "missing change consent",
             "--confirm",
             "tepochcalli config embedder --vault <directory> --non-interactive --confirm",
             WizardError::UserAborted,
@@ -153,38 +150,70 @@ pub(crate) fn run_config_embedder(
         Err(code) => return code,
     };
     let path = Path::new(&raw);
-    // `--model`: el swap recibe la elección ya decidida (buzón de una sola
+    // `--model`: el cambio recibe la elección ya decidida (buzón de una sola
     // lectura), con el device configurado o `cpu`; sin menú ni prompt de ID.
     if let Some(model) = model.as_deref() {
         preselect_model(path, model, revision.as_deref(), &SysHostProbe);
     }
+    // El `uvx` del host se resuelve en el composition root (el application
+    // solo recibe el ya resuelto, testeable con fake).
+    let uvx = match resolve_host_uvx(&path_dirs()) {
+        Some(uvx) => uvx,
+        None => {
+            stash_phase_detail(
+                "uvx not found".to_string(),
+                "the `uvx` host prerequisite is missing from PATH (channel `uvx tepochcalli`)",
+            );
+            return report_maintenance_failure(
+                &*ui,
+                "config embedder",
+                "config embedder: uvx not found",
+                WizardError::PhaseFailed,
+                Some(path),
+            );
+        }
+    };
     let http = UreqHttpClient::new();
     let proc = StdCommandRunner;
-    // Alcance SIGINT del comando: el guard traduce la señal al token PROPIO
-    // de este swap (la UI y el watcher del gate/refresh lo sondean). Sin él,
-    // Ctrl+C desde el menú moría en el guard del menú y no llegaba al swap.
+    // Alcance SIGINT propio: el guard traduce la señal al token del cambio.
     let cancel = CancelToken::new();
     let _sigint = SigintGuard::new(&cancel);
-    let deps = SwapDeps {
+    let deps = ChangeDeps {
         ui: &*ui,
         host: &SysHostProbe,
         proc: &proc,
         http: &http,
-        // El watcher de `Ui::run_cancellable` dispara el token; la UI no decide el resultado.
         cancel: cancel.clone(),
-        non_interactive,
+        uvx,
     };
-    let opts = SwapOptions {
-        confirm,
-        keep_previous,
-    };
-    match run_swap(&deps, path, &opts) {
-        Ok(report) => {
+    let opts = ChangeOptions { confirm };
+    match run_embedder_change(&deps, path, &opts) {
+        Ok(ChangeOutcome::Changed(report)) => {
             let _ = writeln!(
                 stdout,
-                "embedder: {} (dims {})",
+                "embedder: {} @ {} ({})",
                 report.model,
-                or_fallback(report.dims)
+                report.revision.as_deref().unwrap_or("(external)"),
+                if report.downloaded {
+                    "downloaded"
+                } else {
+                    "reused"
+                },
+            );
+            0
+        }
+        Ok(ChangeOutcome::Deleted(report)) => {
+            let _ = writeln!(
+                stdout,
+                "embedder: deleted {} snapshot(s), {} remaining ({})",
+                report.deleted.len(),
+                report.remaining.len(),
+                or_fallback(
+                    report
+                        .deleted
+                        .first()
+                        .map(|path| path.display().to_string())
+                ),
             );
             0
         }

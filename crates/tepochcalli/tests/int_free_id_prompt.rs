@@ -1,5 +1,5 @@
 //! Gap 2 del auditor Phase 6.12: el prompt de id libre de AMBOS flujos (F6 y
-//! swap D8.4) solo SUGIERE el ejemplo de Granite 311m como texto — nunca
+//! cambio C1–C3) solo SUGIERE el ejemplo de Granite 311m como texto — nunca
 //! vive en un slot `default` del input ni `selected` del menú (ADR-020 §4.1:
 //! sin default ni preselección de modelo).
 //!
@@ -9,9 +9,10 @@
 
 mod common;
 
-use common::swap_support::{confirmed, http_serving, installed_vault, run_swap_case, tmp};
-use common::{host_16gb, FakeHost, FakeHttp, FakeProc, TapUi, UiEvent};
+use common::hf::http_serving;
+use common::{host_16gb, FakeHost, FakeHttp, FakeProc, RecordingProc, TapUi, UiEvent};
 use tepochcalli::application::embedder_menu::{run_phase6, Phase6Deps};
+use tepochcalli::application::{run_embedder_change, ChangeDeps, ChangeOptions};
 use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{CommandRunner, Ui, NO_DEFAULT};
 
@@ -92,34 +93,36 @@ fn assert_free_id_prompt_contract(ui: &TapUi) {
     }
 }
 
-/// F6 (menú de instalación) y swap D8.4 comparten el contrato del prompt:
+/// F6 (menú de instalación) y el cambio C1–C3 comparten el contrato del prompt:
 /// ejemplo en el texto, cero default en el input, cero preselección en el menú.
 #[test]
-fn el_prompt_de_id_libre_sugiere_granite_sin_default_en_f6_y_swap() {
+fn el_prompt_de_id_libre_sugiere_granite_sin_default_en_f6_y_cambio() {
     // --- F6: fila CPU → id libre → rechazo por sha no-hex → menú → fin. ---
     let ui = TapUi::new(vec![0, 2], vec![FREE_ID.to_string()]);
     let host = host_16gb();
     let proc = FakeProc::scripted([]);
     let http = http_serving(FREE_ID, SHA_MAIN);
-    let vault = tmp();
+    let vault = tempfile::tempdir().expect("vault fixture");
     run_phase6(&phase6_deps(&ui, &host, &proc, &http), vault.path())
         .expect("rechazo + «configurar después» completa F6 sin spawn");
     assert_free_id_prompt_contract(&ui);
 
-    // --- Swap D8.4: mismo prompt, mismo contrato; el sha malo aborta. ---
-    let vault = installed_vault();
-    let (result, ui, proc) = run_swap_case(
-        vault.path(),
-        vec![0],
-        vec![FREE_ID.to_string()],
-        vec![],
-        http_serving(FREE_ID, SHA_MAIN),
-        &confirmed(),
-    );
-    assert_eq!(
-        result.expect_err("un sha no-hex aborta el swap tras el prompt"),
-        WizardError::ModelInvalid
-    );
+    // --- Cambio C1–C3: mismo prompt, mismo contrato; el sha malo aborta. ---
+    let vault = tempfile::tempdir().expect("vault fixture");
+    let ui = TapUi::new(vec![0], vec![FREE_ID.to_string()]);
+    let proc = RecordingProc::scripted([]);
+    let http = http_serving(FREE_ID, SHA_MAIN);
+    let deps = ChangeDeps {
+        ui: &ui,
+        host: &host_16gb(),
+        proc: &proc,
+        http: &http,
+        cancel: CancelToken::new(),
+        uvx: std::path::PathBuf::from("uvx"),
+    };
+    let err = run_embedder_change(&deps, vault.path(), &ChangeOptions { confirm: true })
+        .expect_err("un sha no-hex aborta el cambio tras el prompt");
+    assert_eq!(err, WizardError::ModelInvalid);
     assert!(
         proc.calls().is_empty(),
         "cero spawns tras el prompt, argv: {:?}",

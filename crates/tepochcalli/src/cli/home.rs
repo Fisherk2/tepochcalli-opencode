@@ -206,8 +206,8 @@ pub(crate) fn run_home_cmd(
                         result = Some(0);
                     }
                     VStep::DeleteModel => {
-                        // «Eliminar Modelo Local»: el swap con provider=none
-                        // reescribe la config y purga el snapshot anterior.
+                        // «Eliminar Modelo Local»: D1–D3 (borra el snapshot
+                        // activo y vacía la config, sin auto-GC que retirar).
                         preselect_choice(EmbedderChoice::ConfigureLater, &SysHostProbe);
                         let screen = progress_screen(
                             &view,

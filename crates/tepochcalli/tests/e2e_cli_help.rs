@@ -297,21 +297,20 @@ fn empty_payload_override_values_are_a_usage_error_not_a_network_install() {
 
 #[test]
 fn config_embedder_is_implemented_not_a_stub() {
-    // T16: `--help` documents the real swap flags (no T3 stub marker).
+    // S5: `--help` documents the real change/delete flags (no auto-GC flag).
     let out = bin()
         .args(["config", "embedder", "--help"])
         .output()
         .expect("spawn binary");
     assert_eq!(out.status.code(), Some(0));
     let text = stdout_text(&out);
-    for flag in [
-        "--vault",
-        "--non-interactive",
-        "--confirm",
-        "--keep-previous",
-    ] {
+    for flag in ["--vault", "--non-interactive", "--confirm"] {
         assert!(text.contains(flag), "help must document `{flag}`:\n{text}");
     }
+    assert!(
+        !text.contains("--keep-previous"),
+        "el auto-GC murió con el swap: no hay flag que herede:\n{text}"
+    );
     // No TTY + no `--non-interactive` ⇒ typed abort (41), never a hang and
     // never the old stub. `Stdio::null` keeps this deterministic with or
     // without a terminal attached.

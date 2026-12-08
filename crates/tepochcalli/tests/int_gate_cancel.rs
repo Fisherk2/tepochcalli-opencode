@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use common::swap_support::{hf_meta, http_serving};
+use common::hf::{hf_meta, http_serving};
 use common::{host_16gb, FakeHost, RecordingProc};
 use tepochcalli::domain::{CancelToken, MenuAction, WizardError};
 use tepochcalli::ports::{CommandOutput, CommandRunner, HttpClient, MenuView, Ui};

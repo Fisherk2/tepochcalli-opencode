@@ -1,18 +1,14 @@
 //! Fakes de los 5 ports + fixtures compartidos de runtime: scripted,
 //! in-memory, std-only (más `sha2`/`tempfile`, ya deps del crate — sin
 //! dependencias nuevas).
-//!
-//! `swap_support` es el soporte del contrato del swap D8.4 (T16): fixtures
-//! de vault instalado con caches HF, familias de aserción del GC y el fake
-//! `CheckingProc` (soporte de test, no un target).
 
 // `common` es módulo compartido: cada target usa un subconjunto de los fakes,
 // así que lo no usado en ese target no es código muerto. Un único allow aquí
-// cubre el módulo y sus submódulos (helpers, swap_support).
+// cubre el módulo y sus submódulos (helpers).
 #![allow(dead_code)]
 
 pub mod helpers;
-pub mod swap_support;
+pub mod hf;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};

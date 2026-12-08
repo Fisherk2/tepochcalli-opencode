@@ -2,7 +2,7 @@
 //! config reader with its TOML escape, and the minimal JSON readers for the
 //! one-line flow CLI contracts (`embed-check`, `refresh`, `rag_status`).
 //!
-//! One copy each — shared by the I3 menu, the swap, maintenance, I5 and I1
+//! One copy each — shared by the I3 menu, the change/delete stages, maintenance, I5 and I1
 //! (antes: cinco copias idénticas del mismo lector). Hand-rolled on purpose:
 //! the contracts are flat one-line JSON — smaller than invoking a serde
 //! dependency in the spawn path — and every reader/escaper here is covered
@@ -133,7 +133,7 @@ pub fn is_plausible_hf_id(raw: &str) -> bool {
 }
 
 /// Display of an optional measured figure: present ⇒ value, absent ⇒ the
-/// shared "(sin dato)" placeholder (swap, reindex and the two CLI flags).
+/// shared "(sin dato)" placeholder (change, reindex and the two CLI flags).
 ///
 /// `pub` (not `pub(crate)`) because `main.rs` draws the same two summary
 /// lines; the rest of the module stays internal.
@@ -151,7 +151,7 @@ mod tests {
     const RAW: &str = "modelo \"con comillas\" y \\ barra";
 
     /// Cuerpo TOML mínimo con la misma forma que escriben a la vez las tres
-    /// escritoras reales (I3, swap, maintenance) — solo el escape importa
+    /// escritoras reales (I3, cambio, maintenance) — solo el escape importa
     /// aquí.
     fn toml_body(model: &str) -> String {
         format!(
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn provider_is_none_flags_only_the_none_provider() {
-        // Formas reales que las tres escritoras del wizard producen: I3/swap
+        // Formas reales que las tres escritoras del wizard producen: I3/cambio
         // camino 5 (none), camino 1 (local) y camino 4 (litellm) — y un
         // cuerpo sin la clave (config ajena o corrupta) no es exit 5.
         assert!(provider_is_none("[embedding]\nprovider = \"none\"\n"));

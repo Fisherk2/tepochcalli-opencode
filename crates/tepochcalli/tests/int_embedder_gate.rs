@@ -9,7 +9,7 @@ mod common;
 
 use std::path::Path;
 
-use common::swap_support::local_http;
+use common::hf::local_http;
 use common::{gate_ok, host_16gb, FakeHost, FakeHttp, RecordingProc, TapUi};
 use tepochcalli::application::embedder_menu::Phase6Deps;
 use tepochcalli::domain::{CancelToken, WizardError};

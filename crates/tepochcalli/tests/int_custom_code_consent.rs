@@ -9,7 +9,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::swap_support::{hf_meta, http_serving};
+use common::hf::{hf_meta, http_serving};
 use common::{
     gate_ok, host_16gb, recording_probe_custom, FakeHost, FakeHttp, RecordingProc, TapUi, UiEvent,
 };

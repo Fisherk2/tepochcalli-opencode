@@ -32,13 +32,13 @@ mod common;
 use std::collections::HashMap;
 use std::path::Path;
 
-use common::swap_support::{hf_meta, http_serving, installed_vault, refresh_ok, HF_SHA, NEW_MODEL};
-use common::{gate_ok, host_16gb, FakeHttp, FakeProc, TapUi, UiEvent};
+use common::hf::{hf_meta, http_serving};
+use common::{gate_ok, host_16gb, FakeHttp, FakeProc, RecordingProc, TapUi, UiEvent};
 use tepochcalli::application::embedder_menu::{
     preselect_model, run_install_gate, take_install_plan, write_install_config,
 };
-use tepochcalli::application::swap::{run_swap, SwapDeps, SwapOptions};
 use tepochcalli::application::Phase6Deps;
+use tepochcalli::application::{run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome};
 use tepochcalli::domain::{CancelToken, VaultPath};
 
 const MODEL: &str = "BAAI/bge-m3";
@@ -194,44 +194,59 @@ fn install_sin_sha_ni_revision_falla_sin_escribir_config() {
     );
 }
 
-/// `config embedder --model`: el swap recibe la elección ya decidida, corre
-/// gate + refresh y escribe la config sin preguntar el ID.
+/// `config embedder --model`: el cambio recibe la elección ya decidida,
+/// descarga el snapshot (acumulando) y escribe la config sin preguntar el ID.
+/// Con revisión explícita la metadata no hace falta (el pin ya viene dado).
 #[test]
 fn config_embedder_con_model_no_pregunta_el_id_y_escribe_la_config() {
-    let vault = installed_vault();
+    let vault = tempfile::tempdir().expect("vault fixture");
+    let rt = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(rt.join("models")).expect("models fixture");
+    std::fs::write(
+        rt.join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"local\"\nmodel = \"old/model\"\ndevice = \"cpu\"\n",
+    )
+    .expect("config fixture");
     let host = host_16gb();
-    preselect_model(vault.path(), NEW_MODEL, Some(HF_SHA), &host);
+    preselect_model(vault.path(), MODEL, Some(SHA), &host);
     let ui = TapUi::new(vec![], vec![]);
-    let proc = FakeProc::scripted([gate_ok(NEW_MODEL, 1024, 3_000_000_000), refresh_ok(2)]);
-    let http = http_serving(NEW_MODEL, &hf_meta(HF_SHA));
-    let deps = SwapDeps {
+    // Guion con la descarga: la metadata no se consulta (pin explícito).
+    let proc = RecordingProc::scripted([Ok(tepochcalli::ports::CommandOutput {
+        status: 0,
+        stdout: String::new(),
+        stderr: String::new(),
+    })]);
+    let http = FakeHttp::new(HashMap::new());
+    let deps = ChangeDeps {
         ui: &ui,
         host: &host,
         proc: &proc,
         http: &http,
         cancel: CancelToken::new(),
-        non_interactive: false,
-    };
-    let opts = SwapOptions {
-        confirm: true,
-        keep_previous: false,
+        uvx: std::path::PathBuf::from("uvx"),
     };
 
-    let report = run_swap(&deps, vault.path(), &opts).expect("swap con --model");
+    let outcome = run_embedder_change(&deps, vault.path(), &ChangeOptions { confirm: true })
+        .expect("cambio con --model");
+    let report = match outcome {
+        ChangeOutcome::Changed(report) => report,
+        ChangeOutcome::Deleted(_) => panic!("un modelo nuevo es cambio, no borrado"),
+    };
 
-    assert_eq!(report.model, NEW_MODEL);
+    assert_eq!(report.model, MODEL);
+    assert!(report.downloaded, "destino nuevo ⇒ descarga");
     assert!(
         no_prompts_happened(&ui),
         "sin menú ni ID: {:?}",
         ui.events()
     );
-    let body = std::fs::read_to_string(config_path(vault.path())).expect("config conmutada");
+    let body = std::fs::read_to_string(config_path(vault.path())).expect("config escrita");
     assert!(
-        body.contains(&format!("model = \"{NEW_MODEL}\"")),
+        body.contains(&format!("model = \"{MODEL}\"")),
         "got:\n{body}"
     );
     assert!(
-        body.contains(&format!("revision = \"{HF_SHA}\"")),
+        body.contains(&format!("revision = \"{SHA}\"")),
         "el pin viaja a la config, got:\n{body}"
     );
 }

@@ -56,8 +56,7 @@ pub(crate) fn usage_for(command: &str) -> String {
          --revision <sha40>  pin the HuggingFace commit (with --model; otherwise\n  \
          the HF API fixes the SHA)\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \
-         --confirm          mandatory: the swap rebuilds the whole index\n  \
-         --keep-previous    retain the previous model cache (no auto-GC)\n  \
+         --confirm          mandatory: the change leaves the index stale until index_refresh\n  \
          --help     print this help\n  \
          --version  print the version\n"
             .to_string();

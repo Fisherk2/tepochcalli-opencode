@@ -616,7 +616,11 @@ fn command_body<'a>(src: &'a str, start: &str) -> &'a str {
 fn los_cuatro_comandos_instalan_su_propio_sigint_guard() {
     // (comando, operación que debe recibir el token, fragmento del cableado)
     let cases = [
-        ("run_config_embedder", "run_swap(", "cancel: cancel.clone()"),
+        (
+            "run_config_embedder",
+            "run_embedder_change(",
+            "cancel: cancel.clone()",
+        ),
         ("run_reindex_cmd", "run_reindex_with_cancel(", "&cancel)"),
         (
             "run_uninstall_cmd",
