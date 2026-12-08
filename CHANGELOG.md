@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.11] - 2026-12-08
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **Install por etapas I1–I5** (S3 `f93556a`): enum `Stage` por operación, unión de árboles
+  payload-gana + merge `mcp.servers.tepochcalli-rag` (I1), downloader S2 omitida con «Set up
+  later» (I2), solo `tepochcalli.toml` (I3), puerta V-19 (I4: `--non-interactive` ⇒ YES+WARN),
+  `uv` pineado + `venv` + `uv sync` + gate `test-embed` + `index-meta.json` con `revision` (I5);
+  `--skip-model`, `--resume` por etapa y `.install-state` legacy b10 mapeado.
+- **Update U1–U5** (S4 `cb82042`): backup `.tepochcalli-backup-<UTC>/` con exactamente 2 ficheros
+  (dir 700, ficheros 600), refresh que conserva `[embedding]`/`api_key`, alcance solo a los 3
+  gestionados (`AGENTS.md` y `MODEL_DIR` intocables), rollback byte-a-byte + purga staging.
+- **Change/Delete C1–C3/D1–D3** (S5 `e7fb0ae`): 4 módulos <500, acumulación sin re-descarga del
+  HEAD, aviso «índice obsoleto hasta `index_refresh`»; `swap.rs` (925) y `embedder_gc.rs` (139)
+  borrados, `--keep-previous` muerto.
+- **Remove R1–R4** (S6 `4d145ab`): orden P6 (harness → `MODEL_DIR` → `.tepochcalli/`), V-18 honesto
+  sin restore, «Finish removal» tras SIGINT, V-17 borrado/conservado.
+- **Log por niveles + CUDA visible** (S7 `15c2612`): `tracing` 0.1.44 + `subscriber` 0.3.23 +
+  `appender` 0.2.5, `run-<pid>.log` en `state_dir()`, trail `[HH:MM:SS.mmm LEVEL etapa]`,
+  beta⇒DEBUG / estable⇒WARN, precedencia `TEPOCHCALLI_LOG`>`RUST_LOG`; scrub `hf_`/`sk-` en
+  archivo y trail con unit del redactor; selector CPU/CUDA/`cuda:N` en V-08/V-10/V-14.
+- **Downloader por CLI de HF** (S2 `f279382`): `uvx --from "huggingface_hub==1.33.0" hf download
+  --revision <sha>` con cwd `state_dir()`, SHA vía `hf models info --format json`, total por
+  `--dry-run` (None sin red, sin `%` inventado), tqdm stderr→barra, SIGINT killpg + purga solo
+  parciales.
+- **Pin aislado `test_mcp_server.py:329`**: `rag_status.config` gana `model_dir` (relativa corta)
+  y el assert del contrato la exige en orden.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **`MODEL_DIR` canónico plural** (S1 `eb20fcb`): `config.py` resuelve desde la env `MODEL_DIR`,
+  default `.tepochcalli/models`; frontera B′ (`..`/symlink ⇒ `VALIDATION_ERROR`); `rag_status`
+  publica `config.model_dir`; `opencode.json` + espejo `wheel-data` + `.gitignore` (staging/backup)
+  y deny `edit` sobre staging.
+- **[ADR-025](docs/adr/adr-025-techo-rag-status-220.md)** Accepted 2026-12-08: techo `rag_status`
+  200→220 por `config.model_dir` — medido sano 157 · `none` 167 · mismatch 157 · 3 raíces 174 ·
+  diagnóstico 205<220; forma relativa corta (margen 15).
+- **Spec dividida** (S3, TD-82/TD-83 cerradas): `spec-installer-wizard.md` 365 + historial 375
+  (ambas <500); 323 tests reescritos con `Stage`; `grep F[1-8]` solo histórico comentado.
+- **Gates CP-8 verdes**: `just quality` (771 unit) · `test-mcp-wire` 28 · `test-acceptance` 10 ·
+  `rust-ci` · `test-engine` 80 · `test-converter` 12 · `coverage` 96 % (983 passed) · `md-lint`
+  0/83 · `mermaid-check` · revisión `code-reviewer` GO con menores (M-1/M-2 aplicados).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **Cabecera `adapters/logging.rs`**: tramo 501–700 → 701–1000 con advertencia de refactorizar
+  ASAP (mide 720; un solo seam cohesivo, sin partir el fichero en este commit).
+- **Riesgos abiertos** (no bloquean; van como `shortcut:` en el código donde aplica):
+  probe de exclusiones grueso en I2 — `shortcut: posible find *.onnx con red real, verificar
+  con descarga real`; token `trust_remote_code` no migrado — `shortcut: migrar el token al
+  downloader CLI`; C2 sin `%` en vivo — `shortcut: solo hitos, sin porcentaje`; C2 sin gate
+  `test-embed` — `shortcut: el corrupto se detecta en index_refresh`; heurístico de staging con
+  posible título impreciso — `shortcut: solo borra staging, nunca el vault`; smoke I5 no
+  verificado como preexistente; `logging.rs` con poco margen + `shortcut:` en ports (texto plano
+  fuera de `run_stages`).
+- **Solo local**: bump one-version `0.1.0-beta.10` → `0.1.0-beta.11` en los 11 ficheros canónicos
+  (`0.1.0b11` en `uv.lock`) + default `pypi-publish-beta`; **sin tag, sin Release, sin PyPI,
+  sin push** — publicación solo con orden expresa del dueño.
+
 ## [0.1.0-beta.10] - 2026-12-04
 
 <!-- markdownlint-disable-next-line MD024 -->

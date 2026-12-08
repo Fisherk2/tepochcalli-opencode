@@ -1,8 +1,9 @@
 //! Log por niveles con archivo y trail en pantalla (S7, D-018).
 //!
-//! Umbral 501-700 justificado (CODE_STYLE): un solo seam cohesivo (scrub +
+//! Umbral 701-1000 con advertencia (CODE_STYLE): mide 720; un solo seam cohesivo (scrub +
 //! timer + formato + init) con sus tests Tier-1 del gate de secretos;
 //! partirlo separaría al redactor de los tests que fijan su contrato.
+//! shortcut: refactorizar a <500 ASAP cuando se añada el próximo comportamiento.
 //!
 //! Dos capas sobre el mismo filtro: el archivo `run-<pid>.log` en el
 //! `state_dir()` (ADR-017) y el trail `[HH:MM:SS.mmm LEVEL etapa]` que se

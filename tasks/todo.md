@@ -20,6 +20,8 @@
 
 ## S1 — `MODEL_DIR` canónico y payload
 
+**Estado: [x] cerrada (`eb20fcb`).**
+
 * [ ] **S1.1** Python: `flow/tepochcalli_flow/config.py` resuelve `Config.models_dir` desde la env
       `MODEL_DIR` (relativa al vault o absoluta dentro); default `.tepochcalli/models` + DEBUG, cero fallo.
 * [ ] **S1.2** Python: `mcp/tepochcalli_mcp/diagnostics.py` — `MODEL_DIR` en `KNOWN_ENV` y publicado en
@@ -34,13 +36,15 @@
 * [ ] **S1.8** Payload: regla `edit` deny `*.tepochcalli-staging*` (el deny de lectura del backup ya existe).
 * [ ] **S1.9** `tests/unit/test_payload_permissions.py` actualizado si el gate lo exige.
 
-**CP-1** · [ ] `just python-test-file payload_permissions` · [ ] `just python-test-file model_dir` ·
-[ ] `just test-mcp-wire` · [ ] `just rust-wheel-verify` · [ ] `just quality` · [ ] `git -C <vault> status --porcelain` vacío ·
-[ ] fila en `docs/BACKLOG.md` §8 + TD-84 cerrada · [ ] **commit**
+**CP-1** · [x] `just python-test-file payload_permissions` · [x] `just python-test-file model_dir` ·
+[x] `just test-mcp-wire` · [x] `just rust-wheel-verify` · [x] `just quality` · [x] `git -C <vault> status --porcelain` vacío ·
+[x] fila en `docs/BACKLOG.md` §8 + TD-84 cerrada · [x] **commit** (`eb20fcb`)
 
 ---
 
 ## S2 — Descarga por CLI de HuggingFace
+
+**Estado: [x] cerrada (`f279382`).**
 
 * [ ] **S2.1** Módulo de descarga: `uvx --from "huggingface_hub==1.33.0" hf download <id> --revision <sha>
       --exclude … --local-dir <MODEL_DIR>/<slug>@<sha>`, cwd = `state_dir()`, `uvx` del host.
@@ -53,12 +57,14 @@
 * [ ] **S2.8** `crates/tepochcalli/tests/int_model_download.rs` (nuevo, `ProcessRunner` fake);
       `int_download_cancel.rs` reescrito.
 
-**CP-2** · [ ] `just rust-test-filter download` · [ ] `just rust-test-filter gate` · [ ] `just rust-ci` ·
-[ ] fila en §8 · [ ] **commit**
+**CP-2** · [x] `just rust-test-filter download` · [x] `just rust-test-filter gate` · [x] `just rust-ci` ·
+[x] fila en §8 · [x] **commit** (`f279382`)
 
 ---
 
 ## S3 — Install por etapas I1–I5
+
+**Estado: [x] cerrada (`f93556a`).**
 
 * [ ] **S3.1** `domain/phase.rs` → etapas por operación (I/U/C/D/R); `grep "F[1-8]"` vacío en `src/`.
 * [ ] **S3.2** `cli/install_phases.rs` reescrito con literales de etapa y literales de UI del ADR-023.
@@ -74,13 +80,15 @@
 * [ ] **S3.11** 323 tests reescritos con `Stage` (`e2e_install_*`, `int_install_f4_f5`, `int_phase_f7/f8`,
       `int_cancel_*`, `int_rollback_*`).
 
-**CP-3** · [ ] `just rust-ci` · [ ] `just quality` · [ ] `just md-lint` · [ ] `tests/int_architecture.rs` ·
-[ ] `grep "F[1-8]" crates/tepochcalli/src` (solo histórico comentado) · [ ] TD-83/TD-85 cerradas ·
-[ ] fila en §8 · [ ] **commit**
+**CP-3** · [x] `just rust-ci` · [x] `just quality` · [x] `just md-lint` · [x] `tests/int_architecture.rs` ·
+[x] `grep "F[1-8]" crates/tepochcalli/src` (solo histórico comentado) · [x] TD-83/TD-85 cerradas ·
+[x] fila en §8 · [x] **commit** (`f93556a`)
 
 ---
 
 ## S4 — Update por etapas U1–U5
+
+**Estado: [x] cerrada (`cb82042`).**
 
 * [ ] **S4.1** U1: backup `.tepochcalli-backup-<UTC>/` con exactamente 2 ficheros (`tepochcalli.toml`,
       `opencode.json`).
@@ -93,12 +101,14 @@
 * [ ] **S4.8** `e2e_update.rs` (7 tests), `int_rollback_integrity.rs`, `int_staging.rs` reescritos.
 * [ ] **S4.9** `grep "journal\|\.bak"` vacío; `tepochcalli-backup` solo en la ruta de update.
 
-**CP-4** · [ ] `just rust-ci` · [ ] `just quality` · [ ] dos Updates ⇒ dos backups · [ ] SIGINT en U3 ⇒
-byte-a-byte · [ ] fila en §8 · [ ] **commit**
+**CP-4** · [x] `just rust-ci` · [x] `just quality` · [x] dos Updates ⇒ dos backups · [x] SIGINT en U3 ⇒
+byte-a-byte · [x] fila en §8 · [x] **commit** (`cb82042`)
 
 ---
 
 ## S5 — Change Embedder C1–C3 y Delete D1–D3
+
+**Estado: [x] cerrada (`e7fb0ae`).**
 
 * [ ] **S5.1** C1: lista snapshots con nombre, dir y GB (<3 s), badge `update`/`install`.
 * [ ] **S5.2** C2: nuevo `<slug>@<sha>`; el snapshot viejo sobrevive (acumulación).
@@ -111,11 +121,13 @@ byte-a-byte · [ ] fila en §8 · [ ] **commit**
 * [ ] **S5.7** `int_embedder_stages.rs` nuevo; `int_swap_*` y `e2e_swap_cli.rs` retirados;
       `e2e_maintenance.rs` ajustado.
 
-**CP-5** · [ ] `just rust-ci` · [ ] `just quality` · [ ] acumulación verificada · [ ] fila en §8 · [ ] **commit**
+**CP-5** · [x] `just rust-ci` · [x] `just quality` · [x] acumulación verificada · [x] fila en §8 · [x] **commit** (`e7fb0ae`)
 
 ---
 
 ## S6 — Remove por etapas R1–R4
+
+**Estado: [x] cerrada (`4d145ab`).**
 
 * [ ] **S6.1** R1: lista con badge `delete` (<3 s).
 * [ ] **S6.2** R2: borra `.opencode/` + `opencode.json`; R3: borra `MODEL_DIR`; R4: borra `.tepochcalli/`.
@@ -124,11 +136,13 @@ byte-a-byte · [ ] fila en §8 · [ ] **commit**
 * [ ] **S6.5** V-17 lista borrado y conservado (notas, `00-resources/`).
 * [ ] **S6.6** `e2e_desinstall_large_venv.rs` (+ finish-removal) y `int_cancel_scopes.rs` reescritos.
 
-**CP-6** · [ ] `just rust-ci` · [ ] `just quality` · [ ] fila en §8 · [ ] **commit**
+**CP-6** · [x] `just rust-ci` · [x] `just quality` · [x] fila en §8 · [x] **commit** (`4d145ab`)
 
 ---
 
 ## S7 — Log por niveles y selector CUDA
+
+**Estado: [x] cerrada (`15c2612`).**
 
 * [ ] **S7.1** `Cargo.toml`: `tracing` 0.1.44 + `tracing-subscriber` 0.3.23 + `tracing-appender` 0.2.5;
       `just rust-lock`.
@@ -139,24 +153,26 @@ byte-a-byte · [ ] fila en §8 · [ ] **commit**
 * [ ] **S7.6** Selector CPU/CUDA/`cuda:N` visible en V-08, V-10 y V-14; `--device cuda:0` ⇒ TOML.
 * [ ] **S7.7** Revisión de `security-auditor` sobre el scrub de secretos.
 
-**CP-7** · [ ] `just rust-ci` · [ ] `just rust-wheel-verify` · [ ] `just quality` ·
-[ ] `grep -E 'hf_[A-Za-z]|sk-' <log>` = 0 · [ ] fila en §8 · [ ] **commit**
+**CP-7** · [x] `just rust-ci` · [x] `just rust-wheel-verify` · [x] `just quality` ·
+[x] `grep -E 'hf_[A-Za-z]|sk-' <log>` = 0 · [x] fila en §8 · [x] **commit** (`15c2612`)
 
 ---
 
 ## Cierre de ola
 
-* [ ] **C1** `docs/BACKLOG.md` §8: filas por tajada + fila de cierre de la Phase 6.13.
-* [ ] **C2** `docs/TECH_DEBT.md`: TD-83, TD-84 y TD-85 cerradas con evidencia.
-* [ ] **C3** Specs: passadas `declarado` → `medido` donde hubo medida real.
-* [ ] **C4** `docs/WORKFLOW.md`: fila de cierre en §2 + retirada del summary de §Fases pendientes.
-* [ ] **C5** Bump one-version a `0.1.0-beta.11` + `## [0.1.0-beta.11]` en `CHANGELOG.md`.
-* [ ] **C6** `just ci` (local) · `just coverage` (local, una vez) · `just md-lint` · `just mermaid-check`.
-* [ ] **C7** Revisión de `code-reviewer` sin hallazgos bloqueantes.
-* [ ] **C8** Commit de cierre firmado con `Moctezuma <dev@fisherk2.com>`.
+**Estado: [x] cerrada (este commit).**
 
-**CP-8** · [ ] todo verde · [ ] **sin** tag · [ ] **sin** Release · [ ] **sin** PyPI · [ ] **sin** push ·
-[ ] publicación solo con orden expresa del dueño
+* [x] **C1** `docs/BACKLOG.md` §8: filas por tajada + fila de cierre de la Phase 6.13.
+* [x] **C2** `docs/TECH_DEBT.md`: TD-83, TD-84 y TD-85 cerradas con evidencia.
+* [x] **C3** Specs: passadas `declarado` → `medido` donde hubo medida real.
+* [x] **C4** `docs/WORKFLOW.md`: fila de cierre en §2 + retirada del summary de §Fases pendientes.
+* [x] **C5** Bump one-version a `0.1.0-beta.11` + `## [0.1.0-beta.11]` en `CHANGELOG.md`.
+* [x] **C6** `just ci` (local) · `just coverage` (local, una vez) · `just md-lint` · `just mermaid-check`.
+* [x] **C7** Revisión de `code-reviewer` sin hallazgos bloqueantes.
+* [x] **C8** Commit de cierre firmado con `Moctezuma <dev@fisherk2.com>`.
+
+**CP-8** · [x] todo verde · [x] **sin** tag · [x] **sin** Release · [x] **sin** PyPI · [x] **sin** push ·
+[x] publicación solo con orden expresa del dueño
 
 ---
 
@@ -164,11 +180,11 @@ byte-a-byte · [ ] fila en §8 · [ ] **commit**
 
 | Tajada | Commit | Fecha | Gates | Notas |
 | --- | --- | --- | --- | --- |
-| S1 | — | — | — | — |
-| S2 | — | — | — | — |
-| S3 | — | — | — | — |
-| S4 | — | — | — | — |
-| S5 | — | — | — | — |
-| S6 | — | — | — | — |
-| S7 | — | — | — | — |
-| Cierre | — | — | — | — |
+| S1 | `eb20fcb` | 2026-12-08 | quality 771, wire 28, wheel-verify | MODEL_DIR plural + payload; ADR-025 |
+| S2 | `f279382` | 2026-12-08 | rust-ci 64 targets | downloader `uvx hf`, gate intacto |
+| S3 | `f93556a` | 2026-12-08 | rust-ci 64 targets, quality 771 | Install I1–I5, split specs, 323 tests |
+| S4 | `cb82042` | 2026-12-08 | rust-ci, quality | Update U1–U5, backup 2 ficheros |
+| S5 | `e7fb0ae` | 2026-12-08 | rust-ci 60 targets, quality 771 | Change/Delete, retiros swap/GC, TD-85 |
+| S6 | `4d145ab` | 2026-12-08 | rust-ci 60 targets, quality 771 | Remove R1–R4, Finish removal |
+| S7 | `15c2612` | 2026-12-08 | rust-ci 648/184, wheel-verify, quality 771 | log tracing + CUDA, auditoría GO |
+| Cierre | (este commit) | 2026-12-08 | CP-8: ci, coverage 96 % (983), md-lint 83, mermaid-check, review GO | bump beta.11 + CHANGELOG + cierre documental |
