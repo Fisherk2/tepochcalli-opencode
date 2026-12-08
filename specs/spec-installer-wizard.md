@@ -1,6 +1,6 @@
 # Spec: Wizard de instalación (TUI Rust atomico y versionado)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04) · **Enmienda 2026-12-04 — b10: F7 sin indexación y F8 estructural**
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04) · **Enmienda 2026-12-04 — b10: F7 sin indexación y F8 estructural** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas por operación, V-19, MODEL_DIR y log por niveles** (FTR del dueño concedido el 2026-12-07; ADR-023/ADR-024)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -581,6 +581,106 @@ preflight/cancelación (ADR-016) ni el staging (ADR-022).
 * **Objetivo temporal (declarado, no medido):** modelo <10 min y primera instalación completa
   <15 min; estimación b10 = F5 2–5,5 min + F6 5–7,5 min + F8 ~1 s ⇒ 7,3–13,5 min. La corrida real
   de b10 queda pendiente de medición; no se publica cifra de b10 hasta tenerla.
+
+## Enmienda 2026-12-07 — Etapas por operación (ADR-023/ADR-024, Accepted 2026-12-07)
+
+**Status: Accepted 2026-12-07** — orden del dueño 2026-12-07, **FTR del dueño concedido el 2026-12-07**. Decisiones de
+fondo: [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) (etapas, `MODEL_DIR` canónico,
+descarga por CLI de HF, log por niveles) y [ADR-024](../docs/adr/adr-024-update-backup-merge.md)
+(backup de Update y merge de Install — reemplazo parcial de ADR-022). Registro:
+[wizard-etapas-instalacion](../docs/backlog/wizard-etapas-instalacion.md) §6 (D-014…D-020 y erratas)
+y §7 (P1–P6 con las respuestas del dueño). UI normativa:
+[wizard-cli-vistas](../docs/backlog/wizard-cli-vistas.md) (V-01…V-19 y su appflow). **No cambian** el
+canal `uvx`, la UI/UX, los códigos de salida ni el contrato MCP; cambia la mecánica interna de
+V-06/V-09/V-13/V-15/V-16: las 8 fases F1–F8 pasan a **etapas por operación** con id interno y label
+en inglés.
+
+**Preámbulo (sin numerar, por operación):** prereqs + destino + **preflight R-offline-1 por
+operación** — sondea PyPI y HuggingFace según lo que la operación necesite; la sonda `--dry-run` de
+V-14/V-11 aporta evidencia viva de la descarga — todo **antes del primer escrito**; **V-05** confirma
+la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
+
+### 🟦 Install — I1–I5 (V-15 → V-19 → V-15 → V-17)
+
+| Etapa · label UI | Qué materializa | Compensación si falla/cancela | Objetivo |
+| --- | --- | --- | --- |
+| **I1** `install-copy-payload` · "Copying workspace files…" | Unión de árboles del payload: los ficheros gestionados del payload **ganan** en conflicto en `.tepochcalli/` y `.opencode/`, los extras del usuario sobreviven; `opencode.json` merge por clave `mcp.servers.tepochcalli-rag` — **así `MODEL_DIR` queda vivo antes de I2** (D-015, default `.tepochcalli/models`); `AGENTS.md`, `LICENSE`, `.gitignore`, `00-resources/` y `.obsidian/` solo si ausentes (P1); staging atómico (ADR-022); markers `.install-intent`/`.install-state` con los ids de etapa | descartar el staging y restaurar los bytes del snapshot | <1 min |
+| **I2** `install-download-model` · "Downloading embedding model…" | Omitida si «Set up later» (V-14) o API (V-12). Hijo `uvx --from "huggingface_hub==1.33.0" hf download <id> --revision <sha-40> --exclude "onnx/*" --exclude "openvino/*" --exclude "openvino_model.*" --exclude "*.h5" --exclude "*.onnx" --exclude "*.msgpack" --local-dir <MODEL_DIR>/<slug>@<sha>` desde `state_dir()` — el `uvx` del host, no el `uv` pineado de I4 (D-016; sustituye la descarga en proceso de ADR-020 §4.6). Tras el hijo: verificar snapshot presente y no vacío. tqdm del stderr alimenta la barra; el `%` sale del `--dry-run` — sin red no hay `%` (R-offline-1 ya sondeó) | `kill_group` del hijo y purga de parciales (nunca del snapshot completo) | <10 min/GB |
+| **I3** `install-write-config` · "Writing configuration…" | **Solo** `.tepochcalli/tepochcalli.toml` (`600`, ADR-021) con `provider`/`model`/`revision`/`device` (+ `trust_remote_code` si hubo concesión) | borrar el TOML escrito en esta corrida (Install sigue sin backup propio) | <10 s |
+| **V-19** puerta antes de I4 · "Dependencies" | Lista las dependencias desde `.tepochcalli/uv.lock` con scan de `[[package]]` — sin parser TOML nuevo; `shortcut:` tamaños por paquete omitidos, entran si se autoriza red. «No» o `Esc` ⇒ V-18 con la excepción P2; `--non-interactive` ⇒ YES implícito con WARN (P3); `--skip-model` **no** la salta | sin escrituras pendientes: V-18 compensa I1–I3 | <3 s |
+| **I4** `install-create-venv` · "Creating virtual environment…" | Sub-paso bootstrap del `uv` pineado (SHA-256, `state_dir()` + symlink en el vault, ADR-017) + `uv venv` con `--clear` idempotente | retirar `venv/` y `bin/` del vault y del state root, nunca el state root (logs) | <30 s |
+| **I5** `install-dependencies` · "Installing dependencies…" | `uv sync --frozen` + import check + gate `test-embed`, que **corre aquí** porque exige `sentence-transformers` del venv: fallo ⇒ `provider = none` con RAG `degraded` y el modelo de I2 sobrevive acumulado. Cierra con `index-meta.json` `{model, dims, revision}` y la verificación estructural **ex-F8** (Rust, sin Python) | borrar `venv/` y `index-meta.json`; snapshot de I2 conservado | <6 min |
+
+* **Regla V-18 Install (P2):** la cancelación o el fallo en I4/I5 —y el «No» de V-19— **conserva el
+  snapshot `<slug>@<sha>` completo** bajado en esta corrida; el log y el panel publican `Kept:
+  embedding model <id>@<sha> — reused on next install` y solo se purgan los parciales. Excepción
+  expresa a R-offline-3, donde «documentos» = notas, PDFs y config del usuario. `--resume`: I2 hecho
+  ⇔ snapshot materializado — no se re-baja (`hf` omite los ficheros completos por etag; sigue sin
+  haber reanudación a nivel de byte).
+
+### 🟩 Update — U1–U5 (V-06 → V-19 → V-06 → V-17)
+
+| Etapa · label UI | Qué | Compensación | Objetivo |
+| --- | --- | --- | --- |
+| **U1** `update-backup-configs` · "Backing up configurations…" | `tepochcalli.toml` + `opencode.json` a `.tepochcalli-backup-<UTC>/` en la raíz del vault — **única ruta con backup** (ADR-024; Install y Remove siguen sin él) | borrar el backup si la operación no llega a pisar los configs | <10 s |
+| **U2** `update-refresh-config` · "Refreshing configuration…" | TOML: refresh gestionado **conservando `[embedding]` y `api_key`** (P4); `tepochcalli.toml.example` se regenera solo si cambió frente a la versión instalada; `opencode.json` merge gestionado por clave | restaurar los 2 configs desde U1 | <30 s |
+| **U3** `update-copy-payload` · "Copying workspace files…" | Solo `.tepochcalli/`, `.opencode/` y `opencode.json`, por fichero, excluyendo `venv`/`db`/`models`/`bin`/`tepochcalli.toml`. **Invariante: `MODEL_DIR` queda fuera del `rename`** — los modelos del usuario se conservan. `AGENTS.md` y `.gitignore` fuera de alcance, salvo las 2 líneas de gitignore si faltan (P5, ADR-024) | restaurar los 2 configs desde U1 y descartar el staging | <1 min |
+| **U4** `update-create-venv` · "Updating virtual environment…" | = I4 en modo update, tras la puerta V-19 con `--confirm` gemelo | como I4 | <30 s |
+| **U5** `update-install-deps` · "Updating dependencies…" | = I5 en modo update | como I5 | <5 min |
+
+* **V-18 Update:** restaura los 2 configs **solo** desde el backup de U1.
+
+### 🟪 Change — C1–C3 · 🟥 Delete — D1–D3 · 🔴 Remove — R1–R4
+
+| Etapa | Qué | Objetivo |
+| --- | --- | --- |
+| **C1** `change-list-models` | Inventario de `MODEL_DIR` con badge `update` (ya existe) o `install` (no) — mismo formato en los tres listados | <3 s |
+| **C2** `change-download-model` | `hf download` del id nuevo, o **update al HEAD** si ya está en `MODEL_DIR`; el SHA del HEAD se resuelve con `uvx --from "huggingface_hub==1.33.0" hf models info <id> --format json` | <10 min/GB |
+| **C3** `change-write-config` | `[embedding]` del TOML; **V-17 avisa** «índice obsoleto hasta `index_refresh`» (D-019: sin re-index en el wizard) y lista los modelos de `MODEL_DIR` con su peso en GB (du propio, ~20 líneas con `std::fs`) | <10 s |
+| **D1** `delete-list-models` | Inventario con badge `delete` en el modelo objetivo | <3 s |
+| **D2** `delete-model` | **Único borrado de modelo fuera de Remove:** `<MODEL_DIR>/<slug>@<sha>` del activo | <2 min/GB |
+| **D3** `delete-clear-config` | Deja vacías en el TOML las variables afectadas (si el activo era API: `api_key` + id de modelo/proveedor) | <10 s |
+| **R1** `remove-list-models` | Inventario de `MODEL_DIR` con badge `delete` | <3 s |
+| **R2** `remove-harness` | Elimina `.opencode/` y `opencode.json` | <10 s |
+| **R3** `remove-models` | Elimina `MODEL_DIR` y su contenido | <2 min/GB |
+| **R4** `remove-runtime` | Elimina `.tepochcalli/` y todo su contenido | <5 min |
+
+* **V-18 Remove (P6):** sin restore — Remove borra directo (ADR-022); la cancelación deja el staging y
+  el menú detecta el estado parcial y ofrece **"Finish removal"**.
+* **Acumulación (D-015):** los modelos se acumulan; el auto-GC del swap D8.4 §5 y `--keep-previous`
+  quedan obsoletos (borrar = D2 o Remove).
+
+### Retiro de nomenclatura
+
+* **F1–F8 y H5–H11 dejan de usarse en docs vivos** — las etapas I/U/C/D/R los reemplazan como contrato.
+  Los textos *Accepted* anteriores y los históricos congelados (BACKLOG §8, columnas «Antes»,
+  instantáneas) **no se reescriben**. El dominio del código pasa de `Phase*` a `Stage*`: TD nueva en
+  `docs/TECH_DEBT.md` (la abre el agente de gobernanza).
+
+### Log por niveles (D-018)
+
+| Aspecto | Regla |
+| --- | --- |
+| Dependencias | `tracing 0.1.44` + `tracing-subscriber 0.3.23` + `tracing-appender 0.2.5` — autorizadas por el dueño el 2026-12-07 |
+| Niveles | `TRACE` por entrada · `DEBUG` decisiones por fichero y comandos hijo · `INFO` inicio/fin de etapa con `elapsed_ms` · `WARN` degradado, gates y puertas (V-19) · `ERROR` salida tipada |
+| Archivo | `state_dir()/run-<pid>.log` **unificado** — jubila `install-<pid>.log` y el fallback `install-<unix-secs>.log` |
+| Pantalla | trail "Logs del instalador" = una línea por evento vía `bar.println`, **sin ring buffer** |
+| Precedencia | `TEPOCHCALLI_LOG` > `RUST_LOG` > default por versión: `CARGO_PKG_VERSION` contiene "beta" ⇒ `DEBUG` archivo + trail; estable ⇒ `INFO` archivo / `WARN` trail |
+| Secretos | redacción de `hf_…`/`sk-…` en una única garganta `MakeWriter`; el stderr del hijo pasa por la misma redacción |
+
+### Testing exigido
+
+* Renombre de los gates de tests (`int_architecture.rs` y los `e2e_*`) a la nomenclatura de etapas.
+* El assert «sin restos» **admite el snapshot conservado** por P2: va nombrado en V-17, no es fuga.
+* `--resume` evaluado por etapas I; dry-run sin red ⇒ sin `%`; U1 crea el backup y U2 conserva
+  `[embedding]`; Remove cancelado a mitad ⇒ "Finish removal" en el menú.
+* El `grep` que veta `journal`/`.bak` (ADR-022) **sigue vigente**, ahora permitiendo
+  `.tepochcalli-backup` en la ruta de Update.
+
+* **Enlaces:** [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) ·
+  [ADR-024](../docs/adr/adr-024-update-backup-merge.md) ·
+  [registro §6/§7](../docs/backlog/wizard-etapas-instalacion.md) ·
+  [vistas normativas](../docs/backlog/wizard-cli-vistas.md)
 
 ## References
 
