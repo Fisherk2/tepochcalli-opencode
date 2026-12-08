@@ -1,6 +1,6 @@
 # Spec: Servidor MCP `tepochcalli-rag` (capa de comunicación)
 
-* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos**
+* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR` en `environment` y sidecar `revision`** (§Enmienda 2026-12-07)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -134,12 +134,12 @@ Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo de
 * `index.available_roots`: directorios de **primer nivel** del vault que son indexables; los de punto (`.tepochcalli/`, `.obsidian/`, `.trash/`) quedan fuera (D67). El agente **pregunta** qué hay en vez de adivinar qué carpeta indexar.
 * Salida 5 ("Configurar después"): el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config.
 
-* `embedder.mode`: `local` (peso en `.tepochcalli/models/`), `api` (LiteLLM: `provider` nombra el proveedor, `model` su id) o `none` (sin provider — salida 5).
+* `embedder.mode`: `local` (peso en `MODEL_DIR` — default `.tepochcalli/models/`), `api` (LiteLLM: `provider` nombra el proveedor, `model` su id) o `none` (sin provider — salida 5).
 * `embedder.trust_remote_code`: campo **aditivo**, booleano y siempre presente (`false` por omisión), leído desde `.tepochcalli/tepochcalli.toml` ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.4): `true` solo si el usuario concedió código de tercero tras el aviso con la lista de `.py`, el repo y el SHA. Se añade **al final** del bloque `embedder` —`mode`/`model`/`dims`/`provider` conservan su orden—, sin deducirlo del nombre del modelo, sin tocar la taxonomía `E_*` y sin romper el techo de <200 tokens. Con `dims: null` (sin default) sigue siendo `false`.
-* `index.model_matches_config`: `false` cuando el campo `model` de los metadatos del índice ≠ `[embedding].model` de config (gate anti-cruce de dims; el índice registra `model + dims` en la instalación, D7.1).
+* `index.model_matches_config`: `false` cuando el campo `model` de los metadatos del índice ≠ `[embedding].model` de config **o** cuando `revision` ≠ `[embedding].revision` (gate anti-cruce de dims; el sidecar `db/index-meta.json` registra `model + dims + revision` en la instalación — D7.1; el matching por nombre+SHA cierra el cruce de dos modelos con las mismas dims, §Enmienda 2026-12-07).
 * `health.reason` usa exclusivamente los códigos de §Códigos de error estructurados; `fix_hint` es la solución exacta para el usuario (la regla del vault en specs/spec-agent-workflow.md obliga al agente a reportarla, no el error crudo).
 * `config.valid` = el toml parsea **y** `config.problems` está vacío. Mide coherencia de la configuración, no existencia del fichero: ausente ⇒ `true` (los defaults son canónicos).
-* `config.problems`: mensajes cortos (≤80 chars, tope 3 + `"… y N más"`) de lo que el usuario escribió mal en el `environment` — `TEPOCHCALLI_ROOT` inexistente o que no es directorio, **cada** raíz de `INDEXER_DIR` que falle (con la sugerencia cuando la hay) y `TEPOCHCALLI_TOP_K` no entero o fuera de `[1,20]`. Es diagnóstico completo: `index_refresh` sigue siendo fail-fast y nombra solo la primera raíz mala (D65).
+* `config.problems`: mensajes cortos (≤80 chars, tope 3 + `"… y N más"`) de lo que el usuario escribió mal en el `environment` — `TEPOCHCALLI_ROOT` inexistente o que no es directorio, **cada** raíz de `INDEXER_DIR` que falle (con la sugerencia cuando la hay), `TEPOCHCALLI_TOP_K` no entero o fuera de `[1,20]`, y `MODEL_DIR` que resolviendo **dentro** del vault queda **fuera de `.tepochcalli/`** (aviso: el valor se acepta, §Enmienda 2026-12-07). Es diagnóstico completo: `index_refresh` sigue siendo fail-fast y nombra solo la primera raíz mala (D65).
 * `config.unknown_env`: nombres que **parecen** nuestras variables y no lo son (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…), tope 3. Es el único error de configuración que ningún validador de valor puede cazar: una clave mal escrita se ignoraría en silencio.
 * Ni `problems` ni `unknown_env` degradan `health`: un `INDEXER_DIR` malo no rompe `search` (el índice ya construido sigue sirviendo) y un estado `degraded` exigiría un `E_*` nuevo, que D39 prohíbe.
 
@@ -214,9 +214,9 @@ Además de los códigos heredados de la tabla anterior, los tools emitidos desde
 | --- | --- | --- |
 | `E_NO_EMBEDDER` | sin modelo local ni API configurada (modo `none`) | `search`, `index_refresh`, `add_source` (diagnóstico en `rag_status`) |
 | `E_API_AUTH` | clave de API inválida/expirada — detectada al primer embed; se nombra el proveedor, la clave NUNCA se loggea | `search`, `index_refresh`, `add_source` |
-| `E_MODEL_MISMATCH` | `config.model` ≠ modelo registrado en los metadatos del índice; `search` se niega a cruzar dims | `search`, `index_refresh` |
-| `E_MODEL_INVALID` | modelo custom de HuggingFace que fallaría el test-embed o no es embedding model (p.ej. `models/` corrompido post-instalación) | `search`, `index_refresh`, `add_source` |
-| `E_OFFLINE_NO_CACHE` | modo `--offline` sin `models/` cacheado ni config API presente | `search`, `index_refresh`, `add_source` |
+| `E_MODEL_MISMATCH` | `config.model` ≠ modelo registrado en los metadatos del índice **o** `config.revision` ≠ `revision` del sidecar (matching nombre+SHA, §Enmienda 2026-12-07); `search` se niega a cruzar dims | `search`, `index_refresh` |
+| `E_MODEL_INVALID` | modelo custom de HuggingFace que fallaría el test-embed o no es embedding model (p.ej. snapshot de `MODEL_DIR` corrompido post-instalación) | `search`, `index_refresh`, `add_source` |
+| `E_OFFLINE_NO_CACHE` | modo `--offline` sin snapshot cacheado en `MODEL_DIR` ni config API presente | `search`, `index_refresh`, `add_source` |
 
 * Nota de compatibilidad: `E_MODEL_MISMATCH` es el término D7.3 de la condición que el código heredado `INDEX_STALE_MODEL` ya describía; mientras los contract tests de v1 lo fijan, ambos viajan en el payload (`code` = `E_MODEL_MISMATCH`, `details.legacy_code` = `INDEX_STALE_MODEL`). Los demás `E_*` son nuevos y no tienen alias.
 * Regla del vault (`AGENTS.md` del workspace, specs/spec-agent-workflow.md): ante cualquier `E_*`, el agente llama `rag_status()` y reporta al usuario la solución exacta del `fix_hint`, no el error crudo.
@@ -255,8 +255,9 @@ Diseño determinista en el server (no depende del modelo):
   | `TEPOCHCALLI_ROOT` | sí | — | raíz del vault; toda ruta del contrato se valida contra ella (B′) |
   | `INDEXER_DIR` | no | `00-resources` | split por **comas** + `strip`, vacíos descartados (nunca `os.pathsep`: `:` colisiona con `C:\`); cada raíz relativa al vault —una absoluta solo si resuelve **dentro**—, existente, sin `..`; si no, `VALIDATION_ERROR` en el borde. Ausente o vacía ⇒ `00-resources`. Es el **único** conjunto de raíces del índice: `index_refresh()` no lo recibe y el MCP no lo modifica; el proceso lo recibe al arrancar, así que editarlo exige reiniciar el MCP |
   | `TEPOCHCALLI_TOP_K` | no | `5` | entero en [1,20]; no entero o fuera de rango ⇒ `5` + `problems`. Se lee **al arrancar** el proceso: es el `default` del schema de `search` (rango efectivo 1–8) y cambiarla exige reiniciar el MCP |
+  | `MODEL_DIR` | no | `.tepochcalli/models` | carpeta de snapshots `<slug>@<sha>/ (§Enmienda 2026-12-07, ADR-023/D-015)`: ruta relativa al vault, o absoluta solo si resuelve **dentro** — B′: `..` o escape ⇒ `VALIDATION_ERROR`; dentro del vault pero fuera de `.tepochcalli/` ⇒ aceptada con aviso en `config.problems`. Leída **al arrancar** el proceso (patrón de `INDEXER_DIR`, `config.py:244-254`): cambiarla exige reiniciar el MCP. La descarga es del wizard (subprocess `hf download`), nunca del server |
 
-* Una variable **mal escrita** no se ignora en silencio: su nombre aparece en `rag_status().config.unknown_env` (el filtro es estrecho — `TEPOCH*` o cualquier nombre con `INDEXER`—, así que no escupe el entorno del harness). Un **valor** inválido aparece en `config.problems` y deja `config.valid: false`. Ambas señales llegan en la primera llamada, sin indexar nada.
+* Una variable **mal escrita** no se ignora en silencio: su nombre aparece en `rag_status().config.unknown_env` (el filtro es estrecho — `TEPOCH*`, cualquier nombre con `INDEXER` o el literal `MODEL_DIR`—, así que no escupe el entorno del harness; `KNOWN_ENV` de `diagnostics.py` gana `MODEL_DIR`, sin lo cual la variable bien escrita aparecería como typo — §Enmienda 2026-12-07). Un **valor** inválido aparece en `config.problems` y deja `config.valid: false`. Ambas señales llegan en la primera llamada, sin indexar nada.
 
 ### Empaquetado en el venv
 
@@ -370,3 +371,35 @@ reportado desde `.tepochcalli/tepochcalli.toml`, nunca deducido del nombre del m
   omisión), no `null`; los dos ejemplos de §`rag_status` y la lista de campos lo reflejan con el
   orden `mode/model/dims/provider/trust_remote_code`. Lo anterior («`null` si no aplica») era la
   previsión previa a la implementación; `dims` sigue `null` cuando no hay modelo default.
+
+## Enmienda 2026-12-07 — `MODEL_DIR` en el contrato y matching nombre+SHA (Accepted 2026-12-07)
+
+**Status: Accepted 2026-12-07** (FTR del dueño concedido el 2026-12-07) — decisiones D-014…D-020 del dueño 2026-12-07
+(docs/backlog/wizard-etapas-instalacion.md §6/§7), formalizadas en
+[ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md). **Los siete contratos de tool, el
+dialecto `E_*`, el presupuesto de tokens y la frontera B′ quedan intactos**: cambian la tabla de
+`environment` (una variable más) y la lectura del gate de mismatch.
+
+### Qué cambia el 2026-12-07 respecto del texto vigente
+
+| Ancla | Antes | Ahora |
+| --- | --- | --- |
+| §Carga de configuración — tabla env | 3 variables; `models/` derivado de `TEPOCHCALLI_ROOT` | 4ª fila `MODEL_DIR`: no obligatoria, default `.tepochcalli/models`, relativa al vault o absoluta dentro (B′), leída **al arrancar** — cambiarla exige reinicio, misma regla que `INDEXER_DIR` |
+| §`rag_status` y §`E_MODEL_MISMATCH` | matching solo por nombre (hoy `search.py:121-122` compara el `model` de las filas) | **nombre + SHA**: el sidecar `db/index-meta.json` gana `revision` y el matching lo usa — el gap de dos modelos con las mismas dims y distinto commit se cierra (ya no pasa desapercibido con la acumulación de snapshots) |
+| §`rag_status` — `unknown_env` y `KNOWN_ENV` | filtro `TEPOCH*`/`INDEXER`; `KNOWN_ENV` (`diagnostics.py:37-45`) sin `MODEL_DIR` | `KNOWN_ENV` y el filtro ganan `MODEL_DIR`: sin ello, la variable bien escrita aparecería como typo |
+| §`E_MODEL_INVALID` / §`E_OFFLINE_NO_CACHE` | literal «`models/`» | «`MODEL_DIR`» (la ruta es configurable; el default no cambia) |
+
+* **NO se añade campo `embedder.model_dir`:** `rag_status().embedder` conserva sus cinco claves.
+  La ubicación de modelos es contrato del `environment`, no del wire; un campo extra costaría al
+  presupuesto <200 tokens sin beneficio — el default está documentado y el agente no lo necesita.
+* La descarga por CLI (`uvx … hf download` como subprocess del wizard, etapa I2 — D-016/ADR-023)
+  **no cruza esta capa**: el MCP nunca descarga, solo consume snapshots presentes en `MODEL_DIR`
+  (spec-embeddings §Cache de modelos).
+
+### Criterios de aceptación (2026-12-07)
+
+* Contract tests: typo `MODEL_DIRR` cae en `unknown_env`; `MODEL_DIR` absoluta fuera del vault o con
+  `..` ⇒ `VALIDATION_ERROR`; dentro del vault pero fuera de `.tepochcalli/` ⇒ aceptada, `config.valid`
+  `true` con aviso corto en `problems`.
+* Dos modelos con las mismas dims y distinto SHA ⇒ `E_MODEL_MISMATCH` (hoy pasa por nombre);
+  `rag_status()` sin clave `model_dir` en `embedder` y <200 tokens.

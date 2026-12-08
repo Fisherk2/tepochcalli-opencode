@@ -1,6 +1,6 @@
 # Spec: Estratégia de embeddings (sin default, cache y proveedores)
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — ID del usuario y concesiones por `id`+SHA** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin fallback de modelo** (§Enmienda 2026-12-02)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — ID del usuario y concesiones por `id`+SHA** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin fallback de modelo** (§Enmienda 2026-12-02) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, acumulación y descarga CLI** (§Enmienda 2026-12-07)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -8,7 +8,7 @@
 
 ## Summary
 
-Define cómo Tepochcalli genera embeddings: **sin modelo default ni preseleccionado**, el usuario elige un ID de HF local o un proveedor API; cache de modelos en `.tepochcalli/models/`, proveedor/modelo configurables vía `.tepochcalli/tepochcalli.toml` con soporte de embedders externos por LiteLLM (100+ proveedores), requisitos mínimos de hardware y el procedimiento (y su costo) para cambiar de modelo.
+Define cómo Tepochcalli genera embeddings: **sin modelo default ni preseleccionado**, el usuario elige un ID de HF local o un proveedor API; cache de modelos en `MODEL_DIR` (default `.tepochcalli/models/`), proveedor/modelo configurables vía `.tepochcalli/tepochcalli.toml` con soporte de embedders externos por LiteLLM (100+ proveedores), requisitos mínimos de hardware y el procedimiento (y su costo) para cambiar de modelo.
 
 ## Problem / Motivation
 
@@ -22,7 +22,7 @@ El usuario quiere embebidos locales "donde configure sus modelos" y, a la vez, l
 
 * Sin modelo default: el wizard ofrece el menú y descarga solo el ID que elige el usuario; sin modelo ⇒ `degraded`.
 * Matriz documentada local vs externo (coste, privacidad, latencia, requisitos).
-* Cache determinista en `.tepochcalli/models/` vía `SENTENCE_TRANSFORMERS_HOME`/`HF_HOME`.
+* Cache determinista en `MODEL_DIR` (default `.tepochcalli/models/`) vía `SENTENCE_TRANSFORMERS_HOME`/`HF_HOME`; acumulación de snapshots sin auto-GC (§Enmienda 2026-12-07).
 * Piso de hardware explícito (8GB RAM, CPU 4-core) y señal clara si no se cumple.
 * Procedimiento de swap de modelo con re-indexación completa explícita (consecuencia registrada en TECH_DEBT).
 
@@ -44,7 +44,7 @@ El flow lee `[embedding]` de `tepochcalli.toml`: `provider = "local"` o `provide
 | --- | --- |
 | Modelo | el ID de HF que elija el usuario (fila del catálogo o texto libre); sin default |
 | Dimensiones | las del embedder elegido (384, 768, 1024…) |
-| Peso | el del ID elegido, calculado con `snapshot_download(..., dry_run=True)` |
+| Peso | el del ID elegido, calculado con `hf download --dry-run` (subprocess de la CLI pineada; §Enmienda 2026-12-07) |
 | Inferencia | CPU en local (torch CPU wheel en venv) o remota en API |
 | Idiomas objetivo | según el modelo elegido |
 | Uso en sistema | chunks de `00-resources/` + query de `search` |
@@ -198,17 +198,20 @@ max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes)
 overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)
 ```
 
-`top_k` e `INDEXER_DIR` **no** son claves del toml: son variables de entorno del harness
-(`opencode.json` → `mcp.servers.tepochcalli-rag.environment`; contrato y validación en
-[spec-mcp-server](spec-mcp-server.md) §Carga de configuración). La sección `[search]` está
+`top_k`, `INDEXER_DIR` y `MODEL_DIR` **no** son claves del toml: son variables de entorno del
+harness (`opencode.json` → `mcp.servers.tepochcalli-rag.environment`; contrato y validación en
+[spec-mcp-server](spec-mcp-server.md) §Carga de configuración). La ubicación de los modelos vive
+**solo** ahí — `MODEL_DIR`, default `.tepochcalli/models` —: `[embedding]` no tiene clave de ruta
+(§Enmienda 2026-12-07). La sección `[search]` está
 **jubilada**: un toml viejo que la traiga solo recibe el aviso de sección desconocida y el valor
 se ignora (el loader nunca lanza).
 
-### Cache de modelos (`models/`)
+### Cache de modelos (`MODEL_DIR`; default `.tepochcalli/models/`)
 
-* **Un solo snapshot, dos caminos (T6/D59).** El modelo se materializa en `<models>/<slug>@<revision>/` (`slug` = id con `/`→`__`) y **ambos** caminos cargan ese directorio con `cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`: el write path lo materializa (descarga pineada + `save` + rename atómico) y el read path **lo exige** sin descargar — si falta, `E_MODEL_INVALID` con guía `tepochcalli config embedder`. Consecuencia: ya no hay «índice con main y query con SHA»; `[embedding].revision` es el pin único y `embedding.model` sigue siendo el id que se muestra en `rag_status`.
-* `SENTENCE_TRANSFORMERS_HOME` y `HF_HOME` se exportan apuntando a `.tepochcalli/models/` (env del venv vía archivo `.env` interno del venv o wrapper del entrypoint — decisión Phase 1). Esa caché es **temporal de descarga**; el directorio estable `<slug>@<revision>/` es el que se carga.
-* El wizard valida la presencia del modelo post-descarga (peso del ID elegido vía `dry_run`) y ofrece reintento; la salida 5 del menú D7.1 (o `--skip-model`) la omite: el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config — `search` responderá `E_NO_EMBEDDER` hasta `tepochcalli config embedder`.
+* **Un solo snapshot, dos caminos (T6/D59).** El modelo se materializa en `<MODEL_DIR>/<slug>@<revision>/` (`slug` = id con `/`→`__`) y **ambos** caminos cargan ese directorio con `cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`: el write path lo materializa (descarga pineada + `save` + rename atómico) y el read path **lo exige** sin descargar — si falta, `E_MODEL_INVALID` con guía `tepochcalli config embedder`. Consecuencia: ya no hay «índice con main y query con SHA»; `[embedding].revision` es el pin único y `embedding.model` sigue siendo el id que se muestra en `rag_status`.
+* `SENTENCE_TRANSFORMERS_HOME` y `HF_HOME` se exportan apuntando a `MODEL_DIR` (env del venv vía archivo `.env` interno del venv o wrapper del entrypoint — decisión Phase 1). La descarga del wizard es un **subprocess** `uvx --from "huggingface_hub==1.33.0" hf download <id> --revision <sha> --exclude <globs> --local-dir <MODEL_DIR>/<slug>@<sha>` desde `state_dir()` (§Enmienda 2026-12-07; reemplaza el «en proceso» de ADR-020 §4.6 — el extra `[cli]` no existe en 1.33.0: `click` es dependencia núcleo, errata 2026-12-07). Con `--local-dir` la caché global no se toca y queda un bookkeeping `.cache/huggingface/` **dentro** de cada snapshot: **se conserva** — habilita el re-download no-op offline del commit pineado (`file_download.py:1342-1360`). El directorio estable `<slug>@<revision>/` es el que se carga.
+* **Acumulación sin auto-GC (D-015/ADR-023):** varios `<slug>@<sha>/` conviven en `MODEL_DIR`; borrar solo vía `Delete model` (V-09) o `Remove` (V-16); Update nunca toca `MODEL_DIR`.
+* El wizard valida la presencia del modelo post-descarga (peso del ID elegido vía `hf download --dry-run`) y ofrece reintento; la salida 5 del menú D7.1 (o `--skip-model`) la omite: el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config — `search` responderá `E_NO_EMBEDDER` hasta `tepochcalli config embedder`.
 * `models/` es eliminable en cualquier momento: se regenera (provenance HuggingFace documentada en docs/SECURITY.md).
 
 ### Requisitos mínimos (TRD §hardware, respuesta a BACKLOG.md §3 / Q-006)
@@ -218,7 +221,7 @@ se ignora (el loader nunca lanza).
 
 ### Procedimiento de swap de modelo
 
-Camino recomendado (D8.4/ADR-008): `tepochcalli config embedder` ejecuta el swap atómico sin reinstalar — el índice viejo permanece servable durante el re-index y el modelo viejo solo se borra tras el éxito (`--keep-previous` desactiva el GC). La secuencia de estados e invariantes viven en specs/spec-installer-wizard.md §Swap atómico; no se duplican aquí. El procedimiento manual equivalente:
+Camino recomendado (D8.4/ADR-008): `tepochcalli config embedder` ejecuta el swap atómico sin reinstalar — el índice viejo permanece servable durante el re-index y el modelo viejo solo se borra tras el éxito (`--keep-previous` desactiva el GC). **SUPERSEDED 2026-12-07 (§Enmienda 2026-12-07, ADR-023/D-019): el auto-GC y `--keep-previous` dejan de necesitarce — los modelos se acumulan en `MODEL_DIR`; el cambio termina en la escritura del TOML, el aviso de re-index viaja a V-17 («índice obsoleto hasta `index_refresh`») y `E_MODEL_MISMATCH` (vigente, ahora nombre+SHA) protege el cruce hasta ese refresh.** La secuencia de estados e invariantes viven en specs/spec-installer-wizard.md §Swap atómico; no se duplican aquí. El procedimiento manual equivalente:
 
 1. Editar `[embedding]` en `tepochcalli.toml`.
 2. El próximo `index_refresh` detecta mismatch (campo `model` de las filas vs config) → responde `INDEX_STALE_MODEL` (spec-mcp-server §errores; dialecto D7.3: `E_MODEL_MISMATCH`) y `search` se niega a cruzar dims.
@@ -492,3 +495,26 @@ sin borrar su texto.
 * `ibm-granite/granite-embedding-748m-vision-r2` **no se sugiere**: es multi-vector, exige
   `custom_code`/`trust_remote_code` y produce vectores de longitud variable, incompatible con la
   columna single-vector; sigue **RECHAZADO** en README, sin fila de catálogo ni tabla de tiers.
+
+## Enmienda 2026-12-07 — `MODEL_DIR`, acumulación y descarga por CLI `hf` (Accepted 2026-12-07)
+
+**Status: Accepted 2026-12-07** (FTR del dueño concedido el 2026-12-07) — D-015/D-016/D-019 (docs/backlog/wizard-etapas-instalacion.md §6),
+formalizadas en [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md), que **reemplaza la
+descarga «en proceso» de ADR-020 §4.6** (la fase de modelos del wizard pasa a subprocess
+`uvx --from "huggingface_hub==1.33.0" hf download …` desde `state_dir()`, ADR-017: usa el `uvx`
+del host, puede correr antes de existir el venv) y **deja sin efecto el auto-GC del swap
+D8.4 §5/ADR-008** (`--keep-previous` deja de necesitarce). No reabre D5/D7: sin default, gate
+`test-embed`, pineo SHA de 40 hex, `trust_remote_code`, exclusiones `onnx`/`openvino`/`tf`/
+`pytorch` y total desde `--dry-run` quedan intactos. La ubicación de los modelos **no vive en el
+TOML**: solo `opencode.json` → `environment.MODEL_DIR` (default `.tepochcalli/models`;
+spec-mcp-server §Carga de configuración). `model_store.ensure_local_model` sigue existiendo como
+verificador/materializador de re-entrada del flow; el wizard ya no lo usa para descargar.
+
+### Criterios de aceptación (2026-12-07)
+
+* Dos corridas del mismo id+SHA con el snapshot ya en `MODEL_DIR`: la segunda es no-op incluso
+  offline (bookkeeping `.cache/huggingface/` conservado) y ningún `<slug>@<sha>/` ajeno desaparece.
+* `grep`: ninguna clave de ruta de modelos en `tepochcalli.toml`/`.example`; `MODEL_DIR` solo en
+  el `environment` del harness.
+* Cambio de modelo termina en el TOML: cero borrado automático del modelo viejo; V-17 muestra
+  «índice obsoleto hasta `index_refresh`» y hasta entonces `search` responde `E_MODEL_MISMATCH`.
