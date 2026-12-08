@@ -11,11 +11,12 @@ use tepochcalli::adapters::{
 use tepochcalli::application::text::or_fallback;
 use tepochcalli::application::{
     embedder_menu::preselect_model, installed_version, resolve_vault_dir, run_reindex_with_cancel,
-    run_swap, run_uninstall_with_cancel, run_update_with_cancel, SwapDeps, SwapOptions,
+    run_swap, run_uninstall_with_cancel, run_update_with_cancel, SwapDeps, SwapOptions, UpdateDeps,
 };
 use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{HttpClient, PayloadSource, Ui};
 
+use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
 use super::flags::{parse_flags, tty_ok, FlagSpec};
 use super::install::{validate_model_flags, validate_payload_flags};
 use super::report::{
@@ -333,8 +334,9 @@ pub(crate) fn run_uninstall_cmd(
     }
 }
 
-/// `update` (H7): stage the 5 payload scopes of an installed vault and
-/// publish them by `rename` (ADR-022). The payload is
+/// `update` (H7): backup the 2 configs (U1), merge opencode.json (U2),
+/// publish the 2 managed trees by `rename` (U3), repair the venv behind the
+/// V-19 gate (U4) and sync deps (U5). The payload is
 /// resolved like `install` (`--payload` → `--payload-url`+sha → the payload
 /// embedded in the wheel).
 pub(crate) fn run_update_cmd(
@@ -424,16 +426,40 @@ pub(crate) fn run_update_cmd(
         _ => return 2,
     };
     // Alcance SIGINT del update: el staging y la publicación sondean este
-    // token; Ctrl+C descarta el staging y sale 41.
+    // token; Ctrl+C descarta el staging, restaura los 2 configs desde el
+    // backup U1 y sale 41.
     let cancel = CancelToken::new();
     let _sigint = SigintGuard::new(&cancel);
-    match run_update_with_cancel(&*source, &*ui, path, &cancel) {
+    // U4/U5 corren `uv` con el token compartido (corte con kill, patrón I5).
+    let runner = StdCommandRunner;
+    let http = UreqHttpClient::new();
+    let aware_proc = CancelAwareProc {
+        inner: &runner,
+        cancel: &cancel,
+        vault: path,
+    };
+    let aware_http = CancelAwareHttp {
+        inner: &http,
+        cancel: &cancel,
+    };
+    let deps = UpdateDeps {
+        proc: &aware_proc,
+        http: &aware_http,
+        non_interactive,
+    };
+    match run_update_with_cancel(&*source, &*ui, path, &deps, &cancel) {
         Ok(report) => {
+            let backup = report
+                .backup
+                .as_ref()
+                .map(|dir| dir.display().to_string())
+                .unwrap_or_else(|| "(no previous configurations)".to_string());
             let _ = writeln!(
                 stdout,
-                "update: {} files published by staging + rename in {}",
+                "update: {} files published by staging + rename in {} (backup: {})",
                 report.written,
-                path.display()
+                path.display(),
+                backup
             );
             0
         }

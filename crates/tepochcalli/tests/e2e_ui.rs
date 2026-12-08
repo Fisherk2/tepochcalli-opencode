@@ -10,10 +10,11 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use common::helpers::bin;
-use common::FakePayload;
+use common::{FakeHttp, FakePayload, FakeProc};
 use tepochcalli::adapters::{HeadlessUi, TtyUi};
 use tepochcalli::domain::{CancelToken, MenuAction, WizardError};
 use tepochcalli::ports::{set_active_progress, MenuView, Progress, ProgressSpec, Ui};
+use tepochcalli::UpdateDeps;
 
 #[test]
 fn headless_returns_scripted_answers_in_order() {
@@ -263,15 +264,34 @@ fn five_scope_payload() -> tempfile::TempDir {
     dir
 }
 
-/// Update declara el staging, la validación, un hito por scope publicado y el
-/// cierre: 8 sub-hitos, todos marcados al terminar.
+/// Update declara U1, U2, staging, validación, un hito por entrada publicada
+/// (las 2 del payload, no el `opencode.json` que fusiona U2), U4, U5 y el
+/// cierre: 9 sub-hitos, todos marcados al terminar.
 #[test]
 fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
     let vault = tempfile::tempdir().expect("vault fixture");
     let payload = five_scope_payload();
+    // U4/U5 se saltan por artefacto (venv + TOML `none`): los runners nunca
+    // se usan y el test sigue sin red ni venv real.
+    std::fs::create_dir_all(vault.path().join(".tepochcalli/venv/bin")).expect("venv dir");
+    std::fs::write(vault.path().join(".tepochcalli/venv/bin/python"), b"python")
+        .expect("venv python");
+    std::fs::write(
+        vault.path().join(".tepochcalli/tepochcalli.toml"),
+        b"[embedding]\nprovider = \"none\"\n",
+    )
+    .expect("runtime config");
     let ui = StagesUi::default();
+    let proc = FakeProc::scripted([]);
+    let http = FakeHttp::new(std::collections::HashMap::new());
+    let deps = UpdateDeps {
+        proc: &proc,
+        http: &http,
+        non_interactive: true,
+    };
 
-    let report = tepochcalli::run_update(&FakePayload::new(payload.path()), &ui, vault.path());
+    let report =
+        tepochcalli::run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps);
 
     assert!(report.is_ok(), "update debe terminar: {report:?}");
     assert_eq!(
@@ -281,10 +301,10 @@ fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
     );
     assert_eq!(
         ui.specs.borrow()[0].steps,
-        8,
-        "staging + validación + 5 scopes + Done"
+        9,
+        "U1 + U2 + staging + validación + 2 publishes + U4 + U5 + Done"
     );
-    assert_eq!(ui.done.borrow()[0], 8, "todos los sub-hitos se marcan");
+    assert_eq!(ui.done.borrow()[0], 9, "todos los sub-hitos se marcan");
 }
 
 /// Con un solo scope presente, remove declara ese scope + el cierre del

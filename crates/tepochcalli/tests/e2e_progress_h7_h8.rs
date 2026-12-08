@@ -26,6 +26,12 @@ fn installed_vault() -> tempfile::TempDir {
         ".tepochcalli/venv/bin/python",
         "fake-python\n",
     );
+    write_rel(
+        vault.path(),
+        ".tepochcalli/tepochcalli.toml",
+        "[embedding]\nprovider = \"none\"\n",
+    );
+    write_rel(vault.path(), ".tepochcalli/uv.lock", "lock v1\n");
     write_rel(vault.path(), ".opencode/agents/itzamna.md", "# viejo\n");
     write_rel(vault.path(), "opencode.json", "{\"viejo\": true}\n");
     write_rel(vault.path(), "AGENTS.md", "# AGENTS del usuario\n");
@@ -33,7 +39,7 @@ fn installed_vault() -> tempfile::TempDir {
     vault
 }
 
-/// Payload de test con los 5 scopes gestionados.
+/// Payload de test con las entradas gestionadas S4.
 fn payload() -> tempfile::TempDir {
     let dir = tmp();
     write_rel(dir.path(), ".opencode/agents/itzamna.md", "# nuevo\n");
@@ -42,6 +48,7 @@ fn payload() -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.1.0\"\n",
     );
+    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v1\n");
     write_rel(dir.path(), ".gitignore", "*.bak\n");
     write_rel(dir.path(), "opencode.json", "{\"nuevo\": true}\n");
     write_rel(dir.path(), "AGENTS.md", "# AGENTS nuevo\n");
@@ -74,18 +81,34 @@ fn update_sin_tty_nombra_sus_sub_hitos_en_texto_plano() {
     let stderr = stderr_text(&out);
     assert_eq!(out.status.code(), Some(0), "stderr:\n{stderr}");
     assert_plain_text(&stderr, "update");
+    // U1–U5 S4: backup, config, staging, validación, 2 publishes (el
+    // `opencode.json` lo fusiona U2, nunca el payload en crudo), tidy del
+    // `.gitignore`, venv, deps y cierre.
     for expected in [
+        "✔ Backing up configurations… (",
+        "✔ Updating configuration… (",
         "✔ Staging payload (",
         "✔ Validating staging (",
         "✔ Publishing .opencode/ (",
         "✔ Publishing .tepochcalli/ (",
-        "✔ Publishing opencode.json (",
-        "✔ Publishing AGENTS.md (",
+        "✔ Tidying .gitignore (",
+        "✔ Updating virtual environment… (",
+        "✔ Updating dependencies… (",
         "✔ Done (",
     ] {
         assert!(
             stderr.contains(expected),
             "falta el sub-hito `{expected}`:\n{stderr}"
+        );
+    }
+    for missing in [
+        "✔ Publishing opencode.json (",
+        "✔ Publishing .gitignore (",
+        "✔ Publishing AGENTS.md (",
+    ] {
+        assert!(
+            !stderr.contains(missing),
+            "fuera del alcance S4: `{missing}` no se publica:\n{stderr}"
         );
     }
     // El orden de los hitos es el de la publicación, no el del azar.
@@ -98,8 +121,13 @@ fn update_sin_tty_nombra_sus_sub_hitos_en_texto_plano() {
     );
     // Semántica intacta: lo publicado es el payload y el usuario sobrevive.
     assert_eq!(
-        std::fs::read_to_string(vault.path().join("AGENTS.md")).expect("AGENTS nuevo"),
-        "# AGENTS nuevo\n"
+        std::fs::read_to_string(vault.path().join(".opencode/agents/itzamna.md"))
+            .expect("payload publicado"),
+        "# nuevo\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(vault.path().join("AGENTS.md")).expect("AGENTS intacto"),
+        "# AGENTS del usuario\n"
     );
     assert_eq!(
         std::fs::read_to_string(vault.path().join("00-resources/nota.md")).expect("nota"),

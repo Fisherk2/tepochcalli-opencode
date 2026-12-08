@@ -10,10 +10,206 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use common::helpers;
-
+use common::{FakeHttp, FakeProc, TapUi};
 use tepochcalli::adapters::LocalPayload;
 use tepochcalli::application::{ensure_vault_dir, rollback_install, run_phase3, InstallSnapshot};
+use tepochcalli::domain::CancelToken;
 use tepochcalli::OPENCODE_JSON;
+use tepochcalli::{run_update, run_update_with_cancel, UpdateDeps};
+
+/// Fixture mínimo de Update: TOML degradado (I5 done por `none`), venv
+/// presente (I4 done) y `uv.lock` igual al del payload (U5 salta).
+fn update_vault(dir: &std::path::Path) {
+    write(
+        &dir.join(".tepochcalli/tepochcalli.toml"),
+        b"[embedding]\nprovider = \"none\"\n",
+    );
+    write(
+        &dir.join("opencode.json"),
+        b"{\"mcp\": {\"servers\": {}}}\n",
+    );
+    write(&dir.join(".tepochcalli/uv.lock"), b"lock v1\n");
+    write(&dir.join(".tepochcalli/venv/bin/python"), b"python\n");
+    write(
+        &dir.join(".tepochcalli/pyproject.toml"),
+        b"version = \"0.0.9\"\n",
+    );
+    write(&dir.join("00-resources/nota.md"), b"# nota del usuario\n");
+}
+
+/// Payload mínimo: cambia el lock solo cuando el test lo pide.
+fn update_payload(dir: &std::path::Path, lock: &[u8]) {
+    write(&dir.join(".opencode/agents/a.md"), b"# agente\n");
+    write(
+        &dir.join(".tepochcalli/pyproject.toml"),
+        b"version = \"0.1.0\"\n",
+    );
+    write(&dir.join(".tepochcalli/uv.lock"), lock);
+    write(&dir.join("opencode.json"), b"{\"payload\": true}\n");
+}
+
+fn update_deps<'a>(proc: &'a FakeProc, http: &'a FakeHttp) -> UpdateDeps<'a> {
+    UpdateDeps {
+        proc,
+        http,
+        non_interactive: true,
+    }
+}
+
+fn backup_dirs(vault: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = std::fs::read_dir(vault)
+        .expect("vault readable")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(".tepochcalli-backup-"))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// U3 a mitad: el rename falla tipado, el rollback restaura los 2 configs
+/// byte-a-byte, el staging se purga y el backup U1 queda (ADR-024 §4.1).
+#[test]
+fn update_fallido_en_u3_restaura_los_2_configs() {
+    let dir = tmp();
+    let vault = dir.path().join("vault");
+    update_vault(&vault);
+    // Trampa: el payload trae `.tepochcalli/trap` como fichero y el vault lo
+    // tiene como directorio con contenido (el rename falla, sin fallback).
+    std::fs::create_dir_all(vault.join(".tepochcalli/trap")).expect("trap dir");
+    write(&vault.join(".tepochcalli/trap/hijo.md"), b"trampa\n");
+    let payload = dir.path().join("payload");
+    update_payload(&payload, b"lock v1\n");
+    write(&payload.join(".tepochcalli/trap"), b"nuevo\n");
+    let before_toml =
+        std::fs::read(vault.join(".tepochcalli/tepochcalli.toml")).expect("toml fixture");
+    let before_json = std::fs::read(vault.join("opencode.json")).expect("json fixture");
+    let proc = FakeProc::scripted([]);
+    let http = FakeHttp::new(Default::default());
+    let ui = TapUi::new(vec![], vec![]);
+
+    let err = run_update(
+        &common::FakePayload::new(&payload),
+        &ui,
+        &vault,
+        &update_deps(&proc, &http),
+    )
+    .expect_err("el Update con trampa no puede salir 0");
+
+    assert!(
+        matches!(
+            err,
+            tepochcalli::WizardError::DiskFull | tepochcalli::WizardError::PermissionDenied
+        ),
+        "fallo tipado de publicación, got: {err:?}"
+    );
+    assert_eq!(
+        std::fs::read(vault.join(".tepochcalli/tepochcalli.toml")).expect("toml"),
+        before_toml,
+        "el TOML vuelve byte-a-byte"
+    );
+    assert_eq!(
+        std::fs::read(vault.join("opencode.json")).expect("json"),
+        before_json,
+        "el opencode.json vuelve byte-a-byte (deshace el merge U2)"
+    );
+    assert_eq!(
+        std::fs::read(vault.join("00-resources/nota.md")).expect("nota"),
+        b"# nota del usuario\n"
+    );
+    assert_eq!(backup_dirs(&vault).len(), 1, "el backup U1 sobrevive");
+    assert!(
+        !vault.join(tepochcalli::STAGING_DIR).exists(),
+        "el staging se purga"
+    );
+}
+
+/// SIGINT en U3 (token cancelado de entrada): U1/U2 ya corrieron, así que
+/// los 2 configs quedan idénticos y el staging purgado.
+#[test]
+fn update_cancelado_en_u3_restaura_los_2_configs() {
+    let dir = tmp();
+    let vault = dir.path().join("vault");
+    update_vault(&vault);
+    let payload = dir.path().join("payload");
+    update_payload(&payload, b"lock v1\n");
+    let before = tree(&vault);
+    let proc = FakeProc::scripted([]);
+    let http = FakeHttp::new(Default::default());
+    let ui = TapUi::new(vec![], vec![]);
+    let cancel = CancelToken::new();
+    cancel.cancel();
+
+    let err = run_update_with_cancel(
+        &common::FakePayload::new(&payload),
+        &ui,
+        &vault,
+        &update_deps(&proc, &http),
+        &cancel,
+    )
+    .expect_err("un token cancelado aborta tipado");
+
+    assert!(
+        matches!(err, tepochcalli::WizardError::UserAborted),
+        "got: {err:?}"
+    );
+    // El árbol solo gana el backup U1: los 2 configs quedan idénticos.
+    let mut after = tree(&vault);
+    after.retain(|rel, _| !rel.starts_with(".tepochcalli-backup-"));
+    let mut expected = before;
+    expected.retain(|rel, _| !rel.starts_with(".tepochcalli-backup-"));
+    assert_eq!(after, expected);
+    assert_eq!(backup_dirs(&vault).len(), 1, "U1 ya había respaldado");
+    assert!(
+        !vault.join(tepochcalli::STAGING_DIR).exists(),
+        "el staging se purga"
+    );
+}
+
+/// Alcance del rollback de Update: SOLO los 2 configs vuelven; lo ya
+/// publicado por U3 se queda (el staging no es un commit global).
+#[test]
+fn rollback_update_solo_restaura_los_2_configs() {
+    use tepochcalli::application::{backup_configs, rollback_update};
+
+    let dir = tmp();
+    let vault = dir.path().join("vault");
+    update_vault(&vault);
+    let saved = backup_configs(&vault)
+        .expect("backup U1")
+        .expect("hay configs");
+
+    // U2/U3 pisan: merge del json, fichero publicado y staging pendiente.
+    write(
+        &vault.join("opencode.json"),
+        b"{\"mcp\": {\"servers\": {}}}\n",
+    );
+    write(&vault.join(".opencode/nuevo.md"), b"# publicado\n");
+    let staging = vault.join(".tepochcalli-staging");
+    std::fs::create_dir_all(&staging).expect("staging pendiente");
+
+    rollback_update(&vault, Some(&saved));
+
+    assert_eq!(
+        std::fs::read(vault.join("opencode.json")).expect("json"),
+        b"{\"mcp\": {\"servers\": {}}}\n".as_slice(),
+        "el json vuelve a sus bytes previos"
+    );
+    assert_eq!(
+        std::fs::read(vault.join(".tepochcalli/tepochcalli.toml")).expect("toml"),
+        b"[embedding]\nprovider = \"none\"\n".as_slice()
+    );
+    assert!(
+        vault.join(".opencode/nuevo.md").is_file(),
+        "lo publicado por U3 no se deshace"
+    );
+    assert!(!staging.exists(), "el staging se purga");
+}
 
 /// Ruta relativa → bytes, recursivo. Los directorios vacíos no aparecen en el
 /// mapa: la igualdad es de FICHEROS, no de estructura vacía.

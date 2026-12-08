@@ -190,6 +190,10 @@ fn install_con_payload_url_muerto_corta_en_preflight_sin_tocar_el_vault() {
 /// preflight (contexto `preflight`, exit 20) en vez de aplicar el payload;
 /// la base de releases muerta hace determinista que cualquier intento de
 /// red falle en lugar de pasar por accidente en una máquina con red.
+///
+/// Contrato S4 (ADR-024 §4.1): `AGENTS.md` ya no viaja en el Update — el
+/// payload local se aplica en las 3 entradas gestionadas (aquí
+/// `.opencode/`) y el backup U1 se crea sin red.
 #[test]
 fn update_con_payload_local_y_red_muerta_lo_aplica() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -204,8 +208,21 @@ fn update_con_payload_local_y_red_muerta_lo_aplica() {
         "version = \"0.0.9\"\n",
     )
     .expect("runtime fixture");
+    // U4/U5 se saltan por artefacto (venv + TOML `none`): sin red ni venv real.
+    std::fs::create_dir_all(vault.join(".tepochcalli/venv/bin")).expect("venv");
+    std::fs::write(vault.join(".tepochcalli/venv/bin/python"), b"python").expect("venv python");
+    std::fs::write(
+        vault.join(".tepochcalli/tepochcalli.toml"),
+        "[embedding]\nprovider = \"none\"\n",
+    )
+    .expect("runtime config");
+    std::fs::write(vault.join(".tepochcalli/uv.lock"), b"lock\n").expect("uv lock");
     std::fs::write(vault.join("AGENTS.md"), "# AGENTS viejo\n").expect("vault fixture");
     std::fs::write(payload.join("AGENTS.md"), "# AGENTS nuevo\n").expect("payload fixture");
+    std::fs::create_dir_all(payload.join(".tepochcalli")).expect("payload runtime");
+    std::fs::write(payload.join(".tepochcalli/uv.lock"), b"lock\n").expect("payload lock");
+    std::fs::create_dir_all(payload.join(".opencode")).expect("payload scope");
+    std::fs::write(payload.join(".opencode/nuevo.md"), "# nuevo\n").expect("payload fixture");
 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tepochcalli"));
     cmd.args([
@@ -231,9 +248,14 @@ fn update_con_payload_local_y_red_muerta_lo_aplica() {
         "la rama local no puede sondear, got:\n{stderr}"
     );
     assert_eq!(
-        std::fs::read_to_string(vault.join("AGENTS.md")).expect("AGENTS aplicado"),
-        "# AGENTS nuevo\n",
+        std::fs::read_to_string(vault.join(".opencode/nuevo.md")).expect("alcance aplicado"),
+        "# nuevo\n",
         "el payload local se aplica aunque la red esté caída"
+    );
+    assert_eq!(
+        std::fs::read_to_string(vault.join("AGENTS.md")).expect("AGENTS intacto"),
+        "# AGENTS viejo\n",
+        "AGENTS.md quedó fuera del alcance S4"
     );
     assert!(
         !vault.join("AGENTS.md.bak").exists(),
@@ -242,6 +264,18 @@ fn update_con_payload_local_y_red_muerta_lo_aplica() {
     assert!(
         !vault.join(tepochcalli::STAGING_DIR).exists(),
         "el staging se borra tras publicar"
+    );
+    assert_eq!(
+        std::fs::read_dir(&vault)
+            .expect("vault readable")
+            .filter_map(Result::ok)
+            .filter(|entry| entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".tepochcalli-backup-"))
+            .count(),
+        1,
+        "el backup U1 se crea sin red"
     );
 }
 

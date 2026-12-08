@@ -1,35 +1,48 @@
-//! H7 `update`: stage the 5 payload scopes and publish them by `rename`.
+//! Update por etapas U1–U5 (ADR-024 §4.1, ADR-023 §4.1): backup de los 2
+//! configs, refresh gestionado, copia de las 3 entradas gestionadas, puerta
+//! V-19 + venv y dependencias.
 //!
-//! Nothing in the vault is touched until the staged tree validates. Runtime
-//! artifacts (`venv/`, `db/`, `models/`, `bin/`, `tepochcalli.toml`) never
-//! travel in an update, and a cancelled or failed run discards the staging
-//! (ADR-022) instead of restoring from a backup copy.
+//! U1 copia `.tepochcalli/tepochcalli.toml` + `opencode.json` a
+//! `.tepochcalli-backup-<UTC>/` (exactamente esos 2 ficheros, modo 600: el
+//! TOML lleva la `api_key`). U2 fusiona `opencode.json` con la costura de I1
+//! (`merge_mcp_config`, solo `mcp.servers.tepochcalli-rag`); el TOML real
+//! nunca se pisa —está en `UPDATE_EXCLUDES`— así que `[embedding]` y la
+//! `api_key` se conservan por construcción, y el `.example` viaja en U3.
+//! U3 publica por staging + `rename` solo `.tepochcalli/` y `.opencode/` (el
+//! `opencode.json` ya quedó fusionado en U2) y añade las 2 líneas P5 al
+//! `.gitignore` solo si faltan. U4 abre la puerta V-19 y repara el venv;
+//! U5 sincroniza deps si el `uv.lock` cambió y verifica la instalación.
+//! `MODEL_DIR` y `AGENTS.md` son intocables. Ante fallo o cancelación, el
+//! rollback restaura los 2 configs byte-a-byte desde el backup y purga el
+//! staging (los backups viejos nunca se purgan: dos Updates ⇒ dos
+//! directorios).
 //!
-//! Each step is a named sub-milestone on the active bar (`Staging payload`,
-//! `Validating staging`, one `Publishing <scope>` per staged scope and
-//! `Done`), closed with `✔ label (Ns)` and its real elapsed time.
+//! Cada etapa es un sub-hito nombrado en la barra activa.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::domain::{CancelToken, WizardError};
-use crate::ports::{run_stage, PayloadSource, Progress, ProgressSpec, Ui};
+use crate::domain::{CancelToken, Stage, WizardError};
+use crate::ports::{
+    run_stage, CommandRunner, HttpClient, PayloadSource, Progress, ProgressSpec, Ui,
+};
 
-use super::installer::{AGENTS_MD, GITIGNORE, OPENCODE_DIR, RUNTIME_DIR};
-use super::phase8::OPENCODE_JSON;
+use super::installer::{uv_binary_name, GITIGNORE, OPENCODE_DIR, RUNTIME_DIR, UV_BIN_DIR};
+use super::phase8::{merge_mcp_config, verify_installation, OPENCODE_JSON};
 use super::staging::{self, PublishMode, PublishReport};
+use super::update_backup::{backup_configs, rollback_update};
 
-/// The only vault paths `update` may overwrite (H7): the payload files plus
-/// the two harness roots. Notes, trays, templates and `.obsidian/` are not
-/// listed, so they are never visited.
-pub const UPDATE_SCOPES: [&str; 5] = [
-    OPENCODE_DIR,
-    RUNTIME_DIR,
-    GITIGNORE,
-    OPENCODE_JSON,
-    AGENTS_MD,
-];
+/// El alcance gestionado del Update (ADR-024 §4.1): lo único que el Update
+/// puede tocar. `opencode.json` lo fusiona U2 (merge por clave); U3 solo
+/// publica los dos directorios. Ni `AGENTS.md` ni `MODEL_DIR` aparecen aquí.
+pub const UPDATE_SCOPES: [&str; 3] = [OPENCODE_DIR, RUNTIME_DIR, OPENCODE_JSON];
 
-/// Regenerable runtime artifacts never staged by an update (ADR-022).
+/// Lo que U3 publica por staging + `rename` (subconjunto de
+/// [`UPDATE_SCOPES`]: el `opencode.json` ya quedó fusionado en U2 y nunca se
+/// pisa con los bytes del payload en crudo).
+const PUBLISH_SCOPES: [&str; 2] = [OPENCODE_DIR, RUNTIME_DIR];
+
+/// Artefactos regenerables que U3 nunca publica: el venv, el índice, los
+/// modelos (`MODEL_DIR` intocable, D-015) y el TOML real del usuario.
 pub const UPDATE_EXCLUDES: [&str; 5] = [
     ".tepochcalli/venv",
     ".tepochcalli/db",
@@ -38,22 +51,44 @@ pub const UPDATE_EXCLUDES: [&str; 5] = [
     ".tepochcalli/tepochcalli.toml",
 ];
 
-/// What the update established (basis of the closing panel).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UpdateReport {
-    /// Files published (created or replaced); `0` on a no-op second run.
-    pub written: usize,
+/// Prefijo del backup U1 en la raíz del vault (la única ruta de código que
+/// puede nombrar `tepochcalli-backup`, ADR-024 §4.3).
+pub const UPDATE_BACKUP_PREFIX: &str = ".tepochcalli-backup-";
+
+/// El `uv.lock` del payload frente al del vault decide si U5 sincroniza.
+const UV_LOCK_REL: &str = ".tepochcalli/uv.lock";
+
+/// Líneas P5 que U3 añade al `.gitignore` del vault solo si faltan.
+const GITIGNORE_MANAGED: [&str; 2] = [".tepochcalli-staging*/", ".tepochcalli-backup-*/"];
+
+/// Lo que el Update necesita del exterior: runners con cancelación (el CLI
+/// los envuelve) y si puede preguntar (puerta V-19).
+pub struct UpdateDeps<'a> {
+    /// `uv` / venv (`run_venv_setup`, `run_deps_sync`, `run_phase4`).
+    pub proc: &'a dyn CommandRunner,
+    /// Bootstrap del `uv` cuando falta (solo U4-reparación).
+    pub http: &'a dyn HttpClient,
+    /// V-19 sin TTY se acepta implícito con aviso, nunca con pregunta.
+    pub non_interactive: bool,
 }
 
-/// H7: warn (5 paths + target dir) → stage + validate → publish by `rename` →
-/// panel. Any failure discards the staging, leaving the destination untouched
-/// up to the last completed rename (ADR-022 §2.1).
+/// Lo que el Update estableció (base del panel V-17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateReport {
+    /// Ficheros publicados por staging + `rename`; `0` en un re-run sin cambios.
+    pub written: usize,
+    /// Directorio del backup U1 (`None` cuando no había configs que guardar).
+    pub backup: Option<PathBuf>,
+}
+
+/// H7: U1→U5 con rollback a configs en cualquier fallo o cancelación.
 pub fn run_update(
     payload: &dyn PayloadSource,
     ui: &dyn Ui,
     vault: &Path,
+    deps: &UpdateDeps,
 ) -> Result<UpdateReport, WizardError> {
-    run_update_with_cancel(payload, ui, vault, &CancelToken::new())
+    run_update_with_cancel(payload, ui, vault, deps, &CancelToken::new())
 }
 
 /// Igual que [`run_update`], con el token del composition root (SIGINT): el
@@ -62,89 +97,149 @@ pub fn run_update_with_cancel(
     payload: &dyn PayloadSource,
     ui: &dyn Ui,
     vault: &Path,
+    deps: &UpdateDeps,
     cancel: &CancelToken,
 ) -> Result<UpdateReport, WizardError> {
     ui.panel(
         "Update (H7)",
         &format!(
-            "Updating 5 managed paths of {}: .opencode/, .tepochcalli/, .gitignore, \
-             opencode.json and AGENTS.md. The new tree is materialized and validated in \
-             .tepochcalli-staging/ and published by rename, so no per-file backup copy is made. \
-             Your notes (00-resources/, 01-…05-), 10-templates/, .obsidian/ and the runtime \
-             (venv/, db/, models/, bin/, tepochcalli.toml) are never touched.",
+            "Updating 3 managed paths of {}: .tepochcalli/, .opencode/ and opencode.json \
+             (merged, never overwritten). The 2 configurations are backed up first to \
+             .tepochcalli-backup-<UTC>/. Your notes (00-resources/, 01-…05-), 10-templates/, \
+             .obsidian/, AGENTS.md and the models (MODEL_DIR) are never touched.",
             vault.display()
         ),
     );
     let cancel = cancel.clone();
     let mut outcome: Option<Result<UpdateReport, WizardError>> = None;
-    // Un sub-hito por paso real: staging, validación, un scope publicado y Done.
+    // Un sub-hito por paso real: U1, U2, staging, validación, un publish por
+    // entrada, U4, U5 y Done.
     let spec = ProgressSpec {
         title: "Updating (H7)".to_string(),
-        steps: 2 + UPDATE_SCOPES.len() + 1,
+        steps: 2 + 2 + PUBLISH_SCOPES.len() + 2 + 1,
         eta: None,
     };
+    let (ui_ref, vault_ref, deps_ref) = (ui, vault, deps);
     ui.run_stages(&spec, &cancel, &mut |progress| {
-        update_stages(ui, payload, vault, cancel.clone(), progress, &mut outcome);
+        ui.run_cancellable("Updating (H7)", &cancel, &mut || {
+            outcome = Some(update_once(
+                payload, ui_ref, vault_ref, &cancel, deps_ref, progress,
+            ));
+        });
     });
     let report = match outcome {
         Some(result) => result?,
         None => return Err(WizardError::Internal),
     };
+    // V-17: avisa qué configs se sobrescribieron y dónde quedó el backup.
+    let backup_line = match &report.backup {
+        Some(dir) => format!(
+            "Previous configurations (tepochcalli.toml, opencode.json) were overwritten and \
+             backed up to {}/.",
+            dir.display()
+        ),
+        None => "There were no previous configurations to back up.".to_string(),
+    };
     ui.panel(
         "Update complete",
         &format!(
-            "{} files published by staging + rename in {}",
+            "{} files published by staging + rename in {}. {}",
             report.written,
-            vault.display()
+            vault.display(),
+            backup_line
         ),
     );
     Ok(report)
 }
 
-/// Stage + validate + publish under the cancel screen; each step advances the
-/// bar and closes its own named sub-milestone.
-fn update_stages(
-    ui: &dyn Ui,
+/// U1 y, si todo lo demás falla o se cancela, rollback a los 2 configs. El
+/// staging que quede lo purga el propio rollback.
+fn update_once(
     payload: &dyn PayloadSource,
+    ui: &dyn Ui,
     vault: &Path,
-    cancel: CancelToken,
+    cancel: &CancelToken,
+    deps: &UpdateDeps,
     progress: &Progress,
-    slot: &mut Option<Result<UpdateReport, WizardError>>,
-) {
-    let mut outcome: Option<Result<UpdateReport, WizardError>> = None;
-    ui.run_cancellable("Updating (H7)", &cancel, &mut || {
-        outcome = Some(update_once(payload, vault, &cancel, progress));
-    });
-    *slot = outcome;
+) -> Result<UpdateReport, WizardError> {
+    let backup = run_stage(progress, Stage::U1.ui_label(), || backup_configs(vault))?;
+    match update_guarded(payload, ui, vault, cancel, deps, progress) {
+        Ok(written) => Ok(UpdateReport {
+            written,
+            backup: backup.map(|saved| saved.dir),
+        }),
+        Err(err) => {
+            rollback_update(vault, backup.as_ref());
+            Err(err)
+        }
+    }
 }
 
-fn update_once(
+fn update_guarded(
+    payload: &dyn PayloadSource,
+    ui: &dyn Ui,
+    vault: &Path,
+    cancel: &CancelToken,
+    deps: &UpdateDeps,
+    progress: &Progress,
+) -> Result<usize, WizardError> {
+    run_stage(progress, Stage::U2.ui_label(), || {
+        refresh_managed_config(ui, vault)
+    })?;
+    let (written, lock_changed) = run_u3(payload, vault, cancel, progress)?;
+    run_u4(ui, vault, deps, progress)?;
+    run_u5(vault, deps, lock_changed, progress)?;
+    run_stage(progress, "Done", || Ok(()))?;
+    Ok(written)
+}
+
+/// U2: merge de `opencode.json` con la costura de I1 (solo
+/// `mcp.servers.tepochcalli-rag`; el resto del fichero del usuario se
+/// preserva byte-a-valor). El TOML real no se toca: U3 lo excluye, así que
+/// `[embedding]` y la `api_key` sobreviven por construcción.
+fn refresh_managed_config(ui: &dyn Ui, vault: &Path) -> Result<(), WizardError> {
+    merge_mcp_config(vault, Some(ui)).map(|_| ())
+}
+
+/// U3: staging + validación + publicación por `rename` de las 2 entradas,
+/// más las líneas P5 del `.gitignore`. Devuelve lo publicado y si el
+/// `uv.lock` del payload difiere del vivo (U5 decide con eso).
+fn run_u3(
     payload: &dyn PayloadSource,
     vault: &Path,
     cancel: &CancelToken,
     progress: &Progress,
-) -> Result<UpdateReport, WizardError> {
+) -> Result<(usize, bool), WizardError> {
     let staging = staging::open(vault)?;
-    let outcome = stage_and_publish(payload, vault, &staging, cancel, progress);
-    let closed = staging::close(&staging);
-    let report = outcome?;
-    closed?;
-    Ok(report)
+    let outcome = stage_publish_and_tidy(payload, vault, &staging, cancel, progress);
+    match outcome {
+        Ok(report) => {
+            let _ = staging::close(&staging);
+            Ok(report)
+        }
+        Err(err) => {
+            let _ = staging::close(&staging);
+            Err(err)
+        }
+    }
 }
 
-fn stage_and_publish(
+fn stage_publish_and_tidy(
     payload: &dyn PayloadSource,
     vault: &Path,
     staging: &Path,
     cancel: &CancelToken,
     progress: &Progress,
-) -> Result<UpdateReport, WizardError> {
+) -> Result<(usize, bool), WizardError> {
     run_stage(progress, "Staging payload", || {
         payload.stage_scopes(staging, &UPDATE_SCOPES, &UPDATE_EXCLUDES, Some(cancel))
     })?;
     run_stage(progress, "Validating staging", || {
         staging::validate(staging)
     })?;
+    // El `uv.lock` staged frente al vivo, ANTES de publicar: U5 sincroniza
+    // solo cuando el payload trae uno distinto (o el vivo falta).
+    let lock_changed = uv_lock_changed(staging, vault);
     let mut published = PublishReport::default();
     for (scope, is_dir) in staged_scopes(staging) {
         let label = format!("Publishing {scope}{}", if is_dir { "/" } else { "" });
@@ -154,16 +249,26 @@ fn stage_and_publish(
         published.written.extend(report.written);
         published.skipped.extend(report.skipped);
     }
-    run_stage(progress, "Done", || Ok(()))?;
-    Ok(UpdateReport {
-        written: published.written.len(),
-    })
+    run_stage(progress, "Tidying .gitignore", || ensure_gitignore(vault))?;
+    Ok((published.written.len(), lock_changed))
 }
 
-/// The managed scopes the payload actually staged, in publish order. A scope
-/// missing from the staging is skipped instead of claiming a publish.
+/// El `uv.lock` staged difiere del vivo (o el vivo falta y el staged existe):
+/// U5 debe sincronizar.
+fn uv_lock_changed(staging: &Path, vault: &Path) -> bool {
+    let staged = std::fs::read(staging.join(UV_LOCK_REL)).ok();
+    let live = std::fs::read(vault.join(UV_LOCK_REL)).ok();
+    match (staged, live) {
+        (Some(staged), Some(live)) => staged != live,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+/// U3 solo publica las 2 entradas de directorio/fichero; el `opencode.json`
+/// ya quedó fusionado en U2 y nunca se pisa con el payload en crudo.
 fn staged_scopes(staging: &Path) -> Vec<(&'static str, bool)> {
-    UPDATE_SCOPES
+    PUBLISH_SCOPES
         .iter()
         .copied()
         .filter_map(|scope| {
@@ -175,107 +280,111 @@ fn staged_scopes(staging: &Path) -> Vec<(&'static str, bool)> {
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
-
-    use crate::ports::{milestone_line, set_live_output, LiveOutput, MergeReport};
-
-    /// Salida viva de test: guarda cada sub-hito ya formateado.
-    #[derive(Default)]
-    struct Collector {
-        milestones: Mutex<Vec<String>>,
+/// Excepción única P5: las 2 líneas de staging/backup en el `.gitignore` del
+/// vault, solo si faltan (los vaults viejos no acumulan basura en git).
+fn ensure_gitignore(vault: &Path) -> Result<(), WizardError> {
+    let path = vault.join(GITIGNORE);
+    let body = match std::fs::read_to_string(&path) {
+        Ok(body) => body,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return Err(WizardError::PermissionDenied),
+    };
+    let mut missing: Vec<&str> = GITIGNORE_MANAGED
+        .iter()
+        .copied()
+        .filter(|line| !body.lines().any(|owned| owned.trim() == *line))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
     }
+    let mut out = body;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    missing.sort();
+    for line in missing {
+        out.push_str(line);
+        out.push('\n');
+    }
+    std::fs::write(&path, out).map_err(|_| WizardError::PermissionDenied)
+}
 
-    impl LiveOutput for Collector {
-        fn log(&self, _line: &str) {}
-        fn progress(&self, _line: &str) {}
-        fn stage(&self, _label: Option<&str>) {}
-        fn milestone(&self, label: &str, elapsed: Duration) {
-            self.milestones
-                .lock()
-                .expect("sub-hitos")
-                .push(milestone_line(label, elapsed));
+/// U4: puerta V-19 y reparación del venv. Con `--non-interactive` la puerta
+/// se acepta implícita con aviso (P3); con «No» o Esc ⇒ 41. Un venv sano se
+/// deja intacto (la puerta ya cubre el consentimiento de re-instalar).
+fn run_u4(
+    ui: &dyn Ui,
+    vault: &Path,
+    deps: &UpdateDeps,
+    progress: &Progress,
+) -> Result<(), WizardError> {
+    run_stage(progress, Stage::U4.ui_label(), || {
+        confirm_update_dependencies(ui, deps.non_interactive)?;
+        if super::is_phase_done(vault, Stage::I4) {
+            ui.panel(
+                "Virtual environment",
+                "The venv is already present (U4): nothing to repair.",
+            );
+            return Ok(());
         }
-    }
-
-    /// Payload de test: los 5 scopes, dos como directorios y tres como fichero.
-    struct FakePayload;
-
-    impl PayloadSource for FakePayload {
-        fn materialize_report(&self, _dest: &Path) -> Result<MergeReport, WizardError> {
-            Err(WizardError::Internal)
+        if !uv_binary_path(vault).is_file() {
+            super::installer_venv::run_phase4(deps.http, deps.proc, vault)?;
         }
+        super::installer_venv::run_venv_setup(deps.proc, vault)?;
+        Ok(())
+    })
+}
 
-        fn stage_scopes(
-            &self,
-            dest: &Path,
-            scopes: &[&str],
-            _excludes: &[&str],
-            _cancel: Option<&CancelToken>,
-        ) -> Result<(), WizardError> {
-            for scope in scopes {
-                let staged = dest.join(scope);
-                let write = |path: &Path| {
-                    std::fs::write(path, b"x").map_err(|_| WizardError::PermissionDenied)
-                };
-                if *scope == ".opencode" || *scope == ".tepochcalli" {
-                    std::fs::create_dir_all(staged.join("sub"))
-                        .map_err(|_| WizardError::PermissionDenied)?;
-                    write(&staged.join("sub/file.md"))?;
-                } else {
-                    write(&staged)?;
-                }
-            }
-            Ok(())
+/// V-19 del Update: mismo consentimiento que I4 (nada se instala en el host,
+/// solo `.tepochcalli/venv/`). Sin TTY no hay pregunta: aviso y adelante.
+fn confirm_update_dependencies(ui: &dyn Ui, non_interactive: bool) -> Result<(), WizardError> {
+    if non_interactive {
+        ui.panel(
+            "Dependencies",
+            "warning: update: dependency gate (V-19) accepted implicitly (--non-interactive)",
+        );
+        super::failure::log_milestone("U4 V-19 accepted implicitly (--non-interactive)");
+        return Ok(());
+    }
+    ui.panel(
+        "Dependencies",
+        "Locked project dependencies will be installed with `uv sync --frozen` \
+         into `.tepochcalli/venv/`.\n\
+         Nothing is installed on your host.",
+    );
+    let choice = ui.select(
+        "Do you want to accept installing these dependencies?",
+        &["Yes", "No"],
+        0,
+    )?;
+    if choice == 0 {
+        super::failure::log_milestone("U4 V-19 accepted");
+        return Ok(());
+    }
+    Err(WizardError::UserAborted)
+}
+
+fn uv_binary_path(vault: &Path) -> PathBuf {
+    vault
+        .join(RUNTIME_DIR)
+        .join(UV_BIN_DIR)
+        .join(uv_binary_name())
+}
+
+/// U5: sincroniza deps cuando el `uv.lock` cambió (o I5 nunca quedó hecho) y
+/// verifica la instalación. El gate `test-embed` no se repite: ni el modelo
+/// ni el TOML cambian en un Update, así que su veredicto sigue valiendo.
+fn run_u5(
+    vault: &Path,
+    deps: &UpdateDeps,
+    lock_changed: bool,
+    progress: &Progress,
+) -> Result<(), WizardError> {
+    run_stage(progress, Stage::U5.ui_label(), || {
+        if !lock_changed && super::is_phase_done(vault, Stage::I5) {
+            return Ok(());
         }
-    }
-
-    #[test]
-    fn cada_sub_hito_de_update_se_cierra_una_vez_con_tiempo() {
-        let Ok(vault) = tempfile::tempdir() else {
-            panic!("vault");
-        };
-        let sink = Arc::new(Collector::default());
-        set_live_output(Some(Arc::clone(&sink) as Arc<dyn LiveOutput>));
-        let staging = staging::open(vault.path()).expect("staging");
-        let progress = Progress::new(2 + UPDATE_SCOPES.len() + 1);
-        let cancel = CancelToken::new();
-
-        let report = stage_and_publish(&FakePayload, vault.path(), &staging, &cancel, &progress)
-            .expect("stage + publish");
-        set_live_output(None);
-
-        assert!(report.written > 0, "el payload falso escribe");
-        let milestones = sink.milestones.lock().expect("sub-hitos");
-        let labels: Vec<&str> = milestones
-            .iter()
-            .map(|line| line.split(" (").next().unwrap_or_default())
-            .collect();
-        assert_eq!(
-            labels,
-            [
-                "✔ Staging payload",
-                "✔ Validating staging",
-                "✔ Publishing .opencode/",
-                "✔ Publishing .tepochcalli/",
-                "✔ Publishing .gitignore",
-                "✔ Publishing opencode.json",
-                "✔ Publishing AGENTS.md",
-                "✔ Done",
-            ],
-            "cada sub-hito una sola vez y en orden"
-        );
-        assert!(
-            milestones.iter().all(|line| line.ends_with("s)")),
-            "todos llevan su tiempo: {milestones:?}"
-        );
-        assert_eq!(
-            progress.done(),
-            2 + UPDATE_SCOPES.len() + 1,
-            "la barra cierra llena"
-        );
-    }
+        super::installer_venv::run_deps_sync(deps.proc, vault)?;
+        verify_installation(vault)
+    })
 }

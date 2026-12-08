@@ -35,6 +35,7 @@ pub mod staging;
 pub mod swap;
 pub mod text;
 pub mod update;
+mod update_backup;
 pub use embedder_menu::{
     apply_trust_consent, compensate_phase6, config_path, download_preview, embedder_rows,
     litellm_config_present, probe_download_line, read_completed_report, remember_download_preview,
@@ -69,5 +70,7 @@ pub use rollback::{rollback_install, rollback_install_with_progress, InstallSnap
 pub use staging::STAGING_DIR;
 pub use swap::{run_swap, SwapDeps, SwapOptions, SwapReport};
 pub use update::{
-    run_update, run_update_with_cancel, UpdateReport, UPDATE_EXCLUDES, UPDATE_SCOPES,
+    run_update, run_update_with_cancel, UpdateDeps, UpdateReport, UPDATE_BACKUP_PREFIX,
+    UPDATE_EXCLUDES, UPDATE_SCOPES,
 };
+pub use update_backup::{backup_configs, rollback_update, ConfigBackup};

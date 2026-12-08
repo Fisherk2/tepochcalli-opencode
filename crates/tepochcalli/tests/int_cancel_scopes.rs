@@ -9,11 +9,11 @@
 // `common` es módulo compartido: este target no toca la mayoría de fakes.
 mod common;
 
-use common::{CancellingUi, FakePayload};
+use common::{CancellingUi, FakeHttp, FakePayload, FakeProc};
 use tepochcalli::application::{ensure_vault_dir, rollback_install, InstallSnapshot};
 use tepochcalli::domain::{CancelToken, Stage, WizardError};
 use tepochcalli::{is_phase_done, mark_phase_done};
-use tepochcalli::{run_uninstall, run_update};
+use tepochcalli::{run_uninstall, run_update, UpdateDeps};
 
 /// Fuente del composition root: las costuras de salida no son llamables desde
 /// un target de integración (mismo patrón que `int_cancel_compartido.rs`).
@@ -72,17 +72,30 @@ impl tepochcalli::ports::PayloadSource for CancelDuringStage {
     }
 }
 
+/// Deps inertes: la cancelación dispara antes de U4/U5, así que los
+/// runners nunca se usan (un script agotado sería un bug del test).
+fn inert_deps<'a>(proc: &'a FakeProc, http: &'a FakeHttp) -> UpdateDeps<'a> {
+    UpdateDeps {
+        proc,
+        http,
+        non_interactive: true,
+    }
+}
+
 #[test]
 fn update_cancelado_antes_de_escribir_deja_el_vault_intacto() {
     let payload = tmp();
     let vault = tmp();
     std::fs::write(payload.path().join("AGENTS.md"), "nuevo\n").expect("fixture payload");
     std::fs::write(vault.path().join("AGENTS.md"), "mío\n").expect("fixture vault");
+    let proc = FakeProc::scripted([]);
+    let http = FakeHttp::new(Default::default());
 
     let err = run_update(
         &FakePayload::new(payload.path()),
         &CancellingUi::default(),
         vault.path(),
+        &inert_deps(&proc, &http),
     )
     .expect_err("un update cancelado debe abortar tipado");
 
@@ -109,12 +122,15 @@ fn update_cancelado_tras_una_escritura_no_publica_nada() {
     std::fs::write(payload.path().join("AGENTS.md"), "nuevo\n").expect("fixture payload");
     std::fs::write(vault.path().join("AGENTS.md"), "mío\n").expect("fixture vault");
 
+    let proc = FakeProc::scripted([]);
+    let http = FakeHttp::new(Default::default());
     let err = run_update(
         &CancelDuringStage {
             src: payload.path().to_path_buf(),
         },
         &CancellingUi::default(),
         vault.path(),
+        &inert_deps(&proc, &http),
     )
     .expect_err("un update cancelado a mitad debe abortar tipado");
 

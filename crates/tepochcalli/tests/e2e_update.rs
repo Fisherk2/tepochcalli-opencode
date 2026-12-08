@@ -1,8 +1,6 @@
-//! H7 `update` end to end: the binary is spawned against a real vault.
-//!
-//! Pins the user-visible contract: exactly 5 scopes are published by
-//! staging + rename (no `.bak`), `.obsidian/`, `00-resources/`, `10-templates/`
-//! and the runtime artifacts survive, and a second run is a no-op.
+//! Update U1–U5 end to end: the binary backs up the 2 configs, merges
+//! `opencode.json`, publishes the 2 managed trees, and leaves `AGENTS.md`,
+//! `MODEL_DIR` and user content alone. Two runs leave two backups.
 
 mod common;
 
@@ -20,8 +18,8 @@ fn read(root: &Path, rel: &str) -> String {
     std::fs::read_to_string(root.join(rel)).expect("fixture read")
 }
 
-/// Payload fixture: the 5 scopes plus out-of-scope trees the update must
-/// never copy (`00-resources/`, `10-templates/`, `.obsidian/`).
+/// Payload fixture: managed trees plus out-of-scope content the update must
+/// never copy, plus runtime artifacts U3 must exclude.
 fn payload_fixture() -> tempfile::TempDir {
     let dir = tmp();
     write_rel(dir.path(), ".opencode/agents/itzamna.md", "nuevo agente\n");
@@ -30,8 +28,26 @@ fn payload_fixture() -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.1.0\"\n",
     );
+    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v1\n");
+    write_rel(
+        dir.path(),
+        ".tepochcalli/tepochcalli.toml.example",
+        "new example\n",
+    );
+    write_rel(
+        dir.path(),
+        ".tepochcalli/tepochcalli.toml",
+        "[embedding]\nprovider = \"local\"\nmodel = \"payload\"\n",
+    );
+    write_rel(dir.path(), ".tepochcalli/venv/bin/python", "payload-venv\n");
+    write_rel(
+        dir.path(),
+        ".tepochcalli/db/chunks.lance",
+        "payload-index\n",
+    );
+    write_rel(dir.path(), ".tepochcalli/models/evil/config.json", "{}\n");
     write_rel(dir.path(), ".gitignore", "*.bak\n");
-    write_rel(dir.path(), "opencode.json", "{\"nuevo\": true}\n");
+    write_rel(dir.path(), "opencode.json", "{\"payload\": true}\n");
     write_rel(dir.path(), "AGENTS.md", "# AGENTS nuevo\n");
     write_rel(dir.path(), "00-resources/ejemplo.md", "# placeholder\n");
     write_rel(dir.path(), "10-templates/base.md", "# plantilla\n");
@@ -40,6 +56,8 @@ fn payload_fixture() -> tempfile::TempDir {
 }
 
 /// Vault fixture: old payload files + user material + runtime artifacts.
+/// Venv present (U4 skips repair), `uv.lock` equal to the payload's and a
+/// `none` TOML (U5 skips the sync): the binary stays hermetic.
 fn vault_fixture() -> tempfile::TempDir {
     let dir = tmp();
     write_rel(dir.path(), ".opencode/agents/itzamna.md", "viejo agente\n");
@@ -49,10 +67,30 @@ fn vault_fixture() -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.0.9\"\n",
     );
+    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v1\n");
+    write_rel(
+        dir.path(),
+        ".tepochcalli/tepochcalli.toml",
+        "[embedding]\nprovider = \"none\"\n",
+    );
+    write_rel(
+        dir.path(),
+        ".tepochcalli/tepochcalli.toml.example",
+        "old example\n",
+    );
     write_rel(dir.path(), ".tepochcalli/venv/bin/python", "fake-python\n");
     write_rel(dir.path(), ".tepochcalli/db/chunks.lance", "indice\n");
+    write_rel(
+        dir.path(),
+        ".tepochcalli/models/mine@sha/config.json",
+        "{}\n",
+    );
     write_rel(dir.path(), ".gitignore", "/venv\n");
-    write_rel(dir.path(), "opencode.json", "{\"viejo\": true}\n");
+    write_rel(
+        dir.path(),
+        "opencode.json",
+        "{\"mcp\": {\"servers\": {\"otro-server\": {}}}}\n",
+    );
     write_rel(dir.path(), "AGENTS.md", "# AGENTS viejo\n");
     write_rel(dir.path(), "00-resources/nota.md", "# mi nota\n");
     write_rel(dir.path(), "10-templates/mia.md", "# mi plantilla\n");
@@ -60,33 +98,20 @@ fn vault_fixture() -> tempfile::TempDir {
     dir
 }
 
-fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
-    fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, Vec<u8>)>) {
-        let mut names: Vec<PathBuf> = std::fs::read_dir(dir)
-            .expect("read fixture tree")
-            .map(|entry| entry.expect("dir entry").path())
-            .collect();
-        names.sort();
-        for path in names {
-            if path.is_dir() {
-                walk(&path, root, out);
-            } else {
-                let rel = path
-                    .strip_prefix(root)
-                    .expect("rel path")
-                    .to_string_lossy()
-                    .into_owned();
-                out.push((rel, std::fs::read(&path).expect("read file")));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(root, root, &mut out);
+fn backup_dirs(vault: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(vault)
+        .expect("vault readable")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(".tepochcalli-backup-"))
+        })
+        .collect();
+    out.sort();
     out
-}
-
-fn no_bak(root: &Path) -> bool {
-    !snapshot(root).iter().any(|(rel, _)| rel.ends_with(".bak"))
 }
 
 fn run_update(vault: &Path, payload: &Path) -> std::process::Output {
@@ -105,7 +130,7 @@ fn run_update(vault: &Path, payload: &Path) -> std::process::Output {
 }
 
 #[test]
-fn update_publishes_the_five_scopes_and_keeps_everything_else() {
+fn update_publishes_the_three_managed_paths_and_backs_up_configs() {
     let vault = vault_fixture();
     let payload = payload_fixture();
 
@@ -117,10 +142,7 @@ fn update_publishes_the_five_scopes_and_keeps_everything_else() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // 1. Los 5 alcances quedan con el contenido del payload.
-    assert_eq!(read(vault.path(), "AGENTS.md"), "# AGENTS nuevo\n");
-    assert_eq!(read(vault.path(), "opencode.json"), "{\"nuevo\": true}\n");
-    assert_eq!(read(vault.path(), ".gitignore"), "*.bak\n");
+    // 1. U3 publica las 2 entradas; el `.example` del payload ganó.
     assert_eq!(
         read(vault.path(), ".opencode/agents/itzamna.md"),
         "nuevo agente\n"
@@ -129,13 +151,15 @@ fn update_publishes_the_five_scopes_and_keeps_everything_else() {
         read(vault.path(), ".tepochcalli/pyproject.toml"),
         "version = \"0.1.0\"\n"
     );
-
-    // 2. Sin backups: staging + rename no deja `.bak`.
-    assert!(no_bak(vault.path()), "update must not leave .bak files");
-
-    // 3. Un fichero que no viaja en el payload NO se borra (el update pisa
-    //    ficheros, no sincroniza árboles): el runtime y las skills del usuario
-    //    siguen ahí.
+    assert_eq!(
+        read(vault.path(), ".tepochcalli/tepochcalli.toml.example"),
+        "new example\n"
+    );
+    // 2. El TOML real se conserva (U3 lo excluye) y el venv/db del payload no entran.
+    assert_eq!(
+        read(vault.path(), ".tepochcalli/tepochcalli.toml"),
+        "[embedding]\nprovider = \"none\"\n"
+    );
     assert_eq!(
         read(vault.path(), ".tepochcalli/venv/bin/python"),
         "fake-python\n"
@@ -144,13 +168,23 @@ fn update_publishes_the_five_scopes_and_keeps_everything_else() {
         read(vault.path(), ".tepochcalli/db/chunks.lance"),
         "indice\n"
     );
-    assert_eq!(
-        read(vault.path(), ".opencode/skills/vieja/SKILL.md"),
-        "solo aquí\n"
+    assert!(!vault.path().join(".tepochcalli/models/evil").exists());
+    // 3. `opencode.json`: merge U2 (usuario + gestionada), no el payload en crudo.
+    let merged = read(vault.path(), "opencode.json");
+    assert!(
+        merged.contains("otro-server"),
+        "el usuario sobrevive: {merged}"
     );
-
-    // 4. Fuera de alcance, intacto; y lo que el payload trae fuera de alcance
-    //    no se copia.
+    assert!(
+        merged.contains("tepochcalli-rag"),
+        "la entrada gestionada aparece: {merged}"
+    );
+    // 4. Fuera de alcance, intacto; y lo que el payload trae fuera de alcance no se copia.
+    assert_eq!(read(vault.path(), "AGENTS.md"), "# AGENTS viejo\n");
+    assert_eq!(
+        read(vault.path(), ".tepochcalli/models/mine@sha/config.json"),
+        "{}\n"
+    );
     assert_eq!(read(vault.path(), "00-resources/nota.md"), "# mi nota\n");
     assert_eq!(
         read(vault.path(), "10-templates/mia.md"),
@@ -160,29 +194,64 @@ fn update_publishes_the_five_scopes_and_keeps_everything_else() {
         read(vault.path(), ".obsidian/app.json"),
         "{\"theme\": \"dark\"}\n"
     );
+    assert_eq!(
+        read(vault.path(), ".opencode/skills/vieja/SKILL.md"),
+        "solo aquí\n"
+    );
     assert!(!vault.path().join("00-resources/ejemplo.md").exists());
     assert!(!vault.path().join("10-templates/base.md").exists());
+    // 5. U1: un backup con exactamente los 2 ficheros.
+    let found = backup_dirs(vault.path());
+    assert_eq!(found.len(), 1, "un backup por Update: {found:?}");
+    let mut names: Vec<String> = std::fs::read_dir(&found[0])
+        .expect("backup readable")
+        .map(|entry| {
+            entry
+                .expect("backup entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names, ["opencode.json", "tepochcalli.toml"]);
+    // 6. Sin staging pendiente ni `.bak`; V-17 nombra el backup.
     assert!(
         !vault.path().join(tepochcalli::STAGING_DIR).exists(),
         "the staging is removed after publishing"
     );
-
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("update:"),
-        "el resumen sale en stdout:\n{stdout}"
+        stdout.contains("update:") && stdout.contains(".tepochcalli-backup-"),
+        "el resumen nombra el backup:\n{stdout}"
     );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Update complete") && stderr.contains(".tepochcalli-backup-"),
+        "V-17 avisa con la ruta del backup:\n{stderr}"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        for name in names {
+            let mode = std::fs::metadata(found[0].join(name))
+                .expect("backup file")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "el backup lleva la api_key: 600");
+        }
+    }
 }
 
 #[test]
-fn second_update_is_a_noop() {
+fn two_updates_leave_two_backups_and_rewrite_nothing() {
     let vault = vault_fixture();
     let payload = payload_fixture();
     assert_eq!(
         run_update(vault.path(), payload.path()).status.code(),
         Some(0)
     );
-    let before = snapshot(vault.path());
 
     let out = run_update(vault.path(), payload.path());
     assert_eq!(
@@ -191,59 +260,93 @@ fn second_update_is_a_noop() {
         "stderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(
-        snapshot(vault.path()),
-        before,
-        "un segundo update idéntico no escribe nada"
-    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("update: 0 files published by staging + rename"),
-        "el resumen declara cero escrituras:\n{stdout}"
+        "el segundo Update no reescribe:\n{stdout}"
+    );
+    assert_eq!(
+        backup_dirs(vault.path()).len(),
+        2,
+        "dos Updates ⇒ dos backups (los viejos no se purgan)"
+    );
+    assert!(
+        !vault.path().join(tepochcalli::STAGING_DIR).exists(),
+        "sin staging pendiente"
     );
 }
 
+/// U2 conserva `[embedding]` y la `api_key` byte-a-byte (el TOML real nunca
+/// viaja en U3) y el `.example` sí se refresca. La clave nunca sale en la
+/// salida del comando.
 #[test]
-fn publish_failure_is_typed_and_never_writes_bak() {
+fn u2_preserves_embedding_and_api_key_byte_identical() {
     let vault = vault_fixture();
     let payload = payload_fixture();
-    // Trampa determinista: el payload trae `.opencode/agents/itzamna.md` como
-    // fichero y el vault ya lo tiene como DIRECTORIO (el rename falla).
-    std::fs::remove_file(vault.path().join(".opencode/agents/itzamna.md"))
-        .expect("remove fixture file");
-    std::fs::create_dir_all(vault.path().join(".opencode/agents/itzamna.md")).expect("trap dir");
+    let config = "[embedding]\nprovider = \"litellm\"\nmodel = \"qwen3-embedding-8b\"\napi_key = \"sk-test-0123456789abcdef\"\n";
+    std::fs::write(vault.path().join(".tepochcalli/tepochcalli.toml"), config)
+        .expect("toml con api_key");
+    // Vault ya indexado (I5 done): U5 salta también con proveedor externo.
     write_rel(
         vault.path(),
-        ".opencode/agents/itzamna.md/hijo.md",
-        "trampa\n",
+        ".tepochcalli/db/index-meta.json",
+        "{\"model\": \"qwen3-embedding-8b\", \"dims\": 1}\n",
     );
 
     let out = run_update(vault.path(), payload.path());
-    assert!(
-        out.status.code().unwrap_or(0) != 0,
-        "el update fallido no puede salir 0"
-    );
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("update"),
-        "el panel nombra el comando:\n{}",
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    // ADR-022 §2.1: the entries already published are complete; the trap dir
-    // and the runtime survive, and no `.bak` is ever written.
-    assert!(vault.path().join(".opencode/agents/itzamna.md").is_dir());
+
+    assert_eq!(read(vault.path(), ".tepochcalli/tepochcalli.toml"), config);
     assert_eq!(
-        read(vault.path(), ".opencode/agents/itzamna.md/hijo.md"),
-        "trampa\n"
+        read(vault.path(), ".tepochcalli/tepochcalli.toml.example"),
+        "new example\n"
     );
-    assert_eq!(
-        read(vault.path(), ".tepochcalli/venv/bin/python"),
-        "fake-python\n"
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
     );
-    assert!(no_bak(vault.path()), "publish failure leaves no .bak");
     assert!(
-        !vault.path().join(tepochcalli::STAGING_DIR).exists(),
-        "the staging is discarded on failure"
+        !combined.contains("sk-test-0123456789abcdef"),
+        "la api_key nunca sale en la salida:\n{combined}"
     );
+}
+
+/// U3 añade las líneas P5 al `.gitignore` solo si faltan: tras dos Updates
+/// cada una aparece exactamente una vez.
+#[test]
+fn gitignore_lines_are_added_only_once() {
+    let vault = vault_fixture();
+    let payload = payload_fixture();
+    assert_eq!(
+        run_update(vault.path(), payload.path()).status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        run_update(vault.path(), payload.path()).status.code(),
+        Some(0)
+    );
+
+    let gitignore = read(vault.path(), ".gitignore");
+    assert!(
+        gitignore.contains("/venv"),
+        "el contenido del usuario sigue: {gitignore}"
+    );
+    for line in [".tepochcalli-staging*/", ".tepochcalli-backup-*/"] {
+        assert_eq!(
+            gitignore
+                .lines()
+                .filter(|owned| owned.trim() == line)
+                .count(),
+            1,
+            "P5 solo si faltaba: {gitignore}"
+        );
+    }
 }
 
 /// H7 es actualizar un workspace INSTALADO: sin runtime el update es un error
@@ -281,7 +384,6 @@ fn update_with_a_versionless_pyproject_is_a_usage_error() {
         "[project]\nname = \"tepochcalli-flow\"\n",
     );
     let payload = payload_fixture();
-    let before = snapshot(vault.path());
 
     let out = run_update(vault.path(), payload.path());
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -290,15 +392,14 @@ fn update_with_a_versionless_pyproject_is_a_usage_error() {
         stderr.contains("install"),
         "el error debe guiar al `install`, got:\n{stderr}"
     );
-    assert_eq!(
-        snapshot(vault.path()),
-        before,
+    assert!(
+        !vault.path().join(".opencode").exists(),
         "el vault no gana ficheros del payload"
     );
 }
 
 #[test]
-fn update_help_documents_its_flags() {
+fn update_help_documents_its_flags_and_conflicts_are_usage_errors() {
     let out = bin()
         .args(["update", "--help"])
         .output()
@@ -311,10 +412,7 @@ fn update_help_documents_its_flags() {
             "update --help debe documentar `{flag}`:\n{text}"
         );
     }
-}
 
-#[test]
-fn update_payload_flag_conflicts_are_usage_errors() {
     let out = bin()
         .args([
             "update",
