@@ -91,6 +91,7 @@ A production-grade workspace integrating researching and learning skills organiz
     <li><a href="#main-agents">Main Agents</a></li>
     <li><a href="#install--update--uninstall">Install / Update / Uninstall</a></li>
     <li><a href="#configuration">Configuration</a></li>
+    <li><a href="#manual-rag-setup-no-wizard">Manual RAG setup (no-wizard)</a></li>
     <li><a href="#workflow">Workflow</a></li>
     <li><a href="#commands">Commands</a></li>
     <li><a href="#mcp">MCP</a></li>
@@ -246,12 +247,12 @@ cargo install --path crates/tepochcalli --locked
 | `--vault <dir>` | Vault directory (default: current directory) |
 | `--payload <dir>` | Local payload tree (dev/tests) |
 | `--payload-url <url>` + `--payload-sha256 <hex>` | Compatibility override for older releases: fetch a payload tarball at this URL and check its SHA-256; by default the payload ships **inside the uvx wheel** |
-| `--non-interactive` | Never prompt; a missing answer is a typed error |
-| `--skip-model` | Preselect "configure later" (degraded, no index) |
-| `--resume` | Skip phases already done |
+| `--non-interactive` | Never prompt; a missing answer is a typed error. The V-19 dependency gate is auto-accepted with a WARN (Enmienda 2026-12-07, Accepted 2026-12-07) |
+| `--skip-model` | Preselect "configure later" (degraded, model download stage skipped); it does **not** skip the V-19 gate — the MCP needs the venv for `rag_status` (Enmienda 2026-12-07, Accepted 2026-12-07) |
+| `--resume` | Skip stages already done (I1–I5 / U1–U5; Enmienda 2026-12-07, Accepted 2026-12-07) |
 | `--offline` | No network: local payload + cached model only |
 | `--confirm` | Mandatory for destructive operations (`config embedder`, `reindex`, `remove`) |
-| `--keep-previous` | Retain the previous model cache after a swap |
+| `--keep-previous` | **Obsolete (Enmienda 2026-12-07, Accepted 2026-12-07 — ADR-023):** models now accumulate under `MODEL_DIR`; the previous snapshot is always retained, deletion happens only via "Delete model" or Remove |
 | `--help` / `--version` | Usage / version |
 
 Docs: [spec-installer-wizard](specs/spec-installer-wizard.md)
@@ -337,19 +338,95 @@ Exact snippet from the payload (`opencode.json`):
 tepochcalli config embedder     # menu of 5 outputs; atomic swap with re-index
 ```
 
-> ⚠️ **Reinstalling does not erase your configuration**: The wizard's F8 phase **preserves** `environment` keys it does not manage and only imposes `TEPOCHCALLI_ROOT`, so your `INDEXER_DIR` and `TEPOCHCALLI_TOP_K` edits survive reinstalling.
+> ⚠️ **Reinstalling does not erase your configuration**: The wizard's MCP-config merge (historically the "F8 phase", today part of **Stage 1 · Copy workspace** — stage nomenclature per Enmienda 2026-12-07, [ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)) **preserves** `environment` keys it does not manage and only imposes the managed ones (`TEPOCHCALLI_ROOT`, `MODEL_DIR`), so your `INDEXER_DIR` and `TEPOCHCALLI_TOP_K` edits survive reinstalling.
 
 For `device` or `chunking`, edit `.tepochcalli/tepochcalli.toml` directly ([ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md), Accepted 2026-12-01) (chunking forces re-index; device does not).
 
 | Key | Section | How it is changed |
 | --- | --- | --- |
 | `provider`, `model`, `revision`, `api_key_env` / `api_key` | `[embedding]` | `tepochcalli config embedder` (never by hand) |
-| `device` | `[embedding]` | edit the TOML |
+| `device` | `[embedding]` | edit the TOML — one of `"cpu"` \| `"cuda"` \| `"cuda:N"` \| `"mps"` |
 | `max_chunk_size`, `overlap` | `[chunking]` | edit the TOML — **forces re-index** (changes chunking) |
 
 > `provider`/`model`/`revision`/`device` are written **atomically** by `tepochcalli config embedder`, and the server **re-reads the TOML on every call** (no caching), invalidating the backend when config changes. A copy in `environment` would be read **once at startup** and **shadow the swap**: a new-model index with old-model queries ⇒ `E_MODEL_INVALID` (or different dimensions if the provider changes).
 
 The `[search]` section of the TOML is **retired**: an old TOML that still has it only gets the unknown-section warning and the value is ignored — `top_k` is declared in `environment`.
+
+<p align="right">(<a href="#tepochcalli-obsidian-workspace">back to top</a>)</p>
+
+---
+
+## Manual RAG setup (no-wizard)
+
+The wizard automates everything below; run this by hand only when you want a reproducible,
+scripted install or are debugging one. Model location is the `MODEL_DIR` key of the MCP
+`environment` in `opencode.json` (default `.tepochcalli/models`; Enmienda 2026-12-07,
+[ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)): snapshots accumulate as
+`<MODEL_DIR>/<slug>@<sha>/` and nothing is auto-deleted. Which models are compatible is in
+§Recommended models; the wizard-managed path stays in §Configuration.
+
+```bash
+# You need `uv` on PATH (the only host prerequisite) and the vault materialized
+# (opencode.json + .tepochcalli/ present). Everything below runs FROM THE VAULT ROOT.
+cd /path/to/your-vault
+
+# 1) Where do models live? opencode.json → mcp.servers["tepochcalli-rag"]
+#    → environment.MODEL_DIR  (default: ".tepochcalli/models")
+export MODEL_DIR=".tepochcalli/models"
+export REPO_ID="BAAI/bge-m3"                     # your HuggingFace model id
+export SLUG="$(printf '%s' "$REPO_ID" | sed 's|/|__|g')"
+
+# 2) Pin the exact commit — there is no default model and no branch/tag revisions.
+export SHA="$(uvx --from "huggingface_hub==1.33.0" hf models info "$REPO_ID" \
+              --format json | jq -r .sha)"
+
+# 3) Inspect the download before fetching (needs network; prints files + total size).
+uvx --from "huggingface_hub==1.33.0" hf download "$REPO_ID" --revision "$SHA" \
+  --exclude "onnx/*" --exclude "openvino/*" --exclude "openvino_model.*" \
+  --exclude "*.h5" --exclude "*.onnx" --exclude "*.msgpack" --dry-run
+
+# 4) Download straight into <MODEL_DIR>/<slug>@<sha>/ — the layout Tepochcalli loads.
+#    With --local-dir nothing touches the global HF cache; a small .cache/huggingface/
+#    bookkeeping folder stays INSIDE the snapshot dir (keep it: enables offline re-use).
+uvx --from "huggingface_hub==1.33.0" hf download "$REPO_ID" --revision "$SHA" \
+  --exclude "onnx/*" --exclude "openvino/*" --exclude "openvino_model.*" \
+  --exclude "*.h5" --exclude "*.onnx" --exclude "*.msgpack" \
+  --local-dir "$MODEL_DIR/$SLUG@$SHA"
+
+# 5) Declare the model (the file may hold an api_key → mode 600):
+install -m 600 .tepochcalli/tepochcalli.toml.example .tepochcalli/tepochcalli.toml
+# then edit [embedding]:
+#   provider = "local"
+#   model    = "BAAI/bge-m3"          # == $REPO_ID
+#   revision = "<40-hex sha>"         # == $SHA, never a branch/tag
+#   device   = "cpu"                  # or "cuda", "cuda:0", "mps"
+
+# 6) Build the environment by hand (what the wizard's dependency stage does):
+uv python install 3.12
+(cd .tepochcalli && UV_PROJECT_ENVIRONMENT=venv uv venv venv && UV_PROJECT_ENVIRONMENT=venv uv sync --frozen)
+
+# 7) Verify without OpenCode (first put one note in 00-resources/):
+.tepochcalli/venv/bin/python -m tepochcalli_flow refresh
+TEPOCHCALLI_VAULT_ROOT="$PWD" .tepochcalli/venv/bin/python -m tepochcalli_flow.verify . --query "your question"
+du -sh "$MODEL_DIR/$SLUG@$SHA"
+# Then restart OpenCode: ask the agent for rag_status() and a search(query=...).
+```
+
+### Recommendations
+
+- **Pick embedding-tagged models** (`embeddings`, `text-embeddings`,
+  `text-embeddings-inference` / pipeline `sentence-similarity` or `feature-extraction`) and
+  single-vector sentence-transformers: the `test-embed` gate, not the tag list, is what decides.
+- **Match weight to RAM:** 8 GB is the host floor for venv + engine; a ~2.3 GB / 1024-dim model
+  like `BAAI/bge-m3` wants headroom, ideally a GPU.
+- **No model means degraded:** with no `[embedding]` configured, `rag_status()` reports
+  `provider: none` and `search` returns `E_NO_EMBEDDER` — by design, not an error state.
+- **Changing `model` forces a full re-index:** call `index_refresh()` afterwards; until then the
+  cross-model guard `E_MODEL_MISMATCH` blocks queries. Snapshots accumulate — there is no
+  auto-GC; deleting old ones is yours (wizard `Delete model` / `Remove`, or `rm` by hand).
+- **GPU only when detected:** set `device = "cuda"` / `"cuda:N"` with a real CUDA device
+  ([ADR-015](docs/adr/adr-015-dispositivo-inferencia-wizard.md)); `"mps"` where the TOML supports
+  it; otherwise keep `"cpu"`.
 
 <p align="right">(<a href="#tepochcalli-obsidian-workspace">back to top</a>)</p>
 
