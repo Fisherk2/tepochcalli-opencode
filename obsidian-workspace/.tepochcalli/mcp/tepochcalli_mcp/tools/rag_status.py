@@ -32,9 +32,14 @@ descripción de la tool (lo que el agente lee):**
   existe y no se pudo leer/parsear o si hay problemas de entorno. **No es un
   chequeo de existencia** — el loader nunca falla, el campo mide PARSEO +
   coherencia de la config, y `load_config` no da señal: la checa el
-  composition root (`_config_valid` + `_config_problems_seam`).
+  composition root (`_config_valid` + `_config_problems_seam`). Excepción:
+  `MODEL_DIR` que escapa del vault ⇒ `ModelDirError` (B′, ADR-023 §4.3).
+* **`config.model_dir`** — destino canónico de modelos resuelto (ADR-023 §4.3)
+  en forma relativa corta (decisión del dueño): `.tepochcalli/models` por
+  omisión; absoluta solo si cuelga fuera del runtime.
 * **`config.problems`** — mensajes cortos de `diagnostics.config_problems`
-  (raíz contractual, cada raíz de `INDEXER_DIR`, `TEPOCHCALLI_TOP_K`), tope 3.
+  (raíz contractual, `MODEL_DIR`, cada raíz de `INDEXER_DIR`,
+  `TEPOCHCALLI_TOP_K`), tope 3.
   Hace visible en la PRIMERA llamada lo que antes solo estallaba al indexar.
 * **`config.unknown_env`** — nombres que parecen nuestros y no lo son
   (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…): una clave mal escrita no se ignora en
@@ -66,6 +71,7 @@ from tepochcalli_flow import citation
 from tepochcalli_flow.config import CONFIG_RELPATH, Config
 
 from tepochcalli_mcp import embedder, errors
+from tepochcalli_mcp.diagnostics import display_model_dir
 
 
 class IndexMeta(TypedDict):
@@ -110,11 +116,18 @@ async def rag_status(
 
     Los seams se invocan DENTRO del handler, bajo `@errors.internal_guard`
     (G1): cualquier fallo de arranque/lectura ⇒ `INTERNAL` canónico, nunca
-    texto libre al cliente. Ver decisiones de contrato en el docstring del
+    texto libre al cliente. Excepción: `ValueError` del seam de config
+    (`MODEL_DIR` B′) ⇒ `VALIDATION_ERROR` (patrón de `search`), no `INTERNAL`.
+    Ver decisiones de contrato en el docstring del
     módulo; las de `mode`/`last_refresh`/`config.valid` se repiten en la
     descripción de la tool porque el agente las interpreta.
     """
-    config = config_factory()
+    # S1 (B′): `MODEL_DIR` que escapa ⇒ `ModelDirError` (`ValueError`) del
+    # seam — validación de usuario, nunca fallo interno.
+    try:
+        config = config_factory()
+    except ValueError as exc:
+        return errors.validation_error(str(exc))
     mode = embedder.mode(config)
     model = None if mode == "none" else citation.model_id(config)
     meta = await index_meta()
@@ -153,8 +166,12 @@ async def rag_status(
         },
         # `CONFIG_RELPATH.as_posix()`: relativo POR CONSTRUCCIÓN y siempre con
         # `/` — jamás filtra el home ni cambia de forma con el SO (spec literal).
+        # `model_dir` es el destino CANÓNICO resuelto (ADR-023 §4.3) en forma
+        # relativa corta (decisión del dueño): `.tepochcalli/models` por
+        # omisión; absoluta solo si cuelga fuera del runtime.
         "config": {
             "path": CONFIG_RELPATH.as_posix(),
+            "model_dir": display_model_dir(config.models_dir),
             "valid": config_valid() and not config_problems,
             "problems": list(config_problems),
             "unknown_env": list(config_unknown),

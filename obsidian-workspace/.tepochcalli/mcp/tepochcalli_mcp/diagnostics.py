@@ -3,8 +3,8 @@
 Hoy una clave mal escrita en `opencode.json` → `environment` se ignoraba en
 silencio y un `INDEXER_DIR` inexistente solo estallaba al indexar; `rag_status`
 publicaba `config.valid: true`. Este módulo hace visible el error SIN indexar:
-`config_problems` revisa el entorno de la config (raíz contractual, cada raíz de
-`Config.indexer_roots`, `TEPOCHCALLI_TOP_K`) y `unknown_env` caza nombres que
+`config_problems` revisa el entorno de la config (raíz contractual, `MODEL_DIR`,
+cada raíz de `Config.indexer_roots`, `TEPOCHCALLI_TOP_K`) y `unknown_env` caza nombres que
 PARECEN nuestros y no lo son (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…).
 
 Los mensajes son cortos (≤80 chars) y planos: el bloque `config` de
@@ -24,7 +24,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
-from tepochcalli_flow.config import TOP_K_ENV, Config
+from tepochcalli_flow.config import (
+    MODEL_DIR_ENV,
+    TOP_K_ENV,
+    Config,
+    ModelDirError,
+    resolve_models_dir,
+)
 
 from tepochcalli_mcp import budget, paths
 
@@ -40,6 +46,7 @@ KNOWN_ENV: Final = frozenset(
         "TEPOCHCALLI_VAULT_ROOT",  # nombre del flow (traducido por `_vault_root`)
         "INDEXER_DIR",
         TOP_K_ENV,
+        MODEL_DIR_ENV,  # destino canónico de modelos (ADR-023 §4.3)
         "TEPOCHCALLI_EMBED_API_KEY",  # default de `EmbeddingConfig.api_key_env`
     }
 )
@@ -49,14 +56,16 @@ KNOWN_ENV: Final = frozenset(
 def config_problems(config: Config, vault_root: Path) -> tuple[str, ...]:
     """Problemas de configuración visibles en `rag_status.config.problems`.
 
-    Orden: raíz contractual, cada raíz de `INDEXER_DIR`, default de `top_k`.
-    `TEPOCHCALLI_ROOT` solo se juzga si está presente (sin él el vault es el
-    cwd del harness); una raíz que es un FICHERO es válida (D46). Tope 3.
+    Orden: raíz contractual, `MODEL_DIR`, cada raíz de `INDEXER_DIR`, default
+    de `top_k`. `TEPOCHCALLI_ROOT` solo se juzga si está presente (sin él el
+    vault es el cwd del harness); una raíz que es un FICHERO es válida (D46).
+    Tope 3.
     """
     problems: list[str] = []
     contract_root = os.environ.get(_CONTRACT_ROOT_ENV)
     if contract_root is not None and not Path(contract_root).is_dir():
         problems.append(f"TEPOCHCALLI_ROOT: {contract_root!r} no existe o no es un directorio")
+    problems.extend(model_dir_problems(vault_root))
     for root in config.indexer_roots:
         try:
             paths.validate_input_path(root, vault_root)
@@ -74,6 +83,45 @@ def config_problems(config: Config, vault_root: Path) -> tuple[str, ...]:
                 f"[{budget.TOP_K_MIN},{budget.TOP_K_MAX}] (se usa 5)"
             )
     return _capped(problems)
+
+
+def model_dir_problems(vault_root: Path) -> tuple[str, ...]:
+    """Problemas de `MODEL_DIR` visibles en `rag_status.config.problems` (S1.3).
+
+    Sin la variable ⇒ `()` (el default canónico siempre vale). `..`/ruta
+    inválida/symlink que escapa ⇒ entrada con semántica `VALIDATION_ERROR`
+    (el borde lo rechaza antes del primer escrito); dentro del vault pero
+    fuera de `.tepochcalli/` ⇒ warning en `problems`, la operación continúa.
+    """
+    raw = os.environ.get(MODEL_DIR_ENV)
+    if raw is None or not raw.strip():
+        return ()
+    try:
+        resolved = resolve_models_dir(vault_root)
+    except ModelDirError:
+        return (f"MODEL_DIR: fuera del vault: {raw.strip()!r} (VALIDATION_ERROR)",)
+    if not resolved.is_relative_to(vault_root.resolve() / ".tepochcalli"):
+        return (f"MODEL_DIR: {raw.strip()!r} fuera de .tepochcalli/ (se usa igual)",)
+    return ()
+
+
+def display_model_dir(models_dir: Path) -> str:
+    """Forma corta vault-relativa de `models_dir` para `rag_status.config` (S1).
+
+    Decisión del dueño: publicar relativo corto, no el absoluto. Si la ruta
+    cuelga del runtime (contiene `.tepochcalli/`) se publica desde esa
+    ancla — default canónico ⇒ `.tepochcalli/models` —; si no, absoluta.
+    La ancla es la ÚLTIMA ocurrencia: el runtime del vault es el
+    `.tepochcalli` más profundo de la ruta, nunca uno heredado de arriba.
+    El escape fuera del vault nunca llega aquí con un `Config` real
+    (`load_config` lanza `ModelDirError` antes); un `Config` construido a
+    mano fuera del vault se publica absoluto, igual que entró.
+    """
+    parts = models_dir.parts
+    if ".tepochcalli" in parts:
+        anchor = max(index for index, part in enumerate(parts) if part == ".tepochcalli")
+        return Path(*parts[anchor:]).as_posix()
+    return models_dir.as_posix()
 
 
 def unknown_env(environ: Mapping[str, str]) -> tuple[str, ...]:

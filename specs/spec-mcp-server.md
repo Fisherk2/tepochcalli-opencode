@@ -242,6 +242,7 @@ Diseño determinista en el server (no depende del modelo):
 * Techo duro: si la suma estimada (peso por carácter: CJK/emoji ⇒ 1 token/car, ES/EN ⇒ 4 chars/token — revisión Phase 2, 2026-10-27) excede 1600, se descartan resultados de menor `score` y se marca `truncated: true` — deja ≥400 tokens de margen para la pregunta del usuario y la respuesta generada dentro de los 2000 totales (criterio 4 REAL también en chino/japonés).
 * Fixtures de test assertan la cota con queries adversas (unicode, listas, PDFs con tablas).
 * `rag_status`: su shape fijo de cuatro bloques (`embedder/index/config/health`) lo mantiene **<200 tokens** por construcción — el coste de llamarlo ante cualquier `E_*` es despreciable (D7.3/ADR-007). Las dos listas nuevas (`last_refresh_roots`, `available_roots`) son nombres de directorios de primer nivel: no rompen el presupuesto.
+  > Enmienda 2026-12-08 (Accepted, [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md)): el techo pasa a **<220 tokens** (`RAG_STATUS_TOKEN_CEILING` en `budget.py`) porque `config.model_dir` (forma relativa corta, §Enmienda 2026-12-08 al final) añade ~9 tokens y el estado diagnóstico mide 205. Ver `## Enmienda 2026-12-08` al final de esta spec.
 * Conversor: ~200 tokens típicos (resumen de 5 claves, `preview` ≤500) y techo 1600 con el **mismo estimador** de `budget.py`. El coste es constante respecto al tamaño del documento porque el cuerpo no cruza el wire (D36).
 
 ### Carga de configuración
@@ -403,3 +404,22 @@ dialecto `E_*`, el presupuesto de tokens y la frontera B′ quedan intactos**: c
   `true` con aviso corto en `problems`.
 * Dos modelos con las mismas dims y distinto SHA ⇒ `E_MODEL_MISMATCH` (hoy pasa por nombre);
   `rag_status()` sin clave `model_dir` en `embedder` y <200 tokens.
+
+## Enmienda 2026-12-08 — techo `rag_status` 220 y `config.model_dir` (Accepted 2026-12-08)
+
+Decisión: [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md) (Accepted 2026-12-08).
+Reemplaza, sin re-escribir el texto Accepted anterior:
+
+* La Enmienda 2026-12-07 decía «NO se añade campo `embedder.model_dir`» y pineaba <200
+  tokens. S1 publica el destino canónico como **`config.model_dir`** (no en `embedder`):
+  forma relativa corta (`.tepochcalli/models` por omisión; absoluta solo fuera del
+  runtime), resuelta desde la env `MODEL_DIR` o su default y validada en la frontera B′.
+* El techo de `rag_status` pasa de **<200 a <220 tokens** (`RAG_STATUS_TOKEN_CEILING` en
+  `tepochcalli_mcp/budget.py`): el campo añade ~9 tokens y el estado diagnóstico
+  (3 `problems` + 3 `unknown_env`) mide **205** — el `<200` estricto ya no cabe ni con
+  `null` (medido por estado: sano 157 · `none` 167 · mismatch 157 · 3 raíces 174 ·
+  diagnóstico 205). D7.3 intacta (barata por diseño, margen 15); `search` 1600,
+  criterio 4 ≤2000 y conversor intactos.
+* Gates actualizados: `test_payload_stays_under_220_tokens_in_every_state` (unit),
+  `_assert_tokens_under_ceiling` (integration) y los 2 asserts del wire
+  (`test_mcp_contract`).

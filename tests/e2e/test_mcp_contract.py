@@ -5,7 +5,7 @@ Fuentes de verdad (el test se escribe contra LA SPEC, no contra la implementaci�
 * specs/spec-mcp-server.md §API / Interface Design (las 4 tools y sus
   ejemplos), §Manejo de errores («isError + payload JSON canónico, nunca
   texto libre»), §Códigos de error estructurados (los 5 `E_*` con
-  `{error:{code,message,fix_hint}}`), §Presupuesto (`rag_status` <200).
+  `{error:{code,message,fix_hint}}`), §Presupuesto (`rag_status` <220 desde ADR-025).
 * tasks/plan.md §5 «Contrato de datos» (claves y orden EXACTOS) +
   «Taxonomía de errores» + §6 T8 AC (incluido CP-D).
 * tasks/todo.md → T8 AC + deuda D6-5 + decisiones ya tomadas (F-T7-1).
@@ -219,7 +219,7 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
                 scores.append(item["score"])
             assert scores == sorted(scores, reverse=True), "score descendente garantizado"
 
-            # --- rag_status: 4 bloques, orden interno, salud sana y <200 tokens ---
+            # --- rag_status: 4 bloques, orden interno, salud sana y techo ADR-025 ---
             result = await session.call_tool("rag_status", {})
             status = wire_payload(result)
             assert not result.is_error, status
@@ -239,7 +239,10 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
             # normalización cosmética; la divergencia queda documentada AQUÍ).
             parsed = datetime.fromisoformat(last_refresh)
             assert parsed.utcoffset() == timedelta(0), "offset UTC en el ISO-8601 del índice"
-            assert budget.estimate_tokens(json.dumps(status, ensure_ascii=False)) < 200
+            assert (
+                budget.estimate_tokens(json.dumps(status, ensure_ascii=False))
+                < budget.RAG_STATUS_TOKEN_CEILING
+            )
 
             # --- add_source al FINAL del viaje: muta el vault y nada depende de su estado ---
             result = await session.call_tool("add_source", {"uri": staging_uri})
@@ -352,7 +355,7 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
 
     status_result, status, search_result, search, refresh_result, refresh = asyncio.run(journey())
 
-    # rag_status: 4 bloques exactos, degraded con su guía y <200 tokens (D7.3).
+    # rag_status: 4 bloques exactos, degraded con su guía y techo ADR-025 (D7.3).
     assert not status_result.is_error
     assert list(status) == RAG_STATUS_BLOCKS
     for block, keys in RAG_STATUS_INNER_KEYS.items():
@@ -380,7 +383,10 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
         # ESTE texto (anclado en la spec, no en `errors.FIX_NO_EMBEDDER`).
         "fix_hint": "Ejecuta `tepochcalli config embedder` y luego `index_refresh()`",
     }
-    assert budget.estimate_tokens(json.dumps(status, ensure_ascii=False)) < 200
+    assert (
+        budget.estimate_tokens(json.dumps(status, ensure_ascii=False))
+        < budget.RAG_STATUS_TOKEN_CEILING
+    )
 
     # search: E_NO_EMBEDDER en el wire — precede a INDEX_EMPTY (vault sin db).
     assert search_result.is_error

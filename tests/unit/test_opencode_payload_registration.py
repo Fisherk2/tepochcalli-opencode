@@ -101,12 +101,13 @@ def test_merge_on_synthetic_input_leaves_the_rest_untouched() -> None:
 
 
 def test_payload_is_clean_and_contractual() -> None:
-    """El payload real cumple el contrato: global 323, instructions resolubles."""
+    """El payload real cumple el contrato: global 324, instructions resolubles."""
     doc = json.loads(PAYLOAD_JSON.read_text(encoding="utf-8"))
 
-    # ADR-021 / C7 + órdenes del dueño 2026-12-03: +3 `read`, +5 `shell` y +2 `edit`.
-    assert len(doc["permissions"]) == 323, (
-        "el bloque global de 323 reglas es la política de secretos y de escritura"
+    # ADR-021 / C7 + órdenes del dueño 2026-12-03: +3 `read`, +5 `shell` y +2 `edit`;
+    # S1.8 (P5/ADR-024): +1 `edit` deny sobre el staging.
+    assert len(doc["permissions"]) == 324, (
+        "el bloque global de 324 reglas es la política de secretos y de escritura"
     )
     assert doc["default_agent"] == "itzamna"
     assert tuple(doc["instructions"]) == INSTRUCTIONS
@@ -130,6 +131,7 @@ def test_payload_is_clean_and_contractual() -> None:
             # Payload v1 usa el scaffold en minúsculas; la spec-vault-structure
             # (§Nota de convención) tiene abierta la acción de alinearlo.
             "INDEXER_DIR": "00-resources",
+            "MODEL_DIR": ".tepochcalli/models",
             "TEPOCHCALLI_ROOT": ".",
             "TEPOCHCALLI_TOP_K": "5",
         },

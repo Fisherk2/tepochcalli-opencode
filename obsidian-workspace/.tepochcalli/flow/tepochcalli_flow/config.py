@@ -76,6 +76,52 @@ TOP_K_ENV: Final = "TEPOCHCALLI_TOP_K"
 La consume `tepochcalli_mcp.budget` en import (aquí no: el toml no la declara).
 """
 
+MODEL_DIR_ENV: Final = "MODEL_DIR"
+"""Destino de modelos declarado en `opencode.json` (`mcp.servers.*.environment`).
+
+Canónico (ADR-023 §4.3): lo leen el wizard, el MCP y este loader. Relativa al
+vault o absoluta DENTRO del vault; `..`/escape por symlink ⇒ `ModelDirError`
+(frontera B′) ANTES del primer escrito. Sin la variable ⇒ default
+`vault_root / MODELS_RELPATH` + línea DEBUG, cero fallo.
+"""
+
+
+class ModelDirError(ValueError):
+    """`MODEL_DIR` que escapa del vault — frontera B′ (ADR-023 §4.3).
+
+    `ValueError`: los handlers MCP ya mapean `ValueError` a `VALIDATION_ERROR`
+    (guarda G1), así que el borde responde el código canónico sin tocar el
+    mapeo de errores.
+    """
+
+
+def resolve_models_dir(vault_root: Path) -> Path:
+    """Resuelve el destino de modelos desde `MODEL_DIR` o el default canónico.
+
+    Sin la variable ⇒ `vault_root / MODELS_RELPATH` + DEBUG, sin fallo. Con
+    valor: `..`, ruta inválida o escape por symlink ⇒ `ModelDirError` antes
+    de crear nada; dentro del vault pero fuera de `.tepochcalli/` ⇒ warning
+    en log y se usa igual (acumulación sin sorpresas, ADR-023 §4.5).
+    """
+    raw = (os.environ.get(MODEL_DIR_ENV) or "").strip()
+    if not raw:
+        default = vault_root / MODELS_RELPATH
+        logger.debug("MODEL_DIR ausente: default %s", default)
+        return default
+    candidate = Path(raw)
+    if ".." in candidate.parts:
+        raise ModelDirError(f"MODEL_DIR con segmentos '..' (escape del vault): {raw!r}")
+    root = vault_root.resolve()
+    try:
+        resolved = (candidate if candidate.is_absolute() else root / candidate).resolve()
+    except (ValueError, RuntimeError) as exc:  # null byte / bucle de symlinks
+        raise ModelDirError(f"MODEL_DIR inválido: {raw!r} ({exc})") from None
+    if not resolved.is_relative_to(root):
+        raise ModelDirError(f"MODEL_DIR fuera del vault (B′): {raw!r} no resuelve dentro de {root}")
+    if not resolved.is_relative_to(root / ".tepochcalli"):
+        logger.warning("MODEL_DIR %r fuera de .tepochcalli/ (se usa igual)", raw)
+    return resolved
+
 
 def is_sha40(revision: str) -> bool:
     """ADR-020 §4.5: `revision` es commit SHA de 40 hex, nunca branch ni tag.
@@ -217,12 +263,15 @@ def load_config(vault_root: Path) -> Config:
     Migración: `[search]` ya no es una sección del contrato (`top_k` se declara
     en `opencode.json` vía `TEPOCHCALLI_TOP_K`); un toml viejo que la traiga
     solo recibe el warning de sección desconocida — el loader sigue sin lanzar.
+
+    La excepción es `MODEL_DIR`: un valor que escapa del vault (`..`/symlink)
+    ⇒ `ModelDirError` (frontera B′, ADR-023 §4.3) ANTES de cualquier escrito.
     """
     config_path = vault_root / CONFIG_RELPATH
     raw = _read_toml(config_path)
     _warn_unknown_sections(raw, config_path)
     resolved = Config(
-        models_dir=vault_root / MODELS_RELPATH,
+        models_dir=resolve_models_dir(vault_root),
         embedding=_resolve_embedding(_section(raw, "embedding", config_path), config_path),
         chunking=_merge_section(
             "chunking", ChunkingConfig(), _section(raw, "chunking", config_path), config_path

@@ -1,10 +1,12 @@
-"""T4: handler `rag_status` — 4 bloques congelados, health accionable y <200 tokens (plan §6).
+"""T4: handler `rag_status` — 4 bloques congelados, health accionable y <220 tokens (plan §6).
 
 Fuentes de verdad:
 
 * tasks/plan.md §6 T4 AC + tasks/todo.md T4.
 * specs/spec-mcp-server.md §Tool `rag_status` — los DOS ejemplos JSON son la
-  referencia literal del shape; §Presupuesto de tokens (<200 por construcción).
+  referencia literal del shape; §Presupuesto de tokens (<220 por construcción
+  desde [ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md),
+  Accepted 2026-12-08: `config.model_dir` añade ~9 tokens).
 * ADR-007/D7.3 — `reason` exclusivamente de la taxonomía `E_*`; ante cualquier
   `E_*` el agente llama esta tool y reporta el `fix_hint` exacto.
 
@@ -123,7 +125,7 @@ def test_four_blocks_with_exact_key_order_inside_each_block() -> None:
         "last_refresh_roots",
         "available_roots",
     ]
-    assert list(payload["config"]) == ["path", "valid", "problems", "unknown_env"]
+    assert list(payload["config"]) == ["path", "model_dir", "valid", "problems", "unknown_env"]
     assert list(payload["health"]) == ["state", "reason", "fix_hint"]
 
 
@@ -172,6 +174,7 @@ def test_config_path_is_the_relative_toml_literal() -> None:
     config_block = payload["config"]
     assert config_block == {
         "path": ".tepochcalli/tepochcalli.toml",
+        "model_dir": ".tepochcalli/models",
         "valid": True,
         "problems": [],
         "unknown_env": [],
@@ -305,11 +308,16 @@ def test_trust_remote_code_is_additive_and_read_from_config() -> None:
     assert list(embedder_block) == ["mode", "model", "dims", "provider", "trust_remote_code"]  # type: ignore[arg-type]
 
 
-# --- presupuesto: <200 tokens (D7.3: barata por diseño) ---------------------------------
+# --- presupuesto: <220 tokens (D7.3: barata por diseño; ADR-025) -----------------------
 
 
-def test_payload_stays_under_200_tokens_in_every_state() -> None:
-    """Los 3 estados por debajo del techo de §Presupuesto de tokens."""
+def test_payload_stays_under_220_tokens_in_every_state() -> None:
+    """Los 5 estados por debajo del techo de §Presupuesto (alias anterior: `..._200_...`).
+
+    [ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md) (Accepted
+    2026-12-08): `config.model_dir` añade ~9 tokens y el estado diagnóstico
+    mide 205 — el `<200` estricto ya no cabe ni con `null`.
+    """
     for payload in (
         _call(),
         _call(config=_config(provider="none")),
@@ -332,7 +340,7 @@ def test_payload_stays_under_200_tokens_in_every_state() -> None:
         ),
     ):
         cost = budget.estimate_tokens(json.dumps(payload, ensure_ascii=False))
-        assert cost < 200, cost
+        assert cost < budget.RAG_STATUS_TOKEN_CEILING, cost
 
 
 # --- la guarda compartida (G1) cubre también este handler --------------------------------

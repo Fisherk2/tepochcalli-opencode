@@ -114,6 +114,7 @@
         "environment": {
           "TEPOCHCALLI_ROOT": ".",
           "INDEXER_DIR": "00-resources",
+          "MODEL_DIR": ".tepochcalli/models",
           "TEPOCHCALLI_TOP_K": "5"
         },
         "disabled": false
@@ -185,6 +186,11 @@
   {
     "action": "edit",
     "resource": "*.tepochcalli-backup-*",
+    "effect": "deny"
+  },
+  {
+    "action": "edit",
+    "resource": "*.tepochcalli-staging*",
     "effect": "deny"
   },
   {

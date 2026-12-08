@@ -51,6 +51,7 @@ SECRET_PATHS = (
 CONFIG_READ_PATH = ".tepochcalli/tepochcalli.toml"
 CONFIG_EXAMPLE_READ_PATH = ".tepochcalli/tepochcalli.toml.example"
 BACKUP_READ_PATH = ".tepochcalli-backup-20261201-101500/tepochcalli.toml"
+STAGING_EDIT_PATH = ".tepochcalli-staging-20261201-101500/opencode.json"
 
 # Tabla explícita: (agente, acción, recurso, efecto esperado). 9+6+6+15+6 = 42.
 PROBES: tuple[tuple[str, str, str, str], ...] = (
@@ -120,7 +121,7 @@ def _agent_path(name: str) -> Path:
 
 @lru_cache(maxsize=1)
 def _global_rules() -> tuple[dict[str, str], ...]:
-    """Array `permissions` global de `opencode.json` (323 reglas)."""
+    """Array `permissions` global de `opencode.json` (324 reglas)."""
     doc = json.loads(GLOBAL_JSON.read_text(encoding="utf-8"))
     assert isinstance(doc, dict), "opencode.json no es un objeto"
     rules = doc["permissions"]
@@ -171,8 +172,8 @@ def _candidate(rule: dict[str, str]) -> str:
 
 
 def test_global_block_holds_the_secret_policy() -> None:
-    """323 globales (3 `read` + 5 `shell` + 2 `edit` del runtime) y 0 `read` inline."""
-    assert len(_global_rules()) == 323
+    """324 globales (3 `read` + 5 `shell` + 3 `edit` del runtime) y 0 `read` inline."""
+    assert len(_global_rules()) == 324
     for agent in PRIMARY_AGENTS:
         assert not [rule for rule in _inline_rules(agent) if rule["action"] == "read"], (
             f"{agent}: el bloque inline ya no declara `read`; la política vive en el global"
@@ -243,16 +244,18 @@ def test_tepochcalli_runtime_edit_policy_is_pinned(agent: str) -> None:
     Los dos agentes cuyo inline no reescribe el deny global quedan protegidos.
     Los tres de `INLINE_EDIT_OVERRIDES` ganan por orden de reglas; si alguien
     añade el deny inline, este test falla y hay que actualizarlo a propósito.
+    El staging (P5/ADR-024) lleva su propio deny: misma expectativa que el backup.
     """
     rules = _effective_rules(agent)
     expected = INLINE_EDIT_OVERRIDES.get(agent, "deny")
     assert _decide(rules, "edit", CONFIG_READ_PATH) == expected
     assert _decide(rules, "edit", BACKUP_READ_PATH) == expected
+    assert _decide(rules, "edit", STAGING_EDIT_PATH) == expected
 
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
 def test_env_example_remains_readable(agent: str) -> None:
-    """La excepción `.env.example allow` (opencode.json:1522) sigue siendo la última."""
+    """La excepción `.env.example allow` sigue siendo la última."""
     assert _decide(_effective_rules(agent), "read", ".env.example") == "allow"
 
 
