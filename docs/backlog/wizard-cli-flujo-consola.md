@@ -1,8 +1,8 @@
 # Wizard CLI — flujo consola (2026-12-01)
 
-> Índice y fuentes: [docs/BACKLOG.md](../BACKLOG.md). Historias derivadas del pegado del dueño
-> del 2026-12-01 (pantallas **V-01…V-18** + bloque `**Workflow**`), reproducido íntegro en
-> [wizard-cli-instantanea-dueno-2026-12-01.md](wizard-cli-instantanea-dueno-2026-12-01.md).
+> Índice y fuentes: [docs/BACKLOG.md](../BACKLOG.md) · norma visual:
+> [wizard-cli-vistas.md](wizard-cli-vistas.md). Historias derivadas del pegado del dueño
+> del 2026-12-01 (pantallas **V-01…V-18** + bloque `**Workflow**`).
 > Sustituye **en la interfaz** el flujo destino TUI de
 > [wizard-flujo-destino.md](wizard-flujo-destino.md): D-011 reemplaza a D-006; las decisiones
 > no-interfaz (D-005 canal `uvx`, D-007 versión, D-008 alcance, D-009 resiliencia) sobreviven y
@@ -12,10 +12,14 @@
 > Estado de las US-V: `accepted` como requisito del dueño 2026-12-01; la implementación queda
 > gated por esos ADR; las dependencias ya están aprobadas (§Dependencias). Aclaraciones del
 > 2026-12-02 (V-05/V-18) en [ADR-019](../adr/adr-019-asistente-cli-consola.md) §Enmienda 2026-12-02.
+>
+> **Alineado a [wizard-cli-vistas.md](wizard-cli-vistas.md) (2026-12-07, norma visual por D-020):**
+> entra V-19; etapas por operación según ADR-023/ADR-024 (**Accepted 2026-12-07**); la instantánea del dueño
+> 2026-12-01 fue **ELIMINADA** por orden del dueño (Q7) — las referencias al fichero se retiran.
 
 ## Reglas transversales del flujo consola (requisito del dueño 2026-12-01)
 
-Aplican a las 18 pantallas; las secciones por pantalla no las repiten.
+Aplican a las 19 pantallas (V-01…V-19); las secciones por pantalla no las repiten.
 
 * **Interfaz:** wizard CLI de prompts inline con `dialoguer 0.12` + `indicatif` (D-011).
   Pantallas como **bloques secuenciales con limpieza entre pantallas**: cada transición V-*
@@ -31,7 +35,8 @@ Aplican a las 18 pantallas; las secciones por pantalla no las repiten.
 * **Teclado:** ↑/↓/Tab mueven el selector (`->`), Enter elige; Esc = cancelar/salir según la
   pantalla: en menús e inputs ⇒ volver al menú principal **sin cancelar la instalación** (en cajas
   de texto, 2026-12-04); en vistas de operación (V-06/V-09/V-13/V-15/V-16) ⇒ cancelar hacia el
-  rollback V-18.
+  rollback V-18. **V-19 (Accepted 2026-12-07):** Esc ⇒ cancelar hacia V-18 (no al menú), según las
+  notas de [wizard-cli-vistas.md](wizard-cli-vistas.md) y el grafo de abajo.
 * **Ctrl+C:** en un prompt abierto —incluida la confirmación V-05— ⇒ aborta con **exit 41** sin
   rollback; durante una fase que escribe o descarga ⇒ dispara el rollback V-18, que **avisa antes de
   compensar** y admite **salida forzada** por un segundo SIGINT/Esc (`EXIT=130`, puede dejar restos;
@@ -55,7 +60,9 @@ Aplican a las 18 pantallas; las secciones por pantalla no las repiten.
 * **Config y modelos:** `tepochcalli.toml` se genera en `.tepochcalli/tepochcalli.toml` — el
   directorio `config/` desaparece del layout (D-013) — con la `api_key` del proveedor **en
   claro, permisos `600`, gitignored por fichero**; el modelo descargado vive en
-  `.tepochcalli/models/` (D-012/D-013).
+  `.tepochcalli/models/` (D-012/D-013). **Alineación 2026-12-07 (D-015, ADR-023 Accepted 2026-12-07):** el
+  destino de modelos es `MODEL_DIR` de `opencode.json` (bloque
+  `mcp.servers["tepochcalli-rag"].environment`), default `.tepochcalli/models`.
 * **Embedders sin default (D-012):** no hay modelo preseleccionado; el usuario escribe el ID de
   HuggingFace o elige API. El catálogo **solo sugiere** (V-11); `presets.toml` deja de imponer
   un default.
@@ -63,8 +70,10 @@ Aplican a las 18 pantallas; las secciones por pantalla no las repiten.
   reanudación entre procesos** (R-019): si el proceso muere, un proceso nuevo reanada desde el
   principio. El total del % sale de `dry_run=True` — nunca del `size_mb` del preset (el repo
   completo de MiniLM son 4,62 GB frente a los ~470 MB del peso, R-020).
+  **(SUPERSEDED 2026-12-07:** descarga vía subprocess `uvx --from "huggingface_hub==1.33.0" hf
+  download` — ADR-023 (Accepted 2026-12-07); sin reanudación, % del `--dry-run` y R-018/R-020 intactos**)**
 
-## User stories US-V01…US-V18 (flujo consola 2026-12-01)
+## User stories US-V01…US-V19 (flujo consola 2026-12-01; US-V19 Accepted 2026-12-07)
 
 Mismo esquema de columnas que US-H5…US-H11 en el §2 de
 [historias-base.md](historias-base.md).
@@ -89,6 +98,7 @@ Mismo esquema de columnas que US-H5…US-H11 en el §2 de
 | US-V16 | usuario | vista de Remove en curso | ver la lista exacta a eliminar con progreso | mid | M | accepted |
 | US-V17 | usuario | resumen final con ficheros modificados | confirmar el resultado y salir o volver al menú sin esperar tecla | mid | S | accepted |
 | US-V18 | usuario | rollback con aviso y salida forzada | recuperar la instalación y los documentos en ≤15 s si se completa, o explicarlo; la salida forzada puede dejar restos | high | L | accepted |
+| US-V19 | usuario | puerta de dependencias antes de crear/actualizar el venv | decidir informado; «No» ⇒ V-18 conservando el modelo ya descargado (P2); sin TTY ⇒ yes implícito con WARN (P3) | high | S | **proposed 2026-12-07** |
 
 ## Criterios de aceptación por pantalla
 
@@ -148,6 +158,11 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
   `opencode.json` y `AGENTS.md` con staging atómico (ADR-022; sin journal ni backup previo).
 * Aviso visible: «Si decides cancelar con ESC, el instalador entrara en modo rollback…»;
   Esc/Ctrl+C ⇒ V-18.
+* **Etapas (Enmienda 2026-12-07, Accepted 2026-12-07 — ADR-023):** V-06 pinta
+  `U1 Backup configs → U2 Refresh managed config → U3 Copy payload → [V-19] → U4 Update venv →
+  U5 Update dependencies`; U1 crea `.tepochcalli-backup-<UTC>/` en la raíz del vault y el alcance
+  son solo los 3 gestionados (D-017). Cancelación en U4/U5 o «No» en V-19 ⇒ V-18 **conservando el
+  snapshot del modelo** (P2).
 
 ### US-V07 — Change Embedder
 
@@ -203,7 +218,8 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
   sorpresas de compatibilidad; el usuario sigue escribiendo el ID y el gate `test-embed` decide.
   `Qwen/Qwen3-Embedding-8B` — 7.567.295.488 params BF16 ⇒ ~15,1 GB en 4 shards; etiqueta
   `text-embeddings-inference`; 4096 dims ⇒ **re-index completo** al adoptarlo; **excede el
-  prerequisito F1 de RAM ≥ 8 GB** ⇒ badge ⛔/⚠️ según hardware (advertencia, nunca bloqueo —
+  prerequisito de RAM ≥ 8 GB (F1, nomenclatura histórica)** ⇒ badge ⛔/⚠️ según hardware
+  (advertencia, nunca bloqueo —
   herencia D8.1/8.3).
 * Tras aceptar, el flujo sigue por V-05 (confirmación) con estimación de requisitos por la API
   de HF (R-020); API sin respuesta ⇒ `sin dato`, sin fallar (herencia H9, solo estimación).
@@ -238,6 +254,12 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
   **nunca** con el `size_mb` del preset.
 * Cancelación (Esc/Ctrl+C) ⇒ V-18; si el proceso muere sin cancelación, la re-entrada vuelve a
   empezar la descarga desde cero (sin resume).
+* **Etapas (Enmienda 2026-12-07, Accepted 2026-12-07 — ADR-023):** V-13 pinta
+  `C1 List models (badge update/install) → C2 Download model → C3 Write config` — C2 usa el CLI
+  `hf download` al HEAD del id o al id nuevo, los modelos se **acumulan** (sin auto-GC, D-015);
+  el re-index NO es del wizard (D-019, V-17 avisa «índice obsoleto hasta `index_refresh`»). El
+  borrado pinta `D1 List models (badge delete) → D2 Delete model → D3 Clear config` en V-09.
+  Cancelación ⇒ V-18 con compensación P2 (se purgan solo los parciales de esta corrida).
 
 ### US-V14 — Install · elección de modo del embedder
 
@@ -262,6 +284,14 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
 * Materializa el payload de la rueda (default embebido, §Enmienda 2026-12-01 de
   `spec-installer-wizard`) incluido `.tepochcalli/pyproject.toml` fuente de la versión
   instalada (D-007).
+* **Etapas (Enmienda 2026-12-07, Accepted 2026-12-07 — ADR-023):** V-15 pinta
+  `I1 Copy workspace → I2 Download model → I3 Write config → [V-19] → I4 Create venv →
+  I5 Install dependencies` (labels UI en inglés; preflight/prereqs y destino = preámbulo sin
+  numerar antes de V-05; el merge de `mcp.servers` vive en I1, que define `MODEL_DIR` antes de
+  I2; el `uv` pineado es sub-paso de I4; gate `test-embed` + `index-meta.json` (con campo
+  `revision`) + verificación estructural cierran I5). Cancelación en I4/I5 o «No» en V-19 ⇒ V-18
+  **conservando el snapshot completo del modelo** (P2, excepción expresa a R-offline-3; solo se
+  purgan parciales).
 
 ### US-V16 — Remove en curso
 
@@ -271,6 +301,10 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
   `AGENTS.md`; nunca toca notas, PDFs ni `.obsidian/`.
 * Nomenclatura: menú y subcomando `🔴 Remove`; `uninstall`/`desinstall` deprecados con aviso
   (§Reglas transversales).
+* **Etapas (Enmienda 2026-12-07, Accepted 2026-12-07 — ADR-023, P6):** V-16 pinta
+  `R1 List models (badge delete) → R2 Remove harness → R3 Remove models → R4 Remove runtime`.
+  En Remove no hay restore: la promesa de V-18 se reescribe — la cancelación deja el staging y el
+  menú ofrece `Finish removal` (P6, semántica honesta de V-18).
 
 ### US-V17 — Resumen final
 
@@ -298,9 +332,26 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
 * Integridad R-offline-3: descarta el staging atómico (ADR-022), sin restos, sin tocar el contenido
   del usuario.
 
+### US-V19 — Puerta de dependencias (Accepted 2026-12-07)
+
+* Lista las dependencias de `.tepochcalli/uv.lock` escaneando las entradas `[[package]]` (sin
+  parser TOML nuevo; shortcut: tamaños por paquete omitidos — sin `HEAD` de red; se añaden cuando
+  la spec Accepted los exija).
+* «Sí» ⇒ continúa I4/I5 (Install) o U4/U5 (Update) y la vista de operación **reanuda** (V-15 o
+  V-06) en la etapa que quedó en espera.
+* «No» o Esc ⇒ V-18 con la excepción **P2**: conserva el snapshot `<slug>@<sha>` completo de esta
+  corrida y purga solo los parciales, con el literal
+  `Kept: embedding model <id>@<sha> — reused on next install`.
+* Sin TTY (`--non-interactive`) ⇒ aceptación **implícita con WARN** en el log (P3).
+* `--skip-model` **no** salta la puerta: el MCP necesita el venv para `rag_status`.
+* Fuentes: [wizard-etapas-instalacion.md](wizard-etapas-instalacion.md) §7 ·
+  [spec-installer-wizard.md](../../specs/spec-installer-wizard.md) §Enmienda 2026-12-07 ·
+  ADR-023/ADR-024 (**Accepted 2026-12-07**).
+
 ## Grafo de transiciones
 
-Bloque `**Workflow**` del pegado del dueño, reproducido literal:
+Bloque `**Workflow**` del pegado del dueño 2026-12-01, reproducido literal (**histórico** — el
+vigente es el de abajo, según vistas):
 
 ```text
 **Workflow**
@@ -312,9 +363,23 @@ Bloque `**Workflow**` del pegado del dueño, reproducido literal:
 🔴 Remove: V-05 -> V-16 -> V-17
 ```
 
+**Workflow vigente (vistas 2026-12-07)** — copiado literal de
+[wizard-cli-vistas.md](wizard-cli-vistas.md) §Appflow (añade V-19 a Install y Update):
+
+```text
+🔵 Install: V-14 -> V-11/12 -> V-05 -> V-15 -> V-19 -> V-15 -> V-17
+🟣 Change Embedder (cambiar modelo): V-07 -> V-10 -> V-11/12 -> V-05 -> V-13 -> V-17
+🟣 Change Embedder (borrar modelo): V-07 -> V-05 -> V-09 -> V-17
+🟣 Change Embedder (cambiar ejecución): V-07 -> V-08 -> V-17
+🟢 Update: V-05 -> V-06 -> V-19 -> V-06 -> V-17
+🔴 Remove: V-05 -> V-16 -> V-17
+```
+
 Vistas derivadas (las notas por pantalla del mismo pegado): V-01…V-04 son el menú según estado;
 el «No» de V-05 y los «Cancelar» de V-07…V-12 vuelven al menú; Esc/Ctrl+C en V-06/V-09/V-13/
 V-15/V-16 lleva a V-18 y V-18 termina en el menú si compensa entero —un segundo SIGINT/Esc fuerza la salida con 130—; V-17 ofrece `Salir` o `Ir al menú`.
+**V-19 (2026-12-07):** Esc/Ctrl+C o «No» ⇒ cancelar hacia V-18 (conserva el snapshot del modelo ya
+descargado, P2); «Sí» reanuda V-15 (I4) o V-06 (U4). La arista V-07 → V-09 existe vía V-05.
 
 ```mermaid
 graph TD
@@ -331,6 +396,7 @@ graph TD
     V14["V-14 Install"]
     V15["V-15 Instalando"]
     V16["V-16 Remove en curso"]
+    V19["V-19 Gestión de dependencias"]
     V17["V-17 Resumen"]
     V18["V-18 Rollback con aviso y salida forzada"]
 
@@ -366,6 +432,11 @@ graph TD
     V13 -->|"Esc o Ctrl+C"| V18
     V15 -->|"Esc o Ctrl+C"| V18
     V16 -->|"Esc o Ctrl+C"| V18
+    V15 -->|"Install · antes de I4"| V19
+    V06 -->|"Update · antes de U4"| V19
+    V19 -->|"Sí · I4-I5"| V15
+    V19 -->|"Sí · U4-U5"| V06
+    V19 -->|"No o Esc/Ctrl+C"| V18
     V18 -->|"completo"| MENU
     V17 -->|"Ir al menú"| MENU
 ```
@@ -380,6 +451,9 @@ la confirmación de borrado es la propia V-05.*
   `huggingface_hub` 1.33.0, que pasa a uso directo del wizard (hoy es transitiva en el lock);
   `dialoguer 0.12` ya está declarada en `crates/tepochcalli/Cargo.toml` (interfaz primaria con
   D-011). Ninguna sigue «sujeta a visto bueno».
+* **2026-12-07:** `tracing 0.1.44` + `tracing-subscriber 0.3.23` (+ `tracing-appender 0.2.5`)
+  autorizadas por el dueño (D-018) para el log por niveles beta/release; `huggingface_hub` 1.33.0
+  pasa a consumirse vía `uvx --from` (CLI `hf`), el extra `[cli]` **NO** existe (errata 2026-12-07).
 * **En retiro:** `ratatui 0.30`/`crossterm 0.29` quedan sin uso en la interfaz con D-011; su
   remoción real del crate es parte de ADR-019 (Accepted 2026-12-01). **Cerrado 2026-12-01:** borrado
   físico en **S7**, release target **`0.1.0-beta.7`** (`docs/BACKLOG.md` §8, fila del 2026-12-01);
@@ -402,10 +476,6 @@ la confirmación de borrado es la propia V-05.*
 
 ## Apéndice — instantánea del dueño 2026-12-01
 
-El pegado original (pantallas V-01…V-18 + bloque `**Workflow**`, 495 líneas) se conserva
-**íntegro y byte a byte** en
-[wizard-cli-instantanea-dueno-2026-12-01.md](wizard-cli-instantanea-dueno-2026-12-01.md), con el
-mismo patrón de congelación que `docs/UH.md` (→ §2 de [historias-base.md](historias-base.md)).
-Contenedor: bloque de código `text` porque el pegado trae 32 líneas con espacios finales que
-`md-lint` (MD009) señalaría; solo cambia el contenedor, no el contenido — precedente declarado
-en la nota final del §8 de [docs/BACKLOG.md](../BACKLOG.md).
+Era el pegado original del dueño (pantallas V-01…V-18 + bloque `**Workflow**`, 495 líneas),
+conservado íntegro y byte a byte en un fichero aparte. **ELIMINADA 2026-12-07** por orden del
+dueño (Q7); la norma visual es [wizard-cli-vistas.md](wizard-cli-vistas.md).
