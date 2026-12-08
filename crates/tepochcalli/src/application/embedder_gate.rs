@@ -23,6 +23,7 @@ use super::flow_contract::{
     GateOk,
 };
 use super::installer::RUNTIME_DIR;
+use super::model_download::{model_slug, purge_new_snapshots, snapshot_names};
 
 /// Guarda del borde del gate (ADR-020 §4.5): toda revisión declarada debe ser
 /// commit SHA de 40 hex. Se ejecuta ANTES de `spawn_gate` y antes incluso de
@@ -290,46 +291,20 @@ pub fn take_gate_stage() -> bool {
 }
 
 /// Nombres de los snapshots de `models/` antes del gate (R-offline-2).
-/// `.cache/` se excluye: `purge_partials` la conserva como workspace, así que
-/// compararla contra el snapshot la haría aparecer como resto (I-2).
+/// Delegación fina en `model_download`: el gate y el rollback comparten la
+/// misma foto sin duplicar el walk (S2 separa descarga de gate; el bookkeeping
+/// `.cache/` lo excluye el dueño, no este wrapper).
 pub(super) fn models_snapshot(vault: &Path) -> BTreeSet<String> {
-    std::fs::read_dir(vault.join(RUNTIME_DIR).join(MODELS_DIR))
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .filter(|name| name != MODEL_CACHE_DIR)
-                .collect()
-        })
-        .unwrap_or_default()
+    snapshot_names(&vault.join(RUNTIME_DIR).join(MODELS_DIR))
 }
 
-/// Workspace `.cache/` del flow (`model_store.ensure_local_model`). NO sirve
-/// para continuar una descarga: huggingface_hub 1.33.0 limpia los blobs interrumpidos
-/// en su `finally`, y los reintentos con Range viven solo DENTRO de una misma
-/// corrida. Se conserva como workspace del vault, no como promesa de reanudar.
-const MODEL_CACHE_DIR: &str = ".cache";
-
-/// Borra SOLO los snapshots nuevos que no estaban antes: el snapshot canónico
-/// de `before` y el workspace `.cache/` nunca se tocan. Errores de fs se
-/// ignoran (higiene, no dato del usuario).
+/// Borra SOLO los snapshots nuevos que no estaban en `before` (delegación
+/// fina en `model_download`; el snapshot canónico y `.cache/` nunca se tocan).
+/// Sin promesa de continuar entre procesos: huggingface_hub 1.33.0 limpia los
+/// blobs interrumpidos en su `finally` y los reintentos con Range viven solo
+/// dentro de una misma corrida.
 pub(super) fn purge_partials(vault: &Path, before: &BTreeSet<String>) {
-    let dir = vault.join(RUNTIME_DIR).join(MODELS_DIR);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name != MODEL_CACHE_DIR && !before.contains(&name) {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
-}
-
-/// `BAAI/bge-m3` → `BAAI__bge-m3`: un id con `/` no puede anidar el
-/// directorio del snapshot. Espejo de `tepochcalli_flow.config.model_slug`.
-fn model_slug(model: &str) -> String {
-    model.replace('/', "__")
+    purge_new_snapshots(&vault.join(RUNTIME_DIR).join(MODELS_DIR), before);
 }
 
 /// Snapshot estable del modelo: `<vault>/.tepochcalli/models/<slug>@<sha>/` —
@@ -412,46 +387,8 @@ mod tests {
         assert!(!take_gate_stage(), "una sola lectura");
     }
 
-    /// R-offline-2 / T4: la purga borra SOLO lo que nació durante la descarga
-    /// cancelada; el snapshot previo y el workspace `.cache/` sobreviven.
-    #[test]
-    fn purge_partials_removes_only_the_new_snapshot() {
-        let Ok(vault) = tempfile::tempdir() else {
-            panic!("tempdir");
-        };
-        let models = vault.path().join(".tepochcalli").join("models");
-        let old = models.join("old@sha");
-        let new = models.join("new@sha");
-        if let Err(err) = std::fs::create_dir_all(&old) {
-            panic!("mkdir old: {err}");
-        }
-        // Snapshot ANTES del gate: solo `old@sha` existía.
-        let before = models_snapshot(vault.path());
-        if let Err(err) = std::fs::create_dir_all(&new) {
-            panic!("mkdir new: {err}");
-        }
-        let cache = models.join(".cache");
-        if let Err(err) = std::fs::create_dir_all(&cache) {
-            panic!("mkdir cache: {err}");
-        }
-        if let Err(err) = std::fs::write(cache.join("partial.incomplete"), b"x") {
-            panic!("write cache: {err}");
-        }
-        purge_partials(vault.path(), &before);
-        assert!(old.is_dir(), "un modelo previo legítimo nunca se toca");
-        assert!(
-            !new.exists(),
-            "el parcial de la descarga cancelada se borra"
-        );
-        assert!(
-            cache.join("partial.incomplete").is_file(),
-            "`.cache/` se conserva como workspace: huggingface_hub 1.33.0 \
-             limpia los blobs interrumpidos en `finally`"
-        );
-    }
-
-    /// Sin `models/` (vault recién creado) no hay nada que purgar ni que
-    /// romper: el snapshot es vacío y la purga es un no-op.
+    /// R-offline-2 vive en `model_download` (dueño de la descarga desde S2):
+    /// la purga del gate delega en `purge_new_snapshots` y se pinnea allí.
     #[test]
     fn purge_partials_tolerates_a_missing_models_dir() {
         let Ok(vault) = tempfile::tempdir() else {

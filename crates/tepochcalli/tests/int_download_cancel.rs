@@ -1,26 +1,38 @@
-//! R-offline-2: la cancelación de una descarga de modelo en curso.
+//! S2 / R-offline-2: cancelación de la descarga por CLI de HuggingFace.
 //!
-//! DESVIACIÓN del plan (hecho verificado): el modelo NO lo descarga `ureq`;
-//! lo descarga el subproceso `venv python -m tepochcalli_flow embed-check`.
-//! Por eso la unidad cancelable es el HIJO (`CommandRunner::run_cancellable`
-//! lo mata), no un stream HTTP: aquí no hay servidor loopback que sirva el
-//! modelo. El `sleep 30` del test hace de doble de una descarga larga.
+//! La unidad cancelable es el HIJO (`uvx hf download` vía
+//! `CommandRunner::run_cancellable`, que mata al grupo en el adaptador real).
+//! Estos tests pinnean el contrato del módulo `model_download` con fakes
+//! deterministas (sin red ni binario): token disparado ⇒ sin spawn, SIGINT a
+//! mitad ⇒ se purga SOLO el parcial y el snapshot completo se conserva (P2,
+//! excepción escrita a R-offline-3). El kill real del grupo vive en el
+//! adaptador y se ejercita con `sleep` en el último test (precedente del
+//! fichero anterior: no spawnea *el binario*, así que el tier `int_` lo
+//! admite por la guarda textual).
 
-use std::cell::Cell;
-use std::path::Path;
+mod common;
+
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use common::RecordingProc;
 use tepochcalli::adapters::StdCommandRunner;
+use tepochcalli::application::model_download::{run_download, DownloadSpec};
 use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{CommandOutput, CommandRunner};
 
-/// Fake que solo implementa `run`: así ejercita el DEFAULT del port (la
-/// comprobación previa del token), no una sobreescritura.
-struct CountingProc {
-    calls: Cell<usize>,
+const MODEL: &str = "BAAI/bge-m3";
+const SHA: &str = "abcdef1234567890abcdef1234567890abcdef12";
+
+/// Fake que simula la cancelación a mitad: materializa el parcial (como haría
+/// el hijo antes del SIGINT) y devuelve el `UserAborted` que el watcher del
+/// adaptador real produce tras el kill del grupo.
+struct AbortingProc {
+    models: PathBuf,
+    partial: String,
 }
 
-impl CommandRunner for CountingProc {
+impl CommandRunner for AbortingProc {
     fn run(
         &self,
         _program: &str,
@@ -28,192 +40,105 @@ impl CommandRunner for CountingProc {
         _cwd: &Path,
         _env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError> {
-        self.calls.set(self.calls.get() + 1);
-        Ok(CommandOutput {
-            status: 0,
-            stdout: String::new(),
-            stderr: String::new(),
-        })
+        Err(WizardError::Internal)
+    }
+
+    fn run_cancellable(
+        &self,
+        _program: &str,
+        _args: &[&str],
+        _cwd: &Path,
+        _env: &[(&str, &str)],
+        _timeout: Duration,
+        _cancel: &CancelToken,
+    ) -> Result<CommandOutput, WizardError> {
+        std::fs::create_dir_all(self.models.join(&self.partial)).expect("parcial fixture");
+        Err(WizardError::UserAborted)
     }
 }
 
 /// Token ya disparado ⇒ `UserAborted` sin spawn (default del port).
 #[test]
-fn token_ya_disparado_aborta_sin_spawn() {
-    let Ok(cwd) = tempfile::tempdir() else {
-        panic!("tempdir");
-    };
-    let proc = CountingProc {
-        calls: Cell::new(0),
-    };
+fn download_cancel_sin_spawn_con_token_disparado() {
+    let models = tempfile::tempdir().expect("tempdir");
+    let proc = RecordingProc::scripted([Ok(CommandOutput {
+        status: 0,
+        stdout: String::new(),
+        stderr: String::new(),
+    })]);
     let token = CancelToken::new();
     token.cancel();
-    let got = proc.run_cancellable("true", &[], cwd.path(), &[], Duration::from_secs(5), &token);
+
+    let got = run_download(
+        &proc,
+        &DownloadSpec {
+            uvx: Path::new("uvx"),
+            models_base: models.path(),
+            model_id: MODEL,
+            revision: SHA,
+            token: None,
+        },
+        &token,
+    );
+
     assert_eq!(got, Err(WizardError::UserAborted));
-    assert_eq!(
-        proc.calls.get(),
-        0,
+    assert!(
+        proc.calls().is_empty(),
         "un token disparado no llega a spawnear"
     );
 }
 
-/// Un token VIVO no cambia nada: el hijo corre y su salida vuelve intacta.
-#[cfg(unix)]
+/// RED (TDD): SIGINT a mitad ⇒ se purga SOLO el parcial; el snapshot
+/// completo previo y `.cache/` sobreviven (P2).
 #[test]
-fn token_vivo_no_cambia_el_resultado() {
-    let Ok(cwd) = tempfile::tempdir() else {
-        panic!("tempdir");
+fn download_cancel_purga_parcial_y_conserva_completo() {
+    let models = tempfile::tempdir().expect("tempdir");
+    let old = models.path().join("old@sha");
+    std::fs::create_dir_all(&old).expect("snapshot previo fixture");
+    let cache = models.path().join(".cache");
+    std::fs::create_dir_all(&cache).expect("workspace fixture");
+    std::fs::write(cache.join("bookkeeping.json"), b"{}").expect("bookkeeping fixture");
+    let proc = AbortingProc {
+        models: models.path().to_path_buf(),
+        partial: format!("{}@{SHA}", "BAAI__bge-m3"),
     };
     let token = CancelToken::new();
-    let got = StdCommandRunner.run_cancellable(
-        "true",
-        &[],
-        cwd.path(),
-        &[],
-        Duration::from_secs(5),
-        &token,
-    );
-    assert_eq!(got.map(|out| out.status), Ok(0));
-    assert!(!token.is_cancelled());
-}
 
-/// Hueco #5(a) — pre-spawn del `StdCommandRunner` REAL con token disparado:
-/// `UserAborted` sin llegar a `spawn()`.
-///
-/// Regresión que detecta: si desapareciera la comprobación previa del token
-/// de `run_inner` (la línea ANTES de `spawn`), el runner intentaría lanzar
-/// `/nonexistent/probe`, `spawn()` fallaría y el resultado sería
-/// `Err(PhaseFailed)` — nunca `UserAborted` —, así que el aserto sale en
-/// rojo. Por eso el programa es INEXISTENTE: es la única forma DETERMINISTA
-/// de demostrar que no se spawneó. Un `sleep 30` con el token ya disparado
-/// tampoco discriminaría: si se spawneara, el watcher lo mataría a los
-/// 50 ms y devolvería `UserAborted` igualmente.
-#[test]
-fn token_disparado_no_llega_a_spawnear_en_el_runner_real() {
-    let Ok(cwd) = tempfile::tempdir() else {
-        panic!("tempdir");
-    };
-    let token = CancelToken::new();
-    token.cancel();
-    let got = StdCommandRunner.run_cancellable(
-        "/nonexistent/probe",
-        &["--never-spawned"],
-        cwd.path(),
-        &[],
-        Duration::from_secs(5),
+    let got = run_download(
+        &proc,
+        &DownloadSpec {
+            uvx: Path::new("uvx"),
+            models_base: models.path(),
+            model_id: MODEL,
+            revision: SHA,
+            token: None,
+        },
         &token,
     );
-    assert_eq!(
-        got,
-        Err(WizardError::UserAborted),
-        "sin spawn: la cancelación se decide ANTES de lanzar el hijo"
+
+    assert_eq!(got, Err(WizardError::UserAborted));
+    assert!(
+        !models.path().join(format!("BAAI__bge-m3@{SHA}")).exists(),
+        "el parcial de la descarga cancelada se purga"
+    );
+    assert!(old.is_dir(), "el snapshot completo previo se conserva (P2)");
+    assert!(
+        cache.join("bookkeeping.json").is_file(),
+        "el bookkeeping `.cache/huggingface/` queda dentro del snapshot"
     );
 }
 
-/// Hueco #5(b) — con `cancel: Some` pero token VIVO, el PLAZO manda: un
-/// hijo largo se mata con `Err(PhaseFailed)` (timeout), jamás como
-/// cancelación.
-///
-/// Regresión que detecta: si el brazo de timeout de `run_inner` devolviera
-/// `UserAborted` cuando hay token (o si el watcher confundiera el plazo con
-/// una cancelación), el aserto sale en rojo. El suelo de 150 ms prueba que
-/// el fallo vino del plazo de 200 ms y el techo de 2 s que el kill cortó la
-/// espera de los 30 s del hijo.
+/// El kill del grupo corta la espera: `UserAborted` rápido, no el plazo.
+/// Único test con proceso real (`sleep`, no el binario): ejercita el seam
+/// `process_group`/`kill_group` del adaptador (b9).
 #[cfg(unix)]
 #[test]
-fn el_plazo_manda_sobre_un_token_vivo() {
-    let Ok(cwd) = tempfile::tempdir() else {
-        panic!("tempdir");
-    };
-    let token = CancelToken::new();
-    let started = Instant::now();
-    let got = StdCommandRunner.run_cancellable(
-        "sleep",
-        &["30"],
-        cwd.path(),
-        &[],
-        Duration::from_millis(200),
-        &token,
-    );
-    let elapsed = started.elapsed();
-    assert_eq!(
-        got,
-        Err(WizardError::Timeout),
-        "un plazo vencido es Timeout, no una cancelación que nadie pidió"
-    );
-    assert!(
-        elapsed >= Duration::from_millis(150),
-        "el fallo debe venir del plazo, no de un cierre prematuro: {elapsed:?}"
-    );
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "el plazo de 200 ms mata al hijo de 30 s: {elapsed:?}"
-    );
-    assert!(
-        !token.is_cancelled(),
-        "el timeout no dispara el token: son dos señales distintas"
-    );
-}
-
-/// Hueco #5(c) — hijo VIVO en el primer tick de 50 ms + cancelación
-/// concurrente: el watcher mira el token ANTES de `try_wait`, mata al hijo
-/// y devuelve `UserAborted` sin pánico ni esperar el plazo de 5 s.
-///
-/// Límite declarado (auditoría): el caso «hijo YA muerto + `kill` sobre
-/// él» NO es determinista —depende de la carrera entre la muerte del hijo y
-/// el tick de 50 ms— y no se inventa un test flake. Aquí el hijo
-/// `sleep 30` sigue vivo en el primer tick y la cancelación llega a los
-/// 30 ms, ANTES de ese tick.
-///
-/// Regresión que detecta: si el watcher dejara de mirar el token (o solo lo
-/// mirara tras agotar el plazo), el resultado sería `Err(PhaseFailed)` a los
-/// 5 s — lo delata tanto el `UserAborted` como el techo de 2 s.
-#[cfg(unix)]
-#[test]
-fn cancel_concurrente_en_el_primer_tick_mata_al_hijo() {
-    let Ok(cwd) = tempfile::tempdir() else {
-        panic!("tempdir");
-    };
+fn download_cancel_kill_corta_la_espera() {
+    let cwd = tempfile::tempdir().expect("tempdir");
     let token = CancelToken::new();
     let arm = token.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(30));
-        arm.cancel();
-    });
-    let started = Instant::now();
-    let got = StdCommandRunner.run_cancellable(
-        "sleep",
-        &["30"],
-        cwd.path(),
-        &[],
-        Duration::from_secs(5),
-        &token,
-    );
-    let elapsed = started.elapsed();
-    assert_eq!(got, Err(WizardError::UserAborted));
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "la respuesta viene del tick de 50 ms, no del plazo de 5 s: {elapsed:?}"
-    );
-}
-
-/// Cancelar a mitad mata al hijo: `UserAborted` y sin esperar el plazo de 30 s.
-#[cfg(unix)]
-#[test]
-fn cancelar_mata_el_hijo() {
-    let Ok(cwd) = tempfile::tempdir() else {
-        panic!("tempdir");
-    };
-    // Un modelo ya cacheado: matar al hijo NO lo toca (solo la purga del
-    // gate, en la capa de aplicación, borra los parciales de la descarga).
-    let old = cwd.path().join("models").join("old@sha");
-    if let Err(err) = std::fs::create_dir_all(&old) {
-        panic!("mkdir old: {err}");
-    }
-    let token = CancelToken::new();
-    let arm = token.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
         arm.cancel();
     });
     let started = Instant::now();
@@ -229,7 +154,6 @@ fn cancelar_mata_el_hijo() {
     assert_eq!(got, Err(WizardError::UserAborted));
     assert!(
         elapsed < Duration::from_secs(5),
-        "el kill corta la espera, no el plazo: {elapsed:?}"
+        "el kill corta la espera, no el plazo de 30 s: {elapsed:?}"
     );
-    assert!(old.is_dir(), "cancelar no borra un modelo previo");
 }

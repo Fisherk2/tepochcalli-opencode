@@ -1,0 +1,460 @@
+//! Descarga de modelos vía CLI de HuggingFace (S2, ADR-023 §4.4).
+//!
+//! Sustituye la descarga en proceso (dentro del venv, vía librería) por
+//! el subprocess `uvx --from "huggingface_hub==1.33.0" hf download …` con cwd
+//! en `state_dir()` (ADR-017) y el `uvx` del host (nunca el pineado del venv,
+//! que nace en I4). El gate `test-embed` (`embedder_gate`) no cambia de
+//! semántica: tras la descarga verifica el snapshot materializado.
+//!
+//! La barra `%` consume el `tqdm` del stderr del hijo (patrón b9, ya en
+//! `adapters::std_proc`); el total sale de `hf download … --dry-run` y sin
+//! red no hay `%` (nunca un porcentaje inventado, R-offline-1).
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use crate::domain::error::{stash_phase_detail, status_label};
+use crate::domain::{is_sha40_revision, CancelToken, WizardError};
+use crate::ports::CommandRunner;
+
+use super::flow_cli::{GATE_TIMEOUT, PROBE_TIMEOUT};
+use super::prereqs::find_tool_path_in;
+
+/// Pin del CLI de HuggingFace (ADR-023 §4.4; `click` es dependencia núcleo,
+// errata documentada: el extra `huggingface_hub[cli]` no existe en v1.33.0).
+pub const HF_PIN: &str = "huggingface_hub==1.33.0";
+/// Globs de exclusión del snapshot (un solo `--exclude`, ADR-023 §4.4).
+pub const EXCLUDE_GLOBS: &str = "onnx/*,openvino/*,openvino_model.*,*.h5,*.onnx,*.msgpack";
+/// Programa lanzado: el `uvx` del host (prerequisito del canal `uvx tepochcalli`).
+const UVX_PROGRAM: &str = "uvx";
+/// Workspace `.cache/` del flow: la librería limpia los blobs
+/// interrumpidos en su `finally`, así que no sirve para reanudar entre
+/// procesos; se conserva como workspace, nunca se purga.
+const MODEL_CACHE_DIR: &str = ".cache";
+
+/// `BAAI/bge-m3` → `BAAI__bge-m3`: un id con `/` no puede anidar el
+/// directorio del snapshot. Espejo de `tepochcalli_flow.config.model_slug`.
+#[must_use]
+pub fn model_slug(model: &str) -> String {
+    model.replace('/', "__")
+}
+
+/// Snapshot estable del modelo: `<models>/<slug>@<sha>/` — la MISMA fórmula
+/// que `tepochcalli_flow.config.Config.embedding_model_path` (D59).
+#[must_use]
+pub fn snapshot_dir(models_base: &Path, model: &str, revision: &str) -> PathBuf {
+    models_base.join(format!("{}@{revision}", model_slug(model)))
+}
+
+/// Nombres de los snapshots de `models_base` (R-offline-2). `.cache/` se
+/// excluye: `purge_new_snapshots` la conserva como workspace.
+#[must_use]
+pub fn snapshot_names(models_base: &Path) -> BTreeSet<String> {
+    std::fs::read_dir(models_base)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name != MODEL_CACHE_DIR)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Borra SOLO los snapshots que no estaban en `before`: el snapshot canónico
+/// y el workspace `.cache/` nunca se tocan. Errores de fs se ignoran
+/// (higiene, no dato del usuario).
+pub fn purge_new_snapshots(models_base: &Path, before: &BTreeSet<String>) {
+    let Ok(entries) = std::fs::read_dir(models_base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name != MODEL_CACHE_DIR && !before.contains(&name) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Prefijo `uvx --from <pin> hf` compartido por los tres subprocesos.
+fn uvx_prefix() -> Vec<String> {
+    vec!["--from".to_string(), HF_PIN.to_string(), "hf".to_string()]
+}
+
+/// Comando exacto de descarga (ADR-023 §4.4): `uvx --from
+/// "huggingface_hub==1.33.0" hf download <id> --revision <sha-40> --exclude
+/// <globs> --local-dir <MODEL_DIR>/<slug>@<sha>`.
+#[must_use]
+pub fn download_argv(model_id: &str, revision: &str, dest: &Path) -> Vec<String> {
+    let mut argv = uvx_prefix();
+    argv.extend(
+        [
+            "download",
+            model_id,
+            "--revision",
+            revision,
+            "--exclude",
+            EXCLUDE_GLOBS,
+            "--local-dir",
+            &dest.to_string_lossy(),
+        ]
+        .map(str::to_string),
+    );
+    argv
+}
+
+/// `hf models info <id> --format json`: el SHA del HEAD (no existen `hf repo
+/// info` ni `hf rev-parse` en v1.33.0; el `--format` global lo consume el
+/// grupo en cualquier posición, `_cli_utils._consume_format_flags_for_leaf`).
+#[must_use]
+pub fn models_info_argv(model_id: &str) -> Vec<String> {
+    let mut argv = uvx_prefix();
+    argv.extend(["models", "info", model_id, "--format", "json"].map(str::to_string));
+    argv
+}
+
+/// El total de la barra sale del dry-run con salida JSON (misma descarga +
+/// `--dry-run --format json`); sin red el hijo falla y NO hay total.
+#[must_use]
+pub fn dry_run_argv(model_id: &str, revision: &str, dest: &Path) -> Vec<String> {
+    let mut argv = download_argv(model_id, revision, dest);
+    argv.extend(["--dry-run", "--format", "json"].map(str::to_string));
+    argv
+}
+
+/// `uvx` del host resuelto en los dirs del `PATH` (nunca el pineado del
+/// venv). `None` = prerequisito ausente (lo diagnostica quien llama, S3).
+#[must_use]
+pub fn resolve_uvx(path_dirs: &[PathBuf]) -> Option<PathBuf> {
+    find_tool_path_in(UVX_PROGRAM, path_dirs)
+}
+
+/// Parámetros de la descarga que viajan juntos: `uvx` ya resuelto, base de
+/// modelos, id pineado, revisión SHA-40 y token opcional (solo al env del
+/// hijo). Evita la firma de 8 argumentos y el error de intercambiar
+/// `model_id` por `revision` (mismo patrón que `GateRequest`).
+#[derive(Debug, Clone, Copy)]
+pub struct DownloadSpec<'a> {
+    /// `uvx` del host ya resuelto (`resolve_uvx`).
+    pub uvx: &'a Path,
+    /// Directorio base de modelos (`MODEL_DIR` del vault, lo resuelve S3).
+    pub models_base: &'a Path,
+    /// Id del modelo en el Hub (`BAAI/bge-m3`).
+    pub model_id: &'a str,
+    /// Revisión pineada (SHA de 40 hex, sale de `resolve_head_sha`).
+    pub revision: &'a str,
+    /// Token para repos `gated` (solo al env del hijo, nunca al argv).
+    pub token: Option<&'a str>,
+}
+
+/// El token viaja SOLO en el env del hijo (patrón de `flow_cli`).
+fn child_env(token: Option<&str>) -> Vec<(&str, &str)> {
+    let mut env = Vec::with_capacity(1);
+    if let Some(secret) = token {
+        // shortcut: sin token no hay par que scrubear (T11g).
+        env.push(("HF_TOKEN", secret));
+    }
+    env
+}
+
+/// SHA del HEAD vía `hf models info <id> --format json`. Un status distinto
+/// de cero o un `sha` ausente/no-hex es `PhaseFailed` con el detalle del hijo
+/// en el portador (nunca un SHA inventado); `UserAborted`/`Timeout` se
+/// propagan tal cual.
+pub fn resolve_head_sha(
+    proc: &dyn CommandRunner,
+    model_id: &str,
+    token: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Result<String, WizardError> {
+    let argv = models_info_argv(model_id);
+    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let env = child_env(token);
+    let out = match cancel {
+        Some(cancel) => proc.run_cancellable(
+            UVX_PROGRAM,
+            &args,
+            &super::failure::state_dir(),
+            &env,
+            PROBE_TIMEOUT,
+            cancel,
+        ),
+        None => proc.run_with_timeout(
+            UVX_PROGRAM,
+            &args,
+            &super::failure::state_dir(),
+            &env,
+            PROBE_TIMEOUT,
+        ),
+    }?;
+    if out.status != 0 {
+        stash_phase_detail(status_label(out.status), &out.stderr);
+        return Err(WizardError::PhaseFailed);
+    }
+    parse_head_sha(&out.stdout)
+}
+
+/// Extrae el `sha` del `models info` (siempre JSON en stdout, `out.dict`).
+/// Sin objeto JSON o sin SHA de 40 hex: `PhaseFailed`, nunca un default.
+fn parse_head_sha(body: &str) -> Result<String, WizardError> {
+    let json = body
+        .find('{')
+        .and_then(|start| body.rfind('}').map(|end| &body[start..=end]));
+    let Some(json) = json else {
+        stash_phase_detail("exit 0 (unparseable output)".to_string(), body);
+        return Err(WizardError::PhaseFailed);
+    };
+    let sha = serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|root| root.get("sha")?.as_str().map(str::to_string));
+    match sha {
+        Some(sha) if is_sha40_revision(&sha) => Ok(sha),
+        _ => {
+            stash_phase_detail("exit 0 (unparseable output)".to_string(), body);
+            Err(WizardError::PhaseFailed)
+        }
+    }
+}
+
+/// Total en bytes del dry-run para la barra, o `None` sin red / sin tamaños
+/// reales (nunca un porcentaje inventado). Un dry-run fallido NO es un error:
+/// la descarga real es quien dictamina.
+pub fn dry_run_total_bytes(
+    proc: &dyn CommandRunner,
+    model_id: &str,
+    revision: &str,
+    dest: &Path,
+    token: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Result<Option<u64>, WizardError> {
+    let argv = dry_run_argv(model_id, revision, dest);
+    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let env = child_env(token);
+    let out = match cancel {
+        Some(cancel) => proc.run_cancellable(
+            UVX_PROGRAM,
+            &args,
+            &super::failure::state_dir(),
+            &env,
+            PROBE_TIMEOUT,
+            cancel,
+        ),
+        None => proc.run_with_timeout(
+            UVX_PROGRAM,
+            &args,
+            &super::failure::state_dir(),
+            &env,
+            PROBE_TIMEOUT,
+        ),
+    }?;
+    if out.status != 0 {
+        // Sin red (`DryRunError`) u otro fallo del hijo: estado sin `%`.
+        return Ok(None);
+    }
+    Ok(parse_dry_run_total(&out.stdout))
+}
+
+/// Suma los `size` del array JSON del dry-run; un `size` nulo o no numérico
+/// (o salida no JSON) ⇒ `None`: el total es real o no existe.
+fn parse_dry_run_total(body: &str) -> Option<u64> {
+    let json = &body[body.find('[')?..=body.rfind(']')?];
+    let items = serde_json::from_str::<Vec<serde_json::Value>>(json).ok()?;
+    let mut total = 0u64;
+    for item in &items {
+        total += item.get("size")?.as_u64()?;
+    }
+    Some(total)
+}
+
+/// Descarga el snapshot con el comando exacto, cwd en `state_dir()` y el
+/// `uvx` YA resuelto (`resolve_uvx`). El `tqdm` del stderr alimenta la barra
+/// viva que instaló el caller (patrón b9 en el adaptador).
+///
+/// Cancelación (R-offline-2/P2): purga SOLO el parcial y conserva el snapshot
+/// completo previo; el hijo muerto o un status no-cero es `PhaseFailed` con
+/// su stderr en el portador. Excepción escrita a R-offline-3: «documentos a
+/// su estado original» no cubre modelos acumulados.
+pub fn run_download(
+    proc: &dyn CommandRunner,
+    spec: &DownloadSpec<'_>,
+    cancel: &CancelToken,
+) -> Result<PathBuf, WizardError> {
+    run_download_in(proc, spec, cancel, &super::failure::state_dir())
+}
+
+/// Igual que [`run_download`] con cwd explícito (tests sin tocar el state
+/// dir real: el cwd solo se REGISTRA en el fake, nunca se escribe).
+fn run_download_in(
+    proc: &dyn CommandRunner,
+    spec: &DownloadSpec<'_>,
+    cancel: &CancelToken,
+    cwd: &Path,
+) -> Result<PathBuf, WizardError> {
+    let program = spec.uvx.to_str().ok_or(WizardError::Internal)?;
+    let dest = snapshot_dir(spec.models_base, spec.model_id, spec.revision);
+    let before = snapshot_names(spec.models_base);
+    let argv = download_argv(spec.model_id, spec.revision, &dest);
+    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let env = child_env(spec.token);
+    match proc.run_cancellable(program, &args, cwd, &env, GATE_TIMEOUT, cancel) {
+        Ok(out) => {
+            if out.status != 0 {
+                stash_phase_detail(status_label(out.status), &out.stderr);
+                return Err(WizardError::PhaseFailed);
+            }
+            Ok(dest)
+        }
+        Err(WizardError::UserAborted) => {
+            purge_new_snapshots(spec.models_base, &before);
+            Err(WizardError::UserAborted)
+        }
+        Err(other) => Err(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHA: &str = "abcdef1234567890abcdef1234567890abcdef12";
+
+    /// El comando de descarga es el exacto de ADR-023 §4.4 (orden y flags).
+    #[test]
+    fn download_argv_is_the_exact_adr_command() {
+        let dest = Path::new("/m/BAAI__bge-m3@abc");
+        assert_eq!(
+            download_argv("BAAI/bge-m3", "abc", dest),
+            [
+                "--from",
+                "huggingface_hub==1.33.0",
+                "hf",
+                "download",
+                "BAAI/bge-m3",
+                "--revision",
+                "abc",
+                "--exclude",
+                "onnx/*,openvino/*,openvino_model.*,*.h5,*.onnx,*.msgpack",
+                "--local-dir",
+                "/m/BAAI__bge-m3@abc",
+            ]
+            .map(str::to_string)
+        );
+    }
+
+    #[test]
+    fn models_info_pregunta_el_sha_del_head_en_json() {
+        assert_eq!(
+            models_info_argv("BAAI/bge-m3"),
+            [
+                "--from",
+                "huggingface_hub==1.33.0",
+                "hf",
+                "models",
+                "info",
+                "BAAI/bge-m3",
+                "--format",
+                "json",
+            ]
+            .map(str::to_string)
+        );
+    }
+
+    #[test]
+    fn dry_run_es_la_descarga_mas_dry_run_y_json() {
+        let dest = Path::new("/m/s@s");
+        let mut expected = download_argv("m", "s", dest);
+        expected.extend(["--dry-run", "--format", "json"].map(str::to_string));
+        assert_eq!(dry_run_argv("m", "s", dest), expected);
+    }
+
+    /// `BAAI/bge-m3` → UN nivel de directorio, no una ruta anidada (misma
+    /// fórmula que `tepochcalli_flow.config.model_slug`, D59).
+    #[test]
+    fn slug_y_snapshot_siguen_la_formula_del_flow() {
+        assert_eq!(model_slug("BAAI/bge-m3"), "BAAI__bge-m3");
+        assert_eq!(
+            model_slug("paraphrase-multilingual-MiniLM-L12-v2"),
+            "paraphrase-multilingual-MiniLM-L12-v2"
+        );
+        assert_eq!(
+            snapshot_dir(Path::new("/m"), "BAAI/bge-m3", SHA),
+            Path::new("/m").join(format!("BAAI__bge-m3@{SHA}"))
+        );
+    }
+
+    #[test]
+    fn head_sha_sale_del_json_y_exige_40_hex() {
+        let body = format!("{{\"id\":\"m\",\"sha\":\"{SHA}\",\"siblings\":[]}}");
+        assert_eq!(parse_head_sha(&body).as_deref(), Ok(SHA));
+        for bad in [
+            "not json at all",
+            "{\"id\":\"m\"}",
+            "{\"sha\":\"abc123\"}",
+            "{\"sha\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}",
+        ] {
+            assert_eq!(
+                parse_head_sha(bad),
+                Err(WizardError::PhaseFailed),
+                "sin SHA de 40 hex no hay revisión: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn dry_run_suma_sizes_y_no_inventa_nada() {
+        assert_eq!(
+            parse_dry_run_total("[{\"file\":\"a\",\"size\":1024},{\"file\":\"b\",\"size\":2048}]"),
+            Some(3072)
+        );
+        // Un `size` nulo (o salida no JSON) ⇒ sin total, nunca un 0 falso.
+        assert_eq!(
+            parse_dry_run_total("[{\"file\":\"a\",\"size\":1024},{\"file\":\"b\",\"size\":null}]"),
+            None
+        );
+        assert_eq!(parse_dry_run_total("tabla humana sin json"), None);
+    }
+
+    /// R-offline-2: la purga borra SOLO lo que nació durante la descarga
+    /// cancelada; el snapshot previo y el workspace `.cache/` sobreviven.
+    #[test]
+    fn purge_borra_solo_el_snapshot_nuevo() {
+        let Ok(base) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let old = base.path().join("old@sha");
+        let new = base.path().join("new@sha");
+        if let Err(err) = std::fs::create_dir_all(&old) {
+            panic!("mkdir old: {err}");
+        }
+        let before = snapshot_names(base.path());
+        for dir in [&new, &base.path().join(".cache")] {
+            if let Err(err) = std::fs::create_dir_all(dir) {
+                panic!("mkdir: {err}");
+            }
+        }
+        if let Err(err) =
+            std::fs::write(base.path().join(".cache").join("partial.incomplete"), b"x")
+        {
+            panic!("write cache: {err}");
+        }
+        purge_new_snapshots(base.path(), &before);
+        assert!(old.is_dir(), "un modelo previo legítimo nunca se toca");
+        assert!(
+            !new.exists(),
+            "el parcial de la descarga cancelada se borra"
+        );
+        assert!(
+            base.path().join(".cache/partial.incomplete").is_file(),
+            "`.cache/` se conserva como workspace"
+        );
+    }
+
+    #[test]
+    fn snapshot_names_tolerates_a_missing_models_dir() {
+        let Ok(base) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        assert!(snapshot_names(&base.path().join("no-existe")).is_empty());
+        purge_new_snapshots(&base.path().join("no-existe"), &BTreeSet::new());
+    }
+}

@@ -18,6 +18,7 @@ mod home;
 mod installed;
 pub mod installer;
 pub mod maintenance;
+pub mod model_download;
 pub mod phase7;
 pub mod phase8;
 mod preflight;

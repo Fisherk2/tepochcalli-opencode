@@ -52,6 +52,14 @@ pub fn tool_present_in(name: &str, dirs: &[PathBuf]) -> bool {
     crate::adapters::find_tool_in(name, dirs).is_some()
 }
 
+/// `Some(path)` cuando `name` (o `name.exe`) es ejecutable bajo `dirs`
+/// (misma lookup única que `tool_present_in`). S2 resuelve así el `uvx` del
+/// host; el caller decide el diagnóstico cuando es `None`.
+#[must_use]
+pub fn find_tool_path_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    crate::adapters::find_tool_in(name, dirs)
+}
+
 fn check_ram(host: &dyn HostProbe) -> Result<Option<f64>, WizardError> {
     // shortcut: probe failure passes — a gate must not abort on unknown data (T10 refines UX).
     let ram = host.ram_total_gb().or_else(|| host.ram_available_gb());
