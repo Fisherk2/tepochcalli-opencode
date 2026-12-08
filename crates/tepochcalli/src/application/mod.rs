@@ -31,6 +31,7 @@ mod preflight;
 mod prereqs;
 #[cfg(unix)]
 mod removal;
+mod remove_stages;
 mod resume;
 mod rollback;
 mod rollback_verify;

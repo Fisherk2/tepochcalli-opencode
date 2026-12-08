@@ -7,16 +7,13 @@
 //! goes live, so the old index stays servable until the new one is proven. A
 //! config/index model drift surfaces as an `E_MODEL_MISMATCH` panel, never a
 //! silent rebuild. `remove` (legacy aliases `uninstall`/`desinstall`) removes
-//! `.opencode/`, `.tepochcalli/` and `opencode.json` (H8), backing them up
-//! first, and is idempotent.
+//! `.opencode/`, `MODEL_DIR` and `.tepochcalli/` in R order (S6), backing up
+//! nothing, and is idempotent.
 
-use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::path::Path;
 
 use crate::domain::{CancelToken, Provider, WizardError};
-use crate::ports::{
-    emit_milestone, emit_progress, run_stage, CommandRunner, Progress, ProgressSpec, Ui,
-};
+use crate::ports::{CommandRunner, Ui};
 
 use super::embedder_gate::run_gate;
 use super::embedder_menu::config_path;
@@ -24,9 +21,7 @@ use super::flow_contract::{parse_refresh, spawn_refresh_with_cancel, Refreshed};
 use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 use super::phase7::{index_meta_path, write_index_meta};
 use super::phase8::OPENCODE_JSON;
-#[cfg(unix)]
-use super::removal::{deleting_line, remove_scope_with_progress, RemovalProgress};
-use super::staging;
+use super::remove_stages::run_remove_stages;
 use super::text::{
     config_value, json_string, json_u32, or_fallback, provider_is_none, provider_of,
 };
@@ -196,234 +191,27 @@ pub fn run_reindex_with_cancel(
     })
 }
 
-/// H8 scope: remove `.opencode/`, `.tepochcalli/` and `opencode.json` — and
-/// NOTHING else (`AGENTS.md`, the notes, the trays, `10-templates/` and
+/// H8 scope: remove `.opencode/`, `opencode.json`, `MODEL_DIR` and the rest
+/// of `.tepochcalli/` in R order (R1 lista, R2 harness, R3 modelos, R4
+/// runtime) — and NOTHING else (`AGENTS.md`, the notes, the trays, `10-templates/` and
 /// `.obsidian/` survive by construction: they are never enumerated). Each
-/// scope is renamed into `<vault>/.tepochcalli-staging/` (O(1), no copy) and
-/// the staging is deleted. Absent scopes ⇒ no-op `Ok` (idempotencia).
+/// managed entry is renamed into `<vault>/.tepochcalli-staging/` (O(1), no
+/// copy) and the staging is deleted. Absent scopes ⇒ no-op `Ok`
+/// (idempotencia). There is no backup: V-18 never promises a restore.
 pub fn run_uninstall(ui: &dyn Ui, vault: &Path) -> Result<UninstallReport, WizardError> {
     run_uninstall_with_cancel(ui, vault, &CancelToken::new())
 }
 
 /// Igual que [`run_uninstall`], con el token del composition root (SIGINT):
 /// cancelar antes de renombrar no toca nada; a mitad del borrado el staging
-/// queda para la corrida siguiente (ADR-022 §2).
+/// queda para la corrida siguiente (ADR-022 §2), que lo termina con
+/// «Finish removal» (R3–R4).
 pub fn run_uninstall_with_cancel(
     ui: &dyn Ui,
     vault: &Path,
     cancel: &CancelToken,
 ) -> Result<UninstallReport, WizardError> {
-    // A staging left by a cancelled remove is discarded before anything else.
-    staging::clear_stale(vault)?;
-    let present: Vec<(&str, PathBuf)> = UNINSTALL_SCOPES
-        .iter()
-        .map(|scope| (*scope, vault.join(scope)))
-        .filter(|(_, path)| path.exists())
-        .collect();
-    if present.is_empty() {
-        return Ok(UninstallReport {
-            removed: false,
-            entries_removed: 0,
-            workers_used: 0,
-        });
-    }
-    ui.panel(
-        "Remove (H8)",
-        &format!(
-            "Removing .opencode/, .tepochcalli/ and opencode.json from {}. AGENTS.md and your \
-             notes (00-resources/, 01-…05-, 10-templates/, .obsidian/) are NOT touched. There \
-             is no backup: the managed entries are renamed into .tepochcalli-staging/ and \
-             deleted from there.",
-            vault.display()
-        ),
-    );
-    let cancel = cancel.clone();
-    let spec = ProgressSpec {
-        title: "Removing (H8)".to_string(),
-        steps: present.len() + 1,
-        eta: None,
-    };
-    let mut outcome: Option<Result<UninstallReport, WizardError>> = None;
-    ui.run_stages(&spec, &cancel, &mut |progress| {
-        uninstall_stages(
-            ui,
-            vault,
-            present.clone(),
-            cancel.clone(),
-            progress,
-            &mut outcome,
-        );
-    });
-    match outcome {
-        Some(result) => result,
-        None => Err(WizardError::Internal),
-    }
-}
-
-/// Pantalla de cancelación de H8 con la barra exterior ya activa (contrato
-/// `run_cancellable` intacto): cada scope borrado cierra su sub-hito.
-fn uninstall_stages(
-    ui: &dyn Ui,
-    vault: &Path,
-    present: Vec<(&str, PathBuf)>,
-    cancel: CancelToken,
-    progress: &Progress,
-    slot: &mut Option<Result<UninstallReport, WizardError>>,
-) {
-    let mut outcome: Option<Result<UninstallReport, WizardError>> = None;
-    ui.run_cancellable("Removing (H8)", &cancel, &mut || {
-        outcome = Some(uninstall_inner(ui, vault, &present, &cancel, progress));
-    });
-    *slot = outcome;
-}
-
-/// H8 under the cancel token: rename each present scope into the staging dir,
-/// then delete each staged scope (by real batches, one named milestone per
-/// scope) and finally the staging root. A failed rename restores what was
-/// already moved so the destination stays whole; a cancel leaves the remaining
-/// staging for the next run (ADR-022).
-fn uninstall_inner(
-    ui: &dyn Ui,
-    vault: &Path,
-    present: &[(&str, PathBuf)],
-    cancel: &CancelToken,
-    progress: &Progress,
-) -> Result<UninstallReport, WizardError> {
-    if cancel.is_cancelled() {
-        return Err(WizardError::UserAborted);
-    }
-    let staging = staging::open(vault)?;
-    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-    for (scope, path) in present {
-        if cancel.is_cancelled() {
-            // ADR-022: the staging stays for the next run; do not unlink it.
-            return Err(WizardError::UserAborted);
-        }
-        let staged = staging.join(scope);
-        if let Err(err) = staging::rename_into(path, &staged) {
-            // Put back what this run already moved: the vault stays whole.
-            for (original, staged) in moved.iter().rev() {
-                let _ = std::fs::rename(staged, original);
-            }
-            let _ = staging::close(&staging);
-            ui.panel(
-                "Remove interrupted",
-                &format!(
-                    "Could not move `{scope}` into the staging directory. The entries already \
-                     moved were put back; the vault is unchanged."
-                ),
-            );
-            return Err(err);
-        }
-        moved.push((path.clone(), staged));
-    }
-    // The staging now holds every managed scope: delete them one by one so the
-    // bar names the scope and reports real entries as they disappear.
-    let removal = match discard_staging(vault, &staging, present, cancel, progress) {
-        Ok(removal) => removal,
-        Err(err) => {
-            ui.panel(
-                "Remove interrupted",
-                &format!(
-                    "The managed entries are in {}; rerun `tepochcalli remove` to finish.",
-                    staging.display()
-                ),
-            );
-            return Err(err);
-        }
-    };
-    ui.panel(
-        "Remove complete",
-        &format!(
-            "Removed .opencode/, .tepochcalli/ and opencode.json from {}. AGENTS.md, your notes \
-             and 10-templates/ were not touched.",
-            vault.display()
-        ),
-    );
-    Ok(UninstallReport {
-        removed: true,
-        entries_removed: removal.entries_removed,
-        workers_used: removal.workers_used,
-    })
-}
-
-/// Delete each staged scope with `✔ Removed <scope> (Ns)` and real batch
-/// progress, then the (now empty) staging root. Cancelling keeps whatever is
-/// left of the staging for the next run, as ADR-022 requires.
-fn discard_staging(
-    vault: &Path,
-    staging: &Path,
-    present: &[(&str, PathBuf)],
-    cancel: &CancelToken,
-    progress: &Progress,
-) -> Result<Removal, WizardError> {
-    let mut total = Removal::default();
-    for (scope, _) in present {
-        let staged = staging.join(scope);
-        let kind = match std::fs::symlink_metadata(&staged) {
-            Ok(meta) => meta.file_type(),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(map_fs(err)),
-        };
-        // Mismo nombre en el avance y en el cierre: `Deleting .tepochcalli/` →
-        // `✔ Removed .tepochcalli/`.
-        let label = if kind.is_dir() {
-            format!("{scope}/")
-        } else {
-            (*scope).to_string()
-        };
-        let started = Instant::now();
-        let removal = delete_staged_scope(vault, &staged, kind.is_dir(), cancel, &label)?;
-        emit_milestone(&format!("Removed {label}"), started.elapsed());
-        progress.advance();
-        total.entries_removed += removal.entries_removed;
-        total.workers_used = total.workers_used.max(removal.workers_used);
-    }
-    // La raíz del staging también es una entrada desvinculada: el contador
-    // determinista de H8 sigue contando TODO lo que desaparece.
-    let staging_present = staging.exists();
-    run_stage(progress, "Cleaning staging", || staging::close(staging))?;
-    if staging_present {
-        total.entries_removed += 1;
-    }
-    Ok(total)
-}
-
-/// Delete one staged scope: a directory goes through the batched,
-/// progress-reporting helper; a plain file is one entry.
-fn delete_staged_scope(
-    vault: &Path,
-    staged: &Path,
-    is_dir: bool,
-    cancel: &CancelToken,
-    label: &str,
-) -> Result<Removal, WizardError> {
-    if !is_dir {
-        return match std::fs::remove_file(staged) {
-            Ok(()) => Ok(Removal {
-                entries_removed: 1,
-                workers_used: 0,
-            }),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Removal::default()),
-            Err(err) => Err(map_fs(err)),
-        };
-    }
-    #[cfg(unix)]
-    {
-        let deleting = format!("Deleting {label}");
-        remove_scope_with_progress(vault, staged, cancel, &mut |advance: &RemovalProgress| {
-            emit_progress(&deleting_line(&deleting, advance));
-        })
-    }
-    #[cfg(windows)]
-    {
-        // Windows: el helper paralelo es Unix-only; se respeta el mismo
-        // contrato de cancelación y el staging queda para la corrida siguiente.
-        let _ = cancel;
-        std::fs::remove_dir_all(staged)
-            .map_err(map_fs)
-            .map(|()| Removal::default())
-    }
+    run_remove_stages(ui, vault, cancel)
 }
 
 /// ENOSPC es `DiskFull` (30), no `PermissionDenied` (31): la convención T7

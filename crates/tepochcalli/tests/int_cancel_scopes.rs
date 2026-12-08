@@ -9,11 +9,12 @@
 // `common` es módulo compartido: este target no toca la mayoría de fakes.
 mod common;
 
-use common::{CancellingUi, FakeHttp, FakePayload, FakeProc};
+use common::{CancellingUi, FakeHttp, FakePayload, FakeProc, TapUi, UiEvent};
+use tepochcalli::application::maintenance::run_uninstall_with_cancel;
 use tepochcalli::application::{ensure_vault_dir, rollback_install, InstallSnapshot};
 use tepochcalli::domain::{CancelToken, Stage, WizardError};
 use tepochcalli::{is_phase_done, mark_phase_done};
-use tepochcalli::{run_uninstall, run_update, UpdateDeps};
+use tepochcalli::{run_update, UpdateDeps};
 
 /// Fuente del composition root: las costuras de salida no son llamables desde
 /// un target de integración (mismo patrón que `int_cancel_compartido.rs`).
@@ -150,22 +151,29 @@ fn update_cancelado_tras_una_escritura_no_publica_nada() {
     );
 }
 
+/// R: cancelar antes de mover conserva los scopes (R2–R4 intactos) y no
+/// deja staging. Sin backup que nombrar: el remove no respalda nada.
 #[test]
-fn uninstall_cancelado_antes_del_backup_conserva_los_tres_scopes() {
+fn uninstall_cancelado_antes_de_mover_conserva_los_scopes_r() {
+    assert_eq!(Stage::R2.ui_label(), "Removing harness files…");
+    assert_eq!(Stage::R3.ui_label(), "Removing embedding models…");
+    assert_eq!(Stage::R4.ui_label(), "Removing runtime files…");
     let vault = tmp();
     std::fs::create_dir_all(vault.path().join(".opencode")).expect("scope .opencode");
     std::fs::write(vault.path().join(".opencode/x.md"), "x\n").expect("fichero .opencode");
-    std::fs::create_dir_all(vault.path().join(".tepochcalli")).expect("scope .tepochcalli");
+    let runtime = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(runtime.join("models/slug@abc123")).expect("MODEL_DIR");
     std::fs::write(
-        vault.path().join(".tepochcalli/pyproject.toml"),
-        "version = \"0.1.0\"\n",
+        runtime.join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"none\"\n",
     )
-    .expect("pyproject del runtime");
+    .expect("config del runtime");
     std::fs::write(vault.path().join("opencode.json"), "{}\n").expect("opencode.json");
     std::fs::write(vault.path().join("nota.md"), "# mía\n").expect("nota del usuario");
 
-    let err = run_uninstall(&CancellingUi::default(), vault.path())
-        .expect_err("un desinstall cancelado debe abortar tipado");
+    let err =
+        run_uninstall_with_cancel(&CancellingUi::default(), vault.path(), &CancelToken::new())
+            .expect_err("un remove cancelado debe abortar tipado");
 
     assert!(matches!(err, WizardError::UserAborted), "got: {err:?}");
     for scope in [".opencode", ".tepochcalli", "opencode.json"] {
@@ -174,6 +182,13 @@ fn uninstall_cancelado_antes_del_backup_conserva_los_tres_scopes() {
             "{scope} debe seguir presente"
         );
     }
+    assert!(
+        vault
+            .path()
+            .join(".tepochcalli/models/slug@abc123")
+            .exists(),
+        "R3 no se tocó: MODEL_DIR intacto"
+    );
     assert_eq!(
         std::fs::read_to_string(vault.path().join("nota.md")).expect("leer nota"),
         "# mía\n"
@@ -191,6 +206,105 @@ fn uninstall_cancelado_antes_del_backup_conserva_los_tres_scopes() {
         })
         .count();
     assert_eq!(leftovers, 0, "cancelar antes de mover no deja staging");
+}
+
+/// R: cancelar con un staging pendiente lo deja intacto (no se borra a
+/// medias): la siguiente corrida lo termina con «Finish removal» (R3–R4).
+#[test]
+fn remove_cancelado_con_staging_pendiente_lo_deja_intacto() {
+    let vault = tmp();
+    std::fs::create_dir_all(vault.path().join(".opencode")).expect("scope .opencode");
+    let runtime = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(runtime.join("models/slug@abc123")).expect("MODEL_DIR");
+    std::fs::write(
+        runtime.join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"none\"\n",
+    )
+    .expect("config del runtime");
+    std::fs::write(vault.path().join("opencode.json"), "{}\n").expect("opencode.json");
+    // Estado parcial de un SIGINT en R3: R2 movido, `models/` en staging.
+    let staging = vault.path().join(tepochcalli::STAGING_DIR);
+    std::fs::create_dir(&staging).expect("staging pendiente");
+    for scope in [".opencode", "opencode.json"] {
+        std::fs::rename(vault.path().join(scope), staging.join(scope)).expect("mueve R2");
+    }
+    std::fs::rename(runtime.join("models"), staging.join("models")).expect("mueve R3");
+
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let err = run_uninstall_with_cancel(&CancellingUi::default(), vault.path(), &cancel)
+        .expect_err("un remove cancelado debe abortar tipado");
+    assert!(matches!(err, WizardError::UserAborted), "got: {err:?}");
+    for staged in [".opencode", "opencode.json", "models"] {
+        assert!(
+            staging.join(staged).exists(),
+            "el staging pendiente no se toca: {staged}"
+        );
+    }
+    assert!(
+        runtime.exists(),
+        "el resto del runtime sigue en el vault para la reanudación"
+    );
+}
+
+/// V-18 del remove: ningún panel promete restore (no existe backup) y V-17
+/// lista lo borrado y lo conservado. La corrida limpia no ofrece
+/// «Finish removal»: solo aparece tras una interrupción.
+#[test]
+fn remove_texts_never_promise_a_restore() {
+    let vault = tmp();
+    std::fs::create_dir_all(vault.path().join(".opencode")).expect("scope .opencode");
+    let runtime = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(runtime.join("models/slug@abc123")).expect("MODEL_DIR");
+    std::fs::write(
+        runtime.join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"none\"\n",
+    )
+    .expect("config del runtime");
+    std::fs::write(vault.path().join("opencode.json"), "{}\n").expect("opencode.json");
+    std::fs::create_dir_all(vault.path().join("00-resources")).expect("recursos");
+    std::fs::write(vault.path().join("00-resources/nota.md"), "# mía\n").expect("nota del usuario");
+    std::fs::write(vault.path().join("AGENTS.md"), "# AGENTS\n").expect("AGENTS");
+
+    let ui = TapUi::new(vec![], vec![]);
+    let report = tepochcalli::run_uninstall(&ui, vault.path()).expect("el remove triunfa");
+    assert!(report.removed);
+
+    let text: String = ui
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            UiEvent::Panel { title, body } => Some(format!("{title}\n{body}")),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !text.to_lowercase().contains("restor"),
+        "V-18 no promete restore en ninguna forma, got:\n{text}"
+    );
+    for line in text.lines().filter(|line| line.contains("backup")) {
+        assert!(
+            line.contains("no backup"),
+            "«backup» solo aparece para negar que exista, got: {line:?}"
+        );
+    }
+    assert!(
+        !text.contains("Finish removal"),
+        "la corrida limpia no reanuda nada, got:\n{text}"
+    );
+    for witness in [
+        ".opencode",
+        "models",
+        ".tepochcalli",
+        "00-resources/",
+        "AGENTS.md",
+    ] {
+        assert!(
+            text.contains(witness),
+            "V-17 lista lo borrado y lo conservado ({witness}), got:\n{text}"
+        );
+    }
 }
 
 /// C4 · alcance prompt: un `UserAborted` SIN token disparado proviene de

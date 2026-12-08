@@ -2,17 +2,21 @@
 //! un symlink que sale del vault). RED-first: los contadores deterministas
 //! `entries_removed`/`workers_used` no existen todavía en `UninstallReport`.
 //!
-//! Dos pruebas complementarias: el binario real completa H8 sin tocar el
+//! Dos pruebas complementarias: el binario real completa R1–R4 sin tocar el
 //! material del usuario ni el destino externo, y la llamada de biblioteca
-//! expone la evidencia numérica del borrado acotado.
+//! expone la evidencia numérica del borrado acotado. La tercera cubre la ruta
+//! finish-removal: un SIGINT en R3 deja el staging pendiente y la siguiente
+//! corrida lo completa (R3–R4) en vez de descartarlo.
 
 mod common;
 
 use std::path::Path;
 use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use common::helpers::{bin, stderr_text};
 use common::TapUi;
+use common::UiEvent;
 use tepochcalli::application::maintenance::run_uninstall;
 
 /// Vault con tres scopes, un venv sintético de cientos de entradas y un
@@ -129,6 +133,16 @@ fn fixture() -> Fixture {
             }
         }
     }
+    // `MODEL_DIR` con un snapshot materializado: R1 lo lista con badge
+    // `delete` y R3 lo borra (la partición R2→R4 conserva el contador total).
+    let models = runtime.join(
+        "models/paraphrase-multilingual-MiniLM-L12-v2@abc123abc123abc123abc123abc123abc123abcd",
+    );
+    std::fs::create_dir_all(&models).expect("fixture models");
+    for file in 0..4 {
+        std::fs::write(models.join(format!("f{file}.bin")), b"pesos\n").expect("peso fixture");
+    }
+
     #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path(), runtime.join("venv/enlace-saliente"))
         .expect("symlink saliente");
@@ -195,5 +209,110 @@ fn e2e_desinstall_large_venv_reports_deterministic_removal_counters() {
     assert_eq!(
         report.workers_used, 8,
         "paralelismo acotado a 8 workers con trabajo de sobra"
+    );
+}
+
+/// Paneles de la corrida, en orden: títulos y cuerpos para afirmar el orden
+/// R1→V-17 y la honestidad de V-18 sin acoplarse al `Ui` real.
+fn panel_titles(ui: &TapUi) -> Vec<String> {
+    ui.events()
+        .iter()
+        .filter_map(|event| match event {
+            UiEvent::Panel { title, .. } => Some(title.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn panel_text(ui: &TapUi) -> String {
+    ui.events()
+        .iter()
+        .filter_map(|event| match event {
+            UiEvent::Panel { title, body } => Some(format!("{title}\n{body}")),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// R1 lista `MODEL_DIR` con badge `delete` en <3 s: el listado es solo
+/// metadata (nombres, directorios, pesos), sin hash ni red.
+#[test]
+fn r1_lista_modelos_con_badge_delete_en_menos_de_3s() {
+    let fixture = fixture();
+    let ui = TapUi::new(vec![], vec![]);
+    let started = Instant::now();
+    run_uninstall(&ui, fixture.vault.path()).expect("uninstall triunfa");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "R1–R4 sobre el fixture pequeño: {:?}",
+        started.elapsed()
+    );
+    let titles = panel_titles(&ui);
+    let r1 = titles
+        .iter()
+        .position(|title| title == "Scanning installed models…")
+        .expect("R1 se paneliza con el literal de la etapa");
+    let done = titles
+        .iter()
+        .position(|title| title == "Remove complete")
+        .expect("V-17 cierra la corrida");
+    assert!(r1 < done, "R1 lista antes de borrar: {titles:?}");
+    let text = panel_text(&ui);
+    assert!(
+        text.contains("[delete]"),
+        "R1 lleva badge `delete`, got:\n{text}"
+    );
+    assert!(
+        text.contains("paraphrase-multilingual-MiniLM-L12-v2@"),
+        "R1 nombra el snapshot, got:\n{text}"
+    );
+}
+
+/// SIGINT en R3 ⇒ la siguiente corrida ofrece «Finish removal» y completa
+/// R3–R4: el staging pendiente se termina, nunca se descarta a medias. El
+/// estado parcial se construye moviendo (R2 ya sacó el harness del vault y
+/// R3 dejó `models/` en el staging, con el resto del runtime aún en su sitio).
+#[test]
+fn remove_interrumpido_en_r3_se_completa_con_finish_removal() {
+    let fixture = fixture();
+    let vault = fixture.vault.path();
+    let staging = vault.join(tepochcalli::STAGING_DIR);
+    std::fs::create_dir(&staging).expect("staging pendiente");
+    for scope in [".opencode", "opencode.json"] {
+        std::fs::rename(vault.join(scope), staging.join(scope)).expect("mueve R2");
+    }
+    std::fs::rename(vault.join(".tepochcalli/models"), staging.join("models")).expect("mueve R3");
+
+    let ui = TapUi::new(vec![], vec![]);
+    let report = run_uninstall(&ui, vault).expect("finish removal completa R3–R4");
+    assert!(report.removed, "había borrado pendiente que terminar");
+    assert_aftermath(&fixture);
+
+    let titles = panel_titles(&ui);
+    assert!(
+        titles.contains(&"Finish removal".to_string()),
+        "la corrida reanudada avisa que termina, no que empieza: {titles:?}"
+    );
+    assert!(
+        titles.contains(&"Remove complete".to_string()),
+        "V-17 cierra también la reanudación: {titles:?}"
+    );
+    let text = panel_text(&ui);
+    for witness in [
+        ".opencode",
+        "models",
+        ".tepochcalli",
+        "00-resources/",
+        "AGENTS.md",
+    ] {
+        assert!(
+            text.contains(witness),
+            "V-17 lista lo borrado y lo conservado ({witness}), got:\n{text}"
+        );
+    }
+    assert!(
+        !text.to_lowercase().contains("restor"),
+        "V-18 no promete restore en ninguna forma (no existe backup), got:\n{text}"
     );
 }

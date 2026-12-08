@@ -307,10 +307,10 @@ fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
     assert_eq!(ui.done.borrow()[0], 9, "todos los sub-hitos se marcan");
 }
 
-/// Con un solo scope presente, remove declara ese scope + el cierre del
-/// staging (2), nunca los tres scopes del contrato (no anuncia lo que no existe).
+/// Con un solo scope presente, remove declara R1 (lista) + ese scope (R2) +
+/// el cierre del staging (3): nunca anuncia lo que no existe.
 #[test]
-fn uninstall_progress_declara_backup_y_solo_los_scopes_presentes() {
+fn uninstall_progress_declara_r1_mas_solo_los_scopes_presentes() {
     let vault = tempfile::tempdir().expect("vault fixture");
     std::fs::write(vault.path().join("opencode.json"), b"{}").expect("scope fixture");
     let ui = StagesUi::default();
@@ -321,10 +321,10 @@ fn uninstall_progress_declara_backup_y_solo_los_scopes_presentes() {
     assert_eq!(ui.specs.borrow().len(), 1);
     assert_eq!(
         ui.specs.borrow()[0].steps,
-        2,
-        "backup + 1 scope presente; los 2 scopes ausentes no se anuncian"
+        3,
+        "R1 + 1 scope presente (R2) + cierre; los scopes ausentes no se anuncian"
     );
-    assert_eq!(ui.done.borrow()[0], 2, "backup y scope se marcan");
+    assert_eq!(ui.done.borrow()[0], 3, "R1, scope y cierre se marcan");
 }
 
 /// Sin TTY la barra es un no-op: el trabajo corre en línea y stderr sigue
