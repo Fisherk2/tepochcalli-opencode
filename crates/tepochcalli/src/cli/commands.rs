@@ -104,6 +104,7 @@ pub(crate) fn run_config_embedder(
         "config embedder",
         model.as_deref(),
         revision.as_deref(),
+        None,
         false,
         stderr,
     ) {
@@ -153,7 +154,7 @@ pub(crate) fn run_config_embedder(
     // `--model`: el cambio recibe la elección ya decidida (buzón de una sola
     // lectura), con el device configurado o `cpu`; sin menú ni prompt de ID.
     if let Some(model) = model.as_deref() {
-        preselect_model(path, model, revision.as_deref(), &SysHostProbe);
+        preselect_model(path, model, revision.as_deref(), None, &SysHostProbe);
     }
     // El `uvx` del host se resuelve en el composition root (el application
     // solo recibe el ya resuelto, testeable con fake).

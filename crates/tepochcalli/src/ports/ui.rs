@@ -27,6 +27,8 @@ pub struct MenuView<'a> {
 
 /// Etapas declaradas por el llamador para una operación con progreso real.
 /// `eta` solo se rellena con una estimación declarada: `None` ⇒ `ETA —`.
+/// `stage` es la etiqueta del trail del log (S7): `I`/`U`/`C`/`D`/`R` según
+/// la operación; el formateador la lee de la hebra que corre `run_stages`.
 #[derive(Debug, Clone)]
 pub struct ProgressSpec {
     /// Título de la pantalla.
@@ -35,6 +37,9 @@ pub struct ProgressSpec {
     pub steps: usize,
     /// Estimación declarada por el llamador (nunca calculada por la UI).
     pub eta: Option<Duration>,
+    /// Etiqueta de etapa para el trail (`I` install, `U` update, `C` change,
+    /// `D` delete, `R` remove); `None` ⇒ el trail marca `—`.
+    pub stage: Option<&'static str>,
 }
 
 /// Contador de hitos que lee la barra de progreso (sin pantalla ni teclas).

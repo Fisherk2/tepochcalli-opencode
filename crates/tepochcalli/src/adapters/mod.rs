@@ -7,6 +7,7 @@ pub mod archive;
 pub mod fetch;
 pub mod host;
 pub mod http;
+pub mod logging;
 pub mod payload;
 pub mod std_proc;
 pub mod ui;

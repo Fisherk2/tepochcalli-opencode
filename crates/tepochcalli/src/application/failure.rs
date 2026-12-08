@@ -91,10 +91,11 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Timestamped log path under `base`: `install-<unix-secs>.log`.
+/// Timestamped log path under `base`: `run-<pid>.log` (S7: un solo log por
+/// corrida para el log por niveles + trail, también para mantenimiento).
 #[must_use]
-pub fn log_path_in(base: &Path, now_secs: u64) -> PathBuf {
-    base.join(format!("install-{now_secs}.log"))
+pub fn run_log_path_in(base: &Path, pid: u32) -> PathBuf {
+    base.join(format!("run-{pid}.log"))
 }
 
 /// Current Unix time in seconds; `0` when the clock is unavailable.
@@ -129,21 +130,21 @@ thread_local! {
 }
 
 /// Abre (una sola vez por corrida) el log bajo el state dir:
-/// `install-<pid>.log`.
+/// `run-<pid>.log`.
 #[must_use]
 pub fn begin_run_log() -> PathBuf {
-    begin_run_log_in(&state_dir(), u64::from(std::process::id()))
+    begin_run_log_in(&state_dir(), std::process::id())
 }
 
 /// Igual que [`begin_run_log`] con base e id explícitos (tests sin tocar el
 /// state dir real). Abrir dos veces devuelve la misma ruta y no trunca.
-pub fn begin_run_log_in(base: &Path, id: u64) -> PathBuf {
+pub fn begin_run_log_in(base: &Path, pid: u32) -> PathBuf {
     RUN_LOG.with(|cell| {
         let mut slot = cell.borrow_mut();
         if let Some((path, _)) = slot.as_ref() {
             return path.clone();
         }
-        let path = log_path_in(base, id);
+        let path = run_log_path_in(base, pid);
         if let Some(parent) = path.parent() {
             let _ = ensure_private_dir(parent);
         }
@@ -239,7 +240,7 @@ mod tests {
         assert_eq!(current_run_log(), None, "cerrado tras end_run_log");
 
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        assert_eq!(name, "install-42.log");
+        assert_eq!(name, "run-42.log");
         let body = std::fs::read_to_string(&path).expect("log escrito");
         let lines: Vec<&str> = body.lines().collect();
         assert_eq!(lines.len(), 2, "una línea por hito: {body}");

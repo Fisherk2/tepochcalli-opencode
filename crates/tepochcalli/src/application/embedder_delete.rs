@@ -36,6 +36,7 @@ pub(crate) fn run_delete_stages(
         title: "Deleting embedding model".to_string(),
         steps: 3,
         eta: None,
+        stage: Some("D"),
     };
     let mut result = None;
     deps.ui.run_stages(&spec, &deps.cancel, &mut |progress| {

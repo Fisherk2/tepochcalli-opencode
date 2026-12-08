@@ -15,8 +15,8 @@ use crate::adapters::ui_screen::{hardware_lines, Decoration, Screen, KEYS_MENU, 
 use crate::adapters::SysHostProbe;
 use crate::adapters::UreqHttpClient;
 use crate::application::embedder_menu::{
-    preselect_choice, preselect_external_model, preselect_local_model, probe_download_line,
-    remember_download_preview,
+    ask_cuda_device, is_cuda_n_row, preselect_choice, preselect_external_model,
+    preselect_local_model, probe_download_line, remember_download_preview,
 };
 use crate::application::{embedder_label, embedder_rows, EmbedderPresence, HomeView};
 use crate::domain::{EmbedderChoice, MenuAction, WizardError};
@@ -349,12 +349,13 @@ pub fn ask_submenu(ui: &dyn Ui, view: &HomeView) -> Result<Option<EmbedderSub>, 
 }
 
 /// V-14 (install) o V-10 (cambiar modelo): pinta la pantalla y devuelve la
-/// fila elegida; «Cancelar» es `None` y no escribe nada.
+/// fila elegida con su device explícito (`Some("cuda:N")` solo en la fila
+/// cuda:N — S7); «Cancelar» es `None` y no escribe nada.
 pub fn ask_mode(
     ui: &dyn Ui,
     view: &HomeView,
     install: bool,
-) -> Result<Option<EmbedderChoice>, WizardError> {
+) -> Result<Option<(EmbedderChoice, Option<String>)>, WizardError> {
     let facts = SysHostProbe.snapshot();
     let screen = mode_screen(view, &facts, install);
     let rows = embedder_rows(&facts);
@@ -366,20 +367,33 @@ pub fn ask_mode(
         "How do you want to run the embedder model?",
         &labels,
     )?;
-    Ok(rows.get(picked).map(|(choice, _)| *choice))
+    let (choice, is_cuda_n) = match rows.get(picked) {
+        Some((choice, _)) => (*choice, is_cuda_n_row(&rows, picked)),
+        None => return Ok(None),
+    };
+    let device = if is_cuda_n {
+        Some(ask_cuda_device(ui)?)
+    } else {
+        None
+    };
+    Ok(Some((choice, device)))
 }
 
 /// V-11 (ID de HF) o V-12 (ID + clave): todo viaja al buzón en memoria, así
 /// que un «No» en V-05 no ha escrito ni un byte. `false` = «Cancelar» ⇒ menú.
+/// S7: el device explícito de la fila cuda:N gana a la fila.
 pub fn plan_input(
     ui: &dyn Ui,
     view: &HomeView,
-    mode: Option<EmbedderChoice>,
+    mode: Option<(EmbedderChoice, Option<String>)>,
     http: &dyn HttpClient,
 ) -> Result<bool, WizardError> {
     let host = SysHostProbe;
     match mode {
-        Some(EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda) => {
+        Some((
+            choice @ (EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda),
+            device_override,
+        )) => {
             let screen = hf_id_screen(view);
             ui.panel(&screen.title, &screen.render());
             let id = ui.input("HuggingFace embedder model ID", None)?;
@@ -393,10 +407,15 @@ pub fn plan_input(
             let line = probe_download_line(http, id);
             ui.panel("Download", &line);
             remember_download_preview(line);
-            let device = mode.and_then(|choice| choice.device(None)).unwrap_or("cpu");
+            // S7: el override válido (cuda:N) gana; si no, la fila decide (H9).
+            let device = device_override
+                .as_deref()
+                .filter(|device| crate::domain::is_valid_device(device))
+                .or(choice.device(None))
+                .unwrap_or("cpu");
             preselect_local_model(id, device, &host);
         }
-        Some(EmbedderChoice::ExternalApi) => {
+        Some((EmbedderChoice::ExternalApi, _)) => {
             let screen = api_screen(view);
             ui.panel(&screen.title, &screen.render());
             let id = ui.input("Embedding model ID of your API", None)?;
@@ -408,7 +427,7 @@ pub fn plan_input(
             ui.panel("Download", "Download: none (API model)");
             preselect_external_model(id.trim(), key.trim(), &host);
         }
-        Some(EmbedderChoice::ConfigureLater) => {
+        Some((EmbedderChoice::ConfigureLater, _)) => {
             preselect_choice(EmbedderChoice::ConfigureLater, &host)
         }
         None => return Err(WizardError::UserAborted),
@@ -418,19 +437,22 @@ pub fn plan_input(
     Ok(ui.select("Accept?", &["Accept", "Cancel"], 0)? == 0)
 }
 
-/// V-08: CPU o CUDA, nunca autoselección (ADR-015).
-pub fn ask_device(ui: &dyn Ui, view: &HomeView) -> Result<Option<&'static str>, WizardError> {
+/// V-08: CPU, CUDA o `cuda:N` (S7), nunca autoselección (ADR-015).
+pub fn ask_device(ui: &dyn Ui, view: &HomeView) -> Result<Option<String>, WizardError> {
     let facts = SysHostProbe.snapshot();
     let screen = execution_screen(view, &facts);
     let mut options = vec!["CPU - Use the processor"];
     if facts.gpu.is_some() {
         options.push("CUDA - Use the GPU");
+        options.push("cuda:N - Use a specific GPU");
     }
     options.push("Cancel");
     let picked = select_on(ui, &screen, "How do you want to run it?", &options)?;
+    // Sin GPU solo hay CPU y Cancelar: el índice 1 ya es la salida.
     Ok(match picked {
-        0 => Some("cpu"),
-        1 if facts.gpu.is_some() => Some("cuda"),
+        0 => Some("cpu".to_string()),
+        1 if facts.gpu.is_some() => Some("cuda".to_string()),
+        2 if facts.gpu.is_some() => Some(ask_cuda_device(ui)?),
         _ => None,
     })
 }
@@ -521,6 +543,81 @@ mod tests {
         }
         assert!(!body.contains("%"), "sin barra ni porcentaje: {body}");
         assert!(!body.contains("ETA"), "sin ETA antes de confirmar: {body}");
+    }
+
+    /// S7: V-08 ofrece CPU/CUDA/cuda:N (las dos últimas solo con GPU); la
+    /// fila 0 es siempre CPU y la última siempre Cancelar, en cualquier host.
+    #[test]
+    fn v08_cpu_es_la_primera_fila_y_cancelar_es_la_ultima() {
+        use crate::domain::{MenuAction, WizardError};
+        use crate::ports::{MenuView, Ui};
+        use std::cell::RefCell;
+        use std::collections::VecDeque;
+
+        struct Scripted {
+            selects: RefCell<VecDeque<usize>>,
+        }
+
+        impl Ui for Scripted {
+            fn select(
+                &self,
+                _prompt: &str,
+                _options: &[&str],
+                _default_index: usize,
+            ) -> Result<usize, WizardError> {
+                self.selects
+                    .borrow_mut()
+                    .pop_front()
+                    .ok_or(WizardError::UserAborted)
+            }
+
+            fn input(&self, _prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {
+                Err(WizardError::UserAborted)
+            }
+
+            fn input_secret(&self, _prompt: &str) -> Result<String, WizardError> {
+                Err(WizardError::UserAborted)
+            }
+
+            fn panel(&self, _title: &str, _body: &str) {}
+
+            fn menu(&self, _view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
+                Err(WizardError::UserAborted)
+            }
+        }
+
+        fn view() -> HomeView {
+            let dir = tempfile::tempdir().expect("vault fixture");
+            HomeView {
+                spec: crate::domain::menu_spec(crate::domain::InstalledState::NotInstalled),
+                wizard: "0.1.0-beta.7".to_string(),
+                installed: None,
+                embedder: crate::application::EmbedderPresence::None,
+                embedder_detail: "not configured".to_string(),
+                vault: dir.path().to_string_lossy().into_owned(),
+            }
+        }
+
+        // `view` consume su tempdir al salir: una vista por llamada.
+        let ui = Scripted {
+            selects: RefCell::new(VecDeque::from([0])),
+        };
+        assert_eq!(
+            ask_device(&ui, &view()),
+            Ok(Some("cpu".to_string())),
+            "fila 0 = CPU en cualquier host"
+        );
+
+        let facts = SysHostProbe.snapshot();
+        let cancel = 1 + if facts.gpu.is_some() { 2 } else { 0 };
+        let ui = Scripted {
+            selects: RefCell::new(VecDeque::from([cancel])),
+        };
+        assert_eq!(
+            ask_device(&ui, &view()),
+            Ok(None),
+            "la última fila cancela sin escribir"
+        );
     }
 
     /// V-17 recibe el resultado: sin éxito no hay frase de logro.

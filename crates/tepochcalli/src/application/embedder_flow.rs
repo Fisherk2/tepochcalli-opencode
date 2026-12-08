@@ -21,13 +21,18 @@ use super::embedder_options::{ask_confirm, ask_non_empty, ask_secret_non_empty};
 /// pre-filtro o del gate) vuelve al menú sin escribir nada; cualquier otro
 /// fallo propaga tipado (§5.4).
 pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, WizardError> {
+    // S7: device explícito de la fila cuda:N del menú de esta llamada. Viaja
+    // fuera del buzón (fila+hechos+preset) porque el buzón se consume antes.
+    let mut menu_device: Option<String> = None;
     loop {
         // El re-enter por id inválido vuelve a preguntar: el buzón solo se
         // consume una vez (L5-1: un probe real por corrida).
         let preselected = match take_preselected() {
             Some(preselected) => preselected,
             None => {
-                let (choice, facts) = super::embedder_menu::select_embedder(deps.ui, deps.host)?;
+                let (choice, facts, device) =
+                    super::embedder_menu::select_embedder(deps.ui, deps.host)?;
+                menu_device = device;
                 Preselected {
                     choice,
                     facts,
@@ -38,10 +43,17 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
         match preselected.choice {
             EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda => {
                 // La fila de V-10 decide el device: no hay segundo prompt (H9).
-                // `--model` ya lo resolvió (configurado o cpu) en el buzón.
+                // `--model` ya lo resolvió (configurado o cpu) en el buzón; la
+                // fila cuda:N del menú lo trae explícito en `menu_device`.
+                let owned;
                 let device = match preselected.preset.as_ref() {
                     Some(preset) => preset.device.as_str(),
-                    None => preselected.choice.device(None).unwrap_or("cpu"),
+                    None => {
+                        owned = menu_device
+                            .clone()
+                            .or_else(|| preselected.choice.device(None).map(str::to_string));
+                        owned.as_deref().unwrap_or("cpu")
+                    }
                 };
                 match finish_free_id(
                     deps,

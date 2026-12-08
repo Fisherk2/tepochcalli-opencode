@@ -15,6 +15,7 @@ fn stage_spec(steps: usize, eta: Option<Duration>) -> ProgressSpec {
         title: "Cambiando embedder".to_string(),
         steps,
         eta,
+        stage: Some("C"),
     }
 }
 

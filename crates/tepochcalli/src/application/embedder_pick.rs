@@ -56,22 +56,34 @@ pub(crate) fn preset_to_pick(
         )
         .map(Some);
     }
-    menu_pick(ui, http, vault, preselected.choice, &preselected.facts).map(Some)
+    menu_pick(
+        ui,
+        http,
+        vault,
+        preselected.choice,
+        &preselected.facts,
+        None,
+    )
+    .map(Some)
 }
 
 /// Fila V-10 recién elegida: el id se teclea (local) o se pide la clave (API).
+/// S7: `device_override` trae el índice de la fila cuda:N; sin él la fila
+/// fija el device y un `cuda:N` vivo se conserva.
 pub(crate) fn menu_pick(
     ui: &dyn Ui,
     http: &dyn HttpClient,
     vault: &Path,
     choice: EmbedderChoice,
     facts: &HostFacts,
+    device_override: Option<&str>,
 ) -> Result<(Phase6Report, Option<String>), WizardError> {
     match choice {
         EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda => {
             // La fila fija el device; un `cuda:N` vivo se conserva (ADR-015 (c)).
-            let device = choice
-                .device(live_device(vault).as_deref())
+            let live = live_device(vault);
+            let device = device_override
+                .or_else(|| choice.device(live.as_deref()))
                 .unwrap_or("cpu")
                 .to_string();
             pending_free_id(ui, http, &device, facts)

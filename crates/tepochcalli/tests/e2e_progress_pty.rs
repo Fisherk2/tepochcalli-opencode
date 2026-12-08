@@ -35,6 +35,7 @@ fn progress_pty_la_barra_redibuja_y_deja_prompt_legible() {
             title: "Barra PTY".to_string(),
             steps: 3,
             eta: None,
+            stage: None,
         };
         let cancel = tepochcalli::domain::CancelToken::new();
         tepochcalli::adapters::TtyUi.run_stages(&spec, &cancel, &mut |progress| {

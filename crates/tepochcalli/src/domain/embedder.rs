@@ -60,6 +60,21 @@ impl std::str::FromStr for Provider {
     }
 }
 
+/// Dispositivo válido para `[embedding].device` (ADR-015, S7): `cpu`,
+/// `cuda` o `cuda:N` con N numérico. Una sola regla pura para el flag
+/// `--device`, V-08 y la re-entrada.
+#[must_use]
+pub fn is_valid_device(device: &str) -> bool {
+    if device == "cpu" || device == "cuda" {
+        return true;
+    }
+    device
+        .strip_prefix("cuda:")
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+}
+///
+/// «Cancelar» no es una variante: es [`crate::domain::WizardError::UserAborted`]
+/// y no hay elección que escribir.
 /// Las salidas de decisión de V-10, en el orden en que se ofrecen.
 ///
 /// «Cancelar» no es una variante: es [`crate::domain::WizardError::UserAborted`]
@@ -121,7 +136,7 @@ pub struct ResourceFacts {
 
 #[cfg(test)]
 mod tests {
-    use super::{EmbedderChoice, Provider};
+    use super::{is_valid_device, EmbedderChoice, Provider};
 
     /// ADR-021: estos son los bytes de `tepochcalli.toml`; no se renombran.
     #[test]
@@ -133,6 +148,17 @@ mod tests {
             assert_eq!(Provider::try_from(provider.as_str()), Ok(provider));
         }
         assert!(Provider::try_from("otro").is_err());
+    }
+
+    /// S7: `cpu`/`cuda`/`cuda:N` valen; `cuda:` sin índice o con letras no.
+    #[test]
+    fn solo_cpu_cuda_y_cuda_numerico_son_devices_validos() {
+        for valid in ["cpu", "cuda", "cuda:0", "cuda:3"] {
+            assert!(is_valid_device(valid), "{valid} debe valer");
+        }
+        for invalid in ["", "CPU", "cuda:", "cuda:N", "cuda:-1", "gpu", "cpu0"] {
+            assert!(!is_valid_device(invalid), "{invalid} no debe valer");
+        }
     }
 
     /// H9/ADR-015: la fila de V-10 decide el device y no hay segundo prompt;

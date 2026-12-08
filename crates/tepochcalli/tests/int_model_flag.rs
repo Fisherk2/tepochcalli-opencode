@@ -88,7 +88,7 @@ fn install_con_model_no_pregunta_y_escribe_la_config() {
     fake_venv(dir.path());
     materialize(dir.path(), MODEL, SHA);
     let host = host_16gb();
-    preselect_model(dir.path(), MODEL, Some(SHA), &host);
+    preselect_model(dir.path(), MODEL, Some(SHA), None, &host);
     let ui = TapUi::new(vec![], vec![]);
     let proc = FakeProc::scripted([gate_ok(MODEL, 1024, 2_000_000_000)]);
     let http = http_serving(MODEL, &hf_meta(SHA));
@@ -135,7 +135,7 @@ fn install_con_revision_explicita_no_depende_de_la_metadata() {
     fake_venv(dir.path());
     materialize(dir.path(), MODEL, SHA);
     let host = host_16gb();
-    preselect_model(dir.path(), MODEL, Some(SHA), &host);
+    preselect_model(dir.path(), MODEL, Some(SHA), None, &host);
     let ui = TapUi::new(vec![], vec![]);
     let proc = FakeProc::scripted([gate_ok(MODEL, 1024, 2_000_000_000)]);
     let http = FakeHttp::new(HashMap::new()); // toda GET falla: sin metadata
@@ -169,7 +169,7 @@ fn install_sin_sha_ni_revision_falla_sin_escribir_config() {
     let dir = tempfile::tempdir().expect("vault fixture");
     fake_venv(dir.path());
     let host = host_16gb();
-    preselect_model(dir.path(), MODEL, None, &host);
+    preselect_model(dir.path(), MODEL, None, None, &host);
     let ui = TapUi::new(vec![], vec![]);
 
     let plan = take_install_plan().expect("el buzón trae el plan --model");
@@ -208,7 +208,7 @@ fn config_embedder_con_model_no_pregunta_el_id_y_escribe_la_config() {
     )
     .expect("config fixture");
     let host = host_16gb();
-    preselect_model(vault.path(), MODEL, Some(SHA), &host);
+    preselect_model(vault.path(), MODEL, Some(SHA), None, &host);
     let ui = TapUi::new(vec![], vec![]);
     // Guion con la descarga: la metadata no se consulta (pin explícito).
     let proc = RecordingProc::scripted([Ok(tepochcalli::ports::CommandOutput {
@@ -249,4 +249,92 @@ fn config_embedder_con_model_no_pregunta_el_id_y_escribe_la_config() {
         body.contains(&format!("revision = \"{SHA}\"")),
         "el pin viaja a la config, got:\n{body}"
     );
+}
+
+/// S7: `install --model X --device cuda:0` escribe `device = "cuda:0"` en
+/// `tepochcalli.toml` (el flag gana al TOML vivo).
+#[test]
+fn install_con_device_cuda_escribe_cuda_en_el_toml() {
+    let dir = tempfile::tempdir().expect("vault fixture");
+    let host = host_16gb();
+    preselect_model(dir.path(), MODEL, Some(SHA), Some("cuda:0"), &host);
+
+    let plan = take_install_plan().expect("el buzón trae el plan --model");
+    write_install_config(dir.path(), &plan).expect("I3 escribe sin preguntar");
+    let body = std::fs::read_to_string(config_path(dir.path())).expect("config escrita");
+    assert!(
+        body.contains("device = \"cuda:0\""),
+        "el flag fija cuda:0, got:\n{body}"
+    );
+}
+
+/// S7: un `--device` inválido no se propaga: cae al TOML vivo (aquí `cpu`).
+#[test]
+fn install_con_device_invalido_cae_al_vivo() {
+    let dir = tempfile::tempdir().expect("vault fixture");
+    let host = host_16gb();
+    preselect_model(dir.path(), MODEL, Some(SHA), Some("banana"), &host);
+
+    let plan = take_install_plan().expect("el buzón trae el plan --model");
+    write_install_config(dir.path(), &plan).expect("I3 escribe sin preguntar");
+    let body = std::fs::read_to_string(config_path(dir.path())).expect("config escrita");
+    assert!(
+        body.contains("device = \"cpu\""),
+        "device inválido ⇒ vivo/cpu, got:\n{body}"
+    );
+}
+
+/// S7: validación del borde — `--device` exige `--model`, choca con
+/// `--skip-model` y solo acepta `cpu`/`cuda`/`cuda:N`.
+#[test]
+fn device_flag_se_valida_en_el_borde() {
+    let mut err = Vec::new();
+    // Sin --model no hay device que fijar.
+    assert_eq!(
+        install::validate_model_flags("install", None, None, Some("cuda:0"), false, &mut err),
+        Err(2)
+    );
+    // Degradado no lleva device.
+    err.clear();
+    assert_eq!(
+        install::validate_model_flags(
+            "install",
+            Some(MODEL),
+            Some(SHA),
+            Some("cuda:0"),
+            true,
+            &mut err
+        ),
+        Err(2)
+    );
+    // Forma: cuda:N exige índice numérico.
+    for bad in ["gpu", "cuda:", "cuda:N", "cpu0", ""] {
+        err.clear();
+        assert_eq!(
+            install::validate_model_flags(
+                "install",
+                Some(MODEL),
+                Some(SHA),
+                Some(bad),
+                false,
+                &mut err
+            ),
+            Err(2),
+            "{bad} no es device"
+        );
+    }
+    // Combinación válida.
+    err.clear();
+    assert_eq!(
+        install::validate_model_flags(
+            "install",
+            Some(MODEL),
+            Some(SHA),
+            Some("cuda:0"),
+            false,
+            &mut err
+        ),
+        Ok(())
+    );
+    assert!(err.is_empty(), "válido no escribe: {err:?}");
 }

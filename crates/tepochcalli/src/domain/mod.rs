@@ -13,7 +13,9 @@ pub mod plan;
 pub mod version;
 
 pub use cancel::CancelToken;
-pub use embedder::{is_sha40_revision, Badge, EmbedderChoice, Provider, ResourceFacts};
+pub use embedder::{
+    is_sha40_revision, is_valid_device, Badge, EmbedderChoice, Provider, ResourceFacts,
+};
 pub use error::WizardError;
 pub use menu::{
     choose, installed_state, menu_spec, InstalledState, MenuAction, MenuButton, MenuSpec,

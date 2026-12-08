@@ -104,7 +104,8 @@ fn e_star_mapping_table() {
 #[test]
 fn embedder_rows_are_the_v10_execution_modes() {
     // ADR-020 (enmienda 2026-12-03): V-10 no ofrece modelos; la primera fila
-    // es CPU y CUDA solo aparece cuando la sonda vio GPU.
+    // es CPU y CUDA solo aparece cuando la sonda vio GPU. S7: tras CUDA va
+    // la fila cuda:N (misma elección, con índice que teclear).
     let facts = |gpu: bool| HostFacts {
         ram_total_gb: Some(16.0),
         ram_available_gb: Some(16.0),
@@ -133,9 +134,18 @@ fn embedder_rows_are_the_v10_execution_modes() {
         [
             EmbedderChoice::LocalCpu,
             EmbedderChoice::LocalCuda,
+            EmbedderChoice::LocalCuda,
             EmbedderChoice::ExternalApi,
             EmbedderChoice::ConfigureLater,
         ]
+    );
+    let labels: Vec<&str> = embedder_rows(&facts(true))
+        .into_iter()
+        .map(|(_, label)| label)
+        .collect();
+    assert!(
+        labels.iter().any(|label| label.starts_with("cuda:N")),
+        "la fila cuda:N es visible con GPU: {labels:?}"
     );
 }
 

@@ -118,6 +118,7 @@ pub fn run_update_with_cancel(
         title: "Updating (H7)".to_string(),
         steps: 2 + 2 + PUBLISH_SCOPES.len() + 2 + 1,
         eta: None,
+        stage: Some("U"),
     };
     let (ui_ref, vault_ref, deps_ref) = (ui, vault, deps);
     ui.run_stages(&spec, &cancel, &mut |progress| {

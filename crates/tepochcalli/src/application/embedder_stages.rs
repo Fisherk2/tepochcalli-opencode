@@ -99,10 +99,18 @@ pub fn run_embedder_change(
     let decided = match preset {
         Some(preselected) => preset_to_pick(deps.ui, deps.http, vault, preselected)?,
         None => {
-            let (choice, facts) = select_embedder(deps.ui, deps.host)?;
+            // S7: la fila cuda:N del menú fresco trae su índice explícito.
+            let (choice, facts, device) = select_embedder(deps.ui, deps.host)?;
             match choice {
                 EmbedderChoice::ConfigureLater => None,
-                choice => Some(menu_pick(deps.ui, deps.http, vault, choice, &facts)?),
+                choice => Some(menu_pick(
+                    deps.ui,
+                    deps.http,
+                    vault,
+                    choice,
+                    &facts,
+                    device.as_deref(),
+                )?),
             }
         }
     };
@@ -125,6 +133,7 @@ fn run_change_stages(
         title: "Changing embedder".to_string(),
         steps: 3,
         eta: None,
+        stage: Some("C"),
     };
     let mut result = None;
     deps.ui.run_stages(&spec, &deps.cancel, &mut |progress| {

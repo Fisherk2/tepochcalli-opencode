@@ -157,7 +157,7 @@ pub(crate) fn run_home_cmd(
                         }
                     }
                     VStep::EmbedderInput => {
-                        match plan_input(&*ui, &view, mode, &http) {
+                        match plan_input(&*ui, &view, mode.clone(), &http) {
                             Ok(true) => {}
                             Ok(false) => continue 'menu, // «Cancel» ⇒ menú.
                             // Esc en V-11/V-12 vuelve al menú sin escribir nada.
@@ -172,7 +172,7 @@ pub(crate) fn run_home_cmd(
                         // en V-11/V-12: se repite aquí, antes de confirmar.
                         if matches!(
                             mode,
-                            Some(EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda)
+                            Some((EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda, _,))
                         ) {
                             if let Some(line) = download_preview() {
                                 ui.panel("Download", &line);
@@ -189,7 +189,7 @@ pub(crate) fn run_home_cmd(
                     VStep::ChangeExecution => {
                         match ask_device(&*ui, &view) {
                             Ok(Some(device)) => {
-                                if let Err(err) = set_embedder_device(path, device) {
+                                if let Err(err) = set_embedder_device(path, &device) {
                                     return report_failure(
                                         &*ui,
                                         None,

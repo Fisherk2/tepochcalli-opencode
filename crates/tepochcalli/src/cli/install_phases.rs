@@ -61,6 +61,9 @@ pub(crate) struct RunFlags {
     pub(crate) model: Option<String>,
     /// `--revision`: SHA-40 que fija el pin (opcional con `--model`).
     pub(crate) revision: Option<String>,
+    /// `--device`: `cpu`/`cuda`/`cuda:N` (S7, solo con `--model`); sin él el
+    /// device sale del TOML vivo.
+    pub(crate) device: Option<String>,
 }
 
 /// The one failure exit of I1–I5: same panel, stage and vault path; the
@@ -192,10 +195,12 @@ pub(crate) fn run_phases(
             let selected: Result<(), WizardError> = match flags.model.as_deref() {
                 Some(model) => {
                     // `--model` fija la fila local y el ID: sin menú ni V-11.
+                    // S7: `--device` gana al TOML vivo.
                     preselect_model(
                         path.as_path(),
                         model,
                         flags.revision.as_deref(),
+                        flags.device.as_deref(),
                         &SysHostProbe,
                     );
                     Ok(())
@@ -322,6 +327,7 @@ fn install_progress_spec(title: String) -> ProgressSpec {
         title,
         steps: 5,
         eta: None,
+        stage: Some("I"),
     }
 }
 
@@ -412,6 +418,7 @@ mod tests {
                 skip_model: false,
                 model: None,
                 revision: None,
+                device: None,
             },
             &ui,
             &mut Vec::new(),

@@ -140,17 +140,17 @@ fn e_star_surfaces_where_the_contract_defines_one() {
 }
 
 #[test]
-fn log_path_uses_timestamped_name_under_a_state_base_outside_the_vault() {
+fn log_path_uses_run_pid_name_under_a_state_base_outside_the_vault() {
     let vault = tempfile::tempdir().expect("vault fixture");
     let base = tempfile::tempdir().expect("state base fixture");
-    let path = tepochcalli::application::failure::log_path_in(base.path(), 1_700_000_000);
+    let path = tepochcalli::application::failure::run_log_path_in(base.path(), 4242);
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     assert!(
-        name.starts_with("install-") && name.ends_with(".log"),
-        "timestamped install-<ts>.log name, got: {name}"
+        name.starts_with("run-") && name.ends_with(".log"),
+        "run-<pid>.log name, got: {name}"
     );
     assert!(
         !path.starts_with(vault.path()),
@@ -325,7 +325,7 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
         "a phase failure offers the resume retry:\n{stderr}"
     );
     assert!(
-        stderr.contains("install-") && stderr.contains(".log"),
+        stderr.contains("run-") && stderr.contains(".log"),
         "panel must carry the log path:\n{stderr}"
     );
     // La línea `log:` nunca apunta dentro del vault. El avance del rollback sí
@@ -344,8 +344,8 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
     assert!(
         found
             .iter()
-            .any(|name| name.starts_with("install-") && name.ends_with(".log")),
-        "a timestamped log must exist under the state base: {found:?}"
+            .any(|name| name.starts_with("run-") && name.ends_with(".log")),
+        "a run-<pid> log must exist under the state base: {found:?}"
     );
     // El log nace al arrancar: lleva los hitos MEDIDOS, no solo el panel.
     let log = stderr

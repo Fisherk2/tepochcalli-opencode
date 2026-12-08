@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use tepochcalli::application::failure::{
-    current_run_log, log_path_in, now_secs, secrets_from_vault, state_dir, write_failure_log,
+    current_run_log, run_log_path_in, secrets_from_vault, state_dir, write_failure_log,
 };
 use tepochcalli::domain::failure::{
     append_phase_detail, failure_body, failure_body_usage, failure_title, redact,
@@ -22,12 +22,18 @@ struct ReportInputs {
 
 impl ReportInputs {
     fn capture(vault: Option<&Path>) -> Self {
+        let secrets: Vec<String> = vault.map(secrets_from_vault).unwrap_or_default();
+        // S7 M-1: punto común de los tres informes de fallo (install, mantenimiento, uso): anota la clave viva para el escritor del log.
+        tepochcalli::adapters::logging::note_secrets(
+            &secrets.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
         Self {
-            secrets: vault.map(secrets_from_vault).unwrap_or_default(),
+            secrets,
             // El log abierto al arrancar (install) manda: es el que ya lleva
             // los hitos. Los comandos de mantenimiento no lo abren y estrenan
-            // uno con marca de tiempo.
-            log: current_run_log().unwrap_or_else(|| log_path_in(&state_dir(), now_secs())),
+            // el `run-<pid>.log` de la corrida (S7).
+            log: current_run_log()
+                .unwrap_or_else(|| run_log_path_in(&state_dir(), std::process::id())),
         }
     }
 

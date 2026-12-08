@@ -15,6 +15,7 @@ fn progress_sin_terminal_la_barra_imprime_texto_plano_y_cero_ansi() {
             title: "Progreso sin TTY".to_string(),
             steps: 2,
             eta: None,
+            stage: None,
         };
         let cancel = tepochcalli::domain::CancelToken::new();
         let mut ran = false;

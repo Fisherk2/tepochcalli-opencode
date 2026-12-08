@@ -145,7 +145,7 @@ fn c1_lists_snapshots_with_badges_without_spawning() {
 #[test]
 fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
     let vault = old_vault();
-    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), &host_16gb());
+    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
     let ui = TapUi::new(vec![], vec![]);
     // Sin red no hay metadata que servir: el pin explícito la hace innecesaria.
     let http = FakeHttp::new(HashMap::new());
@@ -206,7 +206,7 @@ fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
 #[test]
 fn head_already_materialized_means_zero_download() {
     let vault = vault_with(NEW_MODEL, &[(NEW_MODEL, NEW_SHA, 10)]);
-    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), &host_16gb());
+    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
     let ui = TapUi::new(vec![], vec![]);
     let http = FakeHttp::new(HashMap::new());
     // Guion vacío: cualquier spawn revienta el test.
@@ -233,7 +233,7 @@ fn change_without_confirm_mutates_nothing() {
     let vault = old_vault();
     let before = std::fs::read(vault.path().join(".tepochcalli/tepochcalli.toml")).expect("toml");
     let before_snaps = list_snapshots(&vault.path().join(".tepochcalli/models"));
-    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), &host_16gb());
+    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
     let ui = TapUi::new(vec![], vec![]);
     let http = FakeHttp::new(HashMap::new());
     let proc = RecordingProc::scripted([]);

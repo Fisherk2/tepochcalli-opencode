@@ -134,6 +134,7 @@ pub(crate) fn run_remove_stages(
         title: "Removing (H8)".to_string(),
         steps: pending.len() + 1 + moves.len() + cleaning,
         eta: None,
+        stage: Some("R"),
     };
     let mut outcome: Option<Result<UninstallReport, WizardError>> = None;
     ui.run_stages(&spec, cancel, &mut |progress| {

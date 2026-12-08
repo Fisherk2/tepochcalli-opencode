@@ -35,6 +35,7 @@ pub(crate) fn usage_for(command: &str) -> String {
          and the download confirmation (implies consent)\n  \
          --revision <sha40> pin the HuggingFace commit (with --model; otherwise\n  \
          the HF API fixes the SHA, and no SHA means no config)\n  \
+         --device <cpu|cuda|cuda:N>  device for --model (default: live config or cpu)\n  \
          --vault <path>     vault directory (default: current directory)\n  \
          --payload <path>   local payload tree (default: obsidian-workspace/\n  \
          embedded in the wheel; no download from GitHub Releases)\n  \

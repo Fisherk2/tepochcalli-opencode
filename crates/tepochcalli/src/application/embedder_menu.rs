@@ -27,6 +27,7 @@ pub use super::embedder_config::{
     compensate_phase6, config_path, litellm_config_present, read_completed_report,
 };
 pub use super::embedder_options::embedder_rows;
+pub use super::embedder_options::{ask_cuda_device, is_cuda_n_row};
 pub(super) use super::embedder_options::{ask_non_empty, ask_secret_non_empty, CANCEL_LABEL};
 
 /// Figure provenance shown on every menu row (D8.1: never present an
@@ -96,11 +97,12 @@ pub struct Phase6Report {
 /// La elección del embedder, separada del gate: se pregunta al arrancar el
 /// install (antes de I1) bajo la barra única de `run_stages`, e I2/I3 la reutilizan
 /// cuando el venv ya existe. Un probe de host por corrida (L5-1). El cambio
-/// C1–C3 también la reutiliza (`super::embedder_stages`).
+/// C1–C3 también la reutiliza (`super::embedder_stages`). S7: la fila cuda:N
+/// devuelve el device explícito (`Some("cuda:N")`); las demás filas, `None`.
 pub(super) fn select_embedder(
     ui: &dyn Ui,
     host: &dyn HostProbe,
-) -> Result<(EmbedderChoice, HostFacts), WizardError> {
+) -> Result<(EmbedderChoice, HostFacts, Option<String>), WizardError> {
     // Un solo snapshot por corrida (L5-1): alimenta las filas y la
     // clasificación del modelo en la confirmación de descarga.
     let facts = host.snapshot();
@@ -109,12 +111,17 @@ pub(super) fn select_embedder(
     options.push(CANCEL_LABEL);
     let index = ui.select("Embedding provider", &options, NO_DEFAULT)?;
     // La última fila (y cualquier índice fuera de rango) cancela: no hay
-    // elección que escribir.
-    let choice = rows
-        .get(index)
-        .map(|(choice, _)| *choice)
-        .ok_or(WizardError::UserAborted)?;
-    Ok((choice, facts))
+    // elección que escribir. La fila cuda:N pide su índice (S7).
+    let (choice, is_cuda_n) = match rows.get(index) {
+        Some((choice, _)) => (*choice, is_cuda_n_row(&rows, index)),
+        None => return Err(WizardError::UserAborted),
+    };
+    let device = if is_cuda_n {
+        Some(ask_cuda_device(ui)?)
+    } else {
+        None
+    };
+    Ok((choice, facts, device))
 }
 
 thread_local! {
@@ -158,7 +165,10 @@ pub struct Preselected {
 /// teclas ni pantalla alternativa. V-05 es otra cosa: la confirmación previa
 /// de `cli/home.rs`.
 pub fn preselect_embedder(ui: &dyn Ui, host: &dyn HostProbe) -> Result<(), WizardError> {
-    let (choice, facts) = select_embedder(ui, host)?;
+    // S7: el override de la fila cuda:N se descarta aquí — este buzón es el
+    // camino headless/scriptado (la fila interactiva se responde en V-14 y
+    // viaja con su device en el preset).
+    let (choice, facts, _) = select_embedder(ui, host)?;
     PRESELECTED.with(|cell| {
         *cell.borrow_mut() = Some(Preselected {
             choice,
@@ -222,7 +232,7 @@ pub fn preselect_local_model(model: &str, device: &str, host: &dyn HostProbe) {
 /// V-08: cambiar SOLO `[embedding].device`; sin descarga, sin re-index y sin
 /// tocar el modelo ni la clave. Reescritura atómica con permisos 600.
 pub fn set_embedder_device(vault: &Path, device: &str) -> Result<(), WizardError> {
-    if !matches!(device, "cpu" | "cuda") && !device.starts_with("cuda:") {
+    if !crate::domain::is_valid_device(device) {
         return Err(WizardError::ModelInvalid);
     }
     let path = config_path(vault);
@@ -248,14 +258,23 @@ pub fn set_embedder_device(vault: &Path, device: &str) -> Result<(), WizardError
 }
 
 /// `--model`: fija la fila local con el device ya configurado (o `cpu`) y
-/// encola el ID/revisión explícitos. No pregunta nada; el gate sigue siendo
-/// quien materializa y verifica antes de escribir la config.
-pub fn preselect_model(vault: &Path, model: &str, revision: Option<&str>, host: &dyn HostProbe) {
+/// encola el ID/revisión explícitos. S7: `--device` gana al TOML vivo cuando
+/// es válido; sin él se conserva el `cuda:N` vivo (misma regla que el install).
+/// No pregunta nada; el gate sigue siendo quien materializa y verifica antes
+/// de escribir la config.
+pub fn preselect_model(
+    vault: &Path,
+    model: &str,
+    revision: Option<&str>,
+    device: Option<&str>,
+    host: &dyn HostProbe,
+) {
     // Read-only: la config puede no existir todavía (install nuevo ⇒ cpu).
     let body = std::fs::read_to_string(config_path(vault)).unwrap_or_default();
-    let existing = config_value(&body, "device");
-    let (choice, device) = match existing
-        .as_deref()
+    let live = config_value(&body, "device");
+    let wanted = device.filter(|candidate| crate::domain::is_valid_device(candidate));
+    let (choice, device) = match wanted
+        .or(live.as_deref())
         .filter(|device| device.starts_with("cuda"))
     {
         Some(device) => (EmbedderChoice::LocalCuda, device.to_string()),

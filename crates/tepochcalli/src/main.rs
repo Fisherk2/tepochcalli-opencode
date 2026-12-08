@@ -79,6 +79,9 @@ fn run(args: &[String], stdout: &mut dyn std::io::Write, stderr: &mut dyn std::i
 }
 
 fn main() -> ExitCode {
+    // S7: log por niveles desde el arranque (archivo + trail); el guard
+    // retiene el flush hasta el exit.
+    let _logging = tepochcalli::adapters::logging::init_logging();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = run(&args, &mut std::io::stdout(), &mut std::io::stderr());
     if code != 0 {

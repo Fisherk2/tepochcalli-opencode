@@ -37,6 +37,7 @@ const INSTALL_SPEC: FlagSpec = FlagSpec {
         "--payload-sha256",
         "--model",
         "--revision",
+        "--device",
     ],
     boolean: &["--non-interactive", "--skip-model", "--resume", "--offline"],
 };
@@ -97,6 +98,7 @@ fn prepare_install(
     let vault = flags.value("--vault").map(str::to_string);
     let model = flags.value("--model").map(str::to_string);
     let revision = flags.value("--revision").map(str::to_string);
+    let device = flags.value("--device").map(str::to_string);
     let payload = PayloadArgs {
         dir: flags.value("--payload").map(str::to_string),
         url: flags.value("--payload-url").map(str::to_string),
@@ -114,6 +116,7 @@ fn prepare_install(
         "install",
         model.as_deref(),
         revision.as_deref(),
+        device.as_deref(),
         skip_model,
         stderr,
     )?;
@@ -159,6 +162,12 @@ fn prepare_install(
     }
     // R-offline-3 (T15): huella read-only del vault ANTES del primer write.
     let (vault_path, snapshot) = capture_and_ensure(&*ui, &raw, stderr, prompt, prompt_guard)?;
+    // S7: la clave viva del vault se anota para el escritor del log (el
+    // archivo y el trail la redactan aunque viaje en el stderr del hijo).
+    let noted = tepochcalli::application::failure::secrets_from_vault(std::path::Path::new(&raw));
+    tepochcalli::adapters::logging::note_secrets(
+        &noted.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
     Ok(PreparedInstall {
         vault: vault_path,
         payload,
@@ -169,6 +178,7 @@ fn prepare_install(
             skip_model,
             model,
             revision,
+            device,
         },
         ui,
         snapshot,
@@ -393,14 +403,16 @@ pub(crate) fn validate_payload_flags(
     Ok(())
 }
 
-/// `--model`/`--revision` usage validation (install + `config embedder`, exit
-/// 2, no network touched). La forma se comprueba en el borde con las mismas
-/// reglas del wizard (`is_plausible_hf_id`, `is_sha40_revision`): un valor
-/// inválido es uso, nunca un error de modelo del gate.
+/// `--model`/`--revision`/`--device` usage validation (install + `config
+/// embedder`, exit 2, no network touched). La forma se comprueba en el borde
+/// con las mismas reglas del wizard (`is_plausible_hf_id`, `is_sha40_revision`,
+/// `is_valid_device`): un valor inválido es uso, nunca un error de modelo del
+/// gate. S7: `--device` exige `--model` y choca con `--skip-model`.
 pub(crate) fn validate_model_flags(
     command: &str,
     model: Option<&str>,
     revision: Option<&str>,
+    device: Option<&str>,
     skip_model: bool,
     stderr: &mut dyn std::io::Write,
 ) -> Result<(), u8> {
@@ -408,6 +420,13 @@ pub(crate) fn validate_model_flags(
         let _ = writeln!(
             stderr,
             "{command}: --revision needs --model (a pin without a model names nothing)"
+        );
+        return Err(2);
+    }
+    if model.is_none() && device.is_some() {
+        let _ = writeln!(
+            stderr,
+            "{command}: --device needs --model (a device without a model names nothing)"
         );
         return Err(2);
     }
@@ -423,6 +442,22 @@ pub(crate) fn validate_model_flags(
             let _ = writeln!(
                 stderr,
                 "{command}: --model conflicts with --skip-model (local model or degraded install, not both)"
+            );
+            return Err(2);
+        }
+    }
+    if skip_model && device.is_some() {
+        let _ = writeln!(
+            stderr,
+            "{command}: --device conflicts with --skip-model (degraded install has no device)"
+        );
+        return Err(2);
+    }
+    if let Some(device) = device {
+        if !tepochcalli::domain::is_valid_device(device) {
+            let _ = writeln!(
+                stderr,
+                "{command}: --device must be cpu, cuda or cuda:N, got: {device:?}"
             );
             return Err(2);
         }

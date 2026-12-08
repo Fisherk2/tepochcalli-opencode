@@ -66,12 +66,16 @@ fn has_tty() -> bool {
 
 /// Envuelve `work` con la barra (TTY) o con líneas de texto (sin TTY).
 /// El token no se toca: sigue siendo el único disparador de cancelación.
+/// Fija la etapa del trail (S7) y emite la línea de arranque; al salir la
+/// restaura. Los hitos y el stderr no-tqdm viajan al trail como eventos
+/// (archivo + pantalla); el tqdm sigue siendo solo mensaje vivo.
 pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMut(&Progress)) {
     let _ = cancel;
     // V-06/V-09/V-13/V-15/V-16: la vista de operación entra limpia, sin el
     // log de la pantalla anterior (decisión del dueño 2026-12-03).
     crate::adapters::ui_screen::clear_screen();
     eprintln!("{}", stage_header(spec));
+    let _stage = crate::adapters::logging::stage_guard(spec.stage);
     let progress = Progress::new(spec.steps);
     let watcher = Watcher::start(spec, &progress, has_tty());
     set_live_output(Some(Arc::new(ActiveOutput::new(
@@ -80,6 +84,7 @@ pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMu
     ))));
     // El guard retira la salida viva también si el trabajo entra en pánico.
     let _live = LiveGuard;
+    crate::adapters::logging::trail_event(&format!("started: {}", spec.title));
     work(&progress);
     drop(watcher);
 }
@@ -114,7 +119,15 @@ impl ActiveOutput {
 }
 
 impl LiveOutput for ActiveOutput {
+    /// Línea de log (stderr que no es tqdm): al trail (archivo + pantalla
+    /// con `[HH:MM:SS.mmm LEVEL etapa]`); sin subscriber, o dentro del
+    /// dispatch del trail, se pinta directa para no perderla ni recursar.
     fn log(&self, line: &str) {
+        use crate::adapters::logging::{in_trail_dispatch, logging_active, trail_event};
+        if logging_active() && !in_trail_dispatch() {
+            trail_event(line);
+            return;
+        }
         match &self.bar {
             // `println` no rompe el redibujado de la barra (pinta encima).
             Some(bar) => bar.println(line),
@@ -151,6 +164,13 @@ impl LiveOutput for ActiveOutput {
         self.progress.set_stage(None);
         self.progress.set_live(None);
         let text = milestone_line(label, elapsed);
+        // El hito viaja al trail etiquetado (una sola línea, también en el
+        // archivo); sin subscriber, o dentro del dispatch, pinta directa.
+        use crate::adapters::logging::{in_trail_dispatch, logging_active, trail_event};
+        if logging_active() && !in_trail_dispatch() {
+            trail_event(&text);
+            return;
+        }
         match &self.bar {
             Some(bar) => bar.println(text),
             None => eprintln!("{text}"),
@@ -316,6 +336,7 @@ mod tests {
             title: "t".to_string(),
             steps: 4,
             eta: None,
+            stage: None,
         };
         let line = stage_line(&spec, 2, Duration::from_secs(65));
         assert_eq!(line, "2/4 · elapsed 01:05 · ETA —");
@@ -340,6 +361,7 @@ mod tests {
             title: "t".to_string(),
             steps: 2,
             eta: None,
+            stage: None,
         };
         let progress = Progress::new(spec.steps);
         let (paused_tx, paused_rx) = mpsc::channel::<()>();
@@ -375,6 +397,7 @@ mod tests {
             title: "t".to_string(),
             steps: 1,
             eta: Some(Duration::from_secs(3_661)),
+            stage: None,
         };
         let line = stage_line(&spec, 9, Duration::from_secs(3_660));
         assert_eq!(line, "1/1 · elapsed 01:01:00 · ETA 01:01:01");

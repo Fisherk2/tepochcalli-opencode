@@ -8,16 +8,20 @@
 use crate::domain::{Badge, EmbedderChoice, WizardError};
 use crate::ports::{Ui, NO_DEFAULT};
 
-/// Filas de V-10 en orden (ADR-020, enmienda 2026-12-03).
+/// Filas de V-10 en orden (ADR-020, enmienda 2026-12-03; S7 añade cuda:N).
 ///
 /// `CUDA` solo se ofrece si la sonda vio GPU: la detección ordena la lista,
 /// pero nunca autoselecciona (D8.3), y un host sin GPU no ve una fila que no
 /// puede correr. `Configurar después` y `Cancelar` cierran el menú siempre.
+/// La fila `cuda:N` mapea al MISMO [`EmbedderChoice::LocalCuda`] (el dominio
+/// no cambia): el llamador distingue la fila con [`is_cuda_n_row`] y pide el
+/// índice con [`ask_cuda_device`].
 #[must_use]
 pub fn embedder_rows(facts: &crate::ports::HostFacts) -> Vec<(EmbedderChoice, &'static str)> {
     let mut rows = vec![(EmbedderChoice::LocalCpu, "CPU — use the processor")];
     if facts.gpu.is_some() {
         rows.push((EmbedderChoice::LocalCuda, "CUDA — use the GPU"));
+        rows.push((EmbedderChoice::LocalCuda, CUDA_N_LABEL));
     }
     rows.push((
         EmbedderChoice::ExternalApi,
@@ -28,6 +32,34 @@ pub fn embedder_rows(facts: &crate::ports::HostFacts) -> Vec<(EmbedderChoice, &'
         "Configure later (no index, RAG degraded)",
     ));
     rows
+}
+
+/// Etiqueta de la fila cuda:N de V-10/V-14 (S7): GPU concreta, sin autoselección.
+pub const CUDA_N_LABEL: &str = "cuda:N — use a specific GPU (type N)";
+
+/// `true` si el índice elegido es la fila cuda:N (misma `EmbedderChoice`
+/// que `CUDA`, pero con índice que teclear).
+#[must_use]
+pub fn is_cuda_n_row(rows: &[(EmbedderChoice, &'static str)], index: usize) -> bool {
+    rows.get(index).is_some_and(|(choice, label)| {
+        *choice == EmbedderChoice::LocalCuda && *label == CUDA_N_LABEL
+    })
+}
+
+/// Pide el índice N para `cuda:N` (V-08/V-10/V-14, S7): re-pregunta hasta un
+/// número no vacío; un script agotado aborta tipado, nunca se inventa.
+pub fn ask_cuda_device(ui: &dyn Ui) -> Result<String, WizardError> {
+    loop {
+        let raw = ui.input("GPU index N for cuda:N", Some("0"))?;
+        let value = raw.trim();
+        if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+            return Ok(format!("cuda:{value}"));
+        }
+        ui.panel(
+            "Invalid GPU index",
+            "Type a GPU number (e.g. 0 for cuda:0); Esc goes back to the menu.",
+        );
+    }
 }
 
 /// Última fila de V-10: cancelar no elige nada (`UserAborted`), así que no es
@@ -95,7 +127,7 @@ pub(super) fn ask_secret_non_empty(ui: &dyn Ui, prompt: &str) -> Result<String, 
 
 #[cfg(test)]
 mod tests {
-    use super::embedder_rows;
+    use super::{ask_cuda_device, embedder_rows, is_cuda_n_row};
     use crate::domain::EmbedderChoice;
     use crate::ports::{GpuInfo, HostFacts};
 
@@ -127,7 +159,8 @@ mod tests {
     }
 
     /// ADR-020 (enmienda 2026-12-03): CUDA solo existe si la sonda vio GPU;
-    /// el resto de filas y su orden no cambian con el hardware.
+    /// el resto de filas y su orden no cambian con el hardware. S7: tras
+    /// CUDA va la fila cuda:N (misma elección, con índice que teclear).
     #[test]
     fn cuda_row_exists_only_when_the_probe_saw_a_gpu() {
         let sin_gpu: Vec<EmbedderChoice> = embedder_rows(&facts(false))
@@ -143,19 +176,83 @@ mod tests {
             ],
             "sin GPU no hay fila CUDA"
         );
-        let con_gpu: Vec<EmbedderChoice> = embedder_rows(&facts(true))
-            .into_iter()
-            .map(|(choice, _)| choice)
-            .collect();
+        let con_gpu: Vec<(EmbedderChoice, &str)> = embedder_rows(&facts(true));
+        let choices: Vec<EmbedderChoice> = con_gpu.iter().map(|(choice, _)| *choice).collect();
         assert_eq!(
-            con_gpu,
+            choices,
             [
                 EmbedderChoice::LocalCpu,
+                EmbedderChoice::LocalCuda,
                 EmbedderChoice::LocalCuda,
                 EmbedderChoice::ExternalApi,
                 EmbedderChoice::ConfigureLater,
             ],
-            "con GPU la fila CUDA va segunda"
+            "con GPU la fila CUDA va segunda y cuda:N tercera"
+        );
+        assert!(is_cuda_n_row(&con_gpu, 2), "la tercera fila es cuda:N");
+        assert!(!is_cuda_n_row(&con_gpu, 1), "CUDA no es cuda:N");
+        assert!(!is_cuda_n_row(&con_gpu, 99), "fuera de rango no es cuda:N");
+    }
+
+    /// S7: el índice N se teclea (default 0); vacío o letras re-preguntan,
+    /// un script agotado aborta tipado.
+    #[test]
+    fn ask_cuda_device_repite_hasta_un_indice_numerico() {
+        use crate::domain::{MenuAction, WizardError};
+        use crate::ports::{MenuView, Ui};
+        use std::cell::RefCell;
+        use std::collections::VecDeque;
+
+        struct Scripted {
+            inputs: RefCell<VecDeque<String>>,
+        }
+
+        impl Ui for Scripted {
+            fn select(
+                &self,
+                _prompt: &str,
+                _options: &[&str],
+                _default_index: usize,
+            ) -> Result<usize, WizardError> {
+                Err(WizardError::UserAborted)
+            }
+
+            fn input(&self, _prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {
+                self.inputs
+                    .borrow_mut()
+                    .pop_front()
+                    .ok_or(WizardError::UserAborted)
+            }
+
+            fn input_secret(&self, _prompt: &str) -> Result<String, WizardError> {
+                Err(WizardError::UserAborted)
+            }
+
+            fn panel(&self, _title: &str, _body: &str) {}
+
+            fn menu(&self, _view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
+                Err(WizardError::UserAborted)
+            }
+        }
+
+        let ui = Scripted {
+            inputs: RefCell::new(VecDeque::from([
+                String::new(),
+                "x".to_string(),
+                "2".to_string(),
+            ])),
+        };
+        assert_eq!(
+            ask_cuda_device(&ui).expect("tras dos reintentos vale"),
+            "cuda:2"
+        );
+        let empty = Scripted {
+            inputs: RefCell::new(VecDeque::new()),
+        };
+        assert_eq!(
+            ask_cuda_device(&empty),
+            Err(WizardError::UserAborted),
+            "script agotado ⇒ aborto tipado"
         );
     }
 }
