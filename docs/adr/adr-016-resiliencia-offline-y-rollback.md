@@ -201,5 +201,17 @@ esos pasajes describen journal + backup nombrado y se conservan como historial d
 * El **swap de embedder** mantiene su `rename` atómico del directorio `<slug>@<revision>/`; el
   staging de instalación no altera ese contrato.
 
+## Enmienda de reemplazo (2026-12-07, Accepted)
+
+**Status: Accepted 2026-12-07** — FTR del dueño concedido el 2026-12-07 (registro D-014 en
+`docs/backlog/wizard-etapas-instalacion.md` §7, punto P2). **R-offline-3** («sin restos / workspace
+byte-idéntico») gana una **excepción escrita**, limitada a Install: la cancelación o error desde
+V-19 o en I4/I5 **conserva el snapshot completo `<slug>@<sha>/`** del modelo descargado en la corrida
+(solo se purgan los parciales); el «documents» del aviso de V-15 son las notas/PDFs/config, no los
+modelos. El **mecanismo** de rollback sigue siendo el de
+[ADR-022](adr-022-instalacion-staging-atomico.md) (dueño desde su enmienda 2026-12-04, con su propio
+puntero 2026-12-07); decisión de fondo: [ADR-023](adr-023-instalacion-por-etapas.md) §4.6. Este texto
+Accepted no se re-edita.
+
 ---
 *Formato basado en [MADR v4.0](https://adr.github.io/madr/), igual que [adr-template.md](adr-template.md).*

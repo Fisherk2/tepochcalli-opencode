@@ -426,5 +426,18 @@ canal, de contrato MCP ni de D1-D8.
   superado por [ADR-022](adr-022-instalacion-staging-atomico.md) (staging atómico); el disparador
   SIGINT y el exit 41 no cambian.
 
+## Enmienda de reemplazo (2026-12-07, Accepted)
+
+**Status: Accepted 2026-12-07** — FTR del dueño concedido el 2026-12-07 (registro D-014/D-020 en
+`docs/backlog/wizard-etapas-instalacion.md`). Prevalece sobre toda mención a las **fases F1–F8** del
+flujo de instalación: el contrato vivo pasa a **etapas por operación** (I1–I5, U1–U5, C1–C3, D1–D3,
+R1–R4) con literales de UI en inglés, y entra **V-19 «Gestión de dependencias»** como puerta del
+venv; la norma visual canónica es `docs/backlog/wizard-cli-vistas.md` (V-01…V-19). El disparador
+SIGINT, el exit **41** y el rol de V-18 se **refrendan**, con dos precisiones nuevas: en Install,
+V-18 **conserva el snapshot completo** del modelo de la corrida (excepción escrita a R-offline-3), y
+en Remove V-18 **no promete restore** (el menú ofrece «Finish removal» con el staging pendiente).
+Decisiones de fondo: [ADR-023](adr-023-instalacion-por-etapas.md) y
+[ADR-024](adr-024-update-backup-merge.md). Este texto Accepted no se re-edita.
+
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

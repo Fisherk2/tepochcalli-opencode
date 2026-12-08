@@ -447,5 +447,20 @@ no hay revisión de reserva. Si el sondeo de metadatos no fija una revisión de 
 "local"` que el lector Python degrada a `none` (`config.py:381`) mientras el panel anunciaba `local`
 — una mentira de procedencia que §4.1/C5.5 prohíben. Sigue sin inventarse ningún SHA.
 
+## Enmienda de reemplazo (2026-12-07, Accepted)
+
+**Status: Accepted 2026-12-07** — FTR del dueño concedido el 2026-12-07 (registro D-016 en
+`docs/backlog/wizard-etapas-instalacion.md`). Prevalece sobre **§4.3 y §4.6** solo donde describen el
+**vehículo** de la descarga: deja de ser `snapshot_download` **en proceso** y pasa a subprocess
+`uvx --from "huggingface_hub==1.33.0" hf download <id> --revision <sha-40> --exclude <globs>
+--local-dir <MODEL_DIR>/<slug>@<sha>` desde `state_dir()`; la barra `%` consume el `tqdm` del stderr
+del hijo y el total sale de `--dry-run` (sin red: `DryRunError` ⇒ sin `%`). **Errata de la orden:** el
+extra `huggingface_hub[cli]` **no existe** en v1.33.0 (`click` es dependencia núcleo). Quedan
+**intactos y vigentes**: `revision` SHA de 40 hex, globs de exclusión de formatos pesados, el total
+real del dry-run (R-018/R-020), la **no reanudación entre procesos** (el `finally` de la librería
+sigue siendo la prueba), la guarda `custom_code`/`trust_remote_code` (§4.4), el sin-default (§4.1 /
+C5.5) y el contrato V-10…V-13. Decisión de fondo: [ADR-023](adr-023-instalacion-por-etapas.md) §4.4.
+Este texto Accepted no se re-edita.
+
 ---
 *Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

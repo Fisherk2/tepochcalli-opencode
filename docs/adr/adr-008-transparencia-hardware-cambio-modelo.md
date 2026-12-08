@@ -140,4 +140,15 @@ Superficie opcional de higiene (nice-to-have, marcado P2): `tepochcalli models l
 
 El badge `recommended` de la fila MiniLM en el host fixture de §8 es un **resultado calculado** de peso medido y hardware, no un modelo recomendado por el sistema ni una preselección. Desde ADR-020 (Accepted 2026-12-01) y la orden del dueño de 2026-12-02, **no hay modelo default ni preseleccionado**; el texto Accepted de este ADR se conserva como registro histórico.
 
+## Enmienda de reemplazo (2026-12-07, Accepted)
+
+**Status: Accepted 2026-12-07** — FTR del dueño concedido el 2026-12-07 (registro D-019 en
+`docs/backlog/wizard-etapas-instalacion.md`). Prevalece sobre **§4.4 (D8.4) paso 5**: el **auto-GC**
+del modelo viejo tras el éxito del swap y el flag `--keep-previous` **desaparecen** — los modelos se
+**acumulan** en `MODEL_DIR` y las únicas rutas de borrado son `Delete model` y `Remove`; el re-index
+deja de ser parte del swap del wizard (termina en la escritura del TOML; V-17 avisa del índice
+obsoleto hasta `index_refresh`; `E_MODEL_MISMATCH` vigente). D8.1–D8.3 (transparencia de hardware,
+badges con procedencia, advertir sin bloquear) quedan **intactos**. Decisión de fondo:
+[ADR-023](adr-023-instalacion-por-etapas.md) §4.5. Este texto Accepted no se re-edita.
+
 ---

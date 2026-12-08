@@ -8,7 +8,7 @@
 Tepochcalli es un **workspace de Obsidian con OpenCode V2 y un motor RAG**: búsqueda semántica
 citada sobre notas/PDFs con coste mínimo de tokens. Cuatro capas: Vault → RAG Engine
 (**CocoIndex**) → MCP **`tepochcalli-rag`** → OpenCode V2. El instalador es un **asistente CLI en
-Rust** (`tepochcalli`, wizard de consola desde 2026-12-01: ADR-019 Proposed; la TUI full-screen
+Rust** (`tepochcalli`, wizard de consola desde 2026-12-01: ADR-019 Accepted 2026-12-01; la TUI full-screen
 `ratatui`/`crossterm` se retira) distribuido por **`uvx` vía PyPI** (maturin `bindings = "bin"`;
 ADR-014; TD-51 cerró el retiro de `dist.toml`), que materializa `obsidian-workspace/`.
 `docs/BACKLOG.md` es la **fuente de verdad**: todo cambio en §8 y, si es decisión, ADR/enmienda.
