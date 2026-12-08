@@ -127,5 +127,20 @@ staging sobrante se borra al inicio).
 * **Revisit triggers:** si el `rename` falla entre filesystems en un host real, o si se exige
   recuperación tras un Remove (⇒ ADR nuevo con backup explícito opt-in del usuario).
 
+## Enmienda de reemplazo (2026-12-07, Accepted)
+
+**Status: Accepted 2026-12-07** — FTR del dueño concedido el 2026-12-07 (registro D-017 en
+`docs/backlog/wizard-etapas-instalacion.md`). **Reemplazo parcial limitado a la ruta Update**: U1 crea
+`.tepochcalli-backup-<UTC>/` en la raíz del vault con `tepochcalli.toml` + `opencode.json` antes de
+pisarlos (reintroduce un backup **acotado**, no el mecanismo journal + `.bak` de H7/H8) y el rollback
+de Update restaura solo esos 2 ficheros. **Install y Remove siguen sin backup propio**; el staging
+atómico, el `.tmp` + `rename`, el Remove directo y los vetos de journal/`.bak` quedan **vigentes**.
+El criterio de verificación §5 («grep sin `tepochcalli-backup` en `src/`») queda **re-escrito**: la
+cadena se permite en la ruta de código de update; `journal`/`.bak` siguen vetados. Además, la
+verificación R-offline-3 de Install gana la excepción escrita de
+[ADR-023](adr-023-instalacion-por-etapas.md) §4.6 (V-18 conserva el snapshot completo del modelo;
+solo purga parciales). Decisiones de fondo: [ADR-024](adr-024-update-backup-merge.md) y ADR-023.
+Este texto Accepted no se re-edita.
+
 ---
 *Formato basado en [MADR v4.0](https://adr.github.io/madr/), igual que [adr-template.md](adr-template.md).*

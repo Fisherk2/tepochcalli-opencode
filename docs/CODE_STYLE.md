@@ -176,6 +176,19 @@ umbral de su propio tramo**, no a <500:
   borrar. La primera Install y las re-entradas `config` siguen con merge conservador byte-a-byte
   salvo los `mcp.servers.*` gestionados. Referencias:
   specs/spec-installer-wizard.md §Enmienda 2026-12-04 y ADR-022 (Accepted 2026-12-04).
+  **Revisada 2026-12-07 (Accepted 2026-12-07, [ADR-024](adr/adr-024-update-backup-merge.md) — el texto de
+  arriba queda como histórico con este puntero):** **Update** = solo las **3 entradas gestionadas**
+  (`.opencode/`, `.tepochcalli/`, `opencode.json`; `AGENTS.md` y `.gitignore` salen del alcance,
+  salvo la **excepción de merge de 2 líneas**: añade `.tepochcalli-staging*/` y
+  `.tepochcalli-backup-*/` al `.gitignore` del vault solo si faltan — P5,
+  docs/backlog/wizard-etapas-instalacion.md §7); antes, **U1 · Stage 1 `Backup configs`** copia
+  `tepochcalli.toml` + `opencode.json` a `.tepochcalli-backup-<UTC>/` en la raíz del vault, justo
+  antes de pisarlos; `MODEL_DIR` nunca se toca; **Remove** sigue el orden **R1–R4** (listar modelos →
+  quitar harness (`.opencode/` + `opencode.json`) → quitar `MODEL_DIR` → quitar `.tepochcalli/`)
+  sin restore — la cancelación deja el staging y el menú ofrece «Finish removal» (P6); **Install**
+  es **unión de árboles con el payload ganando en conflicto**, `opencode.json` merge por clave y
+  nada más se toca (P1). Referencias: specs/spec-installer-wizard.md §Enmienda 2026-12-07
+  (Accepted 2026-12-07), ADR-023/ADR-024.
 * Nunca commitear artefactos: `.tepochcalli/{venv,db,models,bin,config}` (gitignore del vault,
   spec-vault-structure).
 * `docs/BACKLOG.md` es la fuente de verdad: todo cambio se registra en su §8 y, si es decisión, exige ADR/enmienda; el detalle nuevo vive en `docs/PRD.md`/specs.

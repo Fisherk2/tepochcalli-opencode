@@ -28,6 +28,7 @@
 | `.tepochcalli/tepochcalli.toml` | puede contener claves y prefs del usuario; gitignore por fichero, `600` y `deny` global para los agentes del vault (excepto el `.example`) |
 | `.tepochcalli/db/` | contenido indexado del investigador = dato sensible |
 | `.tepochcalli/models/`, `venv/`, `bin/` | artefactos regenerables (no secreto, pero gigabytes) |
+| `.tepochcalli-backup-*/` (raíz del vault) | U1 de Update (ADR-024, Accepted 2026-12-07) copia ahí `tepochcalli.toml` — puede llevar `api_key`— y `opencode.json`; gitignored (tarea de implementación del template, §Enmienda 2026-12-07 de spec-vault-structure) y bajo `deny` vigente `edit`+`read` (regla del toml anidado) |
 | PDFs/notas bajo `00-resources/` que el usuario no quiera versionar | decisión del usuario; el template no fuerza git del contenido |
 
 Los `.gitignore` del repo y del payload aplican estas reglas; la política manda aunque un
@@ -138,6 +139,12 @@ Estado: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
 * **Staging atómico antes de pisar + advertencia visible** con el directorio objetivo. Mientras
   existe, el staging contiene el mismo material que el destino —incluida la config con `api_key`—;
   se borra al publicar y en cancelación/error, y las reglas `deny` del payload deben cubrirlo.
+* **Transitorios y bookkeeping (2026-12-07):** la regla `edit` deny `*.tepochcalli-staging*` y las
+  2 líneas de gitignore para `.tepochcalli-staging*/` y `.tepochcalli-backup-*/` quedan **declaradas
+  como tarea de implementación** del payload (P5, docs/backlog/wizard-etapas-instalacion.md §7) —
+  no se ejecutan cambios en `obsidian-workspace/` en esta ola. El bookkeeping `.cache/huggingface/`
+  que `hf download --local-dir` deja dentro de cada snapshot de `MODEL_DIR` **no contiene secretos**
+  (metadatos de HuggingFace: URLs/etags); debe conservarse — habilita el re-download no-op offline.
 * **Rollback como control de integridad (2026-11-20, D-009 / ADR-016; mecanismo 2026-12-04, ADR-022):** en H6/H7/H9, el
   **preflight de red** ocurre antes de cualquier escrito — sin red ⇒ cancelación con error tipado
   y cero cambios; la cancelación de la descarga (Ctrl+C) detiene el stream, borra parciales
@@ -170,7 +177,7 @@ Estado: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
 | Wizard `install.sh`/binarios (canal heredado) | `cargo binstall` / scripts de releases antiguas; hoy no hay assets binarios en Releases (ver README §Troubleshooting) | SHA-256 del asset cuando existe; caveat `curl \| sh`: inspeccionar el script o usar `uvx` |
 | `uv` | astral-sh (binario oficial, fase 4 wizard) | checksum del wizard |
 | Wheels Python (`cocoindex[lancedb,sentence-transformers,litellm]`, `markitdown[docx,pptx,xlsx,xls,pdf]`, `sentence-transformers`) | PyPI vía `uv sync`, pineado por `uv.lock` | hashes del lockfile |
-| Modelo de embeddings elegido (ID de HF libre o fila del catálogo; sin default) | HuggingFace, repositorio del ID elegido | revisión pin por SHA documentada en specs/spec-embeddings.md; cache en `models/` |
+| Modelo de embeddings elegido (ID de HF libre o fila del catálogo; sin default) | HuggingFace, repositorio del ID elegido | revisión pin por SHA documentada en specs/spec-embeddings.md; snapshot en `<MODEL_DIR>/<slug>@<sha>/` vía subprocess `uvx --from "huggingface_hub==1.33.0" hf download … --local-dir` (D-016/ADR-023, Accepted 2026-12-07); cache en `MODEL_DIR` (default `models/`) |
 | Payload del vault (tarball template, **compatibilidad**) | asset `tepochcalli-workspace-<ver>.tar.gz` de la misma GitHub Release, **solo** con `--payload-url` + `--payload-sha256` | SHA-256 del sidecar (obligatorio con el override); en el default no hay descarga del payload |
 
 Regla: ninguna descarga pasa por espejos/proxies de terceros por defecto; `--offline` desactiva
