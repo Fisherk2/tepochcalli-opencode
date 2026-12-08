@@ -400,6 +400,55 @@ los tres criterios numéricos. Lo que sí apareció:
 
 Gates del cierre: `just quality` (750 tests) y `just ci` completos antes de integrar.
 
+### Phase 6.13 — Etapas por operación del wizard CLI (7 tajadas verticales)
+
+* **Estado (2026-12-07): HABILITADA — puerta cero superada: FTR del dueño concedido el 2026-12-07**
+  ([ADR-023](adr/adr-023-instalacion-por-etapas.md)/[ADR-024](adr/adr-024-update-backup-merge.md)
+  *Accepted*; enmiendas *Accepted* de las 5 specs; punteros de
+  ADR-008/016/019/020/022). Cero código en el ciclo documental; las tajadas ejecutan en su propia
+  ola sobre `fix/tui-issues` (o rama nueva `feature/wizard-etapas`).
+* **Contexto:** orden del dueño 2026-12-07 (docs/backlog/wizard-etapas-instalacion.md §1,
+  D-014…D-020, Q1–Q7, P1–P6): el flujo F1–F8 se re-etiqueta en etapas por operación
+  I1–I5/U1–U5/C1–C3/D1–D3/R1–R4; `MODEL_DIR` canónico (el literal `opencode.json` singular queda
+  como tarea S1); descarga vía subprocess `uvx --from "huggingface_hub==1.33.0" hf download`;
+  acumulación de modelos sin auto-GC; backup de Update; log por niveles; CUDA visible. UI
+  V-01…V-19 intacta (docs/backlog/wizard-cli-vistas.md es la norma). Alcance medido:
+  `domain/phase.rs` es la enum F1–F8 y **323 de 438 tests** del crate referencian Phase/F
+  (38 de 60 ficheros) — S3 es la tajada mayor.
+
+| # | Capacidad user-visible (tamaño) | Demo observable | Tests / autogate | Rutas que toca | Cierra |
+| --- | --- | --- | --- | --- | --- |
+| S1 | Instalar y que `MODEL_DIR=.tepochcalli/models` (plural) lo lean wizard+MCP+flow; staging/backup invisibles para git y `edit` (M) | `just rust-wheel && uvx --from <rueda> tepochcalli install --vault /tmp/opencode/demo --non-interactive` ⇒ `grep MODEL_DIR <vault>/opencode.json` plural; `mkdir <vault>/.tepochcalli-staging && git -C <vault> status --porcelain` vacío; `rag_status` no lista `MODEL_DIR` como env desconocida | `just python-test-file payload_permissions` · `just python-test-file model_dir` · `just test-mcp-wire` · `just rust-wheel-verify` · `just quality` | `obsidian-workspace/opencode.json:117`, `.gitignore` (faltan las 2 líneas — solo hay `.codice-*`), mirror `crates/tepochcalli/wheel-data/`, `flow/tepochcalli_flow/config.py:45`, `mcp/tepochcalli_mcp/diagnostics.py` (`KNOWN_ENV:37`), `tests/unit/test_payload_permissions.py` | TD-84 (i–iii) |
+| S2 | Descarga como hijo `uvx --from "huggingface_hub==1.33.0" hf download … --local-dir <MODEL_DIR>/<slug>@<sha>` desde `state_dir()`, `%` real del `--dry-run`, tqdm-stderr→barra, killpg en SIGINT; sin GC ni `--keep-previous` (L) | install de modelo ~700 MB: barra con `%`; Ctrl+C al 50 % ⇒ `pgrep -f hf` vacío y solo se purga el parcial; `find <MODEL_DIR> -name '*.onnx'` = 0; el bookkeeping `.cache/huggingface/` queda dentro del snapshot; README «Manual RAG setup» reproduce el comando a mano | `just rust-test-filter download` · `just rust-test-filter gate` · `just rust-ci` (nuevo `int_model_download.rs` con `ProcessRunner` fake) | `application/flow_cli.rs` (muere la descarga «en proceso»), `embedder_gate.rs`, `swap.rs` (quita `gc_old_model:256`), borra `application/embedder_gc.rs` + `--keep-previous` en `cli/commands.rs:29`, `adapters/std_proc.rs` (reusa `process_group`/`kill_group`), `tests/int_download_cancel.rs`; sección README (autorizada §4.6) | ADR-023 §4.4 (reemplaza ADR-020 §4.6); parte de TD-85 |
+| S3 | Install en I1 payload+merge→I2 modelo→I3 TOML→V-19/I4 venv→I5 deps+gate+`index-meta.json` con `revision`; `--skip-model`, `--resume` por etapa y `.install-state` legacy b10 mapeado (L, mayor) | `install --skip-model --non-interactive` ⇒ orden I1→I3→I4→I5 y `MODEL_DIR` intacto; SIGINT en I5 y `--resume` reanuda en I5 sin re-descarga; «No» en V-19 ⇒ V-18 muestra «Kept: `<snapshot>`» (P2) | reescritura de los 323 tests (`e2e_install_*`, `int_install_f4_f5`, `int_phase_f7/f8`, `int_cancel_*`, `int_rollback_*`) con `Stage`; `just rust-ci` | `domain/phase.rs`→etapas, `cli/install_phases.rs`, `application/{installer,resume,rollback,phase7,phase8}.rs`, `cli/flags.rs` (`--skip-model`; hoy solo `--non-interactive/--confirm/--keep-previous`); división de `specs/spec-installer-wizard.md` (689 líneas) | TD-85 (grep F1–F8 vacío en `src/`) · TD-83 |
+| S4 | Update U1–U5: backup `.tepochcalli-backup-<UTC>/` de los 2 configs, alcance = solo los 3 gestionados, `AGENTS.md`/`MODEL_DIR` intocables, excepción `.gitignore` de 2 líneas solo si faltan, rollback restaura byte-a-byte (M) | `update --vault <demo> --confirm --non-interactive` ⇒ backup con exactamente 2 ficheros, `git -C <vault> diff --stat AGENTS.md` vacío; SIGINT en U3 ⇒ los 2 configs idénticos byte-a-byte y staging purgado; dos Updates ⇒ dos directorios de backup | reescribir `e2e_update.rs` (7) + `int_rollback_integrity.rs` + `int_staging.rs`; `just rust-ci`; grep `journal\|\.bak` vacío, `tepochcalli-backup` solo en ruta update | `application/{update,rollback,staging}.rs`, `cli/report.rs` (V-17 avisa configs respaldadas) | ADR-024 §4.1–§4.3 (grep de ADR-022 re-escrito) |
+| S5 | Change Embedder C1–C3 y Delete D1–D3: listados de `MODEL_DIR` con badges `update`/`install`/`delete` y peso GB, «update al HEAD» vía `hf models info <id> --format json`, fin en el TOML con aviso «índice obsoleto hasta `index_refresh`»; swap con auto-GC muere (L) | menú → Change Embedder: C1 lista 2 snapshots en <3 s (nombre, dir, GB); elegir el activo cuyo SHA == HEAD ⇒ cero re-descarga; elegir ID nuevo ⇒ C2 crea directorio nuevo y el viejo sigue ahí; D2 del modelo activo ⇒ TOML vacío + V-17 «no hay modelo activo» | retira `int_swap_*` (30) y `e2e_swap_cli.rs`; nuevo `int_embedder_stages.rs` (peso con tempdir, subprocess fake); ajusta `e2e_maintenance.rs`; `just rust-ci` | `application/swap.rs` (borrado), `embedder_menu.rs`, `embedder_config.rs`, `maintenance.rs`, `cli/home.rs` (V-13/V-09) | ADR-023 §4.5 (reemplaza ADR-008 D8.4 §5); D-019 |
+| S6 | Remove R1→R2 harness→R3 `MODEL_DIR`→R4 runtime sin prometer restore; cancelación deja el staging y el menú detecta estado parcial con «Finish removal» (M) | `remove --vault <demo>` → SIGINT en R3 ⇒ menú principal ofrece «Finish removal» y lo completa; V-17 lista borrado y conservado (notas, `00-resources/`); texto de V-18 sin la palabra restore | `e2e_desinstall_large_venv.rs` (+ruta finish-removal), `int_cancel_scopes.rs`; `just rust-ci` | `application/removal.rs`, `cli/home.rs`, `adapters/ui_wizard.rs` (V-16/V-18) | P6 del dueño |
+| S7 | Log unificado `run-<pid>.log` en `state_dir()` con niveles (beta⇒DEBUG por `CARGO_PKG_VERSION`, estable⇒WARN), trail `[HH:MM:SS.mmm LEVEL etapa]` en V-06/V-09/V-13/V-15/V-16/V-18, `TEPOCHCALLI_LOG`>`RUST_LOG`, scrub de `hf_…`/`sk-…`; selector CPU/CUDA/`cuda:N` visible en V-08/V-10/V-14 (M) | instalar la beta con `TEPOCHCALLI_LOG=debug` ⇒ trail en pantalla etiquetado por etapa I/U y `grep -E 'hf_[A-Za-z]\|sk-' <log>` = 0; `install --device cuda:0` ⇒ TOML `device = "cuda:0"` | unit del MakeWriter redactor + formato de línea (timer UTC propio, sin `LocalTime`); `just rust-ci` · `just rust-wheel-verify` | `Cargo.toml` (`tracing` 0.1.44 + `tracing-subscriber` 0.3.23 + `tracing-appender` 0.2.5 — D-018), nuevo `adapters/logging.rs`, `application/failure.rs` (`state_dir`), `domain/embedder.rs` (existe `EmbedderChoice::LocalCuda`; gap es de UI), `adapters/ui_wizard.rs` | D-018; gap CUDA del dueño |
+
+* **Dependencias:** S1→S2→S3→{S4, S5→S6}; S3→S7. S7 intercalable tras S2 si el subprocess necesita
+  trail, pero cierra al final (las etiquetas del trail nacen en S3).
+
+```mermaid
+graph LR
+    S1["S1 MODEL_DIR + payload"] --> S2["S2 downloader uvx hf"]
+    S2 --> S3["S3 Install I1-I5"]
+    S3 --> S4["S4 Update U1-U5"]
+    S3 --> S5["S5 Change/Delete C y D"]
+    S5 --> S6["S6 Remove R1-R4"]
+    S3 --> S7["S7 logs + CUDA"]
+```
+
+* **Gates:** por tajada `just rust-ci` (+ `just quality` y `just test-mcp-wire` cuando S1 toca
+  Python/payload); `just ci` completo y `just coverage` SOLO al cierre de la ola (envelope
+  20:58–45m49s, regla del dueño); `just md-lint` con cada doc; cada tajada deja verde
+  `tests/int_architecture.rs`.
+* **Release:** target `0.1.0-beta.11` (bump one-version + sección CHANGELOG al cierre); sin tag,
+  Release ni PyPI sin orden expresa del dueño (regla b7–b10).
+* **Límites declarados:** Windows sigue `declarado` (TD-52); `uvx` desde PyPI sin corrida real;
+  duraciones objetivo NFR `declarado→medido` durante la ola (baseline b10: 22:36); el `%` sin red
+  no existe (`DryRunError`) por diseño.
+
 ## 3. Testing Strategy per Phase
 
 | Fase | Herramienta | Alcance | Éxito |

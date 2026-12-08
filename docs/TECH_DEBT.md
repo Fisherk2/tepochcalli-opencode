@@ -8,7 +8,9 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 > este fichero; el lote wizard CLI dio las altas TD-74–77: caché HF, GAP de permisos del vault,
 > carga `custom_code`, rueda en Windows). La tabla de pendientes está ordenada de mayor a menor
 > complejidad (L → M → S); se considera pendiente toda deuda marcada «Acotada» o parcialmente
-> pagada.
+> pagada. **Actualizado 2026-12-07:** altas TD-83–85 (ola «etapas por operación»,
+> [ADR-023](adr/adr-023-instalacion-por-etapas.md)/[ADR-024](adr/adr-024-update-backup-merge.md)
+> Accepted 2026-12-07) ⇒ **56 pendientes**; el recuento del 2026-12-03 queda como histórico.
 
 ## Deuda técnica completada
 
@@ -125,6 +127,9 @@ Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, po
 | TD-79 | Tres mappers `io::Error → WizardError` con defaults que discrepan: `payload.rs` (else→30), `maintenance.rs` (else→31) y `swap::map_fs_err`, que descarta el kind entero. Unificarlos con `From<std::io::Error>` **cambia códigos 30↔31** | M | Decidir el mapeo canónico, unificarlo y pinear el código por caso |
 | TD-80 | Flake en los dos tests `#[cfg(test)]` de `TEPOCHCALLI_PAYLOAD_DIR`: comparten la env var y `EnvGuard` restaura el valor del vecino, así que uno puede observar el `remove_var` del otro (~1 de 40 corridas) | S | Serializar ambos tests con un `Mutex` de módulo |
 | TD-82 | `specs/spec-installer-wizard.md` en 589 líneas supera el umbral de 500 de `docs/CODE_STYLE.md` (ya venía de 563; la enmienda 2026-12-04 (b10) sumó F7/F8 y siete comportamientos) | S | Dividir el histórico de enmiendas a `specs/spec-installer-wizard-enmiendas.md` y dejar el contrato vigente bajo 500 |
+| TD-83 | `specs/spec-installer-wizard.md` superará de nuevo el umbral con la Enmienda 2026-12-07 (etapas I/U/C/D/R, puerta V-19, log por niveles D-018, `MODEL_DIR`): 589 líneas + la ola (la exigencia de división ya estaba en TD-82) | M | División fijada en `docs/backlog/wizard-etapas-instalacion.md` §8: contrato nuevo a `specs/spec-installer-etapas.md` o histórico a `specs/spec-installer-historial.md`, re-indexando enlaces (específica y cierra TD-82 de paso) |
+| TD-84 | Payload pendiente — tareas de implementación autorizadas por el dueño 2026-12-07, **ejecutan en la ola de código, no en la documental**: (i) `obsidian-workspace/opencode.json` corrige `MODEL_DIR` de `.tepochcalli/model` (singular, trabajo sin commitear del dueño) a **plural** (Q1/ADR-023 §4.3); (ii) regla `edit` deny `*.tepochcalli-staging*` en permisos del payload (el `deny` de lectura sobre `.tepochcalli-backup-*/**/` ya existe desde 2026-12-03); (iii) template `.gitignore` del payload gana las líneas `.tepochcalli-staging*/` y `.tepochcalli-backup-*/` (P5/ADR-024 §4.1) | M | Aplicar en la ola de código con `tests/unit/test_payload_permissions.py` y el gate `md-lint`; spec-payload-permissions/spec-vault-structure reciben la enmienda correspondiente |
+| TD-85 | Renombrado de código a etapas: `crates/tepochcalli/src/domain/phase.rs` conserva la enum F1–F8 que el contrato vivo ya no nombra (D-014); `.install-state` (formato b10) queda con ids de fase legacy; `application/embedder_gc.rs` implementa el auto-GC retirado por D-019/ADR-023 §4.5 y debe desaparecer | M | Renombrar `phase.rs` a etapas por operación (I/U/C/D/R), mapear el `.install-state` legacy (corridas b10 ⇒ nueva nomenclatura sin abortar re-entrada) y retirar `embedder_gc.rs` con sus tests; verificación: grep de `F1..F8` vacío en `src/` salvo histórico comentado |
 
 ## Deuda no aceptada (evitada por diseño)
 
