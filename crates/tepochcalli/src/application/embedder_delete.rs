@@ -7,12 +7,12 @@
 
 use std::path::{Path, PathBuf};
 
-use super::embedder_config::{config_path, none_config, write_config};
+use super::embedder_config::{config_text, none_config, write_config};
 use super::embedder_snapshots::{
     active_model, list_snapshots, scan_panel, ActiveModel, SnapshotEntry,
 };
 use super::embedder_stages::ChangeDeps;
-use super::model_download::{model_slug, models_base_dir, snapshot_names};
+use super::model_download::{models_base_dir, snapshot_names, snapshot_prefix};
 use crate::domain::{Stage, WizardError};
 use crate::ports::Progress;
 
@@ -56,7 +56,7 @@ fn delete_stages(
     let models_base = models_base_dir(vault);
     let entries = list_snapshots(&models_base);
     let active = active_model(vault);
-    let has_config = std::fs::read_to_string(config_path(vault)).is_ok();
+    let has_config = config_text(vault).is_some();
     if !has_config && entries.is_empty() {
         deps.ui.panel(
             "No embedder",
@@ -124,7 +124,7 @@ fn delete_active_snapshot(
     let Some(model) = active.model.as_deref() else {
         return Ok(Vec::new());
     };
-    let prefix = format!("{}@", model_slug(model));
+    let prefix = snapshot_prefix(model);
     let mut deleted = Vec::new();
     for entry in entries {
         if !entry.name.starts_with(&prefix) {

@@ -9,6 +9,10 @@
 //! La barra `%` consume el `tqdm` del stderr del hijo (patrón b9, ya en
 //! `adapters::std_proc`); el total sale de `hf download … --dry-run` y sin
 //! red no hay `%` (nunca un porcentaje inventado, R-offline-1).
+//!
+//! Umbral 501-700 justificado (CODE_STYLE): un solo tema — descarga vía CLI,
+//! snapshots (`slug`/`dir`/`names`/prefijo/purga) y los parsers del stdout
+//! del hijo, con sus tests; separarlos partiría el contrato de la descarga.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -52,6 +56,14 @@ pub fn model_slug(model: &str) -> String {
 #[must_use]
 pub fn snapshot_dir(models_base: &Path, model: &str, revision: &str) -> PathBuf {
     models_base.join(format!("{}@{revision}", model_slug(model)))
+}
+
+/// Prefijo `<slug>@` de los snapshots del modelo: el directorio que crea
+/// `snapshot_dir` empieza así; D2, el gate y la reutilización offline lo
+/// comparan.
+#[must_use]
+pub fn snapshot_prefix(model: &str) -> String {
+    format!("{}@", model_slug(model))
 }
 
 /// Nombres de los snapshots de `models_base` (R-offline-2). `.cache/` se
@@ -267,13 +279,18 @@ pub fn resolve_head_sha(
     parse_head_sha(&out.stdout)
 }
 
+/// Recorta el primer bloque `open`..=`close` de `body` (los subcomandos del
+/// CLI anteponen prosa al JSON); `None` si falta alguno de los delimitadores.
+fn slice_delimited(body: &str, open: char, close: char) -> Option<&str> {
+    let start = body.find(open)?;
+    let end = body.rfind(close)?;
+    Some(&body[start..=end])
+}
+
 /// Extrae el `sha` del `models info` (siempre JSON en stdout, `out.dict`).
 /// Sin objeto JSON o sin SHA de 40 hex: `PhaseFailed`, nunca un default.
 fn parse_head_sha(body: &str) -> Result<String, WizardError> {
-    let json = body
-        .find('{')
-        .and_then(|start| body.rfind('}').map(|end| &body[start..=end]));
-    let Some(json) = json else {
+    let Some(json) = slice_delimited(body, '{', '}') else {
         stash_phase_detail("exit 0 (unparseable output)".to_string(), body);
         return Err(WizardError::PhaseFailed);
     };
@@ -330,7 +347,7 @@ pub fn dry_run_total_bytes(
 /// Suma los `size` del array JSON del dry-run; un `size` nulo o no numérico
 /// (o salida no JSON) ⇒ `None`: el total es real o no existe.
 fn parse_dry_run_total(body: &str) -> Option<u64> {
-    let json = &body[body.find('[')?..=body.rfind(']')?];
+    let json = slice_delimited(body, '[', ']')?;
     let items = serde_json::from_str::<Vec<serde_json::Value>>(json).ok()?;
     let mut total = 0u64;
     for item in &items {

@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use super::embedder_config::config_path;
+use super::embedder_config::config_text;
 use super::embedder_estimate::{badge_row, probe_free_id, probe_free_id_named};
 use super::embedder_menu::{ask_non_empty, ask_secret_non_empty, Phase6Report, Preselected};
 use super::text::config_value;
@@ -95,7 +95,7 @@ pub(crate) fn menu_pick(
 
 /// Device vivo del TOML (memoria de re-entrada, ADR-015 (c)).
 fn live_device(vault: &Path) -> Option<String> {
-    let body = std::fs::read_to_string(config_path(vault)).ok()?;
+    let body = config_text(vault)?;
     config_value(&body, "device")
 }
 
@@ -117,14 +117,7 @@ fn pending_free_id(
     })?;
     ui.panel("Model recommendation", &badge_row(&free.estimate, facts));
     Ok((
-        Phase6Report {
-            provider: Provider::Local.as_str().to_string(),
-            model: Some(free.id),
-            revision: Some(free.revision),
-            device: Some(free.device),
-            dims: None,
-            rss_peak_bytes: None,
-        },
+        Phase6Report::pending_local(free.id, Some(free.revision), Some(free.device)),
         free.token,
     ))
 }
@@ -142,14 +135,7 @@ fn pending_free_id_named(
     let free = probe_free_id_named(ui, http, device, id, revision)?;
     ui.panel("Model recommendation", &badge_row(&free.estimate, facts));
     Ok((
-        Phase6Report {
-            provider: Provider::Local.as_str().to_string(),
-            model: Some(free.id),
-            revision: Some(free.revision),
-            device: Some(free.device),
-            dims: None,
-            rss_peak_bytes: None,
-        },
+        Phase6Report::pending_local(free.id, Some(free.revision), Some(free.device)),
         free.token,
     ))
 }

@@ -17,12 +17,12 @@ use crate::domain::{CancelToken, EmbedderChoice, Provider, Stage, WizardError};
 use crate::ports::{CommandRunner, HostProbe, HttpClient, Progress, ProgressSpec, Ui};
 
 use super::embedder_config::{
-    config_path, external_config, local_config, with_trust_remote_code, write_config,
+    config_text, external_config, local_config, with_trust_remote_code, write_config,
 };
 use super::embedder_delete::{run_delete_stages, DeleteReport};
 use super::embedder_gate::take_remote_code_consent;
 use super::embedder_menu::{select_embedder, take_preselected, Phase6Report};
-use super::embedder_pick::{confirm_or_abort, menu_pick, preset_to_pick, unpack_model};
+use super::embedder_pick::{confirm_or_abort, menu_pick, preset_to_pick, unpack_model, Unpacked};
 use super::embedder_snapshots::{active_model, list_snapshots, scan_panel};
 use super::model_download::{
     models_base_dir, run_download, snapshot_dir, snapshot_is_materialized, DownloadSpec,
@@ -161,25 +161,14 @@ fn change_stages(
     );
     progress.advance();
     // Guarda P0-1 antes de cualquier sonda o escritura; el externo nunca se
-    // paneliza empaquetado (la clave solo vive en la config gitignored).
+    // paneliza empaquetado (la clave solo vive en la config gitignored). C2 y
+    // C3 reciben este valor ya validado, sin re-ejecutar la guarda.
     let packed = unpack_model(picked)?;
     let name = packed
         .as_ref()
         .map(|packed| packed.model)
         .unwrap_or("(no model)");
-    let badge = if picked.provider == Provider::Local.as_str() {
-        let revision = picked.revision.as_deref().unwrap_or("");
-        let dest = picked
-            .model
-            .as_deref()
-            .map(|model| snapshot_dir(&models_base, model, revision));
-        match dest {
-            Some(dest) if snapshot_is_materialized(&dest) => "update",
-            _ => "install",
-        }
-    } else {
-        "install"
-    };
+    let badge = badge_for(picked, &models_base);
     deps.ui.panel(
         "Change warning",
         &format!(
@@ -192,10 +181,10 @@ fn change_stages(
     // C2: pin + descarga con el CLI de HF (S2); el snapshot viejo sobrevive
     // (acumulación D-015, sin GC). El SHA del HEAD ya materializado ⇒ cero
     // re-descarga.
-    let report = download_snapshot(deps, &models_base, picked, token)?;
+    let report = download_snapshot(deps, &models_base, picked, packed.as_ref(), token)?;
     progress.advance();
     // C3: `[embedding]` y fin; V-17 avisa «índice obsoleto hasta `index_refresh`».
-    write_change_config(vault, picked)?;
+    write_change_config(vault, picked, packed.as_ref())?;
     progress.advance();
     deps.ui.panel(
         "Change complete",
@@ -215,6 +204,24 @@ fn change_stages(
     Ok(report)
 }
 
+/// Badge del cambio: `update` si el SHA del HEAD ya está materializado
+/// (re-elegirlo re-descarga), `install` si no — o para el externo, que no
+/// tiene snapshot local.
+fn badge_for(picked: &Phase6Report, models_base: &Path) -> &'static str {
+    if picked.provider != Provider::Local.as_str() {
+        return "install";
+    }
+    let revision = picked.revision.as_deref().unwrap_or("");
+    let dest = picked
+        .model
+        .as_deref()
+        .map(|model| snapshot_dir(models_base, model, revision));
+    match dest {
+        Some(dest) if snapshot_is_materialized(&dest) => "update",
+        _ => "install",
+    }
+}
+
 /// C2: descarga el snapshot `<slug>@<sha>` pineado en el pick; si ya está
 /// materializado se reutiliza (cero re-descarga cuando el elegido es el HEAD
 /// que ya vive en `MODEL_DIR`). El pin siempre lo fija la sonda del pick
@@ -223,11 +230,12 @@ fn download_snapshot(
     deps: &ChangeDeps<'_>,
     models_base: &Path,
     picked: &Phase6Report,
+    packed: Option<&Unpacked<'_>>,
     token: Option<&str>,
 ) -> Result<ChangeReport, WizardError> {
     // La ruta degradada no descarga (quien la elige en el menú cae al borrado
     // D1–D3 antes de llegar aquí; esto es defensa en profundidad).
-    let Some(packed) = unpack_model(picked)? else {
+    let Some(packed) = packed else {
         return Err(WizardError::Internal);
     };
     if picked.provider != Provider::Local.as_str() {
@@ -276,9 +284,13 @@ fn download_snapshot(
 /// C3: actualiza `[embedding]` del TOML (modelo + `revision` + device
 /// elegido). El device sale del pick; si no lo trae, del valor vivo y en
 /// último término del default del flow — nunca se pisa un `cuda:0` a mano.
-fn write_change_config(vault: &Path, picked: &Phase6Report) -> Result<(), WizardError> {
+fn write_change_config(
+    vault: &Path,
+    picked: &Phase6Report,
+    packed: Option<&Unpacked<'_>>,
+) -> Result<(), WizardError> {
     // shortcut: el `None` degradado no llega aquí (cae al borrado D1–D3).
-    let Some(packed) = unpack_model(picked)? else {
+    let Some(packed) = packed else {
         return Err(WizardError::Internal);
     };
     if picked.provider == Provider::Api.as_str() {
@@ -287,7 +299,7 @@ fn write_change_config(vault: &Path, picked: &Phase6Report) -> Result<(), Wizard
             &external_config(CHANGE_EXTERNAL_HEADER, packed.model, packed.key),
         );
     }
-    let body = std::fs::read_to_string(config_path(vault)).unwrap_or_default();
+    let body = config_text(vault).unwrap_or_default();
     let live = config_value(&body, "device");
     let device = picked
         .device

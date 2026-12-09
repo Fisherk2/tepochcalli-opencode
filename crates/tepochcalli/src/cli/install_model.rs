@@ -7,8 +7,8 @@ use std::path::Path;
 use tepochcalli::adapters::path_dirs;
 use tepochcalli::application::failure::log_milestone;
 use tepochcalli::application::model_download::{
-    dry_run_total_bytes, model_slug, models_base_dir, resolve_head_sha, resolve_uvx, run_download,
-    snapshot_dir, snapshot_is_materialized, DownloadSpec,
+    dry_run_total_bytes, models_base_dir, resolve_head_sha, resolve_uvx, run_download,
+    snapshot_dir, snapshot_is_materialized, snapshot_prefix, DownloadSpec,
 };
 use tepochcalli::application::{
     mark_phase_done, take_install_plan, write_install_config, InstallPlan, Phase6Report,
@@ -122,7 +122,7 @@ fn resolve_and_download(
 /// Reutilización offline: el snapshot materializado del mismo slug ya fija
 /// el pin (`<slug>@<sha>`, la MISMA fórmula del flow, D59).
 fn reuse_materialized_revision(models_base: &Path, model: &str) -> Option<String> {
-    let prefix = format!("{}@", model_slug(model));
+    let prefix = snapshot_prefix(model);
     let mut best: Option<String> = None;
     let entries = std::fs::read_dir(models_base).ok()?;
     for entry in entries.flatten() {
@@ -152,14 +152,7 @@ fn carried_report(plan: &InstallPlan) -> Phase6Report {
             model,
             revision,
             device,
-        } => Phase6Report {
-            provider: "local".to_string(),
-            model: Some(model.clone()),
-            revision: revision.clone(),
-            device: Some(device.clone()),
-            dims: None,
-            rss_peak_bytes: None,
-        },
+        } => Phase6Report::pending_local(model.clone(), revision.clone(), Some(device.clone())),
         InstallPlan::External { model, .. } => Phase6Report {
             provider: "litellm".to_string(),
             model: Some(model.clone()),

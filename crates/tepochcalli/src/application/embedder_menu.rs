@@ -333,14 +333,3 @@ pub fn download_preview() -> Option<String> {
 pub fn probe_download_line(http: &dyn HttpClient, model: &str) -> String {
     super::embedder_estimate::probe_download_line(http, model)
 }
-
-/// `true` cuando el buzón trae un `--model` (sin consumirlo): un modelo
-/// explícito no degrada a `none`, porque el usuario pidió ese modelo.
-#[must_use]
-pub fn preset_requested() -> bool {
-    PRESELECTED.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .is_some_and(|preselected| preselected.preset.is_some())
-    })
-}

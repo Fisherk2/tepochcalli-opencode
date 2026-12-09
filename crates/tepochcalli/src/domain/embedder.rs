@@ -72,9 +72,6 @@ pub fn is_valid_device(device: &str) -> bool {
         .strip_prefix("cuda:")
         .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
 }
-///
-/// «Cancelar» no es una variante: es [`crate::domain::WizardError::UserAborted`]
-/// y no hay elección que escribir.
 /// Las salidas de decisión de V-10, en el orden en que se ofrecen.
 ///
 /// «Cancelar» no es una variante: es [`crate::domain::WizardError::UserAborted`]

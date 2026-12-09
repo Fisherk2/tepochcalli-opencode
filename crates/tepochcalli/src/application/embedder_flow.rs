@@ -9,7 +9,7 @@ use crate::domain::{EmbedderChoice, Provider, WizardError};
 use crate::ports::HostFacts;
 
 use super::embedder_config::{
-    external_config, local_config, none_config, with_trust_remote_code, write_config,
+    config_text, external_config, local_config, none_config, with_trust_remote_code, write_config,
     I3_EXTERNAL_HEADER, I3_LOCAL_HEADER, I3_NONE_HEADER,
 };
 use super::embedder_estimate::{badge_row, download_line, probe_free_id, probe_free_id_named};
@@ -155,14 +155,10 @@ fn finish_free_id(
         Some(&free.revision),
         &free.device,
     )?;
-    Ok(Phase6Report {
-        provider: Provider::Local.as_str().to_string(),
-        model: Some(free.id),
-        revision: Some(free.revision),
-        device: Some(free.device),
-        dims: Some(gate.dims),
-        rss_peak_bytes: Some(gate.rss_peak_bytes),
-    })
+    let mut report = Phase6Report::pending_local(free.id, Some(free.revision), Some(free.device));
+    report.dims = Some(gate.dims);
+    report.rss_peak_bytes = Some(gate.rss_peak_bytes);
+    Ok(report)
 }
 
 fn finish_external(
@@ -209,6 +205,21 @@ fn finish_later(vault: &Path) -> Result<Phase6Report, WizardError> {
 }
 
 impl Phase6Report {
+    /// Ruta local ya decidida, sin evidencia de gate: `dims`/`rss_peak_bytes`
+    /// quedan a `None` hasta que I5 (o el propio flujo) los mida. `Phase6Report`
+    /// vive en `application` (no en `domain`), así que el constructor vive aquí.
+    #[must_use]
+    pub fn pending_local(model: String, revision: Option<String>, device: Option<String>) -> Self {
+        Self {
+            provider: Provider::Local.as_str().to_string(),
+            model: Some(model),
+            revision,
+            device,
+            dims: None,
+            rss_peak_bytes: None,
+        }
+    }
+
     /// Path-5 report (degraded, no embedder): the exact value `finish_later`
     /// writes, reused by the T14 I3 compensation and `--resume` reconstruction.
     #[must_use]
@@ -323,8 +334,7 @@ pub fn apply_trust_consent(vault: &Path) -> Result<bool, WizardError> {
     if !take_remote_code_consent() {
         return Ok(false);
     }
-    let body = std::fs::read_to_string(super::embedder_menu::config_path(vault))
-        .map_err(|_| WizardError::Internal)?;
+    let body = config_text(vault).ok_or(WizardError::Internal)?;
     write_config(vault, &with_trust_remote_code(&body))?;
     Ok(true)
 }

@@ -129,22 +129,28 @@ pub fn config_path(vault: &Path) -> PathBuf {
     vault.join(RUNTIME_DIR).join(CONFIG_FILE)
 }
 
+/// Cuerpo del `tepochcalli.toml` del vault, o `None` si no existe o no se
+/// puede leer. Lectura sin política: cada caller conserva su fallback
+/// (`.ok()?`, `.is_ok()`, `unwrap_or_default()`, `map_err`).
+#[must_use]
+pub(crate) fn config_text(vault: &Path) -> Option<String> {
+    std::fs::read_to_string(config_path(vault)).ok()
+}
+
 /// `true` cuando la config del vault delega el embedding en un API externo
 /// (provider = "litellm"): brazo D7.3 del guard offline (L3-5) — esa
 /// configuración no necesita modelos locales. Best-effort: config ausente
 /// o ilegible ⇒ false (el guard cae en los demás brazos).
 #[must_use]
 pub fn litellm_config_present(vault: &Path) -> bool {
-    std::fs::read_to_string(config_path(vault))
-        .map(|body| provider_of(&body) == Some(Provider::Api))
-        .unwrap_or(false)
+    config_text(vault).is_some_and(|body| provider_of(&body) == Some(Provider::Api))
 }
 
 /// Rebuild the install report from an existing config (for `--resume`: skip the
 /// menu, keep the recorded provider/model/revision). `None` when no config exists.
 #[must_use]
 pub fn read_completed_report(vault: &Path) -> Option<Phase6Report> {
-    let body = std::fs::read_to_string(config_path(vault)).ok()?;
+    let body = config_text(vault)?;
     if provider_is_none(&body) {
         return Some(Phase6Report::configure_later());
     }

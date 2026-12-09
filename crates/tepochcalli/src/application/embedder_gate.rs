@@ -23,7 +23,7 @@ use super::flow_contract::{
 };
 use super::installer::RUNTIME_DIR;
 use super::model_download::{
-    model_slug, purge_new_snapshots, snapshot_is_materialized, snapshot_names,
+    model_slug, purge_new_snapshots, snapshot_is_materialized, snapshot_names, snapshot_prefix,
 };
 
 /// Guarda del borde del gate (ADR-020 §4.5): toda revisión declarada debe ser
@@ -329,7 +329,7 @@ pub(super) fn verify_materialized(
     let ok = match revision {
         Some(sha) => snapshot_is_materialized(&model_dir(vault, model, sha)),
         None => {
-            let prefix = format!("{}@", model_slug(model));
+            let prefix = snapshot_prefix(model);
             std::fs::read_dir(vault.join(RUNTIME_DIR).join(MODELS_DIR))
                 .map(|entries| {
                     entries.flatten().any(|entry| {

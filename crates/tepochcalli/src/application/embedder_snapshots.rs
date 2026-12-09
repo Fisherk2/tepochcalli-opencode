@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::embedder_config::config_path;
+use super::embedder_config::config_text;
 use super::model_download::{model_slug, snapshot_names};
 use super::text::{config_value, provider_of};
 use crate::domain::Provider;
@@ -75,7 +75,7 @@ pub(crate) struct ActiveModel {
 }
 
 pub(crate) fn active_model(vault: &Path) -> Option<ActiveModel> {
-    let body = std::fs::read_to_string(config_path(vault)).ok()?;
+    let body = config_text(vault)?;
     Some(ActiveModel {
         provider: provider_of(&body)?,
         model: config_value(&body, "model"),
