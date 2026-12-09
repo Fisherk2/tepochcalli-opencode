@@ -85,8 +85,10 @@ pub fn purge_new_snapshots(models_base: &Path, before: &BTreeSet<String>) {
 }
 
 /// `true` cuando el snapshot existe y trae pesos (cualquier entrada que no
-/// sea el bookkeeping `.cache/`): la misma regla que el read path del flow
-/// (`model_store.is_materialized`).
+/// sea el bookkeeping `.cache/`). Es MÁS estricta que el read path
+/// (`model_store.is_materialized`, que acepta cualquier dir no vacío): el
+/// `.cache/` lo escribe HF aunque la descarga muera, y un snapshot que solo
+/// lo tiene no carga. El writer, el gate y el rollback usan esta regla.
 #[must_use]
 pub fn snapshot_is_materialized(dir: &Path) -> bool {
     dir.is_dir()

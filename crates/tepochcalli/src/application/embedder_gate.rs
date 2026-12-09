@@ -4,9 +4,8 @@
 //! [--revision <sha>]` y verifica que `<models>/<slug>@<sha>/` quedó
 //! materializado antes de escribir la config.
 //!
-//! Tramo 501-700 de CODE_STYLE (545 líneas): un solo tema — gate, snapshot
-//! verificado/purgado y consentimiento one-shot del código remoto. Corte
-//! natural pendiente: separar `models_snapshot` + `purge_partials`.
+//! Tramo ≤500 de CODE_STYLE: un solo tema — gate, snapshot verificado/purgado
+//! y consentimiento one-shot del código remoto.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -23,7 +22,9 @@ use super::flow_contract::{
     GateOk,
 };
 use super::installer::RUNTIME_DIR;
-use super::model_download::{model_slug, purge_new_snapshots, snapshot_names};
+use super::model_download::{
+    model_slug, purge_new_snapshots, snapshot_is_materialized, snapshot_names,
+};
 
 /// Guarda del borde del gate (ADR-020 §4.5): toda revisión declarada debe ser
 /// commit SHA de 40 hex. Se ejecuta ANTES de `spawn_gate` y antes incluso de
@@ -317,32 +318,23 @@ fn model_dir(vault: &Path, model: &str, revision: &str) -> PathBuf {
         .join(format!("{}@{revision}", model_slug(model)))
 }
 
-/// `true` cuando el directorio existe y NO está vacío (misma regla que
-/// `tepochcalli_flow.model_store.is_materialized`).
-fn is_materialized(dir: &Path) -> bool {
-    dir.is_dir()
-        && std::fs::read_dir(dir)
-            .map(|mut entries| entries.next().is_some())
-            .unwrap_or(false)
-}
-
 /// AC T6(c): tras un gate `ok`, el snapshot debe estar materializado. Sin SHA
 /// (la API de HF no respondió: el CLI heredó el default del vault) no se puede
-/// nombrar el directorio — basta un `<slug>@*` no vacío.
+/// nombrar el directorio — basta un `<slug>@*` con pesos fuera de `.cache/`.
 pub(super) fn verify_materialized(
     vault: &Path,
     model: &str,
     revision: Option<&str>,
 ) -> Result<(), WizardError> {
     let ok = match revision {
-        Some(sha) => is_materialized(&model_dir(vault, model, sha)),
+        Some(sha) => snapshot_is_materialized(&model_dir(vault, model, sha)),
         None => {
             let prefix = format!("{}@", model_slug(model));
             std::fs::read_dir(vault.join(RUNTIME_DIR).join(MODELS_DIR))
                 .map(|entries| {
                     entries.flatten().any(|entry| {
                         entry.file_name().to_string_lossy().starts_with(&prefix)
-                            && is_materialized(&entry.path())
+                            && snapshot_is_materialized(&entry.path())
                     })
                 })
                 .unwrap_or(false)
@@ -364,9 +356,10 @@ fn parse_gate(body: &str) -> Result<GateOk, WizardError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_materialized, mark_gate_stage, model_dir, models_snapshot, parse_gate, purge_partials,
-        set_remote_code_consent, take_gate_stage, take_remote_code_consent,
+        mark_gate_stage, model_dir, models_snapshot, parse_gate, purge_partials,
+        set_remote_code_consent, take_gate_stage, take_remote_code_consent, verify_materialized,
     };
+    use crate::domain::WizardError;
 
     /// La concesión es de UNA corrida: el writer la consume una sola vez y
     /// el gate la pone a `false` al empezar (sin herencia entre corridas).
@@ -426,27 +419,23 @@ mod tests {
         );
     }
 
-    /// Regla de `model_store.is_materialized`: directorio presente **y** con
-    /// algo dentro. El vacío (o el ausente) no cuenta.
+    /// El `.cache/` de HF no es un snapshot cargable (el read path lo
+    /// descarta en `model_store.snapshot_defect`): ni ausente, ni vacío, ni
+    /// con solo bookkeeping pasan el gate; con pesos sí.
     #[test]
-    fn is_materialized_needs_a_non_empty_dir() {
-        let Ok(vault) = tempfile::tempdir() else {
-            panic!("tempdir");
-        };
-        let dir = model_dir(
-            vault.path(),
-            "paraphrase-multilingual-MiniLM-L12-v2",
-            "abc123",
-        );
-        assert!(!is_materialized(&dir), "ausente no está materializado");
-        if let Err(err) = std::fs::create_dir_all(&dir) {
-            panic!("mkdir: {err}");
-        }
-        assert!(!is_materialized(&dir), "un directorio vacío no cuenta");
-        if let Err(err) = std::fs::write(dir.join("config.json"), b"{}") {
-            panic!("write: {err}");
-        }
-        assert!(is_materialized(&dir), "con contenido sí está materializado");
+    fn verify_materialized_requires_weights_outside_the_cache() {
+        let vault = tempfile::tempdir().expect("tempdir");
+        let dir = model_dir(vault.path(), "m", "abc123");
+        let check = || verify_materialized(vault.path(), "m", Some("abc123"));
+        assert_eq!(check(), Err(WizardError::PhaseFailed), "ausente");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        assert_eq!(check(), Err(WizardError::PhaseFailed), "vacío");
+        let cache = dir.join(".cache").join("huggingface");
+        std::fs::create_dir_all(&cache).expect("mkdir cache");
+        std::fs::write(cache.join("blob"), b"x").expect("write cache");
+        assert_eq!(check(), Err(WizardError::PhaseFailed), "solo `.cache/`");
+        std::fs::write(dir.join("model.safetensors"), b"w").expect("write weights");
+        assert!(check().is_ok(), "con pesos sí está materializado");
     }
 
     #[test]

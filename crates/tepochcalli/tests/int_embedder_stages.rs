@@ -418,6 +418,20 @@ fn delete_removes_the_active_snapshot_and_clears_the_toml() {
             .is_dir(),
         "los demás snapshots sobreviven"
     );
+    assert_eq!(
+        report.remaining,
+        vec![format!("{}@{NEW_SHA}", NEW_MODEL.replace('/', "__"))],
+        "V-17 coincide con D1 menos lo borrado"
+    );
+    let d1 = panels(&ui)
+        .into_iter()
+        .find(|(title, _)| title == Stage::D1.ui_label())
+        .map(|(_, body)| body)
+        .expect("D1 panel");
+    assert!(
+        d1.contains(OLD_MODEL) && d1.contains(&NEW_MODEL.replace('/', "__")),
+        "D1 listó ambos snapshots, got:\n{d1}"
+    );
     let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
         .expect("config tras D3");
     assert!(

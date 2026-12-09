@@ -8,9 +8,11 @@
 use std::path::{Path, PathBuf};
 
 use super::embedder_config::{config_path, none_config, write_config};
-use super::embedder_snapshots::{active_model, list_snapshots, scan_panel, ActiveModel};
+use super::embedder_snapshots::{
+    active_model, list_snapshots, scan_panel, ActiveModel, SnapshotEntry,
+};
 use super::embedder_stages::ChangeDeps;
-use super::model_download::{model_slug, models_base_dir};
+use super::model_download::{model_slug, models_base_dir, snapshot_names};
 use crate::domain::{Stage, WizardError};
 use crate::ports::Progress;
 
@@ -69,19 +71,18 @@ fn delete_stages(
     );
     progress.advance();
     // D2: borra el snapshot del modelo activo (local con pin); la API y la
-    // ruta degradada no tienen snapshot que borrar.
-    let deleted = delete_active_snapshot(&models_base, active.as_ref())?;
+    // ruta degradada no tienen snapshot que borrar. Reutiliza el listado de
+    // D1 (misma foto, sin segundo walk recursivo).
+    let deleted = delete_active_snapshot(&entries, active.as_ref())?;
     progress.advance();
     // D3: vacía las variables afectadas (API: `api_key` Y ID/proveedor — el
     // cuerpo `none` no trae ninguna de las tres).
     write_config(vault, &none_config(DELETE_NONE_HEADER))?;
     progress.advance();
     // V-17: nombra lo eliminado y su ubicación, lista lo que queda y sugiere
-    // volver a Change Embedder.
-    let remaining: Vec<String> = list_snapshots(&models_base)
-        .into_iter()
-        .map(|entry| entry.name)
-        .collect();
+    // volver a Change Embedder. Los nombres se releen sin `dir_bytes`: el
+    // panel solo pinta texto y el modelo borrado ya no pesa.
+    let remaining: Vec<String> = snapshot_names(&models_base).into_iter().collect();
     let deleted_line = if deleted.is_empty() {
         "no local snapshot to delete (API or degraded embedder)".to_string()
     } else {
@@ -108,9 +109,10 @@ fn delete_stages(
 }
 
 /// D2: desvincula los snapshots del slug activo (con revisión pineada, solo
-/// el suyo). Errores de fs ⇒ `PermissionDenied` (convención T7).
+/// el suyo) sobre el listado ya hecho por D1 (sin segundo walk recursivo).
+/// Errores de fs: `PermissionDenied` (convención T7).
 fn delete_active_snapshot(
-    models_base: &Path,
+    entries: &[SnapshotEntry],
     active: Option<&ActiveModel>,
 ) -> Result<Vec<PathBuf>, WizardError> {
     let Some(active) = active else {
@@ -124,7 +126,7 @@ fn delete_active_snapshot(
     };
     let prefix = format!("{}@", model_slug(model));
     let mut deleted = Vec::new();
-    for entry in list_snapshots(models_base) {
+    for entry in entries {
         if !entry.name.starts_with(&prefix) {
             continue;
         }
@@ -135,7 +137,7 @@ fn delete_active_snapshot(
         }
         if entry.dir.is_dir() {
             std::fs::remove_dir_all(&entry.dir).map_err(|_| WizardError::PermissionDenied)?;
-            deleted.push(entry.dir);
+            deleted.push(entry.dir.clone());
         }
     }
     Ok(deleted)
