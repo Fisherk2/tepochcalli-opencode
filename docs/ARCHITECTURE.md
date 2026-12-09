@@ -193,6 +193,12 @@ graph TB
 
 * **Write path (indexación):** `app` orquesta `source` (walk de N raíces) → `parsers` (extracto con markitdown + chunking, cita derivada en `citation`) → embedder → LanceDB — sin pasar por el puerto.
 * **Read path (búsqueda citada):** el puerto `ChunkReader` lo implementa `lancedb_reader` y lo consumen `tepochcalli-rag` (las 7 tools desde Phase 3.5) y `verify` (CLI de desarrollo) — el único contrato que cruza capas (ADR-005).
+* **Excepción de composition root (capa `application`):** `application/installer_venv.rs` importa
+  `adapters::{archive, fetch}` para el bootstrap de `uv` (descarga verificada + extracción). Es la
+  única costura `application → adapters` admitida, junto a `installer.rs` y `prereqs.rs`, y
+  `crates/tepochcalli/tests/int_architecture.rs` la permite vía `COMPOSITION_ROOT`; el resto de
+  `application/` solo depende de `domain` + `ports`. Antes de este registro la excepción vivía solo
+  en el test.
 
 ## MCP layer components (Phase 3.5)
 
@@ -307,6 +313,7 @@ graph TB
 | [ADR-022](adr/adr-022-instalacion-staging-atomico.md) | Instalación con staging atómico — `.tepochcalli-staging/` en el destino, `rename` por entrada, sin journal ni backup; reemplaza el rollback de ADR-016 y la regla de backup de ADR-012/CODE_STYLE | Accepted | 2026-12-04 |
 | [ADR-023](adr/adr-023-instalacion-por-etapas.md) | Instalación por etapas por operación (I/U/C/D/R) con `MODEL_DIR` canónico en el `environment` de `opencode.json` y descarga vía CLI de HuggingFace (`uvx hf download`); reemplaza ADR-020 §4.6 y el auto-GC D8.4 de ADR-008; reubica F1–F8 | **Accepted** (FTR concedido 2026-12-07) | 2026-12-07 |
 | [ADR-024](adr/adr-024-update-backup-merge.md) | Backup de Update (`.tepochcalli-backup-<UTC>/`), merge Install con payload ganando y alcance de 3 entradas gestionadas; reemplazo parcial de ADR-022 | **Accepted** (FTR concedido 2026-12-07) | 2026-12-07 |
+| [ADR-025](adr/adr-025-techo-rag-status-220.md) | Techo de tokens de `rag_status` 200→220 por `config.model_dir` (relativa corta); diagnóstico medido 205, D7.3 intacta; `search` 1600 y criterio 4 ≤2000 sin tocar | **Accepted** | 2026-12-08 |
 
 ## Key decisions summary
 
@@ -317,6 +324,7 @@ graph TB
 5. **Embeddings sin default** (ADR-020) — el usuario elige un ID de HF local o una API; piso de
    8 GB según el modelo medido, $0 en local, re-index completo al cambiar de modelo.
 6. **Canal del wizard: `uvx` (ADR-014, Accepted 2026-11-19) — materializado en Phase 6.5 (2026-11-19)** — canal único `uvx tepochcalli` (rueda PyPI vía maturin `bindings = "bin"`; **la rueda lleva wizard + payload `obsidian-workspace/`**, §Enmienda 2026-12-01, y el default no descarga el `tar.gz` de Releases). Interfaz materializada 2026-11-19: TUI full-screen con botones (`ratatui` + `crossterm`, menú H5), **en retiro**: [ADR-019](adr/adr-019-asistente-cli-consola.md) (**Accepted 2026-12-01**) la sustituye por wizard CLI de consola con menú secuencial (`dialoguer 0.12` + `indicatif`, autorización 2026-12-01 en enmienda de ADR-014 §4.3), SIGINT como único disparador de cancelación y rollback V-18 con aviso y salida forzada posible (enmienda 2026-12-02 de ADR-019). `update`/`uninstall` con backup (→ `remove` canónico con alias deprecados, ADR-019 Accepted 2026-12-01) y device explícito en wizard/re-entrada (ADR-015, Accepted 2026-11-19). Sustituye el canal de ADR-013 y retira el backend de ADR-003 (materializado: `dist.toml` borrado, Phase 6.7 2026-11-23, TD-51); `uv` sigue siendo el único prerequisito del host (ADR-004); la rueda **está publicada en PyPI**: `0.1.0b6` el 2026-12-01 **sin tag ni GitHub Release** (BACKLOG §8) — en Phase 6.5 la verificación fue local con `uvx --from`. Windows y la corrida end-to-end de `uvx` desde PyPI siguen `declarado` (TD-52).
+7. **Techo de `rag_status`: `<220`** ([ADR-025](adr/adr-025-techo-rag-status-220.md)) — publicar `config.model_dir` (ADR-023 §4.3) añade ~9 tokens y el estado diagnóstico mide 205; el techo sube de 200 a 220 con constante nombrada (`RAG_STATUS_TOKEN_CEILING`), sin recortar información. `search` (1600), criterio 4 (≤2000) y conversor intactos.
 
 ## Engine-migration contingency
 

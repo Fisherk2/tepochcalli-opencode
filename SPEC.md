@@ -193,6 +193,7 @@ rustfmt+clippy wizard, specs kebab, ADRs `adr-NNN-kebab`, prosa en español).
 | [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md) | Config: `.tepochcalli/tepochcalli.toml` en la raíz del runtime (adiós `.tepochcalli/config/`), `api_key` en claro con `600` y gitignore por fichero | **Accepted 2026-12-01** |
 | [ADR-023](docs/adr/adr-023-instalacion-por-etapas.md) | Instalación por etapas por operación (I/U/C/D/R), `MODEL_DIR` canónico en el `environment` de `opencode.json` y descarga vía CLI de HuggingFace (`uvx hf download`); reemplaza ADR-020 §4.6 y el auto-GC D8.4 de ADR-008; reubica F1–F8 | **Accepted 2026-12-07** (FTR concedido) |
 | [ADR-024](docs/adr/adr-024-update-backup-merge.md) | Backup de Update (`.tepochcalli-backup-<UTC>/`), merge Install con payload ganando y alcance de 3 entradas gestionadas; reemplazo parcial de ADR-022 | **Accepted 2026-12-07** (FTR concedido) |
+| [ADR-025](docs/adr/adr-025-techo-rag-status-220.md) | Techo de tokens de `rag_status` 200→220 por `config.model_dir` (forma relativa corta, diagnóstico medido 205); D7.3 intacta; `search` 1600 y criterio 4 ≤2000 sin tocar | **Accepted 2026-12-08** |
 
 ## Referencias
 
