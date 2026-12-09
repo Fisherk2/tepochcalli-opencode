@@ -110,19 +110,18 @@ pub fn rollback_update(vault: &Path, backup: Option<&ConfigBackup>) {
     let _ = staging::clear_stale(vault);
 }
 
-/// Restaura un config: bytes del backup, o retira el que la corrida creó.
-/// Un enlace vivo no se sigue (escribiría fuera del vault).
+/// Restaura un config: bytes del backup, o retira el que la corrida creó (la
+/// primitiva compartida ignora un enlace vivo).
 fn restore_one(live: &Path, saved: &Path, had: bool) {
-    if std::fs::symlink_metadata(live).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return;
-    }
-    if had {
-        if let Ok(bytes) = std::fs::read(saved) {
-            let _ = std::fs::write(live, bytes);
+    let before = if had {
+        match std::fs::read(saved) {
+            Ok(bytes) => Some(bytes),
+            Err(_) => return,
         }
     } else {
-        let _ = std::fs::remove_file(live);
-    }
+        None
+    };
+    super::rollback::restore_or_remove(live, before.as_deref());
 }
 
 #[cfg(test)]

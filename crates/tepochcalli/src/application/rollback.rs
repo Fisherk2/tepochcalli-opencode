@@ -118,6 +118,14 @@ pub(super) fn restore_or_remove(target: &Path, before: Option<&[u8]>) {
     }
 }
 
+/// Restaura un fichero rastreado: la etiqueta entra solo si los bytes cambian.
+fn restore_tracked(path: &Path, before: Option<&[u8]>, label: &str, compensated: &mut Vec<String>) {
+    if !bytes_match(path, before) {
+        compensated.push(label.to_string());
+    }
+    restore_or_remove(path, before);
+}
+
 /// Resultado MEDIDO del rollback contra el snapshot: qué se deshizo, qué
 /// sobrevivió sin ser del instalador y qué quedó sin poder compensar.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -187,8 +195,6 @@ fn compensate(
     compensated: &mut Vec<String>,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), String> {
-    #[cfg(windows)]
-    let _ = &on_progress;
     let executed: Vec<Stage> = completed_phases(vault)
         .into_iter()
         .filter(|stage| !snapshot.completed.contains(stage))
@@ -196,8 +202,8 @@ fn compensate(
     // Un fallo no corta las compensaciones posteriores (el orden inverso y
     // los restos medidos se conservan): se guarda y se propaga al final.
     let mut failure: Option<String> = None;
-    // ADR-022: a staging dir is never user content. A cancelled install may
-    // leave one (forced exit); the rollback removes it and reports it.
+    // ADR-022: un staging nunca es contenido del usuario; una instalación
+    // cancelada puede dejar uno y el rollback lo borra y lo reporta.
     match staging::clear_stale(vault) {
         Ok(true) => compensated.push("staging".to_string()),
         Ok(false) => {}
@@ -225,8 +231,8 @@ fn compensate(
         compensate_phase4(vault);
         compensated.push("I4".to_string());
     }
-    // P2 (ADR-023 §4.6): los snapshots materializados se conservan; solo los
-    // parciales se purgan. `true` = algo se purgó.
+    // P2 (ADR-023 §4.6): se conservan los snapshots materializados; solo se
+    // purgan los parciales. `true` = algo se purgó.
     let models = models_base_dir(vault);
     if retain_complete_purge_new(&models, &snapshot.models) {
         compensated.push("models (partials purged)".to_string());
@@ -234,96 +240,30 @@ fn compensate(
     if !snapshot.runtime_existed {
         // Todo el runtime (`bin/`, `venv/`, `db/`, `tepochcalli.toml`,
         // markers) lo creó esta corrida: se va entero MENOS los modelos
-        // conservados de arriba. El token es FRESCO: el rollback corre
-        // DESPUÉS del disparo de cancelación y no debe volver a abortar a
-        // mitad del borrado.
+        // conservados de arriba.
         let runtime = vault.join(RUNTIME_DIR);
-        let runtime_is_dir = runtime.is_dir();
-        if runtime.exists() && !runtime_is_dir {
+        if runtime.exists() && !runtime.is_dir() {
             // `.tepochcalli` como fichero: `remove_scope` lo rechaza sin
             // tocar permisos (determinista también como root).
-            failure = Some(format!(
-                "{}: {}",
-                relative(vault, &runtime),
-                WizardError::PermissionDenied
-            ));
+            let rel = relative(vault, &runtime);
+            failure = Some(format!("{rel}: {}", WizardError::PermissionDenied));
         }
-        #[cfg(unix)]
-        let cancel = CancelToken::new();
-        #[cfg(unix)]
+        if let Some(err) =
+            remove_runtime_except_models(&runtime, &models, vault, compensated, on_progress)
         {
-            // El avance va por líneas (`rollback: removing … — n/total`): la
-            // barra ya se cerró y un borrado mudo de minutos parece cuelgue.
-            if let Ok(entries) = std::fs::read_dir(&runtime) {
-                for entry in entries.flatten() {
-                    // shortcut: `models/` ya quedó conservado/purgado arriba.
-                    if entry.path() == models {
-                        continue;
-                    }
-                    let deleting = format!("rollback: removing {}", relative(vault, &entry.path()));
-                    // Los enlaces se desvinculan sin seguirlos (nunca se borra
-                    // a través de ellos); los dirs van por el cierre con
-                    // avance, los ficheros por `remove_file`.
-                    let is_dir = std::fs::symlink_metadata(entry.path())
-                        .is_ok_and(|meta| meta.file_type().is_dir());
-                    let outcome = if is_dir {
-                        super::removal::remove_scope_with_progress(
-                            vault,
-                            &entry.path(),
-                            &cancel,
-                            &mut |advance| on_progress(&deleting_line(&deleting, advance)),
-                        )
-                        .map(|_| ())
-                    } else {
-                        std::fs::remove_file(entry.path()).map_err(super::maintenance::map_fs)
-                    };
-                    if let Err(err) = outcome {
-                        failure = Some(format!("{}: {err}", relative(vault, &entry.path())));
-                    } else {
-                        compensated.push(relative(vault, &entry.path()));
-                    }
-                }
-            }
-            prune_empty_ancestors_of(&models, &runtime, vault, compensated);
-        }
-        #[cfg(windows)]
-        {
-            if let Ok(entries) = std::fs::read_dir(&runtime) {
-                for entry in entries.flatten() {
-                    if entry.path() == models {
-                        continue;
-                    }
-                    if let Err(err) = std::fs::remove_dir_all(entry.path())
-                        .or_else(|_| std::fs::remove_file(entry.path()))
-                        .map_err(super::maintenance::map_fs)
-                    {
-                        failure = Some(format!("{}: {err}", relative(vault, &entry.path())));
-                    } else {
-                        compensated.push(relative(vault, &entry.path()));
-                    }
-                }
-            }
-            prune_empty_ancestors_of(&models, &runtime, vault, compensated);
+            failure = Some(err);
         }
     } else {
         // Config/meta/state van SIEMPRE a los bytes del snapshot: escribirlos
-        // iguales no es un cambio, y `completed_phases` no distingue una etapa
-        // re-ejecutada de una que ya estaba (los artefactos también cuentan).
+        // iguales no es un cambio (`completed_phases` no distingue una etapa
+        // re-ejecutada de una que ya estaba).
         let config = config_path(vault);
-        if !bytes_match(&config, snapshot.config.as_deref()) {
-            compensated.push("config".to_string());
-        }
-        restore_or_remove(&config, snapshot.config.as_deref());
         let index_meta = index_meta_path(vault);
-        if !bytes_match(&index_meta, snapshot.index_meta.as_deref()) {
-            compensated.push("index-meta".to_string());
-        }
-        restore_or_remove(&index_meta, snapshot.index_meta.as_deref());
         let state = vault.join(INSTALL_STATE_PATH);
-        if !bytes_match(&state, snapshot.state.as_deref()) {
-            compensated.push("state".to_string());
-        }
-        restore_or_remove(&state, snapshot.state.as_deref());
+        let meta = snapshot.index_meta.as_deref();
+        restore_tracked(&config, snapshot.config.as_deref(), "config", compensated);
+        restore_tracked(&index_meta, meta, "index-meta", compensated);
+        restore_tracked(&state, snapshot.state.as_deref(), "state", compensated);
     }
     if !snapshot.resources_existed {
         // `remove_dir` se niega si hay algo: el contenido del usuario manda.
@@ -333,6 +273,63 @@ fn compensate(
         }
     }
     failure.map_or(Ok(()), Err)
+}
+
+/// Borra el runtime de esta corrida MENOS `models/`; un fallo no corta el resto.
+fn remove_runtime_except_models(
+    runtime: &Path,
+    models: &Path,
+    vault: &Path,
+    compensated: &mut Vec<String>,
+    on_progress: &mut dyn FnMut(&str),
+) -> Option<String> {
+    let mut failure = None;
+    if let Ok(entries) = std::fs::read_dir(runtime) {
+        for entry in entries.flatten() {
+            // shortcut: `models/` ya quedó conservado/purgado arriba.
+            let path = entry.path();
+            if path == models {
+                continue;
+            }
+            match remove_runtime_entry(vault, &path, on_progress) {
+                Ok(()) => compensated.push(relative(vault, &path)),
+                Err(err) => failure = Some(format!("{}: {err}", relative(vault, &path))),
+            }
+        }
+    }
+    prune_empty_ancestors_of(models, runtime, vault, compensated);
+    failure
+}
+
+/// Una entrada del runtime; el token FRESCO evita reabortar el borrado.
+#[cfg(unix)]
+fn remove_runtime_entry(
+    vault: &Path,
+    path: &Path,
+    on_progress: &mut dyn FnMut(&str),
+) -> Result<(), WizardError> {
+    // Los enlaces se desvinculan sin seguirlos; los dirs van por el cierre con
+    // avance (la barra ya se cerró: un borrado mudo de minutos parece cuelgue).
+    let is_dir = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir());
+    if !is_dir {
+        return std::fs::remove_file(path).map_err(super::maintenance::map_fs);
+    }
+    let deleting = format!("rollback: removing {}", relative(vault, path));
+    super::removal::remove_scope_with_progress(vault, path, &CancelToken::new(), &mut |advance| {
+        on_progress(&deleting_line(&deleting, advance))
+    })
+    .map(|_| ())
+}
+
+#[cfg(windows)]
+fn remove_runtime_entry(
+    _vault: &Path,
+    path: &Path,
+    _on_progress: &mut dyn FnMut(&str),
+) -> Result<(), WizardError> {
+    std::fs::remove_dir_all(path)
+        .or_else(|_| std::fs::remove_file(path))
+        .map_err(super::maintenance::map_fs)
 }
 
 #[cfg(test)]
