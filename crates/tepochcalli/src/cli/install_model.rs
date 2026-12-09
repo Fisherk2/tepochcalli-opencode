@@ -6,9 +6,10 @@ use std::path::Path;
 
 use tepochcalli::adapters::path_dirs;
 use tepochcalli::application::failure::log_milestone;
+use tepochcalli::application::model_dir;
 use tepochcalli::application::model_download::{
-    dry_run_total_bytes, models_base_dir, resolve_head_sha, resolve_uvx, run_download,
-    snapshot_dir, snapshot_is_materialized, snapshot_prefix, DownloadSpec,
+    dry_run_total_bytes, resolve_head_sha, resolve_uvx, run_download, snapshot_dir,
+    snapshot_is_materialized, snapshot_prefix, DownloadSpec,
 };
 use tepochcalli::application::{
     mark_phase_done, take_install_plan, write_install_config, InstallPlan, Phase6Report,
@@ -43,7 +44,7 @@ fn resolve_and_download(
             model, revision, ..
         } => (model.clone(), revision.clone()),
     };
-    let models_base = models_base_dir(vault.as_path());
+    let models_base = model_dir::resolve(vault.as_path())?;
     // El pin explícito gana; sin él, el SHA del HEAD vía el CLI (S2).
     // shortcut: los repos `gated` necesitan token, pero el runner hace
     // `env_clear` y aquí no se pasa ninguno: la resolución del pin no pregunta

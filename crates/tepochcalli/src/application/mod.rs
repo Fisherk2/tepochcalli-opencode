@@ -25,6 +25,7 @@ mod installed;
 pub mod installer;
 mod installer_venv;
 pub mod maintenance;
+pub mod model_dir;
 pub mod model_download;
 pub mod phase7;
 pub mod phase8;

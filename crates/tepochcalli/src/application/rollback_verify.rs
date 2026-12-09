@@ -7,9 +7,8 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
 
-use super::model_download::{
-    models_base_dir, snapshot_is_materialized, snapshot_names, MODEL_CACHE_DIR,
-};
+use super::model_dir;
+use super::model_download::{snapshot_is_materialized, snapshot_names, MODEL_CACHE_DIR};
 use super::rollback::InstallSnapshot;
 
 /// `true` cuando el estado actual coincide con el del snapshot (`None` =
@@ -118,7 +117,7 @@ pub(super) fn verify(vault: &Path, snapshot: &InstallSnapshot) -> (Vec<String>, 
             leftovers.push(relative(vault, &path));
         }
     }
-    let models = models_base_dir(vault);
+    let models = model_dir::resolve_silent(vault).unwrap_or_else(|_| model_dir::default_dir(vault));
     if models_leftover(&models, &snapshot.models) {
         leftovers.push(relative(vault, &models));
     }

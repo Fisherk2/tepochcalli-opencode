@@ -12,6 +12,6 @@ pub use super::hf_cli::{
 };
 pub(super) use super::snapshots::MODEL_CACHE_DIR;
 pub use super::snapshots::{
-    model_slug, models_base_dir, purge_new_snapshots, retain_complete_purge_new, snapshot_dir,
+    model_slug, purge_new_snapshots, retain_complete_purge_new, snapshot_dir,
     snapshot_is_materialized, snapshot_names, snapshot_prefix,
 };

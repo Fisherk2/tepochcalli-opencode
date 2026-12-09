@@ -12,7 +12,8 @@ use super::embedder_snapshots::{
     active_model, list_snapshots, scan_panel, ActiveModel, SnapshotEntry,
 };
 use super::embedder_stages::ChangeDeps;
-use super::model_download::{models_base_dir, snapshot_names, snapshot_prefix};
+use super::model_dir;
+use super::model_download::{snapshot_names, snapshot_prefix};
 use crate::domain::{Stage, WizardError};
 use crate::ports::Progress;
 
@@ -53,7 +54,7 @@ fn delete_stages(
     progress: &Progress,
 ) -> Result<DeleteReport, WizardError> {
     // D1: lista con badge `delete` y marca del activo.
-    let models_base = models_base_dir(vault);
+    let models_base = model_dir::resolve(vault)?;
     let entries = list_snapshots(&models_base);
     let active = active_model(vault);
     let has_config = config_text(vault).is_some();

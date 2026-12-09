@@ -24,9 +24,8 @@ use super::embedder_gate::take_remote_code_consent;
 use super::embedder_menu::{select_embedder, take_preselected, Phase6Report};
 use super::embedder_pick::{confirm_or_abort, menu_pick, preset_to_pick, unpack_model, Unpacked};
 use super::embedder_snapshots::{active_model, list_snapshots, scan_panel};
-use super::model_download::{
-    models_base_dir, run_download, snapshot_dir, snapshot_is_materialized, DownloadSpec,
-};
+use super::model_dir;
+use super::model_download::{run_download, snapshot_dir, snapshot_is_materialized, DownloadSpec};
 use super::text::{config_value, or_fallback};
 
 /// Header de la `[embedding]` que escribe C3 (trazabilidad del artefacto,
@@ -152,7 +151,7 @@ fn change_stages(
 ) -> Result<ChangeReport, WizardError> {
     // C1: lista `MODEL_DIR` (nombre, directorio, peso en GB) con badge
     // `update` — re-elegir un snapshot re-descarga al SHA HEAD.
-    let models_base = models_base_dir(vault);
+    let models_base = model_dir::resolve(vault)?;
     let entries = list_snapshots(&models_base);
     let active = active_model(vault);
     deps.ui.panel(

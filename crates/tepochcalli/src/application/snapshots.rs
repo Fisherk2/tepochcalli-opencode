@@ -10,16 +10,6 @@ use std::path::{Path, PathBuf};
 
 use crate::domain::is_sha40_revision;
 
-use super::flow_cli::MODELS_DIR;
-use super::installer::RUNTIME_DIR;
-
-/// Base canónica de modelos del vault (`<vault>/.tepochcalli/models`, ADR-023
-/// §4.3 default): I2 descarga aquí, el gate y el rollback la comparten.
-#[must_use]
-pub fn models_base_dir(vault: &Path) -> PathBuf {
-    vault.join(RUNTIME_DIR).join(MODELS_DIR)
-}
-
 /// Workspace `.cache/` del flow: la librería limpia los blobs
 /// interrumpidos en su `finally`, así que no sirve para reanudar entre
 /// procesos; se conserva como workspace, nunca se purga.

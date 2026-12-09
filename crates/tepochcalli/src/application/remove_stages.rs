@@ -23,7 +23,7 @@ use super::embedder_snapshots::{active_model, list_snapshots, scan_panel, Snapsh
 use super::flow_cli::MODELS_DIR;
 use super::installer::RUNTIME_DIR;
 use super::maintenance::map_fs;
-use super::model_download::models_base_dir;
+use super::model_dir;
 use super::phase8::OPENCODE_JSON;
 #[cfg(unix)]
 use super::removal::{deleting_line, remove_scope_with_progress, RemovalProgress};
@@ -84,7 +84,8 @@ struct RemoveMove {
 enum EntryRoot {
     /// `vault/<name>`.
     Vault,
-    /// `models_base_dir(vault)`; en el staging se llama `models`.
+    /// `MODEL_DIR` resuelto del `opencode.json` (ADR-023 §4.3); en el staging
+    /// se llama `models`.
     Models,
 }
 
@@ -105,10 +106,10 @@ const MANAGED_ENTRIES: [(Stage, &str, EntryRoot); 4] = [
 
 impl EntryRoot {
     /// Ruta de la entrada en el vault (la del staging es `vault <name>`).
-    fn vault_path(self, vault: &Path, name: &str) -> PathBuf {
+    fn vault_path(self, vault: &Path, models: &Path, name: &str) -> PathBuf {
         match self {
             Self::Vault => vault.join(name),
-            Self::Models => models_base_dir(vault),
+            Self::Models => models.to_path_buf(),
         }
     }
 }
@@ -116,11 +117,11 @@ impl EntryRoot {
 /// Entradas gestionadas que existen, en orden P6: R2 (harness), R3 (modelos),
 /// R4 (resto del runtime). `exists` sigue la convención del remove (igual que
 /// el `present` anterior a S6).
-fn plan_remove_moves(vault: &Path) -> Vec<RemoveMove> {
+fn plan_remove_moves(vault: &Path, models: &Path) -> Vec<RemoveMove> {
     MANAGED_ENTRIES
         .iter()
         .filter_map(|&(stage, name, root)| {
-            let vault_path = root.vault_path(vault, name);
+            let vault_path = root.vault_path(vault, models, name);
             vault_path.exists().then_some(RemoveMove {
                 stage,
                 vault_path,
@@ -139,21 +140,21 @@ fn plan_remove_moves(vault: &Path) -> Vec<RemoveMove> {
 /// shortcut: un Update a medias sobre un vault que ya perdió `.opencode` pero
 /// conserva `.tepochcalli/` se lee como remove pendiente; el peor caso es
 /// terminar ese remove (el staging se borra igual), nunca tocar notas.
-fn is_pending_remove(vault: &Path, staging: &Path) -> bool {
+fn is_pending_remove(vault: &Path, staging: &Path, models: &Path) -> bool {
     let vault_has_managed = MANAGED_ENTRIES
         .iter()
-        .any(|&(_, name, root)| root.vault_path(vault, name).exists());
+        .any(|&(_, name, root)| root.vault_path(vault, models, name).exists());
     vault_has_managed
         && MANAGED_ENTRIES.iter().any(|&(_, name, root)| {
-            staging.join(name).exists() && !root.vault_path(vault, name).exists()
+            staging.join(name).exists() && !root.vault_path(vault, models, name).exists()
         })
 }
 
 /// Stagings con un remove interrumpido, en orden. Vault inexistente ⇒ vacío.
-fn pending_remove_stagings(vault: &Path) -> Result<Vec<PathBuf>, WizardError> {
+fn pending_remove_stagings(vault: &Path, models: &Path) -> Result<Vec<PathBuf>, WizardError> {
     Ok(staging::list_stale(vault)?
         .into_iter()
-        .filter(|staging| is_pending_remove(vault, staging))
+        .filter(|staging| is_pending_remove(vault, staging, models))
         .collect())
 }
 
@@ -164,11 +165,12 @@ pub(crate) fn run_remove_stages(
     vault: &Path,
     cancel: &CancelToken,
 ) -> Result<UninstallReport, WizardError> {
-    let pending = pending_remove_stagings(vault)?;
+    let models = model_dir::resolve(vault)?;
+    let pending = pending_remove_stagings(vault, &models)?;
     if pending.is_empty() {
         staging::clear_stale(vault)?;
     }
-    let moves = plan_remove_moves(vault);
+    let moves = plan_remove_moves(vault, &models);
     if moves.is_empty() && pending.is_empty() {
         return Ok(UninstallReport {
             removed: false,
@@ -198,7 +200,9 @@ pub(crate) fn run_remove_stages(
     ui.run_stages(&spec, cancel, &mut |progress| {
         let mut slot: Option<Result<UninstallReport, WizardError>> = None;
         ui.run_cancellable("Removing (H8)", cancel, &mut || {
-            slot = Some(remove_inner(ui, vault, &pending, &moves, cancel, progress));
+            slot = Some(remove_inner(
+                ui, vault, &models, &pending, &moves, cancel, progress,
+            ));
         });
         outcome = slot;
     });
@@ -215,6 +219,7 @@ pub(crate) fn run_remove_stages(
 fn remove_inner(
     ui: &dyn Ui,
     vault: &Path,
+    models: &Path,
     pending: &[PathBuf],
     moves: &[RemoveMove],
     cancel: &CancelToken,
@@ -227,7 +232,7 @@ fn remove_inner(
     // mover nada nuevo.
     let (mut total, mut removed) = finish_pending_all(ui, vault, pending, cancel, progress)?;
     // R1: lista `MODEL_DIR` (nombre, directorio, peso) con badge `delete`.
-    let entries = list_snapshots(&models_base_dir(vault));
+    let entries = list_snapshots(models);
     ui.panel(
         Stage::R1.ui_label(),
         &scan_panel(&entries, active_model(vault).as_ref(), "delete"),

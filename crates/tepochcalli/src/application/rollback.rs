@@ -29,7 +29,8 @@ use super::installer::{
     compensate_phase3, compensate_phase4, compensate_phase5, completed_phases, AGENTS_MD,
     GITIGNORE, INSTALL_STATE_PATH, OPENCODE_DIR, RESOURCES_DIR, RUNTIME_DIR, TEMPLATES_DIR,
 };
-use super::model_download::{models_base_dir, retain_complete_purge_new, snapshot_names};
+use super::model_dir;
+use super::model_download::{retain_complete_purge_new, snapshot_names};
 use super::phase7::{compensate_phase7, index_meta_path};
 use super::phase8::OPENCODE_JSON;
 use super::rollback_verify::{bytes_match, prune_empty_ancestors_of, relative, verify};
@@ -72,7 +73,7 @@ impl InstallSnapshot {
             index_meta: read_optional(&index_meta_path(vault))?,
             state: read_optional(&vault.join(INSTALL_STATE_PATH))?,
             completed: completed_phases(vault),
-            models: snapshot_names(&models_base_dir(vault)),
+            models: snapshot_names(&model_dir::resolve_silent(vault)?),
         })
     }
 
@@ -233,7 +234,7 @@ fn compensate(
     }
     // P2 (ADR-023 §4.6): se conservan los snapshots materializados; solo se
     // purgan los parciales. `true` = algo se purgó.
-    let models = models_base_dir(vault);
+    let models = model_dir::resolve_silent(vault).unwrap_or_else(|_| model_dir::default_dir(vault));
     if retain_complete_purge_new(&models, &snapshot.models) {
         compensated.push("models (partials purged)".to_string());
     }
