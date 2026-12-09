@@ -23,7 +23,7 @@ Preguntas abiertas de BACKLOG.md: ¿qué gestor de paquetes?, ¿debo registrarme
 
 * Canal de instalación: **`uvx tepochcalli`** (ADR-014, §Enmienda 2026-11-18); `cargo binstall`
   y los scripts `install.sh`/`install.ps1` quedan como canal heredado.
-* Flujo atómico de 8 fases con rollback por compensación (ver Detailed Design).
+* Flujo atómico de 8 fases con rollback por compensación (ver Detailed Design). *(Histórico 2026-12-09: reemplazado por etapas I/U/C/D/R, §Enmienda 2026-12-07.)*
 * Idempotencia: re-ejecutar = reparación/no-op, nunca duplicados.
 * Flags `--offline` (usa cachés locales, sin red — válido solo con `models/` o config API presente) y `--skip-model` (equivale a la salida 5 del menú embedder: instalar sin provider).
 * UX de fallo accionable: qué fase, por qué, qué hacer, dónde está el log.
@@ -40,6 +40,12 @@ Preguntas abiertas de BACKLOG.md: ¿qué gestor de paquetes?, ¿debo registrarme
 Crate Rust `tepochcalli` (workspace con el payload `obsidian-workspace/` embebido en la **misma rueda** vía `[tool.maturin] data = "wheel-data"`, §Enmienda 2026-12-01). Modelo de instalación espejo de codice-opencode: el directorio `obsidian-workspace/` del repo ES el `template/`: se copia a la ruta del vault elegido por el usuario (fusionando, nunca sobreescribiendo archivos del usuario), y luego las fases runtime preparan `.tepochcalli/`.
 
 ## Detailed Design
+
+> **Histórico (pre-2026-12-07):** las «8 fases F1–F8», el swap de modelo con auto-GC y
+> `--keep-previous` de esta parte describen el contrato **anterior**, reemplazado por las
+> **etapas por operación I/U/C/D/R** (§Enmienda 2026-12-07) y por
+> [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md)/[ADR-024](../docs/adr/adr-024-update-backup-merge.md).
+> Se conserva como contexto; **no es contrato vigente** (errata 2026-12-09).
 
 ### Fases (atómicas, con compensación)
 
@@ -120,6 +126,10 @@ advertencia, no bloqueo").
 
 ### Swap de modelo atómico sin reinstalar (D8.4/ADR-008)
 
+> **Histórico 2026-12-09:** el auto-GC y `--keep-previous` de este apartado ya **no son
+> contrato**; [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) los retira (modelos se
+> acumulan; borrado explícito = etapa D2 o Remove, §Enmienda 2026-12-07). Se conserva como contexto.
+
 Secuencia de estados de `tepochcalli config embedder` cuando el vault ya tiene un embedder
 activo (respuesta user-facing a "cambié de opinión / elegí mal"):
 
@@ -138,7 +148,7 @@ activo (respuesta user-facing a "cambié de opinión / elegí mal"):
       "type": "local",
       "command": [".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"],
       "cwd": ".",
-      "environment": { "TEPOCHCALLI_ROOT": "." },
+      "environment": { "TEPOCHCALLI_ROOT": ".", "MODEL_DIR": ".tepochcalli/models" },
       "disabled": false
     }
 } } }
@@ -162,9 +172,9 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
 
 ### Re-entrada y superficie CLI post-instalación (D7.4/ADR-007)
 
-* `tepochcalli config embedder` — reabre el menú "Embedding provider" (D7.1) sobre un vault ya instalado; escribe `[embedding]` en `.tepochcalli/tepochcalli.toml`, corre el gate test-embed para IDs libres, y si hay un embedder activo ejecuta el flujo completo de swap atómico D8.4 (§Swap de modelo atómico; flags `--confirm`, `--keep-previous`).
+* `tepochcalli config embedder` — reabre el menú "Embedding provider" (D7.1) sobre un vault ya instalado; escribe `[embedding]` en `.tepochcalli/tepochcalli.toml`, corre el gate test-embed para IDs libres, y si hay un embedder activo ejecuta el flujo completo de swap atómico D8.4 (§Swap de modelo atómico; flags `--confirm`, `--keep-previous`). *(Histórico 2026-12-09: el swap/auto-GC y `--keep-previous` los retira ADR-023; hoy `config` = Change C1–C3.)*
 * `tepochcalli reindex --confirm` — swap de modelo = re-index completo **destructivo** (vacía y regenera `chunks` en `.tepochcalli/db/`); requiere confirmación explícita; procedimiento alineado con specs/spec-embeddings.md §Procedimiento de swap de modelo.
-* `tepochcalli install [--resume]` — corrida atómica de 8 fases (arriba); `--resume` reusa artefactos válidos.
+* `tepochcalli install [--resume]` — corrida atómica de 8 fases (arriba); `--resume` reusa artefactos válidos. *(Histórico 2026-12-09: hoy son las etapas Install I1–I5, §Enmienda 2026-12-07.)*
 * `tepochcalli remove --vault <ruta>` — canónico (`0.1.0-beta.7` **declarado**, no publicado); `uninstall`/`desinstall` son alias deprecados que nombran `remove` y caducan en `0.1.0` estable (ADR-019 §4.5); retiro de `ratatui`/`crossterm` completado en S7, quedan `dialoguer 0.12` + `indicatif` — ver §Rollback / Monitoring.
 * (P2, nice-to-have D8.4) `tepochcalli models list` / `tepochcalli models prune` — higiene de la cache `models/` tras swaps: inventario con procedencia (medido/declarado) y limpieza de modelos huérfanos.
 * Checklist de re-entrada (salida 5): `tepochcalli config embedder` → provider + descarga/API → `index_refresh()` (o re-ejecutar `install --resume`) → smoke-test `search`. El wizard lo imprime al terminar la instalación degraded.
@@ -199,7 +209,7 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
   (detalle en §Enmienda 2026-11-20).
 * Salida 5 (y `--skip-model`): instalación COMPLETA sin fase 7 + checklist degraded + `search` → `E_NO_EMBEDDER` + `rag_status` → `degraded` con `fix_hint` (ADR-007 §8). Gate test-embed con ID HF no-embedding → rechazo en fase 6, sin half-config, fallback a salida 5.
 * D8.1/D8.2: host fixture de 4 GB → fila `BAAI/bge-m3` con badge `no recomendado` pero SELECCIONABLE; fila MiniLM con badge calculado, sin preselección; todo número muestra etiqueta `medido`/`estimado`/`declarado`.
-* D8.4 swap atómico: durante el re-index una `search` resuelve contra el índice viejo (servable); tras éxito el modelo viejo no está en `models/` (sí con `--keep-previous`); descarga interrumpida a mitad del swap → cambio de estado cero (config/índice/modelo viejos byte-a-byte intactos).
+* D8.4 swap atómico: durante el re-index una `search` resuelve contra el índice viejo (servable); tras éxito el modelo viejo no está en `models/` (sí con `--keep-previous`); descarga interrumpida a mitad del swap → cambio de estado cero (config/índice/modelo viejos byte-a-byte intactos). *(Histórico 2026-12-09: el swap/auto-GC y `--keep-previous` ya no son contrato; ADR-023.)*
 
 ## Security Considerations
 
@@ -254,6 +264,11 @@ la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
 | **I4** `install-create-venv` · "Creating virtual environment…" | Sub-paso bootstrap del `uv` pineado (SHA-256, `state_dir()` + symlink en el vault, ADR-017) + `uv venv` con `--clear` idempotente | retirar `venv/` y `bin/` del vault y del state root, nunca el state root (logs) | <30 s |
 | **I5** `install-dependencies` · "Installing dependencies…" | `uv sync --frozen` + import check + gate `test-embed`, que **corre aquí** porque exige `sentence-transformers` del venv: fallo ⇒ `provider = none` con RAG `degraded` y el modelo de I2 sobrevive acumulado. Cierra con `index-meta.json` `{model, dims, revision}` y la verificación estructural **ex-F8** (Rust, sin Python) | borrar `venv/` y `index-meta.json`; snapshot de I2 conservado | <6 min |
 
+* **Errata 2026-12-09 (I2 `--exclude`):** el comando canónico usa **un solo** `--exclude` con lista
+  separada por comas (`EXCLUDE_GLOBS` en `application/hf_cli.rs:32`), como fija
+  [ADR-023 §4.4](../docs/adr/adr-023-instalacion-por-etapas.md); los `--exclude` repetidos de la
+  fila I2 son la forma histórica del borrador.
+
 * **Regla V-18 Install (P2):** la cancelación o el fallo en I4/I5 —y el «No» de V-19— **conserva el
   snapshot `<slug>@<sha>` completo** bajado en esta corrida; el log y el panel publican `Kept:
   embedding model <id>@<sha> — reused on next install` y solo se purgan los parciales. Excepción
@@ -272,6 +287,18 @@ la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
 | **U5** `update-install-deps` · "Updating dependencies…" | = I5 en modo update | como I5 | <5 min |
 
 * **V-18 Update:** restaura los 2 configs **solo** desde el backup de U1.
+
+> **Erratas 2026-12-09 (Update, contra el código y ADR-023/ADR-024):**
+>
+> * **U2 label:** el literal vigente es `Updating configuration…` — lo fijan
+>   [ADR-023:91](../docs/adr/adr-023-instalacion-por-etapas.md) y `domain/phase.rs:95`; la fila de
+>   arriba dice `Refreshing configuration…` (histórico del borrador).
+> * **U1 backup:** el backup **no se borra** si la operación no llega a pisar los configs; el código
+>   (`rollback_update`) restaura y **conserva** el directorio (ADR-024 §4.1: los backups no se purgan
+>   solos, los gestiona el usuario). La compensación de la fila U1 queda superada.
+> * **U3 granularidad:** el código publica **solo `.opencode/` y `.tepochcalli/`** por `rename`;
+>   `opencode.json` se fusiona por clave en **U2**, no en U3. Las «3 entradas» del ADR nombran la
+>   superficie gestionada, no tres `rename` distintos.
 
 ### 🟪 Change — C1–C3 · 🟥 Delete — D1–D3 · 🔴 Remove — R1–R4
 

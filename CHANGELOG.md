@@ -51,10 +51,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Gates CP-8 verdes**: `just quality` (771 unit) · `test-mcp-wire` 28 · `test-acceptance` 10 ·
   `rust-ci` · `test-engine` 80 · `test-converter` 12 · `coverage` 96 % (983 passed) · `md-lint`
   0/83 · `mermaid-check` · revisión `code-reviewer` GO con menores (M-1/M-2 aplicados).
+- **Payload gana en las gestionadas**: Install pasa a unión de árboles con el payload ganando en
+  `.opencode/`/`.tepochcalli/` y merge por clave de `opencode.json` (ADR-024, `5b32eff`).
+- **Lector de `MODEL_DIR`** (`07d71c3`): el wizard resuelve y obedece `MODEL_DIR` del
+  `opencode.json` en vez del default fijo.
+- **Rendimiento de `search`** (`63069d8`): evita proyectar el índice entero en cada búsqueda.
 
 <!-- markdownlint-disable-next-line MD024 -->
 ### Fixed
 
+- **Snapshot parcial** (`a5e643f`): reutilizar un snapshot exige config y pesos reales; un
+  directorio a medias deja de pasar por modelo instalado (P0).
+- **Install repara lo gestionado** (`5b32eff`): re-instalar vuelve a publicar `.opencode/`,
+  `.tepochcalli/` y el merge de `opencode.json`; antes un árbol incompleto quedaba sin reparar (P0).
+- **`remove` exige vault** (`39c39ce`): sin vault válido no borra entradas gestionadas.
+- **`api_key` en el backup** (`01ced38`): el `.tepochcalli-backup-<UTC>/` se ignora antes de copiar
+  y no acaba versionado ni en el staging.
+- **URL con credenciales** (`5eafec7`): el `userinfo` de las URLs que anuncia `install` se redacta.
+- **Fallback del log** (`f8fb96c`): la pantalla redacta secretos aunque no haya subscriber.
+- **argv de HF** (`efb7e08`): valida id y revisión y aísla el argv del hijo con `--`.
+- **`config.valid`** (`fcb6953`): un aviso de `MODEL_DIR` aceptado no invalida la configuración.
+- **Symlink del default** (`84d33c4`): se acepta el default canónico de `MODEL_DIR` con
+  `models` symlink.
+- **Ruta absoluta en el error** (`6f2c502`): el fallo de `MODEL_DIR` no filtra la ruta del vault.
+- **Orden D2/D3** (`ec700bb`): se escribe `none` antes de borrar el snapshot del embedder.
 - **Cabecera `adapters/logging.rs`**: tramo 501–700 → 701–1000 con advertencia de refactorizar
   ASAP (mide 720; un solo seam cohesivo, sin partir el fichero en este commit).
 - **Riesgos abiertos** (no bloquean; van como `shortcut:` en el código donde aplica):
