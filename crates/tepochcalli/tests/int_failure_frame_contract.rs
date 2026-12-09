@@ -348,7 +348,8 @@ fn int_failure_frame_contract_esc_en_i5_muestra_frame_y_revierte() {
         .join("models")
         .join("paraphrase-multilingual-MiniLM-L12-v2@e8f8c211226b894fcb81acc59f3b34ba3efd5f42");
     std::fs::create_dir_all(&kept).expect("snapshot fixture");
-    std::fs::write(kept.join("config.json"), b"{}").expect("snapshot weights");
+    std::fs::write(kept.join("config.json"), b"{}").expect("snapshot config");
+    std::fs::write(kept.join("model.safetensors"), b"w").expect("snapshot weights");
     // Suficiente volumen suelto para que el cierre paralelo sea MEDIBLE
     // (>0 ms): los ficheros sueltos sí se purgan (no son snapshots).
     for index in 0..2_000 {
@@ -561,6 +562,7 @@ fn int_failure_frame_contract_gate_con_doble_mide_dims_y_rss() {
         .join(format!("{MODEL}@{SHA}"));
     std::fs::create_dir_all(&snapshot).expect("snapshot del doble");
     std::fs::write(snapshot.join("config.json"), b"{}").expect("config del snapshot");
+    std::fs::write(snapshot.join("model.safetensors"), b"w").expect("pesos del snapshot");
 
     let ui = CountingUi::normal();
     let vault = VaultPath::new(dir.path().to_str().expect("utf8 tmp")).expect("vault path");

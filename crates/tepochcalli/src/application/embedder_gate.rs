@@ -433,6 +433,7 @@ mod tests {
         std::fs::create_dir_all(&cache).expect("mkdir cache");
         std::fs::write(cache.join("blob"), b"x").expect("write cache");
         assert_eq!(check(), Err(WizardError::PhaseFailed), "solo `.cache/`");
+        std::fs::write(dir.join("config.json"), b"{}").expect("write config");
         std::fs::write(dir.join("model.safetensors"), b"w").expect("write weights");
         assert!(check().is_ok(), "con pesos sí está materializado");
     }

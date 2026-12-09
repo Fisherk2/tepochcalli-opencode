@@ -96,28 +96,64 @@ pub fn purge_new_snapshots(models_base: &Path, before: &BTreeSet<String>) {
     }
 }
 
-/// `true` cuando el snapshot existe y trae pesos (cualquier entrada que no
-/// sea el bookkeeping `.cache/`). Es MÁS estricta que el read path
-/// (`model_store.is_materialized`, que acepta cualquier dir no vacío): el
-/// `.cache/` lo escribe HF aunque la descarga muera, y un snapshot que solo
-/// lo tiene no carga. El writer, el gate y el rollback usan esta regla.
+/// `true` cuando el snapshot existe, trae `config.json` y al menos un peso
+/// real (`*.safetensors` o `*.bin`) con bytes. Es MÁS estricta que el read
+/// path (`model_store.is_materialized`, que acepta cualquier dir no vacío):
+/// el `.cache/` lo escribe HF aunque la descarga muera, y un snapshot parcial
+/// (solo `config.json`, SIGKILL) no carga. Los snapshots de HF enlazan a
+/// `../../blobs/`: el tamaño se mide sobre el destino del enlace.
+/// El writer, el gate y el rollback usan esta regla.
 #[must_use]
 pub fn snapshot_is_materialized(dir: &Path) -> bool {
-    dir.is_dir()
-        && std::fs::read_dir(dir)
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .any(|entry| entry.file_name().to_string_lossy() != MODEL_CACHE_DIR)
-            })
-            .unwrap_or(false)
+    if !dir.is_dir() {
+        return false;
+    }
+    let mut found = (false, false);
+    visit_snapshot(dir, &mut found);
+    found.0 && found.1
+}
+
+/// Recorre el árbol del snapshot buscando `(config.json, peso con bytes)`.
+/// No sigue enlaces de directorio (evita ciclos); sí sigue enlaces de fichero
+/// para medir el blob real.
+fn visit_snapshot(dir: &Path, found: &mut (bool, bool)) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue; // enlace roto: no cuenta
+        };
+        if meta.is_dir() {
+            let is_link = entry.file_type().is_ok_and(|entry| entry.is_symlink());
+            if !is_link && name != MODEL_CACHE_DIR {
+                visit_snapshot(&path, found);
+            }
+        } else if meta.is_file() {
+            if name == "config.json" {
+                found.0 = true;
+            } else if is_weight_name(&name) && meta.len() > 0 {
+                found.1 = true;
+            }
+        }
+        if found.0 && found.1 {
+            return;
+        }
+    }
+}
+
+/// Peso real del snapshot: formato seguro (safetensors) o pickle (`*.bin`).
+fn is_weight_name(name: &str) -> bool {
+    name.ends_with(".safetensors") || name.ends_with(".bin")
 }
 
 /// V-18/P2: conserva los snapshots materializados y purga el resto de lo
 /// nuevo (parciales de una descarga cancelada, sueltos o directorios a
-/// medias). Un snapshot es `<slug>@<sha-40>` con pesos (cualquier entrada
-/// que no sea el bookkeeping `.cache/`); cualquier otro nombre nuevo se
-/// purga aunque tenga contenido (nunca lo materializó el instalador).
+/// medias). Un snapshot es `<slug>@<sha-40>` con `config.json` y pesos
+/// (`snapshot_is_materialized`); cualquier otro nombre nuevo se purga aunque
+/// tenga contenido (nunca lo materializó el instalador).
 /// Devuelve `true` si borró algo.
 #[must_use]
 pub fn retain_complete_purge_new(models_base: &Path, before: &BTreeSet<String>) -> bool {
@@ -555,6 +591,9 @@ mod tests {
             if let Err(err) = std::fs::create_dir_all(dir) {
                 panic!("mkdir: {err}");
             }
+        }
+        if let Err(err) = std::fs::write(done.join("config.json"), b"{}") {
+            panic!("write config: {err}");
         }
         if let Err(err) = std::fs::write(done.join("model.safetensors"), b"x") {
             panic!("write: {err}");

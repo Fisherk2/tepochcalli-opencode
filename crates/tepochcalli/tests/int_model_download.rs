@@ -12,7 +12,7 @@ use common::{cmd_ok, RecordingProc};
 use tepochcalli::application::failure::state_dir;
 use tepochcalli::application::model_download::{
     download_argv, dry_run_total_bytes, model_slug, resolve_head_sha, resolve_uvx, run_download,
-    snapshot_dir, DownloadSpec, EXCLUDE_GLOBS, HF_PIN,
+    snapshot_dir, snapshot_is_materialized, DownloadSpec, EXCLUDE_GLOBS, HF_PIN,
 };
 use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::CommandOutput;
@@ -228,6 +228,62 @@ fn download_resolve_uvx_en_path() {
         resolve_uvx(&[PathBuf::from("/no-existe")]),
         None,
         "sin uvx no hay descarga (lo diagnostica S3)"
+    );
+}
+
+/// P0-1: un snapshot parcial (solo `config.json`, SIGKILL) no está
+/// materializado; hace falta `config.json` + un peso con bytes.
+#[test]
+fn snapshot_requires_config_and_a_non_empty_weight() {
+    let base = tmp();
+    let snap = base.path().join("m@sha");
+    std::fs::create_dir_all(&snap).expect("snapshot fixture");
+    assert!(!snapshot_is_materialized(&snap), "vacío no materializa");
+    std::fs::write(snap.join("config.json"), b"{}").expect("config");
+    assert!(
+        !snapshot_is_materialized(&snap),
+        "solo config.json no materializa (descarga muerta)"
+    );
+    std::fs::create_dir_all(snap.join(".cache")).expect("cache");
+    std::fs::write(snap.join(".cache").join("partial.incomplete"), b"x").expect("cache marker");
+    assert!(
+        !snapshot_is_materialized(&snap),
+        "el bookkeeping `.cache/` no es un peso"
+    );
+    std::fs::write(snap.join("model.safetensors"), b"").expect("peso vacío");
+    assert!(
+        !snapshot_is_materialized(&snap),
+        "un peso de 0 bytes no materializa"
+    );
+    std::fs::write(snap.join("model.safetensors"), b"x").expect("peso");
+    assert!(
+        snapshot_is_materialized(&snap),
+        "config + peso ⇒ materializado"
+    );
+}
+
+/// Los snapshots de HF enlazan a `../../blobs/`: el tamaño se mide sobre el
+/// destino del enlace, no sobre el enlace.
+#[cfg(unix)]
+#[test]
+fn snapshot_symlink_weight_uses_the_target_size() {
+    let base = tmp();
+    let snap = base.path().join("m@sha");
+    let blobs = base.path().join("blobs");
+    std::fs::create_dir_all(&snap).expect("snapshot fixture");
+    std::fs::create_dir_all(&blobs).expect("blobs fixture");
+    std::fs::write(snap.join("config.json"), b"{}").expect("config");
+    let blob = blobs.join("weight");
+    std::fs::write(&blob, b"").expect("blob vacío");
+    std::os::unix::fs::symlink(&blob, snap.join("model.safetensors")).expect("symlink");
+    assert!(
+        !snapshot_is_materialized(&snap),
+        "el destino de 0 bytes no materializa"
+    );
+    std::fs::write(&blob, b"x").expect("blob con bytes");
+    assert!(
+        snapshot_is_materialized(&snap),
+        "el tamaño es el del destino del enlace"
     );
 }
 

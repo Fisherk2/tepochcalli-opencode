@@ -41,6 +41,7 @@ fn vault_with(model: &str, snapshots: &[(&str, &str, usize)]) -> tempfile::TempD
             .join("models")
             .join(format!("{}@{sha}", id.replace('/', "__")));
         std::fs::create_dir_all(&dir).expect("snapshot fixture");
+        std::fs::write(dir.join("config.json"), b"{}").expect("config fixture");
         std::fs::write(dir.join("model.safetensors"), vec![7u8; *bytes]).expect("weights fixture");
     }
     vault
@@ -95,7 +96,10 @@ fn c1_lists_snapshots_with_badges_without_spawning() {
         entries[0].dir,
         models.join(format!("{OLD_MODEL}@{OLD_SHA}"))
     );
-    assert_eq!(entries[0].bytes, 2_500_000);
+    assert_eq!(
+        entries[0].bytes, 2_500_002,
+        "peso + config.json del fixture"
+    );
     assert_eq!(format_gb(2_500_000), "0.00 GB");
     assert_eq!(format_gb(1_500_000_000), "1.50 GB");
 }
@@ -122,6 +126,11 @@ fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
     assert_eq!(report.revision.as_deref(), Some(NEW_SHA));
     assert!(report.downloaded, "destino nuevo ⇒ descarga");
     let models = vault.path().join(".tepochcalli/models");
+    assert_eq!(
+        report.dest,
+        Some(models.join(format!("{}@{NEW_SHA}", NEW_MODEL.replace('/', "__")))),
+        "el reporte nombra el snapshot descargado"
+    );
     assert!(
         models
             .join(format!("{OLD_MODEL}@{OLD_SHA}"))
@@ -182,6 +191,43 @@ fn head_already_materialized_means_zero_download() {
         ChangeOutcome::Deleted(_) => panic!("un modelo local es cambio, no borrado"),
     }
     assert!(proc.calls().is_empty(), "reutilizar no spawnea");
+}
+
+/// P0-1: un destino con solo `config.json` (descarga parcial, SIGKILL) NO se
+/// reutiliza: C2 vuelve a descargar.
+#[test]
+fn partial_snapshot_with_only_config_downloads_again() {
+    let vault = old_vault();
+    let dest = vault
+        .path()
+        .join(".tepochcalli/models")
+        .join(format!("{}@{NEW_SHA}", NEW_MODEL.replace('/', "__")));
+    std::fs::create_dir_all(&dest).expect("dest parcial");
+    std::fs::write(dest.join("config.json"), b"{}").expect("config parcial");
+    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([cmd_ok("")]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+
+    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
+
+    match outcome {
+        ChangeOutcome::Changed(report) => {
+            assert!(
+                report.downloaded,
+                "solo config.json ⇒ no está materializado, se descarga"
+            );
+        }
+        ChangeOutcome::Deleted(_) => panic!("un modelo local es cambio, no borrado"),
+    }
+    assert_eq!(
+        proc.calls().len(),
+        1,
+        "el parcial fuerza la descarga de C2: {:?}",
+        proc.calls()
+    );
 }
 
 /// Sin `--confirm` el cambio explica y no muta nada (TOML byte-idéntico, sin snapshot, sin spawns).

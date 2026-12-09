@@ -64,6 +64,7 @@ fn materialize(vault: &Path, model: &str, revision: &str) {
         .join(format!("{}@{revision}", model.replace('/', "__")));
     std::fs::create_dir_all(&dir).expect("snapshot dir fixture");
     std::fs::write(dir.join("config.json"), b"{}").expect("snapshot file fixture");
+    std::fs::write(dir.join("model.safetensors"), b"w").expect("weights fixture");
 }
 
 fn gate_invalid() -> Result<CommandOutput, WizardError> {
