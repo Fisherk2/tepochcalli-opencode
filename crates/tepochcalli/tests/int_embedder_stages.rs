@@ -399,6 +399,69 @@ fn delete_removes_the_active_snapshot_and_clears_the_toml() {
     );
 }
 
+/// P1: si el `none` no se puede escribir, D2 no corre y el snapshot sobrevive.
+#[test]
+fn failed_none_write_leaves_the_snapshot_intact() {
+    let vault = old_vault();
+    // Un `.tmp` que es directorio hace fallar `write_private` sin tocar el TOML.
+    std::fs::create_dir_all(vault.path().join(".tepochcalli/tepochcalli.toml.tmp"))
+        .expect("tmp blocker");
+    preselect_choice(EmbedderChoice::ConfigureLater, &host_16gb());
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+
+    let err = run_embedder_change(&deps, vault.path(), &confirmed())
+        .expect_err("escribir `none` falla antes de borrar");
+    assert_eq!(err, WizardError::PermissionDenied);
+    assert!(
+        vault
+            .path()
+            .join(".tepochcalli/models")
+            .join(format!("{OLD_MODEL}@{OLD_SHA}"))
+            .is_dir(),
+        "sin `none` escrito, D2 no borra el snapshot"
+    );
+}
+
+/// P1: si D2 falla, la config ya dice `none` (coherente) y el snapshot queda.
+#[cfg(unix)]
+#[test]
+fn failed_delete_leaves_the_config_at_none() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let vault = old_vault();
+    let models = vault.path().join(".tepochcalli/models");
+    let original = std::fs::metadata(&models).expect("models metadata");
+    let mut readonly = original.permissions();
+    readonly.set_mode(0o500);
+    std::fs::set_permissions(&models, readonly).expect("models readonly");
+    preselect_choice(EmbedderChoice::ConfigureLater, &host_16gb());
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+
+    let err = run_embedder_change(&deps, vault.path(), &confirmed())
+        .expect_err("D2 no puede desvincular el snapshot");
+    std::fs::set_permissions(&models, original.permissions()).expect("restore models mode");
+
+    assert_eq!(err, WizardError::PermissionDenied);
+    let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
+        .expect("config tras D3");
+    assert!(
+        body.contains("provider = \"none\""),
+        "el `none` ya está escrito cuando D2 falla, got:\n{body}"
+    );
+    assert!(
+        models.join(format!("{OLD_MODEL}@{OLD_SHA}")).is_dir(),
+        "el snapshot huérfano queda listado"
+    );
+}
+
 /// D con API: no hay snapshot que borrar; D3 vacía ID, proveedor Y `api_key`.
 #[test]
 fn delete_with_api_clears_the_key_and_keeps_snapshots() {

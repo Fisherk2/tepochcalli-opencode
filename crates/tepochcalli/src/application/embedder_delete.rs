@@ -70,14 +70,16 @@ fn delete_stages(
         &scan_panel(&entries, active.as_ref(), "delete"),
     );
     progress.advance();
-    // D2: borra el snapshot del modelo activo (local con pin); la API y la
-    // ruta degradada no tienen snapshot que borrar. Reutiliza el listado de
-    // D1 (misma foto, sin segundo walk recursivo).
-    let deleted = delete_active_snapshot(&entries, active.as_ref())?;
-    progress.advance();
-    // D3: vacía las variables afectadas (API: `api_key` Y ID/proveedor — el
+    // D3 antes que D2: si `write_config` falla, el snapshot sigue intacto.
+    // Vacía las variables afectadas (API: `api_key` Y ID/proveedor — el
     // cuerpo `none` no trae ninguna de las tres).
     write_config(vault, &none_config(DELETE_NONE_HEADER))?;
+    progress.advance();
+    // D2: borra el snapshot del modelo activo (local con pin); la API y la
+    // ruta degradada no tienen snapshot que borrar. Reutiliza el listado de
+    // D1 (misma foto, sin segundo walk recursivo). Si el borrado falla, la
+    // config ya es coherente (`none`) y el snapshot queda listado como resto.
+    let deleted = delete_active_snapshot(&entries, active.as_ref())?;
     progress.advance();
     // V-17: nombra lo eliminado y su ubicación, lista lo que queda y sugiere
     // volver a Change Embedder. Los nombres se releen sin `dir_bytes`: el
