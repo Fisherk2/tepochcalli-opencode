@@ -23,9 +23,11 @@ pub const STAGING_DIR: &str = ".tepochcalli-staging";
 /// Why a staged tree is being published.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PublishMode {
-    /// Never replace an existing destination (install: user content wins).
+    /// Install (ADR-024 §3): inside the managed entries (`is_managed_entry`)
+    /// the payload wins an exact-path conflict, so a re-install repairs the
+    /// runtime; every other destination is created only when absent.
     Merge,
-    /// Replace a different destination; identical bytes stay untouched (update).
+    /// Update: replace a different destination; identical bytes stay untouched.
     Replace,
 }
 
@@ -34,7 +36,8 @@ pub enum PublishMode {
 pub struct PublishReport {
     /// Destinations this run created or replaced.
     pub written: Vec<PathBuf>,
-    /// Destinations left untouched (pre-existing on merge, identical on replace).
+    /// Destinations left untouched (pre-existing outside the managed entries,
+    /// or identical bytes on either mode).
     pub skipped: Vec<PathBuf>,
 }
 
@@ -197,16 +200,14 @@ fn publish_files(
         }
         reject_symlink_target(&target)?;
         if target.exists() {
-            match mode {
-                PublishMode::Merge => {
-                    report.skipped.push(target);
-                    continue;
-                }
-                PublishMode::Replace if same_bytes(&source, &target) => {
-                    report.skipped.push(target);
-                    continue;
-                }
-                PublishMode::Replace => {}
+            let identical = same_bytes(&source, &target);
+            let replace = match mode {
+                PublishMode::Merge => is_managed_entry(&rel) && !identical,
+                PublishMode::Replace => !identical,
+            };
+            if !replace {
+                report.skipped.push(target);
+                continue;
             }
         }
         replace_by_rename(&source, &target)?;
@@ -262,6 +263,14 @@ fn collect_files(
         }
     }
     Ok(())
+}
+
+/// Entradas gestionadas por el payload (ADR-024 §3): `.tepochcalli/**` y
+/// `.opencode/**`. Solo aquí un re-install pisa lo existente; `opencode.json`
+/// queda fuera porque I1 lo fusiona por clave (`merge_mcp_config`), no en crudo.
+fn is_managed_entry(rel: &Path) -> bool {
+    matches!(rel.components().next(), Some(Component::Normal(name))
+        if name == OsStr::new(".tepochcalli") || name == OsStr::new(".opencode"))
 }
 
 /// Join `rel` onto the canonical `root`; escape is `PayloadCorrupt`.
@@ -361,28 +370,67 @@ mod tests {
         assert!(!is_staging_name(OsStr::new(".tepochcalli")));
     }
 
+    /// ADR-024 §3: dentro de las entradas gestionadas (`.tepochcalli/`,
+    /// `.opencode/`) gana el payload en conflicto de ruta exacta; todo lo demás
+    /// se crea solo si falta, y los extras del usuario nunca se enumeran.
     #[test]
-    fn merge_publish_never_replaces_user_bytes() {
+    fn merge_publish_repairs_managed_entries_and_skips_the_rest() {
         let vault = tempfile::tempdir().expect("vault");
         let staging = open(vault.path()).expect("staging");
-        std::fs::create_dir_all(staging.join("sub")).expect("staged dir");
-        std::fs::write(staging.join("nuevo.md"), b"nuevo").expect("staged file");
-        std::fs::write(staging.join("sub/user.md"), b"staged").expect("staged file");
-        std::fs::create_dir_all(vault.path().join("sub")).expect("user dir");
-        std::fs::write(vault.path().join("sub/user.md"), b"mio").expect("user file");
+        for rel in [".opencode/agents/x.md", "AGENTS.md", "00-resources/nota.md"] {
+            let path = staging.join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("staged dir");
+            std::fs::write(path, b"payload").expect("staged file");
+        }
+        let user = vault.path();
+        for dir in [".opencode/agents", ".opencode/mi-skill", "00-resources"] {
+            std::fs::create_dir_all(user.join(dir)).expect("user dir");
+        }
+        std::fs::write(user.join(".opencode/agents/x.md"), b"mio").expect("user file");
+        std::fs::write(user.join(".opencode/mi-skill/SKILL.md"), b"extra").expect("user file");
+        std::fs::write(user.join("AGENTS.md"), b"mio").expect("user file");
+        std::fs::write(user.join("00-resources/nota.md"), b"mio").expect("user file");
 
-        let report = publish(&staging, vault.path(), PublishMode::Merge, None).expect("publish");
+        let report = publish(&staging, user, PublishMode::Merge, None).expect("publish");
 
-        assert_eq!(report.written.len(), 1);
-        assert_eq!(report.skipped.len(), 1);
         assert_eq!(
-            std::fs::read(vault.path().join("sub/user.md")).expect("user file"),
+            std::fs::read(user.join(".opencode/agents/x.md")).expect("managed"),
+            b"payload"
+        );
+        assert_eq!(
+            std::fs::read(user.join(".opencode/mi-skill/SKILL.md")).expect("extra"),
+            b"extra",
+            "un extra del usuario sin contrafigura en el payload sobrevive"
+        );
+        assert_eq!(
+            std::fs::read(user.join("AGENTS.md")).expect("agents"),
             b"mio"
         );
         assert_eq!(
-            std::fs::read(vault.path().join("nuevo.md")).expect("new file"),
-            b"nuevo"
+            std::fs::read(user.join("00-resources/nota.md")).expect("nota"),
+            b"mio"
         );
+        assert_eq!(report.written, vec![user.join(".opencode/agents/x.md")]);
+        assert_eq!(report.skipped.len(), 2);
+    }
+
+    /// `opencode.json` no se publica en crudo: I1 lo fusiona por clave después
+    /// (`merge_mcp_config`), así que un conflicto aquí se salta.
+    #[test]
+    fn merge_publish_leaves_opencode_json_to_the_key_merge() {
+        let vault = tempfile::tempdir().expect("vault");
+        let staging = open(vault.path()).expect("staging");
+        std::fs::write(staging.join("opencode.json"), b"{\"payload\":true}\n").expect("staged");
+        std::fs::write(vault.path().join("opencode.json"), b"{\"user\":true}\n").expect("user");
+
+        let report = publish(&staging, vault.path(), PublishMode::Merge, None).expect("publish");
+
+        assert_eq!(
+            std::fs::read(vault.path().join("opencode.json")).expect("user"),
+            b"{\"user\":true}\n"
+        );
+        assert!(report.written.is_empty());
+        assert_eq!(report.skipped.len(), 1);
     }
 
     #[test]

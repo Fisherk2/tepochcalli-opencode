@@ -222,8 +222,9 @@ fn write_intent(vault: &Path, written: &[PathBuf]) -> Result<(), WizardError> {
 }
 
 /// I1: materialize the payload + placeholders in `<vault>/.tepochcalli-staging/`,
-/// validate the staged tree, then publish it by `rename` without replacing a
-/// single pre-existing user file. Pre-existing user files stay byte-intact.
+/// validate the staged tree, then publish it by `rename`: the payload repairs
+/// the managed entries (`.tepochcalli/`, `.opencode/`) and every other file is
+/// created only when absent (ADR-024 §3).
 pub fn run_phase3(payload: &dyn PayloadSource, vault: &Path) -> Result<Phase3Report, WizardError> {
     let staging = staging::open(vault)?;
     let outcome = stage_and_publish(payload, vault, &staging);
