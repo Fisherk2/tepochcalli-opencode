@@ -240,7 +240,8 @@ fn stage_and_publish(
 ) -> Result<Phase3Report, WizardError> {
     let merge = payload.materialize_report(staging)?;
     ensure_placeholders(staging)?;
-    staging::validate(staging)?;
+    // `publish` recorre el staging una vez: ese `collect_files` rechaza los
+    // symlinks (lo que hacía `staging::validate`) ANTES de cualquier `rename`.
     let published = staging::publish(staging, vault, PublishMode::Merge, None)?;
     // Policy skips (`.obsidian/`, symlinks) were recorded under staging:
     // report them with their vault-relative destination.

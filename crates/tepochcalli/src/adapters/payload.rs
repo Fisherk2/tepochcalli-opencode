@@ -9,7 +9,12 @@
 //!
 //! Umbral de líneas (tramo 501-700, justificado): dominio único — adapters
 //! de payload, walker único merge/overwrite y sus pruebas Tier 1.
+//!
+//! El walker comprueba los ancestros UNA vez por directorio (`verified`):
+//! antes eran `symlink_metadata` por componente y por entrada (~7k `stat`
+//! para un payload de 836 ficheros; en NTFS-3G son segundos).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -313,8 +318,9 @@ enum EntryPolicy<'a> {
 
 /// Walker único de I1/H7: canonicaliza la raíz, filtra `.obsidian/` (y
 /// `scopes`/`excludes` en H7), ignora symlinks y solo copia ficheros
-/// regulares, con `join_checked` + `reject_symlink_ancestors` antes de cada
-/// destino. `cancel` se chequea por entrada.
+/// regulares. Cada directorio destino se comprueba y crea una sola vez
+/// (`verified`); cada fichero añade la comprobación de su propio destino.
+/// `cancel` se chequea por entrada.
 fn walk_tree(
     src: &Path,
     dest: &Path,
@@ -330,6 +336,7 @@ fn walk_tree(
     let root = dest
         .canonicalize()
         .map_err(|_| WizardError::PermissionDenied)?;
+    let mut verified: HashSet<PathBuf> = HashSet::from([root.clone()]);
     let mut stack = vec![src.to_path_buf()];
     while let Some(dir) = stack.pop() {
         // Unreadable source (bad `--payload`, corrupt stage) is `PayloadCorrupt`,
@@ -375,34 +382,82 @@ fn walk_tree(
                 }
                 continue;
             }
-            let target = join_checked(&root, &rel)?;
-            reject_symlink_ancestors(&root, &rel)?;
             if kind.is_dir() {
-                fs::create_dir_all(&target).map_err(map_io)?;
+                ensure_dir(&root, &rel, &mut verified)?;
                 stack.push(entry.path());
-            } else if let EntryPolicy::Merge(report) = policy {
-                merge_file(&entry.path(), &target, report)?;
-            } else if let EntryPolicy::Stage { .. } = policy {
+                continue;
+            }
+            let target = join_checked(&root, &rel)?;
+            if let Some(parent) = rel.parent() {
+                ensure_dir(&root, parent, &mut verified)?;
+            }
+            reject_symlink_target(&target)?;
+            match policy {
+                EntryPolicy::Merge(report) => merge_file(&entry.path(), &target, report)?,
                 // Staging is empty by construction: a plain copy, no merge.
-                if let Some(parent) = target.parent() {
-                    fs::create_dir_all(parent).map_err(map_io)?;
+                EntryPolicy::Stage { .. } => {
+                    fs::copy(entry.path(), &target).map_err(map_io)?;
                 }
-                fs::copy(entry.path(), &target).map_err(map_io)?;
             }
         }
     }
     Ok(())
 }
 
+/// Comprueba (y crea) un directorio destino UNA sola vez por corrida: con el
+/// padre ya verificado basta el último componente; si no, la cadena completa.
+///
+/// `verified` es la prueba de que no se repite `create_dir_all` ni
+/// `symlink_metadata` por fichero (antes: 1 `stat` por componente y entrada);
+/// el recorrido visita el padre siempre antes que sus hijos.
+// shortcut: TOCTOU entre esta comprobación y el `copy` del fichero (antes se
+// repetía por entrada) — una corrida por vault; revisar si el vault pasa a
+// multi-usuario o multi-corrida.
+fn ensure_dir(root: &Path, rel: &Path, verified: &mut HashSet<PathBuf>) -> Result<(), WizardError> {
+    let target = join_checked(root, rel)?;
+    if verified.contains(&target) {
+        return Ok(());
+    }
+    let parent_known = target
+        .parent()
+        .is_some_and(|parent| verified.contains(parent));
+    if parent_known {
+        if is_symlink(&target)? {
+            return Err(WizardError::PayloadCorrupt);
+        }
+    } else {
+        reject_symlink_ancestors(root, rel)?;
+    }
+    fs::create_dir_all(&target).map_err(map_io)?;
+    verified.insert(target);
+    Ok(())
+}
+
+/// `true` si `path` existe como enlace; un `Err` de lectura es corrupción.
+fn is_symlink(path: &Path) -> Result<bool, WizardError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.file_type().is_symlink()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(WizardError::PayloadCorrupt),
+    }
+}
+
+/// El destino del fichero tampoco puede ser un enlace ya existente: `fs::copy`
+/// lo seguiría y un colgante crearía el fichero FUERA del vault (L2-8).
+fn reject_symlink_target(target: &Path) -> Result<(), WizardError> {
+    if is_symlink(target)? {
+        return Err(WizardError::PayloadCorrupt);
+    }
+    Ok(())
+}
+
 /// Política `Merge` para un fichero regular: un destino existente queda
 /// byte-intacto en `skipped`; si no existe, se copia y entra en `written`.
+/// El padre ya existe: lo creó `ensure_dir` una vez por directorio.
 fn merge_file(entry: &Path, target: &Path, report: &mut MergeReport) -> Result<(), WizardError> {
     if target.exists() {
         report.skipped.push(target.to_path_buf());
         return Ok(());
-    }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(map_io)?;
     }
     fs::copy(entry, target).map_err(map_io)?;
     // Si el walk muere después, este report se pierde: un parcial de I1 lo

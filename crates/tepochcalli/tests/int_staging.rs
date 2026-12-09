@@ -659,3 +659,48 @@ fn stage_tree_ignores_out_of_scope_and_excluded_entries() {
         .exists());
     assert!(!staging.path().join(".tepochcalli/models/evil").exists());
 }
+
+/// L2-8 (ancestro): un directorio del vault ya enlazado fuera hace que
+/// `create_dir_all`/`rename` escriban fuera; el publish lo rechaza ANTES de
+/// tocar el destino.
+#[cfg(unix)]
+#[test]
+fn publish_rejects_a_symlinked_parent_and_writes_nothing_outside() {
+    use std::os::unix::fs::symlink;
+
+    let vault = tmp();
+    let outside = tmp();
+    symlink(outside.path(), vault.path().join(".tepochcalli")).expect("symlink parent");
+    let staging = staging::open(vault.path()).expect("staging");
+    write_rel(&staging, ".tepochcalli/uv.lock", "lock\n");
+
+    let err = staging::publish(&staging, vault.path(), PublishMode::Merge, None)
+        .expect_err("un padre enlazado escribiría fuera del vault");
+
+    assert!(matches!(err, WizardError::PayloadCorrupt), "got: {err:?}");
+    assert!(
+        !outside.path().join("uv.lock").exists(),
+        "nada se escribe fuera del vault"
+    );
+}
+
+/// L2-8 (destino): un enlace COLGANTE en la ruta destino no se sigue —
+/// `fs::rename` sobre él lo sustituiría, pero el publish lo rechaza igual.
+#[cfg(unix)]
+#[test]
+fn publish_rejects_a_dangling_symlink_at_the_target_path() {
+    use std::os::unix::fs::symlink;
+
+    let vault = tmp();
+    let outside = tmp();
+    let trap = outside.path().join("trap.md");
+    symlink(&trap, vault.path().join("nota.md")).expect("dangling symlink");
+    let staging = staging::open(vault.path()).expect("staging");
+    write_rel(&staging, "nota.md", "mio\n");
+
+    let err = staging::publish(&staging, vault.path(), PublishMode::Merge, None)
+        .expect_err("un destino enlazado no se sigue");
+
+    assert!(matches!(err, WizardError::PayloadCorrupt), "got: {err:?}");
+    assert!(!trap.exists(), "el enlace colgante no se materializa fuera");
+}

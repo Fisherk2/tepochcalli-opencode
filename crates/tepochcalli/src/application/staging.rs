@@ -7,6 +7,7 @@
 //! typed error, never a silent copy. Atomicity is per published file (§2.1 of
 //! the ADR), not a global vault commit.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
@@ -111,27 +112,16 @@ pub fn close(staging: &Path) -> Result<(), WizardError> {
 }
 
 /// Validate that the staged tree is a real directory with no symlink entry.
-/// The payload walker already skips symlinks; this is the last gate before
-/// anything is published.
+/// The payload walker already skips symlinks; this is a last gate for the
+/// callers that publish scope by scope (Update: all scopes before the first
+/// `rename`). [`publish`] no necesita llamarla: su `collect_files` hace esta
+/// misma pasada y rechaza lo mismo ANTES de publicar nada.
 pub fn validate(staging: &Path) -> Result<(), WizardError> {
     let meta = fs::symlink_metadata(staging).map_err(|_| WizardError::PayloadCorrupt)?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err(WizardError::PayloadCorrupt);
     }
-    let mut stack = vec![staging.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir).map_err(|_| WizardError::PayloadCorrupt)? {
-            let entry = entry.map_err(|_| WizardError::PayloadCorrupt)?;
-            let kind = entry.file_type().map_err(|_| WizardError::PayloadCorrupt)?;
-            if kind.is_symlink() {
-                return Err(WizardError::PayloadCorrupt);
-            }
-            if kind.is_dir() {
-                stack.push(entry.path());
-            }
-        }
-    }
-    Ok(())
+    collect_files(staging, staging, &mut Vec::new()).map(|_| ())
 }
 
 /// Publish the staged tree by renaming every staged file over `vault/rel`.
@@ -179,8 +169,9 @@ pub fn publish_scope(
     publish_files(files, &root, mode, cancel)
 }
 
-/// The single publication loop: sorted targets, symlink-checked ancestors,
-/// identical bytes left untouched on `Replace`.
+/// The single publication loop: sorted targets, symlink-checked ancestors
+/// (one verification per directory, cached in `verified`), identical bytes
+/// left untouched on `Replace`.
 fn publish_files(
     mut files: Vec<(PathBuf, PathBuf)>,
     root: &Path,
@@ -189,12 +180,16 @@ fn publish_files(
 ) -> Result<PublishReport, WizardError> {
     files.sort();
     let mut report = PublishReport::default();
+    let mut verified: HashSet<PathBuf> = HashSet::from([root.to_path_buf()]);
     for (source, rel) in files {
         if cancel.is_some_and(CancelToken::is_cancelled) {
             return Err(WizardError::UserAborted);
         }
         let target = join_checked(root, &rel)?;
-        reject_symlink_ancestors(root, &rel)?;
+        if let Some(parent) = rel.parent() {
+            ensure_dir(root, parent, &mut verified)?;
+        }
+        reject_symlink_target(&target)?;
         if target.exists() {
             match mode {
                 PublishMode::Merge => {
@@ -207,9 +202,6 @@ fn publish_files(
                 }
                 PublishMode::Replace => {}
             }
-        }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(map_fs)?;
         }
         replace_by_rename(&source, &target)?;
         report.written.push(target);
@@ -288,12 +280,54 @@ fn reject_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), WizardError> 
             continue;
         };
         current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(meta) if meta.file_type().is_symlink() => return Err(WizardError::PayloadCorrupt),
-            Ok(_) => {}
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(_) => return Err(WizardError::PayloadCorrupt),
+        if is_symlink(&current)? {
+            return Err(WizardError::PayloadCorrupt);
         }
+    }
+    Ok(())
+}
+
+/// Verifica (y crea) un directorio destino UNA vez por corrida: con el padre
+/// ya verificado basta el último componente; si no, la cadena completa.
+/// Antes: 1 `stat` por componente y por fichero (~7k para 836 ficheros, en
+/// NTFS-3G son segundos) y un `create_dir_all` por fichero.
+// shortcut: TOCTOU entre esta verificación y el `rename` del fichero (antes
+// se repetía por entrada) — una corrida por vault; revisar si el vault pasa a
+// multi-usuario o multi-corrida.
+fn ensure_dir(root: &Path, rel: &Path, verified: &mut HashSet<PathBuf>) -> Result<(), WizardError> {
+    let target = join_checked(root, rel)?;
+    if verified.contains(&target) {
+        return Ok(());
+    }
+    let parent_known = target
+        .parent()
+        .is_some_and(|parent| verified.contains(parent));
+    if parent_known {
+        if is_symlink(&target)? {
+            return Err(WizardError::PayloadCorrupt);
+        }
+    } else {
+        reject_symlink_ancestors(root, rel)?;
+    }
+    fs::create_dir_all(&target).map_err(map_fs)?;
+    verified.insert(target);
+    Ok(())
+}
+
+/// `true` si `path` existe como enlace; un `Err` de lectura es corrupción.
+fn is_symlink(path: &Path) -> Result<bool, WizardError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.file_type().is_symlink()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(WizardError::PayloadCorrupt),
+    }
+}
+
+/// El destino del fichero tampoco puede ser un enlace ya existente: en Unix
+/// `rename` sustituiría el enlace, pero un colgante lo escribiría fuera.
+fn reject_symlink_target(target: &Path) -> Result<(), WizardError> {
+    if is_symlink(target)? {
+        return Err(WizardError::PayloadCorrupt);
     }
     Ok(())
 }
