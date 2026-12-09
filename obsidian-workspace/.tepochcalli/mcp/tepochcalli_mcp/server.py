@@ -263,8 +263,9 @@ def _indexer_roots_seam() -> tuple[str, ...]:
     únicas raíces admitidas: la escritura va a `00-resources/`, que debe estar
     declarada). Se lee del entorno en CADA llamada (mismo criterio que
     `_embedder_available`): cambiar `INDEXER_DIR` no exige reiniciar el server.
-    `load_config` nunca lanza, y la validación de cada raíz sigue en el borde
-    del handler.
+    `load_config` solo lanza `ModelDirError` (`MODEL_DIR` que escapa, B′) — que
+    la guarda traduce a `VALIDATION_ERROR` —; la validación de cada raíz sigue
+    en el borde del handler.
     """
     return load_config(_vault_root()).indexer_roots
 
@@ -282,8 +283,9 @@ def _index_exists() -> bool:
 def _vault_config() -> Config:
     """Seam T4: `load_config` del vault — invoked DENTRO del handler bajo la guarda (G1).
 
-    `load_config` nunca lanza (archivo ausente = defaults canónicos; malformado
-    = warning + defaults), así que lo único observable es la config resuelta.
+    `load_config` no falla por TOML (archivo ausente o malformado = defaults
+    canónicos); la única excepción es `ModelDirError` (`MODEL_DIR` que escapa,
+    B′), que la guarda traduce a `VALIDATION_ERROR`.
     """
     return load_config(_vault_root())
 
@@ -299,8 +301,9 @@ def _config_valid() -> bool:
     `false` SOLO si `tepochcalli.toml` existe y no se pudo leer/parsear
     (malformado TOML o ilegible); AUSENTE ⇒ `true` — el fichero es opcional y
     los defaults canónicos son una config válida. «Existe» por sí solo no
-    significa nada: el campo mide PARSEO, no existencia (`load_config` no
-    puede señalárnoslo: nunca lanza). El parsing DUPLICADO aquí es
+    significa nada: el campo mide PARSEO, no existencia (`load_config` degrada
+    el parseo a defaults y no expone la señal; el único error que lanza es
+    `ModelDirError`, ya cubierto por la guarda). El parsing DUPLICADO aquí es
     deliberado: es la única forma de obtener la señal sin tocar el loader
     vedado de `flow/config.py`.
 
@@ -507,9 +510,14 @@ async def rag_status() -> CallToolResult:
       `problems` está vacío; `false` si existe y está malformado o si hay
       problemas de entorno — ausente ⇒ `true` (fichero opcional, defaults
       canónicos; no es un chequeo de existencia).
+    * `config.model_dir` = destino canónico de modelos resuelto (ADR-023 §4.3)
+      en forma relativa corta: `.tepochcalli/models` por omisión; absoluta solo
+      si cuelga fuera del runtime del vault.
     * `config.problems` = qué está mal en el entorno de la config (raíz
-      `TEPOCHCALLI_ROOT`, cada raíz de `INDEXER_DIR`, `TEPOCHCALLI_TOP_K`),
-      mensajes cortos, tope 3 — visible en la PRIMERA llamada, sin indexar.
+      `TEPOCHCALLI_ROOT`, `MODEL_DIR`, cada raíz de `INDEXER_DIR`,
+      `TEPOCHCALLI_TOP_K`), mensajes cortos, tope 3 — visible en la PRIMERA
+      llamada, sin indexar. `MODEL_DIR` que escapa del vault ⇒ esta tool
+      responde `VALIDATION_ERROR` (frontera B′), no un bloque.
     * `config.unknown_env` = variables que parecen nuestras y no lo son
       (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…): una clave mal escrita no se ignora
       en silencio. Tope 3. Ninguno de los dos degrada `health`.
@@ -521,11 +529,13 @@ async def rag_status() -> CallToolResult:
       exacto al usuario —nunca el error crudo— (regla del vault,
       specs/spec-agent-workflow.md).
 
-    Coste <200 tokens por construcción (spec-mcp-server §Presupuesto): es la
-    llamada que D7.3 exige ante cualquier error SIN penalizar la conversación.
+    Coste <220 tokens por construcción (spec-mcp-server §Presupuesto, ADR-025):
+    es la llamada que D7.3 exige ante cualquier error SIN penalizar la
+    conversación.
     """
     payload = await rag_status_handler.rag_status(
         config_factory=_vault_config,
+        vault_root=_vault_root,
         index_meta=_meta_seam,
         config_valid=_config_valid,
         last_refresh_roots=_last_refresh_roots_seam,

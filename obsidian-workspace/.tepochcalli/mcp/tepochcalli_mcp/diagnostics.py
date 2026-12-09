@@ -8,7 +8,8 @@ cada raíz de `Config.indexer_roots`, `TEPOCHCALLI_TOP_K`) y `unknown_env` caza 
 PARECEN nuestros y no lo son (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…).
 
 Los mensajes son cortos (≤80 chars) y planos: el bloque `config` de
-`rag_status` tiene un presupuesto de <200 tokens (spec-mcp-server §Presupuesto).
+`rag_status` tiene un presupuesto de <220 tokens (spec-mcp-server §Presupuesto,
+ADR-025).
 El tope de 3 elementos —el último es `… y N más`— evita que una config muy rota
 hinche el payload; el contador sale del propio `len`, sin claves nuevas.
 
@@ -29,6 +30,7 @@ from tepochcalli_flow.config import (
     TOP_K_ENV,
     Config,
     ModelDirError,
+    is_under_runtime,
     resolve_models_dir,
 )
 
@@ -100,27 +102,23 @@ def model_dir_problems(vault_root: Path) -> tuple[str, ...]:
         resolved = resolve_models_dir(vault_root)
     except ModelDirError:
         return (f"MODEL_DIR: fuera del vault: {raw.strip()!r} (VALIDATION_ERROR)",)
-    if not resolved.is_relative_to(vault_root.resolve() / ".tepochcalli"):
+    if not is_under_runtime(resolved, vault_root):
         return (f"MODEL_DIR: {raw.strip()!r} fuera de .tepochcalli/ (se usa igual)",)
     return ()
 
 
-def display_model_dir(models_dir: Path) -> str:
+def display_model_dir(models_dir: Path, vault_root: Path) -> str:
     """Forma corta vault-relativa de `models_dir` para `rag_status.config` (S1).
 
     Decisión del dueño: publicar relativo corto, no el absoluto. Si la ruta
-    cuelga del runtime (contiene `.tepochcalli/`) se publica desde esa
-    ancla — default canónico ⇒ `.tepochcalli/models` —; si no, absoluta.
-    La ancla es la ÚLTIMA ocurrencia: el runtime del vault es el
-    `.tepochcalli` más profundo de la ruta, nunca uno heredado de arriba.
-    El escape fuera del vault nunca llega aquí con un `Config` real
-    (`load_config` lanza `ModelDirError` antes); un `Config` construido a
-    mano fuera del vault se publica absoluto, igual que entró.
+    cuelga del runtime del vault (`is_under_runtime`) se publica relativa a la
+    raíz del vault — default canónico ⇒ `.tepochcalli/models` —; si no,
+    absoluta. El escape fuera del vault nunca llega aquí con un `Config` real
+    (`load_config` lanza `ModelDirError` antes); un `Config` construido a mano
+    fuera del vault se publica absoluto, igual que entró.
     """
-    parts = models_dir.parts
-    if ".tepochcalli" in parts:
-        anchor = max(index for index, part in enumerate(parts) if part == ".tepochcalli")
-        return Path(*parts[anchor:]).as_posix()
+    if is_under_runtime(models_dir, vault_root):
+        return models_dir.relative_to(vault_root.resolve()).as_posix()
     return models_dir.as_posix()
 
 

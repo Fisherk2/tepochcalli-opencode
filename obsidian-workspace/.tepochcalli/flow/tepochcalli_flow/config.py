@@ -89,23 +89,34 @@ vault o absoluta DENTRO del vault; `..`/escape por symlink ⇒ `ModelDirError`
 class ModelDirError(ValueError):
     """`MODEL_DIR` que escapa del vault — frontera B′ (ADR-023 §4.3).
 
-    `ValueError`: los handlers MCP ya mapean `ValueError` a `VALIDATION_ERROR`
-    (guarda G1), así que el borde responde el código canónico sin tocar el
-    mapeo de errores.
+    `ValueError`: la guarda compartida `internal_guard` la traduce a
+    `VALIDATION_ERROR` (antes del `except Exception` genérico), así que el
+    borde responde el código canónico sin tocar el mapeo de errores.
     """
+
+
+def is_under_runtime(path: Path, vault_root: Path) -> bool:
+    """¿`path` cuelga del runtime del vault (`.tepochcalli/`)? Frontera B′ (ADR-023 §4.3).
+
+    Única derivación de «dentro del runtime»: la usan el warning de
+    `resolve_models_dir`, `model_dir_problems` y `display_model_dir` — antes
+    eran tres comprobaciones distintas que podían divergir. Ambas rutas se
+    resuelven (symlink incluido) antes de comparar.
+    """
+    return path.is_relative_to((vault_root / ".tepochcalli").resolve())
 
 
 def resolve_models_dir(vault_root: Path) -> Path:
     """Resuelve el destino de modelos desde `MODEL_DIR` o el default canónico.
 
-    Sin la variable ⇒ `vault_root / MODELS_RELPATH` + DEBUG, sin fallo. Con
-    valor: `..`, ruta inválida o escape por symlink ⇒ `ModelDirError` antes
-    de crear nada; dentro del vault pero fuera de `.tepochcalli/` ⇒ warning
+    Sin la variable ⇒ `(vault_root / MODELS_RELPATH).resolve()` + DEBUG, sin
+    fallo. Con valor: `..`, ruta inválida o escape por symlink ⇒ `ModelDirError`
+    antes de crear nada; dentro del vault pero fuera de `.tepochcalli/` ⇒ warning
     en log y se usa igual (acumulación sin sorpresas, ADR-023 §4.5).
     """
     raw = (os.environ.get(MODEL_DIR_ENV) or "").strip()
     if not raw:
-        default = vault_root / MODELS_RELPATH
+        default = (vault_root / MODELS_RELPATH).resolve()
         logger.debug("MODEL_DIR ausente: default %s", default)
         return default
     candidate = Path(raw)
@@ -114,11 +125,13 @@ def resolve_models_dir(vault_root: Path) -> Path:
     root = vault_root.resolve()
     try:
         resolved = (candidate if candidate.is_absolute() else root / candidate).resolve()
-    except (ValueError, RuntimeError) as exc:  # null byte / bucle de symlinks
+    except (ValueError, RuntimeError, OSError) as exc:
+        # null byte / bucle de symlinks / error de FS al resolver: la ruta es
+        # inutilizable, igual que un escape — validación de usuario, no INTERNAL.
         raise ModelDirError(f"MODEL_DIR inválido: {raw!r} ({exc})") from None
     if not resolved.is_relative_to(root):
         raise ModelDirError(f"MODEL_DIR fuera del vault (B′): {raw!r} no resuelve dentro de {root}")
-    if not resolved.is_relative_to(root / ".tepochcalli"):
+    if not is_under_runtime(resolved, root):
         logger.warning("MODEL_DIR %r fuera de .tepochcalli/ (se usa igual)", raw)
     return resolved
 

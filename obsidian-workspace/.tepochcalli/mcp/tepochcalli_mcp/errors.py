@@ -28,6 +28,8 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Final
 
+from tepochcalli_flow.config import ModelDirError
+
 from tepochcalli_mcp.paths import redact_uri
 
 logger = logging.getLogger(__name__)
@@ -291,14 +293,22 @@ def internal_guard[**P](
     `logger.exception` (stderr; stdout es solo JSON-RPC) y devuelve
     `errors.internal()`: el cliente recibe JSON parseable con `is_error = true`,
     jamás texto libre ni stack traces (spec-mcp-server §Manejo de errores).
-    Los `ValueError` de validación NO llegan aquí: los handlers los capturan
-    ANTES y responden `VALIDATION_ERROR` con su mensaje accionable.
+
+    Única excepción traducida ANTES del `except Exception` genérico:
+    `ModelDirError` (`MODEL_DIR` que escapa del vault, frontera B′/ADR-023
+    §4.3) ⇒ `VALIDATION_ERROR` canónico, no `INTERNAL` — es la frontera
+    compartida, así las CUATRO tools responden el código que exige la spec sin
+    duplicar `try/except` en cada handler. Otros `ValueError` NO se tocan:
+    siguen siendo `INTERNAL` (un `ValueError` interno no es validación de
+    usuario).
     """
 
     @functools.wraps(handler)
     async def guarded(*args: P.args, **kwargs: P.kwargs) -> dict[str, object]:
         try:
             return await handler(*args, **kwargs)
+        except ModelDirError as exc:
+            return validation_error(str(exc))
         except Exception:
             logger.exception("internal_guard: fallo inesperado en %s", handler.__qualname__)
             return internal()

@@ -92,6 +92,7 @@ def _call(
     return asyncio.run(
         status_handler.rag_status(
             config_factory=lambda: resolved,
+            vault_root=lambda: Path("/vault"),
             index_meta=_meta_seam,
             config_valid=lambda: config_valid,
             last_refresh_roots=lambda: last_refresh_roots,

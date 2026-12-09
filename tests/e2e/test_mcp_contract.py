@@ -321,24 +321,33 @@ def test_missing_index_answers_index_empty_as_json_error(tmp_path: Path) -> None
     assert error["details"] is None
 
 
-def test_escaping_model_dir_returns_validation_error_on_the_wire(tmp_path: Path) -> None:
-    """`MODEL_DIR` con `..` ⇒ `VALIDATION_ERROR` en el wire (frontera B′, ADR-023 §4.3).
+@pytest.mark.parametrize("tool", ["search", "index_refresh", "add_source", "rag_status"])
+def test_escaping_model_dir_returns_validation_error_on_the_wire(tmp_path: Path, tool: str) -> None:
+    """`MODEL_DIR` con `..` ⇒ `VALIDATION_ERROR` en el wire para las CUATRO tools (B′).
 
-    Gap S1 e2e: el unit `test_model_dir.py` afirma el mapeo con un
-    `config_factory` que falla a mano; aquí el MISMO dialecto recorre el
-    proceso real por stdio — la env `MODEL_DIR` del hijo escapa del vault,
-    `load_config` lanza `ModelDirError` (`ValueError`) en la costura de
-    config y `rag_status` la responde ANTES de que `internal_guard` la
-    convierta en `INTERNAL`: JSON canónico en `content[0].text` con
-    `is_error = true`, nunca texto libre.
+    Gap S1 e2e: la env `MODEL_DIR` del hijo escapa del vault y `load_config`
+    lanza `ModelDirError` (`ValueError`) en toda tool que lo consulte — `search`
+    vía `embedder_available`, `index_refresh`/`add_source` vía las raíces,
+    `rag_status` vía el seam de config. La guarda compartida (`internal_guard`)
+    debe traducirlo a `VALIDATION_ERROR` canónico antes del `except Exception`
+    genérico — nunca `INTERNAL`: JSON parseable en `content[0].text` con
+    `is_error = true`, sin texto libre.
     """
     (tmp_path / "00-resources").mkdir()
+    source = tmp_path / "00-resources" / "origen.md"
+    source.write_text("# Origen\n", encoding="utf-8")
     env = server_env(tmp_path)
     env[MODEL_DIR_ENV] = "../fuera"  # segmentos `..`: escape del vault (B′)
+    arguments: dict[str, object] = {
+        "search": {"query": GOLDEN_QUERY},
+        "index_refresh": {},
+        "add_source": {"uri": source.as_uri()},
+        "rag_status": {},
+    }[tool]
 
     async def call() -> tuple[CallToolResult, dict[str, object]]:
         async with running_server(env) as session:
-            result = await session.call_tool("rag_status", {})
+            result = await session.call_tool(tool, arguments)
             return result, wire_payload(result)
 
     result, payload = asyncio.run(call())

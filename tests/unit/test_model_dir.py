@@ -57,7 +57,7 @@ def test_default_without_env_uses_canonical_models_dir(
 
     cfg = load_config(tmp_path)
 
-    assert cfg.models_dir == tmp_path / ".tepochcalli" / "models"
+    assert cfg.models_dir == (tmp_path / ".tepochcalli" / "models").resolve()
     assert any("MODEL_DIR ausente" in message for message in _debug_messages(caplog))
 
 
@@ -204,6 +204,7 @@ def test_rag_status_config_publishes_the_resolved_model_dir() -> None:
     payload = asyncio.run(
         status_handler.rag_status(
             config_factory=lambda: _config(models_dir=models_dir),
+            vault_root=lambda: Path("/vault"),
             index_meta=_empty_meta,
             config_valid=lambda: True,
             last_refresh_roots=lambda: (),
@@ -220,8 +221,8 @@ def test_rag_status_with_escaping_model_dir_is_validation_error() -> None:
     """Gap S1: `MODEL_DIR` que escapa ⇒ `VALIDATION_ERROR`, nunca `INTERNAL`.
 
     `load_config` lanza `ModelDirError` (`ValueError`) en el seam de config;
-    el handler lo mapea con `errors.validation_error` (patrón de `search`)
-    antes de que `internal_guard` lo convierta en `INTERNAL`.
+    `internal_guard` lo traduce a `errors.validation_error` antes del `except
+    Exception` genérico, así que el handler no necesita su propio `try`.
     """
 
     def _boom() -> Config:
@@ -230,6 +231,7 @@ def test_rag_status_with_escaping_model_dir_is_validation_error() -> None:
     payload = asyncio.run(
         status_handler.rag_status(
             config_factory=_boom,
+            vault_root=lambda: Path("/vault"),
             index_meta=_empty_meta,
             config_valid=lambda: True,
             last_refresh_roots=lambda: (),
@@ -245,16 +247,22 @@ def test_rag_status_with_escaping_model_dir_is_validation_error() -> None:
 
 
 def test_display_model_dir_uses_the_deepest_tepochcalli_anchor() -> None:
-    """Ancla en el último `.tepochcalli`: el runtime del vault, no uno heredado."""
+    """Ancla en el runtime del vault, no en un `.tepochcalli` heredado de arriba."""
     assert (
-        diagnostics.display_model_dir(Path("/x/.tepochcalli/vaults/v/.tepochcalli/models"))
+        diagnostics.display_model_dir(
+            Path("/x/.tepochcalli/vaults/v/.tepochcalli/models"),
+            Path("/x/.tepochcalli/vaults/v"),
+        )
         == ".tepochcalli/models"
     )
 
 
 def test_display_model_dir_without_anchor_is_absolute() -> None:
     """Fuera del runtime no hay ancla: se publica absoluta, como entró."""
-    assert diagnostics.display_model_dir(Path("/vault/mis-modelos")) == "/vault/mis-modelos"
+    assert (
+        diagnostics.display_model_dir(Path("/vault/mis-modelos"), Path("/vault"))
+        == "/vault/mis-modelos"
+    )
 
 
 async def _empty_meta() -> status_handler.IndexMeta:

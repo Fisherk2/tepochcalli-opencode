@@ -34,7 +34,12 @@ from pathlib import Path
 import pytest
 from mcp import ClientSession
 from model_cache import SAMPLE_MODEL, SAMPLE_REVISION
-from support.mcp_server import running_server, server_env, warm_model
+from support.mcp_server import (
+    RAG_STATUS_INNER_KEYS,
+    running_server,
+    server_env,
+    warm_model,
+)
 from tepochcalli_flow import citation
 from tepochcalli_mcp import budget, errors
 
@@ -107,23 +112,8 @@ def test_sane_install_reports_the_full_block_contract(
     payload = asyncio.run(go())
 
     assert list(payload) == ["embedder", "index", "config", "health"]
-    assert list(payload["embedder"]) == [
-        "mode",
-        "model",
-        "dims",
-        "provider",
-        "trust_remote_code",
-    ]
-    assert list(payload["index"]) == [
-        "rows",
-        "model_matches_config",
-        "last_refresh",
-        "db_size_bytes",
-        "last_refresh_roots",
-        "available_roots",
-    ]
-    assert list(payload["config"]) == ["path", "model_dir", "valid", "problems", "unknown_env"]
-    assert list(payload["health"]) == ["state", "reason", "fix_hint"]
+    for block, keys in RAG_STATUS_INNER_KEYS.items():
+        assert list(payload[block]) == keys, block
 
     embedder_block = payload["embedder"]
     assert embedder_block == {

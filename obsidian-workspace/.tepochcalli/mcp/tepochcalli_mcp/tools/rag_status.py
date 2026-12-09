@@ -1,8 +1,8 @@
 """Handler de `rag_status`: diagnóstico barato de los 4 bloques (T4, plan §6).
 
 La tool que D7.3/ADR-007 hacen obligatoria ante cualquier `E_*`: el agente la
-llama SIN penalizar la conversación (§Presupuesto: <200 tokens por
-construcción) y reporta el `fix_hint` exacto — nunca el error crudo.
+llama SIN penalizar la conversación (§Presupuesto: <220 tokens por
+construcción, ADR-025) y reporta el `fix_hint` exacto — nunca el error crudo.
 
 El handler depende de seams/DTO (test de arquitectura T2): NO importa
 `tepochcalli_flow.app`, `lancedb` ni `cocoindex`. El composition root entrega
@@ -30,10 +30,11 @@ descripción de la tool (lo que el agente lee):**
 * **`config.valid`** — `true` si el toml está AUSENTE (opcional: los defaults
   son canónicos) o se parseó limpio **y** `problems` está vacío; `false` si
   existe y no se pudo leer/parsear o si hay problemas de entorno. **No es un
-  chequeo de existencia** — el loader nunca falla, el campo mide PARSEO +
+  chequeo de existencia** — el loader no lanza por TOML, el campo mide PARSEO +
   coherencia de la config, y `load_config` no da señal: la checa el
   composition root (`_config_valid` + `_config_problems_seam`). Excepción:
-  `MODEL_DIR` que escapa del vault ⇒ `ModelDirError` (B′, ADR-023 §4.3).
+  `MODEL_DIR` que escapa del vault ⇒ `ModelDirError` (B′, ADR-023 §4.3), que la
+  guarda compartida traduce a `VALIDATION_ERROR`.
 * **`config.model_dir`** — destino canónico de modelos resuelto (ADR-023 §4.3)
   en forma relativa corta (decisión del dueño): `.tepochcalli/models` por
   omisión; absoluta solo si cuelga fuera del runtime.
@@ -59,12 +60,13 @@ descripción de la tool (lo que el agente lee):**
 * **`available_roots`** (T8/D67) — directorios de primer nivel del vault que
   son indexables (`paths.vault_dirs`: fuera los de punto). El agente pregunta
   qué hay en vez de adivinar qué carpeta indexar. Con tres raíces el payload
-  sigue bajo el techo de 200 tokens (lo pina el test de presupuesto).
+  sigue bajo el techo de 220 tokens (lo pina el test de presupuesto).
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Literal, TypedDict
 
 from tepochcalli_flow import citation
@@ -105,6 +107,7 @@ def _provider_of(mode: embedder.EmbedderMode, config: Config) -> str | None:
 async def rag_status(
     *,
     config_factory: Callable[[], Config],
+    vault_root: Callable[[], Path],
     index_meta: Callable[[], Awaitable[IndexMeta]],
     config_valid: Callable[[], bool],
     last_refresh_roots: Callable[[], tuple[str, ...]],
@@ -116,18 +119,13 @@ async def rag_status(
 
     Los seams se invocan DENTRO del handler, bajo `@errors.internal_guard`
     (G1): cualquier fallo de arranque/lectura ⇒ `INTERNAL` canónico, nunca
-    texto libre al cliente. Excepción: `ValueError` del seam de config
-    (`MODEL_DIR` B′) ⇒ `VALIDATION_ERROR` (patrón de `search`), no `INTERNAL`.
-    Ver decisiones de contrato en el docstring del
-    módulo; las de `mode`/`last_refresh`/`config.valid` se repiten en la
-    descripción de la tool porque el agente las interpreta.
+    texto libre al cliente. Excepción única: `ModelDirError` del seam de config
+    (`MODEL_DIR` que escapa, B′) ⇒ `VALIDATION_ERROR`, que la guarda compartida
+    traduce antes del `except Exception` genérico. Ver decisiones de contrato en
+    el docstring del módulo; las de `mode`/`last_refresh`/`config.valid` se
+    repiten en la descripción de la tool porque el agente las interpreta.
     """
-    # S1 (B′): `MODEL_DIR` que escapa ⇒ `ModelDirError` (`ValueError`) del
-    # seam — validación de usuario, nunca fallo interno.
-    try:
-        config = config_factory()
-    except ValueError as exc:
-        return errors.validation_error(str(exc))
+    config = config_factory()  # `ModelDirError` (B′) lo traduce la guarda G1
     mode = embedder.mode(config)
     model = None if mode == "none" else citation.model_id(config)
     meta = await index_meta()
@@ -171,7 +169,7 @@ async def rag_status(
         # omisión; absoluta solo si cuelga fuera del runtime.
         "config": {
             "path": CONFIG_RELPATH.as_posix(),
-            "model_dir": display_model_dir(config.models_dir),
+            "model_dir": display_model_dir(config.models_dir, vault_root()),
             "valid": config_valid() and not config_problems,
             "problems": list(config_problems),
             "unknown_env": list(config_unknown),
