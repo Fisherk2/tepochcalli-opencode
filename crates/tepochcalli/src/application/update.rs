@@ -275,7 +275,7 @@ fn staged_scopes(staging: &Path) -> Vec<(&'static str, bool)> {
 
 /// Excepción única P5: las 2 líneas de staging/backup en el `.gitignore` del
 /// vault, solo si faltan (los vaults viejos no acumulan basura en git).
-fn ensure_gitignore(vault: &Path) -> Result<(), WizardError> {
+pub(crate) fn ensure_gitignore(vault: &Path) -> Result<(), WizardError> {
     let path = vault.join(GITIGNORE);
     let body = match std::fs::read_to_string(&path) {
         Ok(body) => body,

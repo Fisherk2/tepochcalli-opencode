@@ -9,7 +9,7 @@
 // `common` es módulo compartido: este target no toca la mayoría de fakes.
 mod common;
 
-use common::{CancellingUi, FakeHttp, FakePayload, FakeProc, TapUi, UiEvent};
+use common::{backup_dirs, CancellingUi, FakeHttp, FakePayload, FakeProc, TapUi, UiEvent};
 use tepochcalli::application::maintenance::run_uninstall_with_cancel;
 use tepochcalli::application::{ensure_vault_dir, rollback_install, InstallSnapshot};
 use tepochcalli::domain::{CancelToken, Stage, WizardError};
@@ -149,6 +149,51 @@ fn update_cancelado_tras_una_escritura_no_publica_nada() {
         !vault.path().join(tepochcalli::STAGING_DIR).exists(),
         "el staging se borra al abortar"
     );
+}
+
+/// P1: el `.gitignore` se asegura ANTES de copiar la `api_key`; un Update
+/// cancelado entre U1 y U3 deja el backup y ya ignorado.
+#[test]
+fn update_cancelado_entre_u1_y_u3_ignora_el_backup_con_api_key() {
+    let payload = tmp();
+    let vault = tmp();
+    std::fs::write(payload.path().join("AGENTS.md"), "nuevo\n").expect("fixture payload");
+    let runtime = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(&runtime).expect("runtime fixture");
+    std::fs::write(
+        runtime.join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"litellm\"\napi_key = \"sk-no-viaja\"\n",
+    )
+    .expect("config con clave");
+    std::fs::write(vault.path().join(".gitignore"), "propio/\n").expect("gitignore propio");
+
+    let proc = FakeProc::scripted([]);
+    let http = FakeHttp::new(Default::default());
+    let err = run_update(
+        &CancelDuringStage {
+            src: payload.path().to_path_buf(),
+        },
+        &CancellingUi::default(),
+        vault.path(),
+        &inert_deps(&proc, &http),
+    )
+    .expect_err("un update cancelado a mitad debe abortar tipado");
+
+    assert!(matches!(err, WizardError::UserAborted), "got: {err:?}");
+    let backups = backup_dirs(vault.path());
+    assert_eq!(backups.len(), 1, "U1 copió el TOML al backup: {backups:?}");
+    assert!(
+        backups[0].join("tepochcalli.toml").is_file(),
+        "el backup existe aunque el Update se cancele"
+    );
+    let ignore = std::fs::read_to_string(vault.path().join(".gitignore")).expect("gitignore");
+    for line in [".tepochcalli-staging*/", ".tepochcalli-backup-*/"] {
+        assert!(
+            ignore.lines().any(|owned| owned.trim() == line),
+            "`{line}` se asegura antes del backup, got:\n{ignore}"
+        );
+    }
+    assert!(ignore.contains("propio/"), "lo del usuario se conserva");
 }
 
 /// R: cancelar antes de mover conserva los scopes (R2–R4 intactos) y no

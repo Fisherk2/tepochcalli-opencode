@@ -36,6 +36,9 @@ pub fn backup_configs(vault: &Path) -> Result<Option<ConfigBackup>, WizardError>
     if saved_config.is_none() && saved_opencode.is_none() {
         return Ok(None);
     }
+    // P1: el ignore va ANTES de copiar la `api_key`; un Update cancelado
+    // entre U1 y U3 no deja el backup expuesto en git.
+    super::update::ensure_gitignore(vault)?;
     let stamp = utc_stamp();
     let dir = staging::allocate_dir(&vault.join(format!("{UPDATE_BACKUP_PREFIX}{stamp}")))?;
     super::failure::ensure_private_dir(&dir).map_err(|_| WizardError::PermissionDenied)?;

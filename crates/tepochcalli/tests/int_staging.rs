@@ -425,10 +425,25 @@ fn update_cancelled_before_publish_leaves_the_vault_intact() {
 
     assert!(matches!(err, WizardError::UserAborted), "got: {err:?}");
     // U1 ya respaldó antes de que U3 viera el token: el vault queda intacto
-    // salvo el backup (los backups nunca se purgan, ADR-024 §4.3).
+    // salvo el backup (ADR-024 §4.3) y las 2 líneas P5 que U1 asegura en el
+    // `.gitignore` ANTES de copiar la `api_key`.
     let mut after = snapshot(vault.path());
     after.retain(|(rel, _)| !rel.starts_with(".tepochcalli-backup-"));
+    let ignore = after
+        .iter()
+        .position(|(rel, _)| rel == ".gitignore")
+        .map(|index| after.remove(index).1)
+        .expect("U1 siembra .gitignore");
+    let mut before = before;
+    before.retain(|(rel, _)| rel != ".gitignore");
     assert_eq!(after, before, "no file was published");
+    let ignore = String::from_utf8(ignore).expect("gitignore utf8");
+    for line in [".tepochcalli-staging*/", ".tepochcalli-backup-*/"] {
+        assert!(
+            ignore.lines().any(|owned| owned.trim() == line),
+            "`{line}` queda antes del backup, got:\n{ignore}"
+        );
+    }
     assert_eq!(backup_dirs(vault.path()).len(), 1, "U1 ya había respaldado");
     no_staging_or_bak(vault.path());
 }

@@ -142,12 +142,22 @@ fn update_cancelado_en_u3_restaura_los_2_configs() {
         matches!(err, tepochcalli::WizardError::UserAborted),
         "got: {err:?}"
     );
-    // El árbol solo gana el backup U1: los 2 configs quedan idénticos.
+    // El árbol gana el backup U1 y las 2 líneas P5 del `.gitignore` (se
+    // aseguran antes de copiar la `api_key`); los 2 configs quedan idénticos.
     let mut after = tree(&vault);
     after.retain(|rel, _| !rel.starts_with(".tepochcalli-backup-"));
+    let ignore = after.remove(".gitignore").expect("U1 siembra .gitignore");
     let mut expected = before;
     expected.retain(|rel, _| !rel.starts_with(".tepochcalli-backup-"));
+    expected.remove(".gitignore");
     assert_eq!(after, expected);
+    let ignore = String::from_utf8(ignore).expect("gitignore utf8");
+    for line in [".tepochcalli-staging*/", ".tepochcalli-backup-*/"] {
+        assert!(
+            ignore.lines().any(|owned| owned.trim() == line),
+            "`{line}` queda antes del backup, got:\n{ignore}"
+        );
+    }
     assert_eq!(backup_dirs(&vault).len(), 1, "U1 ya había respaldado");
     assert!(
         !vault.join(tepochcalli::STAGING_DIR).exists(),
