@@ -118,7 +118,7 @@ pub enum WizardError {
     /// Free HF id is not an embedding model (menu gate, path 3).
     #[error("not an embedding model")]
     ModelInvalid,
-    /// Model dims differ from the existing index (reindex/swap guard).
+    /// Model dims differ from the existing index (reindex guard).
     #[error("model/index dimension mismatch")]
     ModelMismatch,
     /// `embed-check` rejected the model while loading it. The real `error_code`

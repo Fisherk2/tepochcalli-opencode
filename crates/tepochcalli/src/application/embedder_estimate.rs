@@ -29,7 +29,7 @@ const RESIDENT_OVERHEAD: f64 = 1.3;
 pub(super) const BYTES_PER_MB: f64 = 1_000_000.0;
 
 /// Bytes → MB enteros (truncado). Una sola fórmula para todos los paneles:
-/// I2/I3, id libre y swap muestran la MISMA cifra para el mismo RSS medido.
+/// I2/I3 e id libre muestran la MISMA cifra para el mismo RSS medido.
 pub(super) fn measured_mb(bytes: u64) -> u64 {
     (bytes as f64 / BYTES_PER_MB) as u64
 }
@@ -385,7 +385,7 @@ pub(super) struct FreeId {
 }
 
 /// Única implementación de la política del id libre, compartida por I2 y el
-/// swap: plausible → estimación HF → pin SHA-40 → rechazo no-embeddings →
+/// cambio (C1): plausible → estimación HF → pin SHA-40 → rechazo no-embeddings →
 /// panel `gated`/token. El dispositivo llega decidido (V-10: no se vuelve a
 /// preguntar). Un `ModelInvalid` vuelve sin tocar disco; el caller decide si
 /// añade su panel de re-entrada.
@@ -602,7 +602,7 @@ mod tests {
     }
 
     /// HF real devuelve `"auto"`/`"manual"`, no solo `true`: cualquier valor
-    /// distinto de `false` significa repo gated (el swap unificado leía el
+    /// distinto de `false` significa repo gated (el retirado swap leía el
     /// literal `"gated":true` y no ofrecía token en esos ids).
     #[test]
     fn hf_metadata_marks_auto_gated_repos() {

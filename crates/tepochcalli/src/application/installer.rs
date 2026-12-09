@@ -33,13 +33,14 @@ pub use super::resume::{
 /// Canonical resources dir (exact case the flow indexes:
 /// `citation.py: RESOURCES_DIR = "00-resources"`).
 pub const RESOURCES_DIR: &str = "00-resources";
-/// Harness root I1 merges and H7 overwrites (R-offline-3 verification).
+/// Harness root I1 merges and Update U3 replaces by staging + rename
+/// (R-offline-3 verification).
 pub const OPENCODE_DIR: &str = ".opencode";
-/// Template tray I1 merges (never overwritten by H7).
+/// Template tray I1 merges; Update never publishes it.
 pub const TEMPLATES_DIR: &str = "10-templates";
-/// Vault instructions file I1 merges and H7 overwrites.
+/// Vault instructions file I1 merges; Update never overwrites it (ADR-024).
 pub const AGENTS_MD: &str = "AGENTS.md";
-/// Vault gitignore I1 merges and H7 overwrites.
+/// Vault gitignore I1 merges; Update only appends its 2 lines if missing.
 pub const GITIGNORE: &str = ".gitignore";
 /// I1 compensation basis (T14): exactly the files I1 wrote, one vault-
 /// relative path per line. The intent file itself is NOT listed (its path
@@ -134,7 +135,7 @@ pub fn venv_python(venv: &Path) -> PathBuf {
 
 /// `0o600` (usuario-privado) en unix; no-op donde no existen POSIX perms.
 /// Los artefactos que llevan modelo/clave en claro (`tepochcalli.toml`,
-/// sidecar meta y sus stages `.tmp`/`.swap`) no pueden heredar umask abierto
+/// sidecar meta y sus stages `.tmp`) no pueden heredar umask abierto
 /// (`0644` expondría la clave a grupo/otros).
 pub(super) fn set_user_private(path: &Path) -> Result<(), WizardError> {
     #[cfg(unix)]

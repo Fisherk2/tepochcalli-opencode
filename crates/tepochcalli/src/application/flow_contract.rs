@@ -1,13 +1,12 @@
 //! Contrato del CLI del flow compartido (T11/T12): `embed-check` y
-//! `refresh` consumidos por I5, reindex y swap.
+//! `refresh` consumidos por el gate I2/I5 y `reindex`.
 //!
 //! Los tres orquestadores repetían el mismo trunk de spawn y los mismos
 //! parsers casi byte-idénticos (S5); este módulo los define UNA vez: los
 //! literales del contrato (`FLOW_MODULE`, `GATE_SUBCOMMAND`,
 //! `REFRESH_SUBCOMMAND`), los payloads tipados y los parsers. Los callers
-//! componen `spawn_*` + su parser (reindex y swap reutilizan el gate/variante
-//! completa; el swap solo lee `scanned` del refresh) — el trunk y la lógica de
-//! veredicto ya no se copian.
+//! componen `spawn_*` + su parser (`reindex` reutiliza la variante completa
+//! del refresh) — el trunk y la lógica de veredicto ya no se copian.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -120,7 +119,7 @@ pub(super) struct Refreshed {
 
 /// Spawn trunk del gate (T11): `venv python -m tepochcalli_flow embed-check
 /// --model <id> [--revision <sha>]`. La revisión y el token son parámetros
-/// explícitos: reindex no conoce ninguna de las dos, I5/swap pueden.
+/// explícitos: reindex no conoce ninguna de las dos, I2/I5 pueden.
 pub(super) fn spawn_gate(
     proc: &dyn CommandRunner,
     vault: &Path,
@@ -188,8 +187,8 @@ pub(super) fn spawn_probe(
 
 /// Igual que el trunk del gate, pero con la cancelación compartida (T2): el
 /// watcher del runner mata al hijo cuando el usuario cancela; los plazos no
-/// cambian. Lo usan `reindex` y `swap`; I5 ya no lanza Python (el harness
-/// construye el índice bajo demanda).
+/// cambian. Lo usa `reindex`; I5 ya no lanza Python (el harness construye el
+/// índice bajo demanda).
 pub fn spawn_refresh_with_cancel(
     proc: &dyn CommandRunner,
     vault: &Path,
@@ -317,7 +316,7 @@ pub(super) fn parse_refresh(body: &str) -> Result<Refreshed, WizardError> {
             elapsed_ms,
         }),
         _ => {
-            // Un JSON refresh incompleto tampoco puede morir mudo (reindex/swap).
+            // Un JSON refresh incompleto tampoco puede morir mudo (reindex).
             stash_phase_detail("exit 0 (unparseable output)".to_string(), body);
             Err(WizardError::PhaseFailed)
         }

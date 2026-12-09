@@ -90,7 +90,7 @@ impl InstallSnapshot {
 
 /// Lee un fichero vivo para el snapshot: `Ok(None)` SOLO si no existe. Un
 /// fichero ilegible es un error tipado (nunca «ausente»), y `NotFound` es el
-/// único kind que puede significar «no existía». Compartido con el swap.
+/// único kind que puede significar «no existía». Compartido con el rollback del Update.
 pub(super) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, WizardError> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -100,7 +100,7 @@ pub(super) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, WizardError>
 }
 
 /// Restores the snapshotted bytes or removes the file the run created; shared
-/// with the swap rollback (`swap::rollback`).
+/// with the Update rollback (`update_backup`).
 pub(super) fn restore_or_remove(target: &Path, before: Option<&[u8]>) {
     // Un target que es un enlace no se toca: escribir a través de él
     // contaminaría su destino fuera del vault (L2-8). Se deja el enlace y la

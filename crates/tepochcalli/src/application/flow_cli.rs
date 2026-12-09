@@ -1,7 +1,7 @@
 //! Shared flow-CLI subprocess trunk: every stage that talks to
-//! `tepochcalli_flow` (I5 gate, the metadata probe, reindex and swap
-//! refreshes) convenes here (was: five hand-copied interpreter/env/status
-//! blocks — H1: only swap and phase7 carried the interpreter guard). I1 no
+//! `tepochcalli_flow` (I5 gate, the metadata probe and reindex refreshes)
+//! convenes here (was: five hand-copied interpreter/env/status blocks — H1:
+//! only the retired swap and phase7 carried the interpreter guard). I1 no
 //! longer spawns Python at all.
 //!
 //! The caller keeps its parser and its locals; only the spawn trunk is
@@ -15,9 +15,9 @@ use crate::ports::{CommandOutput, CommandRunner};
 
 use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 
-/// Model cache dir, sandboxed under the vault via `HF_HOME` (same dir the
-/// I5 gate, I5 and the swap pass: the download happens once, every pass
-/// reuses it). `pub(super)`: I2 deriva de aquí el path estable del snapshot.
+/// Model cache dir, sandboxed under the vault via `HF_HOME` (shared by the
+/// I2 download, I5 gate and C2 download: fetched once, reused every pass).
+/// `pub(super)`: I2 deriva de aquí el path estable del snapshot.
 pub(super) const MODELS_DIR: &str = "models";
 
 /// Plazos de subprocess (L3-6): el gate mide RSS de un embed (generoso:

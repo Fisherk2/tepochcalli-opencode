@@ -48,8 +48,8 @@ const MODELS_DEFAULT_DIR: &str = ".tepochcalli/models";
 /// Temp file for the atomic rename (same dir ⇒ same filesystem).
 const OPENCODE_TMP: &str = "opencode.json.tmp";
 
-/// RAG health the swap summary publishes; derived from the provider it just
-/// wrote (the install no longer executes the `rag_status` probe).
+/// RAG health of a finished install; derived from the provider it just wrote
+/// (the install no longer executes the `rag_status` probe).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RagHealth {
     /// Embedder configured and index consistent.

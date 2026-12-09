@@ -89,8 +89,7 @@ pub(super) struct GateRequest<'a> {
     pub(super) model_id: &'a str,
     pub(super) revision: Option<&'a str>,
     pub(super) token: Option<&'a str>,
-    /// `true` en I5: un `ok` sin snapshot es `PhaseFailed` y NO se anuncia. El
-    /// swap re-indexa a continuación y no exige el snapshot del gate.
+    /// `true` en I5: un `ok` sin snapshot es `PhaseFailed` y NO se anuncia.
     pub(super) verify: bool,
 }
 
@@ -149,8 +148,8 @@ pub(super) fn run_gate_cancellable(
 }
 
 /// Gate + verificación + panel «Embedding OK»: la misma lectura (dims y RSS
-/// medidos) para I5 (preset e id libre) y para el swap. La verificación va
-/// antes del panel: un `ok` sin snapshot no se anuncia.
+/// medidos) para I2 (preset e id libre) e I5. La verificación va antes del
+/// panel: un `ok` sin snapshot no se anuncia.
 pub(super) fn gate_and_report(
     ui: &dyn Ui,
     proc: &dyn CommandRunner,
