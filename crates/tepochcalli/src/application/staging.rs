@@ -98,6 +98,12 @@ pub(super) fn allocate_dir(base: &Path) -> Result<PathBuf, WizardError> {
 }
 
 /// Clean staging dir in the vault, after discarding stale ones; `-N` covers a concurrent run.
+///
+/// Invariante: UNA corrida por vault (no hay lock de proceso, y el cut no lo
+/// añade). `clear_stale` borra todo `.tepochcalli-staging[-N]` del vault —
+/// incluido el de otra corrida —, así que dos corridas simultáneas sobre el
+/// mismo vault se pisan: el sufijo `-N` solo cubre un `.tepochcalli-staging`
+/// que reaparezca entre `clear_stale` y `allocate_dir`, no la concurrencia.
 pub fn open(vault: &Path) -> Result<PathBuf, WizardError> {
     clear_stale(vault)?;
     allocate_dir(&vault.join(STAGING_DIR))

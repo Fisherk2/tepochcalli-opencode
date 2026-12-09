@@ -192,8 +192,9 @@ impl Drop for DispatchGuard {
     }
 }
 
-/// Única frontera de seguridad del trail y del archivo: toma los secretos
-/// anotados en este instante y redacta la línea con el redactor compartido.
+/// Única frontera de seguridad del trail y del archivo: redacta la línea con
+/// los secretos anotados en este instante. El snapshot lo cachea
+/// `domain::failure` por hebra (generación): sin lock ni clon por línea.
 fn redact_line(text: &str) -> String {
     scrub_now(text)
 }

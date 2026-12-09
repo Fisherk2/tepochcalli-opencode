@@ -5,9 +5,12 @@
 //! so a path-4 key can never leak into a panel, log, or artifact.
 //!
 //! Supera las 500 líneas (tramo 501-700 de `docs/CODE_STYLE.md`): el grueso
-//! son tests de seguridad de la redacción, pinneados a propósito.
+//! son tests de seguridad de la redacción, pinneados a propósito. `scrub_now`
+//! cachea el snapshot por hebra (generación): sin lock ni clon por línea.
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use super::error::{take_phase_detail, WizardError};
@@ -27,15 +30,30 @@ pub(crate) const REDACTED: &str = "[redacted]";
 /// patrones `hf_`/`sk-` los tapa [`scrub_line`] sin anotar nada.
 static NOTED_SECRETS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 
+/// Generación de [`NOTED_SECRETS`]: sube con cada secreto NUEVO, para que las
+/// cachés por hebra sepan cuándo re-tomar el snapshot sin un lock por línea.
+static SECRETS_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Último `(generación, snapshot)` de esta hebra: solo se re-toma el
+    /// snapshot cuando `note_secrets` añade algo.
+    static SECRET_CACHE: RefCell<(u64, Vec<String>)> = const { RefCell::new((0, Vec::new())) };
+}
+
 /// Anota secretos explícitos para el escritor (idempotente, solo añade).
 pub fn note_secrets(secrets: &[&str]) {
     let slot = NOTED_SECRETS.get_or_init(|| Mutex::new(Vec::new()));
+    let mut added = false;
     if let Ok(mut guard) = slot.lock() {
         for secret in secrets {
             if !secret.is_empty() && !guard.iter().any(|known| known == secret) {
                 guard.push(secret.to_string());
+                added = true;
             }
         }
+    }
+    if added {
+        SECRETS_GENERATION.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -52,6 +70,11 @@ pub fn snapshot_secrets() -> Vec<String> {
 /// Replace every non-empty secret in `text` with `[redacted]`.
 #[must_use]
 pub fn redact(text: &str, secrets: &[&str]) -> String {
+    replace_secrets(text, secrets.iter().copied())
+}
+
+/// Cuerpo de [`redact`] sobre cualquier iterador de secretos (mismo orden y reglas).
+fn replace_secrets<'a>(text: &str, secrets: impl Iterator<Item = &'a str>) -> String {
     let mut out = text.to_string();
     for secret in secrets {
         if secret.is_empty() {
@@ -103,11 +126,20 @@ pub fn scrub_line(text: &str, secrets: &[&str]) -> String {
 
 /// Redacta con los secretos anotados en este instante. Única puerta del
 /// fallback de pantalla (sin subscriber) además del trail y el archivo.
+///
+/// El snapshot se cachea por hebra con generación: el `Mutex` y el `clone()`
+/// de [`NOTED_SECRETS`] solo ocurren cuando `note_secrets` añade algo.
 #[must_use]
 pub fn scrub_now(text: &str) -> String {
-    let secrets = snapshot_secrets();
-    let leaked: Vec<&str> = secrets.iter().map(String::as_str).collect();
-    scrub_line(text, &leaked)
+    SECRET_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let generation = SECRETS_GENERATION.load(Ordering::Relaxed);
+        if generation != cache.0 {
+            cache.1 = snapshot_secrets();
+            cache.0 = generation;
+        }
+        scrub_token_patterns(&replace_secrets(text, cache.1.iter().map(String::as_str)))
+    })
 }
 
 /// Tapa cada `hf_` / `sk-` con su cola de token (`[A-Za-z0-9._-]*`).
@@ -286,6 +318,25 @@ mod tests {
     #[test]
     fn redact_leaves_text_without_the_secret_untouched() {
         assert_eq!(redact("nothing to hide", &[SECRET]), "nothing to hide");
+    }
+
+    /// La caché por hebra no congela los secretos: uno anotado DESPUÉS de la
+    /// primera línea se redacta desde la siguiente (la clave path-4 se conoce
+    /// cuando el log ya lleva rato escribiendo).
+    #[test]
+    fn scrub_now_redacts_a_secret_noted_after_the_first_line() {
+        use super::{note_secrets, scrub_now};
+
+        const LATE: &str = "clave-path4-tardia-4f8a";
+        let line = format!("api_key={LATE}");
+        assert_eq!(scrub_now(&line), line, "aún no anotada: no se inventa");
+        note_secrets(&[LATE]);
+        assert_eq!(scrub_now(&line), "api_key=[redacted]");
+        assert_eq!(
+            scrub_now("hf_xet"),
+            "[redacted]",
+            "el pase de patrones sigue"
+        );
     }
 
     #[test]
