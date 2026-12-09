@@ -8,6 +8,10 @@
 //! Sin backup (ADR-022): V-18 no promete restore en ninguna forma. Un SIGINT
 //! en R3 deja el staging pendiente y la siguiente corrida lo termina
 //! («Finish removal», R3–R4) en vez de descartarlo.
+//!
+//! Umbral 501-700 justificado (CODE_STYLE): un solo tema — el remove por
+//! etapas (plan, heurística de staging pendiente, put-back y borrado); los
+//! helpers viven aquí porque comparten la tabla `MANAGED_ENTRIES`.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -18,12 +22,54 @@ use crate::ports::{emit_milestone, emit_progress, run_stage, Progress, ProgressS
 use super::embedder_snapshots::{active_model, list_snapshots, scan_panel, SnapshotEntry};
 use super::flow_cli::MODELS_DIR;
 use super::installer::RUNTIME_DIR;
-use super::maintenance::{map_fs, Removal, UninstallReport};
+use super::maintenance::map_fs;
 use super::model_download::models_base_dir;
 use super::phase8::OPENCODE_JSON;
 #[cfg(unix)]
 use super::removal::{deleting_line, remove_scope_with_progress, RemovalProgress};
 use super::staging;
+
+/// Evidencia determinista del borrado de un scope (T19): entradas reales
+/// desvinculadas y workers simultáneos, sin aseveraciones de tiempo.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Removal {
+    /// Entradas borradas, incluidos directorios y la raíz del scope.
+    pub entries_removed: u64,
+    /// Workers lanzados en la fase con más trabajo (`min(8, entradas)`).
+    pub workers_used: usize,
+}
+
+impl Removal {
+    /// Acumula el borrado de otra fase: suma entradas y conserva el máximo de
+    /// workers (la fase con más trabajo simultáneo).
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.entries_removed += other.entries_removed;
+        self.workers_used = self.workers_used.max(other.workers_used);
+    }
+}
+
+/// What the removal established: whether there was a runtime to remove.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UninstallReport {
+    /// `true` when at least one of the three scopes existed and is now gone;
+    /// `false` is the idempotent no-op (nothing that was there could be lost).
+    pub removed: bool,
+    /// Entradas borradas por el helper (Unix; `0` en no-op y en Windows).
+    pub entries_removed: u64,
+    /// Workers simultáneos usados por el helper (`0` cuando no hubo trabajo).
+    pub workers_used: usize,
+}
+
+impl UninstallReport {
+    /// Reporte con el acumulado del borrado (`removed` decide el no-op).
+    fn from_removal(removed: bool, total: Removal) -> Self {
+        Self {
+            removed,
+            entries_removed: total.entries_removed,
+            workers_used: total.workers_used,
+        }
+    }
+}
 
 /// Un movimiento del remove: qué etapa lo borra, dónde vive en el vault y con
 /// qué nombre entra al staging (R3 usa `models`, no la ruta completa).
@@ -42,9 +88,14 @@ enum EntryRoot {
     Models,
 }
 
-/// Tabla ÚNICA de entradas gestionadas (P6): etapa, nombre en el staging y
-/// raíz en el vault. Plan, detección de remove pendiente y finish derivan de
-/// aquí, así que añadir una entrada no exige tocar tres listas.
+/// Tabla de las cuatro entradas que el Remove mueve (P6): etapa, nombre en el
+/// staging y raíz en el vault. Plan, detección de remove pendiente y finish
+/// derivan de aquí.
+///
+/// `UNINSTALL_SCOPES` (`maintenance.rs`) e `is_managed_root`
+/// (`rollback_verify.rs`) son COPIAS más amplias, no derivables de esta: la UI
+/// nombra 3 scopes (sin `MODEL_DIR`) y el rollback protege además
+/// `00-resources/`, `10-templates/`, `AGENTS.md` y `.gitignore`.
 const MANAGED_ENTRIES: [(Stage, &str, EntryRoot); 4] = [
     (Stage::R2, ".opencode", EntryRoot::Vault),
     (Stage::R2, OPENCODE_JSON, EntryRoot::Vault),
@@ -80,12 +131,22 @@ fn plan_remove_moves(vault: &Path) -> Vec<RemoveMove> {
 }
 
 /// `true` cuando el staging guarda un remove interrumpido: alguna entrada
-/// gestionada vive en el staging y el vault la perdió. Un staging de
-/// install/update cancelado deja el vault intacto y se descarta en silencio.
+/// gestionada vive en el staging, el vault la perdió y al vault le queda
+/// todavía otra entrada gestionada. Un staging de install/update cancelado en
+/// un vault fresco deja el vault sin entradas gestionadas y se descarta en
+/// silencio.
+///
+/// shortcut: un Update a medias sobre un vault que ya perdió `.opencode` pero
+/// conserva `.tepochcalli/` se lee como remove pendiente; el peor caso es
+/// terminar ese remove (el staging se borra igual), nunca tocar notas.
 fn is_pending_remove(vault: &Path, staging: &Path) -> bool {
-    MANAGED_ENTRIES.iter().any(|&(_, name, root)| {
-        staging.join(name).exists() && !root.vault_path(vault, name).exists()
-    })
+    let vault_has_managed = MANAGED_ENTRIES
+        .iter()
+        .any(|&(_, name, root)| root.vault_path(vault, name).exists());
+    vault_has_managed
+        && MANAGED_ENTRIES.iter().any(|&(_, name, root)| {
+            staging.join(name).exists() && !root.vault_path(vault, name).exists()
+        })
 }
 
 /// Stagings con un remove interrumpido, en orden. Vault inexistente ⇒ vacío.
@@ -151,7 +212,6 @@ pub(crate) fn run_remove_stages(
 /// Fallar al renombrar devuelve lo ya movido; si ese put-back falla, el staging
 /// NO se cierra y la corrida siguiente lo termina. Fallar o cancelar al borrar
 /// también deja el staging pendiente (ADR-022).
-#[allow(clippy::too_many_arguments)]
 fn remove_inner(
     ui: &dyn Ui,
     vault: &Path,
@@ -163,107 +223,122 @@ fn remove_inner(
     if cancel.is_cancelled() {
         return Err(WizardError::UserAborted);
     }
-    let mut removed: Vec<(Stage, String)> = Vec::new();
-    let mut total = Removal::default();
-    // Lo pendiente primero: terminar un remove interrumpido (R3–R4) antes de
+    // Lo pendiente primero: un remove interrumpido (R3–R4) se termina antes de
     // mover nada nuevo.
+    let (mut total, mut removed) = finish_pending_all(ui, vault, pending, cancel, progress)?;
+    // R1: lista `MODEL_DIR` (nombre, directorio, peso) con badge `delete`.
+    let entries = list_snapshots(&models_base_dir(vault));
+    ui.panel(
+        Stage::R1.ui_label(),
+        &scan_panel(&entries, active_model(vault).as_ref(), "delete"),
+    );
+    progress.advance();
+    if moves.is_empty() {
+        // Finiquitar un staging pendiente no es «quitar» nada del vault.
+        return Ok(UninstallReport::from_removal(false, total));
+    }
+    let staging = staging::open(vault)?;
+    let moved = move_into_staging(ui, &staging, moves, cancel)?;
+    // Borrado en el mismo orden P6: cada scope borrado cierra su hito.
+    let discarded = discard_moved(vault, &staging, &moved, cancel, progress)
+        .inspect_err(|_| announce_discard_interrupted(ui, &staging))?;
+    total.merge(discarded.0);
+    removed.extend(discarded.1);
+    total.entries_removed += u64::from(close_staging(&staging, progress)?);
+    ui.panel("Remove complete", &finish_body(&removed, &entries));
+    Ok(UninstallReport::from_removal(true, total))
+}
+
+/// Un borrado interrumpido deja lo movido en el staging: la corrida siguiente
+/// lo termina (ADR-022). No hay backup.
+fn announce_discard_interrupted(ui: &dyn Ui, staging: &Path) {
+    ui.panel(
+        "Remove interrupted",
+        &format!(
+            "The managed entries moved so far are in {}; rerun `tepochcalli remove` \
+             to finish. There is no backup.",
+            staging.display()
+        ),
+    );
+}
+
+/// Termina los stagings pendientes (R3–R4), en orden, antes de mover nada
+/// nuevo: cada uno avanza un hito.
+fn finish_pending_all(
+    ui: &dyn Ui,
+    vault: &Path,
+    pending: &[PathBuf],
+    cancel: &CancelToken,
+    progress: &Progress,
+) -> Result<(Removal, Vec<(Stage, String)>), WizardError> {
+    let mut total = Removal::default();
+    let mut removed = Vec::new();
     for staging in pending {
         if cancel.is_cancelled() {
             return Err(WizardError::UserAborted);
         }
         let (removal, labels) = finish_pending(ui, vault, staging, cancel)?;
-        total.entries_removed += removal.entries_removed;
-        total.workers_used = total.workers_used.max(removal.workers_used);
+        total.merge(removal);
         removed.extend(labels);
         progress.advance();
     }
-    // R1: lista `MODEL_DIR` (nombre, directorio, peso) con badge `delete`.
-    let models_base = models_base_dir(vault);
-    let entries = list_snapshots(&models_base);
-    let active = active_model(vault);
-    ui.panel(
-        Stage::R1.ui_label(),
-        &scan_panel(&entries, active.as_ref(), "delete"),
-    );
-    progress.advance();
-    if moves.is_empty() {
-        // Nada gestionado en el vault: finiquitar un staging pendiente no es
-        // «quitar» nada del vault (el mensaje del CLI habla del vault).
-        return Ok(UninstallReport {
-            removed: false,
-            entries_removed: total.entries_removed,
-            workers_used: total.workers_used,
-        });
-    }
-    let staging = staging::open(vault)?;
+    Ok((total, removed))
+}
+
+/// Renombra cada entrada al staging en orden P6. Si un rename falla, devuelve
+/// lo ya movido y propaga el error tipado.
+fn move_into_staging<'m>(
+    ui: &dyn Ui,
+    staging: &Path,
+    moves: &'m [RemoveMove],
+    cancel: &CancelToken,
+) -> Result<Vec<&'m RemoveMove>, WizardError> {
     let mut moved: Vec<&RemoveMove> = Vec::new();
     for step in moves {
         if cancel.is_cancelled() {
             // ADR-022: el staging queda para la corrida siguiente.
             return Err(WizardError::UserAborted);
         }
-        let staged = staging.join(step.staged_name);
-        if let Err(err) = staging::rename_into(&step.vault_path, &staged) {
-            // Se intenta devolver TODO lo movido; `close` solo si no falló nada.
-            let mut restored = true;
-            for done in moved.iter().rev() {
-                if std::fs::rename(staging.join(done.staged_name), &done.vault_path).is_err() {
-                    restored = false;
-                }
-            }
-            if restored {
-                let _ = staging::close(&staging);
-                ui.panel(
-                    "Remove interrupted",
-                    &format!(
-                        "Could not move `{}` into the staging directory. The entries already \
-                         moved were put back; the vault is unchanged.",
-                        step.vault_path.display()
-                    ),
-                );
-            } else {
-                // Cerrar el staging aquí borraría lo que el put-back no devolvió.
-                ui.panel(
-                    "Remove interrupted",
-                    &format!(
-                        "Could not move `{}` into the staging directory, and some entries \
-                         could not be put back. They remain in {}; rerun `tepochcalli remove` \
-                         to finish. There is no backup.",
-                        step.vault_path.display(),
-                        staging.display()
-                    ),
-                );
-            }
+        if let Err(err) = staging::rename_into(&step.vault_path, &staging.join(step.staged_name)) {
+            put_back(ui, staging, &moved, step);
             return Err(err);
         }
         moved.push(step);
     }
-    // El borrado sigue el mismo orden P6: cada scope borrado cierra su hito.
-    match discard_moved(vault, &staging, &moved, cancel, progress) {
-        Ok((removal, labels)) => {
-            removed.extend(labels);
-            total.entries_removed += removal.entries_removed;
-            total.workers_used = total.workers_used.max(removal.workers_used);
-        }
-        Err(err) => {
-            ui.panel(
-                "Remove interrupted",
-                &format!(
-                    "The managed entries moved so far are in {}; rerun `tepochcalli remove` \
-                     to finish. There is no backup.",
-                    staging.display()
-                ),
-            );
-            return Err(err);
+    Ok(moved)
+}
+
+/// Devuelve al vault TODO lo movido (orden inverso). Si todo vuelve se cierra
+/// el staging; si algo no vuelve, se deja — cerrarlo borraría lo staged.
+fn put_back(ui: &dyn Ui, staging: &Path, moved: &[&RemoveMove], failed: &RemoveMove) {
+    let mut restored = true;
+    for done in moved.iter().rev() {
+        if std::fs::rename(staging.join(done.staged_name), &done.vault_path).is_err() {
+            restored = false;
         }
     }
-    total.entries_removed += u64::from(close_staging(&staging, progress)?);
-    ui.panel("Remove complete", &finish_body(&removed, &entries));
-    Ok(UninstallReport {
-        removed: true,
-        entries_removed: total.entries_removed,
-        workers_used: total.workers_used,
-    })
+    if restored {
+        let _ = staging::close(staging);
+        ui.panel(
+            "Remove interrupted",
+            &format!(
+                "Could not move `{}` into the staging directory. The entries already \
+                 moved were put back; the vault is unchanged.",
+                failed.vault_path.display()
+            ),
+        );
+    } else {
+        ui.panel(
+            "Remove interrupted",
+            &format!(
+                "Could not move `{}` into the staging directory, and some entries \
+                 could not be put back. They remain in {}; rerun `tepochcalli remove` \
+                 to finish. There is no backup.",
+                failed.vault_path.display(),
+                staging.display()
+            ),
+        );
+    }
 }
 
 /// Completa un staging pendiente (orden P6 fijo): borra lo que quede, cuenta
@@ -344,8 +419,7 @@ fn delete_staged_entries(
         if let Some(progress) = progress {
             progress.advance();
         }
-        total.entries_removed += removal.entries_removed;
-        total.workers_used = total.workers_used.max(removal.workers_used);
+        total.merge(removal);
         removed.push((stage, label));
     }
     Ok((total, removed))

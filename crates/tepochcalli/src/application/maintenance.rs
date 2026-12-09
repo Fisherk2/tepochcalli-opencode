@@ -26,6 +26,8 @@ use super::text::{
     config_value, json_string, json_u32, or_fallback, provider_is_none, provider_of,
 };
 
+pub use super::remove_stages::UninstallReport;
+
 /// What the confirmed rebuild established: the counts plus the embedder the
 /// fresh sidecar now describes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,28 +51,6 @@ pub struct ReindexReport {
 /// `.tepochcalli/` (runtime) is one of the three H8 scopes; the two others
 /// are the harness root and its registration file.
 pub const UNINSTALL_SCOPES: [&str; 3] = [".opencode", RUNTIME_DIR, OPENCODE_JSON];
-
-/// Evidencia determinista del borrado de un scope (T19): entradas reales
-/// desvinculadas y workers simultáneos, sin aseveraciones de tiempo.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Removal {
-    /// Entradas borradas, incluidos directorios y la raíz del scope.
-    pub entries_removed: u64,
-    /// Workers lanzados en la fase con más trabajo (`min(8, entradas)`).
-    pub workers_used: usize,
-}
-
-/// What the removal established: whether there was a runtime to remove.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UninstallReport {
-    /// `true` when at least one of the three scopes existed and is now gone;
-    /// `false` is the idempotent no-op (nothing that was there could be lost).
-    pub removed: bool,
-    /// Entradas borradas por el helper (Unix; `0` en no-op y en Windows).
-    pub entries_removed: u64,
-    /// Workers simultáneos usados por el helper (`0` cuando no hubo trabajo).
-    pub workers_used: usize,
-}
 
 /// Confirmed rebuild: mismatch check → gate (only when the dims are unknown)
 /// → live `refresh` → atomic sidecar rewrite. Any failure leaves the old

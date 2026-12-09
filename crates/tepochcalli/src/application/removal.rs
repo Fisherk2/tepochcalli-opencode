@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use crate::domain::{CancelToken, WizardError};
 
-use super::maintenance::{map_fs, Removal};
+use super::maintenance::map_fs;
+use super::remove_stages::Removal;
 
 /// Techo de workers por fase (decisión T19; sin dependencias).
 const WORKERS: usize = 8;
@@ -89,7 +90,7 @@ pub fn remove_scope_with_progress(
     };
     let mut total = Removal::default();
     for batch in files.chunks(BATCH) {
-        total = accumulate(total, run_batch(batch, Op::File, cancel)?);
+        total.merge(run_batch(batch, Op::File, cancel)?);
         reporter.report(total.entries_removed, total_entries);
     }
     let mut start = 0;
@@ -106,7 +107,7 @@ pub fn remove_scope_with_progress(
             .map(|(_, path)| path.clone())
             .collect();
         for batch in level.chunks(BATCH) {
-            total = accumulate(total, run_batch(batch, Op::Dir, cancel)?);
+            total.merge(run_batch(batch, Op::Dir, cancel)?);
             reporter.report(total.entries_removed, total_entries);
         }
         start = end;
@@ -277,13 +278,6 @@ fn run_batch(paths: &[PathBuf], op: Op, cancel: &CancelToken) -> Result<Removal,
 fn record(error: &Mutex<Option<WizardError>>, failed: &AtomicBool, err: WizardError) {
     *error.lock().unwrap_or_else(PoisonError::into_inner) = Some(err);
     failed.store(true, Ordering::Relaxed);
-}
-
-fn accumulate(total: Removal, batch: Removal) -> Removal {
-    Removal {
-        entries_removed: total.entries_removed + batch.entries_removed,
-        workers_used: total.workers_used.max(batch.workers_used),
-    }
 }
 
 #[cfg(test)]
