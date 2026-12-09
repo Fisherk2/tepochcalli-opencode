@@ -234,22 +234,16 @@ pub(crate) fn run_i3(
     let skip_i3 = flags.resume && resume_skip(stderr, path, Stage::I3, "");
     let mut carried: Option<Phase6Report> = None;
     if !skip_i3 {
-        let selected = match plan {
-            Some(selected) => selected,
-            // I2 saltada (resume con snapshot) y buzón vacío: el plan sale
-            // del preámbulo re-preguntado; sin él no hay config que escribir.
-            None => match take_install_plan() {
-                Some(selected) => selected,
-                None => {
-                    return Err(stage_failed(
-                        ui,
-                        path,
-                        Stage::I3,
-                        flags,
-                        WizardError::UserAborted,
-                    ));
-                }
-            },
+        // I2 saltada (resume con snapshot) y buzón vacío: el plan sale del
+        // preámbulo re-preguntado; sin él no hay config que escribir.
+        let Some(selected) = plan.or_else(take_install_plan) else {
+            return Err(stage_failed(
+                ui,
+                path,
+                Stage::I3,
+                flags,
+                WizardError::UserAborted,
+            ));
         };
         // Con `--skip-model` la rama del embedder se omite: config `none`.
         let selected = if flags.skip_model {

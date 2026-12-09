@@ -24,9 +24,7 @@ use super::commands::{
 };
 use super::flags::{parse_flags, tty_ok, FlagSpec};
 use super::install::{run_install, validate_payload_flags};
-use super::report::{
-    report_cancel, report_failure, report_maintenance_failure, report_usage_failure,
-};
+use super::report::{report_cancel, report_maintenance_failure, report_usage_failure};
 use tepochcalli::adapters::ui_wizard::{graph, progress_screen, summary_screen};
 
 const HOME_SPEC: FlagSpec = FlagSpec {
@@ -190,9 +188,9 @@ pub(crate) fn run_home_cmd(
                         match ask_device(&*ui, &view) {
                             Ok(Some(device)) => {
                                 if let Err(err) = set_embedder_device(path, &device) {
-                                    return report_failure(
+                                    return report_maintenance_failure(
                                         &*ui,
-                                        None,
+                                        "config embedder",
                                         "config embedder: could not change the device",
                                         err,
                                         Some(path),

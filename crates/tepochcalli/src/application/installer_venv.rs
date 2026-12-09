@@ -4,6 +4,11 @@
 //! Unix (invariante de Codice, ADR-011); `models/`, `db/` y
 //! `tepochcalli.toml` nunca se tocan aquí (el deshacer total es T14).
 //! Re-exportado por `installer.rs` para conservar sus caminos públicos.
+//!
+//! shortcut: TODA falla de `std::fs` en este módulo se mapea a
+//! `WizardError::PermissionDenied` (convención T7); un `ENOSPC`/`ENOENT`
+//! llega al panel como permiso. Sube a diagnósticos por `ErrorKind` cuando
+//! T7/T15 los pida — hasta entonces la deuda está declarada aquí una vez.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

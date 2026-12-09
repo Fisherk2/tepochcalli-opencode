@@ -70,6 +70,15 @@ pub fn effective_directive(
         .unwrap_or_else(|| default_level_name(version).to_string())
 }
 
+/// Filtro del subscriber: una directiva mal escrita cae al default CON scope,
+/// nunca a un `warn` de todas las crates (que abriría `ureq`/`tokio` en el
+/// log). `EnvFilter` conserva la directiva tal cual, así que el fallback es
+/// observable con `.to_string()` antes del `try_init`.
+fn env_filter(directive: &str) -> EnvFilter {
+    EnvFilter::try_new(directive)
+        .unwrap_or_else(|_| EnvFilter::new(default_level_name(env!("CARGO_PKG_VERSION"))))
+}
+
 /// Hora del día UTC desde segundos Unix y milisegundos (pura, testeable).
 #[must_use]
 pub fn utc_hms_millis(unix_secs: u64, subsec_millis: u32) -> (u64, u64, u64, u32) {
@@ -387,7 +396,7 @@ pub fn init_logging_in(base: &std::path::Path) -> Option<LoggingGuard> {
         std::env::var("RUST_LOG").ok().as_deref(),
         env!("CARGO_PKG_VERSION"),
     );
-    let filter = EnvFilter::try_new(&directive).unwrap_or_else(|_| EnvFilter::new("warn"));
+    let filter = env_filter(&directive);
     let file_layer = fmt::layer()
         .with_writer(ScrubMakeWriter::new(file_writer))
         .with_ansi(false)
@@ -538,6 +547,25 @@ mod tests {
             effective_directive(Some(" warn "), None, "0.1.0-beta.1"),
             "warn",
             "se recorta"
+        );
+    }
+
+    /// Una directiva inválida (p. ej. un nivel inexistente) no puede abrir
+    /// `warn` de todas las crates: el fallback es el default CON scope, el
+    /// mismo que sin variables.
+    #[test]
+    fn una_directiva_invalida_cae_al_default_con_scope() {
+        let invalid = "tepochcalli=no-es-un-nivel";
+        assert!(
+            EnvFilter::try_new(invalid).is_err(),
+            "la directiva del test debe ser inválida"
+        );
+        let default = EnvFilter::new(default_level_name(env!("CARGO_PKG_VERSION")));
+        assert_eq!(env_filter(invalid).to_string(), default.to_string());
+        assert_ne!(
+            default.to_string(),
+            EnvFilter::new("warn").to_string(),
+            "el fallback conserva el scope `tepochcalli=…`"
         );
     }
 

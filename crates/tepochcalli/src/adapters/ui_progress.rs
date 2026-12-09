@@ -28,7 +28,7 @@ const TICK_INTERVAL: Duration = Duration::from_millis(100);
 /// Cabecera de la pantalla de hitos, igual en TTY y en texto plano.
 #[must_use]
 pub fn stage_header(spec: &ProgressSpec) -> String {
-    format!("== {} ==", spec.title)
+    crate::adapters::ui_screen::frame(&spec.title)
 }
 
 /// Línea de estado compartida: hitos reales, cronómetro y ETA declarada.
@@ -61,6 +61,7 @@ fn format_clock(value: Duration) -> String {
 fn has_tty() -> bool {
     // Exigimos ambas: indicatif dibuja en stderr, pero los prompts comparten
     // el TTY con stdout; si uno está redirigido, la sesión no es interactiva.
+    // `NO_COLOR` no entra aquí: desactiva color, no la barra de progreso.
     std::io::stdout().is_terminal() && std::io::stderr().is_terminal()
 }
 

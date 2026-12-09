@@ -55,6 +55,9 @@ pub(crate) fn report_maintenance_failure(
 ) -> u8 {
     let inputs = ReportInputs::capture(vault);
     let title = format!("{command} failed");
+    // Deliberadamente NO usa `failure_body`: ése añade `retry: tepochcalli
+    // install --resume`, y `e2e_failure_panel` fija que un fallo de
+    // mantenimiento no ofrece el reintento de install (la acción es otra).
     let mut body = format!("cause: {context}: {err}\n");
     append_phase_detail(&mut body);
     if let Some(code) = err.e_star() {

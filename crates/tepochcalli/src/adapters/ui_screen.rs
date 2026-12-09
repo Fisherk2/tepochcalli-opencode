@@ -109,6 +109,25 @@ pub fn hardware_lines(facts: &HostFacts) -> Vec<String> {
     ]
 }
 
+/// Las mismas líneas de [`hardware_lines`], una por renglón: V-07/V-08/V-14
+/// comparten este bloque byte a byte (verificado en `int_ui_wizard`).
+#[must_use]
+pub fn hardware_block(facts: &HostFacts) -> String {
+    let mut block = String::new();
+    for line in hardware_lines(facts) {
+        block.push_str(&line);
+        block.push('\n');
+    }
+    block
+}
+
+/// Marco `== {title} ==` de los paneles y de la cabecera de progreso: una
+/// sola composición para que ambas capas no deriven.
+#[must_use]
+pub fn frame(title: &str) -> String {
+    format!("== {title} ==")
+}
+
 /// V-01…V-04: el menú con el bloque común completo y las razones de filas
 /// bloqueadas en el cuerpo; el `Select` de `dialoguer` pinta las filas activas.
 #[must_use]
@@ -186,6 +205,8 @@ impl Screen {
 }
 
 /// `true` en TTY con color: una transición V-* borra la pantalla anterior.
+/// Exige stdout Y stderr porque los prompts de `dialoguer` escriben en stdout
+/// y el `clear` en stderr: si uno está redirigido, la sesión no es interactiva.
 fn clears_on_screen() -> bool {
     std::io::stdout().is_terminal()
         && std::io::stderr().is_terminal()

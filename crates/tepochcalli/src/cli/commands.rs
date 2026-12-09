@@ -21,9 +21,7 @@ use tepochcalli::ports::{HttpClient, PayloadSource, Ui};
 use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
 use super::flags::{parse_flags, tty_ok, FlagSpec};
 use super::install::{validate_model_flags, validate_payload_flags};
-use super::report::{
-    report_cancel, report_failure, report_maintenance_failure, report_usage_failure,
-};
+use super::report::{report_cancel, report_maintenance_failure, report_usage_failure};
 
 const SWAP_SPEC: FlagSpec = FlagSpec {
     prefix: "config embedder",
@@ -219,7 +217,13 @@ pub(crate) fn run_config_embedder(
             0
         }
         Err(WizardError::UserAborted) => report_cancel(&*ui, "config embedder"),
-        Err(err) => report_failure(&*ui, None, "config embedder failed", err, Some(path)),
+        Err(err) => report_maintenance_failure(
+            &*ui,
+            "config embedder",
+            "config embedder failed",
+            err,
+            Some(path),
+        ),
     }
 }
 

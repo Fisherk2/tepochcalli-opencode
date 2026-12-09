@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use crate::adapters::ui_screen::{hardware_lines, Decoration, Screen, KEYS_MENU, KEYS_OPERATION};
+use crate::adapters::ui_screen::{hardware_block, Decoration, Screen, KEYS_MENU, KEYS_OPERATION};
 use crate::adapters::SysHostProbe;
 use crate::adapters::UreqHttpClient;
 use crate::application::embedder_menu::{
@@ -147,21 +147,14 @@ pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen 
         )
     } else {
         (
-            &[
-                ".tepochcalli/tepochcalli.toml",
-                ".tepochcalli/models/",
-                ".tepochcalli/db/",
-            ][..],
+            MenuAction::ChangeEmbedder.summary_scopes().1,
             "The following files/directories will be touched:",
             "🟣 Change Embedder 🟣",
         )
     };
     let mut body = files_block(scopes, &format!("📂 -> {heading}"));
     body.push_str("\n💻 Hardware available:\n");
-    for line in hardware_lines(facts) {
-        body.push_str(&line);
-        body.push('\n');
-    }
+    body.push_str(&hardware_block(facts));
     body.push_str("\nHow do you want to run the embedder model?\n");
     base(view, title, None, KEYS_MENU, Decoration::Angles, body)
 }
@@ -207,10 +200,7 @@ pub fn api_screen(view: &HomeView) -> Screen {
 #[must_use]
 pub fn change_embedder_screen(view: &HomeView, facts: &HostFacts) -> Screen {
     let mut body = format!("Your embedder model: {}\n\n", embedder_label(view.embedder));
-    for line in hardware_lines(facts) {
-        body.push_str(&line);
-        body.push('\n');
-    }
+    body.push_str(&hardware_block(facts));
     body.push_str("\nWhat do you want to configure?\n");
     base(
         view,
@@ -229,10 +219,7 @@ pub fn execution_screen(view: &HomeView, facts: &HostFacts) -> Screen {
         "Your embedder model is configured as {}\n\n",
         embedder_label(view.embedder)
     );
-    for line in hardware_lines(facts) {
-        body.push_str(&line);
-        body.push('\n');
-    }
+    body.push_str(&hardware_block(facts));
     body.push_str("\nHow do you want to run it?\n");
     base(
         view,

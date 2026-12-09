@@ -335,11 +335,14 @@ fn render_panel(title: &str, body: &str) {
     // Cada transición V-* entra limpia: `clear` sobre la misma terminal,
     // nunca alternate-screen (decisión del dueño 2026-12-03).
     ui_screen::clear_screen();
+    // Solo stderr: el panel vive en stderr; stdout puede estar en un pipe sin
+    // que el color de este mensaje deje de ser útil en la terminal.
     let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let frame = ui_screen::frame(title);
     if color {
-        eprintln!("\x1b[1;31m== {title} ==\x1b[0m\n{body}");
+        eprintln!("\x1b[1;31m{frame}\x1b[0m\n{body}");
     } else {
-        eprintln!("== {title} ==\n{body}");
+        eprintln!("{frame}\n{body}");
     }
 }
 

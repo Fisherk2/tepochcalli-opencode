@@ -32,6 +32,34 @@ fn facts() -> HostFacts {
 }
 
 #[test]
+fn v07_v08_v14_share_the_hardware_block_byte_for_byte() {
+    let facts = facts();
+    let block = tepochcalli::adapters::ui_screen::hardware_block(&facts);
+    assert_eq!(
+        block,
+        format!(
+            "- RAM: 16.0 GiB (measured)\n- VRAM: no GPU detected\n- CPU: {} (host architecture)\n",
+            std::env::consts::ARCH
+        ),
+        "el texto del bloque de hardware es el de la instantánea del dueño"
+    );
+    let installed = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
+    for screen in [
+        mode_screen(&installed, &facts, false),
+        mode_screen(&installed, &facts, true),
+        change_embedder_screen(&installed, &facts),
+        execution_screen(&installed, &facts),
+    ] {
+        let body = screen.render();
+        assert!(
+            body.contains(&block),
+            "{} debe llevar el bloque idéntico:\n{body}",
+            screen.title
+        );
+    }
+}
+
+#[test]
 fn all_v_screens_carry_the_common_block() {
     let installed = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
     let none = view(None, EmbedderPresence::None);

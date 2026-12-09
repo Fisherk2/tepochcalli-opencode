@@ -80,15 +80,13 @@ fn run(args: &[String], stdout: &mut dyn std::io::Write, stderr: &mut dyn std::i
 
 fn main() -> ExitCode {
     // S7: log por niveles desde el arranque (archivo + trail). El guard se
-    // suelta ANTES del exit: `std::process::exit` no ejecuta destructores, y
-    // sin este drop el `WorkerGuard` no vuelca su buffer en salidas ≠ 0
-    // (flush documentado en `adapters::logging::LoggingGuard`).
+    // suelta explícitamente antes de devolver el código: el `WorkerGuard`
+    // vuelca su buffer también en salidas ≠ 0 (flush documentado en
+    // `adapters::logging::LoggingGuard`). Devolver `ExitCode` —sin
+    // `process::exit`— deja UNA sola ruta de salida y ejecuta destructores.
     let logging = tepochcalli::adapters::logging::init_logging();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = run(&args, &mut std::io::stdout(), &mut std::io::stderr());
     drop(logging);
-    if code != 0 {
-        std::process::exit(code.into());
-    }
-    ExitCode::SUCCESS
+    ExitCode::from(code)
 }
