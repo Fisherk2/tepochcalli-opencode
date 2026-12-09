@@ -13,7 +13,7 @@ use super::phase::Stage;
 pub const RETRY_COMMAND: &str = "tepochcalli install --resume";
 
 /// Placeholder standing in for a redacted secret (never the secret itself).
-const REDACTED: &str = "[redacted]";
+pub const REDACTED: &str = "[redacted]";
 
 /// Replace every non-empty secret in `text` with `[redacted]`.
 #[must_use]
@@ -48,6 +48,47 @@ fn redact_hf_tokens(text: &str) -> String {
         }
         out.push_str(REDACTED);
         rest = &rest[len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Redactor COMPARTIDO de los escritores (disco y pantalla): [`redact`] y
+/// después el pase agresivo de patrones, que tapa TODA ocurrencia de `hf_`
+/// y `sk-` con su cola de token — el gate S7
+/// (`grep -E 'hf_[A-Za-z]|sk-'` sobre el log = 0) no admite ni una
+/// ocurrencia, y un `hf_xet` diagnóstico o un `disk-space` en el stderr del
+/// hijo romperían ese gate aunque no sean secretos. Los paneles conservan
+/// [`redact`] solo: sus diagnósticos cortos son intencionales. Llamar aquí
+/// ANTES de tocar disco o pantalla es lo que hace que el `MakeWriter` del
+/// trail y el `append` de `write_failure_log` redacten con la MISMA lógica.
+#[must_use]
+pub fn scrub_line(text: &str, secrets: &[&str]) -> String {
+    scrub_token_patterns(&redact(text, secrets))
+}
+
+/// Tapa cada `hf_` / `sk-` con su cola de token (`[A-Za-z0-9._-]*`).
+/// Sin cola (prefijo suelto) se tapa el prefijo igual: el gate no admite
+/// ni una ocurrencia.
+fn scrub_token_patterns(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let next = match (rest.find("hf_"), rest.find("sk-")) {
+            (Some(h), Some(s)) => Some(if s < h { s } else { h }),
+            (Some(h), None) => Some(h),
+            (None, Some(s)) => Some(s),
+            (None, None) => None,
+        };
+        let Some(at) = next else { break };
+        out.push_str(&rest[..at]);
+        let tail = &rest[at + 3..];
+        let len = tail
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            .count();
+        out.push_str(REDACTED);
+        rest = &tail[len..];
     }
     out.push_str(rest);
     out

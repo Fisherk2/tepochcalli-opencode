@@ -86,9 +86,11 @@ pub(crate) fn report(
     log_path: &Path,
     code: u8,
 ) -> u8 {
-    // Una sola pasada de redacción: el cuerpo redactado alimenta el log (con
-    // el título delante) y el panel. `redact` es idempotente y el título es
-    // texto fijo sin secretos, así los bytes del log no cambian.
+    // Una sola pasada de redacción explícita: el cuerpo redactado alimenta
+    // el log (con el título delante) y el panel. `redact` es idempotente y
+    // el título es texto fijo sin secretos, así los bytes no cambian. El log
+    // pasa además — solo él — por el gate S7 del writer (`scrub_line` dentro
+    // de `write_failure_log`), que tapa patrones cortos que el panel conserva.
     let body = redact(&body, secrets);
     write_failure_log(log_path, &format!("{title}\n{body}"));
     ui.panel(title, &body);

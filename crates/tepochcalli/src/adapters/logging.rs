@@ -1,9 +1,9 @@
 //! Log por niveles con archivo y trail en pantalla (S7, D-018).
 //!
-//! Umbral 701-1000 con advertencia (CODE_STYLE): mide 720; un solo seam cohesivo (scrub +
-//! timer + formato + init) con sus tests Tier-1 del gate de secretos;
-//! partirlo separaría al redactor de los tests que fijan su contrato.
-//! shortcut: refactorizar a <500 ASAP cuando se añada el próximo comportamiento.
+//! Seam cohesivo (timer + formato + init) con sus tests Tier-1 del gate de
+//! secretos; el redactor en sí vive en `domain::failure::scrub_line` (puro,
+//! compartido con el `append` de `write_failure_log`) y se re-exporta aquí
+//! para que los escritores y sus tests no cambien de nombre.
 //!
 //! Dos capas sobre el mismo filtro: el archivo `run-<pid>.log` en el
 //! `state_dir()` (ADR-017) y el trail `[HH:MM:SS.mmm LEVEL etapa]` que se
@@ -13,12 +13,14 @@
 //! redactan con el MISMO escritor: [`scrub_line`].
 //!
 //! Dónde se hace el scrub (para `security-auditor`): aquí, en el
-//! `MakeWriter` de cada capa — antes de tocar disco o pantalla. Es más
-//! estricto que [`crate::domain::failure::redact`]: además de los secretos
-//! explícitos tapa TODA ocurrencia de `hf_` y `sk-` (el gate de la tajada
-//! exige `grep -E 'hf_[A-Za-z]|sk-' <log>` = 0, y un `hf_xet` diagnóstico o
-//! un `flask-3.1` en el stderr del hijo romperían ese gate). Los paneles
-//! conservan su redactor propio y sus diagnósticos cortos.
+//! `MakeWriter` de cada capa — antes de tocar disco o pantalla — llamando al
+//! redactor único [`scrub_line`] (re-exportado desde `domain::failure`, el
+//! MISMO que usa el `append` de `application::failure::write_failure_log`).
+//! Es más estricto que [`crate::domain::failure::redact`]: además de los
+//! secretos explícitos tapa TODA ocurrencia de `hf_` y `sk-` (el gate de la
+//! tajada exige `grep -E 'hf_[A-Za-z]|sk-' <log>` = 0, y un `hf_xet`
+//! diagnóstico o un `flask-3.1` en el stderr del hijo romperían ese gate).
+//! Los paneles conservan su redactor propio y sus diagnósticos cortos.
 //!
 //! Timer UTC propio: `SystemTime` → hora del día, sin `LocalTime` (evita el
 //! `unsound_local_offset` del crate `time`) y sin dependencias de fecha.
@@ -37,47 +39,7 @@ use tracing_subscriber::fmt::FmtContext;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{fmt, prelude::*};
 
-/// Placeholder del redactor (el mismo de los paneles).
-const REDACTED: &str = "[redacted]";
-
-/// Redacción del escritor: secretos explícitos + patrones de token.
-///
-/// Primero [`crate::domain::failure::redact`] (cubre la clave path-4 y los
-/// `hf_` largos del gate) y después el pase agresivo de patrones, que tapa
-/// TODA ocurrencia de `hf_` y `sk-` con su cola de token: el archivo debe
-/// pasar `grep -E 'hf_[A-Za-z]|sk-'` = 0 aunque el stderr del hijo traiga
-/// diagnósticos (`hf_xet`) o nombres de paquete (`flask-3.1`).
-#[must_use]
-pub fn scrub_line(text: &str, secrets: &[&str]) -> String {
-    scrub_token_patterns(&crate::domain::failure::redact(text, secrets))
-}
-
-/// Tapa cada `hf_` / `sk-` con su cola de token (`[A-Za-z0-9._-]*`).
-/// Sin cola (prefijo suelto) se tapa el prefijo igual: el gate no admite
-/// ni una ocurrencia.
-fn scrub_token_patterns(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    loop {
-        let next = match (rest.find("hf_"), rest.find("sk-")) {
-            (Some(h), Some(s)) => Some(if s < h { s } else { h }),
-            (Some(h), None) => Some(h),
-            (None, Some(s)) => Some(s),
-            (None, None) => None,
-        };
-        let Some(at) = next else { break };
-        out.push_str(&rest[..at]);
-        let tail = &rest[at + 3..];
-        let len = tail
-            .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-            .count();
-        out.push_str(REDACTED);
-        rest = &tail[len..];
-    }
-    out.push_str(rest);
-    out
-}
+pub use crate::domain::failure::{scrub_line, REDACTED};
 
 /// Nivel por defecto según la versión, con scope de crate (`tepochcalli=…`):
 /// `*beta*` ⇒ `debug`, estable ⇒ `warn`. Sin scope, el `debug` beta

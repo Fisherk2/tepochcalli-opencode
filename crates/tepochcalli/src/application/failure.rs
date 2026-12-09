@@ -108,6 +108,14 @@ pub fn now_secs() -> u64 {
 }
 
 /// Best-effort append of one failure entry; never fails the install further.
+///
+/// Única costura de append a disco de los hitos y los informes: el contenido
+/// pasa por el MISMO redactor que el escritor del trail
+/// ([`crate::domain::failure::scrub_line`]) ANTES del `writeln`, porque el
+/// gate S7 exige cero `hf_`/`sk-` en el archivo y `log_milestone` mete rutas
+/// de vault en crudo (`preamble: target <ruta>`). Los secretos explícitos
+/// llegan aquí ya redactados: `report` los tapa con `domain::failure::redact`
+/// antes de llamar.
 pub fn write_failure_log(path: &Path, entry: &str) {
     if let Some(parent) = path.parent() {
         let _ = ensure_private_dir(parent);
@@ -118,7 +126,8 @@ pub fn write_failure_log(path: &Path, entry: &str) {
         .open(path)
     {
         use std::io::Write as _;
-        let _ = writeln!(file, "{entry}");
+        let clean = crate::domain::failure::scrub_line(entry, &[]);
+        let _ = writeln!(file, "{clean}");
     }
 }
 
@@ -255,6 +264,28 @@ mod tests {
         }
         // Sin log abierto, escribir un hito es un no-op.
         log_milestone("sin log");
+    }
+
+    /// S7 (regresión TDD 2026-12-08): el gate `grep -E 'hf_[A-Za-z]|sk-'` = 0
+    /// es sobre el `.log`, y `preamble: target <ruta del vault>` viaja por
+    /// `log_milestone` — una ruta con componente `hf_…` no puede aterrizar
+    /// en crudo en el archivo aunque la capa del trail sí redactaría.
+    #[test]
+    fn los_hitos_se_escriben_redactados_en_el_log_de_la_corrida() {
+        end_run_log();
+        let dir = tempfile::tempdir().expect("base del state dir");
+        begin_run_log_in(dir.path(), 43);
+        log_milestone("preamble: target /tmp/vaults/hf_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6");
+        log_milestone("preamble: target /tmp/vaults/sk-live-3f8a/path4");
+        end_run_log();
+
+        let body = std::fs::read_to_string(run_log_path_in(dir.path(), 43)).expect("log escrito");
+        assert!(
+            body.contains("[redacted]"),
+            "evidencia de que la redacción corrió: {body}"
+        );
+        assert!(!body.contains("hf_"), "hf_ crudo en el log: {body}");
+        assert!(!body.contains("sk-"), "sk- crudo en el log: {body}");
     }
 
     #[test]
