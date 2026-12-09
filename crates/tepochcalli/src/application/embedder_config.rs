@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::domain::{is_sha40_revision, Provider, WizardError};
 
-use super::embedder_menu::Phase6Report;
+use super::embedder_types::Phase6Report;
 use super::installer::{set_user_private, RUNTIME_DIR};
 use super::text::{config_value, provider_is_none, provider_of, toml_escape};
 

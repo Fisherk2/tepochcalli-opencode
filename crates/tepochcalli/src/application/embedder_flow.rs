@@ -14,8 +14,8 @@ use super::embedder_config::{
 };
 use super::embedder_estimate::{badge_row, download_line, probe_free_id, probe_free_id_named};
 use super::embedder_gate::{gate_and_report, take_remote_code_consent, GateRequest};
-use super::embedder_menu::{take_preselected, Phase6Deps, Phase6Report, Preselected, PresetModel};
-use super::embedder_options::{ask_confirm, ask_non_empty, ask_secret_non_empty};
+use super::embedder_options::{ask_confirm, ask_non_empty, ask_secret_non_empty, select_embedder};
+use super::embedder_types::{take_preselected, Phase6Deps, Phase6Report, Preselected, PresetModel};
 
 /// Install (I2/I3): menu → gate → atomic config. Un id rechazado (`E_MODEL_INVALID` del
 /// pre-filtro o del gate) vuelve al menú sin escribir nada; cualquier otro
@@ -30,8 +30,7 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
         let preselected = match take_preselected() {
             Some(preselected) => preselected,
             None => {
-                let (choice, facts, device) =
-                    super::embedder_menu::select_embedder(deps.ui, deps.host)?;
+                let (choice, facts, device) = select_embedder(deps.ui, deps.host)?;
                 menu_device = device;
                 Preselected {
                     choice,
@@ -202,37 +201,6 @@ fn finish_external(
 fn finish_later(vault: &Path) -> Result<Phase6Report, WizardError> {
     write_config(vault, &none_config(I3_NONE_HEADER))?;
     Ok(Phase6Report::configure_later())
-}
-
-impl Phase6Report {
-    /// Ruta local ya decidida, sin evidencia de gate: `dims`/`rss_peak_bytes`
-    /// quedan a `None` hasta que I5 (o el propio flujo) los mida. `Phase6Report`
-    /// vive en `application` (no en `domain`), así que el constructor vive aquí.
-    #[must_use]
-    pub fn pending_local(model: String, revision: Option<String>, device: Option<String>) -> Self {
-        Self {
-            provider: Provider::Local.as_str().to_string(),
-            model: Some(model),
-            revision,
-            device,
-            dims: None,
-            rss_peak_bytes: None,
-        }
-    }
-
-    /// Path-5 report (degraded, no embedder): the exact value `finish_later`
-    /// writes, reused by the T14 I3 compensation and `--resume` reconstruction.
-    #[must_use]
-    pub fn configure_later() -> Self {
-        Self {
-            provider: Provider::None.as_str().to_string(),
-            model: None,
-            revision: None,
-            device: None,
-            dims: None,
-            rss_peak_bytes: None,
-        }
-    }
 }
 
 /// Plan resuelto para I2/I3: lo que el buzón (V-14/V-11/V-12, `--model`)

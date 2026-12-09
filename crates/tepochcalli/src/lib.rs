@@ -16,13 +16,13 @@ pub use application::{
     tool_present_in, venv_python, verify_installation, write_install_config, ChangeDeps,
     ChangeOptions, ChangeOutcome, ChangeReport, ConfigBackup, DeleteReport, HomeView, InstallPlan,
     InstallSnapshot, Phase3Report, Phase4Report, Phase5Report, Phase6Deps, Phase6Report,
-    Phase7Report, Phase8Report, PrereqReport, Provenance, RagHealth, ReindexReport,
-    UninstallReport, UpdateDeps, UpdateReport, DEFAULT_VAULT_DIR, IMPORT_CHECK,
-    INSTALL_INTENT_PATH, INSTALL_STATE_PATH, MANAGED_RAG, MIN_DISK_FREE_GB, MIN_RAM_GB,
-    MODEL_DIR_ENV, OPENCODE_JSON, PLACEHOLDER_MD_NAME, PLACEHOLDER_PDF_NAME, RESOURCES_DIR,
-    RUNTIME_DIR, STAGING_DIR, STALE_MARKITDOWN, SUPPORTED_OS, UNINSTALL_SCOPES,
-    UPDATE_BACKUP_PREFIX, UPDATE_EXCLUDES, UPDATE_SCOPES, UV_BIN_DIR, UV_MANAGED_PYTHON,
-    UV_PROJECT_ENVIRONMENT, UV_STAGE_DIR, VENV_DIR_NAME,
+    Phase7Report, Phase8Report, PrereqReport, Provenance, ReindexReport, UninstallReport,
+    UpdateDeps, UpdateReport, DEFAULT_VAULT_DIR, IMPORT_CHECK, INSTALL_INTENT_PATH,
+    INSTALL_STATE_PATH, MANAGED_RAG, MIN_DISK_FREE_GB, MIN_RAM_GB, MODEL_DIR_ENV, OPENCODE_JSON,
+    PLACEHOLDER_MD_NAME, PLACEHOLDER_PDF_NAME, RESOURCES_DIR, RUNTIME_DIR, STAGING_DIR,
+    STALE_MARKITDOWN, SUPPORTED_OS, UNINSTALL_SCOPES, UPDATE_BACKUP_PREFIX, UPDATE_EXCLUDES,
+    UPDATE_SCOPES, UV_BIN_DIR, UV_MANAGED_PYTHON, UV_PROJECT_ENVIRONMENT, UV_STAGE_DIR,
+    VENV_DIR_NAME,
 };
 
 pub use domain::{

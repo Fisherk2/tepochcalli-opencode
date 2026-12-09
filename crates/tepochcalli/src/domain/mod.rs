@@ -4,6 +4,7 @@
 //! no third-party infra crates — only std core types plus `thiserror`.
 
 pub mod cancel;
+pub mod clock;
 pub mod embedder;
 pub mod error;
 pub mod failure;

@@ -82,26 +82,12 @@ fn env_filter(directive: &str) -> EnvFilter {
         .unwrap_or_else(|_| EnvFilter::new(default_level_name(env!("CARGO_PKG_VERSION"))))
 }
 
-/// Hora del día UTC desde segundos Unix y milisegundos (pura, testeable).
-#[must_use]
-pub fn utc_hms_millis(unix_secs: u64, subsec_millis: u32) -> (u64, u64, u64, u32) {
-    let day = unix_secs % 86_400;
-    (day / 3600, (day / 60) % 60, day % 60, subsec_millis % 1000)
-}
-
 /// `HH:MM:SS.mmm` en UTC (el timer propio de las dos capas).
 #[must_use]
 pub fn format_utc_hms_millis(unix_secs: u64, subsec_millis: u32) -> String {
-    let (hours, minutes, seconds, millis) = utc_hms_millis(unix_secs, subsec_millis);
+    let (hours, minutes, seconds, millis) =
+        crate::domain::clock::hms_millis(unix_secs, subsec_millis);
     format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}")
-}
-
-/// Ahora en segundos Unix y milisegundos; `0` si el reloj no está disponible.
-fn unix_now() -> (u64, u32) {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| (elapsed.as_secs(), elapsed.subsec_millis()))
-        .unwrap_or_default()
 }
 
 thread_local! {
@@ -157,7 +143,7 @@ where
         mut writer: tracing_subscriber::fmt::format::Writer<'_>,
         event: &Event<'_>,
     ) -> std::fmt::Result {
-        let (secs, millis) = unix_now();
+        let (secs, millis) = crate::domain::clock::unix_now();
         write!(
             writer,
             "[{} {} {}] ",

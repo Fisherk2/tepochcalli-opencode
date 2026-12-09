@@ -15,7 +15,7 @@ use crate::domain::{is_sha40_revision, CancelToken, WizardError};
 use crate::ports::{CommandRunner, Ui};
 
 use super::embedder_estimate::measured_mb;
-use super::embedder_menu::Provenance;
+use super::embedder_types::Provenance;
 use super::flow_cli::MODELS_DIR;
 use super::flow_contract::{
     parse_probe, spawn_gate, spawn_gate_with_trust, spawn_probe, stash_gate_cause, GateCause,

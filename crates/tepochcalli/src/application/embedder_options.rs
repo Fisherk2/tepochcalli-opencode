@@ -6,7 +6,7 @@
 //! re-pregunta: un script agotado es `UserAborted`, nunca una suposición.
 
 use crate::domain::{Badge, EmbedderChoice, WizardError};
-use crate::ports::{Ui, NO_DEFAULT};
+use crate::ports::{HostFacts, HostProbe, Ui, NO_DEFAULT};
 
 /// Filas de V-10 en orden (ADR-020, enmienda 2026-12-03; S7 añade cuda:N).
 ///
@@ -32,6 +32,36 @@ pub fn embedder_rows(facts: &crate::ports::HostFacts) -> Vec<(EmbedderChoice, &'
         "Configure later (no index, RAG degraded)",
     ));
     rows
+}
+
+/// La elección del embedder, separada del gate: se pregunta al arrancar el
+/// install (antes de I1) bajo la barra única de `run_stages`, e I2/I3 la reutilizan
+/// cuando el venv ya existe. Un probe de host por corrida (L5-1). El cambio
+/// C1–C3 también la reutiliza (`super::embedder_stages`). S7: la fila cuda:N
+/// devuelve el device explícito (`Some("cuda:N")`); las demás filas, `None`.
+pub(crate) fn select_embedder(
+    ui: &dyn Ui,
+    host: &dyn HostProbe,
+) -> Result<(EmbedderChoice, HostFacts, Option<String>), WizardError> {
+    // Un solo snapshot por corrida (L5-1): alimenta las filas y la
+    // clasificación del modelo en la confirmación de descarga.
+    let facts = host.snapshot();
+    let rows = embedder_rows(&facts);
+    let mut options: Vec<&str> = rows.iter().map(|(_, label)| *label).collect();
+    options.push(CANCEL_LABEL);
+    let index = ui.select("Embedding provider", &options, NO_DEFAULT)?;
+    // La última fila (y cualquier índice fuera de rango) cancela: no hay
+    // elección que escribir. La fila cuda:N pide su índice (S7).
+    let (choice, is_cuda_n) = match rows.get(index) {
+        Some((choice, _)) => (*choice, is_cuda_n_row(&rows, index)),
+        None => return Err(WizardError::UserAborted),
+    };
+    let device = if is_cuda_n {
+        Some(ask_cuda_device(ui)?)
+    } else {
+        None
+    };
+    Ok((choice, facts, device))
 }
 
 /// Etiqueta de la fila cuda:N de V-10/V-14 (S7): GPU concreta, sin autoselección.

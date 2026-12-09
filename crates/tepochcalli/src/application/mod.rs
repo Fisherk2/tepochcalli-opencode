@@ -13,6 +13,7 @@ mod embedder_options;
 mod embedder_pick;
 mod embedder_snapshots;
 pub mod embedder_stages;
+mod embedder_types;
 pub mod failure;
 pub(crate) mod flow_cli;
 pub mod flow_contract;
@@ -72,7 +73,7 @@ pub use maintenance::{
 pub use phase7::{compensate_phase7, index_meta_path, run_phase7, Phase7Report};
 pub use phase8::{
     mcp_python_command, mcp_python_command_for, merge_mcp_config, verify_installation,
-    Phase8Report, RagHealth, MANAGED_RAG, MODEL_DIR_ENV, OPENCODE_JSON, STALE_MARKITDOWN,
+    Phase8Report, MANAGED_RAG, MODEL_DIR_ENV, OPENCODE_JSON, STALE_MARKITDOWN,
 };
 pub use preflight::payload_endpoint;
 pub use rollback::{

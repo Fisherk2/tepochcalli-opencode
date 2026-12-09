@@ -47,27 +47,6 @@ const MODELS_DEFAULT_DIR: &str = ".tepochcalli/models";
 /// Temp file for the atomic rename (same dir ⇒ same filesystem).
 const OPENCODE_TMP: &str = "opencode.json.tmp";
 
-/// RAG health of a finished install; derived from the provider it just wrote
-/// (the install no longer executes the `rag_status` probe).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RagHealth {
-    /// Embedder configured and index consistent.
-    Ok,
-    /// `provider = "none"` (or mismatch): install is complete, RAG degraded.
-    Degraded,
-}
-
-impl RagHealth {
-    /// Lowercase spec literal (`"ok"` / `"degraded"`) for the summary line.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Ok => "ok",
-            Self::Degraded => "degraded",
-        }
-    }
-}
-
 /// What I1 established: whether the merge wrote, plus the artifacts it
 /// verified (never a `rag_status` verdict: that probe is the harness's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

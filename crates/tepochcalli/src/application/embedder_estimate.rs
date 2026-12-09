@@ -10,8 +10,8 @@ use serde_json::Value;
 use crate::domain::{is_sha40_revision, Badge, ResourceFacts, WizardError};
 use crate::ports::{HostFacts, HttpClient, Ui};
 
-use super::embedder_menu::Provenance;
 use super::embedder_options::ask_non_empty;
+use super::embedder_types::Provenance;
 use super::text::is_plausible_hf_id;
 
 /// HF API base for pre-download estimates (D8.1).
