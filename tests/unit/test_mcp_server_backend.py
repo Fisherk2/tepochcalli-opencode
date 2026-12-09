@@ -18,10 +18,15 @@ posterior (reader perezoso: nada de carga de modelo en el rebuild mismo).
 from __future__ import annotations
 
 import asyncio
+import sys
 import types
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+from tepochcalli_flow.config import load_config
+from tepochcalli_flow.layout import DB_RELPATH, TABLE_NAME
+from tepochcalli_mcp import backend as backend_module
 from tepochcalli_mcp import server
 
 NEW_MODEL = "openai/text-embedding-3-small"
@@ -136,3 +141,139 @@ def test_table_absent_after_db_exists_yields_the_honest_empty(
     assert asyncio.run(backend.index_models()) == set()
     meta = asyncio.run(backend.index_meta())
     assert (meta["rows"], meta["models"], meta["last_refresh"]) == (0, set(), None)
+
+
+# --- eje perf: la caché de modelos (sin proyectar el índice entero por búsqueda) ---------
+
+
+class _FakeQuery:
+    """`AsyncQuery` mínimo: registra la proyección y devuelve las filas vigentes."""
+
+    def __init__(self, table: _FakeTable) -> None:
+        self._table = table
+        self._columns: tuple[str, ...] = ()
+
+    def select(self, columns: list[str]) -> _FakeQuery:
+        self._columns = tuple(columns)
+        return self
+
+    async def to_list(self) -> list[dict[str, object]]:
+        self._table.select_calls.append(self._columns)
+        return [dict(row) for row in self._table.rows]
+
+
+class _FakeTable:
+    """Tabla `chunks` con filas mutables: espía `count_rows` y las proyecciones."""
+
+    def __init__(self, rows: list[dict[str, object]]) -> None:
+        self.rows = rows
+        self.count_calls = 0
+        self.select_calls: list[tuple[str, ...]] = []
+
+    async def count_rows(self) -> int:
+        self.count_calls += 1
+        return len(self.rows)
+
+    def query(self) -> _FakeQuery:
+        return _FakeQuery(self)
+
+
+class _FakeDb:
+    """Conexión mínima que lista y abre la tabla falsa."""
+
+    def __init__(self, table: _FakeTable) -> None:
+        self._table = table
+
+    async def list_tables(self) -> object:
+        return types.SimpleNamespace(tables=[TABLE_NAME])
+
+    async def open_table(self, name: str) -> _FakeTable:
+        assert name == TABLE_NAME
+        return self._table
+
+    def close(self) -> None:
+        """`close()` sync sin anotar en lancedb 0.40.0 — el backend no lo espera."""
+
+
+def _install_fake_table(monkeypatch: pytest.MonkeyPatch, table: _FakeTable, vault: Path) -> None:
+    """Vault con DB presente + `lancedb.connect_async` apuntando a la tabla falsa."""
+    import lancedb
+
+    (vault / DB_RELPATH).mkdir(parents=True)
+
+    async def _connect(_uri: str) -> _FakeDb:
+        return _FakeDb(table)
+
+    monkeypatch.setattr(lancedb, "connect_async", _connect)
+
+
+def test_models_on_empty_index_uses_count_rows_and_never_projects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Índice vacío: `count_rows()` (O(1)) decide el vacío SIN proyectar filas."""
+    table = _FakeTable([])
+    _install_fake_table(monkeypatch, table, tmp_path)
+    backend = server._VaultSearchBackend(tmp_path, load_config(tmp_path))
+
+    assert asyncio.run(backend.index_models()) == set()
+    assert table.count_calls == 1, "el vacío se decide con count_rows"
+    assert table.select_calls == [], "sin filas NO se materializa ninguna proyección"
+
+
+def test_models_cache_serves_stale_until_the_generation_is_bumped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Caché por generación: sin invalidar sirve el estado viejo; al bumpear, el nuevo."""
+    table = _FakeTable([{"model": "modelo-A", "indexed_at": "2026-01-01T00:00:00+00:00"}])
+    _install_fake_table(monkeypatch, table, tmp_path)
+    backend = server._VaultSearchBackend(tmp_path, load_config(tmp_path))
+
+    assert asyncio.run(backend.index_models()) == {"modelo-A"}
+    table.rows = [{"model": "modelo-B", "indexed_at": "2026-02-02T00:00:00+00:00"}]
+    assert asyncio.run(backend.index_models()) == {"modelo-A"}, "sin invalidar NO re-lee"
+
+    backend_module.invalidate_models_cache()  # lo que hace un refresh efectivo
+
+    assert asyncio.run(backend.index_models()) == {"modelo-B"}, "invalidar ⇒ modelo nuevo"
+
+
+@dataclass
+class _FakeReport:
+    """Sustituto de `RefreshReport` para `asdict` (campos del contrato de refresh)."""
+
+    scanned: int = 0
+    indexed: int = 0
+    skipped: int = 0
+    elapsed_ms: int = 1
+    locked: bool = False
+    roots: list[str] = field(default_factory=list)
+
+
+def test_refresh_invalidates_the_models_cache_without_restarting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`index_refresh` (modelo A) → `search` ve B tras el refresh, SIN reiniciar el proceso.
+
+    Pina la cadena completa: `_refresh_once` (el ÚNICO escritor) invalida la
+    generación del `backend` y la siguiente lectura de modelos ve el índice NUEVO.
+    """
+    table = _FakeTable([{"model": "modelo-A", "indexed_at": "2026-01-01T00:00:00+00:00"}])
+    _install_fake_table(monkeypatch, table, tmp_path)
+    backend = server._VaultSearchBackend(tmp_path, load_config(tmp_path))
+    assert asyncio.run(backend.index_models()) == {"modelo-A"}
+
+    def _refresh_blocking(directories: tuple[str, ...] | None = None) -> _FakeReport:
+        table.rows = [{"model": "modelo-B", "indexed_at": "2026-02-02T00:00:00+00:00"}]
+        return _FakeReport(roots=list(directories or ()))
+
+    fake_app = types.ModuleType("tepochcalli_flow.app")
+    fake_app.EmbeddingApiKeyMissingError = type("EmbeddingApiKeyMissingError", (Exception,), {})
+    fake_app.refresh_blocking = _refresh_blocking
+    monkeypatch.setitem(sys.modules, "tepochcalli_flow.app", fake_app)
+
+    report = server._refresh_once(())
+
+    assert report["locked"] is False
+    assert asyncio.run(backend.index_models()) == {"modelo-B"}, (
+        "el refresh invalida la caché: search ve el modelo nuevo sin reiniciar"
+    )

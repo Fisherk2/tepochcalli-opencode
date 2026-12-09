@@ -69,12 +69,18 @@ from typing import Final
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult
-from tepochcalli_flow.config import CONFIG_RELPATH, Config, load_config
+from tepochcalli_flow.config import (
+    CONFIG_RELPATH,
+    INDEXER_DIR_ENV,
+    MODEL_DIR_ENV,
+    Config,
+    load_config,
+)
 from tepochcalli_flow.layout import DB_RELPATH
 
 import tepochcalli_mcp.tools
 from tepochcalli_mcp import __version__, budget, diagnostics, embedder, paths, summary
-from tepochcalli_mcp.backend import _VaultSearchBackend
+from tepochcalli_mcp.backend import _VaultSearchBackend, invalidate_models_cache
 from tepochcalli_mcp.tools import add_source as add_source_handler
 from tepochcalli_mcp.tools import convert_base64 as convert_base64_handler
 from tepochcalli_mcp.tools import convert_document as convert_document_handler
@@ -97,6 +103,17 @@ el composition root — un solo nombre para el vault en todo el sistema.
 
 
 _backend_instance: _VaultSearchBackend | None = None
+
+_config_cache: tuple[tuple[object, ...], Config, bool] | None = None
+"""Config memoizada + validez del toml por `(vault, INDEXER_DIR, MODEL_DIR, mtime, size)`.
+
+`rag_status` invoca cuatro seams que ANTES parseaban el TOML por separado
+(spec §rag_status); la memoización lo deja en UNA lectura en frío y cero
+mientras el fichero y las DOS env que `load_config` consulta (`INDEXER_DIR`,
+`MODEL_DIR`) no cambien — incluirlas en la clave conserva la semántica
+«cambiar el entorno no exige reiniciar el server» de `_indexer_roots_seam` y
+`_embedder_available`.
+"""
 
 
 def _vault_root() -> Path:
@@ -128,13 +145,51 @@ def _vault_root() -> Path:
     return resolve_vault_root().resolve()
 
 
+def _config_stamp(vault_root: Path) -> tuple[object, ...]:
+    """Clave de caché de la config: vault, env que la modulan y sello del toml."""
+    stamp: tuple[object, ...] = (
+        str(vault_root),
+        os.environ.get(INDEXER_DIR_ENV, ""),
+        os.environ.get(MODEL_DIR_ENV, ""),
+    )
+    try:
+        stat = (vault_root / CONFIG_RELPATH).stat()
+    except OSError:
+        return (*stamp, -1, -1)  # ausente/ilegible: los defaults son estables
+    return (*stamp, stat.st_mtime_ns, stat.st_size)
+
+
+def _toml_parses(vault_root: Path) -> bool:
+    """`tepochcalli.toml` existe y parsea como TOML (ausente ⇒ `True`, opcional)."""
+    try:
+        tomllib.loads((vault_root / CONFIG_RELPATH).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return True
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError):
+        return False
+    return True
+
+
+def _config_snapshot(vault_root: Path) -> tuple[Config, bool]:
+    """`(Config, toml_parsea)` memoizado — `ModelDirError` (B′) NO se cachea (sube)."""
+    global _config_cache
+    stamp = _config_stamp(vault_root)
+    cached = _config_cache
+    if cached is not None and cached[0] == stamp:
+        return cached[1], cached[2]
+    config = load_config(vault_root)  # puede lanzar ModelDirError: no se cachea
+    valid = _toml_parses(vault_root)
+    _config_cache = (stamp, config, valid)
+    return config, valid
+
+
 def _backend() -> _VaultSearchBackend:
     """Backend del vault — cache CON invalidación por cambio de config (riesgo R2, CP-B).
 
     **Decisión R2 (documentada aquí, en `tests/unit/test_mcp_server_backend.py`
-    y en el reporte T6):** `load_config` corre por CADA invocación (lectura de
-    toml, µs — lo caro, el embedder, sigue perezoso dentro del lector) y si la
-    config CAMBIÓ — swap de modelo en la misma sesión (ADR-008: `tepochcalli
+    y en el reporte T6):** la config se relee por CADA invocación —memoizada por
+    `_config_snapshot`, así que una lectura barata, no `load_config` entero— y si
+    la config CAMBIÓ — swap de modelo en la misma sesión (ADR-008: `tepochcalli
     config embedder` + reindex sin reiniciar el server)— el backend se
     RECONSTRUYE con la config NUEVA. Así `search` y `rag_status` nombran
     siempre la MISMA config viva en una sesión, y el lector con el modelo del
@@ -145,7 +200,7 @@ def _backend() -> _VaultSearchBackend:
     """
     global _backend_instance
     vault_root = _vault_root()
-    config = load_config(vault_root)
+    config = _config_snapshot(vault_root)[0]
     if _backend_instance is None or _backend_instance.config != config:
         _backend_instance = _VaultSearchBackend(vault_root, config)
     return _backend_instance
@@ -182,6 +237,10 @@ def _refresh_once(directories: tuple[str, ...] | None = None) -> dict[str, objec
     update (401 real, rate limit) escapan como excepciones de litellm ⇒
     `INTERNAL` con la política de redacción del flow — documentado en el
     reporte T6 como límite del camino de escritura.
+
+    **Invalidación (eje perf):** tras un refresh exitoso se bumpea la generación
+    del índice (`invalidate_models_cache`) — es el ÚNICO escritor, así que la
+    siguiente `search`/`rag_status` re-lee los modelos en vez de servir la caché.
     """
     global _last_refresh_roots_state
     from tepochcalli_flow.app import EmbeddingApiKeyMissingError, refresh_blocking
@@ -190,6 +249,7 @@ def _refresh_once(directories: tuple[str, ...] | None = None) -> dict[str, objec
         report = asdict(refresh_blocking(directories))
     except EmbeddingApiKeyMissingError as exc:
         raise embedder.EmbedderAuthError(exc.api_key_env) from None
+    invalidate_models_cache()  # el índice pudo cambiar: la próxima lectura no reusa
     if not report["locked"]:
         _last_refresh_roots_state = tuple(str(root) for root in report["roots"])
     return report
@@ -202,7 +262,7 @@ def _refresh_configured() -> dict[str, object]:
     `add_source` se rechaza en el borde ANTES de escribir, así que el conjunto
     configurado es el que el target del flow debe reconciliar.
     """
-    return _refresh_once(load_config(_vault_root()).indexer_roots)
+    return _refresh_once(_config_snapshot(_vault_root())[0].indexer_roots)
 
 
 def _convert_seam(uri: str) -> str:
@@ -248,7 +308,7 @@ def _embedder_available() -> bool:
     """
     from tepochcalli_mcp.embedder import is_available
 
-    return is_available(load_config(_vault_root()))
+    return is_available(_config_snapshot(_vault_root())[0])
 
 
 def _last_refresh_roots_seam() -> tuple[str, ...]:
@@ -265,9 +325,10 @@ def _indexer_roots_seam() -> tuple[str, ...]:
     `_embedder_available`): cambiar `INDEXER_DIR` no exige reiniciar el server.
     `load_config` solo lanza `ModelDirError` (`MODEL_DIR` que escapa, B′) — que
     la guarda traduce a `VALIDATION_ERROR` —; la validación de cada raíz sigue
-    en el borde del handler.
+    en el borde del handler. La memoización incluye `INDEXER_DIR` en la clave,
+    así que un cambio de entorno se sigue viendo sin reiniciar.
     """
-    return load_config(_vault_root()).indexer_roots
+    return _config_snapshot(_vault_root())[0].indexer_roots
 
 
 def _available_roots_seam() -> tuple[str, ...]:
@@ -285,9 +346,10 @@ def _vault_config() -> Config:
 
     `load_config` no falla por TOML (archivo ausente o malformado = defaults
     canónicos); la única excepción es `ModelDirError` (`MODEL_DIR` que escapa,
-    B′), que la guarda traduce a `VALIDATION_ERROR`.
+    B′), que la guarda traduce a `VALIDATION_ERROR`. Memoizada por
+    `_config_snapshot` (una lectura de TOML por `rag_status`, no cuatro).
     """
-    return load_config(_vault_root())
+    return _config_snapshot(_vault_root())[0]
 
 
 def _meta_seam() -> Awaitable[rag_status_handler.IndexMeta]:
@@ -303,22 +365,15 @@ def _config_valid() -> bool:
     los defaults canónicos son una config válida. «Existe» por sí solo no
     significa nada: el campo mide PARSEO, no existencia (`load_config` degrada
     el parseo a defaults y no expone la señal; el único error que lanza es
-    `ModelDirError`, ya cubierto por la guarda). El parsing DUPLICADO aquí es
-    deliberado: es la única forma de obtener la señal sin tocar el loader
-    vedado de `flow/config.py`.
+    `ModelDirError`, ya cubierto por la guarda). La señal sale de `_toml_parses`
+    sin tocar el loader vedado de `flow/config.py`, memoizada junto a la config
+    (`_config_snapshot`).
 
     `rag_status` combina esta señal con `_config_problems_seam`: `valid` es
     `parseo OK y sin problemas bloqueantes` (un `INDEXER_DIR` malo ⇒ `false`;
     el aviso de `MODEL_DIR` aceptado no invalida, spec §Enmienda 2026-12-07).
     """
-    toml_path = _vault_root() / CONFIG_RELPATH
-    try:
-        tomllib.loads(toml_path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return True
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError):
-        return False
-    return True
+    return _config_snapshot(_vault_root())[1]
 
 
 def _config_problems_seam() -> tuple[str, ...]:
@@ -328,7 +383,7 @@ def _config_problems_seam() -> tuple[str, ...]:
     cambiar `INDEXER_DIR` no exige reiniciar el server.
     """
     vault_root = _vault_root()
-    return diagnostics.config_problems(load_config(vault_root), vault_root)
+    return diagnostics.config_problems(_config_snapshot(vault_root)[0], vault_root)
 
 
 def _unknown_env_seam() -> tuple[str, ...]:

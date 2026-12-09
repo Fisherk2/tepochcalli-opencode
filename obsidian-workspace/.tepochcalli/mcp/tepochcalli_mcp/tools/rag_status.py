@@ -82,9 +82,9 @@ class IndexMeta(TypedDict):
     """DTO de solo lectura del índice que el composition root construye (T4).
 
     `models` vive DENTRO del DTO (no es JSON: se convierte en
-    `model_matches_config` bool antes del payload). La consulta es UNA
-    proyección de `model`+`indexed_at` compartida con la de `search`
-    (`backend._VaultSearchBackend._select`) — no se reimplementa.
+    `model_matches_config` bool antes del payload). El estado sale de la MISMA
+    lectura cacheada que alimenta `search` (`backend._VaultSearchBackend.
+    _index_state`) — no se reimplementa.
     """
 
     rows: int
