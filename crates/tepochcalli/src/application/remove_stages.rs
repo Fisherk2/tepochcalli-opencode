@@ -16,6 +16,7 @@ use crate::domain::{CancelToken, Stage, WizardError};
 use crate::ports::{emit_milestone, emit_progress, run_stage, Progress, ProgressSpec, Ui};
 
 use super::embedder_snapshots::{active_model, list_snapshots, scan_panel, SnapshotEntry};
+use super::flow_cli::MODELS_DIR;
 use super::installer::RUNTIME_DIR;
 use super::maintenance::{map_fs, Removal, UninstallReport};
 use super::model_download::models_base_dir;
@@ -32,48 +33,59 @@ struct RemoveMove {
     staged_name: &'static str,
 }
 
+/// De dónde sale una entrada gestionada en el vault.
+#[derive(Clone, Copy)]
+enum EntryRoot {
+    /// `vault/<name>`.
+    Vault,
+    /// `models_base_dir(vault)`; en el staging se llama `models`.
+    Models,
+}
+
+/// Tabla ÚNICA de entradas gestionadas (P6): etapa, nombre en el staging y
+/// raíz en el vault. Plan, detección de remove pendiente y finish derivan de
+/// aquí, así que añadir una entrada no exige tocar tres listas.
+const MANAGED_ENTRIES: [(Stage, &str, EntryRoot); 4] = [
+    (Stage::R2, ".opencode", EntryRoot::Vault),
+    (Stage::R2, OPENCODE_JSON, EntryRoot::Vault),
+    (Stage::R3, MODELS_DIR, EntryRoot::Models),
+    (Stage::R4, RUNTIME_DIR, EntryRoot::Vault),
+];
+
+impl EntryRoot {
+    /// Ruta de la entrada en el vault (la del staging es `vault <name>`).
+    fn vault_path(self, vault: &Path, name: &str) -> PathBuf {
+        match self {
+            Self::Vault => vault.join(name),
+            Self::Models => models_base_dir(vault),
+        }
+    }
+}
+
 /// Entradas gestionadas que existen, en orden P6: R2 (harness), R3 (modelos),
 /// R4 (resto del runtime). `exists` sigue la convención del remove (igual que
 /// el `present` anterior a S6).
 fn plan_remove_moves(vault: &Path) -> Vec<RemoveMove> {
-    let mut moves = Vec::new();
-    for name in [".opencode", OPENCODE_JSON] {
-        let vault_path = vault.join(name);
-        if vault_path.exists() {
-            moves.push(RemoveMove {
-                stage: Stage::R2,
+    MANAGED_ENTRIES
+        .iter()
+        .filter_map(|&(stage, name, root)| {
+            let vault_path = root.vault_path(vault, name);
+            vault_path.exists().then_some(RemoveMove {
+                stage,
                 vault_path,
                 staged_name: name,
-            });
-        }
-    }
-    let models = models_base_dir(vault);
-    if models.exists() {
-        moves.push(RemoveMove {
-            stage: Stage::R3,
-            vault_path: models,
-            staged_name: "models",
-        });
-    }
-    let runtime = vault.join(RUNTIME_DIR);
-    if runtime.exists() {
-        moves.push(RemoveMove {
-            stage: Stage::R4,
-            vault_path: runtime,
-            staged_name: RUNTIME_DIR,
-        });
-    }
-    moves
+            })
+        })
+        .collect()
 }
 
-/// `true` cuando el staging guarda un remove interrumpido: conserva entradas
-/// del harness (R2 ya las sacó del vault, que las perdió). Un staging de
+/// `true` cuando el staging guarda un remove interrumpido: alguna entrada
+/// gestionada vive en el staging y el vault la perdió. Un staging de
 /// install/update cancelado deja el vault intacto y se descarta en silencio.
 fn is_pending_remove(vault: &Path, staging: &Path) -> bool {
-    let keeps_harness = staging.join(".opencode").exists() || staging.join(OPENCODE_JSON).exists();
-    let vault_lost_harness =
-        !vault.join(".opencode").exists() || !vault.join(OPENCODE_JSON).exists();
-    keeps_harness && vault_lost_harness
+    MANAGED_ENTRIES.iter().any(|&(_, name, root)| {
+        staging.join(name).exists() && !root.vault_path(vault, name).exists()
+    })
 }
 
 /// Stagings con un remove interrumpido, en orden. Vault inexistente ⇒ vacío.
@@ -151,8 +163,9 @@ pub(crate) fn run_remove_stages(
 }
 
 /// R1 (lista) → movimientos R2→R4 → borrado por staging en el mismo orden.
-/// Fallar al renombrar devuelve lo ya movido (el vault queda intacto); fallar
-/// o cancelar al borrar deja el staging para la corrida siguiente.
+/// Fallar al renombrar devuelve lo ya movido; si ese put-back falla, el staging
+/// NO se cierra y la corrida siguiente lo termina. Fallar o cancelar al borrar
+/// también deja el staging pendiente (ADR-022).
 #[allow(clippy::too_many_arguments)]
 fn remove_inner(
     ui: &dyn Ui,
@@ -189,8 +202,10 @@ fn remove_inner(
     );
     progress.advance();
     if moves.is_empty() {
+        // Nada gestionado en el vault: finiquitar un staging pendiente no es
+        // «quitar» nada del vault (el mensaje del CLI habla del vault).
         return Ok(UninstallReport {
-            removed: true,
+            removed: false,
             entries_removed: total.entries_removed,
             workers_used: total.workers_used,
         });
@@ -204,18 +219,36 @@ fn remove_inner(
         }
         let staged = staging.join(step.staged_name);
         if let Err(err) = staging::rename_into(&step.vault_path, &staged) {
+            // Se intenta devolver TODO lo movido; `close` solo si no falló nada.
+            let mut restored = true;
             for done in moved.iter().rev() {
-                let _ = std::fs::rename(staging.join(done.staged_name), &done.vault_path);
+                if std::fs::rename(staging.join(done.staged_name), &done.vault_path).is_err() {
+                    restored = false;
+                }
             }
-            let _ = staging::close(&staging);
-            ui.panel(
-                "Remove interrupted",
-                &format!(
-                    "Could not move `{}` into the staging directory. The entries already \
-                     moved were put back; the vault is unchanged.",
-                    step.vault_path.display()
-                ),
-            );
+            if restored {
+                let _ = staging::close(&staging);
+                ui.panel(
+                    "Remove interrupted",
+                    &format!(
+                        "Could not move `{}` into the staging directory. The entries already \
+                         moved were put back; the vault is unchanged.",
+                        step.vault_path.display()
+                    ),
+                );
+            } else {
+                // Cerrar el staging aquí borraría lo que el put-back no devolvió.
+                ui.panel(
+                    "Remove interrupted",
+                    &format!(
+                        "Could not move `{}` into the staging directory, and some entries \
+                         could not be put back. They remain in {}; rerun `tepochcalli remove` \
+                         to finish. There is no backup.",
+                        step.vault_path.display(),
+                        staging.display()
+                    ),
+                );
+            }
             return Err(err);
         }
         moved.push(step);
@@ -264,34 +297,11 @@ fn finish_pending(
             staging.display()
         ),
     );
-    let mut total = Removal::default();
-    let mut removed = Vec::new();
-    for (stage, name) in [
-        (Stage::R2, ".opencode"),
-        (Stage::R2, OPENCODE_JSON),
-        (Stage::R3, "models"),
-        (Stage::R4, RUNTIME_DIR),
-    ] {
-        if cancel.is_cancelled() {
-            return Err(WizardError::UserAborted);
-        }
-        let staged = staging.join(name);
-        let kind = match std::fs::symlink_metadata(&staged) {
-            Ok(meta) => meta.file_type(),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(map_fs(err)),
-        };
-        let label = if kind.is_dir() {
-            format!("{name}/")
-        } else {
-            name.to_string()
-        };
-        let removal = delete_staged_scope(vault, &staged, kind.is_dir(), cancel, &label)?;
-        emit_milestone(&format!("Removed {label}"), Instant::now().elapsed());
-        total.entries_removed += removal.entries_removed;
-        total.workers_used = total.workers_used.max(removal.workers_used);
-        removed.push((stage, label));
-    }
+    let entries: Vec<(Stage, &str)> = MANAGED_ENTRIES
+        .iter()
+        .map(|&(stage, name, _)| (stage, name))
+        .collect();
+    let (mut total, removed) = delete_staged_entries(vault, staging, &entries, cancel, None)?;
     match std::fs::remove_dir_all(staging) {
         Ok(()) => total.entries_removed += 1,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -309,27 +319,49 @@ fn discard_moved(
     cancel: &CancelToken,
     progress: &Progress,
 ) -> Result<(Removal, Vec<(Stage, String)>), WizardError> {
+    let entries: Vec<(Stage, &str)> = moved
+        .iter()
+        .map(|step| (step.stage, step.staged_name))
+        .collect();
+    delete_staged_entries(vault, staging, &entries, cancel, Some(progress))
+}
+
+/// Borra del staging las entradas presentes (un hito por entrada) y devuelve
+/// el conteo más las etiquetas; tolera cualquier subconjunto. `progress`, si
+/// existe, avanza una vez por entrada borrada.
+fn delete_staged_entries(
+    vault: &Path,
+    staging: &Path,
+    entries: &[(Stage, &str)],
+    cancel: &CancelToken,
+    progress: Option<&Progress>,
+) -> Result<(Removal, Vec<(Stage, String)>), WizardError> {
     let mut total = Removal::default();
     let mut removed = Vec::new();
-    for step in moved {
-        let staged = staging.join(step.staged_name);
+    for &(stage, name) in entries {
+        if cancel.is_cancelled() {
+            return Err(WizardError::UserAborted);
+        }
+        let staged = staging.join(name);
         let kind = match std::fs::symlink_metadata(&staged) {
             Ok(meta) => meta.file_type(),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
             Err(err) => return Err(map_fs(err)),
         };
         let label = if kind.is_dir() {
-            format!("{}/", step.staged_name)
+            format!("{name}/")
         } else {
-            step.staged_name.to_string()
+            name.to_string()
         };
         let started = Instant::now();
         let removal = delete_staged_scope(vault, &staged, kind.is_dir(), cancel, &label)?;
         emit_milestone(&format!("Removed {label}"), started.elapsed());
-        progress.advance();
+        if let Some(progress) = progress {
+            progress.advance();
+        }
         total.entries_removed += removal.entries_removed;
         total.workers_used = total.workers_used.max(removal.workers_used);
-        removed.push((step.stage, label));
+        removed.push((stage, label));
     }
     Ok((total, removed))
 }
