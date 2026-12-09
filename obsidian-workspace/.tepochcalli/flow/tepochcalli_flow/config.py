@@ -7,7 +7,8 @@ Fuentes de verdad de claves y defaults:
 * specs/spec-rag-engine.md §Embeddings — E1: `[embedding] device`, default `"cpu"`.
 * ADR-020: embeddings sin modelo ni revisión por defecto (C5.5: sin fallback).
 
-Política de errores (decisión T3): el loader **nunca lanza**. Archivo ausente =
+Política de errores (decisión T3): el loader **nunca lanza**, salvo `ModelDirError`
+(`MODEL_DIR` que escapa del vault, frontera B′). Archivo ausente =
 defaults (sin modelo ⇒ aviso y `provider = "none"`); TOML malformado = warning +
 defaults (se pierden todas las overrides); clave/sección desconocida, tipo
 erróneo o `provider` fuera de
@@ -323,7 +324,8 @@ def _indexer_roots_from_env() -> tuple[str, ...]:
     """Raíces de `INDEXER_DIR`: split por `,`, `strip()` y descarta vacíos.
 
     Ausente, vacía o solo separadores ⇒ `DEFAULT_INDEXER_ROOTS`. No se valida
-    ninguna ruta aquí (el loader no hace I/O ni lanza): el borde MCP
+    ninguna ruta aquí (el loader no hace I/O ni lanza, salvo `ModelDirError`
+    de `MODEL_DIR` — B′): el borde MCP
     (`paths.validate_roots`) exige existencia y que la raíz caiga dentro del
     vault, aceptando una absoluta que resuelva dentro (B′/D47).
     """
