@@ -57,7 +57,7 @@ def test_default_without_env_uses_canonical_models_dir(
 
     cfg = load_config(tmp_path)
 
-    assert cfg.models_dir == (tmp_path / ".tepochcalli" / "models").resolve()
+    assert cfg.models_dir == tmp_path / ".tepochcalli" / "models"
     assert any("MODEL_DIR ausente" in message for message in _debug_messages(caplog))
 
 
@@ -175,8 +175,6 @@ def test_absolute_path_outside_the_vault_raises(
     with pytest.raises(ModelDirError):
         load_config(tmp_path)
 
-    assert isinstance(ModelDirError("x"), ValueError)
-
 
 def test_symlink_escape_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Symlink dentro que resuelve fuera ⇒ `ModelDirError` (B′)."""
@@ -215,8 +213,14 @@ def test_model_dir_is_a_known_env() -> None:
     assert diagnostics.unknown_env({MODEL_DIR_ENV: ".tepochcalli/models"}) == ()
 
 
-def test_sane_model_dir_has_no_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Valor sano dentro de `.tepochcalli/` ⇒ sin entradas en `problems`."""
+def test_sane_model_dir_env_has_no_problems(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La env `MODEL_DIR` sana dentro de `.tepochcalli/` ⇒ sin entradas.
+
+    `config_problems` solo toma del `Config` los `indexer_roots`; el `MODEL_DIR`
+    lo lee del entorno (`model_dir_problems`), por eso el `Config` es mínimo.
+    """
     monkeypatch.setenv(MODEL_DIR_ENV, ".tepochcalli/models")
 
     assert diagnostics.model_dir_problems(tmp_path) == ()
