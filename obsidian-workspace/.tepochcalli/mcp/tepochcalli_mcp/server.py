@@ -308,7 +308,8 @@ def _config_valid() -> bool:
     vedado de `flow/config.py`.
 
     `rag_status` combina esta señal con `_config_problems_seam`: `valid` es
-    `parseo OK y problems vacío` (un `INDEXER_DIR` malo ⇒ `false`).
+    `parseo OK y sin problemas bloqueantes` (un `INDEXER_DIR` malo ⇒ `false`;
+    el aviso de `MODEL_DIR` aceptado no invalida, spec §Enmienda 2026-12-07).
     """
     toml_path = _vault_root() / CONFIG_RELPATH
     try:
@@ -506,10 +507,11 @@ async def rag_status() -> CallToolResult:
     * `available_roots` = directorios de primer nivel del vault que son
       indexables (los de punto —`.tepochcalli/`, `.obsidian/`, `.trash/`—
       quedan fuera): pregunta qué hay en vez de adivinar qué indexar.
-    * `config.valid` = el `tepochcalli.toml` se pudo leer y parsear **y**
-      `problems` está vacío; `false` si existe y está malformado o si hay
-      problemas de entorno — ausente ⇒ `true` (fichero opcional, defaults
-      canónicos; no es un chequeo de existencia).
+    * `config.valid` = el `tepochcalli.toml` se pudo leer y parsear **y** no
+      hay problemas BLOQUEANTES en `problems`; `false` si existe y está
+      malformado o si hay problemas de entorno — ausente ⇒ `true` (fichero
+      opcional, defaults canónicos; no es un chequeo de existencia). Un aviso
+      de ruta aceptada (`MODEL_DIR` fuera de `.tepochcalli/`) no lo invalida.
     * `config.model_dir` = destino canónico de modelos resuelto (ADR-023 §4.3)
       en forma relativa corta: `.tepochcalli/models` por omisión; absoluta solo
       si cuelga fuera del runtime del vault.

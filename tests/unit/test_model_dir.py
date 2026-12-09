@@ -247,6 +247,24 @@ def test_outside_tepochcalli_is_a_warning_that_keeps_going(
     assert len(problems) == 1
     assert "fuera de .tepochcalli/" in problems[0]
 
+    # El AVISO no invalida: `rag_status` responde `valid: true` y lo publica
+    # igualmente en `problems` (spec §Enmienda 2026-12-07).
+    payload = asyncio.run(
+        status_handler.rag_status(
+            config_factory=lambda: _config(models_dir=(tmp_path / "mis-modelos").resolve()),
+            vault_root=lambda: tmp_path,
+            index_meta=_empty_meta,
+            config_valid=lambda: True,
+            last_refresh_roots=lambda: (),
+            available_roots=lambda: ("00-resources",),
+            problems=lambda: problems,
+            unknown_env=lambda: (),
+        )
+    )
+
+    assert payload["config"]["valid"] is True  # type: ignore[index]
+    assert payload["config"]["problems"] == [problems[0]]  # type: ignore[index]
+
 
 # --- S1.2: `rag_status.config` publica el valor resuelto -------------------------
 

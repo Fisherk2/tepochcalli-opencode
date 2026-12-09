@@ -28,7 +28,9 @@ descripción de la tool (lo que el agente lee):**
   filas no hay evidencia de desajuste), con filas ⇒ todas del modelo esperado
   (equivale al `==` del AC en el único caso no vacío).
 * **`config.valid`** — `true` si el toml está AUSENTE (opcional: los defaults
-  son canónicos) o se parseó limpio **y** `problems` está vacío; `false` si
+  son canónicos) o se parseó limpio **y** no hay problemas BLOQUEANTES en
+  `problems` (un aviso de ruta aceptada —`MODEL_DIR` fuera de `.tepochcalli/`—
+  se publica igual pero no invalida, spec §Enmienda 2026-12-07); `false` si
   existe y no se pudo leer/parsear o si hay problemas de entorno. **No es un
   chequeo de existencia** — el loader no lanza por TOML, el campo mide PARSEO +
   coherencia de la config, y `load_config` no da señal: la checa el
@@ -73,7 +75,7 @@ from tepochcalli_flow import citation
 from tepochcalli_flow.config import CONFIG_RELPATH, Config
 
 from tepochcalli_mcp import embedder, errors
-from tepochcalli_mcp.diagnostics import display_model_dir
+from tepochcalli_mcp.diagnostics import blocking_problems, display_model_dir
 
 
 class IndexMeta(TypedDict):
@@ -170,7 +172,12 @@ async def rag_status(
         "config": {
             "path": CONFIG_RELPATH.as_posix(),
             "model_dir": display_model_dir(config.models_dir, vault_root()),
-            "valid": config_valid() and not config_problems,
+            # Solo los problemas BLOQUEANTES invalidan; un aviso de ruta aceptada
+            # (`MODEL_DIR` fuera de `.tepochcalli/`) queda en `problems` con
+            # `valid: true` (spec 2026-12-07). `shortcut: el contador «… y N más»
+            # cuenta como bloqueante — solo aparece con ≥3 problemas, y el único
+            # aviso posible es el de `MODEL_DIR`.
+            "valid": config_valid() and not blocking_problems(config_problems),
             "problems": list(config_problems),
             "unknown_env": list(config_unknown),
         },

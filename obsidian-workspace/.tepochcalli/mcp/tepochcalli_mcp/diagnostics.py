@@ -39,6 +39,9 @@ from tepochcalli_mcp import budget, paths
 PROBLEM_LIMIT: Final = 3
 """Máximo de elementos por lista (el último es el contador `… y N más`)."""
 
+ADVISORY_SUFFIX: Final = "(se usa igual)"
+"""Sufijo de un AVISO: la ruta se acepta y no invalida `config.valid` (spec 2026-12-07)."""
+
 _CONTRACT_ROOT_ENV: Final = "TEPOCHCALLI_ROOT"
 """Nombre de la raíz del vault en el contrato MCP (`opencode.json` → `environment`)."""
 
@@ -103,8 +106,18 @@ def model_dir_problems(vault_root: Path) -> tuple[str, ...]:
     except ModelDirError:
         return (f"MODEL_DIR: fuera del vault: {raw.strip()!r} (VALIDATION_ERROR)",)
     if not is_under_runtime(resolved, vault_root):
-        return (f"MODEL_DIR: {raw.strip()!r} fuera de .tepochcalli/ (se usa igual)",)
+        return (f"MODEL_DIR: {raw.strip()!r} fuera de .tepochcalli/ {ADVISORY_SUFFIX}",)
     return ()
+
+
+def blocking_problems(problems: tuple[str, ...]) -> tuple[str, ...]:
+    """Problemas BLOQUEANTES de `config.valid` — los avisos no cuentan.
+
+    Spec §Enmienda 2026-12-07: un `MODEL_DIR` aceptado (dentro del vault, fuera
+    de `.tepochcalli/`) deja `valid: true` con el aviso en `problems`; un valor
+    inválido sí invalida. `valid = config_valid() and not blocking_problems(...)`.
+    """
+    return tuple(problem for problem in problems if not problem.endswith(ADVISORY_SUFFIX))
 
 
 def display_model_dir(models_dir: Path, vault_root: Path) -> str:

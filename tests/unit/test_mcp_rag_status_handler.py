@@ -194,6 +194,15 @@ def test_config_problems_flip_valid_false_and_are_listed_verbatim() -> None:
     assert payload["health"]["state"] == "ok"  # type: ignore[index]
 
 
+def test_accepted_model_dir_warning_keeps_valid_true() -> None:
+    """Un AVISO de ruta aceptada no invalida: `valid: true` con el mensaje en `problems`."""
+    message = "MODEL_DIR: 'mis-modelos' fuera de .tepochcalli/ (se usa igual)"
+    payload = _call(problems=(message,))
+
+    assert payload["config"]["valid"] is True  # type: ignore[index]
+    assert payload["config"]["problems"] == [message]  # type: ignore[index]
+
+
 def test_empty_index_is_ok_with_null_last_refresh() -> None:
     """Índice vacío + embedder sano ⇒ `ok` (ningún `E_*` aplica) y `last_refresh: null`."""
     payload = _call(meta={"rows": 0, "models": set(), "last_refresh": None, "db_size_bytes": 0})
