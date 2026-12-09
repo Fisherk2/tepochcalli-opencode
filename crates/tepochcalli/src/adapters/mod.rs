@@ -18,8 +18,8 @@ pub mod ui_wizard;
 pub use host::{find_tool_in, path_dirs, SysHostProbe};
 pub use http::UreqHttpClient;
 pub use payload::{
-    embedded_payload_dir, is_loopback_base, merge_tree, mirror_http_non_loopback, LocalPayload,
-    ReleasePayload, ENV_PAYLOAD_DIR,
+    embedded_payload_dir, is_loopback_base, merge_tree, mirror_http_non_loopback, redact_url,
+    LocalPayload, ReleasePayload, ENV_PAYLOAD_DIR,
 };
 pub use std_proc::StdCommandRunner;
 pub use ui::{HeadlessUi, TtyUi};

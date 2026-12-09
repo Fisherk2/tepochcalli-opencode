@@ -85,6 +85,22 @@ fn host_of(url: &str) -> String {
     authority.split(':').next().unwrap_or_default().to_string()
 }
 
+/// Redacta el userinfo de una URL (`user:pass@` ⇒ `***@`) conservando
+/// esquema, host, puerto y ruta. Sin userinfo devuelve la URL intacta.
+#[must_use]
+pub fn redact_url(url: &str) -> String {
+    let (prefix, rest) = match url.split_once("://") {
+        Some((scheme, rest)) => (format!("{scheme}://"), rest),
+        None => (String::new(), url),
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let Some((_, host)) = authority.rsplit_once('@') else {
+        return url.to_string();
+    };
+    format!("{prefix}***@{host}{}", &rest[end..])
+}
+
 /// `true` cuando el host de `url` es loopback (127.x/::1/localhost):
 /// la única familia http PermitSpool sin confirmación (dev/tests — el
 /// operador es el propio mirror).
@@ -433,7 +449,7 @@ mod tests {
     //! payload entry inside the vault — both are unreachable or redundant from
     //! `tests/`.
 
-    use super::{embedded_payload_dir, join_checked, ENV_PAYLOAD_DIR};
+    use super::{embedded_payload_dir, join_checked, redact_url, ENV_PAYLOAD_DIR};
     use crate::domain::WizardError;
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, PoisonError};
@@ -489,6 +505,25 @@ mod tests {
         let dir = embedded_payload_dir().expect("repo payload");
         assert!(dir.join("AGENTS.md").is_file(), "{}", dir.display());
         assert!(dir.join(".tepochcalli/uv.lock").is_file());
+    }
+
+    /// La URL se anuncia sin credenciales: `user:token@` ⇒ `***@`.
+    #[test]
+    fn redact_url_hides_userinfo_and_keeps_the_rest() {
+        assert_eq!(
+            redact_url("https://user:token@example.com:8443/asset.tgz?x=1"),
+            "https://***@example.com:8443/asset.tgz?x=1"
+        );
+        assert_eq!(
+            redact_url("http://localhost:8000/payload"),
+            "http://localhost:8000/payload",
+            "sin userinfo la URL no cambia"
+        );
+        assert_eq!(
+            redact_url("https://token@host/p"),
+            "https://***@host/p",
+            "solo usuario también se redacta"
+        );
     }
 
     #[test]

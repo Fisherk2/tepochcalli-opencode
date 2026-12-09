@@ -3,7 +3,9 @@
 //! `run_phases_stages`; la barra de cinco hitos sigue siendo suya.
 
 use tepochcalli::adapters::ReleasePayload;
-use tepochcalli::adapters::{embedded_payload_dir, mirror_http_non_loopback, LocalPayload};
+use tepochcalli::adapters::{
+    embedded_payload_dir, mirror_http_non_loopback, redact_url, LocalPayload,
+};
 use tepochcalli::application::{compensate_phase3, mark_phase_done, merge_mcp_config, run_phase3};
 use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
 use tepochcalli::ports::Ui;
@@ -28,8 +30,9 @@ fn consent_mirror_http(
         if non_interactive {
             let _ = writeln!(
                 stderr,
-                "install: non-loopback http mirror ({base}) requires a non-TLS transport; \
-                 in --non-interactive there is no possible confirmation"
+                "install: non-loopback http mirror ({}) requires a non-TLS transport; \
+                 in --non-interactive there is no possible confirmation",
+                redact_url(base)
             );
             return Err(report_usage_failure(
                 ui,
@@ -65,7 +68,8 @@ fn consent_mirror_http(
         }
         let _ = writeln!(
             stderr,
-            "payload: http mirror authorized by the user: {base}"
+            "payload: http mirror authorized by the user: {}",
+            redact_url(base)
         );
     }
     Ok(mirror.is_some())
@@ -103,7 +107,7 @@ pub(crate) fn run_i1(
         None
     } else {
         match (&payload.dir, &payload.url) {
-            (None, Some(url)) => Some(format!("asset {url} (override)")),
+            (None, Some(url)) => Some(format!("asset {} (override)", redact_url(url))),
             (None, None) => embedded_payload_dir()
                 .ok()
                 .map(|dir| format!("embedded directory: {}", dir.display())),
