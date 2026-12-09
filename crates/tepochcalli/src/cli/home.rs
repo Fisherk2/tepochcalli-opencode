@@ -24,7 +24,7 @@ use super::commands::{
 };
 use super::flags::{parse_flags, tty_ok, FlagSpec};
 use super::install::{run_install, validate_payload_flags};
-use super::report::{report_cancel, report_maintenance_failure, report_usage_failure};
+use super::report::{report_cancel, report_maintenance_failure, report_usage_failure, Usage};
 use tepochcalli::adapters::ui_wizard::{graph, progress_screen, summary_screen};
 
 const HOME_SPEC: FlagSpec = FlagSpec {
@@ -100,11 +100,13 @@ pub(crate) fn run_home_cmd(
             Err(err) if non_interactive => {
                 return report_usage_failure(
                     &*ui,
-                    "tepochcalli",
-                    None,
-                    "menu selection failed",
-                    "a subcommand",
-                    "tepochcalli install|update|uninstall|config embedder …",
+                    &Usage {
+                        command: "tepochcalli",
+                        phase: None,
+                        context: "menu selection failed",
+                        missing: "a subcommand",
+                        usage: "tepochcalli install|update|uninstall|config embedder …",
+                    },
                     err,
                     Some(path),
                 );

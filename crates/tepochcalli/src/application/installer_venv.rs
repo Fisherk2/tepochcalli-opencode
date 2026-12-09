@@ -368,7 +368,7 @@ pub fn run_phase4_with_state(
 ) -> Result<Phase4Report, WizardError> {
     let outcome = install_uv(http, proc, vault, asset, state_root);
     if outcome.is_err() {
-        compensate_phase4_in(vault, state_root);
+        compensate_phase4(vault);
     }
     outcome
 }
@@ -379,12 +379,6 @@ pub fn run_phase4_with_state(
 /// (failure logs live there), nor `models/`, `db/` or `tepochcalli.toml`; missing
 /// dirs are a no-op.
 pub fn compensate_phase4(vault: &Path) {
-    compensate_phase4_in(vault, &state_dir());
-}
-
-/// `compensate_phase4` with an injected state root (test seam). The state
-/// root is deliberately left untouched: it is per user, not per vault.
-pub fn compensate_phase4_in(vault: &Path, _state_root: &Path) {
     let _ = std::fs::remove_dir_all(runtime_dir(vault).join(UV_BIN_DIR));
 }
 

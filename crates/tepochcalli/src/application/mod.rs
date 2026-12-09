@@ -74,7 +74,9 @@ pub use phase8::{
     Phase8Report, RagHealth, MANAGED_RAG, MODEL_DIR_ENV, OPENCODE_JSON, STALE_MARKITDOWN,
 };
 pub use preflight::payload_endpoint;
-pub use rollback::{rollback_install, rollback_install_with_progress, InstallSnapshot};
+pub use rollback::{
+    rollback_install, rollback_install_with_progress, InstallSnapshot, RollbackReport,
+};
 pub use staging::STAGING_DIR;
 pub use update::{
     run_update, run_update_with_cancel, UpdateDeps, UpdateReport, UPDATE_BACKUP_PREFIX,

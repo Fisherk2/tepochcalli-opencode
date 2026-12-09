@@ -29,7 +29,6 @@ struct ModelWork {
 /// I2 con el plan del buzón: resuelve el pin y descarga el snapshot con el
 /// CLI de HF (S2), o lo reutiliza si ya está materializado. `Ok(None)` =
 /// etapa sin descarga (ruta 5 o API externa).
-#[allow(clippy::too_many_arguments)]
 fn resolve_and_download(
     proc: &dyn tepochcalli::ports::CommandRunner,
     vault: &VaultPath,
@@ -53,19 +52,10 @@ fn resolve_and_download(
         Some(sha) => sha,
         None => match resolve_head_sha(proc, &model, None, Some(cancel)) {
             Ok(sha) => sha,
-            Err(err) => {
-                // Sin red y con el snapshot ya materializado, el pin sale
-                // del nombre del directorio (mismo `<slug>@<sha>` del flow).
-                if offline {
-                    if let Some(sha) = reuse_materialized_revision(&models_base, &model) {
-                        sha
-                    } else {
-                        return Err(err);
-                    }
-                } else {
-                    return Err(err);
-                }
-            }
+            // Sin red y con el snapshot ya materializado, el pin sale del
+            // nombre del directorio (mismo `<slug>@<sha>` del flow).
+            Err(err) if offline => reuse_materialized_revision(&models_base, &model).ok_or(err)?,
+            Err(err) => return Err(err),
         },
     };
     let dest = snapshot_dir(&models_base, &model, &revision);

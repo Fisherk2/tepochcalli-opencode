@@ -26,7 +26,7 @@ use tepochcalli::{OPENCODE_JSON, RUNTIME_DIR, UNINSTALL_SCOPES};
 use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
 use super::flags::{parse_flags, tty_ok, FlagSpec};
 use super::install::{validate_model_flags, validate_payload_flags};
-use super::report::{report_cancel, report_maintenance_failure, report_usage_failure};
+use super::report::{report_cancel, report_maintenance_failure, report_usage_failure, Usage};
 
 const SWAP_SPEC: FlagSpec = FlagSpec {
     prefix: "config embedder",
@@ -70,11 +70,13 @@ pub(crate) fn resolve_vault_or_report(
         Ok(raw) => Ok(raw),
         Err(WizardError::UserAborted) => Err(report_usage_failure(
             ui,
-            command,
-            None,
-            "vault selection failed",
-            "--vault <directory>",
-            usage,
+            &Usage {
+                command,
+                phase: None,
+                context: "vault selection failed",
+                missing: "--vault <directory>",
+                usage,
+            },
             WizardError::UserAborted,
             None,
         )),
@@ -132,11 +134,14 @@ pub(crate) fn run_config_embedder(
     if non_interactive && !confirm {
         let _ = report_usage_failure(
             &*ui,
-            "config embedder",
-            None,
-            "missing change consent",
-            "--confirm",
-            "tepochcalli config embedder --vault <directory> --non-interactive --confirm",
+            &Usage {
+                command: "config embedder",
+                phase: None,
+                context: "missing change consent",
+                missing: "--confirm",
+                usage:
+                    "tepochcalli config embedder --vault <directory> --non-interactive --confirm",
+            },
             WizardError::UserAborted,
             None,
         );

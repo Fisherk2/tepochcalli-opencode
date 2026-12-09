@@ -10,6 +10,7 @@ use std::sync::Arc;
 use tepochcalli::adapters::std_proc::SigintGuard;
 use tepochcalli::application::{
     ensure_vault_dir, home_view, installed_version, rollback_install, InstallSnapshot,
+    RollbackReport,
 };
 use tepochcalli::domain::{CancelToken, VaultPath, WizardError};
 
@@ -157,32 +158,25 @@ fn compensate_and_announce(
 ) -> bool {
     cancel_notice(stderr);
     let report = rollback_install(vault, snapshot);
-    announce_rollback(
-        stderr,
-        vault,
-        cancelled,
-        report.elapsed_ms,
-        &report.compensated,
-        &report.leftovers,
-        &report.preserved,
-        report.error.as_deref(),
-    )
+    announce_rollback(stderr, vault, cancelled, &report)
 }
 
 /// Escribe el resultado MEDIDO del rollback (P0-1). Devuelve `true` cuando no
 /// quedó ningún resto; `preserved` nunca cuenta como resto. `elapsed_ms` va
 /// primero para que una compensación larga deje de parecer un cuelgue.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn announce_rollback(
     stderr: &mut dyn std::io::Write,
     vault: &Path,
     cancelled: bool,
-    elapsed_ms: u128,
-    compensated: &[String],
-    leftovers: &[String],
-    preserved: &[String],
-    error: Option<&str>,
+    report: &RollbackReport,
 ) -> bool {
+    let RollbackReport {
+        compensated,
+        leftovers,
+        preserved,
+        elapsed_ms,
+        error,
+    } = report;
     // V-18 entra limpia con el bloque común; la lista de restaurados es la
     // evidencia MEDIDA del rollback, no una promesa (P0-1).
     let screen = tepochcalli::adapters::ui_wizard::rollback_screen(&home_view(vault), compensated);
@@ -223,7 +217,17 @@ pub(crate) fn announce_rollback(
 
 #[cfg(test)]
 mod tests {
-    use super::announce_rollback;
+    use super::{announce_rollback, RollbackReport};
+
+    fn report(compensated: &[&str], error: Option<&str>) -> RollbackReport {
+        RollbackReport {
+            compensated: compensated.iter().map(|s| (*s).to_string()).collect(),
+            leftovers: Vec::new(),
+            preserved: Vec::new(),
+            elapsed_ms: 1,
+            error: error.map(str::to_string),
+        }
+    }
 
     #[test]
     fn un_fallo_de_fase_no_se_afirma_revertido_tras_cancelar() {
@@ -233,11 +237,7 @@ mod tests {
             &mut stderr,
             vault.path(),
             false,
-            1,
-            &[],
-            &[],
-            &[],
-            None
+            &report(&[], None)
         ));
         let text = String::from_utf8(stderr).expect("utf-8");
         assert!(
@@ -255,11 +255,7 @@ mod tests {
             &mut stderr,
             vault.path(),
             false,
-            1,
-            &["I1".to_string()],
-            &[],
-            &[],
-            Some("permission denied")
+            &report(&["I1"], Some("permission denied"))
         ));
         let text = String::from_utf8(stderr).expect("utf-8");
         assert!(text.contains("install: undone: I1"), "{text}");

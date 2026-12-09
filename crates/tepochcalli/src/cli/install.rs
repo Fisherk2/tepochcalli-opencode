@@ -2,6 +2,9 @@
 //! hand-off a `run_phases` (I1–I5), `--model`/`--revision` validation y
 //! mapeo offline. Ciclo de vida posterior (primer write, compensación V-18,
 //! reporte del rollback): `install_lifecycle.rs`.
+//!
+//! Umbral 501-700 justificado (CODE_STYLE): un solo tema — el borde CLI de
+//! `install` (flags, gates pre-write, destino y hand-off a las fases).
 
 use std::path::Path;
 
@@ -23,7 +26,7 @@ use tepochcalli::ports::{HostProbe, Ui};
 use super::flags::{parse_flags, tty_ok, FlagSpec, ParsedFlags};
 use super::install_lifecycle::{capture_and_ensure, run_phases_and_rollback};
 use super::install_phases::{PayloadArgs, RunFlags};
-use super::report::{report_failure, report_usage_failure};
+use super::report::{report_failure, report_usage_failure, Usage};
 
 const INSTALL_SPEC: FlagSpec = FlagSpec {
     prefix: "install",
@@ -73,6 +76,35 @@ pub(crate) struct PreparedInstall {
     pub(crate) snapshot: tepochcalli::application::InstallSnapshot,
 }
 
+/// V-14 → V-11/V-12: pregunta el embedder ANTES del primer write (solo
+/// interactivo, sin `--model` y con el buzón vacío). `--skip-model` elige
+/// «Configurar después» directamente.
+fn plan_embedder(
+    ui: &dyn Ui,
+    raw: &str,
+    non_interactive: bool,
+    skip_model: bool,
+    flags: &RunFlags,
+) -> Result<(), u8> {
+    if non_interactive || has_preselected() || flags.model.is_some() {
+        return Ok(());
+    }
+    if flags.resume && is_phase_done(Path::new(raw), Stage::I3) {
+        return Ok(());
+    }
+    let planned = if skip_model {
+        preselect_choice(EmbedderChoice::ConfigureLater, &SysHostProbe);
+        Ok(true)
+    } else {
+        tepochcalli::adapters::ui_wizard::plan_embedder_interactively(ui, Path::new(raw))
+    };
+    if planned.unwrap_or(false) {
+        Ok(())
+    } else {
+        Err(WizardError::UserAborted.exit_code())
+    }
+}
+
 /// Flag parsing, gates y destino (`--non-interactive`/`--skip-model`/`--vault`/
 /// `--payload` eligen [`HeadlessUi`] frente a [`TtyUi`]); todo ANTES del primer
 /// hito de etapa y del primer write en `capture_and_ensure`.
@@ -95,7 +127,45 @@ fn prepare_install(
         url: flags.value("--payload-url").map(str::to_string),
         sha: flags.value("--payload-sha256").map(str::to_string),
     };
-    // Payload source validation (usage errors, exit 2 — no network touched).
+    validate_flags(&flags, &payload, skip_model, stderr)?;
+    // T6 rule: no TTY means no prompts — fail fast instead of hanging.
+    if !tty_ok(stderr, non_interactive, "install") {
+        return Err(WizardError::UserAborted.exit_code());
+    }
+    let ui = install_ui(non_interactive, skip_model).map_err(|err| {
+        report_failure(
+            &TtyUi,
+            None,
+            "install: embedder row table (V-10) is missing ConfigureLater",
+            err,
+            None,
+        )
+    })?;
+    // Log incremental desde el arranque: el panel de fallo reutiliza esta
+    // misma ruta, así el fichero lleva los hitos y no solo el diagnóstico.
+    let log = tepochcalli::application::failure::begin_run_log();
+    log_milestone(&format!("install start — log {}", log.display()));
+    let (raw, run_flags) = preamble(&*ui, &flags, stderr)?;
+    plan_embedder(&*ui, &raw, non_interactive, skip_model, &run_flags)?;
+    // R-offline-3 (T15): huella read-only del vault ANTES del primer write.
+    let (vault_path, snapshot) = capture_and_ensure(&*ui, &raw, stderr, prompt, prompt_guard)?;
+    note_run_secrets(&raw);
+    Ok(PreparedInstall {
+        vault: vault_path,
+        payload,
+        flags: run_flags,
+        ui,
+        snapshot,
+    })
+}
+
+/// Validación de uso de `install` (exit 2, sin red): payload y modelo.
+fn validate_flags(
+    flags: &ParsedFlags,
+    payload: &PayloadArgs,
+    skip_model: bool,
+    stderr: &mut dyn std::io::Write,
+) -> Result<(), u8> {
     validate_payload_flags(
         "install",
         payload.dir.as_deref(),
@@ -110,61 +180,16 @@ fn prepare_install(
         flags.value("--device"),
         skip_model,
         stderr,
-    )?;
-    // T6 rule: no TTY means no prompts — fail fast instead of hanging.
-    if !tty_ok(stderr, non_interactive, "install") {
-        return Err(WizardError::UserAborted.exit_code());
-    }
-    let ui = match install_ui(non_interactive, skip_model) {
-        Ok(ui) => ui,
-        Err(err) => {
-            return Err(report_failure(
-                &TtyUi,
-                None,
-                "install: embedder row table (V-10) is missing ConfigureLater",
-                err,
-                None,
-            ));
-        }
-    };
-    // Log incremental desde el arranque: el panel de fallo reutiliza esta
-    // misma ruta, así el fichero lleva los hitos y no solo el diagnóstico.
-    let log = tepochcalli::application::failure::begin_run_log();
-    log_milestone(&format!("install start — log {}", log.display()));
-    let (raw, run_flags) = preamble(&*ui, &flags, stderr)?;
-    // V-14 → V-11/V-12: en interactivo se pregunta aquí, en el alcance prompt
-    // y ANTES del primer write. El menú (`home`) ya dejó la respuesta en el
-    // buzón, así que allí no se pregunta dos veces. `--model`/headless siguen
-    // sin prompts y `--skip-model` elige «Configurar después» directamente.
-    if !non_interactive && !has_preselected() && run_flags.model.is_none() {
-        let i3_cached = run_flags.resume && is_phase_done(Path::new(&raw), Stage::I3);
-        if !i3_cached {
-            let planned = if skip_model {
-                preselect_choice(EmbedderChoice::ConfigureLater, &SysHostProbe);
-                Ok(true)
-            } else {
-                tepochcalli::adapters::ui_wizard::plan_embedder_interactively(&*ui, Path::new(&raw))
-            };
-            if !planned.unwrap_or(false) {
-                return Err(WizardError::UserAborted.exit_code());
-            }
-        }
-    }
-    // R-offline-3 (T15): huella read-only del vault ANTES del primer write.
-    let (vault_path, snapshot) = capture_and_ensure(&*ui, &raw, stderr, prompt, prompt_guard)?;
-    // S7: la clave viva del vault se anota para el escritor del log (el
-    // archivo y el trail la redactan aunque viaje en el stderr del hijo).
-    let noted = tepochcalli::application::failure::secrets_from_vault(std::path::Path::new(&raw));
+    )
+}
+
+/// S7: la clave viva del vault se anota para el escritor del log (el archivo
+/// y el trail la redactan aunque viaje en el stderr del hijo).
+fn note_run_secrets(raw: &str) {
+    let noted = tepochcalli::application::failure::secrets_from_vault(Path::new(raw));
     tepochcalli::adapters::logging::note_secrets(
         &noted.iter().map(String::as_str).collect::<Vec<_>>(),
     );
-    Ok(PreparedInstall {
-        vault: vault_path,
-        payload,
-        flags: run_flags,
-        ui,
-        snapshot,
-    })
 }
 
 /// Gates pre-write (prerrequisitos → destino → offline → preflight); devuelve
@@ -280,11 +305,13 @@ fn resolve_vault_for_install(ui: &dyn Ui, vault: Option<&str>) -> Result<String,
         Ok(raw) => Ok(raw),
         Err(WizardError::UserAborted) => Err(report_usage_failure(
             ui,
-            "install",
-            None,
-            "vault selection failed",
-            "--vault <directory>",
-            "tepochcalli install --vault <directory> --non-interactive",
+            &Usage {
+                command: "install",
+                phase: None,
+                context: "vault selection failed",
+                missing: "--vault <directory>",
+                usage: "tepochcalli install --vault <directory> --non-interactive",
+            },
             WizardError::UserAborted,
             None,
         )),

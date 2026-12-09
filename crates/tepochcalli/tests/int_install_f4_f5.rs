@@ -18,7 +18,7 @@ use common::{FakeHttp, FakeProc, RecordingProc};
 use tepochcalli::adapters::fetch::{self, UvAsset};
 use tepochcalli::adapters::{StdCommandRunner, UreqHttpClient};
 use tepochcalli::application::installer::{
-    compensate_phase4_in, compensate_phase5, run_deps_sync, run_phase4, run_phase4_with_state,
+    compensate_phase4, compensate_phase5, run_deps_sync, run_phase4, run_phase4_with_state,
     run_venv_setup, UV_STAGE_DIR,
 };
 use tepochcalli::ports::CommandOutput;
@@ -433,7 +433,7 @@ fn compensate_fns_are_idempotent_and_never_touch_runtime_data() {
     std::fs::write(&log, "failure log").expect("state log fixture");
 
     // Missing dirs: compensation is a no-op, never an error.
-    compensate_phase4_in(vault.path(), state.path());
+    compensate_phase4(vault.path());
     compensate_phase5(vault.path()).expect("compensación F5");
 
     let bin = vault.path().join(".tepochcalli").join("bin");
@@ -444,7 +444,7 @@ fn compensate_fns_are_idempotent_and_never_touch_runtime_data() {
     std::fs::create_dir_all(&state_bin).expect("state bin fixture");
     let keep = state_bin.join("keep");
     std::fs::write(&keep, "shared").expect("state bin sentinel");
-    compensate_phase4_in(vault.path(), state.path());
+    compensate_phase4(vault.path());
     compensate_phase5(vault.path()).expect("compensación F5");
     assert!(!bin.exists());
     assert!(!venv.exists());

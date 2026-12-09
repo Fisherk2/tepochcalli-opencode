@@ -149,6 +149,34 @@ pub(crate) fn run_phase_step<T>(
     }
 }
 
+/// Cierra un `Step`: `Done` pasa por `on_done`, cancelación y fallo ya tienen
+/// su salida (código de salida emitido por el panel del llamador). Quita el
+/// `Cancelled`/`Failed` repetido en las cinco etapas.
+pub(crate) fn finish_step<T>(
+    step: Step<T>,
+    on_done: impl FnOnce(&T),
+    on_failed: impl FnOnce(WizardError) -> u8,
+) -> Result<T, u8> {
+    match step {
+        Step::Done(value) => {
+            on_done(&value);
+            Ok(value)
+        }
+        Step::Cancelled(code) => Err(code),
+        Step::Failed(err) => Err(on_failed(err)),
+    }
+}
+
+/// Contexto que comparten todas las etapas: destino, flags y UI. Agrupa los
+/// tres argumentos que viajan juntos y deja sitio al trabajo propio de cada
+/// etapa en las firmas.
+#[derive(Clone, Copy)]
+pub(crate) struct StageCtx<'a> {
+    pub(crate) path: &'a VaultPath,
+    pub(crate) flags: &'a RunFlags,
+    pub(crate) ui: &'a dyn Ui,
+}
+
 /// Cierra un hito de la barra y sondea el token en el mismo punto: el patrón
 /// que comparten las cinco etapas.
 pub(crate) fn milestone(
@@ -335,7 +363,8 @@ fn run_phases_stages(
     milestone(ui, path, Stage::I4, cancel)?;
     // I5: deps en el venv; al final: gate `test-embed` + `index-meta.json`
     // (con `revision`) + verificación estructural (gate/sidecar/verificación de I5).
-    let carried = run_i5(path, flags, ui, stderr, cancel, &aware, &http, carried)?;
+    let ctx = StageCtx { path, flags, ui };
+    let carried = run_i5(&ctx, stderr, cancel, &aware, &http, carried)?;
     // hito 5/5: I5 deps + gate + verificación
     milestone(ui, path, Stage::I5, cancel)?;
     // La ruta del vault y el aviso de degradado salen siempre en el camino

@@ -115,6 +115,16 @@ pub(crate) fn report_failure(
     report(ui, &title, body, &masked, &inputs.log, err.exit_code())
 }
 
+/// Lo que un fallo de uso necesita contar: el comando, la fase (si se
+/// conoce) y el correctivo (flag ausente + ejemplo de uso).
+pub(crate) struct Usage<'a> {
+    pub command: &'a str,
+    pub phase: Option<Stage>,
+    pub context: &'a str,
+    pub missing: &'a str,
+    pub usage: &'a str,
+}
+
 /// Usage-failure exit (#10b, P0-2): mismo esqueleto compartido que
 /// [`report_failure`] (log redactado bajo el state dir + panel vía el puerto
 /// `Ui`), pero con [`failure_body_usage`] — un flag ausente en
@@ -122,17 +132,19 @@ pub(crate) fn report_failure(
 /// `estado:`, sin el Display de `UserAborted` y con el flag ausente como
 /// correctivo (nunca `--resume`). El código de salida tipado del err se
 /// conserva y el título lleva la fase entre paréntesis cuando se conoce.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn report_usage_failure(
     ui: &dyn Ui,
-    command: &str,
-    phase: Option<Stage>,
-    context: &str,
-    missing: &str,
-    usage: &str,
+    usage: &Usage<'_>,
     err: WizardError,
     vault: Option<&Path>,
 ) -> u8 {
+    let Usage {
+        command,
+        phase,
+        context,
+        missing,
+        usage: usage_line,
+    } = usage;
     let inputs = ReportInputs::capture(vault);
     let masked = inputs.masked();
     let title = match phase {
@@ -142,9 +154,9 @@ pub(crate) fn report_usage_failure(
     let body = failure_body_usage(
         command,
         missing,
-        usage,
+        usage_line,
         context,
-        phase,
+        *phase,
         &inputs.log,
         &masked,
     );

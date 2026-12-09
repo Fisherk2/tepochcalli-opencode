@@ -11,9 +11,9 @@ use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
 use tepochcalli::ports::Ui;
 
 use super::install_phases::{
-    phase_failed, resume_skip, run_phase_step, PayloadArgs, RunFlags, Step,
+    finish_step, phase_failed, resume_skip, run_phase_step, PayloadArgs, RunFlags,
 };
-use super::report::{report_failure, report_usage_failure};
+use super::report::{report_failure, report_usage_failure, Usage};
 
 /// L4-2: gate de consentimiento del mirror http sin TLS. `Ok(true)` = mirror
 /// autorizado (el cliente va con `https_only = false`); `Err(code)` = salida ya
@@ -36,11 +36,13 @@ fn consent_mirror_http(
             );
             return Err(report_usage_failure(
                 ui,
-                "install",
-                Some(Stage::I1),
-                "http mirror without consent",
-                "a TLS transport or accepting the mirror interactively",
-                "re-run without --non-interactive or use --payload/--payload-url https",
+                &Usage {
+                    command: "install",
+                    phase: Some(Stage::I1),
+                    context: "http mirror without consent",
+                    missing: "a TLS transport or accepting the mirror interactively",
+                    usage: "re-run without --non-interactive or use --payload/--payload-url https",
+                },
                 WizardError::UserAborted,
                 Some(path.as_path()),
             ));
@@ -120,40 +122,40 @@ pub(crate) fn run_i1(
     let skipped = if skip_i1 {
         Vec::new()
     } else {
-        match run_phase_step(ui, path, Stage::I1, cancel, || {
-            // Todos los brazos son locales salvo el override con URL: el
-            // token de cancelación solo aplica a esa descarga.
-            let report = match (&payload.dir, &payload.url, &payload.sha) {
-                (_, Some(url), Some(sha)) => {
-                    let release = ReleasePayload::new(url, sha).with_cancel(cancel);
-                    run_phase3(&release, path.as_path())
-                }
-                (Some(dir), None, None) => run_phase3(
-                    &LocalPayload::new(std::path::Path::new(dir)),
-                    path.as_path(),
-                ),
-                (None, None, None) => embedded_payload_dir()
-                    .and_then(|dir| run_phase3(&LocalPayload::new(&dir), path.as_path())),
-                // Unreachable: `run_install` rejects half/conflicting overrides.
-                _ => Err(WizardError::Internal),
-            };
-            // El merge `mcp.servers` vive en I1 (reubicado a I1): define
-            // `MODEL_DIR` antes de la primera escritura de modelo en I2.
-            let merged = report.and_then(|report| {
-                merge_mcp_config(path.as_path(), Some(ui)).map(|_| report.skipped)
-            });
-            // I1 marca dentro del trabajo, antes del sondeo (así era antes).
-            merged.inspect(|_| mark_phase_done(path.as_path(), Stage::I1))
-        }) {
-            Step::Done(skipped) => skipped,
-            Step::Cancelled(code) => return Err(code),
-            Step::Failed(err) => {
+        finish_step(
+            run_phase_step(ui, path, Stage::I1, cancel, || {
+                // Todos los brazos son locales salvo el override con URL: el
+                // token de cancelación solo aplica a esa descarga.
+                let report = match (&payload.dir, &payload.url, &payload.sha) {
+                    (_, Some(url), Some(sha)) => {
+                        let release = ReleasePayload::new(url, sha).with_cancel(cancel);
+                        run_phase3(&release, path.as_path())
+                    }
+                    (Some(dir), None, None) => run_phase3(
+                        &LocalPayload::new(std::path::Path::new(dir)),
+                        path.as_path(),
+                    ),
+                    (None, None, None) => embedded_payload_dir()
+                        .and_then(|dir| run_phase3(&LocalPayload::new(&dir), path.as_path())),
+                    // Unreachable: `run_install` rejects half/conflicting overrides.
+                    _ => Err(WizardError::Internal),
+                };
+                // El merge `mcp.servers` vive en I1 (reubicado a I1): define
+                // `MODEL_DIR` antes de la primera escritura de modelo en I2.
+                let merged = report.and_then(|report| {
+                    merge_mcp_config(path.as_path(), Some(ui)).map(|_| report.skipped)
+                });
+                // I1 marca dentro del trabajo, antes del sondeo (así era antes).
+                merged.inspect(|_| mark_phase_done(path.as_path(), Stage::I1))
+            }),
+            |_| {},
+            |err| {
                 // L3-2: wiring del compensador antes del panel — una I1 que
                 // falló a mitad deja el vault como al entrar, sin intent.
                 compensate_phase3(path.as_path());
-                return Err(phase_failed(ui, path, Stage::I1, err));
-            }
-        }
+                phase_failed(ui, path, Stage::I1, err)
+            },
+        )?
     };
     // V-5 contracción: el anuncio lo pinta el orquestador tras el hito.
     Ok((mirror_http, skipped))

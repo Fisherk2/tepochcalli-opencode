@@ -181,7 +181,7 @@ fn i1_compensation_removes_written_and_keeps_user_files() {
 fn i4_failures_compensate_without_touching_user_data() {
     use tepochcalli::adapters::fetch::{self};
     use tepochcalli::application::installer::{
-        compensate_phase4_in, compensate_phase5, run_phase4_with_state, run_venv_setup,
+        compensate_phase4, compensate_phase5, run_phase4_with_state, run_venv_setup,
     };
 
     let vault = tmp();
@@ -248,7 +248,7 @@ fn i4_failures_compensate_without_touching_user_data() {
     );
 
     // Direct compensation fns are idempotent no-ops on missing dirs.
-    compensate_phase4_in(vault.path(), state.path());
+    compensate_phase4(vault.path());
     compensate_phase5(vault.path()).expect("compensación I4");
     assert_eq!(
         std::fs::read(vault.path().join("notes.md")).expect("sentinel"),

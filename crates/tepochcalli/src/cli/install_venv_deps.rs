@@ -13,7 +13,9 @@ use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
 use tepochcalli::ports::Ui;
 
 use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
-use super::install_phases::{resume_skip, run_phase_step, stage_failed, RunFlags, Step};
+use super::install_phases::{
+    finish_step, resume_skip, run_phase_step, stage_failed, RunFlags, StageCtx,
+};
 
 /// V-19 del Install: mismo panel y pregunta que U4 (fuente única
 /// [`confirm_dependencies`]); aquí el «No» se nombra en stderr. Con
@@ -72,24 +74,24 @@ pub(crate) fn run_i4(
             let _ = writeln!(stderr, "resume: I4 (uv cached, re-creating venv)");
             log_milestone("resume: I4 uv cached");
         } else {
-            match run_phase_step(ui, path, Stage::I4, cancel, || {
-                run_phase4(aware_http, aware.inner, path.as_path()).map(|phase4| phase4.version)
-            }) {
-                Step::Done(version) => {
+            finish_step(
+                run_phase_step(ui, path, Stage::I4, cancel, || {
+                    run_phase4(aware_http, aware.inner, path.as_path()).map(|phase4| phase4.version)
+                }),
+                |version| {
                     let _ = writeln!(stderr, "{version} ready");
                     log_milestone(&format!("I4 {version} ready"));
-                }
-                Step::Cancelled(code) => return Err(code),
-                Step::Failed(err) => return Err(stage_failed(ui, path, Stage::I4, flags, err)),
-            }
+                },
+                |err| stage_failed(ui, path, Stage::I4, flags, err),
+            )?;
         }
-        match run_phase_step(ui, path, Stage::I4, cancel, || {
-            run_venv_setup(aware, path.as_path()).map(|_| ())
-        }) {
-            Step::Done(()) => mark_phase_done(path.as_path(), Stage::I4),
-            Step::Cancelled(code) => return Err(code),
-            Step::Failed(err) => return Err(stage_failed(ui, path, Stage::I4, flags, err)),
-        }
+        finish_step(
+            run_phase_step(ui, path, Stage::I4, cancel, || {
+                run_venv_setup(aware, path.as_path()).map(|_| ())
+            }),
+            |_| mark_phase_done(path.as_path(), Stage::I4),
+            |err| stage_failed(ui, path, Stage::I4, flags, err),
+        )?;
     }
     Ok(())
 }
@@ -98,43 +100,40 @@ pub(crate) fn run_i4(
 /// (con `revision`) + verificación estructural (gate/sidecar/verificación de I5).
 /// Devuelve el reporte que I5 dejó (`Some`) para el anuncio final; con
 /// `--resume` reenvía el de I3 tal cual sin re-ejecutar nada.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_i5(
-    path: &VaultPath,
-    flags: &RunFlags,
-    ui: &dyn Ui,
+    ctx: &StageCtx<'_>,
     stderr: &mut dyn std::io::Write,
     cancel: &CancelToken,
     aware: &CancelAwareProc,
     http: &tepochcalli::adapters::UreqHttpClient,
     carried: Option<Phase6Report>,
 ) -> Result<Option<Phase6Report>, u8> {
-    let skip_i5 = flags.resume && resume_skip(stderr, path, Stage::I5, "");
+    let skip_i5 = ctx.flags.resume && resume_skip(stderr, ctx.path, Stage::I5, "");
     if skip_i5 {
         return Ok(carried);
     }
-    match run_phase_step(ui, path, Stage::I5, cancel, || {
-        run_deps_sync(aware, path.as_path()).map(|_| ())
-    }) {
-        Step::Done(()) => {}
-        Step::Cancelled(code) => return Err(code),
-        Step::Failed(err) => return Err(stage_failed(ui, path, Stage::I5, flags, err)),
-    }
+    finish_step(
+        run_phase_step(ctx.ui, ctx.path, Stage::I5, cancel, || {
+            run_deps_sync(aware, ctx.path.as_path()).map(|_| ())
+        }),
+        |_| {},
+        |err| stage_failed(ctx.ui, ctx.path, Stage::I5, ctx.flags, err),
+    )?;
     // El gate exige el venv de I4 (única reinterpretación legal del
     // orden): con `--skip-model` se omite con aviso en V-17.
-    let base = match carried.or_else(|| read_completed_report(path.as_path())) {
+    let base = match carried.or_else(|| read_completed_report(ctx.path.as_path())) {
         Some(base) => base,
         None => {
             return Err(stage_failed(
-                ui,
-                path,
+                ctx.ui,
+                ctx.path,
                 Stage::I5,
-                flags,
+                ctx.flags,
                 WizardError::Internal,
             ));
         }
     };
-    let picked = gate_and_verify(path, flags, ui, stderr, cancel, aware, http, base)?;
+    let picked = gate_and_verify(ctx, stderr, cancel, aware, http, base)?;
     let _ = writeln!(
         stderr,
         "mcp: tepochcalli-rag registered · Configuration verified \
@@ -147,17 +146,15 @@ pub(crate) fn run_i5(
 /// Gate `test-embed` + trust consent + `phase7` + verificación estructural de
 /// I5. Devuelve el reporte ya gated para el anuncio final (mismo orden de
 /// hitos: gate → trust → phase7 → verify → marcador).
-#[allow(clippy::too_many_arguments)]
 fn gate_and_verify(
-    path: &VaultPath,
-    flags: &RunFlags,
-    ui: &dyn Ui,
+    ctx: &StageCtx<'_>,
     stderr: &mut dyn std::io::Write,
     cancel: &CancelToken,
     aware: &CancelAwareProc,
     http: &tepochcalli::adapters::UreqHttpClient,
     base: Phase6Report,
 ) -> Result<Phase6Report, u8> {
+    let (path, flags, ui) = (ctx.path, ctx.flags, ctx.ui);
     // El gate exige el venv de I4 (única reinterpretación legal del
     // orden): con `--skip-model` se omite con aviso en V-17.
     let picked = if base.provider == "local" && base.model.is_some() {
@@ -203,16 +200,16 @@ fn gate_and_verify(
         }
         base
     };
-    match run_phase_step(ui, path, Stage::I5, cancel, || {
-        run_phase7(path.as_path(), &picked)
-    }) {
-        Step::Done(_) => {}
-        Step::Cancelled(code) => return Err(code),
-        Step::Failed(err) => {
+    finish_step(
+        run_phase_step(ui, path, Stage::I5, cancel, || {
+            run_phase7(path.as_path(), &picked)
+        }),
+        |_| {},
+        |err| {
             compensate_phase7(path.as_path());
-            return Err(stage_failed(ui, path, Stage::I5, flags, err));
-        }
-    }
+            stage_failed(ui, path, Stage::I5, flags, err)
+        },
+    )?;
     if let Err(err) = verify_installation(path.as_path()) {
         return Err(stage_failed(ui, path, Stage::I5, flags, err));
     }
