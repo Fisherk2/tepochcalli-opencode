@@ -37,23 +37,7 @@ pub fn backup_configs(vault: &Path) -> Result<Option<ConfigBackup>, WizardError>
         return Ok(None);
     }
     let stamp = utc_stamp();
-    let mut dir = PathBuf::new();
-    for seq in 0..100u32 {
-        let name = if seq == 0 {
-            format!("{UPDATE_BACKUP_PREFIX}{stamp}")
-        } else {
-            format!("{UPDATE_BACKUP_PREFIX}{stamp}-{seq}")
-        };
-        dir = vault.join(name);
-        match std::fs::create_dir(&dir) {
-            Ok(()) => break,
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return Err(WizardError::PermissionDenied),
-        }
-    }
-    if dir.as_os_str().is_empty() {
-        return Err(WizardError::PermissionDenied);
-    }
+    let dir = staging::allocate_dir(&vault.join(format!("{UPDATE_BACKUP_PREFIX}{stamp}")))?;
     super::failure::ensure_private_dir(&dir).map_err(|_| WizardError::PermissionDenied)?;
     let had_config = saved_config.is_some();
     let had_opencode = saved_opencode.is_some();

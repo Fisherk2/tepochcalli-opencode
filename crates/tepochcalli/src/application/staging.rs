@@ -14,6 +14,8 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::domain::{CancelToken, WizardError};
 
+use super::maintenance::map_fs;
+
 /// Staging directory name, sibling of the managed entries inside the vault.
 pub const STAGING_DIR: &str = ".tepochcalli-staging";
 
@@ -48,37 +50,43 @@ pub fn is_staging_name(name: &OsStr) -> bool {
         })
 }
 
-/// Remove every staging dir left by a cancelled run (ADR-022 §2). Returns
-/// whether anything was removed, so a rollback can report it.
+/// Remove every staging dir a cancelled run left (ADR-022 §2); `true` if any existed.
 pub fn clear_stale(vault: &Path) -> Result<bool, WizardError> {
+    let stale = list_stale(vault)?;
+    stale
+        .iter()
+        .try_for_each(|dir| fs::remove_dir_all(dir).map_err(map_fs))?;
+    Ok(!stale.is_empty())
+}
+
+/// Every staging dir under `vault`, sorted; a missing vault is empty.
+pub(super) fn list_stale(vault: &Path) -> Result<Vec<PathBuf>, WizardError> {
     let entries = match fs::read_dir(vault) {
         Ok(entries) => entries,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(err) => return Err(map_fs(err)),
     };
-    let mut removed = false;
+    let mut dirs = Vec::new();
     for entry in entries {
         let entry = entry.map_err(map_fs)?;
         if entry.file_type().map_err(map_fs)?.is_dir() && is_staging_name(&entry.file_name()) {
-            fs::remove_dir_all(entry.path()).map_err(map_fs)?;
-            removed = true;
+            dirs.push(entry.path());
         }
     }
-    Ok(removed)
+    dirs.sort();
+    Ok(dirs)
 }
 
-/// A clean staging dir inside the vault (same filesystem as every target).
-/// A stale staging is discarded first; the `-N` suffix only covers a
-/// concurrent run that already claimed the plain name.
-pub fn open(vault: &Path) -> Result<PathBuf, WizardError> {
-    clear_stale(vault)?;
-    let base = vault.join(STAGING_DIR);
+/// Claims `base`, else its `-N` sibling under a concurrent run; exhaustion is typed.
+pub(super) fn allocate_dir(base: &Path) -> Result<PathBuf, WizardError> {
+    let name = base.file_name().ok_or(WizardError::PermissionDenied)?;
     for seq in 0..100u32 {
-        let dir = if seq == 0 {
-            base.clone()
-        } else {
-            vault.join(format!("{STAGING_DIR}-{seq}"))
-        };
+        let mut dir = base.to_path_buf();
+        if seq > 0 {
+            let mut suffixed = name.to_os_string();
+            suffixed.push(format!("-{seq}"));
+            dir.set_file_name(suffixed);
+        }
         match fs::create_dir(&dir) {
             Ok(()) => return Ok(dir),
             Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
@@ -88,12 +96,17 @@ pub fn open(vault: &Path) -> Result<PathBuf, WizardError> {
     Err(WizardError::PermissionDenied)
 }
 
+/// Clean staging dir in the vault, after discarding stale ones; `-N` covers a concurrent run.
+pub fn open(vault: &Path) -> Result<PathBuf, WizardError> {
+    clear_stale(vault)?;
+    allocate_dir(&vault.join(STAGING_DIR))
+}
+
 /// Recursively discard one staging dir.
 pub fn close(staging: &Path) -> Result<(), WizardError> {
     match fs::remove_dir_all(staging) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(map_fs(err)),
+        Err(err) if err.kind() != ErrorKind::NotFound => Err(map_fs(err)),
+        _ => Ok(()),
     }
 }
 
@@ -210,7 +223,7 @@ pub fn rename_into(source: &Path, staged: &Path) -> Result<(), WizardError> {
     match fs::rename(source, staged) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(map_rename(err)),
+        Err(err) => Err(map_fs(err)),
     }
 }
 
@@ -221,9 +234,9 @@ fn replace_by_rename(source: &Path, target: &Path) -> Result<(), WizardError> {
     match fs::remove_file(target) {
         Ok(()) => {}
         Err(err) if err.kind() == ErrorKind::NotFound => {}
-        Err(err) => return Err(map_rename(err)),
+        Err(err) => return Err(map_fs(err)),
     }
-    fs::rename(source, target).map_err(map_rename)
+    fs::rename(source, target).map_err(map_fs)
 }
 
 /// Recursively collect `(absolute, vault-relative)` regular files. Symlinks
@@ -293,20 +306,6 @@ fn same_bytes(left: &Path, right: &Path) -> bool {
         return false;
     }
     fs::read(left).is_ok_and(|a| fs::read(right).is_ok_and(|b| a == b))
-}
-
-fn map_fs(err: std::io::Error) -> WizardError {
-    if err.kind() == ErrorKind::StorageFull {
-        WizardError::DiskFull
-    } else {
-        WizardError::PermissionDenied
-    }
-}
-
-/// A rename is the only publication: EXDEV means the staging escaped the
-/// vault's filesystem and there is no safe fallback (ADR-022 §4).
-fn map_rename(err: std::io::Error) -> WizardError {
-    map_fs(err)
 }
 
 #[cfg(test)]

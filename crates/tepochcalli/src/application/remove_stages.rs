@@ -90,25 +90,10 @@ fn is_pending_remove(vault: &Path, staging: &Path) -> bool {
 
 /// Stagings con un remove interrumpido, en orden. Vault inexistente ⇒ vacío.
 fn pending_remove_stagings(vault: &Path) -> Result<Vec<PathBuf>, WizardError> {
-    let entries = match std::fs::read_dir(vault) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(err) => return Err(map_fs(err)),
-    };
-    let mut pending = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(map_fs)?;
-        if !entry.file_type().map_err(map_fs)?.is_dir()
-            || !staging::is_staging_name(&entry.file_name())
-        {
-            continue;
-        }
-        if is_pending_remove(vault, &entry.path()) {
-            pending.push(entry.path());
-        }
-    }
-    pending.sort();
-    Ok(pending)
+    Ok(staging::list_stale(vault)?
+        .into_iter()
+        .filter(|staging| is_pending_remove(vault, staging))
+        .collect())
 }
 
 /// R1–R4 bajo la barra de hitos (el token es el del composition root: SIGINT
@@ -302,10 +287,10 @@ fn finish_pending(
         .map(|&(stage, name, _)| (stage, name))
         .collect();
     let (mut total, removed) = delete_staged_entries(vault, staging, &entries, cancel, None)?;
-    match std::fs::remove_dir_all(staging) {
-        Ok(()) => total.entries_removed += 1,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(map_fs(err)),
+    let present = staging.exists();
+    staging::close(staging)?;
+    if present {
+        total.entries_removed += 1;
     }
     Ok((total, removed))
 }
