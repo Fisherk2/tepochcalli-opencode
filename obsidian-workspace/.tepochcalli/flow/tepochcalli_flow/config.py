@@ -135,7 +135,8 @@ def resolve_models_dir(vault_root: Path) -> Path:
     except (ValueError, RuntimeError, OSError) as exc:
         # null byte / bucle de symlinks / error de FS al resolver: la ruta es
         # inutilizable, igual que un escape — validación de usuario, no INTERNAL.
-        raise ModelDirError(f"MODEL_DIR inválido: {raw!r} ({exc})") from None
+        # Solo el tipo de excepción: el texto de `Path.resolve` puede traer rutas absolutas.
+        raise ModelDirError(f"MODEL_DIR inválido: {raw!r} ({type(exc).__name__})") from None
     if resolved == canonical:
         # El payload declara el default canónico: se acepta aunque
         # `.tepochcalli/models` sea symlink a otro disco (benchmarks y modelos
@@ -143,7 +144,9 @@ def resolve_models_dir(vault_root: Path) -> Path:
         logger.debug("MODEL_DIR canónico: %s", raw)
         return default
     if not resolved.is_relative_to(root):
-        raise ModelDirError(f"MODEL_DIR fuera del vault (B′): {raw!r} no resuelve dentro de {root}")
+        # El mensaje viaja al cliente (`validation_error(str(exc))`): solo el
+        # valor crudo, nunca la raíz resuelta — `rag_status` promete no filtrar el home.
+        raise ModelDirError(f"MODEL_DIR fuera del vault (B′): {raw!r}")
     if not is_under_runtime(resolved, root):
         logger.warning("MODEL_DIR %r fuera de .tepochcalli/ (se usa igual)", raw)
     return resolved

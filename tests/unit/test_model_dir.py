@@ -146,6 +146,26 @@ def test_dotdot_raises_before_any_write(tmp_path: Path, monkeypatch: pytest.Monk
     assert not (tmp_path / ".tepochcalli" / "models").exists()
 
 
+def test_escape_error_message_does_not_leak_the_vault_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El mensaje de B′ viaja al cliente (`validation_error(str(exc))`): solo el valor crudo."""
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    outside = tmp_path / "ext"
+    outside.mkdir()
+    (vault / "link").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv(MODEL_DIR_ENV, "link/models")
+
+    with pytest.raises(ModelDirError) as excinfo:
+        load_config(vault)
+
+    message = str(excinfo.value)
+    assert "link/models" in message
+    assert str(vault.resolve()) not in message
+    assert str(Path.home()) not in message
+
+
 def test_absolute_path_outside_the_vault_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
