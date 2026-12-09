@@ -8,6 +8,7 @@
 
 mod common;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -16,8 +17,8 @@ use tepochcalli::application::embedder_menu::{preselect_choice, preselect_model}
 use tepochcalli::application::{
     format_gb, list_snapshots, run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome,
 };
-use tepochcalli::domain::{CancelToken, EmbedderChoice, WizardError};
-use tepochcalli::ports::CommandOutput;
+use tepochcalli::domain::{CancelToken, EmbedderChoice, MenuAction, Stage, WizardError};
+use tepochcalli::ports::{CommandOutput, MenuView, Progress, ProgressSpec, Ui};
 
 const OLD_MODEL: &str = "paraphrase-multilingual-MiniLM-L12-v2";
 const NEW_MODEL: &str = "BAAI/bge-m3";
@@ -81,7 +82,7 @@ fn http_serving(id: &str, sha: &str) -> FakeHttp {
 }
 
 fn deps<'a>(
-    ui: &'a TapUi,
+    ui: &'a dyn Ui,
     host: &'a FakeHost,
     proc: &'a RecordingProc,
     http: &'a FakeHttp,
@@ -116,6 +117,70 @@ fn bodies(ui: &TapUi) -> String {
         .map(|(_, body)| body)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `Ui` que además captura la spec y el contador de la pantalla de hitos
+/// (mismo patrón que `e2e_ui::StagesUi`), delegando el resto en `TapUi`: lo
+/// que aserta es la DECLARACIÓN de hitos del producto, no el render.
+struct StagesTap {
+    inner: TapUi,
+    specs: RefCell<Vec<ProgressSpec>>,
+    done: RefCell<Vec<usize>>,
+}
+
+impl StagesTap {
+    fn new() -> Self {
+        Self {
+            inner: TapUi::new(vec![], vec![]),
+            specs: RefCell::new(Vec::new()),
+            done: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Default for StagesTap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Ui for StagesTap {
+    fn select(
+        &self,
+        prompt: &str,
+        options: &[&str],
+        default_index: usize,
+    ) -> Result<usize, WizardError> {
+        self.inner.select(prompt, options, default_index)
+    }
+
+    fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
+        self.inner.input(prompt, default)
+    }
+
+    fn input_secret(&self, prompt: &str) -> Result<String, WizardError> {
+        self.inner.input_secret(prompt)
+    }
+
+    fn panel(&self, title: &str, body: &str) {
+        self.inner.panel(title, body);
+    }
+
+    fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
+        self.inner.menu(view)
+    }
+
+    fn run_stages(
+        &self,
+        spec: &ProgressSpec,
+        _cancel: &CancelToken,
+        work: &mut dyn FnMut(&Progress),
+    ) {
+        let progress = Progress::new(spec.steps);
+        work(&progress);
+        self.specs.borrow_mut().push(spec.clone());
+        self.done.borrow_mut().push(progress.done());
+    }
 }
 
 /// C1 lista nombre, directorio y peso en GB con badge `update` (solo
@@ -449,4 +514,84 @@ fn c1_with_missing_models_dir_lists_empty() {
     let vault = tmp();
     let entries = list_snapshots(&vault.path().join(".tepochcalli/models"));
     assert!(entries.is_empty(), "sin dir no hay snapshots");
+}
+
+/// C1→C2→C3: la pantalla declara exactamente tres hitos (etapa `C`) y los
+/// tres avanzan; en los paneles el escaneo de C1 abre, el aviso previo a la
+/// descarga de C2 va en medio y el cierre de C3 cierra.
+#[test]
+fn change_declares_three_milestones_and_orders_c1_before_c3() {
+    let vault = old_vault();
+    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
+    let ui = StagesTap::new();
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([ok("")]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+
+    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
+    assert!(
+        matches!(outcome, ChangeOutcome::Changed(_)),
+        "un modelo nuevo es cambio"
+    );
+
+    // Hitos: UNA pantalla de tres pasos, etapa C, barra llena al terminar.
+    {
+        let specs = ui.specs.borrow();
+        assert_eq!(specs.len(), 1, "una sola pantalla de hitos");
+        assert_eq!(specs[0].title, "Changing embedder");
+        assert_eq!(specs[0].steps, 3, "C1 + C2 + C3");
+        assert_eq!(specs[0].stage, Some("C"));
+    }
+    assert_eq!(ui.done.borrow()[0], 3, "los tres hitos avanzan");
+
+    // Orden observable en los paneles: C1 abre → aviso (previo a C2) → C3 cierra.
+    let seen = panels(&ui.inner);
+    let titles: Vec<&str> = seen.iter().map(|(title, _)| title.as_str()).collect();
+    let c1 = titles
+        .iter()
+        .position(|title| *title == Stage::C1.ui_label())
+        .expect("el panel de C1 abre");
+    let aviso = titles
+        .iter()
+        .position(|title| *title == "Change warning")
+        .expect("el aviso previo a C2");
+    let c3 = titles
+        .iter()
+        .position(|title| *title == "Change complete")
+        .expect("el cierre de C3 cierra");
+    assert!(c1 < aviso && aviso < c3, "C1 → aviso → C3: {titles:?}");
+}
+
+/// Shortcut declarado en S5 (BACKLOG 2026-12-08): Change NO corre el gate
+/// `test-embed` — C2 descarga directa y un modelo corrupto lo detecta
+/// `index_refresh` en el harness. Aserción de ausencia al estilo de
+/// `e2e_maintenance::reindex_external_provider_writes_null_dims_without_gate`.
+#[test]
+fn change_never_spawns_the_test_embed_gate() {
+    let vault = old_vault();
+    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([ok("")]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+
+    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
+    assert!(
+        matches!(outcome, ChangeOutcome::Changed(_)),
+        "un modelo nuevo es cambio"
+    );
+
+    // Solo la descarga de C2 (el `uvx` del host): ningún hijo es `embed-check`.
+    let calls = proc.calls();
+    assert_eq!(calls.len(), 1, "solo la descarga de C2, got: {calls:?}");
+    assert_eq!(calls[0].program, "uvx", "el `uvx` del host, no el venv");
+    assert!(
+        calls
+            .iter()
+            .all(|call| call.args.iter().all(|arg| arg != "embed-check")),
+        "Change no invoca el gate test-embed (el corrupto lo detecta \
+         index_refresh), got: {calls:?}"
+    );
 }

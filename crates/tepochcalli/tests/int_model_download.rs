@@ -307,3 +307,61 @@ fn download_timeout_se_propaga() {
         Err(WizardError::Timeout)
     );
 }
+
+/// shortcut (S2, `docs/BACKLOG.md` §8 2026-12-08): `--exclude` viaja al hijo
+/// como UN flag con los 6 globs concatenados por comas LITERALES. Click
+/// `multiple=True` en `hf download` no hace split, así que el CLI puede
+/// tratar el payload como un solo glob y bajar `*.onnx` con red real — riesgo
+/// declarado, aún sin orden de arreglo. Este test fija el argv ACTUAL del
+/// hijo (un solo `--exclude`, payload exacto, ningún glob como flag propio);
+/// si se decide partir `download_argv` en N flags, hay que cambiar aquí el
+/// assert junto con el src.
+#[test]
+fn download_exclude_viaja_como_un_flag_con_comas_sin_split() {
+    let models = tmp();
+    let proc = RecordingProc::scripted([ok("")]);
+    let cancel = CancelToken::new();
+
+    run_download(
+        &proc,
+        &DownloadSpec {
+            uvx: Path::new("uvx"),
+            models_base: models.path(),
+            model_id: MODEL,
+            revision: SHA,
+            token: None,
+        },
+        &cancel,
+    )
+    .expect("descarga fake");
+
+    let calls = proc.calls();
+    let args = &calls[0].args;
+    let flags: Vec<usize> = args
+        .iter()
+        .enumerate()
+        .filter(|(_, arg)| arg.as_str() == "--exclude")
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(
+        flags.len(),
+        1,
+        "un solo flag --exclude en el argv: {args:?}"
+    );
+    let payload = &args[flags[0] + 1];
+    assert_eq!(
+        payload.as_str(),
+        EXCLUDE_GLOBS,
+        "payload de comas exacto del contrato"
+    );
+    assert!(
+        payload.contains(','),
+        "los globs viajan concatenados, sin split: {payload}"
+    );
+    for glob in EXCLUDE_GLOBS.split(',') {
+        assert!(
+            !args.iter().any(|arg| arg == glob),
+            "el glob {glob} NO viaja como flag propio (sin N flags): {args:?}"
+        );
+    }
+}

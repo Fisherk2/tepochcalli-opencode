@@ -76,7 +76,7 @@ from support.mcp_server import (
     server_env,
     wire_payload,
 )
-from tepochcalli_flow.config import DEFAULT_API_KEY_ENV, model_slug
+from tepochcalli_flow.config import DEFAULT_API_KEY_ENV, MODEL_DIR_ENV, model_slug
 from tepochcalli_mcp import budget, errors
 
 FIXTURE_VAULT = Path(__file__).parents[1] / "fixtures" / "vault_markdown"
@@ -318,6 +318,36 @@ def test_missing_index_answers_index_empty_as_json_error(tmp_path: Path) -> None
     assert list(error) == ["code", "message", "details"]
     assert error["code"] == "INDEX_EMPTY"
     assert error["message"] == "El índice no existe; ejecute index_refresh()."
+    assert error["details"] is None
+
+
+def test_escaping_model_dir_returns_validation_error_on_the_wire(tmp_path: Path) -> None:
+    """`MODEL_DIR` con `..` ⇒ `VALIDATION_ERROR` en el wire (frontera B′, ADR-023 §4.3).
+
+    Gap S1 e2e: el unit `test_model_dir.py` afirma el mapeo con un
+    `config_factory` que falla a mano; aquí el MISMO dialecto recorre el
+    proceso real por stdio — la env `MODEL_DIR` del hijo escapa del vault,
+    `load_config` lanza `ModelDirError` (`ValueError`) en la costura de
+    config y `rag_status` la responde ANTES de que `internal_guard` la
+    convierta en `INTERNAL`: JSON canónico en `content[0].text` con
+    `is_error = true`, nunca texto libre.
+    """
+    (tmp_path / "00-resources").mkdir()
+    env = server_env(tmp_path)
+    env[MODEL_DIR_ENV] = "../fuera"  # segmentos `..`: escape del vault (B′)
+
+    async def call() -> tuple[CallToolResult, dict[str, object]]:
+        async with running_server(env) as session:
+            result = await session.call_tool("rag_status", {})
+            return result, wire_payload(result)
+
+    result, payload = asyncio.run(call())
+    assert result.is_error, payload
+    assert list(payload) == ["error"]
+    error = payload["error"]
+    assert list(error) == ["code", "message", "details"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert "MODEL_DIR" in str(error["message"]), error
     assert error["details"] is None
 
 

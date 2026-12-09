@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use common::{gate_ok, host_16gb, FakeHost, FakeHttp, FakeProc, RecordingProc, TapUi, UiEvent};
 use tepochcalli::application::embedder_menu::{
-    preselect_choice, preselect_embedder, preselect_external_model, preselect_local_model,
-    set_embedder_device, take_preselected, Phase6Deps,
+    ask_cuda_device, preselect_choice, preselect_embedder, preselect_external_model,
+    preselect_local_model, set_embedder_device, take_preselected, Phase6Deps,
 };
 use tepochcalli::domain::{CancelToken, EmbedderChoice, WizardError};
 use tepochcalli::ports::{CommandOutput, CommandRunner, GpuInfo, Ui};
@@ -32,6 +32,8 @@ const ROW_API: usize = 1;
 const ROW_LATER: usize = 2;
 /// Con GPU la fila CUDA se intercala después de CPU.
 const ROW_CUDA_WITH_GPU: usize = 1;
+/// Con GPU la fila cuda:N va justo después de CUDA (misma `EmbedderChoice`).
+const ROW_CUDA_N: usize = 2;
 const ROW_CANCEL_NO_GPU: usize = 3;
 /// Confirmación de descarga: fila 0 = «Sí».
 const CONFIRM_YES: usize = 0;
@@ -252,6 +254,100 @@ fn cuda_row_exists_only_when_the_probe_saw_a_gpu() {
     assert_no_device_prompt(&ui);
     let body = std::fs::read_to_string(config_path(vault.path())).expect("config written");
     assert!(body.contains("device = \"cuda\""), "got:\n{body}");
+}
+
+/// S7: la fila cuda:N pide el índice N en el menú de V-10 y su valor llega
+/// escrito a `tepochcalli.toml` como `device = "cuda:N"` — sin ningún otro
+/// prompt de dispositivo (H9) y con el gate corriendo sobre ese device.
+#[test]
+fn cuda_n_row_escribe_el_indice_elegido_en_el_toml() {
+    let ui = TapUi::new(
+        vec![ROW_CUDA_N, CONFIRM_YES],
+        vec!["1".to_string(), LOCAL_ID.to_string()],
+    );
+    let host = host_with_gpu();
+    let proc = RecordingProc::scripted([gate_ok(LOCAL_ID, 384, 650_000_000)]);
+    let http = http_meta(LOCAL_ID, LOCAL_SHA);
+    let vault = tmp();
+    create_venv_python(vault.path());
+    materialize(vault.path(), LOCAL_ID, LOCAL_SHA);
+    let report = tepochcalli::application::embedder_menu::run_phase6(
+        &deps(&ui, &host, &proc, &http),
+        vault.path(),
+    )
+    .expect("cuda:1 con gate válido cierra F6");
+    assert_eq!(
+        report.device.as_deref(),
+        Some("cuda:1"),
+        "el índice tecleado viaja hasta el reporte"
+    );
+    let default = ui
+        .events()
+        .into_iter()
+        .find_map(|event| match event {
+            UiEvent::Input { prompt, default } if prompt == "GPU index N for cuda:N" => {
+                Some(default)
+            }
+            _ => None,
+        })
+        .expect("la fila cuda:N pide el índice N");
+    assert_eq!(
+        default.as_deref(),
+        Some("0"),
+        "el prompt de N se ofrece con default 0"
+    );
+    assert_no_device_prompt(&ui);
+    let body = std::fs::read_to_string(config_path(vault.path())).expect("config written");
+    assert!(
+        body.contains("device = \"cuda:1\""),
+        "el TOML guarda el cuda:N elegido: {body}"
+    );
+    assert!(
+        menu_rows(&ui).contains("cuda:N — use a specific GPU"),
+        "la fila cuda:N se ofrece con GPU: {}",
+        menu_rows(&ui)
+    );
+}
+
+/// S7: en el prompt de N solo vale un número SUELTO — `cuda:9` tecleado
+/// completo se rechaza con panel y se vuelve a preguntar. El probe no
+/// publica el nº de GPUs (`GpuInfo` solo trae `name`), así que no hay techo
+/// numérico que validar: un `9` suelto es un `cuda:9` aceptado (mismo
+/// criterio que `domain::is_valid_device`).
+#[test]
+fn ask_cuda_device_rechaza_cuda9_tecleado_y_repregunta_hasta_un_numero() {
+    let ui = TapUi::new(vec![], vec!["cuda:9".to_string(), "1".to_string()]);
+    assert_eq!(
+        ask_cuda_device(&ui).expect("tras rechazar «cuda:9» y aceptar «1»"),
+        "cuda:1"
+    );
+    let events = ui.events();
+    let asks: Vec<usize> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| {
+            matches!(event, UiEvent::Input { prompt, .. } if prompt == "GPU index N for cuda:N")
+        })
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(asks.len(), 2, "se re-pregunta tras el rechazo: {events:?}");
+    let reject = events
+        .iter()
+        .position(
+            |event| matches!(event, UiEvent::Panel { title, .. } if title == "Invalid GPU index"),
+        )
+        .expect("el rechazo se muestra en un panel");
+    assert!(
+        asks[0] < reject && reject < asks[1],
+        "pedido → rechazo → re-pregunta: {events:?}"
+    );
+
+    // Sin GPU no hay fila que elegir: esa ruta ya la cubre
+    // `cuda_row_exists_only_when_the_probe_saw_a_gpu` (sin GPU, sin fila).
+
+    // Un N suelto no se rechaza: no hay conteo de GPUs contra el que medirlo.
+    let suelto = TapUi::new(vec![], vec!["9".to_string()]);
+    assert_eq!(ask_cuda_device(&suelto).expect("n suelto"), "cuda:9");
 }
 
 /// ADR-020 (enmienda 2026-12-03): `Cancelar` es la última fila y aborta con
