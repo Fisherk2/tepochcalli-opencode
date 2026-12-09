@@ -251,6 +251,9 @@ fn fallback_sin_subscriber_redacta_el_hf_del_hijo() {
                 let live = current_live_output().expect("run_stages publica salida viva");
                 live.log(&format!("child log {FALLBACK_TOKEN}"));
                 live.milestone(&format!("child milestone {FALLBACK_TOKEN}"), Duration::ZERO);
+                // Después del hito: `milestone` limpia la línea viva y el
+                // observador solo la pinta si queda puesta al cerrar.
+                live.progress(&format!("child tqdm {FALLBACK_TOKEN} 43%"));
             },
         );
         emit_progress(&format!("emit progress {FALLBACK_TOKEN}"));

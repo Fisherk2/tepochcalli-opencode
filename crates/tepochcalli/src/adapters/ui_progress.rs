@@ -141,9 +141,12 @@ impl LiveOutput for ActiveOutput {
     }
 
     fn progress(&self, line: &str) {
+        // tqdm también puede arrastrar un `hf_`: la barra pasa por el mismo
+        // redactor que `log`/`milestone` antes de mostrarla.
+        let line = scrub_now(line);
         let message = match self.progress.stage() {
             Some(stage) => format!("{stage} · {line}"),
-            None => line.to_string(),
+            None => line,
         };
         if let Some(bar) = &self.bar {
             bar.set_message(message.clone());
@@ -358,6 +361,25 @@ mod tests {
         assert!(
             !TEMPLATE.contains("{eta"),
             "sin ETA calculada por la librería: {TEMPLATE}"
+        );
+    }
+
+    /// Sin TTY `progress` cae en `set_live`; el formato no cambia pero el
+    /// `hf_` del hijo sale redactado igual que en `log`/`milestone`.
+    #[test]
+    fn progress_redacta_el_hf_del_hijo_antes_de_mostrarlo() {
+        const TOKEN: &str = "hf_aBcDeF1234567890XyZ";
+        let progress = Progress::new(2);
+        progress.set_stage(Some("D"));
+        let output = ActiveOutput::new(progress.clone(), None);
+
+        output.progress(&format!("downloading {TOKEN} 43%"));
+
+        let live = progress.live().expect("sin barra la línea va a `set_live`");
+        assert_eq!(live, "D · downloading [redacted] 43%", "formato intacto");
+        assert!(
+            !live.contains(TOKEN) && !live.contains("hf_"),
+            "el `hf_` no llega a la barra: {live}"
         );
     }
 
