@@ -154,7 +154,10 @@ pub fn milestone_line(label: &str, elapsed: Duration) -> String {
 pub fn emit_milestone(label: &str, elapsed: Duration) {
     match current_live_output() {
         Some(live) => live.milestone(label, elapsed),
-        None => eprintln!("{}", milestone_line(label, elapsed)),
+        None => eprintln!(
+            "{}",
+            crate::domain::failure::scrub_now(&milestone_line(label, elapsed))
+        ),
     }
 }
 
@@ -163,7 +166,7 @@ pub fn emit_milestone(label: &str, elapsed: Duration) {
 pub fn emit_progress(line: &str) {
     match current_live_output() {
         Some(live) => live.progress(line),
-        None => eprintln!("{line}"),
+        None => eprintln!("{}", crate::domain::failure::scrub_now(line)),
     }
 }
 

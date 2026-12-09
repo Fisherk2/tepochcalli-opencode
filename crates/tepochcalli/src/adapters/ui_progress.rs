@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use indicatif::{ProgressBar, ProgressStyle};
 
+use crate::domain::failure::scrub_now;
 use crate::domain::CancelToken;
 use crate::ports::{milestone_line, set_live_output, LiveOutput, Progress, ProgressSpec};
 
@@ -129,10 +130,13 @@ impl LiveOutput for ActiveOutput {
             trail_event(line);
             return;
         }
+        // Sin subscriber este fallback pinta directo: pasa por el mismo
+        // redactor que el trail para que un `hf_` no llegue literal.
+        let clean = scrub_now(line);
         match &self.bar {
             // `println` no rompe el redibujado de la barra (pinta encima).
-            Some(bar) => bar.println(line),
-            None => eprintln!("{line}"),
+            Some(bar) => bar.println(&clean),
+            None => eprintln!("{clean}"),
         }
     }
 
@@ -172,9 +176,10 @@ impl LiveOutput for ActiveOutput {
             trail_event(&text);
             return;
         }
+        let clean = scrub_now(&text);
         match &self.bar {
-            Some(bar) => bar.println(text),
-            None => eprintln!("{text}"),
+            Some(bar) => bar.println(&clean),
+            None => eprintln!("{clean}"),
         }
     }
 }

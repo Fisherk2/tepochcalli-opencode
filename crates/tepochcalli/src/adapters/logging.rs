@@ -10,11 +10,11 @@
 //! pinta en las pantallas de progreso (V-06/V-09/V-13/V-15/V-16/V-18).
 //! El `trail` lo emite el progreso (`adapters/ui_progress`) y lo pinta la
 //! capa de pantalla; el archivo lo escribe la capa de fichero. Ambas capas
-//! redactan con el MISMO escritor: [`scrub_line`].
+//! redactan con el MISMO escritor: [`crate::domain::failure::scrub_line`].
 //!
 //! Dónde se hace el scrub (para `security-auditor`): aquí, en el
 //! `MakeWriter` de cada capa — antes de tocar disco o pantalla — llamando al
-//! redactor único [`scrub_line`] (importado de `domain::failure`, el MISMO
+//! redactor único [`crate::domain::failure::scrub_line`] (el MISMO
 //! que usa el `append` de `application::failure::write_failure_log`).
 //! Es más estricto que [`crate::domain::failure::redact`]: además de los
 //! secretos explícitos tapa TODA ocurrencia de `hf_` y `sk-` (el gate de la
@@ -37,7 +37,7 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{fmt, prelude::*};
 
 pub use crate::domain::failure::note_secrets;
-use crate::domain::failure::{scrub_line, snapshot_secrets};
+use crate::domain::failure::scrub_now;
 
 /// Nivel por defecto según la versión, con scope de crate (`tepochcalli=…`):
 /// `*beta*` ⇒ `debug`, estable ⇒ `warn`. Sin scope, el `debug` beta
@@ -221,9 +221,7 @@ impl Drop for DispatchGuard {
 /// Única frontera de seguridad del trail y del archivo: toma los secretos
 /// anotados en este instante y redacta la línea con el redactor compartido.
 fn redact_line(text: &str) -> String {
-    let secrets = snapshot_secrets();
-    let leaked: Vec<&str> = secrets.iter().map(String::as_str).collect();
-    scrub_line(text, &leaked)
+    scrub_now(text)
 }
 
 /// Drena de `buf` cada línea COMPLETA y la entrega redactada sin el `\n`

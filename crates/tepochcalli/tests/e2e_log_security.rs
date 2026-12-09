@@ -24,6 +24,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
+use std::time::Duration;
 
 use common::helpers::{bin, stderr_text};
 
@@ -213,6 +214,74 @@ fn el_token_del_env_y_los_canarios_hf_no_llegan_a_ningun_log_del_state_dir() {
             path.display()
         );
     }
+}
+
+/// Canario del fallback sin subscriber.
+const FALLBACK_TOKEN: &str = "hf_fallbackLeak9Qz4Tb7Rm1Xw5Kp2";
+const FALLBACK_CHILD: &str = "TEPOCHCALLI_LOG_FALLBACK_CHILD";
+const FALLBACK_FILTER: &str = "fallback_sin_subscriber_redacta_el_hf_del_hijo";
+
+/// P1: con `init_logging` fallido (`XDG_STATE_HOME` apunta a un fichero, así
+/// que `<base>/tepochcalli` no se puede crear) el fallback de pantalla pinta
+/// la línea por `scrub_now`: el `hf_` sale `[redacted]`. El hijo es el propio
+/// binario de tests (sin TTY, `ActiveOutput` sin barra).
+#[test]
+fn fallback_sin_subscriber_redacta_el_hf_del_hijo() {
+    if std::env::var_os(FALLBACK_CHILD).is_some() {
+        use tepochcalli::ports::{
+            current_live_output, emit_milestone, emit_progress, ProgressSpec, Ui,
+        };
+
+        let guard = tepochcalli::adapters::logging::init_logging();
+        assert!(guard.is_none(), "el state dir no escribible no inicializa");
+        assert!(
+            !tepochcalli::adapters::logging::logging_active(),
+            "sin subscriber activo"
+        );
+        let spec = ProgressSpec {
+            title: "fallback".to_string(),
+            steps: 1,
+            eta: None,
+            stage: None,
+        };
+        tepochcalli::adapters::TtyUi.run_stages(
+            &spec,
+            &tepochcalli::domain::CancelToken::new(),
+            &mut |_progress| {
+                let live = current_live_output().expect("run_stages publica salida viva");
+                live.log(&format!("child log {FALLBACK_TOKEN}"));
+                live.milestone(&format!("child milestone {FALLBACK_TOKEN}"), Duration::ZERO);
+            },
+        );
+        emit_progress(&format!("emit progress {FALLBACK_TOKEN}"));
+        emit_milestone(&format!("emit milestone {FALLBACK_TOKEN}"), Duration::ZERO);
+        return;
+    }
+
+    let state = tempfile::tempdir().expect("state fixture");
+    let blocker = state.path().join("blocker");
+    std::fs::write(&blocker, b"file, not a directory").expect("blocker fixture");
+    let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([FALLBACK_FILTER, "--exact", "--nocapture"])
+        .env(FALLBACK_CHILD, "1")
+        .env("XDG_STATE_HOME", &blocker)
+        .env("LOCALAPPDATA", &blocker)
+        .env_remove("TEPOCHCALLI_LOG")
+        .env_remove("RUST_LOG")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn child test");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "el hijo de tests falló:\n{stderr}");
+    assert!(
+        stderr.contains("[redacted]"),
+        "el fallback pasó por el redactor:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains(FALLBACK_TOKEN) && !stderr.contains("hf_"),
+        "el `hf_` no sale literal:\n{stderr}"
+    );
 }
 
 /// (a) `TEPOCHCALLI_LOG=debug` gana a `RUST_LOG=error`: el trail real del

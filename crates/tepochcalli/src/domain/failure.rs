@@ -101,6 +101,15 @@ pub fn scrub_line(text: &str, secrets: &[&str]) -> String {
     scrub_token_patterns(&redact(text, secrets))
 }
 
+/// Redacta con los secretos anotados en este instante. Única puerta del
+/// fallback de pantalla (sin subscriber) además del trail y el archivo.
+#[must_use]
+pub fn scrub_now(text: &str) -> String {
+    let secrets = snapshot_secrets();
+    let leaked: Vec<&str> = secrets.iter().map(String::as_str).collect();
+    scrub_line(text, &leaked)
+}
+
 /// Tapa cada `hf_` / `sk-` con su cola de token (`[A-Za-z0-9._-]*`).
 /// Sin cola (prefijo suelto) se tapa el prefijo igual: el gate no admite
 /// ni una ocurrencia.
