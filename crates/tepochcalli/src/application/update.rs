@@ -213,16 +213,8 @@ fn run_u3(
 ) -> Result<(usize, bool), WizardError> {
     let staging = staging::open(vault)?;
     let outcome = stage_publish_and_tidy(payload, vault, &staging, cancel, progress);
-    match outcome {
-        Ok(report) => {
-            let _ = staging::close(&staging);
-            Ok(report)
-        }
-        Err(err) => {
-            let _ = staging::close(&staging);
-            Err(err)
-        }
-    }
+    let _ = staging::close(&staging);
+    outcome
 }
 
 fn stage_publish_and_tidy(

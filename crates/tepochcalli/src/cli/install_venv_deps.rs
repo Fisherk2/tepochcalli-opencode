@@ -134,6 +134,32 @@ pub(crate) fn run_i5(
             ));
         }
     };
+    let picked = gate_and_verify(path, flags, ui, stderr, cancel, aware, http, base)?;
+    let _ = writeln!(
+        stderr,
+        "mcp: tepochcalli-rag registered · Configuration verified \
+         (opencode.json, venv, runtime config)"
+    );
+    log_milestone("I5 deps + gate + index-meta · verified");
+    Ok(Some(picked))
+}
+
+/// Gate `test-embed` + trust consent + `phase7` + verificación estructural de
+/// I5. Devuelve el reporte ya gated para el anuncio final (mismo orden de
+/// hitos: gate → trust → phase7 → verify → marcador).
+#[allow(clippy::too_many_arguments)]
+fn gate_and_verify(
+    path: &VaultPath,
+    flags: &RunFlags,
+    ui: &dyn Ui,
+    stderr: &mut dyn std::io::Write,
+    cancel: &CancelToken,
+    aware: &CancelAwareProc,
+    http: &tepochcalli::adapters::UreqHttpClient,
+    base: Phase6Report,
+) -> Result<Phase6Report, u8> {
+    // El gate exige el venv de I4 (única reinterpretación legal del
+    // orden): con `--skip-model` se omite con aviso en V-17.
     let picked = if base.provider == "local" && base.model.is_some() {
         let gate_deps = Phase6Deps {
             ui,
@@ -191,11 +217,5 @@ pub(crate) fn run_i5(
         return Err(stage_failed(ui, path, Stage::I5, flags, err));
     }
     mark_phase_done(path.as_path(), Stage::I5);
-    let _ = writeln!(
-        stderr,
-        "mcp: tepochcalli-rag registered · Configuration verified \
-         (opencode.json, venv, runtime config)"
-    );
-    log_milestone("I5 deps + gate + index-meta · verified");
-    Ok(Some(picked))
+    Ok(picked)
 }

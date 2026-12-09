@@ -1,9 +1,7 @@
 //! `install` flag parsing (T6) + preámbulo (gates, vault dir selection) +
-//! hand-off a `run_phases` (I1–I5): gates, offline error mapping,
-//! `--model`/`--revision` usage validation.
-//!
-//! El ciclo de vida posterior (primer write, compensación V-18, reporte del
-//! rollback) vive en `install_lifecycle.rs`.
+//! hand-off a `run_phases` (I1–I5), `--model`/`--revision` validation y
+//! mapeo offline. Ciclo de vida posterior (primer write, compensación V-18,
+//! reporte del rollback): `install_lifecycle.rs`.
 
 use std::path::Path;
 
@@ -22,7 +20,7 @@ use tepochcalli::application::{
 use tepochcalli::domain::{CancelToken, EmbedderChoice, Stage, VaultPath, WizardError};
 use tepochcalli::ports::{HostProbe, Ui};
 
-use super::flags::{parse_flags, tty_ok, FlagSpec};
+use super::flags::{parse_flags, tty_ok, FlagSpec, ParsedFlags};
 use super::install_lifecycle::{capture_and_ensure, run_phases_and_rollback};
 use super::install_phases::{PayloadArgs, RunFlags};
 use super::report::{report_failure, report_usage_failure};
@@ -76,9 +74,8 @@ pub(crate) struct PreparedInstall {
 }
 
 /// Flag parsing, gates y destino (`--non-interactive`/`--skip-model`/`--vault`/
-/// `--payload` eligen las respuestas de [`HeadlessUi`] frente a [`TtyUi`]).
-/// Todo ocurre ANTES del primer hito de etapa; el sondeo del token de prompt
-/// precede al primer write en `capture_and_ensure`.
+/// `--payload` eligen [`HeadlessUi`] frente a [`TtyUi`]); todo ANTES del primer
+/// hito de etapa y del primer write en `capture_and_ensure`.
 fn prepare_install(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -93,12 +90,6 @@ fn prepare_install(
     };
     let non_interactive = flags.is_set("--non-interactive");
     let skip_model = flags.is_set("--skip-model");
-    let resume = flags.is_set("--resume");
-    let offline = flags.is_set("--offline");
-    let vault = flags.value("--vault").map(str::to_string);
-    let model = flags.value("--model").map(str::to_string);
-    let revision = flags.value("--revision").map(str::to_string);
-    let device = flags.value("--device").map(str::to_string);
     let payload = PayloadArgs {
         dir: flags.value("--payload").map(str::to_string),
         url: flags.value("--payload-url").map(str::to_string),
@@ -114,9 +105,9 @@ fn prepare_install(
     )?;
     validate_model_flags(
         "install",
-        model.as_deref(),
-        revision.as_deref(),
-        device.as_deref(),
+        flags.value("--model"),
+        flags.value("--revision"),
+        flags.value("--device"),
         skip_model,
         stderr,
     )?;
@@ -140,36 +131,13 @@ fn prepare_install(
     // misma ruta, así el fichero lleva los hitos y no solo el diagnóstico.
     let log = tepochcalli::application::failure::begin_run_log();
     log_milestone(&format!("install start — log {}", log.display()));
-    prereqs_gate(&*ui, stderr)?;
-    log_milestone("preamble: prerequisites ok");
-    // Destino: `--vault` gana; si no, el cwd del proceso.
-    let raw = resolve_vault_for_install(&*ui, vault.as_deref())?;
-    // One line naming the absolute target before the first write (destino).
-    let target =
-        std::path::absolute(Path::new(&raw)).unwrap_or_else(|_| Path::new(&raw).to_path_buf());
-    let _ = writeln!(stderr, "install: target: {}", target.display());
-    log_milestone(&format!("preamble: target {}", target.display()));
-    let payload_dir = payload.dir.as_deref();
-    let url_override = payload.url.as_deref();
-    // Un solo dueño de los flags que cambian el camino offline: el guard los
-    // recibe como struct, no como tres bools posicionales intercambiables.
-    let run_flags = RunFlags {
-        resume,
-        offline,
-        non_interactive,
-        skip_model,
-        model,
-        revision,
-        device,
-    };
-    offline_guard(&*ui, &raw, &run_flags, payload_dir)?;
-    network_preflight(&*ui, offline, payload_dir, url_override)?;
+    let (raw, run_flags) = preamble(&*ui, &flags, stderr)?;
     // V-14 → V-11/V-12: en interactivo se pregunta aquí, en el alcance prompt
     // y ANTES del primer write. El menú (`home`) ya dejó la respuesta en el
     // buzón, así que allí no se pregunta dos veces. `--model`/headless siguen
     // sin prompts y `--skip-model` elige «Configurar después» directamente.
     if !non_interactive && !has_preselected() && run_flags.model.is_none() {
-        let i3_cached = resume && is_phase_done(Path::new(&raw), Stage::I3);
+        let i3_cached = run_flags.resume && is_phase_done(Path::new(&raw), Stage::I3);
         if !i3_cached {
             let planned = if skip_model {
                 preselect_choice(EmbedderChoice::ConfigureLater, &SysHostProbe);
@@ -199,10 +167,46 @@ fn prepare_install(
     })
 }
 
-/// El `Ui` del instalador: [`HeadlessUi`] con las filas reales del menú V-10 en
-/// `--non-interactive`, [`TtyUi`] en interactivo. Sin la fila «Configurar
-/// después» no hay respuesta válida para `--skip-model`: error tipado, nunca un
-/// `0` que caería en LocalCpu (una descarga de ~470 MB sin avisar).
+/// Gates pre-write (prerrequisitos → destino → offline → preflight); devuelve
+/// el vault crudo y los flags de etapa. El menú V-14 y el snapshot siguen en
+/// `prepare_install` (su orden es contrato).
+fn preamble(
+    ui: &dyn Ui,
+    flags: &ParsedFlags,
+    stderr: &mut dyn std::io::Write,
+) -> Result<(String, RunFlags), u8> {
+    let run_flags = RunFlags {
+        resume: flags.is_set("--resume"),
+        offline: flags.is_set("--offline"),
+        non_interactive: flags.is_set("--non-interactive"),
+        skip_model: flags.is_set("--skip-model"),
+        model: flags.value("--model").map(str::to_string),
+        revision: flags.value("--revision").map(str::to_string),
+        device: flags.value("--device").map(str::to_string),
+    };
+    prereqs_gate(ui, stderr)?;
+    log_milestone("preamble: prerequisites ok");
+    // Destino: `--vault` gana; si no, el cwd del proceso.
+    let raw = resolve_vault_for_install(ui, flags.value("--vault"))?;
+    // One line naming the absolute target before the first write (destino).
+    let target =
+        std::path::absolute(Path::new(&raw)).unwrap_or_else(|_| Path::new(&raw).to_path_buf());
+    let _ = writeln!(stderr, "install: target: {}", target.display());
+    log_milestone(&format!("preamble: target {}", target.display()));
+    let payload_dir = flags.value("--payload");
+    offline_guard(ui, &raw, &run_flags, payload_dir)?;
+    network_preflight(
+        ui,
+        run_flags.offline,
+        payload_dir,
+        flags.value("--payload-url"),
+    )?;
+    Ok((raw, run_flags))
+}
+
+/// El `Ui` del instalador: [`HeadlessUi`] con las filas reales de V-10 en
+/// `--non-interactive`, [`TtyUi`] en interactivo. Sin «Configurar después»
+/// `--skip-model` falla tipado, nunca cae en LocalCpu (~470 MB sin avisar).
 fn install_ui(non_interactive: bool, skip_model: bool) -> Result<Box<dyn Ui>, WizardError> {
     if non_interactive {
         // Las filas de V-10 dependen de la GPU: la misma lista que ve el menú
@@ -269,9 +273,8 @@ fn prereqs_gate(ui: &dyn Ui, stderr: &mut dyn std::io::Write) -> Result<(), u8> 
     Ok(())
 }
 
-/// Destino: `--vault` wins; otherwise the process cwd. `Err(code)` is the
-/// panel already emitted. A cwd that cannot be read is a typed filesystem
-/// failure, never "falta --vault"; only a genuine abort is a usage failure.
+/// Destino: `--vault` wins, otherwise the process cwd. `Err(code)` is the
+/// panel already emitted; an unreadable cwd is a typed fs failure (usage only on abort).
 fn resolve_vault_for_install(ui: &dyn Ui, vault: Option<&str>) -> Result<String, u8> {
     match resolve_vault_dir(ui, vault) {
         Ok(raw) => Ok(raw),
@@ -296,9 +299,7 @@ fn resolve_vault_for_install(ui: &dyn Ui, vault: Option<&str>) -> Result<String,
 }
 
 /// T14: offline pre-check BEFORE the vault is touched (exit 21, no writes).
-/// D7.3 (L3-5): los brazos válidos son — payload local + cache (o litellm
-/// config, que no necesita modelo local), o un resume cuyo payload ya está
-/// local (I1 resuelta por artefacto: nada se re-descarga).
+/// Válido: payload local + cache (o litellm), o un resume con I1 por artefacto.
 fn offline_guard(
     ui: &dyn Ui,
     raw: &str,
@@ -371,9 +372,8 @@ fn network_preflight(
 }
 
 /// Shared `--payload*` usage validation (`install` + `update`, exit 2, no
-/// network touched). An EMPTY value is a typo, not an absent flag — filtering
-/// it out used to turn `--payload-url "$URL"` with an empty `$URL` into a
-/// silent release download.
+/// network touched). An EMPTY value is a typo (it used to become a silent
+/// release download), never an absent flag.
 pub(crate) fn validate_payload_flags(
     command: &str,
     payload: Option<&str>,
@@ -414,10 +414,9 @@ pub(crate) fn validate_payload_flags(
 }
 
 /// `--model`/`--revision`/`--device` usage validation (install + `config
-/// embedder`, exit 2, no network touched). La forma se comprueba en el borde
-/// con las mismas reglas del wizard (`is_plausible_hf_id`, `is_sha40_revision`,
-/// `is_valid_device`): un valor inválido es uso, nunca un error de modelo del
-/// gate. S7: `--device` exige `--model` y choca con `--skip-model`.
+/// embedder`, exit 2, no network touched): mismas reglas del wizard
+/// (`is_plausible_hf_id`, `is_sha40_revision`, `is_valid_device`), y
+/// `--device` exige `--model` y choca con `--skip-model`.
 pub(crate) fn validate_model_flags(
     command: &str,
     model: Option<&str>,

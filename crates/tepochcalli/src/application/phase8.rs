@@ -262,7 +262,7 @@ pub fn merge_mcp_config(vault: &Path, ui: Option<&dyn Ui>) -> Result<Phase8Repor
     } else {
         None
     };
-    let outcome = merge_only(vault, &target, original.as_deref(), ui);
+    let outcome = merge_only(&target, original.as_deref(), ui);
     if outcome.is_err() {
         restore_opencode(&target, original.as_deref(), ui);
     }
@@ -270,12 +270,10 @@ pub fn merge_mcp_config(vault: &Path, ui: Option<&dyn Ui>) -> Result<Phase8Repor
 }
 
 fn merge_only(
-    vault: &Path,
     target: &Path,
     original: Option<&[u8]>,
     ui: Option<&dyn Ui>,
 ) -> Result<Phase8Report, WizardError> {
-    let _ = vault;
     let mut doc: serde_json::Value = match original {
         Some(bytes) => serde_json::from_slice(bytes).map_err(|_| WizardError::PhaseFailed)?,
         None => serde_json::json!({ "mcp": { "servers": {} } }),

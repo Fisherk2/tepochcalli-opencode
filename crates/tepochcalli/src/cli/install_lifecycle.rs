@@ -54,18 +54,7 @@ pub(crate) fn capture_and_ensure(
             // deja el manejador por omisión para una salida forzada.
             drop(prompt_guard.take());
             allow_forced_exit(stderr);
-            cancel_notice(stderr);
-            let report = rollback_install(Path::new(raw), &snapshot);
-            if !announce_rollback(
-                stderr,
-                Path::new(raw),
-                false,
-                report.elapsed_ms,
-                &report.compensated,
-                &report.leftovers,
-                &report.preserved,
-                report.error.as_deref(),
-            ) {
+            if !compensate_and_announce(stderr, Path::new(raw), &snapshot, false) {
                 return Err(WizardError::PhaseFailed.exit_code());
             }
             Err(code)
@@ -143,17 +132,11 @@ pub(crate) fn run_phases_and_rollback(
         // compensación no puede decir «revertida tras cancelar» cuando la
         // fase ya había fallado con otro código.
         let cancelled = cancel.is_cancelled() && code == WizardError::UserAborted.exit_code();
-        cancel_notice(stderr);
-        let report = rollback_install(prepared.vault.as_path(), &prepared.snapshot);
-        if !announce_rollback(
+        if !compensate_and_announce(
             stderr,
             prepared.vault.as_path(),
+            &prepared.snapshot,
             cancelled,
-            report.elapsed_ms,
-            &report.compensated,
-            &report.leftovers,
-            &report.preserved,
-            report.error.as_deref(),
         ) {
             // P0-1: no se afirma lo que no se midió; si quedan restos, se
             // devuelve el código de fase fallida, no el del fallo original.
@@ -161,6 +144,29 @@ pub(crate) fn run_phases_and_rollback(
         }
     }
     code
+}
+
+/// Compensación V-18 compartida por `run_phases_and_rollback` y
+/// `capture_and_ensure`: aviso → rollback medido → reporte. Devuelve `false`
+/// si quedan restos; el llamador decide el 42.
+fn compensate_and_announce(
+    stderr: &mut dyn std::io::Write,
+    vault: &Path,
+    snapshot: &InstallSnapshot,
+    cancelled: bool,
+) -> bool {
+    cancel_notice(stderr);
+    let report = rollback_install(vault, snapshot);
+    announce_rollback(
+        stderr,
+        vault,
+        cancelled,
+        report.elapsed_ms,
+        &report.compensated,
+        &report.leftovers,
+        &report.preserved,
+        report.error.as_deref(),
+    )
 }
 
 /// Escribe el resultado MEDIDO del rollback (P0-1). Devuelve `true` cuando no
