@@ -215,10 +215,11 @@ fn i4_failures_compensate_without_touching_user_data() {
         .expect_err("tampered I4 must fail");
     assert_eq!(err, WizardError::PayloadCorrupt);
     assert!(!vault.path().join(".tepochcalli").join("bin").exists());
-    assert!(
-        !state.path().join("bin").exists(),
-        "failed I4 must compensate the external bin/"
-    );
+    // El fallo de SHA ocurre antes de crear `state/bin`, así que aquí no hay
+    // aserción posible sobre el bin externo. El contrato real de
+    // `compensate_phase4` (solo borra el bin del vault; el de `state` es
+    // compartido por usuario y sobrevive) se prueba con el bin ya creado en
+    // `int_install_f4_f5::f4_version_check_failure_compensates_bin`.
     assert_eq!(
         std::fs::read(vault.path().join("notes.md")).expect("sentinel"),
         before_user
