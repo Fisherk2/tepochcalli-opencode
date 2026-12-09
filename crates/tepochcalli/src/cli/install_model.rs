@@ -19,8 +19,7 @@ use tepochcalli::domain::{
 use tepochcalli::ports::Ui;
 
 use super::cancel_aware::CancelAwareProc;
-use super::install::offline_map;
-use super::install_phases::{phase_failed, resume_skip, RunFlags};
+use super::install_phases::{resume_skip, stage_failed, RunFlags};
 
 /// Trabajo de descarga ya resuelto para I2: el pin que viaja a I3.
 struct ModelWork {
@@ -187,7 +186,13 @@ pub(crate) fn run_i2(
         let Some(ref inner) = selected else {
             // Sin buzón no hay modelo decidido: uso, nunca degradado
             // silencioso (equivale al `input` headless que fallaba antes).
-            return Err(phase_failed(ui, path, Stage::I2, WizardError::UserAborted));
+            return Err(stage_failed(
+                ui,
+                path,
+                Stage::I2,
+                flags,
+                WizardError::UserAborted,
+            ));
         };
         match resolve_and_download(aware, path, inner, stderr, cancel, flags.offline) {
             Ok(work) => {
@@ -201,15 +206,16 @@ pub(crate) fn run_i2(
                 mark_phase_done(path.as_path(), Stage::I2);
             }
             Err(WizardError::UserAborted) => {
-                return Err(phase_failed(ui, path, Stage::I2, WizardError::UserAborted));
-            }
-            Err(err) => {
-                return Err(phase_failed(
+                return Err(stage_failed(
                     ui,
                     path,
                     Stage::I2,
-                    offline_map(flags.offline, err),
+                    flags,
+                    WizardError::UserAborted,
                 ));
+            }
+            Err(err) => {
+                return Err(stage_failed(ui, path, Stage::I2, flags, err));
             }
         }
     }
@@ -235,7 +241,13 @@ pub(crate) fn run_i3(
             None => match take_install_plan() {
                 Some(selected) => selected,
                 None => {
-                    return Err(phase_failed(ui, path, Stage::I3, WizardError::UserAborted));
+                    return Err(stage_failed(
+                        ui,
+                        path,
+                        Stage::I3,
+                        flags,
+                        WizardError::UserAborted,
+                    ));
                 }
             },
         };
@@ -246,7 +258,7 @@ pub(crate) fn run_i3(
             selected
         };
         if let Err(err) = write_install_config(path.as_path(), &selected) {
-            return Err(phase_failed(ui, path, Stage::I3, err));
+            return Err(stage_failed(ui, path, Stage::I3, flags, err));
         }
         mark_phase_done(path.as_path(), Stage::I3);
         carried = Some(carried_report(&selected));

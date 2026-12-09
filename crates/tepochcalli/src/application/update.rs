@@ -26,7 +26,7 @@ use crate::ports::{
     run_stage, CommandRunner, HttpClient, PayloadSource, Progress, ProgressSpec, Ui,
 };
 
-use super::installer::{uv_binary_name, GITIGNORE, OPENCODE_DIR, RUNTIME_DIR, UV_BIN_DIR};
+use super::installer::{GITIGNORE, OPENCODE_DIR, RUNTIME_DIR};
 use super::phase8::{merge_mcp_config, verify_installation, OPENCODE_JSON};
 use super::staging::{self, PublishMode, PublishReport};
 use super::update_backup::{backup_configs, rollback_update};
@@ -328,7 +328,7 @@ fn run_u4(
             );
             return Ok(());
         }
-        if !uv_binary_path(vault).is_file() {
+        if !super::installer_venv::uv_binary_path(vault).is_file() {
             super::installer_venv::run_phase4(deps.http, deps.proc, vault)?;
         }
         super::installer_venv::run_venv_setup(deps.proc, vault)?;
@@ -336,8 +336,9 @@ fn run_u4(
     })
 }
 
-/// V-19 del Update: mismo consentimiento que I4 (nada se instala en el host,
-/// solo `.tepochcalli/venv/`). Sin TTY no hay pregunta: aviso y adelante.
+/// V-19 del Update: mismo panel y pregunta que I4 (una sola fuente,
+/// [`super::installer_venv::confirm_dependencies`]); solo cambia el
+/// diagnóstico propio del «No». Sin TTY no hay pregunta: aviso y adelante.
 fn confirm_update_dependencies(ui: &dyn Ui, non_interactive: bool) -> Result<(), WizardError> {
     if non_interactive {
         ui.panel(
@@ -347,29 +348,12 @@ fn confirm_update_dependencies(ui: &dyn Ui, non_interactive: bool) -> Result<(),
         super::failure::log_milestone("U4 V-19 accepted implicitly (--non-interactive)");
         return Ok(());
     }
-    ui.panel(
-        "Dependencies",
-        "Locked project dependencies will be installed with `uv sync --frozen` \
-         into `.tepochcalli/venv/`.\n\
-         Nothing is installed on your host.",
-    );
-    let choice = ui.select(
-        "Do you want to accept installing these dependencies?",
-        &["Yes", "No"],
-        0,
-    )?;
-    if choice == 0 {
+    if super::installer_venv::confirm_dependencies(ui)? {
         super::failure::log_milestone("U4 V-19 accepted");
-        return Ok(());
+        Ok(())
+    } else {
+        Err(WizardError::UserAborted)
     }
-    Err(WizardError::UserAborted)
-}
-
-fn uv_binary_path(vault: &Path) -> PathBuf {
-    vault
-        .join(RUNTIME_DIR)
-        .join(UV_BIN_DIR)
-        .join(uv_binary_name())
 }
 
 /// U5: sincroniza deps cuando el `uv.lock` cambió (o I5 nunca quedó hecho) y

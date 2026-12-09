@@ -71,42 +71,6 @@ fn consent_mirror_http(
     Ok(mirror.is_some())
 }
 
-/// V-5 contracción: en pipe una sola línea (count + muestra), en tty el detalle.
-pub(crate) fn announce_skipped(stderr: &mut dyn std::io::Write, skipped: &[std::path::PathBuf]) {
-    use std::io::IsTerminal;
-
-    if skipped.is_empty() {
-        return;
-    }
-    if std::io::stderr().is_terminal() {
-        for already in skipped {
-            let _ = writeln!(
-                stderr,
-                "warning: already present (unchanged): {}",
-                already.display()
-            );
-        }
-    } else {
-        let head = skipped
-            .iter()
-            .take(5)
-            .map(|p| {
-                p.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let _ = writeln!(
-            stderr,
-            "warning: {} files were already present (unchanged): {}…",
-            skipped.len(),
-            head
-        );
-    }
-}
-
 /// I1: unión de árboles del payload (los extras del usuario sobreviven:
 /// `models/`, `db/`, skills propias) + merge `mcp.servers` que define
 /// `MODEL_DIR` antes de I2 (merge reubicado a I1).

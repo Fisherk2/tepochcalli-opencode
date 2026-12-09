@@ -16,8 +16,9 @@ use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
 use tepochcalli::ports::{advance_active_stage, set_active_progress, ProgressSpec, Ui};
 
 use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
+use super::install::offline_map;
 use super::install_model::{run_i2, run_i3};
-use super::install_tree::{announce_skipped, run_i1};
+use super::install_tree::run_i1;
 use super::install_venv_deps::{run_i4, run_i5};
 use super::report::report_failure;
 
@@ -79,6 +80,18 @@ pub(crate) fn phase_failed(ui: &dyn Ui, path: &VaultPath, stage: Stage, err: Wiz
         err,
         Some(path.as_path()),
     )
+}
+
+/// `phase_failed` con el mapeo offline ya aplicado: una sola forma para los
+/// `Step::Failed` de I2/I4/I5 (`offline` ⇒ `NetDownload` es `OfflineNoCache`).
+pub(crate) fn stage_failed(
+    ui: &dyn Ui,
+    path: &VaultPath,
+    stage: Stage,
+    flags: &RunFlags,
+    err: WizardError,
+) -> u8 {
+    phase_failed(ui, path, stage, offline_map(flags.offline, err))
 }
 
 /// Cancelación compartida: aborto tipado en el hito alcanzado, con panel,
@@ -143,10 +156,10 @@ pub(crate) fn milestone(
     path: &VaultPath,
     stage: Stage,
     cancel: &CancelToken,
-) -> Option<u8> {
+) -> Result<(), u8> {
     advance_active_stage();
     log_milestone(&format!("milestone {} done", stage.name()));
-    cancelled(ui, path, stage, cancel)
+    cancelled(ui, path, stage, cancel).map_or(Ok(()), Err)
 }
 
 /// Checklist degraded (4c-6): una salida 5 deja el RAG sin índice — las
@@ -163,6 +176,42 @@ fn announce_degraded(stdout: &mut dyn std::io::Write, provider: &str) {
          1) tepochcalli config embedder --confirm\n  \
          2) tepochcalli reindex --confirm\n"
     );
+}
+
+/// V-5 contracción: en pipe una sola línea (count + muestra), en tty el detalle.
+fn announce_skipped(stderr: &mut dyn std::io::Write, skipped: &[std::path::PathBuf]) {
+    use std::io::IsTerminal;
+
+    if skipped.is_empty() {
+        return;
+    }
+    if std::io::stderr().is_terminal() {
+        for already in skipped {
+            let _ = writeln!(
+                stderr,
+                "warning: already present (unchanged): {}",
+                already.display()
+            );
+        }
+    } else {
+        let head = skipped
+            .iter()
+            .take(5)
+            .map(|p| {
+                p.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(
+            stderr,
+            "warning: {} files were already present (unchanged): {}…",
+            skipped.len(),
+            head
+        );
+    }
 }
 
 /// I1–I5 with `--resume` skips (marker + artifacts, never a re-download).
@@ -213,15 +262,20 @@ pub(crate) fn run_phases(
                 return;
             }
         }
-        result = Some(run_phases_stages(
-            path,
-            payload,
-            &flags,
-            ui,
-            &mut *stdout,
-            &mut *stderr,
-            cancel,
-        ));
+        result = Some(
+            match run_phases_stages(
+                path,
+                payload,
+                &flags,
+                ui,
+                &mut *stdout,
+                &mut *stderr,
+                cancel,
+            ) {
+                Ok(()) => 0,
+                Err(code) => code,
+            },
+        );
         set_active_progress(None);
     });
     result.unwrap_or(WizardError::Internal.exit_code())
@@ -236,17 +290,12 @@ fn run_phases_stages(
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
     cancel: &CancelToken,
-) -> u8 {
+) -> Result<(), u8> {
     // I1: unión de árboles + merge `mcp.servers`; devuelve si el override
     // http quedó autorizado (⇒ `https_only = false` en lo que sigue).
-    let (mirror_http, skipped) = match run_i1(path, payload, flags, ui, stderr, cancel) {
-        Ok(work) => work,
-        Err(code) => return code,
-    };
+    let (mirror_http, skipped) = run_i1(path, payload, flags, ui, stderr, cancel)?;
     // hito 1/5: I1 payload + merge
-    if let Some(code) = milestone(ui, path, Stage::I1, cancel) {
-        return code;
-    }
+    milestone(ui, path, Stage::I1, cancel)?;
     // V-5 contracción: en pipe una sola línea (count + muestra), en tty el detalle.
     announce_skipped(&mut *stderr, &skipped);
     log_milestone(&format!(
@@ -272,42 +321,23 @@ fn run_phases_stages(
         cancel,
         vault: path.as_path(),
     };
-    let plan: Option<InstallPlan> = match run_i2(path, flags, ui, stderr, cancel, &aware) {
-        Ok(plan) => plan,
-        Err(code) => return code,
-    };
+    let plan: Option<InstallPlan> = run_i2(path, flags, ui, stderr, cancel, &aware)?;
     // hito 2/5: I2 modelo
-    if let Some(code) = milestone(ui, path, Stage::I2, cancel) {
-        return code;
-    }
+    milestone(ui, path, Stage::I2, cancel)?;
     // I3: escribe SOLO `tepochcalli.toml` (modelo + `device`).
-    let carried: Option<Phase6Report> = match run_i3(path, flags, ui, stderr, plan) {
-        Ok(carried) => carried,
-        Err(code) => return code,
-    };
+    let carried: Option<Phase6Report> = run_i3(path, flags, ui, stderr, plan)?;
     // hito 3/5: I3 config
-    if let Some(code) = milestone(ui, path, Stage::I3, cancel) {
-        return code;
-    }
+    milestone(ui, path, Stage::I3, cancel)?;
     // I4: puerta V-19 primero; luego bootstrap del `uv` pineado como
     // sub-paso (uv reubicado a I4) y creación del venv.
-    if let Err(code) = run_i4(path, flags, ui, stderr, cancel, &aware_http, &aware) {
-        return code;
-    }
+    run_i4(path, flags, ui, stderr, cancel, &aware_http, &aware)?;
     // hito 4/5: I4 venv
-    if let Some(code) = milestone(ui, path, Stage::I4, cancel) {
-        return code;
-    }
+    milestone(ui, path, Stage::I4, cancel)?;
     // I5: deps en el venv; al final: gate `test-embed` + `index-meta.json`
     // (con `revision`) + verificación estructural (gate/sidecar/verificación de I5).
-    let carried = match run_i5(path, flags, ui, stderr, cancel, &aware, &http, carried) {
-        Ok(carried) => carried,
-        Err(code) => return code,
-    };
+    let carried = run_i5(path, flags, ui, stderr, cancel, &aware, &http, carried)?;
     // hito 5/5: I5 deps + gate + verificación
-    if let Some(code) = milestone(ui, path, Stage::I5, cancel) {
-        return code;
-    }
+    milestone(ui, path, Stage::I5, cancel)?;
     // La ruta del vault y el aviso de degradado salen siempre en el camino
     // de éxito (también con todo saltado por `--resume`).
     let provider: String = carried
@@ -317,7 +347,7 @@ fn run_phases_stages(
         .unwrap_or_else(|| "none".to_string());
     let _ = writeln!(stdout, "{}", path.as_path().display());
     announce_degraded(&mut *stdout, &provider);
-    0
+    Ok(())
 }
 
 /// Spec de la barra del install: los cinco hitos (I1–I5) sin ETA declarada —
@@ -325,7 +355,7 @@ fn run_phases_stages(
 fn install_progress_spec(title: String) -> ProgressSpec {
     ProgressSpec {
         title,
-        steps: 5,
+        steps: Stage::install_all().len(),
         eta: None,
         stage: Some("I"),
     }
@@ -338,7 +368,8 @@ mod tests {
     #[test]
     fn install_declara_cinco_hitos_sin_eta_inventada() {
         let spec = install_progress_spec("Instalando".to_string());
-        assert_eq!(spec.steps, 5);
+        assert_eq!(spec.steps, Stage::install_all().len());
+        assert_eq!(spec.steps, 5, "I1–I5 son los cinco hitos de la barra");
         assert!(spec.eta.is_none(), "sin estimación declarada, ETA —");
     }
 

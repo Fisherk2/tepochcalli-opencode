@@ -124,7 +124,18 @@ fn prepare_install(
     if !tty_ok(stderr, non_interactive, "install") {
         return Err(WizardError::UserAborted.exit_code());
     }
-    let ui = install_ui(non_interactive, skip_model);
+    let ui = match install_ui(non_interactive, skip_model) {
+        Ok(ui) => ui,
+        Err(err) => {
+            return Err(report_failure(
+                &TtyUi,
+                None,
+                "install: embedder row table (V-10) is missing ConfigureLater",
+                err,
+                None,
+            ));
+        }
+    };
     // Log incremental desde el arranque: el panel de fallo reutiliza esta
     // misma ruta, así el fichero lleva los hitos y no solo el diagnóstico.
     let log = tepochcalli::application::failure::begin_run_log();
@@ -140,13 +151,24 @@ fn prepare_install(
     log_milestone(&format!("preamble: target {}", target.display()));
     let payload_dir = payload.dir.as_deref();
     let url_override = payload.url.as_deref();
-    offline_guard(&*ui, &raw, offline, resume, skip_model, payload_dir)?;
+    // Un solo dueño de los flags que cambian el camino offline: el guard los
+    // recibe como struct, no como tres bools posicionales intercambiables.
+    let run_flags = RunFlags {
+        resume,
+        offline,
+        non_interactive,
+        skip_model,
+        model,
+        revision,
+        device,
+    };
+    offline_guard(&*ui, &raw, &run_flags, payload_dir)?;
     network_preflight(&*ui, offline, payload_dir, url_override)?;
     // V-14 → V-11/V-12: en interactivo se pregunta aquí, en el alcance prompt
     // y ANTES del primer write. El menú (`home`) ya dejó la respuesta en el
     // buzón, así que allí no se pregunta dos veces. `--model`/headless siguen
     // sin prompts y `--skip-model` elige «Configurar después» directamente.
-    if !non_interactive && !has_preselected() && model.is_none() {
+    if !non_interactive && !has_preselected() && run_flags.model.is_none() {
         let i3_cached = resume && is_phase_done(Path::new(&raw), Stage::I3);
         if !i3_cached {
             let planned = if skip_model {
@@ -171,45 +193,35 @@ fn prepare_install(
     Ok(PreparedInstall {
         vault: vault_path,
         payload,
-        flags: RunFlags {
-            resume,
-            offline,
-            non_interactive,
-            skip_model,
-            model,
-            revision,
-            device,
-        },
+        flags: run_flags,
         ui,
         snapshot,
     })
 }
 
 /// El `Ui` del instalador: [`HeadlessUi`] con las filas reales del menú V-10 en
-/// `--non-interactive`, [`TtyUi`] en interactivo.
-fn install_ui(non_interactive: bool, skip_model: bool) -> Box<dyn Ui> {
+/// `--non-interactive`, [`TtyUi`] en interactivo. Sin la fila «Configurar
+/// después» no hay respuesta válida para `--skip-model`: error tipado, nunca un
+/// `0` que caería en LocalCpu (una descarga de ~470 MB sin avisar).
+fn install_ui(non_interactive: bool, skip_model: bool) -> Result<Box<dyn Ui>, WizardError> {
     if non_interactive {
         // Las filas de V-10 dependen de la GPU: la misma lista que ve el menú
         // se resuelve aquí (el snapshot del probe está memoizado por corrida),
         // así `--skip-model` apunta a la fila «Configurar después» de verdad y
         // reordenar el menú rompe esta búsqueda en vez de remapear el flag.
         let rows = embedder_rows(&SysHostProbe.snapshot());
-        let skip_row = match rows
+        let skip_row = rows
             .iter()
             .position(|(choice, _)| *choice == EmbedderChoice::ConfigureLater)
-        {
-            Some(row) => row,
-            None => {
-                // V-10 exige la fila «Configurar después»; sin ella
-                // `--skip-model` caería en una descarga de ~470 MB.
-                debug_assert!(false, "V-10: embedder_rows debe conservar ConfigureLater");
-                0
-            }
-        };
+            .ok_or(WizardError::Internal)?;
         let default_row = 0; // V-10[0] == LocalCpu (sin preselección, ADR-020)
-        Box::new(HeadlessUi::for_install(skip_row, default_row, skip_model))
+        Ok(Box::new(HeadlessUi::for_install(
+            skip_row,
+            default_row,
+            skip_model,
+        )))
     } else {
-        Box::new(TtyUi)
+        Ok(Box::new(TtyUi))
     }
 }
 
@@ -290,18 +302,16 @@ fn resolve_vault_for_install(ui: &dyn Ui, vault: Option<&str>) -> Result<String,
 fn offline_guard(
     ui: &dyn Ui,
     raw: &str,
-    offline: bool,
-    resume: bool,
-    skip_model: bool,
+    flags: &RunFlags,
     payload_dir: Option<&str>,
 ) -> Result<(), u8> {
-    if !offline {
+    if !flags.offline {
         return Ok(());
     }
     let vault = Path::new(raw);
     let local_model_cached = embedder_presence(vault) == EmbedderPresence::LocalModel;
-    let cache_ready = skip_model || local_model_cached || litellm_config_present(vault);
-    let resume_payload_local = resume && is_phase_done(vault, Stage::I1);
+    let cache_ready = flags.skip_model || local_model_cached || litellm_config_present(vault);
+    let resume_payload_local = flags.resume && is_phase_done(vault, Stage::I1);
     // El payload embebido en la rueda es local: `--offline` funciona sin
     // `--payload` siempre que esté completo (validado por `embedded_payload_dir`).
     let payload_ready = payload_local_ready(payload_dir) || embedded_payload_dir().is_ok();

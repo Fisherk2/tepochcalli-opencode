@@ -17,8 +17,8 @@ use super::staging::{self, PublishMode};
 use crate::ports::{MergeReport, PayloadSource};
 
 pub use super::installer_venv::{
-    compensate_phase4, compensate_phase4_in, compensate_phase5, run_deps_sync, run_phase4,
-    run_phase4_with, run_phase4_with_state, run_venv_setup,
+    compensate_phase4, compensate_phase4_in, compensate_phase5, confirm_dependencies,
+    run_deps_sync, run_phase4, run_phase4_with, run_phase4_with_state, run_venv_setup,
 };
 
 pub use super::prereqs::{

@@ -19,7 +19,7 @@ use super::installer::{
     runtime_dir, uv_binary_name, venv_python, Phase4Report, Phase5Report, IMPORT_CHECK, UV_BIN_DIR,
     UV_MANAGED_PYTHON, UV_PROJECT_ENVIRONMENT, UV_STAGE_DIR, VENV_DIR_NAME,
 };
-use crate::ports::{CommandOutput, CommandRunner, HttpClient};
+use crate::ports::{CommandOutput, CommandRunner, HttpClient, Ui};
 
 /// I4 (ex-I4): managed Python + empty venv — `uv python install` + `uv venv
 /// --clear`. Failure compensates `venv/` only; `bin/` (uv) stays.
@@ -101,8 +101,26 @@ pub fn run_deps_sync(proc: &dyn CommandRunner, vault: &Path) -> Result<(), Wizar
     outcome
 }
 
-fn uv_binary_path(vault: &Path) -> PathBuf {
+pub(super) fn uv_binary_path(vault: &Path) -> PathBuf {
     runtime_dir(vault).join(UV_BIN_DIR).join(uv_binary_name())
+}
+
+/// V-19 (I4 y U4): la puerta de dependencias es un solo texto y un solo
+/// contrato. `Ok(true)` = aceptada; `Ok(false)` = rechazada (el caller decide
+/// su diagnóstico); `Err` = el prompt falló (Esc/IO). Un panel, una pregunta:
+/// I4 y U4 ya no pueden divergir.
+pub fn confirm_dependencies(ui: &dyn Ui) -> Result<bool, WizardError> {
+    ui.panel(
+        "Dependencies",
+        "Locked project dependencies will be installed with `uv sync --frozen` \
+         into `.tepochcalli/venv/`.\n\
+         Nothing is installed on your host.",
+    );
+    Ok(ui.select(
+        "Do you accept installing these dependencies?",
+        &["Yes", "No"],
+        0,
+    )? == 0)
 }
 
 /// Empty `dir`, creating it (an interrupted I4 may leave a stale stage).
@@ -378,4 +396,87 @@ pub fn compensate_phase5(vault: &Path) -> Result<(), WizardError> {
     #[cfg(windows)]
     let outcome = std::fs::remove_dir_all(&venv).map_err(super::maintenance::map_fs);
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirm_dependencies;
+    use crate::domain::{MenuAction, WizardError};
+    use crate::ports::{MenuView, Ui};
+    use std::cell::RefCell;
+
+    /// Ui que captura la puerta V-19 y contesta con `answer` (0 = Yes).
+    struct Capture {
+        panel: RefCell<Option<(String, String)>>,
+        select: RefCell<Option<(String, Vec<String>, usize)>>,
+        answer: usize,
+    }
+
+    impl Default for Capture {
+        fn default() -> Self {
+            Self {
+                panel: RefCell::new(None),
+                select: RefCell::new(None),
+                answer: 0,
+            }
+        }
+    }
+
+    impl Ui for Capture {
+        fn select(
+            &self,
+            prompt: &str,
+            options: &[&str],
+            default_index: usize,
+        ) -> Result<usize, WizardError> {
+            *self.select.borrow_mut() = Some((
+                prompt.to_string(),
+                options.iter().map(|o| (*o).to_string()).collect(),
+                default_index,
+            ));
+            Ok(self.answer)
+        }
+
+        fn input(&self, _prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {
+            Err(WizardError::UserAborted)
+        }
+
+        fn input_secret(&self, _prompt: &str) -> Result<String, WizardError> {
+            Err(WizardError::UserAborted)
+        }
+
+        fn panel(&self, title: &str, body: &str) {
+            *self.panel.borrow_mut() = Some((title.to_string(), body.to_string()));
+        }
+
+        fn menu(&self, _view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
+            Err(WizardError::UserAborted)
+        }
+    }
+
+    /// V-19 (I4 = U4): un único panel y una única pregunta. El caller decide
+    /// el diagnóstico del «No», pero el texto no puede volver a divergir.
+    #[test]
+    fn v19_panel_and_prompt_are_one_shared_text() {
+        let accept = Capture::default();
+        assert_eq!(confirm_dependencies(&accept), Ok(true));
+        let (title, body) = accept.panel.borrow().clone().expect("panel V-19");
+        assert_eq!(title, "Dependencies");
+        assert!(body.contains("`uv sync --frozen`"), "got:\n{body}");
+        assert!(body.contains("`.tepochcalli/venv/`"), "got:\n{body}");
+        assert!(
+            body.contains("Nothing is installed on your host."),
+            "got:\n{body}"
+        );
+        let (prompt, options, default) = accept.select.borrow().clone().expect("prompt V-19");
+        assert_eq!(prompt, "Do you accept installing these dependencies?");
+        assert_eq!(options, vec!["Yes".to_string(), "No".to_string()]);
+        assert_eq!(default, 0, "«Yes» preseleccionado");
+
+        let reject = Capture {
+            answer: 1,
+            ..Capture::default()
+        };
+        assert_eq!(confirm_dependencies(&reject), Ok(false), "«No» = rechazo");
+    }
 }
