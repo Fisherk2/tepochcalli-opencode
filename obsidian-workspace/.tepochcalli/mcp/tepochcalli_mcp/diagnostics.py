@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -39,8 +40,21 @@ from tepochcalli_mcp import budget, paths
 PROBLEM_LIMIT: Final = 3
 """Máximo de elementos por lista (el último es el contador `… y N más`)."""
 
-ADVISORY_SUFFIX: Final = "(se usa igual)"
-"""Sufijo de un AVISO: la ruta se acepta y no invalida `config.valid` (spec 2026-12-07)."""
+
+@dataclass(frozen=True, slots=True)
+class Problem:
+    """Problema de entorno con su severidad declarada en el ORIGEN, no en el texto.
+
+    `blocking=True` invalida `config.valid`; `blocking=False` es un AVISO que
+    se publica igual en `problems` pero no invalida (spec §Enmienda 2026-12-07:
+    `MODEL_DIR` aceptado dentro del vault pero fuera de `.tepochcalli/`). Quien
+    construye el `Problem` decide la severidad: reescribir `message` no la
+    cambia ni altera `config.valid`.
+    """
+
+    message: str
+    blocking: bool = True
+
 
 _CONTRACT_ROOT_ENV: Final = "TEPOCHCALLI_ROOT"
 """Nombre de la raíz del vault en el contrato MCP (`opencode.json` → `environment`)."""
@@ -58,24 +72,26 @@ KNOWN_ENV: Final = frozenset(
 """Variables que el sistema SÍ lee; `unknown_env` no las reporta."""
 
 
-def config_problems(config: Config, vault_root: Path) -> tuple[str, ...]:
+def config_problems(config: Config, vault_root: Path) -> tuple[Problem, ...]:
     """Problemas de configuración visibles en `rag_status.config.problems`.
 
     Orden: raíz contractual, `MODEL_DIR`, cada raíz de `INDEXER_DIR`, default
     de `top_k`. `TEPOCHCALLI_ROOT` solo se juzga si está presente (sin él el
     vault es el cwd del harness); una raíz que es un FICHERO es válida (D46).
-    Tope 3.
+    Tope 3. Cada entrada lleva su `blocking` desde el origen.
     """
-    problems: list[str] = []
+    problems: list[Problem] = []
     contract_root = os.environ.get(_CONTRACT_ROOT_ENV)
     if contract_root is not None and not Path(contract_root).is_dir():
-        problems.append(f"TEPOCHCALLI_ROOT: {contract_root!r} no existe o no es un directorio")
+        problems.append(
+            Problem(f"TEPOCHCALLI_ROOT: {contract_root!r} no existe o no es un directorio")
+        )
     problems.extend(model_dir_problems(vault_root))
     for root in config.indexer_roots:
         try:
             paths.validate_input_path(root, vault_root)
         except paths.VaultPathError as exc:
-            problems.append(_root_problem(root, exc))
+            problems.append(Problem(_root_problem(root, exc)))
     top_k = os.environ.get(TOP_K_ENV)
     if top_k is not None:
         try:
@@ -84,19 +100,22 @@ def config_problems(config: Config, vault_root: Path) -> tuple[str, ...]:
             value = None
         if value is None or not (budget.TOP_K_MIN <= value <= budget.TOP_K_MAX):
             problems.append(
-                f"TEPOCHCALLI_TOP_K: {top_k!r} fuera de "
-                f"[{budget.TOP_K_MIN},{budget.TOP_K_MAX}] (se usa 5)"
+                Problem(
+                    f"TEPOCHCALLI_TOP_K: {top_k!r} fuera de "
+                    f"[{budget.TOP_K_MIN},{budget.TOP_K_MAX}] (se usa 5)"
+                )
             )
-    return _capped(problems)
+    return _cap_problems(problems)
 
 
-def model_dir_problems(vault_root: Path) -> tuple[str, ...]:
+def model_dir_problems(vault_root: Path) -> tuple[Problem, ...]:
     """Problemas de `MODEL_DIR` visibles en `rag_status.config.problems` (S1.3).
 
     Sin la variable ⇒ `()` (el default canónico siempre vale). `..`/ruta
-    inválida/symlink que escapa ⇒ entrada con semántica `VALIDATION_ERROR`
-    (el borde lo rechaza antes del primer escrito); dentro del vault pero
-    fuera de `.tepochcalli/` ⇒ warning en `problems`, la operación continúa.
+    inválida/symlink que escapa ⇒ `Problem(blocking=True)` con semántica
+    `VALIDATION_ERROR` (el borde lo rechaza antes del primer escrito); dentro
+    del vault pero fuera de `.tepochcalli/` ⇒ `Problem(blocking=False)`: se
+    publica como aviso y la operación continúa sin invalidar `config.valid`.
     """
     raw = os.environ.get(MODEL_DIR_ENV)
     if raw is None or not raw.strip():
@@ -104,20 +123,14 @@ def model_dir_problems(vault_root: Path) -> tuple[str, ...]:
     try:
         resolved = resolve_models_dir(vault_root)
     except ModelDirError:
-        return (f"MODEL_DIR: fuera del vault: {raw.strip()!r} (VALIDATION_ERROR)",)
+        return (Problem(f"MODEL_DIR: fuera del vault: {raw.strip()!r} (VALIDATION_ERROR)"),)
     if not is_under_runtime(resolved, vault_root):
-        return (f"MODEL_DIR: {raw.strip()!r} fuera de .tepochcalli/ {ADVISORY_SUFFIX}",)
+        return (
+            Problem(
+                f"MODEL_DIR: {raw.strip()!r} fuera de .tepochcalli/ (se usa igual)", blocking=False
+            ),
+        )
     return ()
-
-
-def blocking_problems(problems: tuple[str, ...]) -> tuple[str, ...]:
-    """Problemas BLOQUEANTES de `config.valid` — los avisos no cuentan.
-
-    Spec §Enmienda 2026-12-07: un `MODEL_DIR` aceptado (dentro del vault, fuera
-    de `.tepochcalli/`) deja `valid: true` con el aviso en `problems`; un valor
-    inválido sí invalida. `valid = config_valid() and not blocking_problems(...)`.
-    """
-    return tuple(problem for problem in problems if not problem.endswith(ADVISORY_SUFFIX))
 
 
 def display_model_dir(models_dir: Path, vault_root: Path) -> str:
@@ -160,6 +173,21 @@ def _root_problem(root: str, exc: paths.VaultPathError) -> str:
         hint = f" (¿{first!r}?)" if first is not None else ""
         return f"INDEXER_DIR: {root!r} no existe{hint}"
     return f"INDEXER_DIR: fuera del vault: {root!r}"
+
+
+def _cap_problems(problems: list[Problem]) -> tuple[Problem, ...]:
+    """Recorta a `PROBLEM_LIMIT`; con más, el último elemento cuenta el resto.
+
+    El contador es `blocking=True`: solo aparece con ≥3 problemas y el único
+    aviso posible (`MODEL_DIR` fuera de `.tepochcalli/`) va siempre en los dos
+    primeros puestos por el orden de `config_problems`, así que la cola solo
+    contiene bloqueantes. `shortcut: contador siempre bloqueante, revisar si
+    aparece un segundo tipo de aviso en la cola.
+    """
+    if len(problems) <= PROBLEM_LIMIT:
+        return tuple(problems)
+    more = len(problems) - (PROBLEM_LIMIT - 1)
+    return (*problems[: PROBLEM_LIMIT - 1], Problem(f"… y {more} más"))
 
 
 def _capped(messages: list[str]) -> tuple[str, ...]:

@@ -237,8 +237,9 @@ def test_dotdot_is_reported_with_validation_error_semantics(
     problems = diagnostics.config_problems(_config(), tmp_path)
 
     assert len(problems) == 1
-    assert "MODEL_DIR" in problems[0]
-    assert "VALIDATION_ERROR" in problems[0]
+    assert "MODEL_DIR" in problems[0].message
+    assert "VALIDATION_ERROR" in problems[0].message
+    assert problems[0].blocking is True
 
 
 def test_symlink_escape_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -253,7 +254,8 @@ def test_symlink_escape_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     problems = diagnostics.model_dir_problems(vault)
 
     assert len(problems) == 1
-    assert "VALIDATION_ERROR" in problems[0]
+    assert "VALIDATION_ERROR" in problems[0].message
+    assert problems[0].blocking is True
 
 
 def test_outside_tepochcalli_is_a_warning_that_keeps_going(
@@ -265,7 +267,8 @@ def test_outside_tepochcalli_is_a_warning_that_keeps_going(
     problems = diagnostics.config_problems(_config(), tmp_path)
 
     assert len(problems) == 1
-    assert "fuera de .tepochcalli/" in problems[0]
+    assert "fuera de .tepochcalli/" in problems[0].message
+    assert problems[0].blocking is False
 
     # El AVISO no invalida: `rag_status` responde `valid: true` y lo publica
     # igualmente en `problems` (spec §Enmienda 2026-12-07).
@@ -283,7 +286,31 @@ def test_outside_tepochcalli_is_a_warning_that_keeps_going(
     )
 
     assert payload["config"]["valid"] is True  # type: ignore[index]
-    assert payload["config"]["problems"] == [problems[0]]  # type: ignore[index]
+    assert payload["config"]["problems"] == [problems[0].message]  # type: ignore[index]
+
+
+def test_escaping_model_dir_problem_flips_valid_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`MODEL_DIR` que escapa ⇒ problema BLOQUEANTE ⇒ `rag_status` publica `valid: false`."""
+    monkeypatch.setenv(MODEL_DIR_ENV, "../fuera")
+    problems = diagnostics.config_problems(_config(), tmp_path)
+
+    payload = asyncio.run(
+        status_handler.rag_status(
+            config_factory=lambda: _config(),
+            vault_root=lambda: tmp_path,
+            index_meta=_empty_meta,
+            config_valid=lambda: True,
+            last_refresh_roots=lambda: (),
+            available_roots=lambda: ("00-resources",),
+            problems=lambda: problems,
+            unknown_env=lambda: (),
+        )
+    )
+
+    assert payload["config"]["valid"] is False  # type: ignore[index]
+    assert any("MODEL_DIR" in message for message in payload["config"]["problems"])  # type: ignore[index]
 
 
 # --- S1.2: `rag_status.config` publica el valor resuelto -------------------------

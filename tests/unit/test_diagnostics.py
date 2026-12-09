@@ -26,20 +26,25 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TEPOCHCALLI_TOP_K", raising=False)
 
 
+def _messages(problems: tuple[diagnostics.Problem, ...]) -> tuple[str, ...]:
+    """Texto de cada `Problem` para comparar contra los mensajes esperados."""
+    return tuple(problem.message for problem in problems)
+
+
 def test_missing_root_suggests_the_closest_existing_dir(tmp_path: Path) -> None:
     """Raíz inexistente con typo: el mensaje propone el nombre real del vault (D64)."""
     (tmp_path / "documentos").mkdir()
 
     problems = diagnostics.config_problems(_config("Documentos"), tmp_path)
 
-    assert problems == ("INDEXER_DIR: 'Documentos' no existe (¿'documentos'?)",)
+    assert _messages(problems) == ("INDEXER_DIR: 'Documentos' no existe (¿'documentos'?)",)
 
 
 def test_root_outside_the_vault_is_named_as_such(tmp_path: Path) -> None:
     """Raíz que escapa del vault ⇒ mensaje de frontera B′ (sin sugerencia)."""
     problems = diagnostics.config_problems(_config("/etc"), tmp_path)
 
-    assert problems == ("INDEXER_DIR: fuera del vault: '/etc'",)
+    assert _messages(problems) == ("INDEXER_DIR: fuera del vault: '/etc'",)
 
 
 def test_root_that_is_a_file_is_valid(tmp_path: Path) -> None:
@@ -53,10 +58,12 @@ def test_every_bad_root_is_reported_and_capped_at_three(tmp_path: Path) -> None:
     """Cuatro raíces malas ⇒ las dos primeras + contador (tope 3, sin claves nuevas)."""
     problems = diagnostics.config_problems(_config("a", "b", "c", "d"), tmp_path)
 
-    assert len(problems) == 3
-    assert problems[0] == "INDEXER_DIR: 'a' no existe"
-    assert problems[1] == "INDEXER_DIR: 'b' no existe"
-    assert problems[2] == "… y 2 más"
+    messages = _messages(problems)
+    assert len(messages) == 3
+    assert messages[0] == "INDEXER_DIR: 'a' no existe"
+    assert messages[1] == "INDEXER_DIR: 'b' no existe"
+    assert messages[2] == "… y 2 más"
+    assert problems[2].blocking is True
 
 
 def test_missing_contract_root_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -66,7 +73,9 @@ def test_missing_contract_root_is_reported(tmp_path: Path, monkeypatch: pytest.M
 
     problems = diagnostics.config_problems(_config(), tmp_path)
 
-    assert problems == ("TEPOCHCALLI_ROOT: 'no-existe-xyz' no existe o no es un directorio",)
+    assert _messages(problems) == (
+        "TEPOCHCALLI_ROOT: 'no-existe-xyz' no existe o no es un directorio",
+    )
 
 
 def test_contract_root_that_is_a_file_is_reported(
@@ -80,7 +89,9 @@ def test_contract_root_that_is_a_file_is_reported(
 
     problems = diagnostics.config_problems(_config(), tmp_path)
 
-    assert problems == (f"TEPOCHCALLI_ROOT: {str(file_root)!r} no existe o no es un directorio",)
+    assert _messages(problems) == (
+        f"TEPOCHCALLI_ROOT: {str(file_root)!r} no existe o no es un directorio",
+    )
 
 
 @pytest.mark.parametrize("raw", ["cinco", "0", "-3", ""])
@@ -93,7 +104,7 @@ def test_invalid_top_k_is_reported(
 
     problems = diagnostics.config_problems(_config(), tmp_path)
 
-    assert problems == (f"TEPOCHCALLI_TOP_K: {raw!r} fuera de [1,20] (se usa 5)",)
+    assert _messages(problems) == (f"TEPOCHCALLI_TOP_K: {raw!r} fuera de [1,20] (se usa 5)",)
 
 
 def test_valid_top_k_is_not_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -118,7 +129,7 @@ def test_top_k_above_the_contract_range_is_reported(
 
     problems = diagnostics.config_problems(_config(), tmp_path)
 
-    assert problems == ("TEPOCHCALLI_TOP_K: '21' fuera de [1,20] (se usa 5)",)
+    assert _messages(problems) == ("TEPOCHCALLI_TOP_K: '21' fuera de [1,20] (se usa 5)",)
 
 
 def test_unknown_env_catches_lookalikes_and_spares_known_names() -> None:

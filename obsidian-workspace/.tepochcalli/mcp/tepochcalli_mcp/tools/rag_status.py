@@ -75,7 +75,7 @@ from tepochcalli_flow import citation
 from tepochcalli_flow.config import CONFIG_RELPATH, Config
 
 from tepochcalli_mcp import embedder, errors
-from tepochcalli_mcp.diagnostics import blocking_problems, display_model_dir
+from tepochcalli_mcp.diagnostics import Problem, display_model_dir
 
 
 class IndexMeta(TypedDict):
@@ -114,7 +114,7 @@ async def rag_status(
     config_valid: Callable[[], bool],
     last_refresh_roots: Callable[[], tuple[str, ...]],
     available_roots: Callable[[], tuple[str, ...]],
-    problems: Callable[[], tuple[str, ...]],
+    problems: Callable[[], tuple[Problem, ...]],
     unknown_env: Callable[[], tuple[str, ...]],
 ) -> dict[str, object]:
     """`{embedder, index, config, health}` — los 4 bloques congelados de §rag_status.
@@ -172,13 +172,12 @@ async def rag_status(
         "config": {
             "path": CONFIG_RELPATH.as_posix(),
             "model_dir": display_model_dir(config.models_dir, vault_root()),
-            # Solo los problemas BLOQUEANTES invalidan; un aviso de ruta aceptada
-            # (`MODEL_DIR` fuera de `.tepochcalli/`) queda en `problems` con
-            # `valid: true` (spec 2026-12-07). `shortcut: el contador «… y N más»
-            # cuenta como bloqueante — solo aparece con ≥3 problemas, y el único
-            # aviso posible es el de `MODEL_DIR`.
-            "valid": config_valid() and not blocking_problems(config_problems),
-            "problems": list(config_problems),
+            # `valid` = toml parseado y sin problemas BLOQUEANTES. La severidad
+            # la declara el origen (`Problem.blocking`), no el texto: un aviso
+            # de ruta aceptada (`MODEL_DIR` fuera de `.tepochcalli/`) queda en
+            # `problems` con `valid: true` (spec §Enmienda 2026-12-07).
+            "valid": config_valid() and not any(p.blocking for p in config_problems),
+            "problems": [p.message for p in config_problems],
             "unknown_env": list(config_unknown),
         },
         "health": {"state": state, "reason": reason, "fix_hint": fix_hint},

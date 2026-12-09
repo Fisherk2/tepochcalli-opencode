@@ -376,7 +376,7 @@ def _config_valid() -> bool:
     return _config_snapshot(_vault_root())[1]
 
 
-def _config_problems_seam() -> tuple[str, ...]:
+def _config_problems_seam() -> tuple[diagnostics.Problem, ...]:
     """Seam de diagnóstico: problemas de entorno/raíces visibles en la 1.ª llamada.
 
     Se recalcula por llamada (mismo criterio que `_indexer_roots_seam`):

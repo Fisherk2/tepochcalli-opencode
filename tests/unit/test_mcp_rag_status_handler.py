@@ -43,6 +43,7 @@ from pathlib import Path
 
 from tepochcalli_flow.config import Config, EmbeddingConfig
 from tepochcalli_mcp import budget, embedder, errors
+from tepochcalli_mcp.diagnostics import Problem
 from tepochcalli_mcp.tools import json_result
 from tepochcalli_mcp.tools import rag_status as status_handler
 
@@ -77,7 +78,7 @@ def _call(
     meta_error: Exception | None = None,
     last_refresh_roots: tuple[str, ...] = (),
     available_roots: tuple[str, ...] = ("00-resources",),
-    problems: tuple[str, ...] = (),
+    problems: tuple[Problem, ...] = (),
     unknown_env: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Invoca el handler en su propio loop con seams de doble (cada test, aislado)."""
@@ -185,7 +186,7 @@ def test_config_path_is_the_relative_toml_literal() -> None:
 def test_config_problems_flip_valid_false_and_are_listed_verbatim() -> None:
     """Un `INDEXER_DIR` malo ⇒ `valid: false` y el mensaje en `problems` (diagnóstico)."""
     message = "INDEXER_DIR: 'documentos' no existe (¿'documentos'?)"
-    payload = _call(problems=(message,), unknown_env=("INDEXER_DRI",))
+    payload = _call(problems=(Problem(message, blocking=True),), unknown_env=("INDEXER_DRI",))
 
     config_block = payload["config"]
     assert config_block["valid"] is False  # type: ignore[index]
@@ -197,7 +198,16 @@ def test_config_problems_flip_valid_false_and_are_listed_verbatim() -> None:
 def test_accepted_model_dir_warning_keeps_valid_true() -> None:
     """Un AVISO de ruta aceptada no invalida: `valid: true` con el mensaje en `problems`."""
     message = "MODEL_DIR: 'mis-modelos' fuera de .tepochcalli/ (se usa igual)"
-    payload = _call(problems=(message,))
+    payload = _call(problems=(Problem(message, blocking=False),))
+
+    assert payload["config"]["valid"] is True  # type: ignore[index]
+    assert payload["config"]["problems"] == [message]  # type: ignore[index]
+
+
+def test_advisory_severity_is_structural_not_a_text_suffix() -> None:
+    """`valid` depende de `Problem.blocking`, no del texto: reescribirlo no lo cambia."""
+    message = "cualquier texto nuevo sin el sufijo histórico"
+    payload = _call(problems=(Problem(message, blocking=False),))
 
     assert payload["config"]["valid"] is True  # type: ignore[index]
     assert payload["config"]["problems"] == [message]  # type: ignore[index]
