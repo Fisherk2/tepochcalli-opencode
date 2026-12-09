@@ -170,7 +170,7 @@ fn i1_compensation_removes_written_and_keeps_user_files() {
         "untouched file survives"
     );
     assert!(
-        !vault.path().join(".obsidian").exists() || true,
+        !vault.path().join(".obsidian").exists(),
         "no .obsidian residue"
     );
 }

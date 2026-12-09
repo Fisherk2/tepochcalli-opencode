@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use common::helpers;
-use common::{FakeHttp, FakeProc, TapUi};
+use common::{backup_dirs, FakeHttp, FakeProc, TapUi};
 use tepochcalli::adapters::LocalPayload;
 use tepochcalli::application::{ensure_vault_dir, rollback_install, run_phase3, InstallSnapshot};
 use tepochcalli::domain::CancelToken;
@@ -54,22 +54,6 @@ fn update_deps<'a>(proc: &'a FakeProc, http: &'a FakeHttp) -> UpdateDeps<'a> {
         http,
         non_interactive: true,
     }
-}
-
-fn backup_dirs(vault: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let mut out: Vec<std::path::PathBuf> = std::fs::read_dir(vault)
-        .expect("vault readable")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_dir()
-                && path
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with(".tepochcalli-backup-"))
-        })
-        .collect();
-    out.sort();
-    out
 }
 
 /// U3 a mitad: el rename falla tipado, el rollback restaura los 2 configs

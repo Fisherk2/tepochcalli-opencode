@@ -6,9 +6,11 @@
 //! deterministas (sin red ni binario): token disparado ⇒ sin spawn, SIGINT a
 //! mitad ⇒ se purga SOLO el parcial y el snapshot completo se conserva (P2,
 //! excepción escrita a R-offline-3). El kill real del grupo vive en el
-//! adaptador y se ejercita con `sleep` en el último test (precedente del
-//! fichero anterior: no spawnea *el binario*, así que el tier `int_` lo
-//! admite por la guarda textual).
+//! adaptador y se ejercita con `sleep` en el último test: lanza el hijo por
+//! `StdCommandRunner`, que no contiene los marcadores textuales del guard de
+//! tiers (`Command::new`/`bin()`), así que el guard NO lo detecta — el fichero
+//! sigue siendo `int_` como excepción no capturada, no como excepción admitida
+//! por la guarda.
 
 mod common;
 

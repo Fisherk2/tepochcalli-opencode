@@ -11,7 +11,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::{helpers, TapUi, UiEvent};
+use common::{helpers, TapUi};
 use tepochcalli::application::maintenance::{run_uninstall, run_uninstall_with_cancel};
 use tepochcalli::domain::{CancelToken, MenuAction, Stage, WizardError};
 use tepochcalli::ports::{MenuView, Ui};
@@ -48,21 +48,6 @@ fn staging_of(vault: &Path) -> PathBuf {
 /// target pone de solo lectura para fallar el borrado de R3.
 const SNAPSHOT: &str = "slug@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-/// `(título, cuerpo)` de los paneles emitidos, en orden de llamada.
-fn panels(ui: &TapUi) -> Vec<(String, String)> {
-    panels_of(ui.events())
-}
-
-fn panels_of(events: Vec<UiEvent>) -> Vec<(String, String)> {
-    events
-        .into_iter()
-        .filter_map(|event| match event {
-            UiEvent::Panel { title, body } => Some((title, body)),
-            _ => None,
-        })
-        .collect()
-}
-
 /// (a) positivo: staging con harness + vault SIN harness ⇒ la heurística lo
 /// titula «Finish removal» y lo termina ANTES de mover nada nuevo.
 #[test]
@@ -80,7 +65,8 @@ fn staging_con_harness_y_vault_sin_harness_se_como_finish_removal() {
     let report = run_uninstall(&ui, vault.path()).expect("la corrida termina el remove");
 
     assert!(report.removed);
-    let (title, body) = panels(&ui)
+    let (title, body) = ui
+        .panels()
         .into_iter()
         .find(|(title, _)| title == "Finish removal")
         .expect("la heurística titula el staging pendiente");
@@ -122,7 +108,7 @@ fn staging_de_install_con_vault_intacto_se_descarta_en_silencio() {
     let report = run_uninstall(&ui, vault.path()).expect("remove normal");
 
     assert!(report.removed);
-    let all = panels(&ui);
+    let all = ui.panels();
     let titles: Vec<&str> = all.iter().map(|(title, _)| title.as_str()).collect();
     assert!(
         !titles.contains(&"Finish removal"),
@@ -187,7 +173,7 @@ fn fallo_al_mover_r3_devuelve_r2_y_no_ejecuta_r4() {
         !staging_of(vault.path()).exists(),
         "el staging se cierra tras devolver lo movido"
     );
-    let all = panels(&ui);
+    let all = ui.panels();
     let titles: Vec<&str> = all.iter().map(|(title, _)| title.as_str()).collect();
     assert!(
         titles.contains(&"Remove interrupted"),
@@ -240,7 +226,7 @@ fn fallo_al_borrado_de_r3_deja_el_staging_para_la_siguiente_corrida() {
         !vault.path().join(".opencode").exists() && !vault.path().join("opencode.json").exists(),
         "R2 sí se borró antes del fallo de R3"
     );
-    let all = panels(&ui);
+    let all = ui.panels();
     let titles: Vec<&str> = all.iter().map(|(title, _)| title.as_str()).collect();
     assert!(
         titles.contains(&"Remove interrupted"),
@@ -345,7 +331,9 @@ fn put_back_fallido_no_cierra_el_staging() {
         vault.path().join(".opencode/agents/x.md").is_file(),
         "el put-back de R2 se intentó y volvió al vault"
     );
-    let (_, body) = panels_of(ui.inner.events())
+    let (_, body) = ui
+        .inner
+        .panels()
         .into_iter()
         .rev()
         .find(|(title, _)| title == "Remove interrupted")
@@ -391,7 +379,7 @@ fn staging_solo_con_models_y_vault_sin_el_se_detecta_y_termina() {
     let report = run_uninstall(&ui, vault.path()).expect("la corrida termina el remove");
 
     assert!(report.removed);
-    let titles: Vec<String> = panels(&ui).into_iter().map(|(title, _)| title).collect();
+    let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
     assert!(
         titles.iter().any(|title| title == "Finish removal"),
         "el staging sin harness se detecta: {titles:?}"

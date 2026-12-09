@@ -5,7 +5,6 @@
 
 mod common;
 
-use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -252,7 +251,6 @@ fn representative_exit_codes_and_e_star_are_unchanged() {
 fn render_helpers_never_touch_stdout() {
     // Narrowest seam: rendering is pure `String` building — no `println!`,
     // no stdout handle. The binary-level test below pins the real streams.
-    assert!(!std::io::stdout().is_terminal() || true);
     let log = std::path::Path::new("/tmp/state/tepochcalli/install-3.log");
     let body = tepochcalli::domain::failure::failure_body(
         "install: vault selection failed",

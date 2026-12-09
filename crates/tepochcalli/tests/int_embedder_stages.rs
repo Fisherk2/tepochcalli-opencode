@@ -1,37 +1,32 @@
 //! S5: Change Embedder C1–C3 y Delete D1–D3 (ADR-023 §4.5, acumulación).
-//!
-//! Tier `int_`: FS real (`tempfile`) y fakes de los ports (`RecordingProc`
-//! como subprocess `uvx`, `FakeHttp` para la metadata HF, `TapUi` para los
-//! paneles); ningún test spawnea el binario. La acumulación se prueba con el
-//! snapshot viejo intacto tras el cambio; el HEAD ya materializado, con cero
+//! Tier `int_`: FS real (`tempfile`), fakes de los ports (`RecordingProc`,
+//! `FakeHttp`, `TapUi`) y ni un spawn del binario; el HEAD materializado ⇒ cero
 //! llamadas al subprocess.
 
 mod common;
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use common::{host_16gb, FakeHost, FakeHttp, RecordingProc, TapUi, UiEvent};
+use common::hf::{hf_meta, http_serving};
+use common::{cmd_ok, host_16gb, FakeHost, FakeHttp, ProgressTapUi, RecordingProc, TapUi};
 use tepochcalli::application::embedder_menu::{preselect_choice, preselect_model};
 use tepochcalli::application::{
     format_gb, list_snapshots, run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome,
 };
-use tepochcalli::domain::{CancelToken, EmbedderChoice, MenuAction, Stage, WizardError};
-use tepochcalli::ports::{CommandOutput, MenuView, Progress, ProgressSpec, Ui};
+use tepochcalli::domain::{CancelToken, EmbedderChoice, Stage, WizardError};
+use tepochcalli::ports::Ui;
 
 const OLD_MODEL: &str = "paraphrase-multilingual-MiniLM-L12-v2";
 const NEW_MODEL: &str = "BAAI/bge-m3";
 const OLD_SHA: &str = "1111111111111111111111111111111111111111";
 const NEW_SHA: &str = "2222222222222222222222222222222222222222";
-const HF_API: &str = "https://huggingface.co/api/models/";
 
 fn tmp() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir para fixtures de S5")
 }
 
-/// Vault con TOML local y snapshots materializados `<slug>@<sha>` con un
-/// fichero de pesos (el peso sale de la metadata, no de ningún hash).
+/// Vault con TOML local y snapshots `<slug>@<sha>` con pesos (el peso sale de la metadata).
 fn vault_with(model: &str, snapshots: &[(&str, &str, usize)]) -> tempfile::TempDir {
     let vault = tmp();
     let rt = vault.path().join(".tepochcalli");
@@ -55,32 +50,6 @@ fn old_vault() -> tempfile::TempDir {
     vault_with(OLD_MODEL, &[(OLD_MODEL, OLD_SHA, 2_500_000)])
 }
 
-fn ok(stdout: &str) -> Result<CommandOutput, WizardError> {
-    Ok(CommandOutput {
-        status: 0,
-        stdout: stdout.to_string(),
-        stderr: String::new(),
-    })
-}
-
-/// Metadata HF mínima que pasa el pre-filtro de etiquetas (id de embeddings
-/// con SHA pineado). La URL lleva `?blobs=true`.
-fn hf_meta(sha: &str) -> String {
-    format!(
-        "{{\"gated\":false,\"sha\":\"{sha}\",\"pipeline_tag\":\"sentence-similarity\",\
-          \"tags\":[\"sentence-transformers\"],\
-          \"safetensors\":{{\"parameters\":{{\"total\":50000000}}}},\
-          \"siblings\":[{{\"rfilename\":\"model.safetensors\",\"size\":200000000}}]}}"
-    )
-}
-
-fn http_serving(id: &str, sha: &str) -> FakeHttp {
-    FakeHttp::new(HashMap::from([(
-        format!("{HF_API}{id}?blobs=true"),
-        hf_meta(sha).as_bytes().to_vec(),
-    )]))
-}
-
 fn deps<'a>(
     ui: &'a dyn Ui,
     host: &'a FakeHost,
@@ -101,86 +70,12 @@ fn confirmed() -> ChangeOptions {
     ChangeOptions { confirm: true }
 }
 
-fn panels(ui: &TapUi) -> Vec<(String, String)> {
-    ui.events()
-        .iter()
-        .filter_map(|event| match event {
-            UiEvent::Panel { title, body } => Some((title.clone(), body.clone())),
-            _ => None,
-        })
-        .collect()
-}
-
 fn bodies(ui: &TapUi) -> String {
-    panels(ui)
+    ui.panels()
         .into_iter()
         .map(|(_, body)| body)
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// `Ui` que además captura la spec y el contador de la pantalla de hitos
-/// (mismo patrón que `e2e_ui::StagesUi`), delegando el resto en `TapUi`: lo
-/// que aserta es la DECLARACIÓN de hitos del producto, no el render.
-struct StagesTap {
-    inner: TapUi,
-    specs: RefCell<Vec<ProgressSpec>>,
-    done: RefCell<Vec<usize>>,
-}
-
-impl StagesTap {
-    fn new() -> Self {
-        Self {
-            inner: TapUi::new(vec![], vec![]),
-            specs: RefCell::new(Vec::new()),
-            done: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Default for StagesTap {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Ui for StagesTap {
-    fn select(
-        &self,
-        prompt: &str,
-        options: &[&str],
-        default_index: usize,
-    ) -> Result<usize, WizardError> {
-        self.inner.select(prompt, options, default_index)
-    }
-
-    fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
-        self.inner.input(prompt, default)
-    }
-
-    fn input_secret(&self, prompt: &str) -> Result<String, WizardError> {
-        self.inner.input_secret(prompt)
-    }
-
-    fn panel(&self, title: &str, body: &str) {
-        self.inner.panel(title, body);
-    }
-
-    fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
-        self.inner.menu(view)
-    }
-
-    fn run_stages(
-        &self,
-        spec: &ProgressSpec,
-        _cancel: &CancelToken,
-        work: &mut dyn FnMut(&Progress),
-    ) {
-        let progress = Progress::new(spec.steps);
-        work(&progress);
-        self.specs.borrow_mut().push(spec.clone());
-        self.done.borrow_mut().push(progress.done());
-    }
 }
 
 /// C1 lista nombre, directorio y peso en GB con badge `update` (solo
@@ -205,8 +100,7 @@ fn c1_lists_snapshots_with_badges_without_spawning() {
     assert_eq!(format_gb(1_500_000_000), "1.50 GB");
 }
 
-/// C2 acumula: el snapshot viejo sobrevive y el TOML apunta al nuevo (vía
-/// `--model` con revisión explícita; un download fake).
+/// C2 acumula: el snapshot viejo sobrevive y el TOML apunta al nuevo (vía `--model` con revisión).
 #[test]
 fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
     let vault = old_vault();
@@ -214,7 +108,7 @@ fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
     let ui = TapUi::new(vec![], vec![]);
     // Sin red no hay metadata que servir: el pin explícito la hace innecesaria.
     let http = FakeHttp::new(HashMap::new());
-    let proc = RecordingProc::scripted([ok("")]);
+    let proc = RecordingProc::scripted([cmd_ok("")]);
     let host = host_16gb();
     let deps = deps(&ui, &host, &proc, &http);
 
@@ -266,8 +160,7 @@ fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
     );
 }
 
-/// Elegir el SHA que ya es HEAD ⇒ cero re-descarga (el destino ya está
-/// materializado; el subprocess no se llama).
+/// Elegir el SHA que ya es HEAD ⇒ cero re-descarga (destino materializado, sin subprocess).
 #[test]
 fn head_already_materialized_means_zero_download() {
     let vault = vault_with(NEW_MODEL, &[(NEW_MODEL, NEW_SHA, 10)]);
@@ -291,8 +184,7 @@ fn head_already_materialized_means_zero_download() {
     assert!(proc.calls().is_empty(), "reutilizar no spawnea");
 }
 
-/// Sin `--confirm` el cambio explica y no muta nada (TOML byte-idéntico, sin
-/// snapshot nuevo, sin spawns).
+/// Sin `--confirm` el cambio explica y no muta nada (TOML byte-idéntico, sin snapshot, sin spawns).
 #[test]
 fn change_without_confirm_mutates_nothing() {
     let vault = old_vault();
@@ -332,14 +224,13 @@ fn change_without_confirm_mutates_nothing() {
     );
 }
 
-/// Ruta con menú V-10/V-11: fila CPU + id tecleado, metadata por HTTP fake y
-/// descarga por subprocess fake; el viejo acumula.
+/// Ruta con menú V-10/V-11: fila CPU + id tecleado, metadata por HTTP fake y descarga fake.
 #[test]
 fn change_through_the_menu_downloads_and_accumulates() {
     let vault = old_vault();
     let ui = TapUi::new(vec![0], vec![NEW_MODEL.to_string()]);
-    let http = http_serving(NEW_MODEL, NEW_SHA);
-    let proc = RecordingProc::scripted([ok("")]);
+    let http = http_serving(NEW_MODEL, &hf_meta(NEW_SHA));
+    let proc = RecordingProc::scripted([cmd_ok("")]);
     let host = host_16gb();
     let deps = deps(&ui, &host, &proc, &http);
 
@@ -372,9 +263,8 @@ fn change_through_the_menu_downloads_and_accumulates() {
     );
 }
 
-/// D1–D3 local: D2 borra el snapshot del modelo activo, D3 vacía la config y
-/// V-17 nombra lo eliminado, su ubicación, lo que queda y sugiere volver a
-/// Change Embedder.
+/// D1–D3 local: D2 borra el snapshot activo, D3 vacía la config y V-17 nombra lo eliminado,
+/// su ubicación, lo que queda y sugiere volver a Change Embedder.
 #[test]
 fn delete_removes_the_active_snapshot_and_clears_the_toml() {
     let vault = vault_with(
@@ -423,7 +313,8 @@ fn delete_removes_the_active_snapshot_and_clears_the_toml() {
         vec![format!("{}@{NEW_SHA}", NEW_MODEL.replace('/', "__"))],
         "V-17 coincide con D1 menos lo borrado"
     );
-    let d1 = panels(&ui)
+    let d1 = ui
+        .panels()
         .into_iter()
         .find(|(title, _)| title == Stage::D1.ui_label())
         .map(|(_, body)| body)
@@ -443,7 +334,7 @@ fn delete_removes_the_active_snapshot_and_clears_the_toml() {
         "sin rastro del modelo, got:\n{body}"
     );
     let text = bodies(&ui);
-    let titles: Vec<String> = panels(&ui).into_iter().map(|(title, _)| title).collect();
+    let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
     assert!(
         titles.contains(&"Scanning installed models…".to_string()),
         "D1 lista con el literal de la etapa, got: {titles:?}"
@@ -521,8 +412,7 @@ fn delete_without_installation_fails_without_writing() {
     );
 }
 
-/// C1 sobre un `MODEL_DIR` ausente: lista vacía, sin fallo (el cambio puede
-/// estrenarlo).
+/// C1 sobre un `MODEL_DIR` ausente: lista vacía, sin fallo (el cambio puede estrenarlo).
 #[test]
 fn c1_with_missing_models_dir_lists_empty() {
     let vault = tmp();
@@ -530,16 +420,14 @@ fn c1_with_missing_models_dir_lists_empty() {
     assert!(entries.is_empty(), "sin dir no hay snapshots");
 }
 
-/// C1→C2→C3: la pantalla declara exactamente tres hitos (etapa `C`) y los
-/// tres avanzan; en los paneles el escaneo de C1 abre, el aviso previo a la
-/// descarga de C2 va en medio y el cierre de C3 cierra.
+/// C1→C2→C3: tres hitos (etapa `C`), los tres avanzan, y los paneles ordenan C1 → aviso → C3.
 #[test]
 fn change_declares_three_milestones_and_orders_c1_before_c3() {
     let vault = old_vault();
     preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
-    let ui = StagesTap::new();
+    let ui = ProgressTapUi::default();
     let http = FakeHttp::new(HashMap::new());
-    let proc = RecordingProc::scripted([ok("")]);
+    let proc = RecordingProc::scripted([cmd_ok("")]);
     let host = host_16gb();
     let deps = deps(&ui, &host, &proc, &http);
 
@@ -551,16 +439,16 @@ fn change_declares_three_milestones_and_orders_c1_before_c3() {
 
     // Hitos: UNA pantalla de tres pasos, etapa C, barra llena al terminar.
     {
-        let specs = ui.specs.borrow();
+        let specs = ui.specs();
         assert_eq!(specs.len(), 1, "una sola pantalla de hitos");
         assert_eq!(specs[0].title, "Changing embedder");
         assert_eq!(specs[0].steps, 3, "C1 + C2 + C3");
         assert_eq!(specs[0].stage, Some("C"));
     }
-    assert_eq!(ui.done.borrow()[0], 3, "los tres hitos avanzan");
+    assert_eq!(ui.done()[0], 3, "los tres hitos avanzan");
 
     // Orden observable en los paneles: C1 abre → aviso (previo a C2) → C3 cierra.
-    let seen = panels(&ui.inner);
+    let seen = ui.panels();
     let titles: Vec<&str> = seen.iter().map(|(title, _)| title.as_str()).collect();
     let c1 = titles
         .iter()
@@ -587,7 +475,7 @@ fn change_never_spawns_the_test_embed_gate() {
     preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
     let ui = TapUi::new(vec![], vec![]);
     let http = FakeHttp::new(HashMap::new());
-    let proc = RecordingProc::scripted([ok("")]);
+    let proc = RecordingProc::scripted([cmd_ok("")]);
     let host = host_16gb();
     let deps = deps(&ui, &host, &proc, &http);
 

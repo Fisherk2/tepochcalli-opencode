@@ -8,25 +8,17 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::RecordingProc;
+use common::{cmd_ok, RecordingProc};
 use tepochcalli::application::failure::state_dir;
 use tepochcalli::application::model_download::{
     download_argv, dry_run_total_bytes, model_slug, resolve_head_sha, resolve_uvx, run_download,
     snapshot_dir, DownloadSpec, EXCLUDE_GLOBS, HF_PIN,
 };
 use tepochcalli::domain::{CancelToken, WizardError};
-use tepochcalli::ports::{CommandOutput, CommandRunner};
+use tepochcalli::ports::CommandOutput;
 
 const MODEL: &str = "BAAI/bge-m3";
 const SHA: &str = "abcdef1234567890abcdef1234567890abcdef12";
-
-fn ok(stdout: &str) -> Result<CommandOutput, WizardError> {
-    Ok(CommandOutput {
-        status: 0,
-        stdout: stdout.to_string(),
-        stderr: String::new(),
-    })
-}
 
 fn tmp() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir para fixtures de S2")
@@ -38,7 +30,7 @@ fn tmp() -> tempfile::TempDir {
 fn download_argv_exactodel_adr_con_cwd_en_state_dir() {
     let models = tmp();
     let dest = snapshot_dir(models.path(), MODEL, SHA);
-    let proc = RecordingProc::scripted([ok("")]);
+    let proc = RecordingProc::scripted([cmd_ok("")]);
     let uvx = Path::new("uvx");
     let cancel = CancelToken::new();
 
@@ -92,7 +84,7 @@ fn download_argv_exactodel_adr_con_cwd_en_state_dir() {
 #[test]
 fn download_token_solo_en_env_del_hijo() {
     let models = tmp();
-    let proc = RecordingProc::scripted([ok("")]);
+    let proc = RecordingProc::scripted([cmd_ok("")]);
     let cancel = CancelToken::new();
 
     run_download(
@@ -125,7 +117,7 @@ fn download_token_solo_en_env_del_hijo() {
 #[test]
 fn download_sha_del_head_sale_de_models_info() {
     let body = format!("{{\"id\":\"{MODEL}\",\"sha\":\"{SHA}\",\"siblings\":[]}}");
-    let proc = RecordingProc::scripted([ok(&body)]);
+    let proc = RecordingProc::scripted([cmd_ok(&body)]);
 
     let sha = resolve_head_sha(&proc, MODEL, None, None).expect("sha del head");
 
@@ -145,7 +137,7 @@ fn download_sha_del_head_sale_de_models_info() {
 #[test]
 fn download_sha_ausente_es_fallo_de_fase() {
     for body in ["not json at all", "{\"id\":\"m\"}", "{\"sha\":\"abc123\"}"] {
-        let proc = RecordingProc::scripted([ok(body)]);
+        let proc = RecordingProc::scripted([cmd_ok(body)]);
         assert_eq!(
             resolve_head_sha(&proc, MODEL, None, None),
             Err(WizardError::PhaseFailed),
@@ -174,7 +166,7 @@ fn download_sha_ausente_es_fallo_de_fase() {
 fn download_dry_run_suma_sizes() {
     let models = tmp();
     let dest = snapshot_dir(models.path(), MODEL, SHA);
-    let proc = RecordingProc::scripted([ok(
+    let proc = RecordingProc::scripted([cmd_ok(
         "[{\"file\":\"config.json\",\"size\":1024},{\"file\":\"model.safetensors\",\"size\":2048}]",
     )]);
 
@@ -211,7 +203,7 @@ fn download_dry_run_sin_red_sin_porcentaje() {
 fn download_dry_run_sin_total_inventado() {
     let models = tmp();
     let dest = snapshot_dir(models.path(), MODEL, SHA);
-    let proc = RecordingProc::scripted([ok(
+    let proc = RecordingProc::scripted([cmd_ok(
         "[{\"file\":\"a\",\"size\":1024},{\"file\":\"b\",\"size\":null}]",
     )]);
 
@@ -276,23 +268,12 @@ fn download_hijo_muerto_es_fallo_de_fase() {
     assert!(detail.tail.contains("network unreachable"), "{detail:?}");
 }
 
-/// `run_cancellable` propaga el timeout sin inventar veredicto: el fake
+/// `run_cancellable` propaga el timeout sin inventar veredicto: el guion
 /// devuelve el error tipado del adaptador real.
 #[test]
 fn download_timeout_se_propaga() {
-    struct TimeoutProc;
-    impl CommandRunner for TimeoutProc {
-        fn run(
-            &self,
-            _program: &str,
-            _args: &[&str],
-            _cwd: &Path,
-            _env: &[(&str, &str)],
-        ) -> Result<CommandOutput, WizardError> {
-            Err(WizardError::Timeout)
-        }
-    }
     let models = tmp();
+    let proc = RecordingProc::scripted([Err(WizardError::Timeout)]);
     let cancel = CancelToken::new();
 
     let spec = DownloadSpec {
@@ -303,7 +284,7 @@ fn download_timeout_se_propaga() {
         token: None,
     };
     assert_eq!(
-        run_download(&TimeoutProc, &spec, &cancel),
+        run_download(&proc, &spec, &cancel),
         Err(WizardError::Timeout)
     );
 }
@@ -319,7 +300,7 @@ fn download_timeout_se_propaga() {
 #[test]
 fn download_exclude_viaja_como_un_flag_con_comas_sin_split() {
     let models = tmp();
-    let proc = RecordingProc::scripted([ok("")]);
+    let proc = RecordingProc::scripted([cmd_ok("")]);
     let cancel = CancelToken::new();
 
     run_download(

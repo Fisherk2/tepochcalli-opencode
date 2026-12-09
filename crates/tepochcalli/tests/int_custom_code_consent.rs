@@ -79,13 +79,11 @@ fn meta_http() -> FakeHttp {
     http_serving(MODEL, &hf_meta(SHA))
 }
 
-fn panels(ui: &TapUi) -> Vec<String> {
-    ui.events()
+/// Paneles emitidos con el formato `título :: cuerpo` del test.
+fn panel_text(ui: &TapUi) -> Vec<String> {
+    ui.panels()
         .into_iter()
-        .filter_map(|event| match event {
-            UiEvent::Panel { title, body } => Some(format!("{title} :: {body}")),
-            _ => None,
-        })
+        .map(|(title, body)| format!("{title} :: {body}"))
         .collect()
 }
 
@@ -128,11 +126,11 @@ fn non_interactive_custom_code_is_model_invalid_with_no_writes_and_names_reentry
         "ni un snapshot nuevo"
     );
     assert!(
-        panels(&ui)
+        panel_text(&ui)
             .iter()
             .any(|panel| panel.contains("tepochcalli config embedder")),
         "el panel nombra la re-entrada: {:?}",
-        panels(&ui)
+        panel_text(&ui)
     );
     let probe = proc.probe_calls();
     assert_eq!(probe.len(), 1, "un solo probe de metadatos");
@@ -239,7 +237,7 @@ fn interactive_consent_forwards_flag_and_records_constancia() {
         body.contains("trust_remote_code = true"),
         "constancia en [embedding]: {body}"
     );
-    let text = panels(&ui).join("\n");
+    let text = panel_text(&ui).join("\n");
     for file in files {
         assert!(
             text.contains(file),

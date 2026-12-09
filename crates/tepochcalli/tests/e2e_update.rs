@@ -4,9 +4,10 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 
+use common::backup_dirs;
 use common::helpers::bin;
 use common::helpers::write_rel;
 
@@ -96,22 +97,6 @@ fn vault_fixture() -> tempfile::TempDir {
     write_rel(dir.path(), "10-templates/mia.md", "# mi plantilla\n");
     write_rel(dir.path(), ".obsidian/app.json", "{\"theme\": \"dark\"}\n");
     dir
-}
-
-fn backup_dirs(vault: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = std::fs::read_dir(vault)
-        .expect("vault readable")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_dir()
-                && path
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with(".tepochcalli-backup-"))
-        })
-        .collect();
-    out.sort();
-    out
 }
 
 fn run_update(vault: &Path, payload: &Path) -> std::process::Output {

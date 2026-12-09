@@ -3,17 +3,15 @@
 
 mod common;
 
-use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::io::IsTerminal;
 use std::process::Stdio;
 use std::time::Duration;
 
 use common::helpers::bin;
-use common::{FakeHttp, FakePayload, FakeProc};
+use common::{FakeHttp, FakePayload, FakeProc, ProgressTapUi};
 use tepochcalli::adapters::{HeadlessUi, TtyUi};
-use tepochcalli::domain::{CancelToken, MenuAction, WizardError};
-use tepochcalli::ports::{set_active_progress, MenuView, Progress, ProgressSpec, Ui};
+use tepochcalli::domain::WizardError;
+use tepochcalli::ports::Ui;
 use tepochcalli::UpdateDeps;
 
 #[test]
@@ -93,7 +91,6 @@ fn for_install_answers_the_v10_row_indices_from_main() {
 #[test]
 fn tty_ui_panel_renders_without_panicking_off_terminal() {
     // No TTY in CI: the panel must degrade to plain text, never panic.
-    assert!(!std::io::stderr().is_terminal() || true);
     TtyUi.panel("E_PROBE", "probe body");
     HeadlessUi::new(VecDeque::new(), VecDeque::new()).panel("E_PROBE", "probe body");
 }
@@ -199,54 +196,6 @@ fn install_non_interactive_with_vault_flag_terminates() {
 
 // --- T21: estados de progreso de los tres flujos --------------------------
 
-/// `Ui` de captura: corre el trabajo en línea (sin TTY) y recuerda la spec y
-/// el último contador de cada `run_stages`. No dibuja nada: lo que aserta es
-/// la declaración de hitos del producto, no el render.
-#[derive(Default)]
-struct StagesUi {
-    specs: RefCell<Vec<ProgressSpec>>,
-    done: RefCell<Vec<usize>>,
-}
-
-impl Ui for StagesUi {
-    fn select(
-        &self,
-        _prompt: &str,
-        _options: &[&str],
-        _default_index: usize,
-    ) -> Result<usize, WizardError> {
-        Err(WizardError::UserAborted)
-    }
-
-    fn input(&self, _prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {
-        Err(WizardError::UserAborted)
-    }
-
-    fn input_secret(&self, _prompt: &str) -> Result<String, WizardError> {
-        Err(WizardError::UserAborted)
-    }
-
-    fn panel(&self, _title: &str, _body: &str) {}
-
-    fn menu(&self, _view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
-        Err(WizardError::UserAborted)
-    }
-
-    fn run_stages(
-        &self,
-        spec: &ProgressSpec,
-        _cancel: &CancelToken,
-        work: &mut dyn FnMut(&Progress),
-    ) {
-        let progress = Progress::new(spec.steps);
-        set_active_progress(Some(&progress));
-        work(&progress);
-        set_active_progress(None);
-        self.specs.borrow_mut().push(spec.clone());
-        self.done.borrow_mut().push(progress.done());
-    }
-}
-
 /// Payload de los 5 scopes gestionados, cada uno en su forma real.
 fn five_scope_payload() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("payload fixture");
@@ -281,7 +230,7 @@ fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
         b"[embedding]\nprovider = \"none\"\n",
     )
     .expect("runtime config");
-    let ui = StagesUi::default();
+    let ui = ProgressTapUi::default();
     let proc = FakeProc::scripted([]);
     let http = FakeHttp::new(std::collections::HashMap::new());
     let deps = UpdateDeps {
@@ -295,16 +244,16 @@ fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
 
     assert!(report.is_ok(), "update debe terminar: {report:?}");
     assert_eq!(
-        ui.specs.borrow().len(),
+        ui.specs().len(),
         1,
         "update debe declarar una sola pantalla de progreso"
     );
     assert_eq!(
-        ui.specs.borrow()[0].steps,
+        ui.specs()[0].steps,
         9,
         "U1 + U2 + staging + validación + 2 publishes + U4 + U5 + Done"
     );
-    assert_eq!(ui.done.borrow()[0], 9, "todos los sub-hitos se marcan");
+    assert_eq!(ui.done()[0], 9, "todos los sub-hitos se marcan");
 }
 
 /// Con un solo scope presente, remove declara R1 (lista) + ese scope (R2) +
@@ -313,18 +262,18 @@ fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
 fn uninstall_progress_declara_r1_mas_solo_los_scopes_presentes() {
     let vault = tempfile::tempdir().expect("vault fixture");
     std::fs::write(vault.path().join("opencode.json"), b"{}").expect("scope fixture");
-    let ui = StagesUi::default();
+    let ui = ProgressTapUi::default();
 
     let report = tepochcalli::run_uninstall(&ui, vault.path());
 
     assert!(report.is_ok(), "desinstall debe terminar: {report:?}");
-    assert_eq!(ui.specs.borrow().len(), 1);
+    assert_eq!(ui.specs().len(), 1);
     assert_eq!(
-        ui.specs.borrow()[0].steps,
+        ui.specs()[0].steps,
         3,
         "R1 + 1 scope presente (R2) + cierre; los scopes ausentes no se anuncian"
     );
-    assert_eq!(ui.done.borrow()[0], 3, "R1, scope y cierre se marcan");
+    assert_eq!(ui.done()[0], 3, "R1, scope y cierre se marcan");
 }
 
 /// Sin TTY la barra es un no-op: el trabajo corre en línea y stderr sigue

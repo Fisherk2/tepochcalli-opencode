@@ -19,8 +19,8 @@ use tepochcalli::adapters::HeadlessUi;
 use tepochcalli::application::flow_contract::PROBE_SUBCOMMAND;
 use tepochcalli::domain::{choose, CancelToken, MenuAction, MenuSpec};
 use tepochcalli::ports::{
-    CommandOutput, CommandRunner, GpuInfo, HostProbe, HttpClient, MenuView, MergeReport,
-    PayloadSource, Ui,
+    set_active_progress, CommandOutput, CommandRunner, GpuInfo, HostProbe, HttpClient, MenuView,
+    MergeReport, PayloadSource, Progress, ProgressSpec, Ui,
 };
 use tepochcalli::WizardError;
 
@@ -557,6 +557,18 @@ impl TapUi {
             })
             .collect()
     }
+
+    /// `(título, cuerpo)` de los paneles emitidos, en orden de llamada.
+    pub fn panels(&self) -> Vec<(String, String)> {
+        self.events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                UiEvent::Panel { title, body } => Some((title.clone(), body.clone())),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 impl Ui for TapUi {
@@ -676,4 +688,114 @@ pub fn gate_ok(
         stdout,
         stderr: String::new(),
     })
+}
+
+/// Salida OK de un hijo fake (`status` 0, stderr vacío).
+pub fn cmd_ok(stdout: &str) -> Result<CommandOutput, WizardError> {
+    Ok(CommandOutput {
+        status: 0,
+        stdout: stdout.to_string(),
+        stderr: String::new(),
+    })
+}
+
+/// Directorios de backup de Update (`<prefix><UTC>`) en la raíz del vault,
+/// ordenados. Los backups nunca se purgan (ADR-024 §4.3).
+pub fn backup_dirs(vault: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(vault)
+        .expect("vault readable")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path.file_name().is_some_and(|name| {
+                    name.to_string_lossy()
+                        .starts_with(tepochcalli::application::UPDATE_BACKUP_PREFIX)
+                })
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// `Ui` que captura la `ProgressSpec` y el contador de `done()` de cada
+/// `run_stages`, delegando el resto en `TapUi` (paneles/eventos). Lo que
+/// asertan los tests es la DECLARACIÓN de hitos del producto, no el render.
+pub struct ProgressTapUi {
+    inner: TapUi,
+    specs: RefCell<Vec<ProgressSpec>>,
+    done: RefCell<Vec<usize>>,
+}
+
+impl ProgressTapUi {
+    /// Sin guion: los flujos que solo declaran hitos nunca piden respuestas.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Specs de cada `run_stages`, en orden de llamada.
+    pub fn specs(&self) -> Vec<ProgressSpec> {
+        self.specs.borrow().clone()
+    }
+
+    /// Contador de `done()` tras cada `run_stages`, en orden de llamada.
+    pub fn done(&self) -> Vec<usize> {
+        self.done.borrow().clone()
+    }
+
+    /// Paneles emitidos, en orden (delegado en `TapUi`).
+    pub fn panels(&self) -> Vec<(String, String)> {
+        self.inner.panels()
+    }
+}
+
+impl Default for ProgressTapUi {
+    fn default() -> Self {
+        Self {
+            inner: TapUi::new(vec![], vec![]),
+            specs: RefCell::new(Vec::new()),
+            done: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Ui for ProgressTapUi {
+    fn select(
+        &self,
+        prompt: &str,
+        options: &[&str],
+        default_index: usize,
+    ) -> Result<usize, WizardError> {
+        self.inner.select(prompt, options, default_index)
+    }
+
+    fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
+        self.inner.input(prompt, default)
+    }
+
+    fn input_secret(&self, prompt: &str) -> Result<String, WizardError> {
+        self.inner.input_secret(prompt)
+    }
+
+    fn panel(&self, title: &str, body: &str) {
+        self.inner.panel(title, body);
+    }
+
+    fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
+        self.inner.menu(view)
+    }
+
+    fn run_stages(
+        &self,
+        spec: &ProgressSpec,
+        _cancel: &CancelToken,
+        work: &mut dyn FnMut(&Progress),
+    ) {
+        let progress = Progress::new(spec.steps);
+        set_active_progress(Some(&progress));
+        work(&progress);
+        set_active_progress(None);
+        self.specs.borrow_mut().push(spec.clone());
+        self.done.borrow_mut().push(progress.done());
+    }
 }

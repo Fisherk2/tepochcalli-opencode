@@ -7,14 +7,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use common::helpers::write_rel;
-use common::{CancellingUi, FakeHttp, FakePayload, FakeProc, TapUi};
+use common::{backup_dirs, CancellingUi, FakeHttp, FakePayload, FakeProc, TapUi};
 use tepochcalli::adapters::LocalPayload;
 use tepochcalli::application::staging::{self, PublishMode};
 use tepochcalli::application::{
-    backup_configs, rollback_update, run_phase3, run_uninstall, run_update, run_update_with_cancel,
-    UPDATE_BACKUP_PREFIX, UPDATE_EXCLUDES, UPDATE_SCOPES,
+    backup_configs, rollback_update, run_phase3, run_uninstall, run_update, UPDATE_BACKUP_PREFIX,
+    UPDATE_EXCLUDES, UPDATE_SCOPES,
 };
-use tepochcalli::domain::{CancelToken, WizardError};
+use tepochcalli::domain::WizardError;
 use tepochcalli::{UpdateDeps, STAGING_DIR};
 
 fn tmp() -> tempfile::TempDir {
@@ -66,23 +66,6 @@ fn no_staging_or_bak(vault: &Path) {
         !names.iter().any(|name| name.contains(".bak")),
         "a `.bak` must never be created: {names:?}"
     );
-}
-
-/// Directorios de backup U1 en la raíz del vault, en orden.
-fn backups(vault: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = std::fs::read_dir(vault)
-        .expect("vault readable")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_dir()
-                && path
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with(UPDATE_BACKUP_PREFIX))
-        })
-        .collect();
-    out.sort();
-    out
 }
 
 /// Deps inertes: U4/U5 se saltan por artefacto en estos fixtures, así que los
@@ -319,7 +302,7 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
         );
     }
     // U1: un backup con exactamente los 2 configs.
-    let found = backups(vault.path());
+    let found = backup_dirs(vault.path());
     assert_eq!(found.len(), 1, "un backup por Update: {found:?}");
     let mut names: Vec<String> = std::fs::read_dir(&found[0])
         .expect("backup readable")
@@ -364,7 +347,7 @@ fn second_update_is_a_noop_but_leaves_a_second_backup() {
         .expect("second update");
 
     assert_eq!(report.written, 0, "identical bytes are not rewritten");
-    let found = backups(vault.path());
+    let found = backup_dirs(vault.path());
     assert_eq!(found.len(), 2, "dos Updates ⇒ dos backups: {found:?}");
     // El árbol solo gana el segundo backup: nada más cambia.
     let mut after = snapshot(vault.path());
@@ -422,40 +405,7 @@ fn u4_repair_failure_restores_both_configs() {
         before_toml
     );
     assert_eq!(read(vault.path(), "opencode.json"), before_json);
-    assert_eq!(backups(vault.path()).len(), 1, "el backup sobrevive");
-    no_staging_or_bak(vault.path());
-}
-
-/// SIGINT en U3 (token ya cancelado): U1/U2 ya corrieron, así que el
-/// rollback restaura los 2 configs byte-a-byte y purga el staging.
-#[test]
-fn sigint_in_u3_restores_both_configs_byte_identical() {
-    let vault = update_vault();
-    let payload = update_payload();
-    let before_toml = read(vault.path(), ".tepochcalli/tepochcalli.toml");
-    let before_json = read(vault.path(), "opencode.json");
-    let proc = FakeProc::scripted([]);
-    let http = FakeHttp::new(HashMap::new());
-    let (deps, ui) = update_deps_ui(&proc, &http);
-    let cancel = CancelToken::new();
-    cancel.cancel();
-
-    let err = run_update_with_cancel(
-        &FakePayload::new(payload.path()),
-        &ui,
-        vault.path(),
-        &deps,
-        &cancel,
-    )
-    .expect_err("un token cancelado aborta tipado");
-
-    assert!(matches!(err, WizardError::UserAborted), "got: {err:?}");
-    assert_eq!(
-        read(vault.path(), ".tepochcalli/tepochcalli.toml"),
-        before_toml
-    );
-    assert_eq!(read(vault.path(), "opencode.json"), before_json);
-    assert_eq!(backups(vault.path()).len(), 1, "U1 ya había respaldado");
+    assert_eq!(backup_dirs(vault.path()).len(), 1, "el backup sobrevive");
     no_staging_or_bak(vault.path());
 }
 
@@ -479,7 +429,7 @@ fn update_cancelled_before_publish_leaves_the_vault_intact() {
     let mut after = snapshot(vault.path());
     after.retain(|(rel, _)| !rel.starts_with(".tepochcalli-backup-"));
     assert_eq!(after, before, "no file was published");
-    assert_eq!(backups(vault.path()).len(), 1, "U1 ya había respaldado");
+    assert_eq!(backup_dirs(vault.path()).len(), 1, "U1 ya había respaldado");
     no_staging_or_bak(vault.path());
 }
 
@@ -594,7 +544,7 @@ fn u3_publish_failure_restores_both_configs() {
         before_toml
     );
     assert_eq!(read(vault.path(), "opencode.json"), before_json);
-    assert_eq!(backups(vault.path()).len(), 1, "el backup U1 sobrevive");
+    assert_eq!(backup_dirs(vault.path()).len(), 1, "el backup U1 sobrevive");
     no_staging_or_bak(vault.path());
 }
 
