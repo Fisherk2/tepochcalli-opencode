@@ -113,14 +113,16 @@ def resolve_models_dir(vault_root: Path) -> Path:
 
     Sin la variable ⇒ `vault_root / MODELS_RELPATH` SIN resolver + DEBUG, sin
     fallo (se conserva la ruta del symlink: `apply_model_cache_env` publica
-    `HF_HOME` sobre ella, contrato de `<vault>/.tepochcalli/models`). Con valor:
-    `..`, ruta inválida o escape por symlink ⇒ `ModelDirError`
-    antes de crear nada; dentro del vault pero fuera de `.tepochcalli/` ⇒ warning
-    en log y se usa igual (acumulación sin sorpresas, ADR-023 §4.5).
+    `HF_HOME` sobre ella, contrato de `<vault>/.tepochcalli/models`). Con valor,
+    si resuelve al MISMO destino que el default canónico se acepta y se devuelve
+    sin resolver (el symlink a otro disco es legítimo): `..`, ruta inválida o
+    escape por symlink ⇒ `ModelDirError` antes de crear nada; dentro del vault
+    pero fuera de `.tepochcalli/` ⇒ warning en log y se usa igual (acumulación
+    sin sorpresas, ADR-023 §4.5).
     """
     raw = (os.environ.get(MODEL_DIR_ENV) or "").strip()
+    default = vault_root / MODELS_RELPATH
     if not raw:
-        default = vault_root / MODELS_RELPATH
         logger.debug("MODEL_DIR ausente: default %s", default)
         return default
     candidate = Path(raw)
@@ -129,10 +131,17 @@ def resolve_models_dir(vault_root: Path) -> Path:
     root = vault_root.resolve()
     try:
         resolved = (candidate if candidate.is_absolute() else root / candidate).resolve()
+        canonical = default.resolve()
     except (ValueError, RuntimeError, OSError) as exc:
         # null byte / bucle de symlinks / error de FS al resolver: la ruta es
         # inutilizable, igual que un escape — validación de usuario, no INTERNAL.
         raise ModelDirError(f"MODEL_DIR inválido: {raw!r} ({exc})") from None
+    if resolved == canonical:
+        # El payload declara el default canónico: se acepta aunque
+        # `.tepochcalli/models` sea symlink a otro disco (benchmarks y modelos
+        # movidos), y se devuelve SIN resolver — `HF_HOME` publica esta ruta.
+        logger.debug("MODEL_DIR canónico: %s", raw)
+        return default
     if not resolved.is_relative_to(root):
         raise ModelDirError(f"MODEL_DIR fuera del vault (B′): {raw!r} no resuelve dentro de {root}")
     if not is_under_runtime(resolved, root):

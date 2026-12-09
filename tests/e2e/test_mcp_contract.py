@@ -360,6 +360,37 @@ def test_escaping_model_dir_returns_validation_error_on_the_wire(tmp_path: Path,
     assert error["details"] is None
 
 
+def test_canonical_model_dir_symlink_is_accepted_on_the_wire(
+    contract_vault: tuple[Path, Path],
+) -> None:
+    """`MODEL_DIR=".tepochcalli/models"` con ese path symlink a otro disco ⇒ no es escape.
+
+    Regresión S1: el payload declara el default canónico y el fixture lo cumple
+    por symlink (benchmarks y modelos que el usuario mueve fuera del vault);
+    `rag_status` responde `valid: true` con el `model_dir` canónico, nunca
+    `VALIDATION_ERROR`.
+    """
+    vault, models_link = contract_vault
+    assert models_link.is_symlink(), "el fixture enlaza .tepochcalli/models fuera del vault"
+    env = server_env(vault, models_link)
+    env[MODEL_DIR_ENV] = ".tepochcalli/models"
+
+    async def call() -> tuple[CallToolResult, dict[str, object]]:
+        async with running_server(env) as session:
+            result = await session.call_tool("rag_status", {})
+            return result, wire_payload(result)
+
+    result, status = asyncio.run(call())
+    assert not result.is_error, status
+    assert status["config"] == {
+        "path": ".tepochcalli/tepochcalli.toml",
+        "model_dir": ".tepochcalli/models",
+        "valid": True,
+        "problems": [],
+        "unknown_env": [],
+    }
+
+
 # --- instalación degradada (salida 5 / D15): el AC end-to-end de T8 ------------------------
 
 

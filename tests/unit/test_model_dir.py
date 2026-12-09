@@ -61,6 +61,59 @@ def test_default_without_env_uses_canonical_models_dir(
     assert any("MODEL_DIR ausente" in message for message in _debug_messages(caplog))
 
 
+def test_canonical_relative_value_with_symlinked_models_is_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El payload envía `.tepochcalli/models` y ese path es symlink a otro disco.
+
+    Regresión S1: se acepta como default canónico (resuelve al mismo destino) y
+    se devuelve SIN resolver — `HF_HOME` publica la ruta del symlink del vault.
+    """
+    vault = tmp_path / "vault"
+    (vault / ".tepochcalli").mkdir(parents=True)
+    outside = tmp_path / "ext"
+    outside.mkdir()
+    (vault / ".tepochcalli" / "models").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv(MODEL_DIR_ENV, ".tepochcalli/models")
+
+    cfg = load_config(vault)
+
+    assert cfg.models_dir == vault / ".tepochcalli" / "models"  # textual: SIN resolver
+    assert cfg.models_dir.resolve() == outside.resolve()
+
+
+def test_canonical_absolute_value_with_symlinked_models_is_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La forma absoluta del mismo symlink también es el default canónico."""
+    vault = tmp_path / "vault"
+    (vault / ".tepochcalli").mkdir(parents=True)
+    outside = tmp_path / "ext"
+    outside.mkdir()
+    link = vault / ".tepochcalli" / "models"
+    link.symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv(MODEL_DIR_ENV, str(link))
+
+    cfg = load_config(vault)
+
+    assert cfg.models_dir == link
+
+
+def test_symlink_escape_that_is_not_the_canonical_default_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otro symlink dentro de `.tepochcalli/` que escapa ⇒ `ModelDirError` (B′)."""
+    vault = tmp_path / "vault"
+    (vault / ".tepochcalli").mkdir(parents=True)
+    outside = tmp_path / "ext"
+    outside.mkdir()
+    (vault / ".tepochcalli" / "otro").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv(MODEL_DIR_ENV, ".tepochcalli/otro")
+
+    with pytest.raises(ModelDirError):
+        load_config(vault)
+
+
 def test_relative_override_inside_tepochcalli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
