@@ -24,6 +24,9 @@
 //!
 //! Timer UTC propio: `SystemTime` → hora del día, sin `LocalTime` (evita el
 //! `unsound_local_offset` del crate `time`) y sin dependencias de fecha.
+//!
+//! Umbral 501-700 justificado (CODE_STYLE): un solo tema — timer UTC, formato
+//! del trail, redacción de las dos capas y el wiring del subscriber.
 
 use std::cell::{Cell, RefCell};
 use std::io::{self};
@@ -99,21 +102,6 @@ fn unix_now() -> (u64, u32) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| (elapsed.as_secs(), elapsed.subsec_millis()))
         .unwrap_or_default()
-}
-
-/// Línea del trail con instante explícito (pura): `[HH:MM:SS.mmm LEVEL etapa] mensaje`.
-#[must_use]
-pub fn trail_line_at(
-    unix_secs: u64,
-    subsec_millis: u32,
-    level: &str,
-    stage: &str,
-    message: &str,
-) -> String {
-    format!(
-        "[{} {level} {stage}] {message}",
-        format_utc_hms_millis(unix_secs, subsec_millis)
-    )
 }
 
 thread_local! {
@@ -573,10 +561,6 @@ mod tests {
         assert_eq!(format_utc_hms_millis(0, 0), "00:00:00.000");
         assert_eq!(format_utc_hms_millis(45_296, 789), "12:34:56.789");
         assert_eq!(format_utc_hms_millis(86_400 + 1, 7), "00:00:01.007");
-        assert_eq!(
-            trail_line_at(45_296, 789, "INFO", "I", "I1 lista"),
-            "[12:34:56.789 INFO I] I1 lista"
-        );
     }
 
     /// Sin etapa fijada el trail etiqueta `—`; el guard restaura.

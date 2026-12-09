@@ -1,28 +1,27 @@
 //! I1 `mcp.servers` merge (T13): conservative merge, structural verification
 //! lives at the end of I5.
 //!
-//! Single-responsibility orchestrator over the filesystem plus `domain` —
-//! never `adapters/`. The merge is conservative JSON — every unrelated user
-//! server is preserved byte-for-value; only `tepochcalli-rag` is (re)written
-//! (its `environment` keeps every key the user added, imposing only
-//! `TEPOCHCALLI_ROOT` and the `MODEL_DIR` default), and a stale `markitdown`
-//! entry is removed (D19).
-//!    The merged doc keeps key order (`preserve_order`) and the payload's
-//!    2-space form, and lands atomically (temp + rename in the same dir). A
-//!    byte-identical entry is left untouched (`changed: false`). BEFORE any
-//!    write, values that look like plaintext secrets require explicit TUI
-//!    consent (I11a). The bytes captured at entry are restored in memory if
-//!    the phase fails (ADR-022: no backup copy).
-//! 2. **Verify (no process):** the artifacts the harness needs to start
-//!    `tepochcalli-rag` are checked in Rust — the managed `opencode.json`
-//!    entry, the venv interpreter, `tepochcalli_mcp` under the venv's
-//!    `site-packages`, the runtime config and an optional readable
-//!    `index-meta.json`. The old `rag_status` probe spawned a fresh Python
-//!    that imported lancedb (before checking the DB exists) from fuseblk:
-//!    300+ s measured against a 120 s timeout, so a healthy install could
-//!    fail I5 after writing everything. The deps sync already proves the real import
-//!    (`import markitdown, tepochcalli_mcp…`), and `rag_status` stays the
-//!    harness's own tool at runtime.
+//! 1. **Merge:** conservative JSON — every unrelated user server is
+//!    preserved byte-for-value; only `tepochcalli-rag` is (re)written (its
+//!    `environment` keeps every key the user added, imposing only
+//!    `TEPOCHCALLI_ROOT` and the `MODEL_DIR` default), and a stale
+//!    `markitdown` entry is removed (D19). The merged doc keeps key order
+//!    (`preserve_order`) and the payload's 2-space form, and lands atomically
+//!    (temp + rename in the same dir). A byte-identical entry is left
+//!    untouched (`changed: false`). BEFORE any write, values that look like
+//!    plaintext secrets require explicit TUI consent (I11a). The bytes
+//!    captured at entry are restored in memory if the phase fails (ADR-022:
+//!    no backup copy).
+//! 2. **Verify (no process):** vive en `phase8_verify.rs` — los artefactos
+//!    que el harness necesita para arrancar `tepochcalli-rag` se comprueban
+//!    en Rust: la entrada gestionada de `opencode.json`, el intérprete del
+//!    venv, `tepochcalli_mcp` bajo `site-packages`, la config del runtime y
+//!    un `index-meta.json` legible opcional. El viejo sondeo `rag_status`
+//!    lanzaba un Python nuevo que importaba lancedb (antes de comprobar que
+//!    la DB existe) desde fuseblk: 300+ s medidos contra un timeout de 120 s,
+//!    así que un install sano podía fallar I5 tras escribirlo todo. El sync
+//!    de deps ya prueba el import real (`import markitdown, tepochcalli_mcp…`),
+//!    y `rag_status` sigue siendo la tool del harness en runtime.
 
 use std::path::Path;
 

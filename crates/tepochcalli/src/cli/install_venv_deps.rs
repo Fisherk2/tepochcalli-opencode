@@ -5,9 +5,9 @@
 use tepochcalli::adapters::SysHostProbe;
 use tepochcalli::application::failure::log_milestone;
 use tepochcalli::application::{
-    apply_trust_consent, compensate_phase7, confirm_dependencies, mark_phase_done,
-    read_completed_report, run_deps_sync, run_install_gate, run_phase4, run_phase7, run_venv_setup,
-    uv_binary_name, verify_installation, Phase6Deps, Phase6Report,
+    apply_trust_consent, compensate_phase7, mark_phase_done, read_completed_report, run_deps_sync,
+    run_install_gate, run_phase4, run_phase7, run_venv_setup, uv_binary_name, v19_gate,
+    verify_installation, Phase6Deps, Phase6Report,
 };
 use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
 use tepochcalli::ports::Ui;
@@ -16,35 +16,6 @@ use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
 use super::install_phases::{
     finish_step, resume_skip, run_phase_step, stage_failed, RunFlags, StageCtx,
 };
-
-/// V-19 del Install: mismo panel y pregunta que U4 (fuente única
-/// [`confirm_dependencies`]); aquí el «No» se nombra en stderr. Con
-/// `--non-interactive` se acepta implícito con WARN (P3); con «No» o Esc ⇒ 41
-/// y V-18 honesto (el rollback de siempre, sin promesa de restore).
-fn confirm_i4_dependencies(
-    ui: &dyn Ui,
-    stderr: &mut dyn std::io::Write,
-    non_interactive: bool,
-) -> Result<(), WizardError> {
-    if non_interactive {
-        let _ = writeln!(
-            stderr,
-            "warning: install: dependency gate (V-19) accepted implicitly (--non-interactive)"
-        );
-        log_milestone("I4 V-19 accepted implicitly (--non-interactive)");
-        return Ok(());
-    }
-    // shortcut: el listado exacto por paquete saldría del `uv.lock` del
-    // payload; sin parser TOML en el wizard, el cuerpo declara el mecanismo
-    // (sync congelado dentro del venv, nada en el host).
-    if confirm_dependencies(ui)? {
-        log_milestone("I4 V-19 accepted");
-        Ok(())
-    } else {
-        let _ = writeln!(stderr, "install: the dependency gate (V-19) was rejected");
-        Err(WizardError::UserAborted)
-    }
-}
 
 /// I4: puerta V-19 primero; luego bootstrap del `uv` pineado como
 /// sub-paso (uv reubicado a I4) y creación del venv.
@@ -57,7 +28,7 @@ pub(crate) fn run_i4(
     aware_http: &CancelAwareHttp,
     aware: &CancelAwareProc,
 ) -> Result<(), u8> {
-    if let Err(err) = confirm_i4_dependencies(ui, &mut *stderr, flags.non_interactive) {
+    if let Err(err) = v19_gate(ui, flags.non_interactive, "install", "I4") {
         return Err(stage_failed(ui, path, Stage::I4, flags, err));
     }
     let skip_i4 = flags.resume && resume_skip(stderr, path, Stage::I4, " (venv cached)");

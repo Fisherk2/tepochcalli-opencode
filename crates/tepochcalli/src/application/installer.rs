@@ -1,6 +1,7 @@
 //! I1 (T8): merge the payload without overwrite, create `00-resources/`
 //! with 2 placeholders, write `.install-intent` (basis of I1 compensation
-//! in T14). Depends on `domain` + `ports` only — never on `adapters/`.
+//! in T14). Depends on `domain` + `ports`; `installer_venv.rs` hereda la
+//! excepción de composition root documentada en `int_architecture.rs`.
 //!
 //! I4 (`uv` bootstrap + venv/deps) vive en `installer_venv.rs` y se
 //! re-exporta aquí para conservar los caminos públicos.
@@ -18,7 +19,7 @@ use crate::ports::{MergeReport, PayloadSource};
 
 pub use super::installer_venv::{
     compensate_phase4, compensate_phase5, confirm_dependencies, run_deps_sync, run_phase4,
-    run_phase4_with, run_phase4_with_state, run_venv_setup,
+    run_phase4_with, run_phase4_with_state, run_venv_setup, v19_gate,
 };
 
 pub use super::prereqs::{

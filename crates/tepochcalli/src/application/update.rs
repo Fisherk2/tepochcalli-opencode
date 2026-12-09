@@ -312,7 +312,7 @@ fn run_u4(
     progress: &Progress,
 ) -> Result<(), WizardError> {
     run_stage(progress, Stage::U4.ui_label(), || {
-        confirm_update_dependencies(ui, deps.non_interactive)?;
+        super::installer_venv::v19_gate(ui, deps.non_interactive, "update", "U4")?;
         if super::is_phase_done(vault, Stage::I4) {
             ui.panel(
                 "Virtual environment",
@@ -326,26 +326,6 @@ fn run_u4(
         super::installer_venv::run_venv_setup(deps.proc, vault)?;
         Ok(())
     })
-}
-
-/// V-19 del Update: mismo panel y pregunta que I4 (una sola fuente,
-/// [`super::installer_venv::confirm_dependencies`]); solo cambia el
-/// diagnóstico propio del «No». Sin TTY no hay pregunta: aviso y adelante.
-fn confirm_update_dependencies(ui: &dyn Ui, non_interactive: bool) -> Result<(), WizardError> {
-    if non_interactive {
-        ui.panel(
-            "Dependencies",
-            "warning: update: dependency gate (V-19) accepted implicitly (--non-interactive)",
-        );
-        super::failure::log_milestone("U4 V-19 accepted implicitly (--non-interactive)");
-        return Ok(());
-    }
-    if super::installer_venv::confirm_dependencies(ui)? {
-        super::failure::log_milestone("U4 V-19 accepted");
-        Ok(())
-    } else {
-        Err(WizardError::UserAborted)
-    }
 }
 
 /// U5: sincroniza deps cuando el `uv.lock` cambió (o I5 nunca quedó hecho) y

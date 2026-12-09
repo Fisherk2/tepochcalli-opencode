@@ -59,10 +59,11 @@ pub use installer::{
     confirm_dependencies, ensure_vault_dir, guard_offline_before_touch, is_phase_done,
     is_supported_os, mark_phase_done, payload_local_ready, resolve_vault_dir, run_deps_sync,
     run_phase3, run_phase4, run_phase4_with, run_venv_setup, tool_present_in, uv_binary_name,
-    venv_python, Phase3Report, Phase4Report, Phase5Report, PrereqReport, DEFAULT_VAULT_DIR,
-    IMPORT_CHECK, INSTALL_INTENT_PATH, INSTALL_STATE_PATH, MIN_DISK_FREE_GB, MIN_RAM_GB,
-    PLACEHOLDER_MD_NAME, PLACEHOLDER_PDF_NAME, RESOURCES_DIR, RUNTIME_DIR, SUPPORTED_OS,
-    UV_BIN_DIR, UV_MANAGED_PYTHON, UV_PROJECT_ENVIRONMENT, UV_STAGE_DIR, VENV_DIR_NAME,
+    v19_gate, venv_python, Phase3Report, Phase4Report, Phase5Report, PrereqReport,
+    DEFAULT_VAULT_DIR, IMPORT_CHECK, INSTALL_INTENT_PATH, INSTALL_STATE_PATH, MIN_DISK_FREE_GB,
+    MIN_RAM_GB, PLACEHOLDER_MD_NAME, PLACEHOLDER_PDF_NAME, RESOURCES_DIR, RUNTIME_DIR,
+    SUPPORTED_OS, UV_BIN_DIR, UV_MANAGED_PYTHON, UV_PROJECT_ENVIRONMENT, UV_STAGE_DIR,
+    VENV_DIR_NAME,
 };
 pub use maintenance::{
     run_reindex, run_reindex_with_cancel, run_uninstall, run_uninstall_with_cancel, ReindexReport,

@@ -128,6 +128,41 @@ pub fn confirm_dependencies(ui: &dyn Ui) -> Result<bool, WizardError> {
     )? == 0)
 }
 
+/// V-19 completa (I4 + U4): pregunta compartida, aceptación implícita sin TTY
+/// y rechazo tipado. `command` nombra el flujo («install»/«update») y `stage`
+/// el hito («I4»/«U4») del log. Aviso y rechazo salen por `ui.panel` en ambos
+/// caminos (en I4 el aviso era stderr): un solo canal y una sola decisión.
+pub fn v19_gate(
+    ui: &dyn Ui,
+    non_interactive: bool,
+    command: &str,
+    stage: &str,
+) -> Result<(), WizardError> {
+    if non_interactive {
+        ui.panel(
+            "Dependencies",
+            &format!(
+                "warning: {command}: dependency gate (V-19) accepted implicitly \
+                 (--non-interactive)"
+            ),
+        );
+        super::failure::log_milestone(&format!(
+            "{stage} V-19 accepted implicitly (--non-interactive)"
+        ));
+        return Ok(());
+    }
+    if confirm_dependencies(ui)? {
+        super::failure::log_milestone(&format!("{stage} V-19 accepted"));
+        Ok(())
+    } else {
+        ui.panel(
+            "Dependencies",
+            &format!("{command}: the dependency gate (V-19) was rejected"),
+        );
+        Err(WizardError::UserAborted)
+    }
+}
+
 /// Empty `dir`, creating it (an interrupted I4 may leave a stale stage).
 fn clear_dir(dir: &Path) -> Result<(), WizardError> {
     // shortcut: every fs failure maps to `PermissionDenied` (T7 convention;
