@@ -2,8 +2,8 @@
 //!
 //! Seam cohesivo (timer + formato + init) con sus tests Tier-1 del gate de
 //! secretos; el redactor en sí vive en `domain::failure::scrub_line` (puro,
-//! compartido con el `append` de `write_failure_log`) y se re-exporta aquí
-//! para que los escritores y sus tests no cambien de nombre.
+//! compartido con el `append` de `write_failure_log`) y se importa aquí para
+//! que los escritores y sus tests no cambien de nombre.
 //!
 //! Dos capas sobre el mismo filtro: el archivo `run-<pid>.log` en el
 //! `state_dir()` (ADR-017) y el trail `[HH:MM:SS.mmm LEVEL etapa]` que se
@@ -14,8 +14,8 @@
 //!
 //! Dónde se hace el scrub (para `security-auditor`): aquí, en el
 //! `MakeWriter` de cada capa — antes de tocar disco o pantalla — llamando al
-//! redactor único [`scrub_line`] (re-exportado desde `domain::failure`, el
-//! MISMO que usa el `append` de `application::failure::write_failure_log`).
+//! redactor único [`scrub_line`] (importado de `domain::failure`, el MISMO
+//! que usa el `append` de `application::failure::write_failure_log`).
 //! Es más estricto que [`crate::domain::failure::redact`]: además de los
 //! secretos explícitos tapa TODA ocurrencia de `hf_` y `sk-` (el gate de la
 //! tajada exige `grep -E 'hf_[A-Za-z]|sk-' <log>` = 0, y un `hf_xet`
@@ -27,10 +27,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::io::{self};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Mutex, OnceLock,
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tracing::{Event, Subscriber};
 use tracing_subscriber::filter::EnvFilter;
@@ -39,7 +36,8 @@ use tracing_subscriber::fmt::FmtContext;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{fmt, prelude::*};
 
-pub use crate::domain::failure::{scrub_line, REDACTED};
+pub use crate::domain::failure::note_secrets;
+use crate::domain::failure::{scrub_line, snapshot_secrets};
 
 /// Nivel por defecto según la versión, con scope de crate (`tepochcalli=…`):
 /// `*beta*` ⇒ `debug`, estable ⇒ `warn`. Sin scope, el `debug` beta
@@ -107,13 +105,6 @@ pub fn trail_line_at(
         "[{} {level} {stage}] {message}",
         format_utc_hms_millis(unix_secs, subsec_millis)
     )
-}
-
-/// Línea del trail con el instante actual.
-#[must_use]
-pub fn trail_line(level: &str, stage: &str, message: &str) -> String {
-    let (secs, millis) = unix_now();
-    trail_line_at(secs, millis, level, stage, message)
 }
 
 thread_local! {
@@ -218,29 +209,27 @@ impl Drop for DispatchGuard {
     }
 }
 
-/// Secretos explícitos anotados en esta corrida (p.ej. la clave path-4 del
-/// vault, que al arrancar el log aún no se conoce). Solo patrones sin
-/// anotar; `note_secrets` añade la lista explícita.
-static NOTED_SECRETS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
-
-/// Anota secretos explícitos para el escritor (idempotente, solo añade).
-pub fn note_secrets(secrets: &[&str]) {
-    let slot = NOTED_SECRETS.get_or_init(|| Mutex::new(Vec::new()));
-    if let Ok(mut guard) = slot.lock() {
-        for secret in secrets {
-            if !secret.is_empty() && !guard.iter().any(|known| known == secret) {
-                guard.push(secret.to_string());
-            }
-        }
-    }
+/// Única frontera de seguridad del trail y del archivo: toma los secretos
+/// anotados en este instante y redacta la línea con el redactor compartido.
+fn redact_line(text: &str) -> String {
+    let secrets = snapshot_secrets();
+    let leaked: Vec<&str> = secrets.iter().map(String::as_str).collect();
+    scrub_line(text, &leaked)
 }
 
-fn snapshot_secrets() -> Vec<String> {
-    NOTED_SECRETS
-        .get()
-        .and_then(|slot| slot.lock().ok())
-        .map(|guard| guard.clone())
-        .unwrap_or_default()
+/// Drena de `buf` cada línea COMPLETA y la entrega redactada sin el `\n`
+/// final (cada emisor decide su terminador). Lo usan las dos capas (archivo y
+/// pantalla): el bucle de drenaje y la redacción viven en un solo sitio.
+fn drain_lines<F>(buf: &mut Vec<u8>, mut emit: F) -> io::Result<()>
+where
+    F: FnMut(&str) -> io::Result<()>,
+{
+    while let Some(end) = buf.iter().position(|b| *b == b'\n') {
+        let line: Vec<u8> = buf.drain(..=end).collect();
+        let text = String::from_utf8_lossy(&line);
+        emit(&redact_line(text.trim_end_matches('\n')))?;
+    }
+    Ok(())
 }
 
 /// `Write` que redacta cada línea antes de entregarla al interior.
@@ -252,25 +241,19 @@ pub struct ScrubWriter<W> {
 impl<W: io::Write> ScrubWriter<W> {
     fn push(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.buf.extend_from_slice(bytes);
-        let secrets = snapshot_secrets();
-        let leaked: Vec<&str> = secrets.iter().map(String::as_str).collect();
-        while let Some(end) = self.buf.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = self.buf.drain(..=end).collect();
-            let text = String::from_utf8_lossy(&line);
-            let clean = scrub_line(&text, &leaked);
-            self.inner.write_all(clean.as_bytes())?;
-        }
-        Ok(())
+        let inner = &mut self.inner;
+        drain_lines(&mut self.buf, |line| {
+            inner.write_all(line.as_bytes())?;
+            inner.write_all(b"\n")
+        })
     }
 
     fn flush_line(&mut self) -> io::Result<()> {
         if self.buf.is_empty() {
             return Ok(());
         }
-        let line: Vec<u8> = std::mem::take(&mut self.buf);
-        let secrets = snapshot_secrets();
-        let leaked: Vec<&str> = secrets.iter().map(String::as_str).collect();
-        let clean = scrub_line(&String::from_utf8_lossy(&line), &leaked);
+        let line = std::mem::take(&mut self.buf);
+        let clean = redact_line(&String::from_utf8_lossy(&line));
         self.inner.write_all(clean.as_bytes())
     }
 }
@@ -328,18 +311,14 @@ pub struct TrailWriter {
 impl io::Write for TrailWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.buf.extend_from_slice(buf);
-        let secrets = snapshot_secrets();
-        let leaked: Vec<&str> = secrets.iter().map(String::as_str).collect();
-        while let Some(end) = self.buf.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = self.buf.drain(..=end).collect();
-            let text = String::from_utf8_lossy(&line);
-            let clean = scrub_line(text.trim_end_matches('\n'), &leaked);
+        drain_lines(&mut self.buf, |line| {
             let _dispatch = dispatch_guard();
             match crate::ports::ui::current_live_output() {
-                Some(live) => live.log(&clean),
-                None => eprintln!("{clean}"),
+                Some(live) => live.log(line),
+                None => eprintln!("{line}"),
             }
-        }
+            Ok(())
+        })?;
         Ok(buf.len())
     }
 
@@ -347,10 +326,8 @@ impl io::Write for TrailWriter {
         if self.buf.is_empty() {
             return Ok(());
         }
-        let line: Vec<u8> = std::mem::take(&mut self.buf);
-        let secrets = snapshot_secrets();
-        let leaked: Vec<&str> = secrets.iter().map(String::as_str).collect();
-        let clean = scrub_line(&String::from_utf8_lossy(&line), &leaked);
+        let line = std::mem::take(&mut self.buf);
+        let clean = redact_line(&String::from_utf8_lossy(&line));
         let _dispatch = dispatch_guard();
         match crate::ports::ui::current_live_output() {
             Some(live) => live.log(&clean),
@@ -398,7 +375,7 @@ pub fn init_logging() -> Option<LoggingGuard> {
 pub fn init_logging_in(base: &std::path::Path) -> Option<LoggingGuard> {
     let dir = base.to_path_buf();
     crate::application::failure::ensure_private_dir(&dir).ok()?;
-    let path = dir.join(format!("run-{}.log", std::process::id()));
+    let path = crate::application::failure::run_log_path_in(&dir, std::process::id());
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -433,7 +410,10 @@ pub fn init_logging_in(base: &std::path::Path) -> Option<LoggingGuard> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
+    use crate::domain::failure::{scrub_line, REDACTED};
 
     /// El gate exige cero ocurrencias en el archivo: el escritor tapa TODO
     /// `hf_`/`sk-`, incluidos diagnósticos cortos (`hf_xet`) y palabras con
@@ -654,6 +634,13 @@ mod tests {
         assert!(
             name.starts_with("run-") && name.ends_with(".log"),
             "nombre run-<pid>.log, got: {name}"
+        );
+        // Path único: `init_logging_in` abre exactamente `run_log_path_in`.
+        let expected = crate::application::failure::run_log_path_in(dir.path(), std::process::id());
+        assert_eq!(
+            entries[0].path(),
+            expected,
+            "init_logging_in debe abrir run_log_path_in"
         );
         let body = std::fs::read_to_string(entries[0].path()).expect("log legible");
         assert!(

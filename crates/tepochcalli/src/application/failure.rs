@@ -113,9 +113,10 @@ pub fn now_secs() -> u64 {
 /// pasa por el MISMO redactor que el escritor del trail
 /// ([`crate::domain::failure::scrub_line`]) ANTES del `writeln`, porque el
 /// gate S7 exige cero `hf_`/`sk-` en el archivo y `log_milestone` mete rutas
-/// de vault en crudo (`preamble: target <ruta>`). Los secretos explícitos
-/// llegan aquí ya redactados: `report` los tapa con `domain::failure::redact`
-/// antes de llamar.
+/// de vault en crudo (`preamble: target <ruta>`). Redacta además con los
+/// secretos anotados (`note_secrets`): el `report` tapa los suyos, pero un
+/// secreto sin prefijo que llega por el stderr del hijo solo lo anotado lo
+/// borra.
 pub fn write_failure_log(path: &Path, entry: &str) {
     if let Some(parent) = path.parent() {
         let _ = ensure_private_dir(parent);
@@ -126,7 +127,9 @@ pub fn write_failure_log(path: &Path, entry: &str) {
         .open(path)
     {
         use std::io::Write as _;
-        let clean = crate::domain::failure::scrub_line(entry, &[]);
+        let noted = crate::domain::failure::snapshot_secrets();
+        let leaked: Vec<&str> = noted.iter().map(String::as_str).collect();
+        let clean = crate::domain::failure::scrub_line(entry, &leaked);
         let _ = writeln!(file, "{clean}");
     }
 }
@@ -158,8 +161,12 @@ pub fn begin_run_log_in(base: &Path, pid: u32) -> PathBuf {
             let _ = ensure_private_dir(parent);
         }
         // El fichero existe desde el arranque: el panel no anuncia un log que
-        // todavía no se escribió.
-        let _ = std::fs::File::create(&path);
+        // todavía no se escribió. Append (nunca truncar): el mismo
+        // `run-<pid>.log` que `init_logging` ya abrió conserva sus líneas.
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path);
         *slot = Some((path.clone(), std::time::Instant::now()));
         path
     })
@@ -286,6 +293,50 @@ mod tests {
         );
         assert!(!body.contains("hf_"), "hf_ crudo en el log: {body}");
         assert!(!body.contains("sk-"), "sk- crudo en el log: {body}");
+    }
+
+    /// P1 (regresión TDD 2026-12-08): un secreto SIN prefijo (`sk-`/`hf_`) que
+    /// solo se conoce por `note_secrets` (la clave viva del vault) no puede
+    /// quedar en claro en el `.log`: `write_failure_log` redacta con la lista
+    /// anotada, no con `&[]`.
+    #[test]
+    fn los_secretos_anotados_se_redactan_en_el_log_de_la_corrida() {
+        use crate::domain::failure::note_secrets;
+
+        end_run_log();
+        let dir = tempfile::tempdir().expect("base del state dir");
+        begin_run_log_in(dir.path(), 45);
+        note_secrets(&["S3cr3t-sin-prefijo"]);
+        log_milestone("preamble: api S3cr3t-sin-prefijo fin");
+        end_run_log();
+
+        let body = std::fs::read_to_string(run_log_path_in(dir.path(), 45)).expect("log escrito");
+        assert!(
+            !body.contains("S3cr3t-sin-prefijo"),
+            "secreto anotado sin prefijo en claro: {body}"
+        );
+        assert!(
+            body.contains("[redacted]"),
+            "evidencia de que la redacción corrió: {body}"
+        );
+    }
+
+    /// P1-3 (fiel del no-truncado): `begin_run_log_in` abre el MISMO
+    /// `run-<pid>.log` en append, así que lo que `init_logging` ya escribió
+    /// no se pierde al abrir el log de la corrida.
+    #[test]
+    fn begin_run_log_in_no_trunca_un_log_ya_escrito() {
+        end_run_log();
+        let dir = tempfile::tempdir().expect("base del state dir");
+        let path = run_log_path_in(dir.path(), 46);
+        std::fs::write(&path, "antes\n").expect("log previo");
+        begin_run_log_in(dir.path(), 46);
+        log_milestone("después");
+        end_run_log();
+
+        let body = std::fs::read_to_string(&path).expect("log escrito");
+        assert!(body.contains("antes"), "línea previa truncada: {body}");
+        assert!(body.contains("después"), "hito no escrito: {body}");
     }
 
     #[test]

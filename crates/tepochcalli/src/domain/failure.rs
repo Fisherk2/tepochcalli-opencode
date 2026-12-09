@@ -3,8 +3,12 @@
 //! No I/O here: rendering builds `String`s; the caller (`main.rs`) owns the
 //! terminal/filesystem effects. Every constructor takes the secrets to scrub,
 //! so a path-4 key can never leak into a panel, log, or artifact.
+//!
+//! Supera las 500 líneas (tramo 501-700 de `docs/CODE_STYLE.md`): el grueso
+//! son tests de seguridad de la redacción, pinneados a propósito.
 
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 use super::error::{take_phase_detail, WizardError};
 use super::phase::Stage;
@@ -13,7 +17,37 @@ use super::phase::Stage;
 pub const RETRY_COMMAND: &str = "tepochcalli install --resume";
 
 /// Placeholder standing in for a redacted secret (never the secret itself).
-pub const REDACTED: &str = "[redacted]";
+pub(crate) const REDACTED: &str = "[redacted]";
+
+/// Secretos explícitos anotados en esta corrida (p.ej. la clave path-4 del
+/// vault, que al arrancar el log aún no se conoce). Los leen las DOS capas del
+/// log — el escritor del trail (`adapters::logging`) y el `append` de
+/// `application::failure::write_failure_log` — y vive aquí porque la
+/// aplicación no puede importar adapters. Solo nombres sin prefijo; los
+/// patrones `hf_`/`sk-` los tapa [`scrub_line`] sin anotar nada.
+static NOTED_SECRETS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+/// Anota secretos explícitos para el escritor (idempotente, solo añade).
+pub fn note_secrets(secrets: &[&str]) {
+    let slot = NOTED_SECRETS.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut guard) = slot.lock() {
+        for secret in secrets {
+            if !secret.is_empty() && !guard.iter().any(|known| known == secret) {
+                guard.push(secret.to_string());
+            }
+        }
+    }
+}
+
+/// Copia de los secretos anotados hasta ahora (vacía antes de anotar nada).
+#[must_use]
+pub fn snapshot_secrets() -> Vec<String> {
+    NOTED_SECRETS
+        .get()
+        .and_then(|slot| slot.lock().ok())
+        .map(|guard| guard.clone())
+        .unwrap_or_default()
+}
 
 /// Replace every non-empty secret in `text` with `[redacted]`.
 #[must_use]
