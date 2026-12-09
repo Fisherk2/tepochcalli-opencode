@@ -7,7 +7,7 @@
 //! cwd + env). Ningún modelo se descarga: los fixtures `gate_ok`/`refresh_ok`
 //! replican los contratos T11/T12. El gate `--confirm` y los flags
 //! `--vault`/`--non-interactive` se prueban contra el binario real.
-//! Umbral: 914 líneas (tramo 701-1000); refactorizar a <500 extrayendo el harness a tests/common/.
+//! Umbral: 910 líneas (tramo 701-1000); refactorizar a <500 extrayendo el harness a tests/common/.
 
 mod common;
 
@@ -686,6 +686,64 @@ fn remove_vault_forms_remove_runtime_and_keep_user_files() {
             "el stub de T17 ya no existe"
         );
     }
+}
+
+/// P1: un `$HOME` sintético con `.opencode/` ajeno no es vault; `remove`
+/// aborta con exit 2, nombra las rutas absolutas y no borra nada.
+#[test]
+fn remove_refuses_a_non_vault_with_foreign_harness_entries() {
+    let home = tmp();
+    let harness = home.path().join(".opencode");
+    std::fs::create_dir_all(&harness).expect("foreign harness fixture");
+    std::fs::write(harness.join("ajeno.json"), "{}\n").expect("foreign file");
+
+    let out = bin()
+        .args([
+            "remove",
+            "--vault",
+            home.path().to_str().expect("utf8 tmp"),
+            "--confirm",
+            "--non-interactive",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn binary");
+
+    assert_eq!(out.status.code(), Some(2), "stderr:\n{}", stderr_text(&out));
+    let err = stderr_text(&out);
+    assert!(
+        err.contains(&harness.display().to_string()),
+        "nombra la ruta absoluta que se habría borrado:\n{err}"
+    );
+    assert!(err.contains("--vault"), "sugiere `--vault`:\n{err}");
+    assert!(
+        harness.join("ajeno.json").is_file(),
+        "el harness ajeno queda intacto"
+    );
+}
+
+/// Sin nada gestionado el remove sigue siendo el no-op idempotente (exit 0).
+#[test]
+fn remove_with_nothing_managed_is_a_noop_exit_zero() {
+    let empty = tmp();
+    let out = bin()
+        .args([
+            "remove",
+            "--vault",
+            empty.path().to_str().expect("utf8 tmp"),
+            "--confirm",
+            "--non-interactive",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn binary");
+
+    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", stderr_text(&out));
+    assert!(
+        stdout_text(&out).contains("nothing to remove"),
+        "stdout:\n{}",
+        stdout_text(&out)
+    );
 }
 
 /// Intérprete falso que satisface el contrato T12 (`refresh`): imprime el

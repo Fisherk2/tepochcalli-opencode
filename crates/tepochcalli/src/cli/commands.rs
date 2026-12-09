@@ -1,5 +1,9 @@
 //! `config embedder` (T16), `reindex` (T17), `uninstall` (T17/H8) and
 //! `update` (H7): the non-install commands, flag parsing and typed exits.
+//!
+//! Umbral 501-700 justificado (CODE_STYLE): un solo tema — el borde CLI de los
+//! comandos no-install (flags, resolución de vault y salidas tipadas); separar
+//! cada comando duplicaría el parser de flags y sus guardas.
 
 use std::path::Path;
 
@@ -17,6 +21,7 @@ use tepochcalli::application::{
 };
 use tepochcalli::domain::{error::stash_phase_detail, CancelToken, WizardError};
 use tepochcalli::ports::{HttpClient, PayloadSource, Ui};
+use tepochcalli::{OPENCODE_JSON, RUNTIME_DIR, UNINSTALL_SCOPES};
 
 use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
 use super::flags::{parse_flags, tty_ok, FlagSpec};
@@ -293,6 +298,14 @@ pub(crate) fn run_reindex_cmd(
     }
 }
 
+/// Marca de vault Tepochcalli: runtime propio o el server MCP registrado.
+/// Un `.opencode/` suelto en `$HOME` nunca basta para borrar.
+fn is_tepochcalli_vault(vault: &Path) -> bool {
+    vault.join(RUNTIME_DIR).exists()
+        || std::fs::read_to_string(vault.join(OPENCODE_JSON))
+            .is_ok_and(|body| body.contains("\"tepochcalli-rag\""))
+}
+
 /// `remove` (H8): remove `.opencode/`, `.tepochcalli/` and `opencode.json` —
 /// nothing else (`AGENTS.md`, the notes, the trays, `10-templates/` and
 /// `.obsidian/` survive by construction). The managed entries are renamed into
@@ -342,6 +355,32 @@ pub(crate) fn run_uninstall_cmd(
         Err(code) => return code,
     };
     let path = Path::new(&raw);
+    // P1: `~` con un `.opencode/` ajeno no es un vault. Antes de borrar nada,
+    // exige `.tepochcalli/` o el registro `tepochcalli-rag` en `opencode.json`;
+    // sin entradas gestionadas sigue siendo el no-op idempotente de siempre.
+    let managed: Vec<std::path::PathBuf> = UNINSTALL_SCOPES
+        .iter()
+        .map(|scope| path.join(scope))
+        .filter(|candidate| candidate.exists())
+        .collect();
+    if !managed.is_empty() && !is_tepochcalli_vault(path) {
+        let _ = writeln!(
+            stderr,
+            "remove: refusing to delete managed entries in {} — no `.tepochcalli/` and no \
+             `tepochcalli-rag` registration. It would have removed:\n{}",
+            path.display(),
+            managed
+                .iter()
+                .map(|entry| format!("  {}", entry.display()))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let _ = writeln!(
+            stderr,
+            "Re-run with `--vault <directory>` pointing at your Tepochcalli vault."
+        );
+        return 2;
+    }
     // Alcance SIGINT del remove: renombrar al staging y borrarlo sondean este
     // token; un Ctrl+C sale 41 y deja el staging para la corrida siguiente.
     let cancel = CancelToken::new();
