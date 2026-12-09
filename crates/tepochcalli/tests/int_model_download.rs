@@ -57,13 +57,14 @@ fn download_argv_exactodel_adr_con_cwd_en_state_dir() {
         HF_PIN.to_string(),
         "hf".to_string(),
         "download".to_string(),
-        MODEL.to_string(),
         "--revision".to_string(),
         SHA.to_string(),
         "--exclude".to_string(),
         EXCLUDE_GLOBS.to_string(),
         "--local-dir".to_string(),
         dest.to_string_lossy().into_owned(),
+        "--".to_string(),
+        MODEL.to_string(),
     ];
     assert_eq!(call.args, expected, "comando exacto de ADR-023 §4.4");
     assert_eq!(call.cwd, state_dir(), "cwd = state_dir() (ADR-017)");
@@ -72,9 +73,19 @@ fn download_argv_exactodel_adr_con_cwd_en_state_dir() {
         "sin token no hay secreto en el env: {:?}",
         call.env
     );
+    let hf_home = call
+        .env
+        .iter()
+        .find_map(|(key, value)| (key == "HF_HOME").then_some(value.as_str()));
+    let models_home = models.path().to_string_lossy().into_owned();
+    assert_eq!(
+        hf_home,
+        Some(models_home.as_str()),
+        "HF_HOME = MODEL_DIR (ADR-023 §4.4)"
+    );
     // El argv del módulo y el del hijo coinciden (una sola fuente).
     assert_eq!(
-        download_argv(MODEL, SHA, &dest),
+        download_argv(MODEL, SHA, &dest).expect("argv válido"),
         expected,
         "download_argv es la fuente del argv"
     );
@@ -127,7 +138,8 @@ fn download_sha_del_head_sale_de_models_info() {
     assert_eq!(calls[0].program, "uvx");
     assert_eq!(
         calls[0].args,
-        ["--from", HF_PIN, "hf", "models", "info", MODEL, "--format", "json",].map(str::to_string)
+        ["--from", HF_PIN, "hf", "models", "info", "--format", "json", "--", MODEL,]
+            .map(str::to_string)
     );
     assert_eq!(calls[0].cwd, state_dir());
 }
@@ -175,9 +187,25 @@ fn download_dry_run_suma_sizes() {
     assert_eq!(total, Some(3072));
     let calls = proc.calls();
     assert_eq!(calls.len(), 1);
-    let mut expected = download_argv(MODEL, SHA, &dest);
-    expected.extend(["--dry-run", "--format", "json"].map(str::to_string));
-    // El dry-run es la descarga + `--dry-run --format json` (parseable).
+    // El dry-run es la descarga + `--dry-run --format json` (parseable) antes
+    // del `--` que protege el id posicional.
+    let expected = [
+        "--from".to_string(),
+        HF_PIN.to_string(),
+        "hf".to_string(),
+        "download".to_string(),
+        "--revision".to_string(),
+        SHA.to_string(),
+        "--exclude".to_string(),
+        EXCLUDE_GLOBS.to_string(),
+        "--local-dir".to_string(),
+        dest.to_string_lossy().into_owned(),
+        "--dry-run".to_string(),
+        "--format".to_string(),
+        "json".to_string(),
+        "--".to_string(),
+        MODEL.to_string(),
+    ];
     assert_eq!(calls[0].args, expected);
 }
 
@@ -322,6 +350,34 @@ fn download_hijo_muerto_es_fallo_de_fase() {
     );
     let detail = tepochcalli::domain::error::take_phase_detail().expect("detalle del hijo");
     assert!(detail.tail.contains("network unreachable"), "{detail:?}");
+}
+
+/// La puerta del chokepoint rechaza id/revisión hostiles ANTES de spawnear,
+/// aunque V-11 no pase por `validate_model_flags`.
+#[test]
+fn download_rejects_a_hostile_id_or_revision_before_spawn() {
+    let models = tmp();
+    let proc = RecordingProc::scripted([]);
+    let cancel = CancelToken::new();
+    for (model_id, revision) in [("--local-dir=/tmp", SHA), (MODEL, "../x")] {
+        let spec = DownloadSpec {
+            uvx: Path::new("uvx"),
+            models_base: models.path(),
+            model_id,
+            revision,
+            token: None,
+        };
+        let err = run_download(&proc, &spec, &cancel).expect_err("id/revisión hostil");
+        assert!(
+            matches!(err, WizardError::ModelInvalid | WizardError::Internal),
+            "error tipado para ({model_id}, {revision}): {err:?}"
+        );
+    }
+    assert!(
+        proc.calls().is_empty(),
+        "nada se spawnea con un id/revisión hostil: {:?}",
+        proc.calls()
+    );
 }
 
 /// `run_cancellable` propaga el timeout sin inventar veredicto: el guion

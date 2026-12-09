@@ -46,9 +46,9 @@ fn resolve_and_download(
     };
     let models_base = models_base_dir(vault.as_path());
     // El pin explícito gana; sin él, el SHA del HEAD vía el CLI (S2).
-    // shortcut: los repos `gated` necesitan token: `hf download` hereda el
-    // `HF_TOKEN` del entorno del usuario, pero la resolución del pin aquí no
-    // pregunta (re-entrar con `--revision` si la API no responde).
+    // shortcut: los repos `gated` necesitan token, pero el runner hace
+    // `env_clear` y aquí no se pasa ninguno: la resolución del pin no pregunta
+    // (re-entrar con `--revision` si la API no responde).
     let revision = match preset_revision {
         Some(sha) => sha,
         None => match resolve_head_sha(proc, &model, None, Some(cancel)) {

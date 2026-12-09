@@ -410,9 +410,9 @@ pub(super) fn probe_free_id(
     probe_free_id_named(ui, http, device, &id, None)
 }
 
-/// Igual que [`probe_free_id`] con el id ya decidido por `--model` (el borde
-/// del CLI validó su forma): sin prompt. `--revision` explícita gana al SHA de
-/// la API; sin ella, la metadata debe traer un SHA-40 o no se escribe config.
+/// Igual que [`probe_free_id`] con el id ya decidido por `--model`: sin prompt.
+/// V-11 no valida en el borde; los builders revalidan id y revisión. `--revision`
+/// gana al SHA de la API; sin ella, la metadata debe traer un SHA-40 o no se escribe config.
 pub(super) fn probe_free_id_named(
     ui: &dyn Ui,
     http: &dyn HttpClient,

@@ -10,9 +10,10 @@
 //! `adapters::std_proc`); el total sale de `hf download … --dry-run` y sin
 //! red no hay `%` (nunca un porcentaje inventado, R-offline-1).
 //!
-//! Umbral 501-700 justificado (CODE_STYLE): un solo tema — descarga vía CLI,
-//! snapshots (`slug`/`dir`/`names`/prefijo/purga) y los parsers del stdout
-//! del hijo, con sus tests; separarlos partiría el contrato de la descarga.
+//! Umbral 701-1000 justificado con advertencia (CODE_STYLE): un solo tema —
+//! descarga vía CLI, snapshots (`slug`/`dir`/`names`/prefijo/purga) y los
+//! parsers del stdout del hijo, con sus tests; refactorizar lo antes posible
+//! separando los tests, porque partir el código partiría el contrato.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,7 @@ use crate::ports::CommandRunner;
 use super::flow_cli::{GATE_TIMEOUT, MODELS_DIR, PROBE_TIMEOUT};
 use super::installer::RUNTIME_DIR;
 use super::prereqs::find_tool_path_in;
+use super::text::is_plausible_hf_id;
 
 /// Base canónica de modelos del vault (`<vault>/.tepochcalli/models`, ADR-023
 /// §4.3 default): I2 descarga aquí, el gate y el rollback la comparten.
@@ -202,16 +204,26 @@ fn uvx_prefix() -> Vec<String> {
     vec!["--from".to_string(), HF_PIN.to_string(), "hf".to_string()]
 }
 
-/// Comando exacto de descarga (ADR-023 §4.4): `uvx --from
-/// "huggingface_hub==1.33.0" hf download <id> --revision <sha-40> --exclude
-/// <globs> --local-dir <MODEL_DIR>/<slug>@<sha>`.
-#[must_use]
-pub fn download_argv(model_id: &str, revision: &str, dest: &Path) -> Vec<String> {
+/// Puerta común de los tres builders: un id hostil (`--local-dir=/tmp`) o
+/// una revisión no-SHA-40 (`../x`) se rechazan ANTES de spawnear, aunque el
+/// llamador ya las hubiera validado (V-11 no pasa por `validate_model_flags`).
+fn check_model_and_revision(model_id: &str, revision: &str) -> Result<(), WizardError> {
+    if !is_plausible_hf_id(model_id) {
+        return Err(WizardError::ModelInvalid);
+    }
+    if !is_sha40_revision(revision) {
+        return Err(WizardError::Internal);
+    }
+    Ok(())
+}
+
+/// `--` delante del posicional: un id que empiece por `-` nunca se interpreta
+/// como flag (la puerta ya lo rechaza; el `--` es la segunda barrera).
+fn download_argv_parts(model_id: &str, revision: &str, dest: &Path, dry_run: bool) -> Vec<String> {
     let mut argv = uvx_prefix();
     argv.extend(
         [
             "download",
-            model_id,
             "--revision",
             revision,
             "--exclude",
@@ -221,26 +233,47 @@ pub fn download_argv(model_id: &str, revision: &str, dest: &Path) -> Vec<String>
         ]
         .map(str::to_string),
     );
+    if dry_run {
+        argv.extend(["--dry-run", "--format", "json"].map(str::to_string));
+    }
+    argv.extend(["--", model_id].map(str::to_string));
     argv
 }
 
-/// `hf models info <id> --format json`: el SHA del HEAD (no existen `hf repo
-/// info` ni `hf rev-parse` en v1.33.0; el `--format` global lo consume el
-/// grupo en cualquier posición, `_cli_utils._consume_format_flags_for_leaf`).
-#[must_use]
-pub fn models_info_argv(model_id: &str) -> Vec<String> {
+/// Comando exacto de descarga (ADR-023 §4.4): `uvx --from
+/// "huggingface_hub==1.33.0" hf download --revision <sha-40> --exclude
+/// <globs> --local-dir <MODEL_DIR>/<slug>@<sha> -- <id>`.
+pub fn download_argv(
+    model_id: &str,
+    revision: &str,
+    dest: &Path,
+) -> Result<Vec<String>, WizardError> {
+    check_model_and_revision(model_id, revision)?;
+    Ok(download_argv_parts(model_id, revision, dest, false))
+}
+
+/// `hf models info --format json -- <id>`: el SHA del HEAD (no existen `hf
+/// repo info` ni `hf rev-parse` en v1.33.0; el `--format` global lo consume
+/// el grupo en cualquier posición, `_cli_utils._consume_format_flags_for_leaf`).
+pub fn models_info_argv(model_id: &str) -> Result<Vec<String>, WizardError> {
+    if !is_plausible_hf_id(model_id) {
+        return Err(WizardError::ModelInvalid);
+    }
     let mut argv = uvx_prefix();
-    argv.extend(["models", "info", model_id, "--format", "json"].map(str::to_string));
-    argv
+    argv.extend(["models", "info", "--format", "json", "--", model_id].map(str::to_string));
+    Ok(argv)
 }
 
 /// El total de la barra sale del dry-run con salida JSON (misma descarga +
-/// `--dry-run --format json`); sin red el hijo falla y NO hay total.
-#[must_use]
-pub fn dry_run_argv(model_id: &str, revision: &str, dest: &Path) -> Vec<String> {
-    let mut argv = download_argv(model_id, revision, dest);
-    argv.extend(["--dry-run", "--format", "json"].map(str::to_string));
-    argv
+/// `--dry-run --format json` ANTES del `--`); sin red el hijo falla y NO hay
+/// total.
+pub fn dry_run_argv(
+    model_id: &str,
+    revision: &str,
+    dest: &Path,
+) -> Result<Vec<String>, WizardError> {
+    check_model_and_revision(model_id, revision)?;
+    Ok(download_argv_parts(model_id, revision, dest, true))
 }
 
 /// `uvx` del host resuelto en los dirs del `PATH` (nunca el pineado del
@@ -268,14 +301,26 @@ pub struct DownloadSpec<'a> {
     pub token: Option<&'a str>,
 }
 
-/// El token viaja SOLO en el env del hijo (patrón de `flow_cli`).
-fn child_env(token: Option<&str>) -> Vec<(&str, &str)> {
-    let mut env = Vec::with_capacity(1);
+/// El token viaja SOLO en el env del hijo (patrón de `flow_cli`). `HF_HOME`
+/// apunta a `models` (ADR-023 §4.4) para que el cache de HF no caiga en el
+/// home del usuario; el runner hace `env_clear`, así que nada más se hereda.
+fn child_env(models: Option<&Path>, token: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut env = Vec::with_capacity(2);
+    if let Some(models) = models {
+        env.push(("HF_HOME", models.to_string_lossy().into_owned()));
+    }
     if let Some(secret) = token {
         // shortcut: sin token no hay par que scrubear (T11g).
-        env.push(("HF_TOKEN", secret));
+        env.push(("HF_TOKEN", secret.to_string()));
     }
     env
+}
+
+/// Pares prestados para el puerto (el `Vec` dueño vive en el caller).
+fn env_refs<'a>(env: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
+    env.iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect()
 }
 
 /// SHA del HEAD vía `hf models info <id> --format json`. Un status distinto
@@ -288,9 +333,10 @@ pub fn resolve_head_sha(
     token: Option<&str>,
     cancel: Option<&CancelToken>,
 ) -> Result<String, WizardError> {
-    let argv = models_info_argv(model_id);
+    let argv = models_info_argv(model_id)?;
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let env = child_env(token);
+    let env = child_env(None, token);
+    let env: Vec<(&str, &str)> = env_refs(&env);
     let out = match cancel {
         Some(cancel) => proc.run_cancellable(
             UVX_PROGRAM,
@@ -353,9 +399,10 @@ pub fn dry_run_total_bytes(
     token: Option<&str>,
     cancel: Option<&CancelToken>,
 ) -> Result<Option<u64>, WizardError> {
-    let argv = dry_run_argv(model_id, revision, dest);
+    let argv = dry_run_argv(model_id, revision, dest)?;
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let env = child_env(token);
+    let env = child_env(dest.parent(), token);
+    let env: Vec<(&str, &str)> = env_refs(&env);
     let out = match cancel {
         Some(cancel) => proc.run_cancellable(
             UVX_PROGRAM,
@@ -419,9 +466,10 @@ fn run_download_in(
     let program = spec.uvx.to_str().ok_or(WizardError::Internal)?;
     let dest = snapshot_dir(spec.models_base, spec.model_id, spec.revision);
     let before = snapshot_names(spec.models_base);
-    let argv = download_argv(spec.model_id, spec.revision, &dest);
+    let argv = download_argv(spec.model_id, spec.revision, &dest)?;
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let env = child_env(spec.token);
+    let env = child_env(Some(spec.models_base), spec.token);
+    let env: Vec<(&str, &str)> = env_refs(&env);
     match proc.run_cancellable(program, &args, cwd, &env, GATE_TIMEOUT, cancel) {
         Ok(out) => {
             if out.status != 0 {
@@ -449,19 +497,20 @@ mod tests {
     fn download_argv_is_the_exact_adr_command() {
         let dest = Path::new("/m/BAAI__bge-m3@abc");
         assert_eq!(
-            download_argv("BAAI/bge-m3", "abc", dest),
+            download_argv("BAAI/bge-m3", SHA, dest).expect("argv válido"),
             [
                 "--from",
                 "huggingface_hub==1.33.0",
                 "hf",
                 "download",
-                "BAAI/bge-m3",
                 "--revision",
-                "abc",
+                SHA,
                 "--exclude",
                 "onnx/*,openvino/*,openvino_model.*,*.h5,*.onnx,*.msgpack",
                 "--local-dir",
                 "/m/BAAI__bge-m3@abc",
+                "--",
+                "BAAI/bge-m3",
             ]
             .map(str::to_string)
         );
@@ -470,16 +519,17 @@ mod tests {
     #[test]
     fn models_info_pregunta_el_sha_del_head_en_json() {
         assert_eq!(
-            models_info_argv("BAAI/bge-m3"),
+            models_info_argv("BAAI/bge-m3").expect("argv válido"),
             [
                 "--from",
                 "huggingface_hub==1.33.0",
                 "hf",
                 "models",
                 "info",
-                "BAAI/bge-m3",
                 "--format",
                 "json",
+                "--",
+                "BAAI/bge-m3",
             ]
             .map(str::to_string)
         );
@@ -488,9 +538,39 @@ mod tests {
     #[test]
     fn dry_run_es_la_descarga_mas_dry_run_y_json() {
         let dest = Path::new("/m/s@s");
-        let mut expected = download_argv("m", "s", dest);
-        expected.extend(["--dry-run", "--format", "json"].map(str::to_string));
-        assert_eq!(dry_run_argv("m", "s", dest), expected);
+        assert_eq!(
+            dry_run_argv("m", SHA, dest).expect("argv válido"),
+            [
+                "--from",
+                "huggingface_hub==1.33.0",
+                "hf",
+                "download",
+                "--revision",
+                SHA,
+                "--exclude",
+                "onnx/*,openvino/*,openvino_model.*,*.h5,*.onnx,*.msgpack",
+                "--local-dir",
+                "/m/s@s",
+                "--dry-run",
+                "--format",
+                "json",
+                "--",
+                "m",
+            ]
+            .map(str::to_string)
+        );
+    }
+
+    /// La puerta del chokepoint rechaza id/revisión hostiles antes de spawnear.
+    #[test]
+    fn builders_reject_a_hostile_id_or_revision() {
+        let dest = Path::new("/m/s@s");
+        assert_eq!(
+            download_argv("--local-dir=/tmp", SHA, dest),
+            Err(WizardError::ModelInvalid)
+        );
+        assert_eq!(download_argv("m", "../x", dest), Err(WizardError::Internal));
+        assert_eq!(models_info_argv("m\n"), Err(WizardError::ModelInvalid));
     }
 
     /// `BAAI/bge-m3` → UN nivel de directorio, no una ruta anidada (misma
