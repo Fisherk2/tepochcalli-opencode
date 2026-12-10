@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parciales.
 - **Pin aislado `test_mcp_server.py:329`**: `rag_status.config` gana `model_dir` (relativa corta)
   y el assert del contrato la exige en orden.
+- **Skill `latex-document-skill`** (`197d534`): 40ª skill del payload — LaTeX a PDF (curriculum,
+  papers, tesis, posters, formularios, mail-merge, diff, gráficas) con 116 ficheros (8,2 MB); los
+  81 previews de `examples/` se retiran en `8f298a9` porque no son runtime y dejaban la rueda por
+  encima de su techo de 20 MiB.
 
 <!-- markdownlint-disable-next-line MD024 -->
 ### Changed
@@ -67,6 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`remove` exige vault** (`39c39ce`): sin vault válido no borra entradas gestionadas.
 - **`api_key` en el backup** (`01ced38`): el `.tepochcalli-backup-<UTC>/` se ignora antes de copiar
   y no acaba versionado ni en el staging.
+- **`publish.yml` sin staging del payload** (hueco preexistente): en un checkout limpio
+  `wheel-data/` está gitignored y maturin 1.15 aborta con «No such data directory»; el job
+  instala `just` 1.59.0 pineado y corre `just rust-wheel-verify` (staging desde `git ls-files`,
+  techo, contenido y `--version`) antes de publicar. Rueda beta.11 medida: 13,3 MiB.
 - **URL con credenciales** (`5eafec7`): el `userinfo` de las URLs que anuncia `install` se redacta.
 - **Fallback del log** (`f8fb96c`): la pantalla redacta secretos aunque no haya subscriber.
 - **argv de HF** (`efb7e08`): valida id y revisión y aísla el argv del hijo con `--`.

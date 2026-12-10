@@ -473,10 +473,10 @@ rust-wheel-verify: rust-wheel
         *"tepochcalli-${core}"*) ;;
         *) echo "FALLO: el nombre de la rueda no lleva la versión ${core}" >&2; exit 1 ;;
     esac
-    # Techo de 20 MiB: el wizard solo (~2,4 MiB) + el payload rastreado (~2,9 MB
-    # de tar) dan ~5-6 MiB. Un salto por encima del techo significa que el
-    # staging se fue sin exclusiones y arrastra venv/models/cachés (~4,4 GB en
-    # disco). NUNCA publicar con esa rueda.
+    # Techo de 20 MiB: beta.10 midió 6,6 MB y beta.11 (con la skill LaTeX) mide
+    # 13,3 MiB de rueda. Un salto por encima del techo significa que el staging
+    # se fue sin exclusiones y arrastra venv/models/cachés (~4,4 GB en disco).
+    # NUNCA publicar con esa rueda.
     max_wheel_bytes=20971520
     wheel_bytes="$(stat -c %s "${wheel}")"
     if [ "${wheel_bytes}" -gt "${max_wheel_bytes}" ]; then
@@ -821,16 +821,15 @@ quality: lint fmt-check typecheck python-test-unit
 # suite completa, sin invocarla de golpe.
 ci: python-sync quality test-mcp-tools test-mcp-wire test-engine test-converter test-acceptance bench-smoke rust-ci
 
-# Poda best-effort de logs del state dir del wizard (POSIX). Conserva los 100
+# Poda best-effort de logs del state dir del wizard (GNU/Linux, bash 4+). Conserva los 100
 # ficheros `.log` regulares de primer nivel más recientes por mtime y borra el
 # resto con `rm -f`. La resolución replica `state_dir_from`: XDG_STATE_HOME no
 # vacío → `<xdg>/tepochcalli`; si no, HOME → `$HOME/.local/state/tepochcalli`;
 # si no, `${TMPDIR:-/tmp}/tepochcalli-$$`. En Windows el equivalente es
 # `%LOCALAPPDATA%\tepochcalli` (esta receta POSIX no aplica). Sin directorio,
 # no-op; si no se puede listar, aviso en stderr y exit 0 igualmente: la poda
-# nunca rompe una receta de test. El log abierto es el más nuevo, así que nunca
-# se poda una corrida viva.
-# Poda los `.log` del state dir, conservando los 100 más recientes por mtime.
+# nunca rompe una receta de test. El log abierto es el más nuevo por mtime, así
+# que la poda no lo alcanza (heurística: no hay garantía si el reloj salta).
 logs-prune:
     #!/usr/bin/env bash
     set -uo pipefail
