@@ -52,22 +52,29 @@ jobs:
           grep -q "^## \[${version}\]" CHANGELOG.md \
             || { echo "::error::CHANGELOG.md sin sección '## [${version}]'"; exit 1; }
 
-      - name: Construye la rueda (maturin 1.15.0 fijado)
+      # Mismo binario, versión y checksum que `ci.yml:149`: el paso replica la
+      # instalación determinista del desarrollo local.
+      - name: Instala just (binario musl precompilado, 1.59.0)
         run: |
           set -euo pipefail
-          cd crates/tepochcalli
-          uvx --from 'maturin[patchelf]==1.15.0' maturin build --release --out dist
+          just_ver="1.59.0"
+          archive="${RUNNER_TEMP}/just-${just_ver}.tar.gz"
+          curl --proto '=https' --tlsv1.2 -sSfL --retry 3 -o "${archive}" \
+            "https://github.com/casey/just/releases/download/${just_ver}/just-${just_ver}-x86_64-unknown-linux-musl.tar.gz"
+          printf '%s  %s\n' \
+            "409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e" \
+            "${archive}" | sha256sum --check -
+          mkdir -p "${HOME}/.local/bin"
+          tar -xzf "${archive}" -C "${HOME}/.local/bin" just
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          "${HOME}/.local/bin/just" --version
 
-      - name: Ejecuta la rueda antes de subirla
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Versión de `Cargo.toml`, nunca un literal: one-version rule.
-          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/tepochcalli/Cargo.toml | head -1)"
-          out="$(uvx --from crates/tepochcalli/dist/*.whl tepochcalli --version)"
-          test "${out}" = "tepochcalli ${version}" \
-            || { echo "FALLO: '${out}' != 'tepochcalli ${version}'" >&2; exit 1; }
-          echo "OK: ${out}"
+      # `wheel-data/` está gitignored: sin este staging, maturin 1.15 muere con
+      # «No such data directory» y la rueda saldría sin payload. La receta
+      # stagea desde `git ls-files`, construye, comprueba techo/contenido y
+      # ejecuta `uvx --from <rueda> tepochcalli --version`.
+      - name: Construye y verifica la rueda (just rust-wheel-verify)
+        run: just rust-wheel-verify
 
       - name: Publica la rueda en PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
