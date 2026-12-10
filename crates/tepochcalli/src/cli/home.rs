@@ -93,6 +93,10 @@ pub(crate) fn run_home_cmd(
     };
 
     let http = UreqHttpClient::new();
+    // Código de un fallo ya compensado en esta sesión de menú: la operación
+    // fallida vuelve al menú (guía V‑18) y el código se entrega al elegir
+    // Exit, para no perder el contrato de salida del subcomando (D‑B).
+    let mut pending_exit: Option<u8> = None;
     'menu: loop {
         let view = home_view(path);
         let action = match ui.menu(&view.menu_view()) {
@@ -123,7 +127,7 @@ pub(crate) fn run_home_cmd(
             }
         };
         let Some((target, args)) = route(action, &forward) else {
-            break 0;
+            break pending_exit.unwrap_or(0);
         };
 
         let outcome = if non_interactive {
@@ -229,15 +233,19 @@ pub(crate) fn run_home_cmd(
                         // pintar V-17 con «completed successfully» sería mentir.
                         let succeeded = result == Some(0);
                         if !succeeded {
-                            // V-18 compensó (41): vuelve al menú principal
-                            // según el estado ya materializado en el vault.
-                            if result == Some(WizardError::UserAborted.exit_code()) {
-                                prompt_guard = Some(SigintGuard::new(&prompt));
-                                continue 'menu;
-                            }
-                            write_farewell(action, stdout);
-                            break 'menu result.unwrap_or(WizardError::Internal.exit_code());
+                            // V‑18 compensó (o la operación falló sin tocar
+                            // nada): vuelve al menú principal según el estado
+                            // ya materializado en el vault, y el código queda
+                            // pendiente para al salir por Exit (D‑B).
+                            pending_exit = next_pending(
+                                pending_exit,
+                                result.unwrap_or_else(|| WizardError::Internal.exit_code()),
+                            );
+                            prompt_guard = Some(SigintGuard::new(&prompt));
+                            continue 'menu;
                         }
+                        // Éxito: lo pendiente se salda (salir ya es 0).
+                        pending_exit = next_pending(pending_exit, 0);
                         let screen = summary_screen(action, &view, succeeded);
                         ui.panel(&screen.title, &screen.render());
                         match ui.select("What do you want to do?", &["Exit", "Go to menu"], 0) {
@@ -247,7 +255,7 @@ pub(crate) fn run_home_cmd(
                             }
                             Ok(_) | Err(_) => {
                                 write_farewell(action, stdout);
-                                break 'menu 0;
+                                break 'menu pending_exit.unwrap_or(0);
                             }
                         }
                     }
@@ -261,6 +269,13 @@ pub(crate) fn run_home_cmd(
         }
         break outcome;
     }
+}
+
+/// Próximo código pendiente tras una operación del menú: un fallo lo fija
+/// (sobrevive al retorno al menú hasta salir por Exit) y un éxito lo salda.
+/// Pura para pinar la decisión sin conducir el menú entero.
+fn next_pending(_pending: Option<u8>, result: u8) -> Option<u8> {
+    (result != 0).then_some(result)
 }
 
 /// Dispatch de la orden ya confirmada. Los guardes de fase son propios de
@@ -446,5 +461,20 @@ mod tests {
         let mut out = Vec::new();
         write_farewell(MenuAction::Exit, &mut out);
         assert!(out.is_empty(), "Exit must write nothing, got: {out:?}");
+    }
+
+    /// D‑B: tras compensar, el menú vuelve pero el código espera a Exit;
+    /// un éxito posterior lo salda y salir vuelve a ser 0.
+    #[test]
+    fn un_fallo_compensado_espera_en_pending_hasta_salir() {
+        let after_failure = next_pending(None, WizardError::PhaseFailed.exit_code());
+        assert_eq!(after_failure, Some(42));
+        assert_eq!(after_failure.unwrap_or(0), 42, "Exit entrega el pendiente");
+        assert_eq!(
+            next_pending(after_failure, 0),
+            None,
+            "el éxito posterior salda la deuda"
+        );
+        assert_eq!(next_pending(None, 0), None);
     }
 }

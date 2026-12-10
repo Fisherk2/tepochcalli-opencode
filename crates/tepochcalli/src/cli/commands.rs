@@ -194,6 +194,7 @@ pub(crate) fn run_config_embedder(
         http: &http,
         cancel: cancel.clone(),
         uvx,
+        non_interactive,
     };
     let opts = ChangeOptions { confirm };
     match run_embedder_change(&deps, path, &opts) {
@@ -209,6 +210,13 @@ pub(crate) fn run_config_embedder(
                     "reused"
                 },
             );
+            if report.unverified {
+                let _ = writeln!(
+                    stdout,
+                    "warning: modelo sin verificar — V-20 gate omitted; \
+                     the embedder was applied without testing it."
+                );
+            }
             0
         }
         Ok(ChangeOutcome::Deleted(report)) => {

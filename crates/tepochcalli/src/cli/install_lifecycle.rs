@@ -14,6 +14,7 @@ use tepochcalli::application::{
     RollbackReport,
 };
 use tepochcalli::domain::{CancelToken, VaultPath, WizardError};
+use tepochcalli::ports::{set_active_progress, ProgressSpec, Ui};
 
 use super::install::PreparedInstall;
 use super::install_phases::run_phases;
@@ -56,7 +57,7 @@ pub(crate) fn capture_and_ensure(
             // deja el manejador por omisión para una salida forzada.
             drop(prompt_guard.take());
             allow_forced_exit(stderr);
-            if !compensate_and_announce(stderr, Path::new(raw), &snapshot, false) {
+            if !compensate_and_announce(ui, stderr, Path::new(raw), &snapshot, false) {
                 return Err(WizardError::PhaseFailed.exit_code());
             }
             Err(code)
@@ -142,6 +143,7 @@ pub(crate) fn run_phases_and_rollback(
         // fase ya había fallado con otro código.
         let cancelled = cancel.is_cancelled() && code == WizardError::UserAborted.exit_code();
         if !compensate_and_announce(
+            prepared.ui.as_ref(),
             stderr,
             prepared.vault.as_path(),
             &prepared.snapshot,
@@ -156,16 +158,37 @@ pub(crate) fn run_phases_and_rollback(
 }
 
 /// Compensación V-18 compartida por `run_phases_and_rollback` y
-/// `capture_and_ensure`: aviso → rollback medido → reporte. Devuelve `false`
-/// si quedan restos; el llamador decide el 42.
+/// `capture_and_ensure`: aviso → pantalla V‑18 PREDICHA bajo la barra (entra
+/// ANTES de compensar, con cronómetro vivo y avance por bloque) → rollback
+/// medido → reporte MEDIDO. Devuelve `false` si quedan restos; el llamador
+/// decide el 42. La barra de rollback es la ÚNICA durante la compensación:
+/// sin ella, un borrado largo parecía un cuelgue con la barra congelada.
 fn compensate_and_announce(
+    ui: &dyn Ui,
     stderr: &mut dyn std::io::Write,
     vault: &Path,
     snapshot: &InstallSnapshot,
     cancelled: bool,
 ) -> bool {
     cancel_notice(stderr);
-    let report = rollback_install(vault, snapshot);
+    let plan = snapshot.restore_plan(vault);
+    let screen = tepochcalli::adapters::ui_wizard::rollback_screen(&home_view(vault), &plan);
+    let spec = ProgressSpec {
+        title: "Rollback (V-18)".to_string(),
+        steps: plan.len().max(1),
+        eta: None,
+        stage: None,
+        header: Some(screen.render()),
+    };
+    let cancel = CancelToken::new();
+    let mut report: Option<RollbackReport> = None;
+    ui.run_stages(&spec, &cancel, &mut |progress| {
+        set_active_progress(Some(progress));
+        progress.set_stage(Some("Rollback"));
+        report = Some(rollback_install(vault, snapshot));
+        set_active_progress(None);
+    });
+    let report = report.unwrap_or_default();
     announce_rollback(stderr, vault, cancelled, &report)
 }
 

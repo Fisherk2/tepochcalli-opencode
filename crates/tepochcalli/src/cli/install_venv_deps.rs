@@ -28,7 +28,17 @@ pub(crate) fn run_i4(
     aware_http: &CancelAwareHttp,
     aware: &CancelAwareProc,
 ) -> Result<(), u8> {
-    if let Err(err) = v19_gate(ui, flags.non_interactive, "install", "I4") {
+    // La lista de V‑19 sale del `uv.lock` ya publicado por I1, filtrada por
+    // el device que I3 dejó persistido (el mismo extra del sync de I5).
+    let device = read_completed_report(path.as_path()).and_then(|report| report.device);
+    if let Err(err) = v19_gate(
+        ui,
+        flags.non_interactive,
+        "install",
+        "I4",
+        path.as_path(),
+        device.as_deref(),
+    ) {
         return Err(stage_failed(ui, path, Stage::I4, flags, err));
     }
     let skip_i4 = flags.resume && resume_skip(stderr, path, Stage::I4, " (venv cached)");
@@ -145,28 +155,45 @@ fn gate_and_verify(
             non_interactive: flags.non_interactive,
         };
         let model = base.model.clone().unwrap_or_default();
-        match run_install_gate(
-            &gate_deps,
+        // V‑20: el gate es OPT-IN (default Saltar). Saltar no es fallo: sigue
+        // el reporte `base` sin evidencia (dims `None` → phase7 `dims: null`,
+        // verify corre igual). Esc ⇒ `UserAborted` tipado ⇒ rollback V‑18
+        // del lifecycle, nunca skip.
+        match tepochcalli::application::v20_gate(
+            ui,
+            flags.non_interactive,
+            "I5",
             path.as_path(),
             &model,
-            base.revision.as_deref(),
-            base.device.as_deref().unwrap_or("cpu"),
-            None,
         ) {
-            Ok(gated) => {
-                if let Err(err) = apply_trust_consent(path.as_path()) {
+            Ok(true) => match run_install_gate(
+                &gate_deps,
+                path.as_path(),
+                &model,
+                base.revision.as_deref(),
+                base.device.as_deref().unwrap_or("cpu"),
+                None,
+            ) {
+                Ok(gated) => {
+                    if let Err(err) = apply_trust_consent(path.as_path()) {
+                        return Err(stage_failed(ui, path, Stage::I5, flags, err));
+                    }
+                    emit_log(&format!(
+                        "embedder: {} {} · gate ok",
+                        gated.provider,
+                        gated.model.as_deref().unwrap_or("(none)")
+                    ));
+                    gated
+                }
+                Err(err) => {
                     return Err(stage_failed(ui, path, Stage::I5, flags, err));
                 }
-                emit_log(&format!(
-                    "embedder: {} {} · gate ok",
-                    gated.provider,
-                    gated.model.as_deref().unwrap_or("(none)")
-                ));
-                gated
+            },
+            Ok(false) => {
+                emit_log("embedder: gate omitted (V-20 skipped by user); modelo sin verificar");
+                base
             }
-            Err(err) => {
-                return Err(stage_failed(ui, path, Stage::I5, flags, err));
-            }
+            Err(err) => return Err(stage_failed(ui, path, Stage::I5, flags, err)),
         }
     } else {
         if base.provider == "none" {

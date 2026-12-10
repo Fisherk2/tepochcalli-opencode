@@ -143,17 +143,94 @@ pub(super) fn uv_binary_path(vault: &Path) -> PathBuf {
     runtime_dir(vault).join(UV_BIN_DIR).join(uv_binary_name())
 }
 
-/// V-19 (I4 y U4): la puerta de dependencias es un solo texto y un solo
+/// Escanea los paquetes del `uv.lock` SIN parser TOML nuevo (spec: scan de
+/// `[[package]]`): por bloque, el primer `name =` y el primer `version =`.
+/// El paquete raíz del proyecto (`tepochcalli-flow`, editable) no es una
+/// descarga: se excluye. Pura para pinar con fixtures.
+fn parse_lock_packages(text: &str) -> Vec<(String, String)> {
+    fn field(segment: &str, key: &str) -> Option<String> {
+        let prefix = format!("{key} = \"");
+        segment
+            .lines()
+            .find_map(|line| line.strip_prefix(&prefix)?.strip_suffix('"'))
+            .map(str::to_string)
+    }
+    text.split("[[package]]")
+        .skip(1)
+        .filter_map(
+            |segment| match (field(segment, "name"), field(segment, "version")) {
+                (Some(name), Some(version)) if name != "tepochcalli-flow" => Some((name, version)),
+                _ => None,
+            },
+        )
+        .collect()
+}
+
+/// Filtra el lock universal (163 entradas con ambas variantes de torch) a la
+/// del extra elegido, reusando el mapeo `sync_extra` del sync real.
+/// shortcut: el lock es universal/multiplataforma; la lista APROXIMA las
+/// descargas de la variante elegida (sin resolver markers por plataforma ni
+/// por SO). cpu excluye la entrada torch `+cu130` y el subárbol CUDA
+/// (`nvidia-*`, `triton`, `cuda-*`); cu130 excluye la entrada torch `+cpu`.
+fn filter_lock_packages(packages: &[(String, String)], extra: &str) -> Vec<(String, String)> {
+    fn is_cu_only(name: &str) -> bool {
+        name.starts_with("nvidia-") || name == "triton" || name.starts_with("cuda-")
+    }
+    packages
+        .iter()
+        .filter(|(name, version)| {
+            if extra == "cu130" {
+                !version.ends_with("+cpu")
+            } else {
+                !version.ends_with("+cu130") && !is_cu_only(name)
+            }
+        })
+        .cloned()
+        .collect()
+}
+
+/// Paquetes a listar en V‑19 para este vault+device: lee el `uv.lock` ya
+/// publicado en el runtime y lo filtra por el extra del sync. `None` =
+/// lock ilegible o vacío ⇒ el panel cae al texto genérico histórico
+/// (nunca nombres inventados).
+fn locked_packages(vault: &Path, device: Option<&str>) -> Option<Vec<(String, String)>> {
+    let text = std::fs::read_to_string(runtime_dir(vault).join("uv.lock")).ok()?;
+    let packages = filter_lock_packages(&parse_lock_packages(&text), sync_extra(device));
+    (!packages.is_empty()).then_some(packages)
+}
+
+/// V‑19 (I4 y U4): la puerta de dependencias es un solo texto y un solo
 /// contrato. `Ok(true)` = aceptada; `Ok(false)` = rechazada (el caller decide
 /// su diagnóstico); `Err` = el prompt falló (Esc/IO). Un panel, una pregunta:
-/// I4 y U4 ya no pueden divergir.
-pub fn confirm_dependencies(ui: &dyn Ui) -> Result<bool, WizardError> {
-    ui.panel(
-        "Dependencies",
-        "Locked project dependencies will be installed with `uv sync --frozen` \
-         into `.tepochcalli/venv/`.\n\
-         Nothing is installed on your host.",
-    );
+/// I4 y U4 ya no pueden divergir. Con lista: TODAS las dependencias del lock
+/// (filtradas por variante) ANTES del consentimiento; sin lock legible, el
+/// texto genérico de siempre.
+pub fn confirm_dependencies(
+    ui: &dyn Ui,
+    packages: Option<&[(String, String)]>,
+    extra: &str,
+) -> Result<bool, WizardError> {
+    let sync = format!("`uv sync --frozen --no-dev --extra {extra}`");
+    let body = match packages {
+        Some(packages) => {
+            let mut body = format!("Dependencias que serán descargadas: ({})\n", packages.len());
+            for (name, version) in packages {
+                body.push_str(&format!(" - {name} {version}\n"));
+            }
+            body.push_str(&format!(
+                "\nLocked project dependencies will be installed with {sync} \
+                 into `.tepochcalli/venv/`.\n\
+                 Nothing is installed on your host."
+            ));
+            body
+        }
+        None => format!(
+            "Locked project dependencies will be installed with {sync} \
+             into `.tepochcalli/venv/`.\n\
+             Nothing is installed on your host."
+        ),
+    };
+    ui.panel("Dependencies", &body);
     Ok(ui.select(
         "Do you accept installing these dependencies?",
         &["Yes", "No"],
@@ -161,22 +238,32 @@ pub fn confirm_dependencies(ui: &dyn Ui) -> Result<bool, WizardError> {
     )? == 0)
 }
 
-/// V-19 completa (I4 + U4): pregunta compartida, aceptación implícita sin TTY
+/// V‑19 completa (I4 + U4): pregunta compartida, aceptación implícita sin TTY
 /// y rechazo tipado. `command` nombra el flujo («install»/«update») y `stage`
 /// el hito («I4»/«U4») del log. Aviso y rechazo salen por `ui.panel` en ambos
 /// caminos (en I4 el aviso era stderr): un solo canal y una sola decisión.
+/// La lista sale del `uv.lock` del vault, filtrada por el `device` persistido
+/// (el mismo que usará el sync); sin TTY se anuncia solo el conteo.
 pub fn v19_gate(
     ui: &dyn Ui,
     non_interactive: bool,
     command: &str,
     stage: &str,
+    vault: &Path,
+    device: Option<&str>,
 ) -> Result<(), WizardError> {
+    let extra = sync_extra(device);
+    let packages = locked_packages(vault, device);
     if non_interactive {
+        let count = packages
+            .as_ref()
+            .map(|packages| format!(" ({} locked packages)", packages.len()))
+            .unwrap_or_default();
         ui.panel(
             "Dependencies",
             &format!(
                 "warning: {command}: dependency gate (V-19) accepted implicitly \
-                 (--non-interactive)"
+                 (--non-interactive){count}"
             ),
         );
         super::failure::log_milestone(&format!(
@@ -184,7 +271,7 @@ pub fn v19_gate(
         ));
         return Ok(());
     }
-    if confirm_dependencies(ui)? {
+    if confirm_dependencies(ui, packages.as_deref(), extra)? {
         super::failure::log_milestone(&format!("{stage} V-19 accepted"));
         Ok(())
     } else {
@@ -194,6 +281,48 @@ pub fn v19_gate(
         );
         Err(WizardError::UserAborted)
     }
+}
+
+/// V‑20: puerta OPT-IN del gate `embed-check` (Install I5 y Change C2-post).
+/// Default = `Saltar` (índice 0): omitir el gate NO es un fallo — el caller
+/// sigue con el reporte sin evidencia (dims `None`). `Ok(true)` = el usuario
+/// pidió ejecutar las pruebas. Sin TTY: omitido siempre, con el hito exacto
+/// `gate omitted: non-interactive` en el log. Esc ⇒ `Err(UserAborted)`: el
+/// lifecycle de la operación lo convierte en rollback (nunca en skip).
+/// La duración anunciada sale del presupuesto real del gate
+/// (`gate_timeout()`, 1800 s por defecto = 30 min), nunca de un literal.
+pub fn v20_gate(
+    ui: &dyn Ui,
+    non_interactive: bool,
+    stage: &str,
+    vault: &Path,
+    model: &str,
+) -> Result<bool, WizardError> {
+    if non_interactive {
+        super::failure::log_milestone("gate omitted: non-interactive");
+        return Ok(false);
+    }
+    let minutes = super::flow_cli::gate_timeout().as_secs().div_ceil(60);
+    ui.panel(
+        "🧪 Test Model Embedder 🧪",
+        &format!(
+            "📂 {} -> El modelo {model} sera revisado para ver si es funcional en el RAG, \
+             ¿deseas ejecutar dichas pruebas?:\n\n\
+             ⚠️ La duracion de las pruebas pueden alcanzar una duracion de hasta {minutes} \
+             minutos dependiendo del modelo instalado.",
+            vault.display()
+        ),
+    );
+    let run = ui.select(
+        "¿deseas ejecutar dichas pruebas?",
+        &["Saltar", "Probar Modelo Embebido"],
+        0,
+    )? == 1;
+    super::failure::log_milestone(&format!(
+        "{stage} V-20 gate {}",
+        if run { "accepted" } else { "skipped by user" }
+    ));
+    Ok(run)
 }
 
 /// Empty `dir`, creating it (an interrupted I4 may leave a stale stage).
@@ -467,7 +596,10 @@ pub fn compensate_phase5(vault: &Path) -> Result<(), WizardError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{confirm_dependencies, sync_args, sync_env, sync_extra};
+    use super::{
+        confirm_dependencies, filter_lock_packages, parse_lock_packages, sync_args, sync_env,
+        sync_extra, v20_gate,
+    };
     use crate::domain::{MenuAction, WizardError};
     use crate::ports::{MenuView, Ui};
     use std::cell::RefCell;
@@ -477,6 +609,7 @@ mod tests {
         panel: RefCell<Option<(String, String)>>,
         select: RefCell<Option<(String, Vec<String>, usize)>>,
         answer: usize,
+        fail: bool,
     }
 
     impl Default for Capture {
@@ -485,6 +618,7 @@ mod tests {
                 panel: RefCell::new(None),
                 select: RefCell::new(None),
                 answer: 0,
+                fail: false,
             }
         }
     }
@@ -501,6 +635,9 @@ mod tests {
                 options.iter().map(|o| (*o).to_string()).collect(),
                 default_index,
             ));
+            if self.fail {
+                return Err(WizardError::UserAborted);
+            }
             Ok(self.answer)
         }
 
@@ -553,10 +690,13 @@ mod tests {
     #[test]
     fn v19_panel_and_prompt_are_one_shared_text() {
         let accept = Capture::default();
-        assert_eq!(confirm_dependencies(&accept), Ok(true));
+        assert_eq!(confirm_dependencies(&accept, None, "cpu"), Ok(true));
         let (title, body) = accept.panel.borrow().clone().expect("panel V-19");
         assert_eq!(title, "Dependencies");
-        assert!(body.contains("`uv sync --frozen`"), "got:\n{body}");
+        assert!(
+            body.contains("`uv sync --frozen --no-dev --extra cpu`"),
+            "got:\n{body}"
+        );
         assert!(body.contains("`.tepochcalli/venv/`"), "got:\n{body}");
         assert!(
             body.contains("Nothing is installed on your host."),
@@ -571,6 +711,130 @@ mod tests {
             answer: 1,
             ..Capture::default()
         };
-        assert_eq!(confirm_dependencies(&reject), Ok(false), "«No» = rechazo");
+        assert_eq!(
+            confirm_dependencies(&reject, None, "cpu"),
+            Ok(false),
+            "«No» = rechazo"
+        );
+    }
+
+    /// Lock universal (cantidad real 163 con ambas variantes de torch, ADR-026):
+    /// el scan salta el raíz editable y el filtro deja UNA variante de torch.
+    #[test]
+    fn parse_y_filtro_del_lock_dejan_solo_la_variante_elegida() {
+        let lock = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0b11\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cpu\"\nsource = { registry = \"https://download.pytorch.org/whl/cpu\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cu130\"\nsource = { registry = \"https://download.pytorch.org/whl/cu130\" }\n\n[[package]]\nname = \"nvidia-cublas\"\nversion = \"13.1.0.3\"\n\n[[package]]\nname = \"triton\"\nversion = \"3.6.0\"\n\n[[package]]\nname = \"cuda-toolkit\"\nversion = \"13.0.2\"\n\n[[package]]\nname = \"tqdm\"\nversion = \"4.67.1\"\ndependencies = [\n    { name = \"colorama\", marker = \"sys_platform == 'win32'\" },\n]\n";
+        let parsed = parse_lock_packages(lock);
+        assert_eq!(parsed.len(), 6, "sin raíz editable: {parsed:?}");
+        assert!(
+            !parsed.iter().any(|(name, _)| name == "tepochcalli-flow"),
+            "{parsed:?}"
+        );
+
+        let cpu = filter_lock_packages(&parsed, "cpu");
+        assert!(
+            cpu.contains(&("torch".into(), "2.14.1+cpu".into())),
+            "{cpu:?}"
+        );
+        assert!(
+            !cpu.iter().any(|(_, version)| version.ends_with("+cu130")),
+            "cpu jamás lista la variante CUDA: {cpu:?}"
+        );
+        assert!(
+            !cpu.iter().any(|(name, _)| name.starts_with("nvidia-")
+                || name == "triton"
+                || name.starts_with("cuda-")),
+            "cpu jamás lista el subárbol CUDA: {cpu:?}"
+        );
+
+        let cu = filter_lock_packages(&parsed, "cu130");
+        assert!(
+            cu.contains(&("torch".into(), "2.14.1+cu130".into())),
+            "{cu:?}"
+        );
+        assert!(
+            !cu.iter().any(|(_, version)| version.ends_with("+cpu")),
+            "cu130 jamás lista la variante CPU: {cu:?}"
+        );
+        assert!(
+            cu.iter().any(|(name, _)| name == "nvidia-cublas"),
+            "cu130 sí lista su subárbol: {cu:?}"
+        );
+    }
+
+    /// V‑19 con lista: el panel enumera TODAS las dependencias (ya filtradas
+    /// por el caller) ANTES de la pregunta de consentimiento.
+    #[test]
+    fn v19_con_lista_enumera_dependencias_antes_del_si() {
+        let packages = vec![
+            ("torch".to_string(), "2.14.1+cpu".to_string()),
+            ("tqdm".to_string(), "4.67.1".to_string()),
+        ];
+        let accept = Capture::default();
+        assert_eq!(
+            confirm_dependencies(&accept, Some(&packages), "cpu"),
+            Ok(true)
+        );
+        let (_, body) = accept.panel.borrow().clone().expect("panel V-19");
+        assert!(
+            body.contains("Dependencias que serán descargadas: (2)"),
+            "{body}"
+        );
+        assert!(body.contains(" - torch 2.14.1+cpu\n"), "{body}");
+        assert!(body.contains(" - tqdm 4.67.1\n"), "{body}");
+        assert!(
+            body.contains("Nothing is installed on your host."),
+            "{body}"
+        );
+    }
+
+    /// V‑20: default Saltar (índice 0), Probar en 1, Esc aborta tipado y sin
+    /// TTY se omite SIN preguntar (ninguna respuesta scripteada consumida).
+    #[test]
+    fn v20_por_defecto_salta_y_sin_tty_omite_sin_preguntar() {
+        let vault = std::path::Path::new("/vault");
+
+        let skip = Capture::default();
+        assert_eq!(
+            v20_gate(&skip, false, "I5", vault, "BAAI/bge-m3"),
+            Ok(false),
+            "fila 0 = Saltar"
+        );
+        let (title, body) = skip.panel.borrow().clone().expect("panel V-20");
+        assert_eq!(title, "🧪 Test Model Embedder 🧪");
+        assert!(
+            body.contains("El modelo BAAI/bge-m3 sera revisado"),
+            "got:\n{body}"
+        );
+        assert!(body.contains("hasta 30 minutos"), "got:\n{body}");
+        let (prompt, options, default) = skip.select.borrow().clone().expect("prompt V-20");
+        assert_eq!(
+            options,
+            vec!["Saltar".to_string(), "Probar Modelo Embebido".to_string()]
+        );
+        assert_eq!(default, 0, "«Saltar» preseleccionado (opt-in)");
+        assert!(prompt.contains("deseas ejecutar"), "got:\n{prompt}");
+
+        let run = Capture {
+            answer: 1,
+            ..Capture::default()
+        };
+        assert_eq!(v20_gate(&run, false, "I5", vault, "m"), Ok(true));
+
+        let esc = Capture {
+            fail: true,
+            ..Capture::default()
+        };
+        assert_eq!(
+            v20_gate(&esc, false, "I5", vault, "m"),
+            Err(WizardError::UserAborted),
+            "Esc propaga el aborto (rollback del lifecycle, nunca skip)"
+        );
+
+        let headless = Capture::default();
+        assert_eq!(v20_gate(&headless, true, "I5", vault, "m"), Ok(false));
+        assert!(
+            headless.select.borrow().is_none(),
+            "sin TTY no se pregunta jamás"
+        );
     }
 }

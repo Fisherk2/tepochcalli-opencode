@@ -225,6 +225,7 @@ fn config_embedder_con_model_no_pregunta_el_id_y_escribe_la_config() {
         http: &http,
         cancel: CancelToken::new(),
         uvx: std::path::PathBuf::from("uvx"),
+        non_interactive: true,
     };
 
     let outcome = run_embedder_change(&deps, vault.path(), &ChangeOptions { confirm: true })

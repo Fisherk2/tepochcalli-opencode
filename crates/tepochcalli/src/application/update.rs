@@ -318,7 +318,17 @@ fn run_u4(
     progress: &Progress,
 ) -> Result<(), WizardError> {
     run_stage(progress, Stage::U4.ui_label(), || {
-        super::installer_venv::v19_gate(ui, deps.non_interactive, "update", "U4")?;
+        // La lista de V‑19 sale del `uv.lock` ya publicado por U3, filtrada
+        // por el device persistido (el mismo espejo que el sync de U5).
+        let device = super::read_completed_report(vault).and_then(|report| report.device);
+        super::installer_venv::v19_gate(
+            ui,
+            deps.non_interactive,
+            "update",
+            "U4",
+            vault,
+            device.as_deref(),
+        )?;
         if super::is_phase_done(vault, Stage::I4) {
             ui.panel(
                 "Virtual environment",

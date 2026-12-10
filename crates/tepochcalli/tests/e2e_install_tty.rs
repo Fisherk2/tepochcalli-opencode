@@ -260,12 +260,13 @@ fn e2e_install_tty_menu_shows_the_installed_embedder_model_and_device() {
     assert_eq!(status, Some(0), "elegir Exit debe cerrar limpio");
 }
 
-/// B2 (H11): un fallo de `install` bajo TTY debe cerrar sin esperar una tecla
-/// y sin pintar el resumen de éxito. Se elige `Install` (primera fila), se
-/// acepta V-05 con `y` y NO se envía más entrada: cualquier espera de cierre
-/// haría fallar el timeout de `finish()`.
+/// B2 (H11, actualizado V‑18/D‑B): un fallo de `install` bajo TTY NO pinta el
+/// resumen de éxito y vuelve al menú principal (guía V‑18); el código del
+/// fallo queda pendiente y se entrega al elegir `Exit` en ese menú. Se elige
+/// `Install` (primera fila), se acepta V‑05 y, tras el fallo, ↓+Enter elige
+/// `Exit`: el proceso debe cerrar con el código de red (20), no con 0.
 #[test]
-fn e2e_install_tty_un_fallo_cierra_sin_esperar_una_tecla() {
+fn e2e_install_tty_un_fallo_vuelve_al_menu_y_exit_entrega_el_codigo() {
     let vault = tempfile::tempdir().expect("vault fixture");
     let port = TcpListener::bind("127.0.0.1:0")
         .expect("bind puerto muerto")
@@ -282,7 +283,7 @@ fn e2e_install_tty_un_fallo_cierra_sin_esperar_una_tecla() {
         vault.path(),
         80,
         &extra,
-        &[MENU_MARKER, MODE_MARKER, CONFIRM_MARKER, FAREWELL_MARKER],
+        &[MENU_MARKER, MODE_MARKER, CONFIRM_MARKER, MENU_MARKER],
     );
     pty.wait_marker(0);
     pty.send(b"\r"); // menú: Install.
@@ -291,18 +292,15 @@ fn e2e_install_tty_un_fallo_cierra_sin_esperar_una_tecla() {
     pty.send(b"org/embed\r\r"); // V-11: ID de HF + «Aceptar».
     pty.wait_marker(2); // V-05.
     pty.send(b"\r"); // Sí en V-05: fila 0 marcada desde el primer render.
-    pty.wait_marker(3); // Despedida: el resumen de éxito NO se pinta.
+    pty.wait_marker(3); // Menú otra vez: el fallo no cierra el proceso (V-18/D-B).
+    pty.send(b"\x1b[B\r"); // ↓ + Enter: Exit (segunda fila habilitada).
     let start = Instant::now();
     let (status, output) = pty.finish();
 
     assert_eq!(
         status,
         Some(i32::from(WizardError::NetDownload.exit_code())),
-        "salida: {output}"
-    );
-    assert!(
-        output.contains(FAREWELL_MARKER),
-        "la despedida debe quedar en scrollback: {output}"
+        "Exit entrega el código pendiente del fallo: {output}"
     );
     // Regresión: tras un fallo no hay pantalla de éxito ni selector de salida.
     assert!(
@@ -313,7 +311,7 @@ fn e2e_install_tty_un_fallo_cierra_sin_esperar_una_tecla() {
         !output.contains("The following files/directories were modified:"),
         "el resumen de V-17 no se pinta cuando la operación falló: {output}"
     );
-    eprintln!("T5 B2: terminó tras {:?} sin otra tecla", start.elapsed());
+    eprintln!("T5 B2: volvió al menú y cerró tras {:?}", start.elapsed());
 }
 
 /// V-17: con un vault instalado, ↓ + Enter elige `Desinstall`, `y` acepta V-05

@@ -99,6 +99,7 @@ Mismo esquema de columnas que US-H5…US-H11 en el §2 de
 | US-V17 | usuario | resumen final con ficheros modificados | confirmar el resultado y salir o volver al menú sin esperar tecla | mid | S | accepted |
 | US-V18 | usuario | rollback con aviso y salida forzada | recuperar la instalación y los documentos en ≤15 s si se completa, o explicarlo; la salida forzada puede dejar restos | high | L | accepted |
 | US-V19 | usuario | puerta de dependencias antes de crear/actualizar el venv | decidir informado; «No» ⇒ V-18 conservando el modelo ya descargado (P2); sin TTY ⇒ yes implícito con WARN (P3) | high | S | **proposed 2026-12-07** |
+| US-V20 | usuario | puerta opt-in del gate del embedder antes de correr `embed-check` | decidir si se paga la prueba (hasta 30 min por defecto); Saltar ⇒ sigue sin verificar y V-17 avisa; sin TTY ⇒ omitido | high | S | **accepted 2026-12-10** |
 
 ## Criterios de aceptación por pantalla
 
@@ -348,6 +349,22 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
   [spec-installer-wizard.md](../../specs/spec-installer-wizard.md) §Enmienda 2026-12-07 ·
   ADR-023/ADR-024 (**Accepted 2026-12-07**).
 
+### US-V20 — Puerta opt-in del gate del embedder (Accepted 2026-12-10)
+
+* Pantalla `🧪 Test Model Embedder 🧪` dentro de la vista de operación (V-15 en
+  Install, V-13 en Change Embedder · cambiar modelo), justo antes del spawn del
+  gate `embed-check`. Opciones `Saltar` (default, índice 0) / `Probar Modelo
+  Embebido`; la duración anunciada sale del presupuesto real del gate
+  (`TEPOCHCALLI_GATE_TIMEOUT_SECS`, 1800 s = 30 min por defecto).
+* **Saltar no es fallo:** Install sigue con `dims: null` en el meta y la
+  verificación estructural corre igual; Change aplica la config nueva sin
+  verificar. En ambos flujos V-17 (o el panel de cierre) avisa «modelo sin
+  verificar».
+* Esc ⇒ cancelar hacia V-18 (rollback del lifecycle), nunca skip.
+* Sin TTY (`--non-interactive`) ⇒ gate omitido siempre, con el hito de log
+  `gate omitted: non-interactive`.
+* Update **no** tiene V-20 (su gate ya se validó al instalar).
+
 ## Grafo de transiciones
 
 Bloque `**Workflow**` del pegado del dueño 2026-12-01, reproducido literal (**histórico** — el
@@ -363,12 +380,13 @@ vigente es el de abajo, según vistas):
 🔴 Remove: V-05 -> V-16 -> V-17
 ```
 
-**Workflow vigente (vistas 2026-12-07)** — copiado literal de
-[wizard-cli-vistas.md](wizard-cli-vistas.md) §Appflow (añade V-19 a Install y Update):
+**Workflow vigente (vistas 2026-12-07, actualizado 2026-12-10 con V-20)** — copiado literal de
+[wizard-cli-vistas.md](wizard-cli-vistas.md) §Appflow (añade V-19 a Install y Update, y V-20 a
+Install y Change Embedder · cambiar modelo):
 
 ```text
-🔵 Install: V-14 -> V-11/12 -> V-05 -> V-15 -> V-19 -> V-15 -> V-17
-🟣 Change Embedder (cambiar modelo): V-07 -> V-10 -> V-11/12 -> V-05 -> V-13 -> V-17
+🔵 Install: V-14 -> V-11/12 -> V-05 -> V-15 -> V-19 -> V-15 -> V-20 -> V-15 -> V-17
+🟣 Change Embedder (cambiar modelo): V-07 -> V-10 -> V-11/12 -> V-05 -> V-13 -> V-20 -> V-13 -> V-17
 🟣 Change Embedder (borrar modelo): V-07 -> V-05 -> V-09 -> V-17
 🟣 Change Embedder (cambiar ejecución): V-07 -> V-08 -> V-17
 🟢 Update: V-05 -> V-06 -> V-19 -> V-06 -> V-17
@@ -380,6 +398,8 @@ el «No» de V-05 y los «Cancelar» de V-07…V-12 vuelven al menú; Esc/Ctrl+C
 V-15/V-16 lleva a V-18 y V-18 termina en el menú si compensa entero —un segundo SIGINT/Esc fuerza la salida con 130—; V-17 ofrece `Salir` o `Ir al menú`.
 **V-19 (2026-12-07):** Esc/Ctrl+C o «No» ⇒ cancelar hacia V-18 (conserva el snapshot del modelo ya
 descargado, P2); «Sí» reanuda V-15 (I4) o V-06 (U4). La arista V-07 → V-09 existe vía V-05.
+**V-20 (2026-12-10):** dentro de V-15 (I5) o V-13 (C2); `Saltar` reanuda la operación sin gate
+(aviso en V-17), `Probar Modelo Embebido` corre el gate, Esc ⇒ V-18.
 
 ```mermaid
 graph TD
@@ -397,6 +417,7 @@ graph TD
     V15["V-15 Instalando"]
     V16["V-16 Remove en curso"]
     V19["V-19 Gestión de dependencias"]
+    V20["V-20 Test Model Embedder (opt-in)"]
     V17["V-17 Resumen"]
     V18["V-18 Rollback con aviso y salida forzada"]
 
@@ -437,6 +458,11 @@ graph TD
     V19 -->|"Sí · I4-I5"| V15
     V19 -->|"Sí · U4-U5"| V06
     V19 -->|"No o Esc/Ctrl+C"| V18
+    V15 -->|"Install · antes del gate I5"| V20
+    V13 -->|"Change · tras descargar C2"| V20
+    V20 -->|"Saltar o Probar · Install"| V15
+    V20 -->|"Saltar o Probar · Change"| V13
+    V20 -->|"Esc o Ctrl+C"| V18
     V18 -->|"completo"| MENU
     V17 -->|"Ir al menú"| MENU
 ```

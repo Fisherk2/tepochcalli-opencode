@@ -21,19 +21,18 @@ use super::report::{report_failure, report_usage_failure, Usage};
 fn consent_mirror_http(
     ui: &dyn Ui,
     path: &VaultPath,
-    stderr: &mut dyn std::io::Write,
+    _stderr: &mut dyn std::io::Write,
     url: Option<&str>,
     non_interactive: bool,
 ) -> Result<bool, u8> {
     let mirror = url.filter(|url| mirror_http_non_loopback(url));
     if let Some(base) = mirror {
         if non_interactive {
-            let _ = writeln!(
-                stderr,
+            emit_log(&format!(
                 "install: non-loopback http mirror ({}) requires a non-TLS transport; \
                  in --non-interactive there is no possible confirmation",
                 redact_url(base)
-            );
+            ));
             return Err(report_usage_failure(
                 ui,
                 &Usage {
@@ -59,7 +58,7 @@ fn consent_mirror_http(
             )
             .unwrap_or_default();
         if choice != 1 {
-            let _ = writeln!(stderr, "install: the non-loopback http mirror was rejected");
+            emit_log("install: the non-loopback http mirror was rejected");
             return Err(report_failure(
                 ui,
                 Some(Stage::I1),
@@ -68,11 +67,10 @@ fn consent_mirror_http(
                 Some(path.as_path()),
             ));
         }
-        let _ = writeln!(
-            stderr,
+        emit_log(&format!(
             "payload: http mirror authorized by the user: {}",
             redact_url(base)
-        );
+        ));
     }
     Ok(mirror.is_some())
 }

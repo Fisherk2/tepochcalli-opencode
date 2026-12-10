@@ -87,6 +87,62 @@ impl InstallSnapshot {
             .into_iter()
             .any(|stage| !self.completed.contains(&stage))
     }
+
+    /// Plan PREDICHO de restauración para cabecera V‑18 (se muestra ANTES de
+    /// compensar): las mismas etapas que `compensate()` deshace (las que esta
+    /// corrida añadió sobre el snapshot), en su orden inverso de ejecución.
+    /// Es predicción honesta para la cabecera; la verdad medida llega en el
+    /// `RollbackReport` y se anuncia al terminar.
+    #[must_use]
+    pub fn restore_plan(&self, vault: &Path) -> Vec<String> {
+        use super::model_download::snapshot_is_materialized;
+        let executed: Vec<Stage> = completed_phases(vault)
+            .into_iter()
+            .filter(|stage| !self.completed.contains(stage))
+            .collect();
+        let mut plan: Vec<String> = Vec::new();
+        if vault.join(staging::STAGING_DIR).exists() {
+            plan.push(staging::STAGING_DIR.to_string());
+        }
+        if executed.contains(&Stage::I1) {
+            plan.push(OPENCODE_JSON.to_string());
+            plan.push(OPENCODE_DIR.to_string());
+        }
+        if executed.contains(&Stage::I5) {
+            plan.push(relative(vault, &index_meta_path(vault)));
+        }
+        if executed.contains(&Stage::I4) {
+            plan.push(format!("{RUNTIME_DIR}/venv"));
+            plan.push(format!("{RUNTIME_DIR}/bin"));
+        }
+        let models =
+            model_dir::resolve_silent(vault).unwrap_or_else(|_| model_dir::default_dir(vault));
+        let has_partial = snapshot_names(&models)
+            .difference(&self.models)
+            .any(|name| !snapshot_is_materialized(&models.join(name)));
+        if has_partial {
+            plan.push("models (partials purged)".to_string());
+        }
+        if !self.runtime_existed {
+            if let Ok(entries) = std::fs::read_dir(vault.join(RUNTIME_DIR)) {
+                for entry in entries.flatten() {
+                    // `models/` ya quedó anunciado arriba (conservado P2).
+                    if entry.path() == models {
+                        continue;
+                    }
+                    plan.push(relative(vault, &entry.path()));
+                }
+            }
+        } else if !executed.is_empty() {
+            plan.push(relative(vault, &config_path(vault)));
+            plan.push(relative(vault, &index_meta_path(vault)));
+            plan.push(INSTALL_STATE_PATH.to_string());
+        }
+        if !self.resources_existed && vault.join(RESOURCES_DIR).is_dir() {
+            plan.push(RESOURCES_DIR.to_string());
+        }
+        plan
+    }
 }
 
 /// Lee un fichero vivo para el snapshot: `Ok(None)` SOLO si no existe. Un
@@ -210,6 +266,7 @@ fn compensate(
         Ok(false) => {}
         Err(err) => failure = Some(format!("{}: {err}", staging::STAGING_DIR)),
     }
+    crate::ports::advance_active_stage();
     // I1 deja rastro fuera (y antes) del runtime: compensa primero. I5 deja
     // el sidecar del índice.
     if executed.contains(&Stage::I1) {
@@ -220,10 +277,12 @@ fn compensate(
         );
         compensate_phase3(vault);
         compensated.push("I1".to_string());
+        crate::ports::advance_active_stage();
     }
     if executed.contains(&Stage::I5) {
         compensate_phase7(vault);
         compensated.push("I5".to_string());
+        crate::ports::advance_active_stage();
     }
     if executed.contains(&Stage::I4) {
         if let Err(err) = compensate_phase5(vault) {
@@ -231,12 +290,14 @@ fn compensate(
         }
         compensate_phase4(vault);
         compensated.push("I4".to_string());
+        crate::ports::advance_active_stage();
     }
     // P2 (ADR-023 §4.6): se conservan los snapshots materializados; solo se
     // purgan los parciales. `true` = algo se purgó.
     let models = model_dir::resolve_silent(vault).unwrap_or_else(|_| model_dir::default_dir(vault));
     if retain_complete_purge_new(&models, &snapshot.models) {
         compensated.push("models (partials purged)".to_string());
+        crate::ports::advance_active_stage();
     }
     if !snapshot.runtime_existed {
         // Todo el runtime (`bin/`, `venv/`, `db/`, `tepochcalli.toml`,
@@ -254,6 +315,7 @@ fn compensate(
         {
             failure = Some(err);
         }
+        crate::ports::advance_active_stage();
     } else {
         // Config/meta/state van SIEMPRE a los bytes del snapshot: escribirlos
         // iguales no es un cambio (`completed_phases` no distingue una etapa
@@ -265,6 +327,7 @@ fn compensate(
         restore_tracked(&config, snapshot.config.as_deref(), "config", compensated);
         restore_tracked(&index_meta, meta, "index-meta", compensated);
         restore_tracked(&state, snapshot.state.as_deref(), "state", compensated);
+        crate::ports::advance_active_stage();
     }
     if !snapshot.resources_existed {
         // `remove_dir` se niega si hay algo: el contenido del usuario manda.

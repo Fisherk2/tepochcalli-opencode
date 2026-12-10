@@ -83,13 +83,17 @@ fn resolve_with(vault: &Path, log_fallback: bool) -> Result<PathBuf, WizardError
     // El valor canónico se acepta aunque `models` sea un symlink fuera del
     // vault: es el contrato del default (benchmarks/modelos en otro disco).
     if resolve_lenient(&default).is_some_and(|canonical| canonical == resolved) {
-        debug!("MODEL_DIR canónico: {raw}");
+        if log_fallback {
+            debug!("MODEL_DIR canónico: {raw}");
+        }
         return Ok(default);
     }
     if !resolved.starts_with(&root) {
         return Err(WizardError::PhaseFailed);
     }
-    debug!("MODEL_DIR: {}", resolved.display());
+    if log_fallback {
+        debug!("MODEL_DIR: {}", resolved.display());
+    }
     Ok(resolved)
 }
 

@@ -359,6 +359,28 @@ API Key:
 
 > Nota: Si el usuario presiona Cancelar, debera regresar a la pantalla del menu principal.
 
+### El usuario debe seleccionar si checar funcionalidad del modelo embebido o no (embed-check) - V-20
+
+```text
+Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
+
+◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🧪 Test Model Embedder 🧪 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
+
+↑/↓/Tab = mover · Enter = elegir · Esc = salir
+
+📂 [Directorio absoluto] -> El modelo [id del modelo embebido activo] sera revisado para ver si es funcional en el RAG, ¿deseas ejecutar dichas pruebas?:
+
+⚠️ La duracion de las pruebas pueden alcanzar una duracion de hasta 30 minutos dependiendo del modelo instalado.
+
+-> Saltar
+   Probar Modelo Embebido
+
+⭐ https://github.com/Fisherk2/tepochcalli-opencode
+✉️ dev@fisherk2.com
+```
+
+> Nota: Si el usuario presiona ESC, debera llevarlo a la pantalla de rollback (V-18).
+
 ### Vista cuando el usuario seleccione 🟣 Change Embedder en el menu principal, selecciona cambiar modelo, seleccione modelo local (CPU/CUDA) y después selecciona SI en la pantalla de confirmacion - V-13
 
 ```text
@@ -561,8 +583,8 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 ## Appflow
 
-🔵 Install: V-14 -> V-11/12 -> V-05 -> V-15 -> V-19 -> V-15 -> V-17
-🟣 Change Embedder (cambiar modelo): V-07 -> V-10 -> V-11/12 -> V-05 -> V-13 -> V-17
+🔵 Install: V-14 -> V-11/12 -> V-05 -> V-15 -> V-19 -> V-15 -> V-20 -> V-15 -> V-17
+🟣 Change Embedder (cambiar modelo): V-07 -> V-10 -> V-11/12 -> V-05 -> V-13 -> V-20 -> V-13 -> V-17
 🟣 Change Embedder (borrar modelo): V-07 -> V-05 -> V-09 -> V-17
 🟣 Change Embedder (cambiar ejecución): V-07 -> V-08 -> V-17
 🟢 Update: V-05 -> V-06 -> V-19 -> V-06 -> V-17

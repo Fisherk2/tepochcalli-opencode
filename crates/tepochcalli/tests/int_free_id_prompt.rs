@@ -119,6 +119,7 @@ fn el_prompt_de_id_libre_sugiere_granite_sin_default_en_f6_y_cambio() {
         http: &http,
         cancel: CancelToken::new(),
         uvx: std::path::PathBuf::from("uvx"),
+        non_interactive: true,
     };
     let err = run_embedder_change(&deps, vault.path(), &ChangeOptions { confirm: true })
         .expect_err("un sha no-hex aborta el cambio tras el prompt");

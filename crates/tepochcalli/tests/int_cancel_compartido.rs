@@ -90,8 +90,8 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
     );
     assert_eq!(
         count(&lifecycle, "CancelToken::new()"),
-        1,
-        "la fase tiene su token propio (V-18 ya no absorbe): {lifecycle}"
+        2,
+        "la fase tiene su token propio y la barra V-18 uno INERTE (run_stages no lo sondea; la salida forzada sigue siendo el registro 130): {lifecycle}"
     );
     let orchestration = between(
         &phases,

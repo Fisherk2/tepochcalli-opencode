@@ -50,6 +50,9 @@ pub struct ChangeDeps<'a> {
     pub cancel: CancelToken,
     /// `uvx` del host ya resuelto por el composition root (nunca el del venv).
     pub uvx: PathBuf,
+    /// Flag `--non-interactive`: sin TTY la puerta V‑20 del gate se omite
+    /// siempre (jamás consume una respuesta scripteada).
+    pub non_interactive: bool,
 }
 
 /// Flags de `config embedder` (`--confirm` sigue siendo consentimiento
@@ -71,6 +74,10 @@ pub struct ChangeReport {
     pub dest: Option<PathBuf>,
     /// `false` cuando el SHA del HEAD ya estaba materializado (cero re-descarga).
     pub downloaded: bool,
+    /// `true` cuando el gate V‑20 se omitió (Saltar o `--non-interactive`):
+    /// la config se aplicó SIN verificar y el resumen debe avisar «modelo
+    /// sin verificar». Solo aplica al provider local.
+    pub unverified: bool,
 }
 
 /// Salida de `config embedder`: cambio o borrado, según la elección.
@@ -187,19 +194,61 @@ fn change_stages(
     // (acumulación D-015, sin GC). El SHA del HEAD ya materializado ⇒ cero
     // re-descarga.
     progress.set_stage(Some(&format!("C2 {}", Stage::C2.ui_label())));
-    let report = download_snapshot(deps, &models_base, picked, packed.as_ref(), token)?;
+    let mut report = download_snapshot(deps, &models_base, picked, packed.as_ref(), token)?;
     progress.advance();
+    // V‑20 (solo local): opt-in del gate `embed-check` tras la descarga y
+    // ANTES de escribir la config. Saltar ⇒ config aplicada sin verificar
+    // (`unverified`, avisa el resumen); Probar ⇒ corre el gate y su fallo
+    // aborta sin tocar C3. Esc ⇒ `UserAborted` (nada aplicado), nunca skip.
+    if picked.provider == Provider::Local.as_str() {
+        let run_gate = super::installer_venv::v20_gate(
+            deps.ui,
+            deps.non_interactive,
+            "C2",
+            vault,
+            &report.model,
+        )?;
+        if run_gate {
+            let device = picked
+                .device
+                .clone()
+                .or_else(|| config_value(&config_text(vault).unwrap_or_default(), "device"))
+                .unwrap_or_else(|| "cpu".to_string());
+            super::embedder_flow::run_install_gate(
+                &super::embedder_types::Phase6Deps {
+                    ui: deps.ui,
+                    host: deps.host,
+                    proc: deps.proc,
+                    http: deps.http,
+                    cancel: deps.cancel.clone(),
+                    non_interactive: deps.non_interactive,
+                },
+                vault,
+                &report.model,
+                picked.revision.as_deref(),
+                &device,
+                token,
+            )?;
+        } else {
+            report.unverified = true;
+        }
+    }
     // C3: `[embedding]` y fin; V-17 avisa «índice obsoleto hasta `index_refresh`».
     progress.set_stage(Some(&format!("C3 {}", Stage::C3.ui_label())));
     write_change_config(vault, picked, packed.as_ref())?;
     progress.advance();
     progress.set_stage(None);
+    let unverified_note = if report.unverified {
+        "\n⚠️ modelo sin verificar: V-20 gate omitted (run `tepochcalli reindex` won't verify it; change the model again to test)."
+    } else {
+        ""
+    };
     deps.ui.panel(
         "Change complete",
         &format!(
             "model {} · revision {} · {}\n\
              The index is now stale: run `index_refresh` from the harness \
-             (or `tepochcalli reindex`) with the new embedder before asking questions.",
+             (or `tepochcalli reindex`) with the new embedder before asking questions.{unverified_note}",
             report.model,
             or_fallback(report.revision.as_deref()),
             report
@@ -252,6 +301,7 @@ fn download_snapshot(
             revision: None,
             dest: None,
             downloaded: false,
+            unverified: false,
         });
     }
     // shortcut: el pick local siempre trae `revision` pineada (la sonda la
@@ -270,6 +320,7 @@ fn download_snapshot(
             revision: Some(revision),
             dest: Some(dest),
             downloaded: false,
+            unverified: false,
         });
     }
     // shortcut: C2 sin `%` en vivo (hitos C1–C3 en vez de barra de bytes —
@@ -291,6 +342,7 @@ fn download_snapshot(
         revision: Some(revision),
         dest: Some(dest),
         downloaded: true,
+        unverified: false,
     })
 }
 

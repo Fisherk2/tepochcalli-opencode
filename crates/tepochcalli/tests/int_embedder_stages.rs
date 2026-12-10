@@ -64,6 +64,7 @@ fn deps<'a>(
         http,
         cancel: CancelToken::new(),
         uvx: PathBuf::from("uvx"),
+        non_interactive: true,
     }
 }
 
