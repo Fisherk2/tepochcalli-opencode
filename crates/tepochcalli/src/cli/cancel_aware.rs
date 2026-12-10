@@ -4,6 +4,9 @@
 //! `CancelAwareProc` convierte el `run_with_timeout` del venv/I5 en
 //! `run_cancellable` y nombra sus sub-hitos en la barra; el gate de I5 añade
 //! una pequeña máquina de estados alimentada por señales REALES del hijo.
+//!
+//! Umbral 501-700 justificado: adaptadores + máquina de estados del gate
+//! en un solo tema, con sus tests; partirlo es la deuda anotada de S4.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -125,12 +128,29 @@ where
 /// Silencio de tqdm que cierra la descarga (después solo queda cargar y guardar).
 const GATE_QUIET: Duration = Duration::from_secs(3);
 const GATE_TICK: Duration = Duration::from_millis(250);
+/// Sin señal del hijo durante este plazo, el monitor deja un heartbeat en
+/// el log (S2): un import frío en fuseblk no debe parecer un cuelgue mudo.
+const GATE_HEARTBEAT: Duration = Duration::from_secs(60);
 
 /// Estado del gate: hito en curso y última señal de progreso.
 struct GateState {
     label: Option<&'static str>,
     since: Instant,
     progress_at: Instant,
+    heartbeat_at: Instant,
+}
+
+/// ¿Toca heartbeat? Sub-hito activo sin cambio desde `since` y sin
+/// heartbeat desde `heartbeat_at`, ambos hace más de [`GATE_HEARTBEAT`].
+fn heartbeat_due(
+    label: Option<&'static str>,
+    since: Instant,
+    heartbeat_at: Instant,
+    now: Instant,
+) -> bool {
+    label.is_some()
+        && now.duration_since(since) > GATE_HEARTBEAT
+        && now.duration_since(heartbeat_at) > GATE_HEARTBEAT
 }
 
 /// Sub-hitos del gate derivados de señales REALES del hijo: la primera línea
@@ -149,6 +169,7 @@ impl GateStages {
     fn new(inner: Arc<dyn LiveOutput>, models: PathBuf) -> Self {
         let now = Instant::now();
         inner.stage(Some(IMPORTING_STACK));
+        inner.log(&format!("gate substep started: {IMPORTING_STACK}"));
         Self {
             inner,
             models,
@@ -156,6 +177,7 @@ impl GateStages {
                 label: Some(IMPORTING_STACK),
                 since: now,
                 progress_at: now,
+                heartbeat_at: now,
             }),
             stop: AtomicBool::new(false),
             monitor: Mutex::new(None),
@@ -196,7 +218,17 @@ impl GateStages {
                 advance(&*self.inner, &mut state, WRITING_MODEL_FILES);
             }
             Some(WRITING_MODEL_FILES) if !writing => finish(&*self.inner, &mut state),
-            _ => {}
+            _ => {
+                if heartbeat_due(state.label, state.since, state.heartbeat_at, Instant::now()) {
+                    state.heartbeat_at = Instant::now();
+                    if let Some(label) = state.label {
+                        self.inner.log(&format!(
+                            "gate substep still running: {label} ({}s elapsed in substep)",
+                            state.since.elapsed().as_secs()
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -205,6 +237,20 @@ impl GateStages {
         self.stop_monitor();
         if let Ok(mut state) = self.state.lock() {
             finish(&*self.inner, &mut state);
+        }
+    }
+
+    /// Camino de error (timeout/cancel/fallo): deja en el log cuánto tiempo
+    /// llevaba el sub-hito activo antes de morir, en vez de callar (S2).
+    fn log_abandoned(&self) {
+        self.stop_monitor();
+        if let Ok(state) = self.state.lock() {
+            if let Some(label) = state.label {
+                self.inner.log(&format!(
+                    "gate substep ended without completing: {label} ({}s elapsed in substep)",
+                    state.since.elapsed().as_secs()
+                ));
+            }
         }
     }
 
@@ -231,6 +277,11 @@ impl LiveOutput for GateStages {
         self.inner.log(line);
     }
 
+    /// S2: la línea completa del hijo cruza el gate sin truncar (archivo).
+    fn log_full(&self, full: &str) {
+        self.inner.log_full(full);
+    }
+
     fn progress(&self, line: &str) {
         if let Ok(mut state) = self.state.lock() {
             state.progress_at = Instant::now();
@@ -255,7 +306,9 @@ fn advance(live: &dyn LiveOutput, state: &mut GateState, label: &'static str) {
     finish(live, state);
     state.label = Some(label);
     state.since = Instant::now();
+    state.heartbeat_at = state.since;
     live.stage(Some(label));
+    live.log(&format!("gate substep started: {label}"));
 }
 
 /// Cierra el hito en curso con su tiempo real; sin hito, no-op.
@@ -288,9 +341,17 @@ impl CancelAwareProc<'_> {
     ) -> Result<CommandOutput, WizardError> {
         let Some(outer) = current_live_output() else {
             let started = Instant::now();
+            tepochcalli::adapters::logging::trail_event(&format!(
+                "gate substep started: {IMPORTING_STACK}"
+            ));
             let out = spawn();
             if out.is_ok() {
                 emit_milestone(IMPORTING_STACK, started.elapsed());
+            } else {
+                tepochcalli::adapters::logging::trail_event(&format!(
+                    "gate substep ended without completing: {IMPORTING_STACK} ({}s elapsed in substep)",
+                    started.elapsed().as_secs()
+                ));
             }
             return out;
         };
@@ -300,6 +361,8 @@ impl CancelAwareProc<'_> {
         set_live_output(Some(outer));
         if out.is_ok() {
             stages.complete();
+        } else {
+            stages.log_abandoned();
         }
         out
     }
@@ -358,10 +421,13 @@ mod tests {
     struct Collector {
         milestones: Mutex<Vec<String>>,
         progress: Mutex<Vec<String>>,
+        logs: Mutex<Vec<String>>,
     }
 
     impl LiveOutput for Collector {
-        fn log(&self, _line: &str) {}
+        fn log(&self, line: &str) {
+            self.logs.lock().expect("líneas").push(line.to_string());
+        }
         fn progress(&self, line: &str) {
             self.progress
                 .lock()
@@ -492,5 +558,69 @@ mod tests {
             ],
             "cada sub-hito una vez y en orden"
         );
+    }
+
+    /// S2: cada sub-hito deja su línea de arranque en el log (no solo el ✔).
+    #[test]
+    fn el_gate_deja_linea_de_arranque_por_sub_hito() {
+        let models = tempfile::tempdir().expect("tempdir de modelos");
+        let sink = collector();
+        let stages = GateStages::new(
+            Arc::clone(&sink) as Arc<dyn LiveOutput>,
+            models.path().to_path_buf(),
+        );
+        stages.progress("model.safetensors:  10%|█ | 1/10 [00:01<00:09]");
+        let logs = sink.logs.lock().expect("líneas");
+        assert!(
+            logs.contains(&format!("gate substep started: {IMPORTING_STACK}")),
+            "{logs:?}"
+        );
+        assert!(
+            logs.contains(&format!("gate substep started: {DOWNLOADING_MODEL}")),
+            "{logs:?}"
+        );
+    }
+
+    /// S2: el heartbeat solo vence tras >60 s en el mismo sub-hito.
+    #[test]
+    fn el_heartbeat_vence_tras_60s_sin_cambio_de_sub_hito() {
+        let now = Instant::now();
+        let minute_ago = now - Duration::from_secs(61);
+        assert!(heartbeat_due(
+            Some(IMPORTING_STACK),
+            minute_ago,
+            minute_ago,
+            now
+        ));
+        assert!(!heartbeat_due(
+            Some(IMPORTING_STACK),
+            now - Duration::from_secs(30),
+            minute_ago,
+            now
+        ));
+        assert!(!heartbeat_due(
+            Some(IMPORTING_STACK),
+            minute_ago,
+            now - Duration::from_secs(5),
+            now
+        ));
+        assert!(!heartbeat_due(None, minute_ago, minute_ago, now));
+    }
+
+    /// S2: al morir el gate, el log dice en qué sub-hito y desde cuándo.
+    #[test]
+    fn el_gate_abandonado_deja_el_tiempo_en_el_sub_hito() {
+        let models = tempfile::tempdir().expect("tempdir de modelos");
+        let sink = collector();
+        let stages = GateStages::new(
+            Arc::clone(&sink) as Arc<dyn LiveOutput>,
+            models.path().to_path_buf(),
+        );
+        stages.state.lock().expect("estado").since = Instant::now() - Duration::from_secs(125);
+        stages.log_abandoned();
+        let logs = sink.logs.lock().expect("líneas");
+        let last = logs.last().expect("línea de abandono");
+        assert!(last.contains(IMPORTING_STACK), "{last}");
+        assert!(last.contains("125s elapsed"), "{last}");
     }
 }

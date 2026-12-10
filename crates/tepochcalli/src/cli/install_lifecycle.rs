@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use tepochcalli::adapters::std_proc::SigintGuard;
+use tepochcalli::application::failure::log_milestone;
 use tepochcalli::application::{
     ensure_vault_dir, home_view, installed_version, rollback_install, InstallSnapshot,
     RollbackReport,
@@ -84,13 +85,20 @@ pub(crate) fn allow_forced_exit(stderr: &mut dyn std::io::Write) {
     }
 }
 
+/// Una línea de anuncio: a la consola (stderr) y, con el mismo texto, al
+/// log de la corrida (S2: el archivo no debe acabar en «stage failed»).
+fn emit(stderr: &mut dyn std::io::Write, line: &str) {
+    let _ = writeln!(stderr, "{line}");
+    log_milestone(line);
+}
+
 /// V-18: aviso ANTES de la compensación. Disuade de interrumpir, pero no lo
 /// impide: una salida forzada a mitad puede dejar restos y no se promete lo
 /// contrario en ese camino.
 pub(crate) fn cancel_notice(stderr: &mut dyn std::io::Write) {
-    let _ = writeln!(
+    emit(
         stderr,
-        "install: do not close the terminal during compensation (V-18)"
+        "install: do not close the terminal during compensation (V-18)",
     );
 }
 
@@ -180,36 +188,50 @@ pub(crate) fn announce_rollback(
     // V-18 entra limpia con el bloque común; la lista de restaurados es la
     // evidencia MEDIDA del rollback, no una promesa (P0-1).
     let screen = tepochcalli::adapters::ui_wizard::rollback_screen(&home_view(vault), compensated);
-    let _ = writeln!(stderr, "{}", screen.render());
-    let _ = writeln!(stderr, "install: rollback elapsed_ms={elapsed_ms}");
+    let rendered = screen.render();
+    let _ = writeln!(stderr, "{rendered}");
+    for line in rendered.lines() {
+        log_milestone(line);
+    }
+    emit(
+        stderr,
+        &format!("install: rollback elapsed_ms={elapsed_ms}"),
+    );
     if cancelled && installed_version(vault).is_none() {
         let target = std::path::absolute(vault).unwrap_or_else(|_| vault.to_path_buf());
-        let _ = writeln!(
+        emit(
             stderr,
-            "install: reverted after cancel — inspect {}",
-            target.display()
+            &format!(
+                "install: reverted after cancel — inspect {}",
+                target.display()
+            ),
         );
     }
     if !compensated.is_empty() {
-        let _ = writeln!(stderr, "install: undone: {}", compensated.join(", "));
+        emit(
+            stderr,
+            &format!("install: undone: {}", compensated.join(", ")),
+        );
     }
     if let Some(err) = error {
-        let _ = writeln!(stderr, "install: error while undoing: {err}");
+        emit(stderr, &format!("install: error while undoing: {err}"));
     }
     if !preserved.is_empty() {
-        let _ = writeln!(stderr, "install: kept {}", preserved.join(", "));
+        emit(stderr, &format!("install: kept {}", preserved.join(", ")));
     }
     if leftovers.is_empty() {
-        let _ = writeln!(
+        emit(
             stderr,
-            "install: rollback applied — the vault is as it was (verified)"
+            "install: rollback applied — the vault is as it was (verified)",
         );
         true
     } else {
-        let _ = writeln!(
+        emit(
             stderr,
-            "install: rollback INCOMPLETE — leftovers remain: {}",
-            leftovers.join(", ")
+            &format!(
+                "install: rollback INCOMPLETE — leftovers remain: {}",
+                leftovers.join(", ")
+            ),
         );
         false
     }
@@ -245,6 +267,32 @@ mod tests {
             "sin motivo de cancelación no se afirma: {text}"
         );
         assert!(text.contains("rollback applied"), "{text}");
+    }
+
+    /// S2: cada línea del anuncio llega también al log de la corrida, con
+    /// el mismo texto que vio la consola (pid 47: único en esta suite).
+    #[test]
+    fn el_anuncio_de_rollback_queda_en_el_log_de_la_corrida() {
+        use tepochcalli::application::failure::{begin_run_log_in, end_run_log, run_log_path_in};
+
+        let vault = tempfile::tempdir().expect("tempdir del vault");
+        let dir = tempfile::tempdir().expect("tempdir del log");
+        end_run_log();
+        begin_run_log_in(dir.path(), 47);
+        let mut stderr = Vec::new();
+        assert!(announce_rollback(
+            &mut stderr,
+            vault.path(),
+            false,
+            &report(&["I1"], None)
+        ));
+        end_run_log();
+
+        let body =
+            std::fs::read_to_string(run_log_path_in(dir.path(), 47)).expect("log de la corrida");
+        assert!(body.contains("install: rollback elapsed_ms=1"), "{body}");
+        assert!(body.contains("install: undone: I1"), "{body}");
+        assert!(body.contains("rollback applied"), "{body}");
     }
 
     #[test]

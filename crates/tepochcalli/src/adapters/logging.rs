@@ -295,8 +295,11 @@ impl io::Write for TrailWriter {
         self.buf.extend_from_slice(buf);
         drain_lines(&mut self.buf, |line| {
             let _dispatch = dispatch_guard();
+            // S2: la capa de archivo ya guardó la línea completa; la
+            // pantalla del trail la ve truncada a MAX_LOG_COLS.
+            let line = crate::ports::ui::screen_line(line);
             match crate::ports::ui::current_live_output() {
-                Some(live) => live.log(line),
+                Some(live) => live.log(&line),
                 None => eprintln!("{line}"),
             }
             Ok(())
@@ -310,6 +313,7 @@ impl io::Write for TrailWriter {
         }
         let line = std::mem::take(&mut self.buf);
         let clean = redact_line(&String::from_utf8_lossy(&line));
+        let clean = crate::ports::ui::screen_line(&clean);
         let _dispatch = dispatch_guard();
         match crate::ports::ui::current_live_output() {
             Some(live) => live.log(&clean),

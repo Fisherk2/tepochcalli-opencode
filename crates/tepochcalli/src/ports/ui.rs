@@ -121,6 +121,14 @@ pub const MAX_LOG_COLS: usize = 100;
 pub trait LiveOutput: Send + Sync {
     /// Línea de log (stderr que no es tqdm): se imprime encima de la barra.
     fn log(&self, line: &str);
+    /// Línea de log del hijo COMPLETA (sin truncar): el archivo la guarda
+    /// entera y la pantalla la ve truncada a [`MAX_LOG_COLS`]. El default
+    /// entrega solo la copia de pantalla (los fakes no distinguen capas).
+    fn log_full(&self, full: &str) {
+        if let Some(screen) = normalize_line(full) {
+            self.log(&screen);
+        }
+    }
     /// Línea tqdm: sustituye el mensaje vivo (bytes/%), nunca se acumula.
     fn progress(&self, line: &str);
     /// Sub-hito en curso: la barra lo muestra hasta que se complete.
@@ -189,22 +197,51 @@ pub fn run_stage<T>(
     outcome
 }
 
-/// Normaliza una línea de stderr: quita ANSI, ignora vacías y trunca a
-/// [`MAX_LOG_COLS`] columnas. `None` ⇒ nada que mostrar.
+/// Línea COMPLETA para el archivo: quita ANSI y espacios de borde, sin
+/// truncar (S2: el log guarda la línea entera del hijo). `None` si vacía.
 #[must_use]
-pub fn normalize_line(raw: &str) -> Option<String> {
+pub fn full_line(raw: &str) -> Option<String> {
     let text = strip_ansi(raw);
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return None;
+        None
+    } else {
+        Some(trimmed.to_string())
     }
-    let mut chars = trimmed.chars();
-    let mut out: String = chars.by_ref().take(MAX_LOG_COLS).collect();
+}
+
+/// Trunca a `cols` columnas con `…` final si sobra (el corte de pantalla).
+#[must_use]
+pub fn truncate_to_cols(text: &str, cols: usize) -> String {
+    let mut chars = text.chars();
+    let mut out: String = chars.by_ref().take(cols).collect();
     if chars.next().is_some() {
         out.pop();
         out.push('…');
     }
-    Some(out)
+    out
+}
+
+/// Normaliza una línea de stderr para la PANTALLA: la completa de
+/// [`full_line`] truncada a [`MAX_LOG_COLS`]. `None` ⇒ nada que mostrar.
+#[must_use]
+pub fn normalize_line(raw: &str) -> Option<String> {
+    full_line(raw).map(|full| truncate_to_cols(&full, MAX_LOG_COLS))
+}
+
+/// Copia de pantalla de una línea del trail ya formateada
+/// (`[HH:MM:SS.mmm LEVEL etapa] mensaje`): conserva el prefijo y trunca
+/// solo el mensaje a [`MAX_LOG_COLS`]; el archivo recibe la línea completa
+/// por su propia capa. Sin prefijo reconocible, trunca la línea entera.
+#[must_use]
+pub fn screen_line(formatted: &str) -> String {
+    match formatted.find("] ") {
+        Some(at) => {
+            let (prefix, message) = formatted.split_at(at + 2);
+            format!("{prefix}{}", truncate_to_cols(message, MAX_LOG_COLS))
+        }
+        None => truncate_to_cols(formatted, MAX_LOG_COLS),
+    }
 }
 
 /// `true` si la línea parece una barra tqdm (lleva `%` y `n/total`).
@@ -339,6 +376,50 @@ mod tests {
         assert!(line.ends_with('…'), "el corte se ve: {line}");
         let exact = "y".repeat(MAX_LOG_COLS);
         assert_eq!(normalize_line(&exact), Some(exact), "cien caben enteras");
+    }
+
+    /// S2: la línea completa (archivo) no se corta; la de pantalla sí.
+    #[test]
+    fn la_linea_completa_no_se_corta_y_la_de_pantalla_si() {
+        let long = "x".repeat(150);
+        let full = full_line(&long).expect("no vacía");
+        assert_eq!(full.chars().count(), 150, "el archivo guarda entera");
+        let screen = normalize_line(&long).expect("no vacía");
+        assert_eq!(screen.chars().count(), MAX_LOG_COLS);
+        assert!(screen.ends_with('…'));
+        // screen_line conserva el prefijo del trail y corta solo el mensaje.
+        let formatted = format!("[12:34:56.789 INFO I] {long}");
+        let shown = screen_line(&formatted);
+        assert!(shown.starts_with("[12:34:56.789 INFO I] "), "{shown}");
+        let message = shown.split_once("] ").expect("prefijo").1;
+        assert_eq!(message.chars().count(), MAX_LOG_COLS, "{shown}");
+        assert!(message.ends_with('…'), "{shown}");
+        assert_eq!(
+            screen_line("[12:34:56.789 INFO I] ok"),
+            "[12:34:56.789 INFO I] ok"
+        );
+    }
+
+    /// El default de `log_full` entrega a `log` la copia truncada.
+    #[test]
+    fn log_full_por_defecto_entrega_la_copia_de_pantalla() {
+        #[derive(Default)]
+        struct Capture {
+            lines: Mutex<Vec<String>>,
+        }
+        impl LiveOutput for Capture {
+            fn log(&self, line: &str) {
+                self.lines.lock().expect("líneas").push(line.to_string());
+            }
+            fn progress(&self, _line: &str) {}
+            fn stage(&self, _label: Option<&str>) {}
+            fn milestone(&self, _label: &str, _elapsed: Duration) {}
+        }
+        let capture = Capture::default();
+        capture.log_full(&"x".repeat(150));
+        let lines = capture.lines.lock().expect("líneas");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].chars().count(), MAX_LOG_COLS, "pantalla cortada");
     }
 
     #[test]

@@ -21,11 +21,16 @@ use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 pub(super) const MODELS_DIR: &str = "models";
 
 /// Plazos de subprocess (L3-6): el gate mide RSS de un embed (generoso:
-/// descarga de modelo incluida, 900 s — en fuseblk los imports comen ~250 s);
-/// el refresh reconstruye el índice sobre vaults grandes (900 s); el probe
-/// el probe de metadatos del repo (sin pesos) es una llamada corta (120 s).
-/// Un cuelgue de infarto se mata tipado, nunca cuelga el instalador.
-pub(super) const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
+/// descarga de modelo incluida); el refresh reconstruye el índice sobre
+/// vaults grandes (900 s); el probe de metadatos del repo (sin pesos) es
+/// una llamada corta (120 s). Un cuelgue de infarto se mata tipado, nunca
+/// cuelga el instalador.
+///
+/// Gate default 1800 s (S2, evidencia beta.11 en NTFS/fuseblk): una corrida
+/// en frío murió a los 900 s sin una sola línea de progreso del hijo; la
+/// fase de imports ML sola midió 269,4 s en caliente y el import-check
+/// 175,3 s en frío / 60,4 s en caliente — 900 s no cubre el arranque frío.
+pub(super) const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1800);
 
 /// Status reservado en `CommandOutput` para un veredicto de plazo vencido
 /// entregado por un `CommandRunner` (el adaptador real entrega `Err(Timeout)`
@@ -45,6 +50,17 @@ pub(super) fn probe_timeout() -> std::time::Duration {
         .and_then(|raw| raw.parse::<u64>().ok())
         .filter(|secs| *secs > 0)
         .map_or(PROBE_TIMEOUT, std::time::Duration::from_secs)
+}
+
+/// Plazo efectivo del gate `embed-check` (S2): el default de producción
+/// ([`GATE_TIMEOUT`], 1800 s), salvo que `TEPOCHCALLI_GATE_TIMEOUT_SECS`
+/// lo suba/baje — mismo patrón que el probe. Inválidos o 0 ⇒ default.
+pub(super) fn gate_timeout() -> std::time::Duration {
+    std::env::var("TEPOCHCALLI_GATE_TIMEOUT_SECS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .map_or(GATE_TIMEOUT, std::time::Duration::from_secs)
 }
 
 /// Run the vault venv interpreter with its model-cache sandbox and the
@@ -280,9 +296,9 @@ mod tests {
         )
         .expect_err("el plazo vencido es un error tipado");
         assert_eq!(
-            std::time::Duration::from_secs(900),
+            std::time::Duration::from_secs(1800),
             GATE_TIMEOUT,
-            "plazo del gate que cubre imports + descarga"
+            "plazo del gate que cubre el arranque frío en NTFS + descarga"
         );
         assert_eq!(err.exit_code(), 46, "timeout tipado, no PhaseFailed");
         assert!(
@@ -384,43 +400,61 @@ mod tests {
     }
 
     /// Restaura la variable al soltar: `set_var` muta el proceso de test entero.
-    struct ProbeEnv(Option<std::ffi::OsString>);
+    struct EnvGuard(&'static str, Option<std::ffi::OsString>);
 
-    impl ProbeEnv {
-        const KEY: &'static str = "TEPOCHCALLI_PROBE_TIMEOUT_SECS";
-
-        fn set(value: Option<&str>) -> Self {
-            let previous = std::env::var_os(Self::KEY);
+    impl EnvGuard {
+        fn set(key: &'static str, value: Option<&str>) -> Self {
+            let previous = std::env::var_os(key);
             match value {
-                Some(value) => std::env::set_var(Self::KEY, value),
-                None => std::env::remove_var(Self::KEY),
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
             }
-            Self(previous)
+            Self(key, previous)
         }
     }
 
-    impl Drop for ProbeEnv {
+    impl Drop for EnvGuard {
         fn drop(&mut self) {
-            match self.0.take() {
-                Some(value) => std::env::set_var(Self::KEY, value),
-                None => std::env::remove_var(Self::KEY),
+            match self.1.take() {
+                Some(value) => std::env::set_var(self.0, value),
+                None => std::env::remove_var(self.0),
             }
         }
     }
+
+    const PROBE_KEY: &str = "TEPOCHCALLI_PROBE_TIMEOUT_SECS";
+    const GATE_KEY: &str = "TEPOCHCALLI_GATE_TIMEOUT_SECS";
 
     #[test]
     fn probe_timeout_defaults_to_120s_and_only_a_positive_int_overrides_it() {
-        let unset = ProbeEnv::set(None);
+        let unset = EnvGuard::set(PROBE_KEY, None);
         assert_eq!(probe_timeout(), PROBE_TIMEOUT, "default de producción");
         drop(unset);
 
-        let valid = ProbeEnv::set(Some("300"));
+        let valid = EnvGuard::set(PROBE_KEY, Some("300"));
         assert_eq!(probe_timeout(), std::time::Duration::from_secs(300));
         drop(valid);
 
         for bad in ["0", "soon", "-5", ""] {
-            let guard = ProbeEnv::set(Some(bad));
+            let guard = EnvGuard::set(PROBE_KEY, Some(bad));
             assert_eq!(probe_timeout(), PROBE_TIMEOUT, "inválido {bad:?}");
+            drop(guard);
+        }
+    }
+
+    #[test]
+    fn gate_timeout_defaults_to_1800s_and_only_a_positive_int_overrides_it() {
+        let unset = EnvGuard::set(GATE_KEY, None);
+        assert_eq!(gate_timeout(), GATE_TIMEOUT, "default de producción");
+        drop(unset);
+
+        let valid = EnvGuard::set(GATE_KEY, Some("2400"));
+        assert_eq!(gate_timeout(), std::time::Duration::from_secs(2400));
+        drop(valid);
+
+        for bad in ["0", "soon", "-5", ""] {
+            let guard = EnvGuard::set(GATE_KEY, Some(bad));
+            assert_eq!(gate_timeout(), GATE_TIMEOUT, "inválido {bad:?}");
             drop(guard);
         }
     }

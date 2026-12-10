@@ -18,7 +18,9 @@ use indicatif::{ProgressBar, ProgressStyle};
 
 use crate::domain::failure::scrub_now;
 use crate::domain::CancelToken;
-use crate::ports::{milestone_line, set_live_output, LiveOutput, Progress, ProgressSpec};
+use crate::ports::{
+    milestone_line, normalize_line, set_live_output, LiveOutput, Progress, ProgressSpec,
+};
 
 /// La barra muestra el hito y el mensaje; `{msg}` lleva la línea compartida
 /// con el modo texto. Sin `{percent}`: el avance es real, no una estimación.
@@ -118,6 +120,17 @@ impl ActiveOutput {
             last_progress: Mutex::new(None),
         }
     }
+
+    /// Fallback sin subscriber (o dentro del dispatch del trail): pinta
+    /// directo, redactado para que un `hf_` no llegue literal.
+    fn paint(&self, line: &str) {
+        let clean = scrub_now(line);
+        match &self.bar {
+            // `println` no rompe el redibujado de la barra (pinta encima).
+            Some(bar) => bar.println(&clean),
+            None => eprintln!("{clean}"),
+        }
+    }
 }
 
 impl LiveOutput for ActiveOutput {
@@ -130,13 +143,20 @@ impl LiveOutput for ActiveOutput {
             trail_event(line);
             return;
         }
-        // Sin subscriber este fallback pinta directo: pasa por el mismo
-        // redactor que el trail para que un `hf_` no llegue literal.
-        let clean = scrub_now(line);
-        match &self.bar {
-            // `println` no rompe el redibujado de la barra (pinta encima).
-            Some(bar) => bar.println(&clean),
-            None => eprintln!("{clean}"),
+        self.paint(line);
+    }
+
+    /// S2: la línea completa viaja al trail (el archivo la guarda entera y
+    /// la capa de pantalla la trunca al pintarla); sin subscriber, la
+    /// pantalla ve directamente la copia truncada.
+    fn log_full(&self, full: &str) {
+        use crate::adapters::logging::{in_trail_dispatch, logging_active, trail_event};
+        if logging_active() && !in_trail_dispatch() {
+            trail_event(full);
+            return;
+        }
+        if let Some(screen) = normalize_line(full) {
+            self.paint(&screen);
         }
     }
 

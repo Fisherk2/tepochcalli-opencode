@@ -16,7 +16,8 @@ use std::time::Duration;
 use crate::domain::error::stash_timeout_stderr;
 use crate::domain::{CancelToken, WizardError};
 use crate::ports::{
-    current_live_output, is_progress_line, normalize_line, CommandOutput, CommandRunner, LiveOutput,
+    current_live_output, full_line, is_progress_line, normalize_line, CommandOutput, CommandRunner,
+    LiveOutput,
 };
 
 /// [`CommandRunner`] over [`std::process::Command`] (no shell wrapping).
@@ -95,11 +96,49 @@ const ENV_KEEP_PREFIX: &[&str] = &["LC_", "XDG_"];
 /// Plazo acotado para recoger los buffers una vez el kill cerró los pipes.
 const DRAIN_AFTER_KILL: Duration = Duration::from_secs(1);
 
+/// Máximo de líneas de stdout del hijo que se vuelcan al log al terminar
+/// una corrida (S2): el stdout del gate es pequeño; el resto se omite con
+/// marcador, nunca silenciosamente.
+const MAX_STDOUT_LOG_LINES: usize = 200;
+
+/// Líneas de stdout tal como viajan al log (prefijo `stdout: `, acotadas).
+fn stdout_log_lines(stdout: &str) -> Vec<String> {
+    let total = stdout.lines().count();
+    let mut lines: Vec<String> = stdout
+        .lines()
+        .take(MAX_STDOUT_LOG_LINES)
+        .map(|line| format!("stdout: {line}"))
+        .collect();
+    if total > MAX_STDOUT_LOG_LINES {
+        lines.push(format!(
+            "stdout: … ({total} lines, showing first {MAX_STDOUT_LOG_LINES})"
+        ));
+    }
+    lines
+}
+
+/// Vuelca el stdout recogido al log (archivo + trail) al cerrar la corrida.
+fn log_stdout(stdout: &str) {
+    for line in stdout_log_lines(stdout) {
+        crate::adapters::logging::trail_event(&line);
+    }
+}
+
+/// Línea DEBUG de spawn (S2): programa, argv, cwd y solo CLAVES del env
+/// (jamás valores: `HF_TOKEN` viaja ahí). Pura para pinar el contrato.
+fn spawn_debug_line(program: &str, args: &[&str], cwd: &Path, env_keys: &[String]) -> String {
+    format!(
+        "spawn program={program} args={args:?} cwd={} env_keys={env_keys:?}",
+        cwd.display()
+    )
+}
+
 /// Aplica env_clear + allowlist del padre sobre `child` (los pares del
 /// caller los pone el caller después, ganando cualquier allowlist).
 fn build_command(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Command {
     let mut child = Command::new(program);
     child.args(args).current_dir(cwd).env_clear();
+    let mut env_keys: Vec<String> = Vec::new();
     // D-009: el hijo es líder de grupo, así que matar al grupo alcanza también
     // a uv/python y a cualquier descendiente que retenga los pipes.
     #[cfg(unix)]
@@ -114,10 +153,16 @@ fn build_command(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)])
         let kept = ENV_KEEP_EXACT.contains(&key_str)
             || ENV_KEEP_PREFIX.iter().any(|p| key_str.starts_with(p));
         if kept {
+            env_keys.push(key_str.to_string());
             child.env(key, value);
         }
     }
     child.envs(env.iter().copied());
+    env_keys.sort();
+    env_keys.extend(env.iter().map(|(key, _)| (*key).to_string()));
+    // S2: un DEBUG por spawn, central para `run` y `run_inner` (uv sync,
+    // import-check, gate…); solo nombres de claves, nunca valores.
+    tracing::debug!("{}", spawn_debug_line(program, args, cwd, &env_keys));
     child
 }
 
@@ -162,6 +207,7 @@ impl CommandRunner for StdCommandRunner {
         );
         let status = child.wait().map_err(|_| WizardError::PhaseFailed)?;
         let (stdout, stderr) = text_rx.recv().unwrap_or_default();
+        log_stdout(&stdout);
         Ok(CommandOutput {
             // `code()` is `None` on Unix signal death; keep it numeric.
             status: status.code().unwrap_or(-1),
@@ -272,16 +318,20 @@ fn drain_stderr(pipe: Option<ChildStderr>, live: Option<&dyn LiveOutput>) -> Str
 
 /// Una línea ya separada: tqdm ⇒ mensaje de la barra (una sola vez por texto);
 /// el resto ⇒ log. Sin salida viva no se imprime nada (el texto ya viaja en el
-/// `CommandOutput`).
+/// `CommandOutput`). S2: la línea de log viaja COMPLETA (`log_full`); la
+/// detección tqdm y la barra siguen viendo la copia truncada de pantalla.
 fn emit_line(raw: &str, live: Option<&dyn LiveOutput>, last_progress: &mut String) {
     let Some(live) = live else {
         return;
     };
-    let Some(line) = normalize_line(raw) else {
+    let Some(full) = full_line(raw) else {
+        return;
+    };
+    let Some(line) = normalize_line(&full) else {
         return;
     };
     if !is_progress_line(&line) {
-        live.log(&line);
+        live.log_full(&full);
     } else if line != *last_progress {
         *last_progress = line.clone();
         live.progress(&line);
@@ -350,6 +400,7 @@ fn run_inner(
             let (stdout, stderr) = text_rx
                 .recv_timeout(timeout)
                 .unwrap_or_else(|_| (String::new(), String::new()));
+            log_stdout(&stdout);
             Ok(CommandOutput {
                 status,
                 stdout,
@@ -370,6 +421,7 @@ fn run_inner(
                 let _ = guard.wait();
             }
             let (stdout, stderr) = text_rx.recv_timeout(DRAIN_AFTER_KILL).unwrap_or_default();
+            log_stdout(&stdout);
             let timed_out = CommandOutput {
                 status: -1,
                 stdout,
@@ -378,5 +430,72 @@ fn run_inner(
             stash_timeout_stderr(timed_out.stderr.clone());
             Err(WizardError::Timeout)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// S2: el DEBUG de spawn lleva programa/argv/cwd y solo claves del env.
+    #[test]
+    fn el_debug_de_spawn_no_lleva_valores_del_env() {
+        let line = spawn_debug_line(
+            "uv",
+            &["sync", "--frozen"],
+            Path::new("/vault"),
+            &["HF_TOKEN".to_string(), "PATH".to_string()],
+        );
+        assert!(line.contains("program=uv"), "{line}");
+        assert!(line.contains("sync"), "{line}");
+        assert!(line.contains("/vault"), "{line}");
+        assert!(line.contains("HF_TOKEN"), "la clave sí se nombra: {line}");
+    }
+
+    /// El volcado de stdout va acotado y avisa cuando omite líneas.
+    #[test]
+    fn el_stdout_al_log_va_acotado_con_marcador() {
+        let many = (0..205)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let lines = stdout_log_lines(&many);
+        assert_eq!(lines.len(), MAX_STDOUT_LOG_LINES + 1, "200 + marcador");
+        assert_eq!(lines[0], "stdout: 0");
+        assert!(lines.last().expect("marcador").contains("205"), "{lines:?}");
+        assert_eq!(stdout_log_lines("{\"ok\":true}"), ["stdout: {\"ok\":true}"]);
+        assert!(stdout_log_lines("").is_empty());
+    }
+
+    /// S2: una línea larga de stderr llega a `log_full` entera (archivo);
+    /// la copia de pantalla truncada la deriva la propia salida viva.
+    #[test]
+    fn una_linea_larga_llega_completa_a_log_full() {
+        #[derive(Default)]
+        struct Capture {
+            full: Mutex<Vec<String>>,
+            screen: Mutex<Vec<String>>,
+        }
+        impl LiveOutput for Capture {
+            fn log(&self, line: &str) {
+                self.screen.lock().expect("pantalla").push(line.to_string());
+            }
+            fn log_full(&self, full: &str) {
+                self.full.lock().expect("completa").push(full.to_string());
+            }
+            fn progress(&self, _line: &str) {}
+            fn stage(&self, _label: Option<&str>) {}
+            fn milestone(&self, _label: &str, _elapsed: Duration) {}
+        }
+        let capture = Capture::default();
+        let long = "x".repeat(150);
+        emit_line(&long, Some(&capture), &mut String::new());
+        let full = capture.full.lock().expect("completa");
+        assert_eq!(full.len(), 1);
+        assert_eq!(full[0].chars().count(), 150, "sin corte de 100 columnas");
+        assert!(
+            capture.screen.lock().expect("pantalla").is_empty(),
+            "la pantalla no recibe la completa por esta costura"
+        );
     }
 }

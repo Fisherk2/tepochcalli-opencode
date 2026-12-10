@@ -172,16 +172,18 @@ pub fn begin_run_log_in(base: &Path, pid: u32) -> PathBuf {
     })
 }
 
-/// `[{unix-secs} +{elapsed}ms] {line}` en el log de la corrida. Sin log
-/// abierto es un no-op (comandos distintos de `install` no lo abren).
+/// `[{HH:MM:SS.mmm} +{elapsed}ms] {line}` en el log de la corrida: el
+/// reloj del trail (UTC propio de `domain::clock`, S2) más el elapsed
+/// acumulado. Sin log abierto es un no-op (comandos sin `install`).
 pub fn log_milestone(line: &str) {
     RUN_LOG.with(|cell| {
         if let Some((path, started)) = cell.borrow().as_ref() {
+            let (secs, millis) = crate::domain::clock::unix_now();
+            let (hours, minutes, seconds, millis) = crate::domain::clock::hms_millis(secs, millis);
             write_failure_log(
                 path,
                 &format!(
-                    "[{} +{}ms] {line}",
-                    now_secs(),
+                    "[{hours:02}:{minutes:02}:{seconds:02}.{millis:03} +{}ms] {line}",
                     started.elapsed().as_millis()
                 ),
             );

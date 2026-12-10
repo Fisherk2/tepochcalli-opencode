@@ -16,7 +16,8 @@ pub use net::HttpClient;
 pub use payload::{MergeReport, PayloadSource};
 pub use proc::{CommandOutput, CommandRunner};
 pub use ui::{
-    advance_active_stage, current_live_output, emit_milestone, emit_progress, has_active_progress,
-    is_progress_line, milestone_line, normalize_line, run_stage, set_active_progress,
-    set_live_output, LiveOutput, MenuView, Progress, ProgressSpec, Ui, MAX_LOG_COLS, NO_DEFAULT,
+    advance_active_stage, current_live_output, emit_milestone, emit_progress, full_line,
+    has_active_progress, is_progress_line, milestone_line, normalize_line, run_stage, screen_line,
+    set_active_progress, set_live_output, LiveOutput, MenuView, Progress, ProgressSpec, Ui,
+    MAX_LOG_COLS, NO_DEFAULT,
 };

@@ -153,6 +153,31 @@ def resolve_models_dir(vault_root: Path) -> Path:
     return resolved
 
 
+VAULT_ROOT_ENV: Final = "TEPOCHCALLI_VAULT_ROOT"
+"""Override de la raíz del vault (pruebas/vaults alternativos); default: la del payload.
+
+Vive aquí (S2) y no en `app`: el gate `embed-check` resuelve la raíz sin
+importar el motor (`cocoindex`/`SentenceTransformerEmbedder` de `app.py`).
+`app` lo re-exporta para sus consumidores existentes.
+"""
+
+
+def resolve_vault_root() -> Path:
+    """Resuelve la raíz del vault (absoluta): env `TEPOCHCALLI_VAULT_ROOT` o la del payload.
+
+    La derivación por `__file__` es estable porque el paquete es editable desde
+    `<vault>/.tepochcalli/flow/` (mismo layout que instala el wizard, D2):
+    este fichero cuelga del mismo directorio que `app.py`, así que
+    `parents[3]` da el mismo vault. Se resuelve SIEMPRE: `source_path` y el
+    walk deben ser independientes del cwd (misma regla que el composition
+    root del MCP).
+    """
+    override = os.environ.get(VAULT_ROOT_ENV)
+    if override:
+        return Path(override).resolve()
+    return Path(__file__).resolve().parents[3]
+
+
 def is_sha40(revision: str) -> bool:
     """ADR-020 §4.5: `revision` es commit SHA de 40 hex, nunca branch ni tag.
 

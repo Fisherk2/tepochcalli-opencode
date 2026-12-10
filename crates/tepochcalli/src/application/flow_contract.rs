@@ -15,7 +15,7 @@ use crate::domain::error::stash_phase_detail;
 use crate::domain::{CancelToken, WizardError};
 use crate::ports::{CommandOutput, CommandRunner};
 
-use super::flow_cli::{probe_timeout, run_flow_cli, GATE_TIMEOUT, REFRESH_TIMEOUT};
+use super::flow_cli::{gate_timeout, probe_timeout, run_flow_cli, REFRESH_TIMEOUT};
 use super::text::{json_bool, json_string, json_u32, json_u64};
 
 /// Flow CLI module invoked through the venv interpreter (D24).
@@ -151,7 +151,7 @@ pub(super) fn spawn_gate_with_trust(
     if trust_remote_code {
         args.push(TRUST_REMOTE_CODE_ARG);
     }
-    run_flow_cli(proc, vault, &args, &[], token, cancel, GATE_TIMEOUT)
+    run_flow_cli(proc, vault, &args, &[], token, cancel, gate_timeout())
 }
 
 /// Probe de metadatos del repo (C6): `venv python -m tepochcalli_flow

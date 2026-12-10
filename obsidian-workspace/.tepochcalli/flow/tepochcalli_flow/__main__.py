@@ -140,8 +140,9 @@ def build_embedder_for_model(
     """
     from sentence_transformers import SentenceTransformer
 
-    from .app import resolve_vault_root
-    from .config import load_config
+    # S2: la raíz sale de `config` (sin motor), NO de `.app` — importar `app`
+    # arrastra cocoindex + conector lancedb al arranque del gate en frío.
+    from .config import load_config, resolve_vault_root
     from .model_store import ensure_local_model
 
     config = load_config(resolve_vault_root())
@@ -157,6 +158,8 @@ def build_embedder_for_model(
     )
     # El consentimiento por corrida gobierna la descarga y la carga; el TOML
     # (`config.embedding.trust_remote_code`) NO autoriza descargar (ADR-020 §4.4).
+    # shortcut(S3): punto de construcción del gate — ahí va `device=` cuando
+    # S3 lo cablee; hoy no se pasa device.
     return SentenceTransformer(
         str(ensure_local_model(candidate, trust_remote_code=trust_remote_code)),
         trust_remote_code=trust_remote_code,

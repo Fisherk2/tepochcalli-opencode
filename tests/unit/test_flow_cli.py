@@ -16,6 +16,8 @@ Linux informa KB, macOS bytes) se pina con un test por rama.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import types
@@ -189,6 +191,28 @@ def test_embed_check_uses_control_phrase(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
     assert cli.cmd_embed_check("some-model")["ok"] is True
     assert seen == ["tepochcalli embedding check"]
+
+
+def test_embed_check_import_does_not_pull_cocoindex_or_app() -> None:
+    """S2: importar el CLI no arrastra el motor (arranque frío del gate).
+
+    En subproceso limpio (esta sesión ya puede tener `app` importado por
+    otros tests): ni `cocoindex` ni `tepochcalli_flow.app` en `sys.modules`
+    tras importar `tepochcalli_flow.__main__`.
+    """
+    flow_dir = str(Path(cli.__file__).resolve().parents[1])
+    env = {
+        **os.environ,
+        "PYTHONPATH": flow_dir + os.pathsep + os.environ.get("PYTHONPATH", ""),
+    }
+    code = (
+        "import sys, tepochcalli_flow.__main__; "
+        "print('cocoindex' in sys.modules, 'tepochcalli_flow.app' in sys.modules)"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, env=env
+    ).stdout.strip()
+    assert out == "False False"
 
 
 def test_embed_check_materializes_the_candidate_model_at_the_stable_path(

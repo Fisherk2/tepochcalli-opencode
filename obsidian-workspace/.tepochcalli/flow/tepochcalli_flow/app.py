@@ -68,6 +68,8 @@ from cocoindex.resources.id import IdGenerator
 from . import config as flow_config
 from . import progress, source
 from .citation import normalize_source_path
+from .config import VAULT_ROOT_ENV as VAULT_ROOT_ENV  # noqa: F401  # re-export explícito (mypy): tests y wiring consumen los nombres vía app (S2: la definición vive en config, sin motor)
+from .config import resolve_vault_root as resolve_vault_root
 from .layout import DB_RELPATH, ENGINE_STATE_RELPATH, LOCK_RELPATH, TABLE_NAME  # noqa: F401  # re-export: tests y wiring del flow consumen los nombres vía app
 from .model_store import ensure_local_model
 from .models import EMBEDDER, LANCE_DB, ROOT_KEY, ChunkRow, RefreshReport
@@ -77,9 +79,6 @@ from .refresh_lock import release_refresh_lock as _release_refresh_lock
 from .roots import DEFAULT_ROOTS
 
 logger = logging.getLogger(__name__)
-
-VAULT_ROOT_ENV: Final = "TEPOCHCALLI_VAULT_ROOT"
-"""Override de la raíz del vault (pruebas/vaults alternativos); default: la del payload."""
 
 FILE_PROCESSOR: Final = "index_file"
 """Nombre del componente por fichero: de SUS stats sale `indexed` (data plane).
@@ -130,20 +129,6 @@ class EmbeddingApiKeyMissingError(ValueError):
             "define la clave para provider='litellm'"
         )
         self.api_key_env = api_key_env
-
-
-def resolve_vault_root() -> Path:
-    """Resuelve la raíz del vault (absoluta): env `TEPOCHCALLI_VAULT_ROOT` o la del payload.
-
-    La derivación por `__file__` es estable porque el paquete es editable desde
-    `<vault>/.tepochcalli/flow/` (mismo layout que instala el wizard, D2). Se
-    resuelve SIEMPRE: `source_path` y el walk deben ser independientes del cwd
-    desde el que se lanzó el server (misma regla que el composition root del MCP).
-    """
-    override = os.environ.get(VAULT_ROOT_ENV)
-    if override:
-        return Path(override).resolve()
-    return Path(__file__).resolve().parents[3]
 
 
 def _build_embedder(config: flow_config.Config) -> object:
