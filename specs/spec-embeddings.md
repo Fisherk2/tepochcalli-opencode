@@ -45,7 +45,7 @@ El flow lee `[embedding]` de `tepochcalli.toml`: `provider = "local"` o `provide
 | Modelo | el ID de HF que elija el usuario (fila del catálogo o texto libre); sin default |
 | Dimensiones | las del embedder elegido (384, 768, 1024…) |
 | Peso | el del ID elegido, calculado con `hf download --dry-run` (subprocess de la CLI pineada; §Enmienda 2026-12-07) |
-| Inferencia | CPU en local (torch CPU wheel en venv) o remota en API |
+| Inferencia | Local con la variante torch del device elegido (extra `cpu` → wheel `+cpu`; extra `cu130` → wheel `+cu130`, ADR-026) o remota en API |
 | Idiomas objetivo | según el modelo elegido |
 | Uso en sistema | chunks de `00-resources/` + query de `search` |
 
@@ -277,6 +277,11 @@ fase sustituye. Depende de **ADR-015** (*Accepted* 2026-11-19) y de la enmienda 
   aceptados `cpu` (preseleccionado) | `cuda` | `cuda:N` (BACKLOG.md §2 / US-H9; la clave ya existe
   en §Estructura; `mps`/otros → futuro, trigger ADR-015 §8). La
   elección aplica por igual a indexación y búsquedas: comparten el mismo embedder.
+* **Enmienda 2026-12-10 ([ADR-026](../docs/adr/adr-026-torch-por-device.md), Accepted):** el `device`
+  también selecciona la variante de torch en disco — el wizard sincroniza con `--extra cpu`
+  (`cpu`/`mps`/`auto`/api/none) o `--extra cu130` (`cuda`/`cuda:N`) desde un único `uv.lock` con
+  extras en conflicto, y el gate `embed-check` recibe `--device <persistido>` hasta
+  `SentenceTransformer(device=...)`, sin fallback silencioso. El sync de usuario lleva `--no-dev`.
 * La re-entrada `tepochcalli config embedder` **preserva el valor `device` existente** como
   preselección, para no sobrescribir una elección manual.
 * Drift conocido (a corregir en la implementación FUTURA, no en esta enmienda):
