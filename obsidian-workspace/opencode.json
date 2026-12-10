@@ -111,6 +111,7 @@
         "type": "local",
         "command": [".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"],
         "cwd": ".",
+        "protocol": "legacy",
         "environment": {
           "TEPOCHCALLI_ROOT": ".",
           "INDEXER_DIR": "00-resources",

@@ -158,6 +158,7 @@ fn managed_entry(environment: serde_json::Value) -> String {
         "type": "local",
         "command": [mcp_python_command(), "-m", "tepochcalli_mcp"],
         "cwd": ".",
+        "protocol": "legacy",
         "environment": environment,
         "disabled": false
     }}}})
@@ -216,6 +217,10 @@ fn i1_preserves_unrelated_servers_and_manages_only_rag() {
     assert_eq!(entry["command"][1], "-m");
     assert_eq!(entry["command"][2], "tepochcalli_mcp");
     assert_eq!(entry["cwd"], ".");
+    assert_eq!(
+        entry["protocol"], "legacy",
+        "beta.13: skip OpenCode's auto server/discover probe (initialize first)"
+    );
     assert_eq!(entry["environment"]["TEPOCHCALLI_ROOT"], ".");
     assert_eq!(
         entry["environment"][MODEL_DIR_ENV], ".tepochcalli/models",

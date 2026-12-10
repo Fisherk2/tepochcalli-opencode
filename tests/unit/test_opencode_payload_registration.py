@@ -46,6 +46,7 @@ RAG_ENTRY: dict[str, Any] = {
     "type": "local",
     "command": RAG_COMMAND,
     "cwd": ".",
+    "protocol": "legacy",
     "environment": {
         "INDEXER_DIR": "fake-notes",
         "TEPOCHCALLI_TOP_K": "7",
@@ -70,6 +71,7 @@ def _f8_merge(doc: dict[str, Any]) -> None:
         "type": "local",
         "command": RAG_COMMAND,
         "cwd": ".",
+        "protocol": "legacy",
         "environment": environment,
         "disabled": False,
     }
@@ -127,6 +129,7 @@ def test_payload_is_clean_and_contractual() -> None:
         "type": "local",
         "command": RAG_COMMAND,
         "cwd": ".",
+        "protocol": "legacy",
         "environment": {
             # Payload v1 usa el scaffold en minúsculas; la spec-vault-structure
             # (§Nota de convención) tiene abierta la acción de alinearlo.

@@ -423,3 +423,26 @@ Reemplaza, sin re-escribir el texto Accepted anterior:
 * Gates actualizados: `test_payload_stays_under_220_tokens_in_every_state` (unit),
   `_assert_tokens_under_ceiling` (integration) y los 2 asserts del wire
   (`test_mcp_contract`).
+
+## Enmienda 2026-12-10 — `protocol: "legacy"` en la entrada gestionada (beta.13)
+
+Corrección de config, sin re-escribir el texto Accepted anterior:
+
+* La entrada gestionada `mcp.servers.tepochcalli-rag` (plantilla del payload +
+  `expected_rag_entry` del wizard) fija **`"protocol": "legacy"`** tras `cwd`.
+  OpenCode sin el campo usa `auto` por defecto: sondea `server/discover`
+  (revisión 2026-07-28) antes del handshake; el server dual-era bloquea la
+  conexión en la era moderna al recibir el probe y rechaza el `initialize`
+  posterior (`-32022`: «connection is serving the 2026-07-28 protocol; the
+  initialize handshake is not accepted»). `legacy` salta el probe: el primer
+  frame es `initialize` y se negocia una versión pre-2026 (≤2025-11-25).
+* El pin es **del cliente** (campo de config de OpenCode), no del server:
+  `tepochcalli_mcp` y el pin `mcp==2.3.0` quedan intactos y el server sigue
+  anunciando ambas eras (handshake + 2026-07-28). Las 7 tools, sus shapes,
+  el dialecto `E_*` y la frontera B′ no cambian.
+* Propagación: el merge existente (`merge_mcp_config`) escribe la clave en
+  Install (I1) y en Update (U2, tras el backup U1), así que un vault creado
+  con beta.12 se repara con Update, sin reinstalar.
+* Sin ADR nuevo: no toca D1-D8, ni dependencias, ni shapes del contrato —
+  solo alinea la config emitida con la negociación ya soportada por ambas
+  partes (docs OpenCode §MCP servers / `protocol`).

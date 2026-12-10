@@ -72,8 +72,10 @@ pub fn mcp_python_command() -> &'static str {
 }
 
 /// The exact entry I1 manages (spec-installer-wizard §Merge): key order is
-/// the payload's (`type/command/cwd/environment/disabled`), preserved by
-/// the `preserve_order` serializer on both write and comparison.
+/// the payload's (`type/command/cwd/protocol/environment/disabled`), preserved by
+/// the `preserve_order` serializer on both write and comparison. `protocol`
+/// is pinned to `legacy` (spec-mcp-server §Enmienda 2026-12-10: skip OpenCode's
+/// auto `server/discover` probe; the server stays dual-era).
 pub(super) fn expected_rag_entry(
     environment: serde_json::Map<String, serde_json::Value>,
 ) -> serde_json::Value {
@@ -81,6 +83,7 @@ pub(super) fn expected_rag_entry(
         "type": "local",
         "command": [mcp_python_command(), "-m", "tepochcalli_mcp"],
         "cwd": ".",
+        "protocol": "legacy",
         "environment": serde_json::Value::Object(environment),
         "disabled": false
     })

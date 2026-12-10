@@ -149,6 +149,16 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
     async def journey() -> dict[str, list[str]]:
         shapes: dict[str, list[str]] = {}
         async with running_server(env) as session:
+            # beta.13: el cliente legacy (initialize primero, sin probe
+            # server/discover) negocia una versión de la era handshake, jamás
+            # la moderna 2026-07-28 — es el pin `protocol: "legacy"` de la
+            # entrada gestionada, afirmado aquí en el wire.
+            assert session.protocol_version in {
+                "2024-11-05",
+                "2025-03-26",
+                "2025-06-18",
+                "2025-11-25",
+            }, session.protocol_version
             # --- request shape: exactamente las 4 tools y sus input schemas ---
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             assert sorted(tools) == [
