@@ -7,6 +7,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.12] - 2026-12-10
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **Torch por device** (S3 `c3d16de`, [ADR-026](docs/adr/adr-026-torch-por-device.md)
+  `3d94717`): `torch` sale de las dependencias directas a extras en conflicto `cpu`/`cu130`
+  en un único lock universal, con `[tool.uv.sources]` por extra; el wizard sincroniza con
+  `--frozen --no-dev --extra` según el `device` persistido (`cuda`/`cuda:N` ⇒ `cu130`) y
+  `UV_LINK_MODE=copy`, y el gate `embed-check` recibe `--device` hasta
+  `SentenceTransformer(device=...)`, sin fallback silencioso. El venv de desarrollo fija
+  `--extra cpu` (sin él la resolución por defecto instalaba la pila cu130 sobre la CPU:
+  medido, 20 paquetes y ~4 min de copia en NTFS).
+- **V-19 con lista filtrada** (S4 `cf70c51`): antes del consentimiento se listan los
+  paquetes bloqueados del `uv.lock` filtrados por el extra elegido (`cpu` excluye la
+  entrada `+cu130` y el subárbol `nvidia-*`/`triton`/`cuda-*`; `cu130` excluye `+cpu`);
+  lock ilegible ⇒ cuerpo genérico y `--non-interactive` avisa solo el conteo.
+- **V-20 opt-in** (S4 `cf70c51`): puerta antes de `embed-check` en Install I5 y en
+  Change-Embedder (saltar es la opción por defecto; la duración anunciada sale de
+  `gate_timeout()`); saltar no es fallo — Install sigue con `dims` nulos y `verify` corre,
+  Change aplica la config sin verificar y ambos cierres avisan de modelo sin verificar;
+  no interactivo omite con el hito de log `gate omitted: non-interactive` y `Esc` propaga
+  `UserAborted` al rollback. Update no lleva V-20.
+- **Una barra con etapa visible** (S4 `75cbb33`): seam de suspensión
+  (`LiveOutput::set_suspended`/`suspended_print`) para que prompts y paneles no peleen con
+  `indicatif` en stderr; cabecera persistente (`ProgressSpec`: vault, ficheros/dirs, aviso
+  ESC y zona de logs) en los cinco sitios de operación; nomenclatura de etapa
+  (`Stage::name` + `ui_label`) fijada antes de cada subpaso I1–I5 y C/D; la línea `tqdm`
+  del hijo es sufijo del mensaje compuesto (etapa · hecho · transcurrido · ETA) y el
+  `stdout` del hijo drena en vivo como `stderr`; la escritura en operación pasa por
+  `ports::emit_log`.
+- **Log fiel y gate observable** (S2 `24f17ab`): la línea completa del hijo viaja al
+  archivo (`log_full`) y la pantalla conserva el corte de 100 columnas; el `stdout`
+  recogido se vuelca al log acotado a 200 líneas con marcador; cada spawn deja un `DEBUG`
+  con programa/`argv`/`cwd` y solo claves del entorno (nunca valores); el anuncio de
+  rollback V-18 se espeja al log de la corrida; cada sub-hito del gate deja su línea
+  `gate substep started` y el monitor emite heartbeat si no cambia en >60 s.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Presupuesto del gate**: 900 s → 1800 s con override `TEPOCHCALLI_GATE_TIMEOUT_SECS`
+  (inválido/`0` ⇒ default); evidencia: corrida fría en NTFS muerta a 900 s sin progreso.
+  El arranque de `embed-check` ya no importa `cocoindex` ni el conector `lancedb`
+  (`resolve_vault_root` a `config.py`; `__main__` sin `.app`).
+- **V-18 en vivo y retorno al menú** (S4 `cf70c51`): `InstallSnapshot::restore_plan`
+  predice la lista de restauración y la pantalla de rollback se pinta antes de compensar,
+  bajo su propia barra con progreso por bloque; en el flujo de menú todo fallo compensado
+  vuelve al menú guardando `pending_exit`, que se entrega al elegir Exit (los
+  subcomandos directos conservan sus códigos inmediatos 41/42/130).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **Verificación del venv editable y purga de residuo** (S1 `6d5d535`): I5 exigía el
+  directorio físico `tepochcalli_mcp` en `site-packages`, pero `uv sync --frozen` instala
+  el payload editable (dist-info + finder `__editable__`); la verificación acepta ambas
+  formas y el detalle de fallo nombra rutas buscadas, entradas y lo esperado. La
+  compensación purga además `__pycache__`/`*.egg-info` generados y el `db/` creado en
+  esa corrida (conserva uno preexistente con contenido); los snapshots de modelo
+  completos se conservan por diseño ([ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)
+  §4.6).
+- **Riesgos abiertos** (sin maquillar): la sincronización `cu130` **no se ha ejercitado
+  de extremo a extremo en hardware GPU** (solo resolución del lock: `torch
+  2.14.1+cu130` publicado en el índice; el gate con `--device` queda cubierto por tests
+  con fakes); una instalación limpia en frío sobre NTFS puede superar los 15 min incluso
+  saltando el gate V-20 (descarga del modelo + copia de dependencias); el gate es ahora
+  opt-in por defecto-salto, así que el camino de modelo sin verificar (aviso en el
+  cierre) queda como ruta habitual, no excepcional. Residuales menores de esta ola:
+  `Esc` en el menú sale con 41 en vez de devolver `pending_exit`, el aviso de modelo
+  sin verificar de Install viaja en línea de log y no en la pantalla V-17, y la
+  descarga I2 comparte la constante elevada de 1800 s.
+- **Solo local**: bump one-version `0.1.0-beta.11` → `0.1.0-beta.12` en los 10 ficheros
+  canónicos (`0.1.0b12` en `uv.lock`) + default `pypi-publish-beta` (el ejemplo de
+  `.github/workflows/release.yml` no se toca: sin edición de workflows en esta
+  preparación); **sin tag, sin Release, sin PyPI, sin push** — la publicación sigue
+  pendiente de orden expresa del dueño.
+
 ## [0.1.0-beta.11] - 2026-12-08
 
 <!-- markdownlint-disable-next-line MD024 -->
