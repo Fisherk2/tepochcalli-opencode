@@ -72,13 +72,22 @@ pub fn index_meta_path(vault: &Path) -> PathBuf {
     vault.join(RUNTIME_DIR).join(DB_DIR).join(INDEX_META_FILE)
 }
 
-/// I5 compensation (T14): remove the metadata sidecar (+ its temp). The index
-/// dir itself stays when other passes wrote it; placeholders and user files
-/// are never touched; missing files are a no-op.
+/// I5 compensation (T14): remove the metadata sidecar (+ its temp), then
+/// the `db/` dir itself when nothing else remains. This fn receives no
+/// snapshot, and the dir it can remove here is exactly the one `run_phase7`
+/// created holding only that sidecar (the deferred build writes nothing
+/// else during install): empty ⇒ created by I5 (or already empty) ⇒ it
+/// goes; any other content — a pre-existing index, placeholders, user
+/// files — keeps the dir untouched (`remove_dir` refuses non-empty dirs).
+/// The total rollback (`rollback_install`, runtime not pre-existing) still
+/// removes the whole runtime recursively. Missing files are a no-op.
 pub fn compensate_phase7(vault: &Path) {
     let meta = index_meta_path(vault);
     let _ = std::fs::remove_file(&meta);
     let _ = std::fs::remove_file(meta.with_extension("json.tmp"));
+    if let Some(dir) = meta.parent() {
+        let _ = std::fs::remove_dir(dir);
+    }
 }
 
 /// Temp file + rename: a failed write never leaves half a sidecar, and an
@@ -208,6 +217,50 @@ mod tests {
         assert_eq!(json_raw(&body, "model"), Some("org/weird\\\"name\\\\v2"));
         assert_eq!(json_u64(&body, "dims"), Some(384));
         assert_eq!(json_raw(&body, "revision"), Some(revision.as_str()));
+    }
+
+    #[test]
+    fn i5_compensation_removes_the_db_dir_this_run_created() {
+        let Ok(vault) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let phase6 = Phase6Report {
+            provider: "local".to_string(),
+            model: Some("org/model".to_string()),
+            revision: Some("a".repeat(40)),
+            device: Some("cpu".to_string()),
+            dims: Some(384),
+            rss_peak_bytes: Some(1),
+        };
+        if let Err(err) = run_phase7(vault.path(), &phase6) {
+            panic!("run_phase7: {err:?}");
+        }
+        let db = vault.path().join(RUNTIME_DIR).join(DB_DIR);
+        assert!(db.is_dir(), "run_phase7 creó db/");
+        compensate_phase7(vault.path());
+        assert!(!index_meta_path(vault.path()).exists(), "sin sidecar");
+        assert!(!db.exists(), "el db/ creado por esta corrida desaparece");
+    }
+
+    #[test]
+    fn i5_compensation_keeps_a_pre_existing_db_with_content() {
+        let Ok(vault) = tempfile::tempdir() else {
+            panic!("tempdir");
+        };
+        let db = vault.path().join(RUNTIME_DIR).join(DB_DIR);
+        std::fs::create_dir_all(&db).expect("db preexistente");
+        std::fs::write(db.join("sentinel.txt"), "índice previo\n".as_bytes()).expect("sentinel");
+        std::fs::write(db.join(INDEX_META_FILE), b"{}\n").expect("sidecar previo");
+        compensate_phase7(vault.path());
+        assert!(
+            !index_meta_path(vault.path()).exists(),
+            "el sidecar se retira"
+        );
+        assert_eq!(
+            std::fs::read(db.join("sentinel.txt")).expect("sentinel"),
+            "índice previo\n".as_bytes(),
+            "un db/ preexistente con contenido no se toca"
+        );
     }
 
     /// El sidecar lleva el model id en claro: usuario-privado aunque la

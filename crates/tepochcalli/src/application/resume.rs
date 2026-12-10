@@ -50,14 +50,46 @@ pub fn compensate_phase3(vault: &Path) {
 
 /// Sube desde `target` podando directorios VACÍOS; `remove_dir` se niega si
 /// tienen algo, y esa negativa es la guarda que protege el contenido del
-/// usuario. Nunca toca el vault.
+/// usuario. Nunca toca el vault. Artefactos GENERADOS por la corrida bajo
+/// un scope que se está podando (`__pycache__/`, `*.egg-info`: imports del
+/// venv editable y el egg-info de `uv sync`) se retiran antes de probar —
+/// nunca salen del scope ni de esos nombres exactos.
 fn prune_empty_ancestors(vault: &Path, target: &Path) {
     let mut current = target.parent();
     while let Some(dir) = current {
-        if dir == vault || std::fs::remove_dir(dir).is_err() {
+        if dir == vault {
+            break;
+        }
+        purge_generated_artifacts(dir);
+        if std::fs::remove_dir(dir).is_err() {
             break;
         }
         current = dir.parent();
+    }
+}
+
+/// Retira los hijos inmediatos `__pycache__`/`*.egg-info` de `dir` (el
+/// egg-info vive en `flow/`, padre del paquete: la poda lo visita al subir).
+/// Un enlace se desvincula sin seguirlo; un fichero `*.egg-info` suelto se
+/// borra como fichero.
+fn purge_generated_artifacts(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let generated = name == "__pycache__" || name.to_string_lossy().ends_with(".egg-info");
+        if !generated {
+            continue;
+        }
+        let path = entry.path();
+        let is_real_dir = std::fs::symlink_metadata(&path)
+            .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink());
+        if is_real_dir {
+            let _ = std::fs::remove_dir_all(&path);
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
 
@@ -262,5 +294,51 @@ pub fn payload_local_ready(flag: Option<&str>) -> bool {
     match flag {
         Some(raw) if !raw.trim().is_empty() => Path::new(raw.trim()).is_dir(),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compensate_phase3;
+
+    #[test]
+    fn compensation_purges_generated_artifacts_but_keeps_user_files() {
+        let vault = tempfile::tempdir().expect("tempdir");
+        let pkg = vault.path().join(".tepochcalli/flow/tepochcalli_flow");
+        std::fs::create_dir_all(pkg.join("__pycache__")).expect("pycache");
+        std::fs::write(pkg.join("app.py"), b"app\n").expect("app");
+        std::fs::write(pkg.join("__pycache__/app.cpython-313.pyc"), b"pyc").expect("pyc");
+        let egg = vault
+            .path()
+            .join(".tepochcalli/flow/tepochcalli_flow.egg-info");
+        std::fs::create_dir_all(&egg).expect("egg-info");
+        std::fs::write(egg.join("PKG-INFO"), b"info\n").expect("PKG-INFO");
+        std::fs::write(
+            vault.path().join(".tepochcalli/flow/keep.txt"),
+            "mío\n".as_bytes(),
+        )
+        .expect("fichero del usuario en el scope");
+        std::fs::write(
+            vault.path().join(".tepochcalli/.install-intent"),
+            ".tepochcalli/flow/tepochcalli_flow/app.py\n",
+        )
+        .expect("intent");
+
+        compensate_phase3(vault.path());
+
+        assert!(
+            !pkg.exists(),
+            "el paquete podado desaparece con su __pycache__"
+        );
+        assert!(!egg.exists(), "el egg-info generado también se purga");
+        assert_eq!(
+            std::fs::read(vault.path().join(".tepochcalli/flow/keep.txt")).expect("keep"),
+            "mío\n".as_bytes(),
+            "el contenido del usuario en el scope sobrevive"
+        );
+        assert!(
+            vault.path().join(".tepochcalli/flow").is_dir(),
+            "el scope con contenido del usuario no se poda"
+        );
     }
 }

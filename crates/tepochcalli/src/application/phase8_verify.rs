@@ -102,27 +102,113 @@ fn check_interpreter(vault: &Path) -> Result<(), WizardError> {
 }
 
 /// `tepochcalli_mcp` inside the venv's `site-packages` (POSIX
-/// `lib/python*/site-packages`, Windows `Lib/site-packages`).
+/// `lib/python*/site-packages`, Windows `Lib/site-packages`). The wizard
+/// installs the payload project EDITABLE (`uv sync --frozen` without
+/// `--no-editable`): there is no physical package dir, only the editable
+/// dist-info (`top_level.txt`) and the `__editable__.*` finder whose
+/// `MAPPING` points at the `mcp/` source tree. Either layout proves the
+/// package; absence in both is a hard failure with the searched paths.
 fn check_package(vault: &Path) -> Result<(), WizardError> {
     const PACKAGE: &str = "tepochcalli_mcp";
     let venv = vault
         .join(super::installer::RUNTIME_DIR)
         .join(super::installer::VENV_DIR_NAME);
-    let windows = venv.join("Lib").join("site-packages").join(PACKAGE);
-    if windows.is_dir() {
-        return Ok(());
-    }
+    let mut searched: Vec<std::path::PathBuf> = vec![venv.join("Lib").join("site-packages")];
     if let Ok(entries) = std::fs::read_dir(venv.join("lib")) {
-        for entry in entries.flatten() {
-            if entry.path().join("site-packages").join(PACKAGE).is_dir() {
-                return Ok(());
+        let mut libs: Vec<std::path::PathBuf> =
+            entries.flatten().map(|entry| entry.path()).collect();
+        libs.sort();
+        searched.extend(libs.into_iter().map(|lib| lib.join("site-packages")));
+    }
+    let mut found: Vec<String> = Vec::new();
+    for site_packages in &searched {
+        if site_packages.join(PACKAGE).is_dir() {
+            return Ok(());
+        }
+        if editable_lists_package(site_packages, PACKAGE, &mut found) {
+            return Ok(());
+        }
+    }
+    let searched = searched
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let found = if found.is_empty() {
+        "(none)".to_string()
+    } else {
+        found.join(", ")
+    };
+    Err(verify_failed(&format!(
+        "{}: {PACKAGE} not found under site-packages; searched [{searched}]; \
+         found [{found}]; expected a physical {PACKAGE}/ dir or an editable \
+         install listing {PACKAGE} (dist-info top_level.txt or __editable__ \
+         finder MAPPING)",
+        super::installer::VENV_DIR_NAME
+    )))
+}
+
+/// Editable proof in one `site-packages`: a dist-info whose `top_level.txt`
+/// lists `package`, or an `__editable__.*_finder.py` whose `MAPPING` maps
+/// it. Relevant entry names are collected for the failure detail.
+fn editable_lists_package(site_packages: &Path, package: &str, found: &mut Vec<String>) -> bool {
+    let Ok(entries) = std::fs::read_dir(site_packages) else {
+        return false;
+    };
+    let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    let mut listed = false;
+    for path in paths {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if name.starts_with("__editable__")
+            || name.contains(package)
+            || name.contains("tepochcalli")
+        {
+            found.push(name.clone());
+        }
+        if name.ends_with(".dist-info") {
+            let top_level = path.join("top_level.txt");
+            if let Ok(body) = std::fs::read_to_string(&top_level) {
+                if body.lines().any(|line| line.trim() == package) {
+                    listed = true;
+                }
+            }
+        } else if name.starts_with("__editable__") && name.ends_with(".py") {
+            if let Ok(body) = std::fs::read_to_string(&path) {
+                if finder_mapping_contains(&body, package) {
+                    listed = true;
+                }
             }
         }
     }
-    Err(verify_failed(&format!(
-        "{}: {PACKAGE} not found under site-packages",
-        super::installer::VENV_DIR_NAME
-    )))
+    listed
+}
+
+/// `true` when the finder's `MAPPING = {...}` has `package` as a key.
+fn finder_mapping_contains(body: &str, package: &str) -> bool {
+    let Some(start) = body.find("MAPPING") else {
+        return false;
+    };
+    let rest = &body[start..];
+    let Some(open) = rest.find('{') else {
+        return false;
+    };
+    let rest = &rest[open + 1..];
+    let Some(close) = rest.find('}') else {
+        return false;
+    };
+    rest[..close].split(',').any(|pair| {
+        let key = pair
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .trim_matches(|c| c == '\'' || c == '"');
+        key == package
+    })
 }
 
 /// The runtime config the registered server loads (`provider` is its anchor).
@@ -203,6 +289,48 @@ mod tests {
         vault
     }
 
+    /// Convierte la fixture física en el layout editable que deja
+    /// `uv sync --frozen`: sin dir físico del paquete; dist-info con
+    /// `top_level.txt`, `.pth` y finder cuyo `MAPPING` apunta al árbol
+    /// fuente. Con `lists_mcp` falso los artefactos existen pero nombran
+    /// solo a `tepochcalli_flow`.
+    fn make_editable(vault: &Path, lists_mcp: bool) {
+        let runtime = vault
+            .join(super::super::installer::RUNTIME_DIR)
+            .join(super::super::installer::VENV_DIR_NAME);
+        let site = runtime.join("lib/python3.13/site-packages");
+        std::fs::remove_dir_all(site.join("tepochcalli_mcp")).expect("fuera el dir físico");
+        let flow_src = vault
+            .join(super::super::installer::RUNTIME_DIR)
+            .join("flow/tepochcalli_flow");
+        let mcp_src = vault
+            .join(super::super::installer::RUNTIME_DIR)
+            .join("mcp/tepochcalli_mcp");
+        std::fs::create_dir_all(&flow_src).expect("flow src");
+        std::fs::create_dir_all(&mcp_src).expect("mcp src");
+        let dist_info = site.join("tepochcalli_flow-0.1.0.dist-info");
+        std::fs::create_dir_all(&dist_info).expect("dist-info");
+        let mut top_level = "tepochcalli_flow\n".to_string();
+        if lists_mcp {
+            top_level.push_str("tepochcalli_mcp\n");
+        }
+        std::fs::write(dist_info.join("top_level.txt"), top_level).expect("top_level.txt");
+        std::fs::write(
+            site.join("__editable__.tepochcalli_flow-0.1.0.pth"),
+            "import __editable___tepochcalli_flow_0_1_0_finder\n",
+        )
+        .expect(".pth editable");
+        let mut mapping = format!("'tepochcalli_flow': '{}'", flow_src.display());
+        if lists_mcp {
+            mapping.push_str(&format!(", 'tepochcalli_mcp': '{}'", mcp_src.display()));
+        }
+        std::fs::write(
+            site.join("__editable___tepochcalli_flow_0_1_0_finder.py"),
+            format!("MAPPING = {{{mapping}}}\n"),
+        )
+        .expect("finder editable");
+    }
+
     fn verify_error(vault: &Path) -> (WizardError, String) {
         let _ = crate::domain::error::take_phase_detail();
         let err = super::verify_installation(vault).expect_err("la verificación falla");
@@ -219,6 +347,33 @@ mod tests {
         std::fs::create_dir_all(meta.parent().expect("db dir")).expect("db dir");
         std::fs::write(&meta, b"{\"model\":null,\"dims\":null}\n").expect("index-meta");
         super::verify_installation(vault.path()).expect("index-meta legible ⇒ ok");
+    }
+
+    #[test]
+    fn verify_installation_accepts_the_editable_layout_uv_sync_leaves() {
+        let vault = installed_vault();
+        make_editable(vault.path(), true);
+        super::verify_installation(vault.path())
+            .expect("el layout editable (dist-info + finder) también verifica");
+    }
+
+    #[test]
+    fn verify_installation_rejects_editable_artifacts_without_the_package() {
+        let vault = installed_vault();
+        make_editable(vault.path(), false);
+        let (err, tail) = verify_error(vault.path());
+        assert_eq!(err, WizardError::PhaseFailed);
+        assert!(
+            tail.contains("tepochcalli_mcp not found under site-packages"),
+            "{tail}"
+        );
+        assert!(tail.contains("site-packages"), "rutas buscadas: {tail}");
+        assert!(
+            tail.contains("tepochcalli_flow-0.1.0.dist-info"),
+            "entradas encontradas: {tail}"
+        );
+        assert!(tail.contains("__editable__"), "finder encontrado: {tail}");
+        assert!(tail.contains("expected"), "qué se esperaba: {tail}");
     }
 
     /// `(nombre, daño del documento, fragmento del motivo)`.

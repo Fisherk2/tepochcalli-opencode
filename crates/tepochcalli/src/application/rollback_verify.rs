@@ -80,7 +80,14 @@ pub(super) fn verify(vault: &Path, snapshot: &InstallSnapshot) -> (Vec<String>, 
     // un resto — va declarado en `preserved`, nunca en `leftovers`.
     let only_conserved = !snapshot.runtime_existed
         && runtime_contains_only_conserved_models(&runtime_dir, &snapshot.models);
-    if runtime_dir.is_dir() != snapshot.runtime_existed && !only_conserved {
+    if !snapshot.runtime_existed && runtime_dir.is_dir() && !only_conserved {
+        // Rama fresca: el runtime no existía en el snapshot. Se camina su
+        // contenido (acotado) y se itemiza cada resto, en vez de la sola
+        // existencia del directorio. `models/` no se camina: sus snapshots
+        // conservados van a `preserved` y los parciales ya los declara
+        // `models_leftover` abajo.
+        leftovers.extend(runtime_leftovers(vault, &runtime_dir));
+    } else if runtime_dir.is_dir() != snapshot.runtime_existed && !only_conserved {
         leftovers.push(relative(vault, &runtime_dir));
     }
     let resources_dir = vault.join(super::installer::RESOURCES_DIR);
@@ -130,6 +137,64 @@ pub(super) fn verify(vault: &Path, snapshot: &InstallSnapshot) -> (Vec<String>, 
         preserved.push(format!("models/{name} (complete snapshot conserved)"));
     }
     (leftovers, preserved)
+}
+
+const MAX_RUNTIME_LEFTOVERS: usize = 20;
+
+/// Restos del runtime fresco, itemizados: se caminan las entradas (sin
+/// seguir enlaces de directorio) y se publican las primeras
+/// `MAX_RUNTIME_LEFTOVERS` rutas relativas; si hay más, una entrada final
+/// declara cuántas quedan (`<runtime> (+N more)`). El subárbol `models/`
+/// se omite entero (conservados → `preserved`, parciales →
+/// `models_leftover`). Sin entradas fuera de `models/`, el propio runtime
+/// es el resto.
+fn runtime_leftovers(vault: &Path, runtime: &Path) -> Vec<String> {
+    fn walk(
+        dir: &Path,
+        at_runtime_root: bool,
+        out: &mut Vec<String>,
+        total: &mut usize,
+        vault: &Path,
+    ) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<std::path::PathBuf> =
+            entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if at_runtime_root && name == "models" && path.is_dir() {
+                continue;
+            }
+            *total += 1;
+            if out.len() < MAX_RUNTIME_LEFTOVERS {
+                out.push(relative(vault, &path));
+            }
+            let is_real_dir = std::fs::symlink_metadata(&path)
+                .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink());
+            if is_real_dir {
+                walk(&path, false, out, total, vault);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut total = 0usize;
+    walk(runtime, true, &mut out, &mut total, vault);
+    if total > MAX_RUNTIME_LEFTOVERS {
+        out.push(format!(
+            "{} (+{} more)",
+            relative(vault, runtime),
+            total - MAX_RUNTIME_LEFTOVERS
+        ));
+    }
+    if out.is_empty() {
+        out.push(relative(vault, runtime));
+    }
+    out
 }
 
 /// Solo snapshots conservados: cada entrada de `models/` es `.cache` o un
@@ -210,6 +275,64 @@ mod tests {
         assert!(
             !bytes_match(&missing, Some(b"x")),
             "falta lo que el snapshot tenía"
+        );
+    }
+
+    #[test]
+    fn verify_itemises_fresh_runtime_leftovers_except_conserved_models() {
+        let vault = tempfile::tempdir().expect("tempdir");
+        let snapshot =
+            super::super::rollback::InstallSnapshot::capture(vault.path()).expect("snapshot");
+        assert!(!snapshot.runtime_existed, "fixture: runtime ausente");
+        let runtime = vault.path().join(".tepochcalli");
+        // Residuo fresco: shells de flow/db que la compensación no retiró.
+        std::fs::create_dir_all(runtime.join("flow/__pycache__")).expect("flow shell");
+        std::fs::write(runtime.join("flow/__pycache__/x.pyc"), b"pyc").expect("pyc");
+        std::fs::create_dir_all(runtime.join("db")).expect("db vacío");
+        for index in 0..25 {
+            std::fs::write(runtime.join(format!("zz{index:02}.txt")), b"x\n").expect("extra");
+        }
+        // Snapshot completo conservado por diseño (P2) + workspace `.cache`.
+        let model = runtime
+            .join("models/org__model@")
+            .join("a".repeat(40).as_str());
+        std::fs::create_dir_all(&model).expect("snapshot del modelo");
+        std::fs::write(model.join("config.json"), b"{}\n").expect("config del modelo");
+        std::fs::write(model.join("model.safetensors"), b"pesos").expect("pesos del modelo");
+        std::fs::create_dir_all(runtime.join("models/.cache")).expect(".cache");
+
+        let (leftovers, preserved) = super::verify(vault.path(), &snapshot);
+
+        assert!(
+            leftovers.contains(&".tepochcalli/flow".to_string()),
+            "el shell de flow se itemiza: {leftovers:?}"
+        );
+        assert!(
+            leftovers.contains(&".tepochcalli/flow/__pycache__/x.pyc".to_string()),
+            "el residuo se camina hasta las hojas: {leftovers:?}"
+        );
+        assert!(
+            leftovers.contains(&".tepochcalli/db".to_string()),
+            "el db/ vacío se itemiza: {leftovers:?}"
+        );
+        assert!(
+            !leftovers.iter().any(|path| path.contains("models")),
+            "los modelos conservados nunca son resto: {leftovers:?}"
+        );
+        assert!(
+            preserved
+                .iter()
+                .any(|entry| entry.contains("(complete snapshot conserved)")),
+            "el snapshot completo va declarado conservado: {preserved:?}"
+        );
+        // Acotado: 20 rutas + resumen con el resto contado.
+        // Total fuera de models/: flow, __pycache__, x.pyc, db y 25 extras = 29.
+        assert_eq!(leftovers.len(), 21, "{leftovers:?}");
+        assert!(
+            leftovers
+                .last()
+                .is_some_and(|entry| entry.contains("(+9 more)")),
+            "el exceso se declara contado: {leftovers:?}"
         );
     }
 
