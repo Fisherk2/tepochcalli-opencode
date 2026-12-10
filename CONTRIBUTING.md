@@ -224,6 +224,7 @@ Regla dura ([docs/SECURITY.md](docs/SECURITY.md), §Security Rules de [AGENTS.md
 | `just hooks-install` / `just hooks-uninstall` | Activa/desactiva el hook `.githooks/pre-commit` |
 | `just labels-sync` | Sincroniza etiquetas del repo (`scripts/create-labels.sh`) |
 | `just rust-ci` | fmt + clippy + tests de Rust (fija `CARGO_TARGET_DIR` en `/tmp/opencode/`) |
+| `just logs-prune` | Poda los `.log` del state dir del wizard, conservando los 100 más recientes por mtime (automática al entrar y salir de las recetas de test y en `clean`) |
 | `just test-file <patrón>` | Un test suelto cuando la suite entera es demasiado |
 
 > **Nota de cobertura:** `just md-lint` (Justfile:681-682) corre sobre

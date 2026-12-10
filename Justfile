@@ -113,6 +113,8 @@ python-typecheck:
 test-mcp-tools:
     #!/usr/bin/env bash
     set -uo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
     cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
@@ -132,6 +134,8 @@ test-mcp-tools:
 test-mcp-wire:
     #!/usr/bin/env bash
     set -uo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
     cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
@@ -149,6 +153,8 @@ test-mcp: test-mcp-tools test-mcp-wire
 test-engine:
     #!/usr/bin/env bash
     set -uo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
     cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
@@ -170,6 +176,8 @@ test-engine:
 test-converter:
     #!/usr/bin/env bash
     set -uo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
     cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
@@ -188,6 +196,8 @@ test-converter:
 test-acceptance:
     #!/usr/bin/env bash
     set -uo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
     cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
@@ -201,16 +211,19 @@ test-acceptance:
 # busca la config en el ancestro común (raíz del repo, sin config) y NO lee el
 # pyproject del vault: sin `-c`, unit se quedaría sin `-n 3` (medido 2026-11-16:
 # sesión sin línea `configfile:` y sin workers gw*).
-python-test-unit:
+python-test-unit: logs-prune
     cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml ../../tests/unit
+    @just --quiet logs-prune
 
 # Tests marcados `slow` (mediciones de latencia): no pertenecen a CI.
-python-test-slow:
+python-test-slow: logs-prune
     cd {{flow_dir}} && uv run python -m pytest -m slow
+    @just --quiet logs-prune
 
 # Tests que casan con un patrón -k: `just python-test-file delta`.
-python-test-file name:
+python-test-file name: logs-prune
     cd {{flow_dir}} && uv run python -m pytest -k "{{name}}"
+    @just --quiet logs-prune
 
 # Duraciones top-40 de la suite COMPLETA (`--durations=40 -q`): auditoría de
 # lentitud para la regla "suites de módulo ≤10 min" del dueño (2026-11-17).
@@ -353,8 +366,9 @@ rust-clean target_dir=cargo_target:
     cd {{crate_dir}} && CARGO_TARGET_DIR="{{target_dir}}" cargo clean
 
 # Suite del wizard (cubre los 5 caminos del menú con fakes, sin red).
-rust-test target_dir=cargo_target:
+rust-test target_dir=cargo_target: logs-prune
     cd {{crate_dir}} && CARGO_TARGET_DIR="{{target_dir}}" cargo test --locked
+    @just --quiet logs-prune
 
 # Suite completa SIN fail-fast: recorre todos los targets y lista todos los
 # rojos en una sola corrida (auditorías: ¿la suite depende de red real?).
@@ -365,8 +379,9 @@ rust-test-nofail target_dir=cargo_target:
 # de red con solo loopback + sin CAP_DAC_OVERRIDE para que los fixtures
 # `chmod 000` se comporten como un usuario normal. Requiere `unshare`/`setpriv`
 # (util-linux). Windows/macOS: deuda declarada, no medido.
-rust-test-nonet:
+rust-test-nonet: logs-prune
     unshare -rn sh -c 'ip link set lo up && exec setpriv --bounding-set -dac_override,-dac_read_search,-fowner just rust-test-nofail'
+    @just --quiet logs-prune
 
 # Tests Rust filtrados por subcadena del nombre (iteración sin re-ejecutar
 # toda la suite): `just rust-test-filter f8_real_venv`. El directorio, si quieres
@@ -608,9 +623,10 @@ pypi-publish-beta version="0.1.0-beta.11": rust-wheel-verify
 rust-smoke target_dir=cargo_target:
     #!/usr/bin/env bash
     set -euo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune; [[ -z "${work:-}" ]] || rm -rf -- "${work}"' EXIT
     export CARGO_TARGET_DIR="{{target_dir}}"
     work="$(mktemp -d)"
-    trap 'rm -rf -- "${work}"' EXIT
     payload="${work}/payload/.tepochcalli"
     vault="${work}/vault"
     mkdir -p "${payload}"
@@ -805,9 +821,56 @@ quality: lint fmt-check typecheck python-test-unit
 # suite completa, sin invocarla de golpe.
 ci: python-sync quality test-mcp-tools test-mcp-wire test-engine test-converter test-acceptance bench-smoke rust-ci
 
+# Poda best-effort de logs del state dir del wizard (POSIX). Conserva los 100
+# ficheros `.log` regulares de primer nivel más recientes por mtime y borra el
+# resto con `rm -f`. La resolución replica `state_dir_from`: XDG_STATE_HOME no
+# vacío → `<xdg>/tepochcalli`; si no, HOME → `$HOME/.local/state/tepochcalli`;
+# si no, `${TMPDIR:-/tmp}/tepochcalli-$$`. En Windows el equivalente es
+# `%LOCALAPPDATA%\tepochcalli` (esta receta POSIX no aplica). Sin directorio,
+# no-op; si no se puede listar, aviso en stderr y exit 0 igualmente: la poda
+# nunca rompe una receta de test. El log abierto es el más nuevo, así que nunca
+# se poda una corrida viva.
+# Poda los `.log` del state dir, conservando los 100 más recientes por mtime.
+logs-prune:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    if [[ -n "${XDG_STATE_HOME:-}" ]]; then
+        state_dir="${XDG_STATE_HOME}/tepochcalli"
+    elif [[ -n "${HOME:-}" ]]; then
+        state_dir="${HOME}/.local/state/tepochcalli"
+    else
+        state_dir="${TMPDIR:-/tmp}/tepochcalli-$$"
+    fi
+    [[ -d "${state_dir}" ]] || exit 0
+    listing="$(mktemp)" || exit 0
+    trap 'rm -f -- "${listing}"' EXIT
+    if ! find "${state_dir}" -maxdepth 1 -type f -name '*.log' \
+        -printf '%T@\t%p\0' > "${listing}" 2>/dev/null; then
+        echo "tepochcalli logs: no se pudo listar ${state_dir}" >&2
+        exit 0
+    fi
+    keep=100
+    mapfile -d '' -t entries < "${listing}"
+    total="${#entries[@]}"
+    (( total > keep )) || exit 0
+    mapfile -d '' -t sorted < <(printf '%s\0' "${entries[@]}" | LC_ALL=C sort -z -rn)
+    pruned=0
+    for (( i = keep; i < total; i++ )); do
+        path="${sorted[i]#*$'\t'}"
+        if rm -f -- "${path}"; then
+            pruned=$(( pruned + 1 ))
+        else
+            echo "tepochcalli logs: no se pudo borrar ${path}" >&2
+        fi
+    done
+    if (( pruned > 0 )); then
+        printf 'tepochcalli logs: %d podados, %d conservados en %s\n' "${pruned}" "${keep}" "${state_dir}"
+    fi
+    exit 0
+
 # Cualquier `.venv` accidental lo crea un `uv` invocado a mano sin
 # UV_PROJECT_ENVIRONMENT. No toca fuentes ni `venv/`.
 # DESTRUCTIVO: borra caches locales y `.venv` accidentales.
-clean:
+clean: logs-prune
     rm -r -f .pytest_cache .ruff_cache .mypy_cache {{flow_dir}}/.venv
     find . -name .git -prune -o -type d -name __pycache__ -prune -exec rm -r -f {} +
