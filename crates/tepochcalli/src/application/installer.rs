@@ -84,6 +84,9 @@ pub const UV_STAGE_DIR: &str = ".uv-stage";
 /// Quirk uv 0.12.9: the project venv location is ONLY honored via env var
 /// (same quirk the repo's own Justfile + `ci.yml` work around).
 pub const UV_PROJECT_ENVIRONMENT: (&str, &str) = ("UV_PROJECT_ENVIRONMENT", "venv");
+/// ADR-026/N0: sin esto, un target en NTFS/fuseblk obliga a uv a copiar cada
+/// wheel (fallback de hardlink entre filesystems) y el sync se dispara.
+pub const UV_LINK_MODE: (&str, &str) = ("UV_LINK_MODE", "copy");
 /// Managed CPython the installer boots (repo canonical: pyproject + workflow
 /// pin the 3.12 series).
 pub const UV_MANAGED_PYTHON: &str = "3.12";

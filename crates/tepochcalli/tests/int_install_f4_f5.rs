@@ -357,7 +357,7 @@ fn i5_ok_runs_sync_frozen_with_project_env() {
     runtime_sentinels(vault.path());
 
     let proc = RecordingProc::scripted([ok_status(), ok_status()]);
-    run_deps_sync(&proc, vault.path()).expect("I5 must succeed");
+    run_deps_sync(&proc, vault.path(), None).expect("I5 must succeed");
 
     let calls = proc.calls();
     assert_eq!(calls.len(), 2, "sync + import check, got: {calls:?}");
@@ -379,7 +379,19 @@ fn i5_ok_runs_sync_frozen_with_project_env() {
         "missing project env in {:?}",
         calls[0].env
     );
-    assert_eq!(calls[0].args, ["sync", "--frozen"]);
+    // ADR-026: sin device persistido ⇒ extra cpu; el grupo dev no viaja.
+    assert_eq!(
+        calls[0].args,
+        ["sync", "--frozen", "--no-dev", "--extra", "cpu"]
+    );
+    assert!(
+        calls[0]
+            .env
+            .iter()
+            .any(|(k, v)| k == "UV_LINK_MODE" && v == "copy"),
+        "N0: UV_LINK_MODE=copy en {:?}",
+        calls[0].env
+    );
     // The import check runs the venv interpreter (R6/T4: the tools subpackage
     // and the flow's document extractor must import), never the system python.
     let import_call = &calls[1];
@@ -410,7 +422,8 @@ fn i5_sync_failure_removes_venv_but_keeps_i4_bin() {
     runtime_sentinels(vault.path());
 
     let proc = FakeProc::scripted([Err(WizardError::PhaseFailed)]);
-    let err = run_deps_sync(&proc, vault.path()).expect_err("sync failure must fail");
+    let err =
+        run_deps_sync(&proc, vault.path(), Some("cuda:0")).expect_err("sync failure must fail");
     assert_eq!(err, WizardError::PhaseFailed);
     assert!(
         !project.join("venv").exists(),

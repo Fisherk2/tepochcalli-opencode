@@ -141,6 +141,7 @@ fn finish_free_id(
         GateRequest {
             model_id: &free.id,
             revision: Some(&free.revision),
+            device: Some(&free.device),
             token: free.token.as_deref(),
             verify: true,
         },
@@ -280,6 +281,7 @@ pub fn run_install_gate(
         GateRequest {
             model_id: model,
             revision,
+            device: Some(device),
             token,
             verify: true,
         },

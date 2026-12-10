@@ -540,7 +540,9 @@ fn local_cpu_writes_config_after_gate() {
             "--model",
             LOCAL_ID,
             "--revision",
-            LOCAL_SHA
+            LOCAL_SHA,
+            "--device",
+            "cpu"
         ]
     );
     assert!(
@@ -613,7 +615,9 @@ fn id_libre_estima_antes_del_gate() {
             "--model",
             id,
             "--revision",
-            HF_SHA
+            HF_SHA,
+            "--device",
+            "cpu"
         ]
     );
     let body = std::fs::read_to_string(config_path(vault.path())).expect("config written");

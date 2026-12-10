@@ -12,14 +12,6 @@ dependencies = [
     # [litellm] aporta la op `cocoindex.ops.litellm`; su pin de seguridad
     # (GHSA-92x9-889m-jgmw) vive en [tool.uv] constraint-dependencies, no aquí.
     "cocoindex[lancedb,sentence-transformers,litellm]==1.0.25",
-    # Torch: transitive via sentence-transformers, but declared direct so
-    # [tool.uv.sources] routes it to the CPU index below — uv ignores source
-    # pins on transitive deps (uv 0.12.9; astral-sh/uv#9446). PyPI's Linux
-    # wheels drag in the CUDA stack (19 pkgs, ~5 GB) we cannot use (E1: no
-    # sm_61 kernels). Direct pin keeps the T1-verified 2.14.1 (docs/TRD.md §3
-    # venv budget 1-2 GB). Source: https://docs.astral.sh/uv/concepts/indexes/
-    # #pinning-a-package-to-an-index
-    "torch==2.14.1",
     # SDK MCP oficial v2 — spike T1 (2026-10-26, plan §3 «omen mayor»): en la v2
     # `FastMCP` se renombró a `MCPServer` (`mcp.server.fastmcp.*` ->
     # `mcp.server.mcpserver.*`; el import viejo lanza ModuleNotFoundError), el
@@ -34,21 +26,41 @@ dependencies = [
     "markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9",
 ]
 
+[project.optional-dependencies]
+# Torch por variante (ADR-026): el pin directo se mantiene DENTRO de cada
+# extra para preservar la intención de uv#9446 — uv ignora los source-pins
+# sobre deps transitivas, así que declarar `torch` aquí (vía
+# sentence-transformers) es lo que permite a [tool.uv.sources] rutear cada
+# extra a su index explícito. `cpu` = wheel CPU; `cu130` = wheel CUDA 13.0
+# (torch 2.14.1+cu130 publicado en https://download.pytorch.org/whl/cu130/torch/).
+# Son extras en conflicto: `uv sync` exige exactamente uno (el wizard elige
+# según `device`; el dev repo usa `cpu`, ver Justfile `python-sync`).
+cpu = ["torch==2.14.1"]
+cu130 = ["torch==2.14.1"]
+
 [project.scripts]
 # Forma real de invocación: `python -m tepochcalli_mcp` (D17: el bit de
 # ejecución se pierde en NTFS/fuseblk). El console script existe porque el AC
 # de T1 lo exige; `opencode.json` NO lo usa.
 tepochcalli-mcp = "tepochcalli_mcp.__main__:main"
 
-# Only torch may resolve from this index; everything else stays on PyPI.
-# Source: https://docs.astral.sh/uv/guides/integration/pytorch/
-# #using-a-pytorch-index
+# Only torch may resolve from these indexes; everything else stays on PyPI.
+# Patrón oficial uv (extras en conflicto + source por extra):
+# https://docs.astral.sh/uv/guides/integration/pytorch/#installing-a-cuda-version-of-pytorch
 [tool.uv.sources]
-torch = { index = "pytorch-cpu" }
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu130", extra = "cu130" },
+]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
 # El extra `cocoindex[litellm]` declara `litellm>=1.81.0` SIN techo: sin esta
@@ -64,6 +76,9 @@ explicit = true
 # CRITICAL corregidos en 13.0.0; soupsieve 3.0.3 y opentelemetry-api 1.45.1
 # tienen un advisory cada uno. Justificación: docs/adr/adr-018-*.md.
 [tool.uv]
+# `cpu` y `cu130` nunca coexisten en un mismo venv (ADR-026): sin esta
+# declaración el resolver los uniría en un lock imposible.
+conflicts = [[{ extra = "cpu" }, { extra = "cu130" }]]
 constraint-dependencies = ["litellm>=1.110.4,<1.111", "filelock>=4.2.1", "pillow>=13.0.0", "soupsieve>=4.0.0", "opentelemetry-api>=1.45.2"]
 
 [dependency-groups]

@@ -83,9 +83,16 @@ pub(crate) fn run_i5(
     if skip_i5 {
         return Ok(carried);
     }
+    // ADR-026: el extra de torch del sync sale del device ya persistido en
+    // I3 (reporte arrastrado) o, en resume, del TOML vivo vía el lector
+    // compartido — nunca de una relectura ad hoc.
+    let device = carried
+        .as_ref()
+        .and_then(|report| report.device.clone())
+        .or_else(|| read_completed_report(ctx.path.as_path()).and_then(|report| report.device));
     finish_step(
         run_phase_step(ctx.ui, ctx.path, Stage::I5, cancel, || {
-            run_deps_sync(aware, ctx.path.as_path()).map(|_| ())
+            run_deps_sync(aware, ctx.path.as_path(), device.as_deref()).map(|_| ())
         }),
         |_| {},
         |err| stage_failed(ctx.ui, ctx.path, Stage::I5, ctx.flags, err),

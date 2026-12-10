@@ -127,13 +127,17 @@ pub(super) fn spawn_gate(
     revision: Option<&str>,
     token: Option<&str>,
     cancel: Option<&CancelToken>,
+    device: Option<&str>,
 ) -> Result<CommandOutput, WizardError> {
-    spawn_gate_with_trust(proc, vault, model_id, revision, token, cancel, false)
+    spawn_gate_with_trust(
+        proc, vault, model_id, revision, token, cancel, false, device,
+    )
 }
 
 /// Igual que `spawn_gate`, pero añade el flag SOLO cuando el usuario ya
 /// confirmó en interactivo (ADR-020 §4.4). El booleano es explícito: los
 /// callers sin concesión conservan su firma y su argv anterior.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_gate_with_trust(
     proc: &dyn CommandRunner,
     vault: &Path,
@@ -142,11 +146,18 @@ pub(super) fn spawn_gate_with_trust(
     token: Option<&str>,
     cancel: Option<&CancelToken>,
     trust_remote_code: bool,
+    device: Option<&str>,
 ) -> Result<CommandOutput, WizardError> {
     let mut args: Vec<&str> = vec!["-m", FLOW_MODULE, GATE_SUBCOMMAND, "--model", model_id];
     if let Some(sha) = revision {
         args.push("--revision");
         args.push(sha);
+    }
+    // ADR-026: el gate carga el modelo EN el device persistido; sin device
+    // (callers sin provider local) no se inventa ninguno.
+    if let Some(device) = device {
+        args.push("--device");
+        args.push(device);
     }
     if trust_remote_code {
         args.push(TRUST_REMOTE_CODE_ARG);

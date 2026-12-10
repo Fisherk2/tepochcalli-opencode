@@ -47,17 +47,19 @@ pub(super) fn run_gate(
     vault: &Path,
     model_id: &str,
     revision: Option<&str>,
+    device: Option<&str>,
     token: Option<&str>,
     cancel: Option<&CancelToken>,
 ) -> Result<GateOk, WizardError> {
     validate_revision(revision)?;
-    let out = spawn_gate(proc, vault, model_id, revision, token, cancel)?;
+    let out = spawn_gate(proc, vault, model_id, revision, token, cancel, device)?;
     parse_gate(&out.stdout)
 }
 
 /// Igual que `run_gate`, con el flag de confianza ya concedido en interactivo.
 /// El booleano explícito conserva la firma de los callers que no conceden
 /// nada (mantenimiento, reindex).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_gate_with_trust(
     proc: &dyn CommandRunner,
     vault: &Path,
@@ -66,6 +68,7 @@ pub(super) fn run_gate_with_trust(
     token: Option<&str>,
     cancel: Option<&CancelToken>,
     trust_remote_code: bool,
+    device: Option<&str>,
 ) -> Result<GateOk, WizardError> {
     validate_revision(revision)?;
     let out = spawn_gate_with_trust(
@@ -76,6 +79,7 @@ pub(super) fn run_gate_with_trust(
         token,
         cancel,
         trust_remote_code,
+        device,
     )?;
     parse_gate(&out.stdout)
 }
@@ -88,6 +92,9 @@ pub(super) fn run_gate_with_trust(
 pub(super) struct GateRequest<'a> {
     pub(super) model_id: &'a str,
     pub(super) revision: Option<&'a str>,
+    /// Device persistido a cargar en el gate (ADR-026); `None` solo en
+    /// rutas sin provider local (nunca se inventa un fallback).
+    pub(super) device: Option<&'a str>,
     pub(super) token: Option<&'a str>,
     /// `true` en I5: un `ok` sin snapshot es `PhaseFailed` y NO se anuncia.
     pub(super) verify: bool,
@@ -131,6 +138,7 @@ pub(super) fn run_gate_cancellable(
                 request.token,
                 Some(cancel),
                 trust_remote_code,
+                request.device,
             ));
         },
     );

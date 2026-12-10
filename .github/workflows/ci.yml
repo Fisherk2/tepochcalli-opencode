@@ -162,9 +162,9 @@ jobs:
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
           "${HOME}/.local/bin/just" --version
 
-      - name: uv sync --frozen (deps exactas de uv.lock)
+      - name: uv sync --frozen --extra cpu (deps exactas de uv.lock)
         working-directory: obsidian-workspace/.tepochcalli
-        run: uv sync --frozen
+        run: uv sync --frozen --extra cpu
 
       # Mitad Python del gate (recetas del Justfile raíz; en orden y cortando
       # en el primer fallo). NO se invoca `just quality` completo: su mitad

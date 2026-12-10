@@ -50,11 +50,17 @@ def test_embed_check_ok_reports_dims_and_rss(
             return [0.1] * 384
 
     flags: list[bool] = []
+    devices: list[str | None] = []
 
     def _build(
-        _model: str, _revision: str | None = None, *, trust_remote_code: bool = False
+        _model: str,
+        _revision: str | None = None,
+        *,
+        trust_remote_code: bool = False,
+        device: str | None = None,
     ) -> _FakeEmbedder:
         flags.append(trust_remote_code)
+        devices.append(device)
         return _FakeEmbedder()
 
     monkeypatch.setattr(cli, "build_embedder_for_model", _build)
@@ -68,6 +74,7 @@ def test_embed_check_ok_reports_dims_and_rss(
         "rss_peak_bytes": 1_234_567,
     }
     assert flags == [False], "sin el flag, remote code sigue desautorizado"
+    assert devices == [None], "sin --device no se inventa ningún device"
 
 
 def test_embed_check_bad_model_reports_e_model_invalid(
@@ -77,7 +84,11 @@ def test_embed_check_bad_model_reports_e_model_invalid(
     monkeypatch.setattr(cli, "CONTROL_PHRASE", "tepochcalli embedding check")
 
     def _boom(
-        _model: str, _revision: str | None = None, *, trust_remote_code: bool = False
+        _model: str,
+        _revision: str | None = None,
+        *,
+        trust_remote_code: bool = False,
+        device: str | None = None,
     ) -> object:
         raise ValueError("not a sentence-transformers repo")
 
@@ -98,7 +109,11 @@ def test_embed_check_download_failure_reports_download_code(
         """Doble del error HTTP de `huggingface_hub` (v1.33.0, sin red)."""
 
     def _boom(
-        _model: str, _revision: str | None = None, *, trust_remote_code: bool = False
+        _model: str,
+        _revision: str | None = None,
+        *,
+        trust_remote_code: bool = False,
+        device: str | None = None,
     ) -> object:
         raise HfHubHTTPError("Connection to huggingface.co failed")
 
@@ -116,7 +131,11 @@ def test_embed_check_device_load_failure_reports_load_code(
     """Fallo de carga en el dispositivo (CUDA) ⇒ `E_MODEL_LOAD_FAILED`."""
 
     def _boom(
-        _model: str, _revision: str | None = None, *, trust_remote_code: bool = False
+        _model: str,
+        _revision: str | None = None,
+        *,
+        trust_remote_code: bool = False,
+        device: str | None = None,
     ) -> object:
         raise RuntimeError("cuda: device not ready")
 
@@ -137,7 +156,11 @@ def test_embed_check_unknown_error_falls_back_to_load_code(
         """Causa fuera de la heurística acotada del seam."""
 
     def _boom(
-        _model: str, _revision: str | None = None, *, trust_remote_code: bool = False
+        _model: str,
+        _revision: str | None = None,
+        *,
+        trust_remote_code: bool = False,
+        device: str | None = None,
     ) -> object:
         raise UnexpectedError("x" * 400)
 
@@ -159,7 +182,11 @@ def test_revision_no_sha_no_llega_a_red(monkeypatch: pytest.MonkeyPatch) -> None
     llamadas: list[tuple[str, str | None]] = []
 
     def _boom(
-        model: str, revision: str | None = None, *, trust_remote_code: bool = False
+        model: str,
+        revision: str | None = None,
+        *,
+        trust_remote_code: bool = False,
+        device: str | None = None,
     ) -> object:
         llamadas.append((model, revision))
         raise AssertionError("el materializador (primer connect) no debió llamarse")
@@ -461,7 +488,7 @@ def test_trust_remote_code_flag_reaches_the_loader_without_changing_the_json(
     monkeypatch.setattr(flow_config.Config, "apply_model_cache_env", lambda _self: None)
     candidates: list[object] = []
     consents: list[bool] = []
-    loaded: list[tuple[str, bool]] = []
+    loaded: list[tuple[str, bool, str | None]] = []
 
     def _ensure(config: object, *, trust_remote_code: bool = False) -> Path:
         candidates.append(config)
@@ -469,8 +496,14 @@ def test_trust_remote_code_flag_reaches_the_loader_without_changing_the_json(
         return Path("/models/estable")
 
     class _FakeSentenceTransformer:
-        def __init__(self, path: str, *, trust_remote_code: bool = False) -> None:
-            loaded.append((path, trust_remote_code))
+        def __init__(
+            self,
+            path: str,
+            *,
+            trust_remote_code: bool = False,
+            device: str | None = None,
+        ) -> None:
+            loaded.append((path, trust_remote_code, device))
 
         def encode(self, _text: str) -> list[float]:
             return [0.0] * 8
@@ -494,4 +527,41 @@ def test_trust_remote_code_flag_reaches_the_loader_without_changing_the_json(
     }
     assert candidates[0].embedding.trust_remote_code is True  # type: ignore[attr-defined]
     assert consents == [True], "el consentimiento por corrida gobierna la descarga, no el TOML"
-    assert loaded == [("/models/estable", True)]
+    assert loaded == [("/models/estable", True, None)]
+
+
+def test_device_flag_reaches_the_loader_kwargs(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ADR-026: `--device` del wizard llega a `SentenceTransformer(device=...)`."""
+    from tepochcalli_flow import config as flow_config
+    from tepochcalli_flow import model_store
+
+    monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
+    monkeypatch.setattr(flow_config.Config, "apply_model_cache_env", lambda _self: None)
+    seen: list[dict[str, object]] = []
+
+    class _FakeSentenceTransformer:
+        def __init__(self, _path: str, **kwargs: object) -> None:
+            seen.append(kwargs)
+
+        def encode(self, _text: str) -> list[float]:
+            return [0.0] * 8
+
+    monkeypatch.setattr(
+        model_store,
+        "ensure_local_model",
+        lambda _config, *, trust_remote_code: Path("/models/estable"),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "sentence_transformers",
+        types.SimpleNamespace(SentenceTransformer=_FakeSentenceTransformer),
+    )
+    monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
+
+    assert (
+        cli.main(["embed-check", "--model", "org/x", "--revision", SHA, "--device", "cuda:1"]) == 0
+    )
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+    assert seen == [{"trust_remote_code": False, "device": "cuda:1"}]

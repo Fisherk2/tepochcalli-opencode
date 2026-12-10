@@ -123,14 +123,24 @@ pub fn run_reindex_with_cancel(
     }
     // Dims conocidas del sidecar cuando el modelo no cambió: el gate se
     // omite (no re-descarga lo ya medido). En otro caso el gate las mide.
+    let gate_device = config_value(&raw_config, "device");
     let dims = match (
         meta_model.as_deref() == Some(model.as_str()),
         json_u32(&raw_meta, "dims"),
     ) {
         (true, Some(dims)) => Some(dims),
-        _ if configured == Some(Provider::Local) => {
-            Some(run_gate(proc, vault, &model, None, None, Some(cancel))?.dims)
-        }
+        _ if configured == Some(Provider::Local) => Some(
+            run_gate(
+                proc,
+                vault,
+                &model,
+                None,
+                gate_device.as_deref(),
+                None,
+                Some(cancel),
+            )?
+            .dims,
+        ),
         _ => None,
     };
     let refreshed = run_refresh(proc, vault, cancel)?;

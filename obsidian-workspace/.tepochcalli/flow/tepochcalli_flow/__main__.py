@@ -128,7 +128,11 @@ def run_refresh() -> dict[str, int]:
 
 
 def build_embedder_for_model(
-    model: str, revision: str | None = None, *, trust_remote_code: bool = False
+    model: str,
+    revision: str | None = None,
+    *,
+    trust_remote_code: bool = False,
+    device: str | None = None,
 ) -> SentenceTransformer:
     """Materializa el snapshot de `model@revision` y lo carga desde el path estable.
 
@@ -158,11 +162,12 @@ def build_embedder_for_model(
     )
     # El consentimiento por corrida gobierna la descarga y la carga; el TOML
     # (`config.embedding.trust_remote_code`) NO autoriza descargar (ADR-020 §4.4).
-    # shortcut(S3): punto de construcción del gate — ahí va `device=` cuando
-    # S3 lo cablee; hoy no se pasa device.
+    # `device=` es el persistido (ADR-026): si la rueda instalada no soporta
+    # el device, el error de carga sube como fallo del gate — sin fallback.
     return SentenceTransformer(
         str(ensure_local_model(candidate, trust_remote_code=trust_remote_code)),
         trust_remote_code=trust_remote_code,
+        device=device,
     )
 
 
@@ -185,7 +190,11 @@ def rss_peak_bytes() -> int:
 
 
 def cmd_embed_check(
-    model: str, revision: str | None = None, *, trust_remote_code: bool = False
+    model: str,
+    revision: str | None = None,
+    *,
+    trust_remote_code: bool = False,
+    device: str | None = None,
 ) -> dict[str, object]:
     """Ejecuta `embed-check` para `model` y devuelve el veredicto JSON.
 
@@ -201,7 +210,7 @@ def cmd_embed_check(
         return {"ok": False, "model": model, "error_code": ERROR_MODEL_INVALID, **rejection}
     try:
         vector = build_embedder_for_model(
-            model, revision, trust_remote_code=trust_remote_code
+            model, revision, trust_remote_code=trust_remote_code, device=device
         ).encode(CONTROL_PHRASE)
         return {
             "ok": True,
@@ -291,6 +300,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="solo tras consentimiento informado explícito del usuario en el wizard",
     )
+    embed.add_argument(
+        "--device",
+        default=None,
+        help="device persistido a cargar (ADR-026); sin él, detección de la librería",
+    )
     probe = sub.add_parser(
         "probe-custom-code", help="consulta tag/auto_map/.py del repo sin descargar pesos"
     )
@@ -305,7 +319,10 @@ def main(argv: list[str] | None = None) -> int:
             payload = cmd_probe_custom_code(args.model, args.revision)
         else:
             payload = cmd_embed_check(
-                args.model, args.revision, trust_remote_code=args.trust_remote_code
+                args.model,
+                args.revision,
+                trust_remote_code=args.trust_remote_code,
+                device=args.device,
             )
     except Exception as exc:  # noqa: BLE001 — el traceback íntegro va a stderr, nunca al JSON
         print(f"tepochcalli_flow {args.command}: {exc!r}", file=sys.stderr)

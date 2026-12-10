@@ -52,8 +52,12 @@ default: quality
 # --- Python: flow + MCP (todo lo `python-*` es exclusivo de este lenguaje) ---
 
 # Sincroniza dependencias exactas de uv.lock dentro del venv del proyecto.
+# `--extra cpu` (ADR-026): torch vive en extras en conflicto y el venv de
+# desarrollo lleva la variante CPU. Lo llevan también todos los `uv run`
+# de este fichero: sin él, la resolución por defecto instala la variante
+# cu130 sobre la CPU (medido: 20 paquetes CUDA y ~4 min de copia en NTFS).
 python-sync:
-    cd {{flow_dir}} && uv sync --frozen
+    cd {{flow_dir}} && uv sync --frozen --extra cpu
 
 # Añade una dependencia al grupo dev del venv del vault. R1 (AGENTS.md):
 # antes de ejecutar, verificar con `grep` en uv.lock/pyproject.toml que la
@@ -86,7 +90,7 @@ python-fmt-check:
 # tipos de terceros del venv (7 errores fantasma).
 # Gate de tipos Python: mypy estricto sobre flow + mcp (misma forma que CI).
 python-typecheck:
-    cd {{flow_dir}} && uv run python -m mypy
+    cd {{flow_dir}} && uv run --extra cpu python -m mypy
 
 # --- Suites por módulo (esquema del dueño 2026-11-17) ---
 # Cada receta corre SOLO los tests de su módulo e INFORMA su tiempo: la regla es
@@ -117,7 +121,7 @@ test-mcp-tools:
     trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
         ../../tests/integration/test_mcp_add_source.py \
         ../../tests/integration/test_mcp_budget_adversarial.py \
         ../../tests/integration/test_mcp_rag_status.py \
@@ -138,7 +142,7 @@ test-mcp-wire:
     trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
         ../../tests/e2e/test_mcp_contract.py \
         ../../tests/e2e/test_mcp_journey.py \
         ../../tests/e2e/test_mcp_transversal.py \
@@ -157,7 +161,7 @@ test-engine:
     trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
         ../../tests/integration/test_app_wiring.py \
         ../../tests/integration/test_change_detection.py \
         ../../tests/integration/test_delta.py \
@@ -180,7 +184,7 @@ test-converter:
     trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
         ../../tests/integration/test_mcp_convert_base64.py \
         ../../tests/integration/test_mcp_convert_document.py \
         ../../tests/integration/test_mcp_list_formats.py \
@@ -200,7 +204,7 @@ test-acceptance:
     trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
         ../../tests/support/test_corpus_manifest.py \
         ../../tests/e2e/test_methodology_evidence.py || status=$?
     echo "test-acceptance: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
@@ -212,17 +216,17 @@ test-acceptance:
 # pyproject del vault: sin `-c`, unit se quedaría sin `-n 3` (medido 2026-11-16:
 # sesión sin línea `configfile:` y sin workers gw*).
 python-test-unit: logs-prune
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml ../../tests/unit
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml ../../tests/unit
     @just --quiet logs-prune
 
 # Tests marcados `slow` (mediciones de latencia): no pertenecen a CI.
 python-test-slow: logs-prune
-    cd {{flow_dir}} && uv run python -m pytest -m slow
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -m slow
     @just --quiet logs-prune
 
 # Tests que casan con un patrón -k: `just python-test-file delta`.
 python-test-file name: logs-prune
-    cd {{flow_dir}} && uv run python -m pytest -k "{{name}}"
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -k "{{name}}"
     @just --quiet logs-prune
 
 # Duraciones top-40 de la suite COMPLETA (`--durations=40 -q`): auditoría de
@@ -232,65 +236,65 @@ python-test-file name: logs-prune
 # `test-converter`).
 # NO está en `ci` ni en `quality`.
 python-test-durations *args:
-    cd {{flow_dir}} && uv run python -m pytest -m "not slow" --durations=40 -q {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -m "not slow" --durations=40 -q {{args}}
 
 # Cobertura real con subprocesos (refresh/verify corren en hijos): gate >=95 %.
 # Medido 2026-11-16: 50m46s, 97 % (regla 2 del dueño: <30 min — aún no cumplida).
 python-coverage:
-    cd {{flow_dir}} && uv run python -m coverage erase
+    cd {{flow_dir}} && uv run --extra cpu python -m coverage erase
     cd {{flow_dir}} && \
         PYTHONPATH=../../tests/support/covhook \
         COVERAGE_PROCESS_START=pyproject.toml \
-        uv run python -m pytest -m "not slow" -q
-    cd {{flow_dir}} && uv run python -m coverage combine
-    cd {{flow_dir}} && uv run python -m coverage report -m
+        uv run --extra cpu python -m pytest -m "not slow" -q
+    cd {{flow_dir}} && uv run --extra cpu python -m coverage combine
+    cd {{flow_dir}} && uv run --extra cpu python -m coverage report -m
 
 # Benchmark Δ completo con p95: medición local, nunca en CI.
 python-bench:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_delta.py
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_delta.py
 
 # Smoke Δ de 1 corrida con umbral generoso: el mismo bench que corre CI.
 python-bench-smoke:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_delta.py --smoke
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_delta.py --smoke
 
 # `just python-bench-search --smoke` = variante CI con umbral generoso (sin
 # percentil); el p95 real NUNCA corre en CI (misma disciplina que bench, ver
 # bench_search.py).
 # Bench search p95 <500 ms (criterio 3) + presupuesto por etapa: medición LOCAL.
 python-bench-search *args:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_search.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_search.py {{args}}
 
 # Bench de ESCALA del criterio 3 (10k md + 1k pdf, n=100) + deriva FTS ES/EN
 # (Phase 6 T4): medición LOCAL, POR FASES en primer plano — la indexación en frío
 # dura ~10 min y no cabe en una llamada. `--phase prepare|index|queries|stages|
 # legs|probe|report` (o `all`); ver bench_search_scale.py.
 python-bench-search-scale *args:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_search_scale.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_search_scale.py {{args}}
 
 # Bench de extracción/indexación de documentos con markitdown (TD-2): medición LOCAL.
 python-bench-documents *args:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_documents.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_documents.py {{args}}
 
 # Impacto de D54 (Phase 6 T10, TD-27): headings que markitdown SÍ entrega en PDFs
 # reales vs los que la política descarta, y campos de cita de una query cuyo único
 # material es un PDF. Medición LOCAL, por fases: `--phase extract|corpus-sample|
 # query|report`; ver bench_pdf_heading.py.
 python-bench-pdf-heading *args:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_pdf_heading.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_pdf_heading.py {{args}}
 
 # Criterio 1 (Phase 6 T9): no-interferencia sobre un vault INSTALADO por el
 # wizard — `.obsidian/` byte-idéntico, 0 puertos nuevos, 0 basura oculta y
 # vault válido tras `index_refresh`+`search`. Medición LOCAL.
 # `--fault obsidian|port` demuestra que la guarda falla; `--evidence` archiva.
 python-no-interference *args:
-    cd {{flow_dir}} && uv run python ../../tests/e2e/verify_no_interference.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/e2e/verify_no_interference.py {{args}}
 
 # Bench del criterio 6 a escala (Phase 6 T5): brazos 10 % vs 100 % (Δ p95 n=20 +
 # search p95 n=100) y contraste btrfs vs fuseblk/NTFS-3G. Medición LOCAL, POR
 # TRAMOS en primer plano: `--phase prepare|index10|search|walk|delta|ntfs|report`
 # con `--arm b100|b10|ntfs --start N --cycles 5`; ver bench_scale_ratio.py.
 python-bench-scale-ratio *args:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_scale_ratio.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_scale_ratio.py {{args}}
 
 # --- Rust wizard (Phase 3, T18): nada de `cargo` crudo fuera de estas recipes ---
 # `crate_dir` + `cd ... &&`: mismo patrón que `flow_dir` arriba (una línea

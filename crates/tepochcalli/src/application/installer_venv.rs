@@ -22,7 +22,7 @@ use crate::domain::WizardError;
 use super::failure::{ensure_private_dir, state_dir};
 use super::installer::{
     runtime_dir, uv_binary_name, venv_python, Phase4Report, Phase5Report, IMPORT_CHECK, UV_BIN_DIR,
-    UV_MANAGED_PYTHON, UV_PROJECT_ENVIRONMENT, UV_STAGE_DIR, VENV_DIR_NAME,
+    UV_LINK_MODE, UV_MANAGED_PYTHON, UV_PROJECT_ENVIRONMENT, UV_STAGE_DIR, VENV_DIR_NAME,
 };
 use crate::ports::{CommandOutput, CommandRunner, HttpClient, Ui};
 
@@ -69,24 +69,57 @@ pub fn run_venv_setup(proc: &dyn CommandRunner, vault: &Path) -> Result<Phase5Re
     })
 }
 
-/// I5 (ex-I4): `uv sync --frozen` + import check. Failure compensates
-/// `venv/` only — `bin/` stays (the total unwind is T14, not here).
-pub fn run_deps_sync(proc: &dyn CommandRunner, vault: &Path) -> Result<(), WizardError> {
+/// Extra de torch por device persistido (ADR-026): `cuda`/`cuda:N` → la
+/// variante CUDA del lock único; todo lo demás (`cpu`, `mps`, `auto` y los
+/// providers sin device —api/none—) → `cpu`. Forma de venv uniforme: el
+/// import-check y los imports del flow asumen torch presente siempre; el
+/// coste en disco de una rueda CPU donde no se usa es el precio aceptado.
+pub(crate) fn sync_extra(device: Option<&str>) -> &'static str {
+    match device {
+        Some(d) if d == "cuda" || d.starts_with("cuda:") => "cu130",
+        _ => "cpu",
+    }
+}
+
+/// Argv puro del sync de usuario (ADR-026): lock congelado, SIN el grupo dev
+/// (dev es del repo, no de quien recibe el vault) y con exactamente un extra.
+fn sync_args(device: Option<&str>) -> Vec<String> {
+    [
+        "sync",
+        "--frozen",
+        "--no-dev",
+        "--extra",
+        sync_extra(device),
+    ]
+    .iter()
+    .map(|arg| arg.to_string())
+    .collect()
+}
+
+/// Entorno del sync: venv del proyecto + copia explícita (N0/NTFS).
+fn sync_env() -> [(&'static str, &'static str); 2] {
+    [UV_PROJECT_ENVIRONMENT, UV_LINK_MODE]
+}
+
+/// I5 (ex-I4): `uv sync --frozen --no-dev --extra <device>` + import check.
+/// Failure compensates `venv/` only — `bin/` stays (the total unwind is
+/// T14, not here).
+pub fn run_deps_sync(
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    device: Option<&str>,
+) -> Result<(), WizardError> {
     let uv = uv_binary_path(vault);
     if !uv.is_file() {
         return Err(WizardError::Internal);
     }
     let program = uv.to_str().ok_or(WizardError::Internal)?;
     let project = runtime_dir(vault);
+    let args_owned = sync_args(device);
+    let args: Vec<&str> = args_owned.iter().map(String::as_str).collect();
+    let env = sync_env();
     let outcome = (|| {
-        run_checked(
-            proc,
-            program,
-            &["sync", "--frozen"],
-            &project,
-            &[UV_PROJECT_ENVIRONMENT],
-            INSTALL_SYNC_TIMEOUT,
-        )?;
+        run_checked(proc, program, &args, &project, &env, INSTALL_SYNC_TIMEOUT)?;
         let python = venv_python(&project.join(VENV_DIR_NAME));
         let interpreter = python.to_str().ok_or(WizardError::Internal)?;
         run_checked(
@@ -434,7 +467,7 @@ pub fn compensate_phase5(vault: &Path) -> Result<(), WizardError> {
 
 #[cfg(test)]
 mod tests {
-    use super::confirm_dependencies;
+    use super::{confirm_dependencies, sync_args, sync_env, sync_extra};
     use crate::domain::{MenuAction, WizardError};
     use crate::ports::{MenuView, Ui};
     use std::cell::RefCell;
@@ -486,6 +519,33 @@ mod tests {
         fn menu(&self, _view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
             Err(WizardError::UserAborted)
         }
+    }
+
+    /// ADR-026: matriz device→extra del sync de usuario, siempre con
+    /// `--no-dev` (el grupo dev no viaja al venv del usuario).
+    #[test]
+    fn sync_args_map_the_persisted_device_to_one_torch_extra() {
+        let cases = [
+            (Some("cpu"), "cpu"),
+            (Some("cuda"), "cu130"),
+            (Some("cuda:2"), "cu130"),
+            (None, "cpu"), // api/none: forma de venv uniforme (ver sync_extra)
+            (Some("mps"), "cpu"),
+            (Some("auto"), "cpu"),
+        ];
+        for (device, extra) in cases {
+            assert_eq!(sync_extra(device), extra, "device {device:?}");
+            assert_eq!(
+                sync_args(device),
+                ["sync", "--frozen", "--no-dev", "--extra", extra],
+                "device {device:?} ⇒ un solo extra, sin dev"
+            );
+        }
+        assert!(
+            sync_env().contains(&("UV_LINK_MODE", "copy")),
+            "N0: copia explícita, sin fallback de hardlink entre filesystems"
+        );
+        assert!(sync_env().contains(&("UV_PROJECT_ENVIRONMENT", "venv")));
     }
 
     /// V-19 (I4 = U4): un único panel y una única pregunta. El caller decide

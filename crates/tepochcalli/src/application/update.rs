@@ -341,7 +341,9 @@ fn run_u5(
         if !lock_changed && super::is_phase_done(vault, Stage::I5) {
             return Ok(());
         }
-        super::installer_venv::run_deps_sync(deps.proc, vault)?;
+        // ADR-026: la variante de torch sigue al device ya persistido.
+        let device = super::read_completed_report(vault).and_then(|report| report.device);
+        super::installer_venv::run_deps_sync(deps.proc, vault, device.as_deref())?;
         verify_installation(vault)
     })
 }
