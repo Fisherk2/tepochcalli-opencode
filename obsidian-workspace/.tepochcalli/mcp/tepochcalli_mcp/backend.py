@@ -47,11 +47,15 @@ def invalidate_models_cache() -> None:
 
 
 class _IndexState(NamedTuple):
-    """Estado cacheable del índice derivado de UNA lectura de la tabla."""
+    """Estado cacheable del índice derivado de UNA lectura de la tabla.
+
+    Solo lo que `search` necesita (`rows` + `models`): `indexed_at` NO entra
+    aquí — una tabla legacy/parcial sin esa columna debe seguir sirviendo
+    búsquedas (el gate de modelo solo mira `model`).
+    """
 
     rows: int
     models: frozenset[str]
-    last_refresh: str | None
 
 
 class _VaultSearchBackend:
@@ -94,16 +98,19 @@ class _VaultSearchBackend:
     async def index_meta(self) -> IndexMeta:
         """DTO de estado del índice para `rag_status` (T4) — derivado, sin estado nuevo.
 
-        `rows`/`models`/`last_refresh` salen del MISMO estado cacheado que
-        `index_models` (una lectura por refresh); `db_size_bytes` = walk de TODO
+        `rows`/`models` salen del MISMO estado cacheado que `index_models` (una
+        lectura por refresh); `db_size_bytes` = walk de TODO
         `<vault>/.tepochcalli/db/`, cacheado por la misma generación (la spec dice
-        `db/`, no solo el `.lance`).
+        `db/`, no solo el `.lance`). `last_refresh` se lee APARTE con su propia
+        proyección de `indexed_at`: `search` no puede depender de esa columna, así
+        que una tabla sin ella sigue sirviendo búsquedas y solo `rag_status`
+        escala (`INTERNAL`) — el contrato pre-ola de este DTO.
         """
         state = await self._index_state()
         return IndexMeta(
             rows=state.rows,
             models=set(state.models),
-            last_refresh=state.last_refresh,
+            last_refresh=None if state.rows == 0 else await self._last_refresh(),
             db_size_bytes=self._db_size_bytes(),
         )
 
@@ -150,32 +157,37 @@ class _VaultSearchBackend:
         return state
 
     async def _read_index_state(self) -> _IndexState:
-        """`count_rows()` (O(1)) y, SOLO con filas, UNA proyección de `model`+`indexed_at`.
+        """`count_rows()` (O(1)) y, SOLO con filas, UNA proyección de `model`.
 
         Índice vacío ⇒ sin proyección (antes se materializaba una fila por
-        chunk en cada búsqueda y el `count_rows` ni se usaba). `last_refresh` es
-        `max(indexed_at)`, ISO-8601 UTC con offset fijo ⇒ orden lexicográfico =
-        cronológico. Ver `_open_table` para el borde de ausencia/ilegibilidad
-        (roto ⇒ escala).
+        chunk en cada búsqueda y el `count_rows` ni se usaba). Ver `_open_table`
+        para el borde de ausencia/ilegibilidad (roto ⇒ escala).
 
-        shortcut: lancedb 0.40.0 no expone `execute_sql` (DISTINCT/MAX como
+        shortcut: lancedb 0.40.0 no expone `execute_sql` (DISTINCT como
         pushdown); la proyección O(n) se recalcula por refresh efectivo, no por
         búsqueda.
         """
         async with self._open_table() as table:
             if table is None:  # DB o tabla AUSENTE: índice inexistente (vacío honesto)
-                return _IndexState(0, frozenset(), None)
+                return _IndexState(0, frozenset())
             total = await table.count_rows()
             if total == 0:
-                return _IndexState(0, frozenset(), None)
-            rows: list[dict[str, object]] = (
-                await table.query().select(["model", "indexed_at"]).to_list()
-            )
-        return _IndexState(
-            total,
-            frozenset(str(row["model"]) for row in rows),
-            max((str(row["indexed_at"]) for row in rows), default=None),
-        )
+                return _IndexState(0, frozenset())
+            rows: list[dict[str, object]] = await table.query().select(["model"]).to_list()
+        return _IndexState(total, frozenset(str(row["model"]) for row in rows))
+
+    async def _last_refresh(self) -> str | None:
+        """`max(indexed_at)` con su PROPIA proyección — solo la consume `rag_status`.
+
+        ISO-8601 UTC con offset fijo ⇒ orden lexicográfico = cronológico. No se
+        cachea: `rag_status` es raro y una tabla sin `indexed_at` escala a
+        `INTERNAL` (contrato pre-ola), sin tocar el camino de `search`.
+        """
+        async with self._open_table() as table:
+            if table is None:
+                return None
+            rows: list[dict[str, object]] = await table.query().select(["indexed_at"]).to_list()
+        return max((str(row["indexed_at"]) for row in rows), default=None)
 
     def _db_size_bytes(self) -> int:
         """Walk de `db/` cacheado por la misma generación del estado del índice.

@@ -52,9 +52,9 @@ descripción de la tool (lo que el agente lee):**
   `reason` solo admite `E_*` (spec §Códigos): un índice vacío con embedder
   sano es `ok` (ningún `E_*` aplica) y `config.valid=false` NO degrada la
   salud — es informativo (ningún `E_*` cubre un toml roto; T6 no cambia esto).
-* **`last_refresh`** — `max(indexed_at)` DERIVADO en el composition root (sin
-  estado nuevo); `null` si el índice está vacío. Semántica declarada en la
-  descripción de la tool: «última indexación efectiva».
+* **`last_refresh`** — `max(indexed_at)` DERIVADO en el composition root con su
+  propia proyección (sin estado nuevo); `null` si el índice está vacío. Semántica
+  declarada en la descripción de la tool: «última indexación efectiva».
 * **`last_refresh_roots`** (T8/D42) — raíces de la última indexación **de la
   sesión**, en memoria: `[]` si aún no hubo refresh. NO se persiste (las
   raíces viven solo en la invocación, ADR-010 §4.1); el composition root las
@@ -82,9 +82,10 @@ class IndexMeta(TypedDict):
     """DTO de solo lectura del índice que el composition root construye (T4).
 
     `models` vive DENTRO del DTO (no es JSON: se convierte en
-    `model_matches_config` bool antes del payload). El estado sale de la MISMA
-    lectura cacheada que alimenta `search` (`backend._VaultSearchBackend.
-    _index_state`) — no se reimplementa.
+    `model_matches_config` bool antes del payload). `rows`/`models` salen de la
+    MISMA lectura cacheada que alimenta `search` (`backend._VaultSearchBackend.
+    _index_state`) — no se reimplementan; `last_refresh` tiene su propia
+    proyección, fuera del camino de búsqueda.
     """
 
     rows: int
@@ -94,7 +95,12 @@ class IndexMeta(TypedDict):
     """Conjunto de `model` de las filas — ∅ si el índice no existe."""
 
     last_refresh: str | None
-    """`max(indexed_at)` ISO-8601 UTC derivado; `null` si no hay filas."""
+    """`max(indexed_at)` ISO-8601 UTC derivado; `null` si no hay filas.
+
+    Se lee con su propia proyección (`backend._VaultSearchBackend._last_refresh`),
+    NO del estado cacheado de `search`: el camino de búsqueda no exige
+    `indexed_at` (una tabla legacy sin la columna sigue sirviendo `search`).
+    """
 
     db_size_bytes: int
     """Tamaño recursivo de TODO `.tepochcalli/db/` (spec §rag_status: `db/`)."""

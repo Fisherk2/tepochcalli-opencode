@@ -159,7 +159,14 @@ class _FakeQuery:
 
     async def to_list(self) -> list[dict[str, object]]:
         self._table.select_calls.append(self._columns)
-        return [dict(row) for row in self._table.rows]
+        if not self._columns:
+            return [dict(row) for row in self._table.rows]
+        # lancedb real falla si se proyecta una columna ausente: el fake lo emula
+        for row in self._table.rows:
+            missing = [column for column in self._columns if column not in row]
+            if missing:
+                raise ValueError(f"No field named {missing[0]}")
+        return [{column: row[column] for column in self._columns} for row in self._table.rows]
 
 
 class _FakeTable:
@@ -235,6 +242,45 @@ def test_models_cache_serves_stale_until_the_generation_is_bumped(
     backend_module.invalidate_models_cache()  # lo que hace un refresh efectivo
 
     assert asyncio.run(backend.index_models()) == {"modelo-B"}, "invalidar ⇒ modelo nuevo"
+
+
+def test_index_meta_derives_last_refresh_with_its_own_projection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`index_meta` lee `max(indexed_at)` con su PROPIA proyección (fuera de `search`)."""
+    table = _FakeTable(
+        [
+            {"model": "modelo-A", "indexed_at": "2026-01-01T00:00:00+00:00"},
+            {"model": "modelo-A", "indexed_at": "2026-03-03T00:00:00+00:00"},
+        ]
+    )
+    _install_fake_table(monkeypatch, table, tmp_path)
+    backend = server._VaultSearchBackend(tmp_path, load_config(tmp_path))
+
+    meta = asyncio.run(backend.index_meta())
+
+    assert (meta["rows"], meta["models"]) == (2, {"modelo-A"})
+    assert meta["last_refresh"] == "2026-03-03T00:00:00+00:00"
+    assert ("indexed_at",) in table.select_calls
+
+
+def test_model_only_table_serves_search_and_index_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tabla legacy/parcial sin `indexed_at`: `search` sigue sirviendo; `rag_status` escala.
+
+    Contrato pre-ola: `index_models` (gate de `search`) proyecta SOLO `model`, así
+    que una tabla sin `indexed_at` no rompe búsquedas; `index_meta` lee esa columna
+    aparte y su `ValueError` sube a `INTERNAL` (roto ≠ vacío, sin enmascararlo).
+    """
+    table = _FakeTable([{"model": "modelo-A"}])
+    _install_fake_table(monkeypatch, table, tmp_path)
+    backend = server._VaultSearchBackend(tmp_path, load_config(tmp_path))
+
+    assert asyncio.run(backend.index_models()) == {"modelo-A"}
+    assert table.select_calls == [("model",)], "el camino de search no proyecta indexed_at"
+    with pytest.raises(ValueError, match="indexed_at"):
+        asyncio.run(backend.index_meta())
 
 
 @dataclass
