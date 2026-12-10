@@ -1,6 +1,7 @@
-//! El stderr del hijo llega a la salida viva ANTES de que el proceso termine:
-//! stdout y stderr se drenan en hilos paralelos (el orden viejo —stdout hasta
-//! el EOF y solo después stderr— dejaba la barra tqdm muda hasta el final).
+//! El stderr (y ahora también el stdout) del hijo llega a la salida viva
+//! ANTES de que el proceso termine: ambos pipes se drenan en hilos paralelos
+//! línea a línea (el orden viejo —stdout hasta el EOF y solo después stderr—
+//! dejaba la barra tqdm muda hasta el final).
 
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -79,7 +80,13 @@ fn el_stderr_del_hijo_llega_en_vivo_y_el_tqdm_va_a_la_barra() {
         "la línea tqdm va a la barra, no al log"
     );
     let logs = sink.logs.lock().expect("logs vivos");
-    assert_eq!(logs.as_slice(), ["rojo"], "log sin ANSI: {logs:?}");
+    // El stdout del hijo también viaja en vivo como línea de log (ya no
+    // espera al volcado final, que queda solo para corridas sin pantalla).
+    assert_eq!(
+        logs.as_slice(),
+        ["rojo", "{\"ok\":true}"],
+        "log sin ANSI, stdout incluido: {logs:?}"
+    );
 
     assert_eq!(out.status, 0);
     assert_eq!(out.stdout, "{\"ok\":true}", "stdout completo al llamador");

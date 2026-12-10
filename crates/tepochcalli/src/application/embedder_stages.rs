@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::domain::{CancelToken, EmbedderChoice, Provider, Stage, WizardError};
-use crate::ports::{CommandRunner, HostProbe, HttpClient, Progress, ProgressSpec, Ui};
+use crate::ports::{emit_log, CommandRunner, HostProbe, HttpClient, Progress, ProgressSpec, Ui};
 
 use super::embedder_config::{
     config_text, external_config, local_config, with_trust_remote_code, write_config,
@@ -133,6 +133,11 @@ fn run_change_stages(
         steps: 3,
         eta: None,
         stage: Some("C"),
+        header: Some(crate::ports::progress_header(
+            &vault.display().to_string(),
+            &[".tepochcalli/models/", ".tepochcalli/tepochcalli.toml"],
+            crate::ports::ESC_ROLLBACK_WARNING,
+        )),
     };
     let mut result = None;
     deps.ui.run_stages(&spec, &deps.cancel, &mut |progress| {
@@ -154,6 +159,7 @@ fn change_stages(
     let models_base = model_dir::resolve(vault)?;
     let entries = list_snapshots(&models_base);
     let active = active_model(vault);
+    progress.set_stage(Some(&format!("C1 {}", Stage::C1.ui_label())));
     deps.ui.panel(
         Stage::C1.ui_label(),
         &scan_panel(&entries, active.as_ref(), "update"),
@@ -180,11 +186,14 @@ fn change_stages(
     // C2: pin + descarga con el CLI de HF (S2); el snapshot viejo sobrevive
     // (acumulación D-015, sin GC). El SHA del HEAD ya materializado ⇒ cero
     // re-descarga.
+    progress.set_stage(Some(&format!("C2 {}", Stage::C2.ui_label())));
     let report = download_snapshot(deps, &models_base, picked, packed.as_ref(), token)?;
     progress.advance();
     // C3: `[embedding]` y fin; V-17 avisa «índice obsoleto hasta `index_refresh`».
+    progress.set_stage(Some(&format!("C3 {}", Stage::C3.ui_label())));
     write_change_config(vault, picked, packed.as_ref())?;
     progress.advance();
+    progress.set_stage(None);
     deps.ui.panel(
         "Change complete",
         &format!(
@@ -251,6 +260,11 @@ fn download_snapshot(
     let revision = picked.revision.clone().ok_or(WizardError::Internal)?;
     let dest = snapshot_dir(models_base, packed.model, &revision);
     if snapshot_is_materialized(&dest) {
+        emit_log(&format!(
+            "C2 model {} already downloaded, reusing {}",
+            packed.model,
+            dest.display()
+        ));
         return Ok(ChangeReport {
             model: packed.model.to_string(),
             revision: Some(revision),

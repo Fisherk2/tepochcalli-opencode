@@ -299,6 +299,14 @@ impl LiveOutput for GateStages {
     fn milestone(&self, label: &str, elapsed: Duration) {
         self.inner.milestone(label, elapsed);
     }
+
+    fn set_suspended(&self, suspended: bool) {
+        self.inner.set_suspended(suspended);
+    }
+
+    fn suspended_print(&self, text: &str) {
+        self.inner.suspended_print(text);
+    }
 }
 
 /// Cierra el hito en curso y arranca el siguiente.

@@ -16,6 +16,7 @@ fn stage_spec(steps: usize, eta: Option<Duration>) -> ProgressSpec {
         steps,
         eta,
         stage: Some("C"),
+        header: None,
     }
 }
 
@@ -119,6 +120,27 @@ fn progress_con_eta_la_linea_muestra_la_estimacion_y_el_cronometro() {
         "el cronómetro usa el tiempo recibido: {line}"
     );
     assert!(line.contains("6/6"), "el último hito se marca: {line}");
+}
+
+#[test]
+fn progress_la_cabecera_persistente_viaja_en_el_spec_y_llega_al_encabezado() {
+    let mut spec = stage_spec(2, None);
+    spec.header = Some(tepochcalli::ports::progress_header(
+        "/vault",
+        &[".tepochcalli/"],
+        tepochcalli::ports::ESC_ROLLBACK_WARNING,
+    ));
+
+    let header = stage_header(&spec);
+
+    assert!(header.contains("📂 /vault ->"), "{header}");
+    assert!(header.contains("  - .tepochcalli/"), "{header}");
+    assert!(
+        header.contains(tepochcalli::ports::ESC_ROLLBACK_WARNING),
+        "{header}"
+    );
+    assert!(header.contains("[Logs del instalador]"), "{header}");
+    assert!(!header.contains('\u{1b}'), "sin ANSI en pipe: {header:?}");
 }
 
 #[test]

@@ -17,7 +17,7 @@ use tepochcalli::application::{
 use tepochcalli::domain::{
     error::stash_phase_detail, is_sha40_revision, CancelToken, Stage, VaultPath, WizardError,
 };
-use tepochcalli::ports::Ui;
+use tepochcalli::ports::{emit_log, Ui};
 
 use super::cancel_aware::CancelAwareProc;
 use super::install_phases::{resume_skip, stage_failed, RunFlags};
@@ -61,12 +61,11 @@ fn resolve_and_download(
     };
     let dest = snapshot_dir(&models_base, &model, &revision);
     if snapshot_is_materialized(&dest) {
-        let _ = writeln!(
-            stderr,
-            "model: {} already downloaded, reusing {}",
-            model,
+        let _ = stderr;
+        emit_log(&format!(
+            "I2 model {model} already downloaded, reusing {}",
             dest.display()
-        );
+        ));
         log_milestone(&format!("I2 model {model} already downloaded"));
         return Ok(Some(ModelWork { revision }));
     }
@@ -74,10 +73,10 @@ fn resolve_and_download(
     // (nunca un porcentaje inventado, R-offline-1).
     match dry_run_total_bytes(proc, &model, &revision, &dest, None, Some(cancel)) {
         Ok(Some(total)) => {
-            let _ = writeln!(stderr, "model: downloading {model} ({total} bytes)");
+            emit_log(&format!("model: downloading {model} ({total} bytes)"));
         }
         Ok(None) => {
-            let _ = writeln!(stderr, "model: downloading {model} (size unknown)");
+            emit_log(&format!("model: downloading {model} (size unknown)"));
         }
         Err(err) => return Err(err),
     }
@@ -99,12 +98,12 @@ fn resolve_and_download(
         },
         cancel,
     )?;
-    let _ = writeln!(
-        stderr,
+    emit_log(&format!(
         "model: downloaded {} @ {}",
         model,
         &revision[..8.min(revision.len())]
-    );
+    ));
+    let _ = stderr;
     log_milestone(&format!("I2 model {model} downloaded"));
     Ok(Some(ModelWork { revision }))
 }

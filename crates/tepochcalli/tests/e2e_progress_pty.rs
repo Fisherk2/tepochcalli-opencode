@@ -36,10 +36,16 @@ fn progress_pty_la_barra_redibuja_y_deja_prompt_legible() {
             steps: 3,
             eta: None,
             stage: None,
+            header: Some(tepochcalli::ports::progress_header(
+                "/vault-pty-xyz",
+                &[".tepochcalli/"],
+                tepochcalli::ports::ESC_ROLLBACK_WARNING,
+            )),
         };
         let cancel = tepochcalli::domain::CancelToken::new();
         tepochcalli::adapters::TtyUi.run_stages(&spec, &cancel, &mut |progress| {
             progress.advance();
+            progress.set_stage(Some("I2 Downloading embedding model…"));
             // Misma costura que la selección del embedder dentro de `run_stages`: el prompt convive
             // con la barra en lugar de esperar a que termine.
             let answer = tepochcalli::adapters::TtyUi
@@ -125,6 +131,15 @@ fn progress_pty_la_barra_redibuja_y_deja_prompt_legible() {
     assert!(
         first.is_some() && second.is_some() && last.is_some() && first < second && second < last,
         "los hitos deben crecer: {first:?} {second:?} {last:?}\n{out:?}"
+    );
+    assert!(
+        out.find("/vault-pty-xyz")
+            .is_some_and(|at| first.is_some_and(|f| at < f)),
+        "la cabecera (vault) precede a la barra: {out:?}"
+    );
+    assert!(
+        out.contains("I2 Downloading embedding model…"),
+        "la nomenclatura de la etapa se lee en la barra: {out:?}"
     );
     assert!(!out.contains('%'), "sin porcentaje inventado: {out:?}");
     assert!(!out.contains("100%"), "sin 100 % falso: {out:?}");

@@ -13,7 +13,10 @@ use tepochcalli::application::embedder_menu::{
 use tepochcalli::application::failure::log_milestone;
 use tepochcalli::application::{read_completed_report, InstallPlan, Phase6Report};
 use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
-use tepochcalli::ports::{advance_active_stage, set_active_progress, ProgressSpec, Ui};
+use tepochcalli::ports::{
+    advance_active_stage, progress_header, set_active_progress, set_active_stage_label,
+    ProgressSpec, Ui, ESC_ROLLBACK_WARNING,
+};
 
 use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
 use super::install::offline_map;
@@ -26,18 +29,17 @@ use super::report::report_failure;
 /// returns `true` when the caller may skip. Callers guard with `resume`
 /// (`resume && resume_skip(...)`) so the note only prints on a real resume.
 pub(crate) fn resume_skip(
-    stderr: &mut dyn std::io::Write,
+    _stderr: &mut dyn std::io::Write,
     path: &VaultPath,
     stage: Stage,
     note: &str,
 ) -> bool {
     let done = tepochcalli::application::is_phase_done(path.as_path(), stage);
     if done {
-        let _ = writeln!(
-            stderr,
+        tepochcalli::ports::emit_log(&format!(
             "resume: {} already done, skipping{note}",
             stage.name()
-        );
+        ));
         log_milestone(&format!("resume: {} already done", stage.name()));
     }
     done
@@ -185,9 +187,17 @@ pub(crate) fn milestone(
     stage: Stage,
     cancel: &CancelToken,
 ) -> Result<(), u8> {
+    set_active_stage_label(None);
     advance_active_stage();
     log_milestone(&format!("milestone {} done", stage.name()));
     cancelled(ui, path, stage, cancel).map_or(Ok(()), Err)
+}
+
+/// Nomenclatura visible de la etapa en curso (`I1 Copying workspace files…`):
+/// se fija ANTES del trabajo de la etapa y `milestone()` la limpia al cerrar,
+/// para que la barra nombre la etapa durante toda la espera.
+fn begin_stage(stage: Stage) {
+    set_active_stage_label(Some(&format!("{} {}", stage.name(), stage.ui_label())));
 }
 
 /// Checklist degraded (4c-6): una salida 5 deja el RAG sin índice — las
@@ -207,7 +217,7 @@ fn announce_degraded(stdout: &mut dyn std::io::Write, provider: &str) {
 }
 
 /// V-5 contracción: en pipe una sola línea (count + muestra), en tty el detalle.
-fn announce_skipped(stderr: &mut dyn std::io::Write, skipped: &[std::path::PathBuf]) {
+fn announce_skipped(_stderr: &mut dyn std::io::Write, skipped: &[std::path::PathBuf]) {
     use std::io::IsTerminal;
 
     if skipped.is_empty() {
@@ -215,11 +225,10 @@ fn announce_skipped(stderr: &mut dyn std::io::Write, skipped: &[std::path::PathB
     }
     if std::io::stderr().is_terminal() {
         for already in skipped {
-            let _ = writeln!(
-                stderr,
+            tepochcalli::ports::emit_log(&format!(
                 "warning: already present (unchanged): {}",
                 already.display()
-            );
+            ));
         }
     } else {
         let head = skipped
@@ -233,12 +242,11 @@ fn announce_skipped(stderr: &mut dyn std::io::Write, skipped: &[std::path::PathB
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let _ = writeln!(
-            stderr,
+        tepochcalli::ports::emit_log(&format!(
             "warning: {} files were already present (unchanged): {}…",
             skipped.len(),
             head
-        );
+        ));
     }
 }
 
@@ -256,7 +264,10 @@ pub(crate) fn run_phases(
 ) -> u8 {
     // El token viene del composition root: lo comparten la barra, el SIGINT
     // y los gates. Cancelar desde la pantalla detiene la descarga.
-    let spec = install_progress_spec(format!("Installing into {}", path.as_path().display()));
+    let spec = install_progress_spec(
+        format!("Installing into {}", path.as_path().display()),
+        path.as_path(),
+    );
     let mut result = None;
     ui.run_stages(&spec, cancel, &mut |progress| {
         set_active_progress(Some(progress));
@@ -321,6 +332,7 @@ fn run_phases_stages(
 ) -> Result<(), u8> {
     // I1: unión de árboles + merge `mcp.servers`; devuelve si el override
     // http quedó autorizado (⇒ `https_only = false` en lo que sigue).
+    begin_stage(Stage::I1);
     let (mirror_http, skipped) = run_i1(path, payload, flags, ui, stderr, cancel)?;
     // hito 1/5: I1 payload + merge
     milestone(ui, path, Stage::I1, cancel)?;
@@ -349,21 +361,25 @@ fn run_phases_stages(
         cancel,
         vault: path.as_path(),
     };
+    begin_stage(Stage::I2);
     let plan: Option<InstallPlan> = run_i2(path, flags, ui, stderr, cancel, &aware)?;
     // hito 2/5: I2 modelo
     milestone(ui, path, Stage::I2, cancel)?;
     // I3: escribe SOLO `tepochcalli.toml` (modelo + `device`).
+    begin_stage(Stage::I3);
     let carried: Option<Phase6Report> = run_i3(path, flags, ui, stderr, plan)?;
     // hito 3/5: I3 config
     milestone(ui, path, Stage::I3, cancel)?;
     // I4: puerta V-19 primero; luego bootstrap del `uv` pineado como
     // sub-paso (uv reubicado a I4) y creación del venv.
+    begin_stage(Stage::I4);
     run_i4(path, flags, ui, stderr, cancel, &aware_http, &aware)?;
     // hito 4/5: I4 venv
     milestone(ui, path, Stage::I4, cancel)?;
     // I5: deps en el venv; al final: gate `test-embed` + `index-meta.json`
     // (con `revision`) + verificación estructural (gate/sidecar/verificación de I5).
     let ctx = StageCtx { path, flags, ui };
+    begin_stage(Stage::I5);
     let carried = run_i5(&ctx, stderr, cancel, &aware, &http, carried)?;
     // hito 5/5: I5 deps + gate + verificación
     milestone(ui, path, Stage::I5, cancel)?;
@@ -381,12 +397,17 @@ fn run_phases_stages(
 
 /// Spec de la barra del install: los cinco hitos (I1–I5) sin ETA declarada —
 /// el install no conoce una estimación.
-fn install_progress_spec(title: String) -> ProgressSpec {
+fn install_progress_spec(title: String, vault: &std::path::Path) -> ProgressSpec {
     ProgressSpec {
         title,
         steps: Stage::install_all().len(),
         eta: None,
         stage: Some("I"),
+        header: Some(progress_header(
+            &tepochcalli::adapters::ui_wizard::absolute_vault(vault),
+            &tepochcalli::UPDATE_SCOPES,
+            ESC_ROLLBACK_WARNING,
+        )),
     }
 }
 
@@ -396,7 +417,7 @@ mod tests {
 
     #[test]
     fn install_declara_cinco_hitos_sin_eta_inventada() {
-        let spec = install_progress_spec("Instalando".to_string());
+        let spec = install_progress_spec("Instalando".to_string(), std::path::Path::new("/vault"));
         assert_eq!(spec.steps, Stage::install_all().len());
         assert_eq!(spec.steps, 5, "I1–I5 son los cinco hitos de la barra");
         assert!(spec.eta.is_none(), "sin estimación declarada, ETA —");

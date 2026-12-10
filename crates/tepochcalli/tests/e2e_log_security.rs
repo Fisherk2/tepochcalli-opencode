@@ -243,6 +243,7 @@ fn fallback_sin_subscriber_redacta_el_hf_del_hijo() {
             steps: 1,
             eta: None,
             stage: None,
+            header: None,
         };
         tepochcalli::adapters::TtyUi.run_stages(
             &spec,

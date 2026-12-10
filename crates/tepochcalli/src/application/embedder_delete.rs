@@ -40,6 +40,11 @@ pub(crate) fn run_delete_stages(
         steps: 3,
         eta: None,
         stage: Some("D"),
+        header: Some(crate::ports::progress_header(
+            &vault.display().to_string(),
+            &[".tepochcalli/models/", ".tepochcalli/tepochcalli.toml"],
+            crate::ports::ESC_ROLLBACK_WARNING,
+        )),
     };
     let mut result = None;
     deps.ui.run_stages(&spec, &deps.cancel, &mut |progress| {
@@ -66,6 +71,7 @@ fn delete_stages(
         );
         return Err(WizardError::PhaseFailed);
     }
+    progress.set_stage(Some(&format!("D1 {}", Stage::D1.ui_label())));
     deps.ui.panel(
         Stage::D1.ui_label(),
         &scan_panel(&entries, active.as_ref(), "delete"),
@@ -74,14 +80,17 @@ fn delete_stages(
     // D3 antes que D2: si `write_config` falla, el snapshot sigue intacto.
     // Vacía las variables afectadas (API: `api_key` Y ID/proveedor — el
     // cuerpo `none` no trae ninguna de las tres).
+    progress.set_stage(Some(&format!("D3 {}", Stage::D3.ui_label())));
     write_config(vault, &none_config(DELETE_NONE_HEADER))?;
     progress.advance();
+    progress.set_stage(Some(&format!("D2 {}", Stage::D2.ui_label())));
     // D2: borra el snapshot del modelo activo (local con pin); la API y la
     // ruta degradada no tienen snapshot que borrar. Reutiliza el listado de
     // D1 (misma foto, sin segundo walk recursivo). Si el borrado falla, la
     // config ya es coherente (`none`) y el snapshot queda listado como resto.
     let deleted = delete_active_snapshot(&entries, active.as_ref())?;
     progress.advance();
+    progress.set_stage(None);
     // V-17: nombra lo eliminado y su ubicación, lista lo que queda y sugiere
     // volver a Change Embedder. Los nombres se releen sin `dir_bytes`: el
     // panel solo pinta texto y el modelo borrado ya no pesa.

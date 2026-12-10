@@ -238,11 +238,7 @@ pub fn progress_screen(view: &HomeView, title: &str, scopes: &[&str]) -> Screen 
     base(
         view,
         title,
-        Some(
-            "⚠️ If you cancel with ESC, the installer enters rollback mode \
-             and discards all changes made."
-                .to_string(),
-        ),
+        Some(crate::ports::ESC_ROLLBACK_WARNING.to_string()),
         KEYS_OPERATION,
         Decoration::Angles,
         files_block(scopes, "The following files/directories will be touched:"),

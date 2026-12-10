@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use indicatif::{ProgressBar, ProgressStyle};
+use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 
 use crate::domain::failure::scrub_now;
 use crate::domain::CancelToken;
@@ -28,10 +28,16 @@ const TEMPLATE: &str = "{spinner} {wide_bar} {msg}";
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 const TICK_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Cabecera de la pantalla de hitos, igual en TTY y en texto plano.
+/// Cabecera de la pantalla de hitos, igual en TTY y en texto plano: el marco
+/// de la operación y, si el spec la trae, la cabecera persistente (vault +
+/// ficheros + aviso) que queda SOBRE la barra durante todo el trabajo.
 #[must_use]
 pub fn stage_header(spec: &ProgressSpec) -> String {
-    crate::adapters::ui_screen::frame(&spec.title)
+    let frame = crate::adapters::ui_screen::frame(&spec.title);
+    match &spec.header {
+        Some(header) => format!("{frame}\n{header}"),
+        None => frame,
+    }
 }
 
 /// Línea de estado compartida: hitos reales, cronómetro y ETA declarada.
@@ -78,6 +84,8 @@ pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMu
     // V-06/V-09/V-13/V-15/V-16: la vista de operación entra limpia, sin el
     // log de la pantalla anterior (decisión del dueño 2026-12-03).
     crate::adapters::ui_screen::clear_screen();
+    // Cabecera persistente incluida: se pinta UNA vez, antes de crear la
+    // barra; ningún panel posterior limpia la pantalla (suspend).
     eprintln!("{}", stage_header(spec));
     let _stage = crate::adapters::logging::stage_guard(spec.stage);
     let progress = Progress::new(spec.steps);
@@ -162,14 +170,13 @@ impl LiveOutput for ActiveOutput {
 
     fn progress(&self, line: &str) {
         // tqdm también puede arrastrar un `hf_`: la barra pasa por el mismo
-        // redactor que `log`/`milestone` antes de mostrarla.
+        // redactor que `log`/`milestone` antes de mostrarla. La línea viva
+        // viaja CRUDA a `set_live`; el dibujante la ANEXA como sufijo
+        // `· {live}` al mensaje compuesto (etapa · contador · reloj · ETA),
+        // nunca la pone en su lugar.
         let line = scrub_now(line);
-        let message = match self.progress.stage() {
-            Some(stage) => format!("{stage} · {line}"),
-            None => line,
-        };
-        if let Some(bar) = &self.bar {
-            bar.set_message(message.clone());
+        let message = line;
+        if self.bar.is_some() {
             self.progress.set_live(Some(message));
             return;
         }
@@ -179,6 +186,35 @@ impl LiveOutput for ActiveOutput {
         if last.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
             *last = Some(Instant::now());
             self.progress.set_live(Some(message));
+        }
+    }
+
+    /// Oculta/redibuja la barra alrededor de un prompt interactivo: target
+    /// oculto mientras `dialoguer` dibuja sobre el MISMO stderr; al reanudar,
+    /// la barra se repinta en el sitio con su mensaje compuesto intacto.
+    fn set_suspended(&self, suspended: bool) {
+        if let Some(bar) = &self.bar {
+            if suspended {
+                bar.set_draw_target(ProgressDrawTarget::hidden());
+            } else {
+                bar.set_draw_target(ProgressDrawTarget::stderr());
+                bar.tick();
+            }
+        }
+    }
+
+    /// Panel dentro de la operación: suspende la barra, pinta el bloque
+    /// (sin limpiar la pantalla) y la redibuja debajo. Sin barra, texto plano.
+    fn suspended_print(&self, text: &str) {
+        let clean = scrub_now(text);
+        match &self.bar {
+            Some(bar) => {
+                bar.suspend(|| {
+                    use std::io::Write as _;
+                    let _ = writeln!(std::io::stderr(), "{clean}");
+                });
+            }
+            None => eprintln!("{clean}"),
         }
     }
 
@@ -321,9 +357,7 @@ fn watch(
         if let Some(bar) = bar {
             bar.set_position(u64::try_from(done).unwrap_or(u64::MAX));
         }
-        let line = progress
-            .live()
-            .unwrap_or_else(|| display_line(spec, progress, done, started.elapsed()));
+        let line = display_line(spec, progress, done, started.elapsed());
         if line != last {
             match bar {
                 Some(bar) => bar.set_message(line.clone()),
@@ -339,7 +373,9 @@ fn watch(
     }
 }
 
-/// Línea base de la barra: sub-hito en curso (si lo hay) + hitos y reloj.
+/// Mensaje compuesto de la barra: `[etapa ·] done/steps · elapsed · ETA [· live]`.
+/// La línea tqdm del hijo (`live`) se ANEXA como sufijo — nunca sustituye al
+/// mensaje: etapa, contador y reloj se leen durante toda la espera.
 fn display_line(
     spec: &ProgressSpec,
     progress: &Progress,
@@ -347,8 +383,12 @@ fn display_line(
     elapsed: Duration,
 ) -> String {
     let base = stage_line(spec, done, elapsed);
-    match progress.stage() {
+    let base = match progress.stage() {
         Some(stage) => format!("{stage} · {base}"),
+        None => base,
+    };
+    match progress.live() {
+        Some(live) => format!("{base} · {live}"),
         None => base,
     }
 }
@@ -366,6 +406,7 @@ mod tests {
             steps: 4,
             eta: None,
             stage: None,
+            header: None,
         };
         let line = stage_line(&spec, 2, Duration::from_secs(65));
         assert_eq!(line, "2/4 · elapsed 01:05 · ETA —");
@@ -384,8 +425,9 @@ mod tests {
         );
     }
 
-    /// Sin TTY `progress` cae en `set_live`; el formato no cambia pero el
-    /// `hf_` del hijo sale redactado igual que en `log`/`milestone`.
+    /// Sin TTY `progress` cae en `set_live` (cruda, redactada); el dibujante
+    /// la ANEXA como sufijo al mensaje compuesto — nunca la pone en su lugar:
+    /// etapa, contador y reloj sobreviven a la línea tqdm del hijo.
     #[test]
     fn progress_redacta_el_hf_del_hijo_antes_de_mostrarlo() {
         const TOKEN: &str = "hf_aBcDeF1234567890XyZ";
@@ -396,11 +438,38 @@ mod tests {
         output.progress(&format!("downloading {TOKEN} 43%"));
 
         let live = progress.live().expect("sin barra la línea va a `set_live`");
-        assert_eq!(live, "D · downloading [redacted] 43%", "formato intacto");
+        assert_eq!(live, "downloading [redacted] 43%", "cruda y redactada");
         assert!(
             !live.contains(TOKEN) && !live.contains("hf_"),
             "el `hf_` no llega a la barra: {live}"
         );
+        let spec = ProgressSpec {
+            title: "t".to_string(),
+            steps: 2,
+            eta: None,
+            stage: Some("D"),
+            header: None,
+        };
+        let line = display_line(&spec, &progress, 1, Duration::from_secs(65));
+        assert_eq!(
+            line, "D · 1/2 · elapsed 01:05 · ETA — · downloading [redacted] 43%",
+            "el tqdm es sufijo: la etapa no desaparece"
+        );
+    }
+
+    /// La cabecera persistente viaja en el spec y el helper la compone igual
+    /// para todas las operaciones (vault + lista + aviso + zona de logs).
+    #[test]
+    fn progress_header_lleva_vault_lista_aviso_y_logs() {
+        let text = crate::ports::progress_header(
+            "/vault",
+            &[".opencode/", ".tepochcalli/"],
+            crate::ports::ESC_ROLLBACK_WARNING,
+        );
+        assert!(text.contains("📂 /vault ->"), "{text}");
+        assert!(text.contains("  - .opencode/\n"), "{text}");
+        assert!(text.contains(crate::ports::ESC_ROLLBACK_WARNING), "{text}");
+        assert!(text.contains("[Logs del instalador]"), "{text}");
     }
 
     #[test]
@@ -410,6 +479,7 @@ mod tests {
             steps: 2,
             eta: None,
             stage: None,
+            header: None,
         };
         let progress = Progress::new(spec.steps);
         let (paused_tx, paused_rx) = mpsc::channel::<()>();
@@ -446,6 +516,7 @@ mod tests {
             steps: 1,
             eta: Some(Duration::from_secs(3_661)),
             stage: None,
+            header: None,
         };
         let line = stage_line(&spec, 9, Duration::from_secs(3_660));
         assert_eq!(line, "1/1 · elapsed 01:01:00 · ETA 01:01:01");

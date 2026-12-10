@@ -23,7 +23,8 @@ use std::path::{Path, PathBuf};
 
 use crate::domain::{CancelToken, Stage, WizardError};
 use crate::ports::{
-    run_stage, CommandRunner, HttpClient, PayloadSource, Progress, ProgressSpec, Ui,
+    progress_header, run_stage, CommandRunner, HttpClient, PayloadSource, Progress, ProgressSpec,
+    Ui, ESC_ROLLBACK_WARNING,
 };
 
 use super::installer::{GITIGNORE, OPENCODE_DIR, RUNTIME_DIR};
@@ -119,6 +120,11 @@ pub fn run_update_with_cancel(
         steps: 2 + 2 + PUBLISH_SCOPES.len() + 2 + 1,
         eta: None,
         stage: Some("U"),
+        header: Some(progress_header(
+            &vault.display().to_string(),
+            &UPDATE_SCOPES,
+            ESC_ROLLBACK_WARNING,
+        )),
     };
     let (ui_ref, vault_ref, deps_ref) = (ui, vault, deps);
     ui.run_stages(&spec, &cancel, &mut |progress| {

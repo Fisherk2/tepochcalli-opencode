@@ -17,6 +17,7 @@ fn stage_spec(steps: usize, eta: Option<Duration>) -> ProgressSpec {
         steps,
         eta,
         stage: Some("C"),
+        header: None,
     }
 }
 

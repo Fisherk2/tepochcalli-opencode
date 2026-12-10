@@ -37,6 +37,21 @@ pub struct TtyUi;
 /// Filas de V-05: «Yes» es la inicial, «No» devuelve al menú sin escribir.
 const CONFIRM_ROWS: [&str; 2] = ["Yes", "No"];
 
+/// Corre un prompt interactivo con la barra SUSPENDIDA si hay salida viva:
+/// `dialoguer` dibuja sobre el mismo stderr que indicatif, así que sin
+/// suspender ambos se pisan. Sin barra (menús, pipes), corre directo.
+fn with_suspended<T>(work: impl FnOnce() -> T) -> T {
+    let live = crate::ports::current_live_output();
+    if let Some(live) = &live {
+        live.set_suspended(true);
+    }
+    let out = work();
+    if let Some(live) = &live {
+        live.set_suspended(false);
+    }
+    out
+}
+
 impl Ui for TtyUi {
     fn select(
         &self,
@@ -55,25 +70,32 @@ impl Ui for TtyUi {
         } else {
             default_index
         };
-        dialoguer::Select::new()
-            .with_prompt(prompt)
-            .items(options)
-            .default(initial)
-            .interact()
-            .map_err(|_| WizardError::UserAborted)
+        with_suspended(|| {
+            dialoguer::Select::new()
+                .with_prompt(prompt)
+                .items(options)
+                .default(initial)
+                .interact()
+                .map_err(|_| WizardError::UserAborted)
+        })
     }
 
     fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
-        read_line(prompt, default, false)
+        with_suspended(|| read_line(prompt, default, false))
     }
 
     fn input_secret(&self, prompt: &str) -> Result<String, WizardError> {
         // Sin eco: la clave no se repite en el terminal (L2-7).
-        read_line(prompt, None, true)
+        with_suspended(|| read_line(prompt, None, true))
     }
 
     fn panel(&self, title: &str, body: &str) {
-        render_panel(title, body);
+        // Con barra viva el panel NO limpia la pantalla: se suspende la
+        // barra, se pinta el bloque y ella se redibuja debajo intacta.
+        match crate::ports::current_live_output() {
+            Some(live) => live.suspended_print(&panel_text(title, body)),
+            None => render_panel(title, body),
+        }
     }
 
     fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
@@ -94,12 +116,13 @@ impl TtyUi {
     /// V-05: selector visible `Si`/`No` (nada de `[Y/n]` oculto). Fila 0 es
     /// «Si»; Esc/q/Err ⇒ aborto tipado (exit 41, sin rollback y sin escrituras).
     pub fn confirm_action(&self, prompt: &str) -> Result<bool, WizardError> {
-        match dialoguer::Select::new()
-            .with_prompt(prompt)
-            .items(CONFIRM_ROWS)
-            .default(0)
-            .interact_opt()
-        {
+        match with_suspended(|| {
+            dialoguer::Select::new()
+                .with_prompt(prompt)
+                .items(CONFIRM_ROWS)
+                .default(0)
+                .interact_opt()
+        }) {
             Ok(Some(0)) => Ok(true),
             Ok(Some(_)) => Ok(false),
             Ok(None) | Err(_) => Err(WizardError::UserAborted),
@@ -118,12 +141,14 @@ impl TtyUi {
         let items: Vec<&str> = plan.labels.iter().map(String::as_str).collect();
         // `interact_opt` (dialoguer 0.12.0) devuelve `None` con Esc/q; antes
         // el menú full-screen lo mapeaba a `MenuAction::Exit`.
-        let picked = dialoguer::Select::new()
-            .with_prompt("What do you want to do?")
-            .items(&items)
-            .default(0)
-            .interact_opt()
-            .map_err(|_| WizardError::UserAborted)?;
+        let picked = with_suspended(|| {
+            dialoguer::Select::new()
+                .with_prompt("What do you want to do?")
+                .items(&items)
+                .default(0)
+                .interact_opt()
+                .map_err(|_| WizardError::UserAborted)
+        })?;
         let Some(picked) = picked else {
             return Ok(MenuAction::Exit);
         };
@@ -335,14 +360,19 @@ fn render_panel(title: &str, body: &str) {
     // Cada transición V-* entra limpia: `clear` sobre la misma terminal,
     // nunca alternate-screen (decisión del dueño 2026-12-03).
     ui_screen::clear_screen();
-    // Solo stderr: el panel vive en stderr; stdout puede estar en un pipe sin
-    // que el color de este mensaje deje de ser útil en la terminal.
+    eprintln!("{}", panel_text(title, body));
+}
+
+/// Texto del panel (marco + cuerpo, con color solo en terminal real — el
+/// panel vive en stderr aunque stdout esté en un pipe). Compartido por el
+/// render con limpieza y por `suspended_print` con la barra activa.
+fn panel_text(title: &str, body: &str) -> String {
     let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let frame = ui_screen::frame(title);
     if color {
-        eprintln!("\x1b[1;31m{frame}\x1b[0m\n{body}");
+        format!("\x1b[1;31m{frame}\x1b[0m\n{body}")
     } else {
-        eprintln!("{frame}\n{body}");
+        format!("{frame}\n{body}")
     }
 }
 

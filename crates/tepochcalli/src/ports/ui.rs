@@ -40,6 +40,29 @@ pub struct ProgressSpec {
     /// Etiqueta de etapa para el trail (`I` install, `U` update, `C` change,
     /// `D` delete, `R` remove); `None` ⇒ el trail marca `—`.
     pub stage: Option<&'static str>,
+    /// Cabecera persistente de la vista de operación (vault + ficheros a
+    /// tocar + aviso de rollback), impresa UNA vez sobre la barra al entrar
+    /// en `run_stages` y nunca borrada después. `None` ⇒ solo el marco.
+    pub header: Option<String>,
+}
+
+/// Aviso de cancelación de las vistas de operación (V‑06/V‑09/V‑13/V‑15/V‑16):
+/// una sola redacción para la cabecera de la barra y la pantalla previa.
+pub const ESC_ROLLBACK_WARNING: &str =
+    "⚠️ If you cancel with ESC, the installer enters rollback mode \
+     and discards all changes made.";
+
+/// Cabecera persistente de una vista de operación: vault destino, lista de
+/// ficheros/directorios a tocar, aviso y marcador de la zona de logs. Pura
+/// (sin I/O) para que cada operación la componga igual sobre su barra.
+#[must_use]
+pub fn progress_header(vault: &str, scopes: &[&str], warning: &str) -> String {
+    let mut out = format!("📂 {vault} -> The following files/directories will be touched:\n");
+    for scope in scopes {
+        out.push_str(&format!("  - {scope}\n"));
+    }
+    out.push_str(&format!("\n{warning}\n[Logs del instalador]"));
+    out
 }
 
 /// Contador de hitos que lee la barra de progreso (sin pantalla ni teclas).
@@ -129,8 +152,19 @@ pub trait LiveOutput: Send + Sync {
             self.log(&screen);
         }
     }
-    /// Línea tqdm: sustituye el mensaje vivo (bytes/%), nunca se acumula.
+    /// Línea tqdm: se ANEXA al mensaje de estado como sufijo `· {live}`
+    /// (nunca lo sustituye: la etapa y el contador se leen siempre).
     fn progress(&self, line: &str);
+    /// Suspende el redibujado de la barra (target oculto) mientras un prompt
+    /// interactivo ocupa la terminal; al reanudar, redibuja encima. Default:
+    /// no-op (fakes y salidas sin barra no dibujan nada que suspender).
+    fn set_suspended(&self, _suspended: bool) {}
+    /// Pinta un bloque completo (panel) SIN limpiar la pantalla mientras la
+    /// barra está activa: el texto queda en el scrollback y la barra se
+    /// redibuja debajo. Default: stderr redactado, a pelo.
+    fn suspended_print(&self, text: &str) {
+        eprintln!("{}", crate::domain::failure::scrub_now(text));
+    }
     /// Sub-hito en curso: la barra lo muestra hasta que se complete.
     fn stage(&self, label: Option<&str>);
     /// Sub-hito completado: `✔ label (Ns)` encima de la barra.
@@ -166,6 +200,17 @@ pub fn emit_milestone(label: &str, elapsed: Duration) {
             "{}",
             crate::domain::failure::scrub_now(&milestone_line(label, elapsed))
         ),
+    }
+}
+
+/// Publica una línea de log del llamador por la salida viva (encima de la
+/// barrera, vía trail); sin pantalla, va como texto plano redactado. Es el
+/// seam para que ningún `writeln!(stderr)` de las capas de operación pelee
+/// con el redibujado de indicatif sobre el mismo stderr.
+pub fn emit_log(line: &str) {
+    match current_live_output() {
+        Some(live) => live.log(line),
+        None => eprintln!("{}", crate::domain::failure::scrub_now(line)),
     }
 }
 
@@ -281,6 +326,17 @@ thread_local! {
 /// Publica el contador de la pantalla de hitos en curso.
 pub fn set_active_progress(progress: Option<&Progress>) {
     ACTIVE_PROGRESS.with(|cell| *cell.borrow_mut() = progress.cloned());
+}
+
+/// Fija (o limpia) la nomenclatura de la etapa en curso en la barra activa
+/// (`I2 Downloading embedding model…`); sin barra, no-op. La lee el
+/// dibujante en cada repintado: la etapa se ve durante TODO el trabajo.
+pub fn set_active_stage_label(label: Option<&str>) {
+    ACTIVE_PROGRESS.with(|cell| {
+        if let Some(progress) = cell.borrow().as_ref() {
+            progress.set_stage(label);
+        }
+    });
 }
 
 /// Marca un hito en la barra activa; sin barra, no-op.

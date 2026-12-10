@@ -10,7 +10,7 @@ use tepochcalli::application::{
     verify_installation, Phase6Deps, Phase6Report,
 };
 use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
-use tepochcalli::ports::Ui;
+use tepochcalli::ports::{emit_log, Ui};
 
 use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
 use super::install_phases::{
@@ -42,7 +42,7 @@ pub(crate) fn run_i4(
             .join(uv_binary_name());
         let uv_cached = uv.is_file();
         if uv_cached {
-            let _ = writeln!(stderr, "resume: I4 (uv cached, re-creating venv)");
+            emit_log("resume: I4 (uv cached, re-creating venv)");
             log_milestone("resume: I4 uv cached");
         } else {
             finish_step(
@@ -50,7 +50,7 @@ pub(crate) fn run_i4(
                     run_phase4(aware_http, aware.inner, path.as_path()).map(|phase4| phase4.version)
                 }),
                 |version| {
-                    let _ = writeln!(stderr, "{version} ready");
+                    emit_log(&format!("{version} ready"));
                     log_milestone(&format!("I4 {version} ready"));
                 },
                 |err| stage_failed(ui, path, Stage::I4, flags, err),
@@ -112,11 +112,11 @@ pub(crate) fn run_i5(
         }
     };
     let picked = gate_and_verify(ctx, stderr, cancel, aware, http, base)?;
-    let _ = writeln!(
-        stderr,
+    emit_log(
         "mcp: tepochcalli-rag registered · Configuration verified \
-         (opencode.json, venv, runtime config)"
+         (opencode.json, venv, runtime config)",
     );
+    let _ = stderr;
     log_milestone("I5 deps + gate + index-meta · verified");
     Ok(Some(picked))
 }
@@ -157,12 +157,11 @@ fn gate_and_verify(
                 if let Err(err) = apply_trust_consent(path.as_path()) {
                     return Err(stage_failed(ui, path, Stage::I5, flags, err));
                 }
-                let _ = writeln!(
-                    stderr,
+                emit_log(&format!(
                     "embedder: {} {} · gate ok",
                     gated.provider,
                     gated.model.as_deref().unwrap_or("(none)")
-                );
+                ));
                 gated
             }
             Err(err) => {
@@ -171,10 +170,10 @@ fn gate_and_verify(
         }
     } else {
         if base.provider == "none" {
-            let _ = writeln!(
-                stderr,
-                "embedder: gate omitted (--skip-model or configure-later); RAG degraded until configured"
+            emit_log(
+                "embedder: gate omitted (--skip-model or configure-later); RAG degraded until configured",
             );
+            let _ = stderr;
         }
         base
     };

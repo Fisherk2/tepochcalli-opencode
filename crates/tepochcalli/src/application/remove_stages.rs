@@ -17,7 +17,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::domain::{CancelToken, Stage, WizardError};
-use crate::ports::{emit_milestone, emit_progress, run_stage, Progress, ProgressSpec, Ui};
+use crate::ports::{
+    emit_milestone, emit_progress, progress_header, run_stage, Progress, ProgressSpec, Ui,
+    ESC_ROLLBACK_WARNING,
+};
 
 use super::embedder_snapshots::{active_model, list_snapshots, scan_panel, SnapshotEntry};
 use super::flow_cli::MODELS_DIR;
@@ -195,6 +198,11 @@ pub(crate) fn run_remove_stages(
         steps: pending.len() + 1 + moves.len() + cleaning,
         eta: None,
         stage: Some("R"),
+        header: Some(progress_header(
+            &vault.display().to_string(),
+            &super::UNINSTALL_SCOPES,
+            ESC_ROLLBACK_WARNING,
+        )),
     };
     let mut outcome: Option<Result<UninstallReport, WizardError>> = None;
     ui.run_stages(&spec, cancel, &mut |progress| {

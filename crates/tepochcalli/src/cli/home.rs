@@ -25,7 +25,7 @@ use super::commands::{
 use super::flags::{parse_flags, tty_ok, FlagSpec};
 use super::install::{run_install, validate_payload_flags};
 use super::report::{report_cancel, report_maintenance_failure, report_usage_failure, Usage};
-use tepochcalli::adapters::ui_wizard::{graph, progress_screen, summary_screen};
+use tepochcalli::adapters::ui_wizard::{graph, summary_screen};
 
 const HOME_SPEC: FlagSpec = FlagSpec {
     prefix: "tepochcalli",
@@ -208,13 +208,11 @@ pub(crate) fn run_home_cmd(
                     VStep::DeleteModel => {
                         // «Eliminar Modelo Local»: D1–D3 (borra el snapshot
                         // activo y vacía la config, sin auto-GC que retirar).
+                        // Sin panel previo: la cabecera de la operación la
+                        // pinta `run_stages` (vault + ficheros + aviso) y
+                        // persiste sobre la barra — pintarla aquí era doble
+                        // pintado que el dispatch borraba al entrar.
                         preselect_choice(EmbedderChoice::ConfigureLater, &SysHostProbe);
-                        let screen = progress_screen(
-                            &view,
-                            "🟣 Change Embedder 🟣",
-                            &[".tepochcalli/models/", ".tepochcalli/tepochcalli.toml"],
-                        );
-                        ui.panel(&screen.title, &screen.render());
                         drop(prompt_guard.take());
                         result = Some(dispatch(target, args.clone(), stdout, stderr));
                     }
@@ -222,27 +220,7 @@ pub(crate) fn run_home_cmd(
                     | VStep::UpdateProgress
                     | VStep::RemoveProgress
                     | VStep::Download => {
-                        let (title, scopes): (&str, &[&str]) = match step {
-                            VStep::InstallProgress => {
-                                ("🔵 Install 🔵", &tepochcalli::UPDATE_SCOPES[..])
-                            }
-                            VStep::UpdateProgress => {
-                                ("🟢 Update 🟢", &tepochcalli::UPDATE_SCOPES[..])
-                            }
-                            VStep::RemoveProgress => {
-                                ("🔴 Remove 🔴", &tepochcalli::UNINSTALL_SCOPES[..])
-                            }
-                            _ => (
-                                "🟣 Change Embedder 🟣",
-                                &[
-                                    ".tepochcalli/models/",
-                                    ".tepochcalli/tepochcalli.toml",
-                                    ".tepochcalli/db/",
-                                ][..],
-                            ),
-                        };
-                        let screen = progress_screen(&view, title, scopes);
-                        ui.panel(&screen.title, &screen.render());
+                        // Idem: sin doble pintado; la cabecera vive en la barra.
                         drop(prompt_guard.take());
                         result = Some(dispatch(target, args.clone(), stdout, stderr));
                     }

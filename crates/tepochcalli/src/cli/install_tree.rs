@@ -8,7 +8,7 @@ use tepochcalli::adapters::{
 };
 use tepochcalli::application::{compensate_phase3, mark_phase_done, merge_mcp_config, run_phase3};
 use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
-use tepochcalli::ports::Ui;
+use tepochcalli::ports::{emit_log, Ui};
 
 use super::install_phases::{
     finish_step, phase_failed, resume_skip, run_phase_step, PayloadArgs, RunFlags,
@@ -117,7 +117,7 @@ pub(crate) fn run_i1(
         }
     };
     if let Some(what) = &announced {
-        let _ = writeln!(stderr, "payload: {what}");
+        emit_log(&format!("payload: {what}"));
     }
     let skipped = if skip_i1 {
         Vec::new()

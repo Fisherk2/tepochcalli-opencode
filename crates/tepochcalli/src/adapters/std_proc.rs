@@ -3,7 +3,7 @@
 //! Never `sh -c`: `program` is the executed binary itself. A caller that
 //! needs a shell passes it explicitly as `program` (e.g. `sh`, `-c`, …).
 
-use std::io::Read as _;
+use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -200,14 +200,16 @@ impl CommandRunner for StdCommandRunner {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(|_| WizardError::PhaseFailed)?;
-        let text_rx = spawn_reader(
-            child.stdout.take(),
-            child.stderr.take(),
-            current_live_output(),
-        );
+        let live = current_live_output();
+        let had_live = live.is_some();
+        let text_rx = spawn_reader(child.stdout.take(), child.stderr.take(), live);
         let status = child.wait().map_err(|_| WizardError::PhaseFailed)?;
         let (stdout, stderr) = text_rx.recv().unwrap_or_default();
-        log_stdout(&stdout);
+        // Con salida viva el stdout ya viajó en vivo línea a línea: el volcado
+        // final (S2) es solo para corridas sin pantalla (sin duplicar).
+        if !had_live {
+            log_stdout(&stdout);
+        }
         Ok(CommandOutput {
             // `code()` is `None` on Unix signal death; keep it numeric.
             status: status.code().unwrap_or(-1),
@@ -255,8 +257,10 @@ enum Verdict {
 
 /// Lector: stdout y stderr en hilos PARALELOS (el orden anterior —stdout
 /// entero y después stderr— dejaba la barra tqdm muda hasta el EOF).
-/// El stderr se entrega en vivo a la salida activa; al cerrarse los pipes se
-/// publica el `(stdout, stderr)` completo para el llamador.
+/// Ambos pipes se entregan EN VIVO a la salida activa (stdout ya no espera
+/// al EOF); al cerrarse se publica el `(stdout, stderr)` completo. Sin
+/// salida viva no se imprime nada en vivo: el volcado final de stdout (S2)
+/// cubre ese camino sin duplicar líneas.
 fn spawn_reader(
     stdout_pipe: Option<ChildStdout>,
     stderr_pipe: Option<ChildStderr>,
@@ -265,15 +269,13 @@ fn spawn_reader(
     let (text_tx, text_rx) = mpsc::channel::<(String, String)>();
     let (out_tx, out_rx) = mpsc::channel::<String>();
     let (err_tx, err_rx) = mpsc::channel::<String>();
+    let live_out = live.clone();
     std::thread::spawn(move || {
-        let mut out = String::new();
-        if let Some(mut pipe) = stdout_pipe {
-            let _ = pipe.read_to_string(&mut out);
-        }
+        let out = drain_pipe(stdout_pipe, live_out.as_deref());
         let _ = out_tx.send(out);
     });
     std::thread::spawn(move || {
-        let err = drain_stderr(stderr_pipe, live.as_deref());
+        let err = drain_pipe(stderr_pipe, live.as_deref());
         let _ = err_tx.send(err);
     });
     std::thread::spawn(move || {
@@ -284,10 +286,11 @@ fn spawn_reader(
     text_rx
 }
 
-/// Drena stderr sin esperar al EOF: separa por `\r`/`\n` (tqdm usa `\r`), sanea
-/// cada línea y la entrega a la salida viva. Devuelve el texto COMPLETO tal cual
-/// llegó, que es lo que recibe el llamador en `CommandOutput`.
-fn drain_stderr(pipe: Option<ChildStderr>, live: Option<&dyn LiveOutput>) -> String {
+/// Drena un pipe del hijo sin esperar al EOF: separa por `\r`/`\n` (tqdm usa
+/// `\r`), sanea cada línea y la entrega a la salida viva. Devuelve el texto
+/// COMPLETO tal cual llegó, que es lo que recibe el llamador en
+/// `CommandOutput`. Vale para stdout y stderr (ambos `Read`).
+fn drain_pipe<R: Read>(pipe: Option<R>, live: Option<&dyn LiveOutput>) -> String {
     let Some(mut pipe) = pipe else {
         return String::new();
     };
@@ -391,7 +394,9 @@ fn run_inner(
     let stderr_pipe = child.stderr.take();
     let child = Arc::new(Mutex::new(child));
 
-    let text_rx = spawn_reader(stdout_pipe, stderr_pipe, current_live_output());
+    let live = current_live_output();
+    let had_live = live.is_some();
+    let text_rx = spawn_reader(stdout_pipe, stderr_pipe, live);
     let status_rx = spawn_watcher(Arc::clone(&child), cancel.cloned());
 
     match status_rx.recv_timeout(timeout) {
@@ -400,7 +405,9 @@ fn run_inner(
             let (stdout, stderr) = text_rx
                 .recv_timeout(timeout)
                 .unwrap_or_else(|_| (String::new(), String::new()));
-            log_stdout(&stdout);
+            if !had_live {
+                log_stdout(&stdout);
+            }
             Ok(CommandOutput {
                 status,
                 stdout,
@@ -421,7 +428,9 @@ fn run_inner(
                 let _ = guard.wait();
             }
             let (stdout, stderr) = text_rx.recv_timeout(DRAIN_AFTER_KILL).unwrap_or_default();
-            log_stdout(&stdout);
+            if !had_live {
+                log_stdout(&stdout);
+            }
             let timed_out = CommandOutput {
                 status: -1,
                 stdout,
