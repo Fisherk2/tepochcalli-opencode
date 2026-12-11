@@ -399,6 +399,12 @@ declaradas** (textos nuevos siempre en inglés, equivalente EN de la guía):
   `{percent}` ni ETA calculada: sin estimación declarada se pinta `ETA —`.
 * **V-19 lista filtrada por extra:** la lista de dependencias excluye la
   variante de torch no elegida (ADR-026); la guía pide «todas» (`:483`).
+* **Extra de torch por compute capability (ADR-027):** con CC sonda conocido
+  5.0 ≤ CC <7.5 el sync usa `--extra cu126` (la rueda `+cu130` no compila esas
+  arch); CC ≥7.5, desconocido o <5.0 → `cu130`; sin device CUDA → `cpu`. Las
+  filas CUDA de V-08/V-10 muestran el CC medido (y «cu126 wheel» bajo 7.5); el
+  filtro de V-19 discrimina los tres forks (sufijo de torch, `nvidia-*-cu12`/
+  `-cu13`, versión de `cuda-toolkit`/`cuda-bindings`). Ausente de la guía.
 * **V-04 todo bloqueado salvo Exit:** con versión instalada futura solo
   queda Exit habilitado; la guía no bloquea Update (`:102,112`).
 * **Salida forzada en V-18:** un segundo SIGINT durante la compensación

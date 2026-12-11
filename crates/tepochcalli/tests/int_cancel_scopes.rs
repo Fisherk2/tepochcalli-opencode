@@ -79,6 +79,7 @@ fn inert_deps<'a>(proc: &'a FakeProc, http: &'a FakeHttp) -> UpdateDeps<'a> {
     UpdateDeps {
         proc,
         http,
+        host: common::no_gpu_host(),
         non_interactive: true,
     }
 }

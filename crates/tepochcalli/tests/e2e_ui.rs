@@ -236,6 +236,7 @@ fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
     let deps = UpdateDeps {
         proc: &proc,
         http: &http,
+        host: common::no_gpu_host(),
         non_interactive: true,
     };
 

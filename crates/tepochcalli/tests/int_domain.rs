@@ -111,6 +111,7 @@ fn embedder_rows_are_the_v10_execution_modes() {
         ram_available_gb: Some(16.0),
         gpu: gpu.then(|| GpuInfo {
             name: "nvidia".to_string(),
+            compute_capability: None,
         }),
     };
     let sin_gpu: Vec<EmbedderChoice> = embedder_rows(&facts(false))
@@ -139,7 +140,7 @@ fn embedder_rows_are_the_v10_execution_modes() {
             EmbedderChoice::ConfigureLater,
         ]
     );
-    let labels: Vec<&str> = embedder_rows(&facts(true))
+    let labels: Vec<String> = embedder_rows(&facts(true))
         .into_iter()
         .map(|(_, label)| label)
         .collect();

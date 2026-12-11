@@ -538,6 +538,7 @@ pub(crate) fn run_update_cmd(
     let deps = UpdateDeps {
         proc: &aware_proc,
         http: &aware_http,
+        host: &SysHostProbe,
         non_interactive,
     };
     match run_update_with_cancel(&*source, &*ui, path, &deps, &cancel) {

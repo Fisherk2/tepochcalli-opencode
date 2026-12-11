@@ -155,6 +155,7 @@ fn host_with_gpu() -> FakeHost {
         Some(100.0),
         Some(GpuInfo {
             name: "nvidia".to_string(),
+            compute_capability: None,
         }),
     )
 }

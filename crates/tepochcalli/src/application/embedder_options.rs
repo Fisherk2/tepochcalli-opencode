@@ -17,21 +17,45 @@ use crate::ports::{HostFacts, HostProbe, Ui, NO_DEFAULT};
 /// no cambia): el llamador distingue la fila con [`is_cuda_n_row`] y pide el
 /// índice con [`ask_cuda_device`].
 #[must_use]
-pub fn embedder_rows(facts: &crate::ports::HostFacts) -> Vec<(EmbedderChoice, &'static str)> {
-    let mut rows = vec![(EmbedderChoice::LocalCpu, "CPU — use the processor")];
-    if facts.gpu.is_some() {
-        rows.push((EmbedderChoice::LocalCuda, "CUDA — use the GPU"));
-        rows.push((EmbedderChoice::LocalCuda, CUDA_N_LABEL));
+pub fn embedder_rows(facts: &crate::ports::HostFacts) -> Vec<(EmbedderChoice, String)> {
+    let mut rows = vec![(
+        EmbedderChoice::LocalCpu,
+        "CPU — use the processor".to_string(),
+    )];
+    if let Some(gpu) = &facts.gpu {
+        let suffix = cuda_cc_suffix(gpu.compute_capability);
+        rows.push((
+            EmbedderChoice::LocalCuda,
+            format!("CUDA — use the GPU{suffix}"),
+        ));
+        rows.push((EmbedderChoice::LocalCuda, CUDA_N_LABEL.to_string()));
     }
     rows.push((
         EmbedderChoice::ExternalApi,
-        "API Key — use OpenAI's Embeddings API",
+        "API Key — use OpenAI's Embeddings API".to_string(),
     ));
     rows.push((
         EmbedderChoice::ConfigureLater,
-        "Configure later (no index, RAG degraded)",
+        "Configure later (no index, RAG degraded)".to_string(),
     ));
     rows
+}
+
+/// Sufijo `(cc X.Y)` de las filas CUDA (ADR-027), uno solo para V-10/V-08:
+/// con CC conocido se muestra el medido; en el rango que solo compila la
+/// rueda cu126 (5.0 ≤ CC < 7.5) se añade `cu126 wheel`. Sin CC, nada.
+pub(crate) fn cuda_cc_suffix(cc: Option<(u8, u8)>) -> String {
+    match cc {
+        None => String::new(),
+        Some((major, minor)) => {
+            let code = u16::from(major) * 10 + u16::from(minor);
+            if (50..75).contains(&code) {
+                format!(" (cc {major}.{minor}, cu126 wheel)")
+            } else {
+                format!(" (cc {major}.{minor})")
+            }
+        }
+    }
 }
 
 /// La elección del embedder, separada del gate: se pregunta al arrancar el
@@ -47,7 +71,7 @@ pub(crate) fn select_embedder(
     // clasificación del modelo en la confirmación de descarga.
     let facts = host.snapshot();
     let rows = embedder_rows(&facts);
-    let mut options: Vec<&str> = rows.iter().map(|(_, label)| *label).collect();
+    let mut options: Vec<&str> = rows.iter().map(|(_, label)| label.as_str()).collect();
     options.push(CANCEL_LABEL);
     let index = ui.select("Embedding provider", &options, NO_DEFAULT)?;
     // La última fila (y cualquier índice fuera de rango) cancela: no hay
@@ -70,9 +94,9 @@ pub const CUDA_N_LABEL: &str = "cuda:N — use a specific GPU (type N)";
 /// `true` si el índice elegido es la fila cuda:N (misma `EmbedderChoice`
 /// que `CUDA`, pero con índice que teclear).
 #[must_use]
-pub fn is_cuda_n_row(rows: &[(EmbedderChoice, &'static str)], index: usize) -> bool {
+pub fn is_cuda_n_row(rows: &[(EmbedderChoice, String)], index: usize) -> bool {
     rows.get(index).is_some_and(|(choice, label)| {
-        *choice == EmbedderChoice::LocalCuda && *label == CUDA_N_LABEL
+        *choice == EmbedderChoice::LocalCuda && label == CUDA_N_LABEL
     })
 }
 
@@ -167,6 +191,7 @@ mod tests {
             ram_available_gb: Some(16.0),
             gpu: gpu.then(|| GpuInfo {
                 name: "nvidia".to_string(),
+                compute_capability: None,
             }),
         }
     }
@@ -206,7 +231,7 @@ mod tests {
             ],
             "sin GPU no hay fila CUDA"
         );
-        let con_gpu: Vec<(EmbedderChoice, &str)> = embedder_rows(&facts(true));
+        let con_gpu: Vec<(EmbedderChoice, String)> = embedder_rows(&facts(true));
         let choices: Vec<EmbedderChoice> = con_gpu.iter().map(|(choice, _)| *choice).collect();
         assert_eq!(
             choices,
@@ -222,6 +247,33 @@ mod tests {
         assert!(is_cuda_n_row(&con_gpu, 2), "la tercera fila es cuda:N");
         assert!(!is_cuda_n_row(&con_gpu, 1), "CUDA no es cuda:N");
         assert!(!is_cuda_n_row(&con_gpu, 99), "fuera de rango no es cuda:N");
+    }
+
+    /// ADR-027: la fila CUDA muestra el CC medido; bajo 7.5 añade la rueda
+    /// cu126 (la única que compila esas arch). Sin CC, la etiqueta histórica.
+    #[test]
+    fn cuda_row_shows_the_measured_cc() {
+        let with_cc = |cc: Option<(u8, u8)>| HostFacts {
+            ram_total_gb: Some(16.0),
+            ram_available_gb: Some(16.0),
+            gpu: Some(GpuInfo {
+                name: "nvidia".to_string(),
+                compute_capability: cc,
+            }),
+        };
+        let cuda_label = |cc: Option<(u8, u8)>| {
+            embedder_rows(&with_cc(cc))
+                .into_iter()
+                .map(|(_, label)| label)
+                .find(|label| label.starts_with("CUDA"))
+                .expect("con GPU hay fila CUDA")
+        };
+        assert_eq!(
+            cuda_label(Some((6, 1))),
+            "CUDA — use the GPU (cc 6.1, cu126 wheel)"
+        );
+        assert_eq!(cuda_label(Some((8, 6))), "CUDA — use the GPU (cc 8.6)");
+        assert_eq!(cuda_label(None), "CUDA — use the GPU");
     }
 
     /// S7: el índice N se teclea (default 0); vacío o letras re-preguntan,

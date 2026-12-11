@@ -10,7 +10,7 @@ use tepochcalli::application::{
     v19_gate, verify_installation, Phase6Deps, Phase6Report,
 };
 use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
-use tepochcalli::ports::{emit_log, Ui};
+use tepochcalli::ports::{emit_log, HostProbe, Ui};
 
 use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
 use super::install_phases::{
@@ -31,6 +31,9 @@ pub(crate) fn run_i4(
     // La lista de V‑19 sale del `uv.lock` ya publicado por I1, filtrada por
     // el device que I3 dejó persistido (el mismo extra del sync de I5).
     let device = read_completed_report(path.as_path()).and_then(|report| report.device);
+    // ADR-027: el CC de la sonda (snapshot memoizado del proceso) elige la
+    // rueda cu126/cu130 del mismo sync que V-19 anuncia.
+    let cc = SysHostProbe.snapshot().compute_capability();
     let view = home_view(path.as_path());
     if let Err(err) = v19_gate(
         ui,
@@ -39,6 +42,7 @@ pub(crate) fn run_i4(
         "I4",
         path.as_path(),
         device.as_deref(),
+        cc,
         &view,
     ) {
         return Err(stage_failed(ui, path, Stage::I4, flags, err));
@@ -102,9 +106,10 @@ pub(crate) fn run_i5(
         .as_ref()
         .and_then(|report| report.device.clone())
         .or_else(|| read_completed_report(ctx.path.as_path()).and_then(|report| report.device));
+    let cc = SysHostProbe.snapshot().compute_capability();
     finish_step(
         run_phase_step(ctx.ui, ctx.path, Stage::I5, cancel, || {
-            run_deps_sync(aware, ctx.path.as_path(), device.as_deref()).map(|_| ())
+            run_deps_sync(aware, ctx.path.as_path(), device.as_deref(), cc).map(|_| ())
         }),
         |_| {},
         |err| stage_failed(ctx.ui, ctx.path, Stage::I5, ctx.flags, err),

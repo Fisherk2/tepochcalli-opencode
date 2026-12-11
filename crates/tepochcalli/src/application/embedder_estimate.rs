@@ -500,6 +500,7 @@ mod tests {
             ram_available_gb: Some(avail),
             gpu: gpu.then(|| GpuInfo {
                 name: "nvidia".to_string(),
+                compute_capability: None,
             }),
         }
     }

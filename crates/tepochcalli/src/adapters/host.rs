@@ -17,10 +17,35 @@ const BYTES_PER_GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 /// Short leash for the GPU tools; a hung `*-smi` must not stall install.
 const GPU_TIMEOUT: Duration = Duration::from_secs(5);
 /// GPU tools in preference order, with args that print one name per line.
+/// nvidia-smi also asks `compute_cap` (ADR-027): one csv line
+/// `name, compute_cap` whose CC picks the cu126/cu130 torch wheel.
 const GPU_TOOLS: &[(&str, &[&str])] = &[
-    ("nvidia-smi", &["--query-gpu=name", "--format=csv,noheader"]),
+    (
+        "nvidia-smi",
+        &["--query-gpu=name,compute_cap", "--format=csv,noheader"],
+    ),
     ("rocm-smi", &["--showproductname"]),
 ];
+
+/// Parsea el CC de una línea `name, 6.1` de nvidia-smi: split en la ÚLTIMA
+/// coma (el nombre no lleva comas, pero el split manda), trim, y `maj.min`
+/// → `(u8, u8)`; cualquier fallo ⇒ `None` (la GPU existe, el CC no se sabe).
+fn parse_compute_capability(line: &str) -> Option<(u8, u8)> {
+    let (_, cc) = line.rsplit_once(',')?;
+    let (major, minor) = cc.trim().split_once('.')?;
+    Some((major.trim().parse().ok()?, minor.trim().parse().ok()?))
+}
+
+/// Nombre de la primera línea de la sonda: en nvidia-smi va antes de la
+/// última coma (`name, 6.1`); en rocm-smi la línea entera es el nombre.
+fn gpu_name(line: &str, has_cc: bool) -> String {
+    if has_cc {
+        if let Some((name, _)) = line.rsplit_once(',') {
+            return name.trim().to_string();
+        }
+    }
+    line.trim().to_string()
+}
 
 /// `sysinfo` reports 0 on failure; 0 bytes of RAM means "probe failed".
 fn nonzero_gib(bytes: u64) -> Option<f64> {
@@ -147,10 +172,42 @@ fn gpu_probe() -> Option<GpuInfo> {
     let dirs = path_dirs();
     for (tool, args) in GPU_TOOLS {
         if let Some(program) = find_tool_in(tool, &dirs) {
-            if let Some(name) = run_with_timeout(program, args, GPU_TIMEOUT) {
-                return Some(GpuInfo { name });
+            if let Some(line) = run_with_timeout(program, args, GPU_TIMEOUT) {
+                // Solo la primera GPU manda (heterogéneos multi-GPU: atajo
+                // declarado, ADR-027 §consecuencias).
+                let has_cc = *tool == "nvidia-smi";
+                return Some(GpuInfo {
+                    compute_capability: has_cc.then(|| parse_compute_capability(&line)).flatten(),
+                    name: gpu_name(&line, has_cc),
+                });
             }
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{gpu_name, parse_compute_capability};
+
+    #[test]
+    fn cc_parses_the_csv_line_and_fails_closed() {
+        assert_eq!(
+            parse_compute_capability("GeForce GTX 1050, 6.1"),
+            Some((6, 1))
+        );
+        assert_eq!(
+            parse_compute_capability("GeForce RTX 4090, 8.9"),
+            Some((8, 9))
+        );
+        assert_eq!(parse_compute_capability("GeForce GTX 1050"), None);
+        assert_eq!(parse_compute_capability("GPU, seis.uno"), None);
+        assert_eq!(parse_compute_capability("GPU,"), None);
+        // El split es en la ÚLTIMA coma: un nombre con coma no rompe el CC.
+        assert_eq!(parse_compute_capability("Weird, GPU, 12.0"), Some((12, 0)));
+        assert_eq!(gpu_name("GeForce GTX 1050, 6.1", true), "GeForce GTX 1050");
+        assert_eq!(gpu_name("Radeon RX 7900 XTX", false), "Radeon RX 7900 XTX");
+        // Sin coma en la vía nvidia el nombre queda entero (CC = None arriba).
+        assert_eq!(gpu_name("GeForce GTX 1050", true), "GeForce GTX 1050");
+    }
 }

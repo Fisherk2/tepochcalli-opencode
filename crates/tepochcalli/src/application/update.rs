@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use crate::domain::{CancelToken, Stage, WizardError};
 use crate::ports::{
-    run_stage, CommandRunner, HttpClient, PayloadSource, Progress, ProgressSpec, Ui,
+    run_stage, CommandRunner, HostProbe, HttpClient, PayloadSource, Progress, ProgressSpec, Ui,
 };
 
 use super::installer::{GITIGNORE, OPENCODE_DIR, RUNTIME_DIR};
@@ -68,6 +68,8 @@ pub struct UpdateDeps<'a> {
     pub proc: &'a dyn CommandRunner,
     /// Bootstrap del `uv` cuando falta (solo U4-reparación).
     pub http: &'a dyn HttpClient,
+    /// Sonda del host: su CC elige la rueda cu126/cu130 del sync (ADR-027).
+    pub host: &'a dyn HostProbe,
     /// V-19 sin TTY se acepta implícito con aviso, nunca con pregunta.
     pub non_interactive: bool,
 }
@@ -326,6 +328,7 @@ fn run_u4(
         // La lista de V‑19 sale del `uv.lock` ya publicado por U3, filtrada
         // por el device persistido (el mismo espejo que el sync de U5).
         let device = super::read_completed_report(vault).and_then(|report| report.device);
+        let cc = deps.host.snapshot().compute_capability();
         let view = super::home_view(vault);
         super::installer_venv::v19_gate(
             ui,
@@ -334,6 +337,7 @@ fn run_u4(
             "U4",
             vault,
             device.as_deref(),
+            cc,
             &view,
         )?;
         if super::is_phase_done(vault, Stage::I4) {
@@ -362,9 +366,11 @@ fn run_u5(
         if !lock_changed && super::is_phase_done(vault, Stage::I5) {
             return Ok(());
         }
-        // ADR-026: la variante de torch sigue al device ya persistido.
+        // ADR-026/027: la variante de torch sigue al device persistido y al
+        // CC de la sonda (cu126 bajo 7.5, cu130 en el resto de CUDA).
         let device = super::read_completed_report(vault).and_then(|report| report.device);
-        super::installer_venv::run_deps_sync(deps.proc, vault, device.as_deref())?;
+        let cc = deps.host.snapshot().compute_capability();
+        super::installer_venv::run_deps_sync(deps.proc, vault, device.as_deref(), cc)?;
         verify_installation(vault)
     })
 }

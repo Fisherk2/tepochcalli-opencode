@@ -357,7 +357,7 @@ fn i5_ok_runs_sync_frozen_with_project_env() {
     runtime_sentinels(vault.path());
 
     let proc = RecordingProc::scripted([ok_status(), ok_status()]);
-    run_deps_sync(&proc, vault.path(), None).expect("I5 must succeed");
+    run_deps_sync(&proc, vault.path(), None, None).expect("I5 must succeed");
 
     let calls = proc.calls();
     assert_eq!(calls.len(), 2, "sync + import check, got: {calls:?}");
@@ -422,8 +422,8 @@ fn i5_sync_failure_removes_venv_but_keeps_i4_bin() {
     runtime_sentinels(vault.path());
 
     let proc = FakeProc::scripted([Err(WizardError::PhaseFailed)]);
-    let err =
-        run_deps_sync(&proc, vault.path(), Some("cuda:0")).expect_err("sync failure must fail");
+    let err = run_deps_sync(&proc, vault.path(), Some("cuda:0"), None)
+        .expect_err("sync failure must fail");
     assert_eq!(err, WizardError::PhaseFailed);
     assert!(
         !project.join("venv").exists(),

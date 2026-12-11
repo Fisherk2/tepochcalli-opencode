@@ -72,27 +72,36 @@ pub fn run_venv_setup(proc: &dyn CommandRunner, vault: &Path) -> Result<Phase5Re
     })
 }
 
-/// Extra de torch por device persistido (ADR-026): `cuda`/`cuda:N` → la
-/// variante CUDA del lock único; todo lo demás (`cpu`, `mps`, `auto` y los
-/// providers sin device —api/none—) → `cpu`. Forma de venv uniforme: el
-/// import-check y los imports del flow asumen torch presente siempre; el
-/// coste en disco de una rueda CPU donde no se usa es el precio aceptado.
-pub(crate) fn sync_extra(device: Option<&str>) -> &'static str {
+/// Extra de torch por device persistido + CC sonda (ADR-026/027): `cuda`/
+/// `cuda:N` con CC en [5.0, 7.5) → `cu126` (la única rueda que compila esas
+/// arch); el resto de CUDA (CC ≥ 7.5, desconocido o < 5.0, que ninguna rueda
+/// soporta y el gate tipado explica) → `cu130`; todo lo demás (`cpu`, `mps`,
+/// `auto` y los providers sin device —api/none—) → `cpu`. Forma de venv
+/// uniforme: el import-check y los imports del flow asumen torch presente
+/// siempre; el coste en disco de una rueda CPU donde no se usa es el precio.
+pub(crate) fn sync_extra(device: Option<&str>, cc: Option<(u8, u8)>) -> &'static str {
     match device {
-        Some(d) if d == "cuda" || d.starts_with("cuda:") => "cu130",
+        Some(d) if d == "cuda" || d.starts_with("cuda:") => match cc {
+            Some((major, minor))
+                if (50..75).contains(&(u16::from(major) * 10 + u16::from(minor))) =>
+            {
+                "cu126"
+            }
+            _ => "cu130",
+        },
         _ => "cpu",
     }
 }
 
 /// Argv puro del sync de usuario (ADR-026): lock congelado, SIN el grupo dev
 /// (dev es del repo, no de quien recibe el vault) y con exactamente un extra.
-fn sync_args(device: Option<&str>) -> Vec<String> {
+fn sync_args(device: Option<&str>, cc: Option<(u8, u8)>) -> Vec<String> {
     [
         "sync",
         "--frozen",
         "--no-dev",
         "--extra",
-        sync_extra(device),
+        sync_extra(device, cc),
     ]
     .iter()
     .map(|arg| arg.to_string())
@@ -111,6 +120,7 @@ pub fn run_deps_sync(
     proc: &dyn CommandRunner,
     vault: &Path,
     device: Option<&str>,
+    cc: Option<(u8, u8)>,
 ) -> Result<(), WizardError> {
     let uv = uv_binary_path(vault);
     if !uv.is_file() {
@@ -118,7 +128,7 @@ pub fn run_deps_sync(
     }
     let program = uv.to_str().ok_or(WizardError::Internal)?;
     let project = runtime_dir(vault);
-    let args_owned = sync_args(device);
+    let args_owned = sync_args(device, cc);
     let args: Vec<&str> = args_owned.iter().map(String::as_str).collect();
     let env = sync_env();
     let outcome = (|| {
@@ -169,24 +179,55 @@ fn parse_lock_packages(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Filtra el lock universal (163 entradas con ambas variantes de torch) a la
-/// del extra elegido, reusando el mapeo `sync_extra` del sync real.
+/// Filtra el lock universal (180 entradas con las tres variantes de torch,
+/// ADR-027) a la del extra elegido, reusando el mapeo `sync_extra` del sync
+/// real. Discriminación derivada del lock regenerado (2026-12-11):
+/// - torch por sufijo de versión (`+cpu`/`+cu126`/`+cu130`; el `2.14.1` pelón
+///   es la entrada darwin del extra cpu);
+/// - `nvidia-*-cu12` → cu126; `nvidia-*-cu13` y los `nvidia-*` pelones
+///   (ruedas cu13 sin sufijo en este lock) → cu130;
+/// - `cuda-toolkit`/`cuda-bindings` comparten nombre entre forks: manda la
+///   versión (`12.*` → cu126, `13.*` → cu130).
+///
 /// shortcut: el lock es universal/multiplataforma; la lista APROXIMA las
 /// descargas de la variante elegida (sin resolver markers por plataforma ni
-/// por SO). cpu excluye la entrada torch `+cu130` y el subárbol CUDA
-/// (`nvidia-*`, `triton`, `cuda-*`); cu130 excluye la entrada torch `+cpu`.
+/// por SO). `triton` (3.8.0, una sola entrada que usan AMBAS ruedas CUDA) y
+/// `cuda-pathfinder` aparecen en las dos listas CUDA: aproximación declarada.
 fn filter_lock_packages(packages: &[(String, String)], extra: &str) -> Vec<(String, String)> {
-    fn is_cu_only(name: &str) -> bool {
-        name.starts_with("nvidia-") || name == "triton" || name.starts_with("cuda-")
+    /// Fork dueño de la entrada; `None` = compartida por los tres extras,
+    /// `Some("cuda")` = compartida solo por las dos ruedas CUDA.
+    fn fork(name: &str, version: &str) -> Option<&'static str> {
+        if name == "torch" {
+            return Some(match version.rsplit_once('+').map(|(_, s)| s) {
+                Some("cu126") => "cu126",
+                Some("cu130") => "cu130",
+                _ => "cpu",
+            });
+        }
+        if name.ends_with("-cu12") {
+            return Some("cu126");
+        }
+        if name.ends_with("-cu13") || name.starts_with("nvidia-") {
+            return Some("cu130");
+        }
+        if name == "cuda-toolkit" || name == "cuda-bindings" {
+            return Some(if version.starts_with("12.") {
+                "cu126"
+            } else {
+                "cu130"
+            });
+        }
+        if name == "triton" || name.starts_with("cuda-") {
+            return Some("cuda");
+        }
+        None
     }
     packages
         .iter()
-        .filter(|(name, version)| {
-            if extra == "cu130" {
-                !version.ends_with("+cpu")
-            } else {
-                !version.ends_with("+cu130") && !is_cu_only(name)
-            }
+        .filter(|(name, version)| match fork(name, version) {
+            None => true,
+            Some("cuda") => extra != "cpu",
+            Some(owner) => owner == extra,
         })
         .cloned()
         .collect()
@@ -196,9 +237,13 @@ fn filter_lock_packages(packages: &[(String, String)], extra: &str) -> Vec<(Stri
 /// publicado en el runtime y lo filtra por el extra del sync. `None` =
 /// lock ilegible o vacío ⇒ el panel cae al texto genérico histórico
 /// (nunca nombres inventados).
-fn locked_packages(vault: &Path, device: Option<&str>) -> Option<Vec<(String, String)>> {
+fn locked_packages(
+    vault: &Path,
+    device: Option<&str>,
+    cc: Option<(u8, u8)>,
+) -> Option<Vec<(String, String)>> {
     let text = std::fs::read_to_string(runtime_dir(vault).join("uv.lock")).ok()?;
-    let packages = filter_lock_packages(&parse_lock_packages(&text), sync_extra(device));
+    let packages = filter_lock_packages(&parse_lock_packages(&text), sync_extra(device, cc));
     (!packages.is_empty()).then_some(packages)
 }
 
@@ -259,6 +304,7 @@ pub fn confirm_dependencies(
 /// caminos (en I4 el aviso era stderr): un solo canal y una sola decisión.
 /// La lista sale del `uv.lock` del vault, filtrada por el `device` persistido
 /// (el mismo que usará el sync); sin TTY se anuncia solo el conteo.
+#[allow(clippy::too_many_arguments)] // I4/U4 comparten puerta; bundle nuevo por dos callers no compensa
 pub fn v19_gate(
     ui: &dyn Ui,
     non_interactive: bool,
@@ -266,10 +312,11 @@ pub fn v19_gate(
     stage: &str,
     vault: &Path,
     device: Option<&str>,
+    cc: Option<(u8, u8)>,
     view: &HomeView,
 ) -> Result<(), WizardError> {
-    let extra = sync_extra(device);
-    let packages = locked_packages(vault, device);
+    let extra = sync_extra(device, cc);
+    let packages = locked_packages(vault, device, cc);
     if non_interactive {
         let count = packages
             .as_ref()
@@ -728,24 +775,32 @@ mod tests {
         }
     }
 
-    /// ADR-026: matriz device→extra del sync de usuario, siempre con
-    /// `--no-dev` (el grupo dev no viaja al venv del usuario).
+    /// ADR-026/027: matriz device+CC→extra del sync de usuario, siempre con
+    /// `--no-dev` (el grupo dev no viaja al venv del usuario). CC <7.5 (y
+    /// ≥5.0) → cu126; el resto de CUDA → cu130; sin device → cpu.
     #[test]
     fn sync_args_map_the_persisted_device_to_one_torch_extra() {
         let cases = [
-            (Some("cpu"), "cpu"),
-            (Some("cuda"), "cu130"),
-            (Some("cuda:2"), "cu130"),
-            (None, "cpu"), // api/none: forma de venv uniforme (ver sync_extra)
-            (Some("mps"), "cpu"),
-            (Some("auto"), "cpu"),
+            (Some("cpu"), None, "cpu"),
+            (Some("cuda"), None, "cu130"),
+            (Some("cuda:2"), None, "cu130"),
+            (Some("cuda"), Some((6, 1)), "cu126"),
+            (Some("cuda:2"), Some((7, 0)), "cu126"),
+            (Some("cuda"), Some((5, 0)), "cu126"),
+            (Some("cuda"), Some((7, 5)), "cu130"),
+            (Some("cuda"), Some((12, 0)), "cu130"),
+            (Some("cuda"), Some((4, 0)), "cu130"), // ninguna rueda lo compila: gate tipado
+            (Some("cpu"), Some((6, 1)), "cpu"),
+            (None, None, "cpu"), // api/none: forma de venv uniforme (ver sync_extra)
+            (Some("mps"), None, "cpu"),
+            (Some("auto"), None, "cpu"),
         ];
-        for (device, extra) in cases {
-            assert_eq!(sync_extra(device), extra, "device {device:?}");
+        for (device, cc, extra) in cases {
+            assert_eq!(sync_extra(device, cc), extra, "device {device:?} cc {cc:?}");
             assert_eq!(
-                sync_args(device),
+                sync_args(device, cc),
                 ["sync", "--frozen", "--no-dev", "--extra", extra],
-                "device {device:?} ⇒ un solo extra, sin dev"
+                "device {device:?} cc {cc:?} ⇒ un solo extra, sin dev"
             );
         }
         assert!(
@@ -793,13 +848,15 @@ mod tests {
         );
     }
 
-    /// Lock universal (cantidad real 163 con ambas variantes de torch, ADR-026):
-    /// el scan salta el raíz editable y el filtro deja UNA variante de torch.
+    /// Lock universal (cantidad real 180 con las tres variantes de torch,
+    /// ADR-027): el scan salta el raíz editable y el filtro deja UNA variante
+    /// de torch segun el extra, con su subarbol CUDA (cu12/cu13 por nombre o
+    /// por version donde el nombre colisiona, p.ej. `cuda-toolkit`).
     #[test]
     fn parse_y_filtro_del_lock_dejan_solo_la_variante_elegida() {
-        let lock = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0b11\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cpu\"\nsource = { registry = \"https://download.pytorch.org/whl/cpu\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cu130\"\nsource = { registry = \"https://download.pytorch.org/whl/cu130\" }\n\n[[package]]\nname = \"nvidia-cublas\"\nversion = \"13.1.0.3\"\n\n[[package]]\nname = \"triton\"\nversion = \"3.6.0\"\n\n[[package]]\nname = \"cuda-toolkit\"\nversion = \"13.0.2\"\n\n[[package]]\nname = \"tqdm\"\nversion = \"4.67.1\"\ndependencies = [\n    { name = \"colorama\", marker = \"sys_platform == 'win32'\" },\n]\n";
+        let lock = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0b11\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cpu\"\nsource = { registry = \"https://download.pytorch.org/whl/cpu\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cu126\"\nsource = { registry = \"https://download.pytorch.org/whl/cu126\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cu130\"\nsource = { registry = \"https://download.pytorch.org/whl/cu130\" }\n\n[[package]]\nname = \"nvidia-cublas\"\nversion = \"13.1.0.3\"\n\n[[package]]\nname = \"nvidia-cublas-cu12\"\nversion = \"12.6.4.1\"\n\n[[package]]\nname = \"nvidia-cudnn-cu13\"\nversion = \"9.24.0.43\"\n\n[[package]]\nname = \"triton\"\nversion = \"3.8.0\"\n\n[[package]]\nname = \"cuda-toolkit\"\nversion = \"12.6.3\"\n\n[[package]]\nname = \"cuda-toolkit\"\nversion = \"13.0.3.0\"\n\n[[package]]\nname = \"cuda-bindings\"\nversion = \"12.9.11\"\n\n[[package]]\nname = \"cuda-bindings\"\nversion = \"13.5.1\"\n\n[[package]]\nname = \"tqdm\"\nversion = \"4.67.1\"\ndependencies = [\n    { name = \"colorama\", marker = \"sys_platform == 'win32'\" },\n]\n";
         let parsed = parse_lock_packages(lock);
-        assert_eq!(parsed.len(), 6, "sin raíz editable: {parsed:?}");
+        assert_eq!(parsed.len(), 12, "sin raíz editable: {parsed:?}");
         assert!(
             !parsed.iter().any(|(name, _)| name == "tepochcalli-flow"),
             "{parsed:?}"
@@ -811,8 +868,9 @@ mod tests {
             "{cpu:?}"
         );
         assert!(
-            !cpu.iter().any(|(_, version)| version.ends_with("+cu130")),
-            "cpu jamás lista la variante CUDA: {cpu:?}"
+            !cpu.iter()
+                .any(|(_, version)| version.ends_with("+cu130") || version.ends_with("+cu126")),
+            "cpu jamás lista ninguna variante CUDA: {cpu:?}"
         );
         assert!(
             !cpu.iter().any(|(name, _)| name.starts_with("nvidia-")
@@ -831,8 +889,49 @@ mod tests {
             "cu130 jamás lista la variante CPU: {cu:?}"
         );
         assert!(
+            !cu.iter().any(|(_, version)| version.ends_with("+cu126")),
+            "cu130 jamás lista la variante cu126: {cu:?}"
+        );
+        assert!(
             cu.iter().any(|(name, _)| name == "nvidia-cublas"),
             "cu130 sí lista su subárbol: {cu:?}"
+        );
+
+        // ADR-027: el fork cu126 lleva su torch y su subárbol cu12, y ningún
+        // resto de las otras dos variantes.
+        let cu126 = filter_lock_packages(&parsed, "cu126");
+        assert!(
+            cu126.contains(&("torch".into(), "2.14.1+cu126".into())),
+            "{cu126:?}"
+        );
+        assert!(
+            !cu126
+                .iter()
+                .any(|(_, version)| version.ends_with("+cpu") || version.ends_with("+cu130")),
+            "cu126 jamás lista torch cpu/cu130: {cu126:?}"
+        );
+        assert!(
+            cu126.contains(&("nvidia-cublas-cu12".into(), "12.6.4.1".into())),
+            "cu126 sí lista su subárbol por nombre: {cu126:?}"
+        );
+        assert!(
+            cu126.contains(&("cuda-toolkit".into(), "12.6.3".into()))
+                && cu126.contains(&("cuda-bindings".into(), "12.9.11".into()))
+                && !cu126.iter().any(|(name, version)| {
+                    (name == "cuda-toolkit" && version.starts_with("13."))
+                        || (name == "cuda-bindings" && version.starts_with("13."))
+                }),
+            "cu126 discrimina cuda-toolkit/bindings por versión: {cu126:?}"
+        );
+        assert!(
+            !cu126.iter().any(|(name, _)| name == "nvidia-cublas"
+                || name == "nvidia-cudnn-cu13"
+                || name.ends_with("-cu13")),
+            "cu126 jamás lista el subárbol cu13: {cu126:?}"
+        );
+        assert!(
+            cu126.iter().any(|(name, _)| name == "triton"),
+            "triton (entrada única compartida) va en ambas listas CUDA: {cu126:?}"
         );
     }
 

@@ -314,6 +314,8 @@ graph TB
 | [ADR-023](adr/adr-023-instalacion-por-etapas.md) | Instalación por etapas por operación (I/U/C/D/R) con `MODEL_DIR` canónico en el `environment` de `opencode.json` y descarga vía CLI de HuggingFace (`uvx hf download`); reemplaza ADR-020 §4.6 y el auto-GC D8.4 de ADR-008; reubica F1–F8 | **Accepted** (FTR concedido 2026-12-07) | 2026-12-07 |
 | [ADR-024](adr/adr-024-update-backup-merge.md) | Backup de Update (`.tepochcalli-backup-<UTC>/`), merge Install con payload ganando y alcance de 3 entradas gestionadas; reemplazo parcial de ADR-022 | **Accepted** (FTR concedido 2026-12-07) | 2026-12-07 |
 | [ADR-025](adr/adr-025-techo-rag-status-220.md) | Techo de tokens de `rag_status` 200→220 por `config.model_dir` (relativa corta); diagnóstico medido 205, D7.3 intacta; `search` 1600 y criterio 4 ≤2000 sin tocar | **Accepted** | 2026-12-08 |
+| [ADR-026](adr/adr-026-torch-por-device.md) | Variante de torch según el device elegido: extras `cpu`/`cu130` en conflicto en un único lock, wizard con `--extra` por device + `--no-dev` + `UV_LINK_MODE=copy`, gate con `--device` hasta `SentenceTransformer(device=...)` | **Accepted** | 2026-12-10 |
+| [ADR-027](adr/adr-027-torch-por-compute-capability.md) | Variante de torch según el compute capability sonda: extras `cpu`/`cu126`/`cu130` en conflicto por pares en un único lock (180 paquetes); CUDA con 5.0 ≤ CC <7.5 → `cu126`, resto de CUDA → `cu130`; supersede solo el mapeo device→extra de ADR-026 | **Accepted** (FTR concedido 2026-12-11) | 2026-12-11 |
 
 ## Key decisions summary
 

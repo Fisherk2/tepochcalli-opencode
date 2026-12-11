@@ -15,7 +15,7 @@ use crate::adapters::ui_screen::{hardware_block, Decoration, Screen, KEYS_MENU};
 use crate::adapters::SysHostProbe;
 use crate::adapters::UreqHttpClient;
 use crate::application::embedder_menu::{
-    ask_cuda_device, is_cuda_n_row, preselect_choice, preselect_external_model,
+    ask_cuda_device, cuda_cc_suffix, is_cuda_n_row, preselect_choice, preselect_external_model,
     preselect_local_model, probe_download_line, remember_download_preview,
 };
 use crate::application::{embedder_rows, EmbedderPresence, HomeView};
@@ -552,7 +552,7 @@ pub fn ask_mode(
     let facts = SysHostProbe.snapshot();
     let screen = mode_screen(view, &facts, install);
     let rows = embedder_rows(&facts);
-    let mut labels: Vec<&str> = rows.iter().map(|(_, label)| *label).collect();
+    let mut labels: Vec<&str> = rows.iter().map(|(_, label)| label.as_str()).collect();
     labels.push("Cancel");
     let picked = select_on(
         ui,
@@ -653,13 +653,15 @@ pub fn plan_input(
 pub fn ask_device(ui: &dyn Ui, view: &HomeView) -> Result<Option<String>, WizardError> {
     let facts = SysHostProbe.snapshot();
     let screen = execution_screen(view, &facts);
-    let mut options = vec!["CPU - Use the processor"];
-    if facts.gpu.is_some() {
-        options.push("CUDA - Use the GPU");
-        options.push("cuda:N - Use a specific GPU");
+    let mut options = vec!["CPU - Use the processor".to_string()];
+    if let Some(gpu) = &facts.gpu {
+        let suffix = cuda_cc_suffix(gpu.compute_capability);
+        options.push(format!("CUDA - Use the GPU{suffix}"));
+        options.push("cuda:N - Use a specific GPU".to_string());
     }
-    options.push("Cancel");
-    let picked = select_on(ui, &screen, "How do you want to run it?", &options)?;
+    options.push("Cancel".to_string());
+    let refs: Vec<&str> = options.iter().map(String::as_str).collect();
+    let picked = select_on(ui, &screen, "How do you want to run it?", &refs)?;
     // Sin GPU solo hay CPU y Cancelar: el índice 1 ya es la salida.
     Ok(match picked {
         0 => Some("cpu".to_string()),

@@ -7,6 +7,10 @@ use std::path::Path;
 pub struct GpuInfo {
     /// Human-readable GPU name.
     pub name: String,
+    /// Compute capability `(major, minor)` when the probe knows it
+    /// (`nvidia-smi --query-gpu=compute_cap`, ADR-027); `None` on the
+    /// rocm path or a parse failure. Drives the cu126/cu130 wheel choice.
+    pub compute_capability: Option<(u8, u8)>,
 }
 
 /// Snapshot de los facts RAM/GPU capturados UNA VEZ por corrida (L5-1):
@@ -21,6 +25,15 @@ pub struct HostFacts {
     pub ram_available_gb: Option<f64>,
     /// Detected GPU (`None` = absent or probe failed).
     pub gpu: Option<GpuInfo>,
+}
+
+impl HostFacts {
+    /// CC de la GPU sonda (`None` sin GPU o sin CC conocido, ADR-027):
+    /// la única puerta al mapeo cu126/cu130 de `sync_extra`.
+    #[must_use]
+    pub fn compute_capability(&self) -> Option<(u8, u8)> {
+        self.gpu.as_ref().and_then(|gpu| gpu.compute_capability)
+    }
 }
 
 /// Hardware facts. Every method returns `None` when the probe fails —

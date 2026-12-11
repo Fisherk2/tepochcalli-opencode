@@ -31,6 +31,7 @@ use super::embedder_config::write_config;
 pub use super::embedder_config::{
     compensate_phase6, config_path, litellm_config_present, read_completed_report,
 };
+pub(crate) use super::embedder_options::cuda_cc_suffix;
 pub use super::embedder_options::embedder_rows;
 pub(crate) use super::embedder_options::select_embedder;
 pub use super::embedder_options::{ask_cuda_device, is_cuda_n_row};

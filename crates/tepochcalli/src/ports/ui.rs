@@ -118,7 +118,12 @@ pub fn hardware_lines(facts: &crate::ports::HostFacts) -> Vec<String> {
             "- VRAM: {}",
             facts.gpu.as_ref().map_or_else(
                 || "no GPU detected".to_string(),
-                |gpu| format!("{} (measured)", gpu.name)
+                |gpu| match gpu.compute_capability {
+                    Some((major, minor)) => {
+                        format!("{} (cc {major}.{minor}) (measured)", gpu.name)
+                    }
+                    None => format!("{} (measured)", gpu.name),
+                }
             )
         ),
         format!("- CPU: {} (host architecture)", std::env::consts::ARCH),

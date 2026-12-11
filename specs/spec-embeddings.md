@@ -45,7 +45,7 @@ El flow lee `[embedding]` de `tepochcalli.toml`: `provider = "local"` o `provide
 | Modelo | el ID de HF que elija el usuario (fila del catálogo o texto libre); sin default |
 | Dimensiones | las del embedder elegido (384, 768, 1024…) |
 | Peso | el del ID elegido, calculado con `hf download --dry-run` (subprocess de la CLI pineada; §Enmienda 2026-12-07) |
-| Inferencia | Local con la variante torch del device elegido (extra `cpu` → wheel `+cpu`; extra `cu130` → wheel `+cu130`, ADR-026) o remota en API |
+| Inferencia | Local con la variante torch del device elegido (extra `cpu` → wheel `+cpu`; CUDA con CC sonda 5.0 ≤ CC <7.5 → extra `cu126` → wheel `+cu126`; resto de CUDA → extra `cu130` → wheel `+cu130`, ADR-026/027) o remota en API |
 | Idiomas objetivo | según el modelo elegido |
 | Uso en sistema | chunks de `00-resources/` + query de `search` |
 
@@ -282,6 +282,15 @@ fase sustituye. Depende de **ADR-015** (*Accepted* 2026-11-19) y de la enmienda 
   (`cpu`/`mps`/`auto`/api/none) o `--extra cu130` (`cuda`/`cuda:N`) desde un único `uv.lock` con
   extras en conflicto, y el gate `embed-check` recibe `--device <persistido>` hasta
   `SentenceTransformer(device=...)`, sin fallback silencioso. El sync de usuario lleva `--no-dev`.
+* **Enmienda 2026-12-11 ([ADR-027](../docs/adr/adr-027-torch-por-compute-capability.md), Accepted):**
+  el mapeo anterior se refina con el compute capability de la sonda (`nvidia-smi
+  --query-gpu=name,compute_cap`; sin CC en la vía rocm o ante fallo de parseo,
+  `compute_capability: None`). La rueda la eligen `device` + CC: `cuda`/`cuda:N`
+  con 5.0 ≤ CC <7.5 → `--extra cu126`; `cuda`/`cuda:N` con CC ≥7.5, desconocido
+  o <5.0 (ninguna rueda compila esas arch) → `--extra cu130`; el resto → `--extra
+  cpu`. Los tres extras conviven en conflicto por pares en el único `uv.lock`
+  (180 paquetes, 2026-12-11). Esta enmienda supersede solo el mapeo de la
+  anterior; todo lo demás de ADR-026 sigue vigente.
 * La re-entrada `tepochcalli config embedder` **preserva el valor `device` existente** como
   preselección, para no sobrescribir una elección manual.
 * Drift conocido (a corregir en la implementación FUTURA, no en esta enmienda):

@@ -75,6 +75,7 @@ fn host_reports_fixture_values() {
         Some(50.0),
         Some(GpuInfo {
             name: "nvidia".to_string(),
+            compute_capability: None,
         }),
     );
     assert_eq!(host.ram_total_gb(), Some(16.0));

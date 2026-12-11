@@ -204,6 +204,13 @@ impl FakeHost {
     }
 }
 
+/// Host sin GPU para los `UpdateDeps` de test (U4/U5 inertes por artefacto):
+/// `FakeHost` no es `Sync` (lleva `RefCell`), así que no puede vivir en un
+/// `static`; el leak por llamada es el coste aceptado en tests.
+pub fn no_gpu_host() -> &'static FakeHost {
+    Box::leak(Box::new(FakeHost::new(None, None, None, None)))
+}
+
 impl HostProbe for FakeHost {
     fn ram_total_gb(&self) -> Option<f64> {
         self.ram_total_gb
