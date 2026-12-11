@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.15] - 2026-12-11
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Sección `[chunking]` generada por defecto** (`de650ef`): los builders del wizard
+  emiten `[chunking]` con 1536/192 bytes y los comentarios de `.example`;
+  `with_trust_remote_code` inserta antes de `[chunking]`. Change C3 y Delete D3
+  preservan verbatim un `[chunking]` personalizado por splice, y Update sigue sin
+  tocar el toml (ADR-024).
+- **`index.configured_roots` aditivo en `rag_status`** (`f6be31c`): expone las raíces
+  configuradas desde el seam de `INDEXER_DIR`; `available_roots`,
+  `last_refresh_roots` y D67 quedan intactos. Tool, skill del payload y spec quedan
+  aclarados sobre qué es cada conjunto de raíces (estimación de presupuesto en el
+  caso peor ≈ 214 < 220, ADR-025).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **Concurrencia del embedder** (`f6be31c`): el server protege `_backend` y
+  `_config_snapshot` con un único `RLock` (llamadas anidadas confirmadas sin riesgo),
+  el backend serializa la construcción del lector, y el embedder local registra el
+  detalle del corte y reintenta una vez antes de mapear el error como hasta ahora
+  (sin códigos nuevos) — desaparece la carrera transitoria de las lecturas.
+- **Primera indexación en frío documentada como normal (F1, sin cambio de código)**:
+  251 s la primera vs 13 s en caliente es coste inherente al arranque en proceso
+  (lifespan de CocoIndex una vez por proceso, carga lazy de SentenceTransformer +
+  import de torch/CUDA y primera creación de LMDB/tabla dentro del primer refresh;
+  snapshot local, sin descarga). Que write y read carguen por separado queda como
+  mejora futura opcional, no corregida en esta versión.
+
 ## [0.1.0-beta.14] - 2026-12-11
 
 <!-- markdownlint-disable-next-line MD024 -->
