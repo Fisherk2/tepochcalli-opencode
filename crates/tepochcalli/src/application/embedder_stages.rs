@@ -140,11 +140,13 @@ fn run_change_stages(
         steps: 3,
         eta: None,
         stage: Some("C"),
-        header: Some(crate::ports::progress_header(
-            &vault.display().to_string(),
+        header: Some(super::installed::operation_header(
+            vault,
+            "🟣 Change Embedder 🟣",
+            "The following files/directories will be replaced and updated:",
             &[".tepochcalli/models/", ".tepochcalli/tepochcalli.toml"],
-            crate::ports::ESC_ROLLBACK_WARNING,
         )),
+        banner: "Downloading",
     };
     let mut result = None;
     deps.ui.run_stages(&spec, &deps.cancel, &mut |progress| {
@@ -199,13 +201,42 @@ fn change_stages(
     // aborta sin tocar C3. Esc ⇒ `UserAborted` (nada aplicado), nunca skip.
     if picked.provider == Provider::Local.as_str() {
         let view = super::home_view(vault);
-        let run_gate = super::installer_venv::v20_gate(
+        let run_gate = match super::installer_venv::v20_gate(
             deps.ui,
             deps.non_interactive,
             "C2",
             &view,
             &report.model,
-        )?;
+        ) {
+            Ok(run) => run,
+            Err(WizardError::UserAborted) => {
+                // Corrector 2026-12-10 (ítem 8): ESC en V-20 pinta la
+                // pantalla V-18 honesta — sin config aplicada y con el
+                // snapshot descargado conservado en MODEL_DIR — y
+                // propaga el aborto (nunca skip).
+                let kept = vec![
+                    ".tepochcalli/tepochcalli.toml unchanged (no configuration applied)"
+                        .to_string(),
+                    ".tepochcalli/models/ (downloaded snapshot kept)".to_string(),
+                ];
+                let absolute = std::path::absolute(vault)
+                    .unwrap_or_else(|_| vault.to_path_buf())
+                    .to_string_lossy()
+                    .into_owned();
+                let text = crate::ports::rollback_screen(
+                    &view.wizard,
+                    view.installed.as_deref(),
+                    &view.embedder_detail,
+                    &absolute,
+                    &kept,
+                )
+                .render();
+                crate::ports::clear_screen();
+                deps.ui.screen_panel(&text);
+                return Err(WizardError::UserAborted);
+            }
+            Err(err) => return Err(err),
+        };
         if run_gate {
             let device = picked
                 .device

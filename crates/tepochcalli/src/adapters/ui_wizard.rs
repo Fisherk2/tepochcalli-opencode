@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use crate::adapters::ui_screen::{hardware_block, Decoration, Screen, KEYS_MENU, KEYS_OPERATION};
+use crate::adapters::ui_screen::{hardware_block, Decoration, Screen, KEYS_MENU};
 use crate::adapters::SysHostProbe;
 use crate::adapters::UreqHttpClient;
 use crate::application::embedder_menu::{
@@ -91,7 +91,7 @@ fn base(
     view: &HomeView,
     title: &str,
     notice: Option<String>,
-    keys: &'static str,
+    keys: Option<&'static str>,
     decoration: Decoration,
     body: String,
 ) -> Screen {
@@ -102,8 +102,10 @@ fn base(
         embedder: view.embedder_detail.clone(),
         vault: absolute_vault(Path::new(&view.vault)),
         keys,
+        intro: None,
         notice,
         decoration,
+        footer: true,
         body,
     }
 }
@@ -133,7 +135,7 @@ pub fn v05_screen(action: MenuAction, view: &HomeView, download_line: Option<&st
         view,
         "❔ Confirmation ❔",
         Some("⚠️ Back up your vault in case of file corruption".to_string()),
-        KEYS_MENU,
+        Some(KEYS_MENU),
         Decoration::Angles,
         body,
     )
@@ -159,7 +161,7 @@ pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen 
     body.push_str("\n💻 Hardware available:\n");
     body.push_str(&hardware_block(facts));
     body.push_str("\nHow do you want to run the embedder model?\n");
-    base(view, title, None, KEYS_MENU, Decoration::Angles, body)
+    base(view, title, None, Some(KEYS_MENU), Decoration::Angles, body)
 }
 
 /// V-11: ID de HuggingFace; el modelo recomendado es SOLO texto del prompt.
@@ -169,7 +171,7 @@ pub fn hf_id_screen(view: &HomeView) -> Screen {
         view,
         "🟣 Change Embedder 🟣",
         None,
-        KEYS_MENU,
+        Some(KEYS_MENU),
         Decoration::Angles,
         "Enter the HuggingFace embedder model ID\n\
          (recommended: ibm-granite/granite-embedding-311m-multilingual-r2):\n\n\
@@ -187,7 +189,7 @@ pub fn api_screen(view: &HomeView) -> Screen {
         view,
         "🟣 Change Embedder 🟣",
         None,
-        KEYS_MENU,
+        Some(KEYS_MENU),
         Decoration::Angles,
         "Enter your OpenAI API model ID (e.g. qwen3-embedding-8b):\n\n\
          ▶️ Type the model ID\n\n\
@@ -209,7 +211,7 @@ pub fn change_embedder_screen(view: &HomeView, facts: &HostFacts) -> Screen {
         view,
         "🟣 Change Embedder 🟣",
         Some("⚠️ Back up your vault in case of file corruption".to_string()),
-        KEYS_MENU,
+        Some(KEYS_MENU),
         Decoration::Angles,
         body,
     )
@@ -228,7 +230,7 @@ pub fn execution_screen(view: &HomeView, facts: &HostFacts) -> Screen {
         view,
         "🟣 Change Embedder 🟣",
         None,
-        KEYS_MENU,
+        Some(KEYS_MENU),
         Decoration::Angles,
         body,
     )
@@ -236,39 +238,32 @@ pub fn execution_screen(view: &HomeView, facts: &HostFacts) -> Screen {
 
 /// V-06/V-09/V-13/V-15/V-16: vista de operación. La barra la dibuja la UI
 /// después de este bloque; la pantalla entra limpia con el bloque común.
+/// Delega en el builder del puerto (las operaciones de `application`
+/// componen la suya igual, sin importar `adapters/`).
 #[must_use]
 pub fn progress_screen(view: &HomeView, title: &str, scopes: &[&str]) -> Screen {
-    base(
-        view,
+    crate::ports::operation_screen(
+        &view.wizard,
+        view.installed.as_deref(),
+        &view.embedder_detail,
+        &absolute_vault(Path::new(&view.vault)),
         title,
-        Some(crate::ports::ESC_ROLLBACK_WARNING.to_string()),
-        KEYS_OPERATION,
-        Decoration::Angles,
-        files_block(scopes, "The following files/directories will be touched:"),
+        "The following files/directories will be touched:",
+        scopes,
+        &crate::ports::esc_rollback_warning(view.installed.as_deref().unwrap_or(&view.wizard)),
     )
 }
 
-/// V-18: rollback con aviso, ficheros restaurados y bloque común.
+/// V-18: rollback con aviso, ficheros restaurados y bloque común (sin
+/// teclas ni pie, como la guía). Delega en el builder del puerto.
 #[must_use]
 pub fn rollback_screen(view: &HomeView, restored: &[String]) -> Screen {
-    let mut body = String::from(
-        "The following files/directories will be restored to their original version:\n\n",
-    );
-    if restored.is_empty() {
-        body.push_str("  - (nothing to restore)\n");
-    } else {
-        for path in restored {
-            body.push_str(&format!("  - {path}\n"));
-        }
-    }
-    body.push_str("\n⚠️ In case of corruption, restore the vault from your backup.");
-    base(
-        view,
-        "⚠️ Rollback ⚠️",
-        Some("⚠️ Do not close the terminal during compensation (V-18)".to_string()),
-        KEYS_OPERATION,
-        Decoration::Angles,
-        body,
+    crate::ports::rollback_screen(
+        &view.wizard,
+        view.installed.as_deref(),
+        &view.embedder_detail,
+        &absolute_vault(Path::new(&view.vault)),
+        restored,
     )
 }
 
@@ -301,7 +296,7 @@ pub fn v19_screen(view: &HomeView, packages: Option<&[(String, String)]>, extra:
         view,
         "📦 Dependencias 📦",
         None,
-        KEYS_MENU,
+        Some(KEYS_MENU),
         Decoration::Angles,
         body,
     )
@@ -321,7 +316,7 @@ pub fn v20_screen(view: &HomeView, model: &str, minutes: u64) -> Screen {
         view,
         "🧪 Test Model Embedder 🧪",
         None,
-        KEYS_MENU,
+        Some(KEYS_MENU),
         Decoration::Angles,
         body,
     )
@@ -343,7 +338,14 @@ pub fn summary_screen(action: MenuAction, view: &HomeView, succeeded: bool) -> S
     } else {
         body.push_str("\n⚠️ The operation did not complete: see the failure panel above.\n");
     }
-    base(view, "Summary", None, KEYS_MENU, Decoration::Summary, body)
+    base(
+        view,
+        "Summary",
+        None,
+        Some(KEYS_MENU),
+        Decoration::Summary,
+        body,
+    )
 }
 
 /// Pinta la pantalla y pide una fila: único punto donde V-* pasa a `Ui`.
@@ -353,7 +355,7 @@ pub fn select_on(
     prompt: &str,
     options: &[&str],
 ) -> Result<usize, WizardError> {
-    ui.panel(&screen.title, &screen.render());
+    ui.screen_panel(&screen.render());
     ui.select(prompt, options, NO_DEFAULT)
 }
 
@@ -436,7 +438,7 @@ pub fn plan_input(
             device_override,
         )) => {
             let mut screen = hf_id_screen(view);
-            ui.panel(&screen.title, &screen.render());
+            ui.screen_panel(&screen.render());
             let id = ui.input("HuggingFace embedder model ID", None)?;
             let id = id.trim();
             if id.is_empty() {
@@ -450,7 +452,7 @@ pub fn plan_input(
             let line = probe_download_line(http, id);
             remember_download_preview(line.clone());
             screen.body.push_str(&format!("\n{line}\n"));
-            ui.panel(&screen.title, &screen.render());
+            ui.screen_panel(&screen.render());
             // S7: el override válido (cuda:N) gana; si no, la fila decide (H9).
             let device = device_override
                 .as_deref()
@@ -461,7 +463,7 @@ pub fn plan_input(
         }
         Some((EmbedderChoice::ExternalApi, _)) => {
             let mut screen = api_screen(view);
-            ui.panel(&screen.title, &screen.render());
+            ui.screen_panel(&screen.render());
             let id = ui.input("Embedding model ID of your API", None)?;
             let key = ui.input_secret("API Key")?;
             if id.trim().is_empty() || key.trim().is_empty() {
@@ -470,7 +472,7 @@ pub fn plan_input(
             // Un proveedor API no descarga pesos locales: la línea va
             // integrada en esta misma pantalla repintada (sin panel aparte).
             screen.body.push_str("\nDownload: none (API model)\n");
-            ui.panel(&screen.title, &screen.render());
+            ui.screen_panel(&screen.render());
             preselect_external_model(id.trim(), key.trim(), &host);
         }
         Some((EmbedderChoice::ConfigureLater, _)) => {

@@ -14,8 +14,7 @@ use tepochcalli::application::failure::log_milestone;
 use tepochcalli::application::{read_completed_report, InstallPlan, Phase6Report};
 use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
 use tepochcalli::ports::{
-    advance_active_stage, progress_header, set_active_progress, set_active_stage_label,
-    ProgressSpec, Ui, ESC_ROLLBACK_WARNING,
+    advance_active_stage, set_active_progress, set_active_stage_label, ProgressSpec, Ui,
 };
 
 use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
@@ -398,16 +397,27 @@ fn run_phases_stages(
 /// Spec de la barra del install: los cinco hitos (I1–I5) sin ETA declarada —
 /// el install no conoce una estimación.
 fn install_progress_spec(title: String, vault: &std::path::Path) -> ProgressSpec {
+    let view = tepochcalli::application::home_view(vault);
+    let header = tepochcalli::ports::operation_screen(
+        &view.wizard,
+        view.installed.as_deref(),
+        &view.embedder_detail,
+        &tepochcalli::adapters::ui_wizard::absolute_vault(vault),
+        "🔵 Install 🔵",
+        "The following files/directories will be installed in your vault:",
+        &tepochcalli::UPDATE_SCOPES,
+        &tepochcalli::ports::esc_rollback_warning(
+            view.installed.as_deref().unwrap_or(&view.wizard),
+        ),
+    )
+    .render();
     ProgressSpec {
         title,
         steps: Stage::install_all().len(),
         eta: None,
         stage: Some("I"),
-        header: Some(progress_header(
-            &tepochcalli::adapters::ui_wizard::absolute_vault(vault),
-            &tepochcalli::UPDATE_SCOPES,
-            ESC_ROLLBACK_WARNING,
-        )),
+        header: Some(header),
+        banner: "Installing",
     }
 }
 

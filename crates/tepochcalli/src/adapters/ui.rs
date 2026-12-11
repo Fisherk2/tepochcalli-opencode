@@ -136,7 +136,8 @@ impl TtyUi {
         let Some(plan) = line_menu_plan(view) else {
             return Err(WizardError::UserAborted);
         };
-        render_panel("Tepochcalli", &menu_screen(view, plan.body).render());
+        // El menú es una Screen más: sin envoltura `== Tepochcalli ==`.
+        render_panel("", &menu_screen(view, plan.body).render());
 
         let items: Vec<&str> = plan.labels.iter().map(String::as_str).collect();
         // `interact_opt` (dialoguer 0.12.0) devuelve `None` con Esc/q; antes
@@ -366,7 +367,13 @@ fn render_panel(title: &str, body: &str) {
 /// Texto del panel (marco + cuerpo, con color solo en terminal real — el
 /// panel vive en stderr aunque stdout esté en un pipe). Compartido por el
 /// render con limpieza y por `suspended_print` con la barra activa.
+/// Con título vacío es una [`Screen`](crate::ports::Screen) ya renderizada
+/// (`Ui::screen_panel`): se pinta tal cual, sin envoltura `== … ==` —
+/// el marco, si lo hay, ya viene dentro del render de la pantalla.
 fn panel_text(title: &str, body: &str) -> String {
+    if title.is_empty() {
+        return body.to_string();
+    }
     let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let frame = ui_screen::frame(title);
     if color {

@@ -385,6 +385,36 @@ la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
   (771 passed) verdes sobre `f279382`; split a 14 módulos <500. S5 (swap/GC), Update/Remove/CUDA
   y log por niveles intactos.
 
+## Excepciones a la guía visual (2026-12-10)
+
+La guía visual vigente es `docs/backlog/wizard-cli-vistas.md` (V-01…V-20). El
+corrector de 2026-12-10 la implementa literalmente **con estas excepciones
+declaradas** (textos nuevos siempre en inglés, equivalente EN de la guía):
+
+* **UI en inglés (contrato):** todas las cadenas visibles van en inglés
+  (`KEYS_MENU`/`KEYS_OPERATION`, estados del menú, prompts, etapas, resumen).
+  La guía está en español; se conserva por decisión del dueño.
+* **Barra S4 sin porcentaje/ETA fingidos:** la línea de progreso es
+  `{etapa} · {n}/{total} · elapsed {reloj} · ETA {declarada|—}`. Nunca hay
+  `{percent}` ni ETA calculada: sin estimación declarada se pinta `ETA —`.
+* **V-19 lista filtrada por extra:** la lista de dependencias excluye la
+  variante de torch no elegida (ADR-026); la guía pide «todas» (`:483`).
+* **V-04 todo bloqueado salvo Exit:** con versión instalada futura solo
+  queda Exit habilitado; la guía no bloquea Update (`:102,112`).
+* **Salida forzada en V-18:** un segundo SIGINT durante la compensación
+  puede terminar el proceso (130, ADR-019); la guía dice «sin ESC hasta
+  terminar» (`:580`).
+* **Fila `cuda:N` extra** en V-08/V-10/V-14 cuando hay GPU (S7), ausente
+  de la guía.
+* **«Configure later» pasa por Aceptar + V-05** (manda el Appflow `:586`,
+  no la nota «directo a V-15» de `:443`).
+* **ESC en V-11 vuelve al menú** (no sale): el input marca «volver» y el
+  bucle regresa a V-01…V-04 sin escribir nada.
+* **ESC en V-20 durante Change:** pinta la pantalla V-18 honesta (sin
+  cambios de config aplicados; snapshot descargado conservado en
+  `MODEL_DIR`) y aborta con 41 — no hay compensación de la descarga,
+  que se acumula por diseño (D-015).
+
 ## References
 
 * Fisherk2/codice-opencode (modelo `template/` → instalación) · uv — <https://docs.astral.sh/uv/>

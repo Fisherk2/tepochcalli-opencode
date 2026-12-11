@@ -36,11 +36,20 @@ fn progress_pty_la_barra_redibuja_y_deja_prompt_legible() {
             steps: 3,
             eta: None,
             stage: None,
-            header: Some(tepochcalli::ports::progress_header(
-                "/vault-pty-xyz",
-                &[".tepochcalli/"],
-                tepochcalli::ports::ESC_ROLLBACK_WARNING,
-            )),
+            header: Some(
+                tepochcalli::ports::operation_screen(
+                    env!("CARGO_PKG_VERSION"),
+                    None,
+                    "not configured",
+                    "/vault-pty-xyz",
+                    "🔵 Install 🔵",
+                    "The following files/directories will be installed in your vault:",
+                    &[".tepochcalli/"],
+                    &tepochcalli::ports::esc_rollback_warning(env!("CARGO_PKG_VERSION")),
+                )
+                .render(),
+            ),
+            banner: "Installing",
         };
         let cancel = tepochcalli::domain::CancelToken::new();
         tepochcalli::adapters::TtyUi.run_stages(&spec, &cancel, &mut |progress| {
@@ -89,6 +98,20 @@ fn progress_pty_la_barra_redibuja_y_deja_prompt_legible() {
     assert!(
         out.contains("FINAL=3/3"),
         "falta el estado final real: {out:?}"
+    );
+    // Corrector 2026-12-10: Screen de operación con marco y banner de
+    // verbo, sin la envoltura `== … ==` de los paneles antiguos.
+    assert!(
+        out.contains("⎡ 🔵 Install 🔵 ⎦"),
+        "marco de operación presente: {out:?}"
+    );
+    assert!(
+        out.contains("▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Installing ▉"),
+        "banner de verbo presente: {out:?}"
+    );
+    assert!(
+        !out.contains("== Barra PTY ==") && !out.contains("== 🔵 Install 🔵 =="),
+        "sin envoltura == de panel: {out:?}"
     );
 
     assert!(
@@ -206,11 +229,20 @@ fn progress_pty_gate_v20_limpia_y_repinta_sin_fetching() {
             steps: 3,
             eta: None,
             stage: Some("C"),
-            header: Some(tepochcalli::ports::progress_header(
-                "/vault-pty-xyz",
-                &[".tepochcalli/models/"],
-                tepochcalli::ports::ESC_ROLLBACK_WARNING,
-            )),
+            header: Some(
+                tepochcalli::ports::operation_screen(
+                    "0.1.0-beta.13",
+                    Some("0.1.0-beta.13"),
+                    "BAAI/bge-m3 (cpu)",
+                    "/vault-pty-xyz",
+                    "🟣 Change Embedder 🟣",
+                    "The following files/directories will be replaced and updated:",
+                    &[".tepochcalli/models/"],
+                    &tepochcalli::ports::esc_rollback_warning("0.1.0-beta.13"),
+                )
+                .render(),
+            ),
+            banner: "Downloading",
         };
         let cancel = tepochcalli::domain::CancelToken::new();
         let view = tepochcalli::application::HomeView {
@@ -299,5 +331,25 @@ fn progress_pty_gate_v20_limpia_y_repinta_sin_fetching() {
     assert!(
         tested_at > gate_out,
         "la etapa del test va tras el repintado"
+    );
+    // Corrector 2026-12-10: marco de operación y banner presentes, sin
+    // envoltura `== … ==`; el banner se repinta tras la gate con la
+    // cabecera (al menos dos apariciones: entrada y vuelta).
+    assert!(
+        out.contains("⎡ 🟣 Change Embedder 🟣 ⎦"),
+        "marco de Change Embedder presente: {out:?}"
+    );
+    assert!(
+        !out.contains("== Changing embedder ==") && !out.contains("== 🧪"),
+        "sin envoltura == de panel: {out:?}"
+    );
+    let banner = "▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Downloading ▉";
+    assert!(
+        out.matches(banner).count() >= 2,
+        "banner al entrar y repintado tras la gate: {out:?}"
+    );
+    assert!(
+        back.contains(banner),
+        "el repintado tras la gate incluye el banner:\n{back:?}"
     );
 }

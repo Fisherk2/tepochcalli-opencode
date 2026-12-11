@@ -9,7 +9,7 @@
 // `common` es módulo compartido: este target no toca la mayoría de fakes.
 mod common;
 
-use common::{backup_dirs, CancellingUi, FakeHttp, FakePayload, FakeProc, TapUi, UiEvent};
+use common::{backup_dirs, CancellingUi, FakeHttp, FakePayload, FakeProc, LogSink, TapUi, UiEvent};
 use tepochcalli::application::maintenance::run_uninstall_with_cancel;
 use tepochcalli::application::{ensure_vault_dir, rollback_install, InstallSnapshot};
 use tepochcalli::domain::{CancelToken, Stage, WizardError};
@@ -292,9 +292,9 @@ fn remove_cancelado_con_staging_pendiente_lo_deja_intacto() {
     );
 }
 
-/// V-18 del remove: ningún panel promete restore (no existe backup) y V-17
-/// lista lo borrado y lo conservado. La corrida limpia no ofrece
-/// «Finish removal»: solo aparece tras una interrupción.
+/// V-18 del remove: ningún texto promete restore (no existe backup) y el
+/// remove lista lo borrado conservando lo del usuario. La corrida limpia
+/// no anuncia reanudación: solo aparece tras una interrupción.
 #[test]
 fn remove_texts_never_promise_a_restore() {
     let vault = tmp();
@@ -312,10 +312,14 @@ fn remove_texts_never_promise_a_restore() {
     std::fs::write(vault.path().join("AGENTS.md"), "# AGENTS\n").expect("AGENTS");
 
     let ui = TapUi::new(vec![], vec![]);
+    let sink = LogSink::install();
     let report = tepochcalli::run_uninstall(&ui, vault.path()).expect("el remove triunfa");
+    LogSink::uninstall();
     assert!(report.removed);
 
-    let text: String = ui
+    // Corrector 2026-12-10: sin paneles previos/de cierre, el texto visible
+    // de la corrida es el log (scan R1) más los paneles que queden.
+    let panels: String = ui
         .events()
         .iter()
         .filter_map(|event| match event {
@@ -324,6 +328,7 @@ fn remove_texts_never_promise_a_restore() {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let text = format!("{panels}\n{}", sink.text());
     assert!(
         !text.to_lowercase().contains("restor"),
         "V-18 no promete restore en ninguna forma, got:\n{text}"
@@ -338,18 +343,24 @@ fn remove_texts_never_promise_a_restore() {
         !text.contains("Finish removal"),
         "la corrida limpia no reanuda nada, got:\n{text}"
     );
-    for witness in [
-        ".opencode",
-        "models",
-        ".tepochcalli",
-        "00-resources/",
-        "AGENTS.md",
-    ] {
+    // El scan R1 va por log (este fixture no trae snapshot pineado:
+    // el listado sale vacío y lo borrado se verifica en disco).
+    assert!(
+        text.contains("Installed model snapshots:"),
+        "el scan R1 se anunció por log, got:\n{text}"
+    );
+    for gone in [".opencode", "opencode.json"] {
         assert!(
-            text.contains(witness),
-            "V-17 lista lo borrado y lo conservado ({witness}), got:\n{text}"
+            !vault.path().join(gone).exists(),
+            "{gone} borrado del vault"
         );
     }
+    assert!(!runtime.exists(), "el runtime se borró");
+    assert!(
+        vault.path().join("AGENTS.md").is_file()
+            && vault.path().join("00-resources/nota.md").is_file(),
+        "lo del usuario queda intacto"
+    );
 }
 
 /// C4 · alcance prompt: un `UserAborted` SIN token disparado proviene de

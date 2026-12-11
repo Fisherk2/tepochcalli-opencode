@@ -28,16 +28,27 @@ const TEMPLATE: &str = "{spinner} {wide_bar} {msg}";
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 const TICK_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Cabecera de la pantalla de hitos, igual en TTY y en texto plano: el marco
-/// de la operación y, si el spec la trae, la cabecera persistente (vault +
-/// ficheros + aviso) que queda SOBRE la barra durante todo el trabajo.
+/// Línea banner de verbo de la guía (`▏▎▍▌▋▊▉… {verbo} …▊▋▌▍▎▏`):
+/// se pinta una vez con la cabecera de la operación, sobre la barra.
+#[must_use]
+pub fn banner_line(verb: &str) -> String {
+    format!("▏▎▍▌▋▊▉▉▉▉▉▉▉▉ {verb} ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏")
+}
+
+/// Cabecera de la pantalla de hitos, igual en TTY y en texto plano: la
+/// Screen de operación completa del spec (marco, teclas, intro, scopes,
+/// aviso, logs) más la línea banner, que queda SOBRE la barra durante
+/// todo el trabajo y se repinta tras las gates.
 #[must_use]
 pub fn stage_header(spec: &ProgressSpec) -> String {
-    let frame = crate::adapters::ui_screen::frame(&spec.title);
-    match &spec.header {
-        Some(header) => format!("{frame}\n{header}"),
-        None => frame,
+    let mut out = spec.header.clone().unwrap_or_default();
+    if !spec.banner.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&banner_line(spec.banner));
     }
+    out
 }
 
 /// Línea de estado compartida: hitos reales, cronómetro y ETA declarada.
@@ -88,7 +99,9 @@ pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMu
     // barra. Las gates V-19/V-20 la repintan tras limpiar su pantalla
     // (F9): por eso la salida viva conserva su texto.
     let header = stage_header(spec);
-    eprintln!("{header}");
+    if !header.is_empty() {
+        eprintln!("{header}");
+    }
     let _stage = crate::adapters::logging::stage_guard(spec.stage);
     let progress = Progress::new(spec.steps);
     let watcher = Watcher::start(spec, &progress, has_tty());
@@ -495,6 +508,7 @@ mod tests {
             eta: None,
             stage: None,
             header: None,
+            banner: "",
         };
         let line = stage_line(&spec, 2, Duration::from_secs(65));
         assert_eq!(line, "2/4 · elapsed 01:05 · ETA —");
@@ -525,6 +539,7 @@ mod tests {
                 eta: None,
                 stage: None,
                 header: None,
+                banner: "",
             },
             Instant::now(),
         )
@@ -554,6 +569,7 @@ mod tests {
             eta: None,
             stage: Some("D"),
             header: None,
+            banner: "",
         };
         let line = display_line(&spec, &progress, 1, Duration::from_secs(65));
         assert_eq!(
@@ -581,25 +597,47 @@ mod tests {
             eta: None,
             stage: Some("C"),
             header: None,
+            banner: "",
         };
         let line = display_line(&spec, &progress, progress.done(), Duration::from_secs(65));
         assert!(!line.contains("Fetching"), "sin sufijo congelado: {line}");
         assert!(line.contains("1/3"), "el hito avanzado sí se lee: {line}");
     }
 
-    /// La cabecera persistente viaja en el spec y el helper la compone igual
-    /// para todas las operaciones (vault + lista + aviso + zona de logs).
+    /// La cabecera de operación es una Screen completa del puerto: marco,
+    /// teclas de operación, intro con scopes, aviso ESC con versión y
+    /// zona de logs — y el banner de verbo va en su propia línea.
     #[test]
-    fn progress_header_lleva_vault_lista_aviso_y_logs() {
-        let text = crate::ports::progress_header(
+    fn operation_screen_lleva_marco_scopes_aviso_y_logs() {
+        let warning = crate::ports::esc_rollback_warning("0.1.0-beta.12");
+        let text = crate::ports::operation_screen(
+            "0.1.0-beta.13",
+            Some("0.1.0-beta.12"),
+            "not configured",
             "/vault",
+            "🟢 Update 🟢",
+            "The following files/directories will be replaced and updated:",
             &[".opencode/", ".tepochcalli/"],
-            crate::ports::ESC_ROLLBACK_WARNING,
+            &warning,
+        )
+        .render();
+        assert!(text.contains("⎡ 🟢 Update 🟢 ⎦"), "{text}");
+        assert!(text.contains(crate::ports::KEYS_OPERATION), "{text}");
+        assert!(
+            text.contains(
+                "📂 /vault -> The following files/directories will be replaced and updated:"
+            ),
+            "{text}"
         );
-        assert!(text.contains("📂 /vault ->"), "{text}");
         assert!(text.contains("  - .opencode/\n"), "{text}");
-        assert!(text.contains(crate::ports::ESC_ROLLBACK_WARNING), "{text}");
+        assert!(text.contains(&warning), "{text}");
+        assert!(text.contains("version 0.1.0-beta.12"), "{text}");
         assert!(text.contains("[Logs del instalador]"), "{text}");
+        assert!(!text.contains("== 🟢"), "sin envoltura de panel: {text}");
+        assert!(
+            banner_line("Updating").starts_with("▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Updating ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏"),
+            "banner literal de la guía"
+        );
     }
 
     #[test]
@@ -610,6 +648,7 @@ mod tests {
             eta: None,
             stage: None,
             header: None,
+            banner: "",
         };
         let progress = Progress::new(spec.steps);
         let (paused_tx, paused_rx) = mpsc::channel::<()>();
@@ -647,6 +686,7 @@ mod tests {
             eta: Some(Duration::from_secs(3_661)),
             stage: None,
             header: None,
+            banner: "",
         };
         let line = stage_line(&spec, 9, Duration::from_secs(3_660));
         assert_eq!(line, "1/1 · elapsed 01:01:00 · ETA 01:01:01");

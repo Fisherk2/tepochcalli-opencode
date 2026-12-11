@@ -244,6 +244,7 @@ fn fallback_sin_subscriber_redacta_el_hf_del_hijo() {
             eta: None,
             stage: None,
             header: None,
+            banner: "",
         };
         tepochcalli::adapters::TtyUi.run_stages(
             &spec,

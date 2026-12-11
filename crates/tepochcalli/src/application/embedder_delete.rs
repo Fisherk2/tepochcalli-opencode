@@ -40,11 +40,13 @@ pub(crate) fn run_delete_stages(
         steps: 3,
         eta: None,
         stage: Some("D"),
-        header: Some(crate::ports::progress_header(
-            &vault.display().to_string(),
+        header: Some(super::installed::operation_header(
+            vault,
+            "🟣 Change Embedder 🟣",
+            "The following files/directories will be replaced and updated:",
             &[".tepochcalli/models/", ".tepochcalli/tepochcalli.toml"],
-            crate::ports::ESC_ROLLBACK_WARNING,
         )),
+        banner: "Deleting model",
     };
     let mut result = None;
     deps.ui.run_stages(&spec, &deps.cancel, &mut |progress| {

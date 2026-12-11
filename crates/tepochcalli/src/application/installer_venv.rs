@@ -210,7 +210,6 @@ fn locked_packages(vault: &Path, device: Option<&str>) -> Option<Vec<(String, St
 /// salida viva (sin barra) todo se degrada a panel+select directos.
 fn gate_select(
     ui: &dyn Ui,
-    title: &str,
     text: &str,
     prompt: &str,
     options: &[&str],
@@ -221,7 +220,7 @@ fn gate_select(
         live.set_suspended(true);
     }
     clear_screen();
-    ui.panel(title, text);
+    ui.screen_panel(text);
     let picked = ui.select(prompt, options, default);
     if let Some(live) = live {
         clear_screen();
@@ -246,7 +245,6 @@ pub fn confirm_dependencies(
     let screen = crate::adapters::ui_wizard::v19_screen(view, packages, extra);
     let picked = gate_select(
         ui,
-        &screen.title,
         &screen.render(),
         "Do you accept installing these dependencies?",
         &["Yes", "No"],
@@ -324,7 +322,6 @@ pub fn v20_gate(
     let screen = crate::adapters::ui_wizard::v20_screen(view, model, minutes);
     let run = gate_select(
         ui,
-        &screen.title,
         &screen.render(),
         "¿deseas ejecutar dichas pruebas?",
         &["Saltar", "Probar Modelo Embebido"],
@@ -768,7 +765,9 @@ mod tests {
             Ok(true)
         );
         let (title, body) = accept.panel.borrow().clone().expect("panel V-19");
-        assert_eq!(title, "📦 Dependencias 📦");
+        // screen_panel: título vacío; el marco va dentro del render.
+        assert_eq!(title, "");
+        assert!(body.contains("⎡ 📦 Dependencias 📦 ⎦"), "got:\n{body}");
         assert!(
             body.contains("`uv sync --frozen --no-dev --extra cpu`"),
             "got:\n{body}"
@@ -876,7 +875,11 @@ mod tests {
             "fila 0 = Saltar"
         );
         let (title, body) = skip.panel.borrow().clone().expect("panel V-20");
-        assert_eq!(title, "🧪 Test Model Embedder 🧪");
+        assert_eq!(title, "", "screen_panel sin envoltura ==: {title:?}");
+        assert!(
+            body.contains("⎡ 🧪 Test Model Embedder 🧪 ⎦"),
+            "got:\n{body}"
+        );
         assert!(
             body.contains("El modelo BAAI/bge-m3 sera revisado"),
             "got:\n{body}"

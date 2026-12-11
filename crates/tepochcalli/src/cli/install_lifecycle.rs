@@ -179,6 +179,7 @@ fn compensate_and_announce(
         eta: None,
         stage: None,
         header: Some(screen.render()),
+        banner: "Rollback",
     };
     let cancel = CancelToken::new();
     let mut report: Option<RollbackReport> = None;

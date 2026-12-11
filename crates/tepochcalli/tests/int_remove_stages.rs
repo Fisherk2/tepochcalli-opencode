@@ -412,12 +412,13 @@ fn staging_solo_con_models_y_vault_sin_el_se_detecta_y_termina() {
     );
 }
 
-/// UI que prepara el put-back fallido tras planificar los movimientos
-/// (panel «Remove (H8)», previo a la barra): borra `opencode.json` —
-/// `rename_into` da NotFound por movido y el put-back no halla la fuente —
-/// y deja el runtime de solo lectura para que falle el rename real de R3.
-/// (Antes el disparador era el panel R1; desde F7 el scan va por log y el
-/// panel previo conserva el mismo punto determinista pre-rename.)
+/// UI que prepara el put-back fallido al entrar en el trabajo cancelable
+/// (tras planificar los movimientos, antes del primer rename): borra
+/// `opencode.json` — `rename_into` da NotFound por movido y el put-back
+/// no halla la fuente — y deja el runtime de solo lectura para que falle
+/// el rename real de R3. (El disparador era el panel previo a la barra;
+/// el corrector 2026-12-10 lo borra y `run_cancellable` conserva el
+/// mismo punto determinista pre-rename.)
 #[cfg(unix)]
 struct RemoveFaultUi {
     inner: TapUi,
@@ -456,14 +457,16 @@ impl Ui for RemoveFaultUi {
     }
 
     fn panel(&self, title: &str, body: &str) {
+        self.inner.panel(title, body);
+    }
+
+    fn run_cancellable(&self, _title: &str, _cancel: &CancelToken, work: &mut dyn FnMut()) {
         use std::os::unix::fs::PermissionsExt as _;
 
-        self.inner.panel(title, body);
-        if title == "Remove (H8)" {
-            std::fs::remove_file(&self.json).expect("borra opencode.json antes del rename");
-            std::fs::set_permissions(&self.runtime, std::fs::Permissions::from_mode(0o555))
-                .expect("runtime de solo lectura");
-        }
+        std::fs::remove_file(&self.json).expect("borra opencode.json antes del rename");
+        std::fs::set_permissions(&self.runtime, std::fs::Permissions::from_mode(0o555))
+            .expect("runtime de solo lectura");
+        work();
     }
 
     fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {

@@ -18,8 +18,7 @@ use std::time::Instant;
 
 use crate::domain::{CancelToken, Stage, WizardError};
 use crate::ports::{
-    emit_log, emit_milestone, emit_progress, progress_header, run_stage, Progress, ProgressSpec,
-    Ui, ESC_ROLLBACK_WARNING,
+    emit_log, emit_milestone, emit_progress, run_stage, Progress, ProgressSpec, Ui,
 };
 
 use super::embedder_snapshots::{active_model, list_snapshots, scan_panel};
@@ -181,28 +180,21 @@ pub(crate) fn run_remove_stages(
             workers_used: 0,
         });
     }
-    ui.panel(
-        "Remove (H8)",
-        &format!(
-            "Removing from {} in R order (P6): R2 harness (.opencode/, opencode.json), \
-             then R3 models (.tepochcalli/models/), then R4 runtime (.tepochcalli/). \
-             AGENTS.md, 00-resources/, your notes, 10-templates/ and .obsidian/ are NOT touched. \
-             There is no backup: a cancelled run leaves .tepochcalli-staging/ pending and \
-             rerunning `tepochcalli remove` finishes it.",
-            vault.display()
-        ),
-    );
+    // Sin panel previo: la Screen de operación de `run_stages` es la
+    // primera pantalla (el panel anterior lo borraba su clear al entrar).
     let cleaning = usize::from(!moves.is_empty());
     let spec = ProgressSpec {
         title: "Removing (H8)".to_string(),
         steps: pending.len() + 1 + moves.len() + cleaning,
         eta: None,
         stage: Some("R"),
-        header: Some(progress_header(
-            &vault.display().to_string(),
+        header: Some(super::installed::operation_header(
+            vault,
+            "🔴 Remove 🔴",
+            "The following files/directories will be deleted from your vault:",
             &super::UNINSTALL_SCOPES,
-            ESC_ROLLBACK_WARNING,
         )),
+        banner: "Uninstalling",
     };
     let mut outcome: Option<Result<UninstallReport, WizardError>> = None;
     ui.run_stages(&spec, cancel, &mut |progress| {

@@ -23,8 +23,7 @@ use std::path::{Path, PathBuf};
 
 use crate::domain::{CancelToken, Stage, WizardError};
 use crate::ports::{
-    progress_header, run_stage, CommandRunner, HttpClient, PayloadSource, Progress, ProgressSpec,
-    Ui, ESC_ROLLBACK_WARNING,
+    run_stage, CommandRunner, HttpClient, PayloadSource, Progress, ProgressSpec, Ui,
 };
 
 use super::installer::{GITIGNORE, OPENCODE_DIR, RUNTIME_DIR};
@@ -101,16 +100,8 @@ pub fn run_update_with_cancel(
     deps: &UpdateDeps,
     cancel: &CancelToken,
 ) -> Result<UpdateReport, WizardError> {
-    ui.panel(
-        "Update (H7)",
-        &format!(
-            "Updating 3 managed paths of {}: .tepochcalli/, .opencode/ and opencode.json \
-             (merged, never overwritten). The 2 configurations are backed up first to \
-             .tepochcalli-backup-<UTC>/. Your notes (00-resources/, 01-…05-), 10-templates/, \
-             .obsidian/, AGENTS.md and the models (MODEL_DIR) are never touched.",
-            vault.display()
-        ),
-    );
+    // Sin panel previo: la Screen de operación de `run_stages` es la
+    // primera pantalla (el panel anterior lo borraba su clear al entrar).
     let cancel = cancel.clone();
     let mut outcome: Option<Result<UpdateReport, WizardError>> = None;
     // Un sub-hito por paso real: U1, U2, staging, validación, un publish por
@@ -120,11 +111,13 @@ pub fn run_update_with_cancel(
         steps: 2 + 2 + PUBLISH_SCOPES.len() + 2 + 1,
         eta: None,
         stage: Some("U"),
-        header: Some(progress_header(
-            &vault.display().to_string(),
+        header: Some(super::installed::operation_header(
+            vault,
+            "🟢 Update 🟢",
+            "The following files/directories will be replaced and updated:",
             &UPDATE_SCOPES,
-            ESC_ROLLBACK_WARNING,
         )),
+        banner: "Updating",
     };
     let (ui_ref, vault_ref, deps_ref) = (ui, vault, deps);
     ui.run_stages(&spec, &cancel, &mut |progress| {
@@ -161,6 +154,34 @@ fn update_once(
         }),
         Err(err) => {
             rollback_update(vault, backup.as_ref());
+            if err == WizardError::UserAborted {
+                // Destino V-19 (No/Esc) y cancelación: la pantalla V-18
+                // con lo restaurado se pinta tras compensar, antes de
+                // propagar (corrector 2026-12-10, ítem 8).
+                let restored: Vec<String> = if backup.is_some() {
+                    vec![
+                        ".tepochcalli/tepochcalli.toml".to_string(),
+                        "opencode.json".to_string(),
+                    ]
+                } else {
+                    Vec::new()
+                };
+                let installed = super::installed::installed_version(vault);
+                let absolute = std::path::absolute(vault)
+                    .unwrap_or_else(|_| vault.to_path_buf())
+                    .to_string_lossy()
+                    .into_owned();
+                let text = crate::ports::rollback_screen(
+                    super::installed::wizard_version(),
+                    installed.as_deref(),
+                    &super::installed::embedder_header(vault),
+                    &absolute,
+                    &restored,
+                )
+                .render();
+                crate::ports::clear_screen();
+                ui.screen_panel(&text);
+            }
             Err(err)
         }
     }

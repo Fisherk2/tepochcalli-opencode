@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::domain::{CancelToken, MenuAction, MenuSpec, WizardError};
+use crate::domain::{
+    installed_state, CancelToken, InstalledState, MenuAction, MenuSpec, WizardError,
+};
 
 /// Everything the H5 menu renders, resolved by the caller: the pure spec, the
 /// header facts and the target vault path (painted once, in the bottom strip).
@@ -26,6 +28,297 @@ pub struct MenuView<'a> {
     pub vault: &'a str,
 }
 
+/// Separador bajo la cabecera (solo vistas sin marco: el menú).
+pub const SEPARATOR: &str = "────────────────────────────────────";
+/// Ayuda de las pantallas con selector.
+pub const KEYS_MENU: &str = "↑/↓/Tab = move · Enter = select · Esc = exit";
+/// Ayuda de las vistas de operación: no hay filas que elegir.
+pub const KEYS_OPERATION: &str = "↑/↓/Tab = move · Esc = exit";
+/// Pie: enlace del repositorio (R-017).
+pub const REPO_FOOTER: &str = "⭐ https://github.com/Fisherk2/tepochcalli-opencode";
+/// Pie: correo de contacto (R-017).
+pub const CONTACT_FOOTER: &str = "✉️ dev@fisherk2.com";
+
+/// Marco decorativo del pegado del dueño. El menú principal no lo lleva.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decoration {
+    /// Menú principal: solo el separador ASCII.
+    None,
+    /// `⎡ … ⎦ ◢◤…` de V-05…V-16 y V-18.
+    Angles,
+    /// `🮙🮘 … 📋 Resumen 📋 …` de V-17.
+    Summary,
+}
+
+impl Decoration {
+    /// Línea decorativa con el título de la pantalla, si la lleva.
+    #[must_use]
+    pub fn line(self, title: &str) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Angles => Some(format!("◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ {title} ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤")),
+            Self::Summary => Some(format!(
+                "🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙 📋 {title} 📋 \
+                 🮙🮘🮙🮘🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙"
+            )),
+        }
+    }
+}
+
+/// Cabecera común: versión del wizard, versión instalada (solo de
+/// `.tepochcalli/pyproject.toml`, resuelta por el llamador) y embedder.
+#[must_use]
+pub fn header_line(wizard: &str, installed: Option<&str>, embedder: &str) -> String {
+    let installed = match installed {
+        Some(version) => format!("Installed version {version}"),
+        None => "not installed".to_string(),
+    };
+    format!("Tepochcalli {wizard} · {installed} · embedder: {embedder}")
+}
+
+/// Aviso de estado del menú, con el icono y la copia de la instantánea.
+#[must_use]
+pub fn menu_status(view: &MenuView<'_>) -> String {
+    match installed_state(view.installed, view.wizard) {
+        InstalledState::NotInstalled => {
+            let notice = view.spec.notice.unwrap_or("directory ready to install");
+            let mut chars = notice.chars();
+            match chars.next() {
+                Some(first) => format!("✅ {}{}", first.to_uppercase(), chars.as_str()),
+                None => "✅".to_string(),
+            }
+        }
+        InstalledState::UpToDate => format!(
+            "✔️ The directory already has the latest installed version {}",
+            view.installed.unwrap_or_default()
+        ),
+        InstalledState::Outdated => {
+            format!("🔃 Directory ready to update to {}", view.wizard)
+        }
+        InstalledState::Ahead => "❌ You have a newer version than this installer \
+             provides; make sure to run uvx --refresh tepochcalli or \
+             uvx tepochcalli@latest"
+            .to_string(),
+    }
+}
+
+/// Hardware del host (`💻 Hardware available:` de V-07/V-10/V-14): cifras
+/// medidas por `HostProbe`, nunca estimaciones como promesas (D8.1).
+#[must_use]
+pub fn hardware_lines(facts: &crate::ports::HostFacts) -> Vec<String> {
+    vec![
+        format!(
+            "- RAM: {}",
+            facts.ram_total_gb.map_or_else(
+                || "unknown".to_string(),
+                |gb| format!("{gb:.1} GiB (measured)")
+            )
+        ),
+        format!(
+            "- VRAM: {}",
+            facts.gpu.as_ref().map_or_else(
+                || "no GPU detected".to_string(),
+                |gpu| format!("{} (measured)", gpu.name)
+            )
+        ),
+        format!("- CPU: {} (host architecture)", std::env::consts::ARCH),
+    ]
+}
+
+/// Las mismas líneas de [`hardware_lines`], una por renglón.
+#[must_use]
+pub fn hardware_block(facts: &crate::ports::HostFacts) -> String {
+    let mut block = String::new();
+    for line in hardware_lines(facts) {
+        block.push_str(&line);
+        block.push('\n');
+    }
+    block
+}
+
+/// V-01…V-04: el menú con el bloque común completo y las razones de filas
+/// bloqueadas en el cuerpo; el `Select` de `dialoguer` pinta las filas activas.
+#[must_use]
+pub fn menu_screen(view: &MenuView<'_>, body: String) -> Screen {
+    Screen {
+        title: "Main menu".to_string(),
+        wizard: view.wizard.to_string(),
+        installed: view.installed.map(str::to_string),
+        embedder: view.embedder.to_string(),
+        vault: view.vault.to_string(),
+        keys: Some(KEYS_MENU),
+        intro: None,
+        notice: Some(menu_status(view)),
+        decoration: Decoration::None,
+        footer: true,
+        body,
+    }
+}
+
+/// Una pantalla V-* ya resuelta (sin I/O): el llamador trae los hechos y el
+/// cuerpo; el render compone en el orden de la guía — cabecera · marco (si
+/// lo hay; sin marco va el separador) · teclas · `📂 vault [-> intro]` ·
+/// aviso · cuerpo · pie si aplica. Vive en el puerto (dato puro) para que
+/// `application` la construya sin importar `adapters/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    /// Título que va en el marco decorativo (`❔ Confirmation ❔`, etc.).
+    pub title: String,
+    /// Versión del wizard.
+    pub wizard: String,
+    /// Versión instalada, leída solo de `.tepochcalli/pyproject.toml`.
+    pub installed: Option<String>,
+    /// Estado del embedder, ya redactado por el llamador.
+    pub embedder: String,
+    /// Ruta (absoluta) del vault, ya resuelta por el llamador.
+    pub vault: String,
+    /// Ayuda de teclas de esta pantalla; `None` = sin línea de teclas (V-18).
+    pub keys: Option<&'static str>,
+    /// Intro tras `📂 {vault} -> ` cuando la plantilla la trae en esa línea.
+    pub intro: Option<String>,
+    /// Aviso de estado (backup, rollback…).
+    pub notice: Option<String>,
+    /// Marco decorativo.
+    pub decoration: Decoration,
+    /// Pie de contacto: presente en menú y pantallas de selección/resumen;
+    /// ausente en operaciones y V-18, como la guía.
+    pub footer: bool,
+    /// Contenido propio de la pantalla.
+    pub body: String,
+}
+
+impl Screen {
+    /// Texto completo de la pantalla, listo para `Ui::screen_panel`.
+    #[must_use]
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&header_line(
+            &self.wizard,
+            self.installed.as_deref(),
+            &self.embedder,
+        ));
+        out.push_str("\n\n");
+        match self.decoration.line(&self.title) {
+            Some(frame) => {
+                out.push_str(&frame);
+                out.push_str("\n\n");
+            }
+            None => {
+                out.push_str(SEPARATOR);
+                out.push_str("\n\n");
+            }
+        }
+        if let Some(keys) = self.keys {
+            out.push_str(keys);
+            out.push_str("\n\n");
+        }
+        out.push_str("📂 ");
+        out.push_str(&self.vault);
+        if let Some(intro) = &self.intro {
+            out.push_str(" -> ");
+            out.push_str(intro);
+        }
+        out.push('\n');
+        if let Some(notice) = &self.notice {
+            out.push_str(notice);
+            out.push('\n');
+        }
+        out.push('\n');
+        out.push_str(self.body.trim_end());
+        if self.footer {
+            out.push_str("\n\n");
+            out.push_str(REPO_FOOTER);
+            out.push('\n');
+            out.push_str(CONTACT_FOOTER);
+        }
+        out
+    }
+}
+
+/// Aviso de cancelación de las vistas de operación (V-06/V-09/V-13/V-15/V-16)
+/// con la versión instalada real (o la del wizard si aún no hay instalación).
+#[must_use]
+pub fn esc_rollback_warning(version: &str) -> String {
+    format!(
+        "⚠️ If you cancel with ESC, the installer enters rollback mode \
+         and discards all changes made; version {version} and your documents \
+         will be restored to their original state."
+    )
+}
+
+/// Pantalla de operación (V-06/V-09/V-13/V-15/V-16): bloque común sin pie,
+/// marco con el emoji de la operación, teclas de operación, intro por
+/// operación, scopes como cuerpo inicial, aviso ESC y zona de logs.
+/// La barra (`run_stages`) va debajo; el banner de verbo lo añade el spec.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn operation_screen(
+    wizard: &str,
+    installed: Option<&str>,
+    embedder: &str,
+    vault: &str,
+    title: &str,
+    intro: &str,
+    scopes: &[&str],
+    warning: &str,
+) -> Screen {
+    let mut body = String::new();
+    for scope in scopes {
+        body.push_str(&format!("  - {scope}\n"));
+    }
+    body.push_str(&format!("\n{warning}\n[Logs del instalador]"));
+    Screen {
+        title: title.to_string(),
+        wizard: wizard.to_string(),
+        installed: installed.map(str::to_string),
+        embedder: embedder.to_string(),
+        vault: vault.to_string(),
+        keys: Some(KEYS_OPERATION),
+        intro: Some(intro.to_string()),
+        notice: None,
+        decoration: Decoration::Angles,
+        footer: false,
+        body,
+    }
+}
+
+/// Pantalla V-18 (rollback): sin teclas ni pie (como la guía), intro de
+/// restauración, lista medida y aviso de corrupción en el cuerpo.
+#[must_use]
+pub fn rollback_screen(
+    wizard: &str,
+    installed: Option<&str>,
+    embedder: &str,
+    vault: &str,
+    restored: &[String],
+) -> Screen {
+    let mut body = String::new();
+    if restored.is_empty() {
+        body.push_str("  - (nothing to restore)\n");
+    } else {
+        for path in restored {
+            body.push_str(&format!("  - {path}\n"));
+        }
+    }
+    body.push_str("\n⚠️ In case of corruption, restore the vault from your backup.");
+    Screen {
+        title: "⚠️ Rollback ⚠️".to_string(),
+        wizard: wizard.to_string(),
+        installed: installed.map(str::to_string),
+        embedder: embedder.to_string(),
+        vault: vault.to_string(),
+        keys: None,
+        intro: Some(
+            "The following files/directories will be restored to their original version:"
+                .to_string(),
+        ),
+        notice: None,
+        decoration: Decoration::Angles,
+        footer: false,
+        body,
+    }
+}
+
 /// Etapas declaradas por el llamador para una operación con progreso real.
 /// `eta` solo se rellena con una estimación declarada: `None` ⇒ `ETA —`.
 /// `stage` es la etiqueta del trail del log (S7): `I`/`U`/`C`/`D`/`R` según
@@ -41,29 +334,14 @@ pub struct ProgressSpec {
     /// Etiqueta de etapa para el trail (`I` install, `U` update, `C` change,
     /// `D` delete, `R` remove); `None` ⇒ el trail marca `—`.
     pub stage: Option<&'static str>,
-    /// Cabecera persistente de la vista de operación (vault + ficheros a
-    /// tocar + aviso de rollback), impresa UNA vez sobre la barra al entrar
-    /// en `run_stages` y nunca borrada después. `None` ⇒ solo el marco.
+    /// Cabecera persistente de la vista de operación: el texto completo de
+    /// una [`Screen`] de operación (`operation_screen(...).render()`),
+    /// impreso UNA vez sobre la barra al entrar en `run_stages` y repintado
+    /// tras las gates V-19/V-20. `None` ⇒ sin cabecera de pantalla.
     pub header: Option<String>,
-}
-
-/// Aviso de cancelación de las vistas de operación (V‑06/V‑09/V‑13/V‑15/V‑16):
-/// una sola redacción para la cabecera de la barra y la pantalla previa.
-pub const ESC_ROLLBACK_WARNING: &str =
-    "⚠️ If you cancel with ESC, the installer enters rollback mode \
-     and discards all changes made.";
-
-/// Cabecera persistente de una vista de operación: vault destino, lista de
-/// ficheros/directorios a tocar, aviso y marcador de la zona de logs. Pura
-/// (sin I/O) para que cada operación la componga igual sobre su barra.
-#[must_use]
-pub fn progress_header(vault: &str, scopes: &[&str], warning: &str) -> String {
-    let mut out = format!("📂 {vault} -> The following files/directories will be touched:\n");
-    for scope in scopes {
-        out.push_str(&format!("  - {scope}\n"));
-    }
-    out.push_str(&format!("\n{warning}\n[Logs del instalador]"));
-    out
+    /// Verbo de la operación para la línea banner sobre la barra
+    /// (`Updating`, `Downloading`, …); vacío ⇒ sin banner.
+    pub banner: &'static str,
 }
 
 /// Predicado puro del clear (F5): una transición V-* borra la pantalla
@@ -422,6 +700,13 @@ pub trait Ui {
     fn input_secret(&self, prompt: &str) -> Result<String, WizardError>;
     /// Informational/error block (failure UX panel in T15).
     fn panel(&self, title: &str, body: &str);
+    /// Una [`Screen`] ya renderizada (bloque común incluido): se pinta
+    /// tal cual, **sin** la envoltura `== {title} ==` de `panel`.
+    /// Default: delega en `panel` con título vacío (los adapters lo
+    /// reconocen y no anteponen marco alguno).
+    fn screen_panel(&self, text: &str) {
+        self.panel("", text);
+    }
     /// H5 menu over the caller-resolved [`MenuView`]. Returns the chosen
     /// action; a button disabled in the spec is never returned (typed abort
     /// instead).

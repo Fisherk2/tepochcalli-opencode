@@ -635,6 +635,7 @@ mod tests {
             eta: Option::<Duration>::None,
             stage: Some("I"),
             header: None,
+            banner: "",
         };
         let cancel = crate::domain::CancelToken::new();
         crate::adapters::ui_progress::run_stages(&spec, &cancel, &mut |progress: &Progress| {

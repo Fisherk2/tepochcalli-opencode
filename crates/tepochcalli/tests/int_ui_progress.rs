@@ -17,6 +17,7 @@ fn stage_spec(steps: usize, eta: Option<Duration>) -> ProgressSpec {
         eta,
         stage: Some("C"),
         header: None,
+        banner: "",
     }
 }
 
@@ -124,22 +125,40 @@ fn progress_con_eta_la_linea_muestra_la_estimacion_y_el_cronometro() {
 
 #[test]
 fn progress_la_cabecera_persistente_viaja_en_el_spec_y_llega_al_encabezado() {
+    // Corrector 2026-12-10: la cabecera es una Screen de operación
+    // completa (marco + intro + scopes + aviso + logs) más el banner.
     let mut spec = stage_spec(2, None);
-    spec.header = Some(tepochcalli::ports::progress_header(
-        "/vault",
-        &[".tepochcalli/"],
-        tepochcalli::ports::ESC_ROLLBACK_WARNING,
-    ));
+    let warning = tepochcalli::ports::esc_rollback_warning("0.1.0");
+    spec.header = Some(
+        tepochcalli::ports::operation_screen(
+            "0.1.0",
+            None,
+            "not configured",
+            "/vault",
+            "🟣 Change Embedder 🟣",
+            "The following files/directories will be replaced and updated:",
+            &[".tepochcalli/"],
+            &warning,
+        )
+        .render(),
+    );
+    spec.banner = "Downloading";
 
     let header = stage_header(&spec);
 
+    assert!(header.contains("⎡ 🟣 Change Embedder 🟣 ⎦"), "{header}");
     assert!(header.contains("📂 /vault ->"), "{header}");
     assert!(header.contains("  - .tepochcalli/"), "{header}");
-    assert!(
-        header.contains(tepochcalli::ports::ESC_ROLLBACK_WARNING),
-        "{header}"
-    );
+    assert!(header.contains(&warning), "{header}");
     assert!(header.contains("[Logs del instalador]"), "{header}");
+    assert!(
+        header.contains("▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Downloading ▉"),
+        "banner de verbo tras la cabecera: {header}"
+    );
+    assert!(
+        !header.contains("== 🟣"),
+        "sin envoltura de panel: {header}"
+    );
     assert!(!header.contains('\u{1b}'), "sin ANSI en pipe: {header:?}");
 }
 

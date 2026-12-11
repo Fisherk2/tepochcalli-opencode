@@ -18,6 +18,7 @@ fn stage_spec(steps: usize, eta: Option<Duration>) -> ProgressSpec {
         eta,
         stage: Some("C"),
         header: None,
+        banner: "",
     }
 }
 

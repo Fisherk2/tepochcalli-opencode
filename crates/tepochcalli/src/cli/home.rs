@@ -182,7 +182,7 @@ pub(crate) fn run_home_cmd(
                             None
                         };
                         let screen = v05_screen(action, &view, download_line.as_deref());
-                        ui.panel(&screen.title, &screen.render());
+                        ui.screen_panel(&screen.render());
                         match tty
                             .confirm_action(&format!("Do you want to {}?", action.verb_phrase()))
                         {
@@ -252,7 +252,7 @@ pub(crate) fn run_home_cmd(
                         // `rollback_screen` recalcula en install_lifecycle).
                         let fresh = home_view(path);
                         let screen = summary_screen(action, &fresh, succeeded);
-                        ui.panel(&screen.title, &screen.render());
+                        ui.screen_panel(&screen.render());
                         match ui.select("What do you want to do?", &["Exit", "Go to menu"], 0) {
                             Ok(1) => {
                                 prompt_guard = Some(SigintGuard::new(&prompt));

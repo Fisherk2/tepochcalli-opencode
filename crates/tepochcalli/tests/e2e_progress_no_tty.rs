@@ -17,6 +17,7 @@ fn progress_sin_terminal_la_barra_imprime_texto_plano_y_cero_ansi() {
             eta: None,
             stage: None,
             header: None,
+            banner: "",
         };
         let cancel = tepochcalli::domain::CancelToken::new();
         let mut ran = false;

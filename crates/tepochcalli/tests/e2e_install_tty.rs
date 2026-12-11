@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use tepochcalli::WizardError;
 
-/// Texto que el panel de `dialoguer` escribe en stderr antes del `Select`.
-const MENU_MARKER: &str = "== Tepochcalli ==";
+/// Texto de la cabecera del menú (corrector 2026-12-10: sin envoltura
+/// `== Tepochcalli ==`, el menú es una Screen más).
+const MENU_MARKER: &str = "· embedder:";
 /// Texto del prompt V-05 y del panel de remove y de la despedida V-17.
 const CONFIRM_MARKER: &str = "Do you want to ";
 /// V-14 (ficheros + hardware) y V-17 (`Exit`/`Go to menu`).

@@ -91,15 +91,31 @@ fn all_v_screens_carry_the_common_block() {
         let rendered = screen.render();
         for expected in [
             "Tepochcalli 0.1.0-beta.7 · ",
-            SEPARATOR,
             keys,
             "📂 /tmp/tepochcalli-vault",
-            REPO_FOOTER,
-            CONTACT_FOOTER,
         ] {
             assert!(
                 rendered.contains(expected),
                 "falta `{expected}` en la pantalla {}: \n{rendered}",
+                screen.title
+            );
+        }
+        // Corrector 2026-12-10: con marco no hay separador; el pie falta
+        // solo en la pantalla de operación (progress_screen).
+        assert!(
+            !rendered.contains(SEPARATOR),
+            "vista con marco, sin separador: {}",
+            screen.title
+        );
+        if screen.title == "🟢 Update 🟢" {
+            assert!(
+                !rendered.contains(REPO_FOOTER),
+                "operaciones sin pie: {rendered}"
+            );
+        } else {
+            assert!(
+                rendered.contains(REPO_FOOTER) && rendered.contains(CONTACT_FOOTER),
+                "pie presente en {}: \n{rendered}",
                 screen.title
             );
         }
@@ -233,21 +249,22 @@ fn v18_named_restored_files_and_keeps_the_common_block() {
     .render();
     for expected in [
         "Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6",
-        SEPARATOR,
-        KEYS_OPERATION,
-        "📂 /tmp/tepochcalli-vault",
+        "📂 /tmp/tepochcalli-vault -> The following files/directories will be restored to their original version:",
         "⎡ ⚠️ Rollback ⚠️ ⎦",
         "- .tepochcalli/venv",
         "- opencode.json",
         "⚠️ In case of corruption, restore the vault from your backup",
-        REPO_FOOTER,
-        CONTACT_FOOTER,
     ] {
         assert!(
             rendered.contains(expected),
             "falta `{expected}`:\n{rendered}"
         );
     }
+    // Corrector 2026-12-10: V-18 sin línea de teclas y sin pie (guía).
+    assert!(
+        !rendered.contains(KEYS_OPERATION) && !rendered.contains(REPO_FOOTER),
+        "V-18 sin teclas ni pie:\n{rendered}"
+    );
 }
 
 /// F9: V-19 y V-20 son pantallas completas con bloque común (versión,
@@ -259,7 +276,6 @@ fn v19_y_v20_llevan_el_bloque_comun_completo() {
     let v19 = v19_screen(&v, Some(&packages), "cpu").render();
     for expected in [
         "Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6",
-        SEPARATOR,
         KEYS_MENU,
         "📂 /tmp/tepochcalli-vault",
         "⎡ 📦 Dependencias 📦 ⎦",
@@ -275,7 +291,6 @@ fn v19_y_v20_llevan_el_bloque_comun_completo() {
     let v20 = v20_screen(&v, "BAAI/bge-m3", 30).render();
     for expected in [
         "Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6",
-        SEPARATOR,
         KEYS_MENU,
         "📂 /tmp/tepochcalli-vault",
         "⎡ 🧪 Test Model Embedder 🧪 ⎦",

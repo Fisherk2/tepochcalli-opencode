@@ -17,8 +17,10 @@ pub use payload::{MergeReport, PayloadSource};
 pub use proc::{CommandOutput, CommandRunner};
 pub use ui::{
     advance_active_stage, clear_screen, current_live_output, emit_log, emit_milestone,
-    emit_progress, full_line, has_active_progress, is_progress_line, milestone_line,
-    normalize_line, progress_header, run_stage, screen_line, set_active_progress,
-    set_active_stage_label, set_live_output, LiveOutput, MenuView, Progress, ProgressSpec, Ui,
-    ESC_ROLLBACK_WARNING, MAX_LOG_COLS, NO_DEFAULT,
+    emit_progress, esc_rollback_warning, full_line, hardware_block, hardware_lines,
+    has_active_progress, header_line, is_progress_line, menu_screen, menu_status, milestone_line,
+    normalize_line, operation_screen, rollback_screen, run_stage, screen_line, set_active_progress,
+    set_active_stage_label, set_live_output, Decoration, LiveOutput, MenuView, Progress,
+    ProgressSpec, Screen, Ui, CONTACT_FOOTER, KEYS_MENU, KEYS_OPERATION, MAX_LOG_COLS, NO_DEFAULT,
+    REPO_FOOTER, SEPARATOR,
 };

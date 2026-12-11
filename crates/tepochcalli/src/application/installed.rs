@@ -70,6 +70,29 @@ pub fn embedder_header(vault: &Path) -> String {
     format!("{model} ({device})")
 }
 
+/// Cabecera de operación completa (Screen del puerto renderizada) para
+/// `ProgressSpec.header`: versiones reales del vault + aviso ESC con la
+/// versión instalada (o la del wizard si aún no hay instalación).
+pub(crate) fn operation_header(vault: &Path, title: &str, intro: &str, scopes: &[&str]) -> String {
+    let installed = installed_version(vault);
+    let wizard = wizard_version();
+    let absolute = std::path::absolute(vault)
+        .unwrap_or_else(|_| vault.to_path_buf())
+        .to_string_lossy()
+        .into_owned();
+    crate::ports::operation_screen(
+        wizard,
+        installed.as_deref(),
+        &embedder_header(vault),
+        &absolute,
+        title,
+        intro,
+        scopes,
+        &crate::ports::esc_rollback_warning(installed.as_deref().unwrap_or(wizard)),
+    )
+    .render()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
