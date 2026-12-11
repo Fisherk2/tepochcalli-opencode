@@ -174,14 +174,30 @@ def _cuda_arch_supported(major: int, minor: int, arch_list: object) -> bool:
     )
 
 
+def _hip_arch_supported(gcn_arch: str, arch_list: object) -> bool:
+    """¿La rueda HIP compila la gfx del device? (pertenencia normalizada).
+
+    Ambas caras se normalizan por `split(":")[0]` en minúsculas: el device
+    reporta formas como `gfx1100:sramecc+` y el arch list entradas `gfx1100`
+    (o a la inversa). Pura, sin torch.
+    """
+    gfx = gcn_arch.split(":")[0].lower()
+    if not gfx or not isinstance(arch_list, (list, tuple)):
+        return False
+    return any(isinstance(arch, str) and arch.split(":")[0].lower() == gfx for arch in arch_list)
+
+
 def _precheck_cuda_device(device: str | None) -> None:
-    """Gate tipado ADR-027: device CUDA sin kernels en la rueda ⇒ error claro.
+    """Gate tipado ADR-027/028: device sin kernels en la rueda ⇒ error claro.
 
     Solo con `torch.cuda.is_available()` (en builds CPU `get_arch_list()` es
     `[]` y `get_device_capability()` lanza: la guarda es obligatoria). Todo
     atributo de torch se toca vía `getattr` con default: un fake o un build
     sin CUDA salta la comprobación en vez de romper el gate con un
-    `AttributeError` disfrazado de fallo de carga.
+    `AttributeError` disfrazado de fallo de carga. Con build HIP
+    (`torch.version.hip` truthy, ADR-028) la regla es otra rama: la gfx del
+    device (`gcnArchName`) debe pertenecer al `get_arch_list()` HIP — la
+    regla sm_ de CUDA daría falso bloqueo sobre ROCm.
     """
     if device is None or not device.startswith("cuda"):
         return
@@ -191,7 +207,7 @@ def _precheck_cuda_device(device: str | None) -> None:
     is_available = getattr(cuda, "is_available", None)
     capability = getattr(cuda, "get_device_capability", None)
     arch_list = getattr(cuda, "get_arch_list", None)
-    if not callable(is_available) or not callable(capability) or not callable(arch_list):
+    if not callable(is_available) or not callable(arch_list):
         return
     if not is_available():
         return
@@ -208,6 +224,34 @@ def _precheck_cuda_device(device: str | None) -> None:
                 index = int(current())
             except Exception:  # noqa: BLE001 — sin device legible se salta el precheck
                 return
+    if getattr(getattr(torch, "version", None), "hip", None):
+        properties = getattr(cuda, "get_device_properties", None)
+        if not callable(properties):
+            return
+        try:
+            gcn = getattr(properties(index), "gcnArchName", None)
+        except Exception:  # noqa: BLE001 — sin properties legibles se salta el precheck
+            return
+        if not isinstance(gcn, str) or not gcn:
+            return
+        archs = arch_list()
+        if _hip_arch_supported(gcn, archs):
+            return
+        parts = (
+            [a.split(":")[0] for a in archs if isinstance(a, str)]
+            if isinstance(archs, (list, tuple))
+            else []
+        )
+        known = ", ".join(parts[:8])
+        if len(parts) > 8:
+            known += f" (+{len(parts) - 8} more)"
+        gfx = gcn.split(":")[0].lower()
+        raise DeviceUnsupportedError(
+            f"GPU architecture {gfx} is not supported by this torch build "
+            f"(archs: {known or 'none'}); rerun with device=cpu"
+        )
+    if not callable(capability):
+        return
     major, minor = capability(index)
     archs = arch_list()
     if _cuda_arch_supported(int(major), int(minor), archs):

@@ -180,8 +180,10 @@ def _fake_torch_cuda(
     capability: tuple[int, int] = (6, 1),
     archs: list[str] | None = None,
     seen: list[int] | None = None,
+    hip: str | None = None,
+    gcn_arch: str | None = None,
 ) -> None:
-    """Fake de `torch` (solo `torch.cuda`) para el precheck ADR-027."""
+    """Fake de `torch` (solo `torch.cuda`) para el precheck ADR-027/028."""
 
     def _capability(index: int) -> tuple[int, int]:
         if seen is not None:
@@ -192,9 +194,11 @@ def _fake_torch_cuda(
         is_available=lambda: available,
         get_device_capability=_capability,
         get_arch_list=lambda: list(archs or []),
+        get_device_properties=lambda _index: types.SimpleNamespace(gcnArchName=gcn_arch),
         current_device=lambda: 0,
     )
-    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    fake_torch = types.SimpleNamespace(cuda=cuda, version=types.SimpleNamespace(hip=hip))
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
 
 
 def _embedder_builder(calls: list[str | None]) -> object:
@@ -321,6 +325,84 @@ def test_embed_check_cuda_unavailable_skips_precheck(
 
     assert payload["ok"] is True
     assert calls == ["cuda"]
+
+
+def test_hip_arch_supported_membership_by_normalized_gfx() -> None:
+    """ADR-028: la regla HIP es pertenencia gfx normalizada por `:` en minúsculas."""
+    supported = cli._hip_arch_supported
+    assert supported("gfx1100", ["gfx1100", "gfx942"]) is True
+    assert supported("gfx1100:sramecc+", ["gfx1100"]) is True  # device con sufijo
+    assert supported("gfx1100", ["gfx1100:sramecc+"]) is True  # arch list con sufijo
+    assert supported("GFX1100", ["gfx1100"]) is True  # mayúsculas
+    assert supported("gfx1012", ["gfx1100", "gfx942"]) is False
+    assert supported("gfx1100", []) is False  # sin kernels HIP
+    assert supported("", ["gfx1100"]) is False
+
+
+def test_embed_check_hip_supported_gfx_proceeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HIP gfx1100 ∈ archs: se construye (la regla sm_ no debe bloquear ROCm)."""
+    calls: list[str | None] = []
+    _fake_torch_cuda(
+        monkeypatch,
+        hip="7.14.0",
+        gcn_arch="gfx1100:sramecc+",
+        archs=["gfx1100", "gfx942"],
+    )
+    monkeypatch.setattr(cli, "build_embedder_for_model", _embedder_builder(calls))
+    monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
+
+    payload = cli.cmd_embed_check("org/model", None, device="cuda")
+
+    assert payload["ok"] is True
+    assert calls == ["cuda"]
+
+
+def test_embed_check_hip_unsupported_gfx_is_device_unsupported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HIP gfx1012 ∉ archs ⇒ E_DEVICE_UNSUPPORTED y builder intacto (ADR-028)."""
+    calls: list[str | None] = []
+    _fake_torch_cuda(
+        monkeypatch,
+        hip="7.14.0",
+        gcn_arch="gfx1012",
+        archs=[
+            "gfx1100",
+            "gfx942",
+            "gfx90a",
+            "gfx908",
+            "gfx1030",
+            "gfx1031",
+            "gfx1032",
+            "gfx1033",
+            "gfx1034",
+        ],
+    )
+    monkeypatch.setattr(cli, "build_embedder_for_model", _embedder_builder(calls))
+
+    payload = cli.cmd_embed_check("org/model", None, device="cuda")
+
+    assert payload["ok"] is False
+    assert payload["error_code"] == "E_DEVICE_UNSUPPORTED"
+    assert calls == [], "el builder no debió construirse"
+    detail = str(payload["detail"])
+    assert "gfx1012" in detail and "device=cpu" in detail
+    assert len(detail) <= 300
+
+
+def test_embed_check_hip_cpu_device_skips_precheck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HIP + device=cpu: precheck saltado aunque la gfx no esté en la rueda."""
+    calls: list[str | None] = []
+    _fake_torch_cuda(monkeypatch, hip="7.14.0", gcn_arch="gfx1012", archs=[])
+    monkeypatch.setattr(cli, "build_embedder_for_model", _embedder_builder(calls))
+    monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
+
+    payload = cli.cmd_embed_check("org/model", None, device="cpu")
+
+    assert payload["ok"] is True
+    assert calls == ["cpu"]
 
 
 def test_revision_no_sha_no_llega_a_red(monkeypatch: pytest.MonkeyPatch) -> None:

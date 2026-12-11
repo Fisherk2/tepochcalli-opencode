@@ -297,7 +297,10 @@ fase sustituye. Depende de **ADR-015** (*Accepted* 2026-11-19) y de la enmienda 
   exclusiones + sets exactos) y falla con `E_DEVICE_UNSUPPORTED` antes de construir el modelo
   cuando la rueda no tiene kernels para la GPU pedida. En Install, cualquier fallo del gate con
   `device` CUDA ofrece reintentar en CPU (nunca silencioso); en Change (C2) no hay reintento:
-  el fallo aborta sin aplicar. Detalle en la fila I5 de spec-installer-wizard.
+  el fallo aborta sin aplicar. Detalle en la fila I5 de spec-installer-wizard. Con build HIP
+  (ROCm, [ADR-028](../docs/adr/adr-028-rocm-amd.md) §4) el precheck compara por pertenencia la
+  gfx del device (`gcnArchName`, normalizada por `:`) contra `get_arch_list()` y falla igual
+  con `E_DEVICE_UNSUPPORTED`.
 * **Enmienda 2026-12-11 ([ADR-028](../docs/adr/adr-028-rocm-amd.md), Accepted) — ROCm por vendor:**
   la sonda prueba ambas herramientas GPU (NVIDIA y AMD) y las filas V-08/V-10 se ofrecen
   **por vendor detectado** con badge (`CUDA [NVIDIA]`/`ROCm [AMD]`, `cuda:N [NVIDIA]`/
