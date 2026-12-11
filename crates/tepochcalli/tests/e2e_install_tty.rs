@@ -19,7 +19,9 @@ const CONFIRM_MARKER: &str = "Do you want to ";
 /// V-14 (ficheros + hardware) y V-17 (`Exit`/`Go to menu`).
 const MODE_MARKER: &str = "How do you want to run the embedder model?";
 const SUMMARY_MARKER: &str = "What do you want to do?";
-const COMPLETE_MARKER: &str = "Remove complete";
+/// F8: sin panel «Remove complete» interno, el cierre visible del
+/// subcomando es su línea stdout (después llega V-17).
+const COMPLETE_MARKER: &str = "remove: removed .opencode/";
 const FAREWELL_MARKER: &str = "Thank you for using Tepochcalli";
 /// V-11: caja de texto del id de HuggingFace.
 const EMBEDDER_ID_MARKER: &str = "Enter the HuggingFace embedder model ID";

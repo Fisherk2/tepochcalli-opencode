@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use common::hf::{hf_meta, http_serving};
-use common::{cmd_ok, host_16gb, FakeHost, FakeHttp, ProgressTapUi, RecordingProc, TapUi};
+use common::{cmd_ok, host_16gb, FakeHost, FakeHttp, LogSink, ProgressTapUi, RecordingProc, TapUi};
 use tepochcalli::application::embedder_menu::{preselect_choice, preselect_model};
 use tepochcalli::application::{
     format_gb, list_snapshots, run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome,
@@ -72,14 +72,6 @@ fn confirmed() -> ChangeOptions {
     ChangeOptions { confirm: true }
 }
 
-fn bodies(ui: &TapUi) -> String {
-    ui.panels()
-        .into_iter()
-        .map(|(_, body)| body)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// C1 lista nombre, directorio y peso en GB con badge `update` (solo
 /// metadata, sin spawns); el panel marca el activo.
 #[test]
@@ -117,7 +109,9 @@ fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
     let host = host_16gb();
     let deps = deps(&ui, &host, &proc, &http);
 
+    let sink = LogSink::install();
     let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
+    LogSink::uninstall();
 
     let report = match outcome {
         ChangeOutcome::Changed(report) => report,
@@ -150,15 +144,15 @@ fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
         body.contains("device = \"cpu\""),
         "C3 conserva el device, got:\n{body}"
     );
+    // F7: aviso y scan viven en el log, no en paneles.
+    let log = sink.text();
     assert!(
-        bodies(&ui).contains("index_refresh"),
-        "C3 avisa índice obsoleto hasta `index_refresh`, got:\n{}",
-        bodies(&ui)
+        log.contains("index_refresh"),
+        "el aviso por log: índice obsoleto hasta `index_refresh`, got:\n{log}"
     );
     assert!(
-        bodies(&ui).contains("[update]") && bodies(&ui).contains("(active)"),
-        "C1 lista con badge y marca del activo, got:\n{}",
-        bodies(&ui)
+        log.contains("[update]") && log.contains("(active)"),
+        "C1 lista por log con badge y marca del activo, got:\n{log}"
     );
     let calls = proc.calls();
     assert_eq!(calls.len(), 1, "una sola descarga, got: {calls:?}");
@@ -244,8 +238,10 @@ fn change_without_confirm_mutates_nothing() {
     let host = host_16gb();
     let deps = deps(&ui, &host, &proc, &http);
 
+    let sink = LogSink::install();
     let err = run_embedder_change(&deps, vault.path(), &ChangeOptions { confirm: false })
         .expect_err("sin --confirm no hay cambio");
+    LogSink::uninstall();
     assert_eq!(err, WizardError::UserAborted);
     assert_eq!(
         std::fs::read(vault.path().join(".tepochcalli/tepochcalli.toml")).expect("toml"),
@@ -264,10 +260,16 @@ fn change_without_confirm_mutates_nothing() {
         "ningún snapshot nuevo"
     );
     assert!(proc.calls().is_empty(), "sin --confirm no hay descarga");
+    // F7: el aviso va por log (antes panel «Change warning»).
+    let log = sink.text();
     assert!(
-        bodies(&ui).contains("--confirm"),
-        "el panel nombra el flag, got:\n{}",
-        bodies(&ui)
+        log.contains("--confirm"),
+        "el log nombra el flag, got:\n{log}"
+    );
+    let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
+    assert!(
+        !titles.iter().any(|title| title == "Change warning"),
+        "sin panel titulado in-bar (F7): {titles:?}"
     );
 }
 
@@ -325,7 +327,9 @@ fn delete_removes_the_active_snapshot_and_clears_the_toml() {
     let host = host_16gb();
     let deps = deps(&ui, &host, &proc, &http);
 
+    let sink = LogSink::install();
     let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("borrado");
+    LogSink::uninstall();
 
     let report = match outcome {
         ChangeOutcome::Deleted(report) => report,
@@ -360,15 +364,15 @@ fn delete_removes_the_active_snapshot_and_clears_the_toml() {
         vec![format!("{}@{NEW_SHA}", NEW_MODEL.replace('/', "__"))],
         "V-17 coincide con D1 menos lo borrado"
     );
-    let d1 = ui
-        .panels()
-        .into_iter()
-        .find(|(title, _)| title == Stage::D1.ui_label())
-        .map(|(_, body)| body)
-        .expect("D1 panel");
+    // F7: el scan D1 va por log (antes panel titulado con el literal).
+    let log = sink.text();
     assert!(
-        d1.contains(OLD_MODEL) && d1.contains(&NEW_MODEL.replace('/', "__")),
-        "D1 listó ambos snapshots, got:\n{d1}"
+        log.contains(OLD_MODEL) && log.contains(&NEW_MODEL.replace('/', "__")),
+        "D1 listó ambos snapshots por log, got:\n{log}"
+    );
+    assert!(
+        log.contains(&format!("{OLD_MODEL}@{OLD_SHA}")) && log.contains(".tepochcalli/models"),
+        "el scan nombra el snapshot eliminado y su ubicación, got:\n{log}"
     );
     let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
         .expect("config tras D3");
@@ -380,23 +384,16 @@ fn delete_removes_the_active_snapshot_and_clears_the_toml() {
         !body.contains(OLD_MODEL),
         "sin rastro del modelo, got:\n{body}"
     );
-    let text = bodies(&ui);
+    // F7/F8: ni el scan titulado ni el panel de cierre internos existen;
+    // el cierre visible es el reporte + la línea stdout/V-17 del caller.
     let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
     assert!(
-        titles.contains(&"Scanning installed models…".to_string()),
-        "D1 lista con el literal de la etapa, got: {titles:?}"
+        !titles.contains(&"Scanning installed models…".to_string()),
+        "D1 ya no es panel titulado, got: {titles:?}"
     );
     assert!(
-        titles.contains(&"Delete complete".to_string()),
-        "V-17 de borrado, got titles: {titles:?}"
-    );
-    assert!(
-        text.contains(&format!("{OLD_MODEL}@{OLD_SHA}")) && text.contains(".tepochcalli/models"),
-        "V-17 nombra lo eliminado y su ubicación, got:\n{text}"
-    );
-    assert!(
-        text.contains("config embedder"),
-        "V-17 sugiere volver a Change Embedder, got:\n{text}"
+        !titles.contains(&"Delete complete".to_string()),
+        "sin panel de cierre interno (F8), got titles: {titles:?}"
     );
 }
 
@@ -530,7 +527,8 @@ fn c1_with_missing_models_dir_lists_empty() {
     assert!(entries.is_empty(), "sin dir no hay snapshots");
 }
 
-/// C1→C2→C3: tres hitos (etapa `C`), los tres avanzan, y los paneles ordenan C1 → aviso → C3.
+/// C1→C2→C3: tres hitos (etapa `C`), los tres avanzan, y el log ordena
+/// scan C1 → aviso (previo a C2); sin cierre interno (F7/F8).
 #[test]
 fn change_declares_three_milestones_and_orders_c1_before_c3() {
     let vault = old_vault();
@@ -541,7 +539,9 @@ fn change_declares_three_milestones_and_orders_c1_before_c3() {
     let host = host_16gb();
     let deps = deps(&ui, &host, &proc, &http);
 
+    let sink = LogSink::install();
     let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
+    LogSink::uninstall();
     assert!(
         matches!(outcome, ChangeOutcome::Changed(_)),
         "un modelo nuevo es cambio"
@@ -557,22 +557,23 @@ fn change_declares_three_milestones_and_orders_c1_before_c3() {
     }
     assert_eq!(ui.done()[0], 3, "los tres hitos avanzan");
 
-    // Orden observable en los paneles: C1 abre → aviso (previo a C2) → C3 cierra.
-    let seen = ui.panels();
-    let titles: Vec<&str> = seen.iter().map(|(title, _)| title.as_str()).collect();
-    let c1 = titles
-        .iter()
-        .position(|title| *title == Stage::C1.ui_label())
-        .expect("el panel de C1 abre");
-    let aviso = titles
-        .iter()
-        .position(|title| *title == "Change warning")
-        .expect("el aviso previo a C2");
-    let c3 = titles
-        .iter()
-        .position(|title| *title == "Change complete")
-        .expect("el cierre de C3 cierra");
-    assert!(c1 < aviso && aviso < c3, "C1 → aviso → C3: {titles:?}");
+    // Orden observable en el log: el scan C1 abre → aviso (previo a C2).
+    // Sin paneles titulados ni cierre interno (F7/F8).
+    let log = sink.text();
+    let c1 = log
+        .find(&format!("{OLD_MODEL}@{OLD_SHA}"))
+        .expect("el scan C1 abre el log");
+    let aviso = log
+        .find(&format!("Changing to {NEW_MODEL}"))
+        .expect("el aviso previo a C2 va por log");
+    assert!(c1 < aviso, "C1 → aviso en el log:\n{log}");
+    let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
+    for banned in [Stage::C1.ui_label(), "Change warning", "Change complete"] {
+        assert!(
+            !titles.iter().any(|title| title == banned),
+            "sin panel titulado {banned:?} (F7/F8): {titles:?}"
+        );
+    }
 }
 
 /// Shortcut declarado en S5 (BACKLOG 2026-12-08): Change NO corre el gate

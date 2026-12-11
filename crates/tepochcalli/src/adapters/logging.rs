@@ -28,9 +28,10 @@
 //! Umbral 501-700 justificado (CODE_STYLE): un solo tema — timer UTC, formato
 //! del trail, redacción de las dos capas y el wiring del subscriber.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::io::{self};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use tracing::{Event, Subscriber};
 use tracing_subscriber::filter::EnvFilter;
@@ -90,21 +91,28 @@ pub fn format_utc_hms_millis(unix_secs: u64, subsec_millis: u32) -> String {
     format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}")
 }
 
-thread_local! {
-    /// Etapa en curso (`I`/`U`/`C`/`D`/`R`): la fija `run_stages` desde el
-    /// `ProgressSpec` y la lee el formateador del trail. Sin etapa, `—`.
-    static TRAIL_STAGE: RefCell<Option<String>> = const { RefCell::new(None) };
-}
+/// Etapa en curso (`I`/`U`/`C`/`D`/`R`): la fija `run_stages` desde el
+/// `ProgressSpec` y la lee el formateador del trail. Sin etapa, `—`.
+/// Es estado compartido de proceso, no por hebra: los readers del hijo
+/// emiten el trail desde sus propios hilos y con `thread_local` salían
+/// como `[INFO —]` aunque la operación tuviera etapa fijada (beta.12).
+static TRAIL_STAGE: Mutex<Option<String>> = Mutex::new(None);
 
-/// Fija la etapa del trail en esta hebra.
+/// Fija la etapa del trail para todo el proceso.
 pub fn set_stage(stage: Option<&str>) {
-    TRAIL_STAGE.with(|cell| *cell.borrow_mut() = stage.map(str::to_string));
+    if let Ok(mut cell) = TRAIL_STAGE.lock() {
+        *cell = stage.map(str::to_string);
+    }
 }
 
 /// Etiqueta de etapa actual para el trail (`—` sin etapa).
 #[must_use]
 pub fn stage_tag() -> String {
-    TRAIL_STAGE.with(|cell| cell.borrow().clone().unwrap_or_else(|| "—".to_string()))
+    TRAIL_STAGE
+        .lock()
+        .ok()
+        .and_then(|cell| cell.clone())
+        .unwrap_or_else(|| "—".to_string())
 }
 
 /// Guarda que restaura la etapa anterior al salir (etapas no anidadas hoy,
@@ -114,14 +122,14 @@ pub struct StageGuard(Option<String>);
 /// Fija la etapa y devuelve el guard que restaura la anterior.
 #[must_use]
 pub fn stage_guard(stage: Option<&str>) -> StageGuard {
-    let previous = TRAIL_STAGE.with(|cell| cell.borrow().clone());
+    let previous = TRAIL_STAGE.lock().ok().and_then(|cell| cell.clone());
     set_stage(stage);
     StageGuard(previous)
 }
 
 impl Drop for StageGuard {
     fn drop(&mut self) {
-        TRAIL_STAGE.with(|cell| *cell.borrow_mut() = self.0.clone());
+        set_stage(self.0.as_deref());
     }
 }
 
@@ -401,6 +409,10 @@ mod tests {
     use super::*;
     use crate::domain::failure::{scrub_line, REDACTED};
 
+    /// La etapa del trail es estado de proceso (F4): los tests que la fijan
+    /// se serializan entre sí para no pisarse en paralelo.
+    static STAGE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     /// El gate exige cero ocurrencias en el archivo: el escritor tapa TODO
     /// `hf_`/`sk-`, incluidos diagnósticos cortos (`hf_xet`) y palabras con
     /// el infijo (`disk-space`, `flask-3.1`) que el redactor de paneles deja
@@ -556,7 +568,8 @@ mod tests {
 
     /// Sin etapa fijada el trail etiqueta `—`; el guard restaura.
     #[test]
-    fn la_etapa_del_trail_es_por_hebra_y_se_restaura() {
+    fn la_etapa_del_trail_es_compartida_y_se_restaura() {
+        let _lock = STAGE_TEST_LOCK.lock().expect("serializar etapa");
         assert_eq!(stage_tag(), "—");
         set_stage(Some("U"));
         assert_eq!(stage_tag(), "U");
@@ -567,6 +580,18 @@ mod tests {
         assert_eq!(stage_tag(), "U", "el guard restaura la anterior");
         set_stage(None);
         assert_eq!(stage_tag(), "—");
+    }
+
+    /// F4 (beta.13): los readers del hijo emiten el trail desde sus hilos;
+    /// con la etapa compartida leen la misma etiqueta que fijó `run_stages`
+    /// en el hilo principal (antes: `[INFO —]` siempre).
+    #[test]
+    fn la_etapa_fijada_en_main_se_lee_desde_otro_hilo() {
+        let _lock = STAGE_TEST_LOCK.lock().expect("serializar etapa");
+        set_stage(Some("C"));
+        let seen = std::thread::spawn(stage_tag).join().expect("hilo lector");
+        set_stage(None);
+        assert_eq!(seen, "C", "el hilo lector ve la etapa de la operación");
     }
 
     /// El `MakeWriter` redactor tapa en el `Write` (vía archivo).
@@ -589,6 +614,7 @@ mod tests {
     /// la restaura al salir.
     #[test]
     fn run_stages_etiqueta_el_trail_con_la_etapa_del_spec() {
+        let _lock = STAGE_TEST_LOCK.lock().expect("serializar etapa");
         use crate::ports::{Progress, ProgressSpec};
         use std::time::Duration;
 

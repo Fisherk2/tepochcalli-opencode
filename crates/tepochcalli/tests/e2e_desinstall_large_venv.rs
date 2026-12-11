@@ -15,8 +15,8 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use common::helpers::{bin, stderr_text};
-use common::TapUi;
 use common::UiEvent;
+use common::{LogSink, TapUi};
 use tepochcalli::application::maintenance::run_uninstall;
 
 /// Vault con tres scopes, un venv sintético de cientos de entradas y un
@@ -241,31 +241,30 @@ fn panel_text(ui: &TapUi) -> String {
 fn r1_lista_modelos_con_badge_delete_en_menos_de_3s() {
     let fixture = fixture();
     let ui = TapUi::new(vec![], vec![]);
+    let sink = LogSink::install();
     let started = Instant::now();
     run_uninstall(&ui, fixture.vault.path()).expect("uninstall triunfa");
+    LogSink::uninstall();
     assert!(
         started.elapsed() < Duration::from_secs(3),
         "R1–R4 sobre el fixture pequeño: {:?}",
         started.elapsed()
     );
-    let titles = panel_titles(&ui);
-    let r1 = titles
-        .iter()
-        .position(|title| title == "Scanning installed models…")
-        .expect("R1 se paneliza con el literal de la etapa");
-    let done = titles
-        .iter()
-        .position(|title| title == "Remove complete")
-        .expect("V-17 cierra la corrida");
-    assert!(r1 < done, "R1 lista antes de borrar: {titles:?}");
-    let text = panel_text(&ui);
+    // F7/F8: el scan R1 va por log y no hay panel de cierre interno.
+    let text = sink.text();
     assert!(
         text.contains("[delete]"),
-        "R1 lleva badge `delete`, got:\n{text}"
+        "R1 lleva badge `delete` en el log, got:\n{text}"
     );
     assert!(
         text.contains("paraphrase-multilingual-MiniLM-L12-v2@"),
         "R1 nombra el snapshot, got:\n{text}"
+    );
+    let titles = panel_titles(&ui);
+    assert!(
+        !titles.contains(&"Scanning installed models…".to_string())
+            && !titles.contains(&"Remove complete".to_string()),
+        "sin paneles titulados de scan/cierre (F7/F8): {titles:?}"
     );
 }
 
@@ -285,32 +284,25 @@ fn remove_interrumpido_en_r3_se_completa_con_finish_removal() {
     std::fs::rename(vault.join(".tepochcalli/models"), staging.join("models")).expect("mueve R3");
 
     let ui = TapUi::new(vec![], vec![]);
+    let sink = LogSink::install();
     let report = run_uninstall(&ui, vault).expect("finish removal completa R3–R4");
+    LogSink::uninstall();
     assert!(report.removed, "había borrado pendiente que terminar");
     assert_aftermath(&fixture);
 
+    // F7/F8: la reanudación se anuncia por log; sin paneles titulados.
+    let log = sink.text();
+    assert!(
+        log.contains("Completing the pending deletion"),
+        "la corrida reanudada avisa por log que termina, no que empieza: {log}"
+    );
     let titles = panel_titles(&ui);
     assert!(
-        titles.contains(&"Finish removal".to_string()),
-        "la corrida reanudada avisa que termina, no que empieza: {titles:?}"
+        !titles.contains(&"Finish removal".to_string())
+            && !titles.contains(&"Remove complete".to_string()),
+        "sin paneles titulados de reanudación/cierre (F7/F8): {titles:?}"
     );
-    assert!(
-        titles.contains(&"Remove complete".to_string()),
-        "V-17 cierra también la reanudación: {titles:?}"
-    );
-    let text = panel_text(&ui);
-    for witness in [
-        ".opencode",
-        "models",
-        ".tepochcalli",
-        "00-resources/",
-        "AGENTS.md",
-    ] {
-        assert!(
-            text.contains(witness),
-            "V-17 lista lo borrado y lo conservado ({witness}), got:\n{text}"
-        );
-    }
+    let text = format!("{}\n{log}", panel_text(&ui));
     assert!(
         !text.to_lowercase().contains("restor"),
         "V-18 no promete restore en ninguna forma (no existe backup), got:\n{text}"

@@ -321,12 +321,13 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
         std::fs::read(vault.path().join(".tepochcalli/tepochcalli.toml")).expect("live toml"),
     );
     no_staging_or_bak(vault.path());
-    // V-17 pasa por el panel: la ruta del backup sale en el cierre.
+    // F8: sin panel «Update complete» interno; el backup queda en disco
+    // (arriba) y su ruta la anuncia la línea stdout del subcomando.
     assert!(
-        ui.captured().iter().any(
-            |event| event.contains("Update complete") && event.contains(".tepochcalli-backup-")
-        ),
-        "V-17 nombra el backup: {:?}",
+        !ui.captured()
+            .iter()
+            .any(|event| event.contains("Update complete")),
+        "sin panel de cierre interno (F8): {:?}",
         ui.captured()
     );
 }

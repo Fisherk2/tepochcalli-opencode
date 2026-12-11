@@ -210,10 +210,12 @@ fn update_publishes_the_three_managed_paths_and_backs_up_configs() {
         stdout.contains("update:") && stdout.contains(".tepochcalli-backup-"),
         "el resumen nombra el backup:\n{stdout}"
     );
+    // F8: sin panel «Update complete» interno en stderr; el backup se
+    // anuncia en la línea stdout de arriba y existe en disco (paso 5).
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("Update complete") && stderr.contains(".tepochcalli-backup-"),
-        "V-17 avisa con la ruta del backup:\n{stderr}"
+        !stderr.contains("Update complete"),
+        "sin panel de cierre interno (F8):\n{stderr}"
     );
     #[cfg(unix)]
     {

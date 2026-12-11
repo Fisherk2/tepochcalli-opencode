@@ -24,7 +24,10 @@ use super::installer::{
     runtime_dir, uv_binary_name, venv_python, Phase4Report, Phase5Report, IMPORT_CHECK, UV_BIN_DIR,
     UV_LINK_MODE, UV_MANAGED_PYTHON, UV_PROJECT_ENVIRONMENT, UV_STAGE_DIR, VENV_DIR_NAME,
 };
-use crate::ports::{CommandOutput, CommandRunner, HttpClient, Ui};
+use super::HomeView;
+use crate::ports::{
+    clear_screen, current_live_output, CommandOutput, CommandRunner, HttpClient, Ui,
+};
 
 /// I4 (ex-I4): managed Python + empty venv — `uv python install` + `uv venv
 /// --clear`. Failure compensates `venv/` only; `bin/` (uv) stays.
@@ -199,43 +202,57 @@ fn locked_packages(vault: &Path, device: Option<&str>) -> Option<Vec<(String, St
     (!packages.is_empty()).then_some(packages)
 }
 
+/// Secuencia obligatoria de una gate dentro de la barra (F9): suspender
+/// sostenido (target oculto + watcher en pausa) → clear → panel Screen →
+/// select → al salir, clear de nuevo y repintado de la cabecera de la
+/// operación → reanudar. Durante la gate no se dibuja barra ni logs; al
+/// volver, la pantalla es cabecera + barra, sin restos de la gate. Sin
+/// salida viva (sin barra) todo se degrada a panel+select directos.
+fn gate_select(
+    ui: &dyn Ui,
+    title: &str,
+    text: &str,
+    prompt: &str,
+    options: &[&str],
+    default: usize,
+) -> Result<usize, WizardError> {
+    let live = current_live_output();
+    if let Some(live) = &live {
+        live.set_suspended(true);
+    }
+    clear_screen();
+    ui.panel(title, text);
+    let picked = ui.select(prompt, options, default);
+    if let Some(live) = live {
+        clear_screen();
+        live.repaint_header();
+        live.set_suspended(false);
+    }
+    picked
+}
+
 /// V‑19 (I4 y U4): la puerta de dependencias es un solo texto y un solo
 /// contrato. `Ok(true)` = aceptada; `Ok(false)` = rechazada (el caller decide
-/// su diagnóstico); `Err` = el prompt falló (Esc/IO). Un panel, una pregunta:
-/// I4 y U4 ya no pueden divergir. Con lista: TODAS las dependencias del lock
-/// (filtradas por variante) ANTES del consentimiento; sin lock legible, el
-/// texto genérico de siempre.
+/// su diagnóstico); `Err` = el prompt falló (Esc/IO). Una pantalla Screen
+/// con bloque común, una pregunta: I4 y U4 ya no pueden divergir. Con lista:
+/// TODAS las dependencias del lock (filtradas por variante) ANTES del
+/// consentimiento; sin lock legible, el texto genérico de siempre.
 pub fn confirm_dependencies(
     ui: &dyn Ui,
+    view: &HomeView,
     packages: Option<&[(String, String)]>,
     extra: &str,
 ) -> Result<bool, WizardError> {
-    let sync = format!("`uv sync --frozen --no-dev --extra {extra}`");
-    let body = match packages {
-        Some(packages) => {
-            let mut body = format!("Dependencias que serán descargadas: ({})\n", packages.len());
-            for (name, version) in packages {
-                body.push_str(&format!(" - {name} {version}\n"));
-            }
-            body.push_str(&format!(
-                "\nLocked project dependencies will be installed with {sync} \
-                 into `.tepochcalli/venv/`.\n\
-                 Nothing is installed on your host."
-            ));
-            body
-        }
-        None => format!(
-            "Locked project dependencies will be installed with {sync} \
-             into `.tepochcalli/venv/`.\n\
-             Nothing is installed on your host."
-        ),
-    };
-    ui.panel("Dependencies", &body);
-    Ok(ui.select(
+    let screen = crate::adapters::ui_wizard::v19_screen(view, packages, extra);
+    let picked = gate_select(
+        ui,
+        &screen.title,
+        &screen.render(),
         "Do you accept installing these dependencies?",
         &["Yes", "No"],
         0,
-    )? == 0)
+    )?;
+    Ok(picked == 0)
 }
 
 /// V‑19 completa (I4 + U4): pregunta compartida, aceptación implícita sin TTY
@@ -251,6 +268,7 @@ pub fn v19_gate(
     stage: &str,
     vault: &Path,
     device: Option<&str>,
+    view: &HomeView,
 ) -> Result<(), WizardError> {
     let extra = sync_extra(device);
     let packages = locked_packages(vault, device);
@@ -271,7 +289,7 @@ pub fn v19_gate(
         ));
         return Ok(());
     }
-    if confirm_dependencies(ui, packages.as_deref(), extra)? {
+    if confirm_dependencies(ui, view, packages.as_deref(), extra)? {
         super::failure::log_milestone(&format!("{stage} V-19 accepted"));
         Ok(())
     } else {
@@ -295,7 +313,7 @@ pub fn v20_gate(
     ui: &dyn Ui,
     non_interactive: bool,
     stage: &str,
-    vault: &Path,
+    view: &HomeView,
     model: &str,
 ) -> Result<bool, WizardError> {
     if non_interactive {
@@ -303,17 +321,11 @@ pub fn v20_gate(
         return Ok(false);
     }
     let minutes = super::flow_cli::gate_timeout().as_secs().div_ceil(60);
-    ui.panel(
-        "🧪 Test Model Embedder 🧪",
-        &format!(
-            "📂 {} -> El modelo {model} sera revisado para ver si es funcional en el RAG, \
-             ¿deseas ejecutar dichas pruebas?:\n\n\
-             ⚠️ La duracion de las pruebas pueden alcanzar una duracion de hasta {minutes} \
-             minutos dependiendo del modelo instalado.",
-            vault.display()
-        ),
-    );
-    let run = ui.select(
+    let screen = crate::adapters::ui_wizard::v20_screen(view, model, minutes);
+    let run = gate_select(
+        ui,
+        &screen.title,
+        &screen.render(),
         "¿deseas ejecutar dichas pruebas?",
         &["Saltar", "Probar Modelo Embebido"],
         0,
@@ -600,16 +612,35 @@ mod tests {
         confirm_dependencies, filter_lock_packages, parse_lock_packages, sync_args, sync_env,
         sync_extra, v20_gate,
     };
-    use crate::domain::{MenuAction, WizardError};
-    use crate::ports::{MenuView, Ui};
+    use crate::application::{EmbedderPresence, HomeView};
+    use crate::domain::{menu_spec, InstalledState, MenuAction, WizardError};
+    use crate::ports::{LiveOutput, MenuView, Ui};
     use std::cell::RefCell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    /// Vista mínima para las pantallas-gate (bloque común real).
+    fn gate_view() -> HomeView {
+        HomeView {
+            spec: menu_spec(InstalledState::NotInstalled),
+            wizard: "0.1.0-beta.12".to_string(),
+            installed: None,
+            embedder: EmbedderPresence::None,
+            embedder_detail: "not configured".to_string(),
+            vault: "/vault".to_string(),
+        }
+    }
 
     /// Ui que captura la puerta V-19 y contesta con `answer` (0 = Yes).
+    /// Con `probe` registra el estado de suspensión de la salida viva en
+    /// el momento de cada `panel`/`select` (F9).
     struct Capture {
         panel: RefCell<Option<(String, String)>>,
         select: RefCell<Option<(String, Vec<String>, usize)>>,
         answer: usize,
         fail: bool,
+        probe: Option<Arc<AtomicBool>>,
+        suspended_at: RefCell<Vec<bool>>,
     }
 
     impl Default for Capture {
@@ -619,7 +650,47 @@ mod tests {
                 select: RefCell::new(None),
                 answer: 0,
                 fail: false,
+                probe: None,
+                suspended_at: RefCell::new(Vec::new()),
             }
+        }
+    }
+
+    impl Capture {
+        fn note_probe(&self) {
+            if let Some(probe) = &self.probe {
+                self.suspended_at
+                    .borrow_mut()
+                    .push(probe.load(Ordering::SeqCst));
+            }
+        }
+    }
+
+    /// Salida viva de prueba para las gates: solo registra suspensión y
+    /// repintados de cabecera.
+    #[derive(Default)]
+    struct SuspendSink {
+        suspended: Arc<AtomicBool>,
+        events: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl LiveOutput for SuspendSink {
+        fn log(&self, _line: &str) {}
+        fn progress(&self, _line: &str) {}
+        fn stage(&self, _label: Option<&str>) {}
+        fn milestone(&self, _label: &str, _elapsed: std::time::Duration) {}
+        fn set_suspended(&self, suspended: bool) {
+            self.suspended.store(suspended, Ordering::SeqCst);
+            self.events
+                .lock()
+                .expect("eventos")
+                .push(format!("suspend:{suspended}"));
+        }
+        fn repaint_header(&self) {
+            self.events
+                .lock()
+                .expect("eventos")
+                .push("repaint".to_string());
         }
     }
 
@@ -630,6 +701,7 @@ mod tests {
             options: &[&str],
             default_index: usize,
         ) -> Result<usize, WizardError> {
+            self.note_probe();
             *self.select.borrow_mut() = Some((
                 prompt.to_string(),
                 options.iter().map(|o| (*o).to_string()).collect(),
@@ -650,6 +722,7 @@ mod tests {
         }
 
         fn panel(&self, title: &str, body: &str) {
+            self.note_probe();
             *self.panel.borrow_mut() = Some((title.to_string(), body.to_string()));
         }
 
@@ -690,9 +763,12 @@ mod tests {
     #[test]
     fn v19_panel_and_prompt_are_one_shared_text() {
         let accept = Capture::default();
-        assert_eq!(confirm_dependencies(&accept, None, "cpu"), Ok(true));
+        assert_eq!(
+            confirm_dependencies(&accept, &gate_view(), None, "cpu"),
+            Ok(true)
+        );
         let (title, body) = accept.panel.borrow().clone().expect("panel V-19");
-        assert_eq!(title, "Dependencies");
+        assert_eq!(title, "📦 Dependencias 📦");
         assert!(
             body.contains("`uv sync --frozen --no-dev --extra cpu`"),
             "got:\n{body}"
@@ -712,7 +788,7 @@ mod tests {
             ..Capture::default()
         };
         assert_eq!(
-            confirm_dependencies(&reject, None, "cpu"),
+            confirm_dependencies(&reject, &gate_view(), None, "cpu"),
             Ok(false),
             "«No» = rechazo"
         );
@@ -771,7 +847,7 @@ mod tests {
         ];
         let accept = Capture::default();
         assert_eq!(
-            confirm_dependencies(&accept, Some(&packages), "cpu"),
+            confirm_dependencies(&accept, &gate_view(), Some(&packages), "cpu"),
             Ok(true)
         );
         let (_, body) = accept.panel.borrow().clone().expect("panel V-19");
@@ -791,11 +867,11 @@ mod tests {
     /// TTY se omite SIN preguntar (ninguna respuesta scripteada consumida).
     #[test]
     fn v20_por_defecto_salta_y_sin_tty_omite_sin_preguntar() {
-        let vault = std::path::Path::new("/vault");
+        let view = gate_view();
 
         let skip = Capture::default();
         assert_eq!(
-            v20_gate(&skip, false, "I5", vault, "BAAI/bge-m3"),
+            v20_gate(&skip, false, "I5", &view, "BAAI/bge-m3"),
             Ok(false),
             "fila 0 = Saltar"
         );
@@ -818,23 +894,73 @@ mod tests {
             answer: 1,
             ..Capture::default()
         };
-        assert_eq!(v20_gate(&run, false, "I5", vault, "m"), Ok(true));
+        assert_eq!(v20_gate(&run, false, "I5", &view, "m"), Ok(true));
 
         let esc = Capture {
             fail: true,
             ..Capture::default()
         };
         assert_eq!(
-            v20_gate(&esc, false, "I5", vault, "m"),
+            v20_gate(&esc, false, "I5", &view, "m"),
             Err(WizardError::UserAborted),
             "Esc propaga el aborto (rollback del lifecycle, nunca skip)"
         );
 
         let headless = Capture::default();
-        assert_eq!(v20_gate(&headless, true, "I5", vault, "m"), Ok(false));
+        assert_eq!(v20_gate(&headless, true, "I5", &view, "m"), Ok(false));
         assert!(
             headless.select.borrow().is_none(),
             "sin TTY no se pregunta jamás"
+        );
+    }
+
+    /// F9: con salida viva instalada, la gate sostiene la suspensión
+    /// durante panel y select, repinta la cabecera al salir y reanuda —
+    /// también cuando el select falla (Esc).
+    #[test]
+    fn las_gates_suspenden_durante_panel_y_select_y_repintan_al_salir() {
+        let sink = Arc::new(SuspendSink::default());
+        crate::ports::set_live_output(Some(Arc::clone(&sink) as Arc<dyn LiveOutput>));
+        let ui = Capture {
+            probe: Some(Arc::clone(&sink.suspended)),
+            ..Capture::default()
+        };
+        let view = gate_view();
+        let outcome = v20_gate(&ui, false, "I5", &view, "m");
+        crate::ports::set_live_output(None);
+
+        assert_eq!(outcome, Ok(false), "fila 0 = Saltar");
+        assert!(
+            ui.suspended_at.borrow().iter().all(|s| *s),
+            "panel y select ocurren con la barra suspendida: {:?}",
+            ui.suspended_at.borrow()
+        );
+        assert!(
+            !sink.suspended.load(Ordering::SeqCst),
+            "al salir se reanuda"
+        );
+        let events = sink.events.lock().expect("eventos").clone();
+        assert_eq!(
+            events,
+            vec!["suspend:true", "repaint", "suspend:false"],
+            "secuencia F9: suspender → repintar cabecera → reanudar"
+        );
+
+        // Esc en el select: la suspensión se libera igual (nunca queda
+        // la barra pausada tras abortar la gate).
+        let sink = Arc::new(SuspendSink::default());
+        crate::ports::set_live_output(Some(Arc::clone(&sink) as Arc<dyn LiveOutput>));
+        let esc = Capture {
+            fail: true,
+            probe: Some(Arc::clone(&sink.suspended)),
+            ..Capture::default()
+        };
+        let outcome = v20_gate(&esc, false, "I5", &view, "m");
+        crate::ports::set_live_output(None);
+        assert_eq!(outcome, Err(WizardError::UserAborted));
+        assert!(
+            !sink.suspended.load(Ordering::SeqCst),
+            "tras Esc la barra no queda suspendida"
         );
     }
 }

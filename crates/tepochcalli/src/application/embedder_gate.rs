@@ -155,9 +155,9 @@ pub(super) fn run_gate_cancellable(
     }
 }
 
-/// Gate + verificación + panel «Embedding OK»: la misma lectura (dims y RSS
-/// medidos) para I2 (preset e id libre) e I5. La verificación va antes del
-/// panel: un `ok` sin snapshot no se anuncia.
+/// Gate + verificación + anuncio «Embedding OK» como líneas de log (F7):
+/// la misma lectura (dims y RSS medidos) para I2 (preset e id libre) e I5.
+/// La verificación va antes del anuncio: un `ok` sin snapshot no se anuncia.
 pub(super) fn gate_and_report(
     ui: &dyn Ui,
     proc: &dyn CommandRunner,
@@ -170,18 +170,20 @@ pub(super) fn gate_and_report(
     if request.verify {
         verify_materialized(vault, request.model_id, request.revision)?;
     }
-    ui.panel(
-        "Embedding OK",
-        &format!(
-            "model {} · dims {} · RSS peak {}MB ({})\n\
-             Changing the embedder later requires re-indexing your materials: run \
-             index_refresh from the harness (or tepochcalli reindex).",
-            gate.model,
-            gate.dims,
-            measured_mb(gate.rss_peak_bytes),
-            Provenance::Measured.label()
-        ),
+    // F7: anuncio informativo por el seam de log, sin pantalla titulada
+    // dentro de la barra de la operación.
+    let announcement = format!(
+        "Embedding OK: model {} · dims {} · RSS peak {}MB ({})\n\
+         Changing the embedder later requires re-indexing your materials: run \
+         index_refresh from the harness (or tepochcalli reindex).",
+        gate.model,
+        gate.dims,
+        measured_mb(gate.rss_peak_bytes),
+        Provenance::Measured.label()
     );
+    for line in announcement.lines() {
+        crate::ports::emit_log(line);
+    }
     Ok(gate)
 }
 

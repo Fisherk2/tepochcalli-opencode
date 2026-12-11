@@ -5,9 +5,9 @@
 use tepochcalli::adapters::SysHostProbe;
 use tepochcalli::application::failure::log_milestone;
 use tepochcalli::application::{
-    apply_trust_consent, compensate_phase7, mark_phase_done, read_completed_report, run_deps_sync,
-    run_install_gate, run_phase4, run_phase7, run_venv_setup, uv_binary_name, v19_gate,
-    verify_installation, Phase6Deps, Phase6Report,
+    apply_trust_consent, compensate_phase7, home_view, mark_phase_done, read_completed_report,
+    run_deps_sync, run_install_gate, run_phase4, run_phase7, run_venv_setup, uv_binary_name,
+    v19_gate, verify_installation, Phase6Deps, Phase6Report,
 };
 use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
 use tepochcalli::ports::{emit_log, Ui};
@@ -31,6 +31,7 @@ pub(crate) fn run_i4(
     // La lista de V‑19 sale del `uv.lock` ya publicado por I1, filtrada por
     // el device que I3 dejó persistido (el mismo extra del sync de I5).
     let device = read_completed_report(path.as_path()).and_then(|report| report.device);
+    let view = home_view(path.as_path());
     if let Err(err) = v19_gate(
         ui,
         flags.non_interactive,
@@ -38,6 +39,7 @@ pub(crate) fn run_i4(
         "I4",
         path.as_path(),
         device.as_deref(),
+        &view,
     ) {
         return Err(stage_failed(ui, path, Stage::I4, flags, err));
     }
@@ -159,13 +161,8 @@ fn gate_and_verify(
         // el reporte `base` sin evidencia (dims `None` → phase7 `dims: null`,
         // verify corre igual). Esc ⇒ `UserAborted` tipado ⇒ rollback V‑18
         // del lifecycle, nunca skip.
-        match tepochcalli::application::v20_gate(
-            ui,
-            flags.non_interactive,
-            "I5",
-            path.as_path(),
-            &model,
-        ) {
+        let view = home_view(path.as_path());
+        match tepochcalli::application::v20_gate(ui, flags.non_interactive, "I5", &view, &model) {
             Ok(true) => match run_install_gate(
                 &gate_deps,
                 path.as_path(),

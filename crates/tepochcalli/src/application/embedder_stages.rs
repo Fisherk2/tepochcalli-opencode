@@ -26,7 +26,7 @@ use super::embedder_pick::{confirm_or_abort, menu_pick, preset_to_pick, unpack_m
 use super::embedder_snapshots::{active_model, list_snapshots, scan_panel};
 use super::model_dir;
 use super::model_download::{run_download, snapshot_dir, snapshot_is_materialized, DownloadSpec};
-use super::text::{config_value, or_fallback};
+use super::text::config_value;
 
 /// Header de la `[embedding]` que escribe C3 (trazabilidad del artefacto,
 /// misma convención que I3: cabecera del caller, cuerpo del builder).
@@ -167,10 +167,10 @@ fn change_stages(
     let entries = list_snapshots(&models_base);
     let active = active_model(vault);
     progress.set_stage(Some(&format!("C1 {}", Stage::C1.ui_label())));
-    deps.ui.panel(
-        Stage::C1.ui_label(),
-        &scan_panel(&entries, active.as_ref(), "update"),
-    );
+    // F7: el scan es log de la operación, no una pantalla titulada.
+    for line in scan_panel(&entries, active.as_ref(), "update").lines() {
+        emit_log(line);
+    }
     progress.advance();
     // Guarda P0-1 antes de cualquier sonda o escritura; el externo nunca se
     // paneliza empaquetado (la clave solo vive en la config gitignored). C2 y
@@ -181,14 +181,11 @@ fn change_stages(
         .map(|packed| packed.model)
         .unwrap_or("(no model)");
     let badge = badge_for(picked, &models_base);
-    deps.ui.panel(
-        "Change warning",
-        &format!(
-            "Changing to {name} [{badge}] leaves the index stale until `index_refresh` \
-             (the harness rebuilds it with the new embedder; this command only writes \
-             the config). Requires an explicit --confirm.",
-        ),
-    );
+    emit_log(&format!(
+        "Changing to {name} [{badge}] leaves the index stale until `index_refresh` \
+         (the harness rebuilds it with the new embedder; this command only writes \
+         the config). Requires an explicit --confirm."
+    ));
     confirm_or_abort(deps.ui, opts.confirm)?;
     // C2: pin + descarga con el CLI de HF (S2); el snapshot viejo sobrevive
     // (acumulación D-015, sin GC). El SHA del HEAD ya materializado ⇒ cero
@@ -201,11 +198,12 @@ fn change_stages(
     // (`unverified`, avisa el resumen); Probar ⇒ corre el gate y su fallo
     // aborta sin tocar C3. Esc ⇒ `UserAborted` (nada aplicado), nunca skip.
     if picked.provider == Provider::Local.as_str() {
+        let view = super::home_view(vault);
         let run_gate = super::installer_venv::v20_gate(
             deps.ui,
             deps.non_interactive,
             "C2",
-            vault,
+            &view,
             &report.model,
         )?;
         if run_gate {
@@ -238,26 +236,9 @@ fn change_stages(
     write_change_config(vault, picked, packed.as_ref())?;
     progress.advance();
     progress.set_stage(None);
-    let unverified_note = if report.unverified {
-        "\n⚠️ modelo sin verificar: V-20 gate omitted (run `tepochcalli reindex` won't verify it; change the model again to test)."
-    } else {
-        ""
-    };
-    deps.ui.panel(
-        "Change complete",
-        &format!(
-            "model {} · revision {} · {}\n\
-             The index is now stale: run `index_refresh` from the harness \
-             (or `tepochcalli reindex`) with the new embedder before asking questions.{unverified_note}",
-            report.model,
-            or_fallback(report.revision.as_deref()),
-            report
-                .dest
-                .as_ref()
-                .map(|dest| dest.display().to_string())
-                .unwrap_or_else(|| "(no local snapshot)".to_string()),
-        ),
-    );
+    // F8: sin panel «Change complete» interno — el cierre visible es la
+    // línea stdout del subcomando (con aviso de no-verificado si V-20 se
+    // saltó) y V-17 en el menú.
     Ok(report)
 }
 

@@ -209,9 +209,12 @@ pub(crate) fn announce_rollback(
         error,
     } = report;
     // V-18 entra limpia con el bloque común; la lista de restaurados es la
-    // evidencia MEDIDA del rollback, no una promesa (P0-1).
+    // evidencia MEDIDA del rollback, no una promesa (P0-1). F10: clear
+    // antes de reescribirla — la pantalla del plan ya se pintó como
+    // cabecera del rollback y no debe quedar duplicada en pantalla.
     let screen = tepochcalli::adapters::ui_wizard::rollback_screen(&home_view(vault), compensated);
     let rendered = screen.render();
+    tepochcalli::ports::clear_screen();
     let _ = writeln!(stderr, "{rendered}");
     for line in rendered.lines() {
         log_milestone(line);

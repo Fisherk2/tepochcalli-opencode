@@ -2,6 +2,7 @@
 //! prompts, `HeadlessUi` scripted, and the `ScriptedUi`/`TapUi` fakes in tests).
 
 use std::cell::RefCell;
+use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -65,6 +66,28 @@ pub fn progress_header(vault: &str, scopes: &[&str], warning: &str) -> String {
     out
 }
 
+/// `true` en TTY con color: una transición V-* borra la pantalla anterior.
+/// Exige stdout Y stderr porque los prompts de `dialoguer` escriben en stdout
+/// y el `clear` en stderr: si uno está redirigido, la sesión no es interactiva.
+fn clears_on_screen() -> bool {
+    std::io::stdout().is_terminal()
+        && std::io::stderr().is_terminal()
+        && std::env::var_os("NO_COLOR").is_none()
+}
+
+/// Borra la pantalla anterior ANTES de pintar la siguiente. Es `clear` sobre
+/// la misma terminal —no alternate-screen— y no-op en pipes/`NO_COLOR`, donde
+/// la salida sigue siendo texto plano y parseable. Vive en el puerto para
+/// que `application` pueda pedirlo sin importar `adapters/` (gates V-19/V-20).
+pub fn clear_screen() {
+    if clears_on_screen() {
+        let mut stderr = std::io::stderr().lock();
+        // CSI H (home) + 2J (pantalla) + 3J (scrollback): sin log acumulado.
+        let _ = stderr.write_all(b"\x1b[H\x1b[2J\x1b[3J");
+        let _ = stderr.flush();
+    }
+}
+
 /// Contador de hitos que lee la barra de progreso (sin pantalla ni teclas).
 /// `advance()` es el único mutador del contador; la UI solo lee (`SeqCst`) y
 /// acota al total. `live`/`stage` los escribe la salida viva del hijo
@@ -105,11 +128,15 @@ impl Progress {
         self.live.lock().ok().and_then(|live| live.clone())
     }
 
-    /// Fija o limpia el nombre del sub-hito en curso.
+    /// Fija o limpia el nombre del sub-hito en curso. Una etapa nueva manda
+    /// sobre la línea tqdm del anterior (misma semántica que
+    /// `LiveOutput::stage`): sin esto, el sufijo vivo quedaba congelado
+    /// tras cambiar de hito (beta.12: «Fetching 100%» tras C2).
     pub fn set_stage(&self, label: Option<&str>) {
         if let Ok(mut stage) = self.stage.lock() {
             *stage = label.map(ToString::to_string);
         }
+        self.set_live(None);
     }
 
     /// Sub-hito en curso, si lo hay.
@@ -120,12 +147,14 @@ impl Progress {
 
     /// Marca un hito completado; el acote al total ocurre al escribir, en el
     /// único mutador (el `min` de [`Progress::done`] sigue como defensa).
+    /// Avanzar cierra el hito: su línea tqdm deja de anexarse a la barra.
     pub fn advance(&self) {
         let _ = self
             .done
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
                 Some((v + 1).min(self.total))
             });
+        self.set_live(None);
     }
 
     /// Hitos completados, nunca más de los declarados.
@@ -155,10 +184,17 @@ pub trait LiveOutput: Send + Sync {
     /// Línea tqdm: se ANEXA al mensaje de estado como sufijo `· {live}`
     /// (nunca lo sustituye: la etapa y el contador se leen siempre).
     fn progress(&self, line: &str);
-    /// Suspende el redibujado de la barra (target oculto) mientras un prompt
-    /// interactivo ocupa la terminal; al reanudar, redibuja encima. Default:
-    /// no-op (fakes y salidas sin barra no dibujan nada que suspender).
+    /// Suspende el redibujado de la barra (target oculto y watcher en
+    /// pausa) mientras un prompt interactivo ocupa la terminal; al
+    /// reanudar, redibuja encima. Las llamadas pueden anidarse (una gate
+    /// sostiene la suspensión sobre su `select`): solo la más externa
+    /// reanuda. Default: no-op (fakes y salidas sin barra no dibujan
+    /// nada que suspender).
     fn set_suspended(&self, _suspended: bool) {}
+    /// Repinta la cabecera de la operación tras limpiar una gate (V-19/V-20):
+    /// la pantalla vuelve a ser cabecera + barra, sin restos de la gate.
+    /// Default: no-op (sin barra no hay cabecera que repintar).
+    fn repaint_header(&self) {}
     /// Pinta un bloque completo (panel) SIN limpiar la pantalla mientras la
     /// barra está activa: el texto queda en el scrollback y la barra se
     /// redibuja debajo. Default: stderr redactado, a pelo.
@@ -499,5 +535,28 @@ mod tests {
     fn sin_salida_viva_el_sub_hito_no_toca_ninguna_barra() {
         set_live_output(None);
         assert!(current_live_output().is_none());
+    }
+
+    /// F1 (beta.13): avanzar un hito o fijar una etapa nueva cierra la
+    /// línea tqdm del anterior — sin esto «Fetching 100%» sobrevivía a C2
+    /// y se anexaba congelada durante el gate (síntoma del dueño).
+    #[test]
+    fn avanzar_o_cambiar_etapa_limpia_la_linea_viva() {
+        let progress = Progress::new(3);
+        progress.set_live(Some("Fetching 20 files: 100% 20/20".to_string()));
+        progress.advance();
+        assert_eq!(progress.live(), None, "advance cierra el hito");
+
+        progress.set_live(Some("Fetching 20 files: 100% 20/20".to_string()));
+        progress.set_stage(Some("C3 Writing configuration…"));
+        assert_eq!(progress.live(), None, "set_stage manda sobre el tqdm");
+        assert_eq!(
+            progress.stage().as_deref(),
+            Some("C3 Writing configuration…")
+        );
+
+        progress.set_live(Some("Fetching 20 files: 100% 20/20".to_string()));
+        progress.set_stage(None);
+        assert_eq!(progress.live(), None, "limpiar la etapa también la limpia");
     }
 }

@@ -11,9 +11,9 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::{helpers, TapUi};
+use common::{helpers, LogSink, TapUi};
 use tepochcalli::application::maintenance::{run_uninstall, run_uninstall_with_cancel};
-use tepochcalli::domain::{CancelToken, MenuAction, Stage, WizardError};
+use tepochcalli::domain::{CancelToken, MenuAction, WizardError};
 use tepochcalli::ports::{MenuView, Ui};
 
 fn tmp() -> tempfile::TempDir {
@@ -48,8 +48,9 @@ fn staging_of(vault: &Path) -> PathBuf {
 /// target pone de solo lectura para fallar el borrado de R3.
 const SNAPSHOT: &str = "slug@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-/// (a) positivo: staging con harness + vault SIN harness ⇒ la heurística lo
-/// titula «Finish removal» y lo termina ANTES de mover nada nuevo.
+/// (a) positivo: staging con harness + vault SIN harness ⇒ la heurística
+/// lo detecta como remove pendiente, lo anuncia por log (F7, sin panel
+/// titulado) y lo termina ANTES de mover nada nuevo.
 #[test]
 fn staging_con_harness_y_vault_sin_harness_se_como_finish_removal() {
     let vault = tmp();
@@ -62,18 +63,21 @@ fn staging_con_harness_y_vault_sin_harness_se_como_finish_removal() {
     std::fs::write(staging.join(".opencode/agents.md"), "staged\n").expect("harness staged");
 
     let ui = TapUi::new(vec![], vec![]);
+    let sink = LogSink::install();
     let report = run_uninstall(&ui, vault.path()).expect("la corrida termina el remove");
+    LogSink::uninstall();
 
     assert!(report.removed);
-    let (title, body) = ui
-        .panels()
-        .into_iter()
-        .find(|(title, _)| title == "Finish removal")
-        .expect("la heurística titula el staging pendiente");
-    assert_eq!(title, "Finish removal");
+    let log = sink.text();
     assert!(
-        body.contains(&staging.display().to_string()),
-        "el panel nombra el staging pendiente: {body}"
+        log.contains(&staging.display().to_string())
+            && log.contains("Completing the pending deletion"),
+        "el log nombra el staging pendiente que se termina: {log}"
+    );
+    let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
+    assert!(
+        !titles.iter().any(|title| title == "Finish removal"),
+        "sin pantalla titulada in-bar (F7): {titles:?}"
     );
     assert!(!staging.exists(), "el staging pendiente se termina");
     assert!(
@@ -254,19 +258,22 @@ fn fallo_al_borrado_de_r3_deja_el_staging_para_la_siguiente_corrida() {
     }
 }
 
-/// (c) cancelación a mitad del remove (panel R1, tras abrir el camino y antes
-/// del primer rename): ADR-022 §5 — el staging queda, nada se movió y la
-/// siguiente corrida lo elimina; `AGENTS.md` y `00-resources/` jamás se
-/// tocan.
+/// (c) cancelación a mitad del remove (al emitirse el escaneo R1 por log,
+/// tras abrir el camino y antes del primer rename): ADR-022 §5 — el staging
+/// queda, nada se movió y la siguiente corrida lo elimina; `AGENTS.md` y
+/// `00-resources/` jamás se tocan. El disparador es el sink de log: desde
+/// F7 el scan ya no es un panel observable por la Ui fake.
 #[test]
 fn cancelacion_deja_el_staging_y_la_siguiente_corrida_lo_elimina() {
     let vault = tmp();
     seed(vault.path());
     let cancel = CancelToken::new();
-    let ui = CancelAtScan::new(&cancel);
+    let ui = TapUi::new(vec![], vec![]);
+    let _sink = LogSink::install_cancelling("Installed model snapshots:", cancel.clone());
 
     let err = run_uninstall_with_cancel(&ui, vault.path(), &cancel)
         .expect_err("un remove cancelado aborta tipado");
+    LogSink::uninstall();
     assert_eq!(err, WizardError::UserAborted);
 
     let staging = staging_of(vault.path());
@@ -376,13 +383,20 @@ fn staging_solo_con_models_y_vault_sin_el_se_detecta_y_termina() {
     std::fs::write(staged_model.join("config.json"), "{}").expect("staged snapshot");
 
     let ui = TapUi::new(vec![], vec![]);
+    let sink = LogSink::install();
     let report = run_uninstall(&ui, vault.path()).expect("la corrida termina el remove");
+    LogSink::uninstall();
 
     assert!(report.removed);
+    let log = sink.text();
+    assert!(
+        log.contains("Completing the pending deletion"),
+        "el staging sin harness se detecta y se anuncia por log: {log}"
+    );
     let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
     assert!(
-        titles.iter().any(|title| title == "Finish removal"),
-        "el staging sin harness se detecta: {titles:?}"
+        !titles.iter().any(|title| title == "Finish removal"),
+        "sin pantalla titulada in-bar (F7): {titles:?}"
     );
     assert!(!staging.exists(), "el staging pendiente se termina");
     assert!(
@@ -398,10 +412,12 @@ fn staging_solo_con_models_y_vault_sin_el_se_detecta_y_termina() {
     );
 }
 
-/// UI que prepara el put-back fallido justo antes de abrir el staging (panel
-/// R1): borra `opencode.json` — `rename_into` da NotFound por movido y el
-/// put-back no halla la fuente — y deja el runtime de solo lectura para que
-/// falle el rename real de R3.
+/// UI que prepara el put-back fallido tras planificar los movimientos
+/// (panel «Remove (H8)», previo a la barra): borra `opencode.json` —
+/// `rename_into` da NotFound por movido y el put-back no halla la fuente —
+/// y deja el runtime de solo lectura para que falle el rename real de R3.
+/// (Antes el disparador era el panel R1; desde F7 el scan va por log y el
+/// panel previo conserva el mismo punto determinista pre-rename.)
 #[cfg(unix)]
 struct RemoveFaultUi {
     inner: TapUi,
@@ -443,7 +459,7 @@ impl Ui for RemoveFaultUi {
         use std::os::unix::fs::PermissionsExt as _;
 
         self.inner.panel(title, body);
-        if title == Stage::R1.ui_label() {
+        if title == "Remove (H8)" {
             std::fs::remove_file(&self.json).expect("borra opencode.json antes del rename");
             std::fs::set_permissions(&self.runtime, std::fs::Permissions::from_mode(0o555))
                 .expect("runtime de solo lectura");
@@ -455,49 +471,6 @@ impl Ui for RemoveFaultUi {
     }
 }
 
-/// UI que dispara el token compartido al ver el panel R1 («Scanning installed
-/// models…»): el punto determinista más tardío ANTES del primer rename — el
-/// SIGINT a mitad del remove que describe ADR-022 §5.
-struct CancelAtScan<'a> {
-    inner: TapUi,
-    cancel: &'a CancelToken,
-}
-
-impl<'a> CancelAtScan<'a> {
-    fn new(cancel: &'a CancelToken) -> Self {
-        Self {
-            inner: TapUi::new(vec![], vec![]),
-            cancel,
-        }
-    }
-}
-
-impl Ui for CancelAtScan<'_> {
-    fn select(
-        &self,
-        prompt: &str,
-        options: &[&str],
-        default_index: usize,
-    ) -> Result<usize, WizardError> {
-        self.inner.select(prompt, options, default_index)
-    }
-
-    fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
-        self.inner.input(prompt, default)
-    }
-
-    fn input_secret(&self, prompt: &str) -> Result<String, WizardError> {
-        self.inner.input_secret(prompt)
-    }
-
-    fn panel(&self, title: &str, body: &str) {
-        self.inner.panel(title, body);
-        if title == Stage::R1.ui_label() {
-            self.cancel.cancel();
-        }
-    }
-
-    fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
-        self.inner.menu(view)
-    }
-}
+// El antiguo `CancelAtScan` (disparo al ver el panel R1) se retira con
+// F7: el scan va por log y el disparador determinista equivalente es
+// `LogSink::install_cancelling` sobre la primera línea del scan.

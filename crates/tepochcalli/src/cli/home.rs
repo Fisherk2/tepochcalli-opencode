@@ -170,18 +170,19 @@ pub(crate) fn run_home_cmd(
                         }
                     }
                     VStep::Confirm => {
-                        let screen = v05_screen(action, &view);
-                        ui.panel(&screen.title, &screen.render());
                         // El peso a descargar ya se sondeó tras teclear el ID
-                        // en V-11/V-12: se repite aquí, antes de confirmar.
-                        if matches!(
+                        // en V-11/V-12: va integrado en esta misma pantalla
+                        // (sin segundo panel que limpie V-05).
+                        let download_line = if matches!(
                             mode,
                             Some((EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda, _,))
                         ) {
-                            if let Some(line) = download_preview() {
-                                ui.panel("Download", &line);
-                            }
-                        }
+                            download_preview()
+                        } else {
+                            None
+                        };
+                        let screen = v05_screen(action, &view, download_line.as_deref());
+                        ui.panel(&screen.title, &screen.render());
                         match tty
                             .confirm_action(&format!("Do you want to {}?", action.verb_phrase()))
                         {

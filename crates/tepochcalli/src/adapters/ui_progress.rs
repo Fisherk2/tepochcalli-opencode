@@ -9,7 +9,7 @@
 //! https://docs.rs/indicatif/0.18.6/src/indicatif/progress_bar.rs.html
 
 use std::io::IsTerminal;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -85,14 +85,20 @@ pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMu
     // log de la pantalla anterior (decisión del dueño 2026-12-03).
     crate::adapters::ui_screen::clear_screen();
     // Cabecera persistente incluida: se pinta UNA vez, antes de crear la
-    // barra; ningún panel posterior limpia la pantalla (suspend).
-    eprintln!("{}", stage_header(spec));
+    // barra. Las gates V-19/V-20 la repintan tras limpiar su pantalla
+    // (F9): por eso la salida viva conserva su texto.
+    let header = stage_header(spec);
+    eprintln!("{header}");
     let _stage = crate::adapters::logging::stage_guard(spec.stage);
     let progress = Progress::new(spec.steps);
     let watcher = Watcher::start(spec, &progress, has_tty());
     set_live_output(Some(Arc::new(ActiveOutput::new(
         progress.clone(),
         watcher.bar.clone(),
+        Arc::clone(&watcher.paused),
+        header,
+        spec.clone(),
+        watcher.started,
     ))));
     // El guard retira la salida viva también si el trabajo entra en pánico.
     let _live = LiveGuard;
@@ -118,14 +124,40 @@ struct ActiveOutput {
     /// Sin TTY el dibujante imprime cada cambio: una línea tqdm por segundo
     /// basta para ver el avance sin inundar el pipe.
     last_progress: Mutex<Option<Instant>>,
+    /// Pausa compartida con el watcher (F3): mientras dura una suspensión
+    /// (prompt o gate), el hilo observador no toca la barra.
+    paused: Arc<AtomicBool>,
+    /// Anidamiento de suspensiones: una gate sostiene la suya sobre el
+    /// `with_suspended` del `select`; solo la externa reanuda.
+    suspend_depth: AtomicUsize,
+    /// Cabecera de la operación, para repintarla tras limpiar una gate.
+    header: String,
+    /// Spec y arranque de la pantalla: al reanudar se compone el mensaje
+    /// vigente antes del `tick()` — sin esto, el tick redibuja el mensaje
+    /// interno que la barra tenía al suspenderse (contador y sufijo
+    /// obsoletos, p. ej. el «Fetching» de C2 tras la gate V-20).
+    spec: ProgressSpec,
+    started: Instant,
 }
 
 impl ActiveOutput {
-    fn new(progress: Progress, bar: Option<ProgressBar>) -> Self {
+    fn new(
+        progress: Progress,
+        bar: Option<ProgressBar>,
+        paused: Arc<AtomicBool>,
+        header: String,
+        spec: ProgressSpec,
+        started: Instant,
+    ) -> Self {
         Self {
             progress,
             bar,
             last_progress: Mutex::new(None),
+            paused,
+            suspend_depth: AtomicUsize::new(0),
+            header,
+            spec,
+            started,
         }
     }
 
@@ -189,17 +221,49 @@ impl LiveOutput for ActiveOutput {
         }
     }
 
-    /// Oculta/redibuja la barra alrededor de un prompt interactivo: target
-    /// oculto mientras `dialoguer` dibuja sobre el MISMO stderr; al reanudar,
-    /// la barra se repinta en el sitio con su mensaje compuesto intacto.
+    /// Pausa/redibuja la barra alrededor de un prompt o una gate: target
+    /// oculto y watcher en pausa mientras `dialoguer` dibuja sobre el
+    /// MISMO stderr. Anidable (F9): la gate sostiene su suspensión sobre
+    /// el `select`, así que solo al salir la más externa se repinta.
     fn set_suspended(&self, suspended: bool) {
-        if let Some(bar) = &self.bar {
-            if suspended {
+        if suspended {
+            self.suspend_depth.fetch_add(1, Ordering::AcqRel);
+            self.paused.store(true, Ordering::Release);
+            if let Some(bar) = &self.bar {
                 bar.set_draw_target(ProgressDrawTarget::hidden());
-            } else {
-                bar.set_draw_target(ProgressDrawTarget::stderr());
-                bar.tick();
             }
+            return;
+        }
+        let was = self.suspend_depth.load(Ordering::Acquire);
+        if was == 0 {
+            return;
+        }
+        if self.suspend_depth.fetch_sub(1, Ordering::AcqRel) > 1 {
+            return; // aún sostiene una suspensión externa (gate)
+        }
+        self.paused.store(false, Ordering::Release);
+        if let Some(bar) = &self.bar {
+            bar.set_draw_target(ProgressDrawTarget::stderr());
+            // Mensaje vigente ANTES del tick: el interno de la barra es
+            // el de cuando se suspendió (sin esto reaparece obsoleto).
+            let done = self.progress.done();
+            bar.set_position(u64::try_from(done).unwrap_or(u64::MAX));
+            bar.set_message(display_line(
+                &self.spec,
+                &self.progress,
+                done,
+                self.started.elapsed(),
+            ));
+            bar.tick();
+        }
+    }
+
+    /// Repinta la cabecera de la operación (con barra TTY) sobre la
+    /// pantalla recién limpiada por una gate; sin TTY no hay clear que
+    /// compensar y la cabecera sigue donde se pintó al entrar.
+    fn repaint_header(&self) {
+        if self.bar.is_some() {
+            eprintln!("{}", scrub_now(&self.header));
         }
     }
 
@@ -207,6 +271,13 @@ impl LiveOutput for ActiveOutput {
     /// (sin limpiar la pantalla) y la redibuja debajo. Sin barra, texto plano.
     fn suspended_print(&self, text: &str) {
         let clean = scrub_now(text);
+        // Con la suspensión sostenida por una gate (F3/F9) la barra ya
+        // está oculta y el watcher en pausa: pintar directo, sin el
+        // `bar.suspend` que la redibujaría bajo el panel de la gate.
+        if self.paused.load(Ordering::Acquire) {
+            eprintln!("{clean}");
+            return;
+        }
         match &self.bar {
             Some(bar) => {
                 bar.suspend(|| {
@@ -253,6 +324,9 @@ struct Watcher {
     spec: ProgressSpec,
     progress: Progress,
     stop: Arc<AtomicBool>,
+    /// Pausa F3: la fija `ActiveOutput::set_suspended` y este hilo la
+    /// respeta — con la barra suspendida no hay `set_position`/`set_message`.
+    paused: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
     bar: Option<ProgressBar>,
     started: Instant,
@@ -271,6 +345,7 @@ impl Watcher {
         checkpoint: CheckpointFn,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
         let bar = tty.then(|| {
             let bar = ProgressBar::new(spec.steps as u64);
             // Plantilla literal validada abajo; `default_bar` traería
@@ -285,6 +360,7 @@ impl Watcher {
         let thread_spec = spec.clone();
         let thread_progress = progress.clone();
         let thread_stop = Arc::clone(&stop);
+        let thread_paused = Arc::clone(&paused);
         let started = Instant::now();
         let thread_checkpoint = Arc::clone(&checkpoint);
         let handle = thread::spawn(move || {
@@ -292,6 +368,7 @@ impl Watcher {
                 &thread_spec,
                 &thread_progress,
                 &thread_stop,
+                &thread_paused,
                 thread_bar.as_ref(),
                 started,
                 &thread_checkpoint,
@@ -301,6 +378,7 @@ impl Watcher {
             spec: spec.clone(),
             progress: progress.clone(),
             stop,
+            paused,
             handle: Some(handle),
             bar,
             started,
@@ -347,12 +425,22 @@ fn watch(
     spec: &ProgressSpec,
     progress: &Progress,
     stop: &AtomicBool,
+    paused: &AtomicBool,
     bar: Option<&ProgressBar>,
     started: Instant,
     checkpoint: &CheckpointFn,
 ) {
     let mut last = String::new();
     loop {
+        // F3: suspendida, la barra no se toca (ni posición ni mensaje);
+        // el reloj se reanuda solo al leer la línea compuesta al volver.
+        if paused.load(Ordering::Acquire) {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            thread::sleep(POLL_INTERVAL);
+            continue;
+        }
         let done = progress.done();
         if let Some(bar) = bar {
             bar.set_position(u64::try_from(done).unwrap_or(u64::MAX));
@@ -425,6 +513,23 @@ mod tests {
         );
     }
 
+    fn output_sin_barra(progress: Progress) -> ActiveOutput {
+        ActiveOutput::new(
+            progress,
+            None,
+            Arc::new(AtomicBool::new(false)),
+            String::new(),
+            ProgressSpec {
+                title: "t".to_string(),
+                steps: 2,
+                eta: None,
+                stage: None,
+                header: None,
+            },
+            Instant::now(),
+        )
+    }
+
     /// Sin TTY `progress` cae en `set_live` (cruda, redactada); el dibujante
     /// la ANEXA como sufijo al mensaje compuesto — nunca la pone en su lugar:
     /// etapa, contador y reloj sobreviven a la línea tqdm del hijo.
@@ -433,7 +538,7 @@ mod tests {
         const TOKEN: &str = "hf_aBcDeF1234567890XyZ";
         let progress = Progress::new(2);
         progress.set_stage(Some("D"));
-        let output = ActiveOutput::new(progress.clone(), None);
+        let output = output_sin_barra(progress.clone());
 
         output.progress(&format!("downloading {TOKEN} 43%"));
 
@@ -455,6 +560,31 @@ mod tests {
             line, "D · 1/2 · elapsed 01:05 · ETA — · downloading [redacted] 43%",
             "el tqdm es sufijo: la etapa no desaparece"
         );
+    }
+
+    /// F1/F3 (beta.13): al avanzar el hito de la descarga, su línea tqdm
+    /// no se anexa más a la barra compuesta (antes quedaba congelada
+    /// durante la etapa siguiente).
+    #[test]
+    fn la_linea_compuesta_tras_avanzar_ya_no_lleva_el_tqdm_anterior() {
+        let progress = Progress::new(3);
+        let output = output_sin_barra(progress.clone());
+        output.progress("Fetching 20 files: 100% 20/20");
+        assert!(
+            progress.live().is_some(),
+            "con salida viva el tqdm llega a la barra"
+        );
+        progress.advance();
+        let spec = ProgressSpec {
+            title: "t".to_string(),
+            steps: 3,
+            eta: None,
+            stage: Some("C"),
+            header: None,
+        };
+        let line = display_line(&spec, &progress, progress.done(), Duration::from_secs(65));
+        assert!(!line.contains("Fetching"), "sin sufijo congelado: {line}");
+        assert!(line.contains("1/3"), "el hito avanzado sí se lee: {line}");
     }
 
     /// La cabecera persistente viaja en el spec y el helper la compone igual

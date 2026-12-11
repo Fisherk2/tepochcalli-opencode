@@ -405,7 +405,7 @@ fn cancel_en_prompt_sale_41_sin_rollback() {
         .expect("fin del grafo");
     let v05 = &HOME_SRC[consent..end];
     assert!(
-        v05.contains("v05_screen(action, &view)")
+        v05.contains("v05_screen(action, &view, download_line.as_deref())")
             && v05.contains("confirm_action(")
             && v05.contains("report_cancel("),
         "un aborto en V-05 se mapea a 41 sin tocar nada: {v05}"

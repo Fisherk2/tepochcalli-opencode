@@ -12,7 +12,9 @@ mod common;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use common::{gate_ok, host_16gb, FakeHost, FakeHttp, FakeProc, RecordingProc, TapUi, UiEvent};
+use common::{
+    gate_ok, host_16gb, FakeHost, FakeHttp, FakeProc, LogSink, RecordingProc, TapUi, UiEvent,
+};
 use tepochcalli::application::embedder_menu::{
     ask_cuda_device, preselect_choice, preselect_embedder, preselect_external_model,
     preselect_local_model, set_embedder_device, take_preselected, Phase6Deps,
@@ -513,11 +515,13 @@ fn local_cpu_writes_config_after_gate() {
     let vault = tmp();
     create_venv_python(vault.path());
     materialize(vault.path(), LOCAL_ID, LOCAL_SHA);
+    let sink = LogSink::install();
     let report = tepochcalli::application::embedder_menu::run_phase6(
         &deps(&ui, &host, &proc, &http),
         vault.path(),
     )
     .expect("CPU + id tecleado + gate válido cierra F6");
+    LogSink::uninstall();
     assert_eq!(report.provider, "local");
     assert_eq!(report.model.as_deref(), Some(LOCAL_ID));
     assert_eq!(report.dims, Some(384));
@@ -566,10 +570,11 @@ fn local_cpu_writes_config_after_gate() {
     );
     assert_eq!(report.device.as_deref(), Some("cpu"));
     assert!(body.contains("device = \"cpu\""), "got:\n{body}");
+    // F7: el anuncio «Embedding OK» va por el seam de log, no por panel.
+    let log = sink.text();
     assert!(
-        ui.captured().iter().any(|line| line.contains("measured")),
-        "RSS del gate etiquetado como medido: {:?}",
-        ui.captured()
+        log.contains("Embedding OK") && log.contains("measured"),
+        "RSS del gate etiquetado como medido en el log:\n{log}"
     );
 }
 

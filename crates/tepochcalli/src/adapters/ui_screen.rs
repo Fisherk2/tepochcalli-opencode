@@ -3,11 +3,8 @@
 //! Un único punto puro construye cabecera (versiones reales del wizard y de
 //! `.tepochcalli/pyproject.toml` + embedder), separador, ayuda de teclas,
 //! ruta absoluta del vault, aviso de estado y pie de contacto. La limpieza
-//! entre pantallas es la única parte con I/O: `clear` sobre la MISMA terminal
-//! (decisión del dueño 2026-12-03), nunca alternate-screen, y no-op en pipe
-//! o con `NO_COLOR`.
-
-use std::io::{IsTerminal, Write};
+//! entre pantallas vive en el puerto (`crate::ports::clear_screen`, F9) y
+//! aquí solo se re-exporta para no romper las rutas de `adapters/`.
 
 use crate::domain::{installed_state, InstalledState};
 use crate::ports::{HostFacts, MenuView};
@@ -204,26 +201,9 @@ impl Screen {
     }
 }
 
-/// `true` en TTY con color: una transición V-* borra la pantalla anterior.
-/// Exige stdout Y stderr porque los prompts de `dialoguer` escriben en stdout
-/// y el `clear` en stderr: si uno está redirigido, la sesión no es interactiva.
-fn clears_on_screen() -> bool {
-    std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal()
-        && std::env::var_os("NO_COLOR").is_none()
-}
-
-/// Borra la pantalla anterior ANTES de pintar la siguiente. Es `clear` sobre
-/// la misma terminal —no alternate-screen— y no-op en pipes/`NO_COLOR`, donde
-/// la salida sigue siendo texto plano y parseable.
-pub fn clear_screen() {
-    if clears_on_screen() {
-        let mut stderr = std::io::stderr().lock();
-        // CSI H (home) + 2J (pantalla) + 3J (scrollback): sin log acumulado.
-        let _ = stderr.write_all(b"\x1b[H\x1b[2J\x1b[3J");
-        let _ = stderr.flush();
-    }
-}
+/// Re-exporte: la implementación vive en el puerto (F9) para que
+/// `application` pueda limpiar sin depender de `adapters/`.
+pub use crate::ports::clear_screen;
 
 #[cfg(test)]
 mod tests {

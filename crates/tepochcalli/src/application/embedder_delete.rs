@@ -15,7 +15,7 @@ use super::embedder_stages::ChangeDeps;
 use super::model_dir;
 use super::model_download::{snapshot_names, snapshot_prefix};
 use crate::domain::{Stage, WizardError};
-use crate::ports::Progress;
+use crate::ports::{emit_log, Progress};
 
 /// Header de la `[embedding]` vaciada por D3.
 const DELETE_NONE_HEADER: &str =
@@ -72,10 +72,10 @@ fn delete_stages(
         return Err(WizardError::PhaseFailed);
     }
     progress.set_stage(Some(&format!("D1 {}", Stage::D1.ui_label())));
-    deps.ui.panel(
-        Stage::D1.ui_label(),
-        &scan_panel(&entries, active.as_ref(), "delete"),
-    );
+    // F7: el scan es log de la operación, no una pantalla titulada.
+    for line in scan_panel(&entries, active.as_ref(), "delete").lines() {
+        emit_log(line);
+    }
     progress.advance();
     // D3 antes que D2: si `write_config` falla, el snapshot sigue intacto.
     // Vacía las variables afectadas (API: `api_key` Y ID/proveedor — el
@@ -91,32 +91,10 @@ fn delete_stages(
     let deleted = delete_active_snapshot(&entries, active.as_ref())?;
     progress.advance();
     progress.set_stage(None);
-    // V-17: nombra lo eliminado y su ubicación, lista lo que queda y sugiere
-    // volver a Change Embedder. Los nombres se releen sin `dir_bytes`: el
-    // panel solo pinta texto y el modelo borrado ya no pesa.
+    // F8: sin panel «Delete complete» interno — el cierre visible es la
+    // línea stdout del subcomando y V-17 en el menú. Los nombres se
+    // releen sin `dir_bytes`: el modelo borrado ya no pesa.
     let remaining: Vec<String> = snapshot_names(&models_base).into_iter().collect();
-    let deleted_line = if deleted.is_empty() {
-        "no local snapshot to delete (API or degraded embedder)".to_string()
-    } else {
-        deleted
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let remaining_line = if remaining.is_empty() {
-        "(none)".to_string()
-    } else {
-        remaining.join(", ")
-    };
-    deps.ui.panel(
-        "Delete complete",
-        &format!(
-            "deleted: {deleted_line}\n\
-             remaining snapshots: {remaining_line}\n\
-             To use embeddings again, run `tepochcalli config embedder` (Change Embedder).",
-        ),
-    );
     Ok(DeleteReport { deleted, remaining })
 }
 

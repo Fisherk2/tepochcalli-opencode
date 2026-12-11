@@ -6,7 +6,8 @@ use tepochcalli::adapters::ui_screen::{
 };
 use tepochcalli::adapters::ui_wizard::{
     api_screen, change_embedder_screen, execution_screen, graph, hf_id_screen, mode_screen,
-    progress_screen, rollback_screen, summary_screen, v05_screen, EmbedderSub, VStep,
+    progress_screen, rollback_screen, summary_screen, v05_screen, v19_screen, v20_screen,
+    EmbedderSub, VStep,
 };
 use tepochcalli::application::{EmbedderPresence, HomeView};
 use tepochcalli::domain::{installed_state, menu_spec, MenuAction};
@@ -64,7 +65,7 @@ fn all_v_screens_carry_the_common_block() {
     let installed = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
     let none = view(None, EmbedderPresence::None);
     let screens = vec![
-        (v05_screen(MenuAction::Install, &installed), KEYS_MENU),
+        (v05_screen(MenuAction::Install, &installed, None), KEYS_MENU),
         (mode_screen(&none, &facts(), true), KEYS_MENU),
         (mode_screen(&installed, &facts(), false), KEYS_MENU),
         (hf_id_screen(&installed), KEYS_MENU),
@@ -81,7 +82,7 @@ fn all_v_screens_carry_the_common_block() {
         ),
     ];
     assert!(
-        v05_screen(MenuAction::Install, &installed)
+        v05_screen(MenuAction::Install, &installed, None)
             .render()
             .starts_with("Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6 · embedder:"),
         "la versión instalada sale solo de `.tepochcalli/pyproject.toml`"
@@ -246,5 +247,43 @@ fn v18_named_restored_files_and_keeps_the_common_block() {
             rendered.contains(expected),
             "falta `{expected}`:\n{rendered}"
         );
+    }
+}
+
+/// F9: V-19 y V-20 son pantallas completas con bloque común (versión,
+/// separador, teclas, pie), no paneles crudos dentro de la barra.
+#[test]
+fn v19_y_v20_llevan_el_bloque_comun_completo() {
+    let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
+    let packages = vec![("torch".to_string(), "2.14.1+cpu".to_string())];
+    let v19 = v19_screen(&v, Some(&packages), "cpu").render();
+    for expected in [
+        "Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6",
+        SEPARATOR,
+        KEYS_MENU,
+        "📂 /tmp/tepochcalli-vault",
+        "⎡ 📦 Dependencias 📦 ⎦",
+        "Dependencias que serán descargadas: (1)",
+        " - torch 2.14.1+cpu\n",
+        "`uv sync --frozen --no-dev --extra cpu`",
+        REPO_FOOTER,
+        CONTACT_FOOTER,
+    ] {
+        assert!(v19.contains(expected), "V-19 sin `{expected}`:\n{v19}");
+    }
+
+    let v20 = v20_screen(&v, "BAAI/bge-m3", 30).render();
+    for expected in [
+        "Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6",
+        SEPARATOR,
+        KEYS_MENU,
+        "📂 /tmp/tepochcalli-vault",
+        "⎡ 🧪 Test Model Embedder 🧪 ⎦",
+        "El modelo BAAI/bge-m3 sera revisado",
+        "hasta 30 minutos",
+        REPO_FOOTER,
+        CONTACT_FOOTER,
+    ] {
+        assert!(v20.contains(expected), "V-20 sin `{expected}`:\n{v20}");
     }
 }

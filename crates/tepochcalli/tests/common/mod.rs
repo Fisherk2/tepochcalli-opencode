@@ -19,8 +19,8 @@ use tepochcalli::adapters::HeadlessUi;
 use tepochcalli::application::flow_contract::PROBE_SUBCOMMAND;
 use tepochcalli::domain::{choose, CancelToken, MenuAction, MenuSpec};
 use tepochcalli::ports::{
-    set_active_progress, CommandOutput, CommandRunner, GpuInfo, HostProbe, HttpClient, MenuView,
-    MergeReport, PayloadSource, Progress, ProgressSpec, Ui,
+    set_active_progress, set_live_output, CommandOutput, CommandRunner, GpuInfo, HostProbe,
+    HttpClient, LiveOutput, MenuView, MergeReport, PayloadSource, Progress, ProgressSpec, Ui,
 };
 use tepochcalli::WizardError;
 
@@ -798,4 +798,71 @@ impl Ui for ProgressTapUi {
         self.specs.borrow_mut().push(spec.clone());
         self.done.borrow_mut().push(progress.done());
     }
+}
+
+/// `LiveOutput` que captura las líneas de log de la operación (F7: scans y
+/// avisos viajan por `emit_log`, no por paneles). Se instala con
+/// [`LogSink::install`] en el hilo del test y se retira con
+/// [`LogSink::uninstall`]. Opcionalmente cancela un token al ver una
+/// línea (punto determinista de cancelación a mitad de corrida).
+pub struct LogSink {
+    lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    cancel_on: Option<(String, CancelToken)>,
+}
+
+impl LogSink {
+    /// Sink que solo captura, instalado como salida viva de este hilo.
+    pub fn install() -> std::sync::Arc<Self> {
+        let sink = std::sync::Arc::new(Self {
+            lines: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            cancel_on: None,
+        });
+        set_live_output(Some(
+            std::sync::Arc::clone(&sink) as std::sync::Arc<dyn LiveOutput>
+        ));
+        sink
+    }
+
+    /// Sink que además dispara `token` al capturar una línea que contiene
+    /// `needle` (sustituye al antiguo trigger por panel R1).
+    pub fn install_cancelling(needle: &str, token: CancelToken) -> std::sync::Arc<Self> {
+        let sink = std::sync::Arc::new(Self {
+            lines: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            cancel_on: Some((needle.to_string(), token)),
+        });
+        set_live_output(Some(
+            std::sync::Arc::clone(&sink) as std::sync::Arc<dyn LiveOutput>
+        ));
+        sink
+    }
+
+    /// Retira la salida viva instalada por este sink.
+    pub fn uninstall() {
+        set_live_output(None);
+    }
+
+    /// Líneas capturadas, unidas por `\n`.
+    pub fn text(&self) -> String {
+        self.lines.lock().expect("líneas del sink").join("\n")
+    }
+}
+
+impl LiveOutput for LogSink {
+    fn log(&self, line: &str) {
+        if let Some((needle, token)) = &self.cancel_on {
+            if line.contains(needle.as_str()) {
+                token.cancel();
+            }
+        }
+        self.lines
+            .lock()
+            .expect("líneas del sink")
+            .push(line.to_string());
+    }
+
+    fn progress(&self, _line: &str) {}
+
+    fn stage(&self, _label: Option<&str>) {}
+
+    fn milestone(&self, _label: &str, _elapsed: std::time::Duration) {}
 }

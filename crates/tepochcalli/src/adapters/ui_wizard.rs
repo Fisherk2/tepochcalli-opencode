@@ -117,15 +117,18 @@ fn files_block(scopes: &[&str], heading: &str) -> String {
 }
 
 /// V-05: resumen, rutas y selector Si/No visible; el pie y la cabecera
-/// comunes salen de `base`.
+/// comunes salen de `base`. `download_line` (sondeada en V-11) va integrada
+/// en esta misma pantalla, antes de la pregunta — nunca como panel aparte
+/// que limpie V-05 (beta.13).
 #[must_use]
-pub fn v05_screen(action: MenuAction, view: &HomeView) -> Screen {
+pub fn v05_screen(action: MenuAction, view: &HomeView, download_line: Option<&str>) -> Screen {
     let (summary, scopes) = action.summary_scopes();
     let mut body = files_block(scopes, "→ Summary of changes:");
-    body.push_str(&format!(
-        "\n{summary}\n\n❔ Do you want to {}?\n",
-        action.verb_phrase()
-    ));
+    body.push_str(&format!("\n{summary}\n"));
+    if let Some(line) = download_line {
+        body.push_str(&format!("\n{line}\n"));
+    }
+    body.push_str(&format!("\n❔ Do you want to {}?\n", action.verb_phrase()));
     base(
         view,
         "❔ Confirmation ❔",
@@ -269,6 +272,61 @@ pub fn rollback_screen(view: &HomeView, restored: &[String]) -> Screen {
     )
 }
 
+/// V-19: gestión de dependencias con el bloque común (F9). El cuerpo es el
+/// texto histórico de la puerta (`confirm_dependencies`): lista completa del
+/// lock si la hay, el comando de sync exacto y el aviso de venv local.
+#[must_use]
+pub fn v19_screen(view: &HomeView, packages: Option<&[(String, String)]>, extra: &str) -> Screen {
+    let sync = format!("`uv sync --frozen --no-dev --extra {extra}`");
+    let body = match packages {
+        Some(packages) => {
+            let mut body = format!("Dependencias que serán descargadas: ({})\n", packages.len());
+            for (name, version) in packages {
+                body.push_str(&format!(" - {name} {version}\n"));
+            }
+            body.push_str(&format!(
+                "\nLocked project dependencies will be installed with {sync} \
+                 into `.tepochcalli/venv/`.\n\
+                 Nothing is installed on your host."
+            ));
+            body
+        }
+        None => format!(
+            "Locked project dependencies will be installed with {sync} \
+             into `.tepochcalli/venv/`.\n\
+             Nothing is installed on your host."
+        ),
+    };
+    base(
+        view,
+        "📦 Dependencias 📦",
+        None,
+        KEYS_MENU,
+        Decoration::Angles,
+        body,
+    )
+}
+
+/// V-20: puerta opt-in del gate `embed-check` con el bloque común (F9).
+/// `minutes` sale del presupuesto real del gate (nunca un literal).
+#[must_use]
+pub fn v20_screen(view: &HomeView, model: &str, minutes: u64) -> Screen {
+    let body = format!(
+        "El modelo {model} sera revisado para ver si es funcional en el RAG, \
+         ¿deseas ejecutar dichas pruebas?:\n\n\
+         ⚠️ La duracion de las pruebas pueden alcanzar una duracion de hasta {minutes} \
+         minutos dependiendo del modelo instalado."
+    );
+    base(
+        view,
+        "🧪 Test Model Embedder 🧪",
+        None,
+        KEYS_MENU,
+        Decoration::Angles,
+        body,
+    )
+}
+
 /// V-17: resumen final con `-> Salir` / `Ir al menú` (sin espera de tecla).
 /// `succeeded` es el resultado REAL de la operación: el resumen nunca afirma
 /// un éxito que no ocurrió (tras una compensación el panel de fallo ya se
@@ -377,7 +435,7 @@ pub fn plan_input(
             choice @ (EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda),
             device_override,
         )) => {
-            let screen = hf_id_screen(view);
+            let mut screen = hf_id_screen(view);
             ui.panel(&screen.title, &screen.render());
             let id = ui.input("HuggingFace embedder model ID", None)?;
             let id = id.trim();
@@ -385,11 +443,14 @@ pub fn plan_input(
                 return Err(WizardError::UserAborted);
             }
             // El peso de la descarga (filtrado, del modelo elegido) se muestra
-            // ANTES de confirmar V-05. La sonda usa el presupuesto corto del
-            // puerto y su resultado se guarda para la confirmación.
+            // ANTES de confirmar V-05, integrado en esta misma pantalla
+            // (repintada con la línea añadida; sin panel aparte que la
+            // borre). La sonda usa el presupuesto corto del puerto y su
+            // resultado se guarda para la confirmación.
             let line = probe_download_line(http, id);
-            ui.panel("Download", &line);
-            remember_download_preview(line);
+            remember_download_preview(line.clone());
+            screen.body.push_str(&format!("\n{line}\n"));
+            ui.panel(&screen.title, &screen.render());
             // S7: el override válido (cuda:N) gana; si no, la fila decide (H9).
             let device = device_override
                 .as_deref()
@@ -399,15 +460,17 @@ pub fn plan_input(
             preselect_local_model(id, device, &host);
         }
         Some((EmbedderChoice::ExternalApi, _)) => {
-            let screen = api_screen(view);
+            let mut screen = api_screen(view);
             ui.panel(&screen.title, &screen.render());
             let id = ui.input("Embedding model ID of your API", None)?;
             let key = ui.input_secret("API Key")?;
             if id.trim().is_empty() || key.trim().is_empty() {
                 return Err(WizardError::UserAborted);
             }
-            // Un proveedor API no descarga pesos locales.
-            ui.panel("Download", "Download: none (API model)");
+            // Un proveedor API no descarga pesos locales: la línea va
+            // integrada en esta misma pantalla repintada (sin panel aparte).
+            screen.body.push_str("\nDownload: none (API model)\n");
+            ui.panel(&screen.title, &screen.render());
             preselect_external_model(id.trim(), key.trim(), &host);
         }
         Some((EmbedderChoice::ConfigureLater, _)) => {

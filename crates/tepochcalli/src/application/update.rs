@@ -138,24 +138,8 @@ pub fn run_update_with_cancel(
         Some(result) => result?,
         None => return Err(WizardError::Internal),
     };
-    // V-17: avisa qué configs se sobrescribieron y dónde quedó el backup.
-    let backup_line = match &report.backup {
-        Some(dir) => format!(
-            "Previous configurations (tepochcalli.toml, opencode.json) were overwritten and \
-             backed up to {}/.",
-            dir.display()
-        ),
-        None => "There were no previous configurations to back up.".to_string(),
-    };
-    ui.panel(
-        "Update complete",
-        &format!(
-            "{} files published by staging + rename in {}. {}",
-            report.written,
-            vault.display(),
-            backup_line
-        ),
-    );
+    // F8: sin panel «Update complete» interno — el cierre visible es la
+    // línea stdout del subcomando (con la ruta del backup) y V-17 en el menú.
     Ok(report)
 }
 
@@ -321,6 +305,7 @@ fn run_u4(
         // La lista de V‑19 sale del `uv.lock` ya publicado por U3, filtrada
         // por el device persistido (el mismo espejo que el sync de U5).
         let device = super::read_completed_report(vault).and_then(|report| report.device);
+        let view = super::home_view(vault);
         super::installer_venv::v19_gate(
             ui,
             deps.non_interactive,
@@ -328,12 +313,11 @@ fn run_u4(
             "U4",
             vault,
             device.as_deref(),
+            &view,
         )?;
         if super::is_phase_done(vault, Stage::I4) {
-            ui.panel(
-                "Virtual environment",
-                "The venv is already present (U4): nothing to repair.",
-            );
+            // F7: aviso informativo como línea de log, sin pantalla titulada.
+            crate::ports::emit_log("The venv is already present (U4): nothing to repair.");
             return Ok(());
         }
         if !super::installer_venv::uv_binary_path(vault).is_file() {

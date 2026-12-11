@@ -18,11 +18,11 @@ use std::time::Instant;
 
 use crate::domain::{CancelToken, Stage, WizardError};
 use crate::ports::{
-    emit_milestone, emit_progress, progress_header, run_stage, Progress, ProgressSpec, Ui,
-    ESC_ROLLBACK_WARNING,
+    emit_log, emit_milestone, emit_progress, progress_header, run_stage, Progress, ProgressSpec,
+    Ui, ESC_ROLLBACK_WARNING,
 };
 
-use super::embedder_snapshots::{active_model, list_snapshots, scan_panel, SnapshotEntry};
+use super::embedder_snapshots::{active_model, list_snapshots, scan_panel};
 use super::flow_cli::MODELS_DIR;
 use super::installer::RUNTIME_DIR;
 use super::maintenance::map_fs;
@@ -240,11 +240,11 @@ fn remove_inner(
     // mover nada nuevo.
     let (mut total, mut removed) = finish_pending_all(ui, vault, pending, cancel, progress)?;
     // R1: lista `MODEL_DIR` (nombre, directorio, peso) con badge `delete`.
+    // F7: el scan es log de la operación, no una pantalla titulada.
     let entries = list_snapshots(models);
-    ui.panel(
-        Stage::R1.ui_label(),
-        &scan_panel(&entries, active_model(vault).as_ref(), "delete"),
-    );
+    for line in scan_panel(&entries, active_model(vault).as_ref(), "delete").lines() {
+        emit_log(line);
+    }
     progress.advance();
     if moves.is_empty() {
         // Finiquitar un staging pendiente no es «quitar» nada del vault.
@@ -258,7 +258,8 @@ fn remove_inner(
     total.merge(discarded.0);
     removed.extend(discarded.1);
     total.entries_removed += u64::from(close_staging(&staging, progress)?);
-    ui.panel("Remove complete", &finish_body(&removed, &entries));
+    // F8: sin panel «Remove complete» interno — el cierre visible es la
+    // línea stdout del subcomando y V-17 en el menú.
     Ok(UninstallReport::from_removal(true, total))
 }
 
@@ -357,19 +358,17 @@ fn put_back(ui: &dyn Ui, staging: &Path, moved: &[&RemoveMove], failed: &RemoveM
 /// Completa un staging pendiente (orden P6 fijo): borra lo que quede, cuenta
 /// lo desvinculado y cierra la raíz. Solo toca el staging, nunca el vault.
 fn finish_pending(
-    ui: &dyn Ui,
+    _ui: &dyn Ui,
     vault: &Path,
     staging: &Path,
     cancel: &CancelToken,
 ) -> Result<(Removal, Vec<(Stage, String)>), WizardError> {
-    ui.panel(
-        "Finish removal",
-        &format!(
-            "The previous run left its managed entries in {}. Completing the pending \
-             deletion (R3–R4) before anything else. There is no backup.",
-            staging.display()
-        ),
-    );
+    // F7: aviso informativo como línea de log, sin pantalla titulada.
+    emit_log(&format!(
+        "The previous run left its managed entries in {}. Completing the pending \
+         deletion (R3–R4) before anything else. There is no backup.",
+        staging.display()
+    ));
     let entries: Vec<(Stage, &str)> = MANAGED_ENTRIES
         .iter()
         .map(|&(stage, name, _)| (stage, name))
@@ -484,41 +483,5 @@ fn delete_staged_scope(
     }
 }
 
-/// V-17 del remove: lo borrado por etapa R y lo conservado (notas del
-/// usuario, `00-resources/`). Sin promesa de restore: no existe backup.
-fn finish_body(removed: &[(Stage, String)], entries: &[SnapshotEntry]) -> String {
-    fn stage_line(removed: &[(Stage, String)], stage: Stage, what: &str) -> String {
-        let mut names: Vec<&str> = removed
-            .iter()
-            .filter(|(at, _)| *at == stage)
-            .map(|(_, label)| label.as_str())
-            .collect();
-        names.sort();
-        if names.is_empty() {
-            format!("{what}: nothing to remove (already gone)")
-        } else {
-            format!("{what}: {}", names.join(", "))
-        }
-    }
-    let snapshots = if entries.is_empty() {
-        "(no model snapshots)".to_string()
-    } else {
-        format!(
-            "{} snapshot(s): {}",
-            entries.len(),
-            entries
-                .iter()
-                .map(|entry| entry.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-    format!(
-        "Removed in R order.\n{}.\nR3 (models): {snapshots}.\n{}.\n\
-         Kept: AGENTS.md, 00-resources/, your notes, 10-templates/ and .obsidian/ were not touched.\n\
-         There is no backup: the entries were deleted, not archived — rerun `tepochcalli install` \
-         to set up again.",
-        stage_line(removed, Stage::R2, "R2 (harness)"),
-        stage_line(removed, Stage::R4, "R4 (runtime)")
-    )
-}
+// F8: el cuerpo «Remove complete» (finish_body) se retira con su panel;
+// V-17 y la línea stdout del subcomando son el cierre visible.
