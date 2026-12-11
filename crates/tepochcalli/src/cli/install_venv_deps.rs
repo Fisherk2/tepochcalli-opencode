@@ -5,9 +5,10 @@
 use tepochcalli::adapters::SysHostProbe;
 use tepochcalli::application::failure::log_milestone;
 use tepochcalli::application::{
-    apply_trust_consent, compensate_phase7, home_view, mark_phase_done, read_completed_report,
-    run_deps_sync, run_install_gate, run_phase4, run_phase7, run_venv_setup, uv_binary_name,
-    v19_gate, verify_installation, Phase6Deps, Phase6Report,
+    apply_trust_consent, compensate_phase7, home_view, mark_phase_done, offer_cpu_retry,
+    read_completed_report, run_deps_sync, run_install_gate, run_phase4, run_phase7, run_venv_setup,
+    should_offer_cpu_retry, take_gate_cause, uv_binary_name, v19_gate, verify_installation,
+    write_install_config, InstallPlan, Phase6Deps, Phase6Report,
 };
 use tepochcalli::domain::{CancelToken, Stage, VaultPath, WizardError};
 use tepochcalli::ports::{emit_log, HostProbe, Ui};
@@ -168,29 +169,69 @@ fn gate_and_verify(
         // del lifecycle, nunca skip.
         let view = home_view(path.as_path());
         match tepochcalli::application::v20_gate(ui, flags.non_interactive, "I5", &view, &model) {
-            Ok(true) => match run_install_gate(
-                &gate_deps,
-                path.as_path(),
-                &model,
-                base.revision.as_deref(),
-                base.device.as_deref().unwrap_or("cpu"),
-                None,
-            ) {
-                Ok(gated) => {
-                    if let Err(err) = apply_trust_consent(path.as_path()) {
+            Ok(true) => {
+                let outcome = run_install_gate(
+                    &gate_deps,
+                    path.as_path(),
+                    &model,
+                    base.revision.as_deref(),
+                    base.device.as_deref().unwrap_or("cpu"),
+                    None,
+                );
+                // ADR-027 §6: con device CUDA el fallo del gate pregunta si
+                // reintentar en CPU (nunca silencioso). Aceptar persiste
+                // `device = "cpu"` con el escritor de I3 (provider/modelo
+                // intactos) y re-corre SOLO el gate — la rueda ya instalada
+                // corre `device=cpu` sin re-sync. Declinar/Esc o un segundo
+                // fallo conservan la semántica fatal (V-18, exit 45).
+                let outcome = match outcome {
+                    Err(err)
+                        if !flags.non_interactive
+                            && should_offer_cpu_retry(base.device.as_deref()) =>
+                    {
+                        let cause = take_gate_cause()
+                            .map_or_else(|| err.to_string(), |cause| cause.context());
+                        match offer_cpu_retry(ui, &cause) {
+                            Ok(true) => match write_install_config(
+                                path.as_path(),
+                                &InstallPlan::Local {
+                                    model: model.clone(),
+                                    revision: base.revision.clone(),
+                                    device: "cpu".to_string(),
+                                },
+                            ) {
+                                Err(write_err) => Err(write_err),
+                                Ok(()) => run_install_gate(
+                                    &gate_deps,
+                                    path.as_path(),
+                                    &model,
+                                    base.revision.as_deref(),
+                                    "cpu",
+                                    None,
+                                ),
+                            },
+                            _ => Err(err),
+                        }
+                    }
+                    other => other,
+                };
+                match outcome {
+                    Ok(gated) => {
+                        if let Err(err) = apply_trust_consent(path.as_path()) {
+                            return Err(stage_failed(ui, path, Stage::I5, flags, err));
+                        }
+                        emit_log(&format!(
+                            "embedder: {} {} · gate ok",
+                            gated.provider,
+                            gated.model.as_deref().unwrap_or("(none)")
+                        ));
+                        gated
+                    }
+                    Err(err) => {
                         return Err(stage_failed(ui, path, Stage::I5, flags, err));
                     }
-                    emit_log(&format!(
-                        "embedder: {} {} · gate ok",
-                        gated.provider,
-                        gated.model.as_deref().unwrap_or("(none)")
-                    ));
-                    gated
                 }
-                Err(err) => {
-                    return Err(stage_failed(ui, path, Stage::I5, flags, err));
-                }
-            },
+            }
             Ok(false) => {
                 emit_log("embedder: gate omitted (V-20 skipped by user); model unverified");
                 base

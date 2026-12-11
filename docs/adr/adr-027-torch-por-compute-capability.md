@@ -16,7 +16,7 @@ ADR-026 mapea todo device CUDA a la única rueda `cu130`. Pero PyTorch compila c
 * **La rueda debe corresponder a la arquitectura real:** el mapeo device→extra necesita el CC sonda, no solo el device persistido.
 * **Un solo lock universal:** las tres variantes (`cpu`, `cu126`, `cu130`) conviven en el mismo `uv.lock`; la elección se hace en tiempo de sync (mismo principio que ADR-026), con conflictos por pares entre los tres extras.
 * **Sin CC conocido se conserva el comportamiento ADR-026** (CUDA → cu130): la sonda puede fallar y eso nunca debe tumbar la instalación.
-* **CC <5.0 no lo compila ninguna rueda** (cu126 empieza en el código 50): se mapea a cu130 y el gate tipado explica el remedio (ver §6, consecuencia añadida en el slice 2 de esta decisión).
+* **CC <5.0 no lo compila ninguna rueda** (cu126 empieza en el código 50): se mapea a cu130 y el gate tipado explica el remedio (ver §6).
 * **El pin no cambia:** `torch==2.14.1` sigue siendo el pin (ADR-018); solo se añade un tercer extra con su index explícito.
 
 ## 3. Considered Options
@@ -63,6 +63,7 @@ ADR-026 mapea todo device CUDA a la única rueda `cu130`. Pero PyTorch compila c
 * ✅ **Positives:** una GTX 1050 (sm_61) instala `torch+cu126` y el gate corre en su GPU; el nombre solo ya no decide la rueda en silencio (V-10/V-08 muestran el CC).
 * ⚠️ **Negatives / Risks:** el lock universal es más pesado y el resolver tarda más en frío; GPUs con CC <5.0 siguen sin rueda válida (→ cu130 por la tabla, con el gate tipado como explicación); una sonda que devuelva un CC erróneo elegiría la rueda equivocada (el parseo es estricto y falla a `None` ⇒ cu130, el comportamiento anterior).
 * ⚖️ **Neutral / Paradigm Shifts:** `sync_extra` pasa a recibir el CC (todo caller lo hila desde su sonda: Install y Update incluidos); ningún `tepochcalli.toml` migra — el device persistido se conserva tal cual.
+* ⚖️ **Gate tipado y reintento CPU (mismo slice, 2026-12-11):** `embed-check` lleva un precheck que replica la regla de arch de torch (`DEVICE_REQUIREMENT`) y falla con `E_DEVICE_UNSUPPORTED` antes de construir el modelo si la rueda no tiene kernels para la GPU. En Install, un fallo del gate con device CUDA pregunta explícitamente si reintentar en CPU (aceptar persiste `device = "cpu"` y completa sin re-descargar; declinar o un segundo fallo conserva la semántica fatal V-18/exit 45 con el snapshot preservado). Change (C2) no ofrece reintento: aborta sin aplicar, intacto.
 
 ## 7. Related Decisions
 

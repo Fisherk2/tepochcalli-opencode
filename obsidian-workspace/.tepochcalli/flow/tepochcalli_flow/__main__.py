@@ -47,6 +47,9 @@ ERROR_MODEL_DOWNLOAD_FAILED: Final = "E_MODEL_DOWNLOAD_FAILED"
 ERROR_MODEL_LOAD_FAILED: Final = "E_MODEL_LOAD_FAILED"
 """Fallo de carga/dispositivo; también el fallback de causa desconocida."""
 
+ERROR_DEVICE_UNSUPPORTED: Final = "E_DEVICE_UNSUPPORTED"
+"""La rueda CUDA instalada no compila la arquitectura de la GPU (ADR-027 §6)."""
+
 SHA40_DETAIL: Final = "revision must be a 40-hex commit SHA, never a branch or tag"
 """Detalle canónico del rechazo de un `revision` que no es SHA40 (ADR-020 §4.5)."""
 
@@ -83,12 +86,142 @@ def classify_hub_error(exc: Exception) -> str:
     que una causa desconocida nunca se disfrace de `E_MODEL_INVALID`.
     """
     names = {base.__name__ for base in type(exc).__mro__}
+    if "DeviceUnsupportedError" in names:
+        return ERROR_DEVICE_UNSUPPORTED
     if _DOWNLOAD_ERROR_NAMES.intersection(names):
         return ERROR_MODEL_DOWNLOAD_FAILED
     detail = str(exc).lower()
     if any(marker in detail for marker in _NOT_EMBEDDING_MARKERS):
         return ERROR_MODEL_INVALID
     return ERROR_MODEL_LOAD_FAILED
+
+
+class DeviceUnsupportedError(Exception):
+    """La GPU pedida (device CUDA) no está entre las arch de la rueda instalada."""
+
+
+# Regla copiada de torch 2.14.1 `torch/cuda/__init__.py` (venv pineado):
+# `_extract_arch_version` (líneas 282-286), `_CompatInterval.__contains__`
+# (300-304: mismo major, minor >= start, fuera de `exclude`), `_CompatSet`
+# (314-327: pertenencia exacta) y `DEVICE_REQUIREMENT` (339-360). Se usa la
+# tabla BASE: las ruedas pineadas son CUDA 12.6/13.0 (<13.2), así que no
+# aplica `DEVICE_REQUIREMENT_POST_JETSON_SBSA_UNIFICATION` (365-371).
+_COMPAT_INTERVALS: Final = {
+    50: (50, frozenset({53})),
+    52: (52, frozenset({53})),
+    60: (60, frozenset({62})),
+    61: (61, frozenset({62})),
+    70: (70, frozenset({72})),
+    75: (75, frozenset()),
+    80: (80, frozenset({87})),
+    86: (86, frozenset({87})),
+    89: (89, frozenset()),
+    90: (90, frozenset()),
+    100: (100, frozenset({101})),
+    103: (103, frozenset()),
+    120: (120, frozenset()),
+    121: (121, frozenset()),
+}
+_COMPAT_SETS: Final = {
+    53: frozenset({53}),
+    62: frozenset({62}),
+    72: frozenset({72}),
+    87: frozenset({87}),
+    101: frozenset({101, 110}),
+    110: frozenset({101, 110}),
+}
+
+
+def _arch_code(arch: str) -> int | None:
+    """Código CC de una arch (`sm_61`/`compute_86a` → 61/86); `None` si no parsea."""
+    parts = arch.split("_", maxsplit=2)
+    if len(parts) < 2:
+        return None
+    base = parts[1].removesuffix("a").removesuffix("f")
+    try:
+        return int(base)
+    except ValueError:
+        return None
+
+
+def _code_supports_device(device_code: int, code: int) -> bool:
+    """Compatibilidad de un binario `sm_<code>` con un device `<device_code>`."""
+    members = _COMPAT_SETS.get(code)
+    if members is not None:
+        return device_code in members
+    interval = _COMPAT_INTERVALS.get(code)
+    if interval is not None:
+        start, exclude = interval
+        return (
+            device_code not in exclude
+            and device_code // 10 == start // 10
+            and device_code % 10 >= start % 10
+        )
+    # Código desconocido para la tabla: el fallback de torch es el intervalo
+    # abierto desde ese código (`_code_compatible_with_device`, líneas 419-421).
+    return device_code // 10 == code // 10 and device_code % 10 >= code % 10
+
+
+def _cuda_arch_supported(major: int, minor: int, arch_list: object) -> bool:
+    """¿Alguna arch de la rueda compila el CC `(major, minor)`? (pura, sin torch)."""
+    device_code = major * 10 + minor
+    if not isinstance(arch_list, (list, tuple)):
+        return False
+    return any(
+        (code := _arch_code(arch)) is not None and _code_supports_device(device_code, code)
+        for arch in arch_list
+        if isinstance(arch, str)
+    )
+
+
+def _precheck_cuda_device(device: str | None) -> None:
+    """Gate tipado ADR-027: device CUDA sin kernels en la rueda ⇒ error claro.
+
+    Solo con `torch.cuda.is_available()` (en builds CPU `get_arch_list()` es
+    `[]` y `get_device_capability()` lanza: la guarda es obligatoria). Todo
+    atributo de torch se toca vía `getattr` con default: un fake o un build
+    sin CUDA salta la comprobación en vez de romper el gate con un
+    `AttributeError` disfrazado de fallo de carga.
+    """
+    if device is None or not device.startswith("cuda"):
+        return
+    import torch
+
+    cuda = getattr(torch, "cuda", None)
+    is_available = getattr(cuda, "is_available", None)
+    capability = getattr(cuda, "get_device_capability", None)
+    arch_list = getattr(cuda, "get_arch_list", None)
+    if not callable(is_available) or not callable(capability) or not callable(arch_list):
+        return
+    if not is_available():
+        return
+    index = 0
+    if device.startswith("cuda:"):
+        try:
+            index = int(device.split(":", maxsplit=1)[1])
+        except ValueError:
+            return
+    else:
+        current = getattr(cuda, "current_device", None)
+        if callable(current):
+            try:
+                index = int(current())
+            except Exception:  # noqa: BLE001 — sin device legible se salta el precheck
+                return
+    major, minor = capability(index)
+    archs = arch_list()
+    if _cuda_arch_supported(int(major), int(minor), archs):
+        return
+    known = (
+        ", ".join(a for a in archs if isinstance(a, str))
+        if isinstance(archs, (list, tuple)) and archs
+        else "none"
+    )
+    raise DeviceUnsupportedError(
+        f"GPU compute capability {major}.{minor} is not supported by this torch "
+        f"build (archs: {known}); install the cu126 wheel for cc<7.5 "
+        "or rerun with device=cpu"
+    )
 
 
 def _revision_rejection(revision: str | None) -> dict[str, str] | None:
@@ -200,15 +333,18 @@ def cmd_embed_check(
 
     Materializa `<models>/<slug>@<revision>/` (una sola función,
     `model_store.ensure_local_model`) y valida con la frase de control. Un
-    único seam (`classify_hub_error`) separa tres causas con heurística
+    único seam (`classify_hub_error`) separa las causas con heurística
     acotada: tags no-embedding (`E_MODEL_INVALID`), red/descarga
-    (`E_MODEL_DOWNLOAD_FAILED`) y carga/dispositivo (`E_MODEL_LOAD_FAILED`,
-    código de fallback). El `detail` real se conserva (≤300 chars).
+    (`E_MODEL_DOWNLOAD_FAILED`), arquitectura sin kernels en la rueda
+    (`E_DEVICE_UNSUPPORTED`, precheck ADR-027 antes de construir) y
+    carga/dispositivo (`E_MODEL_LOAD_FAILED`, código de fallback). El
+    `detail` real se conserva (≤300 chars).
     """
     rejection = _revision_rejection(revision)
     if rejection is not None:
         return {"ok": False, "model": model, "error_code": ERROR_MODEL_INVALID, **rejection}
     try:
+        _precheck_cuda_device(device)
         vector = build_embedder_for_model(
             model, revision, trust_remote_code=trust_remote_code, device=device
         ).encode(CONTROL_PHRASE)

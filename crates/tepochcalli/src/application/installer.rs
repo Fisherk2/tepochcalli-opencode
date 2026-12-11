@@ -18,8 +18,9 @@ use super::staging::{self, PublishMode};
 use crate::ports::{MergeReport, PayloadSource};
 
 pub use super::installer_venv::{
-    compensate_phase4, compensate_phase5, confirm_dependencies, run_deps_sync, run_phase4,
-    run_phase4_with, run_phase4_with_state, run_venv_setup, v19_gate, v20_gate,
+    compensate_phase4, compensate_phase5, confirm_dependencies, offer_cpu_retry, run_deps_sync,
+    run_phase4, run_phase4_with, run_phase4_with_state, run_venv_setup, should_offer_cpu_retry,
+    v19_gate, v20_gate,
 };
 
 pub use super::prereqs::{

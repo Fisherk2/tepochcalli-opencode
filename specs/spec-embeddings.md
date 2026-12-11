@@ -83,7 +83,7 @@ El wizard incluye un paso **"Embedding provider"** (ubicación y rollback en spe
 2. El wizard descarga el ID de HuggingFace propuesto (con `HF_TOKEN` opcional si el modelo es gated — el campo `gated` de la API de HF lo anuncia antes de la descarga, D8.1).
 3. Exige: respuesta vectorial válida (dims > 0, floats finitos) y lectura del nombre real del modelo desde su config.
 4. Escribe `model + dims` en los metadatos del índice (`.tepochcalli/db/`); `search` los usará luego para rechazar cruces de dimensiones (`E_MODEL_MISMATCH`, spec-mcp-server).
-5. Cualquier fallo → `E_MODEL_INVALID`: el candidato se rechaza —incluidos modelos que sentence-transformers cargaría en silencio como no-embeddings— y el wizard vuelve al menú sin escribir config.
+5. Fallo de identidad del candidato (tags no-embedding, salida 3) → `E_MODEL_INVALID`: el candidato se rechaza —incluidos modelos que sentence-transformers cargaría en silencio como no-embeddings— y el wizard vuelve al menú sin escribir config. Fallo de carga/dispositivo en el gate —incluido `E_DEVICE_UNSUPPORTED` (la rueda CUDA instalada no compila la arquitectura de la GPU; precheck ADR-027 §6)— **en Install**: con `device` CUDA se pregunta si reintentar el gate en CPU (sin re-descargar; aceptar persiste `device = "cpu"` y completa); declinar/Esc o un segundo fallo es fatal (rollback V-18, exit 45, snapshot conservado). **En Change (C2)** el fallo del gate aborta sin aplicar cambios (config intacta, snapshot acumulado en `MODEL_DIR`), sin prompt — el reintento es solo de Install.
 
 #### `presets.toml` — el catálogo como datos (D7.2)
 
@@ -291,6 +291,13 @@ fase sustituye. Depende de **ADR-015** (*Accepted* 2026-11-19) y de la enmienda 
   cpu`. Los tres extras conviven en conflicto por pares en el único `uv.lock`
   (180 paquetes, 2026-12-11). Esta enmienda supersede solo el mapeo de la
   anterior; todo lo demás de ADR-026 sigue vigente.
+* **Enmienda 2026-12-11 (mismo [ADR-027](../docs/adr/adr-027-torch-por-compute-capability.md), §6) — gate
+  tipado y reintento CPU:** el gate `embed-check` lleva un precheck puro que replica la regla
+  de compatibilidad de arch de torch 2.14.1 (`DEVICE_REQUIREMENT`: intervalos por major con
+  exclusiones + sets exactos) y falla con `E_DEVICE_UNSUPPORTED` antes de construir el modelo
+  cuando la rueda no tiene kernels para la GPU pedida. En Install, cualquier fallo del gate con
+  `device` CUDA ofrece reintentar en CPU (nunca silencioso); en Change (C2) no hay reintento:
+  el fallo aborta sin aplicar. Detalle en la fila I5 de spec-installer-wizard.
 * La re-entrada `tepochcalli config embedder` **preserva el valor `device` existente** como
   preselección, para no sobrescribir una elección manual.
 * Drift conocido (a corregir en la implementación FUTURA, no en esta enmienda):

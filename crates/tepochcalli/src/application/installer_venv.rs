@@ -381,6 +381,34 @@ pub fn v20_gate(
     Ok(run)
 }
 
+/// ¿El device persistido admite el reintento CPU del gate (ADR-027 §6)?
+/// Solo `cuda`/`cuda:N`: con `cpu` un segundo intento idéntico no cambia
+/// nada, y api/none ni llegan al gate. Decisión pura, sin UI.
+#[must_use]
+pub fn should_offer_cpu_retry(device: Option<&str>) -> bool {
+    matches!(device, Some(d) if d == "cuda" || d.starts_with("cuda:"))
+}
+
+/// Reintento del gate en CPU tras un fallo en GPU (Install, ADR-027 §6):
+/// pregunta explícita con la causa del gate; default = reintentar (0).
+/// `Ok(true)` = reintentar; `Ok(false)` u `Err` (Esc) = abortar — el caller
+/// restaura el error ORIGINAL del gate en ambos casos (nunca el aborto).
+pub fn offer_cpu_retry(ui: &dyn Ui, cause: &str) -> Result<bool, WizardError> {
+    let text = format!(
+        "The embedder gate failed on the GPU.\nCause: {cause}\n\n\
+         Retry on CPU? No files will be re-downloaded; the embedder device \
+         will be changed to cpu."
+    );
+    let picked = gate_select(
+        ui,
+        &text,
+        "Retry the gate on CPU?",
+        &["Retry on CPU", "Abort install"],
+        0,
+    )?;
+    Ok(picked == 0)
+}
+
 /// Empty `dir`, creating it (an interrupted I4 may leave a stale stage).
 fn clear_dir(dir: &Path) -> Result<(), WizardError> {
     // shortcut: every fs failure maps to `PermissionDenied` (T7 convention;
@@ -653,8 +681,8 @@ pub fn compensate_phase5(vault: &Path) -> Result<(), WizardError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        confirm_dependencies, filter_lock_packages, parse_lock_packages, sync_args, sync_env,
-        sync_extra, v20_gate,
+        confirm_dependencies, filter_lock_packages, offer_cpu_retry, parse_lock_packages,
+        should_offer_cpu_retry, sync_args, sync_env, sync_extra, v20_gate,
     };
     use crate::application::{EmbedderPresence, HomeView};
     use crate::domain::{menu_spec, InstalledState, MenuAction, WizardError};
@@ -1016,6 +1044,61 @@ mod tests {
         assert!(
             headless.select.borrow().is_none(),
             "sin TTY no se pregunta jamás"
+        );
+    }
+
+    /// ADR-027 §6: el reintento CPU solo se ofrece con device CUDA, y el
+    /// prompt declara causa + «sin re-descargar» con reintentar por defecto.
+    /// Esc propaga el aborto (el caller restaura el error original del gate).
+    #[test]
+    fn cpu_retry_prompt_only_for_cuda_and_defaults_to_retry() {
+        assert!(should_offer_cpu_retry(Some("cuda")));
+        assert!(should_offer_cpu_retry(Some("cuda:2")));
+        assert!(!should_offer_cpu_retry(Some("cpu")));
+        assert!(!should_offer_cpu_retry(Some("mps")));
+        assert!(!should_offer_cpu_retry(None));
+
+        let retry = Capture::default();
+        assert_eq!(
+            offer_cpu_retry(&retry, "E_DEVICE_UNSUPPORTED: GPU cc 6.1"),
+            Ok(true)
+        );
+        let (title, body) = retry.panel.borrow().clone().expect("panel reintento");
+        assert_eq!(title, "");
+        assert!(body.contains("gate failed on the GPU"), "got:\n{body}");
+        assert!(
+            body.contains("E_DEVICE_UNSUPPORTED: GPU cc 6.1"),
+            "la causa viaja al panel: {body}"
+        );
+        assert!(
+            body.contains(
+                "No files will be re-downloaded; the embedder device will be \
+                 changed to cpu."
+            ),
+            "got:\n{body}"
+        );
+        let (prompt, options, default) = retry.select.borrow().clone().expect("prompt");
+        assert_eq!(prompt, "Retry the gate on CPU?");
+        assert_eq!(
+            options,
+            vec!["Retry on CPU".to_string(), "Abort install".to_string()]
+        );
+        assert_eq!(default, 0, "«Retry on CPU» preseleccionado");
+
+        let abort = Capture {
+            answer: 1,
+            ..Capture::default()
+        };
+        assert_eq!(offer_cpu_retry(&abort, "cause"), Ok(false));
+
+        let esc = Capture {
+            fail: true,
+            ..Capture::default()
+        };
+        assert_eq!(
+            offer_cpu_retry(&esc, "cause"),
+            Err(WizardError::UserAborted),
+            "Esc aborta tipado (el caller restaura el error original)"
         );
     }
 

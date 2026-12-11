@@ -173,6 +173,156 @@ def test_embed_check_unknown_error_falls_back_to_load_code(
     assert len(payload["detail"]) <= 300
 
 
+def _fake_torch_cuda(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    available: bool = True,
+    capability: tuple[int, int] = (6, 1),
+    archs: list[str] | None = None,
+    seen: list[int] | None = None,
+) -> None:
+    """Fake de `torch` (solo `torch.cuda`) para el precheck ADR-027."""
+
+    def _capability(index: int) -> tuple[int, int]:
+        if seen is not None:
+            seen.append(index)
+        return capability
+
+    cuda = types.SimpleNamespace(
+        is_available=lambda: available,
+        get_device_capability=_capability,
+        get_arch_list=lambda: list(archs or []),
+        current_device=lambda: 0,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+
+
+def _embedder_builder(calls: list[str | None]) -> object:
+    """Doble de `build_embedder_for_model` que registra el device pedido."""
+
+    class _FakeEmbedder:
+        def encode(self, _text: str) -> list[float]:
+            return [0.0] * 4
+
+    def _build(
+        _model: str,
+        _revision: str | None = None,
+        *,
+        trust_remote_code: bool = False,
+        device: str | None = None,
+    ) -> _FakeEmbedder:
+        calls.append(device)
+        return _FakeEmbedder()
+
+    return _build
+
+
+_CU130_ARCHS = [
+    "sm_75",
+    "sm_80",
+    "sm_86",
+    "sm_89",
+    "sm_90",
+    "sm_100",
+    "sm_120",
+]
+
+
+def test_cuda_arch_supported_mirrors_torch_interval_rule() -> None:
+    """La regla es la de `DEVICE_REQUIREMENT` de torch 2.14.1 (intervalos+exclusiones)."""
+    supported = cli._cuda_arch_supported
+    assert supported(6, 1, _CU130_ARCHS) is False  # el fallo beta.13: cu130 sin sm_61
+    assert supported(6, 1, _CU130_ARCHS + ["sm_60"]) is True  # intervalo 60 cubre 6.1
+    assert supported(6, 2, ["sm_61"]) is False  # 6.2 excluido del intervalo 61
+    assert supported(6, 2, ["sm_62"]) is True  # set exacto {62}
+    assert supported(8, 9, ["sm_86"]) is True  # intervalo 86 cubre 8.9
+    assert supported(8, 7, ["sm_86"]) is False  # 8.7 excluido
+    assert supported(8, 7, ["sm_87"]) is True  # set exacto {87}
+    assert supported(10, 1, ["sm_100"]) is False  # 10.1 excluido del intervalo 100
+    assert supported(5, 3, ["sm_50"]) is False  # 5.3 excluido del intervalo 50
+    assert supported(5, 3, ["sm_53"]) is True  # set exacto {53}
+    assert supported(7, 5, ["sm_75"]) is True
+    assert supported(12, 0, ["sm_120"]) is True
+    assert supported(6, 1, []) is False  # build CPU: sin kernels
+    assert supported(6, 1, ["sm_61a"]) is True  # sufijo `a` como en torch
+
+
+def test_embed_check_cuda_without_kernels_is_device_unsupported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-027: CC 6.1 con rueda cu130 ⇒ E_DEVICE_UNSUPPORTED y ni se construye."""
+    calls: list[str | None] = []
+    _fake_torch_cuda(monkeypatch, capability=(6, 1), archs=list(_CU130_ARCHS))
+    monkeypatch.setattr(cli, "build_embedder_for_model", _embedder_builder(calls))
+
+    payload = cli.cmd_embed_check("org/model", None, device="cuda")
+
+    assert payload["ok"] is False
+    assert payload["error_code"] == "E_DEVICE_UNSUPPORTED"
+    assert calls == [], "el builder no debió construirse (SentenceTransformer intacto)"
+    detail = str(payload["detail"])
+    assert "6.1" in detail and "cu126" in detail and "device=cpu" in detail
+    assert len(detail) <= 300
+
+
+def test_embed_check_cuda_with_kernels_attempts_construction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CC 6.1 con sm_60 en la rueda (cu126) ⇒ se construye el embedder."""
+    calls: list[str | None] = []
+    _fake_torch_cuda(monkeypatch, capability=(6, 1), archs=_CU130_ARCHS + ["sm_60"])
+    monkeypatch.setattr(cli, "build_embedder_for_model", _embedder_builder(calls))
+    monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
+
+    payload = cli.cmd_embed_check("org/model", None, device="cuda")
+
+    assert payload["ok"] is True
+    assert calls == ["cuda"]
+
+
+def test_embed_check_cuda89_on_sm86_is_supported(monkeypatch: pytest.MonkeyPatch) -> None:
+    """El intervalo sm_86 cubre el CC 8.9 (Ada) aunque no haya sm_89 pineado."""
+    calls: list[str | None] = []
+    _fake_torch_cuda(monkeypatch, capability=(8, 9), archs=["sm_86"])
+    monkeypatch.setattr(cli, "build_embedder_for_model", _embedder_builder(calls))
+    monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
+
+    payload = cli.cmd_embed_check("org/model", None, device="cuda:2")
+
+    assert payload["ok"] is True
+    assert calls == ["cuda:2"]
+
+
+def test_embed_check_cpu_device_skips_precheck(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Con device=cpu el precheck ni toca CUDA (aunque el fake diga disponible)."""
+    calls: list[str | None] = []
+    seen: list[int] = []
+    _fake_torch_cuda(monkeypatch, capability=(6, 1), archs=[], seen=seen)
+    monkeypatch.setattr(cli, "build_embedder_for_model", _embedder_builder(calls))
+    monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
+
+    payload = cli.cmd_embed_check("org/model", None, device="cpu")
+
+    assert payload["ok"] is True
+    assert calls == ["cpu"]
+    assert seen == [], "sin device CUDA no se consulta la capability"
+
+
+def test_embed_check_cuda_unavailable_skips_precheck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rueda CPU (`is_available()` False): precheck saltado, builder intentado."""
+    calls: list[str | None] = []
+    _fake_torch_cuda(monkeypatch, available=False, capability=(6, 1), archs=[])
+    monkeypatch.setattr(cli, "build_embedder_for_model", _embedder_builder(calls))
+    monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
+
+    payload = cli.cmd_embed_check("org/model", None, device="cuda")
+
+    assert payload["ok"] is True
+    assert calls == ["cuda"]
+
+
 def test_revision_no_sha_no_llega_a_red(monkeypatch: pytest.MonkeyPatch) -> None:
     """C5-T3: `--revision main` se rechaza en el CLI, sin llamar al materializador.
 
