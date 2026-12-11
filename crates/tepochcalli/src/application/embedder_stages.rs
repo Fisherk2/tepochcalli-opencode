@@ -17,7 +17,8 @@ use crate::domain::{CancelToken, EmbedderChoice, Provider, Stage, WizardError};
 use crate::ports::{emit_log, CommandRunner, HostProbe, HttpClient, Progress, ProgressSpec, Ui};
 
 use super::embedder_config::{
-    config_text, external_config, local_config, with_trust_remote_code, write_config,
+    config_text, external_config, local_config, preserve_chunking_section, with_trust_remote_code,
+    write_config,
 };
 use super::embedder_delete::{run_delete_stages, DeleteReport};
 use super::embedder_gate::take_remote_code_consent;
@@ -370,13 +371,16 @@ fn write_change_config(
     let Some(packed) = packed else {
         return Err(WizardError::Internal);
     };
-    if picked.provider == Provider::Api.as_str() {
-        return write_config(
-            vault,
-            &external_config(CHANGE_EXTERNAL_HEADER, packed.model, packed.key),
-        );
-    }
+    // El cuerpo vivo se lee una vez: de él salen el `device` a conservar y
+    // el `[chunking]` a mano, que C3 nunca pisa (solo `[embedding]` cambia).
     let body = config_text(vault).unwrap_or_default();
+    if picked.provider == Provider::Api.as_str() {
+        let out = preserve_chunking_section(
+            &external_config(CHANGE_EXTERNAL_HEADER, packed.model, packed.key),
+            &body,
+        );
+        return write_config(vault, &out);
+    }
     let live = config_value(&body, "device");
     let device = picked
         .device
@@ -392,5 +396,6 @@ fn write_change_config(
     if take_remote_code_consent() {
         out = with_trust_remote_code(&out);
     }
+    let out = preserve_chunking_section(&out, &body);
     write_config(vault, &out)
 }

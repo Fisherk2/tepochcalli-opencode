@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::embedder_config::{config_text, none_config, write_config};
+use super::embedder_config::{config_text, none_config, preserve_chunking_section, write_config};
 use super::embedder_snapshots::{
     active_model, list_snapshots, scan_panel, ActiveModel, SnapshotEntry,
 };
@@ -83,7 +83,12 @@ fn delete_stages(
     // Vacía las variables afectadas (API: `api_key` Y ID/proveedor — el
     // cuerpo `none` no trae ninguna de las tres).
     progress.set_stage(Some(&format!("D3 {}", Stage::D3.ui_label())));
-    write_config(vault, &none_config(DELETE_NONE_HEADER))?;
+    // D3 vacía `[embedding]` pero conserva el `[chunking]` a mano si lo hay.
+    let out = preserve_chunking_section(
+        &none_config(DELETE_NONE_HEADER),
+        &config_text(vault).unwrap_or_default(),
+    );
+    write_config(vault, &out)?;
     progress.advance();
     progress.set_stage(Some(&format!("D2 {}", Stage::D2.ui_label())));
     // D2: borra el snapshot del modelo activo (local con pin); la API y la

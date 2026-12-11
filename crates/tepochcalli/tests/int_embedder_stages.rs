@@ -166,6 +166,39 @@ fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
     );
 }
 
+/// C3 solo reescribe `[embedding]`: un `[chunking]` a mano (valores y
+/// comentario incluidos) sobrevive verbatim al cambio de embedder.
+#[test]
+fn c3_preserves_a_handwritten_chunking_section_verbatim() {
+    let vault = old_vault();
+    let toml = vault.path().join(".tepochcalli/tepochcalli.toml");
+    let mut before = std::fs::read_to_string(&toml).expect("toml fixture");
+    before.push_str("\n[chunking]\nmax_chunk_size = 1024  # nota del dueño\noverlap = 128\n");
+    std::fs::write(&toml, &before).expect("toml con chunking a mano");
+
+    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([cmd_ok("")]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+    run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
+
+    let body = std::fs::read_to_string(&toml).expect("config escrita en C3");
+    assert!(
+        body.contains(NEW_MODEL),
+        "C3 apunta al modelo nuevo, got:\n{body}"
+    );
+    assert!(
+        body.contains("[chunking]\nmax_chunk_size = 1024  # nota del dueño\noverlap = 128\n"),
+        "el chunking a mano sobrevive verbatim, got:\n{body}"
+    );
+    assert!(
+        !body.contains("1536"),
+        "sin default pisando lo a mano, got:\n{body}"
+    );
+}
+
 /// Elegir el SHA que ya es HEAD ⇒ cero re-descarga (destino materializado, sin subprocess).
 #[test]
 fn head_already_materialized_means_zero_download() {
