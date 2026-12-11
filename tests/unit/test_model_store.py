@@ -425,6 +425,44 @@ def test_complete_snapshot_is_returned_without_download_even_with_toml_consent(
     assert downloaded == [], "un snapshot completo no se re-descarga"
 
 
+def test_ensure_offline_incomplete_snapshot_raises_without_deleting_or_downloading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Beta.13: gate offline + snapshot incompleto ⇒ error tipado SIN borrar ni descargar.
+
+    El wizard fuerza `HF_HUB_OFFLINE=1` en el hijo del gate (el modelo ya lo
+    bajó el CLI de HF una sola vez): un estable defectuoso se reporta con su
+    defecto, jamás se descarta para re-descargar en silencio.
+    """
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    config = _config(tmp_path)
+    stable = config.embedding_model_path
+    stable.mkdir(parents=True)
+    (stable / "config.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("offline: ninguna costura de hub puede ejecutarse")
+
+    monkeypatch.setattr(model_store, "hub_tree_paths", _boom)
+    monkeypatch.setattr(model_store, "_hub_dry_run", _boom)
+    monkeypatch.setattr(model_store, "_hub_snapshot", _boom)
+    loaded: list[str] = []
+
+    def _loader(model: str, **_kwargs: object) -> _FakeModel:
+        loaded.append(model)
+        return _FakeModel()
+
+    with pytest.raises(LocalEntryNotFoundError, match="offline"):
+        model_store.ensure_local_model(config, loader=_loader)
+
+    assert stable.is_dir(), "el estable defectuoso NO se borra en modo offline"
+    assert (stable / "config.json").is_file(), "el contenido queda para diagnóstico"
+    assert loaded == [], "el loader jamás se invoca sin snapshot completo"
+
+
 def test_explicit_per_run_consent_still_reaches_the_download_loader(tmp_path: Path) -> None:
     """El consentimiento por corrida (el «Sí» del wizard) sí pasa True a la descarga."""
     config = _config(tmp_path)

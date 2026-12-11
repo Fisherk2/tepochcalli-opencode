@@ -565,3 +565,59 @@ def test_device_flag_reaches_the_loader_kwargs(
     )
     assert json.loads(capsys.readouterr().out)["ok"] is True
     assert seen == [{"trust_remote_code": False, "device": "cuda:1"}]
+
+
+def test_embed_check_offline_complete_snapshot_ok_hub_never_called(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Beta.13: con el snapshot completo ya local y el entorno offline, el
+    gate valida sin red: `ensure_local_model` devuelve el estable y el hub
+    (tree/dry-run/snapshot) no se toca jamás."""
+    from tepochcalli_flow import config as flow_config
+    from tepochcalli_flow import model_store
+
+    sha = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+    monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
+    monkeypatch.setattr(flow_config.Config, "apply_model_cache_env", lambda _self: None)
+
+    stable = tmp_path / ".tepochcalli" / "models" / f"org__custom-model@{sha}"
+    stable.mkdir(parents=True)
+    (stable / "config.json").write_text("{}", encoding="utf-8")
+    (stable / "model.safetensors").write_bytes(b"pesos")
+
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("snapshot completo + offline: el hub no se toca")
+
+    monkeypatch.setattr(model_store, "hub_tree_paths", _boom)
+    monkeypatch.setattr(model_store, "_hub_dry_run", _boom)
+    monkeypatch.setattr(model_store, "_hub_snapshot", _boom)
+
+    loaded: list[str] = []
+
+    class _FakeSentenceTransformer:
+        def __init__(self, path: str, **_kwargs: object) -> None:
+            loaded.append(path)
+
+        def encode(self, _text: str) -> list[float]:
+            return [0.0] * 8
+
+    monkeypatch.setitem(
+        sys.modules,
+        "sentence_transformers",
+        types.SimpleNamespace(SentenceTransformer=_FakeSentenceTransformer),
+    )
+    monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
+
+    payload = cli.cmd_embed_check("org/custom-model", sha)
+
+    assert payload["ok"] is True
+    assert payload["dims"] == 8
+    assert loaded == [str(stable)], "carga el snapshot local estable, nada de red"
+
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    assert cli.classify_hub_error(LocalEntryNotFoundError("sin snapshot")) == (
+        cli.ERROR_MODEL_DOWNLOAD_FAILED
+    ), "el rechazo offline del gate se clasifica como fallo de descarga"

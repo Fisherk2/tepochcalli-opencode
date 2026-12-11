@@ -12,7 +12,10 @@ HuggingFace. La descarga usa `revision=<sha>` y una caché ESTABLE dentro de
 materializa el directorio estable, se borra el staging del intento y, ya
 publicado el snapshot, la caché (que no se vuelve a usar). Si el
 estable ya está COMPLETO (`snapshot_defect` vacío) no se descarga nada; si quedó
-defectuoso por un corte, se descarta y se re-materializa (idempotencia honesta).
+defectuoso por un corte, se descarta y se re-materializa (idempotencia honesta),
+salvo en modo offline (`HF_HUB_OFFLINE`/`TRANSFORMERS_OFFLINE` en el entorno):
+entonces el defecto se reporta sin borrar ni descargar — el gate del wizard
+corre offline contra el snapshot que ya bajó el CLI de HF (beta.13).
 
 **Reanudación (corrección): NO existe entre procesos.** `huggingface_hub 1.33.0`
 descarga cada blob a `<etag>.<uuid>.incomplete` y lo borra en un `finally`; los
@@ -334,6 +337,16 @@ def ensure_local_model(
     stable = config.embedding_model_path
     if _is_complete(config):
         return stable
+    if os.environ.get("HF_HUB_OFFLINE") or os.environ.get("TRANSFORMERS_OFFLINE"):
+        # Gate offline: jamás borrar el estable ni re-descargar en silencio;
+        # el fallo tipado conserva el snapshot para diagnóstico/reintento.
+        from huggingface_hub.errors import LocalEntryNotFoundError
+
+        defect = snapshot_defect(stable, config.embedding.revision)
+        raise LocalEntryNotFoundError(
+            f"snapshot local incompleto en modo offline ({stable}): {defect}; "
+            "vuelve a descargarlo con `tepochcalli config embedder`"
+        )
     if stable.is_symlink():
         stable.unlink()
     elif stable.exists():
