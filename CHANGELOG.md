@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.13] - 2026-12-10
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **UI híbrida** (`7539c89`, `3f17568`): vistas limpias entre pantallas, pausa real de
+  la barra de progreso en los prompts, V-19/V-20 a pantalla completa (`Screen`), paneles
+  internos al log, fuera los `*complete` duplicados, `clear` desacoplado de `NO_COLOR` y
+  trail `[INFO C]` en el cierre de operación.
+- **ChangeEmbedder** (`1133fbe`, `f464096`): el gate de verificación ya no re-descarga el
+  modelo (snapshot local con `HF_HUB_OFFLINE` + `verify`), `Summary` informa el embedder
+  correcto tras el cambio y el escaneo C1 ignora el junk de `HF_HOME`.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **ChangeEmbedder cancelable** (`1133fbe`): el camino de cambio usa `CancelAwareProc`,
+  así que la cancelación del usuario detiene también los procesos lanzados desde Change,
+  no solo los de Install.
+- **MCP `protocol: legacy`** (`0bbe2d8`): la entrada gestionada de `tepochcalli-rag` fija
+  `"protocol": "legacy"`; `Update` repara los vaults ya creados con la beta.12, que
+  quedaron sin esa clave.
+- **Solo local**: bump one-version `0.1.0-beta.12` → `0.1.0-beta.13` en los carriers
+  vivos (`0.1.0b13` en `uv.lock`), incluido el ejemplo diferido de
+  `.github/workflows/release.yml`; preparación **sin publicar** por decisión del dueño:
+  sin tag, sin Release, sin PyPI y sin push.
+
 ## [0.1.0-beta.12] - 2026-12-10
 
 <!-- markdownlint-disable-next-line MD024 -->

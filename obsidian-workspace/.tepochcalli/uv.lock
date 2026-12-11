@@ -3825,7 +3825,7 @@ wheels = [
 
 [[package]]
 name = "tepochcalli-flow"
-version = "0.1.0b12"
+version = "0.1.0b13"
 source = { editable = "." }
 dependencies = [
     { name = "cocoindex", extra = ["lancedb", "litellm", "sentence-transformers"] },

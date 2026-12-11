@@ -623,7 +623,7 @@ mod tests {
     fn gate_view() -> HomeView {
         HomeView {
             spec: menu_spec(InstalledState::NotInstalled),
-            wizard: "0.1.0-beta.12".to_string(),
+            wizard: "0.1.0-beta.13".to_string(),
             installed: None,
             embedder: EmbedderPresence::None,
             embedder_detail: "not configured".to_string(),

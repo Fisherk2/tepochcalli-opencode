@@ -215,8 +215,8 @@ fn progress_pty_gate_v20_limpia_y_repinta_sin_fetching() {
         let cancel = tepochcalli::domain::CancelToken::new();
         let view = tepochcalli::application::HomeView {
             spec: tepochcalli::domain::menu_spec(tepochcalli::domain::InstalledState::UpToDate),
-            wizard: "0.1.0-beta.12".to_string(),
-            installed: Some("0.1.0-beta.12".to_string()),
+            wizard: "0.1.0-beta.13".to_string(),
+            installed: Some("0.1.0-beta.13".to_string()),
             embedder: tepochcalli::application::EmbedderPresence::LocalModel,
             embedder_detail: "BAAI/bge-m3 (cpu)".to_string(),
             vault: "/vault-pty-xyz".to_string(),
