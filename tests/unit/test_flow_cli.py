@@ -570,9 +570,11 @@ def test_device_flag_reaches_the_loader_kwargs(
 def test_embed_check_offline_complete_snapshot_ok_hub_never_called(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Beta.13: con el snapshot completo ya local y el entorno offline, el
-    gate valida sin red: `ensure_local_model` devuelve el estable y el hub
-    (tree/dry-run/snapshot) no se toca jamás."""
+    """Con snapshot completo y entorno offline, el gate no toca el hub.
+
+    Beta.13: `ensure_local_model` devuelve el estable local y ninguna
+    costura de hub (tree/dry-run/snapshot) se ejecuta jamás.
+    """
     from tepochcalli_flow import config as flow_config
     from tepochcalli_flow import model_store
 
