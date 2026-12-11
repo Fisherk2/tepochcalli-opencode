@@ -161,7 +161,13 @@ pub(crate) fn run_home_cmd(
                         }
                     }
                     VStep::EmbedderInput => {
-                        match plan_input(&*ui, &view, mode.clone(), &http) {
+                        match plan_input(
+                            &*ui,
+                            &view,
+                            mode.clone(),
+                            action.summary_scopes().1,
+                            &http,
+                        ) {
                             Ok(true) => {}
                             Ok(false) => continue 'menu, // «Cancel» ⇒ menú.
                             // Esc en V-11/V-12 vuelve al menú sin escribir nada.
@@ -251,7 +257,23 @@ pub(crate) fn run_home_cmd(
                         // `view` del menú es de antes (precedente:
                         // `rollback_screen` recalcula en install_lifecycle).
                         let fresh = home_view(path);
-                        let screen = summary_screen(action, &fresh, succeeded);
+                        // Nota V-17 de la guía: solo si ESTA corrida eligió
+                        // «Configure later» en V-14; el venv se comprueba en
+                        // disco tras operar (la vista es fresca).
+                        let configure_later = action == MenuAction::Install
+                            && matches!(mode, Some((EmbedderChoice::ConfigureLater, _)));
+                        let venv_present = path.join(".tepochcalli/venv").is_dir();
+                        let model_dir = tepochcalli::application::model_dir::resolve(path)
+                            .map(|dir| dir.display().to_string())
+                            .unwrap_or_else(|_| ".tepochcalli/models".to_string());
+                        let screen = summary_screen(
+                            action,
+                            &fresh,
+                            succeeded,
+                            configure_later,
+                            venv_present,
+                            &model_dir,
+                        );
                         ui.screen_panel(&screen.render());
                         match ui.select("What do you want to do?", &["Exit", "Go to menu"], 0) {
                             Ok(1) => {

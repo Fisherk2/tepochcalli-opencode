@@ -1,17 +1,23 @@
 //! V-05…V-17 en proceso: las pantallas comparten el bloque común y el grafo
-//! no salta etapas. Sin TTY ni hijo: solo los constructores puros de `adapters`.
+//! no salta etapas. Sin TTY ni hijo: constructores puros de `adapters` más
+//! fakes de `common` para los prompts.
 
+mod common;
+
+use std::cell::RefCell;
+
+use common::{FakeHttp, TapUi};
 use tepochcalli::adapters::ui_screen::{
     CONTACT_FOOTER, KEYS_MENU, KEYS_OPERATION, REPO_FOOTER, SEPARATOR,
 };
 use tepochcalli::adapters::ui_wizard::{
-    api_screen, change_embedder_screen, execution_screen, graph, hf_id_screen, mode_screen,
-    progress_screen, rollback_screen, summary_screen, v05_screen, v19_screen, v20_screen,
-    EmbedderSub, VStep,
+    api_screen, ask_submenu, change_embedder_screen, execution_screen, graph, hf_id_screen,
+    mode_screen, plan_input, progress_screen, rollback_screen, summary_screen, v05_screen,
+    v19_screen, v20_screen, EmbedderSub, VStep,
 };
 use tepochcalli::application::{EmbedderPresence, HomeView};
-use tepochcalli::domain::{installed_state, menu_spec, MenuAction};
-use tepochcalli::ports::HostFacts;
+use tepochcalli::domain::{installed_state, menu_spec, EmbedderChoice, MenuAction, WizardError};
+use tepochcalli::ports::{HostFacts, MenuView, Ui};
 
 fn view(installed: Option<&str>, presence: EmbedderPresence) -> HomeView {
     HomeView {
@@ -68,8 +74,8 @@ fn all_v_screens_carry_the_common_block() {
         (v05_screen(MenuAction::Install, &installed, None), KEYS_MENU),
         (mode_screen(&none, &facts(), true), KEYS_MENU),
         (mode_screen(&installed, &facts(), false), KEYS_MENU),
-        (hf_id_screen(&installed), KEYS_MENU),
-        (api_screen(&installed), KEYS_MENU),
+        (hf_id_screen(&installed, &[".tepochcalli/"]), KEYS_MENU),
+        (api_screen(&installed, &[".tepochcalli/"]), KEYS_MENU),
         (change_embedder_screen(&installed, &facts()), KEYS_MENU),
         (execution_screen(&installed, &facts()), KEYS_MENU),
         (
@@ -77,7 +83,14 @@ fn all_v_screens_carry_the_common_block() {
             KEYS_OPERATION,
         ),
         (
-            summary_screen(MenuAction::Install, &installed, true),
+            summary_screen(
+                MenuAction::Install,
+                &installed,
+                true,
+                false,
+                true,
+                ".tepochcalli/models",
+            ),
             KEYS_MENU,
         ),
     ];
@@ -125,7 +138,18 @@ fn all_v_screens_carry_the_common_block() {
 #[test]
 fn v11_suggestion_is_text_and_v12_names_where_the_key_is_saved() {
     let v = view(None, EmbedderPresence::None);
-    let hf = hf_id_screen(&v).render();
+    let hf = hf_id_screen(&v, &[".tepochcalli/tepochcalli.toml"]).render();
+    assert!(
+        hf.contains("https://huggingface.co/models?other=embeddings")
+            && hf.contains("https://huggingface.co/models?other=text-embeddings-inference")
+            && hf.contains("https://huggingface.co/models?other=text-embeddings\n")
+            && hf.contains("https://huggingface.co/models?other=embedding"),
+        "las 4 URLs de etiquetas de la guía:\n{hf}"
+    );
+    assert!(
+        hf.contains(".tepochcalli/tepochcalli.toml"),
+        "la lista de ficheros a tocar va al frente:\n{hf}"
+    );
     assert!(
         hf.contains("ibm-granite/granite-embedding-311m-multilingual-r2"),
         "la sugerencia va en el texto: {hf}"
@@ -134,7 +158,7 @@ fn v11_suggestion_is_text_and_v12_names_where_the_key_is_saved() {
         !hf.contains("-> ibm-granite"),
         "ningún modelo queda preseleccionado: {hf}"
     );
-    let api = api_screen(&v).render();
+    let api = api_screen(&v, &[".tepochcalli/tepochcalli.toml"]).render();
     assert!(api.contains("API Key"), "{api}");
     assert!(api.contains(".tepochcalli/tepochcalli.toml"), "{api}");
     assert!(api.contains("600"), "{api}");
@@ -301,4 +325,176 @@ fn v19_y_v20_llevan_el_bloque_comun_completo() {
     ] {
         assert!(v20.contains(expected), "V-20 sin `{expected}`:\n{v20}");
     }
+}
+
+/// Vault con snapshot pineado + TOML local: la vista V-07 lee de disco
+/// la lista y los campos del modelo activo.
+fn vault_con_modelo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("vault fixture");
+    let runtime = dir.path().join(".tepochcalli");
+    let snapshot = runtime
+        .join("models")
+        .join(format!("BAAI__bge-m3@{}", "a".repeat(40)));
+    std::fs::create_dir_all(&snapshot).expect("snapshot fixture");
+    std::fs::write(snapshot.join("model.safetensors"), vec![7u8; 2_500_000])
+        .expect("weights fixture");
+    std::fs::write(
+        runtime.join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cpu\"\n",
+    )
+    .expect("toml fixture");
+    dir
+}
+
+#[test]
+fn v07_lista_y_campos_del_modelo_activo() {
+    let dir = vault_con_modelo();
+    let mut v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
+    v.vault = dir.path().to_string_lossy().into_owned();
+    let rendered = change_embedder_screen(&v, &facts()).render();
+    for expected in [
+        &format!("BAAI__bge-m3@{}", "a".repeat(40))[..],
+        "- Model: BAAI/bge-m3",
+        "- Weight: 2.5 MB",
+        "- HuggingFace ID: BAAI/bge-m3",
+        "- Execution: CPU",
+        "- RAM: 16.0 GiB (measured)",
+        "- VRAM: no GPU detected",
+    ] {
+        assert!(
+            rendered.contains(expected),
+            "V-07 sin `{expected}`:\n{rendered}"
+        );
+    }
+    assert!(
+        rendered.contains("Your embedder model is configured"),
+        "intro V-07:\n{rendered}"
+    );
+}
+
+/// Ui que graba opciones y paneles para fijar qué se presenta al Select.
+#[derive(Default)]
+struct RecordingUi {
+    options: RefCell<Vec<String>>,
+    panel_body: RefCell<String>,
+}
+
+impl Ui for RecordingUi {
+    fn select(
+        &self,
+        _prompt: &str,
+        options: &[&str],
+        _default_index: usize,
+    ) -> Result<usize, WizardError> {
+        *self.options.borrow_mut() = options.iter().map(|option| option.to_string()).collect();
+        Ok(0)
+    }
+
+    fn input(&self, _prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {
+        Err(WizardError::UserAborted)
+    }
+
+    fn input_secret(&self, _prompt: &str) -> Result<String, WizardError> {
+        Err(WizardError::UserAborted)
+    }
+
+    fn panel(&self, _title: &str, body: &str) {
+        self.panel_body.borrow_mut().push_str(body);
+    }
+
+    fn menu(&self, _view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
+        Err(WizardError::UserAborted)
+    }
+}
+
+#[test]
+fn v07_sin_modelo_local_no_presenta_opciones_bloqueadas() {
+    let v = view(Some("0.1.0-beta.6"), EmbedderPresence::None);
+    let ui = RecordingUi::default();
+    let picked = ask_submenu(&ui, &v).expect("submenú sin modelo");
+    assert_eq!(picked, Some(EmbedderSub::ChangeModel));
+    assert_eq!(
+        ui.options.borrow().as_slice(),
+        ["Change Model - Local or API Key", "Cancel"],
+        "solo habilitadas al Select"
+    );
+    let body = ui.panel_body.borrow().clone();
+    assert!(
+        body.contains("Change execution mode - CUDA or CPU [Blocked option]")
+            && body.contains("Delete Local Model [Blocked option]"),
+        "bloqueadas visibles en el cuerpo:\n{body}"
+    );
+}
+
+/// V-11: un id no plausible repinta la pantalla con el error y re-pide;
+/// el válido sigue el flujo (aceptar) sin tocar red real (http fake).
+#[test]
+fn v11_id_invalido_repinta_con_error_y_repide() {
+    let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
+    let ui = TapUi::new(
+        vec![0],
+        vec!["../bad id".to_string(), "BAAI/bge-m3".to_string()],
+    );
+    let http = FakeHttp::new(std::collections::HashMap::new());
+    let accepted = plan_input(
+        &ui,
+        &v,
+        Some((EmbedderChoice::LocalCpu, None)),
+        &[".tepochcalli/models/"],
+        &http,
+    )
+    .expect("tras el re-prompt el id válido cierra");
+    assert!(accepted);
+    let captured = ui.captured().join("\n");
+    assert!(
+        captured.contains("Invalid HuggingFace model ID"),
+        "el repintado con error quedó en la captura:\n{captured}"
+    );
+}
+
+/// V-17: nombre humano de la acción (nunca el Debug) y notas de la guía
+/// (configure-later / venv ausente) solo cuando aplican.
+#[test]
+fn v17_nombre_humano_y_notas_de_la_guia() {
+    let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
+    let done = summary_screen(
+        MenuAction::ChangeEmbedder,
+        &v,
+        true,
+        true,
+        false,
+        "/vault/.tepochcalli/models",
+    )
+    .render();
+    assert!(
+        done.contains("completed the Change Embedder successfully"),
+        "nombre humano:\n{done}"
+    );
+    assert!(
+        !done.contains("ChangeEmbedder successfully"),
+        "jamás el Debug del enum:\n{done}"
+    );
+    assert!(
+        done.contains("The RAG will not work unless you add a model in /vault/.tepochcalli/models")
+            && done.contains("tepochcalli.toml.example"),
+        "nota configure-later:\n{done}"
+    );
+    assert!(
+        done.contains("No .venv found") && done.contains("tepochcalli update"),
+        "nota de venv ausente:\n{done}"
+    );
+
+    let clean = summary_screen(
+        MenuAction::Install,
+        &v,
+        true,
+        false,
+        true,
+        "/vault/.tepochcalli/models",
+    )
+    .render();
+    assert!(
+        !clean.contains("will not work unless") && !clean.contains("No .venv found"),
+        "sin notas cuando no aplican:\n{clean}"
+    );
 }

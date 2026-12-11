@@ -27,7 +27,7 @@ impl MenuAction {
             MenuAction::Install => "Install",
             MenuAction::Update => "Update",
             MenuAction::ChangeEmbedder => "Change Embedder",
-            MenuAction::Desinstall => "Desinstall",
+            MenuAction::Desinstall => "Remove",
             MenuAction::Exit => "Exit",
         }
     }

@@ -53,10 +53,11 @@ pub fn embedder_presence(vault: &Path) -> EmbedderPresence {
     }
 }
 
-/// Header detail for `.tepochcalli/tepochcalli.toml`: `<model-id> (<device>)`.
-/// Missing model ⇒ `not configured`; a model without `device` (external API)
-/// ⇒ `device: not set`. Reads the real config only — never a default model
-/// (ADR-020).
+/// Header detail for `.tepochcalli/tepochcalli.toml`: local ⇒
+/// `<model-id> (<device>)`; external API ⇒ `<model-id> (api)` (the
+/// provider distinguishes it in config — never `(device: not set)` for
+/// an API model). Missing model ⇒ `not configured`. Reads the real
+/// config only — never a default model (ADR-020).
 #[must_use]
 pub fn embedder_header(vault: &Path) -> String {
     let body = std::fs::read_to_string(config_path(vault)).unwrap_or_default();
@@ -64,6 +65,9 @@ pub fn embedder_header(vault: &Path) -> String {
     let Some(model) = model else {
         return "not configured".to_string();
     };
+    if provider_of(&body) == Some(Provider::Api) {
+        return format!("{model} (api)");
+    }
     let device = config_value(&body, "device")
         .filter(|device| !device.is_empty())
         .unwrap_or_else(|| "device: not set".to_string());
@@ -170,7 +174,7 @@ mod tests {
         .expect("write config");
         assert_eq!(
             embedder_header(external.path()),
-            "openai/text-embedding-3-small (device: not set)"
+            "openai/text-embedding-3-small (api)"
         );
     }
 

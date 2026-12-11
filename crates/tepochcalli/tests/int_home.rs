@@ -217,7 +217,7 @@ fn embedder_label_follows_the_real_vault_state() {
 
     assert_eq!(
         home_view(external.path()).menu_view().embedder,
-        "openai/text-embedding-3-small (device: not set)"
+        "openai/text-embedding-3-small (api)"
     );
     assert_eq!(
         home_view(local.path()).menu_view().embedder,
@@ -276,7 +276,15 @@ fn summary_header_after_change_shows_the_new_model() {
     .expect("config post-C3 fixture");
 
     let fresh = home_view(dir.path());
-    let rendered = summary_screen(MenuAction::ChangeEmbedder, &fresh, true).render();
+    let rendered = summary_screen(
+        MenuAction::ChangeEmbedder,
+        &fresh,
+        true,
+        false,
+        true,
+        ".tepochcalli/models",
+    )
+    .render();
     assert!(
         rendered.contains("embedder: ibm-granite/granite-embedding-311m-multilingual-r2 (cpu)"),
         "el Summary muestra el modelo recién configurado:\n{rendered}"

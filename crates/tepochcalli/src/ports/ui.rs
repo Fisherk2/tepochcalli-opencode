@@ -140,11 +140,18 @@ pub fn hardware_block(facts: &crate::ports::HostFacts) -> String {
 /// bloqueadas en el cuerpo; el `Select` de `dialoguer` pinta las filas activas.
 #[must_use]
 pub fn menu_screen(view: &MenuView<'_>, body: String) -> Screen {
+    // Cabecera del menú sin modelo: el aviso largo de la guía (las demás
+    // pantallas conservan el detalle corto `not configured`).
+    let embedder = if view.embedder == "not configured" {
+        "⚠️ Not configured, select Change Embedder to set up a model for RAG embeddings".to_string()
+    } else {
+        view.embedder.to_string()
+    };
     Screen {
         title: "Main menu".to_string(),
         wizard: view.wizard.to_string(),
         installed: view.installed.map(str::to_string),
-        embedder: view.embedder.to_string(),
+        embedder,
         vault: view.vault.to_string(),
         keys: Some(KEYS_MENU),
         intro: None,

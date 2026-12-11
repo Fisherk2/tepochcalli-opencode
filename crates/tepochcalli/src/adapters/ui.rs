@@ -146,7 +146,7 @@ impl TtyUi {
             dialoguer::Select::new()
                 .with_prompt("What do you want to do?")
                 .items(&items)
-                .default(0)
+                .default(plan.default)
                 .interact_opt()
                 .map_err(|_| WizardError::UserAborted)
         })?;
@@ -166,6 +166,9 @@ pub struct LineMenuPlan {
     pub enabled: Vec<usize>,
     /// `icon label` per enabled button, in the same order.
     pub labels: Vec<String>,
+    /// Fila inicial dentro de `labels` (cursor según estado, corrector
+    /// 2026-12-10: Install sin instalar; Remove instalado; Exit futuro).
+    pub default: usize,
     /// Header + disabled reasons + notice, as the panel prints it.
     pub body: String,
 }
@@ -191,23 +194,56 @@ pub fn line_menu_plan(view: &MenuView<'_>) -> Option<LineMenuPlan> {
     for button in spec.buttons.iter().filter(|button| !button.enabled) {
         if let Some(reason) = button.reason {
             body.push_str(&format!(
-                "{} {}: {reason}\n",
+                "{} {}: {reason} [Blocked option]\n",
                 button.action.icon(),
                 button.action.label()
             ));
         }
     }
 
+    // Sufijos de las filas habilitadas (guía, en inglés): versión en
+    // Update/Remove, modelo o aviso en Change Embedder.
     let labels = enabled
         .iter()
         .map(|&index| {
             let action = spec.buttons[index].action;
-            format!("{} {}", action.icon(), action.label())
+            let suffix = match action {
+                crate::domain::MenuAction::Update => format!(" - {}", view.wizard),
+                crate::domain::MenuAction::ChangeEmbedder => {
+                    if view.embedder == "not configured" {
+                        " - ⚠️ No embedder model".to_string()
+                    } else {
+                        format!(" - {}", view.embedder)
+                    }
+                }
+                crate::domain::MenuAction::Desinstall => {
+                    format!(" - {}", view.installed.unwrap_or_default())
+                }
+                crate::domain::MenuAction::Install | crate::domain::MenuAction::Exit => {
+                    String::new()
+                }
+            };
+            format!("{} {}{suffix}", action.icon(), action.label())
         })
         .collect();
+
+    // Cursor inicial por estado (índice dentro de las habilitadas).
+    let preferred = match crate::domain::installed_state(view.installed, view.wizard) {
+        crate::domain::InstalledState::NotInstalled => crate::domain::MenuAction::Install,
+        crate::domain::InstalledState::Outdated | crate::domain::InstalledState::UpToDate => {
+            crate::domain::MenuAction::Desinstall
+        }
+        crate::domain::InstalledState::Ahead => crate::domain::MenuAction::Exit,
+    };
+    let default = enabled
+        .iter()
+        .position(|&index| spec.buttons[index].action == preferred)
+        .unwrap_or(0);
+
     Some(LineMenuPlan {
         enabled,
         labels,
+        default,
         body,
     })
 }
@@ -404,24 +440,36 @@ mod tests {
         let spec = menu_spec(InstalledState::Outdated);
         let plan = line_menu_plan(&view(&spec)).expect("Exit keeps the menu alive");
 
+        // Corrector 2026-12-10: sufijos de info de la guía en las filas
+        // habilitadas y cursor sobre Remove (tercera fila presentada).
         assert_eq!(
             plan.labels,
             vec![
-                "🟢 Update",
-                "🟣 Change Embedder",
-                "🔴 Desinstall",
+                "🟢 Update - 0.1.0",
+                "🟣 Change Embedder - ⚠️ No embedder model",
+                "🔴 Remove - 0.1.0",
                 "🟠 Exit"
             ],
             "the Select must not offer the disabled Install row"
         );
+        assert_eq!(plan.default, 2, "cursor inicial sobre Remove (V-02)");
         for (index, label) in plan.enabled.iter().zip(&plan.labels) {
             let button = &spec.buttons[*index];
             assert!(button.enabled, "only enabled rows are offered");
-            assert_eq!(
-                *label,
-                format!("{} {}", button.action.icon(), button.action.label())
+            assert!(
+                label.starts_with(&format!(
+                    "{} {}",
+                    button.action.icon(),
+                    button.action.label()
+                )),
+                "label sin sufijo inválido: {label}"
             );
         }
+
+        // V-03 (UpToDate): habilitadas Change/Remove/Exit, cursor en Remove.
+        let up_to_date = menu_spec(InstalledState::UpToDate);
+        let plan = line_menu_plan(&view(&up_to_date)).expect("Exit keeps the menu alive");
+        assert_eq!(plan.default, 1, "cursor sobre Remove también en V-03");
     }
 
     #[test]
@@ -429,13 +477,17 @@ mod tests {
         // NotInstalled: three disabled buttons, each with its own reason.
         let spec = menu_spec(InstalledState::NotInstalled);
         let plan = line_menu_plan(&view(&spec)).expect("Install keeps the menu alive");
+        assert_eq!(
+            plan.default, 0,
+            "V-01: cursor sobre Install (única habilitada útil)"
+        );
 
         for button in spec.buttons.iter().filter(|button| !button.enabled) {
             let reason = button
                 .reason
                 .expect("a disabled button always carries a reason");
             let line = format!(
-                "{} {}: {reason}",
+                "{} {}: {reason} [Blocked option]",
                 button.action.icon(),
                 button.action.label()
             );
@@ -455,7 +507,8 @@ mod tests {
         let rendered = menu_screen(&view, plan.body).render();
         assert!(
             rendered.starts_with(
-                "Tepochcalli 0.1.0 · Installed version 0.1.0 · embedder: not configured"
+                "Tepochcalli 0.1.0 · Installed version 0.1.0 · embedder: \
+                 ⚠️ Not configured, select Change Embedder to set up a model for RAG embeddings"
             ),
             "header first:\n{rendered}"
         );
@@ -470,7 +523,10 @@ mod tests {
         let plan = line_menu_plan(&absent).expect("Install keeps the menu alive");
         let rendered = menu_screen(&absent, plan.body).render();
         assert!(
-            rendered.starts_with("Tepochcalli 0.1.0 · not installed · embedder: not configured"),
+            rendered.starts_with(
+                "Tepochcalli 0.1.0 · not installed · embedder: \
+                 ⚠️ Not configured, select Change Embedder to set up a model for RAG embeddings"
+            ),
             "no installed version is named honestly, never a dash:\n{rendered}"
         );
         assert!(

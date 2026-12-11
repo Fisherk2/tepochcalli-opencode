@@ -58,8 +58,11 @@ fn menu_header_carries_the_resolved_versions_and_embedder_never_a_placeholder() 
     )
     .render();
     assert!(
-        absent.starts_with("Tepochcalli 0.1.0 · not installed · embedder: not configured"),
-        "sin instalación se dice `not installed`, nunca un guion:\n{absent}"
+        absent.starts_with(
+            "Tepochcalli 0.1.0 · not installed · embedder: \
+             ⚠️ Not configured, select Change Embedder to set up a model for RAG embeddings"
+        ),
+        "sin instalación se dice `not installed` y el aviso largo de embedder:\n{absent}"
     );
     assert!(
         !absent.contains("instalada: —"),
@@ -75,44 +78,43 @@ fn menu_select_offers_only_enabled_rows_in_spec_order() {
     assert_eq!(
         panel.labels,
         vec![
-            "🟢 Update",
-            "🟣 Change Embedder",
-            "🔴 Desinstall",
+            "🟢 Update - 0.1.0",
+            "🟣 Change Embedder - ⚠️ No embedder model",
+            "🔴 Remove - 0.0.9",
             "🟠 Exit"
         ],
-        "el Select no debe ofrecer la fila deshabilitada"
+        "el Select no debe ofrecer la fila deshabilitada; sufijos de la guía"
     );
     for (index, label) in panel.enabled.iter().zip(&panel.labels) {
         let button = &spec.buttons[*index];
         assert!(button.enabled, "solo se ofrecen filas habilitadas");
-        assert_eq!(
-            *label,
-            format!("{} {}", button.action.icon(), button.action.label())
+        assert!(
+            label.starts_with(&format!(
+                "{} {}",
+                button.action.icon(),
+                button.action.label()
+            )),
+            "label sin sufijo inválido: {label}"
         );
     }
 }
 
 #[test]
-fn menu_first_enabled_row_is_the_initial_selection_without_a_saved_cursor() {
-    // `line_menu` llama a `.default(0)`: la primera fila ofrecida es la
-    // selección inicial, sin cursor persistido entre ejecuciones.
-    for (state, first) in [
+fn menu_cursor_starts_on_the_guide_row_per_state() {
+    // Corrector 2026-12-10: cursor inicial según la guía — Install sin
+    // instalar, Remove con instalación (antigua o actual), Exit en futura
+    // (la única habilitada). Sin cursor persistido entre ejecuciones.
+    for (state, cursor) in [
         (InstalledState::NotInstalled, MenuAction::Install),
-        (InstalledState::UpToDate, MenuAction::ChangeEmbedder),
-        (InstalledState::Outdated, MenuAction::Update),
+        (InstalledState::UpToDate, MenuAction::Desinstall),
+        (InstalledState::Outdated, MenuAction::Desinstall),
         (InstalledState::Ahead, MenuAction::Exit),
     ] {
         let spec = spec(state);
         let panel = plan(state, Some("0.1.0"), "not configured");
-        let expected = spec
-            .buttons
-            .iter()
-            .position(|button| button.enabled)
-            .expect("Exit siempre habilitado");
-        assert_eq!(panel.enabled.first(), Some(&expected), "{state:?}");
         assert_eq!(
-            spec.buttons[panel.enabled[0]].action, first,
-            "la fila inicial en {state:?} debe ser {first:?}"
+            spec.buttons[panel.enabled[panel.default]].action, cursor,
+            "el cursor en {state:?} debe abrir sobre {cursor:?}"
         );
         assert_eq!(panel.labels.len(), panel.enabled.len(), "{state:?}");
     }
@@ -128,7 +130,7 @@ fn menu_each_disabled_row_prints_its_reason_in_plain_text() {
             .reason
             .expect("una fila deshabilitada siempre lleva razón");
         let line = format!(
-            "{} {}: {reason}",
+            "{} {}: {reason} [Blocked option]",
             button.action.icon(),
             button.action.label()
         );

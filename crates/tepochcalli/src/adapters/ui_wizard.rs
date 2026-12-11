@@ -18,7 +18,7 @@ use crate::application::embedder_menu::{
     ask_cuda_device, is_cuda_n_row, preselect_choice, preselect_external_model,
     preselect_local_model, probe_download_line, remember_download_preview,
 };
-use crate::application::{embedder_label, embedder_rows, EmbedderPresence, HomeView};
+use crate::application::{embedder_rows, EmbedderPresence, HomeView};
 use crate::domain::{EmbedderChoice, MenuAction, WizardError};
 use crate::ports::{HostFacts, HostProbe, HttpClient, Ui, NO_DEFAULT};
 
@@ -110,38 +110,120 @@ fn base(
     }
 }
 
-fn files_block(scopes: &[&str], heading: &str) -> String {
-    let mut body = format!("{heading}\n\n");
+/// Líneas de scopes (`  - {scope}`) sin heading: el heading va en el
+/// campo `intro` de la Screen (`📂 {vault} -> {intro}`).
+fn scopes_lines(scopes: &[&str]) -> String {
+    let mut out = String::new();
     for scope in scopes {
-        body.push_str(&format!("  - {scope}\n"));
+        out.push_str(&format!("  - {scope}\n"));
     }
-    body
+    out
 }
 
 /// V-05: resumen, rutas y selector Si/No visible; el pie y la cabecera
-/// comunes salen de `base`. `download_line` (sondeada en V-11) va integrada
-/// en esta misma pantalla, antes de la pregunta — nunca como panel aparte
-/// que limpie V-05 (beta.13).
+/// comunes salen de `base`. La pregunta vive solo en el prompt del
+/// `Select` (nunca duplicada en el cuerpo) y el aviso de backup cierra
+/// el cuerpo, como la plantilla. `download_line` (sondeada en V-11) va
+/// como ítem de la lista de cambios, en esta misma pantalla.
 #[must_use]
 pub fn v05_screen(action: MenuAction, view: &HomeView, download_line: Option<&str>) -> Screen {
     let (summary, scopes) = action.summary_scopes();
-    let mut body = files_block(scopes, "→ Summary of changes:");
+    let mut body = scopes_lines(scopes);
     body.push_str(&format!("\n{summary}\n"));
     if let Some(line) = download_line {
-        body.push_str(&format!("\n{line}\n"));
+        body.push_str(&format!("\n  - {line}\n"));
     }
-    body.push_str(&format!("\n❔ Do you want to {}?\n", action.verb_phrase()));
-    base(
+    body.push_str("\n⚠️ Back up your vault in case of file corruption.");
+    let mut screen = base(
         view,
         "❔ Confirmation ❔",
-        Some("⚠️ Back up your vault in case of file corruption".to_string()),
+        None,
         Some(KEYS_MENU),
         Decoration::Angles,
         body,
-    )
+    );
+    screen.intro = Some("Summary of changes:".to_string());
+    screen
 }
 
-/// V-14 (install) y V-10 (cambiar modelo): ficheros, hardware y pregunta.
+/// Ejecución del modelo activo para los campos V-07/V-08/V-10:
+/// `API` (provider externo), `CUDA`/`CPU` (device local) o
+/// `not configured`. Lee el TOML real; sin modelo no inventa modo.
+fn active_execution(view: &HomeView) -> String {
+    let vault = Path::new(&view.vault);
+    let body = std::fs::read_to_string(crate::application::config_path(vault)).unwrap_or_default();
+    let model =
+        crate::application::text::config_value(&body, "model").filter(|model| !model.is_empty());
+    let Some(model) = model else {
+        return "not configured".to_string();
+    };
+    let _ = model;
+    if crate::application::text::provider_of(&body) == Some(crate::domain::Provider::Api) {
+        return "API".to_string();
+    }
+    match crate::application::text::config_value(&body, "device").as_deref() {
+        Some(device) if device.starts_with("cuda") => "CUDA".to_string(),
+        Some("cpu") => "CPU".to_string(),
+        Some(device) => device.to_uppercase(),
+        None => "not configured".to_string(),
+    }
+}
+
+/// Bloque de campos del modelo activo (guía V-07/V-08/V-10, en inglés):
+/// lista de instalados en MODEL_DIR, modelo/peso/ID/ejecución, hardware
+/// medido. La línea `Recommended` se omite a propósito: no hay estimación
+/// pineada para el modelo YA instalado (`badge_for_estimate` clasifica
+/// candidatas sondeadas, no snapshots) y el corrector prohibe inventar
+/// umbrales — hueco declarado en el informe del slice.
+fn model_fields_block(view: &HomeView, facts: &HostFacts) -> String {
+    let vault = Path::new(&view.vault);
+    let models_base = crate::application::model_dir::resolve(vault)
+        .unwrap_or_else(|_| vault.join(".tepochcalli").join("models"));
+    let entries = crate::application::list_snapshots(&models_base);
+    let body_text =
+        std::fs::read_to_string(crate::application::config_path(vault)).unwrap_or_default();
+    let model = crate::application::text::config_value(&body_text, "model")
+        .filter(|model| !model.is_empty());
+
+    let mut out = String::new();
+    if !entries.is_empty() {
+        out.push_str("Installed models:\n");
+        for entry in &entries {
+            out.push_str(&format!(
+                "  - {} ({})\n",
+                entry.name,
+                crate::application::format_gb(entry.bytes)
+            ));
+        }
+        out.push('\n');
+    }
+
+    let weight = model.as_ref().and_then(|model| {
+        let prefix = format!("{}@", crate::application::model_download::model_slug(model));
+        entries
+            .iter()
+            .find(|entry| entry.name.starts_with(&prefix))
+            .map(|entry| entry.bytes as f64 / 1_000_000.0)
+    });
+    out.push_str(&format!(
+        "- Model: {}\n",
+        model.as_deref().unwrap_or("not configured")
+    ));
+    out.push_str(&format!(
+        "- Weight: {}\n",
+        weight.map_or_else(|| "—".to_string(), |mb| format!("{mb:.1} MB"))
+    ));
+    out.push_str(&format!(
+        "- HuggingFace ID: {}\n",
+        model.as_deref().unwrap_or("—")
+    ));
+    out.push_str(&format!("- Execution: {}\n", active_execution(view)));
+    out.push_str(&hardware_block(facts));
+    out
+}
+
+/// V-14 (install) y V-10 (cambiar modelo): ficheros, hardware (y, solo en
+/// V-10, el bloque de campos del modelo activo) y pregunta.
 #[must_use]
 pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen {
     let (scopes, heading, title) = if install {
@@ -157,83 +239,125 @@ pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen 
             "🟣 Change Embedder 🟣",
         )
     };
-    let mut body = files_block(scopes, &format!("📂 -> {heading}"));
-    body.push_str("\n💻 Hardware available:\n");
-    body.push_str(&hardware_block(facts));
+    let mut body = scopes_lines(scopes);
+    if install {
+        body.push_str("\n💻 Hardware available:\n");
+        body.push_str(&hardware_block(facts));
+    } else {
+        body.push('\n');
+        body.push_str(&model_fields_block(view, facts));
+    }
     body.push_str("\nHow do you want to run the embedder model?\n");
-    base(view, title, None, Some(KEYS_MENU), Decoration::Angles, body)
+    let mut screen = base(view, title, None, Some(KEYS_MENU), Decoration::Angles, body);
+    screen.intro = Some(heading.to_string());
+    screen
 }
 
-/// V-11: ID de HuggingFace; el modelo recomendado es SOLO texto del prompt.
+/// V-11: ID de HuggingFace, con los ficheros a tocar al frente; el modelo
+/// recomendado es SOLO texto del prompt y el aviso enlaza las etiquetas HF.
 #[must_use]
-pub fn hf_id_screen(view: &HomeView) -> Screen {
-    base(
-        view,
-        "🟣 Change Embedder 🟣",
-        None,
-        Some(KEYS_MENU),
-        Decoration::Angles,
-        "Enter the HuggingFace embedder model ID\n\
+pub fn hf_id_screen(view: &HomeView, scopes: &[&str]) -> Screen {
+    let mut body = scopes_lines(scopes);
+    body.push_str(
+        "\nEnter the HuggingFace embedder model ID\n\
          (recommended: ibm-granite/granite-embedding-311m-multilingual-r2):\n\n\
          ▶️ Type the model ID\n\n\
          ⚠️ Only models with embedding tags are accepted; \
-         the `test-embed` gate decides.\n"
-            .to_string(),
-    )
-}
-
-/// V-12: ID + clave secreta, con el destino de la clave visible.
-#[must_use]
-pub fn api_screen(view: &HomeView) -> Screen {
-    base(
+         the `test-embed` gate decides.\n\
+         https://huggingface.co/models?other=embeddings\n\
+         https://huggingface.co/models?other=text-embeddings-inference\n\
+         https://huggingface.co/models?other=text-embeddings\n\
+         https://huggingface.co/models?other=embedding\n",
+    );
+    let mut screen = base(
         view,
         "🟣 Change Embedder 🟣",
         None,
         Some(KEYS_MENU),
         Decoration::Angles,
-        "Enter your OpenAI API model ID (e.g. qwen3-embedding-8b):\n\n\
+        body,
+    );
+    screen.intro =
+        Some("The following files/directories will be replaced and updated:".to_string());
+    screen
+}
+
+/// V-12: ID + clave secreta, con los ficheros a tocar al frente y el
+/// destino de la clave visible.
+#[must_use]
+pub fn api_screen(view: &HomeView, scopes: &[&str]) -> Screen {
+    let mut body = scopes_lines(scopes);
+    body.push_str(
+        "\nEnter your OpenAI API model ID (e.g. qwen3-embedding-8b):\n\n\
          ▶️ Type the model ID\n\n\
          API Key:\n\n\
          ▶️ Type the key (it is not shown on screen)\n\n\
          ⚠️ Only embedding-dedicated models are accepted. Your key is stored in \
-         `.tepochcalli/tepochcalli.toml` (mode 600 and gitignored).\n"
-            .to_string(),
-    )
-}
-
-/// V-07: estado del embedder + hardware y las tres salidas del submenú.
-#[must_use]
-pub fn change_embedder_screen(view: &HomeView, facts: &HostFacts) -> Screen {
-    let mut body = format!("Your embedder model: {}\n\n", embedder_label(view.embedder));
-    body.push_str(&hardware_block(facts));
-    body.push_str("\nWhat do you want to configure?\n");
-    base(
+         `.tepochcalli/tepochcalli.toml` (mode 600 and gitignored).\n",
+    );
+    let mut screen = base(
         view,
         "🟣 Change Embedder 🟣",
-        Some("⚠️ Back up your vault in case of file corruption".to_string()),
+        None,
         Some(KEYS_MENU),
         Decoration::Angles,
         body,
-    )
+    );
+    screen.intro =
+        Some("The following files/directories will be replaced and updated:".to_string());
+    screen
+}
+
+/// V-07: estado del embedder (lista + campos) y las salidas del submenú.
+/// Sin modelo local, ejecución/eliminar se anuncian bloqueadas en el
+/// cuerpo y **no** se presentan al `Select` (patrón del menú principal).
+#[must_use]
+pub fn change_embedder_screen(view: &HomeView, facts: &HostFacts) -> Screen {
+    let local = view.embedder == EmbedderPresence::LocalModel;
+    let mut body = model_fields_block(view, facts);
+    body.push_str("\nWhat do you want to configure?\n");
+    if !local {
+        body.push_str("Change execution mode - CUDA or CPU [Blocked option]\n");
+        body.push_str("Delete Local Model [Blocked option]\n");
+    }
+    body.push_str("\n⚠️ Back up your vault in case of file corruption.");
+    let mut screen = base(
+        view,
+        "🟣 Change Embedder 🟣",
+        None,
+        Some(KEYS_MENU),
+        Decoration::Angles,
+        body,
+    );
+    screen.intro = Some(
+        if local {
+            "Your embedder model is configured"
+        } else {
+            "Your embedder model is not configured"
+        }
+        .to_string(),
+    );
+    screen
 }
 
 /// V-08: cambiar modo de ejecución, sin descarga ni re-index.
 #[must_use]
 pub fn execution_screen(view: &HomeView, facts: &HostFacts) -> Screen {
-    let mut body = format!(
-        "Your embedder model is configured as {}\n\n",
-        embedder_label(view.embedder)
-    );
-    body.push_str(&hardware_block(facts));
+    let mut body = model_fields_block(view, facts);
     body.push_str("\nHow do you want to run it?\n");
-    base(
+    let mut screen = base(
         view,
         "🟣 Change Embedder 🟣",
         None,
         Some(KEYS_MENU),
         Decoration::Angles,
         body,
-    )
+    );
+    screen.intro = Some(format!(
+        "Your embedder model is configured as {}",
+        active_execution(view)
+    ));
+    screen
 }
 
 /// V-06/V-09/V-13/V-15/V-16: vista de operación. La barra la dibuja la UI
@@ -322,30 +446,64 @@ pub fn v20_screen(view: &HomeView, model: &str, minutes: u64) -> Screen {
     )
 }
 
+/// Nombre humano de la acción para la frase de V-17 (nunca el Debug del
+/// enum: `ChangeEmbedder`/`Desinstall` no son texto de usuario).
+fn action_display_name(action: MenuAction) -> &'static str {
+    match action {
+        MenuAction::Install => "Install",
+        MenuAction::Update => "Update",
+        MenuAction::ChangeEmbedder => "Change Embedder",
+        MenuAction::Desinstall => "Remove",
+        MenuAction::Exit => "Exit",
+    }
+}
+
 /// V-17: resumen final con `-> Salir` / `Ir al menú` (sin espera de tecla).
 /// `succeeded` es el resultado REAL de la operación: el resumen nunca afirma
 /// un éxito que no ocurrió (tras una compensación el panel de fallo ya se
-/// emitió y esta pantalla no se pinta).
+/// emitió y esta pantalla no se pinta). La nota de la guía se compone aquí:
+/// aviso si esta corrida eligió «Configure later» en V-14 y sugerencia de
+/// recreación del venv si no se detecta `.tepochcalli/venv`.
 #[must_use]
-pub fn summary_screen(action: MenuAction, view: &HomeView, succeeded: bool) -> Screen {
+pub fn summary_screen(
+    action: MenuAction,
+    view: &HomeView,
+    succeeded: bool,
+    configure_later: bool,
+    venv_present: bool,
+    model_dir: &str,
+) -> Screen {
     let (_, scopes) = action.summary_scopes();
-    let mut body = files_block(scopes, "The following files/directories were modified:");
+    let mut body = scopes_lines(scopes);
     if succeeded {
         body.push_str(&format!(
-            "\n🎉 You completed the {:?} successfully 🎉\n\nThank you for using Tepochcalli\n",
-            action
+            "\n🎉 You completed the {} successfully 🎉\n\nThank you for using Tepochcalli\n",
+            action_display_name(action)
         ));
     } else {
         body.push_str("\n⚠️ The operation did not complete: see the failure panel above.\n");
     }
-    base(
+    if configure_later {
+        body.push_str(&format!(
+            "\n⚠️ The RAG will not work unless you add a model in {model_dir} and configure it in tepochcalli.toml (see tepochcalli.toml.example).\n"
+        ));
+    }
+    if !venv_present {
+        body.push_str(
+            "\n⚠️ No .venv found in .tepochcalli/. Recreate it by re-running \
+             `tepochcalli update` (repairs the venv) or `tepochcalli install --resume`.\n",
+        );
+    }
+    let mut screen = base(
         view,
         "Summary",
         None,
         Some(KEYS_MENU),
         Decoration::Summary,
         body,
-    )
+    );
+    screen.intro = Some("The following files/directories were modified:".to_string());
+    screen
 }
 
 /// Pinta la pantalla y pide una fila: único punto donde V-* pasa a `Ui`.
@@ -359,36 +517,25 @@ pub fn select_on(
     ui.select(prompt, options, NO_DEFAULT)
 }
 
-/// V-07: submenú del change embedder. Sin modelo local las dos opciones que
-/// lo exigen se muestran bloqueadas con la razón y devuelven al menú.
+/// V-07: submenú del change embedder. Solo se presentan al `Select` las
+/// opciones habilitadas (cambiar modelo y cancelar siempre; ejecución y
+/// eliminar solo con modelo local) — las bloqueadas quedan visibles en
+/// el cuerpo con `[Blocked option]`, como en el menú principal.
 pub fn ask_submenu(ui: &dyn Ui, view: &HomeView) -> Result<Option<EmbedderSub>, WizardError> {
     let facts = SysHostProbe.snapshot();
     let screen = change_embedder_screen(view, &facts);
     let local = view.embedder == EmbedderPresence::LocalModel;
-    let options = [
-        "Change Model - Local or API Key",
-        if local {
-            "Change execution mode - CUDA or CPU"
-        } else {
-            "Change execution mode - blocked: no local model"
-        },
-        if local {
-            "Delete Local Model"
-        } else {
-            "Delete Local Model - blocked: no local model"
-        },
-        "Cancel",
-    ];
-    let picked = select_on(ui, &screen, "What do you want to configure?", &options)?;
-    if !local && (picked == 1 || picked == 2) {
-        return Ok(None);
+    let mut options = vec!["Change Model - Local or API Key"];
+    let mut actions = vec![EmbedderSub::ChangeModel];
+    if local {
+        options.push("Change execution mode - CUDA or CPU");
+        actions.push(EmbedderSub::ChangeExecution);
+        options.push("Delete Local Model");
+        actions.push(EmbedderSub::DeleteModel);
     }
-    Ok(match picked {
-        0 => Some(EmbedderSub::ChangeModel),
-        1 => Some(EmbedderSub::ChangeExecution),
-        2 => Some(EmbedderSub::DeleteModel),
-        _ => None,
-    })
+    options.push("Cancel");
+    let picked = select_on(ui, &screen, "What do you want to configure?", &options)?;
+    Ok(actions.get(picked).copied())
 }
 
 /// V-14 (install) o V-10 (cambiar modelo): pinta la pantalla y devuelve la
@@ -429,6 +576,7 @@ pub fn plan_input(
     ui: &dyn Ui,
     view: &HomeView,
     mode: Option<(EmbedderChoice, Option<String>)>,
+    scopes: &[&str],
     http: &dyn HttpClient,
 ) -> Result<bool, WizardError> {
     let host = SysHostProbe;
@@ -437,13 +585,26 @@ pub fn plan_input(
             choice @ (EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda),
             device_override,
         )) => {
-            let mut screen = hf_id_screen(view);
+            let mut screen = hf_id_screen(view, scopes);
             ui.screen_panel(&screen.render());
-            let id = ui.input("HuggingFace embedder model ID", None)?;
-            let id = id.trim();
-            if id.is_empty() {
-                return Err(WizardError::UserAborted);
-            }
+            // Sanitización en la propia pantalla: un id no plausible
+            // repinta la misma pantalla con la línea de error y vuelve a
+            // pedir el input (Esc sigue cancelando vía el puerto). El
+            // gate de etiquetas test-embed aguas abajo no cambia.
+            let id = loop {
+                let raw = ui.input("HuggingFace embedder model ID", None)?;
+                let id = raw.trim();
+                if crate::application::text::is_plausible_hf_id(id) {
+                    break id.to_string();
+                }
+                let mut retry = hf_id_screen(view, scopes);
+                retry.body.push_str(
+                    "\n⚠️ Invalid HuggingFace model ID: use an `org/model` id with \
+                     letters, numbers, '.', '_' or '-' (no spaces, no leading '-').\n",
+                );
+                ui.screen_panel(&retry.render());
+            };
+            let id = id.as_str();
             // El peso de la descarga (filtrado, del modelo elegido) se muestra
             // ANTES de confirmar V-05, integrado en esta misma pantalla
             // (repintada con la línea añadida; sin panel aparte que la
@@ -462,7 +623,7 @@ pub fn plan_input(
             preselect_local_model(id, device, &host);
         }
         Some((EmbedderChoice::ExternalApi, _)) => {
-            let mut screen = api_screen(view);
+            let mut screen = api_screen(view, scopes);
             ui.screen_panel(&screen.render());
             let id = ui.input("Embedding model ID of your API", None)?;
             let key = ui.input_secret("API Key")?;
@@ -510,7 +671,13 @@ pub fn ask_device(ui: &dyn Ui, view: &HomeView) -> Result<Option<String>, Wizard
 pub fn plan_embedder_interactively(ui: &dyn Ui, path: &Path) -> Result<bool, WizardError> {
     let view = crate::application::home_view(path);
     let mode = ask_mode(ui, &view, true)?;
-    plan_input(ui, &view, mode, &UreqHttpClient::new())
+    plan_input(
+        ui,
+        &view,
+        mode,
+        &crate::UPDATE_SCOPES,
+        &UreqHttpClient::new(),
+    )
 }
 
 #[cfg(test)]
@@ -680,12 +847,28 @@ mod tests {
             embedder_detail: "not configured".to_string(),
             vault: dir.path().to_string_lossy().into_owned(),
         };
-        let done = summary_screen(MenuAction::Install, &view, true).render();
+        let done = summary_screen(
+            MenuAction::Install,
+            &view,
+            true,
+            false,
+            true,
+            ".tepochcalli/models",
+        )
+        .render();
         assert!(
             done.contains("completed the Install successfully"),
             "{done}"
         );
-        let failed = summary_screen(MenuAction::Install, &view, false).render();
+        let failed = summary_screen(
+            MenuAction::Install,
+            &view,
+            false,
+            false,
+            true,
+            ".tepochcalli/models",
+        )
+        .render();
         assert!(!failed.contains("successfully"), "{failed}");
         assert!(failed.contains("did not complete"), "{failed}");
     }

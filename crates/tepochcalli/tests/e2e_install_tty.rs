@@ -317,7 +317,7 @@ fn e2e_install_tty_un_fallo_vuelve_al_menu_y_exit_entrega_el_codigo() {
     eprintln!("T5 B2: volvió al menú y cerró tras {:?}", start.elapsed());
 }
 
-/// V-17: con un vault instalado, ↓ + Enter elige `Desinstall`, `y` acepta V-05
+/// V-17: con un vault instalado, el cursor inicial ya está sobre `Remove`
 /// y el proceso debe terminar sin que nadie responda a la despedida. Después
 /// de «Desinstall completo» no se envía ninguna tecla: el timeout de
 /// `finish()` es el único guard.
@@ -348,7 +348,7 @@ fn e2e_install_tty_la_despedida_cierra_sin_esperar_una_tecla() {
         ],
     );
     pty.wait_marker(0);
-    pty.send(b"\x1b[B\r"); // ↓ + Enter: segunda fila habilitada.
+    pty.send(b"\r"); // Enter: el cursor inicial ya está sobre Remove (V-03).
     pty.wait_marker(1);
     pty.send(b"\r"); // Sí en V-05: fila 0 marcada desde el primer render.
     pty.wait_marker(2); // Remove completo.
@@ -400,7 +400,7 @@ fn e2e_install_tty_esc_en_v05_sale_41_sin_tocar_el_vault() {
 
     let mut pty = PtySession::spawn(vault.path(), 120, "", &[MENU_MARKER, CONFIRM_MARKER]);
     pty.wait_marker(0);
-    pty.send(b"\x1b[B\r"); // ↓ + Enter: `Desinstall`.
+    pty.send(b"\r"); // Enter: cursor inicial sobre Remove (V-03).
     pty.wait_marker(1); // V-05.
     pty.send(b"\x1b"); // Esc: 41 sin rollback.
     let (status, output) = pty.finish();
@@ -478,7 +478,7 @@ fn e2e_install_tty_no_de_v05_no_toca_el_vault() {
         &[MENU_MARKER, CONFIRM_MARKER, MENU_MARKER],
     );
     pty.wait_marker(0); // menú principal
-    pty.send(b"\x1b[B\r"); // ↓ + Enter: `Desinstall`
+    pty.send(b"\r"); // Enter: cursor inicial sobre Remove (V-03)
     pty.wait_marker(1); // V-05
     pty.send(b"\x1b[B\r"); // ↓ + Enter: fila «No» de V-05.
     pty.wait_marker(2); // vuelve al menú principal
