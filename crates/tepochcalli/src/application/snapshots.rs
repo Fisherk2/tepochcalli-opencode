@@ -158,7 +158,7 @@ pub fn retain_complete_purge_new(models_base: &Path, before: &BTreeSet<String>) 
 
 /// `true` cuando el nombre es un snapshot pineado (`<slug>@<sha-40>`, la
 /// MISMA fórmula de `snapshot_dir`/D59).
-fn snapshot_name_is_pinned(name: &str) -> bool {
+pub(super) fn snapshot_name_is_pinned(name: &str) -> bool {
     name.rsplit_once('@')
         .is_some_and(|(_, sha)| is_sha40_revision(sha))
 }

@@ -247,7 +247,11 @@ pub(crate) fn run_home_cmd(
                         }
                         // Éxito: lo pendiente se salda (salir ya es 0).
                         pending_exit = next_pending(pending_exit, 0);
-                        let screen = summary_screen(action, &view, succeeded);
+                        // El Summary describe el estado TRAS operar: la
+                        // `view` del menú es de antes (precedente:
+                        // `rollback_screen` recalcula en install_lifecycle).
+                        let fresh = home_view(path);
+                        let screen = summary_screen(action, &fresh, succeeded);
                         ui.panel(&screen.title, &screen.render());
                         match ui.select("What do you want to do?", &["Exit", "Go to menu"], 0) {
                             Ok(1) => {

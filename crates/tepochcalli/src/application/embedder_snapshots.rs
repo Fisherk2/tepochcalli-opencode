@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::embedder_config::config_text;
 use super::model_download::{model_slug, snapshot_names};
+use super::snapshots::snapshot_name_is_pinned;
 use super::text::{config_value, provider_of};
 use crate::domain::Provider;
 
@@ -49,14 +50,22 @@ fn dir_bytes(dir: &Path) -> u64 {
 
 /// Snapshots de `MODEL_DIR` ordenados por nombre (ya lo ordena
 /// `snapshot_names`, que excluye el workspace `.cache/`). Solo metadata.
+/// El inventario SOLO lista directorios pineados (`<slug>@<sha40>`): la raíz
+/// de `MODEL_DIR` es también `HF_HOME`, y el hub deja allí su bookkeeping
+/// (`.check_for_update_done`, `.agent_harnesses.json`, `xet/`…), que no es
+/// un snapshot. `snapshot_names` sigue amplio a propósito para la purga.
 #[must_use]
 pub fn list_snapshots(models_base: &Path) -> Vec<SnapshotEntry> {
     snapshot_names(models_base)
         .into_iter()
-        .map(|name| {
+        .filter(|name| snapshot_name_is_pinned(name))
+        .filter_map(|name| {
             let dir = models_base.join(&name);
-            let bytes = if dir.is_dir() { dir_bytes(&dir) } else { 0 };
-            SnapshotEntry { name, dir, bytes }
+            dir.is_dir().then(|| SnapshotEntry {
+                bytes: dir_bytes(&dir),
+                name,
+                dir,
+            })
         })
         .collect()
 }

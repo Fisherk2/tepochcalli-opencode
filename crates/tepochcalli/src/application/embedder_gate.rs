@@ -56,9 +56,17 @@ pub(super) fn run_gate(
     parse_gate(&out.stdout)
 }
 
+/// Entorno offline del gate verificado (`GateRequest.verify`): el modelo ya
+/// lo descargó C2/I2 una sola vez vía CLI de HF; el gate lo valida EN LOCAL y
+/// jamás baja pesos. El probe de consentimiento (`spawn_probe`) no lo lleva:
+/// sigue online para leer la metadata `custom_code`.
+const GATE_OFFLINE_ENV: [(&str, &str); 2] =
+    [("HF_HUB_OFFLINE", "1"), ("TRANSFORMERS_OFFLINE", "1")];
+
 /// Igual que `run_gate`, con el flag de confianza ya concedido en interactivo.
 /// El booleano explícito conserva la firma de los callers que no conceden
-/// nada (mantenimiento, reindex).
+/// nada (mantenimiento, reindex). `offline` (de `GateRequest.verify`) fuerza
+/// el hijo del gate sin red de hub.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_gate_with_trust(
     proc: &dyn CommandRunner,
@@ -69,8 +77,10 @@ pub(super) fn run_gate_with_trust(
     cancel: Option<&CancelToken>,
     trust_remote_code: bool,
     device: Option<&str>,
+    offline: bool,
 ) -> Result<GateOk, WizardError> {
     validate_revision(revision)?;
+    let extra_env: &[(&str, &str)] = if offline { &GATE_OFFLINE_ENV } else { &[] };
     let out = spawn_gate_with_trust(
         proc,
         vault,
@@ -80,6 +90,7 @@ pub(super) fn run_gate_with_trust(
         cancel,
         trust_remote_code,
         device,
+        extra_env,
     )?;
     parse_gate(&out.stdout)
 }
@@ -139,6 +150,7 @@ pub(super) fn run_gate_cancellable(
                 Some(cancel),
                 trust_remote_code,
                 request.device,
+                request.verify,
             ));
         },
     );

@@ -130,7 +130,15 @@ pub(super) fn spawn_gate(
     device: Option<&str>,
 ) -> Result<CommandOutput, WizardError> {
     spawn_gate_with_trust(
-        proc, vault, model_id, revision, token, cancel, false, device,
+        proc,
+        vault,
+        model_id,
+        revision,
+        token,
+        cancel,
+        false,
+        device,
+        &[],
     )
 }
 
@@ -147,6 +155,7 @@ pub(super) fn spawn_gate_with_trust(
     cancel: Option<&CancelToken>,
     trust_remote_code: bool,
     device: Option<&str>,
+    extra_env: &[(&str, &str)],
 ) -> Result<CommandOutput, WizardError> {
     let mut args: Vec<&str> = vec!["-m", FLOW_MODULE, GATE_SUBCOMMAND, "--model", model_id];
     if let Some(sha) = revision {
@@ -162,7 +171,7 @@ pub(super) fn spawn_gate_with_trust(
     if trust_remote_code {
         args.push(TRUST_REMOTE_CODE_ARG);
     }
-    run_flow_cli(proc, vault, &args, &[], token, cancel, gate_timeout())
+    run_flow_cli(proc, vault, &args, extra_env, token, cancel, gate_timeout())
 }
 
 /// Probe de metadatos del repo (C6): `venv python -m tepochcalli_flow

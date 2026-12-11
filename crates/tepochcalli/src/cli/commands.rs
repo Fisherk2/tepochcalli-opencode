@@ -187,10 +187,17 @@ pub(crate) fn run_config_embedder(
     // Alcance SIGINT propio: el guard traduce la señal al token del cambio.
     let cancel = CancelToken::new();
     let _sigint = SigintGuard::new(&cancel);
+    // Mismo cableado que update (I5): el gate corre bajo los sub-hitos de
+    // `CancelAwareProc` (GateStages) en vez de en silencio tras C2.
+    let aware_proc = CancelAwareProc {
+        inner: &proc,
+        cancel: &cancel,
+        vault: path,
+    };
     let deps = ChangeDeps {
         ui: &*ui,
         host: &SysHostProbe,
-        proc: &proc,
+        proc: &aware_proc,
         http: &http,
         cancel: cancel.clone(),
         uvx,

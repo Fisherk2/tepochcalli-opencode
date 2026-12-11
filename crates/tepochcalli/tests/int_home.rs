@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use common::{FakeUiScript, ScriptedUi};
+use tepochcalli::adapters::ui_wizard::summary_screen;
 use tepochcalli::adapters::HeadlessUi;
 use tepochcalli::application::{
     choose_action, embedder_label, home_view, wizard_version, EmbedderPresence, RUNTIME_DIR,
@@ -242,5 +243,46 @@ fn an_exhausted_script_is_a_typed_abort_never_a_hang() {
     assert_eq!(
         choose_action(&*boxed, dir.path()),
         Err(WizardError::UserAborted)
+    );
+}
+
+/// Beta.13 (B): el Summary se construye con la view recalculada TRAS operar
+/// (`cli/home.rs` rehace `home_view` en el paso Summary): tras un Change
+/// exitoso el header nombra el modelo nuevo, jamás el `not configured`
+/// previo a C3 ni el modelo anterior.
+#[test]
+fn summary_header_after_change_shows_the_new_model() {
+    let dir = vault(Some("0.1.0"));
+    let runtime = dir.path().join(RUNTIME_DIR);
+    std::fs::create_dir_all(&runtime).expect("runtime dir");
+    std::fs::write(
+        runtime.join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"none\"\n",
+    )
+    .expect("config degradada fixture");
+    assert_eq!(
+        home_view(dir.path()).embedder_detail,
+        "not configured",
+        "antes de C3 no hay modelo que mostrar"
+    );
+
+    // C3 escribe la config local nueva.
+    std::fs::write(
+        runtime.join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"local\"\n\
+         model = \"ibm-granite/granite-embedding-311m-multilingual-r2\"\n\
+         revision = \"44399559930365213510b1ee2eb15ded83374f0e\"\ndevice = \"cpu\"\n",
+    )
+    .expect("config post-C3 fixture");
+
+    let fresh = home_view(dir.path());
+    let rendered = summary_screen(MenuAction::ChangeEmbedder, &fresh, true).render();
+    assert!(
+        rendered.contains("embedder: ibm-granite/granite-embedding-311m-multilingual-r2 (cpu)"),
+        "el Summary muestra el modelo recién configurado:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains("embedder: not configured"),
+        "jamás el header stale previo a C3:\n{rendered}"
     );
 }

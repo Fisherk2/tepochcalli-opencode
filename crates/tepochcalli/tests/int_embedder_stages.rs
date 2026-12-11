@@ -6,16 +6,18 @@
 mod common;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use common::hf::{hf_meta, http_serving};
-use common::{cmd_ok, host_16gb, FakeHost, FakeHttp, LogSink, ProgressTapUi, RecordingProc, TapUi};
+use common::{
+    cmd_ok, gate_ok, host_16gb, FakeHost, FakeHttp, LogSink, ProgressTapUi, RecordingProc, TapUi,
+};
 use tepochcalli::application::embedder_menu::{preselect_choice, preselect_model};
 use tepochcalli::application::{
     format_gb, list_snapshots, run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome,
 };
 use tepochcalli::domain::{CancelToken, EmbedderChoice, Stage, WizardError};
-use tepochcalli::ports::Ui;
+use tepochcalli::ports::{CommandOutput, CommandRunner, Ui};
 
 const OLD_MODEL: &str = "paraphrase-multilingual-MiniLM-L12-v2";
 const NEW_MODEL: &str = "BAAI/bge-m3";
@@ -607,4 +609,155 @@ fn change_never_spawns_the_test_embed_gate() {
         "Change no invoca el gate test-embed (el corrupto lo detecta \
          index_refresh), got: {calls:?}"
     );
+}
+
+/// Proc fake que materializa el snapshot cuando llega la descarga `uvx`:
+/// el gate verificado exige el snapshot en disco tras su `ok`.
+struct DownloadMaterializes {
+    inner: RecordingProc,
+    dest: PathBuf,
+}
+
+impl CommandRunner for DownloadMaterializes {
+    fn run(
+        &self,
+        program: &str,
+        args: &[&str],
+        cwd: &Path,
+        env: &[(&str, &str)],
+    ) -> Result<CommandOutput, WizardError> {
+        if args.contains(&"download") {
+            std::fs::create_dir_all(&self.dest).expect("dest fixture");
+            std::fs::write(self.dest.join("config.json"), b"{}").expect("config fixture");
+            std::fs::write(self.dest.join("model.safetensors"), b"w").expect("weights fixture");
+        }
+        self.inner.run(program, args, cwd, env)
+    }
+}
+
+fn create_venv_python(vault: &Path) {
+    let python = vault
+        .join(".tepochcalli")
+        .join("venv")
+        .join(if cfg!(windows) {
+            "Scripts/python.exe"
+        } else {
+            "bin/python"
+        });
+    std::fs::create_dir_all(python.parent().expect("padre del intérprete")).expect("venv fixture");
+    std::fs::write(python, b"fake-python").expect("intérprete fixture");
+}
+
+/// Beta.13 (A): el escaneo C1 solo lista snapshots pineados; el bookkeeping
+/// que HF deja en la raíz de `MODEL_DIR` (su `HF_HOME`) no es un snapshot.
+#[test]
+fn c1_scan_ignores_hf_home_bookkeeping_junk() {
+    let vault = old_vault();
+    let models = vault.path().join(".tepochcalli/models");
+    for junk in [
+        ".agent_harnesses.json",
+        ".check_for_update_done",
+        ".check_for_skill_update_done",
+    ] {
+        std::fs::write(models.join(junk), b"x").expect("junk fixture");
+    }
+    for junk_dir in ["xet", ".cache"] {
+        std::fs::create_dir_all(models.join(junk_dir)).expect("junk dir fixture");
+    }
+
+    let names: Vec<String> = list_snapshots(&models)
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert_eq!(
+        names,
+        vec![format!("{OLD_MODEL}@{OLD_SHA}")],
+        "solo el snapshot pineado es inventario"
+    );
+
+    // Y el log del C1 en una corrida real tampoco lo nombra.
+    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([cmd_ok("")]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+    let sink = LogSink::install();
+    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
+    LogSink::uninstall();
+    assert!(matches!(outcome, ChangeOutcome::Changed(_)));
+    let log = sink.text();
+    assert!(
+        log.contains(&format!("{OLD_MODEL}@{OLD_SHA}")),
+        "C1 lista el pineado:\n{log}"
+    );
+    assert!(
+        !log.contains(".agent_harnesses"),
+        "el bookkeeping de HF no se lista como snapshot:\n{log}"
+    );
+}
+
+/// Beta.13 (A): con V-20 aceptado, C2 descarga UNA vez (uvx) y el gate
+/// `embed-check` corre offline contra el snapshot local; el probe de
+/// consentimiento sigue online. El TOML se escribe tras el gate ok.
+#[test]
+fn c2_gate_child_runs_offline_after_snapshot_download() {
+    let vault = old_vault();
+    create_venv_python(vault.path());
+    let dest = vault
+        .path()
+        .join(".tepochcalli/models")
+        .join(format!("{}@{NEW_SHA}", NEW_MODEL.replace('/', "__")));
+    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
+    let ui = TapUi::new(vec![1], vec![]); // V-20: «Probar Modelo Embebido»
+    let http = FakeHttp::new(HashMap::new());
+    let recording = RecordingProc::scripted([cmd_ok(""), gate_ok(NEW_MODEL, 384, 650_000_000u64)]);
+    let proc = DownloadMaterializes {
+        inner: recording,
+        dest,
+    };
+    let host = host_16gb();
+    let deps = ChangeDeps {
+        ui: &ui,
+        host: &host,
+        proc: &proc,
+        http: &http,
+        cancel: CancelToken::new(),
+        uvx: PathBuf::from("uvx"),
+        non_interactive: false,
+    };
+
+    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio con gate");
+    match outcome {
+        ChangeOutcome::Changed(report) => {
+            assert!(report.downloaded, "destino nuevo ⇒ descarga C2");
+        }
+        ChangeOutcome::Deleted(_) => panic!("un modelo nuevo es cambio, no borrado"),
+    }
+
+    let calls = proc.inner.calls();
+    let uvx_calls = calls.iter().filter(|call| call.program == "uvx").count();
+    assert_eq!(uvx_calls, 1, "exactamente una descarga uvx, got: {calls:?}");
+    let gate = calls
+        .iter()
+        .find(|call| call.args.iter().any(|arg| arg == "embed-check"))
+        .expect("el gate corre tras V-20 aceptado");
+    for pair in [("HF_HUB_OFFLINE", "1"), ("TRANSFORMERS_OFFLINE", "1")] {
+        assert!(
+            gate.env.contains(&(pair.0.to_string(), pair.1.to_string())),
+            "el hijo del gate lleva {pair:?}: {:?}",
+            gate.env
+        );
+    }
+    let probes = proc.inner.probe_calls();
+    assert_eq!(probes.len(), 1, "el probe de consentimiento corre igual");
+    assert!(
+        !probes[0].env.iter().any(|(key, _)| key == "HF_HUB_OFFLINE"),
+        "el probe sigue online (metadata custom_code): {:?}",
+        probes[0].env
+    );
+    let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
+        .expect("config escrita en C3 tras el gate");
+    assert!(body.contains(NEW_MODEL), "C3 escribe el modelo:\n{body}");
+    assert!(body.contains(NEW_SHA), "C3 pinea la revisión:\n{body}");
 }
