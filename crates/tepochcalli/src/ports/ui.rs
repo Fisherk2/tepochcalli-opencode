@@ -66,18 +66,25 @@ pub fn progress_header(vault: &str, scopes: &[&str], warning: &str) -> String {
     out
 }
 
-/// `true` en TTY con color: una transición V-* borra la pantalla anterior.
-/// Exige stdout Y stderr porque los prompts de `dialoguer` escriben en stdout
-/// y el `clear` en stderr: si uno está redirigido, la sesión no es interactiva.
+/// Predicado puro del clear (F5): una transición V-* borra la pantalla
+/// anterior solo en sesión interactiva. Exige stdout Y stderr TTY porque
+/// los prompts de `dialoguer` escriben en stdout y el `clear` en stderr:
+/// si uno está redirigido, la sesión no es interactiva. `NO_COLOR` NO
+/// entra: gatea el color de los paneles, no el borrado (beta.13).
+fn clears_on(stdout_tty: bool, stderr_tty: bool) -> bool {
+    stdout_tty && stderr_tty
+}
+
 fn clears_on_screen() -> bool {
-    std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal()
-        && std::env::var_os("NO_COLOR").is_none()
+    clears_on(
+        std::io::stdout().is_terminal(),
+        std::io::stderr().is_terminal(),
+    )
 }
 
 /// Borra la pantalla anterior ANTES de pintar la siguiente. Es `clear` sobre
-/// la misma terminal —no alternate-screen— y no-op en pipes/`NO_COLOR`, donde
-/// la salida sigue siendo texto plano y parseable. Vive en el puerto para
+/// la misma terminal —no alternate-screen— y no-op en pipes, donde la
+/// salida sigue siendo texto plano y parseable. Vive en el puerto para
 /// que `application` pueda pedirlo sin importar `adapters/` (gates V-19/V-20).
 pub fn clear_screen() {
     if clears_on_screen() {
@@ -558,5 +565,18 @@ mod tests {
         progress.set_live(Some("Fetching 20 files: 100% 20/20".to_string()));
         progress.set_stage(None);
         assert_eq!(progress.live(), None, "limpiar la etapa también la limpia");
+    }
+
+    /// F5 (beta.13): con `NO_COLOR` presente, una sesión TTY sí limpia —
+    /// el predicado puro no lee el entorno y el color se gatea aparte.
+    #[test]
+    fn el_clear_no_depende_de_no_color() {
+        std::env::set_var("NO_COLOR", "1");
+        let allowed = clears_on(true, true);
+        std::env::remove_var("NO_COLOR");
+        assert!(allowed, "TTY+TTY limpia aunque NO_COLOR exista");
+        assert!(!clears_on(true, false), "sin stderr TTY no hay sesión");
+        assert!(!clears_on(false, true), "sin stdout TTY no hay sesión");
+        assert!(!clears_on(false, false), "en pipe no se limpia");
     }
 }
