@@ -19,7 +19,10 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
+import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -48,6 +51,39 @@ def test_backend_is_cached_while_the_config_is_unchanged(
 
     assert server._backend() is first
     assert first.expected_model is not NEW_MODEL
+
+
+def test_backend_construction_under_thread_race_builds_exactly_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Beta.15: `_backend()` entra vía `asyncio.to_thread` desde cada request.
+
+    Ocho hilos saliendo a la vez con la construcción ralentizada (ventana del
+    check-then-set ensanchada) deben construir UN backend y recibir el mismo
+    objeto — sin el candado, construían varios (y varias ops/modelos).
+    """
+    _wire_vault(tmp_path, monkeypatch)
+    builds: list[int] = []
+    barrier = threading.Barrier(8)
+    real_backend = server._VaultSearchBackend
+
+    class _SlowBackend(real_backend):  # type: ignore[valid-type, misc]
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            builds.append(1)
+            time.sleep(0.05)  # ensancha la ventana check-then-set a propósito
+            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(server, "_VaultSearchBackend", _SlowBackend)
+
+    def _race() -> object:
+        barrier.wait(timeout=10)
+        return server._backend()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _i: _race(), range(8)))
+
+    assert len(builds) == 1, f"construcciones bajo carrera: {len(builds)} (esperado: 1)"
+    assert all(result is results[0] for result in results)
 
 
 def test_backend_rebuilds_after_a_config_swap_in_the_same_session(

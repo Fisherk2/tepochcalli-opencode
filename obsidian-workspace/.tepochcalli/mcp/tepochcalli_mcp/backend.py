@@ -12,6 +12,7 @@ son los únicos módulos de la capa MCP que tocan el motor (`lancedb`, `cocoinde
 from __future__ import annotations
 
 import contextlib
+import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -72,6 +73,8 @@ class _VaultSearchBackend:
         self._vault_root = vault_root
         self._config = config
         self._reader: ChunkReader | None = None
+        self._reader_lock = threading.Lock()
+        """Candado de la construcción perezosa del lector (doble chequeo en `cited_chunks`)."""
         self._state_cache: tuple[int, _IndexState] | None = None
         self._db_size_cache: tuple[int, int] | None = None
 
@@ -219,13 +222,17 @@ class _VaultSearchBackend:
         ⇒ `E_MODEL_INVALID` sin descargar nada.
         """
         if self._reader is None:
-            from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
+            # Doble chequeo bajo candado: dos búsquedas frías en paralelo no
+            # deben construir dos lectores (y dos ops/modelos) en carrera.
+            with self._reader_lock:
+                if self._reader is None:
+                    from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
 
-            self._config.apply_model_cache_env()
-            self._reader = LanceDBChunkReader(
-                self._vault_root / DB_RELPATH,
-                embed=_read_embedder(self._config),
-            )
+                    self._config.apply_model_cache_env()
+                    self._reader = LanceDBChunkReader(
+                        self._vault_root / DB_RELPATH,
+                        embed=_read_embedder(self._config),
+                    )
         return await self._reader.search(query, top_k, path_filter)
 
 

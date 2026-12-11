@@ -78,6 +78,7 @@ def _call(
     meta_error: Exception | None = None,
     last_refresh_roots: tuple[str, ...] = (),
     available_roots: tuple[str, ...] = ("00-resources",),
+    configured_roots: tuple[str, ...] = ("00-resources",),
     problems: tuple[Problem, ...] = (),
     unknown_env: tuple[str, ...] = (),
 ) -> dict[str, object]:
@@ -98,6 +99,7 @@ def _call(
             config_valid=lambda: config_valid,
             last_refresh_roots=lambda: last_refresh_roots,
             available_roots=lambda: available_roots,
+            configured_roots=lambda: configured_roots,
             problems=lambda: problems,
             unknown_env=lambda: unknown_env,
         )
@@ -126,6 +128,7 @@ def test_four_blocks_with_exact_key_order_inside_each_block() -> None:
         "db_size_bytes",
         "last_refresh_roots",
         "available_roots",
+        "configured_roots",
     ]
     assert list(payload["config"]) == ["path", "model_dir", "valid", "problems", "unknown_env"]
     assert list(payload["health"]) == ["state", "reason", "fix_hint"]
@@ -151,15 +154,21 @@ def test_sane_install_reports_ok_with_the_spec_values() -> None:
 
 
 def test_index_reports_the_session_roots_and_the_available_roots() -> None:
-    """AC (e)/(j): `last_refresh_roots` de la sesión y `available_roots` del vault (D67)."""
+    """AC (e)/(j): `last_refresh_roots` de la sesión y `available_roots` del vault (D67).
+
+    Beta.15: `configured_roots` (aditivo) ecoa el conjunto de `INDEXER_DIR`
+    aunque difiera del inventario `available_roots` — ambos conviven.
+    """
     payload = _call(
         last_refresh_roots=("materiales", "documentos"),
         available_roots=("00-resources", "documentos", "materiales"),
+        configured_roots=("materiales", "documentos"),
     )
 
     index = payload["index"]
     assert index["last_refresh_roots"] == ["materiales", "documentos"]  # type: ignore[index]
     assert index["available_roots"] == ["00-resources", "documentos", "materiales"]  # type: ignore[index]
+    assert index["configured_roots"] == ["materiales", "documentos"]  # type: ignore[index]
 
 
 def test_index_roots_are_empty_before_any_refresh() -> None:
@@ -345,9 +354,11 @@ def test_payload_stays_under_220_tokens_in_every_state() -> None:
             meta={"rows": 3, "models": {"modelo-viejo"}, "last_refresh": None, "db_size_bytes": 0}
         ),
         # T8: tres raíces en ambos arrays siguen bajo el techo (sin recorte).
+        # Beta.15: `configured_roots` con tres raíces también cabe (<220).
         _call(
             last_refresh_roots=("00-resources", "documentos", "materiales"),
             available_roots=("00-resources", "documentos", "materiales"),
+            configured_roots=("00-resources", "documentos", "materiales"),
         ),
         # Diagnóstico: 3 problemas (el tope) + 3 variables desconocidas siguen bajo el techo.
         _call(

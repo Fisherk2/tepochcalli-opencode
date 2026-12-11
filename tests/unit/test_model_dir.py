@@ -284,6 +284,7 @@ def test_outside_tepochcalli_is_a_warning_that_keeps_going(
             config_valid=lambda: True,
             last_refresh_roots=lambda: (),
             available_roots=lambda: ("00-resources",),
+            configured_roots=lambda: ("00-resources",),
             problems=lambda: problems,
             unknown_env=lambda: (),
         )
@@ -308,6 +309,7 @@ def test_escaping_model_dir_problem_flips_valid_false(
             config_valid=lambda: True,
             last_refresh_roots=lambda: (),
             available_roots=lambda: ("00-resources",),
+            configured_roots=lambda: ("00-resources",),
             problems=lambda: problems,
             unknown_env=lambda: (),
         )
@@ -331,6 +333,7 @@ def test_rag_status_config_publishes_the_resolved_model_dir() -> None:
             config_valid=lambda: True,
             last_refresh_roots=lambda: (),
             available_roots=lambda: ("00-resources",),
+            configured_roots=lambda: ("00-resources",),
             problems=lambda: (),
             unknown_env=lambda: (),
         )
@@ -358,6 +361,7 @@ def test_rag_status_with_escaping_model_dir_is_validation_error() -> None:
             config_valid=lambda: True,
             last_refresh_roots=lambda: (),
             available_roots=lambda: ("00-resources",),
+            configured_roots=lambda: ("00-resources",),
             problems=lambda: (),
             unknown_env=lambda: (),
         )

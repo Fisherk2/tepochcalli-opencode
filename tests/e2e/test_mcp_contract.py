@@ -454,6 +454,7 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
         "db_size_bytes": 0,
         "last_refresh_roots": [],
         "available_roots": ["00-resources"],
+        "configured_roots": ["00-resources"],
     }
     assert status["health"] == {
         "state": "degraded",

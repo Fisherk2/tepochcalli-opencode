@@ -325,6 +325,7 @@ def test_each_tool_returns_placeholder_with_exact_contract_shape(
                 "db_size_bytes",
                 "last_refresh_roots",
                 "available_roots",
+                "configured_roots",
             ]
             assert list(status["config"]) == [
                 "path",

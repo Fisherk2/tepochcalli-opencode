@@ -137,6 +137,9 @@ def test_sane_install_reports_the_full_block_contract(
     assert index_block["available_roots"] == ["00-resources"], (
         "primer nivel indexable del vault (D67); los de punto quedan fuera"
     )
+    assert index_block["configured_roots"] == ["00-resources"], (
+        "raíces de INDEXER_DIR (campo aditivo beta.15)"
+    )
 
     config_block = payload["config"]
     assert config_block["path"] == TOML_RELPATH, "relativo y con / en todo SO (spec literal)"
@@ -192,6 +195,7 @@ def test_malformed_toml_reports_valid_false_without_degrading_health(tmp_path: P
         "db_size_bytes": 0,
         "last_refresh_roots": [],
         "available_roots": ["00-resources"],
+        "configured_roots": ["00-resources"],
     }
     _assert_tokens_under_ceiling(payload)
 

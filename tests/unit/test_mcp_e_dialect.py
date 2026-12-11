@@ -461,7 +461,28 @@ def test_local_embedder_failure_without_offline_is_classified_as_model_invalid(
         cut("una consulta")
 
 
-# --- cadena completa: composición REAL op → handler --------------------------------------
+class _FlakyOp(_AsyncOp):
+    """Falla la primera llamada (carga en frío en carrera, beta.14) y luego sirve."""
+
+    async def embed(self, text: str) -> object:
+        self.calls.append(text)
+        if len(self.calls) == 1:
+            raise RuntimeError("fallo transitorio de carga en frío")
+        return [0.1, 0.2]
+
+
+def test_local_embedder_retries_once_and_succeeds_after_transient_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Reintento único (beta.15): un fallo transitorio no llega a `E_MODEL_INVALID`."""
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    monkeypatch.delenv("TRANSFORMERS_OFFLINE", raising=False)
+    op = _FlakyOp()
+    cut = _local_cut(op, monkeypatch)
+
+    assert cut("una consulta") == [0.1, 0.2]
+    assert op.calls == ["una consulta", "una consulta"], "exactamente un reintento"
+    assert "fallo transitorio de carga en frío" in caplog.text, "el detalle jamás se descarta"
 
 
 def test_real_offline_factory_failure_surfaces_as_e_offline_in_search(

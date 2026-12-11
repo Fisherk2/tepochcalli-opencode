@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import tomllib
 from collections.abc import Awaitable
 from dataclasses import asdict
@@ -101,6 +102,16 @@ Spec-mcp-server §Carga de configuración. El flow NO lo conoce: su nombre es
 el composition root — un solo nombre para el vault en todo el sistema.
 """
 
+
+_state_lock = threading.RLock()
+"""Candado ÚNICO del estado de proceso (`_config_cache` + `_backend_instance`).
+
+`_backend()` llama a `_config_snapshot()` en su cuerpo (anidado), así que es
+`RLock` y compartido: sin inversión de orden posible. El dispatcher MCP corre
+cada request en su tarea y `search` entra vía `asyncio.to_thread`: sin este
+candado, dos primeras búsquedas en paralelo construían dos backends (y dos
+ops/modelos) en carrera — el `E_MODEL_INVALID` transitorio de beta.14.
+"""
 
 _backend_instance: _VaultSearchBackend | None = None
 
@@ -174,13 +185,17 @@ def _config_snapshot(vault_root: Path) -> tuple[Config, bool]:
     """`(Config, toml_parsea)` memoizado — `ModelDirError` (B′) NO se cachea (sube)."""
     global _config_cache
     stamp = _config_stamp(vault_root)
-    cached = _config_cache
+    cached = _config_cache  # fast path: lectura atómica bajo el GIL, sin candado
     if cached is not None and cached[0] == stamp:
         return cached[1], cached[2]
-    config = load_config(vault_root)  # puede lanzar ModelDirError: no se cachea
-    valid = _toml_parses(vault_root)
-    _config_cache = (stamp, config, valid)
-    return config, valid
+    with _state_lock:
+        cached = _config_cache  # re-chequeo: otro hilo pudo poblarla ya
+        if cached is not None and cached[0] == stamp:
+            return cached[1], cached[2]
+        config = load_config(vault_root)  # puede lanzar ModelDirError: no se cachea
+        valid = _toml_parses(vault_root)
+        _config_cache = (stamp, config, valid)
+        return config, valid
 
 
 def _backend() -> _VaultSearchBackend:
@@ -201,9 +216,16 @@ def _backend() -> _VaultSearchBackend:
     global _backend_instance
     vault_root = _vault_root()
     config = _config_snapshot(vault_root)[0]
-    if _backend_instance is None or _backend_instance.config != config:
-        _backend_instance = _VaultSearchBackend(vault_root, config)
-    return _backend_instance
+    instance = _backend_instance  # fast path sin candado (lectura atómica)
+    if instance is not None and instance.config == config:
+        return instance
+    with _state_lock:
+        # Re-chequeo bajo el candado: otro hilo pudo construir ya con esta
+        # config; `_config_snapshot` está fuera para no anidar sobre la marcha
+        # (el `RLock` compartido lo haría seguro igualmente).
+        if _backend_instance is None or _backend_instance.config != config:
+            _backend_instance = _VaultSearchBackend(vault_root, config)
+        return _backend_instance
 
 
 _last_refresh_roots_state: tuple[str, ...] = ()
@@ -561,7 +583,10 @@ async def rag_status() -> CallToolResult:
       memoria (no persistidas); `[]` si aún no hubo refresh.
     * `available_roots` = directorios de primer nivel del vault que son
       indexables (los de punto —`.tepochcalli/`, `.obsidian/`, `.trash/`—
-      quedan fuera): pregunta qué hay en vez de adivinar qué indexar.
+      quedan fuera): pregunta qué hay en vez de adivinar qué indexar. Es el
+      inventario del vault, **no** el conjunto configurado.
+    * `configured_roots` = raíces declaradas en `INDEXER_DIR` (las que
+      `index_refresh` indexa de verdad); campo aditivo al final del bloque.
     * `config.valid` = el `tepochcalli.toml` se pudo leer y parsear **y** no
       hay problemas BLOQUEANTES en `problems`; `false` si existe y está
       malformado o si hay problemas de entorno — ausente ⇒ `true` (fichero
@@ -597,6 +622,7 @@ async def rag_status() -> CallToolResult:
         config_valid=_config_valid,
         last_refresh_roots=_last_refresh_roots_seam,
         available_roots=_available_roots_seam,
+        configured_roots=_indexer_roots_seam,
         problems=_config_problems_seam,
         unknown_env=_unknown_env_seam,
     )

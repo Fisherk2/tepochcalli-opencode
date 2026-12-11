@@ -114,7 +114,8 @@ Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo de
   "index":    { "rows": 1240, "model_matches_config": true,
                 "last_refresh": "2026-10-21T14:32:10Z", "db_size_bytes": 18400000,
                 "last_refresh_roots": ["00-resources"],
-                "available_roots": ["00-resources", "documentos", "materiales"] },
+                "available_roots": ["00-resources", "documentos", "materiales"],
+                "configured_roots": ["00-resources"] },
   "config":   { "path": ".tepochcalli/tepochcalli.toml", "model_dir": ".tepochcalli/models",
                 "valid": true, "problems": [], "unknown_env": [] },
   "health":   { "state": "ok", "reason": null, "fix_hint": null } }
@@ -123,7 +124,8 @@ Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo de
 { "embedder": { "mode": "none", "model": null, "dims": null, "provider": null, "trust_remote_code": false },
   "index":    { "rows": 0, "model_matches_config": true,
                 "last_refresh": null, "db_size_bytes": 0,
-                "last_refresh_roots": [], "available_roots": ["00-resources"] },
+                "last_refresh_roots": [], "available_roots": ["00-resources"],
+                "configured_roots": ["00-resources"] },
   "config":   { "path": ".tepochcalli/tepochcalli.toml", "model_dir": ".tepochcalli/models",
                 "valid": true, "problems": [], "unknown_env": [] },
   "health":   { "state": "degraded", "reason": "E_NO_EMBEDDER",
@@ -131,7 +133,8 @@ Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo de
 ```
 
 * `index.last_refresh_roots`: raíces de la última indexación **de la sesión** (D42/ADR-010 §4.1); `[]` si aún no hubo refresh. Hace observable qué dejó indexado la pasada anterior.
-* `index.available_roots`: directorios de **primer nivel** del vault que son indexables; los de punto (`.tepochcalli/`, `.obsidian/`, `.trash/`) quedan fuera (D67). El agente **pregunta** qué hay en vez de adivinar qué carpeta indexar.
+* `index.available_roots`: directorios de **primer nivel** del vault que son indexables; los de punto (`.tepochcalli/`, `.obsidian/`, `.trash/`) quedan fuera (D67). El agente **pregunta** qué hay en vez de adivinar qué carpeta indexar. Es el inventario del vault, **no** el conjunto configurado.
+* `index.configured_roots` (aditivo, beta.15): raíces declaradas en `INDEXER_DIR` tal cual las parsee la config — el conjunto que `index_refresh` indexa de verdad. Vive al final del bloque `index`; el techo <220 tokens (ADR-025) sigue aplicando y lo pinan los tests de presupuesto con las listas canónicas (una lista patológica de raíces podría tensarlo; no se rediseña el presupuesto aquí).
 * Salida 5 ("Configurar después"): el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config.
 
 * `embedder.mode`: `local` (peso en `MODEL_DIR` — default `.tepochcalli/models/`), `api` (LiteLLM: `provider` nombra el proveedor, `model` su id) o `none` (sin provider — salida 5).

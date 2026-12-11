@@ -97,6 +97,7 @@ RAG_STATUS_INNER_KEYS = {
         "db_size_bytes",
         "last_refresh_roots",
         "available_roots",
+        "configured_roots",
     ],
     "config": ["path", "model_dir", "valid", "problems", "unknown_env"],
     "health": ["state", "reason", "fix_hint"],

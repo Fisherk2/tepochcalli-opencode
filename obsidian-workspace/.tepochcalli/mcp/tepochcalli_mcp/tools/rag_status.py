@@ -61,8 +61,14 @@ descripción de la tool (lo que el agente lee):**
   anota al cerrar un refresh no bloqueado y las entrega por costura.
 * **`available_roots`** (T8/D67) — directorios de primer nivel del vault que
   son indexables (`paths.vault_dirs`: fuera los de punto). El agente pregunta
-  qué hay en vez de adivinar qué carpeta indexar. Con tres raíces el payload
+  qué hay en vez de adivinar qué carpeta indexar. **No es el conjunto
+  configurado**: es el inventario del vault. Con tres raíces el payload
   sigue bajo el techo de 220 tokens (lo pina el test de presupuesto).
+* **`configured_roots`** (aditivo, beta.15) — raíces declaradas en
+  `INDEXER_DIR` tal cual las parsee `Config.indexer_roots` (las que
+  `index_refresh` indexa de verdad). Se publica al final del bloque `index`;
+  una lista patológica de raíces podría tensar el techo de 220 tokens — el
+  presupuesto se pina con las listas canónicas de los tests.
 """
 
 from __future__ import annotations
@@ -120,6 +126,7 @@ async def rag_status(
     config_valid: Callable[[], bool],
     last_refresh_roots: Callable[[], tuple[str, ...]],
     available_roots: Callable[[], tuple[str, ...]],
+    configured_roots: Callable[[], tuple[str, ...]],
     problems: Callable[[], tuple[Problem, ...]],
     unknown_env: Callable[[], tuple[str, ...]],
 ) -> dict[str, object]:
@@ -169,6 +176,7 @@ async def rag_status(
             "db_size_bytes": meta["db_size_bytes"],
             "last_refresh_roots": list(last_refresh_roots()),
             "available_roots": list(available_roots()),
+            "configured_roots": list(configured_roots()),
         },
         # `CONFIG_RELPATH.as_posix()`: relativo POR CONSTRUCCIÓN y siempre con
         # `/` — jamás filtra el home ni cambia de forma con el SO (spec literal).
