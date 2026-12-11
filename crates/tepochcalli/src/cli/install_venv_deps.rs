@@ -32,9 +32,13 @@ pub(crate) fn run_i4(
     // La lista de V‑19 sale del `uv.lock` ya publicado por I1, filtrada por
     // el device que I3 dejó persistido (el mismo extra del sync de I5).
     let device = read_completed_report(path.as_path()).and_then(|report| report.device);
-    // ADR-027: el CC de la sonda (snapshot memoizado del proceso) elige la
-    // rueda cu126/cu130 del mismo sync que V-19 anuncia.
-    let cc = SysHostProbe.snapshot().compute_capability();
+    // ADR-027/028: vendor+CC de la sonda (snapshot memoizado del proceso)
+    // eligen la rueda del mismo sync que V-19 anuncia. En I4 la lista es
+    // preview: el vendor es por precedencia de sonda (la elección de fila
+    // en memoria manda en el sync real de I5; ver ADR-028 §6).
+    let facts = SysHostProbe.snapshot();
+    let cc = facts.compute_capability();
+    let vendor = facts.primary_vendor();
     let view = home_view(path.as_path());
     if let Err(err) = v19_gate(
         ui,
@@ -43,6 +47,7 @@ pub(crate) fn run_i4(
         "I4",
         path.as_path(),
         device.as_deref(),
+        vendor,
         cc,
         &view,
     ) {
@@ -107,10 +112,17 @@ pub(crate) fn run_i5(
         .as_ref()
         .and_then(|report| report.device.clone())
         .or_else(|| read_completed_report(ctx.path.as_path()).and_then(|report| report.device));
-    let cc = SysHostProbe.snapshot().compute_capability();
+    // ADR-028: el vendor elegido en la fila (reporte en memoria) manda en
+    // el sync real; sin él (resume), la precedencia de sonda NVIDIA>AMD.
+    let facts = SysHostProbe.snapshot();
+    let cc = facts.compute_capability();
+    let vendor = carried
+        .as_ref()
+        .and_then(|report| report.vendor)
+        .or_else(|| facts.primary_vendor());
     finish_step(
         run_phase_step(ctx.ui, ctx.path, Stage::I5, cancel, || {
-            run_deps_sync(aware, ctx.path.as_path(), device.as_deref(), cc).map(|_| ())
+            run_deps_sync(aware, ctx.path.as_path(), device.as_deref(), vendor, cc).map(|_| ())
         }),
         |_| {},
         |err| stage_failed(ctx.ui, ctx.path, Stage::I5, ctx.flags, err),
@@ -198,6 +210,7 @@ fn gate_and_verify(
                                     model: model.clone(),
                                     revision: base.revision.clone(),
                                     device: "cpu".to_string(),
+                                    vendor: None,
                                 },
                             ) {
                                 Err(write_err) => Err(write_err),

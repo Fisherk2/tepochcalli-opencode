@@ -15,12 +15,13 @@ use crate::adapters::ui_screen::{hardware_block, Decoration, Screen, KEYS_MENU};
 use crate::adapters::SysHostProbe;
 use crate::adapters::UreqHttpClient;
 use crate::application::embedder_menu::{
-    ask_cuda_device, cuda_cc_suffix, is_cuda_n_row, preselect_choice, preselect_external_model,
-    preselect_local_model, probe_download_line, remember_download_preview,
+    ask_cuda_device, ask_rocm_device, blocked_vendor_lines, cuda_cc_suffix, is_cuda_n_row,
+    is_rocm_n_row, preselect_choice, preselect_external_model, preselect_local_model,
+    probe_download_line, remember_download_preview, rocm_gfx_suffix,
 };
 use crate::application::{embedder_rows, EmbedderPresence, HomeView};
 use crate::domain::{EmbedderChoice, MenuAction, WizardError};
-use crate::ports::{HostFacts, HostProbe, HttpClient, Ui, NO_DEFAULT};
+use crate::ports::{GpuVendor, HostFacts, HostProbe, HttpClient, Ui, NO_DEFAULT};
 
 /// Pantallas que el grafo puede recorrer después del menú. `EmbedderInput`
 /// se resuelve en V-11 (ID de HF) o V-12 (ID + clave de API) según la fila.
@@ -247,6 +248,12 @@ pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen 
         body.push('\n');
         body.push_str(&model_fields_block(view, facts));
     }
+    // ADR-028: el vendor equivocado se anuncia bloqueado en el cuerpo y
+    // nunca entra al Select (precedente V-07 / menú principal).
+    for line in blocked_vendor_lines(facts) {
+        body.push_str(&line);
+        body.push('\n');
+    }
     body.push_str("\nHow do you want to run the embedder model?\n");
     let mut screen = base(view, title, None, Some(KEYS_MENU), Decoration::Angles, body);
     screen.intro = Some(heading.to_string());
@@ -344,6 +351,10 @@ pub fn change_embedder_screen(view: &HomeView, facts: &HostFacts) -> Screen {
 #[must_use]
 pub fn execution_screen(view: &HomeView, facts: &HostFacts) -> Screen {
     let mut body = model_fields_block(view, facts);
+    for line in blocked_vendor_lines(facts) {
+        body.push_str(&line);
+        body.push('\n');
+    }
     body.push_str("\nHow do you want to run it?\n");
     let mut screen = base(
         view,
@@ -560,12 +571,18 @@ pub fn ask_mode(
         "How do you want to run the embedder model?",
         &labels,
     )?;
-    let (choice, is_cuda_n) = match rows.get(picked) {
-        Some((choice, _)) => (*choice, is_cuda_n_row(&rows, picked)),
+    let (choice, is_cuda_n, is_rocm_n) = match rows.get(picked) {
+        Some((choice, _)) => (
+            *choice,
+            is_cuda_n_row(&rows, picked),
+            is_rocm_n_row(&rows, picked),
+        ),
         None => return Ok(None),
     };
     let device = if is_cuda_n {
         Some(ask_cuda_device(ui)?)
+    } else if is_rocm_n {
+        Some(ask_rocm_device(ui)?)
     } else {
         None
     };
@@ -585,7 +602,9 @@ pub fn plan_input(
     let host = SysHostProbe;
     match mode {
         Some((
-            choice @ (EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda),
+            choice @ (EmbedderChoice::LocalCpu
+            | EmbedderChoice::LocalCuda
+            | EmbedderChoice::LocalRocm),
             device_override,
         )) => {
             let mut screen = hf_id_screen(view, scopes);
@@ -623,7 +642,7 @@ pub fn plan_input(
                 .filter(|device| crate::domain::is_valid_device(device))
                 .or(choice.device(None))
                 .unwrap_or("cpu");
-            preselect_local_model(id, device, &host);
+            preselect_local_model(id, device, choice, &host);
         }
         Some((EmbedderChoice::ExternalApi, _)) => {
             let mut screen = api_screen(view, scopes);
@@ -649,24 +668,46 @@ pub fn plan_input(
     Ok(ui.select("Accept?", &["Accept", "Cancel"], 0)? == 0)
 }
 
-/// V-08: CPU, CUDA o `cuda:N` (S7), nunca autoselección (ADR-015).
+/// Opciones de V-08 por vendor detectado (ADR-028), puras para pinar la
+/// matriz sin sonda real: CPU siempre; bloque NVIDIA y/o bloque AMD según
+/// la sonda; Cancel al cierre. Los kinds paralelos despachan el pick.
+fn v08_options(facts: &HostFacts) -> (Vec<String>, Vec<&'static str>) {
+    let mut options = vec!["CPU - Use the processor".to_string()];
+    let mut kinds: Vec<&'static str> = vec!["cpu"];
+    if let Some(gpu) = facts.gpu_for(GpuVendor::Nvidia) {
+        let suffix = cuda_cc_suffix(gpu.compute_capability);
+        options.push(format!("CUDA [NVIDIA] - Use the GPU{suffix}"));
+        kinds.push("cuda");
+        options.push("cuda:N [NVIDIA] - Use a specific GPU".to_string());
+        kinds.push("cuda:N");
+    }
+    if let Some(gpu) = facts.gpu_for(GpuVendor::Amd) {
+        let suffix = rocm_gfx_suffix(gpu.gfx_arch.as_deref());
+        options.push(format!("ROCm [AMD] - Use the GPU{suffix}"));
+        kinds.push("cuda"); // HIP: la fila ROCm persiste device "cuda"
+        options.push("rocm:N [AMD] - Use a specific GPU".to_string());
+        kinds.push("rocm:N");
+    }
+    options.push("Cancel".to_string());
+    kinds.push("cancel");
+    (options, kinds)
+}
+
+/// V-08: CPU y, por vendor detectado, su fila GPU + fila `:N` (S7/ADR-028),
+/// nunca autoselección (ADR-015). El vendor equivocado queda bloqueado en
+/// el cuerpo de la pantalla, jamás en estas opciones. Ambas filas `:N`
+/// persisten `cuda:N` (en ROCm es el ordinal HIP, no un device ROCm).
 pub fn ask_device(ui: &dyn Ui, view: &HomeView) -> Result<Option<String>, WizardError> {
     let facts = SysHostProbe.snapshot();
     let screen = execution_screen(view, &facts);
-    let mut options = vec!["CPU - Use the processor".to_string()];
-    if let Some(gpu) = &facts.gpu {
-        let suffix = cuda_cc_suffix(gpu.compute_capability);
-        options.push(format!("CUDA - Use the GPU{suffix}"));
-        options.push("cuda:N - Use a specific GPU".to_string());
-    }
-    options.push("Cancel".to_string());
+    let (options, kinds) = v08_options(&facts);
     let refs: Vec<&str> = options.iter().map(String::as_str).collect();
     let picked = select_on(ui, &screen, "How do you want to run it?", &refs)?;
-    // Sin GPU solo hay CPU y Cancelar: el índice 1 ya es la salida.
-    Ok(match picked {
-        0 => Some("cpu".to_string()),
-        1 if facts.gpu.is_some() => Some("cuda".to_string()),
-        2 if facts.gpu.is_some() => Some(ask_cuda_device(ui)?),
+    Ok(match kinds.get(picked).copied() {
+        Some("cpu") => Some("cpu".to_string()),
+        Some("cuda") => Some("cuda".to_string()),
+        Some("cuda:N") => Some(ask_cuda_device(ui)?),
+        Some("rocm:N") => Some(ask_rocm_device(ui)?),
         _ => None,
     })
 }
@@ -747,7 +788,7 @@ mod tests {
         let facts = HostFacts {
             ram_total_gb: Some(16.0),
             ram_available_gb: Some(8.0),
-            gpu: None,
+            gpus: Vec::new(),
         };
         let body = mode_screen(&view, &facts, true).render();
         for expected in [
@@ -829,7 +870,8 @@ mod tests {
         );
 
         let facts = SysHostProbe.snapshot();
-        let cancel = 1 + if facts.gpu.is_some() { 2 } else { 0 };
+        // CPU + 2 filas por vendor detectado; la última es Cancel.
+        let cancel = 1 + 2 * facts.gpus.len();
         let ui = Scripted {
             selects: RefCell::new(VecDeque::from([cancel])),
         };
@@ -838,6 +880,96 @@ mod tests {
             Ok(None),
             "la última fila cancela sin escribir"
         );
+    }
+
+    /// ADR-028: matriz V-08 por vendor — opciones con badge por bloque
+    /// detectado; la línea del vendor equivocado va en el cuerpo de la
+    /// pantalla (visible) y JAMÁS entre las opciones del Select.
+    #[test]
+    fn v08_options_are_vendor_gated_and_blocked_lines_never_offered() {
+        use crate::ports::{GpuInfo, GpuVendor};
+        let nv = |cc: Option<(u8, u8)>| GpuInfo {
+            name: "GeForce RTX 4070".to_string(),
+            vendor: GpuVendor::Nvidia,
+            compute_capability: cc,
+            gfx_arch: None,
+        };
+        let amd = |gfx: Option<&str>| GpuInfo {
+            name: "AMD Radeon RX 7900 XTX".to_string(),
+            vendor: GpuVendor::Amd,
+            compute_capability: None,
+            gfx_arch: gfx.map(str::to_string),
+        };
+        let facts = |gpus: Vec<GpuInfo>| HostFacts {
+            ram_total_gb: Some(16.0),
+            ram_available_gb: Some(8.0),
+            gpus,
+        };
+
+        // Sin GPU: CPU + Cancel, sin bloqueadas.
+        let (options, kinds) = v08_options(&facts(vec![]));
+        assert_eq!(
+            options,
+            ["CPU - Use the processor", "Cancel"],
+            "sin GPU solo CPU: {options:?}"
+        );
+        assert_eq!(kinds, ["cpu", "cancel"]);
+
+        // Solo AMD: bloque ROCm con badge; CUDA bloqueada en el cuerpo.
+        let only_amd = facts(vec![amd(Some("gfx1100"))]);
+        let (options, _) = v08_options(&only_amd);
+        assert_eq!(
+            options,
+            [
+                "CPU - Use the processor",
+                "ROCm [AMD] - Use the GPU (gfx1100, rocm7.14 wheel)",
+                "rocm:N [AMD] - Use a specific GPU",
+                "Cancel",
+            ]
+        );
+        assert!(
+            options
+                .iter()
+                .all(|o| !o.starts_with("CUDA") && !o.starts_with("cuda:N")),
+            "CUDA jamás es opción en un host AMD: {options:?}"
+        );
+        let blocked = blocked_vendor_lines(&only_amd);
+        assert_eq!(blocked.len(), 1);
+        assert!(
+            blocked[0].contains("[Blocked option]") && blocked[0].contains("gfx1100"),
+            "la línea bloqueada nombra la GPU detectada: {blocked:?}"
+        );
+
+        // Solo NVIDIA (cc bajo 7.5): sufijo cu126 y bloqueada ROCm simétrica.
+        let only_nv = facts(vec![nv(Some((6, 1)))]);
+        let (options, _) = v08_options(&only_nv);
+        assert_eq!(
+            options[1], "CUDA [NVIDIA] - Use the GPU (cc 6.1, cu126 wheel)",
+            "{options:?}"
+        );
+        assert!(options
+            .iter()
+            .all(|o| !o.starts_with("ROCm") && !o.starts_with("rocm:N")));
+        let blocked = blocked_vendor_lines(&only_nv);
+        assert_eq!(blocked.len(), 1);
+        assert!(blocked[0].starts_with("ROCm [AMD]"), "{blocked:?}");
+
+        // Ambos: los dos bloques, sin bloqueadas.
+        let both = facts(vec![nv(Some((8, 6))), amd(None)]);
+        let (options, kinds) = v08_options(&both);
+        assert_eq!(
+            options,
+            [
+                "CPU - Use the processor",
+                "CUDA [NVIDIA] - Use the GPU (cc 8.6)",
+                "cuda:N [NVIDIA] - Use a specific GPU",
+                "ROCm [AMD] - Use the GPU (rocm7.14 wheel)",
+                "rocm:N [AMD] - Use a specific GPU",
+                "Cancel",
+            ]
+        );
+        assert_eq!(kinds, ["cpu", "cuda", "cuda:N", "cuda", "rocm:N", "cancel"]);
+        assert!(blocked_vendor_lines(&both).is_empty());
     }
 
     /// V-17 recibe el resultado: sin éxito no hay frase de logro.

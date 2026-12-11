@@ -139,6 +139,7 @@ mod tests {
             model: Some("org/model".to_string()),
             revision: Some("a".repeat(40)),
             device: Some("cpu".to_string()),
+            vendor: None,
             dims: Some(384),
             rss_peak_bytes: Some(1),
         };
@@ -176,6 +177,7 @@ mod tests {
             model: None,
             revision: None,
             device: None,
+            vendor: None,
             dims: None,
             rss_peak_bytes: None,
         };
@@ -229,6 +231,7 @@ mod tests {
             model: Some("org/model".to_string()),
             revision: Some("a".repeat(40)),
             device: Some("cpu".to_string()),
+            vendor: None,
             dims: Some(384),
             rss_peak_bytes: Some(1),
         };

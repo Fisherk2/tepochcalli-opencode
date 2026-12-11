@@ -202,7 +202,7 @@ fn host_disk_probe_of_missing_path_does_not_panic() {
 fn host_gpu_probe_never_panics() {
     let probe = SysHostProbe;
     // `Some` on GPU machines, `None` elsewhere — both are correct (AC-d).
-    let _ = probe.gpu();
+    let _ = probe.gpus();
 }
 
 #[test]

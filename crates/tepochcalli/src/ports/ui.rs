@@ -104,30 +104,43 @@ pub fn menu_status(view: &MenuView<'_>) -> String {
 
 /// Hardware del host (`💻 Hardware available:` de V-07/V-10/V-14): cifras
 /// medidas por `HostProbe`, nunca estimaciones como promesas (D8.1).
+/// ADR-028: una línea `- VRAM:` por GPU detectada (con su `(cc X.Y)` en
+/// NVIDIA o `({gfx})` en AMD cuando se conocen); sin GPU, la línea
+/// histórica `no GPU detected`.
 #[must_use]
 pub fn hardware_lines(facts: &crate::ports::HostFacts) -> Vec<String> {
-    vec![
-        format!(
-            "- RAM: {}",
-            facts.ram_total_gb.map_or_else(
-                || "unknown".to_string(),
-                |gb| format!("{gb:.1} GiB (measured)")
-            )
-        ),
-        format!(
+    use crate::ports::GpuVendor;
+
+    let mut lines = vec![format!(
+        "- RAM: {}",
+        facts.ram_total_gb.map_or_else(
+            || "unknown".to_string(),
+            |gb| format!("{gb:.1} GiB (measured)")
+        )
+    )];
+    if facts.gpus.is_empty() {
+        lines.push("- VRAM: no GPU detected".to_string());
+    }
+    for gpu in &facts.gpus {
+        let detail = match gpu.vendor {
+            GpuVendor::Nvidia => gpu
+                .compute_capability
+                .map(|(major, minor)| format!("{} (cc {major}.{minor}) (measured)", gpu.name)),
+            GpuVendor::Amd => gpu
+                .gfx_arch
+                .as_deref()
+                .map(|gfx| format!("{} ({gfx}) (measured)", gpu.name)),
+        };
+        lines.push(format!(
             "- VRAM: {}",
-            facts.gpu.as_ref().map_or_else(
-                || "no GPU detected".to_string(),
-                |gpu| match gpu.compute_capability {
-                    Some((major, minor)) => {
-                        format!("{} (cc {major}.{minor}) (measured)", gpu.name)
-                    }
-                    None => format!("{} (measured)", gpu.name),
-                }
-            )
-        ),
-        format!("- CPU: {} (host architecture)", std::env::consts::ARCH),
-    ]
+            detail.unwrap_or_else(|| format!("{} (measured)", gpu.name))
+        ));
+    }
+    lines.push(format!(
+        "- CPU: {} (host architecture)",
+        std::env::consts::ARCH
+    ));
+    lines
 }
 
 /// Las mismas líneas de [`hardware_lines`], una por renglón.

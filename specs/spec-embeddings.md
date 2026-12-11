@@ -45,7 +45,7 @@ El flow lee `[embedding]` de `tepochcalli.toml`: `provider = "local"` o `provide
 | Modelo | el ID de HF que elija el usuario (fila del catálogo o texto libre); sin default |
 | Dimensiones | las del embedder elegido (384, 768, 1024…) |
 | Peso | el del ID elegido, calculado con `hf download --dry-run` (subprocess de la CLI pineada; §Enmienda 2026-12-07) |
-| Inferencia | Local con la variante torch del device elegido (extra `cpu` → wheel `+cpu`; CUDA con CC sonda 5.0 ≤ CC <7.5 → extra `cu126` → wheel `+cu126`; resto de CUDA → extra `cu130` → wheel `+cu130`, ADR-026/027) o remota en API |
+| Inferencia | Local con la variante torch del device+vendor elegidos (extra `cpu` → wheel `+cpu`; NVIDIA con CC sonda 5.0 ≤ CC <7.5 → extra `cu126` → wheel `+cu126`; resto de NVIDIA → extra `cu130` → wheel `+cu130`; AMD (Linux) → extra `rocm714` → wheel `+rocm7.14`, ADR-026/027/028) o remota en API |
 | Idiomas objetivo | según el modelo elegido |
 | Uso en sistema | chunks de `00-resources/` + query de `search` |
 
@@ -298,6 +298,18 @@ fase sustituye. Depende de **ADR-015** (*Accepted* 2026-11-19) y de la enmienda 
   cuando la rueda no tiene kernels para la GPU pedida. En Install, cualquier fallo del gate con
   `device` CUDA ofrece reintentar en CPU (nunca silencioso); en Change (C2) no hay reintento:
   el fallo aborta sin aplicar. Detalle en la fila I5 de spec-installer-wizard.
+* **Enmienda 2026-12-11 ([ADR-028](../docs/adr/adr-028-rocm-amd.md), Accepted) — ROCm por vendor:**
+  la sonda prueba ambas herramientas GPU (NVIDIA y AMD) y las filas V-08/V-10 se ofrecen
+  **por vendor detectado** con badge (`CUDA [NVIDIA]`/`ROCm [AMD]`, `cuda:N [NVIDIA]`/
+  `rocm:N [AMD]`); el vendor equivocado se anuncia bloqueado (`[Blocked option]`, con la
+  GPU detectada entre paréntesis) en el cuerpo de la pantalla y **nunca** es seleccionable.
+  Tabla de mapeo: fila ROCm/`rocm:N` persiste `device = "cuda"`/`"cuda:N"` (en torch el
+  device HIP se pide como `cuda`; `rocm` no es device string válido) y el sync usa
+  `--extra rocm714` (cuarto extra, conflictos por pares ×6, lock de 210 paquetes);
+  la fila CUDA conserva ADR-027 (`cu126` bajo CC 7.5, `cu130` en el resto). La variante
+  es **solo Linux** (0 wheels Windows en el índice): en Windows/macOS no hay fila AMD.
+  El vendor elegido en memoria manda en el sync de Install; Update/resume sin elección
+  resuelven por precedencia de sonda NVIDIA > AMD (atajo declarado en ADR-028 §6).
 * La re-entrada `tepochcalli config embedder` **preserva el valor `device` existente** como
   preselección, para no sobrescribir una elección manual.
 * Drift conocido (a corregir en la implementación FUTURA, no en esta enmienda):

@@ -163,6 +163,7 @@ pub fn read_completed_report(vault: &Path) -> Option<Phase6Report> {
         model,
         revision,
         device: config_value(&body, "device"),
+        vendor: None,
         dims: None,
         rss_peak_bytes: None,
     })

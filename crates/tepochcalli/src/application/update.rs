@@ -328,7 +328,10 @@ fn run_u4(
         // La lista de V‑19 sale del `uv.lock` ya publicado por U3, filtrada
         // por el device persistido (el mismo espejo que el sync de U5).
         let device = super::read_completed_report(vault).and_then(|report| report.device);
-        let cc = deps.host.snapshot().compute_capability();
+        // ADR-028: sin elección en memoria, vendor por precedencia de sonda.
+        let facts = deps.host.snapshot();
+        let cc = facts.compute_capability();
+        let vendor = facts.primary_vendor();
         let view = super::home_view(vault);
         super::installer_venv::v19_gate(
             ui,
@@ -337,6 +340,7 @@ fn run_u4(
             "U4",
             vault,
             device.as_deref(),
+            vendor,
             cc,
             &view,
         )?;
@@ -366,11 +370,13 @@ fn run_u5(
         if !lock_changed && super::is_phase_done(vault, Stage::I5) {
             return Ok(());
         }
-        // ADR-026/027: la variante de torch sigue al device persistido y al
-        // CC de la sonda (cu126 bajo 7.5, cu130 en el resto de CUDA).
+        // ADR-026/027/028: la variante de torch sigue al device persistido,
+        // al vendor de sonda (precedencia NVIDIA) y al CC (cu126 bajo 7.5).
         let device = super::read_completed_report(vault).and_then(|report| report.device);
-        let cc = deps.host.snapshot().compute_capability();
-        super::installer_venv::run_deps_sync(deps.proc, vault, device.as_deref(), cc)?;
+        let facts = deps.host.snapshot();
+        let cc = facts.compute_capability();
+        let vendor = facts.primary_vendor();
+        super::installer_venv::run_deps_sync(deps.proc, vault, device.as_deref(), vendor, cc)?;
         verify_installation(vault)
     })
 }

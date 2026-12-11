@@ -31,11 +31,14 @@ use super::embedder_config::write_config;
 pub use super::embedder_config::{
     compensate_phase6, config_path, litellm_config_present, read_completed_report,
 };
-pub(crate) use super::embedder_options::cuda_cc_suffix;
 pub use super::embedder_options::embedder_rows;
 pub(crate) use super::embedder_options::select_embedder;
-pub use super::embedder_options::{ask_cuda_device, is_cuda_n_row};
+pub use super::embedder_options::{
+    ask_cuda_device, ask_rocm_device, blocked_vendor_lines, choice_vendor, is_cuda_n_row,
+    is_rocm_n_row,
+};
 pub(super) use super::embedder_options::{ask_non_empty, ask_secret_non_empty};
+pub(crate) use super::embedder_options::{cuda_cc_suffix, rocm_gfx_suffix};
 
 /// Primera interacción del install (V-10/V-11): elige embedder y guarda la
 /// elección para I2/I3. Se ejecuta dentro de `run_stages`, antes de I1, para que
@@ -82,13 +85,16 @@ pub fn preselect_external_model(model: &str, api_key: &str, host: &dyn HostProbe
 }
 
 /// V-11 ya respondida: fija el ID local con el dispositivo de la fila V-14.
-pub fn preselect_local_model(model: &str, device: &str, host: &dyn HostProbe) {
+/// ADR-028: la fila elegida manda (`LocalRocm` persiste `device = "cuda"`
+/// igual que CUDA; sin la fila, el device solo no distingue el vendor).
+pub fn preselect_local_model(
+    model: &str,
+    device: &str,
+    choice: EmbedderChoice,
+    host: &dyn HostProbe,
+) {
     store_preselected(Preselected {
-        choice: if device.starts_with("cuda") {
-            EmbedderChoice::LocalCuda
-        } else {
-            EmbedderChoice::LocalCpu
-        },
+        choice,
         facts: host.snapshot(),
         preset: Some(PresetModel {
             model: model.to_string(),
@@ -143,16 +149,29 @@ pub fn preselect_model(
     let body = std::fs::read_to_string(config_path(vault)).unwrap_or_default();
     let live = config_value(&body, "device");
     let wanted = device.filter(|candidate| crate::domain::is_valid_device(candidate));
+    let facts = host.snapshot();
+    // ADR-028: sin fila (ruta `--model`), el vendor sale de la sonda: solo
+    // AMD ⇒ LocalRocm; con NVIDIA presente manda CUDA (precedencia
+    // declarada, espejo de Update/resume).
+    let amd_only = facts.gpu_for(crate::ports::GpuVendor::Amd).is_some()
+        && facts.gpu_for(crate::ports::GpuVendor::Nvidia).is_none();
     let (choice, device) = match wanted
         .or(live.as_deref())
         .filter(|device| device.starts_with("cuda"))
     {
-        Some(device) => (EmbedderChoice::LocalCuda, device.to_string()),
+        Some(device) => (
+            if amd_only {
+                EmbedderChoice::LocalRocm
+            } else {
+                EmbedderChoice::LocalCuda
+            },
+            device.to_string(),
+        ),
         None => (EmbedderChoice::LocalCpu, "cpu".to_string()),
     };
     store_preselected(Preselected {
         choice,
-        facts: host.snapshot(),
+        facts,
         preset: Some(PresetModel {
             model: model.to_string(),
             revision: revision.map(str::to_string),

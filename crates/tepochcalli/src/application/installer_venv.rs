@@ -72,22 +72,31 @@ pub fn run_venv_setup(proc: &dyn CommandRunner, vault: &Path) -> Result<Phase5Re
     })
 }
 
-/// Extra de torch por device persistido + CC sonda (ADR-026/027): `cuda`/
-/// `cuda:N` con CC en [5.0, 7.5) → `cu126` (la única rueda que compila esas
-/// arch); el resto de CUDA (CC ≥ 7.5, desconocido o < 5.0, que ninguna rueda
-/// soporta y el gate tipado explica) → `cu130`; todo lo demás (`cpu`, `mps`,
-/// `auto` y los providers sin device —api/none—) → `cpu`. Forma de venv
-/// uniforme: el import-check y los imports del flow asumen torch presente
-/// siempre; el coste en disco de una rueda CPU donde no se usa es el precio.
-pub(crate) fn sync_extra(device: Option<&str>, cc: Option<(u8, u8)>) -> &'static str {
+/// Extra de torch por device persistido + vendor/CC sonda (ADR-026/027/028):
+/// `cuda`/`cuda:N` con vendor AMD → `rocm714` (la fila ROCm persiste el
+/// mismo device `cuda` vía el shim HIP; solo cambia la rueda); con
+/// vendor NVIDIA o desconocido, CC en [5.0, 7.5) → `cu126`, el resto de
+/// CUDA (CC ≥ 7.5, desconocido o < 5.0) → `cu130`; todo lo demás (`cpu`,
+/// `mps`, `auto` y los providers sin device —api/none—) → `cpu`. Forma de
+/// venv uniforme: el import-check y los imports del flow asumen torch
+/// presente siempre; el coste en disco de una rueda CPU donde no se usa es
+/// el precio aceptado.
+pub(crate) fn sync_extra(
+    device: Option<&str>,
+    vendor: Option<crate::ports::GpuVendor>,
+    cc: Option<(u8, u8)>,
+) -> &'static str {
     match device {
-        Some(d) if d == "cuda" || d.starts_with("cuda:") => match cc {
-            Some((major, minor))
-                if (50..75).contains(&(u16::from(major) * 10 + u16::from(minor))) =>
-            {
-                "cu126"
-            }
-            _ => "cu130",
+        Some(d) if d == "cuda" || d.starts_with("cuda:") => match vendor {
+            Some(crate::ports::GpuVendor::Amd) => "rocm714",
+            _ => match cc {
+                Some((major, minor))
+                    if (50..75).contains(&(u16::from(major) * 10 + u16::from(minor))) =>
+                {
+                    "cu126"
+                }
+                _ => "cu130",
+            },
         },
         _ => "cpu",
     }
@@ -95,13 +104,17 @@ pub(crate) fn sync_extra(device: Option<&str>, cc: Option<(u8, u8)>) -> &'static
 
 /// Argv puro del sync de usuario (ADR-026): lock congelado, SIN el grupo dev
 /// (dev es del repo, no de quien recibe el vault) y con exactamente un extra.
-fn sync_args(device: Option<&str>, cc: Option<(u8, u8)>) -> Vec<String> {
+fn sync_args(
+    device: Option<&str>,
+    vendor: Option<crate::ports::GpuVendor>,
+    cc: Option<(u8, u8)>,
+) -> Vec<String> {
     [
         "sync",
         "--frozen",
         "--no-dev",
         "--extra",
-        sync_extra(device, cc),
+        sync_extra(device, vendor, cc),
     ]
     .iter()
     .map(|arg| arg.to_string())
@@ -120,6 +133,7 @@ pub fn run_deps_sync(
     proc: &dyn CommandRunner,
     vault: &Path,
     device: Option<&str>,
+    vendor: Option<crate::ports::GpuVendor>,
     cc: Option<(u8, u8)>,
 ) -> Result<(), WizardError> {
     let uv = uv_binary_path(vault);
@@ -128,7 +142,7 @@ pub fn run_deps_sync(
     }
     let program = uv.to_str().ok_or(WizardError::Internal)?;
     let project = runtime_dir(vault);
-    let args_owned = sync_args(device, cc);
+    let args_owned = sync_args(device, vendor, cc);
     let args: Vec<&str> = args_owned.iter().map(String::as_str).collect();
     let env = sync_env();
     let outcome = (|| {
@@ -179,28 +193,31 @@ fn parse_lock_packages(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Filtra el lock universal (180 entradas con las tres variantes de torch,
-/// ADR-027) a la del extra elegido, reusando el mapeo `sync_extra` del sync
-/// real. Discriminación derivada del lock regenerado (2026-12-11):
-/// - torch por sufijo de versión (`+cpu`/`+cu126`/`+cu130`; el `2.14.1` pelón
-///   es la entrada darwin del extra cpu);
+/// Filtra el lock universal (210 entradas con las cuatro variantes de
+/// torch, ADR-028) a la del extra elegido, reusando el mapeo `sync_extra`
+/// del sync real. Discriminación derivada del lock regenerado (2026-12-11):
+/// - torch por sufijo de versión (`+cpu`/`+cu126`/`+cu130`/`+rocm7.14`; el
+///   `2.14.1` pelón es la entrada darwin del extra cpu);
 /// - `nvidia-*-cu12` → cu126; `nvidia-*-cu13` y los `nvidia-*` pelones
 ///   (ruedas cu13 sin sufijo en este lock) → cu130;
 /// - `cuda-toolkit`/`cuda-bindings` comparten nombre entre forks: manda la
-///   versión (`12.*` → cu126, `13.*` → cu130).
+///   versión (`12.*` → cu126, `13.*` → cu130);
+/// - `rocm`, `rocm-sdk-*` (core/libraries + 25× device-gfx) y
+///   `triton-rocm` → rocm714.
 ///
 /// shortcut: el lock es universal/multiplataforma; la lista APROXIMA las
 /// descargas de la variante elegida (sin resolver markers por plataforma ni
 /// por SO). `triton` (3.8.0, una sola entrada que usan AMBAS ruedas CUDA) y
 /// `cuda-pathfinder` aparecen en las dos listas CUDA: aproximación declarada.
 fn filter_lock_packages(packages: &[(String, String)], extra: &str) -> Vec<(String, String)> {
-    /// Fork dueño de la entrada; `None` = compartida por los tres extras,
+    /// Fork dueño de la entrada; `None` = compartida por todos los extras,
     /// `Some("cuda")` = compartida solo por las dos ruedas CUDA.
     fn fork(name: &str, version: &str) -> Option<&'static str> {
         if name == "torch" {
             return Some(match version.rsplit_once('+').map(|(_, s)| s) {
                 Some("cu126") => "cu126",
                 Some("cu130") => "cu130",
+                Some("rocm7.14") => "rocm714",
                 _ => "cpu",
             });
         }
@@ -217,6 +234,9 @@ fn filter_lock_packages(packages: &[(String, String)], extra: &str) -> Vec<(Stri
                 "cu130"
             });
         }
+        if name == "rocm" || name.starts_with("rocm-sdk-") || name == "triton-rocm" {
+            return Some("rocm714");
+        }
         if name == "triton" || name.starts_with("cuda-") {
             return Some("cuda");
         }
@@ -226,7 +246,7 @@ fn filter_lock_packages(packages: &[(String, String)], extra: &str) -> Vec<(Stri
         .iter()
         .filter(|(name, version)| match fork(name, version) {
             None => true,
-            Some("cuda") => extra != "cpu",
+            Some("cuda") => extra == "cu126" || extra == "cu130",
             Some(owner) => owner == extra,
         })
         .cloned()
@@ -240,10 +260,12 @@ fn filter_lock_packages(packages: &[(String, String)], extra: &str) -> Vec<(Stri
 fn locked_packages(
     vault: &Path,
     device: Option<&str>,
+    vendor: Option<crate::ports::GpuVendor>,
     cc: Option<(u8, u8)>,
 ) -> Option<Vec<(String, String)>> {
     let text = std::fs::read_to_string(runtime_dir(vault).join("uv.lock")).ok()?;
-    let packages = filter_lock_packages(&parse_lock_packages(&text), sync_extra(device, cc));
+    let packages =
+        filter_lock_packages(&parse_lock_packages(&text), sync_extra(device, vendor, cc));
     (!packages.is_empty()).then_some(packages)
 }
 
@@ -312,11 +334,12 @@ pub fn v19_gate(
     stage: &str,
     vault: &Path,
     device: Option<&str>,
+    vendor: Option<crate::ports::GpuVendor>,
     cc: Option<(u8, u8)>,
     view: &HomeView,
 ) -> Result<(), WizardError> {
-    let extra = sync_extra(device, cc);
-    let packages = locked_packages(vault, device, cc);
+    let extra = sync_extra(device, vendor, cc);
+    let packages = locked_packages(vault, device, vendor, cc);
     if non_interactive {
         let count = packages
             .as_ref()
@@ -803,32 +826,44 @@ mod tests {
         }
     }
 
-    /// ADR-026/027: matriz device+CC→extra del sync de usuario, siempre con
-    /// `--no-dev` (el grupo dev no viaja al venv del usuario). CC <7.5 (y
-    /// ≥5.0) → cu126; el resto de CUDA → cu130; sin device → cpu.
+    /// ADR-026/027/028: matriz device+vendor+CC→extra del sync de usuario,
+    /// siempre con `--no-dev` (el grupo dev no viaja al venv del usuario).
+    /// AMD manda sobre el CC (device `cuda` compartido vía HIP); NVIDIA o
+    /// desconocido: CC <7.5 (y ≥5.0) → cu126, resto de CUDA → cu130.
     #[test]
     fn sync_args_map_the_persisted_device_to_one_torch_extra() {
+        use crate::ports::GpuVendor;
         let cases = [
-            (Some("cpu"), None, "cpu"),
-            (Some("cuda"), None, "cu130"),
-            (Some("cuda:2"), None, "cu130"),
-            (Some("cuda"), Some((6, 1)), "cu126"),
-            (Some("cuda:2"), Some((7, 0)), "cu126"),
-            (Some("cuda"), Some((5, 0)), "cu126"),
-            (Some("cuda"), Some((7, 5)), "cu130"),
-            (Some("cuda"), Some((12, 0)), "cu130"),
-            (Some("cuda"), Some((4, 0)), "cu130"), // ninguna rueda lo compila: gate tipado
-            (Some("cpu"), Some((6, 1)), "cpu"),
-            (None, None, "cpu"), // api/none: forma de venv uniforme (ver sync_extra)
-            (Some("mps"), None, "cpu"),
-            (Some("auto"), None, "cpu"),
+            (Some("cpu"), None, None, "cpu"),
+            (Some("cuda"), None, None, "cu130"),
+            (Some("cuda:2"), None, None, "cu130"),
+            (Some("cuda"), None, Some((6, 1)), "cu126"),
+            (Some("cuda:2"), None, Some((7, 0)), "cu126"),
+            (Some("cuda"), None, Some((5, 0)), "cu126"),
+            (Some("cuda"), None, Some((7, 5)), "cu130"),
+            (Some("cuda"), None, Some((12, 0)), "cu130"),
+            (Some("cuda"), None, Some((4, 0)), "cu130"), // ninguna rueda lo compila: gate tipado
+            (Some("cpu"), None, Some((6, 1)), "cpu"),
+            (None, None, None, "cpu"), // api/none: forma de venv uniforme (ver sync_extra)
+            (Some("mps"), None, None, "cpu"),
+            (Some("auto"), None, None, "cpu"),
+            (Some("cuda"), Some(GpuVendor::Amd), None, "rocm714"),
+            (Some("cuda:1"), Some(GpuVendor::Amd), None, "rocm714"),
+            // El vendor AMD gana al CC: en un host AMD no hay CC NVIDIA que valga.
+            (Some("cuda"), Some(GpuVendor::Amd), Some((8, 6)), "rocm714"),
+            (Some("cuda"), Some(GpuVendor::Nvidia), Some((6, 1)), "cu126"),
+            (Some("cpu"), Some(GpuVendor::Amd), None, "cpu"),
         ];
-        for (device, cc, extra) in cases {
-            assert_eq!(sync_extra(device, cc), extra, "device {device:?} cc {cc:?}");
+        for (device, vendor, cc, extra) in cases {
             assert_eq!(
-                sync_args(device, cc),
+                sync_extra(device, vendor, cc),
+                extra,
+                "device {device:?} vendor {vendor:?} cc {cc:?}"
+            );
+            assert_eq!(
+                sync_args(device, vendor, cc),
                 ["sync", "--frozen", "--no-dev", "--extra", extra],
-                "device {device:?} cc {cc:?} ⇒ un solo extra, sin dev"
+                "device {device:?} vendor {vendor:?} cc {cc:?} ⇒ un solo extra, sin dev"
             );
         }
         assert!(
@@ -876,15 +911,15 @@ mod tests {
         );
     }
 
-    /// Lock universal (cantidad real 180 con las tres variantes de torch,
-    /// ADR-027): el scan salta el raíz editable y el filtro deja UNA variante
-    /// de torch segun el extra, con su subarbol CUDA (cu12/cu13 por nombre o
+    /// Lock universal (cantidad real 210 con las cuatro variantes de torch,
+    /// ADR-028): el scan salta el raíz editable y el filtro deja UNA variante
+    /// de torch segun el extra, con su subarbol (cu12/cu13/rocm por nombre o
     /// por version donde el nombre colisiona, p.ej. `cuda-toolkit`).
     #[test]
     fn parse_y_filtro_del_lock_dejan_solo_la_variante_elegida() {
-        let lock = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0b11\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cpu\"\nsource = { registry = \"https://download.pytorch.org/whl/cpu\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cu126\"\nsource = { registry = \"https://download.pytorch.org/whl/cu126\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cu130\"\nsource = { registry = \"https://download.pytorch.org/whl/cu130\" }\n\n[[package]]\nname = \"nvidia-cublas\"\nversion = \"13.1.0.3\"\n\n[[package]]\nname = \"nvidia-cublas-cu12\"\nversion = \"12.6.4.1\"\n\n[[package]]\nname = \"nvidia-cudnn-cu13\"\nversion = \"9.24.0.43\"\n\n[[package]]\nname = \"triton\"\nversion = \"3.8.0\"\n\n[[package]]\nname = \"cuda-toolkit\"\nversion = \"12.6.3\"\n\n[[package]]\nname = \"cuda-toolkit\"\nversion = \"13.0.3.0\"\n\n[[package]]\nname = \"cuda-bindings\"\nversion = \"12.9.11\"\n\n[[package]]\nname = \"cuda-bindings\"\nversion = \"13.5.1\"\n\n[[package]]\nname = \"tqdm\"\nversion = \"4.67.1\"\ndependencies = [\n    { name = \"colorama\", marker = \"sys_platform == 'win32'\" },\n]\n";
+        let lock = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0b11\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cpu\"\nsource = { registry = \"https://download.pytorch.org/whl/cpu\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cu126\"\nsource = { registry = \"https://download.pytorch.org/whl/cu126\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cu130\"\nsource = { registry = \"https://download.pytorch.org/whl/cu130\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+rocm7.14\"\nsource = { registry = \"https://download.pytorch.org/whl/rocm7.14\" }\n\n[[package]]\nname = \"nvidia-cublas\"\nversion = \"13.1.0.3\"\n\n[[package]]\nname = \"nvidia-cublas-cu12\"\nversion = \"12.6.4.1\"\n\n[[package]]\nname = \"nvidia-cudnn-cu13\"\nversion = \"9.24.0.43\"\n\n[[package]]\nname = \"triton\"\nversion = \"3.8.0\"\n\n[[package]]\nname = \"cuda-toolkit\"\nversion = \"12.6.3\"\n\n[[package]]\nname = \"cuda-toolkit\"\nversion = \"13.0.3.0\"\n\n[[package]]\nname = \"cuda-bindings\"\nversion = \"12.9.11\"\n\n[[package]]\nname = \"cuda-bindings\"\nversion = \"13.5.1\"\n\n[[package]]\nname = \"rocm\"\nversion = \"7.14.1\"\n\n[[package]]\nname = \"rocm-sdk-core\"\nversion = \"7.14.1\"\n\n[[package]]\nname = \"rocm-sdk-device-gfx1100\"\nversion = \"7.14.1\"\n\n[[package]]\nname = \"rocm-sdk-libraries\"\nversion = \"7.14.1\"\n\n[[package]]\nname = \"triton-rocm\"\nversion = \"3.8.0\"\n\n[[package]]\nname = \"tqdm\"\nversion = \"4.67.1\"\ndependencies = [\n    { name = \"colorama\", marker = \"sys_platform == 'win32'\" },\n]\n";
         let parsed = parse_lock_packages(lock);
-        assert_eq!(parsed.len(), 12, "sin raíz editable: {parsed:?}");
+        assert_eq!(parsed.len(), 18, "sin raíz editable: {parsed:?}");
         assert!(
             !parsed.iter().any(|(name, _)| name == "tepochcalli-flow"),
             "{parsed:?}"
@@ -896,15 +931,19 @@ mod tests {
             "{cpu:?}"
         );
         assert!(
-            !cpu.iter()
-                .any(|(_, version)| version.ends_with("+cu130") || version.ends_with("+cu126")),
-            "cpu jamás lista ninguna variante CUDA: {cpu:?}"
+            !cpu.iter().any(|(_, version)| version.ends_with("+cu130")
+                || version.ends_with("+cu126")
+                || version.ends_with("+rocm7.14")),
+            "cpu jamás lista ninguna variante GPU: {cpu:?}"
         );
         assert!(
             !cpu.iter().any(|(name, _)| name.starts_with("nvidia-")
                 || name == "triton"
+                || name == "triton-rocm"
+                || name == "rocm"
+                || name.starts_with("rocm-sdk-")
                 || name.starts_with("cuda-")),
-            "cpu jamás lista el subárbol CUDA: {cpu:?}"
+            "cpu jamás lista subárboles GPU (CUDA ni ROCm): {cpu:?}"
         );
 
         let cu = filter_lock_packages(&parsed, "cu130");
@@ -960,6 +999,39 @@ mod tests {
         assert!(
             cu126.iter().any(|(name, _)| name == "triton"),
             "triton (entrada única compartida) va en ambas listas CUDA: {cu126:?}"
+        );
+
+        // ADR-028: el fork rocm714 lleva su torch y su subárbol rocm-sdk,
+        // y ningún resto de los otros tres forks (ni el triton CUDA pelón).
+        let rocm = filter_lock_packages(&parsed, "rocm714");
+        assert!(
+            rocm.contains(&("torch".into(), "2.14.1+rocm7.14".into())),
+            "{rocm:?}"
+        );
+        assert!(
+            !rocm.iter().any(|(_, version)| version.ends_with("+cpu")
+                || version.ends_with("+cu126")
+                || version.ends_with("+cu130")),
+            "rocm714 jamás lista torch de otro fork: {rocm:?}"
+        );
+        assert!(
+            rocm.contains(&("rocm-sdk-device-gfx1100".into(), "7.14.1".into()))
+                && rocm.contains(&("rocm-sdk-core".into(), "7.14.1".into()))
+                && rocm.contains(&("triton-rocm".into(), "3.8.0".into())),
+            "rocm714 sí lista su subárbol: {rocm:?}"
+        );
+        assert!(
+            !rocm.iter().any(|(name, _)| name.starts_with("nvidia-")
+                || name == "triton"
+                || name.starts_with("cuda-")),
+            "rocm714 jamás lista subárboles CUDA (triton pelón incluido): {rocm:?}"
+        );
+        assert!(
+            !cu.iter().any(|(_, version)| version.ends_with("+rocm7.14"))
+                && !cu126
+                    .iter()
+                    .any(|(_, version)| version.ends_with("+rocm7.14")),
+            "las listas CUDA jamás listan torch ROCm"
         );
     }
 

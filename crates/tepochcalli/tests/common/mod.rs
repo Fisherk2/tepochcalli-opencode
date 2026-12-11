@@ -175,23 +175,23 @@ pub struct FakeHost {
     ram_total_gb: Option<f64>,
     ram_available_gb: Option<f64>,
     disk_free_gb: Option<f64>,
-    gpu: Option<GpuInfo>,
+    gpus: Vec<GpuInfo>,
     snapshots: RefCell<usize>,
 }
 
 impl FakeHost {
-    /// Build with explicit fixture values (`None` = probe failed, D8.2).
+    /// Build with explicit fixture values (empty vec = probe failed, D8.2).
     pub fn new(
         ram_total_gb: Option<f64>,
         ram_available_gb: Option<f64>,
         disk_free_gb: Option<f64>,
-        gpu: Option<GpuInfo>,
+        gpus: Vec<GpuInfo>,
     ) -> Self {
         Self {
             ram_total_gb,
             ram_available_gb,
             disk_free_gb,
-            gpu,
+            gpus,
             snapshots: RefCell::new(0),
         }
     }
@@ -208,7 +208,7 @@ impl FakeHost {
 /// `FakeHost` no es `Sync` (lleva `RefCell`), así que no puede vivir en un
 /// `static`; el leak por llamada es el coste aceptado en tests.
 pub fn no_gpu_host() -> &'static FakeHost {
-    Box::leak(Box::new(FakeHost::new(None, None, None, None)))
+    Box::leak(Box::new(FakeHost::new(None, None, None, Vec::new())))
 }
 
 impl HostProbe for FakeHost {
@@ -224,8 +224,8 @@ impl HostProbe for FakeHost {
         self.disk_free_gb
     }
 
-    fn gpu(&self) -> Option<GpuInfo> {
-        self.gpu.clone()
+    fn gpus(&self) -> Vec<GpuInfo> {
+        self.gpus.clone()
     }
 
     fn snapshot(&self) -> tepochcalli::ports::HostFacts {
@@ -233,7 +233,7 @@ impl HostProbe for FakeHost {
         tepochcalli::ports::HostFacts {
             ram_total_gb: self.ram_total_gb,
             ram_available_gb: self.ram_available_gb,
-            gpu: self.gpu.clone(),
+            gpus: self.gpus.clone(),
         }
     }
 }
@@ -650,7 +650,7 @@ pub fn menu_view(spec: &MenuSpec) -> MenuView<'_> {
 /// Host estándar de swap/menú/atomicidad: 16 GiB RAM (total y disponible),
 /// 100 GiB libres y sin GPU.
 pub fn host_16gb() -> FakeHost {
-    FakeHost::new(Some(16.0), Some(16.0), Some(100.0), None)
+    FakeHost::new(Some(16.0), Some(16.0), Some(100.0), Vec::new())
 }
 
 /// Núcleo de vault ya instalado (T16/T17): dirs del runtime, config local,

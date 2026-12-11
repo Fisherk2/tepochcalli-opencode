@@ -108,7 +108,7 @@ fn preamble_failures_touch_no_user_data() {
 
     // Induced F1 failure (4 GB RAM aborts, exit 10).
     let err = check_prereqs_on(
-        &FakeHost::new(Some(4.0), Some(4.0), Some(100.0), None),
+        &FakeHost::new(Some(4.0), Some(4.0), Some(100.0), Vec::new()),
         "linux",
         dir.path(),
         &[],
@@ -342,6 +342,7 @@ fn i5_leaves_no_index_and_keeps_placeholders() {
         model: Some("paraphrase-multilingual-MiniLM-L12-v2".to_string()),
         revision: Some("e8f8c211226b894fcb81acc59f3b34ba3efd5f42".to_string()),
         device: Some("cpu".to_string()),
+        vendor: None,
         dims: Some(384),
         rss_peak_bytes: Some(1),
     };

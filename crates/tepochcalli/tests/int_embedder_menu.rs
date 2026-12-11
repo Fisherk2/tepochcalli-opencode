@@ -20,7 +20,7 @@ use tepochcalli::application::embedder_menu::{
     preselect_local_model, set_embedder_device, take_preselected, Phase6Deps,
 };
 use tepochcalli::domain::{CancelToken, EmbedderChoice, WizardError};
-use tepochcalli::ports::{CommandOutput, CommandRunner, GpuInfo, Ui};
+use tepochcalli::ports::{CommandOutput, CommandRunner, GpuInfo, GpuVendor, Ui};
 
 /// Id local que el test teclea en V-11 y SHA de 40 hex que sirve la API falsa.
 const LOCAL_ID: &str = "paraphrase-multilingual-MiniLM-L12-v2";
@@ -145,7 +145,7 @@ fn empty_http() -> FakeHttp {
 
 /// 16 GB y **sin** GPU: el caso del dueño sin acelerador.
 fn host_without_gpu() -> FakeHost {
-    FakeHost::new(Some(16.0), Some(16.0), Some(100.0), None)
+    FakeHost::new(Some(16.0), Some(16.0), Some(100.0), Vec::new())
 }
 
 fn host_with_gpu() -> FakeHost {
@@ -153,10 +153,12 @@ fn host_with_gpu() -> FakeHost {
         Some(16.0),
         Some(16.0),
         Some(100.0),
-        Some(GpuInfo {
+        vec![GpuInfo {
             name: "nvidia".to_string(),
+            vendor: GpuVendor::Nvidia,
             compute_capability: None,
-        }),
+            gfx_arch: None,
+        }],
     )
 }
 
@@ -251,7 +253,7 @@ fn cuda_row_exists_only_when_the_probe_saw_a_gpu() {
     .expect("con GPU la fila CUDA existe y cierra el gate");
     assert_eq!(report.device.as_deref(), Some("cuda"));
     assert!(
-        menu_rows(&ui).contains("CUDA — use the GPU"),
+        menu_rows(&ui).contains("CUDA [NVIDIA] — use the GPU"),
         "con GPU la fila CUDA ocupa la segunda posición: {}",
         menu_rows(&ui)
     );
@@ -307,7 +309,7 @@ fn cuda_n_row_escribe_el_indice_elegido_en_el_toml() {
         "el TOML guarda el cuda:N elegido: {body}"
     );
     assert!(
-        menu_rows(&ui).contains("cuda:N — use a specific GPU"),
+        menu_rows(&ui).contains("cuda:N [NVIDIA] — use a specific GPU"),
         "la fila cuda:N se ofrece con GPU: {}",
         menu_rows(&ui)
     );
@@ -315,7 +317,7 @@ fn cuda_n_row_escribe_el_indice_elegido_en_el_toml() {
 
 /// S7: en el prompt de N solo vale un número SUELTO — `cuda:9` tecleado
 /// completo se rechaza con panel y se vuelve a preguntar. El probe no
-/// publica el nº de GPUs (`GpuInfo` solo trae `name`), así que no hay techo
+/// publica el nº de GPUs (`GpuInfo` no publica el nº de GPUs), así que no hay techo
 /// numérico que validar: un `9` suelto es un `cuda:9` aceptado (mismo
 /// criterio que `domain::is_valid_device`).
 #[test]
@@ -938,7 +940,7 @@ fn v14_v11_v12_llenan_el_buzon_sin_escribir_config() {
     let later = take_preselected().expect("V-14 «configurar después»");
     assert_eq!(later.choice, EmbedderChoice::ConfigureLater);
 
-    preselect_local_model("org/embed", "cpu", &host);
+    preselect_local_model("org/embed", "cpu", EmbedderChoice::LocalCpu, &host);
     let local = take_preselected().expect("V-11 respondida");
     assert_eq!(local.choice, EmbedderChoice::LocalCpu);
     let preset = local.preset.expect("ID local ya decidido");

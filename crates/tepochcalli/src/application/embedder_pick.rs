@@ -31,6 +31,7 @@ pub(crate) fn preset_to_pick(
                     model: Some(format!("{}\u{0}{key}", preset.model)),
                     revision: None,
                     device: None,
+                    vendor: None,
                     dims: None,
                     rss_peak_bytes: None,
                 },
@@ -79,14 +80,17 @@ pub(crate) fn menu_pick(
     device_override: Option<&str>,
 ) -> Result<(Phase6Report, Option<String>), WizardError> {
     match choice {
-        EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda => {
+        EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda | EmbedderChoice::LocalRocm => {
             // La fila fija el device; un `cuda:N` vivo se conserva (ADR-015 (c)).
             let live = live_device(vault);
             let device = device_override
                 .or_else(|| choice.device(live.as_deref()))
                 .unwrap_or("cpu")
                 .to_string();
-            pending_free_id(ui, http, &device, facts)
+            let (mut report, proto) = pending_free_id(ui, http, &device, facts)?;
+            // ADR-028: el vendor de la fila elegida viaja en el reporte.
+            report.vendor = super::embedder_options::choice_vendor(choice);
+            Ok((report, proto))
         }
         EmbedderChoice::ExternalApi => pending_external(ui).map(|report| (report, None)),
         EmbedderChoice::ConfigureLater => Ok((Phase6Report::configure_later(), None)),
@@ -150,6 +154,7 @@ fn pending_external(ui: &dyn Ui) -> Result<Phase6Report, WizardError> {
         model: Some(format!("{model}\u{0}{api_key}")),
         revision: None,
         device: None,
+        vendor: None,
         dims: None,
         rss_peak_bytes: None,
     })

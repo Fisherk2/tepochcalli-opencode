@@ -16,7 +16,7 @@ use tepochcalli::ports::Ui;
 use tepochcalli::WizardError;
 
 fn host(ram_gb: f64, disk_gb: f64) -> FakeHost {
-    FakeHost::new(Some(ram_gb), Some(ram_gb), Some(disk_gb), None)
+    FakeHost::new(Some(ram_gb), Some(ram_gb), Some(disk_gb), Vec::new())
 }
 
 fn tmp() -> tempfile::TempDir {

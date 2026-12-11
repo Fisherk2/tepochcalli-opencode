@@ -29,5 +29,6 @@ pub use domain::{
     Badge, CancelToken, EmbedderChoice, ResourceFacts, Stage, VaultPath, WizardError,
 };
 pub use ports::{
-    CommandOutput, CommandRunner, GpuInfo, HostProbe, HttpClient, MenuView, PayloadSource, Ui,
+    CommandOutput, CommandRunner, GpuInfo, GpuVendor, HostProbe, HttpClient, MenuView,
+    PayloadSource, Ui,
 };

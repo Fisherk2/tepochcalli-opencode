@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 
 use crate::domain::{CancelToken, EmbedderChoice, Provider};
-use crate::ports::{CommandRunner, HostFacts, HostProbe, HttpClient, Ui};
+use crate::ports::{CommandRunner, GpuVendor, HostFacts, HostProbe, HttpClient, Ui};
 
 /// Figure provenance shown on every menu row (D8.1: never present an
 /// estimate as a promise).
@@ -65,6 +65,11 @@ pub struct Phase6Report {
     /// Dispositivo escrito en `[embedding].device` (H9, ADR-015): `None` para
     /// los paths 4-5, que no llevan embedder local.
     pub device: Option<String>,
+    /// Vendor GPU de la fila elegida (ADR-028): SOLO en memoria (el TOML no
+    /// lo guarda; `device = "cuda"` cubre NVIDIA y AMD vía HIP). `None` en
+    /// CPU/API/diferida y en los reportes releídos del TOML (resume/Update
+    /// resuelven por precedencia de sonda en el caller del sync).
+    pub vendor: Option<GpuVendor>,
     /// Gate-measured dims (`None` for paths 4-5).
     pub dims: Option<u32>,
     /// Gate-measured RSS peak in bytes (`None` for paths 4-5).
@@ -82,6 +87,7 @@ impl Phase6Report {
             model: Some(model),
             revision,
             device,
+            vendor: None,
             dims: None,
             rss_peak_bytes: None,
         }
@@ -96,6 +102,7 @@ impl Phase6Report {
             model: None,
             revision: None,
             device: None,
+            vendor: None,
             dims: None,
             rss_peak_bytes: None,
         }

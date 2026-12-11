@@ -6,7 +6,7 @@ use tepochcalli::domain::{
     WizardError,
 };
 use tepochcalli::embedder_rows;
-use tepochcalli::ports::{GpuInfo, HostFacts};
+use tepochcalli::ports::{GpuInfo, GpuVendor, HostFacts};
 
 #[test]
 fn stage_ordering_install_before_remove() {
@@ -109,10 +109,16 @@ fn embedder_rows_are_the_v10_execution_modes() {
     let facts = |gpu: bool| HostFacts {
         ram_total_gb: Some(16.0),
         ram_available_gb: Some(16.0),
-        gpu: gpu.then(|| GpuInfo {
-            name: "nvidia".to_string(),
-            compute_capability: None,
-        }),
+        gpus: if gpu {
+            vec![GpuInfo {
+                name: "nvidia".to_string(),
+                vendor: GpuVendor::Nvidia,
+                compute_capability: None,
+                gfx_arch: None,
+            }]
+        } else {
+            Vec::new()
+        },
     };
     let sin_gpu: Vec<EmbedderChoice> = embedder_rows(&facts(false))
         .into_iter()

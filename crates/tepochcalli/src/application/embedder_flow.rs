@@ -40,7 +40,7 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
             }
         };
         match preselected.choice {
-            EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda => {
+            EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda | EmbedderChoice::LocalRocm => {
                 // La fila de V-10 decide el device: no hay segundo prompt (H9).
                 // `--model` ya lo resolvió (configurado o cpu) en el buzón; la
                 // fila cuda:N del menú lo trae explícito en `menu_device`.
@@ -71,6 +71,12 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
                              Re-enter with: `tepochcalli config embedder`.",
                         );
                         continue;
+                    }
+                    Ok(mut report) => {
+                        // ADR-028: el vendor de la fila viaja en el reporte
+                        // (solo memoria) hasta el sync de I5.
+                        report.vendor = super::embedder_options::choice_vendor(preselected.choice);
+                        return Ok(report);
                     }
                     outcome => return outcome,
                 }
@@ -194,6 +200,7 @@ fn finish_external(
         model: Some(model),
         revision: None,
         device: None,
+        vendor: None,
         dims: None,
         rss_peak_bytes: None,
     })
@@ -213,6 +220,9 @@ pub enum InstallPlan {
         model: String,
         revision: Option<String>,
         device: String,
+        /// Vendor de la fila elegida (ADR-028): solo en memoria; el TOML
+        /// guarda `device` y el sync de I5 lo lee de aquí vía el reporte.
+        vendor: Option<crate::ports::GpuVendor>,
     },
     /// Sin pesos locales: I3 escribe la config con la clave.
     External { model: String, api_key: String },
@@ -232,11 +242,16 @@ pub fn take_install_plan() -> Option<InstallPlan> {
             model: preset.model,
             api_key: preset.api_key?,
         }),
-        (EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda, Some(preset)) => {
+        (
+            EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda | EmbedderChoice::LocalRocm,
+            Some(preset),
+        ) => {
+            let vendor = super::embedder_options::choice_vendor(preselected.choice);
             Some(InstallPlan::Local {
                 model: preset.model,
                 revision: preset.revision,
                 device: preset.device,
+                vendor,
             })
         }
         _ => None,
@@ -252,6 +267,7 @@ pub fn write_install_config(vault: &Path, plan: &InstallPlan) -> Result<(), Wiza
             model,
             revision,
             device,
+            vendor: _,
         } => write_config(
             vault,
             &local_config(I3_LOCAL_HEADER, model, revision.as_deref(), device),
@@ -293,6 +309,7 @@ pub fn run_install_gate(
         model: Some(model.to_string()),
         revision: revision.map(str::to_string),
         device: Some(device.to_string()),
+        vendor: None,
         dims: Some(gate.dims),
         rss_peak_bytes: Some(gate.rss_peak_bytes),
     })

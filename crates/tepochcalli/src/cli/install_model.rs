@@ -141,12 +141,19 @@ fn carried_report(plan: &InstallPlan) -> Phase6Report {
             model,
             revision,
             device,
-        } => Phase6Report::pending_local(model.clone(), revision.clone(), Some(device.clone())),
+            vendor,
+        } => {
+            let mut report =
+                Phase6Report::pending_local(model.clone(), revision.clone(), Some(device.clone()));
+            report.vendor = *vendor;
+            report
+        }
         InstallPlan::External { model, .. } => Phase6Report {
             provider: "litellm".to_string(),
             model: Some(model.clone()),
             revision: None,
             device: None,
+            vendor: None,
             dims: None,
             rss_peak_bytes: None,
         },

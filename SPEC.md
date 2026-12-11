@@ -196,6 +196,7 @@ rustfmt+clippy wizard, specs kebab, ADRs `adr-NNN-kebab`, prosa en español).
 | [ADR-025](docs/adr/adr-025-techo-rag-status-220.md) | Techo de tokens de `rag_status` 200→220 por `config.model_dir` (forma relativa corta, diagnóstico medido 205); D7.3 intacta; `search` 1600 y criterio 4 ≤2000 sin tocar | **Accepted 2026-12-08** |
 | [ADR-026](docs/adr/adr-026-torch-por-device.md) | Variante de torch según el device elegido: extras `cpu`/`cu130` en conflicto en un único lock, wizard con `--extra` por device + `--no-dev` + `UV_LINK_MODE=copy`, gate con `--device` hasta `SentenceTransformer(device=...)` | **Accepted 2026-12-10** |
 | [ADR-027](docs/adr/adr-027-torch-por-compute-capability.md) | Variante de torch según el compute capability sonda: extras `cpu`/`cu126`/`cu130` en conflicto por pares en un único lock (180 paquetes); CUDA con 5.0 ≤ CC <7.5 → `cu126`, resto de CUDA (≥7.5, desconocido, <5.0) → `cu130`; supersede solo el mapeo device→extra de ADR-026 | **Accepted 2026-12-11** (FTR concedido) |
+| [ADR-028](docs/adr/adr-028-rocm-amd.md) | Ejecución ROCm para GPU AMD: cuarto extra `rocm714` TheRock (`device-all`, 210 paquetes) en conflicto por pares; filas con badges `[NVIDIA]`/`[AMD]` y vendor equivocado bloqueado (nunca seleccionable); persiste `device = "cuda"` vía HIP; solo Linux | **Accepted 2026-12-11** |
 
 ## Referencias
 

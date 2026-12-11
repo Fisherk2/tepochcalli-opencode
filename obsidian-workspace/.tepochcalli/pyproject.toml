@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Torch por variante (ADR-026; ADR-027 añade cu126 por compute capability):
+# Torch por variante (ADR-026; ADR-027 cu126 por CC; ADR-028 rocm714 AMD):
 # el pin directo se mantiene DENTRO de cada extra para preservar la intención
 # de uv#9446 — uv ignora los source-pins sobre deps transitivas, así que
 # declarar `torch` aquí (vía sentence-transformers) es lo que permite a
@@ -42,6 +42,10 @@ dependencies = [
 cpu = ["torch==2.14.1"]
 cu126 = ["torch==2.14.1"]
 cu130 = ["torch==2.14.1"]
+# ADR-028: rueda ROCm 7.14 TheRock (torch 2.14.1+rocm7.14) para GPU AMD en
+# Linux; su METADATA arrastra `rocm[device-all,libraries]==7.14.*` (todas las
+# gfx) y `triton-rocm`. El device persistido sigue siendo "cuda" (shim HIP).
+rocm714 = ["torch==2.14.1", "rocm[device-all,libraries]==7.14.*"]
 
 [project.scripts]
 # Forma real de invocación: `python -m tepochcalli_mcp` (D17: el bit de
@@ -49,7 +53,8 @@ cu130 = ["torch==2.14.1"]
 # de T1 lo exige; `opencode.json` NO lo usa.
 tepochcalli-mcp = "tepochcalli_mcp.__main__:main"
 
-# Only torch may resolve from these indexes; everything else stays on PyPI.
+# Only torch may resolve from the explicit indexes (the rocm714 one is
+# non-explicit since ADR-028: rocm-sdk-* transitives live only there).
 # Patrón oficial uv (extras en conflicto + source por extra):
 # https://docs.astral.sh/uv/guides/integration/pytorch/#installing-a-cuda-version-of-pytorch
 [tool.uv.sources]
@@ -57,6 +62,7 @@ torch = [
     { index = "pytorch-cpu", extra = "cpu" },
     { index = "pytorch-cu126", extra = "cu126" },
     { index = "pytorch-cu130", extra = "cu130" },
+    { index = "pytorch-rocm714", extra = "rocm714" },
 ]
 
 [[tool.uv.index]]
@@ -74,6 +80,15 @@ name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
+[[tool.uv.index]]
+name = "pytorch-rocm714"
+url = "https://download.pytorch.org/whl/rocm7.14"
+# NO explícito (ADR-028): los `rocm-sdk-*` transitivos solo viven en este
+# índice y uv ignora sources sobre transitivas (uv#9446); con
+# index-strategy=unsafe-best-match el resolver los encuentra aquí sin
+# soltar el ruteo explícito de torch por extra.
+explicit = false
+
 # El extra `cocoindex[litellm]` declara `litellm>=1.81.0` SIN techo: sin esta
 # restricción, uv resolvería la serie comprometida. No es una dependencia: es
 # la restricción de resolución de TODA la gráfica (D56). GHSA-92x9-889m-jgmw:
@@ -87,10 +102,11 @@ explicit = true
 # CRITICAL corregidos en 13.0.0; soupsieve 3.0.3 y opentelemetry-api 1.45.1
 # tienen un advisory cada uno. Justificación: docs/adr/adr-018-*.md.
 [tool.uv]
-# `cpu`, `cu126` y `cu130` nunca coexisten en un mismo venv (ADR-026/027):
-# sin esta declaración el resolver los uniría en un lock imposible. Tres
-# grupos por pares (uv no admite un grupo de tres en conflicto mutuo).
-conflicts = [[{ extra = "cpu" }, { extra = "cu126" }], [{ extra = "cpu" }, { extra = "cu130" }], [{ extra = "cu126" }, { extra = "cu130" }]]
+index-strategy = "unsafe-best-match"
+# `cpu`, `cu126`, `cu130` y `rocm714` nunca coexisten en un mismo venv
+# (ADR-026/027/028): sin esta declaración el resolver los uniría en un lock
+# imposible. Seis grupos por pares (uv no admite un grupo mutuo de >2).
+conflicts = [[{ extra = "cpu" }, { extra = "cu126" }], [{ extra = "cpu" }, { extra = "cu130" }], [{ extra = "cpu" }, { extra = "rocm714" }], [{ extra = "cu126" }, { extra = "cu130" }], [{ extra = "cu126" }, { extra = "rocm714" }], [{ extra = "cu130" }, { extra = "rocm714" }]]
 constraint-dependencies = ["litellm>=1.110.4,<1.111", "filelock>=4.2.1", "pillow>=13.0.0", "soupsieve>=4.0.0", "opentelemetry-api>=1.45.2"]
 
 [dependency-groups]

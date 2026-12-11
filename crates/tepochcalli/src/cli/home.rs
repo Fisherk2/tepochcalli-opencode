@@ -181,7 +181,12 @@ pub(crate) fn run_home_cmd(
                         // (sin segundo panel que limpie V-05).
                         let download_line = if matches!(
                             mode,
-                            Some((EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda, _,))
+                            Some((
+                                EmbedderChoice::LocalCpu
+                                    | EmbedderChoice::LocalCuda
+                                    | EmbedderChoice::LocalRocm,
+                                _,
+                            ))
                         ) {
                             download_preview()
                         } else {

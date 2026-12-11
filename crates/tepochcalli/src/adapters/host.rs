@@ -2,7 +2,7 @@
 //!
 //! Never crashes the install (AC-e): every method returns `None` when the
 //! probe fails, and the menu falls back to declared preset numbers (D8.2).
-//! GPU absence is `None`, never an error (AC-d).
+//! GPU absence is an empty list, never an error (AC-d).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,22 +10,20 @@ use std::time::Duration;
 
 use sysinfo::{Disks, System};
 
-use crate::ports::{GpuInfo, HostFacts, HostProbe};
+use crate::ports::{GpuInfo, GpuVendor, HostFacts, HostProbe};
 
 /// Bytes per GiB; the port contract reports GiB floats.
 const BYTES_PER_GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 /// Short leash for the GPU tools; a hung `*-smi` must not stall install.
 const GPU_TIMEOUT: Duration = Duration::from_secs(5);
-/// GPU tools in preference order, with args that print one name per line.
-/// nvidia-smi also asks `compute_cap` (ADR-027): one csv line
-/// `name, compute_cap` whose CC picks the cu126/cu130 torch wheel.
-const GPU_TOOLS: &[(&str, &[&str])] = &[
-    (
-        "nvidia-smi",
-        &["--query-gpu=name,compute_cap", "--format=csv,noheader"],
-    ),
-    ("rocm-smi", &["--showproductname"]),
-];
+/// NVIDIA tool (ADR-027): one csv line `name, compute_cap` whose CC picks
+/// the cu126/cu130 torch wheel.
+const NVIDIA_SMI_ARGS: &[&str] = &["--query-gpu=name,compute_cap", "--format=csv,noheader"];
+/// AMD tool (ADR-028): `--showproduct` carries per-GPU `Product Name` and
+/// `GFX Version: gfxNNNN` lines; `--showproductname` (name-only, the
+/// pre-ADR-028 path) is the fallback when the name line is absent.
+const ROCM_SMI_PRODUCT_ARGS: &[&str] = &["--showproduct"];
+const ROCM_SMI_NAME_ARGS: &[&str] = &["--showproductname"];
 
 /// Parsea el CC de una línea `name, 6.1` de nvidia-smi: split en la ÚLTIMA
 /// coma (el nombre no lleva comas, pero el split manda), trim, y `maj.min`
@@ -84,10 +82,11 @@ pub fn path_dirs() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Run `program` and take the first non-empty stdout line; `None` on
-/// spawn failure, non-zero exit, non-UTF8 garbage, or `timeout`. A timed-out
-/// child is orphaned (it exits on its own; `*-smi` tools are short-lived).
-fn run_with_timeout(program: PathBuf, args: &[&str], timeout: Duration) -> Option<String> {
+/// Run `program` and return its full stdout; `None` on spawn failure,
+/// non-zero exit, or `timeout`. A timed-out child is orphaned (it exits on
+/// its own; `*-smi` tools are short-lived).
+fn run_full_output(program: &Path, args: &[&str], timeout: Duration) -> Option<String> {
+    let program = program.to_path_buf();
     let owned: Vec<String> = args.iter().map(ToString::to_string).collect();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -98,11 +97,42 @@ fn run_with_timeout(program: PathBuf, args: &[&str], timeout: Duration) -> Optio
     if !out.status.success() {
         return None;
     }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(str::to_string)
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Run `program` and take the first non-empty stdout line.
+fn run_first_line(program: &Path, args: &[&str], timeout: Duration) -> Option<String> {
+    run_full_output(program, args, timeout).and_then(|text| {
+        text.lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(str::to_string)
+    })
+}
+
+/// Parsea la salida de `rocm-smi --showproduct` (ADR-028): nombre de la
+/// primera línea `Product Name`/`Marketing Name` y gfx de la primera línea
+/// `GFX Version: gfxNNNN` (minúsculas, tal cual). Multi-GPU: mandan las
+/// primeras ocurrencias (la primera GPU de la herramienta, como en NVIDIA).
+/// Sin identificador legible en una línea ⇒ ese dato `None`.
+fn parse_rocm_showproduct(text: &str) -> (Option<String>, Option<String>) {
+    fn after_last_colon(line: &str) -> Option<String> {
+        let value = line.rsplit(':').next()?.trim();
+        (!value.is_empty()).then(|| value.to_string())
+    }
+    let mut name: Option<String> = None;
+    let mut gfx: Option<String> = None;
+    for line in text.lines() {
+        if gfx.is_none() && line.contains("GFX Version") {
+            gfx = after_last_colon(line)
+                .map(|value| value.to_lowercase())
+                .filter(|value| value.starts_with("gfx"));
+        }
+        if name.is_none() && (line.contains("Product Name") || line.contains("Marketing Name")) {
+            name = after_last_colon(line);
+        }
+    }
+    (name, gfx)
 }
 
 /// [`HostProbe`] over `sysinfo` (RAM/disk) and `nvidia-smi`/`rocm-smi` (GPU).
@@ -130,8 +160,8 @@ impl HostProbe for SysHostProbe {
         nonzero_gib(disk.available_space())
     }
 
-    fn gpu(&self) -> Option<GpuInfo> {
-        Self::cached_facts().gpu
+    fn gpus(&self) -> Vec<GpuInfo> {
+        Self::cached_facts().gpus
     }
 
     /// Una sola `System::new_all()` por corrida (L5-1): el snapshot cachea
@@ -153,7 +183,7 @@ impl SysHostProbe {
                 let facts = HostFacts {
                     ram_total_gb: nonzero_gib(sys.total_memory()),
                     ram_available_gb: nonzero_gib(sys.available_memory()),
-                    gpu: gpu_probe(),
+                    gpus: gpu_probe(),
                 };
                 if let Ok(mut guard) = CACHE.lock() {
                     *guard = Some(facts.clone());
@@ -167,28 +197,46 @@ impl SysHostProbe {
 static CACHE: std::sync::Mutex<Option<HostFacts>> = std::sync::Mutex::new(None);
 
 /// Sonda GPU cross-OS via `find_tool_in` (misma fuente de `PATH`, L4-5);
-/// nunca crashea la instalación: fallo/ausencia ⇒ `None`.
-fn gpu_probe() -> Option<GpuInfo> {
+/// nunca crashea la instalación: fallo/ausencia de una herramienta se salta
+/// en silencio. ADR-028: se prueban AMBAS herramientas (sin retorno
+/// temprano) y el resultado lleva una entrada por vendor detectado; en
+/// cada una manda su primera GPU (heterogéneos intra-vendor: atajo
+/// declarado, ADR-027 §consecuencias).
+fn gpu_probe() -> Vec<GpuInfo> {
     let dirs = path_dirs();
-    for (tool, args) in GPU_TOOLS {
-        if let Some(program) = find_tool_in(tool, &dirs) {
-            if let Some(line) = run_with_timeout(program, args, GPU_TIMEOUT) {
-                // Solo la primera GPU manda (heterogéneos multi-GPU: atajo
-                // declarado, ADR-027 §consecuencias).
-                let has_cc = *tool == "nvidia-smi";
-                return Some(GpuInfo {
-                    compute_capability: has_cc.then(|| parse_compute_capability(&line)).flatten(),
-                    name: gpu_name(&line, has_cc),
-                });
-            }
+    let mut gpus = Vec::new();
+    if let Some(program) = find_tool_in("nvidia-smi", &dirs) {
+        if let Some(line) = run_first_line(&program, NVIDIA_SMI_ARGS, GPU_TIMEOUT) {
+            gpus.push(GpuInfo {
+                vendor: GpuVendor::Nvidia,
+                compute_capability: parse_compute_capability(&line),
+                gfx_arch: None,
+                name: gpu_name(&line, true),
+            });
         }
     }
-    None
+    if let Some(program) = find_tool_in("rocm-smi", &dirs) {
+        let text =
+            run_full_output(&program, ROCM_SMI_PRODUCT_ARGS, GPU_TIMEOUT).unwrap_or_default();
+        let (mut name, gfx) = parse_rocm_showproduct(&text);
+        if name.is_none() {
+            name = run_first_line(&program, ROCM_SMI_NAME_ARGS, GPU_TIMEOUT);
+        }
+        if name.is_some() || gfx.is_some() {
+            gpus.push(GpuInfo {
+                vendor: GpuVendor::Amd,
+                compute_capability: None,
+                gfx_arch: gfx,
+                name: name.unwrap_or_else(|| "AMD GPU".to_string()),
+            });
+        }
+    }
+    gpus
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{gpu_name, parse_compute_capability};
+    use super::{gpu_name, parse_compute_capability, parse_rocm_showproduct};
 
     #[test]
     fn cc_parses_the_csv_line_and_fails_closed() {
@@ -209,5 +257,53 @@ mod tests {
         assert_eq!(gpu_name("Radeon RX 7900 XTX", false), "Radeon RX 7900 XTX");
         // Sin coma en la vía nvidia el nombre queda entero (CC = None arriba).
         assert_eq!(gpu_name("GeForce GTX 1050", true), "GeForce GTX 1050");
+    }
+
+    /// ADR-028: fixtures de `rocm-smi --showproduct` — nombre y GFX de la
+    /// primera GPU; sin nombre legible queda `None` (el fallback de nombre
+    /// es `--showproductname`, no este parser).
+    #[test]
+    fn rocm_showproduct_parses_name_and_gfx_of_the_first_gpu() {
+        let multi = "\
+GPU[0]        : Product Name            : AMD Radeon RX 7900 XTX
+GPU[0]        : GFX Version             : gfx1100
+GPU[1]        : Product Name            : AMD Radeon RX 7900 XTX
+GPU[1]        : GFX Version             : gfx1100
+";
+        assert_eq!(
+            parse_rocm_showproduct(multi),
+            (
+                Some("AMD Radeon RX 7900 XTX".to_string()),
+                Some("gfx1100".to_string())
+            )
+        );
+        // Formato compacto `GPU[n] : GFX Version: gfx942` (evidencia ADR-028).
+        assert_eq!(
+            parse_rocm_showproduct("GPU[0] : GFX Version: gfx942\n"),
+            (None, Some("gfx942".to_string()))
+        );
+        // Nombre sin línea GFX: vendor conocido, gfx desconocido.
+        assert_eq!(
+            parse_rocm_showproduct("GPU[0] : Product Name : AMD Radeon RX 6600\n"),
+            (Some("AMD Radeon RX 6600".to_string()), None)
+        );
+        // Marketing Name como etiqueta alternativa; mayúsculas a minúsculas.
+        assert_eq!(
+            parse_rocm_showproduct(
+                "GPU[0] : Marketing Name : AMD Instinct MI300X\nGPU[0] : GFX Version: GFX942\n"
+            ),
+            (
+                Some("AMD Instinct MI300X".to_string()),
+                Some("gfx942".to_string())
+            )
+        );
+        // Basura o vacío: nada que declarar (la entrada AMD no se crea).
+        assert_eq!(parse_rocm_showproduct(""), (None, None));
+        assert_eq!(parse_rocm_showproduct("no gpu here\n"), (None, None));
+        // Un valor tras GFX Version que no es gfx no se acepta como arch.
+        assert_eq!(
+            parse_rocm_showproduct("GPU[0] : GFX Version: unknown\n"),
+            (None, None)
+        );
     }
 }

@@ -313,7 +313,7 @@ pub(super) fn badge_for_estimate(
         return (Badge::Unknown, resource);
     };
     let gpu_recommended = facts.ram_total_gb.is_some_and(|total| rec_gb > total);
-    if gpu_recommended && facts.gpu.is_none() {
+    if gpu_recommended && !facts.has_gpu() {
         return (Badge::NotRecommended, resource);
     }
     let badge = if avail >= rec_gb * 1.5 {
@@ -348,7 +348,7 @@ pub(super) fn badge_row(estimate: &HfEstimate, facts: &HostFacts) -> String {
                 .ram_total_gb
                 .zip(resource.ram_mb)
                 .is_some_and(|(total, mb)| mb as f64 / 1024.0 > total);
-            if exceeds_host_ram && facts.gpu.is_none() {
+            if exceeds_host_ram && !facts.has_gpu() {
                 format!(
                     "{ram}: does not fit host RAM and no GPU detected \
                      (warning, not a block — D8.3)"
@@ -492,16 +492,22 @@ mod tests {
         badge_for_estimate, badge_row, download_line, estimate_row, parse_hf_metadata, HfEstimate,
     };
     use crate::domain::{Badge, ResourceFacts};
-    use crate::ports::{GpuInfo, HostFacts};
+    use crate::ports::{GpuInfo, GpuVendor, HostFacts};
 
     fn host(total: f64, avail: f64, gpu: bool) -> HostFacts {
         HostFacts {
             ram_total_gb: Some(total),
             ram_available_gb: Some(avail),
-            gpu: gpu.then(|| GpuInfo {
-                name: "nvidia".to_string(),
-                compute_capability: None,
-            }),
+            gpus: if gpu {
+                vec![GpuInfo {
+                    name: "nvidia".to_string(),
+                    vendor: GpuVendor::Nvidia,
+                    compute_capability: None,
+                    gfx_arch: None,
+                }]
+            } else {
+                Vec::new()
+            },
         }
     }
 

@@ -80,8 +80,14 @@ pub fn is_valid_device(device: &str) -> bool {
 pub enum EmbedderChoice {
     /// `CPU — use the processor`: embedder local en `device = "cpu"`.
     LocalCpu,
-    /// `CUDA — use the GPU`: embedder local en GPU (la fila no se ofrece sin GPU).
+    /// `CUDA [NVIDIA] — use the GPU`: embedder local en GPU NVIDIA (la fila
+    /// no se ofrece sin GPU NVIDIA detectada, ADR-028).
     LocalCuda,
+    /// `ROCm [AMD] — use the GPU`: embedder local en GPU AMD vía HIP
+    /// (ADR-028). Persiste `device = "cuda"` igual que CUDA: en torch el
+    /// device HIP se pide como `cuda` y `rocm`/`hip` no son device strings
+    /// válidos — solo cambia la rueda instalada.
+    LocalRocm,
     /// `API Key — use OpenAI's Embeddings API` (clave en config gitignored).
     ExternalApi,
     /// `Configure later`: instalación degradada, sin índice.
@@ -97,7 +103,9 @@ impl EmbedderChoice {
     pub fn device(self, existing: Option<&str>) -> Option<&str> {
         match self {
             Self::LocalCpu => Some("cpu"),
-            Self::LocalCuda => Some(
+            // ADR-028: ROCm persiste "cuda" (shim HIP de torch); el sufijo
+            // cuda:N vivo se conserva igual que en la fila CUDA.
+            Self::LocalCuda | Self::LocalRocm => Some(
                 existing
                     .filter(|device| device.starts_with("cuda"))
                     .unwrap_or("cuda"),

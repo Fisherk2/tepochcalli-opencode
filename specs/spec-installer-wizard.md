@@ -403,8 +403,18 @@ declaradas** (textos nuevos siempre en inglés, equivalente EN de la guía):
   5.0 ≤ CC <7.5 el sync usa `--extra cu126` (la rueda `+cu130` no compila esas
   arch); CC ≥7.5, desconocido o <5.0 → `cu130`; sin device CUDA → `cpu`. Las
   filas CUDA de V-08/V-10 muestran el CC medido (y «cu126 wheel» bajo 7.5); el
-  filtro de V-19 discrimina los tres forks (sufijo de torch, `nvidia-*-cu12`/
-  `-cu13`, versión de `cuda-toolkit`/`cuda-bindings`). Ausente de la guía.
+  filtro de V-19 discrimina los forks por extra (sufijo de torch,
+  `nvidia-*-cu12`/`-cu13`, versión de `cuda-toolkit`/`cuda-bindings`, subárbol
+  `rocm-sdk-*` desde ADR-028). Ausente de la guía.
+* **Filas GPU por vendor con badges y bloqueo (ADR-028):** la sonda prueba
+  ambas herramientas (NVIDIA y AMD) sin retorno temprano; V-08/V-10 ofrecen
+  solo los bloques del vendor detectado, con badge tras el token
+  (`CUDA [NVIDIA]`, `ROCm [AMD]`, `cuda:N [NVIDIA]`, `rocm:N [AMD]`) y el
+  sufijo medido (CC/cu126 en NVIDIA, `(gfx…, rocm7.14 wheel)` en AMD). El
+  vendor equivocado se anuncia `[Blocked option]` en el cuerpo (con la GPU
+  detectada y su CC/gfx) y **nunca** entra en las opciones del `Select`.
+  AMD → `--extra rocm714` (TheRock `device-all`, solo Linux; persiste
+  `device = "cuda"` vía HIP). Ausente de la guía.
 * **V-04 todo bloqueado salvo Exit:** con versión instalada futura solo
   queda Exit habilitado; la guía no bloquea Update (`:102,112`).
 * **Salida forzada en V-18:** un segundo SIGINT durante la compensación
