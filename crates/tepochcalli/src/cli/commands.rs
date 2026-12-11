@@ -220,7 +220,7 @@ pub(crate) fn run_config_embedder(
             if report.unverified {
                 let _ = writeln!(
                     stdout,
-                    "warning: modelo sin verificar — V-20 gate omitted; \
+                    "warning: model unverified — V-20 gate omitted; \
                      the embedder was applied without testing it."
                 );
             }

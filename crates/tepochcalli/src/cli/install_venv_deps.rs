@@ -187,7 +187,7 @@ fn gate_and_verify(
                 }
             },
             Ok(false) => {
-                emit_log("embedder: gate omitted (V-20 skipped by user); modelo sin verificar");
+                emit_log("embedder: gate omitted (V-20 skipped by user); model unverified");
                 base
             }
             Err(err) => return Err(stage_failed(ui, path, Stage::I5, flags, err)),

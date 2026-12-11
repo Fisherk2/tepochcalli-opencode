@@ -334,7 +334,7 @@ la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
 | Dependencias | `tracing 0.1.44` + `tracing-subscriber 0.3.23` + `tracing-appender 0.2.5` — autorizadas por el dueño el 2026-12-07 |
 | Niveles | `TRACE` por entrada · `DEBUG` decisiones por fichero y comandos hijo · `INFO` inicio/fin de etapa con `elapsed_ms` · `WARN` degradado, gates y puertas (V-19) · `ERROR` salida tipada |
 | Archivo | `state_dir()/run-<pid>.log` **unificado** — jubila `install-<pid>.log` y el fallback `install-<unix-secs>.log` |
-| Pantalla | trail "Logs del instalador" = una línea por evento vía `bar.println`, **sin ring buffer** |
+| Pantalla | trail = una línea por evento vía `bar.println`, **sin ring buffer**; la línea banner del verbo sigue directamente al aviso ESC, sin línea placeholder de logs |
 | Precedencia | `TEPOCHCALLI_LOG` > `RUST_LOG` > default por versión: `CARGO_PKG_VERSION` contiene "beta" ⇒ `DEBUG` archivo + trail; estable ⇒ `INFO` archivo / `WARN` trail |
 | Secretos | redacción de `hf_…`/`sk-…` en una única garganta `MakeWriter`; el stderr del hijo pasa por la misma redacción |
 
@@ -410,6 +410,9 @@ declaradas** (textos nuevos siempre en inglés, equivalente EN de la guía):
   no la nota «directo a V-15» de `:443`).
 * **ESC en V-11 vuelve al menú** (no sale): el input marca «volver» y el
   bucle regresa a V-01…V-04 sin escribir nada.
+* **Sin línea placeholder de logs en las vistas de operación:** la guía
+  reserva una línea tras el aviso ESC para el trail; el render actual no
+  la pinta — la línea banner del verbo sigue directamente al aviso ESC.
 * **ESC en V-20 durante Change:** pinta la pantalla V-18 honesta (sin
   cambios de config aplicados; snapshot descargado conservado en
   `MODEL_DIR`) y aborta con 41 — no hay compensación de la descarga,

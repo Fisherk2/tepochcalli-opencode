@@ -48,8 +48,8 @@ fn run(args: &[String], stdout: &mut dyn std::io::Write, stderr: &mut dyn std::i
         "uninstall" | "desinstall" => {
             let _ = writeln!(
                 stderr,
-                "AVISO: `{first}` está deprecado; usa `tepochcalli remove`. \
-                 Los alias `uninstall`/`desinstall` expiran en la versión estable 0.1.0."
+                "WARNING: `{first}` is deprecated; use `tepochcalli remove`. \
+                 The `uninstall`/`desinstall` aliases expire in stable version 0.1.0."
             );
             run_uninstall_cmd(it.collect(), stdout, stderr)
         }

@@ -378,7 +378,7 @@ mod tests {
         );
         assert!(!body.contains(token), "token del gate filtrado: {body}");
         assert!(body.contains("[redacted]"), "{body}");
-        assert!(body.contains("gate timeout tras 900 s"), "{body}");
+        assert!(body.contains("gate timeout after 900 s"), "{body}");
         assert!(
             body.contains("hf_xet: auth failed"),
             "un prefijo corto es diagnóstico, no un secreto: {body}"

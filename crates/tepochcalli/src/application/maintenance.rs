@@ -215,8 +215,7 @@ pub(crate) fn map_fs(err: std::io::Error) -> WizardError {
         std::io::ErrorKind::CrossesDevices => {
             crate::domain::error::stash_phase_detail(
                 "EXDEV".to_string(),
-                "rename cannot cross filesystems: the destination is on another filesystem \
-                 (otro sistema de ficheros)",
+                "rename cannot cross filesystems: the destination is on another filesystem",
             );
             WizardError::PhaseFailed
         }

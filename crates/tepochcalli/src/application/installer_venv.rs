@@ -323,8 +323,8 @@ pub fn v20_gate(
     let run = gate_select(
         ui,
         &screen.render(),
-        "¿deseas ejecutar dichas pruebas?",
-        &["Saltar", "Probar Modelo Embebido"],
+        "Do you want to run these tests?",
+        &["Skip", "Test embedded model"],
         0,
     )? == 1;
     super::failure::log_milestone(&format!(
@@ -767,7 +767,7 @@ mod tests {
         let (title, body) = accept.panel.borrow().clone().expect("panel V-19");
         // screen_panel: título vacío; el marco va dentro del render.
         assert_eq!(title, "");
-        assert!(body.contains("⎡ 📦 Dependencias 📦 ⎦"), "got:\n{body}");
+        assert!(body.contains("⎡ 📦 Dependencies 📦 ⎦"), "got:\n{body}");
         assert!(
             body.contains("`uv sync --frozen --no-dev --extra cpu`"),
             "got:\n{body}"
@@ -851,7 +851,7 @@ mod tests {
         );
         let (_, body) = accept.panel.borrow().clone().expect("panel V-19");
         assert!(
-            body.contains("Dependencias que serán descargadas: (2)"),
+            body.contains("Dependencies that will be downloaded: (2)"),
             "{body}"
         );
         assert!(body.contains(" - torch 2.14.1+cpu\n"), "{body}");
@@ -881,17 +881,20 @@ mod tests {
             "got:\n{body}"
         );
         assert!(
-            body.contains("El modelo BAAI/bge-m3 sera revisado"),
+            body.contains("The model BAAI/bge-m3 will be checked"),
             "got:\n{body}"
         );
-        assert!(body.contains("hasta 30 minutos"), "got:\n{body}");
+        assert!(body.contains("up to 30 minutes"), "got:\n{body}");
         let (prompt, options, default) = skip.select.borrow().clone().expect("prompt V-20");
         assert_eq!(
             options,
-            vec!["Saltar".to_string(), "Probar Modelo Embebido".to_string()]
+            vec!["Skip".to_string(), "Test embedded model".to_string()]
         );
         assert_eq!(default, 0, "«Saltar» preseleccionado (opt-in)");
-        assert!(prompt.contains("deseas ejecutar"), "got:\n{prompt}");
+        assert!(
+            prompt.contains("Do you want to run these tests?"),
+            "got:\n{prompt}"
+        );
 
         let run = Capture {
             answer: 1,

@@ -127,7 +127,7 @@ pub enum WizardError {
     ModelLoadFailed,
     /// Gate plazo vencido (imports + descarga): el stderr real viaja en el
     /// portador `take_timeout_stderr`, no en este enum `Copy`.
-    #[error("gate timeout tras 900 s")]
+    #[error("gate timeout after 900 s")]
     Timeout,
     /// A phase failed; whether its compensation ran is measured by the caller
     /// (`RollbackReport`), never claimed here.

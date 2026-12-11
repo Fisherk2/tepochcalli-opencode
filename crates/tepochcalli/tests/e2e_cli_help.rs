@@ -66,7 +66,7 @@ fn deprecated_uninstall_and_desinstall_aliases_warn_and_still_work() {
         assert_eq!(out.status.code(), Some(0), "{alias} --help must exit 0");
         let warning = stderr_text(&out).to_lowercase();
         assert!(
-            warning.contains("deprecad"),
+            warning.contains("deprecat"),
             "{alias} debe avisar de la deprecación: {warning}"
         );
         assert!(

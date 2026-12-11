@@ -32,7 +32,10 @@ fn int_timeout_stderr_un_gate_que_cuelga_no_pierde_su_stderr() {
         stderr.contains(marker),
         "el panel debe mostrar la causa real del gate, no un stderr vacío: {stderr:?}"
     );
-    let context = format!("{stderr} {}: gate timeout tras 900 s", WizardError::Timeout);
+    let context = format!(
+        "{stderr} {}: gate timeout after 900 s",
+        WizardError::Timeout
+    );
     assert!(
         !context.contains("install phase failed (compensated)"),
         "un timeout no se aplana a fallo de fase: {context}"

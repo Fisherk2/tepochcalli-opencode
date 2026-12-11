@@ -640,7 +640,7 @@ fn degraded_install_prints_the_reentry_checklist_on_stdout() {
         String::from_utf8_lossy(&out.stderr)
     );
     for expected in [
-        "RAG degradado",
+        "RAG degraded",
         "tepochcalli config embedder --confirm",
         "tepochcalli reindex --confirm",
     ] {

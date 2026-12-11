@@ -213,7 +213,7 @@ fn run_pty(filter: &str, marker: &str, answer: &[u8], delay: Duration) -> (bool,
 }
 
 const GATE_FILTER: &str = "progress_pty_gate_v20_limpia_y_repinta_sin_fetching";
-const GATE_PROMPT: &str = "deseas ejecutar dichas pruebas?";
+const GATE_PROMPT: &str = "Do you want to run these tests?";
 
 /// F9/F1 en PTY real: escenario C2→V-20→test del dueño. La descarga deja
 /// su línea tqdm en la barra; al entrar la gate hay clear y la barra se

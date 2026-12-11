@@ -632,7 +632,7 @@ mod tests {
         assert!(text.contains("  - .opencode/\n"), "{text}");
         assert!(text.contains(&warning), "{text}");
         assert!(text.contains("version 0.1.0-beta.12"), "{text}");
-        assert!(text.contains("[Logs del instalador]"), "{text}");
+        assert!(!text.contains("Logs del instalador"), "{text}");
         assert!(!text.contains("== 🟢"), "sin envoltura de panel: {text}");
         assert!(
             banner_line("Updating").starts_with("▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Updating ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏"),

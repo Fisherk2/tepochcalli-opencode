@@ -399,7 +399,10 @@ pub fn v19_screen(view: &HomeView, packages: Option<&[(String, String)]>, extra:
     let sync = format!("`uv sync --frozen --no-dev --extra {extra}`");
     let body = match packages {
         Some(packages) => {
-            let mut body = format!("Dependencias que serán descargadas: ({})\n", packages.len());
+            let mut body = format!(
+                "Dependencies that will be downloaded: ({})\n",
+                packages.len()
+            );
             for (name, version) in packages {
                 body.push_str(&format!(" - {name} {version}\n"));
             }
@@ -418,7 +421,7 @@ pub fn v19_screen(view: &HomeView, packages: Option<&[(String, String)]>, extra:
     };
     base(
         view,
-        "📦 Dependencias 📦",
+        "📦 Dependencies 📦",
         None,
         Some(KEYS_MENU),
         Decoration::Angles,
@@ -431,10 +434,10 @@ pub fn v19_screen(view: &HomeView, packages: Option<&[(String, String)]>, extra:
 #[must_use]
 pub fn v20_screen(view: &HomeView, model: &str, minutes: u64) -> Screen {
     let body = format!(
-        "El modelo {model} sera revisado para ver si es funcional en el RAG, \
-         ¿deseas ejecutar dichas pruebas?:\n\n\
-         ⚠️ La duracion de las pruebas pueden alcanzar una duracion de hasta {minutes} \
-         minutos dependiendo del modelo instalado."
+        "The model {model} will be checked to see whether it works in the RAG. \
+         Do you want to run these tests?:\n\n\
+         ⚠️ The tests may take up to {minutes} \
+         minutes depending on the installed model."
     );
     base(
         view,

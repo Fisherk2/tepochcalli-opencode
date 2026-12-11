@@ -273,7 +273,7 @@ pub fn operation_screen(
     for scope in scopes {
         body.push_str(&format!("  - {scope}\n"));
     }
-    body.push_str(&format!("\n{warning}\n[Logs del instalador]"));
+    body.push_str(&format!("\n{warning}"));
     Screen {
         title: title.to_string(),
         wizard: wizard.to_string(),

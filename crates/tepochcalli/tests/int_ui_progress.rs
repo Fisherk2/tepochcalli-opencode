@@ -150,7 +150,7 @@ fn progress_la_cabecera_persistente_viaja_en_el_spec_y_llega_al_encabezado() {
     assert!(header.contains("📂 /vault ->"), "{header}");
     assert!(header.contains("  - .tepochcalli/"), "{header}");
     assert!(header.contains(&warning), "{header}");
-    assert!(header.contains("[Logs del instalador]"), "{header}");
+    assert!(!header.contains("Logs del instalador"), "{header}");
     assert!(
         header.contains("▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Downloading ▉"),
         "banner de verbo tras la cabecera: {header}"

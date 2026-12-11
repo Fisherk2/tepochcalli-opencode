@@ -225,7 +225,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir del state dir");
         let log = dir.path().join("install.log");
         let token = "hf_aBcDeF1234567890XyZ";
-        let body = format!("cause: gate {token}: gate timeout tras 900 s\n");
+        let body = format!("cause: gate {token}: gate timeout after 900 s\n");
         let ui = CaptureUi::default();
         assert_eq!(report(&ui, "install failed (I2)", body, &[], &log, 46), 46);
 
