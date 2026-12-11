@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.14] - 2026-12-11
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **UI completa en inglés** (`fbe03ea`): filas 1-12 de la auditoría visual — V-19/V-20,
+  el gate, el estado `degraded` y los alias quedan en inglés — y eliminada la línea
+  `[Logs del instalador]` de las pantallas de operación.
+- **Torch por compute capability** (`f16aa7f`, [ADR-027](docs/adr/adr-027-torch-por-compute-capability.md)):
+  la sonda devuelve `name,compute_cap` y el wizard mapea el device con esa sonda —
+  CUDA con 5.0 ≤ CC < 7.5 sincroniza el extra `cu126`; el resto de CUDA (≥ 7.5,
+  desconocido, < 5.0) usa `cu130`. El payload gana el extra `cu126` con conflictos por
+  pares `cpu`/`cu126`/`cu130` en un único lock (180 paquetes).
+- **Reintento CPU tras fallo del gate** (`558bcb3`): si el gate de Install falla, se
+  ofrece un prompt explícito de reintento en CPU — sin re-descarga, persiste
+  `device = cpu` — o rollback si se aborta; la decisión es del usuario, nunca un
+  fallback silencioso.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **Precheck de device no soportado** (`558bcb3`): `embed-check` responde con el error
+  tipado `E_DEVICE_UNSUPPORTED` cuando la GPU no puede ejecutar la variante elegida,
+  en vez de morir con el fallo genérico del gate tras descargar e instalar.
+
 ## [0.1.0-beta.13] - 2026-12-10
 
 <!-- markdownlint-disable-next-line MD024 -->

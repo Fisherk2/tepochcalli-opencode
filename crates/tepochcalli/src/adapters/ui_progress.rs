@@ -611,7 +611,7 @@ mod tests {
     fn operation_screen_lleva_marco_scopes_aviso_y_logs() {
         let warning = crate::ports::esc_rollback_warning("0.1.0-beta.12");
         let text = crate::ports::operation_screen(
-            "0.1.0-beta.13",
+            "0.1.0-beta.14",
             Some("0.1.0-beta.12"),
             "not configured",
             "/vault",

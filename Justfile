@@ -560,8 +560,8 @@ rust-wheel-verify: rust-wheel
 # SOLO se ejecuta con autorización explícita del autor del proyecto. IRREVERSIBLE:
 # PyPI no reutiliza filenames. Salta el environment `release` de CONTRIBUTING.md.
 # Token desde `.env` (gitignorado), nunca en argv (`--token` se ve en `ps`).
-# Uso: `just pypi-publish-beta` o `just pypi-publish-beta 0.1.0-beta.13`.
-pypi-publish-beta version="0.1.0-beta.13": rust-wheel-verify
+# Uso: `just pypi-publish-beta` o `just pypi-publish-beta 0.1.0-beta.14`.
+pypi-publish-beta version="0.1.0-beta.14": rust-wheel-verify
     #!/usr/bin/env bash
     set -euo pipefail; set +x
     version={{quote(version)}}  # just no exporta parámetros a recetas shebang; quote evita inyección
