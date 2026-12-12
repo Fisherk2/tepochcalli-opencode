@@ -9,7 +9,7 @@
 * **Informed:** mantenedores de `specs/spec-mcp-server.md` (§Presupuesto, Enmienda 2026-12-07),
   `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/budget.py` y los gates de tokens
   (unit/integration/e2e)
-* **Traceability:** [docs/BACKLOG.md](../BACKLOG.md) §8 (fila 2026-12-08) · decisión del dueño
+* **Traceability:** [CHANGELOG.md](../../CHANGELOG.md) (fila 2026-12-08) · decisión del dueño
   2026-12-08 (techo 220 + forma relativa corta, STOP previo con números)
 
 ## 1. Context and Problem Statement
@@ -91,7 +91,7 @@ intacto: `search` 1600 (`PAYLOAD_TOKEN_CEILING`), criterio 4 ≤2000, conversor 
 * [ADR-023](adr-023-instalacion-por-etapas.md) §4.3 (MODEL_DIR canónico, base del campo)
 * `spec-mcp-server.md` §Presupuesto + Enmienda 2026-12-07 (techo <200 y «sin `model_dir`»,
   reemplazados por la Enmienda 2026-12-08 de este ADR)
-* [docs/BACKLOG.md](../BACKLOG.md) §8, fila 2026-12-08
+* [CHANGELOG.md](../../CHANGELOG.md), fila 2026-12-08
 
 ## 8. Compliance and Review
 

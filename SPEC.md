@@ -2,7 +2,7 @@
 
 > Workspace distribuible de Obsidian potenciado con OpenCode V2 + motor RAG, para búsqueda
 > semántica citada sobre notas y PDFs de investigación con coste mínimo de tokens LLM.
-> Fuente de requisitos: [docs/BACKLOG.md](docs/BACKLOG.md) (fuente de verdad; todo cambio se registra en §8 y, si es decisión, exige ADR/enmienda).
+> Fuente de requisitos: [docs/BACKLOG.md](docs/BACKLOG.md) (fuente de verdad, solo con autorización del dueño); el registro de cambios vive en [CHANGELOG.md](CHANGELOG.md) y, si es decisión, exige ADR/enmienda.
 > Este documento indexa las specs modulares (`specs/spec-*.md`) y los ADRs (`docs/adr/`).
 
 ## Objetivo
@@ -65,16 +65,16 @@ repo                                # este repositorio (producto + plantilla)
     └── (wizard Rust lo materializa en el vault del usuario)
 ```
 
-## Stack técnico (decisiones D1-D7, inmutables sin ADR nuevo)
+## Stack técnico (decisiones D1-D8, inmutables sin ADR nuevo)
 
 | Componente | Decisión | ADR |
 | --- | --- | --- |
 | Motor RAG | **CocoIndex** (`pip install cocoindex`; flow `@coco.fn(memo=True)`; runner-up LEANN) | [ADR-001](docs/adr/adr-001-motor-rag-cocoindex.md) |
 | Runtime dir | **`.tepochcalli/`** engine-neutral (flow/mcp/db/models/venv/bin + `tepochcalli.toml` en la raíz; adiós `config/`: [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md) Accepted 2026-12-01) | [ADR-002](docs/adr/adr-002-lancedb-embebido.md) (db) + layout D2 |
 | Vector store | **LanceDB embebido** (file-based, sin daemon/puerto) | [ADR-002](docs/adr/adr-002-lancedb-embebido.md) |
-| Embeddings | **sin default ni modelo preseleccionado** ([ADR-020](docs/adr/adr-020-catalogo-embedders-sin-default.md) Accepted 2026-12-01; enmienda 2026-12-02 C5.5): el usuario escribe un ID de HF (etiquetas de embedding, gate `test-embed`) o elige API; sin modelo configurado, RAG `degraded` con `provider = none` y `E_NO_EMBEDDER`; device explícito en wizard: [ADR-015](docs/adr/adr-015-dispositivo-inferencia-wizard.md) (Accepted 2026-11-19) | [ADR-006](docs/adr/adr-006-minilm-multilingue-default.md) (histórico: default; reemplazado por ADR-020) |
+| Embeddings | **sin default ni modelo preseleccionado** ([ADR-020](docs/adr/adr-020-catalogo-embedders-sin-default.md) Accepted 2026-12-01; enmienda 2026-12-02 C5.5): el usuario escribe un ID de HF (etiquetas de embedding, gate `test-embed`) o elige API; sin modelo configurado, RAG `degraded` con `provider = none` y `E_NO_EMBEDDER`; device explícito en wizard: [ADR-015](docs/adr/adr-015-dispositivo-inferencia-wizard.md) (Accepted 2026-11-19) | [ADR-006](docs/adr/deprecated/adr-006-minilm-multilingue-default.md) (histórico: default; reemplazado por ADR-020) |
 | Selección de embedder (wizard) | catálogo **sugerido, sin preselección automática**; ID HF saneado a etiquetas de embedding + gate `test-embed`; API key en `.tepochcalli/tepochcalli.toml` (600); modo `degraded` + `rag_status` (D7) | [ADR-007](docs/adr/adr-007-seleccion-embedder-instalacion.md), [ADR-020](docs/adr/adr-020-catalogo-embedders-sin-default.md) (Accepted 2026-12-01) |
-| Instalador | **wizard CLI en Rust por consola** (`dialoguer 0.12` + `indicatif` — autorizada por el dueño el 2026-12-01; retiro de `ratatui 0.30`/`crossterm 0.29`: [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) Accepted 2026-12-01); canal **aprobado** `uvx tepochcalli` (rueda PyPI vía maturin `bindings = "bin"`): [ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) (Accepted 2026-11-19) sustituye el canal de [ADR-013](docs/adr/adr-013-distribucion-cargo-binstall.md) y declara el retiro del backend de [ADR-003](docs/adr/adr-003-distribucion-cargo-dist.md) (no materializado, TD-51); el flujo pasa de «8 fases» a **etapas por operación (I/U/C/D/R)** con `MODEL_DIR` canónico y descarga `uvx hf download` — **Enmienda 2026-12-07 (Accepted)** | ADR-019 (interfaz, Accepted 2026-12-01) · ADR-014 (canal) · ADR-003 (backend, en retiro) · ADR-013 (canal heredado) · [ADR-023](docs/adr/adr-023-instalacion-por-etapas.md) (etapas/`MODEL_DIR`, Accepted 2026-12-07) · [ADR-024](docs/adr/adr-024-update-backup-merge.md) (backup Update/merge, Accepted 2026-12-07) |
+| Instalador | **wizard CLI en Rust por consola** (`dialoguer 0.12` + `indicatif` — autorizada por el dueño el 2026-12-01; retiro de `ratatui 0.30`/`crossterm 0.29`: [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) Accepted 2026-12-01); canal **aprobado** `uvx tepochcalli` (rueda PyPI vía maturin `bindings = "bin"`): [ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) (Accepted 2026-11-19) sustituye el canal de [ADR-013](docs/adr/deprecated/adr-013-distribucion-cargo-binstall.md) y declara el retiro del backend de [ADR-003](docs/adr/deprecated/adr-003-distribucion-cargo-dist.md) (retirado: `dist.toml` borrado, TD-51 cerrada); el flujo pasa de «8 fases» a **etapas por operación (I/U/C/D/R)** con `MODEL_DIR` canónico y descarga `uvx hf download` — **Enmienda 2026-12-07 (Accepted)** | ADR-019 (interfaz, Accepted 2026-12-01) · ADR-014 (canal) · ADR-003 (backend retirado) · ADR-013 (canal heredado) · [ADR-023](docs/adr/adr-023-instalacion-por-etapas.md) (etapas/`MODEL_DIR`, Accepted 2026-12-07) · [ADR-024](docs/adr/adr-024-update-backup-merge.md) (backup Update/merge, Accepted 2026-12-07) |
 | Frontera agente↔motor | **MCP `tepochcalli-rag`**: `search`/`index_refresh`/`add_source`/`rag_status` + `convert_document`/`convert_base64`/`list_formats` (Phase 3.5); el conjunto de raíces del índice es solo `INDEXER_DIR` | [ADR-005](docs/adr/adr-005-mcp-ports-adapters.md), [ADR-007](docs/adr/adr-007-seleccion-embedder-instalacion.md), [ADR-009](docs/adr/adr-009-conversor-resumen-sin-cuerpo.md), [ADR-010](docs/adr/adr-010-indice-multi-raiz-cita-vault.md) |
 | Conversor soporte | **markitdown** como librería **en proceso** en el venv (el server standalone `markitdown-mcp` se retira del payload) | specs/spec-markitdown.md, [ADR-011](docs/adr/adr-011-politica-dependencias-dos-librerias.md) |
 | Deps Python | **uv + venv local** (`.tepochcalli/venv`; usuario sin Python en host); `uv` se ejecuta desde `state_dir()` y el vault recibe un symlink en Unix | [ADR-004](docs/adr/adr-004-uv-venv-aislado.md) (refinado por [ADR-017](docs/adr/adr-017-instalacion-filesystem-agnostica.md), sin re-editar) |
@@ -100,8 +100,8 @@ rustfmt+clippy wizard, specs kebab, ADRs `adr-NNN-kebab`, prosa en español).
 
 | Siempre (Always) | Preguntar antes (Ask first) | Nunca (Never) |
 | --- | --- | --- |
-| Respetar contratos D1-D7 o escribir ADR nuevo | Añadir dependencias al `pyproject.toml` pineado — **`maturin`/PyPI (toolchain de release) y `ratatui`/`crossterm` (TUI) fueron aprobadas por el dueño el 2026-11-19** ([ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) §4.3); `ratatui`/`crossterm` **en retiro** desde [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) (Accepted 2026-12-01) y `indicatif` **entra autorizada por el dueño el 2026-12-01**; cualquier otra sigue exigiendo visto bueno | Commitear claves, `tepochcalli.toml`, `db/`, `models/`, `venv/` |
-| Specs antes que código; commits atómicos Convención | Cambiar top_k por default o tamaño de chunk | Modificar `docs/BACKLOG.md` sin registrar el cambio en §8 (y ADR/enmienda si es decisión), `obsidian-workspace/.opencode/` (agents/commands/skills), `README.md`, `LICENSE` |
+| Respetar contratos D1-D8 o escribir ADR nuevo | Añadir dependencias al `pyproject.toml` pineado — **`maturin`/PyPI (toolchain de release) y `ratatui`/`crossterm` (TUI) fueron aprobadas por el dueño el 2026-11-19** ([ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) §4.3); `ratatui`/`crossterm` **en retiro** desde [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) (Accepted 2026-12-01) y `indicatif` **entra autorizada por el dueño el 2026-12-01**; cualquier otra sigue exigiendo visto bueno | Commitear claves, `tepochcalli.toml`, `db/`, `models/`, `venv/` |
+| Specs antes que código; commits atómicos Convención | Cambiar top_k por default o tamaño de chunk | Modificar `docs/BACKLOG.md` o `CHANGELOG.md` sin autorización del dueño (y ADR/enmienda si es decisión), `obsidian-workspace/.opencode/` (agents/commands/skills), `README.md`, `LICENSE` |
 | Validar entradas en el borde MCP (`add_source` rutas) | Añadir un nuevo MCP server al payload | Exponer el RAG por red (stdio local únicamente) |
 | Citas estructuradas en toda respuesta RAG | Re-index strategy distinta de "swap=full" | Hacer que el instalador toque `.obsidian/` |
 
@@ -161,42 +161,18 @@ rustfmt+clippy wizard, specs kebab, ADRs `adr-NNN-kebab`, prosa en español).
 > no ejecutable en `docs/WORKFLOW.md` (ola D68). **FTR del dueño 2026-11-19:** ADR-014/015 **Accepted**, las dos
 > enmiendas **Accepted**, versión alineada a `0.1.0` y Phase 6.5 **desbloqueada y después
 > COMPLETADA** el mismo día (métricas y salvedades en WORKFLOW §Phase 6.5); el canal queda
-> decidido, sin publicar nada.
+> decidido; beta.11–beta.15 se publicaron después **solo en PyPI** vía `just pypi-publish-beta`
+> (sin tag, sin GitHub Release).
 >
 > **Instalación filesystem-agnóstica (2026-11-24, [ADR-017](docs/adr/adr-017-instalacion-filesystem-agnostica.md), Accepted):** el `uv` verificado se ejecuta desde `state_dir()` fuera del vault y `.tepochcalli/bin/uv` es symlink en Unix; `resolve_vault_dir` usa el cwd por omisión (`--vault` sigue ganando) y F3/F4/F5/F7 muestran progreso. ADR-003/004/014 intactos; detalle en spec-installer-historial §Enmienda 2026-11-24.
 >
-> **Wizard CLI de consola (2026-12-01, ADR-019/020/021 **Accepted 2026-12-01**):** se retira la TUI full-screen (`ratatui 0.30`/`crossterm 0.29`) por `dialoguer 0.12` + `indicatif` (nueva, autorizada por el dueño el 2026-12-01); pantallas V-01…V-18 y flujo F1-F8 intactos; `remove` canónico (alias `uninstall`/`desinstall` deprecados); embedders sin default (ADR-020) y config `.tepochcalli/tepochcalli.toml` con `api_key` en claro + `600` + gitignore por fichero (ADR-021). Flujo en [docs/APPFLOW.md](docs/APPFLOW.md) §Journey destino v2; enmiendas Accepted 2026-12-01 en las 4 specs afectadas.
+> **Wizard CLI de consola (2026-12-01, ADR-019/020/021 **Accepted 2026-12-01**):** se retira la TUI full-screen (`ratatui 0.30`/`crossterm 0.29`) por `dialoguer 0.12` + `indicatif` (nueva, autorizada por el dueño el 2026-12-01); pantallas V-01…V-20 y etapas por operación I/U/C/D/R (ADR-023, en lugar de F1–F8); `remove` canónico (alias `uninstall`/`desinstall` deprecados); embedders sin default (ADR-020) y config `.tepochcalli/tepochcalli.toml` con `api_key` en claro + `600` + gitignore por fichero (ADR-021). Flujo en [docs/APPFLOW.md](docs/APPFLOW.md) §Journey destino v2; enmiendas Accepted 2026-12-01 en las 4 specs afectadas.
+>
+> **beta.15 (2026-12-11, publicada en PyPI):** los builders del wizard emiten `[chunking]` 1536/192 bytes (Change/Delete lo preservan verbatim), `index.configured_roots` es aditivo desde `INDEXER_DIR` y la carrera transitoria del embedder se corrige con un único `RLock`; detalle en [CHANGELOG.md](CHANGELOG.md) §`0.1.0-beta.15`.
 
 ## Log de decisiones
 
-| ADR | Título | Status |
-| --- | --- | --- |
-| [ADR-001](docs/adr/adr-001-motor-rag-cocoindex.md) | Motor RAG CocoIndex (comparativa 5 candidatos) | Accepted 2026-10-21 |
-| [ADR-002](docs/adr/adr-002-lancedb-embebido.md) | LanceDB embebido como almacén vectorial | Accepted 2026-10-21 |
-| [ADR-003](docs/adr/adr-003-distribucion-cargo-dist.md) | Distribución con cargo-dist + GitHub Releases | Accepted 2026-10-21 |
-| [ADR-004](docs/adr/adr-004-uv-venv-aislado.md) | uv + venv local de proyecto | Accepted 2026-10-21 |
-| [ADR-005](docs/adr/adr-005-mcp-ports-adapters.md) | MCP como capa ports/adapters (`tepochcalli-rag`) | Accepted 2026-10-21 |
-| [ADR-006](docs/adr/adr-006-minilm-multilingue-default.md) | MiniLM multilingüe como modelo default | Accepted 2026-10-21 |
-| [ADR-007](docs/adr/adr-007-seleccion-embedder-instalacion.md) | Selección de embedder en instalación (menú D7.1-D7.4; reemplaza solo ADR-006 §4.1) | Accepted 2026-10-21 |
-| [ADR-008](docs/adr/adr-008-transparencia-hardware-cambio-modelo.md) | Transparencia de hardware y swap atómico sin reinstalar (refina ADR-007 D7.1/D7.4) | Accepted 2026-10-21 |
-| [ADR-009](docs/adr/adr-009-conversor-resumen-sin-cuerpo.md) | Conversor summary-only: 3 tools en `tepochcalli-rag`, markitdown en proceso, resumen de 5 claves (D28/D31/D36/D39/D66) | Accepted 2026-11-03 |
-| [ADR-010](docs/adr/adr-010-indice-multi-raiz-cita-vault.md) | Índice multi-raíz declarado en `INDEXER_DIR` con `source_path` relativo al vault (D32/D41/D64/D65; rev. 2 2026-11-03) | Accepted 2026-11-03 |
-| [ADR-011](docs/adr/adr-011-politica-dependencias-dos-librerias.md) | Política de dependencias: dos librerías (cocoindex + markitdown) y ledger de no-reinvención (D52/D63) | Accepted 2026-11-03 |
-| [ADR-012](docs/adr/adr-012-formato-payload-revisado.md) | Formato revisado del payload: AGENTS.md genérico, permisos inline + global 313, minúsculas, 41 skills (supersede D-P4-2/D-P5-1/D-P5-4) | Accepted 2026-11-11 |
-| [ADR-013](docs/adr/adr-013-distribucion-cargo-binstall.md) | Canal de instalación: `cargo binstall` recomendado, `shell`/`powershell` como fallback (reemplaza el canal de ADR-003, no su backend cargo-dist) | Accepted 2026-11-13 |
-| [ADR-014](docs/adr/adr-014-distribucion-uvx-pypi.md) | Canal de distribución uvx + PyPI (maturin bindings=bin); sustituye el canal de ADR-013 y declara el retiro del backend de ADR-003; ADR-004 intacto | Accepted 2026-11-19 |
-| [ADR-015](docs/adr/adr-015-dispositivo-inferencia-wizard.md) | Elección explícita de device en wizard y re-entrada; refina ADR-007/008 sin reabrir el rechazo de autoselección | Accepted 2026-11-19 |
-| [ADR-017](docs/adr/adr-017-instalacion-filesystem-agnostica.md) | Instalación filesystem-agnóstica: `uv` ejecutado desde `state_dir()`, symlink en el vault y destino por cwd; refina ADR-004 §3/§4/§7 sin re-editarlo | Accepted 2026-11-24 |
-| [ADR-018](docs/adr/adr-018-refresco-pines-dependencias-payload.md) | Refresco de restricciones del payload: pillow 13 (5 CRITICAL), litellm 1.110.4, soupsieve 4 y opentelemetry-api 1.45.2; refina la política de pins de ADR-011 sin re-editarlo | Accepted 2026-11-24 |
-| [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) | Interfaz: wizard CLI de consola (`dialoguer 0.12` + `indicatif`, autorizada por el dueño el 2026-12-01; retiro de `ratatui 0.30`/`crossterm 0.29`); Ctrl+C → exit 41 en prompt o rollback V-18; `remove` canónico | **Accepted 2026-12-01** |
-| [ADR-020](docs/adr/adr-020-catalogo-embedders-sin-default.md) | Embedders: catálogo sugerido **sin default**, IDs HF saneados a etiquetas de embedding + gate `test-embed`, API key opcional, `huggingface_hub` 1.33.0, `%` solo con total real de `dry_run` | **Accepted 2026-12-01** |
-| [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md) | Config: `.tepochcalli/tepochcalli.toml` en la raíz del runtime (adiós `.tepochcalli/config/`), `api_key` en claro con `600` y gitignore por fichero | **Accepted 2026-12-01** |
-| [ADR-023](docs/adr/adr-023-instalacion-por-etapas.md) | Instalación por etapas por operación (I/U/C/D/R), `MODEL_DIR` canónico en el `environment` de `opencode.json` y descarga vía CLI de HuggingFace (`uvx hf download`); reemplaza ADR-020 §4.6 y el auto-GC D8.4 de ADR-008; reubica F1–F8 | **Accepted 2026-12-07** (FTR concedido) |
-| [ADR-024](docs/adr/adr-024-update-backup-merge.md) | Backup de Update (`.tepochcalli-backup-<UTC>/`), merge Install con payload ganando y alcance de 3 entradas gestionadas; reemplazo parcial de ADR-022 | **Accepted 2026-12-07** (FTR concedido) |
-| [ADR-025](docs/adr/adr-025-techo-rag-status-220.md) | Techo de tokens de `rag_status` 200→220 por `config.model_dir` (forma relativa corta, diagnóstico medido 205); D7.3 intacta; `search` 1600 y criterio 4 ≤2000 sin tocar | **Accepted 2026-12-08** |
-| [ADR-026](docs/adr/adr-026-torch-por-device.md) | Variante de torch según el device elegido: extras `cpu`/`cu130` en conflicto en un único lock, wizard con `--extra` por device + `--no-dev` + `UV_LINK_MODE=copy`, gate con `--device` hasta `SentenceTransformer(device=...)` | **Accepted 2026-12-10** |
-| [ADR-027](docs/adr/adr-027-torch-por-compute-capability.md) | Variante de torch según el compute capability sonda: extras `cpu`/`cu126`/`cu130` en conflicto por pares en un único lock (180 paquetes); CUDA con 5.0 ≤ CC <7.5 → `cu126`, resto de CUDA (≥7.5, desconocido, <5.0) → `cu130`; supersede solo el mapeo device→extra de ADR-026 | **Accepted 2026-12-11** (FTR concedido) |
-| [ADR-028](docs/adr/adr-028-rocm-amd.md) | Ejecución ROCm para GPU AMD: cuarto extra `rocm714` TheRock (`device-all`, 210 paquetes) en conflicto por pares; filas con badges `[NVIDIA]`/`[AMD]` y vendor equivocado bloqueado (nunca seleccionable); persiste `device = "cuda"` vía HIP; solo Linux | **Accepted 2026-12-11** |
+Índice único en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §Decision Index; registros en [docs/adr/](docs/adr/) y deprecados en [docs/adr/deprecated/README.md](docs/adr/deprecated/README.md).
 
 ## Referencias
 

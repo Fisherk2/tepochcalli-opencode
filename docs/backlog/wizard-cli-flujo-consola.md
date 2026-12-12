@@ -26,8 +26,8 @@ Aplican a las 19 pantallas (V-01…V-19); las secciones por pantalla no las repi
   borra la anterior en la misma terminal (`\x1b[H\x1b[2J\x1b[3J`), sin alternate-screen ni
   espera de tecla; no-op en pipe o con `NO_COLOR`. Deroga el «scroll natural / sin Clear» del
   flujo derivado original por orden del dueño del **2026-12-04**
-  ([ADR-019](../adr/adr-019-asistente-cli-consola.md) §Enmienda 2026-12-04 (Accepted) y
-  `docs/BACKLOG.md` §8); implementado en los commits `df0a502`…`198a3f8` de `fix/tui-issues`.
+  ([ADR-019](../adr/adr-019-asistente-cli-consola.md) §Enmienda 2026-12-04 (Accepted));
+  implementado en los commits `df0a502`…`198a3f8` de `fix/tui-issues`.
 * **Idioma:** todo lo visible al usuario (pantallas, menús, prompts, progreso, errores y `--help`)
   se escribe en **inglés**; la documentación del repo sigue en español y las citas en español de
   este documento son glosa del requisito, no literales de UI
@@ -250,7 +250,7 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
   logs; aviso de rollback por Esc (⇒ V-18).
 * Descarga con `huggingface_hub` 1.33.0 en proceso hacia `.tepochcalli/models/`;
   **REQUISITO NUEVO 2026-12-01:** sin reanudación entre procesos (R-019) — corrige la premisa
-  «caché HF reanudable» de beta.5 registrada en §8 (2026-11-27); el histórico no se reescribe.
+  «caché HF reanudable» de beta.5 (2026-11-27, corregida; el histórico no se reescribe).
 * El % del total se calcula con `dry_run=True` sobre los ficheros reales del repo (R-018/R-020),
   **nunca** con el `size_mb` del preset.
 * Cancelación (Esc/Ctrl+C) ⇒ V-18; si el proceso muere sin cancelación, la re-entrada vuelve a
@@ -367,19 +367,6 @@ Cada pantalla cumple además las reglas transversales (cabecera, separador, ayud
 
 ## Grafo de transiciones
 
-Bloque `**Workflow**` del pegado del dueño 2026-12-01, reproducido literal (**histórico** — el
-vigente es el de abajo, según vistas):
-
-```text
-**Workflow**
-🔵 Install: V-14 -> V-11/12 -> V-05 -> V-15 -> V-17
-🟣 Change Embedder (cambiar modelo): V-07 -> V-10 -> V-11/12 -> V-05 -> V-13 -> V-17
-🟣 Change Embedder (borrar modelo): V-07 -> V-05 -> V-09 -> V-17
-🟣 Change Embedder (cambiar ejecución): V-07 -> V-08 -> V-17
-🟢 Update: V-05 -> V-06 -> V-17
-🔴 Remove: V-05 -> V-16 -> V-17
-```
-
 **Workflow vigente (vistas 2026-12-07, actualizado 2026-12-10 con V-20)** — copiado literal de
 [wizard-cli-vistas.md](wizard-cli-vistas.md) §Appflow (añade V-19 a Install y Update, y V-20 a
 Install y Change Embedder · cambiar modelo):
@@ -482,7 +469,7 @@ la confirmación de borrado es la propia V-05.*
   pasa a consumirse vía `uvx --from` (CLI `hf`), el extra `[cli]` **NO** existe (errata 2026-12-07).
 * **En retiro:** `ratatui 0.30`/`crossterm 0.29` quedan sin uso en la interfaz con D-011; su
   remoción real del crate es parte de ADR-019 (Accepted 2026-12-01). **Cerrado 2026-12-01:** borrado
-  físico en **S7**, release target **`0.1.0-beta.7`** (`docs/BACKLOG.md` §8, fila del 2026-12-01);
+  físico en **S7**, release target **`0.1.0-beta.7`** (registro 2026-12-01);
   si la fase cruza betas, el commit de retiro nombra la versión real.
 * **Formalización (Accepted 2026-12-01):** ADR-019 (interfaz consola), ADR-020
   (catálogo sin default + descarga), ADR-021 (config en la raíz del runtime) en `docs/adr/`;

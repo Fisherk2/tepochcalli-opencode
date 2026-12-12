@@ -54,8 +54,7 @@ fija el estado **vigente** de F5/F6, aprobado por el FTR del dueño el 2026-11-1
 
 * **Canal único `uvx tepochcalli`** (rueda de PyPI vía maturin `bindings = "bin"`; refresco
   `uvx --refresh tepochcalli`) — [ADR-014](adr/adr-014-distribucion-uvx-pypi.md), **Accepted
-  2026-11-19**: preparado y verificado en local (a la sazón **sin publicar**: 0 releases, PyPI
-  404; PyPI publica `0.1.0b6` el 2026-12-01, sin tag ni GitHub Release — BACKLOG §8);
+  2026-11-19**: preparado y verificado en local (entonces PyPI 404); las betas `0.1.0b11`–`0.1.0b15` se publicaron después solo en PyPI, sin tag ni GitHub Release (CHANGELOG.md);
   `cargo binstall` + cargo-dist quedan como canal heredado en retiro (TD-51).
 * **Interfaz (vigente 2026-11-19; en retiro desde 2026-12-01):** entonces TUI full-screen con
   botones por estado (4 escenarios de versión, H5; bloqueo = botón deshabilitado con razón

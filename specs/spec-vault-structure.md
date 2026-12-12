@@ -252,7 +252,7 @@ bandejas, `INDEXER_DIR` ni las reglas de no-interferencia 1-7.
 
 ## Enmienda 2026-12-02 (Accepted)
 
-**Status: Accepted 2026-12-02** — decisión del dueño en C4.5 (`docs/BACKLOG.md` §8). Prevalece sobre
+**Status: Accepted 2026-12-02** — decisión del dueño en C4.5 (`CHANGELOG.md`). Prevalece sobre
 el criterio «produce aviso tipado» de la §Enmienda 2026-12-01, que se conserva como historial.
 
 * **Config vieja: sin aviso**, porque **no hay versión estable publicada**. No existe migración ni

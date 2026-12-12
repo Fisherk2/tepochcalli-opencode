@@ -118,7 +118,7 @@ legible y mantenible.
 
 | Documento | Umbral |
 | --- | --- |
-| `CHANGELOG.md` · `README.md` (raíz) · `docs/BACKLOG.md` | **Sin límite** (historial y fuente de verdad; todo cambio se registra en §8 del BACKLOG y, si es decisión, exige ADR/enmienda; objetivo <500, ver §7 Split policy). |
+| `CHANGELOG.md` · `README.md` (raíz) · `docs/BACKLOG.md` | **Sin límite** (CHANGELOG = historial y registro de cambios; BACKLOG = fuente de requisitos, no se edita sin autorización del dueño; si es decisión, exige ADR/enmienda; objetivo <500, ver §7 Split policy). |
 | `tasks/**` · `docs/diagnosis/**` | **< 1000** líneas. |
 | `docs/WORKFLOW.md` · `docs/TECH_DEBT.md` | **< 700** líneas. |
 | El resto de documentación | **< 500** líneas. |
@@ -191,4 +191,4 @@ umbral de su propio tramo**, no a <500:
   (Accepted 2026-12-07), ADR-023/ADR-024.
 * Nunca commitear artefactos: `.tepochcalli/{venv,db,models,bin,config}` (gitignore del vault,
   spec-vault-structure).
-* `docs/BACKLOG.md` es la fuente de verdad: todo cambio se registra en su §8 y, si es decisión, exige ADR/enmienda; el detalle nuevo vive en `docs/PRD.md`/specs.
+* `docs/BACKLOG.md` es la fuente de requisitos y no se edita sin autorización del dueño; el registro de cambios vive en `CHANGELOG.md` y, si es decisión, exige ADR/enmienda; el detalle nuevo vive en `docs/PRD.md`/specs.

@@ -131,8 +131,8 @@ Notas adicionales:
   subfase; sin niveles tipo syslog y sin crate de logging (tracing/env_logger ausentes en
   `Cargo.toml`).
 - Nomenclatura F1–F8 / H5–H11 vive en APPFLOW (tabla V con columna F), spec-installer-wizard,
-  PRD/TRD/TECH_DEBT/WORKFLOW y README; los históricos congelados (instantánea, BACKLOG §8,
-  columnas «Antes») **no se reescriben** (regla del repo).
+  PRD/TRD/TECH_DEBT/WORKFLOW y README; los históricos congelados (instantánea, columnas
+  «Antes») **no se reescriben** (regla del repo).
 
 ## 3. Opciones y recursos investigados
 
@@ -174,7 +174,7 @@ Notas adicionales:
    enmienda de ADR-022 (backup de Update explícito sin reintroducir journal).
 6. `README.md` — sección «Manual RAG setup»: tutorial paso a paso con `hf download` CLI +
    `tepochcalli.toml` + `MODEL_DIR` en `opencode.json` (autorizada por el dueño en la solicitud).
-7. `docs/BACKLOG.md` §8 — fila de registro (esta solicitud) y filas de decisión al confirmar.
+7. [CHANGELOG.md](../../CHANGELOG.md) — registro de esta solicitud y de las decisiones al confirmar.
 
 ## 5. Preguntas al dueño y respuestas
 
@@ -298,7 +298,7 @@ Puntos que exigen confirmación del dueño (fusionados de ambos análisis):
 - `docs/backlog/wizard-cli-flujo-consola.md`: US-V19, reglas transversales (descarga CLI,
   etapas-por-operación), grafo = vistas normativo; `docs/APPFLOW.md`: journey destino v2 +
   journey (f) reescritos con etapas y sin F1–F8.
-- `docs/BACKLOG.md` §8 fila de decisión + `docs/backlog/decisiones.md` filas D-014…D-020.
+- Registro en [CHANGELOG.md](../../CHANGELOG.md) + `docs/backlog/decisiones.md` filas D-014…D-020.
 - `README.md`: nueva sección «Manual RAG setup» (tutorial `hf download` + TOML + `MODEL_DIR`) —
   autorización del dueño en la solicitud.
 - Log por niveles (D-018): contracto en `spec-installer-wizard` §Enmienda (no lleva ADR); crates y
@@ -309,6 +309,5 @@ Puntos que exigen confirmación del dueño (fusionados de ambos análisis):
 - El dueño concedió el gate: [ADR-023](../adr/adr-023-instalacion-por-etapas.md) y
   [ADR-024](../adr/adr-024-update-backup-merge.md) **Accepted 2026-12-07**, junto con las 5
   enmiendas de spec (installer, mcp, embeddings, vault, rag) y los punteros de
-  ADR-008/016/019/020/022. D-014…D-020 refrendadas (fila de gate en `docs/BACKLOG.md` §8 y
-  `docs/backlog/decisiones.md`). WORKFLOW §Phase 6.13 queda **habilitada** (7 tajadas S1–S7,
+  ADR-008/016/019/020/022. D-014…D-020 refrendadas (`docs/backlog/decisiones.md`). WORKFLOW §Phase 6.13 queda **habilitada** (7 tajadas S1–S7,
   target `0.1.0-beta.11`); cero código en este ciclo — TD-83/84/85 siguen pendientes de ejecución.

@@ -46,10 +46,10 @@
   <a href="https://semver.org">
     <img src="https://img.shields.io/badge/semver-3F3F3F?style=for-the-badge&logo=semver&logoColor=ffffff" alt="semver">
   </a>
-  <a href="https://gitdiagram.com/fisherk2/tepochcalli-opencode?utm_source=readme&utm_medium=badge">
-    <img src="https://gitdiagram.com/diagram-badge.svg" alt="semver">
-  </a>
+  <a href="https://gitdiagram.com/fisherk2/tepochcalli-opencode?utm_source=readme&utm_medium=badge"><img src="https://gitdiagram.com/diagram-badge.svg" alt="semver"></a>
 </p>
+
+> **Releases:** prereleases (`0.1.0b11`–`0.1.0b15`) ship on **PyPI only**, with no tag or GitHub Release; tag-driven GitHub Releases remain the contractual path for full releases.
 
 <p align="center">
 A production-grade workspace integrating researching and learning skills organized in slash commands and specialized agents to accelerate AI-assisted researching with RAG and semantic search approaches. Designed for students, researchers, and professionals who want consistent quality in AI-assisted Obsidian vaults.
@@ -64,7 +64,7 @@ A production-grade workspace integrating researching and learning skills organiz
     <td width="33%" valign="top" align="center">
       <br>
       <h3 align="center"><img src="https://api.iconify.design/boxicons/brain-filled.svg?color=%2355ffff" alt="" width="24" height="24">&nbsp; Skills</h3>
-      <p align="center"><b>39</b> installed in the vault, including the dedicated <code>tepochcalli-mcp</code> decision catalogue.</p>
+      <p align="center"><b>40</b> installed in the vault, including the dedicated <code>tepochcalli-mcp</code> decision catalogue.</p>
       <br>
     </td>
     <td width="33%" valign="top" align="center">
@@ -212,7 +212,7 @@ Alongside them, **164 subagents** ship in the payload (**169 agent files** total
 
 ## Install / Update / Uninstall
 
-**Tepochcalli** is a Rust CLI that materializes the Obsidian workspace into a target vault atomically. Its wizard prompts in console with sequential blocks (`dialoguer` + `indicatif`; [ADR-019](docs/adr/adr-019-asistente-cli-consola.md), Accepted 2026-12-01, replaces the now-retired full-screen `ratatui` TUI shipped 2026-11-19); Ctrl+C is the only interactive cancel trigger — during a prompt it exits **41**, during a write/download phase it announces rollback V-18 and allows a forced exit (`EXIT=130`, leftovers possible).
+**Tepochcalli** is a Rust CLI that materializes the Obsidian workspace into a target vault atomically. Its wizard prompts in console with sequential blocks (`dialoguer` + `indicatif`; [ADR-019](docs/adr/adr-019-asistente-cli-consola.md), which retires the full-screen `ratatui` TUI); Ctrl+C is the only interactive cancel trigger — during a prompt it exits **41**, during a write/download phase it announces rollback V-18 and allows a forced exit (`EXIT=130`, leftovers possible).
 
 ### Quick install
 
@@ -235,10 +235,10 @@ cargo install --path crates/tepochcalli --locked
 | Command | Effect |
 | --- | --- |
 | `install` | Install the payload into the target vault |
-| `update` | Overwrite payload files, saving each replaced file as `<file>.bak` |
+| `update` | Replace payload files via atomic staging; backs up `tepochcalli.toml` and `opencode.json` to `.tepochcalli-backup-<UTC>/` ([ADR-022](docs/adr/adr-022-instalacion-staging-atomico.md), [ADR-024](docs/adr/adr-024-update-backup-merge.md)) |
 | `config embedder` | Pick provider / model / device; `--confirm` required; rebuilds the index |
 | `reindex` | Full re-index; `--confirm` required |
-| `remove` | Remove the installer artifacts; `--confirm` required. Canonical since `0.1.0-beta.7` (declared target, not published) per [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) (Accepted 2026-12-01); `uninstall`/`desinstall` are deprecated aliases that name `remove` and expire at stable `0.1.0` |
+| `remove` | Remove the installer artifacts; `--confirm` required. Canonical since `0.1.0-beta.7` per [ADR-019](docs/adr/adr-019-asistente-cli-consola.md); `uninstall`/`desinstall` are deprecated aliases that name `remove` and expire at stable `0.1.0` |
 
 ### Flags
 
@@ -247,12 +247,12 @@ cargo install --path crates/tepochcalli --locked
 | `--vault <dir>` | Vault directory (default: current directory) |
 | `--payload <dir>` | Local payload tree (dev/tests) |
 | `--payload-url <url>` + `--payload-sha256 <hex>` | Compatibility override for older releases: fetch a payload tarball at this URL and check its SHA-256; by default the payload ships **inside the uvx wheel** |
-| `--non-interactive` | Never prompt; a missing answer is a typed error. The V-19 dependency gate is auto-accepted with a WARN (Enmienda 2026-12-07, Accepted 2026-12-07) |
-| `--skip-model` | Preselect "configure later" (degraded, model download stage skipped); it does **not** skip the V-19 gate — the MCP needs the venv for `rag_status` (Enmienda 2026-12-07, Accepted 2026-12-07) |
-| `--resume` | Skip stages already done (I1–I5 / U1–U5; Enmienda 2026-12-07, Accepted 2026-12-07) |
+| `--non-interactive` | Never prompt; a missing answer is a typed error. The V-19 dependency gate is auto-accepted with a WARN |
+| `--skip-model` | Preselect "configure later" (degraded, model download stage skipped); it does **not** skip the V-19 gate — the MCP needs the venv for `rag_status` |
+| `--resume` | Skip stages already done (I1–I5 / U1–U5) |
 | `--offline` | No network: local payload + cached model only |
 | `--confirm` | Mandatory for destructive operations (`config embedder`, `reindex`, `remove`) |
-| `--keep-previous` | **Obsolete (Enmienda 2026-12-07, Accepted 2026-12-07 — ADR-023):** models now accumulate under `MODEL_DIR`; the previous snapshot is always retained, deletion happens only via "Delete model" or Remove |
+| `--keep-previous` | **Obsolete ([ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)):** models accumulate under `MODEL_DIR`; the previous snapshot is retained, deletion only via "Delete model" or Remove |
 | `--help` / `--version` | Usage / version |
 
 Docs: [spec-installer-wizard](specs/spec-installer-wizard.md)
@@ -338,14 +338,14 @@ Exact snippet from the payload (`opencode.json`):
 tepochcalli config embedder     # menu of 5 outputs; atomic swap with re-index
 ```
 
-> ⚠️ **Reinstalling does not erase your configuration**: The wizard's MCP-config merge (historically the "F8 phase", today part of **Stage 1 · Copy workspace** — stage nomenclature per Enmienda 2026-12-07, [ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)) **preserves** `environment` keys it does not manage and only imposes the managed ones (`TEPOCHCALLI_ROOT`, `MODEL_DIR`), so your `INDEXER_DIR` and `TEPOCHCALLI_TOP_K` edits survive reinstalling.
+> ⚠️ **Reinstalling does not erase your configuration**: the wizard's MCP-config merge (now **Stage 1 · Copy workspace**, [ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)) **preserves** `environment` keys it does not manage and only imposes the managed ones (`TEPOCHCALLI_ROOT`, `MODEL_DIR`), so your `INDEXER_DIR` and `TEPOCHCALLI_TOP_K` edits survive reinstalling.
 
-For `device` or `chunking`, edit `.tepochcalli/tepochcalli.toml` directly ([ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md), Accepted 2026-12-01) (chunking forces re-index; device does not).
+For `device` or `chunking`, edit `.tepochcalli/tepochcalli.toml` directly ([ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md)) (chunking forces re-index; device does not). The wizard generates `[chunking]` with **1536/192 bytes**, and `rag_status()` reports `index.configured_roots` (from `INDEXER_DIR`) additively next to `available_roots` (ADR-025).
 
 | Key | Section | How it is changed |
 | --- | --- | --- |
 | `provider`, `model`, `revision`, `api_key_env` / `api_key` | `[embedding]` | `tepochcalli config embedder` (never by hand) |
-| `device` | `[embedding]` | edit the TOML — one of `"cpu"` \| `"cuda"` \| `"cuda:N"` \| `"mps"` |
+| `device` | `[embedding]` | edit the TOML — one of `"cpu"` \| `"cuda"` \| `"cuda:N"` \| `"mps"`; the wizard maps CUDA by compute capability to `cu126` (5.0 ≤ CC < 7.5) or `cu130` ([ADR-027](docs/adr/adr-027-torch-por-compute-capability.md)), AMD/ROCm to `rocm714` TheRock with `[NVIDIA]`/`[AMD]` badges that block the wrong vendor (Linux only in v1, [ADR-028](docs/adr/adr-028-rocm-amd.md)); Windows/macOS build from source |
 | `max_chunk_size`, `overlap` | `[chunking]` | edit the TOML — **forces re-index** (changes chunking) |
 
 > `provider`/`model`/`revision`/`device` are written **atomically** by `tepochcalli config embedder`, and the server **re-reads the TOML on every call** (no caching), invalidating the backend when config changes. A copy in `environment` would be read **once at startup** and **shadow the swap**: a new-model index with old-model queries ⇒ `E_MODEL_INVALID` (or different dimensions if the provider changes).

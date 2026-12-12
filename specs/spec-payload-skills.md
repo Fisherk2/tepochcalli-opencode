@@ -334,4 +334,4 @@ lo dice en prosa («NEVER delegate to subagents»).
   sigue siendo `tests/e2e/verify_payload_refs.py` (SKILL.md presente, 0 huérfanos).
 * **Licencia declarada, no probada:** el `README.md` de la skill dice MIT pero no trae `LICENSE`
   propio y el upstream no publica uno; queda como riesgo de publicación abierto en
-  `docs/BACKLOG.md` §8 (2026-12-09), no como hecho resuelto.
+  `CHANGELOG.md` (2026-12-09), no como hecho resuelto.

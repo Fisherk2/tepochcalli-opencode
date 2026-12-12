@@ -13,7 +13,7 @@
 * **Informed:** autor del wizard (Rust), mantenedores de `specs/spec-installer-wizard.md`,
   `specs/spec-vault-structure.md`, `docs/CODE_STYLE.md`, `docs/SECURITY.md`, payload
   `obsidian-workspace/` (tarea de implementación: template `.gitignore` + regla `edit` deny)
-* **Traceability:** [docs/BACKLOG.md](../BACKLOG.md) §8 (fila 2026-12-07) · `docs/backlog/decisiones.md`
+* **Traceability:** [CHANGELOG.md](../../CHANGELOG.md) (fila 2026-12-07) · `docs/backlog/decisiones.md`
   D-017 · enmiendas 2026-12-07 (Accepted) de `spec-installer-wizard` y `spec-vault-structure`
 
 > **Nota de alcance:** este ADR es un **reemplazo parcial** de

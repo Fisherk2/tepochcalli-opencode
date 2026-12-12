@@ -3,7 +3,7 @@
 * **Status:** Accepted, 2026-12-11 — decisiones del dueño vía question en sesión 2026-12-11 (AMD completo ahora en beta.14; variante rocm7.14 TheRock; badges por vendor; vendor equivocado bloqueado)
 * **Date:** 2026-12-11
 * **Decision Makers:** Fisherk2 (dueño)
-* **Consulted:** [ADR-026](adr-026-torch-por-device.md) (variante por device) · [ADR-027](adr-027-torch-por-compute-capability.md) (cu126 por CC; este ADR extiende su mapeo, no lo toca) · [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (device explícito) · docs de PyTorch sobre HIP (`torch.device('cuda')` es el device HIP) · índices PyTorch/AMD verificados 2026-12-11
+* **Consulted:** [ADR-026](deprecated/adr-026-torch-por-device.md) (variante por device) · [ADR-027](adr-027-torch-por-compute-capability.md) (cu126 por CC; este ADR extiende su mapeo, no lo toca) · [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (device explícito) · docs de PyTorch sobre HIP (`torch.device('cuda')` es el device HIP) · índices PyTorch/AMD verificados 2026-12-11
 * **Informed:** mantenedores de `pyproject.toml`/`uv.lock` del payload, de la sonda de host y de las filas V-08/V-10
 * **Traceability:** lock regenerado 2026-12-11: 180 → 210 paquetes (+30), 977 770 → 1 055 228 bytes, con `torch 2.14.1+rocm7.14`, 25× `rocm-sdk-device-gfx*` y `triton-rocm 3.8.0`; diff del lock = solo adiciones (cero churn en el resto)
 
@@ -68,7 +68,7 @@ El wizard solo ofrecía ejecución en GPU NVIDIA (filas CUDA con ruedas cu126/cu
 
 ## 7. Related Decisions
 
-* [ADR-026](adr-026-torch-por-device.md) / [ADR-027](adr-027-torch-por-compute-capability.md) — variante por device y por CC: este ADR les añade el cuarto extra y la dimensión vendor al mapeo; el resto sigue vigente.
+* [ADR-026](deprecated/adr-026-torch-por-device.md) / [ADR-027](adr-027-torch-por-compute-capability.md) — variante por device y por CC: este ADR les añade el cuarto extra y la dimensión vendor al mapeo; el resto sigue vigente.
 * [ADR-015](adr-015-dispositivo-inferencia-wizard.md) — device explícito sin autoselección: se mantiene (el vendor no autoselecciona device; solo bloquea filas imposibles).
 
 ## 8. Compliance and Review

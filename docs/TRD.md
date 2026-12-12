@@ -61,7 +61,7 @@ LanceDB inicial ~50MB muestra. La cifra manda sobre el rango 1-2GB de la estimac
 | markitdown | `markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9` — **librería en proceso** (motor + conversor); sin `markitdown-mcp` | pyproject + `uv.lock` |
 | lancedb | vía extra `[lancedb]` de cocoindex (no pinear aparte → evitar divergencia de versiones) | uv.lock |
 | OpenCode V2 | `>=` la versión mínima que soporta `mcp.servers` forma usada (ver §5) | detección wizard fase 1 |
-| tepochcalli (wizard) | semver propio; release por tag `tepochcalli-v*`: rueda PyPI vía maturin (`uvx`), Releases solo compatibilidad | `publish.yml` / `release.yml` |
+| tepochcalli (wizard) | semver propio; release **contractual** por tag `tepochcalli-v*` (rueda PyPI vía maturin/`uvx`, Releases solo compatibilidad); betas `0.1.0b11`–`0.1.0b15` publicadas solo en PyPI por orden del dueño, sin tag/Release | `publish.yml` / `release.yml` |
 
 Regla: ningún bump entra sin los benches §6 verdes (gate de docs/WORKFLOW.md).
 
@@ -287,4 +287,4 @@ Mecánica ordenada el 2026-11-20 para **H6/H7/H9** (no H8); detalle de producto 
 
 * Rust: toolchain estable; rueda de release por maturin/`publish.yml` (`release.yml` solo compatibilidad); clippy/rustfmt (docs/CODE_STYLE.md).
 * Python 3.12 + uv para desarrollo del flow/MCP (tests con venv de CI, fixture vault en repo de tests).
-* CI de release por tag `tepochcalli-v*` (`publish.yml` + `release.yml`, ADR-014); CI de PR: unit+contract+benches de humo (sin stress completo).
+* CI de release por tag `tepochcalli-v*` (`publish.yml` + `release.yml`, ADR-014) es el camino contractual; las betas `0.1.0b11`–`0.1.0b15` salieron solo a PyPI por orden del dueño, sin tag/Release; CI de PR: unit+contract+benches de humo (sin stress completo).

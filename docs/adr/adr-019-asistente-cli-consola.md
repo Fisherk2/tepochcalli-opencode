@@ -350,7 +350,7 @@ para Phase 6.12 (§4.4). Sigue pendiente:
 ## Enmienda 2026-12-02 (Accepted)
 
 **Status: Accepted 2026-12-02** — orden del dueño, registrada en C4.5 (Phase 6.12) y en
-`docs/BACKLOG.md` §8. **Prevalece sobre §4.4 (fila 4), §4.5, §4.6 y sobre el mermaid de §4.1** en
+[CHANGELOG.md](../../CHANGELOG.md). **Prevalece sobre §4.4 (fila 4), §4.5, §4.6 y sobre el mermaid de §4.1** en
 cuanto digan «rollback no cancelable»: los pasajes `:61`, `:113`, `:125`, `:169`, `:268` y `:288` se
 conservan como historial y no se reescriben. Sin código, tag, Release ni PyPI en este lote.
 
@@ -374,7 +374,7 @@ conservan como historial y no se reescriben. Sin código, tag, Release ni PyPI e
 ## Enmienda 2026-12-04 (Accepted)
 
 **Status: Accepted 2026-12-04** — orden del dueño tras probar la rueda `0.1.0-beta.7` (publicada):
-vio las pantallas V-* acumuladas como un log. Registrada en `docs/BACKLOG.md` §8 y en
+vio las pantallas V-* acumuladas como un log. Registrada en [CHANGELOG.md](../../CHANGELOG.md) y en
 `docs/backlog/wizard-cli-flujo-consola.md` §Reglas transversales. **Prevalece sobre §2 y §4.1**
 («sin alternate screen, sin `Clear`, sin repintado», «bloques secuenciales con scroll natural»,
 «lo anterior queda en el historial del terminal») y sobre la consecuencia de §5 «el scroll conserva
@@ -401,7 +401,7 @@ reescriben. Sin cambio de canal, de contrato MCP ni de D1-D8.
 ## Enmienda 2026-12-04 (2) (Accepted) — interfaz en inglés y Esc en prompts
 
 **Status: Accepted 2026-12-04** — orden del dueño tras probar la rueda `0.1.0b8`, registrada en
-`docs/BACKLOG.md` §8 y en `docs/backlog/wizard-cli-flujo-consola.md` §Reglas transversales.
+[CHANGELOG.md](../../CHANGELOG.md) y en `docs/backlog/wizard-cli-flujo-consola.md` §Reglas transversales.
 **Prevalece sobre §4.1 y §6** donde nombran el idioma de la interfaz y el mecanismo «backup +
 journal»: los pasajes se conservan como historial del texto *Accepted 2026-12-01*. Sin cambio de
 canal, de contrato MCP ni de D1-D8.

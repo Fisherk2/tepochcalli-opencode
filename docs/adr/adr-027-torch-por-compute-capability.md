@@ -3,7 +3,7 @@
 * **Status:** Accepted, 2026-12-11 — FTR del dueño: cu126 automático elegido vía question en sesión 2026-12-11
 * **Date:** 2026-12-11
 * **Decision Makers:** Fisherk2 (dueño; decisión en sesión 2026-12-11: GPU con CC <7.5 → extra `cu126` auto-seleccionado por el CC sonda)
-* **Consulted:** [ADR-026](adr-026-torch-por-device.md) (variante por device; este ADR **supersede** solo su mapeo device→extra, el resto sigue vigente) · [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (device explícito) · fuente primaria PyTorch `torch/cuda/__init__.py` v2.14.1 (`PYTORCH_RELEASES_CODE_CC`) · índices PyTorch verificados 2026-12-11
+* **Consulted:** [ADR-026](deprecated/adr-026-torch-por-device.md) (variante por device; este ADR **supersede** solo su mapeo device→extra, el resto sigue vigente) · [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (device explícito) · fuente primaria PyTorch `torch/cuda/__init__.py` v2.14.1 (`PYTORCH_RELEASES_CODE_CC`) · índices PyTorch verificados 2026-12-11
 * **Informed:** mantenedores de `pyproject.toml`/`uv.lock` del payload y del wizard (`installer_venv`, sonda de host)
 * **Traceability:** fallo de campo beta.13 (GTX 1050, sm_61: la rueda `+cu130` no compila su arquitectura y el gate `embed-check` muere al cargar el modelo); lock regenerado 2026-12-11: 163 → 180 paquetes, 914 181 → 977 770 bytes, con `torch 2.14.1+cu126` presente (linux+win)
 
@@ -67,7 +67,7 @@ ADR-026 mapea todo device CUDA a la única rueda `cu130`. Pero PyTorch compila c
 
 ## 7. Related Decisions
 
-* [ADR-026](adr-026-torch-por-device.md) — variante por device: **este ADR supersede únicamente su mapeo device→extra** (`cuda`→`cu130` pasa a `cuda+CC<7.5`→`cu126`); el resto de ADR-026 (extras en conflicto, `--no-dev`, `UV_LINK_MODE=copy`, gate con `--device`) sigue vigente intacto.
+* [ADR-026](deprecated/adr-026-torch-por-device.md) — variante por device: **este ADR supersede únicamente su mapeo device→extra** (`cuda`→`cu130` pasa a `cuda+CC<7.5`→`cu126`); el resto de ADR-026 (extras en conflicto, `--no-dev`, `UV_LINK_MODE=copy`, gate con `--device`) sigue vigente intacto.
 * [ADR-015](adr-015-dispositivo-inferencia-wizard.md) — device explícito: el CC no autoselecciona device alguno; solo elige la rueda dentro del device ya elegido.
 * [ADR-018](adr-018-refresco-pines-dependencias-payload.md) — política de pines: el pin `torch==2.14.1` no cambia.
 

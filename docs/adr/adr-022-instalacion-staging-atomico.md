@@ -5,7 +5,7 @@
 * **Decision Makers:** Fisherk2 (dueño del repo; **orden de 2026-12-04** tras probar la rueda `0.1.0b8`); Arquitecto (redacción)
 * **Consulted:** [Códice ADR-003 — Atomic File Operations via Staging + Rename](https://github.com/Fisherk2/codice-opencode/blob/main/docs/adr/adr-003-atomic-staging.md) (patrón de referencia) · [ADR-016](adr-016-resiliencia-offline-y-rollback.md) (R-offline-1..4) · [ADR-012](adr-012-formato-payload-revisado.md) (excepción de Update/Remove) · [ADR-019](adr-019-asistente-cli-consola.md) (interfaz y cancelación) · [ADR-021](adr-021-config-tepochcalli-toml.md) (backup de Remove) · [spec-installer-wizard](../../specs/spec-installer-wizard.md)
 * **Informed:** autor del wizard (Rust, `crates/tepochcalli/`), mantenedores de `specs/spec-installer-wizard.md`, `docs/CODE_STYLE.md` y `docs/SECURITY.md`, QA de la rama `fix/tui-issues`
-* **Traceability:** docs/BACKLOG.md §8 (filas 2026-12-04 de la ola b9) · docs/WORKFLOW.md §2 (ola b9) · [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Enmienda 2026-12-04 · `docs/backlog/wizard-cli-flujo-consola.md` §US-V06/V15/V16/V18
+* **Traceability:** [CHANGELOG.md](../../CHANGELOG.md) (filas 2026-12-04 de la ola b9) · docs/WORKFLOW.md §2 (ola b9) · [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Enmienda 2026-12-04 · `docs/backlog/wizard-cli-flujo-consola.md` §US-V06/V15/V16/V18
 
 > **Nota de alcance:** este ADR **REEMPLAZA el mecanismo de rollback** que
 > [ADR-016](adr-016-resiliencia-offline-y-rollback.md) §2.2/§2.3/§5 delegaba en el journal y en el

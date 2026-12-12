@@ -1,6 +1,7 @@
 # Apéndice — Guía visual 2026-12-07 · [← docs/BACKLOG.md](../BACKLOG.md) · [historias formales US-V01…US-V18](wizard-cli-flujo-consola.md)
 
-> Formato alineado a markdownlint 2026-12-07 (solo estructura; contenido del dueño intacto).
+> Marco común declarado una vez (se omite dentro de cada bloque): cabecera `Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]`; navegación `↑/↓/Tab = mover · Enter = elegir · Esc = salir` (en vistas de operación, sin `Enter`); progreso `[Spiner] - [Nomenclatura de la etapa actual] - [ETA]` + `[Porcentaje completado] - [Barra de progreso]`; pie `⭐ https://github.com/Fisherk2/tepochcalli-opencode` · `✉️ dev@fisherk2.com`.
+> En vistas de operación, cancelar con ESC ⇒ rollback (V-18); en menús/prompts, `Esc` vuelve al menú principal sin cancelar. Aviso común antes de operar: `⚠️ Realiza backup de tu vault en caso de corrupción de ficheros.`
 
 ## Vistas
 
@@ -11,7 +12,6 @@ Tepochcalli [Version del wizard] · sin instalar · embedder: sin configurar
 
 [Colocar un separador con ASCII]
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto]
 ✅ Directorio listo para instalar
@@ -22,13 +22,9 @@ Tepochcalli [Version del wizard] · sin instalar · embedder: sin configurar
 -> 🔵 Install 
    🟠 Exit
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: La flecha es el seleccionador
-
----
 
 ### Menu principal (Hay .tepochcalli/ y es version antigua) - V-02
 
@@ -37,7 +33,6 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 [Colocar un separador con ASCII]
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto]
 🔃 Directorio listo para actualizar a [Version del wizard]
@@ -48,13 +43,9 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
    🔵 Install [Opción bloqueada] 
    🟠 Exit
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: El pyproject.toml es de .tepochcalli/, solo debes extraer la version de ese directorio.
-
----
 
 ### Menu principal (Hay .tepochcalli/ y es version actual) - V-03
 
@@ -63,7 +54,6 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 [Colocar un separador con ASCII]
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto]
 ✔️ El directorio tiene la ultima version instalada [Version del pyproject.toml]
@@ -74,13 +64,9 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
    🔵 Install [Opción bloqueada] 
    🟠 Exit
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: El pyproject.toml es de .tepochcalli/, solo debes extraer la version de ese directorio.
-
----
 
 ### Menu principal (Hay .tepochcalli/ y es version futura) - V-04
 
@@ -89,7 +75,6 @@ Tepochcalli ⚠️[Version del wizard] · Version instalada [Version del pyproje
 
 [Colocar un separador con ASCII]
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto]
 ❌ Tienes una version mas nueva que el que proporciona este instalador, asegurate de ejecutar 
@@ -105,22 +90,16 @@ uvx tepochcalli@latest
    🔵 Install [Opción bloqueada] 
    🟠 Exit
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: No bloquear Update en caso de que el usuario quiera instalar una version anterior del proyecto.
 
----
-
 ### Confirmación - V-05
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ ❔ Confirmación ❔ ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto] -> Resumen de cambios:
 
@@ -131,24 +110,17 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 -> Si
    No
 
-⚠️ Realiza backup de tu vault en caso de corrupción de ficheros.
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: Si el usuario selecciona no, debera regresar a la pantalla del menu principal
 
----
-
 ### Vista cuando el usuario seleccione 🟢 Update en el menu principal y selecciona SI en la pantalla de confirmacion - V-06
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟢 Update 🟢 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
-↑/↓/Tab = mover · Esc = salir
 
 📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran remplazados y actualizados:
 
@@ -156,11 +128,8 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 ▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Actualizando ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
-[Spiner] - [Nomenclatura de la etapa actual] - [ETA]
 
-[Porcentaje completado] - [Barra de progreso]
 
-⚠️ Si decides cancelar con ESC, el instalador entrara en modo rollback y descartara todos los cambios realizados, la version [Version del pyproject.toml] y tus documentos volverán a su estado original.
 
 [Logs del instalador]
 
@@ -168,16 +137,12 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 > Nota: Si el usuario cancela, debera llevarlo a la pantalla de rollback (V-18).
 
----
-
 ### Vista cuando el usuario seleccione 🟣 Change Embedder - V-07
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto] -> Tu modelo embedder [NO esta configurado/esta configurado]
 
@@ -199,10 +164,7 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
    Eliminar Modelo Local - [Nombre del modelo, Bloquear opcion en caso de no haber modelo configurado localmente]
    Cancelar
 
-⚠️ Realiza backup de tu vault en caso de corrupción de ficheros.
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: Si el usuario selecciona cancelar, debera regresar a la pantalla del menu principal.
@@ -210,11 +172,9 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 ### El usuario selecciona Cambiar modo de ejecución - V-08
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto] -> Tu modelo embedder esta configurado como [CPU/CUDA]
 
@@ -233,8 +193,6 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
    CUDA - Usar GPU
    Cancelar
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: Si el usuario selecciona cancelar, debera regresar a la pantalla del menu principal.
@@ -242,11 +200,9 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 ### Vista cuando el usuario seleccione 🟣 Change Embedder en el menu principal, selecciona eliminar modelo y después selecciona SI en la pantalla de confirmacion - V-09
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
-↑/↓/Tab = mover · Esc = salir
 
 📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran remplazados y actualizados:
 
@@ -254,11 +210,8 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 ▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Borrando Modelo ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
-[Spiner] - [Nomenclatura de la etapa actual] - [ETA]
 
-[Porcentaje completado] - [Barra de progreso]
 
-⚠️ Si decides cancelar con ESC, el instalador entrara en modo rollback y descartara todos los cambios realizados, la version [Version del pyproject.toml] y tus documentos volverán a su estado original.
 
 [Logs del instalador]
 
@@ -269,11 +222,9 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 ### El usuario selecciona Cambiar modelo - V-10
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto] -> Tu modelo embedder [NO esta configurado/esta configurado]
 
@@ -293,8 +244,6 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
    API Key - Usar OpenAI’s Embeddings API
    Cancelar
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: Si el usuario selecciona cancelar, debera regresar a la pantalla del menu principal.
@@ -302,11 +251,9 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 ### El usuario selecciona CPU/CUDA - V-11
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran remplazados y actualizados:
 
@@ -321,8 +268,6 @@ Ingrese ID del modelo embedder de HuggingFace (e.g. ibm-granite/granite-embeddin
 -> Aceptar
    Cancelar
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: Si el usuario presiona Cancelar, debera regresar a la pantalla del menu principal.
@@ -330,11 +275,9 @@ Ingrese ID del modelo embedder de HuggingFace (e.g. ibm-granite/granite-embeddin
 ### El usuario selecciona API Key - V-12
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran remplazados y actualizados:
 
@@ -353,8 +296,6 @@ API Key:
 -> Aceptar
    Cancelar
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: Si el usuario presiona Cancelar, debera regresar a la pantalla del menu principal.
@@ -362,11 +303,9 @@ API Key:
 ### El usuario debe seleccionar si checar funcionalidad del modelo embebido o no (embed-check) - V-20
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🧪 Test Model Embedder 🧪 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto] -> El modelo [id del modelo embebido activo] sera revisado para ver si es funcional en el RAG, ¿deseas ejecutar dichas pruebas?:
 
@@ -375,8 +314,6 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 -> Saltar
    Probar Modelo Embebido
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: Si el usuario presiona ESC, debera llevarlo a la pantalla de rollback (V-18).
@@ -384,11 +321,9 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 ### Vista cuando el usuario seleccione 🟣 Change Embedder en el menu principal, selecciona cambiar modelo, seleccione modelo local (CPU/CUDA) y después selecciona SI en la pantalla de confirmacion - V-13
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
-↑/↓/Tab = mover · Esc = salir
 
 📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran remplazados y actualizados:
 
@@ -396,11 +331,8 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 ▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Descargando ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
-[Spiner] - [Nomenclatura de la etapa actual] - [ETA]
 
-[Porcentaje completado] - [Barra de progreso]
 
-⚠️ Si decides cancelar con ESC, el instalador entrara en modo rollback y descartara todos los cambios realizados, la version [Version del pyproject.toml] y tus documentos volverán a su estado original.
 
 [Logs del instalador]
 
@@ -408,16 +340,12 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 > Nota: Si el usuario cancela, debera llevarlo a la pantalla de rollback (V-18).
 
----
-
 ### Vista cuando el usuario seleccione 🔵 Install - V-14
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🔵 Install 🔵 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto] -> El vault destino instalara los siguientes ficheros:
 
@@ -436,8 +364,6 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
    Configurar mas tarde - ⚠️ Necesitas modelo para indexación
    Cancelar
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: Si el usuario selecciona cancelar, debera regresar a la pantalla del menu principal, si selecciona configurar mas tarde, pasara directamente a V-15.
@@ -445,11 +371,9 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 ### Vista cuando el usuario seleccione 🔵 Install en el menu principal, seleccione el modelo y después selecciona SI en la pantalla de confirmacion - V-15
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🔵 Install 🔵 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran instalados en tu vault:
 
@@ -457,11 +381,8 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 ▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Instalando ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
-[Spiner] - [Nomenclatura de la etapa actual] - [ETA]
 
-[Porcentaje completado] - [Barra de progreso]
 
-⚠️ Si decides cancelar con ESC, el instalador entrara en modo rollback y descartara todos los cambios realizados, la version [Version del pyproject.toml] y tus documentos volverán a su estado original.
 
 [Logs del instalador]
 
@@ -472,11 +393,9 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 ### Gestión de dependencias - V-19
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 📦 Dependencias 📦 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto] -> Dependencias que serán descargadas:
 
@@ -489,22 +408,16 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 ⚠️ Ninguna de estas librerias se instalaran en tu host directamente, se generara un .venv automaticamente en .tepochcalli/.
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: Si el usuario cancela o selecciona No, debera llevarlo a la pantalla de rollback (V-18).
 
----
-
 ### Vista cuando el usuario seleccione 🔴 Remove en el menu principal y selecciona SI en la pantalla de confirmacion - V-16
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🔴 Remove 🔴 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
-↑/↓/Tab = mover · Esc = salir
 
 📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran eliminados de tu vault:
 
@@ -512,11 +425,8 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 ▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Desinstalando ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
-[Spiner] - [Nomenclatura de la etapa actual] - [ETA]
 
-[Porcentaje completado] - [Barra de progreso]
 
-⚠️ Si decides cancelar con ESC, el instalador entrara en modo rollback y descartara todos los cambios realizados, la version [Version del pyproject.toml] y tus documentos volverán a su estado original.
 
 [Logs del instalador]
 
@@ -524,17 +434,13 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 > Nota: Si el usuario cancela, debera llevarlo a la pantalla de rollback (V-18).
 
----
-
 ### Resumen final - V-17
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 
 🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙 📋 Resumen 📋 🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙  
 
-↑/↓/Tab = mover · Enter = elegir · Esc = salir
 
 📂 [Directorio absoluto] -> Los siguientes ficheros/directorios fueron modificados:
 
@@ -547,17 +453,13 @@ Gracias por usar Tepochcalli
 -> Salir
    Ir al menú
 
-⭐ https://github.com/Fisherk2/tepochcalli-opencode
-✉️ dev@fisherk2.com
 ```
 
 > Nota: Si el usuario selecciono Configurar mas tarde de la vista V-14, deberas poner este mensaje de advertencia: ⚠️ El RAG no funcionara a menos que añadas un modelo en [Directorio donde se debe instalar el modelo embebido] y lo configures en tepochcalli.toml (ver tepochcalli.toml.example). Ademas, si no se detecta un .venv en .tepochcalli/ , sugiere al usuario ejecutar comandos para crear el .venv e instalar las dependencias en dicho .venv (Proporcionale los comandos correctos para realizarlo).
----
 
 ### Rollback de cancelación - V-18
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ ⚠️ Rollback ⚠️ ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
 
@@ -567,9 +469,7 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 
 ▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Rollback [Cronometro transcurrido a partir de 00:00] ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
-[Spiner] - [Nomenclatura de la etapa actual] - [ETA]
 
-[Porcentaje completado] - [Barra de progreso]
 
 ⚠️ En caso de corrupción, restaura el vault con tu backup.
 
@@ -578,8 +478,6 @@ Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.tom
 ```
 
 > Nota: El usuario no puede cancelar con ESC hasta que termine el Rollback, cuando termine el rollback, regresar al menu principal.
-
----
 
 ## Appflow
 

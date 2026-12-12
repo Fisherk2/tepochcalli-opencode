@@ -4,7 +4,7 @@
 * **Contrato vigente:** [spec-installer-wizard.md](spec-installer-wizard.md) (etapas I/U/C/D/R + Enmienda 2026-12-08 S3).
 * **Date:** 2026-12-08 (split; contenido 2026-11-13…2026-12-04)
 * **Author:** Arquitecto (entrevista /spec) + docs-writer (split S3)
-* **Traceability:** docs/BACKLOG.md §8 (fila S3 2026-12-08), [wizard-etapas-instalacion](../docs/backlog/wizard-etapas-instalacion.md) §8, ADR-013/014/016/017/019/020/021/022
+* **Traceability:** `CHANGELOG.md` (registro S3 2026-12-08), [wizard-etapas-instalacion](../docs/backlog/wizard-etapas-instalacion.md) (registro de cambios), ADR-013/014/016/017/019/020/021/022
 
 > Este fichero custodia el histórico pre-etapas de `spec-installer-wizard.md`. El contrato vivo
 > (etapas I/U/C/D/R) queda en [spec-installer-wizard.md](spec-installer-wizard.md).
@@ -186,7 +186,7 @@ la §UX de fallo y el backup de H7/H8. Canal `uvx`, TUI full-screen y `device` e
 
 ## Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla
 
-**Status: Accepted 2026-11-25** — UX reversible sin ADR nuevo (D1-D8 intactas), registrada en `docs/WORKFLOW.md` §Phase 6.9 y `docs/BACKLOG.md` §8. Supera la §TUI (D23), el orden de H6 y la barra indeterminada de la §Enmienda 2026-11-24; sin tag/Release/PyPI.
+**Status: Accepted 2026-11-25** — UX reversible sin ADR nuevo (D1-D8 intactas), registrada en `docs/WORKFLOW.md` §Phase 6.9 y `CHANGELOG.md`. Supera la §TUI (D23), el orden de H6 y la barra indeterminada de la §Enmienda 2026-11-24; sin tag/Release/PyPI.
 
 * **Un dueño del frame (C1):** el watcher de `adapters/ui_ratatui.rs` pinta y lee; selección, entrada y panel son estado del frame con `ACTIVE_PROGRESS` (`ports/ui.rs`). `Ui::select` conserva su firma; Esc/Ctrl+C cancela y compensa con el journal. **Tres zonas y ETA (C2):** ARRIBA banner/progreso/spinner y ETA a la derecha, CENTRO mensajes/opciones y ABAJO menú H5 y contacto; wrap/elipsis y cota para Cancelar a 80×24, 40×12, 30×8 y 20×6.
 * **Orden de Install (C3):** la selección de embedder es la primera interacción, antes de F3 (`run_stages`); el gate test-embed sigue tras F5 y el título nombra `<vault>/.tepochcalli/models/` (ADR-015 intacto). **Banner semántico (C4):** «listo para instalar» sin `.tepochcalli/pyproject.toml`; si lo hay, la versión instalada vía `READY_NOTICE` sin tocar `installed_version`, `home_view`, `MenuView` ni `installed_state`. **Evidencia:** `int_ui_screen_ownership`, `int_ui_layout`, `int_embedder_menu`, `int_install_f4_f5`, `e2e_install_tty` (PTY), `just ci` verde y `just comment-density` ≈7,6 %.
@@ -194,7 +194,7 @@ la §UX de fallo y el backup de H7/H8. Canal `uvx`, TUI full-screen y `device` e
 ## Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada (Fase 6.10)
 
 **Status: Accepted 2026-11-27** — Fase A acordada por el dueño, registrada en `docs/WORKFLOW.md` §2,
-`docs/BACKLOG.md` §8 y [fix05](../docs/diagnosis/fix05-regresiones-wizard-beta4.md). **Refina** la §UX de
+`CHANGELOG.md` y [fix05](../docs/diagnosis/fix05-regresiones-wizard-beta4.md). **Refina** la §UX de
 fallo, R-offline-2/3 de la §Enmienda 2026-11-20 y la salvedad de token visual de la §Enmienda
 2026-11-24, sin re-escribir ADRs. Sin ADR nuevo: D1-D8, ADR-005/014/016/017 y D25 intactos; canal
 `uvx`, degradación de runtime y detección por `.tepochcalli/pyproject.toml` sin cambios. Sin tag,
@@ -218,7 +218,7 @@ en `install`; descarga HF real no demostrada (demo con dobles de `CommandRunner`
 
 ## Enmienda 2026-11-30 — ronda QA de beta.6 (Fase B parcial)
 
-**Status: Accepted 2026-11-30** — UX y fiabilidad reversibles, sin ADR nuevo: ADR-016 sigue cubriendo la resiliencia, D1-D8, la topología y el contrato MCP intactos. Registrada en `docs/BACKLOG.md` §8 y `docs/WORKFLOW.md` §2; sin tag, Release ni PyPI. Supera la salvedad de `k`/`j`/`📂`/banner de la §Enmienda 2026-11-27; Change Embedder y `%` de progreso HF siguen abiertos.
+**Status: Accepted 2026-11-30** — UX y fiabilidad reversibles, sin ADR nuevo: ADR-016 sigue cubriendo la resiliencia, D1-D8, la topología y el contrato MCP intactos. Registrada en `CHANGELOG.md` y `docs/WORKFLOW.md` §2; sin tag, Release ni PyPI. Supera la salvedad de `k`/`j`/`📂`/banner de la §Enmienda 2026-11-27; Change Embedder y `%` de progreso HF siguen abiertos.
 
 | Contrato tocado | Regla verificable |
 | --- | --- |
@@ -276,7 +276,7 @@ refrendadas el 2026-12-01; **el FTR lo concedió el dueño el 2026-12-01**. Deci
 
 ## Enmienda 2026-12-02 (Accepted)
 
-**Status: Accepted 2026-12-02** — decisión del dueño en C4.5, registrada en `docs/BACKLOG.md` §8; prevalece sobre la fila 4 de §4.4 y sobre el mermaid donde dicen «no cancelable» (texto anterior conservado como historial).
+**Status: Accepted 2026-12-02** — decisión del dueño en C4.5, registrada en `CHANGELOG.md`; prevalece sobre la fila 4 de §4.4 y sobre el mermaid donde dicen «no cancelable» (texto anterior conservado como historial).
 
 * **V-18:** antes de `rollback_install` se imprime `install: no cierres la terminal durante la compensación (V-18)`; un segundo SIGINT/Esc permite **salida forzada** (`register_conditional_shutdown(SIGINT, 130, …)`, `EXIT=130` demostrado) que puede dejar restos — se disuade, no se impide; «sin restos» y `elapsed_ms ≤15 s` aplican solo a la compensación completada (**630 ms medidos**).
 * **V-05:** confirmación previa a ejecutar la tarea; salir de esa pantalla no hace nada ⇒ exit **41**, sin rollback y vault byte-idéntico; la selección de embedder en `run_stages` es V-10/V-11, no V-05.
@@ -286,7 +286,7 @@ C6 (S6, **en curso**): la guarda de `custom_code`/`auto_map` deniega por omisió
 ## Enmienda 2026-12-03 — V-10 elige modo de ejecución; el ID se teclea (Accepted)
 
 **Status: Accepted 2026-12-03** — orden del dueño sobre la instantánea
-[`docs/backlog/wizard-cli-instantanea-dueno-2026-12-01.md`](../docs/backlog/wizard-cli-instantanea-dueno-2026-12-01.md);
+[`docs/backlog/wizard-cli-flujo-consola.md`](../docs/backlog/wizard-cli-flujo-consola.md);
 prevalece sobre toda fila anterior que describa V-10 como selector de modelos.
 
 V-10 **no ofrece modelos**. Ofrece modo de ejecución, en este orden:
@@ -319,7 +319,7 @@ V-10 **no ofrece modelos**. Ofrece modo de ejecución, en este orden:
 ## Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga
 
 **Status: Accepted 2026-12-04** — orden del dueño tras probar la rueda `0.1.0b8`, registrada en
-`docs/BACKLOG.md` §8 y `docs/WORKFLOW.md` §2 (ola b9). Decisiones de fondo:
+`CHANGELOG.md` y `docs/WORKFLOW.md` §2 (ola b9). Decisiones de fondo:
 [ADR-022](../docs/adr/adr-022-instalacion-staging-atomico.md) (staging) y
 [ADR-019](../docs/adr/adr-019-asistente-cli-consola.md) §Enmienda 2026-12-04 (2) (idioma y Esc).
 **Reemplaza** los anclajes que dicen «backup obligatorio», «journal» o `.bak` en §Fases (fila 8),
@@ -352,7 +352,7 @@ salida y contrato MCP) queda intacto.
 
 **Status: Accepted 2026-12-04** — orden del dueño tras la instalación real de `0.1.0b9`; entrega
 en seis commits de `fix/tui-issues` (`039bd3f`, `8cb53dc`, `4d63990`, `54712d0`, `7a98d14`,
-`ab18b0b`), registrada en `docs/BACKLOG.md` §8. **Refina** las filas 7-8 de §Fases y §UX de fallo,
+`ab18b0b`), registrada en `CHANGELOG.md`. **Refina** las filas 7-8 de §Fases y §UX de fallo,
 sin reescribir ADRs. No cambian el contrato MCP, el canal `uvx`, las 8 fases, el
 preflight/cancelación (ADR-016) ni el staging (ADR-022).
 

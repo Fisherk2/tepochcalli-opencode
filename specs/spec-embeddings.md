@@ -1,6 +1,6 @@
 # Spec: Estratégia de embeddings (sin default, cache y proveedores)
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — ID del usuario y concesiones por `id`+SHA** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin fallback de modelo** (§Enmienda 2026-12-02) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, acumulación y descarga CLI** (§Enmienda 2026-12-07)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — ID del usuario y concesiones por `id`+SHA** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin fallback de modelo** (§Enmienda 2026-12-02) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, acumulación y descarga CLI** (§Enmienda 2026-12-07) · **Enmienda 2026-12-11 (documental, sin cambio de contrato): prosa duplicada de ADR-020/027/028 contraída a punteros**
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -87,7 +87,7 @@ El wizard incluye un paso **"Embedding provider"** (ubicación y rollback en spe
 
 #### `presets.toml` — el catálogo como datos (D7.2)
 
-Embebido en el binario Rust del wizard vía `include_str!`. Actualizar modelos = editar datos + release por cargo-dist; la UI del wizard nunca se toca. Revisión periódica vinculada a los revisit-triggers de ADR-006 §8.
+Embebido en el binario Rust del wizard vía `include_str!`. Actualizar modelos = editar datos + release por cargo-dist; la UI del wizard nunca se toca. Revisión periódica vinculada a los revisit-triggers de ADR-006.
 
 | Campo | Tipo | Descripción |
 | --- | --- | --- |
@@ -271,50 +271,9 @@ fase sustituye. Depende de **ADR-015** (*Accepted* 2026-11-19) y de la enmienda 
 
 ### `device` en el contrato del wizard (ref ADR-015)
 
-* El catálogo `Preset` (`crates/tepochcalli/src/config/presets.rs:10-33`) hoy **no** tiene
-  campo `device`: el contrato destino lo añade, y el wizard escribe la elección explícita del
-  usuario en `[embedding].device` de `tepochcalli.toml` — la clave es **electiva**: valores
-  aceptados `cpu` (preseleccionado) | `cuda` | `cuda:N` (BACKLOG.md §2 / US-H9; la clave ya existe
-  en §Estructura; `mps`/otros → futuro, trigger ADR-015 §8). La
-  elección aplica por igual a indexación y búsquedas: comparten el mismo embedder.
-* **Enmienda 2026-12-10 ([ADR-026](../docs/adr/adr-026-torch-por-device.md), Accepted):** el `device`
-  también selecciona la variante de torch en disco — el wizard sincroniza con `--extra cpu`
-  (`cpu`/`mps`/`auto`/api/none) o `--extra cu130` (`cuda`/`cuda:N`) desde un único `uv.lock` con
-  extras en conflicto, y el gate `embed-check` recibe `--device <persistido>` hasta
-  `SentenceTransformer(device=...)`, sin fallback silencioso. El sync de usuario lleva `--no-dev`.
-* **Enmienda 2026-12-11 ([ADR-027](../docs/adr/adr-027-torch-por-compute-capability.md), Accepted):**
-  el mapeo anterior se refina con el compute capability de la sonda (`nvidia-smi
-  --query-gpu=name,compute_cap`; sin CC en la vía rocm o ante fallo de parseo,
-  `compute_capability: None`). La rueda la eligen `device` + CC: `cuda`/`cuda:N`
-  con 5.0 ≤ CC <7.5 → `--extra cu126`; `cuda`/`cuda:N` con CC ≥7.5, desconocido
-  o <5.0 (ninguna rueda compila esas arch) → `--extra cu130`; el resto → `--extra
-  cpu`. Los tres extras conviven en conflicto por pares en el único `uv.lock`
-  (180 paquetes, 2026-12-11). Esta enmienda supersede solo el mapeo de la
-  anterior; todo lo demás de ADR-026 sigue vigente.
-* **Enmienda 2026-12-11 (mismo [ADR-027](../docs/adr/adr-027-torch-por-compute-capability.md), §6) — gate
-  tipado y reintento CPU:** el gate `embed-check` lleva un precheck puro que replica la regla
-  de compatibilidad de arch de torch 2.14.1 (`DEVICE_REQUIREMENT`: intervalos por major con
-  exclusiones + sets exactos) y falla con `E_DEVICE_UNSUPPORTED` antes de construir el modelo
-  cuando la rueda no tiene kernels para la GPU pedida. En Install, cualquier fallo del gate con
-  `device` CUDA ofrece reintentar en CPU (nunca silencioso); en Change (C2) no hay reintento:
-  el fallo aborta sin aplicar. Detalle en la fila I5 de spec-installer-wizard. Con build HIP
-  (ROCm, [ADR-028](../docs/adr/adr-028-rocm-amd.md) §4) el precheck compara por pertenencia la
-  gfx del device (`gcnArchName`, normalizada por `:`) contra `get_arch_list()` y falla igual
-  con `E_DEVICE_UNSUPPORTED`.
-* **Enmienda 2026-12-11 ([ADR-028](../docs/adr/adr-028-rocm-amd.md), Accepted) — ROCm por vendor:**
-  la sonda prueba ambas herramientas GPU (NVIDIA y AMD) y las filas V-08/V-10 se ofrecen
-  **por vendor detectado** con badge (`CUDA [NVIDIA]`/`ROCm [AMD]`, `cuda:N [NVIDIA]`/
-  `rocm:N [AMD]`); el vendor equivocado se anuncia bloqueado (`[Blocked option]`, con la
-  GPU detectada entre paréntesis) en el cuerpo de la pantalla y **nunca** es seleccionable.
-  Tabla de mapeo: fila ROCm/`rocm:N` persiste `device = "cuda"`/`"cuda:N"` (en torch el
-  device HIP se pide como `cuda`; `rocm` no es device string válido) y el sync usa
-  `--extra rocm714` (cuarto extra, conflictos por pares ×6, lock de 210 paquetes);
-  la fila CUDA conserva ADR-027 (`cu126` bajo CC 7.5, `cu130` en el resto). La variante
-  es **solo Linux** (0 wheels Windows en el índice): en Windows/macOS no hay fila AMD.
-  El vendor elegido en memoria manda en el sync de Install; Update/resume sin elección
-  resuelven por precedencia de sonda NVIDIA > AMD (atajo declarado en ADR-028 §6).
-* La re-entrada `tepochcalli config embedder` **preserva el valor `device` existente** como
-  preselección, para no sobrescribir una elección manual.
+El wizard escribe la elección explícita del usuario en `[embedding].device` — clave **electiva** (`cpu` | `cuda` | `cuda:N`; sin autoselección por hardware) — y la re-entrada la preserva como preselección. La elección aplica por igual a indexación y búsquedas: comparten el mismo embedder.
+
+* **Enmiendas 2026-12-10/11 ([ADR-026](../docs/adr/deprecated/adr-026-torch-por-device.md), [ADR-027](../docs/adr/adr-027-torch-por-compute-capability.md), [ADR-028](../docs/adr/adr-028-rocm-amd.md), Accepted):** el `device` también selecciona la variante de torch — regla vigente de compute capability (`cu126` bajo CC 7.5, `cu130` en el resto, `rocm714` solo en Linux con `device = "cuda"` vía HIP) — y el gate `embed-check` recibe `--device <persistido>` hasta `SentenceTransformer(device=...)`, con precheck `E_DEVICE_UNSUPPORTED` y reintento CPU solo en Install. Contrato detallado: §Ficha del modelo elegido, §Gate test-embed, ADR-027/028 y `specs/spec-installer-wizard.md` (I5/V-08/V-10).
 * Drift conocido (a corregir en la implementación FUTURA, no en esta enmienda):
   `local_config()` hardcodea `device = "cpu"` (`application/embedder_config.rs:42`) y
   `picked_config_body()` del swap (`application/swap.rs:422`) la reutiliza — hoy la re-entrada
@@ -437,16 +396,7 @@ procedimiento de swap D8.4. La ruta del fichero cambia con
 
 ### Qué cambia respecto del texto vigente
 
-| Ancla reemplazada (esta spec) | Antes | Ahora |
-| --- | --- | --- |
-| §Summary (`:11`) y §Goals (`:23`) | «default local con `paraphrase-multilingual-MiniLM-L12-v2`»; «default cero-configuración: el wizard descarga e instala el modelo y nada más» | **sin modelo default**: el usuario escribe un ID de HF o elige API; MiniLM queda como **una fila más del catálogo, sin marca de default** (384 dims, ~470 MB, CPU — §Ficha del modelo elegido `:43-50` conserva la ficha, no el rango) |
-| §Selección de provider (D7.1), tabla de salidas (`:72-78`) | salida 1 «RECOMENDADO, pre-seleccionado» | ninguna salida preseleccionada; las cinco salidas y su rollback siguen; `presets.toml` deja de ser la fuente de los números |
-| §`presets.toml` (`:88-129`) | `size_mb`/`disk_mb` alimentan la UI; `recommended_flag = true` en exactamente un preset | los números canónicos salen de `snapshot_download(..., dry_run=True)`; **`recommended_flag` se retira del esquema** (debido del dueño 2026-12-01; sustituye el punto «exactamente un preset recomendado» de ADR-007 D7.2) y `size_mb` queda como nota humana (`crates/tepochcalli/src/config/presets.toml:9-10`) |
-| §Tres fuentes de verdad (`:131-142`) y §Extracción vía API HF (`:144-156`) | tamaños de blobs de `model.safetensors`; `declarado` para presets | `💾`/`🧠`/`🎮` **`medido`** también para IDs libres (RSS del gate + disco real); el prefiltro de etiquetas HF pasa a `other=embeddings`, `other=text-embeddings-inference`, `other=text-embeddings`, `other=embedding` (más los `pipeline_tag` ya listados) |
-| §Cache de modelos (`:207-212`) | caché de descarga «temporal» con reanudación implícita | **sin reanudación entre procesos** en `huggingface_hub` 1.33.0: el parcial lleva nonce por corrida (`file_download.py:2003`) y el `finally` lo borra (`:2042-2045`) → semántica correcta **«reintentable a nivel de fichero»**; `HF_HOME` documenta además `models/hub/` y `models/xet/` (`constants.py:169,341`) |
-| §Estructura de `tepochcalli.toml` (config/) (`:181-199`) y §HF_TOKEN (`:158-164`) | `<vault>/.tepochcalli/config/tepochcalli.toml` | `.tepochcalli/tepochcalli.toml` (raíz del runtime), gitignored **por fichero**, permisos `600` (ADR-021) |
-| §Requisitos mínimos (`:214-217`) | piso 8 GB | el piso sigue y **se declara por ID medida**: si el usuario escribe un ID cuyo peso excede F1 (p. ej. `Qwen/Qwen3-Embedding-8B`, ~15,1 GB en bf16, 4096 dims), el wizard lo dice con la cifra de `dry_run` antes de bajar nada, y la adopción exige re-index completo |
-| §Enmienda 2026-11-18, catálogo ACTIVO (`:295-299`) | «exactamente dos presets — MiniLM (recomendado/preseleccionado) y `BAAI/bge-m3`» | el catálogo sigue siendo `presets.toml` como datos, **sin filas nuevas obligatorias y sin campo de recomendación**: las IDs que muestran V-11/V-12 son **ejemplos del prompt** («e.g. …», instantánea `:287,:313`), no entradas que haya que materializar. MiniLM pierde el sufijo «(default)» del `name` y `recommended_flag` **sale del contrato** (sustituye ese punto de ADR-007 D7.2; se enlaza, no se re-edita). La orientación es el badge `Recomendable: ✅/⚠️/⛔` calculado con peso medido + hardware del host (instantánea `:172,:205,:261`) |
+La tabla comparativa quedó contraída el 2026-12-11: el contrato resultante ya está en el cuerpo de esta spec (§Summary/Goals, §Selección de provider, §`presets.toml`, §Tres fuentes de verdad, §Cache de modelos, §Estructura de `tepochcalli.toml`, §Requisitos mínimos y §Catálogo local ACTIVO). Puntos que la gobernaban: sin default ni preselección, `recommended_flag` retirado, cifras canónicas de `dry_run`, caché reintentable (sin reanudación entre procesos) y config en `.tepochcalli/tepochcalli.toml` (600, gitignored). Tabla histórica y evidencia: [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) y [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md).
 
 ### Reglas nuevas del contrato de descarga
 
@@ -496,21 +446,12 @@ procedimiento de swap D8.4. La ruta del fichero cambia con
 
 ### Tabla de impacto (inventario anterior → destino)
 
-| ruta:línea | qué hace hoy | destino con esta enmienda |
-| --- | --- | --- |
-| `specs/spec-embeddings.md:11,23,43-50,72-78,88-129,131-164,181-199,207-212,214-217,246-249,295-299` | default, preselección, cifras del catálogo, caché, ruta del toml | reemplazadas por las tablas de arriba (el texto Accepted queda como histórico) |
-| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:42,46` | `CONFIG_RELPATH` con `config/`; `DEFAULT_EMBEDDING_MODEL` literal | ruta nueva; **el default y su fallback desaparecen del contrato**: si el toml está incompleto no se inventa modelo ⇒ `degraded`/`E_NO_EMBEDDER` |
-| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/model_store.py:9-12,98` | docstring y `shortcut:` «caché reanudable» | reescritos a «reintentable a nivel de fichero» (ADR-020 §4.6) |
-| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/__main__.py:45-59,66-77` | taxonomía `_DOWNLOAD_ERROR_NAMES` y clasificación por MRO | test de regresión de `IncompleteSnapshotError` (`errors.py:486`) |
-| `crates/tepochcalli/src/config/presets.toml:9-10` | `size_mb`/`disk_mb` como fuente de la UI | nota humana; el número canónico es `dry_run` |
-| `crates/tepochcalli/src/config/presets.toml:3,14,30` | `name` con «(default)»; `recommended_flag = true`/`false` | campo retirado del esquema y del parser; nombre sin sufijo |
-| `crates/tepochcalli/src/application/embedder_gate.rs:102,116-118,243-244` | comentarios y assert «para reanudar» | reescritos: `.cache/` conserva lo **terminado**, no el byte parcial |
-| `tests/unit/test_config.py` | parser del toml y sus defaults | parser con la ruta nueva y sin default de modelo |
+Contraída el 2026-12-11: el inventario anterior (`config/`, `DEFAULT_EMBEDDING_MODEL`, «caché reanudable», `recommended_flag`, asertos de reanudación en el gate) queda sustituido por las reglas ya vigentes en el cuerpo de esta spec. El detalle por fichero vive en [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §Impacto.
 
 ## Enmienda 2026-12-02 (Accepted)
 
 **Status: Accepted 2026-12-02** — decisiones del dueño cerradas en C4.5 y registradas en
-`docs/BACKLOG.md` §8; **prevalece** sobre la §Enmienda 2026-12-01 en los puntos que aquí se corrigen,
+`CHANGELOG.md`; **prevalece** sobre la §Enmienda 2026-12-01 en los puntos que aquí se corrigen,
 sin borrar su texto.
 
 * **ID canónico en V-10…V-13:** el **ID que teclea el usuario**; los nombres concretos son solo

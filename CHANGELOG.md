@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Publicaciones PyPI confirmadas** (hechos exclusivos del eliminado `docs/BACKLOG.md` §8): `0.1.0b6` (rueda 6.180.208 B, 836 ficheros de payload), `0.1.0b12` (14.027.278 B, `upload_time` 2026-12-10T22:44:45), `0.1.0b13` (14.040.504 B, 2026-12-11T03:00:00), `0.1.0b14` (14.065.386 B, 2026-12-11T09:38:29) y `0.1.0b15` (14.067.949 B, 2026-12-11T21:59:55). Todas con `just pypi-publish-beta` EXIT 0 (`CONFIRMADO: 0.1.0bN con 1 fichero(s)`) y el primer probe `uvx --refresh --from` fallado por propagación del índice, corregido en el reintento (EXIT 0); **sin tag, sin push, sin GitHub Release** en ninguna. Las de b12–b15 vinieron de preparaciones locales sin publicar (`ca35616`, `bbbe1c5`, `fd247f0`, `9fc9e74`) con bump one-version y sección propia en este CHANGELOG.
+- **Ruedas locales y gates de preparación** (§8): b12 14.027.280 B (12 tramos secuenciales en primer plano, todos EXIT 0: `payload-lock-check` 163 paquetes, `md-lint` 0/84, `python-sync`, `quality` 792, `test-mcp-tools` 82, `test-mcp-wire` 33, `test-engine` 80, `test-converter` 12, `test-acceptance` 10, `bench-smoke` Δ1071 ms, `rust-ci`, `rust-wheel-verify`) · b13 14.027.494 B y 14.040.501 B tras el corrector visual (9 tramos: `quality` 794, `rust-ci` 748/4 ignored, `test-mcp-wire` 33, `test-mcp-tools` 82, `test-engine` 80, `test-converter` 12, `test-acceptance` 10, `bench-smoke` Δ896 ms, `md-lint` 0/84) · b14 14.049.432 B y 14.065.386 B tras ROCm (10 tramos: `quality` 800, `rust-ci` 755, `payload-lock-check` 180→210 paquetes/1.055.228 B, `test-mcp-wire` 33, `test-mcp-tools` 82, `test-engine` 80, `test-converter` 12, `test-acceptance` 10, `bench-smoke` Δ970 ms; re-gate 9 tramos `quality` 804, `rust-ci` 759) · b15 14.067.950 B (9 tramos: `quality` 806, `rust-ci` 762, `payload-lock-check` 210, `test-mcp-wire` 33, `test-mcp-tools` 82, `test-engine` 80, `test-converter` 12, `test-acceptance` 10, `bench-smoke` Δ1401 ms). Las cuatro con 952 ficheros de payload = `git ls-files -- obsidian-workspace`, margen bajo el techo de 20 MiB y probe `uvx --from <rueda>` → versión; `test-mcp-*` y `test-engine` exceden el tope blando de 600 s (**TD-38**, informativo).
+- **Suite completa local de 2026-12-10** (§8, árbol `9ea0381`): `python-sync` 22 s · `quality` 790 (672 s) · `test-mcp-tools` 82 (1.725 s) · `test-mcp-wire` 33 (828 s) · `test-engine` 80 (1.882 s; el primer intento falló por ejecutarlo en paralelo y agotar `VERIFY_TIMEOUT_S = 900`, repetido solo en 30:29) · `test-converter` 12 · `test-acceptance` 10 · `bench-smoke` EXIT 0 · `rust-ci` EXIT 0 · `md-lint` 0/83 · `rust-wheel-verify` EXIT 0.
+- **Recuentos de deuda del registro migrado** (§8): TD-91 (poda de logs sin test automatizado) ⇒ 58 pendientes / 34 completadas; TD-92 (`cu130`/`cu126`/ROCm sin corrida real en GPU) ⇒ 59/34 y después 60/34; TD-93 (`HF_HOME` contado como `LocalModel`) ⇒ 60/34. El veredicto F1 sobre la primera indexación en frío **no se duplica**: ya está en la sección beta.15.
+
+### Changed
+
+- **Limpieza documental (2026-12-11, orden del dueño):** cuatro ADR superados movidos a `docs/adr/deprecated/` (003→014, 006→020, 013→014, 026→027/028) con **cuerpos congelados byte a byte** e índice en `deprecated/README.md`; eliminada la afirmación «MCP-first» de `AGENTS.md` (no era regla del vault); consolidación de deuda técnica; receta de publicación alpha **solo como propuesta futura de TD**, no implementada; `SPEC.md` 205→181, `AGENTS.md` 123→124 (la regla de autorización sustituye a la de §8), `docs/BACKLOG.md` 189→112 y supresión de su `## 8. Change log`, migrando la evidencia a este `## [Unreleased]`; `wizard-cli-vistas.md` 591→499 y `wizard-cli-flujo-consola.md` 507→494. Sin código, commit, tag, Release ni PyPI.
+
 ## [0.1.0-beta.15] - 2026-12-11
 
 <!-- markdownlint-disable-next-line MD024 -->
@@ -95,7 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- markdownlint-disable-next-line MD024 -->
 ### Added
 
-- **Torch por device** (S3 `c3d16de`, [ADR-026](docs/adr/adr-026-torch-por-device.md)
+- **Torch por device** (S3 `c3d16de`, [ADR-026](docs/adr/deprecated/adr-026-torch-por-device.md)
   `3d94717`): `torch` sale de las dependencias directas a extras en conflicto `cpu`/`cu130`
   en un único lock universal, con `[tool.uv.sources]` por extra; el wizard sincroniza con
   `--frozen --no-dev --extra` según el `device` persistido (`cuda`/`cuda:N` ⇒ `cu130`) y
@@ -732,7 +743,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (canal de instalación `cargo binstall`, 2026-11-13)
 
 - **El canal recomendado de instalación del wizard pasa a `cargo binstall tepochcalli`**
-  (decisión del dueño, 2026-11-13; [ADR-013](docs/adr/adr-013-distribucion-cargo-binstall.md)),
+  (decisión del dueño, 2026-11-13; [ADR-013](docs/adr/deprecated/adr-013-distribucion-cargo-binstall.md)),
   con `shell`/`powershell` conservados como **fallback sin toolchain**: el usuario objetivo no
   debe ejecutar un `.sh` como primer paso, y el dueño acepta `cargo` como dependencia del host.
   Reemplaza el **canal** de ADR-003 (que no se re-edita); cargo-dist sigue siendo el backend de

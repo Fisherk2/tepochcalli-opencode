@@ -466,7 +466,7 @@ ellas `read`, y **0** reglas en los 5 `.opencode/agents/*.md` que nombren `.tepo
 
 ## Enmienda 2026-12-02 (Accepted)
 
-**Status: Accepted 2026-12-02** — decisión del dueño en C4.5 (`docs/BACKLOG.md` §8). La regla de la
+**Status: Accepted 2026-12-02** — decisión del dueño en C4.5 (`CHANGELOG.md`). La regla de la
 §Enmienda 2026-12-01 **sigue vigente**: `read` con `effect: deny` sobre
 **`.tepochcalli/tepochcalli.toml`** (raíz del runtime), más el `deny` del backup y el `allow` del
 `.example`, con aplicación en **S7**; no se reabre el GAP ni se vuelve a `config/`.

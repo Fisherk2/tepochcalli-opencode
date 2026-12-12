@@ -22,7 +22,7 @@
   `specs/spec-installer-wizard.md`, `specs/spec-mcp-server.md`, `specs/spec-vault-structure.md`,
   `specs/spec-embeddings.md`, `specs/spec-rag-engine.md`, `docs/APPFLOW.md`, `README.md`, QA
 * **Traceability:** [docs/backlog/wizard-etapas-instalacion.md](../backlog/wizard-etapas-instalacion.md) ·
-  [docs/BACKLOG.md](../BACKLOG.md) §8 (filas 2026-12-07) · `docs/backlog/decisiones.md` D-014/D-015/D-016 ·
+  [CHANGELOG.md](../../CHANGELOG.md) (filas 2026-12-07) · `docs/backlog/decisiones.md` D-014/D-015/D-016 ·
   enmiendas 2026-12-07 (Accepted) de las 5 specs citadas
 
 > **Nota de alcance:** este ADR **REEMPLAZA**: (1) el mecanismo de descarga «en proceso» con
@@ -244,7 +244,7 @@ en V-06/V-09/V-13/V-15/V-16/V-18; betas ⇒ DEBUG, estables ⇒ WARN/INFO; overr
   [wizard-etapas-instalacion §7–§8](../backlog/wizard-etapas-instalacion.md)):**
   `specs/spec-installer-wizard.md`, `docs/APPFLOW.md`,
   `docs/backlog/wizard-cli-flujo-consola.md`, tablas de `docs/PRD.md`/`TRD.md`/`WORKFLOW.md` y
-  `README.md` pasan a etapas en la misma ola; los **históricos congelados** (BACKLOG §8, instantánea,
+  `README.md` pasan a etapas en la misma ola; los **históricos congelados** (registro en [CHANGELOG.md](../../CHANGELOG.md), instantánea,
   columnas «Antes», ADRs Accepted) **no se reescriben**. En el código: `domain/phase.rs` (F1–F8 →
   etapas), retirada de `application/embedder_gc.rs` (D-019) y mapeo del estado `.install-state`
   legacy (b10) a las etapas nuevas (TD-85). El assert de grep de verificación de ADR-022

@@ -251,7 +251,7 @@ S7 (cierra TD-75). El dueño cierra las dos restantes:
 
 ## Enmienda 2026-12-02 (Accepted) — cierre C7
 
-**Status: Accepted 2026-12-02** — orden del dueño registrada en `docs/BACKLOG.md` §8 (C7) y en
+**Status: Accepted 2026-12-02** — orden del dueño registrada en [CHANGELOG.md](../../CHANGELOG.md) (C7) y en
 `docs/WORKFLOW.md` §Phase 6.12. El texto Accepted 2026-12-01 queda intacto: esta enmienda solo
 refrenda tres puntos ya decididos y los da por cerrados en S7.
 

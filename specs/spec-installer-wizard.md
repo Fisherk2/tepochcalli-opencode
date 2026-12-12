@@ -207,7 +207,7 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
 * Matrix + idempotencia: VM limpia por plataforma (Ubuntu latest, macOS arm64, Windows) — acceptance "clean VM → installed vault with one command incl. deps" (Phase 3 exit, docs/WORKFLOW.md); **Windows soportado con verificación pendiente** (§Enmienda D-b). `install` dos veces → mismo estado, cero duplicados en `opencode.json`/`00-resources/` (SPEC.md §Testing).
 * Fallo inducido y `--offline` con/sin cachés → rollback, `.bak` intacto y `E_OFFLINE_NO_CACHE`
   (detalle en §Enmienda 2026-11-20).
-* Salida 5 (y `--skip-model`): instalación COMPLETA sin fase 7 + checklist degraded + `search` → `E_NO_EMBEDDER` + `rag_status` → `degraded` con `fix_hint` (ADR-007 §8). Gate test-embed con ID HF no-embedding → rechazo en fase 6, sin half-config, fallback a salida 5.
+* Salida 5 (y `--skip-model`): instalación COMPLETA sin fase 7 + checklist degraded + `search` → `E_NO_EMBEDDER` + `rag_status` → `degraded` con `fix_hint` (ADR-007). Gate test-embed con ID HF no-embedding → rechazo en fase 6, sin half-config, fallback a salida 5.
 * D8.1/D8.2: host fixture de 4 GB → fila `BAAI/bge-m3` con badge `no recomendado` pero SELECCIONABLE; fila MiniLM con badge calculado, sin preselección; todo número muestra etiqueta `medido`/`estimado`/`declarado`.
 * D8.4 swap atómico: durante el re-index una `search` resuelve contra el índice viejo (servable); tras éxito el modelo viejo no está en `models/` (sí con `--keep-previous`); descarga interrumpida a mitad del swap → cambio de estado cero (config/índice/modelo viejos byte-a-byte intactos). *(Histórico 2026-12-09: el swap/auto-GC y `--keep-previous` ya no son contrato; ADR-023.)*
 
@@ -323,7 +323,7 @@ la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
 ### Retiro de nomenclatura
 
 * **F1–F8 y H5–H11 dejan de usarse en docs vivos** — las etapas I/U/C/D/R los reemplazan como contrato.
-  Los textos *Accepted* anteriores y los históricos congelados (BACKLOG §8, columnas «Antes»,
+  Los textos *Accepted* anteriores y los históricos congelados (registro en `CHANGELOG.md`, columnas «Antes»,
   instantáneas) **no se reescriben**. El dominio del código pasa de `Phase*` a `Stage*`: TD nueva en
   `docs/TECH_DEBT.md` (la abre el agente de gobernanza).
 

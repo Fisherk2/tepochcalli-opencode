@@ -188,7 +188,7 @@ El «por defecto» con el que §1 describe el snapshot de `paraphrase-multilingu
 ## Enmienda 2026-12-04 (Accepted)
 
 **Status: Accepted 2026-12-04** — orden del dueño tras probar la rueda `0.1.0b8`, registrada en
-`docs/BACKLOG.md` §8. **Prevalece sobre §2.2, §2.3 y §5** en cuanto al **mecanismo** de rollback:
+[CHANGELOG.md](../../CHANGELOG.md). **Prevalece sobre §2.2, §2.3 y §5** en cuanto al **mecanismo** de rollback:
 esos pasajes describen journal + backup nombrado y se conservan como historial del texto *Accepted
 2026-11-20*. Decisión de fondo: [ADR-022](adr-022-instalacion-staging-atomico.md).
 

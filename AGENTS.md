@@ -11,7 +11,9 @@ citada sobre notas/PDFs con coste mínimo de tokens. Cuatro capas: Vault → RAG
 Rust** (`tepochcalli`, wizard de consola desde 2026-12-01: ADR-019 Accepted 2026-12-01; la TUI full-screen
 `ratatui`/`crossterm` se retira) distribuido por **`uvx` vía PyPI** (maturin `bindings = "bin"`;
 ADR-014; TD-51 cerró el retiro de `dist.toml`), que materializa `obsidian-workspace/`.
-`docs/BACKLOG.md` es la **fuente de verdad**: todo cambio en §8 y, si es decisión, ADR/enmienda.
+`docs/BACKLOG.md` es la **fuente de requisitos**: no se edita sin autorización del dueño; el
+registro de cambios vive en [CHANGELOG.md](CHANGELOG.md) (ídem) y, si es decisión, exige
+ADR/enmienda.
 
 ## Research & reuse (cero asunción)
 
@@ -41,8 +43,6 @@ ADR-014; TD-51 cerró el retiro de `dist.toml`), que materializa `obsidian-works
   `pyproject.toml` + `tepochcalli.toml` en la raíz — adiós `config/`, ADR-021 Accepted 2026-12-01); layout en
   `specs/spec-vault-structure.md`. Sin demonios ni puertos: solo stdio
   local y archivos embebidos (ADR-002).
-* **MCP-first:** toda respuesta sobre `00-resources/` pasa por `search` de `tepochcalli-rag` antes
-  que leer archivos crudos (regla del `AGENTS.md` del vault).
 * `obsidian-workspace/.opencode/` se DOCUMENTA, no se modifica sin blueprint Approved (Phase 4) y
   tarea autorizada (Phase 5).
 * Convención D9.1: `00-resources/` = entrada del usuario (única indexable, anidamiento libre);
@@ -97,7 +97,8 @@ Convención completa en [docs/CODE_STYLE.md](docs/CODE_STYLE.md); resumen normat
 ## Pre-commit checklist
 
 * [ ] Sin cambios a `README.md`, `LICENSE`, `CODE_OF_CONDUCT.md`, `opencode.json` (raíz) ni
-  `obsidian-workspace/` sin autorización; `docs/BACKLOG.md` §8 + ADR si es decisión.
+  `obsidian-workspace/` sin autorización; `docs/BACKLOG.md`/`CHANGELOG.md` solo con autorización
+  del dueño + ADR si es decisión.
 * [ ] Si toqué plantillas de credenciales: puerta de `## Security` (aviso previo + visto bueno y
   aviso posterior de rellenar el gitignored).
 * [ ] Docs en español con términos exactos de D1-D8 (`tepochcalli-rag`, `.tepochcalli/`,

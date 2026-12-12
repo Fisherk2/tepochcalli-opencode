@@ -10,7 +10,7 @@
 * **Consulted:** `obsidian-workspace/.tepochcalli/.venv/…/huggingface_hub` **1.33.0** leído en la
   fuente instalada (2026-12-01): `file_download.py:2003,2042-2045,317-321,343,377-378,441-445,488-493,182-205` ·
   `_snapshot_download.py:262-279` · `errors.py:486` · `constants.py:169,341` ·
-  [ADR-006](adr-006-minilm-multilingue-default.md) §4 · [ADR-007](adr-007-seleccion-embedder-instalacion.md)
+  [ADR-006](deprecated/adr-006-minilm-multilingue-default.md) §4 · [ADR-007](adr-007-seleccion-embedder-instalacion.md)
   D7.1 · [ADR-016](adr-016-resiliencia-offline-y-rollback.md) §2.2/§2.3 ·
   [ADR-011](adr-011-politica-dependencias-dos-librerias.md) §4.5 (un solo embedder)
 * **Informed:** autor del wizard (Rust), mantenedor del flow (`tepochcalli_flow.model_store`), QA,
@@ -21,7 +21,7 @@
   [ADR-021](adr-021-config-tepochcalli-toml.md) (hermana: dónde vive `revision`/`api_key`)
 
 > **Nota de alcance:** este ADR **REEMPLAZA el modelo default preseleccionado** de
-> [ADR-006](adr-006-minilm-multilingue-default.md) §4 (la elección de `paraphrase-multilingual-MiniLM-L12-v2`
+> [ADR-006](deprecated/adr-006-minilm-multilingue-default.md) §4 (la elección de `paraphrase-multilingual-MiniLM-L12-v2`
 > como default del sistema) y la **D7.1** de
 > [ADR-007](adr-007-seleccion-embedder-instalacion.md) §4.1 («menú «Embedding provider» con default
 > preseleccionado»; recordatorio: ADR-007 ya reemplazó en su día solo ADR-006 §4.1). ADR-006 y ADR-007
@@ -281,7 +281,7 @@ de ese hecho, no añadir el nombre al frozenset.
 
 ## 7. Related Decisions
 
-* [ADR-006](adr-006-minilm-multilingue-default.md) — **reemplazado en su default** (§4/§4.1); sigue
+* [ADR-006](deprecated/adr-006-minilm-multilingue-default.md) — **reemplazado en su default** (§4/§4.1); sigue
   siendo la fuente de la elección técnica de MiniLM como fila y del coste del cambio de dims.
 * [ADR-007](adr-007-seleccion-embedder-instalacion.md) — **reemplazada la preselección de D7.1 y el
   punto de D7.2 que exigía «exactamente un preset `recommended_flag`»**; el
@@ -407,8 +407,9 @@ y reintenta con `Range:` solo dentro de una corrida (§4.6 intacto).
 
 ## Enmienda 2026-12-03 — el menú no ofrece modelos: V-10 elige modo de ejecución
 
-**Status: Accepted** (orden del dueño 2026-12-03, sobre la instantánea
-[`docs/backlog/wizard-cli-instantanea-dueno-2026-12-01.md`](../backlog/wizard-cli-instantanea-dueno-2026-12-01.md) §V-10/§V-11/§V-12).
+**Status: Accepted** (orden del dueño 2026-12-03, sobre la instantánea 2026-12-01 —eliminada por
+D-020/Q7—; norma visual vigente:
+[`docs/backlog/wizard-cli-vistas.md`](../backlog/wizard-cli-vistas.md) V-10/V-11/V-12).
 El texto Accepted del 2026-12-01 y las enmiendas del 2026-12-02 quedan **intactos**; esta enmienda
 precisa cómo se leen §4.1 y §4.2.
 
