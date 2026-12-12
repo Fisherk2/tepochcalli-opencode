@@ -1,6 +1,7 @@
-//! On-demand availability check for the default embedder download (gap 5 of
-//! the Phase 6.5 audit): the HuggingFace URLs the product really uses must
-//! not be a broken link.
+//! On-demand availability check for the documented suggested model (gap 5 of
+//! the Phase 6.5 audit): the HuggingFace URLs the docs suggest must not be a
+//! broken link. El catálogo de modelos se retiró (ADR-020, enmienda
+//! 2026-12-03): este modelo es el ejemplo documentado, no una fila del menú.
 //!
 //! Real network traffic, so every test is `#[ignore]`d: the default suite
 //! (`just rust-test`, `just ci`) must never depend on the network — same
@@ -11,9 +12,9 @@
 //! * API: `HF_API_BASE` in `src/application/embedder_estimate.rs:11`
 //!   (`pub(super)`, unreachable from a test target) — the endpoint the wizard
 //!   calls for the pre-download estimate of a free model id.
-//! * resolve: the gate downloads the PINNED revision of the default preset
-//!   (`src/config/presets.toml` → `revision`, same SHA as
-//!   `tepochcalli_flow.config.MODEL_REVISION`) through `sentence-transformers`,
+//! * resolve: the gate downloads the pinned 40-hex revision the user's
+//!   `tepochcalli.toml` supplies (verified against the HF API)
+//!   through `sentence-transformers`,
 //!   which prefixes bare ids with the `sentence-transformers` org
 //!   (`default_huggingface_organization`, sentence_transformers/base/model.py)
 //!   — the bare id answers 401 on the HF API, the org-qualified one is the
@@ -26,7 +27,7 @@ use std::time::Duration;
 const HF_API_BASE: &str = "https://huggingface.co/api/models/";
 /// Default model, org-qualified the way the download path resolves it.
 const DEFAULT_MODEL: &str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2";
-/// Pinned revision of the default preset (`src/config/presets.toml`).
+/// Pinned revision de la metadata de HF cuando se escribió esta comprobación.
 const DEFAULT_REVISION: &str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
 /// Per-request budget: short on purpose — a dead link or an absent network
 /// must fail fast with a clear message, never hang the run.
@@ -54,7 +55,7 @@ fn unreachable(url: &str, error: ureq::Error) -> ! {
 
 #[test]
 #[ignore = "network: run with `just rust-model-check`"]
-fn hf_api_serves_metadata_for_the_default_model() {
+fn hf_api_serves_metadata_for_the_suggested_model() {
     let url = format!("{HF_API_BASE}{DEFAULT_MODEL}");
     let mut response = agent()
         .get(&url)
@@ -81,7 +82,7 @@ fn hf_api_serves_metadata_for_the_default_model() {
 
 #[test]
 #[ignore = "network: run with `just rust-model-check`"]
-fn default_model_snapshot_resolves_on_huggingface() {
+fn suggested_model_snapshot_resolves_on_huggingface() {
     let url =
         format!("https://huggingface.co/{DEFAULT_MODEL}/resolve/{DEFAULT_REVISION}/config.json");
     // HEAD: headers only — never the ~470 MB of weights.
@@ -93,6 +94,6 @@ fn default_model_snapshot_resolves_on_huggingface() {
     assert!(
         (200..300).contains(&status) || (300..400).contains(&status),
         "pinned snapshot {url} answered {status}, expected 200 (3xx = redirect HF follows to its CDN) — \
-         the default model download would fail"
+         the suggested model download would fail"
     );
 }

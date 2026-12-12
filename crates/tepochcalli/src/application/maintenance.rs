@@ -2,27 +2,31 @@
 //!
 //! Single-responsibility orchestrators over ports only — never `adapters/`.
 //! `reindex` rebuilds the live index through the venv `refresh` CLI (the same
-//! T12 contract F7 uses) and rewrites `{model, dims}` atomically; it never
+//! T12 contract I5 uses) and rewrites `{model, dims}` atomically; it never
 //! clears the index first — the replacement pass completes before the sidecar
 //! goes live, so the old index stays servable until the new one is proven. A
 //! config/index model drift surfaces as an `E_MODEL_MISMATCH` panel, never a
-//! silent rebuild. `uninstall` removes `.opencode/`, `.tepochcalli/` and
-//! `opencode.json` (H8), backing them up first, and is idempotent.
+//! silent rebuild. `remove` (legacy aliases `uninstall`/`desinstall`) removes
+//! `.opencode/`, `MODEL_DIR` and `.tepochcalli/` in R order (S6), backing up
+//! nothing, and is idempotent.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::domain::{CancelToken, WizardError};
-use crate::ports::{advance_active_stage, CommandRunner, ProgressSpec, Ui};
+use crate::domain::{CancelToken, Provider, WizardError};
+use crate::ports::{CommandRunner, Ui};
 
 use super::embedder_gate::run_gate;
 use super::embedder_menu::config_path;
-use super::flow_contract::{parse_refresh, spawn_refresh, Refreshed};
+use super::flow_contract::{parse_refresh, spawn_refresh_with_cancel, Refreshed};
 use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 use super::phase7::{index_meta_path, write_index_meta};
 use super::phase8::OPENCODE_JSON;
-#[cfg(unix)]
-use super::removal::remove_scope;
-use super::text::{config_value, json_string, json_u32, or_fallback, provider_is_none};
+use super::remove_stages::run_remove_stages;
+use super::text::{
+    config_value, json_string, json_u32, or_fallback, provider_is_none, provider_of,
+};
+
+pub use super::remove_stages::UninstallReport;
 
 /// What the confirmed rebuild established: the counts plus the embedder the
 /// fresh sidecar now describes.
@@ -30,7 +34,7 @@ use super::text::{config_value, json_string, json_u32, or_fallback, provider_is_
 pub struct ReindexReport {
     /// HF id or external model name the rebuilt index belongs to.
     pub model: String,
-    /// Its vector width (`None` for the external-API path, F7 parity).
+    /// Its vector width (`None` for the external-API path, I5 parity).
     pub dims: Option<u32>,
     /// Entries visited by the replacement pass.
     pub scanned: u64,
@@ -47,42 +51,6 @@ pub struct ReindexReport {
 /// `.tepochcalli/` (runtime) is one of the three H8 scopes; the two others
 /// are the harness root and its registration file.
 pub const UNINSTALL_SCOPES: [&str; 3] = [".opencode", RUNTIME_DIR, OPENCODE_JSON];
-/// What the backup keeps (owner's decision 2026-11-19): only the
-/// irreplaceable. `venv/`, `db/`, `models/` and `bin/` are regenerable
-/// (re-sync / re-index / re-download) and copying them can burn GB and abort
-/// the desinstall on a full disk.
-pub const UNINSTALL_BACKUP_SCOPES: [&str; 4] = [
-    ".opencode",
-    "opencode.json",
-    ".tepochcalli/config",
-    ".tepochcalli/pyproject.toml",
-];
-/// Backup folder prefix (sibling of the scopes, inside the vault).
-const BACKUP_PREFIX: &str = ".tepochcalli-backup-";
-
-/// Evidencia determinista del borrado de un scope (T19): entradas reales
-/// desvinculadas y workers simultáneos, sin aseveraciones de tiempo.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Removal {
-    /// Entradas borradas, incluidos directorios y la raíz del scope.
-    pub entries_removed: u64,
-    /// Workers lanzados en la fase con más trabajo (`min(8, entradas)`).
-    pub workers_used: usize,
-}
-
-/// What the removal established: whether there was a runtime to remove.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UninstallReport {
-    /// `true` when at least one of the three scopes existed and is now gone;
-    /// `false` is the idempotent no-op (nothing that was there could be lost).
-    pub removed: bool,
-    /// Backup folder holding the removed scopes (`None` on a no-op).
-    pub backup_dir: Option<PathBuf>,
-    /// Entradas borradas por el helper (Unix; `0` en no-op y en Windows).
-    pub entries_removed: u64,
-    /// Workers simultáneos usados por el helper (`0` cuando no hubo trabajo).
-    pub workers_used: usize,
-}
 
 /// Confirmed rebuild: mismatch check → gate (only when the dims are unknown)
 /// → live `refresh` → atomic sidecar rewrite. Any failure leaves the old
@@ -93,25 +61,38 @@ pub fn run_reindex(
     ui: &dyn Ui,
     vault: &Path,
 ) -> Result<ReindexReport, WizardError> {
+    run_reindex_with_cancel(proc, ui, vault, &CancelToken::new())
+}
+
+/// Igual que [`run_reindex`], con el token del composition root: el gate y el
+/// `refresh` corren cancelables, así un SIGINT mata al hijo y sale 41 sin
+/// reescribir el sidecar.
+pub fn run_reindex_with_cancel(
+    proc: &dyn CommandRunner,
+    ui: &dyn Ui,
+    vault: &Path,
+    cancel: &CancelToken,
+) -> Result<ReindexReport, WizardError> {
     let raw_config = std::fs::read_to_string(config_path(vault)).unwrap_or_default();
-    let (provider, model) = match (
+    let configured = provider_of(&raw_config);
+    let model = match (
         config_value(&raw_config, "provider"),
         config_value(&raw_config, "model"),
     ) {
-        (Some(provider), Some(model)) if provider != "none" => (provider, model),
+        (Some(_), Some(model)) if configured != Some(Provider::None) => model,
         _ => {
             if provider_is_none(&raw_config) {
                 ui.panel(
-                    "Sin embedder",
-                    "Este vault no tiene embedder configurado (instalación degraded: provider = \"none\"). \
-                     Ejecuta `tepochcalli config embedder` para elegir uno antes de reindexar; \
-                     sin modelo no hay nada que reconstruir.",
+                    "No embedder",
+                    "This vault has no embedder configured (degraded install: provider = \"none\"). \
+                     Run `tepochcalli config embedder` to pick one before reindexing; \
+                     without a model there is nothing to rebuild.",
                 );
             } else {
                 ui.panel(
-                    "Sin instalación",
-                    "Este vault no tiene `.tepochcalli/config/tepochcalli.toml` (nunca se instaló). \
-                     Ejecuta `tepochcalli install` primero; reindexar la nada no reconstruye nada.",
+                    "No installation",
+                    "This vault has no `.tepochcalli/tepochcalli.toml` (it was never installed). \
+                     Run `tepochcalli install` first; reindexing nothing rebuilds nothing.",
                 );
             }
             return Err(WizardError::PhaseFailed);
@@ -126,42 +107,64 @@ pub fn run_reindex(
         ui.panel(
             "E_MODEL_MISMATCH",
             &format!(
-                "La config pide `{model}` pero el índice se construyó con `{}` \
-                 (dims {}). LanceDB no mezcla dimensiones: el re-index completo lo \
-                 reconstruye con el modelo actual.",
-                meta_model.as_deref().unwrap_or("(desconocido)"),
+                "The config asks for `{model}` but the index was built with `{}` \
+                 (dims {}). LanceDB never mixes dimensions: the full re-index \
+                 rebuilds it with the current model.",
+                meta_model.as_deref().unwrap_or("(unknown)"),
                 or_fallback(json_u32(&raw_meta, "dims")),
             ),
         );
     }
-    // shortcut: a vault without the venv interpreter means F5 never ran;
-    // same class as F5's missing-`uv` check (typed, never a spawn attempt).
+    // shortcut: a vault without the venv interpreter means I4 never ran;
+    // same class as I4's missing-`uv` check (typed, never a spawn attempt).
     let python = venv_python(&vault.join(RUNTIME_DIR).join(VENV_DIR_NAME));
     if !python.is_file() {
         return Err(WizardError::Internal);
     }
     // Dims conocidas del sidecar cuando el modelo no cambió: el gate se
     // omite (no re-descarga lo ya medido). En otro caso el gate las mide.
+    let gate_device = config_value(&raw_config, "device");
     let dims = match (
         meta_model.as_deref() == Some(model.as_str()),
         json_u32(&raw_meta, "dims"),
     ) {
         (true, Some(dims)) => Some(dims),
-        _ if provider == "local" => Some(run_gate(proc, vault, &model, None, None, None)?.dims),
+        _ if configured == Some(Provider::Local) => Some(
+            run_gate(
+                proc,
+                vault,
+                &model,
+                None,
+                gate_device.as_deref(),
+                None,
+                Some(cancel),
+            )?
+            .dims,
+        ),
         _ => None,
     };
-    let refreshed = run_refresh(proc, vault)?;
-    write_index_meta(vault, Some(&model), dims)?;
+    let refreshed = run_refresh(proc, vault, cancel)?;
+    // Una señal justo tras el refresh no se disfraza de éxito: el sidecar
+    // viejo sigue sirviendo (mismo modelo) y el proceso sale 41.
+    if cancel.is_cancelled() {
+        return Err(WizardError::UserAborted);
+    }
+    write_index_meta(
+        vault,
+        Some(&model),
+        dims,
+        config_value(&raw_config, "revision").as_deref(),
+    )?;
     ui.panel(
-        "Reindex completo",
+        "Reindex complete",
         &format!(
-            "modelo {model} · dims {} · scanned {} · indexed {} ({} ms){}",
+            "model {model} · dims {} · scanned {} · indexed {} ({} ms){}",
             or_fallback(dims),
             refreshed.scanned,
             refreshed.indexed,
             refreshed.elapsed_ms,
             if mismatch {
-                " · E_MODEL_MISMATCH resuelto: el índice ya coincide con la config"
+                " · E_MODEL_MISMATCH resolved: the index now matches the config"
             } else {
                 ""
             },
@@ -178,262 +181,58 @@ pub fn run_reindex(
     })
 }
 
-/// H8 scope: remove `.opencode/`, `.tepochcalli/` and `opencode.json` — and
-/// NOTHING else (`AGENTS.md`, the notes, the trays, `10-templates/` and
-/// `.obsidian/` survive by construction: they are never enumerated). Before
-/// removing, the IRREPLACEABLE subset ([`UNINSTALL_BACKUP_SCOPES`]) is copied
-/// to `<vault>/.tepochcalli-backup-<ts>/` preserving its relative path.
-/// Absent scopes ⇒ no-op `Ok` (idempotencia). R-offline-2: the work runs under
-/// the cancel screen; cancelling before the backup touches nothing, cancelling
-/// mid-delete leaves a PARTIAL workspace recoverable from the named backup.
+/// H8 scope: remove `.opencode/`, `opencode.json`, `MODEL_DIR` and the rest
+/// of `.tepochcalli/` in R order (R1 lista, R2 harness, R3 modelos, R4
+/// runtime) — and NOTHING else (`AGENTS.md`, the notes, the trays, `10-templates/` and
+/// `.obsidian/` survive by construction: they are never enumerated). Each
+/// managed entry is renamed into `<vault>/.tepochcalli-staging/` (O(1), no
+/// copy) and the staging is deleted. Absent scopes ⇒ no-op `Ok`
+/// (idempotencia). There is no backup: V-18 never promises a restore.
 pub fn run_uninstall(ui: &dyn Ui, vault: &Path) -> Result<UninstallReport, WizardError> {
-    let present: Vec<(&str, PathBuf)> = UNINSTALL_SCOPES
-        .iter()
-        .map(|scope| (*scope, vault.join(scope)))
-        .filter(|(_, path)| path.exists())
-        .collect();
-    if present.is_empty() {
-        return Ok(UninstallReport {
-            removed: false,
-            backup_dir: None,
-            entries_removed: 0,
-            workers_used: 0,
-        });
-    }
-    ui.panel(
-        "Desinstall (H8)",
-        &format!(
-            "Se eliminarán .opencode/, .tepochcalli/ y opencode.json de {}. AGENTS.md y tus \
-             notas (00-resources/, 01-…05-, 10-templates/, .obsidian/) NO se tocan. Antes de \
-             borrar se copia a una carpeta de backup junto al vault SOLO lo irreemplazable \
-             (.opencode/, opencode.json, .tepochcalli/config/ y .tepochcalli/pyproject.toml); \
-             venv/, db/, models/ y bin/ no se copian (son regenerables).",
-            vault.display()
-        ),
-    );
-    let cancel = CancelToken::new();
-    // Backup + solo los scopes presentes: no se anuncia lo que no existe.
-    let spec = ProgressSpec {
-        title: "Desinstalando (H8)".to_string(),
-        steps: present.len() + 1,
-        eta: None,
-    };
-    let mut outcome: Option<Result<UninstallReport, WizardError>> = None;
-    ui.run_stages(&spec, &cancel, &mut |_| {
-        uninstall_stages(ui, vault, present.clone(), cancel.clone(), &mut outcome);
-    });
-    match outcome {
-        Some(result) => result,
-        None => Err(WizardError::Internal),
-    }
+    run_uninstall_with_cancel(ui, vault, &CancelToken::new())
 }
 
-/// Pantalla de cancelación de H8 con la barra exterior ya activa (contrato
-/// `run_cancellable` intacto): los hitos los marca `uninstall_inner`.
-fn uninstall_stages(
+/// Igual que [`run_uninstall`], con el token del composition root (SIGINT):
+/// cancelar antes de renombrar no toca nada; a mitad del borrado el staging
+/// queda para la corrida siguiente (ADR-022 §2), que lo termina con
+/// «Finish removal» (R3–R4).
+pub fn run_uninstall_with_cancel(
     ui: &dyn Ui,
     vault: &Path,
-    present: Vec<(&str, PathBuf)>,
-    cancel: CancelToken,
-    slot: &mut Option<Result<UninstallReport, WizardError>>,
-) {
-    let mut outcome: Option<Result<UninstallReport, WizardError>> = None;
-    ui.run_cancellable("Desinstalando (H8)", &cancel, &mut || {
-        outcome = Some(uninstall_inner(ui, vault, &present, &cancel));
-    });
-    *slot = outcome;
-}
-
-/// H8 under the cancel token: [cancelar antes del backup] no toca nada; a
-/// mitad del backup se descarta el backup parcial (best effort) y el vault
-/// sigue intacto; a mitad del borrado el workspace queda parcial, recuperable
-/// desde `backup_dir` — que el panel «Desinstall interrumpido» nombra.
-fn uninstall_inner(
-    ui: &dyn Ui,
-    vault: &Path,
-    present: &[(&str, PathBuf)],
     cancel: &CancelToken,
 ) -> Result<UninstallReport, WizardError> {
-    if cancel.is_cancelled() {
-        return Err(WizardError::UserAborted);
-    }
-    // Backup FIRST: a failed copy aborts with the vault still complete.
-    let backup_dir = create_backup_dir(vault)?;
-    if let Err(err) = copy_into_backup(vault, &backup_dir, cancel) {
-        let _ = std::fs::remove_dir_all(&backup_dir);
-        return Err(err);
-    }
-    advance_active_stage(); // hito 1: backup listo
-    let mut entries_removed = 0;
-    let mut workers_used = 0;
-    for (scope, path) in present {
-        if cancel.is_cancelled() {
-            ui.panel(
-                "Desinstall interrumpido",
-                &format!(
-                    "Se eliminó parte del payload. El backup con lo irreemplazable está en {} \
-                     (contiene .tepochcalli/config/, posible API key): no lo commitees.",
-                    backup_dir.display()
-                ),
-            );
-            return Err(WizardError::UserAborted);
-        }
-        // Scope → kind is fixed: the two roots are dirs, `opencode.json` is a
-        // file. A corrupted tree (a file named `.tepochcalli`) fails typed
-        // instead of silently deleting the wrong thing.
-        let outcome: Result<Removal, WizardError> = if *scope == OPENCODE_JSON {
-            match std::fs::remove_file(path) {
-                Ok(()) => Ok(Removal::default()),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Removal::default()),
-                Err(err) => Err(map_fs(err)),
-            }
-        } else {
-            #[cfg(unix)]
-            let removal = remove_scope(vault, path, cancel);
-            #[cfg(windows)]
-            let removal = std::fs::remove_dir_all(path)
-                .map_err(map_fs)
-                .map(|()| Removal::default());
-            removal
-        };
-        match outcome {
-            Ok(removal) => {
-                entries_removed += removal.entries_removed;
-                workers_used = workers_used.max(removal.workers_used);
-                advance_active_stage(); // un hito por scope presente
-            }
-            Err(err) => {
-                ui.panel(
-                    "Desinstall interrumpido",
-                    &format!(
-                        "Se eliminó parte del payload. El backup con lo irreemplazable está en {} \
-                         (contiene .tepochcalli/config/, posible API key): no lo commitees.",
-                        backup_dir.display()
-                    ),
-                );
-                return Err(match err {
-                    WizardError::DiskFull | WizardError::UserAborted => err,
-                    _ => WizardError::PermissionDenied,
-                });
-            }
-        }
-    }
-    ui.panel(
-        "Desinstall completo",
-        &format!(
-            "backup en {} — contiene .tepochcalli/config/ (posible API key): no lo commitees",
-            backup_dir.display()
-        ),
-    );
-    Ok(UninstallReport {
-        removed: true,
-        backup_dir: Some(backup_dir),
-        entries_removed,
-        workers_used,
-    })
+    run_remove_stages(ui, vault, cancel)
 }
 
 /// ENOSPC es `DiskFull` (30), no `PermissionDenied` (31): la convención T7
 /// mapeaba todo io error a permiso y mentía sobre un disco lleno. El helper de
-/// borrado de T19 reutiliza este mismo mapeo.
+/// borrado de T19 reutiliza este mismo mapeo. Un `EXDEV` (p. ej. `MODEL_DIR`
+/// en otro device) tampoco es permiso: viaja como `PhaseFailed` con el detalle
+/// «otro sistema de ficheros».
 pub(crate) fn map_fs(err: std::io::Error) -> WizardError {
-    if err.kind() == std::io::ErrorKind::StorageFull {
-        WizardError::DiskFull
-    } else {
-        WizardError::PermissionDenied
-    }
-}
-
-/// `<vault>/.tepochcalli-backup-<unix-ts>` (a `-N` suffix if that second is
-/// already taken by a previous run), created 0700 and self-ignored by its own
-/// `.gitignore` (`*`) — it holds `config/`, which may carry an API key.
-fn create_backup_dir(vault: &Path) -> Result<PathBuf, WizardError> {
-    let stamp = super::failure::now_secs();
-    for seq in 0..100u32 {
-        let name = if seq == 0 {
-            format!("{BACKUP_PREFIX}{stamp}")
-        } else {
-            format!("{BACKUP_PREFIX}{stamp}-{seq}")
-        };
-        let dir = vault.join(name);
-        match create_private_dir(&dir) {
-            Ok(()) => {
-                // `*` blocks the whole folder whatever the vault's .gitignore
-                // says; the payload's .gitignore is frozen, this one is ours.
-                let marker = dir.join(".gitignore");
-                std::fs::write(&marker, "*\n").map_err(map_fs)?;
-                super::installer::set_user_private(&marker)?;
-                return Ok(dir);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(map_fs(err)),
+    match err.kind() {
+        std::io::ErrorKind::StorageFull => WizardError::DiskFull,
+        std::io::ErrorKind::CrossesDevices => {
+            crate::domain::error::stash_phase_detail(
+                "EXDEV".to_string(),
+                "rename cannot cross filesystems: the destination is on another filesystem",
+            );
+            WizardError::PhaseFailed
         }
+        _ => WizardError::PermissionDenied,
     }
-    Err(WizardError::PermissionDenied)
-}
-
-/// `create_dir` with 0700 on Unix (0600 for files lives in
-/// [`super::installer::set_user_private`]).
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        std::fs::DirBuilder::new().mode(0o700).create(dir)
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::create_dir(dir)
-    }
-}
-
-/// Copy the irreplaceable scopes under `backup` preserving vault-relative
-/// paths; a scope that does not exist is simply absent. A cancelled `cancel`
-/// stops at the next entry (`UserAborted`): the caller discards the partial
-/// backup and the vault is still whole.
-fn copy_into_backup(vault: &Path, backup: &Path, cancel: &CancelToken) -> Result<(), WizardError> {
-    for scope in UNINSTALL_BACKUP_SCOPES {
-        let source = vault.join(scope);
-        if !source.exists() {
-            continue;
-        }
-        copy_tree(&source, &backup.join(scope), cancel)?;
-    }
-    Ok(())
-}
-
-/// Recursive copy that never follows symlinks (a symlinked model dir must
-/// not drag the backup outside the vault). Checks `cancel` per entry.
-fn copy_tree(source: &Path, target: &Path, cancel: &CancelToken) -> Result<(), WizardError> {
-    if cancel.is_cancelled() {
-        return Err(WizardError::UserAborted);
-    }
-    let kind = std::fs::symlink_metadata(source)
-        .map_err(map_fs)?
-        .file_type();
-    if kind.is_symlink() {
-        return Ok(());
-    }
-    if kind.is_dir() {
-        std::fs::create_dir_all(target).map_err(map_fs)?;
-        let entries = std::fs::read_dir(source).map_err(map_fs)?;
-        for entry in entries {
-            let entry = entry.map_err(map_fs)?;
-            copy_tree(&entry.path(), &target.join(entry.file_name()), cancel)?;
-        }
-        return Ok(());
-    }
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(map_fs)?;
-    }
-    std::fs::copy(source, target).map_err(map_fs)?;
-    Ok(())
 }
 
 /// Replacement `refresh` (T12 contract, parser compartido). `ok:false` maps
-/// to `ModelInvalid`, matching the F7 portero parity; anything else
-/// unparseable is `PhaseFailed`.
-fn run_refresh(proc: &dyn CommandRunner, vault: &Path) -> Result<Refreshed, WizardError> {
-    let out = spawn_refresh(proc, vault)?;
+/// to `ModelInvalid`, matching the I5 portero parity; anything else
+/// unparseable is `PhaseFailed`. La variante cancelable mata al hijo si el
+/// token dispara.
+fn run_refresh(
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    cancel: &CancelToken,
+) -> Result<Refreshed, WizardError> {
+    let out = spawn_refresh_with_cancel(proc, vault, cancel)?;
     parse_refresh(&out.stdout)
 }
 
@@ -451,6 +250,16 @@ mod tests {
             map_fs(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
             WizardError::PermissionDenied
         );
+    }
+
+    #[test]
+    fn fs_cross_device_is_not_reported_as_permission() {
+        assert_eq!(
+            map_fs(std::io::Error::from(std::io::ErrorKind::CrossesDevices)),
+            WizardError::PhaseFailed
+        );
+        let detail = crate::domain::error::take_phase_detail().expect("EXDEV deja detalle");
+        assert!(detail.tail.contains("filesystem"), "{detail:?}");
     }
 
     #[test]
@@ -482,7 +291,12 @@ mod tests {
             parse_refresh("{\"ok\":false,\"code\":\"E_MODEL_INVALID\"}"),
             Err(WizardError::ModelInvalid)
         );
+        let _ = crate::domain::error::take_phase_detail();
         assert_eq!(parse_refresh("garabato"), Err(WizardError::PhaseFailed));
+        // El stdout ilegible no muere mudo: su snippet llega al panel.
+        let detail = crate::domain::error::take_phase_detail()
+            .expect("el snippet del stdout se guarda para el panel");
+        assert!(detail.tail.contains("garabato"), "{detail:?}");
         assert_eq!(
             parse_refresh("{\"ok\":true,\"scanned\":1}"),
             Err(WizardError::PhaseFailed),

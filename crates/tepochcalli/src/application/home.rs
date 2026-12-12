@@ -10,7 +10,9 @@ use std::path::Path;
 use crate::domain::{installed_state, menu_spec, MenuAction, MenuSpec, WizardError};
 use crate::ports::{MenuView, Ui};
 
-use super::installed::{embedder_presence, installed_version, wizard_version, EmbedderPresence};
+use super::installed::{
+    embedder_header, embedder_presence, installed_version, wizard_version, EmbedderPresence,
+};
 
 /// Everything the H5 header needs: the pure menu plus the two versions (real,
 /// never `—` guesses) and how the embedder is installed.
@@ -24,6 +26,10 @@ pub struct HomeView {
     pub installed: Option<String>,
     /// External API, local model in `.tepochcalli/models/`, or neither.
     pub embedder: EmbedderPresence,
+    /// Header detail from the config: `<model-id> (<device>)` or `not configured`.
+    pub embedder_detail: String,
+    /// Vault target the menu acts on, resolved before any write.
+    pub vault: String,
 }
 
 impl HomeView {
@@ -35,7 +41,8 @@ impl HomeView {
             spec: &self.spec,
             wizard: &self.wizard,
             installed: self.installed.as_deref(),
-            embedder: embedder_label(self.embedder),
+            embedder: &self.embedder_detail,
+            vault: &self.vault,
         }
     }
 }
@@ -44,9 +51,9 @@ impl HomeView {
 #[must_use]
 pub fn embedder_label(presence: EmbedderPresence) -> &'static str {
     match presence {
-        EmbedderPresence::ExternalApi => "externo (API key)",
+        EmbedderPresence::ExternalApi => "external (API key)",
         EmbedderPresence::LocalModel => "local (.tepochcalli/models/)",
-        EmbedderPresence::None => "sin configurar",
+        EmbedderPresence::None => "not configured",
     }
 }
 
@@ -62,6 +69,8 @@ pub fn home_view(vault: &Path) -> HomeView {
         wizard,
         installed,
         embedder,
+        embedder_detail: embedder_header(vault),
+        vault: vault.to_string_lossy().into_owned(),
     }
 }
 

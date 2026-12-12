@@ -1,11 +1,14 @@
 //! H5 menu as a pure state machine: which button is enabled and why.
 //!
-//! The matrix is pinned by specs/spec-installer-wizard.md §TUI full-screen.
+//! The matrix is pinned by `specs/spec-installer-wizard.md` §Enmienda
+//! 2026-12-01 — wizard CLI de consola.
 //! No I/O here: T8 renders this contract, T9 wires each action to its
 //! use-case. `Exit` is enabled in every state — H10 is "leave touching
 //! nothing", never a blocked action.
 
-use super::version;
+use crate::{UNINSTALL_SCOPES, UPDATE_SCOPES};
+
+use super::{version, WizardError};
 
 /// One of the five H5 buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,22 +21,13 @@ pub enum MenuAction {
 }
 
 impl MenuAction {
-    /// The five H5 buttons in menu order (single source for every renderer).
-    pub const ALL: [MenuAction; 5] = [
-        MenuAction::Install,
-        MenuAction::Update,
-        MenuAction::ChangeEmbedder,
-        MenuAction::Desinstall,
-        MenuAction::Exit,
-    ];
-
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             MenuAction::Install => "Install",
             MenuAction::Update => "Update",
             MenuAction::ChangeEmbedder => "Change Embedder",
-            MenuAction::Desinstall => "Desinstall",
+            MenuAction::Desinstall => "Remove",
             MenuAction::Exit => "Exit",
         }
     }
@@ -46,6 +40,37 @@ impl MenuAction {
             MenuAction::ChangeEmbedder => "🟣",
             MenuAction::Desinstall => "🔴",
             MenuAction::Exit => "🟠",
+        }
+    }
+
+    /// V-05: action name in the "Do you want to …?" question (English UI).
+    #[must_use]
+    pub fn verb_phrase(self) -> &'static str {
+        match self {
+            MenuAction::Install => "install Tepochcalli",
+            MenuAction::Update => "update Tepochcalli",
+            MenuAction::ChangeEmbedder => "change the embedder",
+            MenuAction::Desinstall => "uninstall Tepochcalli",
+            MenuAction::Exit => "exit",
+        }
+    }
+
+    /// V-05: summary and paths the action will touch (English UI).
+    #[must_use]
+    pub fn summary_scopes(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            MenuAction::Install => ("Install the payload and runtime", &UPDATE_SCOPES),
+            MenuAction::Update => ("Replace the payload and runtime", &UPDATE_SCOPES),
+            MenuAction::ChangeEmbedder => (
+                "Rewrite the embedder and rebuild the index",
+                &[
+                    ".tepochcalli/tepochcalli.toml",
+                    ".tepochcalli/models/",
+                    ".tepochcalli/db/",
+                ],
+            ),
+            MenuAction::Desinstall => ("Remove the harness and runtime", &UNINSTALL_SCOPES),
+            MenuAction::Exit => ("Exit without changes", &[]),
         }
     }
 }
@@ -75,13 +100,13 @@ pub struct MenuSpec {
     pub notice: Option<&'static str>,
 }
 
-const NO_INSTALL: &str = "no hay instalación aún";
-const UP_TO_DATE: &str = "versión al día";
-const ALREADY_INSTALLED: &str = "ya existe instalación";
-const AHEAD: &str = "versión instalada mayor que la del wizard";
+const NO_INSTALL: &str = "nothing installed yet";
+const UP_TO_DATE: &str = "version up to date";
+const ALREADY_INSTALLED: &str = "an installation already exists";
+const AHEAD: &str = "installed version is newer than the wizard";
 const AHEAD_NOTICE: &str =
-    "versión instalada mayor que la del wizard: refresca la caché de uvx con `uvx --refresh tepochcalli`";
-const READY_NOTICE: &str = "directorio listo para instalar";
+    "installed version is newer than the wizard: refresh the uvx cache with `uvx --refresh tepochcalli`";
+const READY_NOTICE: &str = "directory ready to install";
 
 type Button = (bool, Option<&'static str>);
 
@@ -150,6 +175,15 @@ pub fn menu_spec(state: InstalledState) -> MenuSpec {
     MenuSpec { buttons, notice }
 }
 
+/// Maps a chosen button index to its action. A disabled or out-of-range
+/// index is a typed abort: the wizard never invents a selection.
+pub fn choose(spec: &MenuSpec, index: usize) -> Result<MenuAction, WizardError> {
+    match spec.buttons.get(index) {
+        Some(button) if button.enabled => Ok(button.action),
+        _ => Err(WizardError::UserAborted),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +208,28 @@ mod tests {
     }
 
     #[test]
+    fn choose_never_returns_a_disabled_or_missing_button() {
+        let spec = menu_spec(InstalledState::NotInstalled);
+        let install = spec
+            .buttons
+            .iter()
+            .position(|button| button.action == MenuAction::Install)
+            .expect("Install is enabled when nothing is installed");
+        assert_eq!(choose(&spec, install), Ok(MenuAction::Install));
+
+        let disabled = spec
+            .buttons
+            .iter()
+            .position(|button| button.action == MenuAction::Update)
+            .expect("Update is disabled when nothing is installed");
+        assert_eq!(choose(&spec, disabled), Err(WizardError::UserAborted));
+        assert_eq!(
+            choose(&spec, spec.buttons.len()),
+            Err(WizardError::UserAborted)
+        );
+    }
+
+    #[test]
     fn labels_and_icons_match_the_spec_vocabulary() {
         assert_eq!(MenuAction::ChangeEmbedder.label(), "Change Embedder");
         assert_eq!(MenuAction::Install.icon(), "🔵");
@@ -181,5 +237,45 @@ mod tests {
         assert_eq!(MenuAction::ChangeEmbedder.icon(), "🟣");
         assert_eq!(MenuAction::Desinstall.icon(), "🔴");
         assert_eq!(MenuAction::Exit.icon(), "🟠");
+    }
+
+    /// V-05 copy is the English UI contract for beta.9.
+    #[test]
+    fn v05_copy_matches_the_frozen_contract() {
+        for (action, verb, summary) in [
+            (
+                MenuAction::Install,
+                "install Tepochcalli",
+                "Install the payload and runtime",
+            ),
+            (
+                MenuAction::Update,
+                "update Tepochcalli",
+                "Replace the payload and runtime",
+            ),
+            (
+                MenuAction::ChangeEmbedder,
+                "change the embedder",
+                "Rewrite the embedder and rebuild the index",
+            ),
+            (
+                MenuAction::Desinstall,
+                "uninstall Tepochcalli",
+                "Remove the harness and runtime",
+            ),
+            (MenuAction::Exit, "exit", "Exit without changes"),
+        ] {
+            assert_eq!(action.verb_phrase(), verb, "{action:?} verb");
+            assert_eq!(action.summary_scopes().0, summary, "{action:?} summary");
+        }
+        assert_eq!(
+            MenuAction::ChangeEmbedder.summary_scopes().1,
+            &[
+                ".tepochcalli/tepochcalli.toml",
+                ".tepochcalli/models/",
+                ".tepochcalli/db/",
+            ],
+            "las rutas del swap están congeladas"
+        );
     }
 }

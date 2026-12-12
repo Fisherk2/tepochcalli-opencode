@@ -4,9 +4,9 @@
 * **Date:** 2026-11-24
 * **Age:** 2026-11-24 (decisión vigente desde la orden del dueño)
 * **Decision Makers:** Fisherk2 (dueño del repo; orden de 2026-11-24); Arquitecto (redacción)
-* **Consulted:** invariante de codice-opencode `InstallUseCaseBase.ts:59-105`, `AtomicStager.ts:452-550`, `ADR-011:30`, `symlinks.ts:17-21` (<https://github.com/Fisherk2/codice-opencode/tree/main/src>); [ADR-004](adr-004-uv-venv-aislado.md) §3/§4/§7 (uv + venv local), [ADR-003](adr-003-distribucion-cargo-dist.md) (backend de release), [ADR-014](adr-014-distribucion-uvx-pypi.md) (canal `uvx`)
+* **Consulted:** invariante de codice-opencode `InstallUseCaseBase.ts:59-105`, `AtomicStager.ts:452-550`, `ADR-011:30`, `symlinks.ts:17-21` (<https://github.com/Fisherk2/codice-opencode/tree/main/src>); [ADR-004](adr-004-uv-venv-aislado.md) §3/§4/§7 (uv + venv local), [ADR-003](deprecated/adr-003-distribucion-cargo-dist.md) (backend de release), [ADR-014](adr-014-distribucion-uvx-pypi.md) (canal `uvx`)
 * **Informed:** autor del wizard (Rust, `crates/tepochcalli/`), mantenedores de `specs/spec-installer-wizard.md` y `specs/spec-vault-structure.md`, usuarios del vault
-* **Traceability:** [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Enmienda 2026-11-24; [spec-vault-structure](../../specs/spec-vault-structure.md) §Layout de `.tepochcalli/` (D2); docs/BACKLOG.md §8 (fila 2026-11-24)
+* **Traceability:** [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Enmienda 2026-11-24; [spec-vault-structure](../../specs/spec-vault-structure.md) §Layout de `.tepochcalli/` (D2); [CHANGELOG.md](../../CHANGELOG.md) (fila 2026-11-24)
 
 > **Nota de alcance:** este ADR **REFINA** la ubicación física descrita en [ADR-004](adr-004-uv-venv-aislado.md)
 > §3 (opción «uv con venv del proyecto»), §4 (booteo de `uv` en `.tepochcalli/bin/`) y §7
@@ -125,7 +125,7 @@ Instalación real sobre el montaje fuseblk/NTFS-3G: **exit 0**, F4+F5 en verde y
 ## 7. Related Decisions
 
 * [ADR-004](adr-004-uv-venv-aislado.md) §3/§4/§7 — **refinado en la ubicación física**, no reemplazado.
-* [ADR-003](adr-003-distribucion-cargo-dist.md) / [ADR-014](adr-014-distribucion-uvx-pypi.md) —
+* [ADR-003](deprecated/adr-003-distribucion-cargo-dist.md) / [ADR-014](adr-014-distribucion-uvx-pypi.md) —
   backend/canal de release; el asset `uv` sigue siendo el publicado y verificado por SHA-256.
 * [ADR-016](adr-016-resiliencia-offline-y-rollback.md) — preflight, cancelación y rollback de
   H6/H7/H9; esta decisión comparte su disciplina de compensación sin ampliar su alcance.

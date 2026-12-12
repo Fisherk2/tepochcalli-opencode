@@ -1,6 +1,6 @@
 # Spec: Motor RAG — flujo CocoIndex multi-raíz sobre el vault
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas I4/I5 del wizard y `MODEL_DIR`** (§Enmienda 2026-12-07)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -8,7 +8,7 @@
 
 ## Summary
 
-Define el flujo de indexación declarativo de CocoIndex que vive en `.tepochcalli/flow/`: recibe el **conjunto de raíces que declara el usuario** (`INDEXER_DIR`) cada vez que el agente llama `index_refresh()`, extrae texto con markitdown de ocho formatos (texto plano y ofimáticos; Docling ya no participa), particiona con `RecursiveSplitter`, genera embeddings locales (`paraphrase-multilingual-MiniLM-L12-v2`) y materializa un índice LanceDB embebido en `.tepochcalli/db/` con índices vectorial (ANN) y full-text. `00-resources/` es el valor de omisión de esa variable, no una imposición (D32, ADR-010). Es la Capa de Procesamiento del sistema y garantiza la semántica incremental "solo delta" exigida por BACKLOG.md.
+Define el flujo de indexación declarativo de CocoIndex que vive en `.tepochcalli/flow/`: recibe el **conjunto de raíces que declara el usuario** (`INDEXER_DIR`) cada vez que el agente llama `index_refresh()`, extrae texto con markitdown de ocho formatos (texto plano y ofimáticos; Docling ya no participa), particiona con `RecursiveSplitter`, genera embeddings con el modelo que elige el usuario (sin default) y materializa un índice LanceDB embebido en `.tepochcalli/db/` con índices vectorial (ANN) y full-text. `00-resources/` es el valor de omisión de esa variable, no una imposición (D32, ADR-010). Es la Capa de Procesamiento del sistema y garantiza la semántica incremental "solo delta" exigida por BACKLOG.md.
 
 ## Problem / Motivation
 
@@ -54,7 +54,7 @@ from cocoindex.resources.file import PatternFilePathMatcher
 from markitdown import MarkItDown
 
 # D59: el modelo se referencia por RUTA LOCAL materializada, nunca por nombre ("main").
-MODEL_PATH = ".tepochcalli/models/paraphrase-multilingual-MiniLM-L12-v2@<sha>"
+MODEL_PATH = ".tepochcalli/models/<id-elegido>@<sha>"
 DEVICE = "cpu"  # [embedding] device en tepochcalli.toml (default "cpu", E1)
 DB_PATH = ".tepochcalli/db/tepochcalli.lance"
 # D43: whitelist de 8 en un solo lugar; DocKind espeja el mismo conjunto cerrado.
@@ -233,8 +233,8 @@ del venv y del flow (ADR-011 §4.3). `parse_document` despacha por `doc_kind`:
 
 ### Embeddings
 
-* Default: `SentenceTransformerEmbedder` con `paraphrase-multilingual-MiniLM-L12-v2` (384d, CPU) —
-  ADR-006/ADR-007. El cache vive en `.tepochcalli/models/`.
+* Sin default: `SentenceTransformerEmbedder` con el ID local elegido por el usuario (o LiteLLM para
+  API) — ADR-020. El cache vive en `.tepochcalli/models/`.
 * **D59 — un solo embedder para write y read.** Write y read usan **la misma** implementación
   (`cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`) y el modelo se referencia por
   **ruta local materializada** `<models>/<slug>@<sha>/`. El bug que cierra: hoy write usa la op sin
@@ -422,7 +422,7 @@ flowchart LR
 ### B) PixelRAG — <https://github.com/StarTrail-org/PixelRAG>
 
 * **Qué es:** framework de **RAG visual** (paper PIXELRAG, Berkeley SkyLab — misma org que LEANN): renderiza páginas/PDF a **tiles JPEG** (Chromium headless) y recupera con embedding VLM `Qwen3-VL-2B`; índice FAISS/Qdrant + FastAPI con puerto. **No es un scraper y NO produce markdown** (su único texto es `innerText` opcional plano, sin headings).
-* **Veredicto: DESCARTAR como dependencia; vigilar solo la idea (captura visual).** La vía `add_source`→markitdown ya cubre URL→markdown; su salida JPEG no es indexable por CocoIndex + MiniLM; es un **segundo stack RAG** que choca con ADR-001/ADR-002 (CocoIndex+LanceDB), ADR-005 (puertos/daemon) y ADR-006 (VLM vs MiniLM CPU, $0). Único gap que destapa: **rendering JS** (markitdown no ejecuta JS) — si algún día duele, vía ADR de herramienta focalizada captura→markdown, no PixelRAG.
+* **Veredicto: DESCARTAR como dependencia; vigilar solo la idea (captura visual).** La vía `add_source`→markitdown ya cubre URL→markdown; su salida JPEG no es indexable por CocoIndex + un embedder de texto; es un **segundo stack RAG** que choca con ADR-001/ADR-002 (CocoIndex+LanceDB), ADR-005 (puertos/daemon) y ADR-006 (VLM vs MiniLM CPU, $0). Único gap que destapa: **rendering JS** (markitdown no ejecuta JS) — si algún día duele, vía ADR de herramienta focalizada captura→markdown, no PixelRAG.
 * **Revisit trigger:** caso de uso "tabla/gráfico que el markdown pierde" o SPA pesada problemática → ADR nuevo de captura puntual.
 
 ### C) book-to-skill — <https://github.com/virgiliojr94/book-to-skill>
@@ -434,3 +434,26 @@ flowchart LR
 ### D) Cross-reference — opendraft
 
 `opendraft` (<https://github.com/federicodeponte/opendraft>) se consultó por su workflow (no por motor): sus hallazgos ya viven en specs/spec-payload-vault.md / specs/spec-agent-workflow.md (§Origen de las enmiendas 2026-10-28) y docs/TECH_DEBT.md TD-13…TD-16 — ver esos documentos, no duplicarlos aquí.
+
+## Enmienda 2026-12-07 — materialización del modelo por etapas del wizard (Accepted 2026-12-07)
+
+**Status: Accepted 2026-12-07** (FTR del dueño concedido el 2026-12-07) — D-014/D-016 (docs/backlog/wizard-etapas-instalacion.md §6/§7),
+formalizadas en [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md). Enmienda **mínima**:
+el flujo interno del flow no se reescribe; Δ<30 s (criterio 2), el Δ de documentos aparte (D51)
+y los benches M1 quedan intactos.
+
+* Las referencias históricas a **F5/F7 del wizard** (venv → materialización/`index-meta.json`)
+  en el flujo de instalación quedan **re-etiquetadas como etapas I4/I5** del wizard CLI
+  (spec-installer-wizard §Enmienda 2026-12-07, ADR-023). Los labels **F1–F6 dentro de esta spec
+  son hallazgos del spike de Phase 1, no fases del wizard: no se re-etiquetan**.
+* El snapshot se lee de `<MODEL_DIR>/<slug>@<sha>/` (`MODEL_DIR` = env del harness, default
+  `.tepochcalli/models`; spec-mcp-server §Carga de configuración). El literal `MODEL_PATH` de
+  §Proposed Solution se mantiene como **el default** de esa ruta.
+* `model_store.ensure_local_model` sigue existiendo como **verificador/materializador de
+  re-entrada del flow** (ruta manual: README §Manual RAG setup), pero el wizard **ya no lo usa
+  para descargar**: la bajada es el subprocess `uvx --from "huggingface_hub==1.33.0"
+  hf download … --local-dir` de la etapa I2 (D-016/ADR-023), antes de existir el venv.
+* El gate `test-embed` de I5 corre en **modo cache-hit** sobre `MODEL_DIR`: carga el snapshot
+  pineado, **no re-descarga** (SHA de 40 hex cacheado ⇒ cero red, `_snapshot_download.py:262-279`).
+* `db/index-meta.json` gana el campo `revision`; el matching del mismatch pasa a **nombre + SHA**
+  (spec-mcp-server §Enmienda 2026-12-07).

@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from tepochcalli_flow import config as flow_config
 
-CONFIG_RELPATH = Path(".tepochcalli/config/tepochcalli.toml")
+CONFIG_RELPATH = Path(".tepochcalli/tepochcalli.toml")
 LEAK_SECRET = "sk-LEAK-TEST-no-debe-aparecer-en-repr-ni-logs"
 """Clave FALSA: el wizard escribe la clave literal en `[embedding].api_key` (gitignored)."""
 EXAMPLE_PATH = (
@@ -47,20 +47,36 @@ def _module_messages(caplog: pytest.LogCaptureFixture, level: int = logging.WARN
 
 
 def test_defaults_when_no_config_file(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """Sin archivo: defaults canónicos completos y silencio de warnings."""
+    """Sin archivo: proveedor degradado `none`, sin modelo inventado y aviso."""
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
 
     cfg = flow_config.load_config(tmp_path)
 
-    assert cfg.embedding.provider == "local"
-    assert cfg.embedding.model == "paraphrase-multilingual-MiniLM-L12-v2"
-    assert flow_config.DEFAULT_EMBEDDING_DIMS == 384  # ADR-006; no es clave TOML
+    assert cfg.embedding.provider == "none"
+    assert cfg.embedding.model == ""
+    assert cfg.embedding.revision == ""
     assert cfg.embedding.device == "cpu"  # E1 (D11)
     assert cfg.embedding.api_key_env == "TEPOCHCALLI_EMBED_API_KEY"
     assert cfg.chunking.max_chunk_size == 1536  # BYTES, no chars (F4/D11)
     assert cfg.chunking.overlap == 192
     assert cfg.models_dir == tmp_path / ".tepochcalli" / "models"
-    assert _module_messages(caplog) == []
+    assert any("model" in message for message in _module_messages(caplog))
+
+
+def test_trust_remote_code_defaults_false_and_is_only_a_recorded_consent(
+    tmp_path: Path,
+) -> None:
+    """Constancia del consentimiento informado: `false` por defecto, nunca autoriza descargas.
+
+    El flag lo activa el wizard SOLO tras consentimiento explícito; en modo
+    non-interactive nadie lo activa. Python solo lo registra y lo reporta.
+    """
+    assert flow_config.EmbeddingConfig().trust_remote_code is False
+
+    _write_config(tmp_path, '[embedding]\nprovider = "none"\ntrust_remote_code = true\n')
+    cfg = flow_config.load_config(tmp_path)
+
+    assert cfg.embedding.trust_remote_code is True
 
 
 def test_partial_section_merges_with_defaults(tmp_path: Path) -> None:
@@ -71,8 +87,38 @@ def test_partial_section_merges_with_defaults(tmp_path: Path) -> None:
 
     assert cfg.chunking.max_chunk_size == 1024  # override aplicado
     assert cfg.chunking.overlap == 192  # default de la misma sección
-    assert cfg.embedding.model == "paraphrase-multilingual-MiniLM-L12-v2"
+    assert cfg.embedding.model == ""
     assert cfg.embedding.device == "cpu"
+
+
+def test_config_is_read_from_the_runtime_root(tmp_path: Path) -> None:
+    """ADR-021: el TOML se lee de `<vault>/.tepochcalli/tepochcalli.toml` (raíz del runtime)."""
+    path = tmp_path / ".tepochcalli" / "tepochcalli.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text("[chunking]\nmax_chunk_size = 1024\n", encoding="utf-8")
+
+    cfg = flow_config.load_config(tmp_path)
+
+    assert cfg.chunking.max_chunk_size == 1024
+
+
+def test_legacy_config_path_is_ignored_without_warning_or_migration(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """El toml heredado en `.tepochcalli/config/` se IGNORA: sin aviso ni migración."""
+    caplog.set_level(logging.DEBUG, logger="tepochcalli_flow.config")
+    legacy = tmp_path / ".tepochcalli" / "config" / "tepochcalli.toml"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("[chunking]\nmax_chunk_size = 777\n", encoding="utf-8")
+
+    cfg = flow_config.load_config(tmp_path)
+
+    assert cfg.chunking.max_chunk_size == 1536  # la ruta vieja no se lee
+    messages = [record.getMessage() for record in caplog.records]
+    assert not any("config/tepochcalli.toml" in message for message in messages), (
+        "ningún aviso nombra la ruta heredada"
+    )
+    assert not any("migra" in message.lower() for message in messages), "sin migración"
 
 
 def test_malformed_toml_warns_and_falls_back_to_defaults(
@@ -104,18 +150,42 @@ def test_non_utf8_toml_warns_and_falls_back_to_defaults(
     assert any("malformado" in message for message in _module_messages(caplog))
 
 
-def test_empty_model_string_falls_back_to_default(
+def test_empty_model_string_degrades_to_none(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`model = ""` se trata como ausente: no sobrevive al merge, va al default."""
+    """`model = ""` se trata como ausente: aviso y degradado, sin modelo inventado."""
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
     _write_config(tmp_path, '[embedding]\nmodel = ""\ndevice = "cuda"\n')
 
     cfg = flow_config.load_config(tmp_path)
 
-    assert cfg.embedding.model == "paraphrase-multilingual-MiniLM-L12-v2"
-    assert cfg.embedding.device == "cuda"
-    assert _module_messages(caplog)
+    assert cfg.embedding.model == ""
+    assert cfg.embedding.provider == "none"
+    assert cfg.embedding.device == "cuda"  # las claves hermanas se respetan
+    assert any("model" in message for message in _module_messages(caplog))
+
+
+def test_revision_no_sha_from_toml_degrades_without_invented_sha(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """C5.5 espejo read path: branch/tag en el TOML nunca se pinea ni se inventa (ADR-020 §4.5)."""
+    caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
+    _write_config(tmp_path, '[embedding]\nmodel = "modelo-de-prueba"\nrevision = "main"\n')
+
+    cfg = flow_config.load_config(tmp_path)
+
+    assert cfg.embedding.revision == "main"  # el loader NO inventa un SHA
+    assert cfg.embedding.model == "modelo-de-prueba"
+    assert cfg.embedding.provider == "none"
+    assert any("revision no-SHA" in message for message in _module_messages(caplog))
+
+
+def test_removed_model_default_symbols_are_not_imported_from_config() -> None:
+    """C5.5: ni el id MiniLM ni su SHA siguen vivos como símbolos del loader."""
+    assert not hasattr(flow_config, "DEFAULT_EMBEDDING_MODEL")
+    assert not hasattr(flow_config, "MODEL_REVISION")
+    # ADR-020: las dims dependen del modelo elegido; no hay 384 de fábrica.
+    assert not hasattr(flow_config, "DEFAULT_EMBEDDING_DIMS")
 
 
 def test_unknown_key_warns_and_is_ignored(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -138,7 +208,7 @@ def test_unknown_section_warns_and_is_ignored(
 
     cfg = flow_config.load_config(tmp_path)
 
-    assert cfg.embedding.model == "paraphrase-multilingual-MiniLM-L12-v2"
+    assert cfg.embedding.model == ""
     assert any("Sección desconocida" in message for message in _module_messages(caplog))
 
 
@@ -159,16 +229,16 @@ def test_legacy_search_section_warns_and_the_loader_still_loads(
     assert any("Sección desconocida" in message for message in _module_messages(caplog))
 
 
-def test_invalid_provider_falls_back_to_local_but_keeps_sibling_keys(
+def test_invalid_provider_falls_back_to_none_but_keeps_sibling_keys(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`provider` fuera de {local, litellm} → default solo en ese campo, con warning."""
+    """`provider` fuera de {local, litellm, none} → default `none`, con warning."""
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
     _write_config(tmp_path, '[embedding]\nprovider = "azure"\ndevice = "cuda"\n')
 
     cfg = flow_config.load_config(tmp_path)
 
-    assert cfg.embedding.provider == "local"
+    assert cfg.embedding.provider == "none"
     assert cfg.embedding.device == "cuda"  # claves válidas hermanas se respetan
     assert any("provider" in message for message in _module_messages(caplog))
 
@@ -219,7 +289,11 @@ def test_api_key_from_toml_is_parsed_and_never_rendered(
     `api_key_env` sigue siendo el símbolo público (el que sí se loggea).
     """
     caplog.set_level(logging.DEBUG, logger="tepochcalli_flow.config")
-    _write_config(tmp_path, f'[embedding]\nprovider = "litellm"\napi_key = "{LEAK_SECRET}"\n')
+    _write_config(
+        tmp_path,
+        f'[embedding]\nprovider = "litellm"\n'
+        f'model = "openai/text-embedding-3-small"\napi_key = "{LEAK_SECRET}"\n',
+    )
 
     cfg = flow_config.load_config(tmp_path)
 
@@ -359,11 +433,7 @@ def test_example_file_matches_canonical_template() -> None:
     """
     raw = tomllib.loads(EXAMPLE_PATH.read_text(encoding="utf-8"))
 
-    assert raw["embedding"] == {
-        "provider": "local",
-        "model": "paraphrase-multilingual-MiniLM-L12-v2",
-        "device": "cpu",
-    }
+    assert raw["embedding"] == {"provider": "none", "device": "cpu"}
     assert raw["chunking"] == {"max_chunk_size": 1536, "overlap": 192}
     assert "search" not in raw, "[search] vive en el entorno (opencode.json), no en el toml"
 
@@ -420,14 +490,14 @@ def test_indexer_roots_default_when_env_is_blank(
         "openai/httpembed-model",  # marcador `http` sin `://`
     ],
 )
-def test_litellm_model_with_endpoint_component_falls_back_to_default(
+def test_litellm_model_with_endpoint_component_degrades_to_none(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, malicious_model: str
 ) -> None:
     """TD-50: un `model` con endpoint se descarta — exfiltración del texto a esa URL.
 
     LiteLLM deriva el endpoint del `model`; si aceptáramos una URL/credencial ahí,
-    cada embedding del usuario viajaría a un host ajeno. La guarda debe caer al
-    default Y avisar (el usuario tiene que enterarse de que su valor no se usó).
+    cada embedding del usuario viajaría a un host ajeno. La guarda degrada a
+    `none`, descarta el valor y avisa (sin inventar otro modelo).
     """
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
     _write_config(
@@ -437,8 +507,8 @@ def test_litellm_model_with_endpoint_component_falls_back_to_default(
 
     cfg = flow_config.load_config(tmp_path)
 
-    assert cfg.embedding.model == flow_config.DEFAULT_EMBEDDING_MODEL
-    assert cfg.embedding.provider == "litellm"  # solo se descarta el modelo
+    assert cfg.embedding.model == ""
+    assert cfg.embedding.provider == "none"
     assert malicious_model not in repr(cfg)  # el valor malicioso no sobrevive en ningún lado
     messages = _module_messages(caplog)
     assert any("componente de endpoint" in message for message in messages)

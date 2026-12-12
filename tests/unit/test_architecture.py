@@ -192,10 +192,17 @@ BANNED_PROVIDER_ROOTS: Final[frozenset[str]] = frozenset({"cocoindex", "lancedb"
 PERMITTED_PROVIDER_ROOTS: Final[frozenset[str]] = STDLIB_ROOTS | {
     PACKAGE,
     MCP_PACKAGE,
+    "huggingface_hub",
     "litellm",
     "sentence_transformers",
 }
-"""Allowlist de la fábrica: stdlib + in-project + los dos providers de lectura/escritura."""
+"""Allowlist de la fábrica: stdlib + in-project + los providers de lectura/escritura.
+
+C6 W1: `model_store` (compartido con la fábrica para `snapshot_defect`) alcanza
+el cliente pineado `huggingface_hub` para el dry-run y la barra de progreso;
+es el mismo nivel de proveedor que `sentence_transformers`, no un engine de
+índice (los prohibidos siguen siendo `cocoindex`/`lancedb`/`markitdown`).
+"""
 
 
 # --- motor AST (sin importar los módulos analizados) ---------------------------

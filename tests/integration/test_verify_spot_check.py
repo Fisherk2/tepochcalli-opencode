@@ -46,6 +46,10 @@ SPOT_SAMPLE = 100
 EVIDENCE_ENV = "TEPOCHCALLI_CITATIONS_EVIDENCE"
 """Ruta del JSON de evidencia; ausente ⇒ el test solo afirma (no escribe nada)."""
 
+VERIFY_TIMEOUT_S = 900
+# 900 s, no 300: el import de cocoindex+lancedb+pyarrow mide ~250 s en fuseblk y
+# `test-engine` corre con 3 workers xdist (el producto usa 900 s por lo mismo).
+
 
 @dataclass(frozen=True)
 class IndexedGolden:
@@ -91,7 +95,7 @@ def _spot_check(vault: Path, model_cache: Path) -> subprocess.CompletedProcess[s
         env=env,
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=VERIFY_TIMEOUT_S,
         check=False,
     )
 

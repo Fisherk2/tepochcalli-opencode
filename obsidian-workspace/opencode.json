@@ -111,9 +111,11 @@
         "type": "local",
         "command": [".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"],
         "cwd": ".",
+        "protocol": "legacy",
         "environment": {
           "TEPOCHCALLI_ROOT": ".",
           "INDEXER_DIR": "00-resources",
+          "MODEL_DIR": ".tepochcalli/models",
           "TEPOCHCALLI_TOP_K": "5"
         },
         "disabled": false
@@ -176,6 +178,21 @@
     "action": "external_directory",
     "resource": "/tmp/opencode/*",
     "effect": "allow"
+  },
+  {
+    "action": "edit",
+    "resource": "*.tepochcalli/*",
+    "effect": "deny"
+  },
+  {
+    "action": "edit",
+    "resource": "*.tepochcalli-backup-*",
+    "effect": "deny"
+  },
+  {
+    "action": "edit",
+    "resource": "*.tepochcalli-staging*",
+    "effect": "deny"
   },
   {
     "action": "shell",
@@ -745,6 +762,31 @@
   {
     "action": "shell",
     "resource": "* ./.env.example",
+    "effect": "allow"
+  },
+  {
+    "action": "shell",
+    "resource": "* .tepochcalli/tepochcalli.toml",
+    "effect": "deny"
+  },
+  {
+    "action": "shell",
+    "resource": "* ./.tepochcalli/tepochcalli.toml",
+    "effect": "deny"
+  },
+  {
+    "action": "shell",
+    "resource": "* .tepochcalli-backup-*/**/tepochcalli.toml",
+    "effect": "deny"
+  },
+  {
+    "action": "shell",
+    "resource": "* .tepochcalli/tepochcalli.toml.example",
+    "effect": "allow"
+  },
+  {
+    "action": "shell",
+    "resource": "* ./.tepochcalli/tepochcalli.toml.example",
     "effect": "allow"
   },
   {
@@ -1505,6 +1547,21 @@
   {
     "action": "read",
     "resource": "*",
+    "effect": "allow"
+  },
+  {
+    "action": "read",
+    "resource": ".tepochcalli/tepochcalli.toml",
+    "effect": "deny"
+  },
+  {
+    "action": "read",
+    "resource": ".tepochcalli-backup-*/**/tepochcalli.toml",
+    "effect": "deny"
+  },
+  {
+    "action": "read",
+    "resource": ".tepochcalli/tepochcalli.toml.example",
     "effect": "allow"
   },
   {

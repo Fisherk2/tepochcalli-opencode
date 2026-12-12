@@ -311,7 +311,13 @@ def test_each_tool_returns_placeholder_with_exact_contract_shape(
             assert not result.is_error
             status = json.loads(result.content[0].text)
             # Orden exacto también dentro de cada bloque (plan §5).
-            assert list(status["embedder"]) == ["mode", "model", "dims", "provider"]
+            assert list(status["embedder"]) == [
+                "mode",
+                "model",
+                "dims",
+                "provider",
+                "trust_remote_code",  # C6: campo aditivo, último del bloque
+            ]
             assert list(status["index"]) == [
                 "rows",
                 "model_matches_config",
@@ -319,8 +325,15 @@ def test_each_tool_returns_placeholder_with_exact_contract_shape(
                 "db_size_bytes",
                 "last_refresh_roots",
                 "available_roots",
+                "configured_roots",
             ]
-            assert list(status["config"]) == ["path", "valid", "problems", "unknown_env"]
+            assert list(status["config"]) == [
+                "path",
+                "model_dir",
+                "valid",
+                "problems",
+                "unknown_env",
+            ]
             assert list(status["health"]) == ["state", "reason", "fix_hint"]
             payloads["rag_status"] = list(status)
         return payloads

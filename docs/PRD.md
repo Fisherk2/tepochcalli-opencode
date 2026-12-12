@@ -7,9 +7,10 @@
 Tepochcalli es un **workspace de Obsidian para investigación y estudio, potenciado con
 OpenCode V2 y un motor RAG local**. Permite consultas semánticas sobre notas de investigación,
 PDFs académicos y documentación técnica, minimizando el consumo de tokens del LLM mediante
-indexación incremental y recuperación precisa de fragmentos. Se instala con un wizard (TUI en
-Rust) que deja el vault listo-para-usar sin que el usuario instale Python, Node ni dependencias
-nativas.
+indexación incremental y recuperación precisa de fragmentos. Se instala con un wizard CLI de
+consola en Rust (bloques secuenciales con `dialoguer`/`indicatif` — [ADR-019](adr/adr-019-asistente-cli-consola.md),
+Accepted 2026-12-01; antes TUI full-screen), que deja el vault listo-para-usar sin que el usuario
+instale Python, Node ni dependencias nativas.
 
 ## 1. Usuario objetivo
 
@@ -39,10 +40,10 @@ nativas.
 | # | Feature | Descripción | Spec |
 | --- | --- | --- | --- |
 | F1 | Vault plantillado | Carpetas numeradas `00-resources/` (indexable, anidamiento libre), `01-tasks/`, `02-drafts/`, `03-citations/`; `.opencode/` con agentes+comandos+skills; `AGENTS.md` con regla MCP-first; muestras md+PDF | spec-vault-structure, spec-agent-workflow |
-| F2 | Motor RAG incremental | CocoIndex flow: live-watch `00-resources/**`, chunking RecursiveSplitter, embeddings locales MiniLM, LanceDB ANN+FTS; Δ-only | spec-rag-engine |
+| F2 | Motor RAG incremental | CocoIndex flow: live-watch `00-resources/**`, chunking RecursiveSplitter, embeddings del modelo elegido por el usuario (sin default), LanceDB ANN+FTS; Δ-only | spec-rag-engine |
 | F3 | Herramientas MCP | `tepochcalli-rag`: `search` (chunks citables), `index_refresh()` (delta del conjunto declarado en `INDEXER_DIR` + reporte), `add_source` (ingesta convertida), `rag_status` (diagnóstico) | spec-mcp-server |
 | F4 | Conversor Markdown | markitdown **como librería en proceso** en el venv: `convert_document`/`convert_base64`/`list_formats` escriben a disco y devuelven solo el resumen (summary-only); URL/DOCX/PPTX/XLSX/XLS/PDF/HTML → Markdown indexable; fallback `anydoc` deshabilitado (criterio 7) | spec-markitdown, ADR-009, ADR-011 |
-| F5 | Wizard atomico | TUI Rust (`ratatui`+`crossterm`), 8 fases con rollback, bootstrap uv→venv→modelo→índice→config MCP; flags `--offline`, `--skip-model`; menú H5 con botones por estado | spec-installer-wizard, ADR-014 |
+| F5 | Wizard atomico | Wizard CLI Rust de consola (`dialoguer 0.12` + `indicatif` — [ADR-019](adr/adr-019-asistente-cli-consola.md) Accepted 2026-12-01; retiro de `ratatui`/`crossterm` completado en S7), etapas por operación I/U/C/D/R con rollback ([ADR-023](adr/adr-023-instalacion-por-etapas.md)), bootstrap uv→venv→modelo→índice→config MCP; flags `--offline`, `--skip-model`; menú secuencial V-01…V-04 con gating por texto visible (antes: botones H5 por estado) | spec-installer-wizard, ADR-014, ADR-019 |
 | F6 | Distribución versionada | Canal único `uvx tepochcalli` (rueda PyPI vía maturin, ADR-014); canal heredado `cargo binstall` + cargo-dist en retiro (TD-51); instalación en un comando; payload y wizard versionan juntos | ADR-014, ADR-013 |
 | F7 | Metodología de investigación | `/rubric /research /validate /synthesize /cite /draft /review /transform /update` con agentes Itzamná/Nezahualcóyotl/Pochteca/Chilam/Tlacuilo | spec-agent-workflow |
 
@@ -53,13 +54,16 @@ fija el estado **vigente** de F5/F6, aprobado por el FTR del dueño el 2026-11-1
 
 * **Canal único `uvx tepochcalli`** (rueda de PyPI vía maturin `bindings = "bin"`; refresco
   `uvx --refresh tepochcalli`) — [ADR-014](adr/adr-014-distribucion-uvx-pypi.md), **Accepted
-  2026-11-19**: preparado y verificado en local, **sin publicar** (0 releases, PyPI 404);
+  2026-11-19**: preparado y verificado en local (entonces PyPI 404); las betas `0.1.0b11`–`0.1.0b15` se publicaron después solo en PyPI, sin tag ni GitHub Release (CHANGELOG.md);
   `cargo binstall` + cargo-dist quedan como canal heredado en retiro (TD-51).
-* **TUI full-screen con botones por estado** (4 escenarios de versión, H5; bloqueo = botón
-  deshabilitado con razón visible) en lugar del `dialoguer` line-based (D23).
-* **Update (H7) y Desinstall (H8)**: operaciones nuevas/ampliadas que sobrescriben o remueven
-  material del vault **con backup obligatorio y advertencia visible** (excepción del dueño
-  2026-11-18 en [docs/CODE_STYLE.md](CODE_STYLE.md)).
+* **Interfaz (vigente 2026-11-19; en retiro desde 2026-12-01):** entonces TUI full-screen con
+  botones por estado (4 escenarios de versión, H5; bloqueo = botón deshabilitado con razón
+  visible) en lugar del `dialoguer` line-based (D23). [ADR-019](adr/adr-019-asistente-cli-consola.md)
+  (**Accepted 2026-12-01**) la sustituye por menú secuencial de consola con la misma gating: la
+  razón de una opción bloqueada se imprime como texto y `Esc` queda solo para navegación/salida.
+* **Update (H7) y Remove (H8)**: operaciones nuevas/ampliadas que sobrescriben o remueven
+  material del vault **con staging atómico y advertencia visible** ([ADR-022](adr/adr-022-instalacion-staging-atomico.md),
+  Accepted 2026-12-04; sustituye el backup obligatorio de la excepción del dueño 2026-11-18).
 * **Device de inferencia explícito** (`cpu`/`cuda`/`cuda:N`, H9) —
   [ADR-015](adr/adr-015-dispositivo-inferencia-wizard.md).
 
@@ -67,7 +71,7 @@ Implementación y cierre: [docs/WORKFLOW.md](WORKFLOW.md) Phase 6.5 (**COMPLETAD
 
 ### Nota 2026-11-20 — resiliencia offline del wizard (F5, H6/H7/H9)
 
-Orden del dueño ([BACKLOG.md §4 D-009](BACKLOG.md), ADR-016): en **Install, Update y Change Embedder**, el usuario ve que **sin red la operación se cancela**: el wizard comprueba la conexión antes de escribir nada, muestra un error tipado con la razón y qué hacer, y deja el vault **exactamente como estaba** — ni modo degradado ni instalación a medias en tiempo de instalación. Si la descarga del modelo ya empezó, el usuario puede **cancelar en cualquier momento desde el TUI o con Ctrl+C**: se detiene la descarga, se borran los parciales y se deshace todo lo ya aplicado; no queda un modelo a medias en `.tepochcalli/models/`. El degradado de `rag_status` es solo de **runtime** y no cambia; un `sin dato` en la estimación de requisitos no autoriza una descarga sin red. Notas, PDFs y `.obsidian/` nunca se tocan.
+Orden del dueño ([BACKLOG.md §4 D-009](BACKLOG.md), ADR-016): en **Install, Update y Change Embedder**, el usuario ve que **sin red la operación se cancela**: el wizard comprueba la conexión antes de escribir nada, muestra un error tipado con la razón y qué hacer, y deja el vault **exactamente como estaba** — ni modo degradado ni instalación a medias en tiempo de instalación. Si la descarga del modelo ya empezó, el usuario puede **cancelar en cualquier momento con Ctrl+C** (SIGINT, único disparador desde [ADR-019](adr/adr-019-asistente-cli-consola.md) Accepted 2026-12-01; entonces también botón del TUI): se detiene la descarga, se borran los parciales y se deshace todo lo ya aplicado; no queda un modelo a medias en `.tepochcalli/models/`. El degradado de `rag_status` es solo de **runtime** y no cambia; un `sin dato` en la estimación de requisitos no autoriza una descarga sin red. Notas, PDFs y `.obsidian/` nunca se tocan.
 
 ## 5. Out of scope (v1)
 

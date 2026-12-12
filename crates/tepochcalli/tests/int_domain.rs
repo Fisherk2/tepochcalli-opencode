@@ -1,29 +1,39 @@
 //! Domain unit tests (T3): phase ordering, exit-code ranges and `E_*` mapping (§5.4).
 
-use tepochcalli::application::EMBEDDER_PATHS;
 use tepochcalli::domain::version::compare;
 use tepochcalli::domain::{
-    installed_state, menu_spec, Badge, EmbedderChoice, InstalledState, MenuAction, Phase, Version,
+    installed_state, menu_spec, EmbedderChoice, InstalledState, MenuAction, Stage, Version,
     WizardError,
 };
+use tepochcalli::embedder_rows;
+use tepochcalli::ports::{GpuInfo, GpuVendor, HostFacts};
 
 #[test]
-fn phase_ordering_f1_before_f8() {
-    assert!(Phase::F1.order_index() < Phase::F8.order_index());
+fn stage_ordering_install_before_remove() {
+    assert!(Stage::I1.order_index() < Stage::R4.order_index());
     // Full chain is strictly increasing.
-    let all = Phase::all();
-    assert_eq!(all.len(), 8);
+    let all = Stage::all();
+    assert_eq!(all.len(), 20);
     let mut prev = all[0].order_index();
-    for phase in &all[1..] {
-        assert!(phase.order_index() > prev);
-        prev = phase.order_index();
+    for stage in &all[1..] {
+        assert!(stage.order_index() > prev);
+        prev = stage.order_index();
     }
 }
 
 #[test]
-fn phase_names_cover_f1_to_f8() {
-    let names: Vec<&str> = Phase::all().iter().copied().map(Phase::name).collect();
-    assert_eq!(names, ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8",]);
+fn stage_names_cover_install_and_ui_labels_are_english() {
+    let names: Vec<&str> = Stage::install_all()
+        .iter()
+        .copied()
+        .map(Stage::name)
+        .collect();
+    assert_eq!(names, ["I1", "I2", "I3", "I4", "I5",]);
+    assert_eq!(Stage::I1.ui_label(), "Copying workspace files…");
+    assert_eq!(Stage::I2.ui_label(), "Downloading embedding model…");
+    assert_eq!(Stage::I3.ui_label(), "Writing configuration…");
+    assert_eq!(Stage::I4.ui_label(), "Creating virtual environment…");
+    assert_eq!(Stage::I5.ui_label(), "Installing dependencies…");
 }
 
 #[test]
@@ -92,23 +102,58 @@ fn e_star_mapping_table() {
 }
 
 #[test]
-fn embedder_menu_has_five_paths_with_default() {
-    // Tras retirar EmbedderChoice::all()/default_path(), EMBEDDER_PATHS es la
-    // única fuente del orden D7.1 decidido.
-    assert_eq!(EMBEDDER_PATHS.len(), 5, "D7.1 fixes exactly 5 menu paths");
+fn embedder_rows_are_the_v10_execution_modes() {
+    // ADR-020 (enmienda 2026-12-03): V-10 no ofrece modelos; la primera fila
+    // es CPU y CUDA solo aparece cuando la sonda vio GPU. S7: tras CUDA va
+    // la fila cuda:N (misma elección, con índice que teclear).
+    let facts = |gpu: bool| HostFacts {
+        ram_total_gb: Some(16.0),
+        ram_available_gb: Some(16.0),
+        gpus: if gpu {
+            vec![GpuInfo {
+                name: "nvidia".to_string(),
+                vendor: GpuVendor::Nvidia,
+                compute_capability: None,
+                gfx_arch: None,
+            }]
+        } else {
+            Vec::new()
+        },
+    };
+    let sin_gpu: Vec<EmbedderChoice> = embedder_rows(&facts(false))
+        .into_iter()
+        .map(|(choice, _)| choice)
+        .collect();
     assert_eq!(
-        EMBEDDER_PATHS.first(),
-        Some(&EmbedderChoice::PresetDefault),
-        "default preselected = paraphrase-multilingual-MiniLM-L12-v2"
+        sin_gpu,
+        [
+            EmbedderChoice::LocalCpu,
+            EmbedderChoice::ExternalApi,
+            EmbedderChoice::ConfigureLater,
+        ]
     );
-}
-
-#[test]
-fn badge_variants_exist() {
-    let _ = Badge::Recommended;
-    let _ = Badge::Viable;
-    let _ = Badge::NotRecommended;
-    let _ = Badge::Unknown;
+    let con_gpu: Vec<EmbedderChoice> = embedder_rows(&facts(true))
+        .into_iter()
+        .map(|(choice, _)| choice)
+        .collect();
+    assert_eq!(
+        con_gpu,
+        [
+            EmbedderChoice::LocalCpu,
+            EmbedderChoice::LocalCuda,
+            EmbedderChoice::LocalCuda,
+            EmbedderChoice::ExternalApi,
+            EmbedderChoice::ConfigureLater,
+        ]
+    );
+    let labels: Vec<String> = embedder_rows(&facts(true))
+        .into_iter()
+        .map(|(_, label)| label)
+        .collect();
+    assert!(
+        labels.iter().any(|label| label.starts_with("cuda:N")),
+        "la fila cuda:N es visible con GPU: {labels:?}"
+    );
 }
 
 // ---- H5 menu matrix (spec-installer-wizard.md §TUI full-screen) ----------
@@ -121,10 +166,10 @@ fn h5_menu_matrix_matches_the_spec() {
     use InstalledState::{Ahead, NotInstalled, Outdated, UpToDate};
     use MenuAction::{ChangeEmbedder, Desinstall, Exit, Install, Update};
 
-    const NO_INSTALL: &str = "no hay instalación aún";
-    const UP_TO_DATE: &str = "versión al día";
-    const ALREADY_INSTALLED: &str = "ya existe instalación";
-    const AHEAD: &str = "versión instalada mayor que la del wizard";
+    const NO_INSTALL: &str = "nothing installed yet";
+    const UP_TO_DATE: &str = "version up to date";
+    const ALREADY_INSTALLED: &str = "an installation already exists";
+    const AHEAD: &str = "installed version is newer than the wizard";
 
     let cases: [(InstalledState, Expected); 4] = [
         (

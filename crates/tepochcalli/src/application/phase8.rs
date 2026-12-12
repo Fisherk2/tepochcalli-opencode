@@ -1,91 +1,58 @@
-//! F8 `mcp.servers` merge (T13): backup, conservative merge, verification.
+//! I1 `mcp.servers` merge (T13): conservative merge, structural verification
+//! lives at the end of I5.
 //!
-//! Single-responsibility orchestrator over the `CommandRunner` port plus
-//! `domain` — never `adapters/`. Three steps, in order:
-//!
-//! 1. **Backup:** byte-copy `opencode.json` → `opencode.json.bak` (only when
-//!    the file pre-exists; a backup failure aborts BEFORE any mutation, so
-//!    there is nothing to compensate). On success the `.bak` is removed
-//!    again (its protection window closed — I11b); a failed removal is only
-//!    a `Ui` warning, never a phase failure.
-//! 2. **Merge:** conservative JSON merge — every unrelated user server is
+//! 1. **Merge:** conservative JSON — every unrelated user server is
 //!    preserved byte-for-value; only `tepochcalli-rag` is (re)written (its
 //!    `environment` keeps every key the user added, imposing only
-//!    `TEPOCHCALLI_ROOT`), and a stale `markitdown` entry is removed (D19).
-//!    The merged doc keeps key order (`preserve_order`) and the payload's
-//!    2-space form, and lands
-//!    atomically (temp + rename in the same dir). A byte-identical entry is
-//!    left untouched (`changed: false`). BEFORE any write, values that look
-//!    like plaintext secrets require explicit TUI consent (I11a).
-//! 3. **Verify:** run the vault venv python with the registered cwd + env
-//!    (`TEPOCHCALLI_ROOT=.`) calling the raw `rag_status` handler — the
-//!    stdio transport the `CommandRunner` port cannot speak (no stdin seam;
-//!    T4 froze the port) is bypassed, but interpreter, cwd and env are
-//!    exactly the harness's. Any failure compensates (restore `.bak`).
+//!    `TEPOCHCALLI_ROOT` and the `MODEL_DIR` default), and a stale
+//!    `markitdown` entry is removed (D19). The merged doc keeps key order
+//!    (`preserve_order`) and the payload's 2-space form, and lands atomically
+//!    (temp + rename in the same dir). A byte-identical entry is left
+//!    untouched (`changed: false`). BEFORE any write, values that look like
+//!    plaintext secrets require explicit TUI consent (I11a). The bytes
+//!    captured at entry are restored in memory if the phase fails (ADR-022:
+//!    no backup copy).
+//! 2. **Verify (no process):** vive en `phase8_verify.rs` — los artefactos
+//!    que el harness necesita para arrancar `tepochcalli-rag` se comprueban
+//!    en Rust: la entrada gestionada de `opencode.json`, el intérprete del
+//!    venv, `tepochcalli_mcp` bajo `site-packages`, la config del runtime y
+//!    un `index-meta.json` legible opcional. El viejo sondeo `rag_status`
+//!    lanzaba un Python nuevo que importaba lancedb (antes de comprobar que
+//!    la DB existe) desde fuseblk: 300+ s medidos contra un timeout de 120 s,
+//!    así que un install sano podía fallar I5 tras escribirlo todo. El sync
+//!    de deps ya prueba el import real (`import markitdown, tepochcalli_mcp…`),
+//!    y `rag_status` sigue siendo la tool del harness en runtime.
 
 use std::path::Path;
 
 use crate::domain::WizardError;
-use crate::ports::{CommandRunner, Ui};
+use crate::ports::Ui;
 
-use super::flow_cli::run_flow_cli;
-use super::text::json_raw;
+pub use super::phase8_verify::verify_installation;
 
-/// The only `mcp.servers` key F8 owns (spec-installer-wizard §Merge, D19).
+/// The only `mcp.servers` key I1 owns (spec-installer-wizard §Merge, D19).
 pub const MANAGED_RAG: &str = "tepochcalli-rag";
-/// Stale entry F8 removes when the user still has it (D19: conversion is
+/// Stale entry I1 removes when the user still has it (D19: conversion is
 /// in-process via `add_source`, no standalone server since `ee26073`).
 pub const STALE_MARKITDOWN: &str = "markitdown";
-/// Vault-top config file F8 merges.
+/// Vault-top config file I1 merges.
 pub const OPENCODE_JSON: &str = "opencode.json";
-/// Byte backup taken before any write; compensation restores from it.
-pub const OPENCODE_BAK: &str = "opencode.json.bak";
+/// Contract env var (spec-mcp-server §Carga de configuración).
+pub(super) const CONTRACT_ROOT_ENV: &str = "TEPOCHCALLI_ROOT";
+/// Canonical models destination (ADR-023 §4.3): I1 defines it before I2;
+/// the flow and the MCP fall back to the same default.
+pub const MODEL_DIR_ENV: &str = "MODEL_DIR";
+/// Default destination, relative to the vault (plural, S1).
+const MODELS_DEFAULT_DIR: &str = ".tepochcalli/models";
 /// Temp file for the atomic rename (same dir ⇒ same filesystem).
 const OPENCODE_TMP: &str = "opencode.json.tmp";
-/// Contract env var (spec-mcp-server §Carga de configuración).
-const CONTRACT_ROOT_ENV: &str = "TEPOCHCALLI_ROOT";
 
-/// Probe argv[1]: calls the raw `rag_status` handler through the vault venv
-/// and prints its payload as one JSON line. Couples to `server.py` seam
-/// names (`_vault_config`/`_meta_seam`/`_config_valid`); the one-version
-/// rule keeps wizard and payload in lockstep, and the composition root —
-/// not this probe — owns the backend wiring (ADR-005).
-pub const RAG_STATUS_PROBE: &str = "import asyncio, json; \
- from tepochcalli_mcp.server import _vault_config, _meta_seam, _config_valid, \
- _last_refresh_roots_seam, _available_roots_seam, _config_problems_seam, _unknown_env_seam; \
- from tepochcalli_mcp.tools import rag_status as _rs; \
- print(json.dumps(asyncio.run(_rs.rag_status(\
- config_factory=_vault_config, index_meta=_meta_seam, config_valid=_config_valid, \
- last_refresh_roots=_last_refresh_roots_seam, available_roots=_available_roots_seam, \
- problems=_config_problems_seam, unknown_env=_unknown_env_seam))))";
-
-/// `rag_status` health, the only F8 outcome the install summary needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RagHealth {
-    /// Embedder configured and index consistent.
-    Ok,
-    /// `provider = "none"` (or mismatch): install is complete, RAG degraded.
-    Degraded,
-}
-
-impl RagHealth {
-    /// Lowercase spec literal (`"ok"` / `"degraded"`) for the summary line.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Ok => "ok",
-            Self::Degraded => "degraded",
-        }
-    }
-}
-
-/// What F8 established: whether the file changed plus the verified health.
+/// What I1 established: whether the merge wrote, plus the artifacts it
+/// verified (never a `rag_status` verdict: that probe is the harness's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Phase8Report {
     /// `true` when the merge wrote (new/rewrote entry or removed markitdown).
     pub changed: bool,
-    /// End-to-end `rag_status` health through the registered registration.
-    pub health: RagHealth,
 }
 
 /// Venv interpreter path, relative to the vault, portable by OS (D20).
@@ -104,16 +71,19 @@ pub fn mcp_python_command() -> &'static str {
     mcp_python_command_for(cfg!(windows))
 }
 
-/// The exact entry F8 manages (spec-installer-wizard §Merge): key order is
-/// the payload's (`type/command/cwd/environment/disabled`), preserved by
-/// the `preserve_order` serializer on both write and comparison.
-fn expected_rag_entry(
+/// The exact entry I1 manages (spec-installer-wizard §Merge): key order is
+/// the payload's (`type/command/cwd/protocol/environment/disabled`), preserved by
+/// the `preserve_order` serializer on both write and comparison. `protocol`
+/// is pinned to `legacy` (spec-mcp-server §Enmienda 2026-12-10: skip OpenCode's
+/// auto `server/discover` probe; the server stays dual-era).
+pub(super) fn expected_rag_entry(
     environment: serde_json::Map<String, serde_json::Value>,
 ) -> serde_json::Value {
     serde_json::json!({
         "type": "local",
         "command": [mcp_python_command(), "-m", "tepochcalli_mcp"],
         "cwd": ".",
+        "protocol": "legacy",
         "environment": serde_json::Value::Object(environment),
         "disabled": false
     })
@@ -145,10 +115,12 @@ pub fn secret_env_keys(environment: &serde_json::Map<String, serde_json::Value>)
     keys
 }
 /// Environment of the managed entry: every key the user already put there
-/// survives (D32 — `INDEXER_DIR`, `TEPOCHCALLI_TOP_K`…), and only the
-/// contract root is imposed. Insertion order is the user's, so pointing
-/// `TEPOCHCALLI_ROOT` at its existing position keeps a rerun byte-equal.
-fn merged_environment(
+/// survives (D32 — `INDEXER_DIR`, `TEPOCHCALLI_TOP_K`…), and the contract
+/// root plus the canonical `MODEL_DIR` default are imposed (ADR-023 §4.3:
+/// I1 defines `MODEL_DIR` before I2). Insertion order is the user's, so
+/// pointing each imposed key at its existing position keeps a rerun
+/// byte-equal.
+pub(super) fn merged_environment(
     current: Option<&serde_json::Value>,
 ) -> Result<serde_json::Map<String, serde_json::Value>, WizardError> {
     let mut environment = match current {
@@ -161,6 +133,9 @@ fn merged_environment(
         CONTRACT_ROOT_ENV.to_string(),
         serde_json::Value::String(".".to_string()),
     );
+    environment
+        .entry(MODEL_DIR_ENV.to_string())
+        .or_insert_with(|| serde_json::Value::String(MODELS_DEFAULT_DIR.to_string()));
     Ok(environment)
 }
 
@@ -204,7 +179,7 @@ fn merge_servers(doc: &mut serde_json::Value) -> Result<bool, WizardError> {
 }
 
 /// Temp file + rename in the same dir: a failed write never leaves half an
-/// `opencode.json` (same pattern as the F6 config and F7 metadata writes).
+/// `opencode.json` (same pattern as the I3 config and I5 metadata writes).
 fn atomic_write(target: &Path, body: &[u8]) -> Result<(), WizardError> {
     // shortcut: every fs failure maps to `PermissionDenied` (T7 convention).
     let tmp = target
@@ -218,57 +193,6 @@ fn atomic_write(target: &Path, body: &[u8]) -> Result<(), WizardError> {
     })
 }
 
-/// The four frozen `rag_status` blocks plus the health semantics of
-/// spec-mcp-server §rag_status: `degraded` needs an `E_*` reason and a
-/// non-empty `fix_hint`; `ok` needs both null; a guard error envelope is a
-/// handler failure, never a health verdict.
-fn parse_rag_status(body: &str) -> Result<RagHealth, WizardError> {
-    if json_raw(body, "error").is_some() {
-        return Err(WizardError::PhaseFailed);
-    }
-    for block in ["embedder", "index", "config", "health"] {
-        if json_raw(body, block).is_none() {
-            return Err(WizardError::PhaseFailed);
-        }
-    }
-    match json_raw(body, "mode") {
-        Some("local" | "api" | "none") => {}
-        _ => return Err(WizardError::PhaseFailed),
-    }
-    match json_raw(body, "state") {
-        Some("ok") => match (json_raw(body, "reason"), json_raw(body, "fix_hint")) {
-            (Some("null"), Some("null")) => Ok(RagHealth::Ok),
-            _ => Err(WizardError::PhaseFailed),
-        },
-        Some("degraded") => match (json_raw(body, "reason"), json_raw(body, "fix_hint")) {
-            (Some(reason), Some(hint))
-                if reason.starts_with("E_") && !hint.is_empty() && hint != "null" =>
-            {
-                Ok(RagHealth::Degraded)
-            }
-            _ => Err(WizardError::PhaseFailed),
-        },
-        _ => Err(WizardError::PhaseFailed),
-    }
-}
-
-/// Run the registered registration's interpreter with its cwd + env and
-/// validate the `rag_status` shape end to end (spec-mcp-server §rag_status).
-/// The contract env rides `extra_env`: the probe speaks `TEPOCHCALLI_ROOT`,
-/// not the flow sandbox.
-fn verify_rag_status(proc: &dyn CommandRunner, vault: &Path) -> Result<RagHealth, WizardError> {
-    let out = run_flow_cli(
-        proc,
-        vault,
-        &["-c", RAG_STATUS_PROBE],
-        &[(CONTRACT_ROOT_ENV, ".")],
-        None,
-        None,
-        super::flow_cli::PROBE_TIMEOUT,
-    )?;
-    parse_rag_status(out.stdout.trim())
-}
-
 /// I11a consent: warn (never the values, only the key names) and require an
 /// explicit confirmation before persisting. The default row is "No": nothing
 /// is written yet, so a decline (or a missing TUI, `None`) fails clean with
@@ -277,19 +201,16 @@ fn verify_rag_status(proc: &dyn CommandRunner, vault: &Path) -> Result<RagHealth
 /// adapters' documented prompt-failure invariant).
 fn confirm_secret_environment(ui: &dyn Ui, keys: &[String]) -> Result<(), WizardError> {
     ui.panel(
-        "Posibles secretos literales en opencode.json",
+        "Possible literal secrets in opencode.json",
         &format!(
-            "Estos valores del environment de {MANAGED_RAG} parecen secretos en claro \
-             y quedarían escritos sin cifrar en opencode.json:\n  {}",
+            "These environment values for {MANAGED_RAG} look like plaintext secrets \
+             and would be written unencrypted into opencode.json:\n  {}",
             keys.join(", ")
         ),
     );
     let choice = ui.select(
-        "¿Persistir opencode.json con esos valores?",
-        &[
-            "No: cancelar (recomendado)",
-            "Sí: persistir de todas formas",
-        ],
+        "Persist opencode.json with these values?",
+        &["No: cancel (recommended)", "Yes: persist anyway"],
         0,
     )?;
     if choice != 1 {
@@ -298,38 +219,38 @@ fn confirm_secret_environment(ui: &dyn Ui, keys: &[String]) -> Result<(), Wizard
     Ok(())
 }
 
-/// F8: backup → conservative merge (atomic, only when different, with the
-/// I11a secret-literal consent before any write) → `rag_status` end-to-end.
-/// A backup failure aborts before any mutation; any later failure
-/// compensates (the user file is restored byte-identical).
-pub fn run_phase8(
-    proc: &dyn CommandRunner,
-    vault: &Path,
-    ui: Option<&dyn Ui>,
-) -> Result<Phase8Report, WizardError> {
-    // shortcut: every fs failure maps to `PermissionDenied` (T7 convention).
+/// I1: conservative merge of `mcp.servers.tepochcalli-rag` (atomic, only
+/// when different, with the I11a secret-literal consent before any write).
+/// Defines `MODEL_DIR` (ADR-023 §4.3 default) before I2. On any failure the
+/// `opencode.json` bytes captured at entry are restored, so the user file
+/// survives byte-identical without a backup copy (ADR-022). The structural
+/// check moved to the end of I5 (`verify_installation`).
+pub fn merge_mcp_config(vault: &Path, ui: Option<&dyn Ui>) -> Result<Phase8Report, WizardError> {
+    // shortcut: every fs failure maps `PermissionDenied` (T7 convention).
     let target = vault.join(OPENCODE_JSON);
-    let original: Option<Vec<u8>> = if target.is_file() {
+    // A symlinked config would make the merge read (and the restore write)
+    // outside the vault; it is rejected like every other write boundary.
+    let kind = match std::fs::symlink_metadata(&target) {
+        Ok(meta) => Some(meta.file_type()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err(WizardError::PermissionDenied),
+    };
+    if kind.is_some_and(|kind| kind.is_symlink()) {
+        return Err(WizardError::PayloadCorrupt);
+    }
+    let original: Option<Vec<u8>> = if kind.is_some_and(|kind| kind.is_file()) {
         Some(std::fs::read(&target).map_err(|_| WizardError::PermissionDenied)?)
     } else {
         None
     };
-    if let Some(bytes) = &original {
-        // Un `.bak` enlazado no debe recibir el backup (escribiría fuera).
-        let _ = std::fs::remove_file(vault.join(OPENCODE_BAK));
-        std::fs::write(vault.join(OPENCODE_BAK), bytes)
-            .map_err(|_| WizardError::PermissionDenied)?;
-    }
-    let outcome = merge_and_verify(proc, vault, &target, original.as_deref(), ui);
+    let outcome = merge_only(&target, original.as_deref(), ui);
     if outcome.is_err() {
-        compensate_phase8(vault);
+        restore_opencode(&target, original.as_deref(), ui);
     }
     outcome
 }
 
-fn merge_and_verify(
-    proc: &dyn CommandRunner,
-    vault: &Path,
+fn merge_only(
     target: &Path,
     original: Option<&[u8]>,
     ui: Option<&dyn Ui>,
@@ -344,9 +265,7 @@ fn merge_and_verify(
     // explicit TUI consent right before the write. Without a TUI (`None`,
     // headless) there is no confirmation possible: fail typed instead of
     // guessing (same rule as the mirror-http door). A decline or Esc/EOF
-    // propagates from `ui.select` before `atomic_write` ⇒ compensation only
-    // rewrites identical bytes. Idempotent reruns (`changed == false`) never
-    // re-ask: nothing would be persisted.
+    // propagates from `ui.select` before `atomic_write`.
     if changed {
         let environment = &doc["mcp"]["servers"][MANAGED_RAG]["environment"];
         if let Some(environment) = environment.as_object() {
@@ -364,45 +283,27 @@ fn merge_and_verify(
         body.push('\n');
         atomic_write(target, body.as_bytes())?;
     }
-    let health = verify_rag_status(proc, vault)?;
-    // I11b: success closes the .bak's protection window — remove it. A failed
-    // removal is only a warning (the residue breaks nothing); failures of the
-    // phase itself keep the backup via `compensate_phase8`.
-    if original.is_some() && std::fs::remove_file(vault.join(OPENCODE_BAK)).is_err() {
-        if let Some(ui) = ui {
-            ui.panel(
-                "Backup residual",
-                "No se pudo borrar opencode.json.bak tras el éxito; es inofensivo \
-                 (la instalación quedó correcta) y se puede borrar a mano.",
-            );
-        }
-    }
-    Ok(Phase8Report { changed, health })
+    Ok(Phase8Report { changed })
 }
 
-/// F8 compensation: restore the pre-merge bytes (or remove the file F8
-/// created when none pre-existed); the backup is removed ONLY when the
-/// restore succeeded — a failed write keeps the `.bak` as the last good
-/// copy (mailing user data is never the compensation's outcome). Missing
-/// backup + missing file is a no-op.
-pub fn compensate_phase8(vault: &Path) {
-    let target = vault.join(OPENCODE_JSON);
-    let backup = vault.join(OPENCODE_BAK);
-    // Un `.bak` enlazado es ajeno: no se lee; se deja y el panel lo reporta.
-    if std::fs::symlink_metadata(&backup).is_ok_and(|m| m.file_type().is_symlink()) {
-        return;
-    }
-    match std::fs::read(&backup) {
-        Ok(bytes) => {
-            if std::fs::write(&target, &bytes).is_ok() {
-                let _ = std::fs::remove_file(&backup);
-            }
-        }
-        Err(_) => {
-            // No backup ⇒ F8 created the file (absent at entry); remove it.
-            // A pre-existing user file always leaves a backup, so this never
-            // deletes user data (single-threaded installer, seconds apart).
-            let _ = std::fs::remove_file(&target);
+/// Best-effort restore of the bytes captured before the merge; a restore that
+/// fails is reported, never silent (the user file is the only copy).
+fn restore_opencode(target: &Path, original: Option<&[u8]>, ui: Option<&dyn Ui>) {
+    let outcome = match original {
+        Some(bytes) => atomic_write(target, bytes),
+        None => match std::fs::remove_file(target) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(WizardError::PermissionDenied),
+        },
+    };
+    if outcome.is_err() {
+        if let Some(ui) = ui {
+            ui.panel(
+                "Restore failed",
+                "I1 failed and the original opencode.json could not be restored. \
+                 Inspect the file before retrying.",
+            );
         }
     }
 }
@@ -411,9 +312,6 @@ pub fn compensate_phase8(vault: &Path) {
 mod tests {
     use super::*;
 
-    /// I11a: pure heuristic — real provider markers win; long unpunctuated
-    /// tokens read as secrets; paths/format lists with punctuation or short
-    /// values never do.
     #[test]
     fn secret_env_keys_matches_markers_and_entropy() {
         let secrets: &[&str] = &[
@@ -460,40 +358,5 @@ mod tests {
             secret_env_keys(serde_json::json!({"N": 1}).as_object().unwrap()).is_empty(),
             "non-string values are never flagged"
         );
-    }
-
-    #[test]
-    fn parse_rag_status_rejects_error_envelopes() {
-        // El envoltorio de error del guard es un fallo de handler, nunca un
-        // veredicto de salud (cubre el `json_raw` compartido en el camino).
-        assert_eq!(
-            parse_rag_status(r#"{"error":"E_X","reason":"boom"}"#),
-            Err(WizardError::PhaseFailed)
-        );
-    }
-
-    /// L2-3: si la restauración del `.bak` falla (destino ocupado por un
-    /// directorio ⇒ EISDIR con cualquier uid), el backup SOBREVIVE: nunca
-    /// queda una copia de los bytes del usuario sola en un write que falló.
-    #[test]
-    fn failed_restore_keeps_the_backup() {
-        let Ok(vault) = tempfile::tempdir() else {
-            panic!("tempdir");
-        };
-        let backup = vault.path().join(OPENCODE_BAK);
-        if let Err(err) = std::fs::write(&backup, b"# original\n") {
-            panic!("fixture .bak: {err}");
-        }
-        let target = vault.path().join(OPENCODE_JSON);
-        if let Err(err) = std::fs::create_dir(&target) {
-            panic!("fixture target dir (IEID saboteado): {err}");
-        }
-
-        compensate_phase8(vault.path());
-
-        match std::fs::read(&backup) {
-            Ok(bytes) => assert_eq!(bytes, b"# original\n", "el .bak sobrevive"),
-            Err(err) => panic!("el .bak no puede perderse: {err}"),
-        }
     }
 }

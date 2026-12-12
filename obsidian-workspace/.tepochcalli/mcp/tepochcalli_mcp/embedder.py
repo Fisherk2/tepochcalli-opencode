@@ -34,6 +34,7 @@ consume para pasarla a la op y para el scrub. Jamás se concatena a mensajes.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -41,6 +42,8 @@ from typing import Literal, Protocol, cast
 
 from tepochcalli_flow.config import Config
 from tepochcalli_flow.model_store import snapshot_defect
+
+logger = logging.getLogger(__name__)
 
 type EmbedderMode = Literal["local", "api", "none"]
 """Vocabulario D7.3/ADR-007 de `rag_status.embedder.mode` (spec §rag_status)."""
@@ -186,10 +189,19 @@ def local_cut(op: AsyncEmbedder) -> Callable[[str], list[float]]:
             # es async y este callable es sync por contrato del puerto.
             return _to_floats(asyncio.run(op.embed(text)))
         except Exception as exc:  # noqa: BLE001 — frontera: se clasifica TODO
+            # Un fallo de la PRIMERA carga puede ser transitorio (carrera de
+            # construcción en frío, beta.14): se reintenta UNA vez y el detalle
+            # jamás se descarta en silencio — queda en el log del server.
             detail = f"{type(exc).__name__}: {exc}"
-            if _offline_mode():
-                raise EmbedderOfflineError(detail) from None
-            raise EmbedderModelError(detail) from None
+            logger.warning("local embed failed (first attempt, retrying once): %s", detail)
+            try:
+                return _to_floats(asyncio.run(op.embed(text)))
+            except Exception as exc2:  # noqa: BLE001 — frontera: se clasifica TODO
+                detail = f"{type(exc2).__name__}: {exc2}"
+                logger.warning("local embed failed after retry: %s", detail)
+                if _offline_mode():
+                    raise EmbedderOfflineError(detail) from None
+                raise EmbedderModelError(detail) from None
 
     return cut
 

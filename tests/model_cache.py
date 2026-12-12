@@ -33,12 +33,13 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Final
 
-from tepochcalli_flow.config import (
-    DEFAULT_EMBEDDING_MODEL,
-    MODEL_REVISION,
-    model_slug,
-)
+from tepochcalli_flow.config import CONFIG_RELPATH, model_slug
+
+SAMPLE_MODEL: Final = "paraphrase-multilingual-MiniLM-L12-v2"
+SAMPLE_REVISION: Final = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+"""Modelo de muestra de los fixtures — declarado explícitamente, NO un default del producto."""
 
 SPIKE_MODEL_CACHE = Path("/tmp/opencode/tepochcalli-t1-spike/models")
 """Cache estable del spike T1 (MiniLM ~470 MB); solo existe en el host de desarrollo."""
@@ -66,6 +67,7 @@ def link_model_cache(vault: Path, cache: Path) -> Path:
     duplica el modelo—; en frío se deja ausente y el write path lo materializa
     (la única descarga permitida, la que CI persiste). El repo jamás se toca.
     """
+    _configure_sample_model(vault)
     cache.mkdir(parents=True, exist_ok=True)
     models_link = vault / ".tepochcalli" / "models"
     models_link.parent.mkdir(parents=True, exist_ok=True)
@@ -74,12 +76,25 @@ def link_model_cache(vault: Path, cache: Path) -> Path:
     return models_link
 
 
+def _configure_sample_model(vault: Path) -> None:
+    """Declara el modelo de muestra en el toml: la fixture lo elige, sin default."""
+    config_path = vault / CONFIG_RELPATH
+    if config_path.exists():
+        return  # escenarios con config propia no se pisan
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(
+        f'[embedding]\nprovider = "local"\nmodel = "{SAMPLE_MODEL}"\n'
+        f'revision = "{SAMPLE_REVISION}"\n',
+        encoding="utf-8",
+    )
+
+
 def _link_stable_snapshot(models_link: Path, cache: Path) -> None:
     """Crea `<models>/<slug>@<sha>` → snapshot HF si el snapshot está cacheado."""
     snapshot = _find_snapshot(cache)
     if snapshot is None:
         return
-    stable = models_link / f"{model_slug(DEFAULT_EMBEDDING_MODEL)}@{MODEL_REVISION}"
+    stable = models_link / f"{model_slug(SAMPLE_MODEL)}@{SAMPLE_REVISION}"
     if stable.exists() or stable.is_symlink():
         return
     stable.symlink_to(snapshot, target_is_directory=True)
@@ -87,11 +102,11 @@ def _link_stable_snapshot(models_link: Path, cache: Path) -> None:
 
 def _find_snapshot(cache: Path) -> Path | None:
     """Localiza el snapshot HF del modelo/revisión default en el cache resuelto."""
-    model = DEFAULT_EMBEDDING_MODEL.replace("/", "--")
+    model = SAMPLE_MODEL.replace("/", "--")
     slugs = (f"models--{model}", f"models--sentence-transformers--{model}")
     for root in (cache, cache / "hub"):
         for slug in slugs:
-            snapshot = root / slug / "snapshots" / MODEL_REVISION
+            snapshot = root / slug / "snapshots" / SAMPLE_REVISION
             if snapshot.is_dir():
                 return snapshot
     return None
@@ -123,6 +138,6 @@ def _snapshot_cached(cache: Path) -> bool:
     como raíz de cache hub v1: refs/blobs/snapshots ahí) y `cache/hub/`
     (`HF_HUB_CACHE` por defecto bajo `HF_HOME`; ahí vive Docling).
     """
-    model = DEFAULT_EMBEDDING_MODEL.replace("/", "--")
+    model = SAMPLE_MODEL.replace("/", "--")
     slugs = (f"models--{model}", f"models--sentence-transformers--{model}")
     return any((root / slug).is_dir() for root in (cache, cache / "hub") for slug in slugs)

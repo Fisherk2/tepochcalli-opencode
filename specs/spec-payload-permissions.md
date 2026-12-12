@@ -1,6 +1,6 @@
 # Spec: Permisos de los 5 agentes del payload (OpenCode V2)
 
-* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): bloques inline + global 313 reglas; D-P4-2 SUPERSEDED — ver §Enmienda 2026-11-11 al final) · **Enmendada 2026-11-12** (alineación con el bloque global — ver §Enmienda 2026-11-12)
+* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): bloques inline + global 313 reglas; D-P4-2 SUPERSEDED — ver §Enmienda 2026-11-11 al final) · **Enmendada 2026-11-12** (alineación con el bloque global — ver §Enmienda 2026-11-12) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `deny` sobre `.tepochcalli/tepochcalli.toml`** (ADR-021/TD-75, aplicación en S7) · **Enmienda 2026-12-02 (Accepted) — `deny` vigente** (§Enmienda 2026-12-02) · **Enmienda 2026-12-03 (orden del dueño) — espejo `shell` del TOML** (§Enmienda 2026-12-03)
 * **Fase:** Phase 4 (diseño) — especificación hermana de [specs/spec-payload-vault.md](spec-payload-vault.md) (D-P4-4/D-P4-11); Phase 5 ejecuta literal
 * **Date:** 2026-11-04
 * **Author:** Arquitecto (calpulli T4, Phase 4)
@@ -12,8 +12,7 @@
 Esta spec es dueña de la **frontera de seguridad** del payload: el frontmatter y el bloque
 `permissions` de los 5 agentes primarios (`.opencode/agents/{itzamna,nezahualcoyotl,pochteca,chilam,tlacuilo}.md`).
 Los cuerpos (system prompts) viven en [specs/spec-payload-agents.md](spec-payload-agents.md) (T5); aquí
-solo se fija el header y la superficie de escritura. **No se escribe nada en `obsidian-workspace/` en
-esta fase.**
+solo se fija el header y la superficie de escritura (no se escribe en `obsidian-workspace/` en esta fase).
 
 ## Detailed Design
 
@@ -26,18 +25,13 @@ inglés con patrón «Name - Role» (D-P4-8), `mode: primary` explícito y **sin
 
 | Archivo | `description` literal |
 | --- | --- |
-| `itzamna.md` | `"Itzamna - Supreme Orchestrator"` |
-| `nezahualcoyotl.md` | `"Nezahualcoyotl - The Architect"` |
-| `pochteca.md` | `"Pochteca - The Explorer"` |
-| `chilam.md` | `"Chilam - The Auditor"` |
-| `tlacuilo.md` | `"Tlacuilo - The Engineer"` |
+| `itzamna.md` · `nezahualcoyotl.md` · `pochteca.md` · `chilam.md` · `tlacuilo.md` | `"Itzamna - Supreme Orchestrator"` · `"Nezahualcoyotl - The Architect"` · `"Pochteca - The Explorer"` · `"Chilam - The Auditor"` · `"Tlacuilo - The Engineer"` |
 
 Cada cuerpo (system prompt, inglés, ≤60 líneas) incluye: persona UH (1-2 líneas); propósito en el
 workflow con su bandeja exacta; MCP-first (`search` de `tepochcalli-rag` antes de lectura cruda de
 `00-resources/`, `index_refresh()` con dudas de frescura, ante cualquier `E_*` → `rag_status()` +
-reportar el `fix_hint`, no el error crudo); no-contaminación (WARN si hay archivos del usuario en
-bandejas 01-05); formato de cita `source_path » heading (chars x–y)`; cláusula "el AGENTS.md del
-vault manda y es editable".
+`fix_hint`, no el error crudo); no-contaminación (WARN si hay archivos del usuario en bandejas 01-05);
+cita `source_path » heading (chars x–y)`; cláusula "el AGENTS.md del vault manda y es editable".
 
 **Orden = política.** Las reglas se resuelven por last-match-wins ([§Semántica de `permissions`](spec-payload-vault.md#semántica-de-permissions) en el blueprint):
 regla amplia primero, excepción específica AL FINAL. Un `deny` amplio delante de un `allow`
@@ -175,61 +169,25 @@ El deny de `research/**` va DESPUÉS del allow (last-match): su bandeja es el ro
 **Chilam** (`/validate`, `/cite`, `/review`) — `"Chilam - The Auditor"`:
 
 ```yaml
-permissions:
-  - action: external_directory
-    resource: "*"
-    effect: deny
-  - action: edit
-    resource: "*"
-    effect: deny
-  - action: subagent
-    resource: "*"
-    effect: deny
-  - action: shell
-    resource: "*"
-    effect: deny
-  - action: webfetch
-    resource: "*"
-    effect: deny
-  - action: websearch
-    resource: "*"
-    effect: deny
-  - action: read
-    resource: "*"
-    effect: allow
-  - action: glob
-    resource: "*"
-    effect: allow
-  - action: grep
-    resource: "*"
-    effect: allow
-  - action: skill
-    resource: "*"
-    effect: allow
-  - action: question
-    resource: "*"
-    effect: allow
-  - action: todowrite
-    resource: "*"
-    effect: allow
-  - action: lsp
-    resource: "*"
-    effect: allow
-  - action: read
-    resource: "*.env"
-    effect: deny
-  - action: read
-    resource: "*.env.*"
-    effect: deny
-  - action: read
-    resource: ".tepochcalli/config/**"
-    effect: deny
-  - action: edit
-    resource: "03-citations/**"
-    effect: allow
-  - action: edit
-    resource: "04-review/**"
-    effect: allow
+permissions:                    # literal vigente: obsidian-workspace/.opencode/agents/chilam.md
+  - {action: external_directory, resource: "*", effect: deny}
+  - {action: edit,      resource: "*", effect: deny}
+  - {action: subagent,  resource: "*", effect: deny}
+  - {action: shell,     resource: "*", effect: deny}
+  - {action: webfetch,  resource: "*", effect: deny}
+  - {action: websearch, resource: "*", effect: deny}
+  - {action: read,      resource: "*", effect: allow}           # house actions del auditor
+  - {action: glob,      resource: "*", effect: allow}
+  - {action: grep,      resource: "*", effect: allow}
+  - {action: skill,     resource: "*", effect: allow}
+  - {action: question,  resource: "*", effect: allow}
+  - {action: todowrite, resource: "*", effect: allow}
+  - {action: lsp,       resource: "*", effect: allow}
+  - {action: read, resource: "*.env",     effect: deny}         # SUPERSEDED 2026-11-12 (vive en el global)
+  - {action: read, resource: "*.env.*",   effect: deny}         # idem
+  - {action: read, resource: ".tepochcalli/config/**", effect: deny}  # idem
+  - {action: edit, resource: "03-citations/**", effect: allow}  # sus dos bandejas
+  - {action: edit, resource: "04-review/**",    effect: allow}
 ```
 
 Audita lo recolectado, no investiga fuente nueva (trazabilidad: web negada); informes en
@@ -335,55 +293,23 @@ mandar sobre su prompt o la config del harness.
 `"Itzamna - Supreme Orchestrator"`:
 
 ```yaml
-permissions:
-  - action: external_directory
-    resource: "*"
-    effect: deny
-  - action: edit
-    resource: "*"
-    effect: deny
-  - action: subagent
-    resource: "*"
-    effect: deny
-  - action: shell
-    resource: "*"
-    effect: deny
-  - action: webfetch
-    resource: "*"
-    effect: deny
-  - action: websearch
-    resource: "*"
-    effect: deny
-  - action: read
-    resource: "*"
-    effect: allow
-  - action: glob
-    resource: "*"
-    effect: allow
-  - action: grep
-    resource: "*"
-    effect: allow
-  - action: skill
-    resource: "*"
-    effect: allow
-  - action: question
-    resource: "*"
-    effect: allow
-  - action: todowrite
-    resource: "*"
-    effect: allow
-  - action: lsp
-    resource: "*"
-    effect: allow
-  - action: read
-    resource: "*.env"
-    effect: deny
-  - action: read
-    resource: "*.env.*"
-    effect: deny
-  - action: read
-    resource: ".tepochcalli/config/**"
-    effect: deny
+permissions:                    # literal vigente: obsidian-workspace/.opencode/agents/itzamna.md
+  - {action: external_directory, resource: "*", effect: deny}   # frontera del vault
+  - {action: edit,      resource: "*", effect: deny}            # su salida es análisis/enrutamiento
+  - {action: subagent,  resource: "*", effect: deny}            # ~165 subagents Códice: inertes
+  - {action: shell,     resource: "*", effect: deny}
+  - {action: webfetch,  resource: "*", effect: deny}            # no investiga: enruta
+  - {action: websearch, resource: "*", effect: deny}
+  - {action: read,      resource: "*", effect: allow}           # house actions del orquestador
+  - {action: glob,      resource: "*", effect: allow}
+  - {action: grep,      resource: "*", effect: allow}
+  - {action: skill,     resource: "*", effect: allow}
+  - {action: question,  resource: "*", effect: allow}
+  - {action: todowrite, resource: "*", effect: allow}
+  - {action: lsp,       resource: "*", effect: allow}
+  - {action: read, resource: "*.env",     effect: deny}         # SUPERSEDED 2026-11-12 (vive en el global)
+  - {action: read, resource: "*.env.*",   effect: deny}         # idem
+  - {action: read, resource: ".tepochcalli/config/**", effect: deny}  # idem
 ```
 
 Enrutamiento por comandos, no spawns: `subagent * deny` deja los ~165 subagents Códice catalogados
@@ -424,30 +350,23 @@ investigación). Edit deny: su salida es análisis/enrutamiento/estado. Sin web:
 
 ## Verificación (simulación last-match-wins)
 
-Simulación ejecutada el 2026-11-04 con el intérprete del §Semántica de `permissions` (glob `*`
-cruza `/`, `?` = un carácter, sin coincidencia ⇒ `ask`). 42 probes, 42/42 esperado == real:
-
-| Agente | Probes | Casos clave (esperado → real) |
-| --- | --- | --- |
-| Pochteca | 9 | `edit 01-tasks/research/x.md` allow → allow · `edit 02-drafts/x.md` deny → deny |
-| Nezahualcóyotl | 6 | `edit 01-tasks/research/x.md` deny → deny · `edit 01-tasks/plan.md` allow → allow |
-| Chilam | 6 | `edit 03-citations/x.md` allow → allow · `edit 02-drafts/x.md` deny → deny |
-| Tlacuilo | 15 | `edit 05-outputs/x.csv` allow → allow · `edit 00-resources/x.md` deny → deny · `edit AGENTS.md` deny → deny · `edit opencode.json` deny → deny · `edit .git/config` deny → deny |
-| Itzamná | 6 | `edit` cualquiera deny → deny |
-
-Lectura de secretos en los 5: `.env`, `sub/.env`, `.env.local`, `config/.env`, `secrets.env` →
-`deny`; `.tepochcalli/config/tepochcalli.toml` → `deny`. Sin reglas muertas.
+Simulación ejecutada el 2026-11-04 con el intérprete del §Semántica de `permissions` (glob `*` cruza
+`/`, `?` = un carácter, sin coincidencia ⇒ `ask`): **42 probes, 42/42 esperado == real**. Casos clave por
+agente — Pochteca (9): `edit 01-tasks/research/x.md` allow, `edit 02-drafts/x.md` deny · Nezahualcóyotl
+(6): `edit 01-tasks/research/x.md` deny, `edit 01-tasks/plan.md` allow · Chilam (6): `edit 03-citations/x.md`
+allow, `edit 02-drafts/x.md` deny · Tlacuilo (15): `edit 05-outputs/x.csv` allow; deny en `00-resources/x.md`,
+`AGENTS.md`, `opencode.json`, `.git/config` · Itzamná (6): `edit` cualquiera deny. Lectura de secretos en
+los 5: `.env`, `sub/.env`, `.env.local`, `config/.env`, `secrets.env` → `deny`; sin reglas muertas. (El
+probe `read .tepochcalli/config/tepochcalli.toml` quedó **SUPERSEDED** por §Enmienda 2026-11-12: era `deny`
+en el diseño Phase 4 y `allow` en el payload real.)
 
 ## Enmienda 2026-11-11 — formato revisado ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md))
 
-Los bloques de arriba quedan como **diseño histórico Phase 4**: el payload real
-(`b4cc8ff`..`1ce44ca`) lleva **permisos inline verificados por agente** (edit acotado por
-bandeja, web/subagent/shell según rol — ver mensajes de commit) y **array global de 313
-reglas** anti-destructivo en `opencode.json`. **D-P4-2 SUPERSEDED**: la política efectiva
-vuelve a ser `global ++ bloque` (last-match-wins); los bloques inline se verificaron
-contra ese global. La §Nota de fusión se lee invertida: sin array no hay política
-completa; si el global cambia, re-verificar los 5 bloques. D-P4-3 intacta (sin reglas
-`<server>_<tool>` por agente).
+Los bloques de arriba quedan como **diseño histórico Phase 4**: el payload real (`b4cc8ff`..`1ce44ca`)
+lleva **permisos inline verificados por agente** (edit acotado por bandeja, web/subagent/shell según rol)
+y **array global de 313 reglas** anti-destructivo en `opencode.json`. **D-P4-2 SUPERSEDED**: la política
+efectiva vuelve a ser `global ++ bloque` (last-match-wins) y los bloques se verificaron contra ese global;
+la §Nota de fusión se lee invertida — si el global cambia, re-verificar los 5 bloques. D-P4-3 intacta.
 
 ## Enmienda 2026-11-12 — la política de secretos vive en el bloque global
 
@@ -463,20 +382,16 @@ casa con cualquier ruta es el global `* allow` (1506) o un `deny` posterior más
 **Reglas `read` del global (literal, `opencode.json:línea`).**
 
 ```text
-1506 `*` allow · 1512 `*.env` deny · 1517 `*.env.*` deny
-1522 `*.env.example` allow · 1527 `.npmrc` deny · 1532 `*.pem` deny
-1537 `*.key` deny · 1542 `*.p12` deny · 1547 `*.pfx` deny
-1552 `credentials.json` deny · 1557 `*x-session-cookies*` deny · 1562 `.cargo/credentials` deny
-1567 `service-account*.json` deny · 1572 `.ssh/id_*` deny · 1577 `.ssh/config` deny
-1582 `.aws/credentials` deny · 1587 `.kube/config` deny · 1592 `.netrc` deny
-1597 `.pgpass` deny · 1602 `.git-credentials` deny · 1607 `.s3cfg` deny
-1612 `.config/gh/hosts.yml` deny · 1617 `.docker/config.json` deny · 1622 `*.gpg` deny
-1627 `*.ovpn` deny · 1632 `*.mobileprovision` deny · 1637 `*id_rsa*` deny
-1642 `*id_ed25519*` deny · 1647 `*id_ecdsa*` deny · 1652 `*.envrc*` deny
-1657 `**/.npmrc` deny · 1662 `credentials.json*` deny · 1667 `**/credentials.json` deny
-1672 `**/service-account*.json` deny · 1677 `**/.aws/credentials` deny · 1682 `**/.kube/config` deny
-1687 `**/.netrc` deny · 1692 `**/.pgpass` deny · 1697 `**/.git-credentials` deny
-1702 `**/.cargo/credentials` deny · 1707 `*docker/config.json*` deny
+1506 `*` allow · 1512 `*.env` deny · 1517 `*.env.*` deny · 1522 `*.env.example` allow
+1527 `.npmrc` · 1532 `*.pem` · 1537 `*.key` · 1542 `*.p12` · 1547 `*.pfx` · 1552 `credentials.json`
+1557 `*x-session-cookies*` · 1562 `.cargo/credentials` · 1567 `service-account*.json` · 1572 `.ssh/id_*`
+1577 `.ssh/config` · 1582 `.aws/credentials` · 1587 `.kube/config` · 1592 `.netrc` · 1597 `.pgpass`
+1602 `.git-credentials` · 1607 `.s3cfg` · 1612 `.config/gh/hosts.yml` · 1617 `.docker/config.json`
+1622 `*.gpg` · 1627 `*.ovpn` · 1632 `*.mobileprovision` · 1637 `*id_rsa*` · 1642 `*id_ed25519*`
+1647 `*id_ecdsa*` · 1652 `*.envrc*` · 1657 `**/.npmrc` · 1662 `credentials.json*` · 1667 `**/credentials.json`
+1672 `**/service-account*.json` · 1677 `**/.aws/credentials` · 1682 `**/.kube/config` · 1687 `**/.netrc`
+1692 `**/.pgpass` · 1697 `**/.git-credentials` · 1702 `**/.cargo/credentials` · 1707 `*docker/config.json*`
+(todas deny salvo 1506 allow y 1522 allow)
 ```
 
 **Cobertura real de secretos.** Con `read * allow` (1506) siempre casando, el efecto `read`
@@ -493,3 +408,84 @@ casa con cualquier ruta es el global `* allow` (1506) o un `deny` posterior más
 **SUPERSEDED.** Las reglas inline `read *.env deny`, `read *.env.* deny` y `read .tepochcalli/config/** deny` de los §Blueprint y los probes de §Verificación que las usaban quedan **SUPERSEDED** por esta enmienda. El diseño Phase 4 se conserva como historia; la política vigente es la de arriba (mismo patrón que [ADR-012](../docs/adr/adr-012-formato-payload-revisado.md)).
 
 **GAP declarado: `.tepochcalli/config/**` ⇒ `allow`.** El global no incluye esa ruta y el último `read` que casa es `* allow` (1506) — **no** `ask`, como se creía antes de medir. Consecuencia: un agente puede leer `tepochcalli.toml` (claves del embedder) sin confirmación. Cerrarlo exige **una regla global nueva** (`{action: read, resource: ".tepochcalli/config/**", effect: deny}`) después de `read * allow` y antes de `*.env.example`: cambio de payload, no autorizado en Phase 6. El test lo declara como GAP (`test_tepochcalli_config_is_a_declared_gap`), no como fallo.
+
+## Enmienda 2026-12-01 — `deny` sobre `.tepochcalli/tepochcalli.toml` (ADR-021, **Accepted 2026-12-01**)
+
+**Status: Accepted 2026-12-01** — el dueño ordenó el 2026-12-01 **especificar y aplicar** la regla en la
+tajada **S7** del plan Phase 6.12; el FTR lo concedió el dueño el 2026-12-01. Decisión de fondo:
+[ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) §4.1 c (la config del usuario pasa a
+`.tepochcalli/tepochcalli.toml` y puede llevar `api_key` en claro con permisos `600`). Deuda asociada:
+**TD-75** (`docs/TECH_DEBT.md:97`).
+
+**Por qué deja de ser inocuo el GAP de §Enmienda 2026-11-12.** Mientras la clave podía vivir solo en
+`{env:VAR}`, leer `.tepochcalli/config/**` era un GAP de higiene. Con `api_key` en claro en el fichero,
+`read * allow` (1506) permite a los 5 agentes leer la credencial del proveedor y exponerla en un
+contexto de LLM. Medido (2026-12-01): 313 reglas globales (`grep -c '"action"'` sobre el fichero), 41 de
+ellas `read`, y **0** reglas en los 5 `.opencode/agents/*.md` que nombren `.tepochcalli` o
+`tepochcalli.toml` ⇒ decide el global. La regla se especifica aquí; **la edición de
+`obsidian-workspace/opencode.json` ocurre en S7** — este lote no toca el payload.
+
+### Regla canónica (bloque `permissions` global de `obsidian-workspace/opencode.json`)
+
+```jsonc
+{ "action": "read", "resource": ".tepochcalli/tepochcalli.toml", "effect": "deny" }
+{ "action": "read", "resource": ".tepochcalli-backup-*/**/tepochcalli.toml", "effect": "deny" }
+{ "action": "read", "resource": ".tepochcalli/tepochcalli.toml.example", "effect": "allow" }
+```
+
+| Requisito | Detalle verificable |
+| --- | --- |
+| Posición | tras `read * allow` (1506) y junto a `*.env`/`*.env.*` (1512/1517); la excepción `.example` **después** del `deny` — last-match-wins decide, no la intención |
+| Anclaje exacto | ruta literal del fichero, sin globs de extensión: `*.toml` cazaría `pyproject.toml` y `.tepochcalli/tepochcalli.toml.example` (plantilla trackeada que **viaja en la rueda**) |
+| Cobertura del backup | el backup de Remove vive dentro del vault como `.tepochcalli-backup-<stamp>/` (`maintenance.rs:61`) y contiene la config con la clave: sin la segunda regla, el `deny` se evade con `read .tepochcalli-backup-*/…` |
+| Espejo `shell` (2026-12-03) | 5 reglas nuevas tras `* ./.env.example allow` y antes de `* .npmrc`: `* .tepochcalli/tepochcalli.toml` deny, `* ./.tepochcalli/tepochcalli.toml` deny, `* .tepochcalli-backup-*/**/tepochcalli.toml` deny, `* .tepochcalli/tepochcalli.toml.example` allow, `* ./.tepochcalli/tepochcalli.toml.example` allow; los allow van detrás de los deny para que last-match-wins deje legible la plantilla trackeada |
+| Recuento | 313 reglas globales (medido `grep -c '"action"' obsidian-workspace/opencode.json` = 313) pasan a **316** con las 3 reglas `read` de S7, a **321** con las 5 reglas `shell` ordenadas el 2026-12-03 y a **323** con las 2 reglas `edit` del runtime (`*.tepochcalli/*` y `*.tepochcalli-backup-*`, 2026-12-03); el freeze del blueprint y el listado de 313 quedan documentados en [spec-payload-vault](spec-payload-vault.md) y §Enmienda 2026-11-12 |
+| Límite del `edit` global (2026-12-03) | V2 añade las reglas del agente **después** de las globales: `itzamna` las deja en `ask` y `chilam`/`tlacuilo` en `allow` con su `edit *` inline, así que el deny global solo protege a `pochteca` y `nezahualcoyotl`. Decisión del dueño 2026-12-03: no tocar agentes; el hueco queda pineado por `test_tepochcalli_runtime_edit_policy_is_pinned` |
+| Test | `tests/unit/test_payload_permissions.py:51,206-208`: `GAP_READ_PATH` cambia a `.tepochcalli/tepochcalli.toml` y `test_tepochcalli_config_is_a_declared_gap` (aserto `allow`) pasa a aserto `deny` + un probe del `.example` que aserte `allow` y otro del backup que aserte `deny` |
+
+### Criterios de aceptación medibles (S7)
+
+* Simulación last-match-wins (misma del §Verificación): `read .tepochcalli/tepochcalli.toml` ⇒ **deny**
+  en los 5 agentes; `read .tepochcalli/tepochcalli.toml.example` ⇒ **allow**; `read
+  .tepochcalli-backup-20261201-101500/tepochcalli.toml` ⇒ **deny**; `read pyproject.toml` y `read
+  .tepochcalli/pyproject.toml` ⇒ sin cambio de efecto (la regla no los toca).
+* Cero cambios en los demás bloques: los 5 inline del payload no declaran `read` (medido: 0), así que el
+  global decide; añadir la regla no reabre ningún `allow` existente.
+* El JSON sigue válido tras la inserción (mismo guard del test de payload) y `docs/SECURITY.md` pasa a
+  nombrar el fichero, no el directorio `config/`.
+
+### Tabla de impacto (inventario anterior → destino)
+
+| ruta:línea | qué hace hoy | destino con esta enmienda |
+| --- | --- | --- |
+| `obsidian-workspace/opencode.json:1506` | `read *` allow global (última regla que casa para la ruta de config) | + 3 reglas nuevas tras él: deny de la config, deny del backup, allow del `.example` |
+| `obsidian-workspace/opencode.json:1512,1517,1522` | `*.env` / `*.env.*` deny, `*.env.example` allow | patrón replicado (anclado a la ruta, no a la extensión) |
+| `tests/unit/test_payload_permissions.py:51,206-208` | `GAP_READ_PATH = ".tepochcalli/config/tepochcalli.toml"` + aserto `allow` (GAP declarado) | ruta nueva + aserto `deny`; probes del `.example` y del backup |
+| `crates/tepochcalli/src/application/maintenance.rs:61` | `BACKUP_PREFIX = ".tepochcalli-backup-"` dentro del vault | justifica la regla de backup (la clave sobrevive al Remove en esa carpeta) |
+| `docs/TECH_DEBT.md:97` | TD-75: GAP de permisos sobre la config con `api_key` | se cierra en S7 con esta regla y su test |
+
+## Enmienda 2026-12-02 (Accepted)
+
+**Status: Accepted 2026-12-02** — decisión del dueño en C4.5 (`CHANGELOG.md`). La regla de la
+§Enmienda 2026-12-01 **sigue vigente**: `read` con `effect: deny` sobre
+**`.tepochcalli/tepochcalli.toml`** (raíz del runtime), más el `deny` del backup y el `allow` del
+`.example`, con aplicación en **S7**; no se reabre el GAP ni se vuelve a `config/`.
+
+* El registro de `trust_remote_code` **por `id`+SHA** no cambia estas tres reglas: la config sigue
+  llevando `api_key` en claro con `600` y sigue siendo ilegible para los 5 agentes.
+* Config vieja: **sin aviso**, sin migración ni `tepochcalli config --migrate` (ADR-021
+  §Preguntas abiertas); la ruta vieja no recibe ninguna regla nueva.
+
+## Enmienda 2026-12-03 — espejo `shell` del TOML (orden del dueño)
+
+**Orden del dueño 2026-12-03:** extender las 3 reglas `read` de la §Enmienda 2026-12-01 a la
+superficie `shell`, porque un agente puede eludir el `deny` de lectura con `cat` u otros comandos de
+terminal. Se insertan 5 reglas en el bloque global de `obsidian-workspace/opencode.json` detrás de
+`* ./.env.example allow` y antes de `* .npmrc` (mismo patrón que el bloque `.env`): deny de la ruta,
+deny de `./`, deny del backup `.tepochcalli-backup-*`, y los dos allow del `.example` trackeado al
+final para que last-match-wins lo mantenga legible. Total: **323** reglas globales (las 321 del
+`shell` más las 2 `edit` del runtime, 2026-12-03); sin cambios en los bloques inline, en el bloque
+MCP ni en los probes existentes. Cobertura:
+`tests/unit/test_payload_permissions.py::test_tepochcalli_config_is_denied_via_shell` (5 agentes) y
+`::test_tepochcalli_runtime_edit_policy_is_pinned` (5 agentes, con el límite del `edit` inline
+declarado).

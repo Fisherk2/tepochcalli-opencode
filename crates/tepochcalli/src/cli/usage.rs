@@ -7,14 +7,14 @@ pub(crate) fn usage_top() -> &'static str {
     "Usage: tepochcalli [<command>] [options]\n\
      \n\
      Without a command, tepochcalli opens the H5 menu: install, update,\n\
-     change embedder, desinstall or exit (choosing touches nothing).\n\
+     change embedder, remove or exit (choosing touches nothing).\n\
      \n\
      Commands:\n  \
      install            install a vault\n  \
-     update             overwrite the payload files (with .bak backups)\n  \
+     update             update the payload files (staging + rename)\n  \
      config embedder    pick the embedding provider\n  \
      reindex            rebuild the index\n  \
-     uninstall          remove the runtime\n\
+     remove             remove the runtime\n\
      \n\
      Options:\n  \
      --help     print this help\n  \
@@ -31,10 +31,15 @@ pub(crate) fn usage_for(command: &str) -> String {
          \nOptions:\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \
          --skip-model       preselect \"configure later\" (degraded, no index)\n  \
-         --vault <ruta>     vault directory (default: current directory)\n  \
-         --payload <ruta>   local payload tree (dev/tests; default: the\n  \
-         versioned release asset for this binary (one-version rule))\n  \
-         --payload-url <url>   override the release asset URL (dev/tests;\n  \
+         --model <id>       local embedder already chosen: skips the ID prompt\n  \
+         and the download confirmation (implies consent)\n  \
+         --revision <sha40> pin the HuggingFace commit (with --model; otherwise\n  \
+         the HF API fixes the SHA, and no SHA means no config)\n  \
+         --device <cpu|cuda|cuda:N>  device for --model (default: live config or cpu)\n  \
+         --vault <path>     vault directory (default: current directory)\n  \
+         --payload <path>   local payload tree (default: obsidian-workspace/\n  \
+         embedded in the wheel; no download from GitHub Releases)\n  \
+         --payload-url <url>   override the payload asset URL (dev/tests;\n  \
          needs --payload-sha256)\n  \
          --payload-sha256 <hex>  expected SHA-256 for --payload-url\n  \
          --resume           skip phases already done (artifacts + .install-state)\n  \
@@ -46,10 +51,13 @@ pub(crate) fn usage_for(command: &str) -> String {
     if command == "config embedder" {
         return "Usage: tepochcalli config embedder [options]\n\
          \nOptions:\n  \
-         --vault <ruta>      vault directory (default: current directory)\n  \
+         --vault <path>      vault directory (default: current directory)\n  \
+         --model <id>        local embedder already chosen: skips the V-10 menu\n  \
+         and the ID prompt\n  \
+         --revision <sha40>  pin the HuggingFace commit (with --model; otherwise\n  \
+         the HF API fixes the SHA)\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \
-         --confirm          mandatory: the swap rebuilds the whole index\n  \
-         --keep-previous    retain the previous model cache (no auto-GC)\n  \
+         --confirm          mandatory: the change leaves the index stale until index_refresh\n  \
          --help     print this help\n  \
          --version  print the version\n"
             .to_string();
@@ -58,7 +66,7 @@ pub(crate) fn usage_for(command: &str) -> String {
         return "Usage: tepochcalli reindex [options]\n\
          \nOptions:\n  \
          --confirm          mandatory: the rebuild is destructive (full re-index)\n  \
-         --vault <ruta>     vault directory (default: current directory)\n  \
+         --vault <path>     vault directory (default: current directory)\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \
          --help     print this help\n  \
          --version  print the version\n"
@@ -66,13 +74,14 @@ pub(crate) fn usage_for(command: &str) -> String {
     }
     if command == "update" {
         return "Usage: tepochcalli update [options]\n\
-         \nOverwrites .opencode/, .tepochcalli/, .gitignore, opencode.json and AGENTS.md\n\
-         in the target vault, saving every replaced file as `<ruta>.bak` first.\n\
+         \nStages .opencode/, .tepochcalli/, .gitignore, opencode.json and AGENTS.md\n\
+         in .tepochcalli-staging/ and publishes them by rename (no backup copy).\n\
+         Runtime artifacts (venv/, db/, models/, bin/, tepochcalli.toml) are excluded.\n\
          \nOptions:\n  \
-         --vault <ruta>     vault directory (default: current directory)\n  \
-         --payload <ruta>   local payload tree (dev/tests; default: the\n  \
-         versioned release asset for this binary (one-version rule))\n  \
-         --payload-url <url>   override the release asset URL (dev/tests;\n  \
+         --vault <path>     vault directory (default: current directory)\n  \
+         --payload <path>   local payload tree (default: obsidian-workspace/\n  \
+         embedded in the wheel; no download from GitHub Releases)\n  \
+         --payload-url <url>   override the payload asset URL (dev/tests;\n  \
          needs --payload-sha256)\n  \
          --payload-sha256 <hex>  expected SHA-256 for --payload-url\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \
@@ -80,11 +89,11 @@ pub(crate) fn usage_for(command: &str) -> String {
          --version  print the version\n"
             .to_string();
     }
-    if command == "uninstall" {
-        return "Usage: tepochcalli uninstall [options]\n\
+    if command == "remove" {
+        return "Usage: tepochcalli remove [options]\n\
          \nOptions:\n  \
-         --vault <ruta>     vault directory (default: current directory)\n  \
-         --confirm          mandatory: the uninstall removes the whole runtime\n  \
+         --vault <path>     vault directory (default: current directory)\n  \
+         --confirm          mandatory: the remove deletes the whole runtime\n  \
          --non-interactive  never prompt; a missing answer is a typed error\n  \
          --help     print this help\n  \
          --version  print the version\n"

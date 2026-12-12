@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::adapters::fetch::{fetch_verified, FetchError};
-use crate::domain::WizardError;
+use crate::domain::{CancelToken, WizardError};
 use crate::ports::HttpClient;
 
 /// GET timeout for every request (payloads, `uv` binary, HF estimates).
@@ -77,28 +77,45 @@ impl UreqHttpClient {
         ureq::Agent::new_with_config(config)
     }
 
+    /// Agente de sonda: presupuesto corto, sin convertir statuses en error
+    /// (quien llama decide qué status cuenta).
+    fn probe_agent(&self) -> ureq::Agent {
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(PROBE_TIMEOUT))
+            .timeout_connect(Some(PROBE_TIMEOUT))
+            .http_status_as_error(false)
+            .max_redirects(self.max_redirects)
+            .build();
+        ureq::Agent::new_with_config(config)
+    }
+
     fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, WizardError> {
         self.transport_allowed(url)?;
-        let mut response = self
+        let response = self
             .agent()
             .get(url)
             .call()
             .map_err(|_| WizardError::NetDownload)?;
-        // Cap RAM (L2-2): sidecar/HF metadata son respuestas de KB; un
-        // servidor malicioso no dicta la asignación. 1 MiB ⇒ margen x10.
-        const MAX_FETCH_BYTES: u64 = 1024 * 1024;
-        let mut bytes = Vec::new();
-        response
-            .body_mut()
-            .as_reader()
-            .take(MAX_FETCH_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| WizardError::NetDownload)?;
-        if bytes.len() as u64 > MAX_FETCH_BYTES {
-            return Err(WizardError::NetDownload);
-        }
-        Ok(bytes)
+        read_capped(response)
     }
+}
+
+/// Cap RAM (L2-2): sidecar/HF metadata son respuestas de KB; un servidor
+/// malicioso no dicta la asignación. 1 MiB ⇒ margen x10.
+const MAX_FETCH_BYTES: u64 = 1024 * 1024;
+
+fn read_capped(mut response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, WizardError> {
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(MAX_FETCH_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| WizardError::NetDownload)?;
+    if bytes.len() as u64 > MAX_FETCH_BYTES {
+        return Err(WizardError::NetDownload);
+    }
+    Ok(bytes)
 }
 
 impl Default for UreqHttpClient {
@@ -118,10 +135,8 @@ fn map_fetch_error(error: FetchError) -> WizardError {
         // Activo del servidor hostil, no del usuario: mismo código de asset.
         FetchError::TooLarge { .. } => WizardError::PayloadCorrupt,
         FetchError::Http(_) => WizardError::NetDownload,
+        FetchError::Cancelled => WizardError::UserAborted,
         FetchError::Io(e) => map_io_error(&e),
-        // Unreachable on the download path (`--version` runs via the
-        // `CommandRunner` port, never through `fetch`).
-        FetchError::VersionCheck { .. } | FetchError::BadVersionOutput(_) => WizardError::Internal,
     }
 }
 
@@ -147,27 +162,61 @@ fn map_io_error(error: &std::io::Error) -> WizardError {
     }
 }
 
+impl UreqHttpClient {
+    /// B1: ¿existe el asset? HEAD con el presupuesto de `probe` (8 s).
+    /// `Ok(true)` = 2xx; `Ok(false)` = el servidor respondió pero no hay asset;
+    /// `Err(NetDownload)` = falló el transporte. El llamador decide el código
+    /// y el contexto; nunca se gasta el timeout de 120 s de una descarga real.
+    pub fn probe_asset(&self, url: &str) -> Result<bool, WizardError> {
+        self.transport_allowed(url)?;
+        let response = self
+            .probe_agent()
+            .head(url)
+            .call()
+            .map_err(|_| WizardError::NetDownload)?;
+        Ok(response.status().is_success())
+    }
+}
+
 impl HttpClient for UreqHttpClient {
     fn get(&self, url: &str) -> Result<Vec<u8>, WizardError> {
         self.transport_allowed(url)?;
         self.fetch_bytes(url)
     }
 
+    fn get_bounded(&self, url: &str) -> Result<Vec<u8>, WizardError> {
+        self.transport_allowed(url)?;
+        let response = self
+            .probe_agent()
+            .get(url)
+            .call()
+            .map_err(|_| WizardError::NetDownload)?;
+        read_capped(response)
+    }
+
     fn download(&self, url: &str, dest: &Path, expected_sha256: &str) -> Result<(), WizardError> {
         self.transport_allowed(url)?;
-        fetch_verified(url, dest, expected_sha256).map_err(map_fetch_error)
+        fetch_verified(url, dest, expected_sha256, None).map_err(map_fetch_error)
+    }
+
+    fn download_cancellable(
+        &self,
+        url: &str,
+        dest: &Path,
+        expected_sha256: &str,
+        cancel: &CancelToken,
+    ) -> Result<(), WizardError> {
+        self.transport_allowed(url)?;
+        if cancel.is_cancelled() {
+            return Err(WizardError::UserAborted);
+        }
+        fetch_verified(url, dest, expected_sha256, Some(cancel)).map_err(map_fetch_error)
     }
 
     /// R-offline-1: solo importa «¿hay red?», así que un 4xx/5xx es `Ok`.
     fn probe(&self, url: &str) -> Result<(), WizardError> {
         self.transport_allowed(url)?;
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(PROBE_TIMEOUT))
-            .timeout_connect(Some(PROBE_TIMEOUT))
-            .http_status_as_error(false)
-            .max_redirects(self.max_redirects)
-            .build();
-        ureq::Agent::new_with_config(config)
+        self.probe_agent()
             .get(url)
             .call()
             .map(|_| ())
@@ -275,12 +324,12 @@ mod tests {
         assert_eq!(
             UreqHttpClient::new().transport_allowed("http://mirror-public.test/x"),
             Err(WizardError::NetDownload),
-            "http no-loopback sin autorización"
+            "http non-loopback without authorization"
         );
         assert_eq!(
             UreqHttpClient::with_https_only(false).transport_allowed("http://mirror-public.test/x"),
             Ok(()),
-            "con mirror autorizado el transporte http vale"
+            "with an authorized mirror the http transport is allowed"
         );
     }
 

@@ -106,7 +106,7 @@ pub(crate) fn tty_ok(stderr: &mut dyn std::io::Write, non_interactive: bool, pre
     }
     let _ = writeln!(
         stderr,
-        "{prefix}: no TTY detected; re-run with --non-interactive (and --vault <ruta>)"
+        "{prefix}: no TTY detected; re-run with --non-interactive (and --vault <path>)"
     );
     false
 }

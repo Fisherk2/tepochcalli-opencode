@@ -1,6 +1,6 @@
 # Spec: Skills del payload — inventario definitivo y tabla de invocación
 
-* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): 41 skills con `math-typesetting-guide`; D-P5-1 SUPERSEDED) · **Enmendada 2026-11-12** (inventario real **39** tras retirar `database-lookup/` en `c815eb0` y `writing-skills/` en `e785072`; tabla 9×4 y frase de subagentes **SUPERSEDED** por la §Enmienda 2026-11-12, generada desde los cuerpos)
+* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): 41 skills con `math-typesetting-guide`; D-P5-1 SUPERSEDED) · **Enmendada 2026-11-12** (inventario real **39** tras retirar `database-lookup/` en `c815eb0` y `writing-skills/` en `e785072`; tabla 9×4 y frase de subagentes **SUPERSEDED** por la §Enmienda 2026-11-12, generada desde los cuerpos) · **Enmendada 2026-12-09** (inventario **40** con `latex-document-skill`, `197d534`; sus 81 previews `examples/` retirados en `8f298a9`; los conteos «39» del cuerpo son históricos)
 * **Fase:** Phase 4 (diseño) — Phase 5 verifica, no ejecuta cortes
 * **Date:** 2026-11-09 (congela inventario; rev. 2026-11-04 SUPERSEDED, ver §Histórico)
 * **Author:** Arquitecto (calpulli T2b, Phase 4)
@@ -322,3 +322,16 @@ lo dice en prosa («NEVER delegate to subagents»).
 * **El verificador** `tests/e2e/verify_payload_refs.py` (T12) es el gate reproducible de
   esto: pone rojo un huérfano de skill y una delegación a un no-subagente. No sustituye a
   esta spec; la comprueba.
+
+## Enmienda 2026-12-09 — inventario 40 (+ `latex-document-skill`)
+
+* **Inventario vigente: 40** (`ls obsidian-workspace/.opencode/skills | wc -l` = 40). La 40ª es
+  `latex-document-skill` (`197d534`, decisión del dueño): LaTeX→PDF con 116 ficheros y 8,2 MB;
+  `scripts/`, `references/` y `assets/templates/` son runtime, mientras que `examples/`
+  (81 previews, 11,6 MB) se retiró en `8f298a9` por no serlo y por el techo de 20 MiB de la rueda.
+* **Los conteos «39» del cuerpo son históricos** (2026-11-12): la tabla 9×4, la cobertura y el
+  barrido no se regeneran porque la skill nueva no se cita desde ningún comando ni agente; el gate
+  sigue siendo `tests/e2e/verify_payload_refs.py` (SKILL.md presente, 0 huérfanos).
+* **Licencia declarada, no probada:** el `README.md` de la skill dice MIT pero no trae `LICENSE`
+  propio y el upstream no publica uno; queda como riesgo de publicación abierto en
+  `CHANGELOG.md` (2026-12-09), no como hecho resuelto.

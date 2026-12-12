@@ -1,22 +1,27 @@
-//! F3 payload adapters (T8): [`LocalPayload`] copies a dev/test tree,
-//! [`ReleasePayload`] fetches the versioned asset with SHA-256 and extracts
-//! it. Both merge WITHOUT overwrite and never write outside the vault.
+//! I1 payload adapters: [`LocalPayload`] copies a tree (the one embedded in
+//! the wheel by default, or `--payload`), [`ReleasePayload`] fetches an
+//! explicit `--payload-url` asset with SHA-256. Both merge WITHOUT overwrite
+//! and never write outside the vault.
 //!
 //! Second Writing-Outside-Dir surface after T2 (`archive.rs`): the merge
 //! itself is join-checked against the canonical vault, and payload symlinks
 //! are never followed — only regular files are copied as plain files.
 //!
-//! Umbral de líneas (tramo 701-1000, justificado): dominio único — adapters
-//! de payload, contrato de rutas/URLs y pruebas Tier 1 del guard de escape;
-//! el walker compartido con `merge_tree` queda como TD-67.
+//! Umbral de líneas (tramo 501-700, justificado): dominio único — adapters
+//! de payload, walker único merge/overwrite y sus pruebas Tier 1.
+//!
+//! El walker comprueba los ancestros UNA vez por directorio (`verified`):
+//! antes eran `symlink_metadata` por componente y por entrada (~7k `stat`
+//! para un payload de 836 ficheros; en NTFS-3G son segundos).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use crate::adapters::archive::extract_tar_gz;
 use crate::domain::{CancelToken, WizardError};
-use crate::ports::{backup_path, HttpClient, MergeReport, OverwriteJournal, PayloadSource};
+use crate::ports::{HttpClient, MergeReport, PayloadSource};
 
 use super::http::UreqHttpClient;
 
@@ -27,79 +32,50 @@ const OBSIDIAN_DIR: &str = ".obsidian";
 /// move is needed; removed after the merge (best-effort).
 const STAGE_DIR: &str = ".tepochcalli/.payload-stage";
 
-/// Release repo hosting the versioned payload asset (one-version rule: the
-/// binary never follows a floating `latest` — it asks for its own version).
-pub const PAYLOAD_RELEASE_REPO: &str = "Fisherk2/tepochcalli-opencode";
-/// Asset stem: the published file is `{stem}-<ver>.tar.gz` + `.sha256`.
-pub const PAYLOAD_ASSET_STEM: &str = "tepochcalli-workspace";
-/// Release-base override: the same env var `installers/install.sh` documents
-/// for mirrors and loopback tests.
-pub const ENV_RELEASE_BASE_URL: &str = "TEPOCHCALLI_RELEASE_BASE_URL";
+/// Directorio del payload dentro de la rueda (`<venv>/obsidian-workspace/`).
+const PAYLOAD_DIR_NAME: &str = "obsidian-workspace";
+/// Override de depuración/e2e: apunta el payload embebido a otro directorio.
+pub const ENV_PAYLOAD_DIR: &str = "TEPOCHCALLI_PAYLOAD_DIR";
+/// Ficheros/dirs que deben existir para que el payload sea utilizable en I1.
+const PAYLOAD_REQUIRED: &[&str] = &[
+    "AGENTS.md",
+    "opencode.json",
+    ".tepochcalli/uv.lock",
+    ".tepochcalli/flow",
+    ".tepochcalli/mcp",
+];
 
-/// Release tag carrying the payload for `version` (canonical form; the
-/// workflow publishes under this tag — see `release.yml`).
-#[must_use]
-pub fn payload_release_tag(version: &str) -> String {
-    format!("tepochcalli-v{version}")
-}
-
-/// Versioned asset name: `tepochcalli-workspace-<ver>.tar.gz` (T19 AC-b).
-#[must_use]
-pub fn payload_asset_name(version: &str) -> String {
-    format!("{PAYLOAD_ASSET_STEM}-{version}.tar.gz")
-}
-
-/// Checksum sidecar name (`sha256sum` format: `<hex>  <filename>`).
-#[must_use]
-pub fn payload_checksum_name(version: &str) -> String {
-    format!("{}.sha256", payload_asset_name(version))
-}
-
-/// Release base URL for the payload assets: GitHub's download dir for
-/// [`PAYLOAD_RELEASE_REPO`]'s tags, or the `TEPOCHCALLI_RELEASE_BASE_URL`
-/// override (empty/blank counts as unset, like `install.sh`'s `[ -n ]`).
-///
-/// A plain-`http` base is allowed here and only here: loopback mirrors have no
-/// TLS certificate, and the trust gate is the SHA-256 sidecar, never the
-/// transport. The default stays `https` and never `latest`.
-// shortcut: the scheme allowlist is `ureq`'s (http/https); a `file:` base
-// cannot read local files — upgrade only if a non-http transport is added.
-#[must_use]
-pub fn release_base_url_from(env: Option<&str>) -> String {
-    match env.map(str::trim) {
-        Some(base) if !base.is_empty() => base.trim_end_matches('/').to_string(),
-        _ => format!("https://github.com/{PAYLOAD_RELEASE_REPO}/releases/download"),
+/// Resuelve el payload que viaja en la rueda, sin red en ningún caso:
+/// `TEPOCHCALLI_PAYLOAD_DIR` → `<venv>/obsidian-workspace/` (dos padres del
+/// binario) → `CARGO_MANIFEST_DIR/../../obsidian-workspace/` (`cargo run` y
+/// tests). Un override explícito inválido es `PayloadCorrupt`, nunca un
+/// fallback silencioso ni una descarga.
+pub fn embedded_payload_dir() -> Result<PathBuf, WizardError> {
+    if let Some(raw) = std::env::var_os(ENV_PAYLOAD_DIR) {
+        return validate_payload_dir(&PathBuf::from(raw));
     }
-}
-
-/// [`release_base_url_from`] reading the real environment.
-#[must_use]
-pub fn release_base_url() -> String {
-    release_base_url_from(std::env::var(ENV_RELEASE_BASE_URL).ok().as_deref())
-}
-
-/// Download URL of the versioned payload asset under `base` (pure).
-#[must_use]
-pub fn payload_asset_url_from(base: &str, version: &str) -> String {
-    format!(
-        "{}/{}/{}",
-        base.trim_end_matches('/'),
-        payload_release_tag(version),
-        payload_asset_name(version)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Ok(real) = exe.canonicalize() {
+            if let Some(venv) = real.parent().and_then(Path::parent) {
+                let candidate = venv.join(PAYLOAD_DIR_NAME);
+                if validate_payload_dir(&candidate).is_ok() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+    validate_payload_dir(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(PAYLOAD_DIR_NAME),
     )
 }
 
-/// Download URL of the versioned payload asset (pinned to `version`,
-/// never `latest` — T19 AC-c, one-version rule).
-#[must_use]
-pub fn payload_asset_url(version: &str) -> String {
-    payload_asset_url_from(&release_base_url(), version)
-}
-
-/// Download URL of the asset's SHA-256 sidecar.
-#[must_use]
-pub fn payload_checksum_url(version: &str) -> String {
-    format!("{}.sha256", payload_asset_url(version))
+fn validate_payload_dir(dir: &Path) -> Result<PathBuf, WizardError> {
+    if !dir.is_dir() || PAYLOAD_REQUIRED.iter().any(|rel| !dir.join(rel).exists()) {
+        return Err(WizardError::PayloadCorrupt);
+    }
+    Ok(dir.to_path_buf())
 }
 
 /// Host de una URL form: `scheme://host[:port]/path`. Devuelve `""` cuando
@@ -112,6 +88,22 @@ fn host_of(url: &str) -> String {
         return stripped.split(']').next().unwrap_or_default().to_string();
     }
     authority.split(':').next().unwrap_or_default().to_string()
+}
+
+/// Redacta el userinfo de una URL (`user:pass@` ⇒ `***@`) conservando
+/// esquema, host, puerto y ruta. Sin userinfo devuelve la URL intacta.
+#[must_use]
+pub fn redact_url(url: &str) -> String {
+    let (prefix, rest) = match url.split_once("://") {
+        Some((scheme, rest)) => (format!("{scheme}://"), rest),
+        None => (String::new(), url),
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let Some((_, host)) = authority.rsplit_once('@') else {
+        return url.to_string();
+    };
+    format!("{prefix}***@{host}{}", &rest[end..])
 }
 
 /// `true` cuando el host de `url` es loopback (127.x/::1/localhost):
@@ -131,20 +123,6 @@ pub fn mirror_http_non_loopback(url: &str) -> bool {
         .map(|(scheme, _)| scheme.eq_ignore_ascii_case("http"))
         .unwrap_or(false)
         && !is_loopback_base(url)
-}
-
-/// First token of a `sha256sum` sidecar; anything else is `PayloadCorrupt`
-/// (clean failure, exit 32 — never a partial install).
-pub fn parse_sha256_sidecar(sidecar: &[u8]) -> Result<String, WizardError> {
-    let text = std::str::from_utf8(sidecar).map_err(|_| WizardError::PayloadCorrupt)?;
-    let first = text
-        .split_whitespace()
-        .next()
-        .ok_or(WizardError::PayloadCorrupt)?;
-    if first.len() != 64 || !first.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(WizardError::PayloadCorrupt);
-    }
-    Ok(first.to_string())
 }
 
 /// Copies a local dir tree — `--payload <ruta>`, for dev and tests.
@@ -168,14 +146,14 @@ impl PayloadSource for LocalPayload {
         merge_tree(&self.src, dest)
     }
 
-    fn materialize_overwrite(
+    fn stage_scopes(
         &self,
         dest: &Path,
         scopes: &[&str],
-        journal: &mut OverwriteJournal,
+        excludes: &[&str],
         cancel: Option<&CancelToken>,
     ) -> Result<(), WizardError> {
-        overwrite_tree(&self.src, dest, scopes, journal, cancel)
+        stage_tree(&self.src, dest, scopes, excludes, cancel)
     }
 }
 
@@ -185,6 +163,8 @@ impl PayloadSource for LocalPayload {
 pub struct ReleasePayload {
     url: String,
     expected_sha256: String,
+    /// Token de la corrida (I1/H7): la descarga verificada lo sondea por chunk.
+    cancel: Option<CancelToken>,
 }
 
 impl ReleasePayload {
@@ -194,62 +174,57 @@ impl ReleasePayload {
         Self {
             url: url.to_string(),
             expected_sha256: expected_sha256.to_string(),
+            cancel: None,
         }
     }
 
-    /// Release asset for an explicit version (one-version rule: callers pass
-    /// the binary's own version, never `latest`).
+    /// Asocia el token compartido sin cambiar la firma de `PayloadSource`
+    /// (ni la de `run_phase3`): solo afecta a la descarga de este asset.
     #[must_use]
-    pub fn for_version(version: &str, expected_sha256: &str) -> Self {
-        Self::new(&payload_asset_url(version), expected_sha256)
+    pub fn with_cancel(mut self, cancel: &CancelToken) -> Self {
+        self.cancel = Some(cancel.clone());
+        self
     }
 
-    /// Release asset for this binary's own version (`CARGO_PKG_VERSION`):
-    /// vX.Y.Z always installs payload vX.Y.Z (T19 AC-c).
-    #[must_use]
-    pub fn for_current_version(expected_sha256: &str) -> Self {
-        Self::for_version(env!("CARGO_PKG_VERSION"), expected_sha256)
-    }
-
-    /// The asset URL this payload downloads (test seam for the one-version
-    /// rule: requested version must equal the binary version).
-    #[must_use]
-    pub fn url(&self) -> &str {
-        &self.url
-    }
-
-    fn stage_and_merge(&self, stage: &Path, dest: &Path) -> Result<MergeReport, WizardError> {
+    /// Descarga verificada (SHA-gated) → extrae en `stage`; el asset no se
+    /// queda en el stage (no debe llegar nunca al vault). En I1 el watcher
+    /// debe poder abortar la descarga sin esperar el timeout de red (T2).
+    fn stage(&self, stage: &Path, cancel: Option<&CancelToken>) -> Result<(), WizardError> {
         let asset = stage.join("asset.tar.gz");
-        UreqHttpClient::new().download(&self.url, &asset, &self.expected_sha256)?;
+        let http = UreqHttpClient::new();
+        match cancel.or(self.cancel.as_ref()) {
+            Some(token) => {
+                http.download_cancellable(&self.url, &asset, &self.expected_sha256, token)?
+            }
+            None => http.download(&self.url, &asset, &self.expected_sha256)?,
+        }
         let file = fs::File::open(&asset).map_err(|_| WizardError::PayloadCorrupt)?;
-        let extract_outcome = extract_tar_gz(file, stage).map_err(|_| WizardError::PayloadCorrupt);
+        let outcome = extract_tar_gz(file, stage).map_err(|_| WizardError::PayloadCorrupt);
         // The asset file itself must not be merged into the vault.
         let _ = fs::remove_file(&asset);
-        extract_outcome?;
-        let report = merge_tree(stage, dest)?;
-        // Best-effort: residue is harmless (T14 resume clears it).
-        let _ = fs::remove_dir_all(stage);
-        Ok(report)
+        outcome
     }
 
-    fn stage_and_overwrite(
+    /// Ciclo de dos fases compartido: stage limpio → descarga+extracción →
+    /// `run` (merge u overwrite) → stage borrado. Un fallo deja el vault como
+    /// estaba y borra el stage (y el runtime dir si quedó vacío).
+    fn with_stage<T>(
         &self,
-        stage: &Path,
         dest: &Path,
-        scopes: &[&str],
-        journal: &mut OverwriteJournal,
         cancel: Option<&CancelToken>,
-    ) -> Result<(), WizardError> {
-        let asset = stage.join("asset.tar.gz");
-        UreqHttpClient::new().download(&self.url, &asset, &self.expected_sha256)?;
-        let file = fs::File::open(&asset).map_err(|_| WizardError::PayloadCorrupt)?;
-        let extract_outcome = extract_tar_gz(file, stage).map_err(|_| WizardError::PayloadCorrupt);
-        let _ = fs::remove_file(&asset);
-        extract_outcome?;
-        overwrite_tree(stage, dest, scopes, journal, cancel)?;
+        run: impl FnOnce(&Path) -> Result<T, WizardError>,
+    ) -> Result<T, WizardError> {
+        let stage = dest.join(STAGE_DIR);
+        reset_dir(&stage)?;
+        let outcome = self.stage(&stage, cancel).and_then(|()| run(&stage));
         // Best-effort: residue is harmless (T14 resume clears it).
-        let _ = fs::remove_dir_all(stage);
-        Ok(())
+        let _ = fs::remove_dir_all(&stage);
+        if outcome.is_err() {
+            if let Some(parent) = stage.parent() {
+                let _ = fs::remove_dir(parent);
+            }
+        }
+        outcome
     }
 }
 
@@ -259,85 +234,23 @@ impl PayloadSource for ReleasePayload {
         // remove stage, so a corrupt asset never touches the user's tree.
         // Any failure removes the stage again: rejection leaves the vault
         // exactly as it was (two-phase guarantee, same as `archive.rs`).
-        let stage = dest.join(STAGE_DIR);
-        reset_dir(&stage)?;
-        let outcome = self.stage_and_merge(&stage, dest);
-        if outcome.is_err() {
-            let _ = fs::remove_dir_all(&stage);
-            // Drop the runtime dir too if nothing else claimed it
-            // (`remove_dir` only succeeds when empty — user files are safe).
-            if let Some(parent) = stage.parent() {
-                let _ = fs::remove_dir(parent);
-            }
-        }
-        outcome
+        self.with_stage(dest, self.cancel.as_ref(), |stage| merge_tree(stage, dest))
     }
 
-    fn materialize_overwrite(
+    fn stage_scopes(
         &self,
         dest: &Path,
         scopes: &[&str],
-        journal: &mut OverwriteJournal,
+        excludes: &[&str],
         cancel: Option<&CancelToken>,
     ) -> Result<(), WizardError> {
-        let stage = dest.join(STAGE_DIR);
-        reset_dir(&stage)?;
-        let outcome = self.stage_and_overwrite(&stage, dest, scopes, journal, cancel);
-        if outcome.is_err() {
-            let _ = fs::remove_dir_all(&stage);
-            if let Some(parent) = stage.parent() {
-                let _ = fs::remove_dir(parent);
-            }
-        }
-        outcome
+        self.with_stage(dest, cancel.or(self.cancel.as_ref()), |stage| {
+            stage_tree(stage, dest, scopes, excludes, cancel)
+        })
     }
 }
 
-/// Build the versioned payload from an already-fetched checksum sidecar
-/// (pure: no network — the caller supplies the sidecar bytes).
-pub fn release_payload_from_sidecar(
-    version: &str,
-    sidecar: &[u8],
-) -> Result<ReleasePayload, WizardError> {
-    Ok(ReleasePayload::for_version(
-        version,
-        &parse_sha256_sidecar(sidecar)?,
-    ))
-}
-
-/// One-version online source: fetch the `<asset>.sha256` sidecar for
-/// `version`, then download the asset SHA-gated. Unknown sidecar URL is
-/// `NetDownload`; a bad sidecar or a SHA mismatch is `PayloadCorrupt`.
-///
-/// L4-2: el sidecar VA SIEMPRE del origin oficial de GitHub — un mirror
-/// no puede aliñar el hash que decide la confianza (solo roerce el
-/// transporte). La seam loopback queda (dev/tests: el mismo operador).
-pub fn fetch_release_payload(
-    http: &dyn HttpClient,
-    version: &str,
-) -> Result<ReleasePayload, WizardError> {
-    let base = release_base_url();
-    let sidecar = http.get(&sidecar_url_for(&base, version))?;
-    release_payload_from_sidecar(version, &sidecar)
-}
-
-/// URL del sidecar SHA-256 para la base de release `base` (L4-2): SIEMPRE
-/// del origin oficial de GitHub salvo base loopback (dev/tests — el mirror
-/// no puede aliñar el hash que decide la confianza).
-#[must_use]
-pub fn sidecar_url_for(base: &str, version: &str) -> String {
-    if is_loopback_base(base) {
-        format!("{}.sha256", payload_asset_url_from(base, version))
-    } else {
-        format!(
-            "https://github.com/{PAYLOAD_RELEASE_REPO}/releases/download/{}/{}.sha256",
-            payload_release_tag(version),
-            payload_asset_name(version)
-        )
-    }
-}
-
-/// Empty `dir`, creating it (an interrupted F3 may leave a stale stage).
+/// Empty `dir`, creating it (an interrupted I1 may leave a stale stage).
 fn reset_dir(dir: &Path) -> Result<(), WizardError> {
     match fs::remove_dir_all(dir) {
         Ok(()) => {}
@@ -391,12 +304,29 @@ fn reject_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), WizardError> 
     Ok(())
 }
 
-/// Merge the tree at `src` into `dest` without overwrite: pre-existing files
-/// stay byte-intact (recorded in `skipped`), `.obsidian/` and symlinks never
-/// cross, and every target is join-checked against the canonical `dest`.
-// shortcut: unlinkable entries (sockets, fifos, devices) are skipped, never
-// materialized; T14 owns the richer compensation policy.
-pub fn merge_tree(src: &Path, dest: &Path) -> Result<MergeReport, WizardError> {
+/// Política del walker compartido (excluyentes): `Merge` (I1) no pisa nada y
+/// acumula el [`MergeReport`]; `Stage` (H7) copia solo `scopes` a un staging
+/// vacío, sin `.obsidian/`, sin artefactos de runtime (`excludes`) y sin
+/// seguir symlinks.
+enum EntryPolicy<'a> {
+    Merge(&'a mut MergeReport),
+    Stage {
+        scopes: &'a [&'a str],
+        excludes: &'a [&'a str],
+    },
+}
+
+/// Walker único de I1/H7: canonicaliza la raíz, filtra `.obsidian/` (y
+/// `scopes`/`excludes` en H7), ignora symlinks y solo copia ficheros
+/// regulares. Cada directorio destino se comprueba y crea una sola vez
+/// (`verified`); cada fichero añade la comprobación de su propio destino.
+/// `cancel` se chequea por entrada.
+fn walk_tree(
+    src: &Path,
+    dest: &Path,
+    policy: &mut EntryPolicy<'_>,
+    cancel: Option<&CancelToken>,
+) -> Result<(), WizardError> {
     fs::create_dir_all(dest).map_err(map_io)?;
     // La raíz del vault no puede ser un enlace: escribiría el payload fuera.
     if fs::symlink_metadata(dest).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -406,136 +336,11 @@ pub fn merge_tree(src: &Path, dest: &Path) -> Result<MergeReport, WizardError> {
     let root = dest
         .canonicalize()
         .map_err(|_| WizardError::PermissionDenied)?;
-    let mut report = MergeReport::default();
+    let mut verified: HashSet<PathBuf> = HashSet::from([root.clone()]);
     let mut stack = vec![src.to_path_buf()];
     while let Some(dir) = stack.pop() {
         // Unreadable source (bad `--payload`, corrupt stage) is `PayloadCorrupt`,
         // same convention as the `FakePayload` T4 fake.
-        let entries = fs::read_dir(&dir).map_err(|_| WizardError::PayloadCorrupt)?;
-        for entry in entries {
-            let entry = entry.map_err(|_| WizardError::PayloadCorrupt)?;
-            let rel = entry
-                .path()
-                .strip_prefix(src)
-                .map_err(|_| WizardError::PayloadCorrupt)?
-                .to_path_buf();
-            if rel
-                .components()
-                .next()
-                .is_some_and(|c| c.as_os_str() == OBSIDIAN_DIR)
-            {
-                continue; // whole subtree skipped: its dirs are never pushed
-            }
-            // Lectura de la entrada SIN seguir enlaces (fs::symlink_metadata
-            // bajo el path de la entrada): un symlink colgante llega aquí
-            // como entrada y va por la rama de skip — nunca como "file" que
-            // copy debería materializar, jamás fuera del vault (L2-8).
-            let kind = std::fs::symlink_metadata(entry.path())
-                .map_err(|_| WizardError::PayloadCorrupt)?
-                .file_type();
-            if kind.is_symlink() {
-                report.skipped.push(root.join(&rel));
-                continue;
-            }
-            if kind.is_dir() {
-                let target = join_checked(&root, &rel)?;
-                reject_symlink_ancestors(&root, &rel)?;
-                fs::create_dir_all(&target).map_err(map_io)?;
-                stack.push(entry.path());
-                continue;
-            }
-            if kind.is_file() {
-                let target = join_checked(&root, &rel)?;
-                reject_symlink_ancestors(&root, &rel)?;
-                if target.exists() {
-                    report.skipped.push(target);
-                } else {
-                    if let Some(parent) = target.parent() {
-                        fs::create_dir_all(parent).map_err(map_io)?;
-                    }
-                    fs::copy(entry.path(), &target).map_err(map_io)?;
-                    // Si el walk muere después, este report se pierde: un
-                    // parcial de F3 lo detecta la verificación de
-                    // `rollback_install` contra el snapshot, no el intent.
-                    report.written.push(target);
-                }
-                continue;
-            }
-            report.skipped.push(root.join(&rel));
-        }
-    }
-    report.written.sort();
-    report.skipped.sort();
-    Ok(report)
-}
-
-/// `true` when both files hold the same bytes (idempotent update: an
-/// unchanged file is neither rewritten nor backed up).
-fn same_bytes(left: &Path, right: &Path) -> bool {
-    // Lengths differ ⇒ contents differ: never read multi-GB files to see it.
-    let len = |path: &Path| fs::metadata(path).map(|meta| meta.len()).ok();
-    if len(left) != len(right) || len(left).is_none() {
-        return false;
-    }
-    fs::read(left).is_ok_and(|a| fs::read(right).is_ok_and(|b| a == b))
-}
-
-/// Copy `src` over `root/rel`, saving the previous bytes as `<ruta>.bak`
-/// and journaling both halves. Identical content is a no-op.
-fn overwrite_file(
-    src: &Path,
-    root: &Path,
-    rel: &Path,
-    journal: &mut OverwriteJournal,
-) -> Result<(), WizardError> {
-    let target = join_checked(root, rel)?;
-    reject_symlink_ancestors(root, rel)?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(map_io)?;
-    }
-    if target.exists() {
-        if same_bytes(src, &target) {
-            return Ok(());
-        }
-        let backup = backup_path(&target);
-        // Un `.bak` preexistente puede ser un enlace: borrarlo (el enlace, no su
-        // destino) antes del copy evita escribir a través de él fuera del vault.
-        let _ = fs::remove_file(&backup);
-        fs::copy(&target, &backup).map_err(map_io)?;
-        journal.backed_up.push(target.clone());
-    }
-    // Journal BEFORE the copy: a copy that dies half-way still leaves the
-    // partial deletable by the caller's rollback.
-    journal.written.push(target.clone());
-    fs::copy(src, &target).map_err(map_io)?;
-    Ok(())
-}
-
-/// Overwrite ONLY the entries under `scopes` (H7 `update`): every replaced
-/// file is backed up as `<ruta>.bak` first, identical content is a no-op,
-/// and nothing outside the scopes is even visited. Same defenses as
-/// [`merge_tree`] (join-checked against the canonical `dest`, symlinks never
-/// followed, `.obsidian/` never crossed). An error leaves `journal` with
-/// what was already done, for rollback by the caller (H7
-/// [`crate::application::update::rollback_overwrite`]). A cancelled `cancel`
-/// aborts at the next entry with [`WizardError::UserAborted`] (journal intact,
-/// rollback restores the bytes already replaced).
-pub fn overwrite_tree(
-    src: &Path,
-    dest: &Path,
-    scopes: &[&str],
-    journal: &mut OverwriteJournal,
-    cancel: Option<&CancelToken>,
-) -> Result<(), WizardError> {
-    fs::create_dir_all(dest).map_err(map_io)?;
-    if fs::symlink_metadata(dest).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(WizardError::PayloadCorrupt); // raíz enlazada: escribiría fuera
-    }
-    let root = dest
-        .canonicalize()
-        .map_err(|_| WizardError::PermissionDenied)?;
-    let mut stack = vec![src.to_path_buf()];
-    while let Some(dir) = stack.pop() {
         let entries = fs::read_dir(&dir).map_err(|_| WizardError::PayloadCorrupt)?;
         for entry in entries {
             if cancel.is_some_and(CancelToken::is_cancelled) {
@@ -547,132 +352,232 @@ pub fn overwrite_tree(
                 .strip_prefix(src)
                 .map_err(|_| WizardError::PayloadCorrupt)?
                 .to_path_buf();
-            // Scope is the FIRST component, compared whole: `.opencode-evil/`
-            // is not `.opencode/`, and everything else is ignored silently.
-            let Some(Component::Normal(first)) = rel.components().next() else {
-                continue;
-            };
-            if first == std::ffi::OsStr::new(OBSIDIAN_DIR)
-                || !scopes
-                    .iter()
-                    .any(|scope| first == std::ffi::OsStr::new(scope))
-            {
+            // Primer componente entero: `.opencode-evil/` no es `.opencode/`.
+            let admitted = rel.components().next().is_some_and(|first| {
+                let first = first.as_os_str();
+                first != std::ffi::OsStr::new(OBSIDIAN_DIR)
+                    && match policy {
+                        EntryPolicy::Merge(_) => true,
+                        EntryPolicy::Stage { scopes, excludes } => {
+                            scopes
+                                .iter()
+                                .any(|scope| first == std::ffi::OsStr::new(scope))
+                                && !excludes
+                                    .iter()
+                                    .any(|exclude| rel.starts_with(Path::new(exclude)))
+                        }
+                    }
+            });
+            if !admitted {
                 continue;
             }
+            // Lectura SIN seguir enlaces: un symlink real o colgante cae en la
+            // rama de skip — nunca como fichero que `fs::copy` materialice (L2-8).
             let kind = fs::symlink_metadata(entry.path())
                 .map_err(|_| WizardError::PayloadCorrupt)?
                 .file_type();
-            if kind.is_symlink() {
-                continue; // never followed, never materialized
+            if !kind.is_dir() && !kind.is_file() {
+                if let EntryPolicy::Merge(report) = policy {
+                    report.skipped.push(root.join(&rel));
+                }
+                continue;
             }
             if kind.is_dir() {
-                let target = join_checked(&root, &rel)?;
-                reject_symlink_ancestors(&root, &rel)?;
-                fs::create_dir_all(&target).map_err(map_io)?;
+                ensure_dir(&root, &rel, &mut verified)?;
                 stack.push(entry.path());
                 continue;
             }
-            if kind.is_file() {
-                overwrite_file(&entry.path(), &root, &rel, journal)?;
+            let target = join_checked(&root, &rel)?;
+            if let Some(parent) = rel.parent() {
+                ensure_dir(&root, parent, &mut verified)?;
+            }
+            reject_symlink_target(&target)?;
+            match policy {
+                EntryPolicy::Merge(report) => merge_file(&entry.path(), &target, report)?,
+                // Staging is empty by construction: a plain copy, no merge.
+                EntryPolicy::Stage { .. } => {
+                    fs::copy(entry.path(), &target).map_err(map_io)?;
+                }
             }
         }
     }
     Ok(())
 }
 
+/// Comprueba (y crea) un directorio destino UNA sola vez por corrida: con el
+/// padre ya verificado basta el último componente; si no, la cadena completa.
+///
+/// `verified` es la prueba de que no se repite `create_dir_all` ni
+/// `symlink_metadata` por fichero (antes: 1 `stat` por componente y entrada);
+/// el recorrido visita el padre siempre antes que sus hijos.
+// shortcut: TOCTOU entre esta comprobación y el `copy` del fichero (antes se
+// repetía por entrada) — una corrida por vault; revisar si el vault pasa a
+// multi-usuario o multi-corrida.
+fn ensure_dir(root: &Path, rel: &Path, verified: &mut HashSet<PathBuf>) -> Result<(), WizardError> {
+    let target = join_checked(root, rel)?;
+    if verified.contains(&target) {
+        return Ok(());
+    }
+    let parent_known = target
+        .parent()
+        .is_some_and(|parent| verified.contains(parent));
+    if parent_known {
+        if is_symlink(&target)? {
+            return Err(WizardError::PayloadCorrupt);
+        }
+    } else {
+        reject_symlink_ancestors(root, rel)?;
+    }
+    fs::create_dir_all(&target).map_err(map_io)?;
+    verified.insert(target);
+    Ok(())
+}
+
+/// `true` si `path` existe como enlace; un `Err` de lectura es corrupción.
+fn is_symlink(path: &Path) -> Result<bool, WizardError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.file_type().is_symlink()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(WizardError::PayloadCorrupt),
+    }
+}
+
+/// El destino del fichero tampoco puede ser un enlace ya existente: `fs::copy`
+/// lo seguiría y un colgante crearía el fichero FUERA del vault (L2-8).
+fn reject_symlink_target(target: &Path) -> Result<(), WizardError> {
+    if is_symlink(target)? {
+        return Err(WizardError::PayloadCorrupt);
+    }
+    Ok(())
+}
+
+/// Política `Merge` para un fichero regular: un destino existente queda
+/// byte-intacto en `skipped`; si no existe, se copia y entra en `written`.
+/// El padre ya existe: lo creó `ensure_dir` una vez por directorio.
+fn merge_file(entry: &Path, target: &Path, report: &mut MergeReport) -> Result<(), WizardError> {
+    if target.exists() {
+        report.skipped.push(target.to_path_buf());
+        return Ok(());
+    }
+    fs::copy(entry, target).map_err(map_io)?;
+    // Si el walk muere después, este report se pierde: un parcial de I1 lo
+    // detecta la verificación de `rollback_install` contra el snapshot.
+    report.written.push(target.to_path_buf());
+    Ok(())
+}
+
+/// Merge the tree at `src` into `dest` without overwrite: pre-existing files
+/// stay byte-intact (recorded in `skipped`), `.obsidian/` and symlinks never
+/// cross, and every target is join-checked against the canonical `dest`.
+// shortcut: unlinkable entries (sockets, fifos, devices) are skipped, never
+// materialized; T14 owns the richer compensation policy.
+pub fn merge_tree(src: &Path, dest: &Path) -> Result<MergeReport, WizardError> {
+    let mut report = MergeReport::default();
+    walk_tree(src, dest, &mut EntryPolicy::Merge(&mut report), None)?;
+    report.written.sort();
+    report.skipped.sort();
+    Ok(report)
+}
+
+/// Copy ONLY the scoped entries into an empty staging dir (`dest`): no
+/// `.obsidian/`, no excluded runtime artifacts, no symlinks, cancelable per
+/// entry. Nothing outside `scopes` is visited.
+pub fn stage_tree(
+    src: &Path,
+    dest: &Path,
+    scopes: &[&str],
+    excludes: &[&str],
+    cancel: Option<&CancelToken>,
+) -> Result<(), WizardError> {
+    walk_tree(
+        src,
+        dest,
+        &mut EntryPolicy::Stage { scopes, excludes },
+        cancel,
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    //! Tier 1: the asset names are the wire contract with `release.yml`, and
-    //! `join_checked` is the private gate that keeps a payload entry inside the
-    //! vault — both are unreachable or redundant from `tests/`.
+    //! Tier 1: `embedded_payload_dir` resolves the wheel payload without a
+    //! silent fallback, and `join_checked` is the private gate that keeps a
+    //! payload entry inside the vault — both are unreachable or redundant from
+    //! `tests/`.
 
-    use super::{
-        join_checked, overwrite_file, parse_sha256_sidecar, payload_asset_name,
-        payload_asset_url_from, payload_checksum_name, payload_release_tag, release_base_url_from,
-        PAYLOAD_RELEASE_REPO,
-    };
+    use super::{embedded_payload_dir, join_checked, redact_url, ENV_PAYLOAD_DIR};
     use crate::domain::WizardError;
     use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
 
-    const VERSION: &str = "0.3.0";
+    /// `std::env` is process-wide: the two env tests must not interleave or one
+    /// removes the override the other just set.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    #[test]
-    fn asset_names_match_the_published_release() {
-        // Exactly what `release.yml` uploads: no tag prefix on the file, tag
-        // prefix on the release.
-        assert_eq!(payload_release_tag(VERSION), "tepochcalli-v0.3.0");
-        assert_eq!(
-            payload_asset_name(VERSION),
-            "tepochcalli-workspace-0.3.0.tar.gz"
-        );
-        assert_eq!(
-            payload_checksum_name(VERSION),
-            "tepochcalli-workspace-0.3.0.tar.gz.sha256"
-        );
-    }
-
-    #[test]
-    fn release_base_precedence_empty_counts_as_unset() {
-        let default = format!("https://github.com/{PAYLOAD_RELEASE_REPO}/releases/download");
-        assert_eq!(release_base_url_from(None), default);
-        assert_eq!(release_base_url_from(Some("")), default);
-        assert_eq!(release_base_url_from(Some("   ")), default);
-        assert_eq!(
-            release_base_url_from(Some(" http://127.0.0.1:1/dl/ ")),
-            "http://127.0.0.1:1/dl",
-            "an override is honoured with its edges trimmed"
-        );
-        assert_eq!(
-            release_base_url_from(Some("https://mirror.test/dl///")),
-            "https://mirror.test/dl",
-            "every trailing slash goes, so the join cannot double it"
-        );
-    }
-
-    #[test]
-    fn asset_url_never_doubles_the_separator() {
-        let expected =
-            "https://mirror.test/dl/tepochcalli-v0.3.0/tepochcalli-workspace-0.3.0.tar.gz";
-        for base in ["https://mirror.test/dl", "https://mirror.test/dl/"] {
-            assert_eq!(payload_asset_url_from(base, VERSION), expected);
+    /// Restaura la variable de entorno aunque el test falle: los tests unitarios
+    /// comparten proceso y un override filtrado haría trampas al hermano.
+    struct EnvGuard(Option<std::ffi::OsString>);
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(value) => std::env::set_var(ENV_PAYLOAD_DIR, value),
+                None => std::env::remove_var(ENV_PAYLOAD_DIR),
+            }
         }
     }
-
-    #[test]
-    fn sidecar_parser_accepts_both_documented_forms() {
-        let hex = "a".repeat(64);
-        for sidecar in [
-            format!("{hex}  {}\n", payload_asset_name(VERSION)),
-            format!("{hex} *{}\n", payload_asset_name(VERSION)),
-            format!("{hex}\n"),
-        ] {
-            assert_eq!(
-                parse_sha256_sidecar(sidecar.as_bytes()),
-                Ok(hex.clone()),
-                "valid sidecar must parse: {sidecar:?}"
-            );
-        }
+    fn clean_env() -> EnvGuard {
+        let guard = EnvGuard(std::env::var_os(ENV_PAYLOAD_DIR));
+        std::env::remove_var(ENV_PAYLOAD_DIR);
+        guard
     }
 
+    /// El override explícito gana y se valida: un directorio incompleto es un
+    /// fallo tipado, no un salto silencioso al payload del repo (ni a la red).
     #[test]
-    fn sidecar_parser_rejects_garbage_as_payload_corrupt() {
-        for bad in [
-            String::new(),
-            "\n".to_string(),
-            "not-a-hash  asset.tar.gz\n".to_string(),
-            format!("{}  asset.tar.gz\n", "0".repeat(63)),
-            format!("{}  asset.tar.gz\n", "g".repeat(64)),
-        ] {
-            assert_eq!(
-                parse_sha256_sidecar(bad.as_bytes()),
-                Err(WizardError::PayloadCorrupt),
-                "garbage must fail clean: {bad:?}"
-            );
-        }
+    fn embedded_payload_dir_prefers_a_validated_env_override() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let payload = tmp.path().join("payload");
+        std::fs::create_dir_all(payload.join(".tepochcalli/flow")).expect("flow");
+        std::fs::create_dir_all(payload.join(".tepochcalli/mcp")).expect("mcp");
+        std::fs::write(payload.join("AGENTS.md"), b"rules").expect("AGENTS");
+        std::fs::write(payload.join("opencode.json"), b"{}").expect("opencode");
+        std::fs::write(payload.join(".tepochcalli/uv.lock"), b"lock").expect("uv.lock");
+        let _guard = clean_env();
+        std::env::set_var(ENV_PAYLOAD_DIR, &payload);
+
+        assert_eq!(embedded_payload_dir(), Ok(payload.clone()));
+        std::fs::remove_file(payload.join("opencode.json")).expect("remove required file");
+        assert_eq!(embedded_payload_dir(), Err(WizardError::PayloadCorrupt));
+    }
+
+    /// Sin override, `current_exe()` apunta al binario de tests (sin payload a
+    /// dos padres) y el fallback del manifest encuentra el payload del repo.
+    #[test]
+    fn embedded_payload_dir_falls_back_to_the_repo_tree() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _guard = clean_env();
+
+        let dir = embedded_payload_dir().expect("repo payload");
+        assert!(dir.join("AGENTS.md").is_file(), "{}", dir.display());
+        assert!(dir.join(".tepochcalli/uv.lock").is_file());
+    }
+
+    /// La URL se anuncia sin credenciales: `user:token@` ⇒ `***@`.
+    #[test]
+    fn redact_url_hides_userinfo_and_keeps_the_rest() {
         assert_eq!(
-            parse_sha256_sidecar(&[0xff, 0xfe]),
-            Err(WizardError::PayloadCorrupt),
-            "non-UTF-8 sidecar must not panic"
+            redact_url("https://user:token@example.com:8443/asset.tgz?x=1"),
+            "https://***@example.com:8443/asset.tgz?x=1"
+        );
+        assert_eq!(
+            redact_url("http://localhost:8000/payload"),
+            "http://localhost:8000/payload",
+            "sin userinfo la URL no cambia"
+        );
+        assert_eq!(
+            redact_url("https://token@host/p"),
+            "https://***@host/p",
+            "solo usuario también se redacta"
         );
     }
 
@@ -715,49 +620,5 @@ mod tests {
                 "{escape} escapes the root"
             );
         }
-    }
-
-    /// Si el copy falla, el journal debe permitir a `rollback_overwrite`
-    /// borrar el parcial: sin entrada, el fichero a medias (o el destino
-    /// recién creado) quedaría huérfano tras un rollback de H7.
-    #[test]
-    fn overwrite_file_journals_the_target_before_copying() {
-        let Ok(root) = tempfile::tempdir() else {
-            panic!("tempdir");
-        };
-        let missing = root.path().join("no-existe.md");
-        let mut journal = crate::ports::OverwriteJournal::default();
-
-        let outcome = overwrite_file(&missing, root.path(), Path::new("x.md"), &mut journal);
-
-        assert!(outcome.is_err(), "copiar un src inexistente falla");
-        assert_eq!(
-            journal.written,
-            vec![root.path().join("x.md")],
-            "el destino entra al journal ANTES del copy"
-        );
-    }
-
-    #[test]
-    fn overwrite_file_rejects_escape_entries() {
-        // Escritura: un `rel` con `..` (inalcanzable desde un walk real, pero
-        // defensa en profundidad) jamás escribe fuera del vault.
-        let src = std::env::temp_dir().join("tepochcalli-overwrite-escape");
-        let _ = std::fs::remove_dir_all(&src);
-        std::fs::create_dir_all(&src).expect("src fixture");
-        std::fs::write(src.join("evil.md"), b"x").expect("fixture write");
-        let root = std::env::temp_dir().join("tepochcalli-overwrite-root");
-        std::fs::create_dir_all(&root).expect("root fixture");
-        let mut journal = crate::ports::OverwriteJournal::default();
-        for rel in ["../evil.md", "/etc/passwd"] {
-            assert_eq!(
-                overwrite_file(&src.join("evil.md"), &root, Path::new(rel), &mut journal),
-                Err(WizardError::PayloadCorrupt),
-                "{rel} escapes the vault"
-            );
-        }
-        assert!(journal.written.is_empty() && journal.backed_up.is_empty());
-        let _ = std::fs::remove_dir_all(&src);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

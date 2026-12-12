@@ -17,3 +17,6 @@ dynamic = ["version"]
 
 [tool.maturin]
 bindings = "bin"
+# El payload del vault viaja DENTRO de la rueda (`.data/data/obsidian-workspace/`)
+# y el wizard lo usa por defecto: sin GitHub Releases ni sidecar en la ruta normal.
+data = "wheel-data"

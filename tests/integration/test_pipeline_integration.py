@@ -51,7 +51,7 @@ import pytest
 from cocoindex.connectors import lancedb
 from cocoindex.ops.sentence_transformers import SentenceTransformerEmbedder
 from cocoindex.resources.schema import VectorSchema
-from model_cache import link_model_cache, resolve_model_cache
+from model_cache import SAMPLE_MODEL, link_model_cache, resolve_model_cache
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow import citation
 from tepochcalli_flow import config as flow_config
@@ -344,10 +344,12 @@ def test_model_matches_configured_embedder_and_vector_dimension_is_384_m2(
     indexed_run: IndexedRun,
 ) -> None:
     """M2: `model` = id configurado (ADR-006) y todo vector mide 384 dims."""
+    config = flow_config.load_config(indexed_run.vault)
     for row in indexed_run.rows:
-        assert row["model"] == citation.model_id() == flow_config.DEFAULT_EMBEDDING_MODEL
+        assert row["model"] == citation.model_id(config) == SAMPLE_MODEL
         embedding = row["embedding"]
-        assert len(embedding) == flow_config.DEFAULT_EMBEDDING_DIMS == 384
+        # 384 = dims reales de SAMPLE_MODEL (no hay dims de fábrica, ADR-020).
+        assert len(embedding) == 384
     assert indexed_run.rows[0]["indexed_at"] is not None
     indexed_at = indexed_run.rows[0]["indexed_at"]
     assert isinstance(indexed_at, str)
@@ -514,7 +516,7 @@ def test_litellm_provider_wires_lifespan_with_lite_llm_embedder(
     monkeypatch.setenv(flow_app.VAULT_ROOT_ENV, str(tmp_path))
     monkeypatch.setenv("COCOINDEX_DB", str(tmp_path / "engine-state"))
     monkeypatch.setenv("TEPOCHCALLI_EMBED_API_KEY", "sk-t6-fake-key")
-    config_dir = tmp_path / ".tepochcalli" / "config"
+    config_dir = tmp_path / ".tepochcalli"
     config_dir.mkdir(parents=True)
     (config_dir / "tepochcalli.toml").write_text(
         '[embedding]\nprovider = "litellm"\nmodel = "openai/text-embedding-3-small"\n',
@@ -550,7 +552,7 @@ def _warm_model_cache() -> None:
     """
     from sentence_transformers import SentenceTransformer
 
-    SentenceTransformer(flow_config.DEFAULT_EMBEDDING_MODEL, device="cpu")
+    SentenceTransformer(SAMPLE_MODEL, device="cpu")
 
 
 @contextlib.contextmanager

@@ -182,6 +182,7 @@ fn application_has_no_infra_imports() {
         .collect::<Vec<_>>();
     assert!(!files.is_empty(), "src/application must contain .rs files");
 
+    // Los módulos de TUI viven bajo `adapters`, no en la raíz que cita el plan.
     const FORBIDDEN: &[&str] = &[
         "use crate::archive",
         "use crate::fetch",
@@ -189,12 +190,18 @@ fn application_has_no_infra_imports() {
         "use tar",
         "use zip",
         "use flate2",
+        "use ratatui",
+        "use crossterm",
+        "use dialoguer",
+        "use indicatif",
+        "use crate::adapters::ui_ratatui",
+        "use crate::adapters::ui_selection",
     ];
-    // Composition root: `installer.rs` (bootstrap de `uv`) y `prereqs.rs`
-    // (`find_tool_in`) son los dos puntos donde la aplicación construye infra
-    // a mano — decisión ya documentada. Cualquier otro fichero que nombre
+    // Composition root: `installer.rs` + `installer_venv.rs` (bootstrap de `uv`) y
+    // `prereqs.rs` (`find_tool_in`) son los puntos donde la aplicación construye
+    // infra a mano — decisión ya documentada. Cualquier otro fichero que nombre
     // `crate::adapters` rompe la frontera.
-    const COMPOSITION_ROOT: &[&str] = &["installer.rs", "prereqs.rs"];
+    const COMPOSITION_ROOT: &[&str] = &["installer.rs", "installer_venv.rs", "prereqs.rs"];
     let mut violations = Vec::new();
     for file in &files {
         if COMPOSITION_ROOT.iter().any(|name| file_name(file) == *name) {
@@ -266,5 +273,59 @@ fn domain_has_no_infra_imports() {
         violations.is_empty(),
         "domain/ must stay pure (no I/O, adapters, or infra crates):\n{}",
         violations.join("\n")
+    );
+}
+
+/// C7 / ADR-019 (Accepted 2026-12-01): la TUI `ratatui`/`crossterm` salió
+/// del manifest del wizard de consola. El guard de `use` solo mira `src/`,
+/// así que una dependencia reintroducida en silencio pasaría sin más. Parseo
+/// textual por secciones (std only): el nombre retirado no puede aparecer en
+/// `[dependencies]` ni `[dev-dependencies]`, ni siquiera como clave de tabla
+/// `[dependencies.ratatui]`.
+#[test]
+fn el_manifest_no_reintegra_ratatui_ni_crossterm() {
+    let manifest =
+        std::fs::read_to_string(manifest_dir().join("Cargo.toml")).expect("Cargo.toml legible");
+    const RETIRADAS: &[&str] = &["ratatui", "crossterm"];
+    let mut en_dependencias = false;
+    let mut violaciones = Vec::new();
+    for (n, line) in manifest.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let seccion = trimmed.trim_start_matches('[').trim_end_matches(']');
+            // `[dependencies]`, `[dev-dependencies]` y sus variantes de
+            // tabla (`[dependencies.x]`) o por target (`[target.…​.dependencies]`).
+            en_dependencias = matches!(seccion, "dependencies" | "dev-dependencies")
+                || seccion.starts_with("dependencies.")
+                || seccion.starts_with("dev-dependencies.")
+                || seccion.ends_with(".dependencies")
+                || seccion.ends_with(".dev-dependencies");
+            if en_dependencias {
+                let clave = seccion.rsplit('.').next().unwrap_or(seccion);
+                if RETIRADAS.contains(&clave) {
+                    violaciones.push(format!(
+                        "línea {}: dependencia retirada como tabla: {trimmed}",
+                        n + 1
+                    ));
+                }
+            }
+            continue;
+        }
+        if !en_dependencias || trimmed.starts_with('#') {
+            continue;
+        }
+        for nombre in RETIRADAS {
+            let es_clave = trimmed
+                .strip_prefix(nombre)
+                .is_some_and(|resto| resto.starts_with([' ', '=', '.', '\t']));
+            if es_clave {
+                violaciones.push(format!("línea {}: {trimmed}", n + 1));
+            }
+        }
+    }
+    assert!(
+        violaciones.is_empty(),
+        "ratatui/crossterm siguen retirados del manifest (ADR-019/C7):\n{}",
+        violaciones.join("\n")
     );
 }

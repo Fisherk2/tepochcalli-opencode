@@ -7,19 +7,20 @@ pub mod archive;
 pub mod fetch;
 pub mod host;
 pub mod http;
+pub mod logging;
 pub mod payload;
 pub mod std_proc;
 pub mod ui;
-pub mod ui_ratatui;
-mod ui_selection;
+pub mod ui_progress;
+pub mod ui_screen;
+pub mod ui_wizard;
 
 pub use host::{find_tool_in, path_dirs, SysHostProbe};
 pub use http::UreqHttpClient;
 pub use payload::{
-    fetch_release_payload, is_loopback_base, merge_tree, mirror_http_non_loopback,
-    parse_sha256_sidecar, payload_asset_name, payload_asset_url, payload_checksum_name,
-    payload_checksum_url, payload_release_tag, release_base_url, release_payload_from_sidecar,
-    sidecar_url_for, LocalPayload, ReleasePayload, PAYLOAD_ASSET_STEM, PAYLOAD_RELEASE_REPO,
+    embedded_payload_dir, is_loopback_base, merge_tree, mirror_http_non_loopback, redact_url,
+    LocalPayload, ReleasePayload, ENV_PAYLOAD_DIR,
 };
 pub use std_proc::StdCommandRunner;
 pub use ui::{HeadlessUi, TtyUi};
+pub use ui_screen::clear_screen;

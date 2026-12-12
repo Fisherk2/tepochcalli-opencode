@@ -47,8 +47,11 @@ SECRET_PATHS = (
     ".kube/config",
 )
 
-# GAP declarado en la Enmienda 2026-11-12: cae en el `read * allow` global.
-GAP_READ_PATH = ".tepochcalli/config/tepochcalli.toml"
+# Config real (ADR-021): la clave del embedder vive en la raíz del runtime.
+CONFIG_READ_PATH = ".tepochcalli/tepochcalli.toml"
+CONFIG_EXAMPLE_READ_PATH = ".tepochcalli/tepochcalli.toml.example"
+BACKUP_READ_PATH = ".tepochcalli-backup-20261201-101500/tepochcalli.toml"
+STAGING_EDIT_PATH = ".tepochcalli-staging-20261201-101500/opencode.json"
 
 # Tabla explícita: (agente, acción, recurso, efecto esperado). 9+6+6+15+6 = 42.
 PROBES: tuple[tuple[str, str, str, str], ...] = (
@@ -118,7 +121,7 @@ def _agent_path(name: str) -> Path:
 
 @lru_cache(maxsize=1)
 def _global_rules() -> tuple[dict[str, str], ...]:
-    """Array `permissions` global de `opencode.json` (313 reglas)."""
+    """Array `permissions` global de `opencode.json` (324 reglas)."""
     doc = json.loads(GLOBAL_JSON.read_text(encoding="utf-8"))
     assert isinstance(doc, dict), "opencode.json no es un objeto"
     rules = doc["permissions"]
@@ -145,6 +148,8 @@ def _effective_rules(name: str) -> list[dict[str, str]]:
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     """Glob anclado: escapa el literal y traduce `*`→`.*` (cruza `/`) y `?`→`.`."""
     translated = re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
+    # `/**/` casa cero o más segmentos: cubre el toml en la raíz del backup (spec §S7).
+    translated = translated.replace("/.*.*/", "/(?:.*/)?")
     return re.compile(rf"^{translated}$")
 
 
@@ -167,8 +172,8 @@ def _candidate(rule: dict[str, str]) -> str:
 
 
 def test_global_block_holds_the_secret_policy() -> None:
-    """Hecho medido (Enmienda 2026-11-12): 313 globales y 0 reglas `read` inline."""
-    assert len(_global_rules()) == 313
+    """324 globales (3 `read` + 5 `shell` + 3 `edit` del runtime) y 0 `read` inline."""
+    assert len(_global_rules()) == 324
     for agent in PRIMARY_AGENTS:
         assert not [rule for rule in _inline_rules(agent) if rule["action"] == "read"], (
             f"{agent}: el bloque inline ya no declara `read`; la política vive en el global"
@@ -202,19 +207,55 @@ def test_secrets_are_never_readable(agent: str, path: str) -> None:
 
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
-def test_tepochcalli_config_is_a_declared_gap(agent: str) -> None:
-    """GAP declarado, no un fallo del test: la config del motor cae en `read * allow`.
+def test_tepochcalli_config_is_denied(agent: str) -> None:
+    """ADR-021: ningún agente primario lee la config con la clave del embedder."""
+    rules = _effective_rules(agent)
+    assert _decide(rules, "read", CONFIG_READ_PATH) == "deny"
+    assert _decide(rules, "read", BACKUP_READ_PATH) == "deny"
+    assert _decide(rules, "read", CONFIG_EXAMPLE_READ_PATH) == "allow"
 
-    El global no tiene `.tepochcalli/config/**`; el último `read` que casa es
-    `* allow` (opencode.json:1506), así que la lectura es `allow`, no `ask`.
-    Cerrarlo exige una regla global nueva (cambio de payload, fuera de Phase 6).
+
+@pytest.mark.parametrize("agent", PRIMARY_AGENTS)
+def test_tepochcalli_config_is_denied_via_shell(agent: str) -> None:
+    """Orden del dueño 2026-12-03: espejo shell de las 3 reglas `read` (ADR-021)."""
+    rules = _effective_rules(agent)
+    assert _decide(rules, "shell", f"cat {CONFIG_READ_PATH}") == "deny"
+    assert _decide(rules, "shell", f"cat ./{CONFIG_READ_PATH}") == "deny"
+    assert _decide(rules, "shell", f"cat {BACKUP_READ_PATH}") == "deny"
+    assert _decide(rules, "shell", f"cat {CONFIG_EXAMPLE_READ_PATH}") == "allow"
+    assert _decide(rules, "shell", f"cat ./{CONFIG_EXAMPLE_READ_PATH}") == "allow"
+
+
+# Efecto real de `edit` sobre el runtime, por agente: el deny global de
+# `opencode.json` solo manda donde el bloque inline no lo reescribe después
+# (V2: «Agent rules are appended after global rules»). Decisión del dueño
+# 2026-12-03: no tocar agentes; el bloque inline de cada agente gana por orden.
+INLINE_EDIT_OVERRIDES = {
+    "itzamna": "ask",
+    "chilam": "allow",
+    "tlacuilo": "allow",
+}
+
+
+@pytest.mark.parametrize("agent", PRIMARY_AGENTS)
+def test_tepochcalli_runtime_edit_policy_is_pinned(agent: str) -> None:
+    """Pina quién puede escribir el runtime — incluido el hueco conocido.
+
+    Los dos agentes cuyo inline no reescribe el deny global quedan protegidos.
+    Los tres de `INLINE_EDIT_OVERRIDES` ganan por orden de reglas; si alguien
+    añade el deny inline, este test falla y hay que actualizarlo a propósito.
+    El staging (P5/ADR-024) lleva su propio deny: misma expectativa que el backup.
     """
-    assert _decide(_effective_rules(agent), "read", GAP_READ_PATH) == "allow"
+    rules = _effective_rules(agent)
+    expected = INLINE_EDIT_OVERRIDES.get(agent, "deny")
+    assert _decide(rules, "edit", CONFIG_READ_PATH) == expected
+    assert _decide(rules, "edit", BACKUP_READ_PATH) == expected
+    assert _decide(rules, "edit", STAGING_EDIT_PATH) == expected
 
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
 def test_env_example_remains_readable(agent: str) -> None:
-    """La excepción `.env.example allow` (opencode.json:1522) sigue siendo la última."""
+    """La excepción `.env.example allow` sigue siendo la última."""
     assert _decide(_effective_rules(agent), "read", ".env.example") == "allow"
 
 

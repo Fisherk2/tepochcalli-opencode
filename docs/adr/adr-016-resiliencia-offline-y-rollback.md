@@ -7,6 +7,7 @@
 * **Consulted:** [ADR-007](adr-007-seleccion-embedder-instalacion.md) (D7.1 menú "Embedding provider", D7.3 `--offline`, D7.4 re-entrada), [ADR-008](adr-008-transparencia-hardware-cambio-modelo.md) (D8.4 swap atómico con rollback), [ADR-014](adr-014-distribucion-uvx-pypi.md) (canal `uvx`, versión), [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (`device` electivo); [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Fases / §UX de fallo / §Casos de uso destino H6-H8; [spec-embeddings](../../specs/spec-embeddings.md) §Cache de modelos / §Matriz de edge cases / §Enmienda 2026-11-18
 * **Informed:** autor del wizard (Rust, `crates/tepochcalli/`), mantenedores de `specs/spec-installer-wizard.md` y `specs/spec-embeddings.md`, usuarios del vault
 * **Traceability:** docs/BACKLOG.md §2 / US-H6 (🔵 Install), US-H7 (🟢 Update), US-H9 (🟣 Change Embedder) + decisión §4 D-009 (registrada en el BACKLOG por orden de Fisherk2, 2026-11-20); [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Enmienda 2026-11-20; [spec-embeddings](../../specs/spec-embeddings.md) §Enmienda 2026-11-20
+* **Puntero:** el `## Enmienda 2026-12-04 (Accepted)` al final delega el **mecanismo** de rollback de §2.2/§2.3/§5 en [ADR-022](adr-022-instalacion-staging-atomico.md) (staging atómico, sin journal ni backup). R-offline-1 (preflight), R-offline-2 (cancelación tipada) y R-offline-4 (frontera con `degraded`) siguen vigentes.
 
 > **Nota de alcance:** este ADR **REFINA** (no reemplaza, no borra, no re-edita) ADR-007,
 > ADR-008, ADR-014 y ADR-015, y el comportamiento de **backup de H7/H8** descrito en
@@ -179,6 +180,38 @@ flujo de descarga del modelo local. Ninguna de las dos re-escribe su enmienda 20
 * [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Enmienda 2026-11-20 — resiliencia offline y rollback cancelable (H6/H7/H9)
 * [spec-embeddings](../../specs/spec-embeddings.md) §Enmienda 2026-11-20 — descarga de embedder cancelable y sin red (ADR-016, H9)
 * Código citado (sin cambios en este ADR): `crates/tepochcalli/src/` (fases, backup/journal, TUI `ratatui`+`crossterm`) y `obsidian-workspace/.tepochcalli/flow/` (`embed-check`, `rag_status` del MCP `tepochcalli-rag`)
+
+## Enmienda 2026-12-02 (Accepted, C5.5) — «por defecto» histórico
+
+El «por defecto» con el que §1 describe el snapshot de `paraphrase-multilingual-MiniLM-L12-v2` registra el contrato de 2026-11-20 y se conserva como texto Accepted. Desde ADR-020 (Accepted 2026-12-01) y la orden del dueño de 2026-12-02, **no hay modelo descargado por defecto ni fallback**: se descarga solo el ID que elige el usuario; sin red y sin caché de ese ID, el preflight cancela antes del primer escrito. El modo `degraded` sigue siendo solo de runtime (`provider none`, `E_NO_EMBEDDER`), nunca una instalación parcial.
+
+## Enmienda 2026-12-04 (Accepted)
+
+**Status: Accepted 2026-12-04** — orden del dueño tras probar la rueda `0.1.0b8`, registrada en
+[CHANGELOG.md](../../CHANGELOG.md). **Prevalece sobre §2.2, §2.3 y §5** en cuanto al **mecanismo** de rollback:
+esos pasajes describen journal + backup nombrado y se conservan como historial del texto *Accepted
+2026-11-20*. Decisión de fondo: [ADR-022](adr-022-instalacion-staging-atomico.md).
+
+* **R-offline-3 (integridad) — mecanismo nuevo:** el rollback ya no restaura desde un journal ni un
+  backup nombrado; **descarta el staging** (`.tepochcalli-staging/` en el destino) y deja el destino
+  intacto. Sin journal, sin `.bak` y sin `.tepochcalli-backup-<ts>/`. Verificación «sin restos» se
+  mantiene (ni staging, ni markers, ni entrada `tepochcalli-rag` nueva).
+* **R-offline-1, R-offline-2 y R-offline-4 siguen vigentes sin cambios:** preflight antes del
+  primer escrito, cancelación tipada con exit 41 (SIGINT/Ctrl+C) y frontera con el modo `degraded`.
+* El **swap de embedder** mantiene su `rename` atómico del directorio `<slug>@<revision>/`; el
+  staging de instalación no altera ese contrato.
+
+## Enmienda de reemplazo (2026-12-07, Accepted)
+
+**Status: Accepted 2026-12-07** — FTR del dueño concedido el 2026-12-07 (registro D-014 en
+`docs/backlog/wizard-etapas-instalacion.md` §7, punto P2). **R-offline-3** («sin restos / workspace
+byte-idéntico») gana una **excepción escrita**, limitada a Install: la cancelación o error desde
+V-19 o en I4/I5 **conserva el snapshot completo `<slug>@<sha>/`** del modelo descargado en la corrida
+(solo se purgan los parciales); el «documents» del aviso de V-15 son las notas/PDFs/config, no los
+modelos. El **mecanismo** de rollback sigue siendo el de
+[ADR-022](adr-022-instalacion-staging-atomico.md) (dueño desde su enmienda 2026-12-04, con su propio
+puntero 2026-12-07); decisión de fondo: [ADR-023](adr-023-instalacion-por-etapas.md) §4.6. Este texto
+Accepted no se re-edita.
 
 ---
 *Formato basado en [MADR v4.0](https://adr.github.io/madr/), igual que [adr-template.md](adr-template.md).*

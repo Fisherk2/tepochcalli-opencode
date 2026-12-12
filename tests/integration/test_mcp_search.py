@@ -44,9 +44,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from model_cache import SAMPLE_MODEL
 from support.mcp_server import index_vault
 from tepochcalli_flow import citation
-from tepochcalli_flow.config import DEFAULT_EMBEDDING_MODEL, load_config
+from tepochcalli_flow.config import load_config
 from tepochcalli_flow.layout import DB_RELPATH, TABLE_NAME
 from tepochcalli_flow.ports import CitedChunk
 from tepochcalli_mcp import budget
@@ -286,12 +287,12 @@ class _FakeBackend:
         *,
         chunks: Sequence[CitedChunk] = (),
         index_models: set[str] | None = None,
-        expected_model: str = DEFAULT_EMBEDDING_MODEL,
+        expected_model: str = SAMPLE_MODEL,
         error: Exception | None = None,
         models_error: Exception | None = None,
     ) -> None:
         self._chunks = list(chunks)
-        self._models = {DEFAULT_EMBEDDING_MODEL} if index_models is None else index_models
+        self._models = {SAMPLE_MODEL} if index_models is None else index_models
         self._expected = expected_model
         self._error = error
         self._models_error = models_error
@@ -531,7 +532,7 @@ def test_missing_index_returns_index_empty(tmp_path: Path) -> None:
 
 def test_index_model_different_from_config_returns_e_model_mismatch() -> None:
     """Modelo del índice ≠ config → `E_MODEL_MISMATCH` + alias legado, sin cruzar dims."""
-    backend = _FakeBackend(index_models={"modelo-viejo"}, expected_model=DEFAULT_EMBEDDING_MODEL)
+    backend = _FakeBackend(index_models={"modelo-viejo"}, expected_model=SAMPLE_MODEL)
 
     payload = _search(backend, "métricas")
 

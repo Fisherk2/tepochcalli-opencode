@@ -1,4 +1,4 @@
-//! F1 (prereqs) + F2 (vault dir). No compensation: neither phase touches
+//! Preamble (prereqs + vault dir). No compensation: neither step touches
 //! user data, so there is nothing to roll back (todo T7).
 //!
 //! Re-exported through `application::installer` — the historical public
@@ -15,7 +15,7 @@ pub const MIN_RAM_GB: f64 = 8.0;
 pub const MIN_DISK_FREE_GB: f64 = 4.0;
 /// OS values (`std::env::consts::OS`) the wizard supports (else exit 12).
 pub const SUPPORTED_OS: &[&str] = &["linux", "macos", "windows"];
-/// Legacy default, kept for API compatibility; F2 now uses the process cwd.
+/// Legacy default, kept for API compatibility; the destination now uses the process cwd.
 pub const DEFAULT_VAULT_DIR: &str = "./tepochcalli-vault";
 /// Desktop tools the wizard warns about but never installs (Non-Goals).
 const OBSIDIAN_TOOL: &str = "obsidian";
@@ -23,7 +23,7 @@ const OPENCODE_TOOL: &str = "opencode";
 /// Writability probe (created + removed); absence afterwards is asserted.
 const WRITE_PROBE: &str = ".tepochcalli-write-probe";
 
-/// What F1 established: the gate inputs plus the best-effort tool sightings.
+/// What the preamble established: the gate inputs plus the best-effort tool sightings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrereqReport {
     /// `std::env::consts::OS` value the gate ran on.
@@ -52,6 +52,14 @@ pub fn tool_present_in(name: &str, dirs: &[PathBuf]) -> bool {
     crate::adapters::find_tool_in(name, dirs).is_some()
 }
 
+/// `Some(path)` cuando `name` (o `name.exe`) es ejecutable bajo `dirs`
+/// (misma lookup única que `tool_present_in`). S2 resuelve así el `uvx` del
+/// host; el caller decide el diagnóstico cuando es `None`.
+#[must_use]
+pub fn find_tool_path_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    crate::adapters::find_tool_in(name, dirs)
+}
+
 fn check_ram(host: &dyn HostProbe) -> Result<Option<f64>, WizardError> {
     // shortcut: probe failure passes — a gate must not abort on unknown data (T10 refines UX).
     let ram = host.ram_total_gb().or_else(|| host.ram_available_gb());
@@ -69,7 +77,7 @@ fn check_disk(host: &dyn HostProbe, at: &Path) -> Result<Option<f64>, WizardErro
     Ok(free)
 }
 
-/// F1 with explicit seams (OS value + disk probe path + PATH dirs) for
+/// Preamble with explicit seams (OS value + disk probe path + PATH dirs) for
 /// `FakeHost` tests (S-4/L4-5): los dirs vienen del caller (`main` pasa la
 /// lectura real de `PATH` vía `adapters::host::path_dirs`) — la misma lista
 /// alimenta el chequeo de obsidian/opencode y, en el adapter, la sonda GPU
@@ -94,7 +102,7 @@ pub fn check_prereqs_on(
     })
 }
 
-/// F2 choice: `--vault` wins verbatim; absent or blank means the process cwd.
+/// Destination choice: `--vault` wins verbatim; absent or blank means the process cwd.
 /// `_ui` stays in the public signature but never prompts — a wizard launched
 /// in `Downloads/test` installs there without asking anything.
 pub fn resolve_vault_dir(_ui: &dyn Ui, flag: Option<&str>) -> Result<String, WizardError> {
@@ -106,7 +114,7 @@ pub fn resolve_vault_dir(_ui: &dyn Ui, flag: Option<&str>) -> Result<String, Wiz
     }
 }
 
-/// F2 creation: missing dirs are made, existing ones reused as-is (never
+/// Destination creation: missing dirs are made, existing ones reused as-is (never
 /// wiped); a file at the path — or an unwritable dir — is a typed error.
 // shortcut: every `create_dir_all` failure maps to `PermissionDenied`; T15 refines the panel.
 pub fn ensure_vault_dir(path: &Path) -> Result<VaultPath, WizardError> {

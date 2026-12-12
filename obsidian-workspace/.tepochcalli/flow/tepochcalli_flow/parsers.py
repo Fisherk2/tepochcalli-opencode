@@ -222,9 +222,9 @@ def chunk_document(
         language=_SPLITTER_LANGUAGE[kind],
     )
     scanner = HeadingScanner(text)  # cursor compartido: los chunks llegan en orden
+    model = "" if config is None else model_id(config)  # sin config no hay id que inventar
     return [
-        _to_document_chunk(text, chunk, canonical_path, kind, model_id(config), scanner)
-        for chunk in chunks
+        _to_document_chunk(text, chunk, canonical_path, kind, model, scanner) for chunk in chunks
     ]
 
 
