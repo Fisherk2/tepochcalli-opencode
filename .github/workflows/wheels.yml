@@ -46,6 +46,20 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
+      # `wheel-data/` está gitignored: sin staging, maturin muere con «No such
+      # data directory» (mismo motivo que publish.yml). `git archive` toma SOLO
+      # ficheros rastreados — equivalente a las exclusiones de `just rust-wheel`
+      # (verificado 2026-12-12: ningún path excluido está trackeado) — y
+      # `--strip-components` lo soportan GNU tar y bsdtar (macOS/Windows).
+      - name: Stagea el payload en wheel-data (gitignored)
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="crates/tepochcalli/wheel-data/data/obsidian-workspace"
+          rm -rf crates/tepochcalli/wheel-data
+          mkdir -p "${stage}"
+          git archive --format=tar HEAD -- obsidian-workspace | tar -x -C "${stage}" --strip-components=1
+
       - name: Construye la rueda (sin publicar)
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:

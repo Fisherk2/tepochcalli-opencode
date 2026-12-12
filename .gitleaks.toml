@@ -32,3 +32,19 @@ paths = [
   # placeholder (regla curl-auth-header, 5 hallazgos en 47bba82).
   '''obsidian-workspace/\.opencode/skills/database-lookup/references/noaa\.md''',
 ]
+# Falsos positivos VERIFICADOS el 2026-12-12 sobre el historial completo (6
+# hallazgos: fixtures de test en `#[cfg(test)]` de src/, fuera de la allowlist
+# por ruta `crates/[^/]+/tests/`). Gitleaks v8.24.3 admite UN SOLO table
+# `[allowlist]`, así que los regexes se fusionan aquí en lugar de añadir una
+# segunda entrada: son subcadenas exactas de los secrets hallados (regexes sin
+# anclar de gitleaks), no se desactiva ninguna regla ni se ensancha ninguna
+# ruta de producción.
+regexes = [
+  # crates/tepochcalli/src/adapters/logging.rs (commits 15c2612, líneas 491/508/545)
+  'mi-clave-sin-prefijo-123',
+  'm1-clave-viva-sin-prefijo-7q2x',
+  'm2-parcial-sin-prefijo-9k4w',
+  # crates/tepochcalli/src/domain/failure.rs (8cb53dcc, 5d39ae7),
+  # crates/tepochcalli/src/cli/report.rs (5d39ae7) y ui_progress.rs
+  'hf_aBcDeF1234567890XyZ',
+]
