@@ -5,7 +5,7 @@ Fuentes de verdad (el test se escribe contra LA SPEC, no contra la implementaci�
 * specs/spec-mcp-server.md §API / Interface Design (las 4 tools y sus
   ejemplos), §Manejo de errores («isError + payload JSON canónico, nunca
   texto libre»), §Códigos de error estructurados (los 5 `E_*` con
-  `{error:{code,message,fix_hint}}`), §Presupuesto (`rag_status` <200).
+  `{error:{code,message,fix_hint}}`), §Presupuesto (`rag_status` <220 desde ADR-025).
 * tasks/plan.md §5 «Contrato de datos» (claves y orden EXACTOS) +
   «Taxonomía de errores» + §6 T8 AC (incluido CP-D).
 * tasks/todo.md → T8 AC + deuda D6-5 + decisiones ya tomadas (F-T7-1).
@@ -62,6 +62,7 @@ from pathlib import Path
 
 import pytest
 from mcp.types import CallToolResult
+from model_cache import SAMPLE_MODEL, SAMPLE_REVISION
 from support.mcp_server import (
     ADD_SOURCE_FIELDS,
     ADD_SOURCE_INDEXED_FIELDS,
@@ -75,12 +76,7 @@ from support.mcp_server import (
     server_env,
     wire_payload,
 )
-from tepochcalli_flow.config import (
-    DEFAULT_API_KEY_ENV,
-    DEFAULT_EMBEDDING_MODEL,
-    MODEL_REVISION,
-    model_slug,
-)
+from tepochcalli_flow.config import DEFAULT_API_KEY_ENV, MODEL_DIR_ENV, model_slug
 from tepochcalli_mcp import budget, errors
 
 FIXTURE_VAULT = Path(__file__).parents[1] / "fixtures" / "vault_markdown"
@@ -106,7 +102,7 @@ INVALID_SEARCH_ARGUMENTS = {
 
 def _write_toml(vault: Path, content: str) -> None:
     """Escribe `tepochcalli.toml` — la config PROPIA de cada escenario (aislamiento)."""
-    config_dir = vault / ".tepochcalli" / "config"
+    config_dir = vault / ".tepochcalli"
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "tepochcalli.toml").write_text(content, encoding="utf-8")
 
@@ -153,6 +149,16 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
     async def journey() -> dict[str, list[str]]:
         shapes: dict[str, list[str]] = {}
         async with running_server(env) as session:
+            # beta.13: el cliente legacy (initialize primero, sin probe
+            # server/discover) negocia una versión de la era handshake, jamás
+            # la moderna 2026-07-28 — es el pin `protocol: "legacy"` de la
+            # entrada gestionada, afirmado aquí en el wire.
+            assert session.protocol_version in {
+                "2024-11-05",
+                "2025-03-26",
+                "2025-06-18",
+                "2025-11-25",
+            }, session.protocol_version
             # --- request shape: exactamente las 4 tools y sus input schemas ---
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             assert sorted(tools) == [
@@ -223,13 +229,17 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
                 scores.append(item["score"])
             assert scores == sorted(scores, reverse=True), "score descendente garantizado"
 
-            # --- rag_status: 4 bloques, orden interno, salud sana y <200 tokens ---
+            # --- rag_status: 4 bloques, orden interno, salud sana y techo ADR-025 ---
             result = await session.call_tool("rag_status", {})
             status = wire_payload(result)
             assert not result.is_error, status
             shapes["rag_status"] = list(status)
             for block, keys in RAG_STATUS_INNER_KEYS.items():
                 assert list(status[block]) == keys, block
+            # C6 W1: campo aditivo, booleano, sin reordenar el resto del bloque.
+            assert isinstance(status["embedder"]["trust_remote_code"], bool)
+            assert status["embedder"]["trust_remote_code"] is False
+            assert status["embedder"]["dims"] is None
             assert status["health"] == {"state": "ok", "reason": None, "fix_hint": None}
             last_refresh = status["index"]["last_refresh"]
             assert isinstance(last_refresh, str) and last_refresh, "derivado de indexed_at real"
@@ -239,7 +249,10 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
             # normalización cosmética; la divergencia queda documentada AQUÍ).
             parsed = datetime.fromisoformat(last_refresh)
             assert parsed.utcoffset() == timedelta(0), "offset UTC en el ISO-8601 del índice"
-            assert budget.estimate_tokens(json.dumps(status, ensure_ascii=False)) < 200
+            assert (
+                budget.estimate_tokens(json.dumps(status, ensure_ascii=False))
+                < budget.RAG_STATUS_TOKEN_CEILING
+            )
 
             # --- add_source al FINAL del viaje: muta el vault y nada depende de su estado ---
             result = await session.call_tool("add_source", {"uri": staging_uri})
@@ -294,8 +307,13 @@ def test_invalid_search_arguments_return_json_validation_error_on_the_wire(
 
 
 def test_missing_index_answers_index_empty_as_json_error(tmp_path: Path) -> None:
-    """Vault SIN índice con embedder local por omisión → `INDEX_EMPTY` legado en el wire."""
+    """Vault SIN índice con embedder local declarado → `INDEX_EMPTY` legado en el wire."""
     (tmp_path / "00-resources").mkdir(parents=True)
+    _write_toml(
+        tmp_path,
+        f'[embedding]\nprovider = "local"\nmodel = "{SAMPLE_MODEL}"\n'
+        f'revision = "{SAMPLE_REVISION}"\n',
+    )  # sin default: el escenario declara su modelo; INDEX_EMPTY no carga pesos
     env = server_env(tmp_path)  # sin env de modelo: INDEX_EMPTY no debe cargar pesos
 
     async def call() -> tuple[CallToolResult, dict[str, object]]:
@@ -311,6 +329,76 @@ def test_missing_index_answers_index_empty_as_json_error(tmp_path: Path) -> None
     assert error["code"] == "INDEX_EMPTY"
     assert error["message"] == "El índice no existe; ejecute index_refresh()."
     assert error["details"] is None
+
+
+@pytest.mark.parametrize("tool", ["search", "index_refresh", "add_source", "rag_status"])
+def test_escaping_model_dir_returns_validation_error_on_the_wire(tmp_path: Path, tool: str) -> None:
+    """`MODEL_DIR` con `..` ⇒ `VALIDATION_ERROR` en el wire para las CUATRO tools (B′).
+
+    Gap S1 e2e: la env `MODEL_DIR` del hijo escapa del vault y `load_config`
+    lanza `ModelDirError` (`ValueError`) en toda tool que lo consulte — `search`
+    vía `embedder_available`, `index_refresh`/`add_source` vía las raíces,
+    `rag_status` vía el seam de config. La guarda compartida (`internal_guard`)
+    debe traducirlo a `VALIDATION_ERROR` canónico antes del `except Exception`
+    genérico — nunca `INTERNAL`: JSON parseable en `content[0].text` con
+    `is_error = true`, sin texto libre.
+    """
+    (tmp_path / "00-resources").mkdir()
+    source = tmp_path / "00-resources" / "origen.md"
+    source.write_text("# Origen\n", encoding="utf-8")
+    env = server_env(tmp_path)
+    env[MODEL_DIR_ENV] = "../fuera"  # segmentos `..`: escape del vault (B′)
+    arguments: dict[str, object] = {
+        "search": {"query": GOLDEN_QUERY},
+        "index_refresh": {},
+        "add_source": {"uri": source.as_uri()},
+        "rag_status": {},
+    }[tool]
+
+    async def call() -> tuple[CallToolResult, dict[str, object]]:
+        async with running_server(env) as session:
+            result = await session.call_tool(tool, arguments)
+            return result, wire_payload(result)
+
+    result, payload = asyncio.run(call())
+    assert result.is_error, payload
+    assert list(payload) == ["error"]
+    error = payload["error"]
+    assert list(error) == ["code", "message", "details"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert "MODEL_DIR" in str(error["message"]), error
+    assert error["details"] is None
+
+
+def test_canonical_model_dir_symlink_is_accepted_on_the_wire(
+    contract_vault: tuple[Path, Path],
+) -> None:
+    """`MODEL_DIR=".tepochcalli/models"` con ese path symlink a otro disco ⇒ no es escape.
+
+    Regresión S1: el payload declara el default canónico y el fixture lo cumple
+    por symlink (benchmarks y modelos que el usuario mueve fuera del vault);
+    `rag_status` responde `valid: true` con el `model_dir` canónico, nunca
+    `VALIDATION_ERROR`.
+    """
+    vault, models_link = contract_vault
+    assert models_link.is_symlink(), "el fixture enlaza .tepochcalli/models fuera del vault"
+    env = server_env(vault, models_link)
+    env[MODEL_DIR_ENV] = ".tepochcalli/models"
+
+    async def call() -> tuple[CallToolResult, dict[str, object]]:
+        async with running_server(env) as session:
+            result = await session.call_tool("rag_status", {})
+            return result, wire_payload(result)
+
+    result, status = asyncio.run(call())
+    assert not result.is_error, status
+    assert status["config"] == {
+        "path": ".tepochcalli/tepochcalli.toml",
+        "model_dir": ".tepochcalli/models",
+        "valid": True,
+        "problems": [],
+        "unknown_env": [],
+    }
 
 
 # --- instalación degradada (salida 5 / D15): el AC end-to-end de T8 ------------------------
@@ -347,12 +435,18 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
 
     status_result, status, search_result, search, refresh_result, refresh = asyncio.run(journey())
 
-    # rag_status: 4 bloques exactos, degraded con su guía y <200 tokens (D7.3).
+    # rag_status: 4 bloques exactos, degraded con su guía y techo ADR-025 (D7.3).
     assert not status_result.is_error
     assert list(status) == RAG_STATUS_BLOCKS
     for block, keys in RAG_STATUS_INNER_KEYS.items():
         assert list(status[block]) == keys, block
-    assert status["embedder"] == {"mode": "none", "model": None, "dims": None, "provider": None}
+    assert status["embedder"] == {
+        "mode": "none",
+        "model": None,
+        "dims": None,
+        "provider": None,
+        "trust_remote_code": False,
+    }
     assert status["index"] == {
         "rows": 0,
         "model_matches_config": True,
@@ -360,6 +454,7 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
         "db_size_bytes": 0,
         "last_refresh_roots": [],
         "available_roots": ["00-resources"],
+        "configured_roots": ["00-resources"],
     }
     assert status["health"] == {
         "state": "degraded",
@@ -369,7 +464,10 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
         # ESTE texto (anclado en la spec, no en `errors.FIX_NO_EMBEDDER`).
         "fix_hint": "Ejecuta `tepochcalli config embedder` y luego `index_refresh()`",
     }
-    assert budget.estimate_tokens(json.dumps(status, ensure_ascii=False)) < 200
+    assert (
+        budget.estimate_tokens(json.dumps(status, ensure_ascii=False))
+        < budget.RAG_STATUS_TOKEN_CEILING
+    )
 
     # search: E_NO_EMBEDDER en el wire — precede a INDEX_EMPTY (vault sin db).
     assert search_result.is_error
@@ -442,7 +540,7 @@ def test_api_auth_travels_the_wire_from_search_on_litellm_without_key(
     """
     vault, models_link = contract_vault
     clone = _cloned_vault(vault, tmp_path)
-    _write_toml(clone, f'[embedding]\nprovider = "litellm"\nmodel = "{DEFAULT_EMBEDDING_MODEL}"\n')
+    _write_toml(clone, f'[embedding]\nprovider = "litellm"\nmodel = "{SAMPLE_MODEL}"\n')
     # ANTES de montar la env: el hijo hereda `os.environ` sin la clave.
     monkeypatch.delenv(DEFAULT_API_KEY_ENV, raising=False)
     env = server_env(clone, models_link)
@@ -470,7 +568,11 @@ def test_model_mismatch_travels_the_wire_without_crossing_dims(
     """`E_MODEL_MISMATCH` en el wire + alias legado en `details` — search NO cruza dims."""
     vault, _models_link = contract_vault
     clone = _cloned_vault(vault, tmp_path)
-    _write_toml(clone, '[embedding]\nmodel = "modelo-de-otra-vida"\n')
+    _write_toml(
+        clone,
+        f'[embedding]\nprovider = "local"\nmodel = "modelo-de-otra-vida"\n'
+        f'revision = "{SAMPLE_REVISION}"\n',
+    )
     # SIN env de modelo: el mismatch precede a cualquier embed — si cargara pesos,
     # la ausencia de cache lo dejaría en `E_OFFLINE_NO_CACHE` y el test fallaría.
     env = server_env(clone)
@@ -486,7 +588,7 @@ def test_model_mismatch_travels_the_wire_without_crossing_dims(
     assert list(error) == ["code", "message", "fix_hint", "details"]
     assert error["code"] == "E_MODEL_MISMATCH"
     assert "modelo-de-otra-vida" in error["message"]
-    assert DEFAULT_EMBEDDING_MODEL in error["message"]
+    assert SAMPLE_MODEL in error["message"]
     assert error["fix_hint"] == errors.FIX_MODEL_MISMATCH
     # Ancla a la spec §INDEX_STALE_MODEL («requiere `tepochcalli reindex --confirm`»):
     # sin esto el texto del fix viaja auto-referenciado y una derivación silenciosa
@@ -509,12 +611,7 @@ def test_offline_without_cache_travels_the_wire_as_e_offline_no_cache(
     """
     vault, _models_link = contract_vault
     clone = _cloned_vault(vault, tmp_path, empty_models=True)
-    stable = (
-        clone
-        / ".tepochcalli"
-        / "models"
-        / f"{model_slug(DEFAULT_EMBEDDING_MODEL)}@{MODEL_REVISION}"
-    )
+    stable = clone / ".tepochcalli" / "models" / f"{model_slug(SAMPLE_MODEL)}@{SAMPLE_REVISION}"
     stable.mkdir()
     (stable / "config.json").write_text("{}", encoding="utf-8")
     (stable / "model.safetensors").write_bytes(b"no es un safetensors")  # no es un modelo válido

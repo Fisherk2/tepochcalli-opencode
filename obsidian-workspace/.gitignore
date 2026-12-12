@@ -23,7 +23,9 @@
 .tepochcalli/bin/
 .tepochcalli/db/
 .tepochcalli/models/
-.tepochcalli/config/
+/.tepochcalli/tepochcalli.toml
+.tepochcalli-staging*/
+.tepochcalli-backup-*/
 
 # Environment - Excludes credential files and local configurations
 .env

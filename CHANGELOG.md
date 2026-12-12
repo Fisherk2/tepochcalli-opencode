@@ -7,6 +7,597 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Publicaciones PyPI confirmadas** (hechos exclusivos del eliminado `docs/BACKLOG.md` §8): `0.1.0b6` (rueda 6.180.208 B, 836 ficheros de payload), `0.1.0b12` (14.027.278 B, `upload_time` 2026-12-10T22:44:45), `0.1.0b13` (14.040.504 B, 2026-12-11T03:00:00), `0.1.0b14` (14.065.386 B, 2026-12-11T09:38:29) y `0.1.0b15` (14.067.949 B, 2026-12-11T21:59:55). Todas con `just pypi-publish-beta` EXIT 0 (`CONFIRMADO: 0.1.0bN con 1 fichero(s)`) y el primer probe `uvx --refresh --from` fallado por propagación del índice, corregido en el reintento (EXIT 0); **sin tag, sin push, sin GitHub Release** en ninguna. Las de b12–b15 vinieron de preparaciones locales sin publicar (`ca35616`, `bbbe1c5`, `fd247f0`, `9fc9e74`) con bump one-version y sección propia en este CHANGELOG.
+- **Ruedas locales y gates de preparación** (§8): b12 14.027.280 B (12 tramos secuenciales en primer plano, todos EXIT 0: `payload-lock-check` 163 paquetes, `md-lint` 0/84, `python-sync`, `quality` 792, `test-mcp-tools` 82, `test-mcp-wire` 33, `test-engine` 80, `test-converter` 12, `test-acceptance` 10, `bench-smoke` Δ1071 ms, `rust-ci`, `rust-wheel-verify`) · b13 14.027.494 B y 14.040.501 B tras el corrector visual (9 tramos: `quality` 794, `rust-ci` 748/4 ignored, `test-mcp-wire` 33, `test-mcp-tools` 82, `test-engine` 80, `test-converter` 12, `test-acceptance` 10, `bench-smoke` Δ896 ms, `md-lint` 0/84) · b14 14.049.432 B y 14.065.386 B tras ROCm (10 tramos: `quality` 800, `rust-ci` 755, `payload-lock-check` 180→210 paquetes/1.055.228 B, `test-mcp-wire` 33, `test-mcp-tools` 82, `test-engine` 80, `test-converter` 12, `test-acceptance` 10, `bench-smoke` Δ970 ms; re-gate 9 tramos `quality` 804, `rust-ci` 759) · b15 14.067.950 B (9 tramos: `quality` 806, `rust-ci` 762, `payload-lock-check` 210, `test-mcp-wire` 33, `test-mcp-tools` 82, `test-engine` 80, `test-converter` 12, `test-acceptance` 10, `bench-smoke` Δ1401 ms). Las cuatro con 952 ficheros de payload = `git ls-files -- obsidian-workspace`, margen bajo el techo de 20 MiB y probe `uvx --from <rueda>` → versión; `test-mcp-*` y `test-engine` exceden el tope blando de 600 s (**TD-38**, informativo).
+- **Suite completa local de 2026-12-10** (§8, árbol `9ea0381`): `python-sync` 22 s · `quality` 790 (672 s) · `test-mcp-tools` 82 (1.725 s) · `test-mcp-wire` 33 (828 s) · `test-engine` 80 (1.882 s; el primer intento falló por ejecutarlo en paralelo y agotar `VERIFY_TIMEOUT_S = 900`, repetido solo en 30:29) · `test-converter` 12 · `test-acceptance` 10 · `bench-smoke` EXIT 0 · `rust-ci` EXIT 0 · `md-lint` 0/83 · `rust-wheel-verify` EXIT 0.
+- **Recuentos de deuda del registro migrado** (§8): TD-91 (poda de logs sin test automatizado) ⇒ 58 pendientes / 34 completadas; TD-92 (`cu130`/`cu126`/ROCm sin corrida real en GPU) ⇒ 59/34 y después 60/34; TD-93 (`HF_HOME` contado como `LocalModel`) ⇒ 60/34. El veredicto F1 sobre la primera indexación en frío **no se duplica**: ya está en la sección beta.15.
+
+### Changed
+
+- **Limpieza documental (2026-12-11, orden del dueño):** cuatro ADR superados movidos a `docs/adr/deprecated/` (003→014, 006→020, 013→014, 026→027/028) con **cuerpos congelados byte a byte** e índice en `deprecated/README.md`; eliminada la afirmación «MCP-first» de `AGENTS.md` (no era regla del vault); consolidación de deuda técnica; receta de publicación alpha **solo como propuesta futura de TD**, no implementada; `SPEC.md` 205→181, `AGENTS.md` 123→124 (la regla de autorización sustituye a la de §8), `docs/BACKLOG.md` 189→112 y supresión de su `## 8. Change log`, migrando la evidencia a este `## [Unreleased]`; `wizard-cli-vistas.md` 591→499 y `wizard-cli-flujo-consola.md` 507→494. Sin código, commit, tag, Release ni PyPI.
+
+## [0.1.0-beta.16] - 2026-12-11
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Publicación formal por tag — primera beta por el canal contractual** (CONTRIBUTING §6): el tag `tepochcalli-v0.1.0-beta.16` dispara `publish.yml` (rueda PyPI) y `release.yml` (tar del payload + sha256 como prerelease); las betas b11–b15 salieron solo a PyPI sin tag. Rueda construida y verificada en local (`rust-wheel-verify`: `uvx OK`, payload 952 ficheros = `git ls-files`) por orden del dueño (2026-12-11).
+- **Progreso visible con `TERM` dumb o ausente** (commit `ddb0938`, clase producto): `has_tty()` exige ahora también `!console::is_dumb()` —el mismo predicado que indicatif— y `repaint_header()` se gatea con `clears_on_screen()`. Antes la barra nacía oculta (`ProgressDrawTarget::hidden()` bajo `TERM=dumb`) y el wizard no pintaba NADA de progreso; reproducción byte a byte en CI con `TERM=dumb`, origen de los 2 tests PTY en rojo.
+- **Compilación Windows restaurada** (commit `d7db2f1`): `SigintGuard::new` partida por `cfg` (en Windows devuelve `None`, contrato documentado) y `kill_group(&mut Child)` en ambos targets; cierra E0433/E0596 de `std_proc.rs`, destapados al arreglar el staging de `wheels`. Hueco conocido: Ctrl+C en prompt no se convierte en `UserAborted` en Windows.
+- **Gate CI endurecido** (commit `f799ca1`): allowlist de gitleaks con 4 regexes exactas de fixtures de test verificados (sin desactivar reglas) y staging de `wheel-data/` en `wheels.yml` vía `git archive` (maturin moría con «No such data directory»; los 5 targets construyen).
+- **Depuración documental incluida** (commits `faf61d1`, `a2f2827`): ADR-003/006/013/026 → `docs/adr/deprecated/` con índice `deprecated/README.md`; `## 8. Change log` eliminada de `docs/BACKLOG.md` con su evidencia única migrada a `## [Unreleased]`; `docs/TECH_DEBT.md` reescrito (60 pendientes / 31 completadas; cinco temas del dueño; TD-94 propuesta alpha no implementada); 15 punteros `BACKLOG §8` en ADRs activos → `CHANGELOG.md`; `wizard-cli-vistas.md` 591→489 y `spec-embeddings.md` 556→497. Estos dos commits sí fueron solo documentación: no tocaron `crates/` ni `obsidian-workspace/`.
+
+## [0.1.0-beta.15] - 2026-12-11
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Sección `[chunking]` generada por defecto** (`de650ef`): los builders del wizard
+  emiten `[chunking]` con 1536/192 bytes y los comentarios de `.example`;
+  `with_trust_remote_code` inserta antes de `[chunking]`. Change C3 y Delete D3
+  preservan verbatim un `[chunking]` personalizado por splice, y Update sigue sin
+  tocar el toml (ADR-024).
+- **`index.configured_roots` aditivo en `rag_status`** (`f6be31c`): expone las raíces
+  configuradas desde el seam de `INDEXER_DIR`; `available_roots`,
+  `last_refresh_roots` y D67 quedan intactos. Tool, skill del payload y spec quedan
+  aclarados sobre qué es cada conjunto de raíces (estimación de presupuesto en el
+  caso peor ≈ 214 < 220, ADR-025).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **Concurrencia del embedder** (`f6be31c`): el server protege `_backend` y
+  `_config_snapshot` con un único `RLock` (llamadas anidadas confirmadas sin riesgo),
+  el backend serializa la construcción del lector, y el embedder local registra el
+  detalle del corte y reintenta una vez antes de mapear el error como hasta ahora
+  (sin códigos nuevos) — desaparece la carrera transitoria de las lecturas.
+- **Primera indexación en frío documentada como normal (F1, sin cambio de código)**:
+  251 s la primera vs 13 s en caliente es coste inherente al arranque en proceso
+  (lifespan de CocoIndex una vez por proceso, carga lazy de SentenceTransformer +
+  import de torch/CUDA y primera creación de LMDB/tabla dentro del primer refresh;
+  snapshot local, sin descarga). Que write y read carguen por separado queda como
+  mejora futura opcional, no corregida en esta versión.
+
+## [0.1.0-beta.14] - 2026-12-11
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **UI completa en inglés** (`fbe03ea`): filas 1-12 de la auditoría visual — V-19/V-20,
+  el gate, el estado `degraded` y los alias quedan en inglés — y eliminada la línea
+  `[Logs del instalador]` de las pantallas de operación.
+- **Torch por compute capability** (`f16aa7f`, [ADR-027](docs/adr/adr-027-torch-por-compute-capability.md)):
+  la sonda devuelve `name,compute_cap` y el wizard mapea el device con esa sonda —
+  CUDA con 5.0 ≤ CC < 7.5 sincroniza el extra `cu126`; el resto de CUDA (≥ 7.5,
+  desconocido, < 5.0) usa `cu130`. El payload gana el extra `cu126` con conflictos por
+  pares `cpu`/`cu126`/`cu130` en un único lock (180 paquetes).
+- **Reintento CPU tras fallo del gate** (`558bcb3`): si el gate de Install falla, se
+  ofrece un prompt explícito de reintento en CPU — sin re-descarga, persiste
+  `device = cpu` — o rollback si se aborta; la decisión es del usuario, nunca un
+  fallback silencioso.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **Precheck de device no soportado** (`558bcb3`): `embed-check` responde con el error
+  tipado `E_DEVICE_UNSUPPORTED` cuando la GPU no puede ejecutar la variante elegida,
+  en vez de morir con el fallo genérico del gate tras descargar e instalar.
+
+## [0.1.0-beta.13] - 2026-12-10
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **UI híbrida** (`7539c89`, `3f17568`): vistas limpias entre pantallas, pausa real de
+  la barra de progreso en los prompts, V-19/V-20 a pantalla completa (`Screen`), paneles
+  internos al log, fuera los `*complete` duplicados, `clear` desacoplado de `NO_COLOR` y
+  trail `[INFO C]` en el cierre de operación.
+- **ChangeEmbedder** (`1133fbe`, `f464096`): el gate de verificación ya no re-descarga el
+  modelo (snapshot local con `HF_HUB_OFFLINE` + `verify`), `Summary` informa el embedder
+  correcto tras el cambio y el escaneo C1 ignora el junk de `HF_HOME`.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **ChangeEmbedder cancelable** (`1133fbe`): el camino de cambio usa `CancelAwareProc`,
+  así que la cancelación del usuario detiene también los procesos lanzados desde Change,
+  no solo los de Install.
+- **MCP `protocol: legacy`** (`0bbe2d8`): la entrada gestionada de `tepochcalli-rag` fija
+  `"protocol": "legacy"`; `Update` repara los vaults ya creados con la beta.12, que
+  quedaron sin esa clave.
+- **Solo local**: bump one-version `0.1.0-beta.12` → `0.1.0-beta.13` en los carriers
+  vivos (`0.1.0b13` en `uv.lock`), incluido el ejemplo diferido de
+  `.github/workflows/release.yml`; preparación **sin publicar** por decisión del dueño:
+  sin tag, sin Release, sin PyPI y sin push.
+
+## [0.1.0-beta.12] - 2026-12-10
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **Torch por device** (S3 `c3d16de`, [ADR-026](docs/adr/deprecated/adr-026-torch-por-device.md)
+  `3d94717`): `torch` sale de las dependencias directas a extras en conflicto `cpu`/`cu130`
+  en un único lock universal, con `[tool.uv.sources]` por extra; el wizard sincroniza con
+  `--frozen --no-dev --extra` según el `device` persistido (`cuda`/`cuda:N` ⇒ `cu130`) y
+  `UV_LINK_MODE=copy`, y el gate `embed-check` recibe `--device` hasta
+  `SentenceTransformer(device=...)`, sin fallback silencioso. El venv de desarrollo fija
+  `--extra cpu` (sin él la resolución por defecto instalaba la pila cu130 sobre la CPU:
+  medido, 20 paquetes y ~4 min de copia en NTFS).
+- **V-19 con lista filtrada** (S4 `cf70c51`): antes del consentimiento se listan los
+  paquetes bloqueados del `uv.lock` filtrados por el extra elegido (`cpu` excluye la
+  entrada `+cu130` y el subárbol `nvidia-*`/`triton`/`cuda-*`; `cu130` excluye `+cpu`);
+  lock ilegible ⇒ cuerpo genérico y `--non-interactive` avisa solo el conteo.
+- **V-20 opt-in** (S4 `cf70c51`): puerta antes de `embed-check` en Install I5 y en
+  Change-Embedder (saltar es la opción por defecto; la duración anunciada sale de
+  `gate_timeout()`); saltar no es fallo — Install sigue con `dims` nulos y `verify` corre,
+  Change aplica la config sin verificar y ambos cierres avisan de modelo sin verificar;
+  no interactivo omite con el hito de log `gate omitted: non-interactive` y `Esc` propaga
+  `UserAborted` al rollback. Update no lleva V-20.
+- **Una barra con etapa visible** (S4 `75cbb33`): seam de suspensión
+  (`LiveOutput::set_suspended`/`suspended_print`) para que prompts y paneles no peleen con
+  `indicatif` en stderr; cabecera persistente (`ProgressSpec`: vault, ficheros/dirs, aviso
+  ESC y zona de logs) en los cinco sitios de operación; nomenclatura de etapa
+  (`Stage::name` + `ui_label`) fijada antes de cada subpaso I1–I5 y C/D; la línea `tqdm`
+  del hijo es sufijo del mensaje compuesto (etapa · hecho · transcurrido · ETA) y el
+  `stdout` del hijo drena en vivo como `stderr`; la escritura en operación pasa por
+  `ports::emit_log`.
+- **Log fiel y gate observable** (S2 `24f17ab`): la línea completa del hijo viaja al
+  archivo (`log_full`) y la pantalla conserva el corte de 100 columnas; el `stdout`
+  recogido se vuelca al log acotado a 200 líneas con marcador; cada spawn deja un `DEBUG`
+  con programa/`argv`/`cwd` y solo claves del entorno (nunca valores); el anuncio de
+  rollback V-18 se espeja al log de la corrida; cada sub-hito del gate deja su línea
+  `gate substep started` y el monitor emite heartbeat si no cambia en >60 s.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Presupuesto del gate**: 900 s → 1800 s con override `TEPOCHCALLI_GATE_TIMEOUT_SECS`
+  (inválido/`0` ⇒ default); evidencia: corrida fría en NTFS muerta a 900 s sin progreso.
+  El arranque de `embed-check` ya no importa `cocoindex` ni el conector `lancedb`
+  (`resolve_vault_root` a `config.py`; `__main__` sin `.app`).
+- **V-18 en vivo y retorno al menú** (S4 `cf70c51`): `InstallSnapshot::restore_plan`
+  predice la lista de restauración y la pantalla de rollback se pinta antes de compensar,
+  bajo su propia barra con progreso por bloque; en el flujo de menú todo fallo compensado
+  vuelve al menú guardando `pending_exit`, que se entrega al elegir Exit (los
+  subcomandos directos conservan sus códigos inmediatos 41/42/130).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **Verificación del venv editable y purga de residuo** (S1 `6d5d535`): I5 exigía el
+  directorio físico `tepochcalli_mcp` en `site-packages`, pero `uv sync --frozen` instala
+  el payload editable (dist-info + finder `__editable__`); la verificación acepta ambas
+  formas y el detalle de fallo nombra rutas buscadas, entradas y lo esperado. La
+  compensación purga además `__pycache__`/`*.egg-info` generados y el `db/` creado en
+  esa corrida (conserva uno preexistente con contenido); los snapshots de modelo
+  completos se conservan por diseño ([ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)
+  §4.6).
+- **Riesgos abiertos** (sin maquillar): la sincronización `cu130` **no se ha ejercitado
+  de extremo a extremo en hardware GPU** (solo resolución del lock: `torch
+  2.14.1+cu130` publicado en el índice; el gate con `--device` queda cubierto por tests
+  con fakes); una instalación limpia en frío sobre NTFS puede superar los 15 min incluso
+  saltando el gate V-20 (descarga del modelo + copia de dependencias); el gate es ahora
+  opt-in por defecto-salto, así que el camino de modelo sin verificar (aviso en el
+  cierre) queda como ruta habitual, no excepcional. Residuales menores de esta ola:
+  `Esc` en el menú sale con 41 en vez de devolver `pending_exit`, el aviso de modelo
+  sin verificar de Install viaja en línea de log y no en la pantalla V-17, y la
+  descarga I2 comparte la constante elevada de 1800 s.
+- **Solo local**: bump one-version `0.1.0-beta.11` → `0.1.0-beta.12` en los 10 ficheros
+  canónicos (`0.1.0b12` en `uv.lock`) + default `pypi-publish-beta` (el ejemplo de
+  `.github/workflows/release.yml` no se toca: sin edición de workflows en esta
+  preparación); **sin tag, sin Release, sin PyPI, sin push** — la publicación sigue
+  pendiente de orden expresa del dueño.
+
+## [0.1.0-beta.11] - 2026-12-08
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **Install por etapas I1–I5** (S3 `f93556a`): enum `Stage` por operación, unión de árboles
+  payload-gana + merge `mcp.servers.tepochcalli-rag` (I1), downloader S2 omitida con «Set up
+  later» (I2), solo `tepochcalli.toml` (I3), puerta V-19 (I4: `--non-interactive` ⇒ YES+WARN),
+  `uv` pineado + `venv` + `uv sync` + gate `test-embed` + `index-meta.json` con `revision` (I5);
+  `--skip-model`, `--resume` por etapa y `.install-state` legacy b10 mapeado.
+- **Update U1–U5** (S4 `cb82042`): backup `.tepochcalli-backup-<UTC>/` con exactamente 2 ficheros
+  (dir 700, ficheros 600), refresh que conserva `[embedding]`/`api_key`, alcance solo a los 3
+  gestionados (`AGENTS.md` y `MODEL_DIR` intocables), rollback byte-a-byte + purga staging.
+- **Change/Delete C1–C3/D1–D3** (S5 `e7fb0ae`): 4 módulos <500, acumulación sin re-descarga del
+  HEAD, aviso «índice obsoleto hasta `index_refresh`»; `swap.rs` (925) y `embedder_gc.rs` (139)
+  borrados, `--keep-previous` muerto.
+- **Remove R1–R4** (S6 `4d145ab`): orden P6 (harness → `MODEL_DIR` → `.tepochcalli/`), V-18 honesto
+  sin restore, «Finish removal» tras SIGINT, V-17 borrado/conservado.
+- **Log por niveles + CUDA visible** (S7 `15c2612`): `tracing` 0.1.44 + `subscriber` 0.3.23 +
+  `appender` 0.2.5, `run-<pid>.log` en `state_dir()`, trail `[HH:MM:SS.mmm LEVEL etapa]`,
+  beta⇒DEBUG / estable⇒WARN, precedencia `TEPOCHCALLI_LOG`>`RUST_LOG`; scrub `hf_`/`sk-` en
+  archivo y trail con unit del redactor; selector CPU/CUDA/`cuda:N` en V-08/V-10/V-14.
+- **Downloader por CLI de HF** (S2 `f279382`): `uvx --from "huggingface_hub==1.33.0" hf download
+  --revision <sha>` con cwd `state_dir()`, SHA vía `hf models info --format json`, total por
+  `--dry-run` (None sin red, sin `%` inventado), tqdm stderr→barra, SIGINT killpg + purga solo
+  parciales.
+- **Pin aislado `test_mcp_server.py:329`**: `rag_status.config` gana `model_dir` (relativa corta)
+  y el assert del contrato la exige en orden.
+- **Skill `latex-document-skill`** (`197d534`): 40ª skill del payload — LaTeX a PDF (curriculum,
+  papers, tesis, posters, formularios, mail-merge, diff, gráficas) con 116 ficheros (8,2 MB); los
+  81 previews de `examples/` se retiran en `8f298a9` porque no son runtime y dejaban la rueda por
+  encima de su techo de 20 MiB.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **`MODEL_DIR` canónico plural** (S1 `eb20fcb`): `config.py` resuelve desde la env `MODEL_DIR`,
+  default `.tepochcalli/models`; frontera B′ (`..`/symlink ⇒ `VALIDATION_ERROR`); `rag_status`
+  publica `config.model_dir`; `opencode.json` + espejo `wheel-data` + `.gitignore` (staging/backup)
+  y deny `edit` sobre staging.
+- **[ADR-025](docs/adr/adr-025-techo-rag-status-220.md)** Accepted 2026-12-08: techo `rag_status`
+  200→220 por `config.model_dir` — medido sano 157 · `none` 167 · mismatch 157 · 3 raíces 174 ·
+  diagnóstico 205<220; forma relativa corta (margen 15).
+- **Spec dividida** (S3, TD-82/TD-83 cerradas): `spec-installer-wizard.md` 365 + historial 375
+  (ambas <500); 323 tests reescritos con `Stage`; `grep F[1-8]` solo histórico comentado.
+- **Gates CP-8 verdes**: `just quality` (771 unit) · `test-mcp-wire` 28 · `test-acceptance` 10 ·
+  `rust-ci` · `test-engine` 80 · `test-converter` 12 · `coverage` 96 % (983 passed) · `md-lint`
+  0/83 · `mermaid-check` · revisión `code-reviewer` GO con menores (M-1/M-2 aplicados).
+- **Payload gana en las gestionadas**: Install pasa a unión de árboles con el payload ganando en
+  `.opencode/`/`.tepochcalli/` y merge por clave de `opencode.json` (ADR-024, `5b32eff`).
+- **Lector de `MODEL_DIR`** (`07d71c3`): el wizard resuelve y obedece `MODEL_DIR` del
+  `opencode.json` en vez del default fijo.
+- **Rendimiento de `search`** (`63069d8`): evita proyectar el índice entero en cada búsqueda.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **Snapshot parcial** (`a5e643f`): reutilizar un snapshot exige config y pesos reales; un
+  directorio a medias deja de pasar por modelo instalado (P0).
+- **Install repara lo gestionado** (`5b32eff`): re-instalar vuelve a publicar `.opencode/`,
+  `.tepochcalli/` y el merge de `opencode.json`; antes un árbol incompleto quedaba sin reparar (P0).
+- **`remove` exige vault** (`39c39ce`): sin vault válido no borra entradas gestionadas.
+- **`api_key` en el backup** (`01ced38`): el `.tepochcalli-backup-<UTC>/` se ignora antes de copiar
+  y no acaba versionado ni en el staging.
+- **`publish.yml` sin staging del payload** (hueco preexistente): en un checkout limpio
+  `wheel-data/` está gitignored y maturin 1.15 aborta con «No such data directory»; el job
+  instala `just` 1.59.0 pineado y corre `just rust-wheel-verify` (staging desde `git ls-files`,
+  techo, contenido y `--version`) antes de publicar. Rueda beta.11 medida: 13,3 MiB.
+- **URL con credenciales** (`5eafec7`): el `userinfo` de las URLs que anuncia `install` se redacta.
+- **Fallback del log** (`f8fb96c`): la pantalla redacta secretos aunque no haya subscriber.
+- **argv de HF** (`efb7e08`): valida id y revisión y aísla el argv del hijo con `--`.
+- **`config.valid`** (`fcb6953`): un aviso de `MODEL_DIR` aceptado no invalida la configuración.
+- **Symlink del default** (`84d33c4`): se acepta el default canónico de `MODEL_DIR` con
+  `models` symlink.
+- **Ruta absoluta en el error** (`6f2c502`): el fallo de `MODEL_DIR` no filtra la ruta del vault.
+- **Orden D2/D3** (`ec700bb`): se escribe `none` antes de borrar el snapshot del embedder.
+- **Cabecera `adapters/logging.rs`**: tramo 501–700 → 701–1000 con advertencia de refactorizar
+  ASAP (mide 720; un solo seam cohesivo, sin partir el fichero en este commit).
+- **Riesgos abiertos** (no bloquean; van como `shortcut:` en el código donde aplica):
+  probe de exclusiones grueso en I2 — `shortcut: posible find *.onnx con red real, verificar
+  con descarga real`; token `trust_remote_code` no migrado — `shortcut: migrar el token al
+  downloader CLI`; C2 sin `%` en vivo — `shortcut: solo hitos, sin porcentaje`; C2 sin gate
+  `test-embed` — `shortcut: el corrupto se detecta en index_refresh`; heurístico de staging con
+  posible título impreciso — `shortcut: solo borra staging, nunca el vault`; smoke I5 no
+  verificado como preexistente; `logging.rs` con poco margen + `shortcut:` en ports (texto plano
+  fuera de `run_stages`).
+- **Solo local**: bump one-version `0.1.0-beta.10` → `0.1.0-beta.11` en los 11 ficheros canónicos
+  (`0.1.0b11` en `uv.lock`) + default `pypi-publish-beta`; **sin tag, sin Release, sin PyPI,
+  sin push** — publicación solo con orden expresa del dueño.
+
+## [0.1.0-beta.10] - 2026-12-04
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **Aviso de re-indexado al cambiar de modelo**: F6 (y el swap de `config embedder`) avisa de que
+  el índice debe reconstruirse con el embedder nuevo (`039bd3f`).
+- **Log incremental `install-<pid>.log`** desde el arranque del wizard, no solo desde la fase que
+  lo abre (`7a98d14`).
+- **Progreso de compensación**: `rollback: removing … n/total · N%` con la causa por ruta
+  (`54712d0`).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **El install ya no construye el índice**: F7 solo escribe `index-meta.json` y el build del
+  índice se aplaza al harness (`index_refresh` del MCP, idempotente y reconstruible desde cero);
+  `index-meta.json` pasa a significar «embedder configurado» (`039bd3f`).
+- **Verificación F8 estructural en Rust**, sin arrancar Python: entrada MCP, intérprete,
+  `tepochcalli_mcp` en `site-packages`, `provider` e `index-meta.json` — **1,1 s** medidos frente
+  a los **>300 s** del probe `rag_status` (`ab18b0b`).
+- La **primera búsqueda** del harness paga el import del stack ML (~250 s medidos): el install ya
+  no lo paga, el primer `search` sí. F5 sigue copiando **2,1 GB** por install, sin `--resume`.
+  **Solo local**: sin tag, Release ni PyPI.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- El **panel de fallo muestra `status:` y `detail:` reales** (stderr, exit o señal), en pantalla y
+  en el log (`8cb53dc`).
+- El **Summary solo celebra con exit 0**; ya no informa de éxito tras una compensación (`4d63990`).
+- **`(compensated)` no se afirma antes de tiempo**: `PhaseFailed` se reporta sin ese sufijo hasta
+  que la compensación termina (`8cb53dc`).
+
+## [0.1.0-beta.9] - 2026-12-04
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **Interfaz completa en inglés** —pantallas, menús, prompts, progreso, errores y `--help`— con la
+  documentación del repositorio en español (`73f2dc2`, `3d9a3af`, `32f4bd9`).
+- **`Esc` en las cajas de texto** (V-11 ID, V-12 API key) vuelve al menú principal sin cancelar la
+  instalación; `Ctrl+C` sigue siendo la cancelación global (exit 41 en prompt, V-18 en fases que
+  escriben o descargan).
+- **Cabecera con modelo y device instalados** en el menú y las pantallas, y más feedback/logs en
+  Update, Remove y la descarga (`1b35105`).
+- **Peso real de descarga antes de confirmar**: bytes de `dry_run=True` filtrados por
+  `allow_patterns`, derivados del modelo + revisión elegidos, con el espacio libre necesario
+  (staging ≈2×) y `unknown (offline)` si la sonda falla — nunca un valor inventado ni un modelo
+  por defecto.
+- **stderr en vivo**: stdout y stderr del hijo se drenan en hilos paralelos; la línea `tqdm`
+  (`\r`, ANSI fuera, 100 columnas) actualiza la barra y el resto va como log encima; sin TTY las
+  mismas líneas salen en texto plano, una por segundo como mucho (`b91947a`).
+- **Sub-hitos con tiempo real** en F5 (venv, paquetes, imports), F6 (ML stack, descarga, carga,
+  escritura) y F7 (índice), en H7 (scope a scope) y en H8 (lotes de 512 entradas, ≤4 informes/s,
+  `%` solo con el total del recorrido previo) (`b91947a`, `67ad351`).
+- **`TEPOCHCALLI_PROBE_TIMEOUT_SECS`**: default 120 s en producción; solo el test F8 lo sube para
+  el probe `rag_status` sobre fuseblk (>300 s medidos), que ponía el gate rojo por latencia y no
+  por cableado (`f06cba1`).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Descarga filtrada por peso**: `openvino_model.*` queda fuera de los patrones junto a
+  `onnx`/`tf`/`pytorch`, así que el peso mostrado y el descargado coinciden. Medición puntual de
+  referencia: **1.905 GB → 0.658 GB** — cifra medida, no requisito ni constante de código.
+  La barra se fuerza en stderr cuando no hay TTY y la caché hub se borra tras publicar el
+  snapshot estable (`075d639`).
+- **Staging atómico** (ADR-022): el contenido nuevo se materializa y valida en
+  `.tepochcalli-staging/` y se publica por `rename` por entrada; **sin journal ni backup**. Remove
+  borra directo (renombra al staging y lo elimina) y su cancelación deja el staging para borrar
+  (`df08222`).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- La barra `tqdm` ya no queda muda en pipe: se dibuja en stderr cuando no hay TTY (`075d639`).
+- Flake del gate F8 en fuseblk por el timeout fijo de 120 s del probe (ahora configurable por
+  entorno, default intacto en producción) (`f06cba1`).
+
+### Limitations
+
+- En Windows la publicación por `rename` usa `Replace`, que no es atómica; el staging queda
+  escrito pero la sustitución puede no serlo.
+- `remove` sigue borrando ~45.000 ficheros: los lotes informan el avance, no aceleran el borrado.
+- El **venv permanece dentro del vault** (decisión del dueño 2026-12-04): se evaluó moverlo a
+  `state_dir()` para evitar ~45.000 inodos en NTFS y se rechazó; el coste de F5/H8 en fuseblk
+  queda declarado.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Docs
+
+- [ADR-022](docs/adr/adr-022-instalacion-staging-atomico.md) Accepted 2026-12-04 (sustituye el
+  journal + backup de ADR-016) y enmiendas in place de ADR-019 (`Esc`→menú, UI inglesa) y
+  `spec-installer-wizard`; `docs/BACKLOG.md` §8 registra descarga filtrada, progreso y la
+  decisión del venv.
+- Bump one-version `0.1.0-beta.8` → `0.1.0-beta.9` en los 11 ficheros canónicos (`0.1.0b9` en
+  `uv.lock`) y en el default de `pypi-publish-beta` del Justfile. **Solo local**: sin tag,
+  Release ni PyPI; `0.1.0b8` publicada no se retira.
+
+## [0.1.0-beta.8] - 2026-12-04
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **Grafo del wizard como dato puro**: las 6 rutas del flujo (Install, Change Embedder ×3, Update,
+  Remove) se pintan desde una única fuente y el menú las recorre antes de despachar; V-07…V-17
+  comparten cabecera, separador, ayuda, `📂` y pie con el resto de pantallas.
+- **Selector `->` visible en V-01/V-05** y en cada pantalla; V-05 muestra `Si`/`No` de forma
+  explícita y V-18 nombra los ficheros restaurados.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Pantallas limpias (orden del dueño 2026-12-04)**: cada transición V-* borra la anterior con
+  `\x1b[H\x1b[2J\x1b[3J` sobre la misma terminal, sin alternate-screen; no-op en pipe o con
+  `NO_COLOR`. Deroga «scroll natural / sin Clear; la salida anterior queda visible»
+  ([ADR-019](docs/adr/adr-019-asistente-cli-consola.md) §Enmienda 2026-12-04, Accepted).
+- **V-14 detrás de la confirmación**: las respuestas de V-11/V-12 viajan al buzón en memoria antes
+  de V-05, así que la pantalla de ficheros/hardware ya no se pinta bajo la barra; V-18 entra con el
+  bloque común y, tras un 41, vuelve al menú según el estado restaurado.
+- **Limitaciones declaradas** (sin TD nuevo): las entradas directas a `install`/`update`/
+  `remove`/`config embedder` siguen con `stage_header` simple y no pintan el bloque común; V-09
+  reutiliza el swap con `provider=none` + GC; el retorno a menú tras V-18 por un 41 está cubierto
+  por rama de código, no por PTY.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- Corrección de UI entregada en 6 commits (`df0a502`, `3da5616`, `c5833a8`, `6ece9eb`, `81a522c`,
+  `198a3f8`) sobre la rueda `0.1.0-beta.7` que probó el dueño: pantallas acumuladas como un log,
+  selector invisible, V-14 antes de la confirmación y V-18 sin bloque común ni retorno al menú.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Docs
+
+- [ADR-019](docs/adr/adr-019-asistente-cli-consola.md) enmendada in place con
+  `## Enmienda 2026-12-04 (Accepted)` (texto Accepted original intacto); `docs/BACKLOG.md` §8,
+  `docs/WORKFLOW.md`, `docs/backlog/wizard-cli-flujo-consola.md`, `decisiones.md`, `APPFLOW.md`,
+  `ARCHITECTURE.md` y `spec-installer-wizard.md` alineados. La instantánea del dueño sigue
+  byte-idéntica: es guía visual, no inventario literal — se conserva `Configurar después (sin
+  índice, RAG degraded)` en V-10/V-14 aunque el pegado muestre solo 4 filas.
+- Bump one-version `0.1.0-beta.7` → `0.1.0-beta.8` en los 11 ficheros canónicos (`0.1.0b8` en
+  `uv.lock`) y en el default de `pypi-publish-beta` del Justfile. **Solo local**: sin tag,
+  Release ni PyPI; la rueda `0.1.0b7` publicada no se retira.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Security
+
+- Sin credenciales nuevas ni cambios de permisos: la limpieza emite ANSI solo en TTY con color y
+  es no-op en pipe/`NO_COLOR`, así que la salida redirigida sigue siendo texto plano y parseable.
+
+## [0.1.0-beta.7] - 2026-12-03
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **Wizard CLI de consola ([ADR-019](docs/adr/adr-019-asistente-cli-consola.md))**: la TUI
+  full-screen se retira (`ratatui 0.30`/`crossterm 0.29`) y el asistente pasa a bloques de consola
+  con `dialoguer 0.12` + `indicatif`. Siete tajadas S1–S7 y 71 tests UI con menú V-01…V-18,
+  `remove` canónico (`uninstall`/`desinstall` quedan como alias deprecados que caducan en `0.1.0`
+  estable), Ctrl+C por alcance y V-18 que avisa antes de compensar y admite salida forzada (130).
+- **Embedders sin default ([ADR-020](docs/adr/adr-020-catalogo-embedders-sin-default.md))**: no hay
+  modelo default ni preseleccionado. V-10 pregunta **cómo ejecutar** (CPU, CUDA solo si hay GPU,
+  API Key, Configurar después o Cancelar) y el ID de HuggingFace se teclea en V-11/V-12, saneado a
+  etiquetas de embedding y verificado por el gate `test-embed`; sin modelo, RAG `degraded` con
+  `provider none` y `E_NO_EMBEDDER`.
+- **Badge ✅/⚠️/⛔ sobre el ID tecleado**: la clasificación contra el hardware del host usa metadatos
+  reales de HF — `ram_mb` desde `safetensors.parameters.total`, `disk_mb` desde `siblings[].size`
+  con `?blobs=true` y, sin `safetensors`, estimación por peso de ficheros — y se muestra en la
+  confirmación previa al gate; sin dato el badge es `Unknown`, nunca una cifra inventada.
+- **`install --non-interactive --model <id> --revision <sha40>`**: el modo headless vuelve a poder
+  instalar un modelo; los cuatro usos inválidos salen 2 antes de tocar red o TTY.
+- **Payload embebido en la rueda**: `[tool.maturin] data = "wheel-data"` con el árbol en
+  `wheel-data/data/obsidian-workspace/`; resolución `TEPOCHCALLI_PAYLOAD_DIR` →
+  `current_exe().canonicalize()/../..` → `CARGO_MANIFEST_DIR/../../obsidian-workspace` (fallback de
+  desarrollo) y `PayloadCorrupt` si falta alguna pieza. `--payload-url`/`--payload-sha256` e
+  `installers/install.sh` quedan solo como compatibilidad con releases antiguas.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Config en `.tepochcalli/tepochcalli.toml`** (raíz del runtime,
+  [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md)): gitignore por fichero, `api_key` en claro
+  con permisos `600` y regla global `deny` para los agentes, con excepción del `.example`.
+- **`rag_status`** gana el campo aditivo `trust_remote_code` (bool); shape y taxonomía `E_*` no
+  cambian.
+- **Progreso honesto**: el `%` solo aparece con el total real de `snapshot_download(dry_run=True)`;
+  sin total se muestra texto de estado, nunca un porcentaje inventado.
+- **Un solo camino por concepto** (refactor de cierre): un walker de payload (`walk_tree` +
+  `EntryPolicy`, cierra TD-67), una costura de cancelación (`run_phases_stages` 371→263 líneas), una
+  política de id libre, un `gate_and_report` y un medidor de tokens.
+- El wizard deja de honrar `TEPOCHCALLI_RELEASE_BASE_URL` y se retira el clúster de resolución por
+  sidecar/tag de GitHub Releases (19 símbolos sin caller de producción); `release.yml` sigue
+  publicando el tar + sha256 como artefacto de compatibilidad.
+
+### Removed
+
+- El catálogo embebido de presets (`presets.toml`, `Preset`, `catalog_rows`, `parse_presets` y
+  `EmbedderChoice::{PresetDefault, PresetLarge}`): sin catálogo no hay SHA de reserva y un pick local
+  sin `revision` SHA-40 ya no escribe `provider = "local"` — el error es tipado.
+- El código muerto de la TUI y del canal de GitHub Releases.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- Un config ilegible ya no se borra al abortar un swap: `read_optional` solo devuelve `None` en
+  `NotFound` y el resto se propaga.
+- Esc dentro de F6 compensa si F3–F5 escribieron (`should_compensate` decide por evidencia de
+  escritura) y Ctrl+C llega por igual a `swap`, `remove`, `update` y `reindex`.
+- El `.tmp` del config nace `0600` en vez de `0644` con la API key dentro, y la plantilla documenta
+  `install -m 600` en lugar de un `cp` que dejaba el fichero legible por todos.
+- `install --non-interactive` sin modelo ya no escribe `model = ""` con exit 0: el swap materializa
+  con el gate antes de escribir la config.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Security
+
+- **La descarga no hereda `trust_remote_code`**: solo lo recibe por parámetro explícito, así que un
+  `index_refresh` no puede descargar y ejecutar el `.py` de un repo sin consentimiento por corrida;
+  la carga de un snapshot ya materializado sí honra el flag registrado (ADR-020 §4.4).
+- `publish.yml` fija `astral-sh/setup-uv` con la misma revisión que `ci.yml` en el job que maneja
+  `PYPI_API_TOKEN`.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Docs
+
+- [ADR-019](docs/adr/adr-019-asistente-cli-consola.md)/
+  [020](docs/adr/adr-020-catalogo-embedders-sin-default.md)/
+  [021](docs/adr/adr-021-config-tepochcalli-toml.md) **Accepted 2026-12-01**, con enmiendas in place
+  del 2026-12-02 y 2026-12-03, y cinco specs enmendadas. `docs/APPFLOW.md` con la tabla V↔F y las 18
+  pantallas; BACKLOG dividido en índice + 6 ficheros (`docs/backlog/`, D-011/D-012/D-013) con la
+  instantánea del dueño congelada íntegra. `TECH_DEBT` reetiqueta TD-61, da de alta TD-74 a TD-80 y
+  cierra TD-81 sin rename.
+- Bump one-version `0.1.0-beta.6` → `0.1.0-beta.7` en los 11 ficheros canónicos y en el default de
+  `pypi-publish-beta` del Justfile. **Sin publicar**: sin tag, Release ni PyPI.
+
+## [0.1.0-beta.6] - 2026-11-30
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **A1 — ruta del vault visible y banner único.** `MenuView`/`HomeView` transportan la ruta
+  resuelta; la franja inferior muestra `📂 <ruta>` y el header `sin instalar`. Se retiran el
+  banner duplicado y el placeholder «directorio listo para instalar» (Fase B de 6.11).
+- **A2 — navegación solo con flechas/Tab.** `k`/`j` salen de la leyenda, del menú, de
+  `dialog_key` y de la documentación del puerto; siguen aceptándose como texto en los inputs.
+- **B1 — preflight status-aware antes del primer write.** `network_preflight` usa `probe_asset`
+  (HEAD con presupuesto de 8 s) sobre el sidecar de F3: un 404 produce salida **20** con
+  `no existe el asset para esta versión: <url>`, sin entrar en F3 ni en rollback. Corrige la
+  causa del fallo, no su disponibilidad: Install seguirá fallando hasta que exista el asset.
+- **B2 — cierre del diálogo sin espera de tecla.** `Notice` responde `Cancel ⇒ Aborted`; el
+  watcher resuelve el aviso también con SIGINT; el cuerpo multi-línea se pinta fila por fila
+  con `Clear` previo y H11 ya no espera tecla en fallo/cancelación. Resolución del diálogo
+  medida tras fallo: **300,7 ms**. «15 s» sigue siendo la mediana de rollback de beta.5, no un
+  SLA.
+
+### Changed (beta.6)
+
+- Bump one-version `0.1.0-beta.5` → `0.1.0-beta.6` en los 11 ficheros canónicos y en el default
+  de `pypi-publish-beta` del Justfile. Gate: `just rust-ci` verde (565 tests). **Sin publicar,
+  sin tag, sin GitHub Release** (no se crea el Release que falta); `uv publish` y
+  `just pypi-publish-beta` no se ejecutan. Verificado HTTP 404 para el `.tar.gz` y el `.sha256`
+  de beta.5: no hay asset para esta versión, así que Install termina con mensaje explícito
+  hasta que se publique el artefacto correspondiente. Sin ADR nuevo (ADR-016 sigue cubriendo
+  la resiliencia; D1-D8 y la topología intactas).
+
+## [0.1.0-beta.5] - 2026-11-27
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **Wizard: timeout de gate tipado y causal.** El plazo pasa de 300 s a 900 s y el agotamiento
+  produce `WizardError::Timeout` con código de salida **46** y el stderr real del gate, en lugar de
+  aplanarse a `install phase failed (compensated)`; el panel y el log muestran el contexto.
+- **Wizard: cancelación cooperativa de extremo a extremo.** Un único `CancelToken` se comparte en
+  F3/F4/F5/F7 y en `spawn_refresh`; el watcher sigue dibujando «Cancelación registrada — aplicando
+  compensación…» y `is_cancelled()` se consulta entre fases, de modo que Esc en F5/F7 compensate.
+- **Wizard: SIGINT y muerte del grupo de procesos.** Ctrl+C llega como señal en modo raw y se
+  enlaza al token compartido; en Unix, `process_group(0)` + `kill(-pid)` evita huérfanos `uv`.
+  `signal-hook` y `libc` pasan a dependencias directas autorizadas, sin ADR nuevo.
+- **Wizard: caché HF reanudable.** Bajo `.tepochcalli/models/.cache/` se conservan los parciales
+  tras cancelar: sin `*.incomplete` huérfanos al terminar ni descarga empezada de cero.
+- **Wizard: rollback paralelo y visible.** Reutiliza la primitiva de `desinstall`, registra
+  `install: rollback elapsed_ms=<N>` y muestra «instalación revertida tras cancelar — inspecciona
+  `<vault>`»; la detección y la semántica de compensación no cambian.
+- **Wizard: causa real del gate vencido.** El stderr se drena después de `kill_group`+`wait()`, de
+  modo que el panel muestra la causa y no el genérico `cause: : gate timeout…`.
+- **Wizard: restos y abortos falsos al cancelar.** `.cache/` no cuenta como resto en `verify()`
+  (resume+cancel ⇒ 41 sin `leftovers`) y un SIGINT durante el rollback ya no convierte un timeout
+  46 en aborto 41: el motivo se captura antes.
+- **Wizard: token HF fuera del panel y del log.** `redact()` cubre el patrón `hf_…` con mínimo 16
+  caracteres para no borrar `hf_xet`; el token del gate deja de filtrarse.
+- **Wizard: aviso de cancelación legible y operable.** El `Notice` dice «Enter = continuar» y lleva
+  `.wrap(Wrap { trim: true })`, legible a 40 columnas; errores de compensación con clave propia y
+  comentarios del frame corregidos.
+
+### Changed (beta.5)
+
+- Bump one-version `0.1.0-beta.4` → `0.1.0-beta.5` en los 11 ficheros canónicos (Cargo.toml y su
+  lock, pyproject.toml y su uv.lock, installers, plantilla de issue, workflow de release,
+  CONTRIBUTING, THIRD-PARTY y este CHANGELOG), sin tocar el banner ni el mensaje de versión del
+  código. Sin tag, GitHub Release ni PyPI: **no hay publicación todavía**.
+
+### Known limitations (beta.5)
+
+- **Rollback: riesgo ACEPTADO por el dueño.** El borrado paralelo de 101.505 entradas midió
+  **12.203 / 15.285 / 15.007 ms → mediana 15,0 s**, NO <5 s. Hay mensaje visible al terminar, pero
+  no hay progreso por entrada y la compensación corre fuera de `work()`. Cifra publicada sin
+  maquillar en spec, BACKLOG, WORKFLOW y `docs/diagnosis/fix05-regresiones-wizard-beta4.md`.
+- Descarga de HuggingFace real **no demostrada**: la evidencia es una demo con dobles de
+  `CommandRunner`; no se afirma porcentaje de bytes y el progreso con `%` queda para 6.11.
+- Sin sondeo de socket: una conexión que no envía bytes aguanta hasta 60 s. El sidecar SHA de F3
+  no honra el token de cancelación; en Windows el kill alcanza solo al hijo directo; el handler de
+  SIGINT se registra únicamente en `install`.
+- Fase B de UI/detección diferida a 6.11: banner, `k`/`j`, `📂` y el panel de Change Embedder
+  siguen como estaban. Sin ADR nuevo: D1-D8, ADR-005/014/016/017 y D25 intactos.
+
 ## [0.1.0-beta.4] - 2026-11-25
 
 <!-- markdownlint-disable-next-line MD024 -->
@@ -72,6 +663,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Wizard: diagnósticos de cwd y payload.** El reporte de fallo muestra el directorio corriente y
   el payload usado.
 
+<!-- markdownlint-disable-next-line MD024 -->
 ### Changed
 
 - **Restricciones de dependencias del payload** ([ADR-018](docs/adr/adr-018-refresco-pines-dependencias-payload.md)):
@@ -80,12 +672,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `soupsieve>=4.0.0` y `opentelemetry-api>=1.45.2` (un advisory cada uno). Verificado contra OSV
   el 2026-11-24.
 
+<!-- markdownlint-disable-next-line MD024 -->
 ### Docs
 
 - **README en inglés** con tarjetas de agentes y procedencia de los benchmarks.
 
 ## [0.1.0-beta.1] - 2026-11-23
 
+<!-- markdownlint-disable-next-line MD024 -->
 ### Added
 
 - **Phase 6.6 — resiliencia offline del wizard (ADR-016, 2026-11-20):** preflight de red antes del
@@ -160,7 +754,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (canal de instalación `cargo binstall`, 2026-11-13)
 
 - **El canal recomendado de instalación del wizard pasa a `cargo binstall tepochcalli`**
-  (decisión del dueño, 2026-11-13; [ADR-013](docs/adr/adr-013-distribucion-cargo-binstall.md)),
+  (decisión del dueño, 2026-11-13; [ADR-013](docs/adr/deprecated/adr-013-distribucion-cargo-binstall.md)),
   con `shell`/`powershell` conservados como **fallback sin toolchain**: el usuario objetivo no
   debe ejecutar un `.sh` como primer paso, y el dueño acepta `cargo` como dependencia del host.
   Reemplaza el **canal** de ADR-003 (que no se re-edita); cargo-dist sigue siendo el backend de
@@ -493,6 +1087,7 @@ Windows sigue sin probar. Detalle en `docs/WORKFLOW.md` §Phase 3.5.
 - **Seguridad de ficheros:** symlinks rechazados en `.bak`, raíz del vault y miembros del tar;
   `ENOSPC` mapeado a `DiskFull` (exit 30).
 
+<!-- markdownlint-disable-next-line MD024 -->
 ### Security
 
 - **`zip` 2.6.1 → 9.8.2** por `CVE-2026-115905` (CVSS4 crítico, corregido en 9.0.5) y 8 advisories

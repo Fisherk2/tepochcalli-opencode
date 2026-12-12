@@ -51,21 +51,3 @@ pub fn write_path(path: &Path, body: &str) {
     }
     std::fs::write(path, body).expect("fixture write");
 }
-
-/// Texto plano del buffer de ratatui (filas unidas por '\n').
-pub fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
-    let area = buffer.area();
-    (area.top()..area.bottom())
-        .map(|y| {
-            (area.left()..area.right())
-                .map(|x| {
-                    buffer
-                        .cell((x, y))
-                        .and_then(|cell| cell.symbol().chars().next())
-                        .unwrap_or(' ')
-                })
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}

@@ -1,144 +1,382 @@
-//! H7 `update`: overwrite the 5 payload scopes with a mandatory `.bak` per
-//! replaced file and a rollback on any mid-flight failure.
+//! Update por etapas U1–U5 (ADR-024 §4.1, ADR-023 §4.1): backup de los 2
+//! configs, refresh gestionado, copia de las 3 entradas gestionadas, puerta
+//! V-19 + venv y dependencias.
 //!
-//! The warning panel is shown BEFORE anything is touched (H7) and the journal
-//! — not a guess — decides what the rollback restores.
+//! U1 copia `.tepochcalli/tepochcalli.toml` + `opencode.json` a
+//! `.tepochcalli-backup-<UTC>/` (exactamente esos 2 ficheros, modo 600: el
+//! TOML lleva la `api_key`). U2 fusiona `opencode.json` con la costura de I1
+//! (`merge_mcp_config`, solo `mcp.servers.tepochcalli-rag`); el TOML real
+//! nunca se pisa —está en `UPDATE_EXCLUDES`— así que `[embedding]` y la
+//! `api_key` se conservan por construcción, y el `.example` viaja en U3.
+//! U3 publica por staging + `rename` solo `.tepochcalli/` y `.opencode/` (el
+//! `opencode.json` ya quedó fusionado en U2) y añade las 2 líneas P5 al
+//! `.gitignore` solo si faltan. U4 abre la puerta V-19 y repara el venv;
+//! U5 sincroniza deps si el `uv.lock` cambió y verifica la instalación.
+//! `MODEL_DIR` y `AGENTS.md` son intocables. Ante fallo o cancelación, el
+//! rollback restaura los 2 configs byte-a-byte desde el backup y purga el
+//! staging (los backups viejos nunca se purgan: dos Updates ⇒ dos
+//! directorios).
+//!
+//! Cada etapa es un sub-hito nombrado en la barra activa.
 
-use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::domain::{CancelToken, WizardError};
-use crate::ports::{backup_path, OverwriteJournal, PayloadSource, ProgressSpec, Ui};
+use crate::domain::{CancelToken, Stage, WizardError};
+use crate::ports::{
+    run_stage, CommandRunner, HostProbe, HttpClient, PayloadSource, Progress, ProgressSpec, Ui,
+};
 
-use super::installer::{AGENTS_MD, GITIGNORE, OPENCODE_DIR, RUNTIME_DIR};
-use super::phase8::OPENCODE_JSON;
+use super::installer::{GITIGNORE, OPENCODE_DIR, RUNTIME_DIR};
+use super::phase8::{merge_mcp_config, verify_installation, OPENCODE_JSON};
+use super::staging::{self, PublishMode, PublishReport};
+use super::update_backup::{backup_configs, rollback_update};
 
-/// The only vault paths `update` may overwrite (H7): the payload files plus
-/// the two harness roots. Notes, trays, templates and `.obsidian/` are not
-/// listed, so they are never visited.
-pub const UPDATE_SCOPES: [&str; 5] = [
-    OPENCODE_DIR,
-    RUNTIME_DIR,
-    GITIGNORE,
-    OPENCODE_JSON,
-    AGENTS_MD,
+/// El alcance gestionado del Update (ADR-024 §4.1): lo único que el Update
+/// puede tocar. `opencode.json` lo fusiona U2 (merge por clave); U3 solo
+/// publica los dos directorios. Ni `AGENTS.md` ni `MODEL_DIR` aparecen aquí.
+pub const UPDATE_SCOPES: [&str; 3] = [OPENCODE_DIR, RUNTIME_DIR, OPENCODE_JSON];
+
+/// Lo que U3 publica por staging + `rename` (subconjunto de
+/// [`UPDATE_SCOPES`]: el `opencode.json` ya quedó fusionado en U2 y nunca se
+/// pisa con los bytes del payload en crudo).
+const PUBLISH_SCOPES: [&str; 2] = [OPENCODE_DIR, RUNTIME_DIR];
+
+/// Artefactos regenerables que U3 nunca publica: el venv, el índice, los
+/// modelos (`MODEL_DIR` intocable, D-015) y el TOML real del usuario.
+pub const UPDATE_EXCLUDES: [&str; 5] = [
+    ".tepochcalli/venv",
+    ".tepochcalli/db",
+    ".tepochcalli/models",
+    ".tepochcalli/bin",
+    ".tepochcalli/tepochcalli.toml",
 ];
 
-/// What the overwrite established (basis of the closing panel).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UpdateReport {
-    /// Files written (created or replaced); `0` on a no-op second run.
-    pub written: usize,
-    /// Previous versions saved as `<ruta>.bak` before being replaced.
-    pub backed_up: usize,
+/// Prefijo del backup U1 en la raíz del vault (la única ruta de código que
+/// puede nombrar `tepochcalli-backup`, ADR-024 §4.3).
+pub const UPDATE_BACKUP_PREFIX: &str = ".tepochcalli-backup-";
+
+/// El `uv.lock` del payload frente al del vault decide si U5 sincroniza.
+const UV_LOCK_REL: &str = ".tepochcalli/uv.lock";
+
+/// Líneas P5 que U3 añade al `.gitignore` del vault solo si faltan.
+const GITIGNORE_MANAGED: [&str; 2] = [".tepochcalli-staging*/", ".tepochcalli-backup-*/"];
+
+/// Lo que el Update necesita del exterior: runners con cancelación (el CLI
+/// los envuelve) y si puede preguntar (puerta V-19).
+pub struct UpdateDeps<'a> {
+    /// `uv` / venv (`run_venv_setup`, `run_deps_sync`, `run_phase4`).
+    pub proc: &'a dyn CommandRunner,
+    /// Bootstrap del `uv` cuando falta (solo U4-reparación).
+    pub http: &'a dyn HttpClient,
+    /// Sonda del host: su CC elige la rueda cu126/cu130 del sync (ADR-027).
+    pub host: &'a dyn HostProbe,
+    /// V-19 sin TTY se acepta implícito con aviso, nunca con pregunta.
+    pub non_interactive: bool,
 }
 
-/// H7: warn (5 paths + target dir) → overwrite with backup → panel. Any
-/// failure rolls the journal back, so the vault keeps its original bytes.
-/// R-offline-2: the overwrite runs under the cancel screen — Esc/Ctrl+C stops
-/// it at the next entry and the journal is rolled back like any other error.
+/// Lo que el Update estableció (base del panel V-17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateReport {
+    /// Ficheros publicados por staging + `rename`; `0` en un re-run sin cambios.
+    pub written: usize,
+    /// Directorio del backup U1 (`None` cuando no había configs que guardar).
+    pub backup: Option<PathBuf>,
+}
+
+/// H7: U1→U5 con rollback a configs en cualquier fallo o cancelación.
 pub fn run_update(
     payload: &dyn PayloadSource,
     ui: &dyn Ui,
     vault: &Path,
+    deps: &UpdateDeps,
 ) -> Result<UpdateReport, WizardError> {
-    ui.panel(
-        "Update (H7)",
-        &format!(
-            "Se sobrescribirán 5 rutas de {}: .opencode/, .tepochcalli/, .gitignore, \
-             opencode.json y AGENTS.md. Antes de pisar cada fichero existente se guarda una \
-             copia `<ruta>.bak`. Tus notas (00-resources/, 01-…05-), 10-templates/, .obsidian/ \
-             y el runtime (venv/, db/, models/, bin/, config/) NO se tocan.",
-            vault.display()
-        ),
-    );
-    // Survivors: out-of-scope trees are never walked; runtime artifacts never
-    // travel in the payload asset, so they are never written either.
-    let mut journal = OverwriteJournal::default();
-    let cancel = CancelToken::new();
-    let mut outcome: Option<Result<(), WizardError>> = None;
+    run_update_with_cancel(payload, ui, vault, deps, &CancelToken::new())
+}
+
+/// Igual que [`run_update`], con el token del composition root (SIGINT): el
+/// staging y la publicación lo sondean por entrada.
+pub fn run_update_with_cancel(
+    payload: &dyn PayloadSource,
+    ui: &dyn Ui,
+    vault: &Path,
+    deps: &UpdateDeps,
+    cancel: &CancelToken,
+) -> Result<UpdateReport, WizardError> {
+    // Sin panel previo: la Screen de operación de `run_stages` es la
+    // primera pantalla (el panel anterior lo borraba su clear al entrar).
+    let cancel = cancel.clone();
+    let mut outcome: Option<Result<UpdateReport, WizardError>> = None;
+    // Un sub-hito por paso real: U1, U2, staging, validación, un publish por
+    // entrada, U4, U5 y Done.
     let spec = ProgressSpec {
-        title: "Actualizando (H7)".to_string(),
-        steps: 1,
+        title: "Updating (H7)".to_string(),
+        steps: 2 + 2 + PUBLISH_SCOPES.len() + 2 + 1,
         eta: None,
-    };
-    ui.run_stages(&spec, &cancel, &mut |progress| {
-        journal = update_stages(
-            ui,
-            payload,
+        stage: Some("U"),
+        header: Some(super::installed::operation_header(
             vault,
-            cancel.clone(),
-            std::mem::take(&mut journal),
-            &mut outcome,
-        );
-        if outcome.as_ref().is_some_and(Result::is_ok) {
-            progress.advance();
-        }
-    });
-    match outcome {
-        Some(Ok(())) => {}
-        Some(Err(err)) => {
-            rollback_overwrite(&journal);
-            return Err(err);
-        }
-        None => return Err(WizardError::Internal),
-    }
-    let report = UpdateReport {
-        written: journal.written.len(),
-        backed_up: journal.backed_up.len(),
+            "🟢 Update 🟢",
+            "The following files/directories will be replaced and updated:",
+            &UPDATE_SCOPES,
+        )),
+        banner: "Updating",
     };
-    ui.panel(
-        "Update completo",
-        &format!(
-            "{} ficheros escritos · {} backups (.bak) en {}",
-            report.written,
-            report.backed_up,
-            vault.display()
-        ),
-    );
+    let (ui_ref, vault_ref, deps_ref) = (ui, vault, deps);
+    ui.run_stages(&spec, &cancel, &mut |progress| {
+        ui.run_cancellable("Updating (H7)", &cancel, &mut || {
+            outcome = Some(update_once(
+                payload, ui_ref, vault_ref, &cancel, deps_ref, progress,
+            ));
+        });
+    });
+    let report = match outcome {
+        Some(result) => result?,
+        None => return Err(WizardError::Internal),
+    };
+    // F8: sin panel «Update complete» interno — el cierre visible es la
+    // línea stdout del subcomando (con la ruta del backup) y V-17 en el menú.
     Ok(report)
 }
 
-/// Sobrescritura bajo la pantalla de cancelación (contrato H7 intacto): el
-/// único hito se marca en `run_update` solo si el trabajo terminó bien.
-fn update_stages(
-    ui: &dyn Ui,
+/// U1 y, si todo lo demás falla o se cancela, rollback a los 2 configs. El
+/// staging que quede lo purga el propio rollback.
+fn update_once(
     payload: &dyn PayloadSource,
+    ui: &dyn Ui,
     vault: &Path,
-    cancel: CancelToken,
-    mut journal: OverwriteJournal,
-    slot: &mut Option<Result<(), WizardError>>,
-) -> OverwriteJournal {
-    let mut outcome: Option<Result<(), WizardError>> = None;
-    ui.run_cancellable("Actualizando (H7)", &cancel, &mut || {
-        outcome =
-            Some(payload.materialize_overwrite(vault, &UPDATE_SCOPES, &mut journal, Some(&cancel)));
-    });
-    *slot = outcome;
-    journal
+    cancel: &CancelToken,
+    deps: &UpdateDeps,
+    progress: &Progress,
+) -> Result<UpdateReport, WizardError> {
+    let backup = run_stage(progress, Stage::U1.ui_label(), || backup_configs(vault))?;
+    match update_guarded(payload, ui, vault, cancel, deps, progress) {
+        Ok(written) => Ok(UpdateReport {
+            written,
+            backup: backup.map(|saved| saved.dir),
+        }),
+        Err(err) => {
+            rollback_update(vault, backup.as_ref());
+            if err == WizardError::UserAborted {
+                // Destino V-19 (No/Esc) y cancelación: la pantalla V-18
+                // con lo restaurado se pinta tras compensar, antes de
+                // propagar (corrector 2026-12-10, ítem 8).
+                let restored: Vec<String> = if backup.is_some() {
+                    vec![
+                        ".tepochcalli/tepochcalli.toml".to_string(),
+                        "opencode.json".to_string(),
+                    ]
+                } else {
+                    Vec::new()
+                };
+                let installed = super::installed::installed_version(vault);
+                let absolute = std::path::absolute(vault)
+                    .unwrap_or_else(|_| vault.to_path_buf())
+                    .to_string_lossy()
+                    .into_owned();
+                let text = crate::ports::rollback_screen(
+                    super::installed::wizard_version(),
+                    installed.as_deref(),
+                    &super::installed::embedder_header(vault),
+                    &absolute,
+                    &restored,
+                )
+                .render();
+                crate::ports::clear_screen();
+                ui.screen_panel(&text);
+            }
+            Err(err)
+        }
+    }
 }
 
-/// Undo an H7 overwrite from its journal: restore every `<ruta>.bak` over its
-/// original and delete every written file that had no backup. Best-effort — a
-/// rollback never panics on a vanished temp file.
-// shortcut: directories created for new files stay (possibly empty) — the
-// journal is file-scoped; upgrade only if an empty-dir residue ever matters.
-pub fn rollback_overwrite(journal: &OverwriteJournal) {
-    for original in &journal.backed_up {
-        let backup = backup_path(original);
-        // Un `.bak` que es un enlace es ajeno: copiarlo metería bytes de fuera
-        // del vault en el destino. No lo leemos ni lo tocamos.
-        if fs::symlink_metadata(&backup).is_ok_and(|m| m.file_type().is_symlink()) {
-            continue;
-        }
-        // Keep the .bak when the restore failed: it is the last good copy.
-        if fs::copy(&backup, original).is_ok() {
-            let _ = fs::remove_file(&backup);
-        }
+fn update_guarded(
+    payload: &dyn PayloadSource,
+    ui: &dyn Ui,
+    vault: &Path,
+    cancel: &CancelToken,
+    deps: &UpdateDeps,
+    progress: &Progress,
+) -> Result<usize, WizardError> {
+    run_stage(progress, Stage::U2.ui_label(), || {
+        refresh_managed_config(ui, vault)
+    })?;
+    let (written, lock_changed) = run_u3(payload, vault, cancel, progress)?;
+    run_u4(ui, vault, deps, progress)?;
+    run_u5(vault, deps, lock_changed, progress)?;
+    run_stage(progress, "Done", || Ok(()))?;
+    Ok(written)
+}
+
+/// U2: merge de `opencode.json` con la costura de I1 (solo
+/// `mcp.servers.tepochcalli-rag`; el resto del fichero del usuario se
+/// preserva byte-a-valor). El TOML real no se toca: U3 lo excluye, así que
+/// `[embedding]` y la `api_key` sobreviven por construcción.
+fn refresh_managed_config(ui: &dyn Ui, vault: &Path) -> Result<(), WizardError> {
+    merge_mcp_config(vault, Some(ui)).map(|_| ())
+}
+
+/// U3: staging + validación + publicación por `rename` de las 2 entradas,
+/// más las líneas P5 del `.gitignore`. Devuelve lo publicado y si el
+/// `uv.lock` del payload difiere del vivo (U5 decide con eso).
+fn run_u3(
+    payload: &dyn PayloadSource,
+    vault: &Path,
+    cancel: &CancelToken,
+    progress: &Progress,
+) -> Result<(usize, bool), WizardError> {
+    let staging = staging::open(vault)?;
+    let outcome = stage_publish_and_tidy(payload, vault, &staging, cancel, progress);
+    let _ = staging::close(&staging);
+    outcome
+}
+
+fn stage_publish_and_tidy(
+    payload: &dyn PayloadSource,
+    vault: &Path,
+    staging: &Path,
+    cancel: &CancelToken,
+    progress: &Progress,
+) -> Result<(usize, bool), WizardError> {
+    run_stage(progress, "Staging payload", || {
+        payload.stage_scopes(staging, &UPDATE_SCOPES, &UPDATE_EXCLUDES, Some(cancel))
+    })?;
+    run_stage(progress, "Validating staging", || {
+        staging::validate(staging)
+    })?;
+    // El `uv.lock` staged frente al vivo, ANTES de publicar: U5 sincroniza
+    // solo cuando el payload trae uno distinto (o el vivo falta).
+    let lock_changed = uv_lock_changed(staging, vault);
+    let mut published = PublishReport::default();
+    for (scope, is_dir) in staged_scopes(staging) {
+        let label = format!("Publishing {scope}{}", if is_dir { "/" } else { "" });
+        let report = run_stage(progress, &label, || {
+            staging::publish_scope(staging, vault, scope, PublishMode::Replace, Some(cancel))
+        })?;
+        published.written.extend(report.written);
+        published.skipped.extend(report.skipped);
     }
-    for written in &journal.written {
-        if !journal.backed_up.contains(written) {
-            let _ = fs::remove_file(written);
-        }
+    run_stage(progress, "Tidying .gitignore", || ensure_gitignore(vault))?;
+    Ok((published.written.len(), lock_changed))
+}
+
+/// El `uv.lock` staged difiere del vivo (o el vivo falta y el staged existe):
+/// U5 debe sincronizar.
+fn uv_lock_changed(staging: &Path, vault: &Path) -> bool {
+    let staged = std::fs::read(staging.join(UV_LOCK_REL)).ok();
+    let live = std::fs::read(vault.join(UV_LOCK_REL)).ok();
+    match (staged, live) {
+        (Some(staged), Some(live)) => staged != live,
+        (Some(_), None) => true,
+        _ => false,
     }
+}
+
+/// U3 solo publica las 2 entradas de directorio/fichero; el `opencode.json`
+/// ya quedó fusionado en U2 y nunca se pisa con el payload en crudo.
+fn staged_scopes(staging: &Path) -> Vec<(&'static str, bool)> {
+    PUBLISH_SCOPES
+        .iter()
+        .copied()
+        .filter_map(|scope| {
+            // `symlink_metadata` no sigue enlaces: `validate` ya rechazó los
+            // symlinks y un staged ausente es simplemente un scope vacío.
+            let meta = staging.join(scope).symlink_metadata().ok()?;
+            (!meta.file_type().is_symlink()).then(|| (scope, meta.is_dir()))
+        })
+        .collect()
+}
+
+/// Excepción única P5: las 2 líneas de staging/backup en el `.gitignore` del
+/// vault, solo si faltan (los vaults viejos no acumulan basura en git).
+pub(crate) fn ensure_gitignore(vault: &Path) -> Result<(), WizardError> {
+    let path = vault.join(GITIGNORE);
+    let body = match std::fs::read_to_string(&path) {
+        Ok(body) => body,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return Err(WizardError::PermissionDenied),
+    };
+    let mut missing: Vec<&str> = GITIGNORE_MANAGED
+        .iter()
+        .copied()
+        .filter(|line| !body.lines().any(|owned| owned.trim() == *line))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let mut out = body;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    missing.sort();
+    for line in missing {
+        out.push_str(line);
+        out.push('\n');
+    }
+    std::fs::write(&path, out).map_err(|_| WizardError::PermissionDenied)
+}
+
+/// U4: puerta V-19 y reparación del venv. Con `--non-interactive` la puerta
+/// se acepta implícita con aviso (P3); con «No» o Esc ⇒ 41. Un venv sano se
+/// deja intacto (la puerta ya cubre el consentimiento de re-instalar).
+fn run_u4(
+    ui: &dyn Ui,
+    vault: &Path,
+    deps: &UpdateDeps,
+    progress: &Progress,
+) -> Result<(), WizardError> {
+    run_stage(progress, Stage::U4.ui_label(), || {
+        // La lista de V‑19 sale del `uv.lock` ya publicado por U3, filtrada
+        // por el device persistido (el mismo espejo que el sync de U5).
+        let device = super::read_completed_report(vault).and_then(|report| report.device);
+        // ADR-028: sin elección en memoria, vendor por precedencia de sonda.
+        let facts = deps.host.snapshot();
+        let cc = facts.compute_capability();
+        let vendor = facts.primary_vendor();
+        let view = super::home_view(vault);
+        super::installer_venv::v19_gate(
+            ui,
+            deps.non_interactive,
+            "update",
+            "U4",
+            vault,
+            device.as_deref(),
+            vendor,
+            cc,
+            &view,
+        )?;
+        if super::is_phase_done(vault, Stage::I4) {
+            // F7: aviso informativo como línea de log, sin pantalla titulada.
+            crate::ports::emit_log("The venv is already present (U4): nothing to repair.");
+            return Ok(());
+        }
+        if !super::installer_venv::uv_binary_path(vault).is_file() {
+            super::installer_venv::run_phase4(deps.http, deps.proc, vault)?;
+        }
+        super::installer_venv::run_venv_setup(deps.proc, vault)?;
+        Ok(())
+    })
+}
+
+/// U5: sincroniza deps cuando el `uv.lock` cambió (o I5 nunca quedó hecho) y
+/// verifica la instalación. El gate `test-embed` no se repite: ni el modelo
+/// ni el TOML cambian en un Update, así que su veredicto sigue valiendo.
+fn run_u5(
+    vault: &Path,
+    deps: &UpdateDeps,
+    lock_changed: bool,
+    progress: &Progress,
+) -> Result<(), WizardError> {
+    run_stage(progress, Stage::U5.ui_label(), || {
+        if !lock_changed && super::is_phase_done(vault, Stage::I5) {
+            return Ok(());
+        }
+        // ADR-026/027/028: la variante de torch sigue al device persistido,
+        // al vendor de sonda (precedencia NVIDIA) y al CC (cu126 bajo 7.5).
+        let device = super::read_completed_report(vault).and_then(|report| report.device);
+        let facts = deps.host.snapshot();
+        let cc = facts.compute_capability();
+        let vendor = facts.primary_vendor();
+        super::installer_venv::run_deps_sync(deps.proc, vault, device.as_deref(), vendor, cc)?;
+        verify_installation(vault)
+    })
 }

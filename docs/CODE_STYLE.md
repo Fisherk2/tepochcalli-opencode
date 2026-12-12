@@ -118,7 +118,7 @@ legible y mantenible.
 
 | Documento | Umbral |
 | --- | --- |
-| `CHANGELOG.md` · `README.md` (raíz) · `docs/BACKLOG.md` | **Sin límite** (historial y fuente de verdad; todo cambio se registra en §8 del BACKLOG y, si es decisión, exige ADR/enmienda; objetivo <500, ver §7 Split policy). |
+| `CHANGELOG.md` · `README.md` (raíz) · `docs/BACKLOG.md` | **Sin límite** (CHANGELOG = historial y registro de cambios; BACKLOG = fuente de requisitos, no se edita sin autorización del dueño; si es decisión, exige ADR/enmienda; objetivo <500, ver §7 Split policy). |
 | `tasks/**` · `docs/diagnosis/**` | **< 1000** líneas. |
 | `docs/WORKFLOW.md` · `docs/TECH_DEBT.md` | **< 700** líneas. |
 | El resto de documentación | **< 500** líneas. |
@@ -141,7 +141,7 @@ umbral de su propio tramo**, no a <500:
 | Specs | `specs/spec-<kebab>.md` | `spec-rag-engine.md` |
 | ADRs | `docs/adr/adr-NNN-<kebab>.md` (3 dígitos, secuencial inmutable) | `adr-001-motor-rag-cocoindex.md` |
 | Docs núcleo | `docs/<MAYUSCULAS>.md` fijos del proyecto | `APPFLOW.md`, `TECH_DEBT.md` |
-| Términos canónicos | exactos, en todo documento (ver checklist AGENTS.md) | `tepochcalli-rag` · `.tepochcalli/` · `00-resources/` · `paraphrase-multilingual-MiniLM-L12-v2` · `cocoindex` · `markitdown` |
+| Términos canónicos | exactos, en todo documento (ver checklist AGENTS.md) | `tepochcalli-rag` · `.tepochcalli/` · `00-resources/` · `cocoindex` · `markitdown` |
 | Branches | `feature/…` `fix/…` `chore/…` (git-workflow skill) | `feature/wizard-phase5` |
 
 * Archivos de código fuente Python/Rust: inglés (los artefactos viajan con el payload).
@@ -166,15 +166,29 @@ umbral de su propio tramo**, no a <500:
 
 * `obsidian-workspace/opencode.json`: el wizard solo puede tocar `mcp.servers.*` de las
   entradas gestionadas; el resto del JSON se preserva byte-a-byte (merge conservador).
-  **Excepción aprobada por el dueño (2026-11-18):** en el flujo destino, **Update (H7)**
-  sobrescribe `.opencode/`, `.tepochcalli/`, `.gitignore`, `opencode.json` y `AGENTS.md`;
-  **Desinstall (H8)** remueve `.opencode/`, `.tepochcalli/` y `opencode.json` — **no**
-  `AGENTS.md` (BACKLOG.md §2 / US-H8) —; en ambos, **backup obligatorio del fichero existente antes de
-  pisarlo/quitarlo y advertencia
-  visible**; la primera Install y las re-entradas `config` siguen con merge conservador
-  byte-a-byte salvo los `mcp.servers.*` gestionados. Referencias:
-  specs/spec-installer-wizard.md §Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19) y ADR-014
-  (Accepted 2026-11-19).
+  **Excepción aprobada por el dueño (2026-11-18, revisada 2026-12-04):** en el flujo destino,
+  **Update (H7)** sobrescribe `.opencode/`, `.tepochcalli/`, `.gitignore`, `opencode.json` y
+  `AGENTS.md`; **Remove (H8)** remueve `.opencode/`, `.tepochcalli/` y `opencode.json` — **no**
+  `AGENTS.md` (BACKLOG.md §2 / US-H8) —; en ambos la escritura es por **staging atómico**
+  ([ADR-022](adr/adr-022-instalacion-staging-atomico.md)): el contenido nuevo se materializa y
+  valida en `.tepochcalli-staging/` y se publica por `rename`; **sin journal ni backup previo**.
+  Remove borra directo (renombra al staging y lo elimina) y su cancelación deja el staging para
+  borrar. La primera Install y las re-entradas `config` siguen con merge conservador byte-a-byte
+  salvo los `mcp.servers.*` gestionados. Referencias:
+  specs/spec-installer-wizard.md §Enmienda 2026-12-04 y ADR-022 (Accepted 2026-12-04).
+  **Revisada 2026-12-07 (Accepted 2026-12-07, [ADR-024](adr/adr-024-update-backup-merge.md) — el texto de
+  arriba queda como histórico con este puntero):** **Update** = solo las **3 entradas gestionadas**
+  (`.opencode/`, `.tepochcalli/`, `opencode.json`; `AGENTS.md` y `.gitignore` salen del alcance,
+  salvo la **excepción de merge de 2 líneas**: añade `.tepochcalli-staging*/` y
+  `.tepochcalli-backup-*/` al `.gitignore` del vault solo si faltan — P5,
+  docs/backlog/wizard-etapas-instalacion.md §7); antes, **U1 · Stage 1 `Backup configs`** copia
+  `tepochcalli.toml` + `opencode.json` a `.tepochcalli-backup-<UTC>/` en la raíz del vault, justo
+  antes de pisarlos; `MODEL_DIR` nunca se toca; **Remove** sigue el orden **R1–R4** (listar modelos →
+  quitar harness (`.opencode/` + `opencode.json`) → quitar `MODEL_DIR` → quitar `.tepochcalli/`)
+  sin restore — la cancelación deja el staging y el menú ofrece «Finish removal» (P6); **Install**
+  es **unión de árboles con el payload ganando en conflicto**, `opencode.json` merge por clave y
+  nada más se toca (P1). Referencias: specs/spec-installer-wizard.md §Enmienda 2026-12-07
+  (Accepted 2026-12-07), ADR-023/ADR-024.
 * Nunca commitear artefactos: `.tepochcalli/{venv,db,models,bin,config}` (gitignore del vault,
   spec-vault-structure).
-* `docs/BACKLOG.md` es la fuente de verdad: todo cambio se registra en su §8 y, si es decisión, exige ADR/enmienda; el detalle nuevo vive en `docs/PRD.md`/specs.
+* `docs/BACKLOG.md` es la fuente de requisitos y no se edita sin autorización del dueño; el registro de cambios vive en `CHANGELOG.md` y, si es decisión, exige ADR/enmienda; el detalle nuevo vive en `docs/PRD.md`/specs.

@@ -202,5 +202,9 @@ variable de entorno de LiteLLM en `opencode.json`, fuera del TOML y del wizard (
 * [ADR-007](adr-007-seleccion-embedder-instalacion.md) D7.1/D7.2/D7.4 · [ADR-008](adr-008-transparencia-hardware-cambio-modelo.md) D8.1-D8.4
 * Código vigente citado: `crates/tepochcalli/src/config/presets.rs:10-33` · `crates/tepochcalli/src/application/embedder_config.rs:34-44` · `crates/tepochcalli/src/application/swap.rs:164,422` · `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:105-121,357-369`
 
+## Enmienda 2026-12-02 (Accepted, C5.5) — preselección de modelo retirada
+
+Las menciones a MiniLM «recomendado y preseleccionado» en §1/§4 son **históricas**: desde ADR-020 (Accepted 2026-12-01) y la orden del dueño de 2026-12-02 **no hay modelo default ni preseleccionado** y no se inventa uno si el TOML está incompleto. El `device` explícito y su conservación en re-entrada no implican preselección de modelo; el texto Accepted de este ADR sigue intacto.
+
 ---
 *Formato basado en [MADR v4.0](https://adr.github.io/madr/), igual que [adr-template.md](adr-template.md).*

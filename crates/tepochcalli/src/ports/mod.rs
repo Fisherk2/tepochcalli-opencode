@@ -11,12 +11,16 @@ pub mod payload;
 pub mod proc;
 pub mod ui;
 
-pub use host::{GpuInfo, HostFacts, HostProbe};
+pub use host::{GpuInfo, GpuVendor, HostFacts, HostProbe};
 pub use net::HttpClient;
-pub use payload::{backup_path, MergeReport, OverwriteJournal, PayloadSource};
+pub use payload::{MergeReport, PayloadSource};
 pub use proc::{CommandOutput, CommandRunner};
 pub use ui::{
-    active_dialog, advance_active_stage, has_active_dialog, has_active_progress, set_active_dialog,
-    set_active_progress, Dialog, DialogHandle, DialogKey, DialogOutcome, MenuView, Progress,
-    ProgressSpec, Ui,
+    advance_active_stage, clear_screen, clears_on_screen, current_live_output, emit_log,
+    emit_milestone, emit_progress, esc_rollback_warning, full_line, hardware_block, hardware_lines,
+    has_active_progress, header_line, is_progress_line, menu_screen, menu_status, milestone_line,
+    normalize_line, operation_screen, rollback_screen, run_stage, screen_line, set_active_progress,
+    set_active_stage_label, set_live_output, Decoration, LiveOutput, MenuView, Progress,
+    ProgressSpec, Screen, Ui, CONTACT_FOOTER, KEYS_MENU, KEYS_OPERATION, MAX_LOG_COLS, NO_DEFAULT,
+    REPO_FOOTER, SEPARATOR,
 };

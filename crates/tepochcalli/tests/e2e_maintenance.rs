@@ -7,7 +7,7 @@
 //! cwd + env). Ningún modelo se descarga: los fixtures `gate_ok`/`refresh_ok`
 //! replican los contratos T11/T12. El gate `--confirm` y los flags
 //! `--vault`/`--non-interactive` se prueban contra el binario real.
-//! Umbral: 914 líneas (tramo 701-1000); refactorizar a <500 extrayendo el harness a tests/common/.
+//! Umbral: 910 líneas (tramo 701-1000); refactorizar a <500 extrayendo el harness a tests/common/.
 
 mod common;
 
@@ -277,11 +277,7 @@ fn reindex_explains_model_mismatch_then_rebuilds() {
 fn reindex_degraded_vault_fails_without_spawning() {
     let vault = installed_vault();
     std::fs::write(
-        vault
-            .path()
-            .join(".tepochcalli")
-            .join("config")
-            .join("tepochcalli.toml"),
+        vault.path().join(".tepochcalli").join("tepochcalli.toml"),
         "[embedding]\nprovider = \"none\"\n",
     )
     .expect("degraded config fixture");
@@ -414,7 +410,7 @@ fn reindex_missing_venv_is_internal_without_spawning() {
 
 /// GAP 6: `reindex` con `provider = "litellm"`. El gate test-embed solo mide
 /// modelos locales, así que se omite y el sidecar queda con `"dims": null` —
-/// misma forma que escribe F7 en la instalación para un modelo sin dims
+/// misma forma que escribe I5 en la instalación para un modelo sin dims
 /// conocidas. `null` es legible por los lectores del repo (`json_u32` ⇒ sin
 /// dato; `rag_status` deriva las dims del modelo pineado, no del sidecar).
 #[test]
@@ -422,11 +418,7 @@ fn reindex_external_provider_writes_null_dims_without_gate() {
     // Drift a propósito: el sidecar describe el índice viejo (modelo local).
     let vault = installed_vault_with(EXTERNAL_MODEL, OLD_MODEL);
     std::fs::write(
-        vault
-            .path()
-            .join(".tepochcalli")
-            .join("config")
-            .join("tepochcalli.toml"),
+        vault.path().join(".tepochcalli").join("tepochcalli.toml"),
         format!("[embedding]\nprovider = \"litellm\"\nmodel = \"{EXTERNAL_MODEL}\"\n"),
     )
     .expect("config externa fixture");
@@ -445,7 +437,7 @@ fn reindex_external_provider_writes_null_dims_without_gate() {
         "el externo no corre el gate test-embed, got: {calls:?}"
     );
 
-    // (b) forma del sidecar: dims null, modelo externo.
+    // (b) forma del sidecar: dims y revision null, modelo externo.
     let meta = std::fs::read_to_string(
         vault
             .path()
@@ -456,8 +448,8 @@ fn reindex_external_provider_writes_null_dims_without_gate() {
     .expect("sidecar reescrito");
     assert_eq!(
         meta,
-        format!("{{\"model\":\"{EXTERNAL_MODEL}\",\"dims\":null}}\n"),
-        "sin dims medidas el sidecar las declara null"
+        format!("{{\"model\":\"{EXTERNAL_MODEL}\",\"dims\":null,\"revision\":null}}\n"),
+        "sin dims ni pin el sidecar los declara null"
     );
 
     // (c) el refresh corre y su reporte se surfacea.
@@ -474,7 +466,7 @@ fn reindex_external_provider_writes_null_dims_without_gate() {
     );
     assert!(report.mismatch, "el drift del sidecar se cura y se marca");
     assert!(
-        panel_bodies(&ui).contains("indexed 2") && panel_bodies(&ui).contains("dims (sin dato)"),
+        panel_bodies(&ui).contains("indexed 2") && panel_bodies(&ui).contains("dims (unknown)"),
         "el reporte del refresh se paneliza con sus conteos, got:\n{}",
         panel_bodies(&ui)
     );
@@ -519,73 +511,20 @@ fn uninstall_removes_the_three_scopes_and_keeps_the_notes() {
         before,
         "notas, AGENTS.md, 10-templates/ y .obsidian/ intactos"
     );
-    // Backup obligatorio: solo lo irreemplazable (decisión del dueño,
-    // 2026-11-19), preservando su ruta relativa.
-    let backup = report.backup_dir.expect("uninstall crea backup");
     assert!(
-        backup.starts_with(vault.path()),
-        "el backup vive junto al vault: {}",
-        backup.display()
+        !vault.path().join(tepochcalli::STAGING_DIR).exists(),
+        "el staging se borra tras el remove"
     );
-    for kept in [
-        ".opencode/agents/itzamna.md",
-        "opencode.json",
-        ".tepochcalli/config/tepochcalli.toml",
-        ".tepochcalli/pyproject.toml",
-    ] {
-        assert!(
-            backup.join(kept).is_file(),
-            "{kept} es irreemplazable y debe estar en el backup"
-        );
-    }
-    // venv/db/models/bin son regenerables (re-sync / re-index / re-descarga):
-    // NO se copian — es la decisión explícita del dueño.
-    for skipped in [
-        ".tepochcalli/venv",
-        ".tepochcalli/db",
-        ".tepochcalli/models",
-        ".tepochcalli/bin",
-    ] {
-        assert!(
-            !backup.join(skipped).exists(),
-            "{skipped} es regenerable: no viaja al backup"
-        );
-    }
-    // Fuga de secreto cerrada: el directorio se auto-ignora sea cual sea el
-    // .gitignore del vault.
-    assert_eq!(
-        std::fs::read_to_string(backup.join(".gitignore")).expect(".gitignore del backup"),
-        "*\n"
+    assert!(
+        std::fs::read_dir(vault.path())
+            .expect("vault readable")
+            .filter_map(Result::ok)
+            .all(|entry| !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".tepochcalli-backup-")),
+        "el remove ya no crea backups con nombre"
     );
-    assert_eq!(
-        std::fs::read_to_string(backup.join("opencode.json")).expect("backup json"),
-        "{\"mcp\": {\"servers\": {\"tepochcalli-rag\": {}}}}\n"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn uninstall_backup_dir_is_private_to_the_user() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let vault = installed_vault();
-    let ui = TapUi::new(vec![], vec![]);
-    let report = run_uninstall(&ui, vault.path()).expect("uninstall");
-    let backup = report.backup_dir.expect("backup");
-
-    let mode = std::fs::metadata(&backup)
-        .expect("backup metadata")
-        .permissions()
-        .mode();
-    assert_eq!(
-        mode & 0o077,
-        0,
-        "0700: ni grupo ni otros pueden leer el config (posible API key), got {mode:o}"
-    );
-    let marker = std::fs::metadata(backup.join(".gitignore"))
-        .expect("marker metadata")
-        .permissions()
-        .mode();
-    assert_eq!(marker & 0o077, 0, "el marker nace 0600, got {marker:o}");
 }
 
 #[test]
@@ -597,7 +536,6 @@ fn uninstall_without_scopes_is_noop_ok() {
     let ui = TapUi::new(vec![], vec![]);
     let report = run_uninstall(&ui, vault.path()).expect("sin scopes es no-op, no error");
     assert!(!report.removed);
-    assert!(report.backup_dir.is_none(), "un no-op no crea backup vacío");
     assert_eq!(
         std::fs::read(vault.path().join("nota.md")).expect("note survives"),
         "# mía\n".as_bytes()
@@ -621,11 +559,10 @@ fn second_uninstall_is_a_noop() {
 
     let second = run_uninstall(&ui, vault.path()).expect("segundo uninstall");
     assert!(!second.removed, "ya no hay nada que quitar");
-    assert!(second.backup_dir.is_none());
     assert_eq!(
         tree_snapshot(vault.path()),
         after_first,
-        "el segundo uninstall no crea backup ni toca nada"
+        "el segundo uninstall no crea backups ni toca nada"
     );
 }
 
@@ -680,7 +617,7 @@ fn reindex_confirm_without_vault_uses_cwd_and_fails_typed() {
         stderr_text(&out)
     );
     assert!(
-        stderr_text(&out).contains("Sin instalación"),
+        stderr_text(&out).contains("No installation"),
         "el panel debe explicar que el cwd no está instalado:\n{}",
         stderr_text(&out)
     );
@@ -691,7 +628,7 @@ fn reindex_confirm_without_vault_uses_cwd_and_fails_typed() {
 }
 
 #[test]
-fn uninstall_vault_forms_remove_runtime_and_keep_user_files() {
+fn remove_vault_forms_remove_runtime_and_keep_user_files() {
     for form in ["--vault", "--vault="] {
         let vault = installed_vault();
         let arg = if form == "--vault" {
@@ -701,7 +638,7 @@ fn uninstall_vault_forms_remove_runtime_and_keep_user_files() {
         };
         let args = if form == "--vault" {
             vec![
-                "uninstall".to_string(),
+                "remove".to_string(),
                 "--vault".to_string(),
                 arg,
                 "--confirm".to_string(),
@@ -709,7 +646,7 @@ fn uninstall_vault_forms_remove_runtime_and_keep_user_files() {
             ]
         } else {
             vec![
-                "uninstall".to_string(),
+                "remove".to_string(),
                 arg,
                 "--confirm".to_string(),
                 "--non-interactive".to_string(),
@@ -749,6 +686,64 @@ fn uninstall_vault_forms_remove_runtime_and_keep_user_files() {
             "el stub de T17 ya no existe"
         );
     }
+}
+
+/// P1: un `$HOME` sintético con `.opencode/` ajeno no es vault; `remove`
+/// aborta con exit 2, nombra las rutas absolutas y no borra nada.
+#[test]
+fn remove_refuses_a_non_vault_with_foreign_harness_entries() {
+    let home = tmp();
+    let harness = home.path().join(".opencode");
+    std::fs::create_dir_all(&harness).expect("foreign harness fixture");
+    std::fs::write(harness.join("ajeno.json"), "{}\n").expect("foreign file");
+
+    let out = bin()
+        .args([
+            "remove",
+            "--vault",
+            home.path().to_str().expect("utf8 tmp"),
+            "--confirm",
+            "--non-interactive",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn binary");
+
+    assert_eq!(out.status.code(), Some(2), "stderr:\n{}", stderr_text(&out));
+    let err = stderr_text(&out);
+    assert!(
+        err.contains(&harness.display().to_string()),
+        "nombra la ruta absoluta que se habría borrado:\n{err}"
+    );
+    assert!(err.contains("--vault"), "sugiere `--vault`:\n{err}");
+    assert!(
+        harness.join("ajeno.json").is_file(),
+        "el harness ajeno queda intacto"
+    );
+}
+
+/// Sin nada gestionado el remove sigue siendo el no-op idempotente (exit 0).
+#[test]
+fn remove_with_nothing_managed_is_a_noop_exit_zero() {
+    let empty = tmp();
+    let out = bin()
+        .args([
+            "remove",
+            "--vault",
+            empty.path().to_str().expect("utf8 tmp"),
+            "--confirm",
+            "--non-interactive",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn binary");
+
+    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", stderr_text(&out));
+    assert!(
+        stdout_text(&out).contains("nothing to remove"),
+        "stdout:\n{}",
+        stdout_text(&out)
+    );
 }
 
 /// Intérprete falso que satisface el contrato T12 (`refresh`): imprime el
@@ -845,14 +840,14 @@ fn reindex_accepts_both_vault_forms_and_rejects_valueless_flag() {
     );
 }
 
-/// Mismo contrato para `uninstall`: `--vault` sin valor es exit 2 (las dos
+/// Mismo contrato para `remove`: `--vault` sin valor es exit 2 (las dos
 /// formas con valor ya están fijadas en el test anterior).
 #[test]
-fn uninstall_rejects_valueless_vault_flag() {
+fn remove_rejects_valueless_vault_flag() {
     let vault = installed_vault();
     let before = tree_snapshot(vault.path());
     let out = bin()
-        .args(["uninstall", "--confirm", "--non-interactive", "--vault"])
+        .args(["remove", "--confirm", "--non-interactive", "--vault"])
         .stdin(Stdio::null())
         .output()
         .expect("spawn binary");
@@ -879,7 +874,7 @@ fn uninstall_rejects_valueless_vault_flag() {
 }
 
 #[test]
-fn reindex_and_uninstall_help_document_their_flags() {
+fn reindex_and_remove_help_document_their_flags() {
     let out = bin()
         .args(["reindex", "--help"])
         .output()
@@ -893,7 +888,7 @@ fn reindex_and_uninstall_help_document_their_flags() {
         );
     }
     let out = bin()
-        .args(["uninstall", "--help"])
+        .args(["remove", "--help"])
         .output()
         .expect("spawn binary");
     assert_eq!(out.status.code(), Some(0));
@@ -901,10 +896,10 @@ fn reindex_and_uninstall_help_document_their_flags() {
     for flag in ["--confirm", "--vault", "--non-interactive"] {
         assert!(
             text.contains(flag),
-            "uninstall --help debe documentar `{flag}`:\n{text}"
+            "remove --help debe documentar `{flag}`:\n{text}"
         );
     }
-    for args in [vec!["reindex", "--bogus"], vec!["uninstall", "--bogus"]] {
+    for args in [vec!["reindex", "--bogus"], vec!["remove", "--bogus"]] {
         let out = bin().args(&args).output().expect("spawn binary");
         assert_eq!(
             out.status.code(),

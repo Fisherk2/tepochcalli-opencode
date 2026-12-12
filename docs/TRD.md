@@ -42,9 +42,9 @@ detecta e instruye, no instala).
 | Recurso | Mínimo | Recomendado |
 | --- | --- | --- |
 | RAM | 8 GB | 16 GB (bge-m3/local grande) |
-| CPU | 4 núcleos (AVX2 deseable para MiniLM) | 8+ |
+| CPU | 4 núcleos (AVX2 deseable para embedders locales) | 8+ |
 | Disco para `.tepochcalli/` | 3-4 GB libres | +0.5 GB por cada 1k PDFs (~150MB por 100k chunks + margen LanceDB) |
-| Red | Internet en primer arranque (wheels uv + modelo 470MB + payload release) | — (luego `--offline` posible) |
+| Red | Internet en primer arranque (rueda `uvx`, wheels uv y peso del modelo elegido; el payload ya viaja en la rueda) | — (luego `--offline` posible) |
 
 Desglose v1 **medido** (Phase 3.5, host de desarrollo — no la VM de TRD §6): venv canónico
 **1,921 GiB** (`du -sb` 2 063 018 440 B; `du -sh` 2.1G) con **135 paquetes**; modelo ~470MB;
@@ -57,11 +57,11 @@ LanceDB inicial ~50MB muestra. La cifra manda sobre el rango 1-2GB de la estimac
 | CPython | 3.12.x gestionado por uv (`uv python pin 3.12`) | `.tepochcalli/` (marker uv) |
 | uv | latest estable al construir release (binario en `.tepochcalli/bin/`) | wizard lock de release |
 | cocoindex | `cocoindex[lancedb,sentence-transformers,litellm]` (extras granulares; no `[all]`) — pin exacto al cerrar Phase 1, bump solo con suite verde | `.tepochcalli/pyproject.toml` + `uv.lock` |
-| sentence-transformers | `>=3,<4` con modelo `paraphrase-multilingual-MiniLM-L12-v2` (revisión pin en HF) | pyproject + `models/` |
+| sentence-transformers | `>=3,<4`; el modelo lo elige el usuario (ID de HF con revisión pin por SHA) | pyproject + `models/` |
 | markitdown | `markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9` — **librería en proceso** (motor + conversor); sin `markitdown-mcp` | pyproject + `uv.lock` |
 | lancedb | vía extra `[lancedb]` de cocoindex (no pinear aparte → evitar divergencia de versiones) | uv.lock |
 | OpenCode V2 | `>=` la versión mínima que soporta `mcp.servers` forma usada (ver §5) | detección wizard fase 1 |
-| tepochcalli (wizard) | semver propio; release por tag `v*` cargo-dist | GitHub Releases |
+| tepochcalli (wizard) | semver propio; release **contractual** por tag `tepochcalli-v*` (rueda PyPI vía maturin/`uvx`, Releases solo compatibilidad); betas `0.1.0b11`–`0.1.0b15` publicadas solo en PyPI por orden del dueño, sin tag/Release | `publish.yml` / `release.yml` |
 
 Regla: ningún bump entra sin los benches §6 verdes (gate de docs/WORKFLOW.md).
 
@@ -81,7 +81,8 @@ Estructura usada por el wizard (fuente: <https://opencode.ai/v2/docs/mcp-servers
 ```
 
 * El wizard **fusiona** estas entradas conservando servers previos del usuario (fase 8,
-  spec-installer-wizard) y hace backup `.bak` atómico.
+  spec-installer-wizard) y publica el fichero con `<fichero>.tmp` + `rename` atómico
+  ([ADR-022](adr/adr-022-instalacion-staging-atomico.md)).
 * `tepochcalli-rag` corre bajo el venv del vault (ADR-004): el mismo `uv sync` lo instala;
   sin `uvx` en el default (razón offline en spec-markitdown). `markitdown` es una **librería
   en proceso** de ese venv, no un server: no hay entrada `mcp.servers.markitdown` (ADR-011).
@@ -274,12 +275,16 @@ python-test-file format_matrix` (~2 min). Detalle, fixtures y mensajes literales
 Mecánica ordenada el 2026-11-20 para **H6/H7/H9** (no H8); detalle de producto en [PRD.md §Nota 2026-11-20](PRD.md).
 
 * **Preflight de red (R-offline-1):** antes del primer escrito, sonda la conectividad mínima que exige la operación (fuentes de wheels/modelo). Sin red ⇒ abortar con error tipado `E_OFFLINE_*` con razón y acción correctiva, **sin crear** `.tepochcalli/`, backups ni markers. No aplica `--offline`/degradado a la fase de instalación.
-* **Señal de cancelación (R-offline-2):** token de cancelación compartido por el TUI (botón) y el manejador de Ctrl+C, propagado al hilo/llamada de descarga; al dispararse se detiene el stream, se eliminan los ficheros parciales y se ejecuta la compensación completa, cancelando la operación entera. Verificar que `models/` no retiene un modelo a medias.
-* **Compensación (R-offline-3):** reutilizar el **backup + journal** ya existentes de H7/H8 para deshacer en orden inverso los ficheros gestionados; no tocar notas, PDFs, `.obsidian/` ni configuración propia del usuario. Tras el rollback, verificar que no quedan restos (ficheros, `.bak`, markers de estado).
+* **Señal de cancelación (R-offline-2):** token de cancelación compartido —entonces disparado por el TUI (botón) y el manejador de Ctrl+C; desde [ADR-019](adr/adr-019-asistente-cli-consola.md) (Accepted 2026-12-01) **SIGINT/Ctrl+C es el único disparador interactivo**, recogido por `SigintGuard` (`crates/tepochcalli/src/adapters/std_proc.rs:29-58`) con `kill_group` al grupo de proceso del hijo (`process_group(0)` + `libc::kill(-pid, SIGKILL)`, `:103,124-131`); los prompts corren en `dialoguer` y el progreso en `indicatif`, sin dueño de pantalla—, propagado al hilo/llamada de descarga; al dispararse se detiene el stream, se eliminan los ficheros parciales y se ejecuta la compensación completa, cancelando la operación entera. Verificar que `models/` no retiene un modelo a medias.
+* **Compensación (R-offline-3):** descartar el **staging atómico** (`.tepochcalli-staging/`) para
+  deshacer la operación: el destino no se tocó hasta el `rename` y se borra el staging; no tocar
+  notas, PDFs, `.obsidian/` ni configuración propia del usuario. Sin journal ni backup nombrado
+  ([ADR-022](adr/adr-022-instalacion-staging-atomico.md), Accepted 2026-12-04). Tras el rollback,
+  verificar que no quedan restos (staging, markers de estado).
 * **Distinción (R-offline-4):** el modo degradado de runtime (ADR-007 / `rag_status`) queda intacto. «Sin dato» de la API de estimación de requisitos afecta **solo** a la estimación previa; la descarga real sin red se cancela.
 
 ## 8. Dependencias de construcción (dev)
 
-* Rust: toolchain estable + cargo-dist para release; clippy/rustfmt (docs/CODE_STYLE.md).
+* Rust: toolchain estable; rueda de release por maturin/`publish.yml` (`release.yml` solo compatibilidad); clippy/rustfmt (docs/CODE_STYLE.md).
 * Python 3.12 + uv para desarrollo del flow/MCP (tests con venv de CI, fixture vault en repo de tests).
-* CI de release por tag `v*` (ADR-003); CI de PR: unit+contract+benches de humo (sin stress completo).
+* CI de release por tag `tepochcalli-v*` (`publish.yml` + `release.yml`, ADR-014) es el camino contractual; las betas `0.1.0b11`–`0.1.0b15` salieron solo a PyPI por orden del dueño, sin tag/Release; CI de PR: unit+contract+benches de humo (sin stress completo).

@@ -1,6 +1,6 @@
 # Contribuir a Tepochcalli
 
-> Guía del contribuidor para el flujo de CI/CD de la versión `0.1.0-beta.4`.
+> Guía del contribuidor para el flujo de CI/CD de la versión `0.1.0-beta.16`.
 > Prosa en español; comandos, rutas y nombres técnicos en English.
 > Reglas del repo: [AGENTS.md](AGENTS.md) · estilo: [docs/CODE_STYLE.md](docs/CODE_STYLE.md) ·
 > seguridad: [docs/SECURITY.md](docs/SECURITY.md) · plan: [docs/WORKFLOW.md](docs/WORKFLOW.md).
@@ -40,7 +40,8 @@ graph TD
     W["rama corta (feature/, fix/, chore/, hotfix/)"] -->|"PR → develop + CI verde + squash"| D["develop"]
     D -->|"PR de promoción develop → main + CI verde + squash"| M["main"]
     M -.->|"back-merge post-despliegue"| D
-    M -->|"tag tepochcalli-vX.Y.Z"| R["release.yml → GitHub Release prerelease (payload tar + sha256)"]
+    M -->|"tag tepochcalli-vX.Y.Z (guard tag/version/CHANGELOG)"| P["publish.yml → rueda PyPI vía uvx (wizard + payload)"]
+    M -.->|"compatibilidad con releases antiguas"| R["release.yml → GitHub Release prerelease (payload tar + sha256)"]
 ```
 
 * **Nunca** se hace PR directo a `main`: `main` solo recibe la promoción desde `develop`.
@@ -82,7 +83,9 @@ graph TD
    Guard de integridad: `tag == crates/tepochcalli/Cargo.toml version ==
    CHANGELOG.md section ## [<version>]` — los tres deben coincidir, si no el job falla.
 6. `release.yml` crea el GitHub Release `--prerelease` con el tar del payload +
-   sidecar sha256, en el environment `release` (self-approval permitido hoy).
+   sidecar sha256 **solo como artefacto de compatibilidad** con releases antiguas;
+   el canal por defecto es la rueda PyPI que publica `publish.yml` (wizard + payload).
+   En ambos, environment `release` (self-approval permitido hoy).
 7. Sincronizar `develop` con `main` (§6 paso 6) — obligatorio tras publicar.
 
 ## 4. Convención de commits
@@ -99,19 +102,24 @@ Fuente: [docs/CODE_STYLE.md](docs/CODE_STYLE.md) §Commits + checklist de [AGENT
 
 | Gate | Dónde | Composición | Tiempo medido |
 | --- | --- | --- | --- |
-| `just quality` | local (tactical) | `lint → fmt-check → typecheck → python-test-unit` | 707 tests Python / **69,45 s** (docs/WORKFLOW.md §Phase 6.6) |
-| **CI gate** (hard <10 min) | `.github/workflows/ci.yml` en PR + push a develop/main | job `gitleaks` + job `python` (`just python-lint python-fmt-check python-typecheck python-test-unit test-acceptance md-lint`) + job `rust` (`just rust-ci`); **`timeout-minutes: 10` en cada job** | componentes: unit 702 tests 52–76 s (AGENTS.md), `test-acceptance` 10 tests 4 s, `rust-ci` 2m45s caliente, `md-lint` 0 issues/63 ficheros (docs/WORKFLOW.md) |
-| `just ci` | **SOLO local** (cierre de fase / preparación de release) | `python-sync → quality → test-mcp-tools → test-mcp-wire → test-engine → test-converter → test-acceptance → bench-smoke → rust-ci` | **20:58–45m49s** medidos (AGENTS.md / BACKLOG §8) — **PROHIBIDO en CI** por regla del dueño |
+| `just quality` | local (tactical) | `lint → fmt-check → typecheck → python-test-unit` | 806 tests Python (beta.15; 59 s de pytest, 130 s de receta) |
+| **CI gate** (hard <10 min) | `.github/workflows/ci.yml` en PR + push a develop/main | job `gitleaks` + job `python` (`just python-lint python-fmt-check python-typecheck python-test-unit test-acceptance md-lint`) + job `rust` (`just rust-ci`); **`timeout-minutes: 10` en cada job** | componentes: unit 806 tests (beta.15), `test-acceptance` 10 tests 4 s, `rust-ci` 2m45s caliente, `md-lint` 0 issues/63 ficheros (docs/WORKFLOW.md) |
+| `just ci` | **SOLO local** (cierre de fase / preparación de release) | `python-sync → quality → test-mcp-tools → test-mcp-wire → test-engine → test-converter → test-acceptance → bench-smoke → rust-ci` | **20:58–45m49s** medidos (AGENTS.md / CHANGELOG.md) — **PROHIBIDO en CI** por regla del dueño |
 | `just coverage` | **SOLO local**, una vez al cierre de fase | suite completa instrumentada | 50m46s / 97 % (2026-11-16) — nunca por tarea ni commit |
 
-Notas honestas del gate de CI (cabecera de `ci.yml`): la primera corrida sin caches (modelos
-~1.6 GB + torch) queda **fuera** del envelope medido y el timeout de 10 min la corta — el
-presupuesto es duro, no maquillado.
+Notas honestas del gate de CI (cabecera de `ci.yml`): la primera corrida sin caches (modelos ~1.6 GB + torch) queda fuera del envelope medido y el timeout de 10 min la corta — el presupuesto es duro, no maquillado.
 
 ## 6. Despliegue (deploy)
 
-No hay servicio runtime que desplegar: el "despliegue" = **merge a `main` + tag**, que
-publica el payload como GitHub Release.
+No hay servicio runtime que desplegar: el "despliegue" = **merge a `main` + tag**, que dispara
+la publicación de la rueda PyPI (`publish.yml`, wizard + payload) y, desde 2026-12-01, el tar +
+sidecar de GitHub Releases (`release.yml`) solo como artefacto de **compatibilidad** con releases
+antiguas. El wizard por defecto toma el payload embebido en la rueda de `uvx`, sin descargarlo de
+Releases (§Enmienda 2026-12-01 de `specs/spec-installer-wizard.md`).
+
+> **Dos caminos:** el protocolo **contractual** de release es el de abajo (tag `tepochcalli-v*` → `publish.yml`/`release.yml`).
+> Las betas `b11`–`b15` salieron **solo a PyPI** por orden del dueño, sin tag ni GitHub Release, con `just pypi-publish-beta`.
+> Publicar alpha es propuesta futura registrada como TD, **no implementada** (no existe esa receta).
 
 1. Completar §3.3 pasos 1–4 (preparación local `just ci` incluida).
 2. Merge squash de la promoción `develop` → `main` con CI verde.
@@ -166,11 +174,8 @@ publica el payload como GitHub Release.
    Resultado: `main` queda contenido en `develop`, el commit etiquetado vive en el
    historial de `develop` y la próxima promoción `develop` → `main` sale limpia.
 
-Aclaraciones: la publicación a PyPI (`uvx tepochcalli`) forma parte del flujo desde
-`0.1.0-beta.1` (`0.1.0b1` publicado; `0.1.0-beta.2` sigue el mismo camino: tag →
-`release.yml` + `publish.yml`, ambos con environment `release`) — ver
-`docs/BACKLOG.md` §8 (filas 2026-11-24). Queda como deuda la migración de `publish.yml`
-del token estático a Trusted Publishing/OIDC.
+Aclaraciones: `uvx tepochcalli` forma parte del flujo desde `0.1.0-beta.1`; el wizard toma el payload embebido en la rueda.
+Queda como deuda la migración de `publish.yml` del token estático a Trusted Publishing/OIDC (`CHANGELOG.md`).
 
 ## 7. Rollback
 
@@ -202,7 +207,7 @@ Regla dura ([docs/SECURITY.md](docs/SECURITY.md), §Security Rules de [AGENTS.md
   *Type of change*, *Branch target* (`develop` obligatorio; `main` solo vía promoción) y
   *Checklist*: Conventional Commit ≤72 col, `just quality` verde local, **`just ci` completo
   obligatorio al preparar release/hotfix**, sin secretos, specs/docs actualizadas si cambió un
-  contrato, entrada en `docs/BACKLOG.md` §8 (+ ADR/enmienda si es decisión).
+  contrato, entrada en `CHANGELOG.md` (+ ADR/enmienda si es decisión).
 * **Issues:** dos forms en `.github/ISSUE_TEMPLATE/` — `bug_report.yml` y
   `feature_request.yml`.
 * Etiquetas disponibles vía `just labels-sync`: `hotfix`, `release`, `ci`, `dependencies`.
@@ -218,9 +223,10 @@ Regla dura ([docs/SECURITY.md](docs/SECURITY.md), §Security Rules de [AGENTS.md
 | `just hooks-install` / `just hooks-uninstall` | Activa/desactiva el hook `.githooks/pre-commit` |
 | `just labels-sync` | Sincroniza etiquetas del repo (`scripts/create-labels.sh`) |
 | `just rust-ci` | fmt + clippy + tests de Rust (fija `CARGO_TARGET_DIR` en `/tmp/opencode/`) |
+| `just logs-prune` | Poda los `.log` del state dir del wizard, conservando los 100 más recientes por mtime (automática al entrar y salir de las recetas de test y en `clean`) |
 | `just test-file <patrón>` | Un test suelto cuando la suite entera es demasiado |
 
-> **Nota de cobertura:** `just md-lint` (Justfile:527-528) corre sobre
+> **Nota de cobertura:** `just md-lint` (Justfile:681-682) corre sobre
 > `docs specs AGENTS.md SPEC.md README.md CHANGELOG.md` — **`CONTRIBUTING.md` NO está en su
 > ruta**, así que este fichero no queda verificado por ese gate (el Justfile está fuera del
 > alcance de este cambio; queda como mejora futura añadirlo).

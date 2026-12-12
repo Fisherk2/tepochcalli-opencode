@@ -1,6 +1,6 @@
 # Spec: Servidor MCP `tepochcalli-rag` (capa de comunicación)
 
-* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto)
+* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR` en `environment` y sidecar `revision`** (§Enmienda 2026-12-07)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -8,7 +8,7 @@
 
 ## Summary
 
-`tepochcalli-rag` es un servidor MCP en Python (`.tepochcalli/mcp/`) que corre como proceso stdio local dentro del venv del proyecto y expone al harness OpenCode V2 **siete** herramientas con contrato fijo: las cuatro preexistentes `search`, `index_refresh`, `add_source` y `rag_status` (observabilidad D7.3/ADR-007), y las tres del conversor `convert_document`, `convert_base64` y `list_formats` (D28/ADR-009). Es el puerto (hexagonal) detrás del cual vive el motor CocoIndex/LanceDB; garantiza respuestas con citas estructuradas y presupuesto de tokens ≤2000 por consulta. Las cuatro preexistentes conservan su forma salvo los campos **aditivos** documentados aquí (`roots` en `index_refresh`; `last_refresh_roots` y `available_roots` en `rag_status`).
+`tepochcalli-rag` es un servidor MCP en Python (`.tepochcalli/mcp/`) que corre como proceso stdio local dentro del venv del proyecto y expone al harness OpenCode V2 **siete** herramientas con contrato fijo: las cuatro preexistentes `search`, `index_refresh`, `add_source` y `rag_status` (observabilidad D7.3/ADR-007), y las tres del conversor `convert_document`, `convert_base64` y `list_formats` (D28/ADR-009). Es el puerto (hexagonal) detrás del cual vive el motor CocoIndex/LanceDB; garantiza respuestas con citas estructuradas y presupuesto de tokens ≤2000 por consulta. Las cuatro preexistentes conservan su forma salvo los campos **aditivos** documentados aquí (`roots` en `index_refresh`; `last_refresh_roots`, `available_roots` y `configured_roots` en `rag_status` — este último desde `INDEXER_DIR`, con `available_roots`/D67 intacto).
 
 ## Problem / Motivation
 
@@ -25,7 +25,7 @@ Sin una frontera tipada, el agente leería archivos crudos del vault (tokens por
 * Presupuesto de tokens por respuesta: diseño determinista ≤~1600 tokens de payload (criterio 4, con margen).
 * `index_refresh` delta-only sobre el conjunto de raíces declarado en **`INDEXER_DIR`**, con reporte `{scanned, indexed, skipped, elapsed_ms, locked, roots}` y validación atómica `fail-fast` (criterio 2; ADR-010).
 * `add_source` = conversión markitdown + escritura en `00-resources/<subdir>/` + refresh (criterio 7).
-* `rag_status` = diagnóstico del provider/embedder e índice (estado `ok`/`degraded`, motivos `E_*` con `fix_hint` accionable, raíces disponibles e indexadas), coste <200 tokens por forma (D7.3/ADR-007, D67).
+* `rag_status` = diagnóstico del provider/embedder e índice (estado `ok`/`degraded`, motivos `E_*` con `fix_hint` accionable, raíces disponibles e indexadas), coste <200 tokens por forma (D7.3/ADR-007, D67; techo vigente `<220`, [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md)).
 * Las 3 tools del conversor devuelven **solo** el resumen de 5 claves; el cuerpo nunca cruza el wire (H1/H2, D36).
 
 ### Non-Goals
@@ -101,44 +101,48 @@ Contrato: `add_source(uri: str, subdir: str | None = None)` — convierte URL/ar
 
 ### Tool `rag_status` (D7.3/ADR-007)
 
-Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo del provider de embeddings, el índice y la config; es barato por diseño (<200 tokens, ver §Presupuesto de tokens) para que el agente lo llame ante cualquier `E_*` sin penalizar la conversación.
+Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo del provider de embeddings, el índice y la config; es barato por diseño (<200 tokens, techo vigente `<220` por [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md); ver §Presupuesto de tokens) para que el agente lo llame ante cualquier `E_*` sin penalizar la conversación.
 
 ```jsonc
 // request (arguments del tool call)
 { }
 
-// response — instalación sana (salida 1 del menú del wizard)
+// response — instalación sana con modelo elegido (ejemplo; sin default ni preselección)
 { "embedder": { "mode": "local",
                 "model": "paraphrase-multilingual-MiniLM-L12-v2",
-                "dims": 384, "provider": null },
+                "dims": 384, "provider": null, "trust_remote_code": false },
   "index":    { "rows": 1240, "model_matches_config": true,
                 "last_refresh": "2026-10-21T14:32:10Z", "db_size_bytes": 18400000,
                 "last_refresh_roots": ["00-resources"],
-                "available_roots": ["00-resources", "documentos", "materiales"] },
-  "config":   { "path": ".tepochcalli/config/tepochcalli.toml", "valid": true,
-                "problems": [], "unknown_env": [] },
+                "available_roots": ["00-resources", "documentos", "materiales"],
+                "configured_roots": ["00-resources"] },
+  "config":   { "path": ".tepochcalli/tepochcalli.toml", "model_dir": ".tepochcalli/models",
+                "valid": true, "problems": [], "unknown_env": [] },
   "health":   { "state": "ok", "reason": null, "fix_hint": null } }
 
 // response — instalación con "Configurar después" (salida 5 del menú embedder)
-{ "embedder": { "mode": "none", "model": null, "dims": null, "provider": null },
+{ "embedder": { "mode": "none", "model": null, "dims": null, "provider": null, "trust_remote_code": false },
   "index":    { "rows": 0, "model_matches_config": true,
                 "last_refresh": null, "db_size_bytes": 0,
-                "last_refresh_roots": [], "available_roots": ["00-resources"] },
-  "config":   { "path": ".tepochcalli/config/tepochcalli.toml", "valid": true,
-                "problems": [], "unknown_env": [] },
+                "last_refresh_roots": [], "available_roots": ["00-resources"],
+                "configured_roots": ["00-resources"] },
+  "config":   { "path": ".tepochcalli/tepochcalli.toml", "model_dir": ".tepochcalli/models",
+                "valid": true, "problems": [], "unknown_env": [] },
   "health":   { "state": "degraded", "reason": "E_NO_EMBEDDER",
                 "fix_hint": "Ejecuta `tepochcalli config embedder` y luego `index_refresh()`" } }
 ```
 
 * `index.last_refresh_roots`: raíces de la última indexación **de la sesión** (D42/ADR-010 §4.1); `[]` si aún no hubo refresh. Hace observable qué dejó indexado la pasada anterior.
-* `index.available_roots`: directorios de **primer nivel** del vault que son indexables; los de punto (`.tepochcalli/`, `.obsidian/`, `.trash/`) quedan fuera (D67). El agente **pregunta** qué hay en vez de adivinar qué carpeta indexar.
+* `index.available_roots`: directorios de **primer nivel** del vault que son indexables; los de punto (`.tepochcalli/`, `.obsidian/`, `.trash/`) quedan fuera (D67). El agente **pregunta** qué hay en vez de adivinar qué carpeta indexar. Es el inventario del vault, **no** el conjunto configurado.
+* `index.configured_roots` (aditivo, beta.15): raíces declaradas en `INDEXER_DIR` tal cual las parsee la config — el conjunto que `index_refresh` indexa de verdad. Vive al final del bloque `index`; el techo <220 tokens (ADR-025) sigue aplicando y lo pinan los tests de presupuesto con las listas canónicas (una lista patológica de raíces podría tensarlo; no se rediseña el presupuesto aquí).
 * Salida 5 ("Configurar después"): el vault se instala COMPLETO (todas las demás fases del wizard corren), la indexación inicial se omite, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config.
 
-* `embedder.mode`: `local` (peso en `.tepochcalli/models/`), `api` (LiteLLM: `provider` nombra el proveedor, `model` su id) o `none` (sin provider — salida 5).
-* `index.model_matches_config`: `false` cuando el campo `model` de los metadatos del índice ≠ `[embedding].model` de config (gate anti-cruce de dims; el índice registra `model + dims` en la instalación, D7.1).
+* `embedder.mode`: `local` (peso en `MODEL_DIR` — default `.tepochcalli/models/`), `api` (LiteLLM: `provider` nombra el proveedor, `model` su id) o `none` (sin provider — salida 5).
+* `embedder.trust_remote_code`: campo **aditivo**, booleano y siempre presente (`false` por omisión), leído desde `.tepochcalli/tepochcalli.toml` ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.4): `true` solo si el usuario concedió código de tercero tras el aviso con la lista de `.py`, el repo y el SHA. Se añade **al final** del bloque `embedder` —`mode`/`model`/`dims`/`provider` conservan su orden—, sin deducirlo del nombre del modelo, sin tocar la taxonomía `E_*` y sin romper el techo de <200 tokens (vigente `<220`, [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md)). Con `dims: null` (sin default) sigue siendo `false`.
+* `index.model_matches_config`: `false` cuando el campo `model` de los metadatos del índice ≠ `[embedding].model` de config **o** cuando `revision` ≠ `[embedding].revision` (gate anti-cruce de dims; el sidecar `db/index-meta.json` registra `model + dims + revision` en la instalación — D7.1; el matching por nombre+SHA cierra el cruce de dos modelos con las mismas dims, §Enmienda 2026-12-07).
 * `health.reason` usa exclusivamente los códigos de §Códigos de error estructurados; `fix_hint` es la solución exacta para el usuario (la regla del vault en specs/spec-agent-workflow.md obliga al agente a reportarla, no el error crudo).
-* `config.valid` = el toml parsea **y** `config.problems` está vacío. Mide coherencia de la configuración, no existencia del fichero: ausente ⇒ `true` (los defaults son canónicos).
-* `config.problems`: mensajes cortos (≤80 chars, tope 3 + `"… y N más"`) de lo que el usuario escribió mal en el `environment` — `TEPOCHCALLI_ROOT` inexistente o que no es directorio, **cada** raíz de `INDEXER_DIR` que falle (con la sugerencia cuando la hay) y `TEPOCHCALLI_TOP_K` no entero o fuera de `[1,20]`. Es diagnóstico completo: `index_refresh` sigue siendo fail-fast y nombra solo la primera raíz mala (D65).
+* `config.valid` = el toml parsea **y** no hay problemas **bloqueantes** (`valid` no es «`problems` vacío»): un aviso de `MODEL_DIR` aceptado —dentro del vault pero fuera de `.tepochcalli/`— se publica en `problems` con `valid: true` (ver §Criterios 2026-12-07 y `tools/rag_status.py`). Mide coherencia de la configuración, no existencia del fichero: ausente ⇒ `true` (los defaults son canónicos).
+* `config.problems`: mensajes cortos (≤80 chars, tope 3 + `"… y N más"`) de lo que el usuario escribió mal en el `environment` — `TEPOCHCALLI_ROOT` inexistente o que no es directorio, **cada** raíz de `INDEXER_DIR` que falle (con la sugerencia cuando la hay), `TEPOCHCALLI_TOP_K` no entero o fuera de `[1,20]`, y `MODEL_DIR` que resolviendo **dentro** del vault queda **fuera de `.tepochcalli/`** (aviso: el valor se acepta, §Enmienda 2026-12-07). Es diagnóstico completo: `index_refresh` sigue siendo fail-fast y nombra solo la primera raíz mala (D65).
 * `config.unknown_env`: nombres que **parecen** nuestras variables y no lo son (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…), tope 3. Es el único error de configuración que ningún validador de valor puede cazar: una clave mal escrita se ignoraría en silencio.
 * Ni `problems` ni `unknown_env` degradan `health`: un `INDEXER_DIR` malo no rompe `search` (el índice ya construido sigue sirviendo) y un estado `degraded` exigiría un `E_*` nuevo, que D39 prohíbe.
 
@@ -213,9 +217,9 @@ Además de los códigos heredados de la tabla anterior, los tools emitidos desde
 | --- | --- | --- |
 | `E_NO_EMBEDDER` | sin modelo local ni API configurada (modo `none`) | `search`, `index_refresh`, `add_source` (diagnóstico en `rag_status`) |
 | `E_API_AUTH` | clave de API inválida/expirada — detectada al primer embed; se nombra el proveedor, la clave NUNCA se loggea | `search`, `index_refresh`, `add_source` |
-| `E_MODEL_MISMATCH` | `config.model` ≠ modelo registrado en los metadatos del índice; `search` se niega a cruzar dims | `search`, `index_refresh` |
-| `E_MODEL_INVALID` | modelo custom de HuggingFace que fallaría el test-embed o no es embedding model (p.ej. `models/` corrompido post-instalación) | `search`, `index_refresh`, `add_source` |
-| `E_OFFLINE_NO_CACHE` | modo `--offline` sin `models/` cacheado ni config API presente | `search`, `index_refresh`, `add_source` |
+| `E_MODEL_MISMATCH` | `config.model` ≠ modelo registrado en los metadatos del índice **o** `config.revision` ≠ `revision` del sidecar (matching nombre+SHA, §Enmienda 2026-12-07); `search` se niega a cruzar dims | `search`, `index_refresh` |
+| `E_MODEL_INVALID` | modelo custom de HuggingFace que fallaría el test-embed o no es embedding model (p.ej. snapshot de `MODEL_DIR` corrompido post-instalación) | `search`, `index_refresh`, `add_source` |
+| `E_OFFLINE_NO_CACHE` | modo `--offline` sin snapshot cacheado en `MODEL_DIR` ni config API presente | `search`, `index_refresh`, `add_source` |
 
 * Nota de compatibilidad: `E_MODEL_MISMATCH` es el término D7.3 de la condición que el código heredado `INDEX_STALE_MODEL` ya describía; mientras los contract tests de v1 lo fijan, ambos viajan en el payload (`code` = `E_MODEL_MISMATCH`, `details.legacy_code` = `INDEX_STALE_MODEL`). Los demás `E_*` son nuevos y no tienen alias.
 * Regla del vault (`AGENTS.md` del workspace, specs/spec-agent-workflow.md): ante cualquier `E_*`, el agente llama `rag_status()` y reporta al usuario la solución exacta del `fix_hint`, no el error crudo.
@@ -226,7 +230,7 @@ Punto de medición: desde que el server recibe `tools/call(search)` (marca en ha
 
 | Etapa | Presupuesto p95 |
 | --- | --- |
-| Embed de query (MiniLM CPU, 1 frase) | ≤120ms |
+| Embed de query (modelo local, 1 frase) | ≤120ms |
 | Búsqueda ANN+FTS (≤100k chunks) | ≤200ms |
 | Ensamblado/truncado/JSON | ≤30ms |
 | Margen IPC/stdio | ≤150ms |
@@ -240,12 +244,13 @@ Diseño determinista en el server (no depende del modelo):
 * Overhead de citación por resultado ≈25 tokens (path+heading+offsets compactos) → +125 tokens.
 * Techo duro: si la suma estimada (peso por carácter: CJK/emoji ⇒ 1 token/car, ES/EN ⇒ 4 chars/token — revisión Phase 2, 2026-10-27) excede 1600, se descartan resultados de menor `score` y se marca `truncated: true` — deja ≥400 tokens de margen para la pregunta del usuario y la respuesta generada dentro de los 2000 totales (criterio 4 REAL también en chino/japonés).
 * Fixtures de test assertan la cota con queries adversas (unicode, listas, PDFs con tablas).
-* `rag_status`: su shape fijo de cuatro bloques (`embedder/index/config/health`) lo mantiene **<200 tokens** por construcción — el coste de llamarlo ante cualquier `E_*` es despreciable (D7.3/ADR-007). Las dos listas nuevas (`last_refresh_roots`, `available_roots`) son nombres de directorios de primer nivel: no rompen el presupuesto.
+* `rag_status`: su shape fijo de cuatro bloques (`embedder/index/config/health`) lo mantiene **<200 tokens** por construcción (techo vigente `<220`, [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md)) — el coste de llamarlo ante cualquier `E_*` es despreciable (D7.3/ADR-007). Las dos listas D67 (`last_refresh_roots`, `available_roots`) son nombres de directorios de primer nivel; `configured_roots` viene de `INDEXER_DIR` (D67 intacto): ninguna rompe el presupuesto `<220`.
+  > Enmienda 2026-12-08 (Accepted, [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md)): el techo pasa a **<220 tokens** (`RAG_STATUS_TOKEN_CEILING` en `budget.py`) porque `config.model_dir` (forma relativa corta, §Enmienda 2026-12-08 al final) añade ~9 tokens y el estado diagnóstico mide 205. Ver `## Enmienda 2026-12-08` al final de esta spec.
 * Conversor: ~200 tokens típicos (resumen de 5 claves, `preview` ≤500) y techo 1600 con el **mismo estimador** de `budget.py`. El coste es constante respecto al tamaño del documento porque el cuerpo no cruza el wire (D36).
 
 ### Carga de configuración
 
-* El server lee `.tepochcalli/config/tepochcalli.toml` en **cada llamada** (sin caché; así un swap de modelo se recoge sin reiniciar el server): `[embedding] provider/model/revision/device`, `[chunking] sizes`. Claves de API externas solo vía `{env:VAR}` o ese archivo (gitignored). La sección `[search]` está **jubilada**: si un toml viejo la trae, el loader avisa de sección desconocida y **no lanza** — el valor se ignora.
+* El server lee `.tepochcalli/tepochcalli.toml` en **cada llamada** (sin caché; así un swap de modelo se recoge sin reiniciar el server): `[embedding] provider/model/revision/device`, `[chunking] sizes`. Claves de API externas solo vía `{env:VAR}` o ese archivo (gitignored). La sección `[search]` está **jubilada**: si un toml viejo la trae, el loader avisa de sección desconocida y **no lanza** — el valor se ignora.
 * Rutas derivadas de una única `TEPOCHCALLI_ROOT` (cwd del vault inyectado por `opencode.json` → `cwd`): `db/`, `flow/`, `models/`.
 * Variables de entorno del harness (`opencode.json` → `mcp.servers.tepochcalli-rag.environment`):
 
@@ -254,8 +259,9 @@ Diseño determinista en el server (no depende del modelo):
   | `TEPOCHCALLI_ROOT` | sí | — | raíz del vault; toda ruta del contrato se valida contra ella (B′) |
   | `INDEXER_DIR` | no | `00-resources` | split por **comas** + `strip`, vacíos descartados (nunca `os.pathsep`: `:` colisiona con `C:\`); cada raíz relativa al vault —una absoluta solo si resuelve **dentro**—, existente, sin `..`; si no, `VALIDATION_ERROR` en el borde. Ausente o vacía ⇒ `00-resources`. Es el **único** conjunto de raíces del índice: `index_refresh()` no lo recibe y el MCP no lo modifica; el proceso lo recibe al arrancar, así que editarlo exige reiniciar el MCP |
   | `TEPOCHCALLI_TOP_K` | no | `5` | entero en [1,20]; no entero o fuera de rango ⇒ `5` + `problems`. Se lee **al arrancar** el proceso: es el `default` del schema de `search` (rango efectivo 1–8) y cambiarla exige reiniciar el MCP |
+  | `MODEL_DIR` | no | `.tepochcalli/models` | carpeta de snapshots `<slug>@<sha>/ (§Enmienda 2026-12-07, ADR-023/D-015)`: ruta relativa al vault, o absoluta solo si resuelve **dentro** — B′: `..` o escape ⇒ `VALIDATION_ERROR`; dentro del vault pero fuera de `.tepochcalli/` ⇒ aceptada con aviso en `config.problems`. Leída **al arrancar** el proceso (patrón de `INDEXER_DIR`, `config.py:244-254`): cambiarla exige reiniciar el MCP. La descarga es del wizard (subprocess `hf download`), nunca del server |
 
-* Una variable **mal escrita** no se ignora en silencio: su nombre aparece en `rag_status().config.unknown_env` (el filtro es estrecho — `TEPOCH*` o cualquier nombre con `INDEXER`—, así que no escupe el entorno del harness). Un **valor** inválido aparece en `config.problems` y deja `config.valid: false`. Ambas señales llegan en la primera llamada, sin indexar nada.
+* Una variable **mal escrita** no se ignora en silencio: su nombre aparece en `rag_status().config.unknown_env` (el filtro es estrecho — `TEPOCH*`, cualquier nombre con `INDEXER` o el literal `MODEL_DIR`—, así que no escupe el entorno del harness; `KNOWN_ENV` de `diagnostics.py` gana `MODEL_DIR`, sin lo cual la variable bien escrita aparecería como typo — §Enmienda 2026-12-07). Un **valor** inválido aparece en `config.problems` y deja `config.valid: false`. Ambas señales llegan en la primera llamada, sin indexar nada.
 
 ### Empaquetado en el venv
 
@@ -280,10 +286,10 @@ Diseño determinista en el server (no depende del modelo):
 * Contract tests de entorno: `INDEXER_DIR` multi-valor (coma, `strip`, vacíos), fallback `00-resources` con la env vacía, y `TEPOCHCALLI_TOP_K` inválido (no entero, ≤0 o >20) ⇒ `5` con el `default` del schema de `search` igual al valor de arranque.
 * Raíz inexistente en `INDEXER_DIR` ⇒ `VALIDATION_ERROR` con `details.suggestions` no vacías y **nunca** `INTERNAL`; atomicidad: el recuento de filas del índice no cambia (D65).
 * `add_source` con `00-resources` fuera de `INDEXER_DIR` ⇒ `VALIDATION_ERROR` con `details: {requested, allowed, hint}` y **ningún fichero escrito** (se comprueba el árbol antes/después).
-* Directorio vacío ⇒ tres ceros, **no** error. `rag_status` expone `available_roots`/`last_refresh_roots` y cabe en <200 tokens; `file:` inexistente ⇒ `VALIDATION_ERROR`.
+* Directorio vacío ⇒ tres ceros, **no** error. `rag_status` expone `available_roots`/`last_refresh_roots` y `configured_roots` y cabe en <200 tokens (vigente `<220`, [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md)); `file:` inexistente ⇒ `VALIDATION_ERROR`.
 * Contract tests de las 3 tools del conversor (mismo shape que spec-markitdown): 5 claves y orden, `preview` ≤500, cuerpo ausente de `content[0].text` con un documento ≥100 000 caracteres, idempotencia y frontera B′.
-* Contract tests D7.3: `rag_status` con shape exacto de los 4 bloques y <200 tokens; los cinco códigos `E_*` (`E_NO_EMBEDDER`, `E_API_AUTH`, `E_MODEL_MISMATCH`, `E_MODEL_INVALID`, `E_OFFLINE_NO_CACHE`) con payload `{error:{code,message,fix_hint}}`; instalación degraded (salida 5) → `search` = `E_NO_EMBEDDER` + `rag_status` = `degraded` con `fix_hint`.
-* Fixtures de presupuesto: asserts de tokens por la fórmula de §Presupuesto de tokens (Σ sobre resultados ≤1600, con cota de la envoltura aparte) y de `rag_status` <200, en `just quality` (tests unitarios). La latencia se **mide** en `tests/benchmarks/bench_search.py`: p95 <500 ms **en local**, publicando n y método de percentil (metodología TRD) — **sin aserciones de latencia en CI**, que son la regla anti-flake de la casa: un rojo que depende de la máquina no es un rojo.
+* Contract tests D7.3: `rag_status` con shape exacto de los 4 bloques y <200 tokens (vigente `<220`, [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md)); los cinco códigos `E_*` (`E_NO_EMBEDDER`, `E_API_AUTH`, `E_MODEL_MISMATCH`, `E_MODEL_INVALID`, `E_OFFLINE_NO_CACHE`) con payload `{error:{code,message,fix_hint}}`; instalación degraded (salida 5) → `search` = `E_NO_EMBEDDER` + `rag_status` = `degraded` con `fix_hint`.
+* Fixtures de presupuesto: asserts de tokens por la fórmula de §Presupuesto de tokens (Σ sobre resultados ≤1600, con cota de la envoltura aparte) y de `rag_status` <200 (vigente `<220`, [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md)), en `just quality` (tests unitarios). La latencia se **mide** en `tests/benchmarks/bench_search.py`: p95 <500 ms **en local**, publicando n y método de percentil (metodología TRD) — **sin aserciones de latencia en CI**, que son la regla anti-flake de la casa: un rojo que depende de la máquina no es un rojo.
 * Golden answers: queries ES/EN sobre la muestra de `00-resources/` (md+PDF) verificando que cada resultado cite `source_path` real y offsets reproducibles.
 
 ## Security Considerations
@@ -293,7 +299,7 @@ Diseño determinista en el server (no depende del modelo):
 * **B′ (D31/ADR-009):** el conversor valida también el **destino**: `output_path` dentro del vault, sin `..` ni symlink que escape, evitando *arbitrary file write*. `paths.ensure_within` es la defensa en profundidad antes de `os.replace`.
 * La validación de existencia y tipo (raíces, `path`, padre de `output_path`) es **pura** (`paths.py`) y corre **antes** de tocar el disco; si el motor recibiera una ruta mal escrita, el `internal_guard` la convertiría en `INTERNAL`. Por eso el borde decide `VALIDATION_ERROR` (D64).
 * Errores `INTERNAL` nunca exponen stack traces al harness.
-* Las claves API nunca aparecen en logs ni en payloads de error: `E_API_AUTH` nombra solo el proveedor (D7.3/ADR-007); la clave vive únicamente en `.tepochcalli/config/tepochcalli.toml` (gitignored) o `{env:VAR}`.
+* Las claves API nunca aparecen en logs ni en payloads de error: `E_API_AUTH` nombra solo el proveedor (D7.3/ADR-007); la clave vive únicamente en `.tepochcalli/tepochcalli.toml` (gitignored por fichero) o `{env:VAR}`.
 
 ## Rollback / Monitoring
 
@@ -309,3 +315,137 @@ Diseño determinista en el server (no depende del modelo):
 * MCP Python SDK — <https://github.com/modelcontextprotocol/python-sdk>
 * OpenCode V2 MCP servers — <https://opencode.ai/v2/docs/mcp-servers/>
 * ADR-005; ADR-007 (`rag_status` + dialecto `E_*`, D7.3); ADR-009 (conversor resumen-only); ADR-010 (índice multi-raíz y cita vault-relativa); ADR-011 (dieta de dependencias); specs/spec-rag-engine.md; specs/spec-markitdown.md; specs/spec-embeddings.md
+
+## Enmienda 2026-12-01 — ruta de config en el wire y fin del default (ADR-021/ADR-020)
+
+**Status: Accepted 2026-12-01** — enmienda aceptada; el FTR lo concedió el dueño el 2026-12-01.
+Decisiones de fondo: [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) (ruta) y
+[ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) (sin modelo default). **Los siete
+contratos de tool, el dialecto `E_*`, el token budget y la frontera B′ quedan intactos**: lo único que
+cambia en el wire es **un valor de campo**, más una etiqueta de comentario.
+
+### Qué cambia respecto del texto vigente
+
+| Ancla reemplazada (esta spec) | Antes | Ahora |
+| --- | --- | --- |
+| §`rag_status` — dos ejemplos (`:118` y `:127`) | `"config": { "path": ".tepochcalli/config/tepochcalli.toml", … }` | `"config": { "path": ".tepochcalli/tepochcalli.toml", … }` — mismo tipo, mismo campo, valor nuevo (sale de `CONFIG_RELPATH.as_posix()`, así que es **por construcción** vault-relativo con `/`) |
+| §`rag_status` — comentario del primer ejemplo (`:111`) | «instalación sana (salida 1 del menú del wizard)» | «instalación sana con modelo elegido» — **no hay salida preseleccionada** (ADR-020); MiniLM es una fila del catálogo, no la instalación por omisión |
+| §Carga de configuración (`:248`) | «el server lee `.tepochcalli/config/tepochcalli.toml` en **cada llamada**»: `[embedding] provider/model/revision/device`, `[chunking] sizes` | misma regla de lectura (sin caché, por llamada) sobre la ruta nueva; la lista de claves reconocidas **gana `trust_remote_code`** ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.4) y el archivo puede llevar `api_key` **en claro** con permisos `600` |
+| §`rag_status` — bloque `embedder` (formas de `:112-116` y `:121-130`) | `mode`, `model`, `dims`, `provider` | campo **aditivo** `trust_remote_code` añadido al final (booleano, `false` por omisión; los cuatro clave originales conservan su orden): la re-entrada y el diagnóstico deben poder decir si el índice se sirve con código de tercero; sin el campo, la concesión sería invisible para el agente |
+| §Security Considerations (`:296`) | «la clave vive únicamente en `.tepochcalli/config/tepochcalli.toml` (gitignored) o `{env:VAR}`» | ruta nueva + gitignore **por fichero**; el server **nunca** loggea ni devuelve el contenido del toml (regla ya vigente: `E_API_AUTH` nombra solo el proveedor) |
+
+### Criterios de aceptación medibles
+
+* Contract test de `rag_status`: `config.path == ".tepochcalli/tepochcalli.toml"` en los dos brazos
+  (`ok` y `degraded`) y `config.valid` sigue siendo `parseo OK y problems vacío`. *(Errata 2026-12-09: la regla vigente es «parseo OK y sin problemas **bloqueantes**» — un aviso de `MODEL_DIR` aceptado no invalida; ver §`config.valid` y [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md).)*
+* Bloque `embedder` con el campo **aditivo** `trust_remote_code` reportado desde el toml: `true` solo si
+  el usuario lo concedió tras la advertencia ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md)
+  §4.4); ausente/`null` en los demás casos. Ninguna tool lo deduce del nombre del modelo.
+* Ninguna respuesta de ninguna tool contiene la cadena `config/tepochcalli.toml` ni el valor de
+  `api_key`; `budget.py` sin cambios (techo 1600 solo en el conversor).
+* Borrar el toml (o no haberlo nunca) produce exactamente la forma degradada ya especificada
+  (`health.state = degraded`, `reason = E_NO_EMBEDDER`, `fix_hint` de re-entrada): **ausencia de default
+  no es un error nuevo ni un código nuevo**.
+* Un `[embedding]` con `model` de 4096 dims sobre un índice de 384 → `E_MODEL_MISMATCH` igual que hoy
+  (ADR-020 no añade contrato, solo quita preselección).
+
+### Tabla de impacto (inventario anterior → destino)
+
+| ruta:línea | qué hace hoy | destino con esta enmienda |
+| --- | --- | --- |
+| `specs/spec-mcp-server.md:111,118,127,248,296` | literal de ruta y etiqueta «salida 1» | ruta nueva; comentario sin default |
+| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/server.py:72,310` | importa `CONFIG_RELPATH` y lo usa en `config_valid()` | sin cambio de código (usa la constante del flow) |
+| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/tools/rag_status.py:65,159-162` | expone `config.path` desde `CONFIG_RELPATH` | valor nuevo en el wire; `tests/integration/test_mcp_rag_status.py` y `tests/unit/test_mcp_rag_status_handler.py` actualizados |
+| `tests/e2e/verify_payload_install.py` | verifica la presencia de la config instalada | ruta nueva |
+
+## Enmienda 2026-12-02 (Accepted)
+
+**Status: Accepted 2026-12-02** — decisión del dueño en C4.5 (`CHANGELOG.md`). Confirma, sin
+cambiar el tipo ni añadir campo nuevo, el campo **aditivo `trust_remote_code`** en el bloque
+`embedder` de `rag_status` ya especificado en §Enmienda 2026-12-01: **booleano, `null` si no aplica**,
+reportado desde `.tepochcalli/tepochcalli.toml`, nunca deducido del nombre del modelo.
+
+* La constancia se registra **por `id`+SHA** (no booleano único) para que un swap con
+  `--keep-previous` no herede la concesión entre modelos; denegación por omisión e
+  `--non-interactive` intactos.
+* **La implementación del campo en el wire y su contract test corresponden a S6**; este lote es solo
+  documental. Los siete contratos de tool, el dialecto `E_*`, el presupuesto de tokens y la frontera
+  B′ siguen intactos.
+* **Precisión de S6 (C6):** en el wire el campo es **booleano y siempre presente** (`false` por
+  omisión), no `null`; los dos ejemplos de §`rag_status` y la lista de campos lo reflejan con el
+  orden `mode/model/dims/provider/trust_remote_code`. Lo anterior («`null` si no aplica») era la
+  previsión previa a la implementación; `dims` sigue `null` cuando no hay modelo default.
+
+## Enmienda 2026-12-07 — `MODEL_DIR` en el contrato y matching nombre+SHA (Accepted 2026-12-07)
+
+**Status: Accepted 2026-12-07** (FTR del dueño concedido el 2026-12-07) — decisiones D-014…D-020 del dueño 2026-12-07
+(docs/backlog/wizard-etapas-instalacion.md §6/§7), formalizadas en
+[ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md). **Los siete contratos de tool, el
+dialecto `E_*`, el presupuesto de tokens y la frontera B′ quedan intactos**: cambian la tabla de
+`environment` (una variable más) y la lectura del gate de mismatch.
+
+### Qué cambia el 2026-12-07 respecto del texto vigente
+
+| Ancla | Antes | Ahora |
+| --- | --- | --- |
+| §Carga de configuración — tabla env | 3 variables; `models/` derivado de `TEPOCHCALLI_ROOT` | 4ª fila `MODEL_DIR`: no obligatoria, default `.tepochcalli/models`, relativa al vault o absoluta dentro (B′), leída **al arrancar** — cambiarla exige reinicio, misma regla que `INDEXER_DIR` |
+| §`rag_status` y §`E_MODEL_MISMATCH` | matching solo por nombre (hoy `search.py:121-122` compara el `model` de las filas) | **nombre + SHA**: el sidecar `db/index-meta.json` gana `revision` y el matching lo usa — el gap de dos modelos con las mismas dims y distinto commit se cierra (ya no pasa desapercibido con la acumulación de snapshots) |
+| §`rag_status` — `unknown_env` y `KNOWN_ENV` | filtro `TEPOCH*`/`INDEXER`; `KNOWN_ENV` (`diagnostics.py:37-45`) sin `MODEL_DIR` | `KNOWN_ENV` y el filtro ganan `MODEL_DIR`: sin ello, la variable bien escrita aparecería como typo |
+| §`E_MODEL_INVALID` / §`E_OFFLINE_NO_CACHE` | literal «`models/`» | «`MODEL_DIR`» (la ruta es configurable; el default no cambia) |
+
+* **NO se añade campo `embedder.model_dir`:** `rag_status().embedder` conserva sus cinco claves.
+  La ubicación de modelos es contrato del `environment`, no del wire; un campo extra costaría al
+  presupuesto <200 tokens sin beneficio — el default está documentado y el agente no lo necesita.
+* La descarga por CLI (`uvx … hf download` como subprocess del wizard, etapa I2 — D-016/ADR-023)
+  **no cruza esta capa**: el MCP nunca descarga, solo consume snapshots presentes en `MODEL_DIR`
+  (spec-embeddings §Cache de modelos).
+
+### Criterios de aceptación (2026-12-07)
+
+* Contract tests: typo `MODEL_DIRR` cae en `unknown_env`; `MODEL_DIR` absoluta fuera del vault o con
+  `..` ⇒ `VALIDATION_ERROR`; dentro del vault pero fuera de `.tepochcalli/` ⇒ aceptada, `config.valid`
+  `true` con aviso corto en `problems`.
+* Dos modelos con las mismas dims y distinto SHA ⇒ `E_MODEL_MISMATCH` (hoy pasa por nombre);
+  `rag_status()` sin clave `model_dir` en `embedder` y <200 tokens.
+
+## Enmienda 2026-12-08 — techo `rag_status` 220 y `config.model_dir` (Accepted 2026-12-08)
+
+Decisión: [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md) (Accepted 2026-12-08).
+Reemplaza, sin re-escribir el texto Accepted anterior:
+
+* La Enmienda 2026-12-07 decía «NO se añade campo `embedder.model_dir`» y pineaba <200
+  tokens. S1 publica el destino canónico como **`config.model_dir`** (no en `embedder`):
+  forma relativa corta (`.tepochcalli/models` por omisión; absoluta solo fuera del
+  runtime), resuelta desde la env `MODEL_DIR` o su default y validada en la frontera B′.
+* El techo de `rag_status` pasa de **<200 a <220 tokens** (`RAG_STATUS_TOKEN_CEILING` en
+  `tepochcalli_mcp/budget.py`): el campo añade ~9 tokens y el estado diagnóstico
+  (3 `problems` + 3 `unknown_env`) mide **205** — el `<200` estricto ya no cabe ni con
+  `null` (medido por estado: sano 157 · `none` 167 · mismatch 157 · 3 raíces 174 ·
+  diagnóstico 205). D7.3 intacta (barata por diseño, margen 15); `search` 1600,
+  criterio 4 ≤2000 y conversor intactos.
+* Gates actualizados: `test_payload_stays_under_220_tokens_in_every_state` (unit),
+  `_assert_tokens_under_ceiling` (integration) y los 2 asserts del wire
+  (`test_mcp_contract`).
+
+## Enmienda 2026-12-10 — `protocol: "legacy"` en la entrada gestionada (beta.13)
+
+Corrección de config, sin re-escribir el texto Accepted anterior:
+
+* La entrada gestionada `mcp.servers.tepochcalli-rag` (plantilla del payload +
+  `expected_rag_entry` del wizard) fija **`"protocol": "legacy"`** tras `cwd`.
+  OpenCode sin el campo usa `auto` por defecto: sondea `server/discover`
+  (revisión 2026-07-28) antes del handshake; el server dual-era bloquea la
+  conexión en la era moderna al recibir el probe y rechaza el `initialize`
+  posterior (`-32022`: «connection is serving the 2026-07-28 protocol; the
+  initialize handshake is not accepted»). `legacy` salta el probe: el primer
+  frame es `initialize` y se negocia una versión pre-2026 (≤2025-11-25).
+* El pin es **del cliente** (campo de config de OpenCode), no del server:
+  `tepochcalli_mcp` y el pin `mcp==2.3.0` quedan intactos y el server sigue
+  anunciando ambas eras (handshake + 2026-07-28). Las 7 tools, sus shapes,
+  el dialecto `E_*` y la frontera B′ no cambian.
+* Propagación: el merge existente (`merge_mcp_config`) escribe la clave en
+  Install (I1) y en Update (U2, tras el backup U1), así que un vault creado
+  con beta.12 se repara con Update, sin reinstalar.
+* Sin ADR nuevo: no toca D1-D8, ni dependencias, ni shapes del contrato —
+  solo alinea la config emitida con la negociación ya soportada por ambas
+  partes (docs OpenCode §MCP servers / `protocol`).

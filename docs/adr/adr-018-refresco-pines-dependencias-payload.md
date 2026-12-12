@@ -5,7 +5,7 @@
 * **Decision Makers:** Fisherk2 (dueño del repo; orden de preparación de `0.1.0-beta.2`); docs-writer (redacción)
 * **Consulted:** [ADR-011](adr-011-politica-dependencias-dos-librerias.md) §4.6 (D56), `GHSA-92x9-889m-jgmw`, OSV.dev (verificación 2026-11-24), `.tepochcalli/pyproject.toml` `[tool.uv] constraint-dependencies`
 * **Informed:** mantenedores de `.tepochcalli/pyproject.toml` y `uv.lock`, autores de las suites de conversor/engine, usuarios del payload
-* **Traceability:** [docs/BACKLOG.md](../BACKLOG.md) §8 (fila 2026-11-24); [CHANGELOG.md](../../CHANGELOG.md) `[0.1.0-beta.2]`; `.tepochcalli/pyproject.toml` (`[tool.uv]`)
+* **Traceability:** [CHANGELOG.md](../../CHANGELOG.md) (fila 2026-11-24); [CHANGELOG.md](../../CHANGELOG.md) `[0.1.0-beta.2]`; `.tepochcalli/pyproject.toml` (`[tool.uv]`)
 
 > **Nota de alcance:** este ADR **REFINA** la política de pins de [ADR-011](adr-011-politica-dependencias-dos-librerias.md)
 > —su §4.6/D56 y el mecanismo de `constraint-dependencies`—, **no la reemplaza**. La dieta de dos

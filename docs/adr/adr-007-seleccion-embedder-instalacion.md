@@ -122,4 +122,8 @@ alineado con specs/spec-embeddings.md §Procedimiento de swap de modelo).
 * **Next review date:** 2027-04-21 (junto con ADR-006).
 * **Revisit triggers:** los de ADR-006 §8 aplican al contenido de `presets.toml` (MTEB muestra brecha para ES → promover `BAAI/bge-m3` con detección de GPU; LiteLLM abarata embeddings → recomendar API visible). Si `presets.toml` necesitara campos fuera de su schema, D7.2 se re-abre con ADR nuevo.
 
+## Enmienda 2026-12-02 (Accepted, C5.5) — D7.1 sin preselección
+
+La salida 1 preseleccionada y el «modelo default MiniLM sigue Accepted» de §7 son **registro histórico**: desde ADR-020 (Accepted 2026-12-01) y la orden del dueño de 2026-12-02 **ninguna salida del menú preselecciona modelo**; el usuario teclea un ID de HF o elige API, y un TOML incompleto no inventa modelo (⇒ `degraded`/`E_NO_EMBEDDER`).
+
 ---

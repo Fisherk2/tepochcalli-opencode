@@ -1,6 +1,6 @@
 # Spec: Estructura del vault y aislamiento del runtime
 
-* **Status:** Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) — `00-resources/` pasa de «única raíz indexable» a **valor por omisión del índice** · **Enmendada 2026-11-13** — el canónico de la carpeta de entrada pasa a `00-resources/` (minúsculas) en las tres capas (ver §Enmienda 2026-11-13).
+* **Status:** Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) — `00-resources/` pasa de «única raíz indexable» a **valor por omisión del índice** · **Enmendada 2026-11-13** — el canónico de la carpeta de entrada pasa a `00-resources/` (minúsculas) en las tres capas (ver §Enmienda 2026-11-13) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `tepochcalli.toml` en la raíz del runtime** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — config vieja sin aviso** (§Enmienda 2026-12-02) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, staging y backup de Update** (§Enmienda 2026-12-07).
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -61,6 +61,8 @@ Tres zonas de propiedad + una zona administrativa (D9.1, decisión confirmada de
 ├── .obsidian/                      # configuración Obsidian — intocable; NUNCA indexada (poda `**/.*`)
 ├── .opencode/                      # harness: agents/, commands/, skills/ (existente); nunca indexado
 ├── .tepochcalli/                   # runtime RAG (D2); nunca indexado — ver siguiente sección
+├── .tepochcalli-staging/           # árbol transitorio del staging atómico (ADR-022) — solo vive durante una escritura
+├── .tepochcalli-backup-<UTC>/      # Update (U1): copia de tepochcalli.toml + opencode.json (ADR-024, Accepted 2026-12-07)
 ├── AGENTS.md                       # system prompt del vault (regla MCP-first)
 └── opencode.json                   # configuración OpenCode V2 (mcp.servers)
 ```
@@ -83,11 +85,11 @@ Nota de convención: el nombre canónico de la carpeta de entrada —y raíz por
 ├── flow/                      # definición del pipeline CocoIndex + config del engine — código fuente (el estado derivado vive en db/cocoindex/, D14)
 ├── mcp/                       # fuente del servidor tepochcalli-rag (paquete tepochcalli_mcp)
 ├── db/                        # LanceDB embebido (tepochcalli.lance, tabla chunks) — ADR-002
-├── models/                    # cache de modelos de embeddings (SENTENCE_TRANSFORMERS_HOME/HF_HOME)
+├── models/                    # default de MODEL_DIR (Enmienda 2026-12-07): cache de modelos — acumulación <slug>@<sha>/ sin auto-GC, cada snapshot con su bookkeeping .cache/huggingface/
 ├── venv/                      # entorno Python aislado creado por uv — ADR-004
 ├── bin/                       # entrada `uv`: symlink Unix al ejecutable del state dir del SO — ADR-004/017
-├── config/                    # tepochcalli.toml (proveedor/modelo embeddings, chunk sizes,
-│                              #   claves de embedders externos) — NUNCA se commit-ear
+├── tepochcalli.toml           # proveedor/modelo embeddings, chunk sizes y claves de embedders
+│                              #   externos — NUNCA se commitea (gitignore por fichero, 600)
 └── pyproject.toml             # deps pineadas: cocoindex[lancedb,sentence-transformers],
                                #   markitdown[docx,pptx,xlsx,xls,pdf] (+ uv.lock) — ADR-011
 ```
@@ -102,12 +104,13 @@ pública y el venv no cambian: ADR-004 sigue vigente, solo se refina su ubicaci�
 | Ruta | ¿Commit? | Razón |
 | --- | --- | --- |
 | `.tepochcalli/venv/`, `bin/`, `db/`, `models/` | ❌ | Artefactos regenerables, pesados, platform-dependent |
-| `.tepochcalli/config/` | ❌ | Puede contener claves API — nunca al repo ni al vault privado compartido (docs/SECURITY.md) |
+| `.tepochcalli-staging*/`, `.tepochcalli-backup-*/` (raíz del vault) | ❌ | Árboles transitorios (ADR-022 / ADR-024): el backup copia el TOML con `api_key` — ignorable obligatorio |
+| `.tepochcalli/tepochcalli.toml` | ❌ | Puede contener claves API — nunca al repo ni al vault privado compartido (docs/SECURITY.md) |
 | `.tepochcalli/flow/`, `mcp/`, `pyproject.toml`, `uv.lock` | ✅ | Son **código fuente** versionado: el vault distribuido los instala; auditable |
 | `00-resources/` | ✅ (usuario decide) | Contenido del investigador; el .gitignore template no lo fuerza |
 | `.obsidian/` | ⚠️ | Costumbre del usuario; el wizard no opina |
 
-El template de `.gitignore` del vault distribuido marca: `.tepochcalli/venv/`, `.tepochcalli/bin/`, `.tepochcalli/db/`, `.tepochcalli/models/`, `.tepochcalli/config/`.
+El template de `.gitignore` del vault distribuido marca: `.tepochcalli/venv/`, `.tepochcalli/bin/`, `.tepochcalli/db/`, `.tepochcalli/models/`, `.tepochcalli/tepochcalli.toml` (por fichero; el `.example` sí viaja). Desde la §Enmienda 2026-12-07 también `.tepochcalli-staging*/` y `.tepochcalli-backup-*/`: **tarea de implementación declarada del payload** (el `.gitignore` de `obsidian-workspace/` aún no las porta; no se ejecuta en esta ola documental). Update añade esas 2 líneas a vaults viejos solo si faltan (excepción de merge, P5 en docs/backlog/wizard-etapas-instalacion.md §7).
 
 ### Reglas de no-interferencia con Obsidian (criterio 1)
 
@@ -133,6 +136,7 @@ El template de `.gitignore` del vault distribuido marca: `.tepochcalli/venv/`, `
 * **(c) Los directorios con prefijo punto nunca se indexan.** No es una lista nueva: la exclusión `**/.*` (más `**/.git/**`) hace que el conector **pode el subárbol** antes de descender (`is_dir_included` antes de encolar) ⇒ indexar la raíz del vault no recorre `.tepochcalli/venv/`, `.obsidian/` ni `.trash/` (ADR-010 §4.9).
 * **(d) Anidamiento libre y recursivo.** Dentro de una raíz no hay límite de profundidad ni de niveles; una raíz puede ser además un **fichero suelto**.
 * **(e) Fail-fast atómico.** El conjunto completo se valida **antes** de caminar ninguna raíz: si una falla, no se indexa ninguna y el error nombra la raíz mala; un índice parcial que nadie pidió es peor que un reintento (ADR-010 §4.1).
+* **(f) `MODEL_DIR` nunca es raíz indexable** (§Enmienda 2026-12-07). Por default vive bajo `.tepochcalli/` (poda de la regla (c)); si el usuario lo declara absoluto dentro del vault pero fuera del runtime, sigue sin indexarse: los pesos y el bookkeeping son **datos del engine**, no material de cita — no entran en la whitelist de 8 extensiones y no deben pedirse en `INDEXER_DIR` (contrato de la variable en spec-mcp-server §Carga de configuración).
 * **Relación con D9.1 (sin contradicción).** D9.1 decía «solo `00-resources/` es indexable»; esa convención se **replantea**: la responsabilidad pasa del nivel de la carpeta al **conjunto declarado en `INDEXER_DIR`**. `00-resources/` sigue siendo el default y el destino de `add_source` (que exige tenerla declarada); las bandejas `01-…05-…` siguen siendo bandejas del agente (indexables si el usuario lo declara, no es el caso normal), y la biblioteca personal deja de exigir copiar el material a `00-resources/` para consultarlo.
 
 ## Alternatives Considered
@@ -198,3 +202,87 @@ anunciada **no se indexaba** (medido y publicado en
   y cae si una capa se separa; un test que solo mirase una capa no vería esta clase de bug.
 * **Alcance del cambio:** el nombre de la carpeta, no el contrato: `add_source` sigue exigiendo
   la raíz declarada en `INDEXER_DIR` y `search` sigue devolviendo `source_path` vault-relativo.
+
+## Enmienda 2026-12-01 — `tepochcalli.toml` en la raíz de `.tepochcalli/` (ADR-021)
+
+**Status: Accepted 2026-12-01** — decisión del dueño D-013 (docs/backlog/decisiones.md §4)
+formalizada en [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md); **el FTR lo concedió el
+dueño el 2026-12-01**. Decisión nueva, no refrito: las cuatro capas del layout siguen siendo las
+de D2; cambia **una ruta** y con ella la estrategia de gitignore. No toca `00-resources/`, las
+bandejas, `INDEXER_DIR` ni las reglas de no-interferencia 1-7.
+
+### Qué cambia respecto del texto vigente
+
+| Ancla reemplazada (esta spec) | Antes | Ahora |
+| --- | --- | --- |
+| §Layout de `.tepochcalli/` (D2), fila `config/` (`:89-93`) | `config/` — `tepochcalli.toml` dentro | el fichero vive en la **raíz** del runtime: `.tepochcalli/tepochcalli.toml`; **`config/` desaparece del layout** |
+| §Estrategia gitignore, fila `.tepochcalli/config/` (`:105`) y frase del template (`:110`) | ignores el **directorio** | ignore **por fichero**: `.tepochcalli/tepochcalli.toml` (raíz `.gitignore:221-225` y payload `obsidian-workspace/.gitignore:22-26`) |
+| §Mapa de propiedad (D9.1), fila zona de runtime (`:77`) | `.tepochcalli/` solo el wizard | igual, **más** el usuario: la config es editable por él (motivo de D-013); los agentes siguen sin escribir ahí |
+| §Security Considerations, primera bala (`:162`) | «`config/` gitignored: única justificación técnica» | la justificación es **por fichero**; `api_key` en claro exige permisos `600` y **regla global `deny`** hacia los agentes (específica en spec-payload-permissions, fuera de este lote); el fichero registra además la concesión `trust_remote_code` ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.4), que el `deny` también cubre |
+
+### Criterios de aceptación medibles
+
+* Dos `install` sucesivas (y una re-entrada `config embedder`) no crean ni dejan `.tepochcalli/config/`
+  vacío en el vault.
+* **Sin migrador** (decisión del dueño 2026-12-01, [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md)
+  §4.3): un fixture con solo `.tepochcalli/config/tepochcalli.toml` produce aviso tipado que nombra ambas
+  rutas y pide `tepochcalli config embedder`; **cero escrituras**, cero borrados, el fichero viejo queda
+  byte-idéntico y no aparece `.tepochcalli/tepochcalli.toml`.
+* `git check-ignore -v <vault>/.tepochcalli/tepochcalli.toml` responde con la regla **de fichero** en
+  las dos capas; ningún `.gitignore` sigue nombrando `.tepochcalli/config/`.
+* El fichero real sale del staging de la rueda (`git ls-files -z -- obsidian-workspace`, `Justfile:416`)
+  y `obsidian-workspace/.tepochcalli/tepochcalli.toml.example` **sigue dentro** — verificador en los dos
+  sentidos ([ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) §4.1 a).
+* Remove **borra directo, sin copia previa** ([ADR-022](../docs/adr/adr-022-instalacion-staging-atomico.md),
+  Accepted 2026-12-04): renombra las entradas gestionadas a `.tepochcalli-staging/` y lo elimina; la
+  `api_key` de `.tepochcalli/tepochcalli.toml` se va con la config (el aviso de V-05 recomienda al
+  usuario su propio backup).
+
+### Tabla de impacto (inventario anterior → destino)
+
+| ruta:línea | qué hace hoy | destino con esta enmienda |
+| --- | --- | --- |
+| `specs/spec-vault-structure.md:89-93` | árbol D2 con `config/` | fila `tepochcalli.toml` en la raíz; sin `config/` |
+| `specs/spec-vault-structure.md:105,110` | gitignore de directorio | gitignore por fichero |
+| `specs/spec-vault-structure.md:162` | `config/` como justificación de claves | fichero + `600` + `deny` |
+| `obsidian-workspace/.gitignore:22-26` | `.tepochcalli/config/` | `.tepochcalli/tepochcalli.toml` |
+| `.gitignore:221-225` | ídem en la raíz del repo | ídem por fichero |
+| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:42` | `CONFIG_RELPATH` con `config/` | literal nuevo (única definición cross-capa) |
+| `crates/tepochcalli/src/application/embedder_config.rs:16,78,95` | únicos creadores de `config/` | `CONFIG_DIR` muere; `write_config`/`config_path` a la raíz |
+
+## Enmienda 2026-12-02 (Accepted)
+
+**Status: Accepted 2026-12-02** — decisión del dueño en C4.5 (`CHANGELOG.md`). Prevalece sobre
+el criterio «produce aviso tipado» de la §Enmienda 2026-12-01, que se conserva como historial.
+
+* **Config vieja: sin aviso**, porque **no hay versión estable publicada**. No existe migración ni
+  `tepochcalli config --migrate`; la ruta vieja no se mueve, no se borra y no se copia.
+* La ruta canónica sigue siendo `.tepochcalli/tepochcalli.toml` (raíz del runtime, `600`, gitignore
+  por fichero); el fichero registra las concesiones `trust_remote_code` por `id`+SHA
+  ([ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) §Preguntas abiertas).
+
+## Enmienda 2026-12-07 — `MODEL_DIR`, staging y backup de Update en la raíz (Accepted 2026-12-07)
+
+**Status: Accepted 2026-12-07** (FTR del dueño concedido el 2026-12-07) — D-015/D-017 (docs/backlog/wizard-etapas-instalacion.md §6) y
+resolución P5 (§7), formalizadas en [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) y
+[ADR-024](../docs/adr/adr-024-update-backup-merge.md). El layout D2 y las reglas de
+no-interferencia 1-7 siguen intactos; cambian la lectura de `models/` y **los árboles
+transitorios de la raíz**, ya documentados en §Árbol canónico y §Estrategia gitignore.
+
+* `models/` pasa a ser el **default** de `MODEL_DIR` (`opencode.json` → `environment`,
+  spec-mcp-server §Carga de configuración): acumulación `<slug>@<sha>/` sin auto-GC y
+  bookkeeping `.cache/huggingface/` dentro de cada snapshot (spec-embeddings §Cache de modelos).
+* Dos árboles transitorios nuevos en la raíz: `.tepochcalli-staging*/` (staging atómico,
+  ADR-022; puede quedar más de uno entre corridas) y `.tepochcalli-backup-<UTC>/` (U1 de
+  Update, ADR-024: `tepochcalli.toml` + `opencode.json`).
+* Las 2 entradas del template de `obsidian-workspace/.gitignore` y la regla `edit` deny
+  `*.tepochcalli-staging*` del payload son **tareas de implementación declaradas** (P5):
+  el payload está fuera del alcance de esta ola documental.
+* `MODEL_DIR` nunca es raíz indexable (§Raíces del índice, regla (f)).
+
+### Criterios de aceptación (2026-12-07)
+
+* Install + Update + Remove en fixture: `git status` del vault termina limpio — ni staging ni
+  backup quedan trackeados; tras Update existe `.tepochcalli-backup-<UTC>/` con los dos ficheros.
+* `INDEXER_DIR` apuntando a un `MODEL_DIR` fuera de `.tepochcalli/`: cero filas de pesos o
+  bookkeeping en el índice (regla (f) + whitelist de 8).

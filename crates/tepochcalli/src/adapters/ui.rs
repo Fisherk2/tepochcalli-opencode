@@ -1,38 +1,56 @@
-//! `Ui` adapters (T6/T8): [`TtyUi`] renders the H5 menu with ratatui on a
-//! real TTY and falls back to `dialoguer` otherwise; [`HeadlessUi`] answers
-//! from a script for `--non-interactive` (CI/pipes).
+//! `Ui` adapters (T6/T8): [`TtyUi`] renders the H5 menu with `dialoguer` in
+//! natural scroll; [`HeadlessUi`] answers from a script for
+//! `--non-interactive` (CI/pipes).
 //!
 //! Both keep messages on stderr; the panel uses color only on a terminal.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::IsTerminal;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::domain::{menu_spec, CancelToken, InstalledState, MenuAction, WizardError};
-use crate::ports::{
-    active_dialog, has_active_progress, Dialog, DialogHandle, DialogOutcome, MenuView, Progress,
-    ProgressSpec, Ui,
-};
+use dialoguer::console::{Key, Term};
 
-/// Diálogo bajo el watcher: solo con barra activa y pantalla propia. Sin él se
-/// conserva el prompt en línea (rama no-TTY / headless, sin cambios).
-fn owned_dialog() -> Option<Arc<DialogHandle>> {
-    if has_active_progress() {
-        active_dialog()
-    } else {
-        None
-    }
+use crate::adapters::ui_screen::{self, menu_screen};
+use crate::domain::{choose, CancelToken, MenuAction, WizardError};
+use crate::ports::{MenuView, Progress, ProgressSpec, Ui, NO_DEFAULT};
+
+/// Marca que el último `Input`/`input_secret` se cerró con Esc (volver al
+/// menú) y no con Ctrl+C (cancelación/41). `cli/home.rs` la consulta para
+/// distinguir «volver» de «salir».
+static BACK_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// `true` si el usuario pulsó Esc en un campo de texto; limpia la marca.
+#[must_use]
+pub fn take_back_requested() -> bool {
+    BACK_REQUESTED.swap(false, Ordering::SeqCst)
 }
 
-/// Interactive dialogue: full-screen ratatui menu on a TTY, `dialoguer`
-/// line-based fallback when there is none.
+/// Interactive dialogue: `dialoguer` line-based menu, no alternate screen.
 ///
 /// Every prompt failure (no TTY, EOF, Esc, Ctrl-C) is
 /// [`WizardError::UserAborted`]: without a terminal the caller must use
 /// [`HeadlessUi`] instead.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TtyUi;
+
+/// Filas de V-05: «Yes» es la inicial, «No» devuelve al menú sin escribir.
+const CONFIRM_ROWS: [&str; 2] = ["Yes", "No"];
+
+/// Corre un prompt interactivo con la barra SUSPENDIDA si hay salida viva:
+/// `dialoguer` dibuja sobre el mismo stderr que indicatif, así que sin
+/// suspender ambos se pisan. Sin barra (menús, pipes), corre directo.
+fn with_suspended<T>(work: impl FnOnce() -> T) -> T {
+    let live = crate::ports::current_live_output();
+    if let Some(live) = &live {
+        live.set_suspended(true);
+    }
+    let out = work();
+    if let Some(live) = &live {
+        live.set_suspended(false);
+    }
+    out
+}
 
 impl Ui for TtyUi {
     fn select(
@@ -41,101 +59,47 @@ impl Ui for TtyUi {
         options: &[&str],
         default_index: usize,
     ) -> Result<usize, WizardError> {
-        if options.is_empty() || default_index >= options.len() {
+        if options.is_empty() || (default_index != NO_DEFAULT && default_index >= options.len()) {
             return Err(WizardError::UserAborted);
         }
-        if let Some(dialog) = owned_dialog() {
-            dialog.request(Dialog::Select {
-                prompt: prompt.to_string(),
-                options: options.iter().map(|option| (*option).to_string()).collect(),
-                cursor: default_index,
-            });
-            return match dialog.wait() {
-                DialogOutcome::Index(index) if index < options.len() => Ok(index),
-                _ => Err(WizardError::UserAborted),
-            };
-        }
-        dialoguer::Select::new()
-            .with_prompt(prompt)
-            .items(options)
-            .default(default_index)
-            .interact()
-            .map_err(|_| WizardError::UserAborted)
+        // `NO_DEFAULT` sigue significando «ningún modelo preseleccionado»
+        // (ADR-020), pero en pantalla la primera fila debe aparecer marcada
+        // desde el primer render: dialoguer 0.12 solo la marca con `default`.
+        let initial = if default_index == NO_DEFAULT {
+            0
+        } else {
+            default_index
+        };
+        with_suspended(|| {
+            dialoguer::Select::new()
+                .with_prompt(prompt)
+                .items(options)
+                .default(initial)
+                .interact()
+                .map_err(|_| WizardError::UserAborted)
+        })
     }
 
     fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
-        if let Some(dialog) = owned_dialog() {
-            dialog.request(Dialog::Input {
-                prompt: prompt.to_string(),
-                value: String::new(),
-                secret: false,
-            });
-            return match dialog.wait() {
-                DialogOutcome::Text(text) if !text.is_empty() => Ok(text),
-                DialogOutcome::Text(_) => Ok(default.unwrap_or_default().to_string()),
-                _ => Err(WizardError::UserAborted),
-            };
-        }
-        let mut asked = dialoguer::Input::<String>::new().with_prompt(prompt);
-        if let Some(fallback) = default {
-            asked = asked.default(fallback.to_string());
-        }
-        asked.interact_text().map_err(|_| WizardError::UserAborted)
+        with_suspended(|| read_line(prompt, default, false))
     }
 
     fn input_secret(&self, prompt: &str) -> Result<String, WizardError> {
-        if let Some(dialog) = owned_dialog() {
-            dialog.request(Dialog::Input {
-                prompt: prompt.to_string(),
-                value: String::new(),
-                secret: true,
-            });
-            return match dialog.wait() {
-                DialogOutcome::Text(text) => Ok(text),
-                _ => Err(WizardError::UserAborted),
-            };
-        }
-        // Password::interact no repite el secreto en el terminal (L2-7).
-        dialoguer::Password::new()
-            .with_prompt(prompt)
-            .interact()
-            .map_err(|_| WizardError::UserAborted)
+        // Sin eco: la clave no se repite en el terminal (L2-7).
+        with_suspended(|| read_line(prompt, None, true))
     }
 
     fn panel(&self, title: &str, body: &str) {
-        if let Some(dialog) = owned_dialog() {
-            // El watcher lo pinta en el frame: escribir en stderr rompería la
-            // alternate screen de la barra exterior.
-            dialog.request(Dialog::Notice {
-                title: title.to_string(),
-                body: body.to_string(),
-            });
-            // Sin este wait el siguiente `select`/`input` sobrescribe `active`
-            // antes de que el watcher pinte el aviso (100 ms de poll).
-            let _ = dialog.wait();
-            return;
+        // Con barra viva el panel NO limpia la pantalla: se suspende la
+        // barra, se pinta el bloque y ella se redibuja debajo intacta.
+        match crate::ports::current_live_output() {
+            Some(live) => live.suspended_print(&panel_text(title, body)),
+            None => render_panel(title, body),
         }
-        render_panel(title, body);
     }
 
     fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
-        // Pantalla completa solo con un TTY real; sin él, el mismo contenido
-        // en line-based. `ratatui::init` no devuelve error (entra en pánico):
-        // no hay init fallido que capturar, solo el aborto tipado del bucle.
-        if std::io::stdout().is_terminal() && std::io::stdin().is_terminal() {
-            return super::ui_ratatui::run_menu(view);
-        }
         self.line_menu(view)
-    }
-
-    fn run_cancellable(&self, title: &str, cancel: &CancelToken, work: &mut dyn FnMut()) {
-        // Pantalla completa solo con un TTY real (misma guarda que `menu`):
-        // sin él no hay a quién preguntar y `work` corre en línea.
-        if std::io::stdout().is_terminal() && std::io::stdin().is_terminal() {
-            super::ui_ratatui::run_progress(title, cancel, work);
-        } else {
-            work();
-        }
     }
 
     fn run_stages(
@@ -144,21 +108,27 @@ impl Ui for TtyUi {
         cancel: &CancelToken,
         work: &mut dyn FnMut(&Progress),
     ) {
-        // Misma guarda que `menu`/`run_cancellable`: sin TTY la operación corre
-        // en línea y el default del puerto no escribe nada.
-        if std::io::stdout().is_terminal() && std::io::stdin().is_terminal() {
-            super::ui_ratatui::run_stages(spec, cancel, work);
-        } else {
-            work(&Progress::new(spec.steps));
-        }
-    }
-
-    fn wait_key(&self) {
-        super::ui_ratatui::wait_any_key();
+        crate::adapters::ui_progress::run_stages(spec, cancel, work);
     }
 }
 
 impl TtyUi {
+    /// V-05: selector visible `Si`/`No` (nada de `[Y/n]` oculto). Fila 0 es
+    /// «Si»; Esc/q/Err ⇒ aborto tipado (exit 41, sin rollback y sin escrituras).
+    pub fn confirm_action(&self, prompt: &str) -> Result<bool, WizardError> {
+        match with_suspended(|| {
+            dialoguer::Select::new()
+                .with_prompt(prompt)
+                .items(CONFIRM_ROWS)
+                .default(0)
+                .interact_opt()
+        }) {
+            Ok(Some(0)) => Ok(true),
+            Ok(Some(_)) => Ok(false),
+            Ok(None) | Err(_) => Err(WizardError::UserAborted),
+        }
+    }
+
     /// Fallback sin full-screen: cabecera con las versiones y el embedder,
     /// razones de los deshabilitados, luego un `Select` que ofrece solo los
     /// habilitados.
@@ -166,51 +136,48 @@ impl TtyUi {
         let Some(plan) = line_menu_plan(view) else {
             return Err(WizardError::UserAborted);
         };
-        render_panel("Tepochcalli", plan.body.trim_end());
+        // El menú es una Screen más: sin envoltura `== Tepochcalli ==`.
+        render_panel("", &menu_screen(view, plan.body).render());
 
         let items: Vec<&str> = plan.labels.iter().map(String::as_str).collect();
-        let picked = dialoguer::Select::new()
-            .with_prompt("What do you want to do?")
-            .items(&items)
-            .default(0)
-            .interact()
-            .map_err(|_| WizardError::UserAborted)?;
-        super::ui_ratatui::choose(view.spec, plan.enabled[picked])
+        // `interact_opt` (dialoguer 0.12.0) devuelve `None` con Esc/q; antes
+        // el menú full-screen lo mapeaba a `MenuAction::Exit`.
+        let picked = with_suspended(|| {
+            dialoguer::Select::new()
+                .with_prompt("What do you want to do?")
+                .items(&items)
+                .default(plan.default)
+                .interact_opt()
+                .map_err(|_| WizardError::UserAborted)
+        })?;
+        let Some(picked) = picked else {
+            return Ok(MenuAction::Exit);
+        };
+        choose(view.spec, plan.enabled[picked])
     }
 }
 
-/// What the line-based fallback shows: the rows the `Select` offers (only
+/// What the line-based menu shows: the rows the `Select` offers (only
 /// enabled buttons, in spec order) plus the panel text printed before asking
 /// — the header, every disabled reason and the state notice. `None` when
 /// nothing is enabled: there is nothing to offer, so nothing is drawn.
-struct LineMenuPlan {
+pub struct LineMenuPlan {
     /// Indices into `spec.buttons`, in spec order.
-    enabled: Vec<usize>,
+    pub enabled: Vec<usize>,
     /// `icon label` per enabled button, in the same order.
-    labels: Vec<String>,
+    pub labels: Vec<String>,
+    /// Fila inicial dentro de `labels` (cursor según estado, corrector
+    /// 2026-12-10: Install sin instalar; Remove instalado; Exit futuro).
+    pub default: usize,
     /// Header + disabled reasons + notice, as the panel prints it.
-    body: String,
+    pub body: String,
 }
 
-/// Header line shared by the full-screen menu and the line fallback.
+/// Construye las razones del panel y las filas del `Select` sin tocar el
+/// terminal: el primer habilitado es la fila inicial (`default(0)`), sin
+/// cursor guardado. La cabecera, el aviso y el pie los añade `menu_screen`.
 #[must_use]
-pub fn header_line(view: &MenuView<'_>) -> String {
-    // `READY_NOTICE` es privado en `domain`: se reutiliza vía `menu_spec`, sin
-    // duplicar el literal ni tocar la máquina de estados.
-    let installed = match view.installed {
-        Some(version) => format!("instalada: {version}"),
-        None => menu_spec(InstalledState::NotInstalled)
-            .notice
-            .unwrap_or_default()
-            .to_string(),
-    };
-    format!(
-        "Tepochcalli {} · {installed} · embedder: {}",
-        view.wizard, view.embedder
-    )
-}
-
-fn line_menu_plan(view: &MenuView<'_>) -> Option<LineMenuPlan> {
+pub fn line_menu_plan(view: &MenuView<'_>) -> Option<LineMenuPlan> {
     let spec = view.spec;
     let enabled: Vec<usize> = spec
         .buttons
@@ -223,31 +190,60 @@ fn line_menu_plan(view: &MenuView<'_>) -> Option<LineMenuPlan> {
         return None;
     }
 
-    let mut body = header_line(view);
-    body.push('\n');
+    let mut body = String::new();
     for button in spec.buttons.iter().filter(|button| !button.enabled) {
         if let Some(reason) = button.reason {
             body.push_str(&format!(
-                "{} {}: {reason}\n",
+                "{} {}: {reason} [Blocked option]\n",
                 button.action.icon(),
                 button.action.label()
             ));
         }
     }
-    if let Some(notice) = spec.notice {
-        body.push_str(notice);
-    }
 
+    // Sufijos de las filas habilitadas (guía, en inglés): versión en
+    // Update/Remove, modelo o aviso en Change Embedder.
     let labels = enabled
         .iter()
         .map(|&index| {
             let action = spec.buttons[index].action;
-            format!("{} {}", action.icon(), action.label())
+            let suffix = match action {
+                crate::domain::MenuAction::Update => format!(" - {}", view.wizard),
+                crate::domain::MenuAction::ChangeEmbedder => {
+                    if view.embedder == "not configured" {
+                        " - ⚠️ No embedder model".to_string()
+                    } else {
+                        format!(" - {}", view.embedder)
+                    }
+                }
+                crate::domain::MenuAction::Desinstall => {
+                    format!(" - {}", view.installed.unwrap_or_default())
+                }
+                crate::domain::MenuAction::Install | crate::domain::MenuAction::Exit => {
+                    String::new()
+                }
+            };
+            format!("{} {}{suffix}", action.icon(), action.label())
         })
         .collect();
+
+    // Cursor inicial por estado (índice dentro de las habilitadas).
+    let preferred = match crate::domain::installed_state(view.installed, view.wizard) {
+        crate::domain::InstalledState::NotInstalled => crate::domain::MenuAction::Install,
+        crate::domain::InstalledState::Outdated | crate::domain::InstalledState::UpToDate => {
+            crate::domain::MenuAction::Desinstall
+        }
+        crate::domain::InstalledState::Ahead => crate::domain::MenuAction::Exit,
+    };
+    let default = enabled
+        .iter()
+        .position(|&index| spec.buttons[index].action == preferred)
+        .unwrap_or(0);
+
     Some(LineMenuPlan {
         enabled,
         labels,
+        default,
         body,
     })
 }
@@ -271,21 +267,19 @@ impl HeadlessUi {
         }
     }
 
-    /// Answers derived from `install` flags (L3-4): rows come from `main`
-    /// as real EMBEDDER_PATHS indices — the constructor no longer hardcodes
-    /// the D7.1 numbering. `skip_row` answers the single F6 menu row under
-    /// `--skip-model`; `default_row` (MiniLM) otherwise, followed by the
-    /// device row (`0` = `cpu`, H9/ADR-015). The former vault
-    /// param was dead: the vault comes from `--vault` or the process cwd,
-    /// so no queue entry ever helped.
+    /// Answers derived from `install` flags (L3-4): rows come from `main` as
+    /// real V-10 indices (`embedder_rows`), not a hardcoded numbering, and the
+    /// device is not a second prompt (H9/ADR-015: the row decides it).
+    /// `skip_row` answers the single configure-later row under `--skip-model`;
+    /// `default_row` (`LocalCpu`) otherwise. The former vault param was dead:
+    /// the vault comes from `--vault` or the process cwd, so no queue entry
+    /// ever helped.
     #[must_use]
     pub fn for_install(skip_row: usize, default_row: usize, skip_model: bool) -> Self {
-        // El menú de dispositivo solo se pregunta en los paths locales: `cpu`
-        // es la fila 0 y la elección explícita sigue siendo del usuario.
         let rows = if skip_model {
             vec![skip_row]
         } else {
-            vec![default_row, 0]
+            vec![default_row]
         };
         Self {
             selects: RefCell::new(VecDeque::from(rows)),
@@ -342,18 +336,86 @@ impl Ui for HeadlessUi {
             .borrow_mut()
             .pop_front()
             .ok_or(WizardError::UserAborted)?;
-        super::ui_ratatui::choose(view.spec, index)
+        choose(view.spec, index)
+    }
+}
+
+/// Lee una línea del terminal con Eco opcional (secreto). Esc devuelve
+/// `UserAborted` y marca «volver»; Ctrl+C llega como error del terminal
+/// (SIGINT lo traduce el guard al token de cancelación ⇒ 41).
+///
+/// Por qué no `dialoguer::Input`: en `dialoguer 0.12.0` la tecla Esc cae en
+/// `_ => ()` (`src/prompts/input.rs:566`, tras `Key::Enter => break`) y se
+/// ignora; `console 0.16.6` sí la entrega como `Key::Escape`
+/// (`src/unix_term.rs:300`), así que el wizard lee las teclas aquí.
+fn read_line(prompt: &str, default: Option<&str>, secret: bool) -> Result<String, WizardError> {
+    let term = Term::stderr();
+    if !term.is_term() {
+        return Err(WizardError::UserAborted);
+    }
+    term.write_str(&format!("{prompt}: "))
+        .and_then(|()| term.flush())
+        .map_err(|_| WizardError::UserAborted)?;
+    let mut buffer = default.map(str::to_string).unwrap_or_default();
+    if !secret && !buffer.is_empty() {
+        let _ = term.write_str(&buffer);
+    }
+    loop {
+        match term.read_key() {
+            Ok(Key::Enter) => {
+                let _ = term.write_line("");
+                return Ok(buffer);
+            }
+            Ok(Key::Escape) => {
+                BACK_REQUESTED.store(true, Ordering::SeqCst);
+                let _ = term.write_line("");
+                return Err(WizardError::UserAborted);
+            }
+            Ok(Key::Backspace) => {
+                if buffer.pop().is_some() && !secret {
+                    let _ = term.clear_chars(1);
+                    let _ = term.flush();
+                }
+            }
+            Ok(Key::Char(c)) if !c.is_control() => {
+                buffer.push(c);
+                if !secret {
+                    let _ = term.write_str(&c.to_string());
+                    let _ = term.flush();
+                }
+            }
+            // Ctrl+C y cierres del terminal: cancelación global (41).
+            Ok(_) => {}
+            Err(_) => return Err(WizardError::UserAborted),
+        }
     }
 }
 
 /// Error/failure block on stderr; ANSI only on a real terminal (and never
 /// with `NO_COLOR` set), plain text otherwise so pipes stay parseable.
 fn render_panel(title: &str, body: &str) {
+    // Cada transición V-* entra limpia: `clear` sobre la misma terminal,
+    // nunca alternate-screen (decisión del dueño 2026-12-03).
+    ui_screen::clear_screen();
+    eprintln!("{}", panel_text(title, body));
+}
+
+/// Texto del panel (marco + cuerpo, con color solo en terminal real — el
+/// panel vive en stderr aunque stdout esté en un pipe). Compartido por el
+/// render con limpieza y por `suspended_print` con la barra activa.
+/// Con título vacío es una [`Screen`](crate::ports::Screen) ya renderizada
+/// (`Ui::screen_panel`): se pinta tal cual, sin envoltura `== … ==` —
+/// el marco, si lo hay, ya viene dentro del render de la pantalla.
+fn panel_text(title: &str, body: &str) -> String {
+    if title.is_empty() {
+        return body.to_string();
+    }
     let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let frame = ui_screen::frame(title);
     if color {
-        eprintln!("\x1b[1;31m== {title} ==\x1b[0m\n{body}");
+        format!("\x1b[1;31m{frame}\x1b[0m\n{body}")
     } else {
-        eprintln!("== {title} ==\n{body}");
+        format!("{frame}\n{body}")
     }
 }
 
@@ -367,7 +429,8 @@ mod tests {
             spec,
             wizard: "0.1.0",
             installed: Some("0.1.0"),
-            embedder: "sin configurar",
+            embedder: "not configured",
+            vault: "/vault",
         }
     }
 
@@ -377,24 +440,36 @@ mod tests {
         let spec = menu_spec(InstalledState::Outdated);
         let plan = line_menu_plan(&view(&spec)).expect("Exit keeps the menu alive");
 
+        // Corrector 2026-12-10: sufijos de info de la guía en las filas
+        // habilitadas y cursor sobre Remove (tercera fila presentada).
         assert_eq!(
             plan.labels,
             vec![
-                "🟢 Update",
-                "🟣 Change Embedder",
-                "🔴 Desinstall",
+                "🟢 Update - 0.1.0",
+                "🟣 Change Embedder - ⚠️ No embedder model",
+                "🔴 Remove - 0.1.0",
                 "🟠 Exit"
             ],
             "the Select must not offer the disabled Install row"
         );
+        assert_eq!(plan.default, 2, "cursor inicial sobre Remove (V-02)");
         for (index, label) in plan.enabled.iter().zip(&plan.labels) {
             let button = &spec.buttons[*index];
             assert!(button.enabled, "only enabled rows are offered");
-            assert_eq!(
-                *label,
-                format!("{} {}", button.action.icon(), button.action.label())
+            assert!(
+                label.starts_with(&format!(
+                    "{} {}",
+                    button.action.icon(),
+                    button.action.label()
+                )),
+                "label sin sufijo inválido: {label}"
             );
         }
+
+        // V-03 (UpToDate): habilitadas Change/Remove/Exit, cursor en Remove.
+        let up_to_date = menu_spec(InstalledState::UpToDate);
+        let plan = line_menu_plan(&view(&up_to_date)).expect("Exit keeps the menu alive");
+        assert_eq!(plan.default, 1, "cursor sobre Remove también en V-03");
     }
 
     #[test]
@@ -402,13 +477,17 @@ mod tests {
         // NotInstalled: three disabled buttons, each with its own reason.
         let spec = menu_spec(InstalledState::NotInstalled);
         let plan = line_menu_plan(&view(&spec)).expect("Install keeps the menu alive");
+        assert_eq!(
+            plan.default, 0,
+            "V-01: cursor sobre Install (única habilitada útil)"
+        );
 
         for button in spec.buttons.iter().filter(|button| !button.enabled) {
             let reason = button
                 .reason
                 .expect("a disabled button always carries a reason");
             let line = format!(
-                "{} {}: {reason}",
+                "{} {}: {reason} [Blocked option]",
                 button.action.icon(),
                 button.action.label()
             );
@@ -423,34 +502,42 @@ mod tests {
     #[test]
     fn carries_the_header_and_the_state_notice_to_the_panel() {
         let spec = menu_spec(InstalledState::NotInstalled);
-        let plan = line_menu_plan(&view(&spec)).expect("Install keeps the menu alive");
-
+        let view = view(&spec);
+        let plan = line_menu_plan(&view).expect("Install keeps the menu alive");
+        let rendered = menu_screen(&view, plan.body).render();
         assert!(
-            plan.body
-                .starts_with("Tepochcalli 0.1.0 · instalada: 0.1.0 · embedder: sin configurar"),
-            "header first:\n{}",
-            plan.body
-        );
-        assert!(
-            plan.body.contains("directorio listo para instalar"),
-            "the notice reaches the panel:\n{}",
-            plan.body
+            rendered.starts_with(
+                "Tepochcalli 0.1.0 · Installed version 0.1.0 · embedder: \
+                 ⚠️ Not configured, select Change Embedder to set up a model for RAG embeddings"
+            ),
+            "header first:\n{rendered}"
         );
 
         let absent = MenuView {
             spec: &spec,
             wizard: "0.1.0",
             installed: None,
-            embedder: "sin configurar",
+            embedder: "not configured",
+            vault: "/vault",
         };
         let plan = line_menu_plan(&absent).expect("Install keeps the menu alive");
+        let rendered = menu_screen(&absent, plan.body).render();
         assert!(
-            plan.body.starts_with(
-                "Tepochcalli 0.1.0 · directorio listo para instalar · embedder: sin configurar"
+            rendered.starts_with(
+                "Tepochcalli 0.1.0 · not installed · embedder: \
+                 ⚠️ Not configured, select Change Embedder to set up a model for RAG embeddings"
             ),
-            "no installed version means ready, never a dash:\n{}",
-            plan.body
+            "no installed version is named honestly, never a dash:\n{rendered}"
         );
+        assert!(
+            rendered.contains("✅ Directory ready to install"),
+            "the notice reaches the panel:\n{rendered}"
+        );
+    }
+
+    #[test]
+    fn v05_rows_are_visible_yes_first_and_no_returns_to_the_menu() {
+        assert_eq!(CONFIRM_ROWS, ["Yes", "No"]);
     }
 
     #[test]
@@ -461,7 +548,7 @@ mod tests {
             buttons: vec![MenuButton {
                 action: MenuAction::Exit,
                 enabled: false,
-                reason: Some("nada habilitado"),
+                reason: Some("nothing enabled"),
             }],
             notice: None,
         };

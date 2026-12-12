@@ -2,20 +2,17 @@
 //! su primer write. Decisión pura: el sondeo lo hace el adapter `HttpClient`.
 
 /// Endpoint del preflight de red de `install`/`update`. `None` = payload
-/// local: F3 no toca la red en esa rama (las descargas posteriores las
-/// compensa su propia fase).
+/// local (el embebido en la rueda por defecto, o `--payload`): I1 no toca la
+/// red en esa rama. Solo el override `--payload-url` se sondea.
 #[must_use]
-pub fn payload_endpoint(
-    payload_dir: Option<&str>,
-    payload_url: Option<&str>,
-    release_asset_url: &str,
-) -> Option<String> {
+pub fn payload_endpoint(payload_dir: Option<&str>, payload_url: Option<&str>) -> Option<String> {
     match (payload_dir, payload_url) {
         // Conflicto ya rechazado como uso (`validate_payload_flags`): sin sonda.
         (Some(_), Some(_)) => None,
         (_, Some(url)) => Some(url.to_string()),
-        (Some(_), None) => None,
-        (None, None) => Some(release_asset_url.to_string()),
+        // `--payload` local o embebido por defecto: sin sidecar, sin asset
+        // y sin GET a Releases.
+        (Some(_), None) | (None, None) => None,
     }
 }
 
@@ -23,26 +20,25 @@ pub fn payload_endpoint(
 mod tests {
     use super::payload_endpoint;
 
-    const RELEASE: &str = "https://mirror.test/x.tar.gz";
-
     #[test]
     fn override_url_wins() {
         assert_eq!(
-            payload_endpoint(None, Some("https://override.test/p.tar.gz"), RELEASE),
+            payload_endpoint(None, Some("https://override.test/p.tar.gz")),
             Some("https://override.test/p.tar.gz".to_string())
         );
     }
 
     #[test]
     fn local_payload_needs_no_network() {
-        assert_eq!(payload_endpoint(Some("/tmp/payload"), None, RELEASE), None);
+        assert_eq!(payload_endpoint(Some("/tmp/payload"), None), None);
     }
 
     #[test]
-    fn release_path_probes_the_release_asset() {
+    fn embedded_default_probes_nothing() {
         assert_eq!(
-            payload_endpoint(None, None, RELEASE),
-            Some(RELEASE.to_string())
+            payload_endpoint(None, None),
+            None,
+            "el payload viaja en la rueda: ni sidecar ni asset por red"
         );
     }
 
@@ -50,11 +46,7 @@ mod tests {
     #[test]
     fn conflicting_flags_probe_nothing() {
         assert_eq!(
-            payload_endpoint(
-                Some("/tmp/payload"),
-                Some("https://override.test/p"),
-                RELEASE
-            ),
+            payload_endpoint(Some("/tmp/payload"), Some("https://override.test/p")),
             None
         );
     }

@@ -1,18 +1,14 @@
 //! Fakes de los 5 ports + fixtures compartidos de runtime: scripted,
 //! in-memory, std-only (más `sha2`/`tempfile`, ya deps del crate — sin
 //! dependencias nuevas).
-//!
-//! `swap_support` es el soporte del contrato del swap D8.4 (T16): fixtures
-//! de vault instalado con caches HF, familias de aserción del GC y el fake
-//! `CheckingProc` (soporte de test, no un target).
 
 // `common` es módulo compartido: cada target usa un subconjunto de los fakes,
 // así que lo no usado en ese target no es código muerto. Un único allow aquí
-// cubre el módulo y sus submódulos (helpers, swap_support).
+// cubre el módulo y sus submódulos (helpers).
 #![allow(dead_code)]
 
 pub mod helpers;
-pub mod swap_support;
+pub mod hf;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -20,17 +16,60 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use tepochcalli::adapters::HeadlessUi;
-use tepochcalli::domain::{CancelToken, MenuAction, MenuSpec};
+use tepochcalli::application::flow_contract::PROBE_SUBCOMMAND;
+use tepochcalli::domain::{choose, CancelToken, MenuAction, MenuSpec};
 use tepochcalli::ports::{
-    CommandOutput, CommandRunner, GpuInfo, HostProbe, HttpClient, MenuView, MergeReport,
-    PayloadSource, Ui,
+    set_active_progress, set_live_output, CommandOutput, CommandRunner, GpuInfo, HostProbe,
+    HttpClient, LiveOutput, MenuView, MergeReport, PayloadSource, Progress, ProgressSpec, Ui,
 };
 use tepochcalli::WizardError;
+
+/// Respuesta metadata-only del probe del flow: los scripts antiguos solo
+/// modelaban `embed-check`/`refresh`, así que el fake responde el probe sin
+/// consumirlos (ni spawnea nada). Un test que quiera otra respuesta usa
+/// `with_probe`.
+#[must_use]
+pub fn probe_ok() -> CommandOutput {
+    CommandOutput {
+        status: 0,
+        stdout:
+            "{\"ok\":true,\"custom_code\":false,\"py_files\":[],\"repo\":\"acme/embed\",\"revision\":\"1111111111111111111111111111111111111111\"}"
+                .to_string(),
+        stderr: String::new(),
+    }
+}
+
+/// Probe con código personalizado: los ficheros `.py` que el guard debe
+/// listar en la advertencia, con el mismo SHA de 40 hex del fixture neutral.
+pub fn recording_probe_custom(
+    model: &str,
+    sha: &str,
+    files: &[&str],
+) -> Result<CommandOutput, WizardError> {
+    let entries = files
+        .iter()
+        .map(|file| format!("\"{file}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(CommandOutput {
+        status: 0,
+        stdout: format!(
+            "{{\"ok\":true,\"custom_code\":true,\"py_files\":[{entries}],\
+             \"repo\":\"{model}\",\"revision\":\"{sha}\"}}"
+        ),
+        stderr: String::new(),
+    })
+}
+
+fn is_probe(args: &[&str]) -> bool {
+    args.contains(&PROBE_SUBCOMMAND)
+}
 
 /// `CommandRunner` fake: replays a script of outputs/errors in order.
 /// Exhausted script (or unexpected call count) is `Internal` — a test bug.
 pub struct FakeProc {
     script: RefCell<VecDeque<Result<CommandOutput, WizardError>>>,
+    probe: RefCell<Option<Result<CommandOutput, WizardError>>>,
 }
 
 impl FakeProc {
@@ -38,7 +77,15 @@ impl FakeProc {
     pub fn scripted(script: impl IntoIterator<Item = Result<CommandOutput, WizardError>>) -> Self {
         Self {
             script: RefCell::new(script.into_iter().collect()),
+            probe: RefCell::new(None),
         }
+    }
+
+    /// Override the metadata probe response (one call).
+    #[must_use]
+    pub fn with_probe(self, out: Result<CommandOutput, WizardError>) -> Self {
+        *self.probe.borrow_mut() = Some(out);
+        self
     }
 }
 
@@ -46,10 +93,17 @@ impl CommandRunner for FakeProc {
     fn run(
         &self,
         _program: &str,
-        _args: &[&str],
+        args: &[&str],
         _cwd: &Path,
         _env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError> {
+        if is_probe(args) {
+            return self
+                .probe
+                .borrow_mut()
+                .take()
+                .unwrap_or_else(|| Ok(probe_ok()));
+        }
         self.script
             .borrow_mut()
             .pop_front()
@@ -121,23 +175,23 @@ pub struct FakeHost {
     ram_total_gb: Option<f64>,
     ram_available_gb: Option<f64>,
     disk_free_gb: Option<f64>,
-    gpu: Option<GpuInfo>,
+    gpus: Vec<GpuInfo>,
     snapshots: RefCell<usize>,
 }
 
 impl FakeHost {
-    /// Build with explicit fixture values (`None` = probe failed, D8.2).
+    /// Build with explicit fixture values (empty vec = probe failed, D8.2).
     pub fn new(
         ram_total_gb: Option<f64>,
         ram_available_gb: Option<f64>,
         disk_free_gb: Option<f64>,
-        gpu: Option<GpuInfo>,
+        gpus: Vec<GpuInfo>,
     ) -> Self {
         Self {
             ram_total_gb,
             ram_available_gb,
             disk_free_gb,
-            gpu,
+            gpus,
             snapshots: RefCell::new(0),
         }
     }
@@ -148,6 +202,13 @@ impl FakeHost {
     pub fn snapshot_count(&self) -> usize {
         *self.snapshots.borrow()
     }
+}
+
+/// Host sin GPU para los `UpdateDeps` de test (U4/U5 inertes por artefacto):
+/// `FakeHost` no es `Sync` (lleva `RefCell`), así que no puede vivir en un
+/// `static`; el leak por llamada es el coste aceptado en tests.
+pub fn no_gpu_host() -> &'static FakeHost {
+    Box::leak(Box::new(FakeHost::new(None, None, None, Vec::new())))
 }
 
 impl HostProbe for FakeHost {
@@ -163,8 +224,8 @@ impl HostProbe for FakeHost {
         self.disk_free_gb
     }
 
-    fn gpu(&self) -> Option<GpuInfo> {
-        self.gpu.clone()
+    fn gpus(&self) -> Vec<GpuInfo> {
+        self.gpus.clone()
     }
 
     fn snapshot(&self) -> tepochcalli::ports::HostFacts {
@@ -172,7 +233,7 @@ impl HostProbe for FakeHost {
         tepochcalli::ports::HostFacts {
             ram_total_gb: self.ram_total_gb,
             ram_available_gb: self.ram_available_gb,
-            gpu: self.gpu.clone(),
+            gpus: self.gpus.clone(),
         }
     }
 }
@@ -208,16 +269,16 @@ impl PayloadSource for FakePayload {
         })
     }
 
-    // El fake no reimplementa la semántica de sobrescritura: delega en el
-    // adaptador real (los tests de H7 ejercitan el camino de producción).
-    fn materialize_overwrite(
+    // El fake no reimplementa la semántica de staging: delega en el adaptador
+    // real (los tests de H7 ejercitan el camino de producción).
+    fn stage_scopes(
         &self,
         dest: &Path,
         scopes: &[&str],
-        journal: &mut tepochcalli::ports::OverwriteJournal,
+        excludes: &[&str],
         cancel: Option<&CancelToken>,
     ) -> Result<(), WizardError> {
-        tepochcalli::adapters::payload::overwrite_tree(&self.src, dest, scopes, journal, cancel)
+        tepochcalli::adapters::payload::stage_tree(&self.src, dest, scopes, excludes, cancel)
     }
 }
 
@@ -325,7 +386,7 @@ impl Ui for ScriptedUi {
             .selects
             .pop_front()
             .ok_or(WizardError::UserAborted)?;
-        tepochcalli::adapters::ui_ratatui::choose(view.spec, index)
+        choose(view.spec, index)
     }
 }
 
@@ -351,6 +412,8 @@ pub struct Call {
 pub struct RecordingProc {
     script: RefCell<VecDeque<Result<CommandOutput, WizardError>>>,
     calls: RefCell<Vec<Call>>,
+    probe: RefCell<Option<Result<CommandOutput, WizardError>>>,
+    probe_calls: RefCell<Vec<Call>>,
 }
 
 impl RecordingProc {
@@ -359,12 +422,27 @@ impl RecordingProc {
         Self {
             script: RefCell::new(script.into_iter().collect()),
             calls: RefCell::new(Vec::new()),
+            probe: RefCell::new(None),
+            probe_calls: RefCell::new(Vec::new()),
         }
     }
 
-    /// Calls registradas hasta ahora (copias propias).
+    /// Override the metadata probe response (one call); the call is then
+    /// recorded in `probe_calls` instead of `calls`.
+    #[must_use]
+    pub fn with_probe(self, out: Result<CommandOutput, WizardError>) -> Self {
+        *self.probe.borrow_mut() = Some(out);
+        self
+    }
+
+    /// Calls registradas hasta ahora (copias propias), sin el probe.
     pub fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
+    }
+
+    /// Llamadas al probe de metadatos (argv completo, sin huesos).
+    pub fn probe_calls(&self) -> Vec<Call> {
+        self.probe_calls.borrow().clone()
     }
 }
 
@@ -376,7 +454,7 @@ impl CommandRunner for RecordingProc {
         cwd: &Path,
         env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError> {
-        self.calls.borrow_mut().push(Call {
+        let call = Call {
             program: program.to_string(),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
             cwd: cwd.to_path_buf(),
@@ -384,7 +462,16 @@ impl CommandRunner for RecordingProc {
                 .iter()
                 .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
                 .collect(),
-        });
+        };
+        if is_probe(args) {
+            self.probe_calls.borrow_mut().push(call);
+            return self
+                .probe
+                .borrow_mut()
+                .take()
+                .unwrap_or_else(|| Ok(probe_ok()));
+        }
+        self.calls.borrow_mut().push(call);
         self.script
             .borrow_mut()
             .pop_front()
@@ -407,10 +494,13 @@ pub enum UiEvent {
         /// Fila preseleccionada.
         default: usize,
     },
-    /// `input`: prompt (canal con eco).
+    /// `input`: prompt (canal con eco) y el relleno por omisión ofrecido
+    /// (`None` = sin default — pin ADR-020 de los prompts de id libre).
     Input {
         /// Prompt mostrado.
         prompt: String,
+        /// Valor por omisión ofrecido al usuario, si lo hay.
+        default: Option<String>,
     },
     /// `input_secret`: prompt (canal SIN eco).
     Secret {
@@ -468,9 +558,21 @@ impl TapUi {
                     "SELECT default={default} {prompt} :: {}",
                     options.join(" | ")
                 ),
-                UiEvent::Input { prompt } => format!("INPUT {prompt}"),
+                UiEvent::Input { prompt, .. } => format!("INPUT {prompt}"),
                 UiEvent::Secret { prompt } => format!("SECRET INPUT {prompt}"),
                 UiEvent::Panel { title, body } => format!("PANEL {title} :: {body}"),
+            })
+            .collect()
+    }
+
+    /// `(título, cuerpo)` de los paneles emitidos, en orden de llamada.
+    pub fn panels(&self) -> Vec<(String, String)> {
+        self.events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                UiEvent::Panel { title, body } => Some((title.clone(), body.clone())),
+                _ => None,
             })
             .collect()
     }
@@ -494,9 +596,10 @@ impl Ui for TapUi {
             .ok_or(WizardError::UserAborted)
     }
 
-    fn input(&self, prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {
+    fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
         self.events.borrow_mut().push(UiEvent::Input {
             prompt: prompt.to_string(),
+            default: default.map(str::to_string),
         });
         self.inputs
             .borrow_mut()
@@ -526,7 +629,7 @@ impl Ui for TapUi {
         // índice contra los botones habilitados.
         let labels: Vec<&str> = view.spec.buttons.iter().map(|b| b.action.label()).collect();
         let index = self.select("menu", &labels, 0)?;
-        tepochcalli::adapters::ui_ratatui::choose(view.spec, index)
+        choose(view.spec, index)
     }
 }
 
@@ -537,7 +640,8 @@ pub fn menu_view(spec: &MenuSpec) -> MenuView<'_> {
         spec,
         wizard: "0.2.0",
         installed: Some("0.1.0"),
-        embedder: "sin configurar",
+        embedder: "not configured",
+        vault: "/vault",
     }
 }
 
@@ -546,7 +650,7 @@ pub fn menu_view(spec: &MenuSpec) -> MenuView<'_> {
 /// Host estándar de swap/menú/atomicidad: 16 GiB RAM (total y disponible),
 /// 100 GiB libres y sin GPU.
 pub fn host_16gb() -> FakeHost {
-    FakeHost::new(Some(16.0), Some(16.0), Some(100.0), None)
+    FakeHost::new(Some(16.0), Some(16.0), Some(100.0), Vec::new())
 }
 
 /// Núcleo de vault ya instalado (T16/T17): dirs del runtime, config local,
@@ -554,11 +658,11 @@ pub fn host_16gb() -> FakeHost {
 /// fixture (caches HF, ficheros de usuario) queda en cada test.
 pub fn seed_runtime(vault: &Path, config_model: &str, meta_model: &str) {
     let rt = vault.join(".tepochcalli");
-    for dir in ["config", "db", "models", "bin", "venv/bin"] {
+    for dir in ["db", "models", "bin", "venv/bin"] {
         std::fs::create_dir_all(rt.join(dir)).expect("runtime dir fixture");
     }
     std::fs::write(
-        rt.join("config").join("tepochcalli.toml"),
+        rt.join("tepochcalli.toml"),
         format!("[embedding]\nprovider = \"local\"\nmodel = \"{config_model}\"\n"),
     )
     .expect("config fixture");
@@ -591,4 +695,181 @@ pub fn gate_ok(
         stdout,
         stderr: String::new(),
     })
+}
+
+/// Salida OK de un hijo fake (`status` 0, stderr vacío).
+pub fn cmd_ok(stdout: &str) -> Result<CommandOutput, WizardError> {
+    Ok(CommandOutput {
+        status: 0,
+        stdout: stdout.to_string(),
+        stderr: String::new(),
+    })
+}
+
+/// Directorios de backup de Update (`<prefix><UTC>`) en la raíz del vault,
+/// ordenados. Los backups nunca se purgan (ADR-024 §4.3).
+pub fn backup_dirs(vault: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(vault)
+        .expect("vault readable")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path.file_name().is_some_and(|name| {
+                    name.to_string_lossy()
+                        .starts_with(tepochcalli::application::UPDATE_BACKUP_PREFIX)
+                })
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// `Ui` que captura la `ProgressSpec` y el contador de `done()` de cada
+/// `run_stages`, delegando el resto en `TapUi` (paneles/eventos). Lo que
+/// asertan los tests es la DECLARACIÓN de hitos del producto, no el render.
+pub struct ProgressTapUi {
+    inner: TapUi,
+    specs: RefCell<Vec<ProgressSpec>>,
+    done: RefCell<Vec<usize>>,
+}
+
+impl ProgressTapUi {
+    /// Sin guion: los flujos que solo declaran hitos nunca piden respuestas.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Specs de cada `run_stages`, en orden de llamada.
+    pub fn specs(&self) -> Vec<ProgressSpec> {
+        self.specs.borrow().clone()
+    }
+
+    /// Contador de `done()` tras cada `run_stages`, en orden de llamada.
+    pub fn done(&self) -> Vec<usize> {
+        self.done.borrow().clone()
+    }
+
+    /// Paneles emitidos, en orden (delegado en `TapUi`).
+    pub fn panels(&self) -> Vec<(String, String)> {
+        self.inner.panels()
+    }
+}
+
+impl Default for ProgressTapUi {
+    fn default() -> Self {
+        Self {
+            inner: TapUi::new(vec![], vec![]),
+            specs: RefCell::new(Vec::new()),
+            done: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Ui for ProgressTapUi {
+    fn select(
+        &self,
+        prompt: &str,
+        options: &[&str],
+        default_index: usize,
+    ) -> Result<usize, WizardError> {
+        self.inner.select(prompt, options, default_index)
+    }
+
+    fn input(&self, prompt: &str, default: Option<&str>) -> Result<String, WizardError> {
+        self.inner.input(prompt, default)
+    }
+
+    fn input_secret(&self, prompt: &str) -> Result<String, WizardError> {
+        self.inner.input_secret(prompt)
+    }
+
+    fn panel(&self, title: &str, body: &str) {
+        self.inner.panel(title, body);
+    }
+
+    fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
+        self.inner.menu(view)
+    }
+
+    fn run_stages(
+        &self,
+        spec: &ProgressSpec,
+        _cancel: &CancelToken,
+        work: &mut dyn FnMut(&Progress),
+    ) {
+        let progress = Progress::new(spec.steps);
+        set_active_progress(Some(&progress));
+        work(&progress);
+        set_active_progress(None);
+        self.specs.borrow_mut().push(spec.clone());
+        self.done.borrow_mut().push(progress.done());
+    }
+}
+
+/// `LiveOutput` que captura las líneas de log de la operación (F7: scans y
+/// avisos viajan por `emit_log`, no por paneles). Se instala con
+/// [`LogSink::install`] en el hilo del test y se retira con
+/// [`LogSink::uninstall`]. Opcionalmente cancela un token al ver una
+/// línea (punto determinista de cancelación a mitad de corrida).
+pub struct LogSink {
+    lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    cancel_on: Option<(String, CancelToken)>,
+}
+
+impl LogSink {
+    /// Sink que solo captura, instalado como salida viva de este hilo.
+    pub fn install() -> std::sync::Arc<Self> {
+        let sink = std::sync::Arc::new(Self {
+            lines: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            cancel_on: None,
+        });
+        set_live_output(Some(
+            std::sync::Arc::clone(&sink) as std::sync::Arc<dyn LiveOutput>
+        ));
+        sink
+    }
+
+    /// Sink que además dispara `token` al capturar una línea que contiene
+    /// `needle` (sustituye al antiguo trigger por panel R1).
+    pub fn install_cancelling(needle: &str, token: CancelToken) -> std::sync::Arc<Self> {
+        let sink = std::sync::Arc::new(Self {
+            lines: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            cancel_on: Some((needle.to_string(), token)),
+        });
+        set_live_output(Some(
+            std::sync::Arc::clone(&sink) as std::sync::Arc<dyn LiveOutput>
+        ));
+        sink
+    }
+
+    /// Retira la salida viva instalada por este sink.
+    pub fn uninstall() {
+        set_live_output(None);
+    }
+
+    /// Líneas capturadas, unidas por `\n`.
+    pub fn text(&self) -> String {
+        self.lines.lock().expect("líneas del sink").join("\n")
+    }
+}
+
+impl LiveOutput for LogSink {
+    fn log(&self, line: &str) {
+        if let Some((needle, token)) = &self.cancel_on {
+            if line.contains(needle.as_str()) {
+                token.cancel();
+            }
+        }
+        self.lines
+            .lock()
+            .expect("líneas del sink")
+            .push(line.to_string());
+    }
+
+    fn progress(&self, _line: &str) {}
+
+    fn stage(&self, _label: Option<&str>) {}
+
+    fn milestone(&self, _label: &str, _elapsed: std::time::Duration) {}
 }

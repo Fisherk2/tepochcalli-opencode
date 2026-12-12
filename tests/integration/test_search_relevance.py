@@ -279,10 +279,13 @@ def test_empty_vault_fails_the_gate(tmp_path: Path) -> None:
     """
     vault = tmp_path / "vault-t3-empty"
     (vault / RESOURCES).mkdir(parents=True)
+    # Sin modelo declarado el gate falla antes con E_NO_EMBEDDER (C5.5). El test
+    # quiere comprobar INDEX_EMPTY: el fixture debe declarar un modelo y su SHA.
+    models_link = index_vault(vault)
 
     async def run() -> list[dict[str, object]]:
         payloads: list[dict[str, object]] = []
-        async with running_server(server_env(vault)) as session:
+        async with running_server(server_env(vault, models_link)) as session:
             for label in labels():
                 result = await session.call_tool("search", {"query": label.query, "top_k": TOP_K})
                 payloads.append(json.loads(result.content[0].text))  # type: ignore[union-attr]

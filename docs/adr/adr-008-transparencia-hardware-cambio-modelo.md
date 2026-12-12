@@ -5,7 +5,7 @@
 * **Decision Makers:** Arquitecto (follow-up entrevista /spec), Product Owner (usuario — aprobó las cuatro opciones "Recommended" del layer D8 vía question tool, 2026-10-21)
 * **Consulted:** API pública de HuggingFace (verificado en vivo 2026-10-21 contra `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`); crate `sysinfo`; ADR-006 §6 (consecuencia de re-index)
 * **Informed:** Autor del wizard (Rust), mantenedores de specs/spec-embeddings.md y specs/spec-installer-wizard.md, usuarios del vault
-* **Traceability:** solicitud del usuario 2026-10-21 (NFR "cero-sorpresas" de hardware + UX de "cambié de opinión / elegí mal"); **refina (no reemplaza) ADR-007** D7.1 (menú "Embedding provider") y D7.4 (comandos de re-entrada `tepochcalli config embedder` / `tepochcalli reindex --confirm`); se apoya en ADR-006 §6 (LanceDB no puede mezclar dims → re-index completo) y ADR-004 (venv donde corre el embedder); docs/BACKLOG.md (requisitos, fuente de verdad; cambios en §8 + ADR/enmienda si es decisión)
+* **Traceability:** solicitud del usuario 2026-10-21 (NFR "cero-sorpresas" de hardware + UX de "cambié de opinión / elegí mal"); **refina (no reemplaza) ADR-007** D7.1 (menú "Embedding provider") y D7.4 (comandos de re-entrada `tepochcalli config embedder` / `tepochcalli reindex --confirm`); se apoya en ADR-006 §6 (LanceDB no puede mezclar dims → re-index completo) y ADR-004 (venv donde corre el embedder); docs/BACKLOG.md (requisitos, no se edita sin autorización del dueño); [CHANGELOG.md](../../CHANGELOG.md) (registro de cambios + ADR/enmienda si es decisión)
 
 ## 1. Context and Problem Statement
 
@@ -135,5 +135,20 @@ Superficie opcional de higiene (nice-to-have, marcado P2): `tepochcalli models l
   * gate test-embed: para presets Y custom HF, el RSS pico se mide y se muestra como `medido`; un id sin `pipeline_tag`/tags de embedding es rechazado pre-descarga con semántica `E_MODEL_INVALID`.
 * **Next review date:** 2027-04-21 (junto con ADR-006/ADR-007).
 * **Revisit triggers:** si la divergencia medido-vs-estimado supera ~2× sistemáticamente en presets → recalibrar el factor 1.3 de la fórmula; si la API de HF cambia campos (`safetensors.parameters.total`/`gated`) → re-validar la extracción D8.1 y bump de release del wizard; si `presets.toml` necesitara campos fuera de la schema → D7.2 se re-abre (trigger heredado de ADR-007 §8); si los badges generaran soporte excesivo ("me dijiste viable y se cayó") → revisar umbrales con datos de telemetry-free logs locales.
+
+## Enmienda 2026-12-02 (Accepted, C5.5) — badge no es recomendación de modelo
+
+El badge `recommended` de la fila MiniLM en el host fixture de §8 es un **resultado calculado** de peso medido y hardware, no un modelo recomendado por el sistema ni una preselección. Desde ADR-020 (Accepted 2026-12-01) y la orden del dueño de 2026-12-02, **no hay modelo default ni preseleccionado**; el texto Accepted de este ADR se conserva como registro histórico.
+
+## Enmienda de reemplazo (2026-12-07, Accepted)
+
+**Status: Accepted 2026-12-07** — FTR del dueño concedido el 2026-12-07 (registro D-019 en
+`docs/backlog/wizard-etapas-instalacion.md`). Prevalece sobre **§4.4 (D8.4) paso 5**: el **auto-GC**
+del modelo viejo tras el éxito del swap y el flag `--keep-previous` **desaparecen** — los modelos se
+**acumulan** en `MODEL_DIR` y las únicas rutas de borrado son `Delete model` y `Remove`; el re-index
+deja de ser parte del swap del wizard (termina en la escritura del TOML; V-17 avisa del índice
+obsoleto hasta `index_refresh`; `E_MODEL_MISMATCH` vigente). D8.1–D8.3 (transparencia de hardware,
+badges con procedencia, advertir sin bloquear) quedan **intactos**. Decisión de fondo:
+[ADR-023](adr-023-instalacion-por-etapas.md) §4.5. Este texto Accepted no se re-edita.
 
 ---

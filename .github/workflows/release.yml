@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag a publicar (p. ej. tepochcalli-v0.1.0-beta.4)"
+        description: "Tag a publicar (p. ej. tepochcalli-v0.1.0-beta.16)"
         required: true
 
 permissions:
@@ -63,7 +63,7 @@ jobs:
       # + sus 2 placeholders por su cuenta (D22): esa carpeta NO viaja aquí.
       # Exclusiones = solo artefactos de runtime/desarrollo (spec-vault-
       # structure §gitignore): nunca se publican `venv/ db/ models/ bin/
-      # config/`, caches de Python ni `target/`.
+      # tepochcalli.toml`, caches de Python ni `target/`.
       - name: Empaqueta el payload versionado (+ sha256)
         run: |
           set -euo pipefail
@@ -75,7 +75,7 @@ jobs:
             --exclude='./.tepochcalli/db' \
             --exclude='./.tepochcalli/models' \
             --exclude='./.tepochcalli/bin' \
-            --exclude='./.tepochcalli/config' \
+            --exclude='./.tepochcalli/tepochcalli.toml' \
             --exclude='./.tepochcalli/.venv' \
             --exclude='./.tepochcalli/.uv-stage' \
             --exclude='./.tepochcalli/.payload-stage' \

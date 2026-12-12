@@ -41,10 +41,10 @@ fn home_non_interactive_without_vault_reports_menu_usage_not_cancel() {
         "the only missing answer is the menu button:\n{stderr}"
     );
     assert!(
-        !stderr.contains("falta: --vault <directorio>"),
+        !stderr.contains("missing: --vault"),
         "the vault is no longer a question:\n{stderr}"
     );
-    assert!(!stderr.contains("estado: cancelado"), "{stderr}");
+    assert!(!stderr.contains("status: cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
     assert!(
         !stderr.contains("tepochcalli failed"),
@@ -75,24 +75,24 @@ fn update_non_interactive_without_vault_uses_cwd_and_fails_for_missing_install()
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("no hay instalación") && stderr.contains(cwd.path().to_str().unwrap()),
+        stderr.contains("no installation") && stderr.contains(cwd.path().to_str().unwrap()),
         "the cwd must be named as the target:\n{stderr}"
     );
     assert!(
-        !stderr.contains("falta: --vault <directorio>") && !stderr.contains("estado: cancelado"),
+        !stderr.contains("missing: --vault") && !stderr.contains("status: cancelled"),
         "no vault question was asked:\n{stderr}"
     );
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
-/// `uninstall --non-interactive` sin `--vault`: el cwd es el vault. `--confirm`
+/// `remove --non-interactive` sin `--vault`: el cwd es el vault. `--confirm`
 /// viaja porque su ausencia sigue siendo un gate de uso (2).
 #[test]
-fn uninstall_non_interactive_without_vault_uses_cwd_and_is_idempotent() {
+fn remove_non_interactive_without_vault_uses_cwd_and_is_idempotent() {
     let state = state();
     let cwd = tempfile::tempdir().expect("cwd fixture");
     let out = bin()
-        .args(["uninstall", "--non-interactive", "--confirm"])
+        .args(["remove", "--non-interactive", "--confirm"])
         .current_dir(cwd.path())
         .env("XDG_STATE_HOME", state.path())
         .env("LOCALAPPDATA", state.path())
@@ -113,10 +113,10 @@ fn uninstall_non_interactive_without_vault_uses_cwd_and_is_idempotent() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        !stderr.contains("falta: --vault <directorio>"),
+        !stderr.contains("missing: --vault"),
         "no vault question was asked:\n{stderr}"
     );
-    assert!(!stderr.contains("cancelado"), "{stderr}");
+    assert!(!stderr.contains("cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
@@ -143,19 +143,20 @@ fn reindex_non_interactive_without_vault_uses_cwd_and_fails_typed() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("Sin instalación"),
+        stderr.contains("No installation"),
         "the empty cwd must be reported as an uninstalled vault:\n{stderr}"
     );
     assert!(
-        !stderr.contains("falta: --vault <directorio>"),
+        !stderr.contains("missing: --vault"),
         "no vault question was asked:\n{stderr}"
     );
-    assert!(!stderr.contains("cancelado"), "{stderr}");
+    assert!(!stderr.contains("cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
-/// `install --non-interactive` contra un mirror `http` no-loopback (TEST-NET-2,
-/// sin red real): el gate L4-2 no puede pedir consentimiento sin TUI ⇒ uso
+/// `install --non-interactive` con override `--payload-url` a un mirror
+/// `http` no-loopback (TEST-NET-2, sin red real): el gate L4-2 no puede pedir
+/// consentimiento sin TUI ⇒ uso
 /// (falta un transporte TLS o el consentimiento), no cancelación. Hoy el brazo
 /// de uso de `install_phases` devuelve `UserAborted.exit_code()` = 41.
 #[test]
@@ -169,8 +170,11 @@ fn install_mirror_http_non_interactive_reports_usage() {
             "--skip-model",
             "--vault",
             vault.path().to_str().expect("utf8 vault path"),
+            "--payload-url",
+            "http://198.51.100.7/dl/p.tar.gz",
+            "--payload-sha256",
+            &"0".repeat(64),
         ])
-        .env("TEPOCHCALLI_RELEASE_BASE_URL", "http://198.51.100.7")
         .env("XDG_STATE_HOME", state.path())
         .env("LOCALAPPDATA", state.path())
         .stdin(Stdio::null())
@@ -180,10 +184,10 @@ fn install_mirror_http_non_interactive_reports_usage() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(41), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("falta:"),
+        stderr.contains("missing:"),
         "el panel debe nombrar lo que falta:\n{stderr}"
     );
-    assert!(!stderr.contains("cancelado"), "{stderr}");
+    assert!(!stderr.contains("cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
@@ -211,9 +215,129 @@ fn config_embedder_non_interactive_without_confirm_reports_usage() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("falta:") && stderr.contains("--confirm"),
+        stderr.contains("missing:") && stderr.contains("--confirm"),
         "el panel debe nombrar el flag que falta:\n{stderr}"
     );
-    assert!(!stderr.contains("cancelado"), "{stderr}");
+    assert!(!stderr.contains("cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
+}
+
+// ---------------------------------------------------------------------------
+// Precedencia 2 vs 41: con `--confirm` ausente Y sin TTY, gana el gate que
+// cada comando comprueba primero. El orden es contrato (no uniforme):
+//   reindex / remove ··· `--confirm` (2) → tty (41)
+//   config embedder ···· tty (41) → `--confirm` (2)
+//   update ············· `--payload*` (2, no tiene `--confirm`) → tty (41)
+// Los cuatro casos se fijan aquí: sin TTY, stdin es `/dev/null` (no terminal).
+// ---------------------------------------------------------------------------
+
+/// `reindex` sin `--confirm` y sin TTY: el flag ausente es uso (2) y precede al
+/// 41 de «no TTY» — el orden inverso al de `config embedder`.
+#[test]
+fn reindex_without_confirm_and_without_tty_exits_2_before_41() {
+    let state = state();
+    let cwd = tempfile::tempdir().expect("cwd fixture");
+    let out = bin()
+        .arg("reindex")
+        .current_dir(cwd.path())
+        .env("XDG_STATE_HOME", state.path())
+        .env("LOCALAPPDATA", state.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn binary");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
+    assert!(
+        stderr.contains("--confirm"),
+        "el gate de uso nombra el flag ausente:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("no TTY detected"),
+        "el gate de uso gana: el TTY ni se consulta:\n{stderr}"
+    );
+}
+
+/// `remove` sin `--confirm` y sin TTY: mismo contrato que `reindex` (2, no 41).
+#[test]
+fn remove_without_confirm_and_without_tty_exits_2_before_41() {
+    let state = state();
+    let cwd = tempfile::tempdir().expect("cwd fixture");
+    let out = bin()
+        .arg("remove")
+        .current_dir(cwd.path())
+        .env("XDG_STATE_HOME", state.path())
+        .env("LOCALAPPDATA", state.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn binary");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
+    assert!(
+        stderr.contains("--confirm"),
+        "el gate de uso nombra el flag ausente:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("no TTY detected"),
+        "el gate de uso gana: el TTY ni se consulta:\n{stderr}"
+    );
+}
+
+/// `config embedder` sin `--confirm` y sin TTY: aquí el TTY va primero, así que
+/// la salida es 41 (cancelación) y el panel de `--confirm` no llega a emitirse.
+#[test]
+fn config_embedder_without_confirm_and_without_tty_exits_41_before_2() {
+    let state = state();
+    let cwd = tempfile::tempdir().expect("cwd fixture");
+    let out = bin()
+        .args(["config", "embedder"])
+        .current_dir(cwd.path())
+        .env("XDG_STATE_HOME", state.path())
+        .env("LOCALAPPDATA", state.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn binary");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(41), "stderr:\n{stderr}");
+    assert!(
+        stderr.contains("no TTY detected"),
+        "el TTY se consulta antes del gate de `--confirm`:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("missing: --confirm"),
+        "el gate de uso no se emite: ganó el TTY:\n{stderr}"
+    );
+}
+
+/// `update` sin TTY y con `--payload-url` sin sha: `update` no tiene
+/// `--confirm`, y su gate de uso (`--payload*`) precede al TTY ⇒ 2, no 41.
+#[test]
+fn update_without_tty_and_without_sha_exits_2_before_41() {
+    let state = state();
+    let cwd = tempfile::tempdir().expect("cwd fixture");
+    let out = bin()
+        .args([
+            "update",
+            "--payload-url",
+            "https://example.invalid/p.tar.gz",
+        ])
+        .current_dir(cwd.path())
+        .env("XDG_STATE_HOME", state.path())
+        .env("LOCALAPPDATA", state.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn binary");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
+    assert!(
+        stderr.contains("needs --payload-sha256"),
+        "el gate de uso nombra el flag ausente:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("no TTY detected"),
+        "el gate de uso gana: el TTY ni se consulta:\n{stderr}"
+    );
 }

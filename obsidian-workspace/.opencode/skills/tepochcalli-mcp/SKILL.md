@@ -55,7 +55,8 @@ the standalone one no longer exists.
   `directories` argument has **no effect** — the SDK drops unknown keys and the call indexes the
   configured set; it does not error.
 - **Never guess the roots.** `rag_status().index.available_roots` lists the vault's
-  top-level folders; `index.last_refresh_roots` tells you what the last pass
+  top-level folders (the inventory — **not** the configured set); `index.configured_roots`
+  is the `INDEXER_DIR` set; `index.last_refresh_roots` tells you what the last pass
   actually indexed. Ask, don't assume.
 - **Paths** are always POSIX and **vault-relative**. Input and `output_path` must stay
   inside the vault; `..`, an external absolute path or an escaping symlink ⇒
@@ -141,7 +142,7 @@ the standalone one no longer exists.
 | "index `documentos/` and `materiales/`, everything inside" | you can't pick roots: the user sets `INDEXER_DIR="documentos,materiales"` and restarts the MCP, then `index_refresh()` |
 | "add this folder to what you already index" | the user appends it to `INDEXER_DIR` and restarts the MCP, then `index_refresh()` |
 | "index this loose PDF too" / "only `materiales/x.pdf`" | the user sets `INDEXER_DIR` to that file (a root may be a single file) and restarts, then `index_refresh()` |
-| "what is actually indexed?" | `rag_status()` → `index.last_refresh_roots` and `index.available_roots` |
+| "what is actually indexed?" | `rag_status()` → `index.last_refresh_roots`, `index.configured_roots` and `index.available_roots` |
 | "I have the file in base64" | `convert_base64(data, filename="informe.docx")` or `format: "docx"` |
 | "convert this docx to markdown" | `convert_document("<your-indexed-dir>/informe.docx")` → summary; read `written_to` if needed |
 | "convert it and keep it in `05-outputs/`" | `convert_document(path, output_path="05-outputs/informe.md")` |

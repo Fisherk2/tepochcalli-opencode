@@ -3,21 +3,78 @@
 //! No I/O here: rendering builds `String`s; the caller (`main.rs`) owns the
 //! terminal/filesystem effects. Every constructor takes the secrets to scrub,
 //! so a path-4 key can never leak into a panel, log, or artifact.
+//!
+//! Supera las 500 líneas (tramo 501-700 de `docs/CODE_STYLE.md`): el grueso
+//! son tests de seguridad de la redacción, pinneados a propósito. `scrub_now`
+//! cachea el snapshot por hebra (generación): sin lock ni clon por línea.
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
-use super::error::WizardError;
-use super::phase::Phase;
+use super::error::{take_phase_detail, WizardError};
+use super::phase::Stage;
 
 /// Retry command every failure panel carries (graded contract — keep exact).
 pub const RETRY_COMMAND: &str = "tepochcalli install --resume";
 
 /// Placeholder standing in for a redacted secret (never the secret itself).
-const REDACTED: &str = "[redacted]";
+pub(crate) const REDACTED: &str = "[redacted]";
+
+/// Secretos explícitos anotados en esta corrida (p.ej. la clave path-4 del
+/// vault, que al arrancar el log aún no se conoce). Los leen las DOS capas del
+/// log — el escritor del trail (`adapters::logging`) y el `append` de
+/// `application::failure::write_failure_log` — y vive aquí porque la
+/// aplicación no puede importar adapters. Solo nombres sin prefijo; los
+/// patrones `hf_`/`sk-` los tapa [`scrub_line`] sin anotar nada.
+static NOTED_SECRETS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+/// Generación de [`NOTED_SECRETS`]: sube con cada secreto NUEVO, para que las
+/// cachés por hebra sepan cuándo re-tomar el snapshot sin un lock por línea.
+static SECRETS_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Último `(generación, snapshot)` de esta hebra: solo se re-toma el
+    /// snapshot cuando `note_secrets` añade algo.
+    static SECRET_CACHE: RefCell<(u64, Vec<String>)> = const { RefCell::new((0, Vec::new())) };
+}
+
+/// Anota secretos explícitos para el escritor (idempotente, solo añade).
+pub fn note_secrets(secrets: &[&str]) {
+    let slot = NOTED_SECRETS.get_or_init(|| Mutex::new(Vec::new()));
+    let mut added = false;
+    if let Ok(mut guard) = slot.lock() {
+        for secret in secrets {
+            if !secret.is_empty() && !guard.iter().any(|known| known == secret) {
+                guard.push(secret.to_string());
+                added = true;
+            }
+        }
+    }
+    if added {
+        SECRETS_GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Copia de los secretos anotados hasta ahora (vacía antes de anotar nada).
+#[must_use]
+pub fn snapshot_secrets() -> Vec<String> {
+    NOTED_SECRETS
+        .get()
+        .and_then(|slot| slot.lock().ok())
+        .map(|guard| guard.clone())
+        .unwrap_or_default()
+}
 
 /// Replace every non-empty secret in `text` with `[redacted]`.
 #[must_use]
 pub fn redact(text: &str, secrets: &[&str]) -> String {
+    replace_secrets(text, secrets.iter().copied())
+}
+
+/// Cuerpo de [`redact`] sobre cualquier iterador de secretos (mismo orden y reglas).
+fn replace_secrets<'a>(text: &str, secrets: impl Iterator<Item = &'a str>) -> String {
     let mut out = text.to_string();
     for secret in secrets {
         if secret.is_empty() {
@@ -25,12 +82,96 @@ pub fn redact(text: &str, secrets: &[&str]) -> String {
         }
         out = out.replace(secret, REDACTED);
     }
+    redact_hf_tokens(&out)
+}
+
+/// Los tokens HF que el gate devuelve en su stderr no están en el vault (el
+/// wizard solo los inyecta en el env del hijo), así que `secrets` no los
+/// conoce: se tapan por patrón para que no lleguen a panel ni a log (M-1).
+/// `hf_xet` y otros nombres cortos de biblioteca no son secretos: el mínimo
+/// distingue el token real (~34 caracteres) del prefijo informativo.
+const HF_TOKEN_MIN_LEN: usize = 16;
+
+fn redact_hf_tokens(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("hf_") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 3..];
+        let len = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        if len < HF_TOKEN_MIN_LEN {
+            out.push_str("hf_");
+            continue;
+        }
+        out.push_str(REDACTED);
+        rest = &rest[len..];
+    }
+    out.push_str(rest);
     out
 }
 
-/// Panel heading: names the failed phase (`"install failed (F4)"`).
+/// Redactor COMPARTIDO de los escritores (disco y pantalla): [`redact`] y
+/// después el pase agresivo de patrones, que tapa TODA ocurrencia de `hf_`
+/// y `sk-` con su cola de token — el gate S7
+/// (`grep -E 'hf_[A-Za-z]|sk-'` sobre el log = 0) no admite ni una
+/// ocurrencia, y un `hf_xet` diagnóstico o un `disk-space` en el stderr del
+/// hijo romperían ese gate aunque no sean secretos. Los paneles conservan
+/// [`redact`] solo: sus diagnósticos cortos son intencionales. Llamar aquí
+/// ANTES de tocar disco o pantalla es lo que hace que el `MakeWriter` del
+/// trail y el `append` de `write_failure_log` redacten con la MISMA lógica.
 #[must_use]
-pub fn failure_title(phase: Option<Phase>) -> String {
+pub fn scrub_line(text: &str, secrets: &[&str]) -> String {
+    scrub_token_patterns(&redact(text, secrets))
+}
+
+/// Redacta con los secretos anotados en este instante. Única puerta del
+/// fallback de pantalla (sin subscriber) además del trail y el archivo.
+///
+/// El snapshot se cachea por hebra con generación: el `Mutex` y el `clone()`
+/// de [`NOTED_SECRETS`] solo ocurren cuando `note_secrets` añade algo.
+#[must_use]
+pub fn scrub_now(text: &str) -> String {
+    SECRET_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let generation = SECRETS_GENERATION.load(Ordering::Relaxed);
+        if generation != cache.0 {
+            cache.1 = snapshot_secrets();
+            cache.0 = generation;
+        }
+        scrub_token_patterns(&replace_secrets(text, cache.1.iter().map(String::as_str)))
+    })
+}
+
+/// Tapa cada `hf_` / `sk-` con su cola de token (`[A-Za-z0-9._-]*`).
+/// Sin cola (prefijo suelto) se tapa el prefijo igual: el gate no admite
+/// ni una ocurrencia.
+fn scrub_token_patterns(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let next = match (rest.find("hf_"), rest.find("sk-")) {
+            (Some(h), Some(s)) => Some(if s < h { s } else { h }),
+            (Some(h), None) => Some(h),
+            (None, Some(s)) => Some(s),
+            (None, None) => None,
+        };
+        let Some(at) = next else { break };
+        out.push_str(&rest[..at]);
+        let tail = &rest[at + 3..];
+        let len = tail
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            .count();
+        out.push_str(REDACTED);
+        rest = &tail[len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Panel heading: names the failed stage (`"install failed (I4)"`).
+#[must_use]
+pub fn failure_title(phase: Option<Stage>) -> String {
     match phase {
         Some(phase) => format!("install failed ({})", phase.name()),
         None => "install failed".to_string(),
@@ -42,7 +183,7 @@ pub fn failure_title(phase: Option<Phase>) -> String {
 #[must_use]
 pub fn failure_body(
     context: &str,
-    phase: Option<Phase>,
+    phase: Option<Stage>,
     err: WizardError,
     log_path: &Path,
     secrets: &[&str],
@@ -54,6 +195,7 @@ pub fn failure_body(
     body.push_str(": ");
     body.push_str(&err.to_string());
     body.push('\n');
+    append_phase_detail(&mut body);
     if let Some(code) = err.e_star() {
         body.push_str("code: ");
         body.push_str(code);
@@ -62,7 +204,7 @@ pub fn failure_body(
     // R-offline-3: tras una cancelación deliberada la acción correctiva no es
     // reintentar, sino confirmar que el workspace quedó intacto.
     if err == WizardError::UserAborted {
-        body.push_str("estado: cancelado por el usuario — deshaciendo los cambios aplicados\n");
+        body.push_str("status: cancelled by the user — undoing the applied changes\n");
     } else {
         body.push_str("retry: ");
         body.push_str(RETRY_COMMAND);
@@ -86,7 +228,7 @@ pub fn failure_body_usage(
     missing: &str,
     usage: &str,
     context: &str,
-    phase: Option<Phase>,
+    phase: Option<Stage>,
     log_path: &Path,
     secrets: &[&str],
 ) -> String {
@@ -97,21 +239,41 @@ pub fn failure_body_usage(
     body.push_str(": ");
     body.push_str(context);
     body.push('\n');
-    body.push_str("falta: ");
+    body.push_str("missing: ");
     body.push_str(missing);
     body.push('\n');
-    body.push_str("uso: ");
+    body.push_str("usage: ");
     body.push_str(usage);
     body.push('\n');
     push_log(&mut body, log_path);
     redact(&body, secrets)
 }
 
-/// `phase:` line — only when the failed phase is known.
-fn push_phase(out: &mut String, phase: Option<Phase>) {
+/// `phase:` line — only when the failed stage is known.
+fn push_phase(out: &mut String, phase: Option<Stage>) {
     if let Some(phase) = phase {
         out.push_str("phase: ");
         out.push_str(phase.name());
+        out.push('\n');
+    }
+}
+
+/// `status:` + `detail:` con el veredicto REAL del subproceso que falló
+/// (una sola lectura del portador). Sin portador no se inventa ninguna línea:
+/// el panel solo publica lo que el hijo o el parser dejaron.
+pub fn append_phase_detail(out: &mut String) {
+    let Some(detail) = take_phase_detail() else {
+        return;
+    };
+    out.push_str("status: ");
+    out.push_str(&detail.status);
+    out.push('\n');
+    if detail.tail.is_empty() {
+        return;
+    }
+    for (index, line) in detail.tail.lines().enumerate() {
+        out.push_str(if index == 0 { "detail: " } else { "  " });
+        out.push_str(line);
         out.push('\n');
     }
 }
@@ -130,7 +292,8 @@ mod tests {
     //! pinned here rather than through the CLI.
 
     use super::{failure_body, failure_body_usage, failure_title, redact, RETRY_COMMAND};
-    use crate::domain::{Phase, WizardError};
+    use crate::domain::error::{stash_phase_detail, status_label, take_phase_detail};
+    use crate::domain::{Stage, WizardError};
     use std::path::Path;
 
     const SECRET: &str = "sk-live-3f8a-path4-secret";
@@ -155,6 +318,25 @@ mod tests {
     #[test]
     fn redact_leaves_text_without_the_secret_untouched() {
         assert_eq!(redact("nothing to hide", &[SECRET]), "nothing to hide");
+    }
+
+    /// La caché por hebra no congela los secretos: uno anotado DESPUÉS de la
+    /// primera línea se redacta desde la siguiente (la clave path-4 se conoce
+    /// cuando el log ya lleva rato escribiendo).
+    #[test]
+    fn scrub_now_redacts_a_secret_noted_after_the_first_line() {
+        use super::{note_secrets, scrub_now};
+
+        const LATE: &str = "clave-path4-tardia-4f8a";
+        let line = format!("api_key={LATE}");
+        assert_eq!(scrub_now(&line), line, "aún no anotada: no se inventa");
+        note_secrets(&[LATE]);
+        assert_eq!(scrub_now(&line), "api_key=[redacted]");
+        assert_eq!(
+            scrub_now("hf_xet"),
+            "[redacted]",
+            "el pase de patrones sigue"
+        );
     }
 
     #[test]
@@ -182,10 +364,31 @@ mod tests {
         assert_eq!(out, "/tmp/state/[redacted]/install.log");
     }
 
+    /// M-1: el `HF_TOKEN` se inyecta en el hijo del gate, no se lee del vault:
+    /// `redact` debe cubrirlo por patrón aunque `secrets` esté vacío.
+    #[test]
+    fn redact_scrubs_an_unknown_hf_token_from_a_gate_stderr() {
+        let token = "hf_aBcDeF1234567890XyZ";
+        let body = failure_body(
+            &format!("hf_xet: auth failed with {token}"),
+            Some(Stage::I2),
+            WizardError::Timeout,
+            Path::new("/tmp/state/install.log"),
+            &[],
+        );
+        assert!(!body.contains(token), "token del gate filtrado: {body}");
+        assert!(body.contains("[redacted]"), "{body}");
+        assert!(body.contains("gate timeout after 900 s"), "{body}");
+        assert!(
+            body.contains("hf_xet: auth failed"),
+            "un prefijo corto es diagnóstico, no un secreto: {body}"
+        );
+    }
+
     #[test]
     fn title_names_the_phase_only_when_one_is_known() {
         assert_eq!(failure_title(None), "install failed");
-        for phase in Phase::all() {
+        for phase in Stage::all() {
             let title = failure_title(Some(phase));
             assert_eq!(title, format!("install failed ({})", phase.name()));
         }
@@ -216,17 +419,17 @@ mod tests {
         // cancel; the panel states the workspace is untouched instead.
         let body = failure_body(
             "install: cancelled",
-            Some(Phase::F6),
+            Some(Stage::I2),
             WizardError::UserAborted,
             Path::new("/tmp/state/install-4.log"),
             &[],
         );
         assert!(
-            body.contains("estado: cancelado por el usuario — deshaciendo los cambios aplicados"),
+            body.contains("status: cancelled by the user — undoing the applied changes"),
             "{body}"
         );
         assert!(
-            !body.contains("quedó como estaba"),
+            !body.contains("as it was"),
             "el panel no puede afirmar un resultado que no midió: {body}"
         );
         assert!(!body.contains("retry:"), "{body}");
@@ -239,23 +442,23 @@ mod tests {
     fn cancel_panel_never_claims_the_workspace_was_restored() {
         let body = failure_body(
             "install: cancelled",
-            Some(Phase::F6),
+            Some(Stage::I2),
             WizardError::UserAborted,
             Path::new("/tmp/state/install-4.log"),
             &[],
         );
         assert!(
-            !body.contains("quedó como estaba"),
+            !body.contains("as it was"),
             "afirmación no medida en el panel: {body}"
         );
-        assert!(body.contains("deshaciendo los cambios aplicados"), "{body}");
+        assert!(body.contains("undoing the applied changes"), "{body}");
     }
 
     /// Hueco #10a(a) — panel con fase AUSENTE (`phase: None`) y cancelación:
     /// la única combinación que ningún test cubría (los existentes llevan
-    /// `Some(F6)` o `Some(F7)`).
+    /// `Some(I2)` o `Some(I5)`).
     ///
-    /// El contexto es de una cancelación GENUINA (F6): el `vault selection
+    /// El contexto es de una cancelación GENUINA (I2): el `vault selection
     /// failed` headless ya no pasa por `failure_body` (es un fallo de uso —
     /// `failure_body_usage`, #10b), y fijarlo aquí acoplaba el shape de
     /// cancelación a un caso que ya no lo es.
@@ -267,7 +470,7 @@ mod tests {
     #[test]
     fn body_without_phase_and_user_aborted_states_the_cancel_without_retry() {
         let body = failure_body(
-            "install: phase F6 failed",
+            "install: phase I2 failed",
             None,
             WizardError::UserAborted,
             Path::new("/tmp/state/install-0.log"),
@@ -278,7 +481,7 @@ mod tests {
             "sin fase conocida no hay línea phase: {body}"
         );
         assert!(
-            body.contains("estado: cancelado por el usuario — deshaciendo los cambios aplicados"),
+            body.contains("status: cancelled by the user — undoing the applied changes"),
             "{body}"
         );
         assert!(!body.contains("retry:"), "{body}");
@@ -295,7 +498,7 @@ mod tests {
     #[test]
     fn body_without_phase_keeps_the_retry_command_for_a_real_failure() {
         let body = failure_body(
-            "install: phase F4 failed",
+            "install: phase I4 failed",
             None,
             WizardError::NetDownload,
             Path::new("/tmp/state/install-0.log"),
@@ -310,20 +513,20 @@ mod tests {
             body.contains(expected_retry.as_str()),
             "un fallo real reintenta aunque no se sepa la fase: {body}"
         );
-        assert!(!body.contains("estado: cancelado"), "{body}");
+        assert!(!body.contains("status: cancelled"), "{body}");
         assert!(body.contains("log: /tmp/state/install-0.log"), "{body}");
     }
 
     #[test]
     fn body_with_phase_names_it_and_skips_the_code_line_without_e_star() {
         let body = failure_body(
-            "install: phase F7 failed",
-            Some(Phase::F7),
+            "install: phase I5 failed",
+            Some(Stage::I5),
             WizardError::Internal,
             Path::new("/tmp/state/install-2.log"),
             &[],
         );
-        assert!(body.starts_with("phase: F7\n"), "{body}");
+        assert!(body.starts_with("phase: I5\n"), "{body}");
         assert!(body.contains("internal wizard error"), "{body}");
         assert!(
             !body.contains("code:"),
@@ -337,7 +540,7 @@ mod tests {
         let log = format!("/tmp/state/{SECRET}/install-3.log");
         let body = failure_body(
             &context,
-            Some(Phase::F6),
+            Some(Stage::I2),
             WizardError::ApiAuth,
             Path::new(&log),
             &[SECRET],
@@ -358,11 +561,11 @@ mod tests {
     #[test]
     fn body_usage_names_the_missing_flag_and_never_claims_a_cancel() {
         let log = Path::new("/tmp/state/install-9.log");
-        for (phase, has_phase) in [(None, false), (Some(Phase::F2), true)] {
+        for (phase, has_phase) in [(None, false), (Some(Stage::I1), true)] {
             let body = failure_body_usage(
                 "tepochcalli",
-                "--vault <directorio>",
-                "tepochcalli --vault <directorio> --non-interactive <subcomando>",
+                "--vault <directory>",
+                "tepochcalli --vault <directory> --non-interactive <subcommand>",
                 "vault selection failed",
                 phase,
                 log,
@@ -377,14 +580,14 @@ mod tests {
                 body.contains("cause: tepochcalli: vault selection failed"),
                 "cause = command: context (sin el Display del err): {body}"
             );
-            assert!(body.contains("falta: --vault <directorio>"), "{body}");
+            assert!(body.contains("missing: --vault <directory>"), "{body}");
             assert!(
                 body.contains(
-                    "uso: tepochcalli --vault <directorio> --non-interactive <subcomando>"
+                    "usage: tepochcalli --vault <directory> --non-interactive <subcommand>"
                 ),
                 "{body}"
             );
-            assert!(!body.contains("estado:"), "{body}");
+            assert!(!body.contains("status:"), "{body}");
             assert!(!body.contains("cancelled by user"), "{body}");
             assert!(!body.contains(RETRY_COMMAND), "{body}");
             assert!(!body.contains("retry:"), "{body}");
@@ -399,8 +602,8 @@ mod tests {
         let context = format!("vault selection failed {SECRET}");
         let body = failure_body_usage(
             "tepochcalli",
-            "--vault <directorio>",
-            "tepochcalli --vault <directorio> --non-interactive <subcomando>",
+            "--vault <directory>",
+            "tepochcalli --vault <directory> --non-interactive <subcommand>",
             &context,
             None,
             Path::new("/tmp/state/install-9.log"),
@@ -408,5 +611,85 @@ mod tests {
         );
         assert!(!body.contains(SECRET), "secret leaked: {body}");
         assert!(body.contains("[redacted]"), "{body}");
+    }
+
+    /// El portador de fase: el panel publica el status crudo y la cola real
+    /// del stderr (traceback incluido) y lo hace UNA sola vez.
+    #[test]
+    fn body_publishes_the_real_status_and_the_stderr_tail_once() {
+        let _ = take_phase_detail();
+        stash_phase_detail(
+            status_label(1),
+            "Traceback (most recent call last):\n  File \"app.py\", line 342\nRuntimeError: boom",
+        );
+        let body = failure_body(
+            "install: phase I5 failed",
+            Some(Stage::I5),
+            WizardError::PhaseFailed,
+            Path::new("/tmp/state/install-2.log"),
+            &[],
+        );
+        assert!(body.contains("status: exit 1"), "{body}");
+        assert!(
+            body.contains("detail: Traceback (most recent call last):"),
+            "{body}"
+        );
+        assert!(
+            body.contains("  File \"app.py\", line 342"),
+            "las líneas siguientes se indentan: {body}"
+        );
+        assert!(body.contains("RuntimeError: boom"), "{body}");
+
+        // Una sola lectura del portador: el panel siguiente no lo repite.
+        let second = failure_body(
+            "install: phase I5 failed",
+            Some(Stage::I5),
+            WizardError::PhaseFailed,
+            Path::new("/tmp/state/install-2.log"),
+            &[],
+        );
+        assert!(!second.contains("detail:"), "{second}");
+        assert!(!second.contains("status:"), "{second}");
+    }
+
+    /// Sin portador no se inventa ninguna línea: el panel solo publica lo que
+    /// el hijo o el parser dejaron.
+    #[test]
+    fn body_without_a_carrier_invents_no_status_line() {
+        let _ = take_phase_detail();
+        let body = failure_body(
+            "install: phase I4 failed",
+            Some(Stage::I4),
+            WizardError::NetDownload,
+            Path::new("/tmp/state/install-3.log"),
+            &[],
+        );
+        assert!(!body.contains("status:"), "{body}");
+        assert!(!body.contains("detail:"), "{body}");
+    }
+
+    /// El detalle se redacta como el resto del cuerpo: un token HF dentro del
+    /// stderr del hijo no puede llegar al panel ni al log.
+    #[test]
+    fn the_stderr_tail_is_redacted_too() {
+        let token = "hf_aBcDeF1234567890XyZ";
+        let _ = take_phase_detail();
+        stash_phase_detail(status_label(1), &format!("ValueError: bad token {token}"));
+        let body = failure_body(
+            "install: phase I2 failed",
+            Some(Stage::I2),
+            WizardError::PhaseFailed,
+            Path::new("/tmp/state/install-4.log"),
+            &[],
+        );
+        assert!(!body.contains(token), "token filtrado: {body}");
+        assert!(body.contains("ValueError: bad token"), "{body}");
+    }
+
+    #[test]
+    fn the_status_label_separates_an_exit_code_from_a_signal() {
+        assert_eq!(status_label(1), "exit 1");
+        assert_eq!(status_label(0), "exit 0");
+        assert_eq!(status_label(-1), "killed by a signal (no exit code)");
     }
 }

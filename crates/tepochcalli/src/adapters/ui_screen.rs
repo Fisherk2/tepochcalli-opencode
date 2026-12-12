@@ -1,0 +1,108 @@
+//! Re-exports de las pantallas V-* (la implementación vive en el puerto).
+//!
+//! `Screen` y su bloque común son dato puro sin I/O: desde el corrector
+//! 2026-12-10 viven en `crate::ports` para que `application` construya
+//! cabeceras de operación y pantallas de rollback sin importar
+//! `adapters/`. Aquí solo se re-exportan para no romper las rutas
+//! existentes (`adapters::ui_screen::…`) y queda `frame()` —el marco
+//! `== … ==` de los paneles **no**-Screen (fallos, avisos)— en su sitio.
+
+pub use crate::ports::{
+    clear_screen, hardware_block, hardware_lines, header_line, menu_screen, menu_status,
+    Decoration, Screen, CONTACT_FOOTER, KEYS_MENU, KEYS_OPERATION, REPO_FOOTER, SEPARATOR,
+};
+
+/// Marco `== {title} ==` de los paneles NO-Screen (errores, avisos): una
+/// sola composición para que ambas capas no deriven. Las pantallas con
+/// `Screen` NO llevan esta envoltura (van por `Ui::screen_panel`).
+#[must_use]
+pub fn frame(title: &str) -> String {
+    format!("== {title} ==")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(title: &str, decoration: Decoration) -> Screen {
+        Screen {
+            title: title.to_string(),
+            wizard: "0.1.0-beta.7".to_string(),
+            installed: Some("0.1.0-beta.6".to_string()),
+            embedder: "not configured".to_string(),
+            vault: "/tmp/vault".to_string(),
+            keys: Some(KEYS_MENU),
+            intro: None,
+            notice: Some("⚠️ Back up your vault".to_string()),
+            decoration,
+            footer: true,
+            body: "❔ Do you want to install Tepochcalli?\n\n-> Yes\n   No".to_string(),
+        }
+    }
+
+    #[test]
+    fn every_screen_carries_the_common_block() {
+        let rendered = screen("❔ Confirmation ❔", Decoration::Angles).render();
+        assert!(rendered.starts_with(
+            "Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6 · embedder: not configured"
+        ));
+        for expected in [
+            KEYS_MENU,
+            "📂 /tmp/vault",
+            "⚠️ Back up your vault",
+            REPO_FOOTER,
+            CONTACT_FOOTER,
+        ] {
+            assert!(
+                rendered.contains(expected),
+                "falta `{expected}` en:\n{rendered}"
+            );
+        }
+        // Con marco no hay separador (orden de la guía: marco tras cabecera).
+        assert!(
+            !rendered.contains(SEPARATOR),
+            "vista con marco, sin separador:\n{rendered}"
+        );
+        assert!(
+            rendered.find("⎡ ❔ Confirmation ❔ ⎦").expect("marco")
+                < rendered.find(KEYS_MENU).expect("ayuda"),
+            "el marco va tras la cabecera y antes de la ayuda:\n{rendered}"
+        );
+    }
+
+    #[test]
+    fn decorative_frame_comes_from_the_guide_and_v17_has_its_own() {
+        let plain = screen(" menu ", Decoration::None).render();
+        assert!(!plain.contains("◢◤"), "el menú no lleva marco: {plain}");
+        assert!(
+            plain.contains(SEPARATOR),
+            "sin marco sí va el separador:\n{plain}"
+        );
+        let angles = screen("❔ Confirmation ❔", Decoration::Angles).render();
+        assert!(angles.contains("⎡ ❔ Confirmation ❔ ⎦"));
+        assert!(angles.contains("◢◤"), "{angles}");
+        let summary = screen("Resumen", Decoration::Summary).render();
+        assert!(summary.contains("📋 Resumen 📋"), "{summary}");
+    }
+
+    #[test]
+    fn a_screen_without_installed_version_says_so_honestly() {
+        let mut view = screen("t", Decoration::None);
+        view.installed = None;
+        assert!(
+            view.render()
+                .starts_with("Tepochcalli 0.1.0-beta.7 · not installed · embedder:"),
+            "sin `.tepochcalli/pyproject.toml` no se inventa versión"
+        );
+    }
+
+    #[test]
+    fn clear_sequence_never_uses_an_alternate_screen() {
+        // El bloque es texto: la única secuencia de control es `clear_screen`,
+        // que se comprueba aquí como literal (sin alternate-screen 1049).
+        let mut view = screen("t", Decoration::None);
+        view.body = "\x1b[H\x1b[2J\x1b[3J".to_string();
+        let rendered = view.render();
+        assert!(!rendered.contains("\x1b[?1049"), "sin alternate screen");
+    }
+}

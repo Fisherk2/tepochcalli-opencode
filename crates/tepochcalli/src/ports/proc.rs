@@ -18,6 +18,8 @@ pub struct CommandOutput {
 
 /// Runs external commands (`uv`, `python -m tepochcalli_flow`, …).
 /// Never `shell = true`: the program path is always explicit.
+/// El stderr del hijo se reenvía en vivo a la salida viva activa
+/// ([`crate::ports::LiveOutput`]); el `CommandOutput` conserva el texto completo.
 pub trait CommandRunner {
     /// Run `program` with `args` in `cwd` and the given extra `env` pairs.
     fn run(

@@ -311,7 +311,7 @@ def test_refresh_without_api_key_for_litellm_reports_e_api_auth(
     `nonet` de este módulo: cualquier dial real lo convertiría en `INTERNAL`
     y el test fallaría solo (auto-exigente).
     """
-    config_dir = tmp_path / ".tepochcalli" / "config"
+    config_dir = tmp_path / ".tepochcalli"
     config_dir.mkdir(parents=True)
     (tmp_path / citation.RESOURCES_DIR).mkdir()  # el default exige la raíz (T8)
     (config_dir / "tepochcalli.toml").write_text(

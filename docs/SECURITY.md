@@ -25,9 +25,10 @@
 | Ruta / dato | Motivo |
 | --- | --- |
 | Cualquier API key (`.env*`, claves LiteLLM/OpenAI embedders) | secreto en VCS = filtración permanente |
-| `.tepochcalli/config/` (incl. `tepochcalli.toml`) | puede contener claves y prefs del usuario |
+| `.tepochcalli/tepochcalli.toml` | puede contener claves y prefs del usuario; gitignore por fichero, `600` y `deny` global para los agentes del vault (excepto el `.example`) |
 | `.tepochcalli/db/` | contenido indexado del investigador = dato sensible |
 | `.tepochcalli/models/`, `venv/`, `bin/` | artefactos regenerables (no secreto, pero gigabytes) |
+| `.tepochcalli-backup-*/` (raíz del vault) | U1 de Update (ADR-024, Accepted 2026-12-07) copia ahí `tepochcalli.toml` — puede llevar `api_key`— y `opencode.json`; gitignored (tarea de implementación del template, §Enmienda 2026-12-07 de spec-vault-structure) y bajo `deny` vigente `edit`+`read` (regla del toml anidado) |
 | PDFs/notas bajo `00-resources/` que el usuario no quiera versionar | decisión del usuario; el template no fuerza git del contenido |
 
 Los `.gitignore` del repo y del payload aplican estas reglas; la política manda aunque un
@@ -112,7 +113,7 @@ requeriría rewiring del conector, fuera del scope v1):
   del usuario de la máquina.
 * Configuración con secretos: sustitución `{env:VAR}` en `opencode.json` — nunca literal de
   clave en el JSON commiteado; o `api_key_env` apuntando a variable en
-  `.tepochcalli/config/` local.
+  `.tepochcalli/tepochcalli.toml` local (raíz del runtime).
 * **Clave de API (camino `litellm`):** `api_key_env` guarda **solo el nombre** de la
   variable, nunca el valor. La clave no aparece en logs, en el `repr()` de embedder/config ni
   en ningún payload MCP (test de no-fuga, T6); las excepciones de API se reescriben con el
@@ -120,29 +121,34 @@ requeriría rewiring del conector, fuera del scope v1):
   arrastrar el traceback, y el fallo de credencial sale como `E_API_AUTH` con `fix_hint` que
   nombra la variable — jamás su contenido.
 
-## Wizard sobre el vault: sobrescritura, backup y endpoint (flujo destino, Accepted 2026-11-19)
+## Wizard sobre el vault: sobrescritura, staging y endpoint (flujo destino, Accepted 2026-11-19; mecanismo revisado 2026-12-04)
 
-Excepción aprobada por el dueño (2026-11-18, [docs/CODE_STYLE.md](CODE_STYLE.md) §Reglas
-específicas del payload): en el flujo vigente desde el 2026-11-19, **Update (H7)** sobrescribe `.opencode/`,
-`.tepochcalli/`, `.gitignore`, `opencode.json` y `AGENTS.md`; **Desinstall (H8)** remueve
-`.opencode/`, `.tepochcalli/` y `opencode.json` — **no** `AGENTS.md` (BACKLOG.md §2 / US-H8) —, ambos con
-backup obligatorio antes de pisar/quitar y advertencia visible — amplían el alcance
-anterior (no existía `update`; `uninstall` solo borraba `.tepochcalli/`). La primera Install y las
-re-entradas `config` siguen con merge conservador byte-a-byte salvo los `mcp.servers.*` gestionados.
+Excepción aprobada por el dueño y vigente ([docs/CODE_STYLE.md](CODE_STYLE.md) §Reglas específicas
+del payload; [ADR-022](adr/adr-022-instalacion-staging-atomico.md) staging y
+[ADR-024](adr/adr-024-update-backup-merge.md) backup/merge): **Update** cubre solo las 3 entradas
+gestionadas (`.opencode/`, `.tepochcalli/`, `opencode.json`) y antes copia `tepochcalli.toml` +
+`opencode.json` a `.tepochcalli-backup-<UTC>/`; **Remove** sigue R1–R4 sin restore. La primera Install
+y las re-entradas `config` mantienen merge conservador salvo los `mcp.servers.*` gestionados.
 Estado: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
-[ADR-015](adr/adr-015-dispositivo-inferencia-wizard.md) **Accepted 2026-11-19**, Phase 6.5
-**COMPLETADA 2026-11-19** en [WORKFLOW.md](WORKFLOW.md) (verificada en Linux; Windows/TD-52 y
-`uvx` desde PyPI siguen `declarado`). Reglas:
+[ADR-015](adr/adr-015-dispositivo-inferencia-wizard.md) **Accepted**, Phase 6.5 completada
+(verificada en Linux; Windows sigue sin verificación de campo, TD-52). Las betas `0.1.0b11`–`0.1.0b15`
+se publicaron **solo en PyPI** por orden expresa del dueño, con la receta autorizada sin tag ni
+GitHub Release; el protocolo contractual de release por tag (`publish.yml`/`release.yml`, environment
+`release`) sigue vigente para las releases completas. Reglas:
 
-* **Backup obligatorio antes de pisar + advertencia visible** con el directorio objetivo. El `.bak`
-  vive en el vault del usuario: no introduce secretos nuevos, pero **hereda el contenido** del
-  fichero respaldado — si el usuario puso claves literales en `opencode.json` (la política manda
-  `{env:VAR}`, §MCP arriba), esas claves quedan también en el `.bak` y le aplica §Nunca se commitea.
-* **Rollback como control de integridad (2026-11-20, D-009 / ADR-016):** en H6/H7/H9, el
+* **Staging atómico antes de pisar + advertencia visible** con el directorio objetivo. Mientras
+  existe, el staging contiene el mismo material que el destino —incluida la config con `api_key`—;
+  se borra al publicar y en cancelación/error, y las reglas `deny` del payload deben cubrirlo.
+* **Transitorios y bookkeeping:** la regla `edit` deny `*.tepochcalli-staging*` y las 2 líneas de
+  gitignore para `.tepochcalli-staging*/` y `.tepochcalli-backup-*/` quedan declaradas como tarea del
+  payload (P5, docs/backlog/wizard-etapas-instalacion.md §7). El bookkeeping `.cache/huggingface/`
+  que `hf download --local-dir` deja dentro de cada snapshot de `MODEL_DIR` **no contiene secretos**
+  (metadatos de HuggingFace: URLs/etags); debe conservarse — habilita el re-download no-op offline.
+* **Rollback como control de integridad (2026-11-20, D-009 / ADR-016; mecanismo 2026-12-04, ADR-022):** en H6/H7/H9, el
   **preflight de red** ocurre antes de cualquier escrito — sin red ⇒ cancelación con error tipado
-  y cero cambios; la cancelación de la descarga (TUI o Ctrl+C) detiene el stream, borra parciales
-  y compensa lo aplicado usando el **backup + journal** de H7/H8, verificando después que no quedan
-  restos (incluidos `.bak` y markers). Es una garantía de **no-destrucción**: notas, PDFs,
+  y cero cambios; la cancelación de la descarga (Ctrl+C) detiene el stream, borra parciales
+  y descarta el **staging**, verificando después que no quedan
+  restos (incluidos staging y markers). Es una garantía de **no-destrucción**: notas, PDFs,
   `.obsidian/` y configuración propia del usuario nunca se tocan, y no se admite modo degradado
   ni instalación parcial en tiempo de instalación (el degradado es solo de runtime). Ver
   [APPFLOW.md](APPFLOW.md) §6 y [PRD.md](PRD.md) §Nota 2026-11-20.
@@ -150,7 +156,7 @@ Estado: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
   `00-resources/` intocados (regla maestra de APPFLOW §e: ningún fallo ni operación pierde datos
   del usuario).
 * **Clave literal del wizard:** el `api_key` de `[embedding]` sigue viviendo **solo** en
-  `.tepochcalli/config/tepochcalli.toml` (gitignored, §Nunca se commitea); en `opencode.json` solo
+  `.tepochcalli/tepochcalli.toml` (raíz del runtime, gitignored por fichero, §Nunca se commitea); en `opencode.json` solo
   `{env:VAR}` o `api_key_env` con el **nombre** de la variable, nunca el valor.
 * **Anti-exfiltración en `model` (cross-ref):** la guarda que rechaza `://`, `http` y `@` dentro del
   `model` de LiteLLM está **implementada** (`.tepochcalli/flow/tepochcalli_flow/config.py:357-369`) y se
@@ -166,26 +172,39 @@ Estado: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
 
 | Artefacto | Origen verificado | Integridad |
 | --- | --- | --- |
-| Wizard `install.sh`/binarios | GitHub Releases de este repo (cargo-dist) | SHA-256 en release; caveat `curl \| sh`: inspeccionar el script o usar `cargo binstall` |
+| Wizard + payload del vault | **Default:** una sola rueda de PyPI (`uvx tepochcalli`, maturin `bindings = "bin"`) con `obsidian-workspace/` embebido (`data = "wheel-data"`) | `uvx` resuelve la rueda publicada; el wizard valida localmente las 5 rutas exigidas (`AGENTS.md`, `opencode.json`, `.tepochcalli/uv.lock`, `.tepochcalli/flow/`, `.tepochcalli/mcp/`) ⇒ `PayloadCorrupt` si falta alguna, sin fallback a red |
+| Wizard `install.sh`/binarios (canal heredado) | `cargo binstall` / scripts de releases antiguas; hoy no hay assets binarios en Releases (ver README §Troubleshooting) | SHA-256 del asset cuando existe; caveat `curl \| sh`: inspeccionar el script o usar `uvx` |
 | `uv` | astral-sh (binario oficial, fase 4 wizard) | checksum del wizard |
 | Wheels Python (`cocoindex[lancedb,sentence-transformers,litellm]`, `markitdown[docx,pptx,xlsx,xls,pdf]`, `sentence-transformers`) | PyPI vía `uv sync`, pineado por `uv.lock` | hashes del lockfile |
-| Modelo `paraphrase-multilingual-MiniLM-L12-v2` | HuggingFace, org oficial `sentence-transformers` | revisión pin documentada en specs/spec-embeddings.md; cache en `models/` |
-| Payload del vault (tarball template) | asset de la misma GitHub Release | SHA-256 |
+| Modelo de embeddings elegido (ID de HF libre o fila del catálogo; sin default) | HuggingFace, repositorio del ID elegido | revisión pin por SHA documentada en specs/spec-embeddings.md; snapshot en `<MODEL_DIR>/<slug>@<sha>/` vía subprocess `uvx --from "huggingface_hub==1.33.0" hf download … --local-dir` (D-016/ADR-023, Accepted 2026-12-07); cache en `MODEL_DIR` (default `models/`) |
+| Payload del vault (tarball template, **compatibilidad**) | asset `tepochcalli-workspace-<ver>.tar.gz` de la misma GitHub Release, **solo** con `--payload-url` + `--payload-sha256` | SHA-256 del sidecar (obligatorio con el override); en el default no hay descarga del payload |
 
 Regla: ninguna descarga pasa por espejos/proxies de terceros por defecto; `--offline` desactiva
-todo egress y exige caché previa.
+todo egress y exige caché previa. No se afirma firma/atestación propia de la rueda: `publish.yml`
+(camino contractual por tag) publica con token y `attestations: false`; las betas publicadas en PyPI
+por orden del dueño omiten ese workflow. La integridad es la de la rueda publicada en PyPI más la
+validación local de las 5 rutas del payload.
+
+La concesión de `custom_code`/`auto_map` es **denegada por omisión**: el CLI
+`probe-custom-code --model <id> --revision <40-hex sha>` consulta **solo metadatos** (sin pesos y sin
+red más allá del mirror configurado), lista los `.py`, nombra repo+SHA y advierte de que el código de
+tercero se ejecuta en el venv del vault y puede leer `00-resources/`, `.tepochcalli/db/` y el TOML
+con la API key. Solo un **Yes** explícito activa `--trust-remote-code` y escribe la constancia en
+`.tepochcalli/tepochcalli.toml`; bajo `--non-interactive` el bloqueo es tipado (43-45), sin escribir
+modelo. No hay reanudación entre procesos: `huggingface_hub` 1.33.0 solo reintenta dentro de una
+corrida y `.cache/` es un workspace, no una descarga reanudable.
 
 ## Model de amenaza resumido (v1)
 
 | Amenaza | Prob. | Impacto | Mitigación vigente |
 | --- | --- | --- | --- |
-| Filtro de claves al commitear el vault | media | alto | gitignore config/ + checklist AGENTS.md + `{env:VAR}` |
+| Filtro de claves al commitear el vault | media | alto | gitignore por fichero de `tepochcalli.toml` + checklist AGENTS.md + `{env:VAR}` |
 | Inyección de prompt vía material ingerido | media | medio | regla de datos-como-citas + `/validate`/`/cite` |
 | Lectura de archivos sensibles por markitdown | media | medio-alto | §MarkItDown arriba; **B′** — entrada y salida validadas dentro del vault (`paths`), `file:` fuera ⇒ `VALIDATION_ERROR`; uso guiado por petición explícita |
 | `arbitrary file write` vía el conversor | baja | alto | `writer.write_atomic` (temp + rename) + idempotencia D66: nunca sobrescribe material del usuario; destino por defecto `00-resources/` (ADR-009) |
 | Fuga de clave de API vía logs o payloads MCP | baja | alto | `api_key_env` guarda solo el nombre; redacción `***` en excepciones; test de no-fuga en logs/`repr`/payload (T6) |
 | Índice expuesto al sincronizar el vault | media | medio | `db/` fuera de git; advertir en APPFLOW/README futuro: nubes personales (OneDrive/Dropbox) copiarían `.tepochcalli/db/` — recomendar excluir el vault o la ruta de sync |
-| Supply-chain (deps Rust/Python) | baja | alto | pins (uv.lock, cargo-dist), releases solo por tag con CI |
+| Supply-chain (deps Rust/Python) | baja | alto | pins (uv.lock, Cargo.lock), publicación contractual por tag con CI (betas: receta autorizada, solo PyPI) |
 
 ## Hardening futuro (no bloquea v1)
 
@@ -195,6 +214,6 @@ todo egress y exige caché previa.
 
 ## Contactos y enlaces
 
-* `CONTRIBUTING.md` (raíz del repo) es placeholder: completar junto con Phase 1.
+* `CONTRIBUTING.md` (raíz del repo): flujo de ramas, PR a `develop`, squash, gates y despliegue.
 * Requisitos: [BACKLOG.md](BACKLOG.md) · Specs afectadas: spec-markitdown (§seguridad del canal),
   spec-mcp-server (§validaciones), spec-embeddings (§claves), spec-vault-structure (§gitignore).

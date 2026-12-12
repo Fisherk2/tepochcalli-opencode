@@ -52,8 +52,12 @@ default: quality
 # --- Python: flow + MCP (todo lo `python-*` es exclusivo de este lenguaje) ---
 
 # Sincroniza dependencias exactas de uv.lock dentro del venv del proyecto.
+# `--extra cpu` (ADR-026): torch vive en extras en conflicto y el venv de
+# desarrollo lleva la variante CPU. Lo llevan también todos los `uv run`
+# de este fichero: sin él, la resolución por defecto instala la variante
+# cu130 sobre la CPU (medido: 20 paquetes CUDA y ~4 min de copia en NTFS).
 python-sync:
-    cd {{flow_dir}} && uv sync --frozen
+    cd {{flow_dir}} && uv sync --frozen --extra cpu
 
 # Añade una dependencia al grupo dev del venv del vault. R1 (AGENTS.md):
 # antes de ejecutar, verificar con `grep` en uv.lock/pyproject.toml que la
@@ -86,7 +90,7 @@ python-fmt-check:
 # tipos de terceros del venv (7 errores fantasma).
 # Gate de tipos Python: mypy estricto sobre flow + mcp (misma forma que CI).
 python-typecheck:
-    cd {{flow_dir}} && uv run python -m mypy
+    cd {{flow_dir}} && uv run --extra cpu python -m mypy
 
 # --- Suites por módulo (esquema del dueño 2026-11-17) ---
 # Cada receta corre SOLO los tests de su módulo e INFORMA su tiempo: la regla es
@@ -113,9 +117,11 @@ python-typecheck:
 test-mcp-tools:
     #!/usr/bin/env bash
     set -uo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
         ../../tests/integration/test_mcp_add_source.py \
         ../../tests/integration/test_mcp_budget_adversarial.py \
         ../../tests/integration/test_mcp_rag_status.py \
@@ -132,9 +138,11 @@ test-mcp-tools:
 test-mcp-wire:
     #!/usr/bin/env bash
     set -uo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
         ../../tests/e2e/test_mcp_contract.py \
         ../../tests/e2e/test_mcp_journey.py \
         ../../tests/e2e/test_mcp_transversal.py \
@@ -149,9 +157,11 @@ test-mcp: test-mcp-tools test-mcp-wire
 test-engine:
     #!/usr/bin/env bash
     set -uo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
         ../../tests/integration/test_app_wiring.py \
         ../../tests/integration/test_change_detection.py \
         ../../tests/integration/test_delta.py \
@@ -170,9 +180,11 @@ test-engine:
 test-converter:
     #!/usr/bin/env bash
     set -uo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
         ../../tests/integration/test_mcp_convert_base64.py \
         ../../tests/integration/test_mcp_convert_document.py \
         ../../tests/integration/test_mcp_list_formats.py \
@@ -188,9 +200,11 @@ test-converter:
 test-acceptance:
     #!/usr/bin/env bash
     set -uo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune' EXIT
     start="$(date +%s)"
     status=0
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml \
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
         ../../tests/support/test_corpus_manifest.py \
         ../../tests/e2e/test_methodology_evidence.py || status=$?
     echo "test-acceptance: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
@@ -201,16 +215,19 @@ test-acceptance:
 # busca la config en el ancestro común (raíz del repo, sin config) y NO lee el
 # pyproject del vault: sin `-c`, unit se quedaría sin `-n 3` (medido 2026-11-16:
 # sesión sin línea `configfile:` y sin workers gw*).
-python-test-unit:
-    cd {{flow_dir}} && uv run python -m pytest -c pyproject.toml ../../tests/unit
+python-test-unit: logs-prune
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml ../../tests/unit
+    @just --quiet logs-prune
 
 # Tests marcados `slow` (mediciones de latencia): no pertenecen a CI.
-python-test-slow:
-    cd {{flow_dir}} && uv run python -m pytest -m slow
+python-test-slow: logs-prune
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -m slow
+    @just --quiet logs-prune
 
 # Tests que casan con un patrón -k: `just python-test-file delta`.
-python-test-file name:
-    cd {{flow_dir}} && uv run python -m pytest -k "{{name}}"
+python-test-file name: logs-prune
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -k "{{name}}"
+    @just --quiet logs-prune
 
 # Duraciones top-40 de la suite COMPLETA (`--durations=40 -q`): auditoría de
 # lentitud para la regla "suites de módulo ≤10 min" del dueño (2026-11-17).
@@ -219,65 +236,65 @@ python-test-file name:
 # `test-converter`).
 # NO está en `ci` ni en `quality`.
 python-test-durations *args:
-    cd {{flow_dir}} && uv run python -m pytest -m "not slow" --durations=40 -q {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -m "not slow" --durations=40 -q {{args}}
 
 # Cobertura real con subprocesos (refresh/verify corren en hijos): gate >=95 %.
 # Medido 2026-11-16: 50m46s, 97 % (regla 2 del dueño: <30 min — aún no cumplida).
 python-coverage:
-    cd {{flow_dir}} && uv run python -m coverage erase
+    cd {{flow_dir}} && uv run --extra cpu python -m coverage erase
     cd {{flow_dir}} && \
         PYTHONPATH=../../tests/support/covhook \
         COVERAGE_PROCESS_START=pyproject.toml \
-        uv run python -m pytest -m "not slow" -q
-    cd {{flow_dir}} && uv run python -m coverage combine
-    cd {{flow_dir}} && uv run python -m coverage report -m
+        uv run --extra cpu python -m pytest -m "not slow" -q
+    cd {{flow_dir}} && uv run --extra cpu python -m coverage combine
+    cd {{flow_dir}} && uv run --extra cpu python -m coverage report -m
 
 # Benchmark Δ completo con p95: medición local, nunca en CI.
 python-bench:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_delta.py
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_delta.py
 
 # Smoke Δ de 1 corrida con umbral generoso: el mismo bench que corre CI.
 python-bench-smoke:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_delta.py --smoke
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_delta.py --smoke
 
 # `just python-bench-search --smoke` = variante CI con umbral generoso (sin
 # percentil); el p95 real NUNCA corre en CI (misma disciplina que bench, ver
 # bench_search.py).
 # Bench search p95 <500 ms (criterio 3) + presupuesto por etapa: medición LOCAL.
 python-bench-search *args:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_search.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_search.py {{args}}
 
 # Bench de ESCALA del criterio 3 (10k md + 1k pdf, n=100) + deriva FTS ES/EN
 # (Phase 6 T4): medición LOCAL, POR FASES en primer plano — la indexación en frío
 # dura ~10 min y no cabe en una llamada. `--phase prepare|index|queries|stages|
 # legs|probe|report` (o `all`); ver bench_search_scale.py.
 python-bench-search-scale *args:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_search_scale.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_search_scale.py {{args}}
 
 # Bench de extracción/indexación de documentos con markitdown (TD-2): medición LOCAL.
 python-bench-documents *args:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_documents.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_documents.py {{args}}
 
 # Impacto de D54 (Phase 6 T10, TD-27): headings que markitdown SÍ entrega en PDFs
 # reales vs los que la política descarta, y campos de cita de una query cuyo único
 # material es un PDF. Medición LOCAL, por fases: `--phase extract|corpus-sample|
 # query|report`; ver bench_pdf_heading.py.
 python-bench-pdf-heading *args:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_pdf_heading.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_pdf_heading.py {{args}}
 
 # Criterio 1 (Phase 6 T9): no-interferencia sobre un vault INSTALADO por el
 # wizard — `.obsidian/` byte-idéntico, 0 puertos nuevos, 0 basura oculta y
 # vault válido tras `index_refresh`+`search`. Medición LOCAL.
 # `--fault obsidian|port` demuestra que la guarda falla; `--evidence` archiva.
 python-no-interference *args:
-    cd {{flow_dir}} && uv run python ../../tests/e2e/verify_no_interference.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/e2e/verify_no_interference.py {{args}}
 
 # Bench del criterio 6 a escala (Phase 6 T5): brazos 10 % vs 100 % (Δ p95 n=20 +
 # search p95 n=100) y contraste btrfs vs fuseblk/NTFS-3G. Medición LOCAL, POR
 # TRAMOS en primer plano: `--phase prepare|index10|search|walk|delta|ntfs|report`
 # con `--arm b100|b10|ntfs --start N --cycles 5`; ver bench_scale_ratio.py.
 python-bench-scale-ratio *args:
-    cd {{flow_dir}} && uv run python ../../tests/benchmarks/bench_scale_ratio.py {{args}}
+    cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_scale_ratio.py {{args}}
 
 # --- Rust wizard (Phase 3, T18): nada de `cargo` crudo fuera de estas recipes ---
 # `crate_dir` + `cd ... &&`: mismo patrón que `flow_dir` arriba (una línea
@@ -353,8 +370,9 @@ rust-clean target_dir=cargo_target:
     cd {{crate_dir}} && CARGO_TARGET_DIR="{{target_dir}}" cargo clean
 
 # Suite del wizard (cubre los 5 caminos del menú con fakes, sin red).
-rust-test target_dir=cargo_target:
+rust-test target_dir=cargo_target: logs-prune
     cd {{crate_dir}} && CARGO_TARGET_DIR="{{target_dir}}" cargo test --locked
+    @just --quiet logs-prune
 
 # Suite completa SIN fail-fast: recorre todos los targets y lista todos los
 # rojos en una sola corrida (auditorías: ¿la suite depende de red real?).
@@ -365,8 +383,9 @@ rust-test-nofail target_dir=cargo_target:
 # de red con solo loopback + sin CAP_DAC_OVERRIDE para que los fixtures
 # `chmod 000` se comporten como un usuario normal. Requiere `unshare`/`setpriv`
 # (util-linux). Windows/macOS: deuda declarada, no medido.
-rust-test-nonet:
+rust-test-nonet: logs-prune
     unshare -rn sh -c 'ip link set lo up && exec setpriv --bounding-set -dac_override,-dac_read_search,-fowner just rust-test-nofail'
+    @just --quiet logs-prune
 
 # Tests Rust filtrados por subcadena del nombre (iteración sin re-ejecutar
 # toda la suite): `just rust-test-filter f8_real_venv`. El directorio, si quieres
@@ -401,9 +420,40 @@ rust-publish target_dir=cargo_target:
 # binario enlaza libs del sistema (sin él, maturin muere con `Failed to execute
 # 'patchelf'`); el canal se verifica con la rueda local, nunca publicando.
 # Construye la rueda PyPI del wizard (maturin, `bindings = "bin"`). NO publica.
+# El payload se stagea en `wheel-data/data/` (exclusiones idénticas a las de
+# `release.yml`): maturin lo coloca en `<rueda>.data/data/` y `uvx` lo deja en
+# `<venv>/obsidian-workspace/`, de donde lo lee el wizard por defecto.
 rust-wheel target_dir=cargo_target:
     #!/usr/bin/env bash
     set -euo pipefail
+    stage="{{crate_dir}}/wheel-data/data/obsidian-workspace"
+    rm -rf "{{crate_dir}}/wheel-data"
+    mkdir -p "${stage}"
+    # Git-aware: SOLO ficheros rastreados entran, aunque estén en disco los
+    # ~4,4 GB de runtime/cachés gitignored. Las exclusiones siguen como
+    # cinturón y tirantes (un tracked bajo `.obsidian/` tampoco debe viajar).
+    git ls-files -z -- obsidian-workspace \
+      | tar \
+        --exclude='obsidian-workspace/.obsidian' \
+        --exclude='obsidian-workspace/.tepochcalli/venv' \
+        --exclude='obsidian-workspace/.tepochcalli/db' \
+        --exclude='obsidian-workspace/.tepochcalli/models' \
+        --exclude='obsidian-workspace/.tepochcalli/bin' \
+        --exclude='obsidian-workspace/.tepochcalli/tepochcalli.toml' \
+        --exclude='obsidian-workspace/.tepochcalli/.venv' \
+        --exclude='obsidian-workspace/.tepochcalli/.uv-stage' \
+        --exclude='obsidian-workspace/.tepochcalli/.payload-stage' \
+        --exclude='obsidian-workspace/.tepochcalli/.install-intent' \
+        --exclude='obsidian-workspace/.tepochcalli/.coverage' \
+        --exclude='obsidian-workspace/.tepochcalli/.mypy_cache' \
+        --exclude='obsidian-workspace/.tepochcalli/.pytest_cache' \
+        --exclude='obsidian-workspace/.tepochcalli/.ruff_cache' \
+        --exclude='__pycache__' \
+        --exclude='*.pyc' \
+        --exclude='target' \
+        --transform='s,^obsidian-workspace/,,' \
+        --null --files-from=- -cf - \
+      | tar -C "${stage}" -xf -
     cd {{crate_dir}}
     # shortcut: maturin parchea ese ELF in-place (hardlink dentro del target) y
     # una 2ª corrida no sabe reparar una rueda ya parcheada; borrar sus dos
@@ -427,17 +477,149 @@ rust-wheel-verify: rust-wheel
         *"tepochcalli-${core}"*) ;;
         *) echo "FALLO: el nombre de la rueda no lleva la versión ${core}" >&2; exit 1 ;;
     esac
+    # Techo de 20 MiB: beta.10 midió 6,6 MB y beta.11 (con la skill LaTeX) mide
+    # 13,3 MiB de rueda. Un salto por encima del techo significa que el staging
+    # se fue sin exclusiones y arrastra venv/models/cachés (~4,4 GB en disco).
+    # NUNCA publicar con esa rueda.
+    max_wheel_bytes=20971520
+    wheel_bytes="$(stat -c %s "${wheel}")"
+    if [ "${wheel_bytes}" -gt "${max_wheel_bytes}" ]; then
+        echo "FALLO: rueda de ${wheel_bytes} bytes supera el techo de ${max_wheel_bytes} bytes (¿staging sin exclusiones?)" >&2
+        exit 1
+    fi
+    echo "tamaño OK: ${wheel_bytes} bytes (techo ${max_wheel_bytes} bytes)"
     python3 -m zipfile -l "${wheel}"
-    if python3 -m zipfile -l "${wheel}" | awk '{ print $1 }' \
-        | grep -qE '(\.data/scripts|\.scripts)/tepochcalli$'; then
+    names="$(python3 -m zipfile -l "${wheel}" | awk '{ print $1 }')"
+    if printf '%s\n' "${names}" | grep -qE '(\.data/scripts|\.scripts)/tepochcalli$'; then
         echo "contenido OK: binario presente en la rueda"
     else
         echo "FALLO: la rueda no contiene el binario tepochcalli" >&2; exit 1
     fi
+    # El payload va en `.data/data/obsidian-workspace/`: sin AGENTS.md no hay
+    # prefijo del que partir y el wizard no tendría nada que fusionar en F3.
+    prefix="$(printf '%s\n' "${names}" \
+        | grep -E '\.data/data/obsidian-workspace/AGENTS\.md$' | head -1 \
+        | sed 's#/AGENTS\.md$##')"
+    test -n "${prefix}" || { echo "FALLO: la rueda no trae el payload embebido" >&2; exit 1; }
+    for required in AGENTS.md opencode.json .tepochcalli/uv.lock \
+                    .tepochcalli/flow/ .tepochcalli/mcp/; do
+        printf '%s\n' "${names}" | grep -qF "${prefix}/${required}" \
+            || { echo "FALLO: falta ${required} en el payload de la rueda" >&2; exit 1; }
+    done
+    # Ningún artefacto de runtime ni ajustes de Obsidian pueden viajar: el
+    # merge de F3 nunca debe pisar `.obsidian/` del usuario ni arrastrar venv.
+    for forbidden in .obsidian/ .tepochcalli/venv/ .tepochcalli/db/ \
+                     .tepochcalli/models/ .tepochcalli/bin/ \
+                     .tepochcalli/tepochcalli.toml; do
+        # El config es un fichero exacto: `-Fx` evita que `.toml.example` case
+        # como substring del nombre en la lista de la rueda.
+        if [ "${forbidden}" = ".tepochcalli/tepochcalli.toml" ]; then
+            if printf '%s\n' "${names}" | grep -qFx "${prefix}/${forbidden}"; then
+                echo "FALLO: ${forbidden} no debe estar en el payload de la rueda" >&2; exit 1
+            fi
+        elif printf '%s\n' "${names}" | grep -qF "${prefix}/${forbidden}"; then
+            echo "FALLO: ${forbidden} no debe estar en el payload de la rueda" >&2; exit 1
+        fi
+    done
+    # Igualdad de conjuntos contra `git ls-files`: ni un fichero no rastreado
+    # (p.ej. `*.egg-info`, cachés) ni un tracked que el staging haya perdido.
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "${tmp}"' EXIT
+    printf '%s\n' "${names}" \
+        | sed -n "s#^${prefix}/##p" \
+        | grep -v '/$' \
+        | LC_ALL=C sort -u > "${tmp}/wheel.txt"
+    # Verificación bidireccional también sobre el staging: ni un fichero copiado
+    # sin tracking ni un tracked descartado por `tar`. Se reutiliza tracked.txt;
+    # los dos `comm` de abajo hacen la comparación en ambos sentidos.
+    find "{{crate_dir}}/wheel-data/data/obsidian-workspace" -type f -printf '%P\n' \
+        >> "${tmp}/wheel.txt"
+    LC_ALL=C sort -u -o "${tmp}/wheel.txt" "${tmp}/wheel.txt"
+    git ls-files -- obsidian-workspace \
+        | sed 's#^obsidian-workspace/##' \
+        | LC_ALL=C sort -u > "${tmp}/tracked.txt"
+    extra="$(LC_ALL=C comm -23 "${tmp}/wheel.txt" "${tmp}/tracked.txt")"
+    if [ -n "${extra}" ]; then
+        echo "FALLO: ficheros extra en el payload de la rueda (no rastreados):" >&2
+        echo "${extra}" >&2
+        exit 1
+    fi
+    missing="$(LC_ALL=C comm -13 "${tmp}/wheel.txt" "${tmp}/tracked.txt")"
+    if [ -n "${missing}" ]; then
+        echo "FALLO: ficheros rastreados ausentes en el payload de la rueda:" >&2
+        echo "${missing}" >&2
+        exit 1
+    fi
+    echo "contenido OK: payload embebido en ${prefix} ($(wc -l < "${tmp}/tracked.txt") ficheros, igual a git ls-files)"
     out="$(uvx --from "${wheel}" tepochcalli --version)"
     test "${out}" = "tepochcalli ${version}" \
         || { echo "FALLO: '${out}' != 'tepochcalli ${version}'" >&2; exit 1; }
     echo "uvx OK: ${out}"
+
+# --- Publicación a PyPI (betas): NO es un gate, jamás en ci/quality ---
+# SOLO se ejecuta con autorización explícita del autor del proyecto. IRREVERSIBLE:
+# PyPI no reutiliza filenames. Salta el environment `release` de CONTRIBUTING.md.
+# Token desde `.env` (gitignorado), nunca en argv (`--token` se ve en `ps`).
+# Uso: `just pypi-publish-beta` o `just pypi-publish-beta 0.1.0-beta.16`.
+pypi-publish-beta version="0.1.0-beta.16": rust-wheel-verify
+    #!/usr/bin/env bash
+    set -euo pipefail; set +x
+    version={{quote(version)}}  # just no exporta parámetros a recetas shebang; quote evita inyección
+    cargo_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' {{crate_dir}}/Cargo.toml | head -1)"
+    [[ "$version" == "$cargo_version" ]] || { echo "FALLO: ${version} != Cargo.toml ${cargo_version}" >&2; exit 1; }
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+$ ]] \
+        || { echo "FALLO: ${version} no es prerelease" >&2; exit 1; }
+    grep -qF "## [${version}]" CHANGELOG.md || { echo "FALLO: CHANGELOG sin ## [${version}]" >&2; exit 1; }
+    git diff --quiet && git diff --cached --quiet \
+        || { echo "FALLO: cambios rastreados/staged en el árbol" >&2; exit 1; }
+    test -f .env || { echo "FALLO: falta .env con UV_PUBLISH_TOKEN" >&2; exit 1; }
+    set -a; source .env; set +a
+    : "${UV_PUBLISH_TOKEN:?FALLO: token vacío en .env}"
+    [[ "$UV_PUBLISH_TOKEN" != *PEGAR_AQUI* ]] || { echo "FALLO: token placeholder en .env" >&2; exit 1; }
+    for tool in uv curl jq; do command -v "$tool" >/dev/null || { echo "FALLO: falta ${tool}" >&2; exit 1; }; done
+    shopt -s nullglob; pep440="${version/-beta./b}"
+    wheels=( {{crate_dir}}/dist/*"tepochcalli-${pep440}"*.whl ); shopt -u nullglob
+    [[ ${#wheels[@]} -gt 0 ]] || { echo "FALLO: sin ruedas ${pep440} en dist/" >&2; exit 1; }
+    uv publish --dry-run --no-attestations "${wheels[@]}"
+    echo "IRREVERSIBLE: PyPI no reutiliza filenames; ${pep440} no se puede deshacer."
+    printf 'Escribe exactamente %s para publicar: ' "$version" >&2
+    read -r answer || { echo "ABORTADO: sin entrada (exit 2)" >&2; exit 2; }
+    [[ "$answer" == "$version" ]] || { echo "ABORTADO: confirmación distinta (exit 2)" >&2; exit 2; }
+    UV_PUBLISH_TOKEN="${UV_PUBLISH_TOKEN}" uv publish --no-attestations "${wheels[@]}"
+    # info.version solo informa: prefiere estable; el criterio de éxito es .urls.
+    probe() {
+        local latest urls
+        latest="$(curl -fsS https://pypi.org/pypi/tepochcalli/json | jq -r '.info.version' 2>/dev/null || true)"
+        echo "última versión publicada: ${latest:-desconocida}" >&2
+        urls="$(curl -fsS -H 'Cache-Control: no-cache' \
+            "https://pypi.org/pypi/tepochcalli/${pep440}/json?cb=$(date +%s)" \
+            | jq -r '.urls | length' 2>/dev/null || true)"
+        echo "${urls:-0}"
+    }
+    found=0
+    for attempt in {1..6}; do
+        n="$(probe)"
+        if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )); then found="$n"; break; fi
+        echo "intento ${attempt}/6: sin rastro de ${pep440}; 15 s" >&2; sleep 15
+    done
+    if (( found == 0 )); then
+        for attempt in {1..4}; do
+            n="$(probe)"
+            if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )); then found="$n"; break; fi
+            echo "intento ${attempt}/4 (2ª fase): sin rastro; 30 s" >&2; sleep 30
+        done
+    fi
+    status=0
+    if (( found > 0 )); then
+        echo "CONFIRMADO: ${pep440} con ${found} fichero(s)"
+        echo "URL: https://pypi.org/project/tepochcalli/${pep440}/"
+    else
+        echo "NO CONFIRMADO tras ~3,5 min: no hay SLA; la CDN puede tardar ~15 min." >&2
+        printf 'Reintento: curl -fsS -H "Cache-Control: no-cache" https://pypi.org/pypi/tepochcalli/%s/json | jq ".urls | length"\n' "$pep440" >&2
+        status=1
+    fi
+    printf 'RECORDATORIO: uvx cachea; usa uvx --refresh tepochcalli@%s\n  o: uvx --refresh --from '\''tepochcalli==%s'\'' tepochcalli --version\n' "$pep440" "$pep440" >&2
+    exit "${status}"
 
 # Path 5: `--skip-model`, sin descargar modelos de 470 MB; la red solo se usa
 # para `uv` y `uv sync`, con el payload local del repo.
@@ -445,9 +627,10 @@ rust-wheel-verify: rust-wheel
 rust-smoke target_dir=cargo_target:
     #!/usr/bin/env bash
     set -euo pipefail
+    just --quiet logs-prune
+    trap 'just --quiet logs-prune; [[ -z "${work:-}" ]] || rm -rf -- "${work}"' EXIT
     export CARGO_TARGET_DIR="{{target_dir}}"
     work="$(mktemp -d)"
-    trap 'rm -rf -- "${work}"' EXIT
     payload="${work}/payload/.tepochcalli"
     vault="${work}/vault"
     mkdir -p "${payload}"
@@ -530,6 +713,15 @@ bench-scale-ratio args="": (python-bench-scale-ratio args)
 # Globs explícitos *.md: un directorio desnudo haría lintear también los PNG de docs/img/.
 md-lint:
     npx --yes markdownlint-cli2 "docs/**/*.md" "specs/**/*.md" "tasks/**/*.md" AGENTS.md SPEC.md README.md CHANGELOG.md
+
+# Chequeo estático de los bloques Mermaid de docs/*.md, specs/*.md, AGENTS.md,
+# SPEC.md y README.md: sin CLI nueva, corre scripts/mermaid-check.sh (awk).
+mermaid-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob
+    files=(docs/*.md specs/*.md AGENTS.md SPEC.md README.md)
+    bash scripts/mermaid-check.sh "${files[@]}"
 
 # `git ls-files` excluye por construcción los gitignored (venv/, db/, models/, target/) y
 # se filtra además el payload congelado `.opencode/`; se mide el árbol de trabajo.
@@ -633,9 +825,55 @@ quality: lint fmt-check typecheck python-test-unit
 # suite completa, sin invocarla de golpe.
 ci: python-sync quality test-mcp-tools test-mcp-wire test-engine test-converter test-acceptance bench-smoke rust-ci
 
+# Poda best-effort de logs del state dir del wizard (GNU/Linux, bash 4+). Conserva los 100
+# ficheros `.log` regulares de primer nivel más recientes por mtime y borra el
+# resto con `rm -f`. La resolución replica `state_dir_from`: XDG_STATE_HOME no
+# vacío → `<xdg>/tepochcalli`; si no, HOME → `$HOME/.local/state/tepochcalli`;
+# si no, `${TMPDIR:-/tmp}/tepochcalli-$$`. En Windows el equivalente es
+# `%LOCALAPPDATA%\tepochcalli` (esta receta POSIX no aplica). Sin directorio,
+# no-op; si no se puede listar, aviso en stderr y exit 0 igualmente: la poda
+# nunca rompe una receta de test. El log abierto es el más nuevo por mtime, así
+# que la poda no lo alcanza (heurística: no hay garantía si el reloj salta).
+logs-prune:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    if [[ -n "${XDG_STATE_HOME:-}" ]]; then
+        state_dir="${XDG_STATE_HOME}/tepochcalli"
+    elif [[ -n "${HOME:-}" ]]; then
+        state_dir="${HOME}/.local/state/tepochcalli"
+    else
+        state_dir="${TMPDIR:-/tmp}/tepochcalli-$$"
+    fi
+    [[ -d "${state_dir}" ]] || exit 0
+    listing="$(mktemp)" || exit 0
+    trap 'rm -f -- "${listing}"' EXIT
+    if ! find "${state_dir}" -maxdepth 1 -type f -name '*.log' \
+        -printf '%T@\t%p\0' > "${listing}" 2>/dev/null; then
+        echo "tepochcalli logs: no se pudo listar ${state_dir}" >&2
+        exit 0
+    fi
+    keep=100
+    mapfile -d '' -t entries < "${listing}"
+    total="${#entries[@]}"
+    (( total > keep )) || exit 0
+    mapfile -d '' -t sorted < <(printf '%s\0' "${entries[@]}" | LC_ALL=C sort -z -rn)
+    pruned=0
+    for (( i = keep; i < total; i++ )); do
+        path="${sorted[i]#*$'\t'}"
+        if rm -f -- "${path}"; then
+            pruned=$(( pruned + 1 ))
+        else
+            echo "tepochcalli logs: no se pudo borrar ${path}" >&2
+        fi
+    done
+    if (( pruned > 0 )); then
+        printf 'tepochcalli logs: %d podados, %d conservados en %s\n' "${pruned}" "${keep}" "${state_dir}"
+    fi
+    exit 0
+
 # Cualquier `.venv` accidental lo crea un `uv` invocado a mano sin
 # UV_PROJECT_ENVIRONMENT. No toca fuentes ni `venv/`.
 # DESTRUCTIVO: borra caches locales y `.venv` accidentales.
-clean:
+clean: logs-prune
     rm -r -f .pytest_cache .ruff_cache .mypy_cache {{flow_dir}}/.venv
     find . -name .git -prune -o -type d -name __pycache__ -prune -exec rm -r -f {} +

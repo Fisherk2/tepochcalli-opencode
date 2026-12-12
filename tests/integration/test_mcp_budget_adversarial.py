@@ -68,8 +68,8 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
+from model_cache import SAMPLE_MODEL
 from tepochcalli_flow import citation, parsers
-from tepochcalli_flow.config import DEFAULT_EMBEDDING_MODEL
 from tepochcalli_flow.layout import DB_RELPATH, TABLE_NAME
 from tepochcalli_flow.parsers import DocumentChunk
 from tepochcalli_flow.ports import CitedChunk
@@ -230,11 +230,11 @@ class _StaticBackend:
     @property
     def expected_model(self) -> str:
         """Modelo configurado — el mismo que las filas del vault real."""
-        return DEFAULT_EMBEDDING_MODEL
+        return SAMPLE_MODEL
 
     async def index_models(self) -> set[str]:
         """Índice «con modelo conocido»: el default, igual que el vault dorado."""
-        return {DEFAULT_EMBEDDING_MODEL}
+        return {SAMPLE_MODEL}
 
     async def cited_chunks(
         self, query: str, top_k: int, path_filter: str | None

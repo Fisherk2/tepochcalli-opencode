@@ -2,11 +2,16 @@
 //! messages, exit codes and phase order are byte-identical). They never
 //! cross `lib.rs` — the `application::*` public exports are unchanged.
 
+mod cancel_aware;
 mod commands;
 mod flags;
 mod home;
 mod install;
+mod install_lifecycle;
+mod install_model;
 mod install_phases;
+mod install_tree;
+mod install_venv_deps;
 mod report;
 mod usage;
 

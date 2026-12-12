@@ -2,20 +2,22 @@
 //! un symlink que sale del vault). RED-first: los contadores deterministas
 //! `entries_removed`/`workers_used` no existen todavía en `UninstallReport`.
 //!
-//! Dos pruebas complementarias: el binario real completa H8 sin tocar el
+//! Dos pruebas complementarias: el binario real completa R1–R4 sin tocar el
 //! material del usuario ni el destino externo, y la llamada de biblioteca
-//! expone la evidencia numérica del borrado acotado.
+//! expone la evidencia numérica del borrado acotado. La tercera cubre la ruta
+//! finish-removal: un SIGINT en R3 deja el staging pendiente y la siguiente
+//! corrida lo completa (R3–R4) en vez de descartarlo.
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use common::helpers::{bin, stderr_text};
-use common::TapUi;
+use common::UiEvent;
+use common::{LogSink, TapUi};
 use tepochcalli::application::maintenance::run_uninstall;
-
-const BACKUP_PREFIX: &str = ".tepochcalli-backup-";
 
 /// Vault con tres scopes, un venv sintético de cientos de entradas y un
 /// symlink saliente; devuelve también el material que debe quedar intacto.
@@ -63,16 +65,38 @@ fn user_snapshot(vault: &Path) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-fn backup_dir(vault: &Path) -> PathBuf {
-    std::fs::read_dir(vault)
+fn assert_aftermath(fixture: &Fixture) {
+    let vault = fixture.vault.path();
+    for scope in [".opencode", ".tepochcalli", "opencode.json"] {
+        assert!(!vault.join(scope).exists(), "{scope} debe desaparecer");
+    }
+    assert_eq!(
+        user_snapshot(vault),
+        fixture.user_files,
+        "notas, PDF, .obsidian/ y AGENTS.md byte-idénticos"
+    );
+    assert_eq!(
+        std::fs::read(fixture.outside.path().join("secreto.txt")).expect("destino externo intacto"),
+        fixture.outside_bytes,
+        "el symlink saliente nunca se sigue"
+    );
+    let names: Vec<String> = std::fs::read_dir(vault)
         .expect("vault legible")
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with(BACKUP_PREFIX))
-        })
-        .expect("el backup con nombre se crea antes de borrar")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.starts_with(".tepochcalli-backup-")),
+        "el remove no crea backups con nombre: {names:?}"
+    );
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.starts_with(tepochcalli::STAGING_DIR)),
+        "el staging se borra tras el remove: {names:?}"
+    );
 }
 
 fn fixture() -> Fixture {
@@ -90,10 +114,9 @@ fn fixture() -> Fixture {
 
     // .tepochcalli/ con venv sintético: 4 paquetes × 8 módulos × 8 ficheros.
     let runtime = vault.path().join(".tepochcalli");
-    let config = runtime.join("config");
-    std::fs::create_dir_all(&config).expect("fixture config");
+    std::fs::create_dir_all(&runtime).expect("fixture runtime");
     std::fs::write(
-        config.join("tepochcalli.toml"),
+        runtime.join("tepochcalli.toml"),
         "[embedding]\nprovider = \"none\"\n",
     )
     .expect("config fixture");
@@ -110,6 +133,16 @@ fn fixture() -> Fixture {
             }
         }
     }
+    // `MODEL_DIR` con un snapshot materializado: R1 lo lista con badge
+    // `delete` y R3 lo borra (la partición R2→R4 conserva el contador total).
+    let models = runtime.join(
+        "models/paraphrase-multilingual-MiniLM-L12-v2@abc123abc123abc123abc123abc123abc123abcd",
+    );
+    std::fs::create_dir_all(&models).expect("fixture models");
+    for file in 0..4 {
+        std::fs::write(models.join(format!("f{file}.bin")), b"pesos\n").expect("peso fixture");
+    }
+
     #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path(), runtime.join("venv/enlace-saliente"))
         .expect("symlink saliente");
@@ -142,54 +175,6 @@ fn fixture() -> Fixture {
     }
 }
 
-fn assert_aftermath(fixture: &Fixture) {
-    let vault = fixture.vault.path();
-    for scope in [".opencode", ".tepochcalli", "opencode.json"] {
-        assert!(!vault.join(scope).exists(), "{scope} debe desaparecer");
-    }
-    assert_eq!(
-        user_snapshot(vault),
-        fixture.user_files,
-        "notas, PDF, .obsidian/ y AGENTS.md byte-idénticos"
-    );
-    assert_eq!(
-        std::fs::read(fixture.outside.path().join("secreto.txt")).expect("destino externo intacto"),
-        fixture.outside_bytes,
-        "el symlink saliente nunca se sigue"
-    );
-    let backup = backup_dir(vault);
-    assert!(
-        backup.join(".opencode/agents/itzamna.md").is_file()
-            && backup
-                .join(".tepochcalli/config/tepochcalli.toml")
-                .is_file()
-            && backup.join("opencode.json").is_file(),
-        "el backup conserva lo irreemplazable"
-    );
-    assert!(
-        !backup.join(".tepochcalli/venv").exists(),
-        "venv es regenerable: no viaja al backup"
-    );
-    assert_eq!(
-        std::fs::read_to_string(backup.join(".gitignore")).expect("auto-ignore"),
-        "*\n"
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(&backup)
-            .expect("backup")
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o077, 0, "backup 0700, got {mode:o}");
-        let marker = std::fs::metadata(backup.join(".gitignore"))
-            .expect("marker")
-            .permissions()
-            .mode();
-        assert_eq!(marker & 0o077, 0, "marker 0600, got {marker:o}");
-    }
-}
-
 #[test]
 fn e2e_desinstall_large_venv_through_binary_keeps_user_and_external_files() {
     let fixture = fixture();
@@ -217,11 +202,109 @@ fn e2e_desinstall_large_venv_reports_deterministic_removal_counters() {
     assert!(report.removed);
     assert_aftermath(&fixture);
     assert_eq!(
-        report.entries_removed, fixture.scope_entries,
-        "contador determinista de entradas borradas en los dos scopes directorio"
+        report.entries_removed,
+        fixture.scope_entries + 2,
+        "contador determinista: los dos scopes directorio + opencode.json + el staging"
     );
     assert_eq!(
         report.workers_used, 8,
         "paralelismo acotado a 8 workers con trabajo de sobra"
+    );
+}
+
+/// Paneles de la corrida, en orden: títulos y cuerpos para afirmar el orden
+/// R1→V-17 y la honestidad de V-18 sin acoplarse al `Ui` real.
+fn panel_titles(ui: &TapUi) -> Vec<String> {
+    ui.events()
+        .iter()
+        .filter_map(|event| match event {
+            UiEvent::Panel { title, .. } => Some(title.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn panel_text(ui: &TapUi) -> String {
+    ui.events()
+        .iter()
+        .filter_map(|event| match event {
+            UiEvent::Panel { title, body } => Some(format!("{title}\n{body}")),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// R1 lista `MODEL_DIR` con badge `delete` en <3 s: el listado es solo
+/// metadata (nombres, directorios, pesos), sin hash ni red.
+#[test]
+fn r1_lista_modelos_con_badge_delete_en_menos_de_3s() {
+    let fixture = fixture();
+    let ui = TapUi::new(vec![], vec![]);
+    let sink = LogSink::install();
+    let started = Instant::now();
+    run_uninstall(&ui, fixture.vault.path()).expect("uninstall triunfa");
+    LogSink::uninstall();
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "R1–R4 sobre el fixture pequeño: {:?}",
+        started.elapsed()
+    );
+    // F7/F8: el scan R1 va por log y no hay panel de cierre interno.
+    let text = sink.text();
+    assert!(
+        text.contains("[delete]"),
+        "R1 lleva badge `delete` en el log, got:\n{text}"
+    );
+    assert!(
+        text.contains("paraphrase-multilingual-MiniLM-L12-v2@"),
+        "R1 nombra el snapshot, got:\n{text}"
+    );
+    let titles = panel_titles(&ui);
+    assert!(
+        !titles.contains(&"Scanning installed models…".to_string())
+            && !titles.contains(&"Remove complete".to_string()),
+        "sin paneles titulados de scan/cierre (F7/F8): {titles:?}"
+    );
+}
+
+/// SIGINT en R3 ⇒ la siguiente corrida ofrece «Finish removal» y completa
+/// R3–R4: el staging pendiente se termina, nunca se descarta a medias. El
+/// estado parcial se construye moviendo (R2 ya sacó el harness del vault y
+/// R3 dejó `models/` en el staging, con el resto del runtime aún en su sitio).
+#[test]
+fn remove_interrumpido_en_r3_se_completa_con_finish_removal() {
+    let fixture = fixture();
+    let vault = fixture.vault.path();
+    let staging = vault.join(tepochcalli::STAGING_DIR);
+    std::fs::create_dir(&staging).expect("staging pendiente");
+    for scope in [".opencode", "opencode.json"] {
+        std::fs::rename(vault.join(scope), staging.join(scope)).expect("mueve R2");
+    }
+    std::fs::rename(vault.join(".tepochcalli/models"), staging.join("models")).expect("mueve R3");
+
+    let ui = TapUi::new(vec![], vec![]);
+    let sink = LogSink::install();
+    let report = run_uninstall(&ui, vault).expect("finish removal completa R3–R4");
+    LogSink::uninstall();
+    assert!(report.removed, "había borrado pendiente que terminar");
+    assert_aftermath(&fixture);
+
+    // F7/F8: la reanudación se anuncia por log; sin paneles titulados.
+    let log = sink.text();
+    assert!(
+        log.contains("Completing the pending deletion"),
+        "la corrida reanudada avisa por log que termina, no que empieza: {log}"
+    );
+    let titles = panel_titles(&ui);
+    assert!(
+        !titles.contains(&"Finish removal".to_string())
+            && !titles.contains(&"Remove complete".to_string()),
+        "sin paneles titulados de reanudación/cierre (F7/F8): {titles:?}"
+    );
+    let text = format!("{}\n{log}", panel_text(&ui));
+    assert!(
+        !text.to_lowercase().contains("restor"),
+        "V-18 no promete restore en ninguna forma (no existe backup), got:\n{text}"
     );
 }

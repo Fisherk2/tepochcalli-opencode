@@ -417,8 +417,12 @@ def test_chunk_document_respects_the_byte_budget_and_overlap_d11() -> None:
 def test_every_chunk_carries_complete_non_null_citation_metadata() -> None:
     """`source_path`, `char_start`, `char_end`, `doc_kind` y `model` no nulos en todo chunk (AC)."""
     text = (FIXTURE_VAULT / citation.RESOURCES_DIR / "nota.md").read_text(encoding="utf-8")
+    config = flow_config.Config(
+        models_dir=Path("/tmp/modelos"),
+        embedding=flow_config.EmbeddingConfig(model="modelo-de-prueba"),
+    )
 
-    chunks = parsers.chunk_document(text, "00-resources/nota.md")
+    chunks = parsers.chunk_document(text, "00-resources/nota.md", config=config)
 
     assert chunks
     for chunk in chunks:
@@ -426,7 +430,7 @@ def test_every_chunk_carries_complete_non_null_citation_metadata() -> None:
         assert chunk.doc_kind == "md"
         assert isinstance(chunk.char_start, int)
         assert isinstance(chunk.char_end, int)
-        assert chunk.model == citation.model_id() == flow_config.DEFAULT_EMBEDDING_MODEL
+        assert chunk.model == citation.model_id(config) == "modelo-de-prueba"
 
 
 def test_heading_is_present_and_nullable_per_chunk_d13() -> None:

@@ -2,14 +2,16 @@
 //! config reader with its TOML escape, and the minimal JSON readers for the
 //! one-line flow CLI contracts (`embed-check`, `refresh`, `rag_status`).
 //!
-//! One copy each — shared by the F6 menu, the swap, maintenance, F7 and F8
+//! One copy each — shared by the I3 menu, the change/delete stages, maintenance, I5 and I1
 //! (antes: cinco copias idénticas del mismo lector). Hand-rolled on purpose:
 //! the contracts are flat one-line JSON — smaller than invoking a serde
 //! dependency in the spawn path — and every reader/escaper here is covered
 //! by the round-trip tests below (`reader ↔ writer`, pinned in dd12cef).
 
+use crate::domain::Provider;
+
 /// Minimal `key = "value"` reader for the wizard-written config (same shape
-/// as the F6 writer — never hand-edited TOML). Undoes [`toml_escape`]'s
+/// as the I3 writer — never hand-edited TOML). Undoes [`toml_escape`]'s
 /// escaping (`\"` first, then `\\`) so a model id reads back byte-identical,
 /// and returns `Some("")` for an empty value (the consumer decides whether
 /// blank means "absent"; see [`super::failure`] for the filtering example).
@@ -37,7 +39,7 @@ pub(crate) fn toml_escape(raw: &str) -> String {
 }
 
 /// Minimal JSON reader for the one-line flow contracts (same hand-rolled
-/// shape as the F6 gate and F7 refresh parsers: flat top-level keys).
+/// shape as the I5 gate and refresh parsers: flat top-level keys).
 ///
 /// Quote discipline: inside a quoted value the whitespace is part of the
 /// data (no trim); bare values are trimmed unquoted-style.
@@ -92,10 +94,18 @@ pub(crate) fn json_escape(raw: &str) -> String {
 
 /// `true` cuando el cuerpo de config pide la ruta 5 degradada
 /// (`provider = "none"`). Fuente única del chequeo: `--resume` (artefacto
-/// F7), el branch del panel de `reindex` y `read_completed_report` (vuelve a
+/// I5), el branch del panel de `reindex` y `read_completed_report` (vuelve a
 /// armar el reporte de salida 5 desde la config escrita).
 pub(crate) fn provider_is_none(body: &str) -> bool {
-    config_value(body, "provider").as_deref() == Some("none")
+    provider_of(body) == Some(Provider::None)
+}
+
+/// `provider` de la config cuando es uno de los bytes canónicos (ADR-021); un
+/// valor desconocido queda `None` y el caller conserva su comportamiento.
+pub(crate) fn provider_of(body: &str) -> Option<Provider> {
+    config_value(body, "provider")
+        .as_deref()
+        .and_then(|value| Provider::try_from(value).ok())
 }
 
 /// `true` cuando `raw` es plausible como id de modelo de HuggingFace
@@ -105,7 +115,7 @@ pub(crate) fn provider_is_none(body: &str) -> bool {
 ///
 /// No es validación de HF: el gate sigue siendo ground truth; esto solo
 /// cierra el margen del transporte (URLs → `HF_API_BASE{id}`).
-pub(crate) fn is_plausible_hf_id(raw: &str) -> bool {
+pub fn is_plausible_hf_id(raw: &str) -> bool {
     let plausible_segment = |segment: &str| {
         !segment.is_empty()
             && !segment.starts_with('-')
@@ -123,14 +133,14 @@ pub(crate) fn is_plausible_hf_id(raw: &str) -> bool {
 }
 
 /// Display of an optional measured figure: present ⇒ value, absent ⇒ the
-/// shared "(sin dato)" placeholder (swap, reindex and the two CLI flags).
+/// shared "(sin dato)" placeholder (change, reindex and the two CLI flags).
 ///
 /// `pub` (not `pub(crate)`) because `main.rs` draws the same two summary
 /// lines; the rest of the module stays internal.
 pub fn or_fallback<T: ToString>(value: Option<T>) -> String {
     value
         .map(|v| v.to_string())
-        .unwrap_or_else(|| "(sin dato)".to_string())
+        .unwrap_or_else(|| "(unknown)".to_string())
 }
 
 #[cfg(test)]
@@ -141,7 +151,7 @@ mod tests {
     const RAW: &str = "modelo \"con comillas\" y \\ barra";
 
     /// Cuerpo TOML mínimo con la misma forma que escriben a la vez las tres
-    /// escritoras reales (F6, swap, maintenance) — solo el escape importa
+    /// escritoras reales (I3, cambio, maintenance) — solo el escape importa
     /// aquí.
     fn toml_body(model: &str) -> String {
         format!(
@@ -224,7 +234,7 @@ mod tests {
 
     #[test]
     fn provider_is_none_flags_only_the_none_provider() {
-        // Formas reales que las tres escritoras del wizard producen: F6/swap
+        // Formas reales que las tres escritoras del wizard producen: I3/cambio
         // camino 5 (none), camino 1 (local) y camino 4 (litellm) — y un
         // cuerpo sin la clave (config ajena o corrupta) no es exit 5.
         assert!(provider_is_none("[embedding]\nprovider = \"none\"\n"));
@@ -280,6 +290,6 @@ mod tests {
     #[test]
     fn or_fallback_names_absent_figures_and_passes_present_ones() {
         assert_eq!(or_fallback(Some(384u32)), "384");
-        assert_eq!(or_fallback::<u32>(None), "(sin dato)");
+        assert_eq!(or_fallback::<u32>(None), "(unknown)");
     }
 }

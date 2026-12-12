@@ -1,10 +1,12 @@
-"""T4: handler `rag_status` — 4 bloques congelados, health accionable y <200 tokens (plan §6).
+"""T4: handler `rag_status` — 4 bloques congelados, health accionable y <220 tokens (plan §6).
 
 Fuentes de verdad:
 
 * tasks/plan.md §6 T4 AC + tasks/todo.md T4.
 * specs/spec-mcp-server.md §Tool `rag_status` — los DOS ejemplos JSON son la
-  referencia literal del shape; §Presupuesto de tokens (<200 por construcción).
+  referencia literal del shape; §Presupuesto de tokens (<220 por construcción
+  desde [ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md),
+  Accepted 2026-12-08: `config.model_dir` añade ~9 tokens).
 * ADR-007/D7.3 — `reason` exclusivamente de la taxonomía `E_*`; ante cualquier
   `E_*` el agente llama esta tool y reporta el `fix_hint` exacto.
 
@@ -17,10 +19,8 @@ descripción de la tool, que es lo que el agente lee):
 * `provider`: `null` en `local` y `none` (ejemplos LITERALES de la spec); en
   `api` = `config.embedding.provider` (hoy solo puede ser `litellm`: lo único
   que la config D11 puede nombrar).
-* `dims`: 384 (`DEFAULT_EMBEDDING_DIMS`) SOLO si `model ==
-  DEFAULT_EMBEDDING_MODEL` — único modelo cuyas dims son un hecho conocido
-  sin cargar nada; `null` para modelos custom (una tool barata no pide dims a
-  la red) y `null` en `none`.
+* `dims`: `null` — sin modelo default (ADR-020/C5.5) la tool no conoce dims
+  de ningún embedder sin cargarlo ni preguntar a la red; el shape se conserva.
 * `model_matches_config` = `models ⊆ {config.model}`: ÍNDICE VACÍO ⇒ true
   (ejemplo literal de la spec: `rows: 0` con `matches: true`); con filas ⇒
   todas del modelo esperado — equivalente al `==` del AC en el único caso no
@@ -41,28 +41,32 @@ import asyncio
 import json
 from pathlib import Path
 
-from tepochcalli_flow.config import (
-    DEFAULT_EMBEDDING_MODEL,
-    Config,
-    EmbeddingConfig,
-)
+from tepochcalli_flow.config import Config, EmbeddingConfig
 from tepochcalli_mcp import budget, embedder, errors
+from tepochcalli_mcp.diagnostics import Problem
 from tepochcalli_mcp.tools import json_result
 from tepochcalli_mcp.tools import rag_status as status_handler
 
+SAMPLE_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
+"""Modelo de muestra declarado por la fixture, NO un default del producto."""
+
 SANE_META: status_handler.IndexMeta = {
     "rows": 5,
-    "models": {DEFAULT_EMBEDDING_MODEL},
+    "models": {SAMPLE_MODEL},
     "last_refresh": "2026-10-21T14:32:10+00:00",
     "db_size_bytes": 18_400_000,
 }
 
 
-def _config(*, provider: str = "local", model: str = DEFAULT_EMBEDDING_MODEL) -> Config:
+def _config(
+    *, provider: str = "local", model: str = SAMPLE_MODEL, trust_remote_code: bool = False
+) -> Config:
     """Config construida a mano — el loader real no puede expresar `none` (D15/T6)."""
     return Config(
         models_dir=Path("/vault/.tepochcalli/models"),
-        embedding=EmbeddingConfig(provider=provider, model=model),
+        embedding=EmbeddingConfig(
+            provider=provider, model=model, trust_remote_code=trust_remote_code
+        ),
     )
 
 
@@ -74,7 +78,8 @@ def _call(
     meta_error: Exception | None = None,
     last_refresh_roots: tuple[str, ...] = (),
     available_roots: tuple[str, ...] = ("00-resources",),
-    problems: tuple[str, ...] = (),
+    configured_roots: tuple[str, ...] = ("00-resources",),
+    problems: tuple[Problem, ...] = (),
     unknown_env: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Invoca el handler en su propio loop con seams de doble (cada test, aislado)."""
@@ -89,10 +94,12 @@ def _call(
     return asyncio.run(
         status_handler.rag_status(
             config_factory=lambda: resolved,
+            vault_root=lambda: Path("/vault"),
             index_meta=_meta_seam,
             config_valid=lambda: config_valid,
             last_refresh_roots=lambda: last_refresh_roots,
             available_roots=lambda: available_roots,
+            configured_roots=lambda: configured_roots,
             problems=lambda: problems,
             unknown_env=lambda: unknown_env,
         )
@@ -107,7 +114,13 @@ def test_four_blocks_with_exact_key_order_inside_each_block() -> None:
     payload = _call()
 
     assert list(payload) == ["embedder", "index", "config", "health"]
-    assert list(payload["embedder"]) == ["mode", "model", "dims", "provider"]  # type: ignore[arg-type]
+    assert list(payload["embedder"]) == [  # type: ignore[arg-type]
+        "mode",
+        "model",
+        "dims",
+        "provider",
+        "trust_remote_code",
+    ]
     assert list(payload["index"]) == [
         "rows",
         "model_matches_config",
@@ -115,8 +128,9 @@ def test_four_blocks_with_exact_key_order_inside_each_block() -> None:
         "db_size_bytes",
         "last_refresh_roots",
         "available_roots",
+        "configured_roots",
     ]
-    assert list(payload["config"]) == ["path", "valid", "problems", "unknown_env"]
+    assert list(payload["config"]) == ["path", "model_dir", "valid", "problems", "unknown_env"]
     assert list(payload["health"]) == ["state", "reason", "fix_hint"]
 
 
@@ -126,9 +140,10 @@ def test_sane_install_reports_ok_with_the_spec_values() -> None:
 
     embedder = payload["embedder"]
     assert embedder["mode"] == "local"  # type: ignore[index]
-    assert embedder["model"] == DEFAULT_EMBEDDING_MODEL
-    assert embedder["dims"] == 384
+    assert embedder["model"] == SAMPLE_MODEL
+    assert embedder["dims"] is None  # sin default, la tool no conoce dims
     assert embedder["provider"] is None  # ej. literal: local ⇒ provider null
+    assert embedder["trust_remote_code"] is False  # constancia, no autorización
     index = payload["index"]
     assert index["rows"] == 5
     assert index["model_matches_config"] is True
@@ -139,15 +154,21 @@ def test_sane_install_reports_ok_with_the_spec_values() -> None:
 
 
 def test_index_reports_the_session_roots_and_the_available_roots() -> None:
-    """AC (e)/(j): `last_refresh_roots` de la sesión y `available_roots` del vault (D67)."""
+    """AC (e)/(j): `last_refresh_roots` de la sesión y `available_roots` del vault (D67).
+
+    Beta.15: `configured_roots` (aditivo) ecoa el conjunto de `INDEXER_DIR`
+    aunque difiera del inventario `available_roots` — ambos conviven.
+    """
     payload = _call(
         last_refresh_roots=("materiales", "documentos"),
         available_roots=("00-resources", "documentos", "materiales"),
+        configured_roots=("materiales", "documentos"),
     )
 
     index = payload["index"]
     assert index["last_refresh_roots"] == ["materiales", "documentos"]  # type: ignore[index]
     assert index["available_roots"] == ["00-resources", "documentos", "materiales"]  # type: ignore[index]
+    assert index["configured_roots"] == ["materiales", "documentos"]  # type: ignore[index]
 
 
 def test_index_roots_are_empty_before_any_refresh() -> None:
@@ -163,7 +184,8 @@ def test_config_path_is_the_relative_toml_literal() -> None:
 
     config_block = payload["config"]
     assert config_block == {
-        "path": ".tepochcalli/config/tepochcalli.toml",
+        "path": ".tepochcalli/tepochcalli.toml",
+        "model_dir": ".tepochcalli/models",
         "valid": True,
         "problems": [],
         "unknown_env": [],
@@ -173,13 +195,31 @@ def test_config_path_is_the_relative_toml_literal() -> None:
 def test_config_problems_flip_valid_false_and_are_listed_verbatim() -> None:
     """Un `INDEXER_DIR` malo ⇒ `valid: false` y el mensaje en `problems` (diagnóstico)."""
     message = "INDEXER_DIR: 'documentos' no existe (¿'documentos'?)"
-    payload = _call(problems=(message,), unknown_env=("INDEXER_DRI",))
+    payload = _call(problems=(Problem(message, blocking=True),), unknown_env=("INDEXER_DRI",))
 
     config_block = payload["config"]
     assert config_block["valid"] is False  # type: ignore[index]
     assert config_block["problems"] == [message]  # type: ignore[index]
     assert config_block["unknown_env"] == ["INDEXER_DRI"]  # type: ignore[index]
     assert payload["health"]["state"] == "ok"  # type: ignore[index]
+
+
+def test_accepted_model_dir_warning_keeps_valid_true() -> None:
+    """Un AVISO de ruta aceptada no invalida: `valid: true` con el mensaje en `problems`."""
+    message = "MODEL_DIR: 'mis-modelos' fuera de .tepochcalli/ (se usa igual)"
+    payload = _call(problems=(Problem(message, blocking=False),))
+
+    assert payload["config"]["valid"] is True  # type: ignore[index]
+    assert payload["config"]["problems"] == [message]  # type: ignore[index]
+
+
+def test_advisory_severity_is_structural_not_a_text_suffix() -> None:
+    """`valid` depende de `Problem.blocking`, no del texto: reescribirlo no lo cambia."""
+    message = "cualquier texto nuevo sin el sufijo histórico"
+    payload = _call(problems=(Problem(message, blocking=False),))
+
+    assert payload["config"]["valid"] is True  # type: ignore[index]
+    assert payload["config"]["problems"] == [message]  # type: ignore[index]
 
 
 def test_empty_index_is_ok_with_null_last_refresh() -> None:
@@ -210,7 +250,8 @@ def test_no_embedder_state_is_degraded_with_the_exact_fix_hint() -> None:
         "model": None,
         "dims": None,
         "provider": None,
-    }  # ej. literal 2 de la spec
+        "trust_remote_code": False,
+    }  # ej. literal 2 de la spec + campo aditivo
     assert payload["health"] == {
         "state": "degraded",
         "reason": "E_NO_EMBEDDER",
@@ -279,18 +320,33 @@ def test_provider_is_null_except_in_api_mode_where_it_names_the_config_key() -> 
     assert status_handler._provider_of("api", _config(provider="litellm")) == "litellm"
 
 
-def test_dims_are_known_only_for_the_pinned_default_model() -> None:
-    """384 solo para el modelo pineado (ADR-006); custom ⇒ null (sin preguntar a la red)."""
-    assert status_handler._dims_of(DEFAULT_EMBEDDING_MODEL) == 384
-    assert status_handler._dims_of("text-embedding-3-small") is None
-    assert status_handler._dims_of(None) is None
+def test_dims_are_never_invented() -> None:
+    """C5.5: sin modelo default, el bloque `embedder` reporta `dims: null` en todo modo."""
+    for provider in ("local", "litellm", "none"):
+        embedder_block = _call(config=_config(provider=provider))["embedder"]
+        assert embedder_block["dims"] is None  # type: ignore[index]
 
 
-# --- presupuesto: <200 tokens (D7.3: barata por diseño) ---------------------------------
+def test_trust_remote_code_is_additive_and_read_from_config() -> None:
+    """El campo es aditivo: `dims` sigue null y ninguna clave anterior se mueve."""
+    payload = _call(config=_config(trust_remote_code=True))
+
+    embedder_block = payload["embedder"]
+    assert embedder_block["trust_remote_code"] is True
+    assert embedder_block["dims"] is None
+    assert list(embedder_block) == ["mode", "model", "dims", "provider", "trust_remote_code"]  # type: ignore[arg-type]
 
 
-def test_payload_stays_under_200_tokens_in_every_state() -> None:
-    """Los 3 estados por debajo del techo de §Presupuesto de tokens."""
+# --- presupuesto: <220 tokens (D7.3: barata por diseño; ADR-025) -----------------------
+
+
+def test_payload_stays_under_220_tokens_in_every_state() -> None:
+    """Los 5 estados por debajo del techo de §Presupuesto (alias anterior: `..._200_...`).
+
+    [ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md) (Accepted
+    2026-12-08): `config.model_dir` añade ~9 tokens y el estado diagnóstico
+    mide 205 — el `<200` estricto ya no cabe ni con `null`.
+    """
     for payload in (
         _call(),
         _call(config=_config(provider="none")),
@@ -298,22 +354,24 @@ def test_payload_stays_under_200_tokens_in_every_state() -> None:
             meta={"rows": 3, "models": {"modelo-viejo"}, "last_refresh": None, "db_size_bytes": 0}
         ),
         # T8: tres raíces en ambos arrays siguen bajo el techo (sin recorte).
+        # Beta.15: `configured_roots` con tres raíces también cabe (<220).
         _call(
             last_refresh_roots=("00-resources", "documentos", "materiales"),
             available_roots=("00-resources", "documentos", "materiales"),
+            configured_roots=("00-resources", "documentos", "materiales"),
         ),
         # Diagnóstico: 3 problemas (el tope) + 3 variables desconocidas siguen bajo el techo.
         _call(
             problems=(
                 "INDEXER_DIR: 'documentos' no existe (¿'documentos'?)",
                 "INDEXER_DIR: fuera del vault: '/etc'",
-                "TEPOCHCALLI_TOP_K: 'cinco' fuera de [1,20] (se usa 5)",
+                "TEPOCHCALLI_TOP_K: 'cinco' fuera de [1,20]",
             ),
             unknown_env=("INDEXER_DRI", "TEPOCHALLI_ROOT", "TEPOCHALLI_TOPX"),
         ),
     ):
         cost = budget.estimate_tokens(json.dumps(payload, ensure_ascii=False))
-        assert cost < 200, cost
+        assert cost < budget.RAG_STATUS_TOKEN_CEILING, cost
 
 
 # --- la guarda compartida (G1) cubre también este handler --------------------------------

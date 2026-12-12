@@ -1,32 +1,38 @@
 //! `config embedder` (T16), `reindex` (T17), `uninstall` (T17/H8) and
 //! `update` (H7): the non-install commands, flag parsing and typed exits.
+//!
+//! Umbral 501-700 justificado (CODE_STYLE): un solo tema — el borde CLI de los
+//! comandos no-install (flags, resolución de vault y salidas tipadas); separar
+//! cada comando duplicaría el parser de flags y sus guardas.
 
 use std::path::Path;
 
+use tepochcalli::adapters::std_proc::SigintGuard;
 use tepochcalli::adapters::{
-    fetch_release_payload, HeadlessUi, LocalPayload, ReleasePayload, StdCommandRunner,
+    embedded_payload_dir, path_dirs, HeadlessUi, LocalPayload, ReleasePayload, StdCommandRunner,
     SysHostProbe, TtyUi, UreqHttpClient,
 };
+use tepochcalli::application::model_download::resolve_uvx as resolve_host_uvx;
 use tepochcalli::application::text::or_fallback;
 use tepochcalli::application::{
-    installed_version, resolve_vault_dir, run_reindex, run_swap, run_uninstall, run_update,
-    SwapDeps, SwapOptions,
+    embedder_menu::preselect_model, installed_version, resolve_vault_dir, run_embedder_change,
+    run_reindex_with_cancel, run_uninstall_with_cancel, run_update_with_cancel, ChangeDeps,
+    ChangeOptions, ChangeOutcome, UpdateDeps,
 };
-use tepochcalli::domain::{CancelToken, WizardError};
+use tepochcalli::domain::{error::stash_phase_detail, CancelToken, WizardError};
 use tepochcalli::ports::{HttpClient, PayloadSource, Ui};
+use tepochcalli::{OPENCODE_JSON, RUNTIME_DIR, UNINSTALL_SCOPES};
 
+use super::cancel_aware::{CancelAwareHttp, CancelAwareProc};
 use super::flags::{parse_flags, tty_ok, FlagSpec};
-use super::install::validate_payload_flags;
-use super::report::{
-    report_cancel, report_failure, report_maintenance_failure, report_usage_failure,
-};
-use super::usage::VERSION;
+use super::install::{validate_model_flags, validate_payload_flags};
+use super::report::{report_cancel, report_maintenance_failure, report_usage_failure, Usage};
 
 const SWAP_SPEC: FlagSpec = FlagSpec {
     prefix: "config embedder",
     help_command: "config embedder",
-    takes_value: &["--vault"],
-    boolean: &["--non-interactive", "--confirm", "--keep-previous"],
+    takes_value: &["--vault", "--model", "--revision"],
+    boolean: &["--non-interactive", "--confirm"],
 };
 
 const REINDEX_SPEC: FlagSpec = FlagSpec {
@@ -36,9 +42,9 @@ const REINDEX_SPEC: FlagSpec = FlagSpec {
     boolean: &["--non-interactive", "--confirm"],
 };
 
-const UNINSTALL_SPEC: FlagSpec = FlagSpec {
-    prefix: "uninstall",
-    help_command: "uninstall",
+const REMOVE_SPEC: FlagSpec = FlagSpec {
+    prefix: "remove",
+    help_command: "remove",
     takes_value: &["--vault"],
     boolean: &["--non-interactive", "--confirm"],
 };
@@ -64,11 +70,13 @@ pub(crate) fn resolve_vault_or_report(
         Ok(raw) => Ok(raw),
         Err(WizardError::UserAborted) => Err(report_usage_failure(
             ui,
-            command,
-            None,
-            "vault selection failed",
-            "--vault <directorio>",
-            usage,
+            &Usage {
+                command,
+                phase: None,
+                context: "vault selection failed",
+                missing: "--vault <directory>",
+                usage,
+            },
             WizardError::UserAborted,
             None,
         )),
@@ -76,9 +84,10 @@ pub(crate) fn resolve_vault_or_report(
     }
 }
 
-/// `config embedder` (T16, D8.4): six-step atomic swap on an installed vault —
-/// current-state display, same D7.1 menu, `--confirm` warning, gate + reindex,
-/// atomic config/metadata switch, auto-GC unless `--keep-previous`.
+/// `config embedder` (C1–C3/D1–D3, ADR-023 §4.5): cambia el modelo (descarga
+/// el snapshot nuevo y actualiza `[embedding]`, sin re-index) o borra el
+/// snapshot del modelo activo y vacía la config. Los modelos se acumulan en
+/// `MODEL_DIR`: no hay auto-GC.
 pub(crate) fn run_config_embedder(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -91,35 +100,48 @@ pub(crate) fn run_config_embedder(
     };
     let non_interactive = flags.is_set("--non-interactive");
     let confirm = flags.is_set("--confirm");
-    let keep_previous = flags.is_set("--keep-previous");
     let vault = flags.value("--vault").map(str::to_string);
+    let model = flags.value("--model").map(str::to_string);
+    let revision = flags.value("--revision").map(str::to_string);
+    // El borde valida `--model`/`--revision` antes de la red: un valor
+    // inválido es uso (2), no un error de modelo del gate.
+    if let Err(code) = validate_model_flags(
+        "config embedder",
+        model.as_deref(),
+        revision.as_deref(),
+        None,
+        false,
+        stderr,
+    ) {
+        return code;
+    }
     // T6 rule: no TTY means no prompts — fail fast instead of hanging.
     if !tty_ok(stderr, non_interactive, "config embedder") {
         return WizardError::UserAborted.exit_code();
     }
     let ui: Box<dyn Ui> = if non_interactive {
-        // Non-interactive answers: MiniLM row (same default as the TUI) más
-        // la fila del dispositivo (`0` = cpu, H9); no scripted vault (must
-        // come from `--vault`, never a guess).
+        // Sin TTY la fila 0 de V-10 (CPU) responde; el ID de V-11 no se
+        // inventa: sin respuesta el cambio aborta tipado (41) sin escribir.
         Box::new(HeadlessUi::new(
-            vec![0, 0].into(),
+            vec![0].into(),
             std::collections::VecDeque::new(),
         ))
     } else {
         Box::new(TtyUi)
     };
-    // Un `--confirm` ausente es uso, no cancelación: sin él `run_swap` no
-    // escribe ni descarga, pero el panel debe nombrar el flag (mismo
-    // contrato que install/update/uninstall). En interactivo lo explica el
-    // propio run_swap antes de abortar.
+    // Un `--confirm` ausente es uso (2), no cancelación: sin él nada se
+    // escribe ni descarga (mismo contrato que install/update/uninstall).
     if non_interactive && !confirm {
         let _ = report_usage_failure(
             &*ui,
-            "config embedder",
-            None,
-            "falta el consentimiento del re-index",
-            "--confirm",
-            "tepochcalli config embedder --vault <directorio> --non-interactive --confirm",
+            &Usage {
+                command: "config embedder",
+                phase: None,
+                context: "missing change consent",
+                missing: "--confirm",
+                usage:
+                    "tepochcalli config embedder --vault <directory> --non-interactive --confirm",
+            },
             WizardError::UserAborted,
             None,
         );
@@ -131,38 +153,102 @@ pub(crate) fn run_config_embedder(
         &*ui,
         vault.as_deref(),
         "config embedder",
-        "tepochcalli config embedder --vault <directorio> --non-interactive --confirm",
+        "tepochcalli config embedder --vault <directory> --non-interactive --confirm",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,
     };
     let path = Path::new(&raw);
+    // `--model`: el cambio recibe la elección ya decidida (buzón de una sola
+    // lectura), con el device configurado o `cpu`; sin menú ni prompt de ID.
+    if let Some(model) = model.as_deref() {
+        preselect_model(path, model, revision.as_deref(), None, &SysHostProbe);
+    }
+    // El `uvx` del host se resuelve en el composition root (el application
+    // solo recibe el ya resuelto, testeable con fake).
+    let uvx = match resolve_host_uvx(&path_dirs()) {
+        Some(uvx) => uvx,
+        None => {
+            stash_phase_detail(
+                "uvx not found".to_string(),
+                "the `uvx` host prerequisite is missing from PATH (channel `uvx tepochcalli`)",
+            );
+            return report_maintenance_failure(
+                &*ui,
+                "config embedder",
+                "config embedder: uvx not found",
+                WizardError::PhaseFailed,
+                Some(path),
+            );
+        }
+    };
     let http = UreqHttpClient::new();
     let proc = StdCommandRunner;
-    let deps = SwapDeps {
+    // Alcance SIGINT propio: el guard traduce la señal al token del cambio.
+    let cancel = CancelToken::new();
+    let _sigint = SigintGuard::new(&cancel);
+    // Mismo cableado que update (I5): el gate corre bajo los sub-hitos de
+    // `CancelAwareProc` (GateStages) en vez de en silencio tras C2.
+    let aware_proc = CancelAwareProc {
+        inner: &proc,
+        cancel: &cancel,
+        vault: path,
+    };
+    let deps = ChangeDeps {
         ui: &*ui,
         host: &SysHostProbe,
-        proc: &proc,
+        proc: &aware_proc,
         http: &http,
-        // El watcher de `Ui::run_cancellable` dispara el token; la UI no decide el resultado.
-        cancel: CancelToken::new(),
+        cancel: cancel.clone(),
+        uvx,
+        non_interactive,
     };
-    let opts = SwapOptions {
-        confirm,
-        keep_previous,
-    };
-    match run_swap(&deps, path, &opts) {
-        Ok(report) => {
+    let opts = ChangeOptions { confirm };
+    match run_embedder_change(&deps, path, &opts) {
+        Ok(ChangeOutcome::Changed(report)) => {
             let _ = writeln!(
                 stdout,
-                "embedder: {} (dims {})",
+                "embedder: {} @ {} ({})",
                 report.model,
-                or_fallback(report.dims)
+                report.revision.as_deref().unwrap_or("(external)"),
+                if report.downloaded {
+                    "downloaded"
+                } else {
+                    "reused"
+                },
+            );
+            if report.unverified {
+                let _ = writeln!(
+                    stdout,
+                    "warning: model unverified — V-20 gate omitted; \
+                     the embedder was applied without testing it."
+                );
+            }
+            0
+        }
+        Ok(ChangeOutcome::Deleted(report)) => {
+            let _ = writeln!(
+                stdout,
+                "embedder: deleted {} snapshot(s), {} remaining ({})",
+                report.deleted.len(),
+                report.remaining.len(),
+                or_fallback(
+                    report
+                        .deleted
+                        .first()
+                        .map(|path| path.display().to_string())
+                ),
             );
             0
         }
         Err(WizardError::UserAborted) => report_cancel(&*ui, "config embedder"),
-        Err(err) => report_failure(&*ui, None, "config embedder failed", err, Some(path)),
+        Err(err) => report_maintenance_failure(
+            &*ui,
+            "config embedder",
+            "config embedder failed",
+            err,
+            Some(path),
+        ),
     }
 }
 
@@ -185,8 +271,8 @@ pub(crate) fn run_reindex_cmd(
     if !confirm {
         let _ = writeln!(
             stderr,
-            "reindex: nada que hacer sin --confirm — el re-index completo es destructivo \
-             (reconstruye el índice con el modelo actual). Re-ejecuta con `--confirm` para proceder."
+            "reindex: nothing to do without --confirm — a full re-index is destructive \
+             (it rebuilds the index with the current model). Re-run with `--confirm` to proceed."
         );
         return 2;
     }
@@ -205,17 +291,21 @@ pub(crate) fn run_reindex_cmd(
         &*ui,
         vault.as_deref(),
         "reindex",
-        "tepochcalli reindex --vault <directorio> --non-interactive --confirm",
+        "tepochcalli reindex --vault <directory> --non-interactive --confirm",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,
     };
     let path = Path::new(&raw);
-    match run_reindex(&StdCommandRunner, &*ui, path) {
+    // Alcance SIGINT del reindex: guard sobre su token propio; el gate y el
+    // refresh cancelables lo sondean y el proceso termina con 41, no con 130.
+    let cancel = CancelToken::new();
+    let _sigint = SigintGuard::new(&cancel);
+    match run_reindex_with_cancel(&StdCommandRunner, &*ui, path, &cancel) {
         Ok(report) => {
             let _ = writeln!(
                 stdout,
-                "reindex: modelo {} · dims {} · indexed {} ({} ms)",
+                "reindex: model {} · dims {} · indexed {} ({} ms)",
                 report.model,
                 or_fallback(report.dims),
                 report.indexed,
@@ -223,20 +313,30 @@ pub(crate) fn run_reindex_cmd(
             );
             0
         }
+        Err(WizardError::UserAborted) => report_cancel(&*ui, "reindex"),
         Err(err) => report_maintenance_failure(&*ui, "reindex", "reindex failed", err, Some(path)),
     }
 }
 
-/// `uninstall` (H8): remove `.opencode/`, `.tepochcalli/` and
-/// `opencode.json` — nothing else (`AGENTS.md`, the notes, the trays,
-/// `10-templates/` and `.obsidian/` survive by construction). Each removed
-/// scope is backed up first. Idempotent: missing scopes are a no-op `Ok`.
+/// Marca de vault Tepochcalli: runtime propio o el server MCP registrado.
+/// Un `.opencode/` suelto en `$HOME` nunca basta para borrar.
+fn is_tepochcalli_vault(vault: &Path) -> bool {
+    vault.join(RUNTIME_DIR).exists()
+        || std::fs::read_to_string(vault.join(OPENCODE_JSON))
+            .is_ok_and(|body| body.contains("\"tepochcalli-rag\""))
+}
+
+/// `remove` (H8): remove `.opencode/`, `.tepochcalli/` and `opencode.json` —
+/// nothing else (`AGENTS.md`, the notes, the trays, `10-templates/` and
+/// `.obsidian/` survive by construction). The managed entries are renamed into
+/// `.tepochcalli-staging/` and deleted from there; there is no backup.
+/// Idempotent: missing scopes are a no-op `Ok`.
 pub(crate) fn run_uninstall_cmd(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
 ) -> u8 {
-    let flags = match parse_flags(&args, &UNINSTALL_SPEC, stdout, stderr) {
+    let flags = match parse_flags(&args, &REMOVE_SPEC, stdout, stderr) {
         Ok(Some(flags)) => flags,
         Ok(None) => return 0,
         Err(code) => return code,
@@ -249,9 +349,9 @@ pub(crate) fn run_uninstall_cmd(
     if !confirm {
         let _ = writeln!(
             stderr,
-            "uninstall: nada que hacer sin --confirm — el uninstall borra \
-             .opencode/, .tepochcalli/ (venv, bin, db, models, config) y opencode.json. \
-             Re-ejecuta con `--confirm` para proceder."
+            "remove: nothing to do without --confirm — remove deletes .opencode/, .tepochcalli/ \
+             (venv, bin, db, models, tepochcalli.toml) and opencode.json. Re-run with \
+             `--confirm` to proceed."
         );
         return 2;
     }
@@ -269,48 +369,69 @@ pub(crate) fn run_uninstall_cmd(
         &*ui,
         vault.as_deref(),
         "uninstall",
-        "tepochcalli uninstall --vault <directorio> --non-interactive --confirm",
+        "tepochcalli uninstall --vault <directory> --non-interactive --confirm",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,
     };
     let path = Path::new(&raw);
-    match run_uninstall(&*ui, path) {
+    // P1: `~` con un `.opencode/` ajeno no es un vault. Antes de borrar nada,
+    // exige `.tepochcalli/` o el registro `tepochcalli-rag` en `opencode.json`;
+    // sin entradas gestionadas sigue siendo el no-op idempotente de siempre.
+    let managed: Vec<std::path::PathBuf> = UNINSTALL_SCOPES
+        .iter()
+        .map(|scope| path.join(scope))
+        .filter(|candidate| candidate.exists())
+        .collect();
+    if !managed.is_empty() && !is_tepochcalli_vault(path) {
+        let _ = writeln!(
+            stderr,
+            "remove: refusing to delete managed entries in {} — no `.tepochcalli/` and no \
+             `tepochcalli-rag` registration. It would have removed:\n{}",
+            path.display(),
+            managed
+                .iter()
+                .map(|entry| format!("  {}", entry.display()))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let _ = writeln!(
+            stderr,
+            "Re-run with `--vault <directory>` pointing at your Tepochcalli vault."
+        );
+        return 2;
+    }
+    // Alcance SIGINT del remove: renombrar al staging y borrarlo sondean este
+    // token; un Ctrl+C sale 41 y deja el staging para la corrida siguiente.
+    let cancel = CancelToken::new();
+    let _sigint = SigintGuard::new(&cancel);
+    match run_uninstall_with_cancel(&*ui, path, &cancel) {
         Ok(report) => {
             if report.removed {
                 let _ = writeln!(
                     stdout,
-                    "uninstall: removed .opencode/, .tepochcalli/ and opencode.json from {}",
+                    "remove: removed .opencode/, .tepochcalli/ and opencode.json from {} \
+                     (no backup; AGENTS.md and your notes were not touched)",
                     path.display()
                 );
-                if let Some(backup) = &report.backup_dir {
-                    let _ = writeln!(stdout, "uninstall: backup en {}", backup.display());
-                    let _ = writeln!(
-                        stdout,
-                        "uninstall: el backup contiene .tepochcalli/config/ (posible API key); \
-                         el directorio se auto-ignora con su propio .gitignore (`*`) — no lo \
-                         commitees"
-                    );
-                }
             } else {
                 let _ = writeln!(
                     stdout,
-                    "uninstall: nothing to remove (no .opencode/, .tepochcalli/ or opencode.json)"
+                    "remove: nothing to remove (no .opencode/, .tepochcalli/ or opencode.json)"
                 );
             }
             0
         }
-        Err(WizardError::UserAborted) => report_cancel(&*ui, "uninstall"),
-        Err(err) => {
-            report_maintenance_failure(&*ui, "uninstall", "uninstall failed", err, Some(path))
-        }
+        Err(WizardError::UserAborted) => report_cancel(&*ui, "remove"),
+        Err(err) => report_maintenance_failure(&*ui, "remove", "remove failed", err, Some(path)),
     }
 }
 
-/// `update` (H7): overwrite the 5 payload scopes of an installed vault with a
-/// `.bak` per replaced file and a rollback on failure. The payload is
-/// resolved like `install` (`--payload` → `--payload-url`+sha → the versioned
-/// release asset for this binary).
+/// `update` (H7): backup the 2 configs (U1), merge opencode.json (U2),
+/// publish the 2 managed trees by `rename` (U3), repair the venv behind the
+/// V-19 gate (U4) and sync deps (U5). The payload is
+/// resolved like `install` (`--payload` → `--payload-url`+sha → the payload
+/// embedded in the wheel).
 pub(crate) fn run_update_cmd(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -348,7 +469,7 @@ pub(crate) fn run_update_cmd(
         &*ui,
         vault.as_deref(),
         "update",
-        "tepochcalli update --vault <directorio> --non-interactive",
+        "tepochcalli update --vault <directory> --non-interactive",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,
@@ -360,8 +481,8 @@ pub(crate) fn run_update_cmd(
     if installed_version(path).is_none() {
         let _ = writeln!(
             stderr,
-            "update: no hay instalación en {} — ejecuta `tepochcalli install` primero \
-             (update solo actualiza un workspace instalado).",
+            "update: no installation in {} — run `tepochcalli install` first \
+             (update only upgrades an installed workspace).",
             path.display()
         );
         return 2;
@@ -369,27 +490,26 @@ pub(crate) fn run_update_cmd(
     let source: Box<dyn PayloadSource> = match (payload, payload_url, payload_sha256) {
         (Some(dir), None, None) => Box::new(LocalPayload::new(Path::new(&dir))),
         (None, Some(url), Some(sha)) => {
-            // R-offline-1 (T13): la rama release ya GET-ea el sidecar en
-            // `fetch_release_payload` y `--payload` local no usa red; el
-            // override es el único camino que llegaría al write sin sonda.
+            // R-offline-1 (T13): el override es el único camino que llegaría
+            // al write sin sonda; el default embebido y `--payload` son locales.
             if let Err(err) = UreqHttpClient::new().probe(&url) {
                 return report_maintenance_failure(
                     &*ui,
                     "update",
-                    "update: sin red (preflight)",
+                    "update: no network (preflight)",
                     err,
                     Some(path),
                 );
             }
             Box::new(ReleasePayload::new(&url, &sha))
         }
-        (None, None, None) => match fetch_release_payload(&UreqHttpClient::new(), VERSION) {
-            Ok(release) => Box::new(release),
+        (None, None, None) => match embedded_payload_dir() {
+            Ok(dir) => Box::new(LocalPayload::new(&dir)),
             Err(err) => {
                 return report_maintenance_failure(
                     &*ui,
                     "update",
-                    "update: payload resolution failed",
+                    "update: embedded payload corrupt",
                     err,
                     Some(path),
                 );
@@ -398,12 +518,42 @@ pub(crate) fn run_update_cmd(
         // Unreachable: `validate_payload_flags` rejects half/conflicting sets.
         _ => return 2,
     };
-    match run_update(&*source, &*ui, path) {
+    // Alcance SIGINT del update: el staging y la publicación sondean este
+    // token; Ctrl+C descarta el staging, restaura los 2 configs desde el
+    // backup U1 y sale 41.
+    let cancel = CancelToken::new();
+    let _sigint = SigintGuard::new(&cancel);
+    // U4/U5 corren `uv` con el token compartido (corte con kill, patrón I5).
+    let runner = StdCommandRunner;
+    let http = UreqHttpClient::new();
+    let aware_proc = CancelAwareProc {
+        inner: &runner,
+        cancel: &cancel,
+        vault: path,
+    };
+    let aware_http = CancelAwareHttp {
+        inner: &http,
+        cancel: &cancel,
+    };
+    let deps = UpdateDeps {
+        proc: &aware_proc,
+        http: &aware_http,
+        host: &SysHostProbe,
+        non_interactive,
+    };
+    match run_update_with_cancel(&*source, &*ui, path, &deps, &cancel) {
         Ok(report) => {
+            let backup = report
+                .backup
+                .as_ref()
+                .map(|dir| dir.display().to_string())
+                .unwrap_or_else(|| "(no previous configurations)".to_string());
             let _ = writeln!(
                 stdout,
-                "update: {} ficheros escritos · {} backups (.bak)",
-                report.written, report.backed_up
+                "update: {} files published by staging + rename in {} (backup: {})",
+                report.written,
+                path.display(),
+                backup
             );
             0
         }

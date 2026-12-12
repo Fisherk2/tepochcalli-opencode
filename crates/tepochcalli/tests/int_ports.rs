@@ -12,7 +12,9 @@ use std::collections::{HashMap, VecDeque};
 use common::helpers::sha256_hex;
 use common::{menu_view, FakeHost, FakeHttp, FakeProc, FakeUiScript, ScriptedUi};
 use tepochcalli::adapters::HeadlessUi;
-use tepochcalli::ports::{CommandRunner, GpuInfo, HostProbe, HttpClient, PayloadSource, Ui};
+use tepochcalli::ports::{
+    CommandRunner, GpuInfo, GpuVendor, HostProbe, HttpClient, PayloadSource, Ui,
+};
 use tepochcalli::WizardError;
 
 #[test]
@@ -73,24 +75,31 @@ fn host_reports_fixture_values() {
         Some(16.0),
         Some(12.0),
         Some(50.0),
-        Some(GpuInfo {
+        vec![GpuInfo {
             name: "nvidia".to_string(),
-        }),
+            vendor: GpuVendor::Nvidia,
+            compute_capability: None,
+            gfx_arch: None,
+        }],
     );
     assert_eq!(host.ram_total_gb(), Some(16.0));
     assert_eq!(host.ram_available_gb(), Some(12.0));
     assert_eq!(host.disk_free_gb(std::path::Path::new("/tmp")), Some(50.0));
-    assert_eq!(host.gpu().map(|g| g.name), Some("nvidia".to_string()));
+    assert_eq!(host.gpus().first().map(|g| g.name.as_str()), Some("nvidia"));
+    assert_eq!(
+        host.gpus().first().map(|g| g.vendor),
+        Some(GpuVendor::Nvidia)
+    );
 }
 
 #[test]
 fn host_probe_failure_is_none_not_crash() {
     // D8.2 fallback: a failed probe yields None, never an error.
-    let host = FakeHost::new(None, None, None, None);
+    let host = FakeHost::new(None, None, None, Vec::new());
     assert_eq!(host.ram_total_gb(), None);
     assert_eq!(host.ram_available_gb(), None);
     assert_eq!(host.disk_free_gb(std::path::Path::new("/tmp")), None);
-    assert!(host.gpu().is_none());
+    assert!(host.gpus().is_empty());
 }
 
 #[test]

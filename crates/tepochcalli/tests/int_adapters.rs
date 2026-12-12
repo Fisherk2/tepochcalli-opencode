@@ -202,7 +202,7 @@ fn host_disk_probe_of_missing_path_does_not_panic() {
 fn host_gpu_probe_never_panics() {
     let probe = SysHostProbe;
     // `Some` on GPU machines, `None` elsewhere — both are correct (AC-d).
-    let _ = probe.gpu();
+    let _ = probe.gpus();
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn merge_tree_skips_symlinks_real_and_dangling() {
 }
 
 /// L3-6: plazo de subprocess con kill — un hijo colgado muere tipado
-/// (`PhaseFailed`) dentro del plazo, y sus pipes se apagan con él.
+/// (`Timeout`, salida 46) dentro del plazo, y sus pipes se apagan con él.
 #[test]
 fn run_with_timeout_kills_a_hanging_child_in_deadline() {
     let runner = StdCommandRunner;
@@ -303,7 +303,7 @@ fn run_with_timeout_kills_a_hanging_child_in_deadline() {
             std::time::Duration::from_millis(500),
         )
         .expect_err("un hijo colgado debe perder el plazo");
-    assert_eq!(err, WizardError::PhaseFailed);
+    assert_eq!(err, WizardError::Timeout);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(10),
         "kill dentro de plazo (pasados {:?})",
@@ -461,4 +461,60 @@ fn host_tool_search_accepts_the_windows_exe_twin() {
         Some(exe),
         "el id con sufijo también se encuentra"
     );
+}
+
+/// L2-8 (ancestro): un directorio del vault ya enlazado fuera no recibe el
+/// payload — `create_dir_all`/`fs::copy` seguirían el enlace.
+#[cfg(unix)]
+#[test]
+fn merge_tree_rejects_a_symlinked_parent_in_the_vault() {
+    use std::os::unix::fs::symlink;
+    use tepochcalli::adapters::LocalPayload;
+    use tepochcalli::ports::PayloadSource;
+
+    let src = tempfile::tempdir().expect("src tempdir");
+    let dest = tempfile::tempdir().expect("dest tempdir");
+    let outside = tempfile::tempdir().expect("outside tempdir");
+    std::fs::write(src.path().join("note.md"), b"# note").expect("fixture file");
+    std::fs::create_dir_all(src.path().join("sub")).expect("fixture dir");
+    std::fs::write(src.path().join("sub/inside.md"), b"# inside").expect("fixture file");
+    symlink(outside.path(), dest.path().join("sub")).expect("symlinked parent");
+
+    let got = LocalPayload::new(src.path()).materialize_report(dest.path());
+
+    assert_eq!(
+        got,
+        Err(WizardError::PayloadCorrupt),
+        "un ancestro enlazado se rechaza"
+    );
+    assert!(
+        !outside.path().join("inside.md").exists(),
+        "nada cruza el enlace"
+    );
+}
+
+/// L2-8 (destino): un enlace COLGANTE en la ruta destino haría que `fs::copy`
+/// creara el fichero del otro lado; el merge lo rechaza.
+#[cfg(unix)]
+#[test]
+fn merge_tree_rejects_a_symlink_at_the_target_file() {
+    use std::os::unix::fs::symlink;
+    use tepochcalli::adapters::LocalPayload;
+    use tepochcalli::ports::PayloadSource;
+
+    let src = tempfile::tempdir().expect("src tempdir");
+    let dest = tempfile::tempdir().expect("dest tempdir");
+    let outside = tempfile::tempdir().expect("outside tempdir");
+    std::fs::write(src.path().join("nota.md"), b"# note").expect("fixture file");
+    let trap = outside.path().join("trap.md");
+    symlink(&trap, dest.path().join("nota.md")).expect("dangling symlink");
+
+    let got = LocalPayload::new(src.path()).materialize_report(dest.path());
+
+    assert_eq!(
+        got,
+        Err(WizardError::PayloadCorrupt),
+        "el enlace se rechaza"
+    );
+    assert!(!trap.exists(), "el destino enlazado no se materializa");
 }

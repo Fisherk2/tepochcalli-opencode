@@ -3,7 +3,7 @@
 * **Status:** Accepted 2026-11-19
 * **Date:** 2026-11-18
 * **Decision Makers:** Fisherk2 (dueño del repo; aprobación del FTR 2026-11-19, docs/BACKLOG.md §2 «Wizard de instalación: flujo destino (2026-11-18)»); Arquitecto (redacción)
-* **Consulted:** [ADR-013](adr-013-distribucion-cargo-binstall.md) (canal vigente), [ADR-003](adr-003-distribucion-cargo-dist.md) (backend), [ADR-004](adr-004-uv-venv-aislado.md), [ADR-011](adr-011-politica-dependencias-dos-librerias.md); documentación de maturin (`bindings = "bin"`) y de `uv tool run` (`uvx`)
+* **Consulted:** [ADR-013](deprecated/adr-013-distribucion-cargo-binstall.md) (canal vigente), [ADR-003](deprecated/adr-003-distribucion-cargo-dist.md) (backend), [ADR-004](adr-004-uv-venv-aislado.md), [ADR-011](adr-011-politica-dependencias-dos-librerias.md); documentación de maturin (`bindings = "bin"`) y de `uv tool run` (`uvx`)
 * **Informed:** Usuarios finales (investigadores), CI de release, docs/ARCHITECTURE.md §Key decisions (4)
 * **Traceability:** docs/BACKLOG.md §2 «Wizard de instalación: flujo destino (2026-11-18)» (flujo destino; «no se implementan ni se aprueban aquí»), docs/BACKLOG.md §4 / D-005 («este flujo exige un ADR-014 que supere el canal de ADR-013 (que rechazó uv/PyPI) y el backend de ADR-003»), [spec-installer-wizard](../../specs/spec-installer-wizard.md):181 (one-version rule), [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md):294
 
@@ -185,10 +185,10 @@ ha corrido»). Migrar el canal hoy cuesta cero instalaciones huérfanas.
 
 ## 7. Related Decisions
 
-* [ADR-013](adr-013-distribucion-cargo-binstall.md) — **sustituido en su canal** (cargo
+* [ADR-013](deprecated/adr-013-distribucion-cargo-binstall.md) — **sustituido en su canal** (cargo
   binstall deja de ser recomendado); no se re-edita (Accepted). Este ADR invierte su §3 `:52-53`
   y §5 `:115-119`.
-* [ADR-003](adr-003-distribucion-cargo-dist.md) — backend cargo-dist **decretado en retiro**
+* [ADR-003](deprecated/adr-003-distribucion-cargo-dist.md) — backend cargo-dist **decretado en retiro**
   por el dueño (2026-11-18): `crates/tepochcalli/dist.toml` +
   `.github/workflows/release.yml`; materialización = tarea futura; no se re-edita (Accepted).
 * [ADR-004](adr-004-uv-venv-aislado.md) — **INTACTO**: `uvx` es `uv`; precedente de la
@@ -215,9 +215,40 @@ ha corrido»). Migrar el canal hoy cuesta cero instalaciones huérfanas.
 * docs/BACKLOG.md §2 «Wizard de instalación: flujo destino (2026-11-18)» (requisito del dueño; «no se implementan ni se aprueban aquí»)
 * maturin — `bindings = "bin"` (mixed Rust-binary packaging): <https://www.maturin.rs/project_layout.html>
 * uv — `uv tool run` (`uvx`) y `--refresh`: <https://docs.astral.sh/uv/concepts/tools/>
-* [ADR-013](adr-013-distribucion-cargo-binstall.md) · [ADR-003](adr-003-distribucion-cargo-dist.md) · [ADR-004](adr-004-uv-venv-aislado.md) · [ADR-011](adr-011-politica-dependencias-dos-librerias.md)
+* [ADR-013](deprecated/adr-013-distribucion-cargo-binstall.md) · [ADR-003](deprecated/adr-003-distribucion-cargo-dist.md) · [ADR-004](adr-004-uv-venv-aislado.md) · [ADR-011](adr-011-politica-dependencias-dos-librerias.md)
 * [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md) §Key decisions (4), `:294`
 * M6 (release nunca ejecutado): [docs/TECH_DEBT.md](../../docs/TECH_DEBT.md)
+
+## Enmienda 2026-12-03 (Accepted) — materialización del retiro de código de ADR-003
+
+Orden del dueño (2026-12-03, registrada en [CHANGELOG.md](../../CHANGELOG.md)): la resolución **automática**
+del payload desde GitHub Releases deja de existir en **código**, no solo como canal. El texto
+Accepted de este ADR y el de ADR-003 no se re-editan; esta enmienda registra la materialización
+que ADR-003 dejó pendiente (TD-51 cerró `dist.toml`, no sus consumidores).
+
+**Retirado** — 19 símbolos de `adapters/payload.rs`: `fetch_release_payload`,
+`fetch_release_payload_cancellable`, `release_payload_from_sidecar`, `sidecar_url_for`,
+`ReleasePayload::{for_version, for_current_version, url}`, la familia de construcción de
+URL/tag/nombre del asset (`payload_asset_url*`, `payload_checksum_url`, `payload_checksum_name`,
+`payload_release_tag`, `release_base_url*`, `payload_asset_name`) y sus constantes
+(`PAYLOAD_RELEASE_REPO`, `PAYLOAD_ASSET_STEM`, `ENV_RELEASE_BASE_URL`). En `adapters/fetch.rs`:
+`make_executable`, `run_version` y `FetchError::{VersionCheck, BadVersionOutput}`, que solo
+servían a esa ruta.
+
+**Conservado** (callers de producción): `ReleasePayload::new(url, sha)` + `with_cancel`, el
+camino `--payload-url`/`--payload-sha256`, el payload embebido en la rueda (default) y la
+clasificación loopback/mirror (`is_loopback_base`, `mirror_http_non_loopback`).
+
+**Consecuencias declaradas**:
+
+1. El wizard deja de honrar `TEPOCHCALLI_RELEASE_BASE_URL`; la variable sigue vigente en
+   `crates/tepochcalli/installers/install.sh` e `install.ps1`, que la documentan para mirrors y
+   son su única costura de prueba (`docs/CODE_STYLE.md` §Tests).
+2. `release.yml` sigue publicando el tar + sha256 como artefacto de **compatibilidad** con
+   releases antiguas (CONTRIBUTING §6); ese artefacto no tiene consumidor en el wizard y no se
+   borra.
+3. Reintroducir la resolución por Releases exigiría reimplementarla desde cero: el contexto vive
+   en este ADR y en ADR-003, no en código muerto.
 
 ---
 *Formato basado en [MADR v4.0](https://adr.github.io/madr/), igual que [adr-template.md](adr-template.md).*

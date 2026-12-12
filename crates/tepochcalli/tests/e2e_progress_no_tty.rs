@@ -1,56 +1,59 @@
-//! #9: `run_progress` promete degradar a `work()` ante cualquier fallo de
-//! terminal, pero `ratatui::init()` paniquea. El hijo corre bajo `setsid`
-//! (sesión sin terminal de control) con stdin null ⇒ `tty_fd()` falla en
-//! `/dev/tty` ⇒ `init()` espera y revienta HOY; con `try_init()` degrada.
+//! La barra degradada corre en un proceso sin TTY (stderr/stdout capturados):
+//! las líneas llegan, pero ninguna secuencia ANSI. El hijo es este mismo test
+//! con un filtro exacto; así se ejerce la costura real sin depender de `setsid`.
 
-#[cfg(target_os = "linux")] // setsid es de util-linux; Windows/macOS: deuda declarada
+#[cfg(target_os = "linux")] // el gate de migración declara Windows/macOS como deuda
 #[test]
-fn run_progress_sin_terminal_de_control_degrada_a_work() {
-    if std::env::var_os("TEPOCHCALLI_PROGRESS_CHILD").is_some() {
-        // --- hijo (bajo setsid, stdin null) ---
+fn progress_sin_terminal_la_barra_imprime_texto_plano_y_cero_ansi() {
+    use tepochcalli::ports::Ui;
+
+    const CHILD: &str = "TEPOCHCALLI_PROGRESS_CHILD";
+    const FILTER: &str = "progress_sin_terminal_la_barra_imprime_texto_plano_y_cero_ansi";
+
+    if std::env::var_os(CHILD).is_some() {
+        let spec = tepochcalli::ports::ProgressSpec {
+            title: "Progreso sin TTY".to_string(),
+            steps: 2,
+            eta: None,
+            stage: None,
+            header: None,
+            banner: "",
+        };
         let cancel = tepochcalli::domain::CancelToken::new();
         let mut ran = false;
-        tepochcalli::adapters::ui_ratatui::run_progress("hijo", &cancel, &mut || ran = true);
-        assert!(ran, "work() debe ejecutarse aunque la terminal falle");
-        println!("WORK_RAN"); // marcador de éxito para el padre
+        tepochcalli::adapters::TtyUi.run_stages(&spec, &cancel, &mut |progress| {
+            progress.advance();
+            progress.advance();
+            ran = true;
+        });
+        assert!(ran, "el trabajo corre sin terminal");
+        println!("WORK_RAN");
         return;
     }
-    // --- padre: sesión nueva sin ctty, stdin null, filtrando SOLO este test ---
-    let out = std::process::Command::new("setsid")
-        .args([
-            "-w",
-            std::env::current_exe()
-                .expect("test bin")
-                .to_str()
-                .expect("utf8"),
-            "run_progress_sin_terminal_de_control_degrada_a_work",
-            "--exact",
-            "--nocapture",
-        ])
-        .env("TEPOCHCALLI_PROGRESS_CHILD", "1")
+
+    let exe = std::env::current_exe().expect("ruta del binario de tests");
+    let out = std::process::Command::new(exe)
+        .args([FILTER, "--exact", "--nocapture"])
+        .env(CHILD, "1")
         .stdin(std::process::Stdio::null())
-        .output();
-    let out = match out {
-        Ok(out) => out,
-        Err(err) => {
-            eprintln!("skipped: `setsid` not available (TD-64): {err}");
-            return;
-        }
-    };
-    // El hijo sin ctty igual escupe el escape de restore (ESC[?1049l) por su
-    // stdout capturado: se filtra el byte ESC para que el mensaje del assert
-    // no lo reenvíe a la terminal del padre.
-    let stdout: String = String::from_utf8_lossy(&out.stdout)
-        .chars()
-        .filter(|c| *c != '\u{1b}')
-        .collect();
-    let stderr: String = String::from_utf8_lossy(&out.stderr)
-        .chars()
-        .filter(|c| *c != '\u{1b}')
-        .collect();
+        .output()
+        .expect("hijo sin TTY");
+
     assert!(
         out.status.success(),
-        "el hijo debe degradar a work(), no paniquear.\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        "el hijo debe degradar sin paniquear:\nstderr: {}",
+        String::from_utf8_lossy(&out.stderr)
     );
-    assert!(stdout.contains("WORK_RAN"), "work() no corrió:\n{stdout}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stdout.contains("WORK_RAN"), "work() no corrió: {stdout}");
+    assert!(stderr.contains("2/2"), "faltan los hitos: {stderr}");
+    assert!(
+        stderr.contains("ETA —"),
+        "sin declaración no hay cifra: {stderr}"
+    );
+    assert!(
+        !stderr.contains('\u{1b}'),
+        "sin TTY, cero secuencias ANSI: {stderr:?}"
+    );
 }

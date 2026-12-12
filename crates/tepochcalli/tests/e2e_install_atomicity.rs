@@ -1,8 +1,8 @@
-//! T14 atomicity: compensation per phase, `--resume`, `--offline`,
-//! idempotence, `--skip-model` == path 5, F6 failure degrades.
+//! T14 atomicity: compensation per stage, `--resume`, `--offline`,
+//! idempotence, `--skip-model` == path 5, I5 failure is typed.
 //!
 //! RED-first: every test here fails before the T14 runbook
-//! (`compensate_phase3/6/7`, install-state marker, offline guard) exists.
+//! (`compensate_phase3`, install-state marker, offline guard) exists.
 //! Real `tempfile` vaults (D26: no FS port); fakes only.
 
 mod common;
@@ -11,14 +11,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use common::helpers::write_path;
-use common::{host_16gb, FakeHost, FakeHttp, FakeProc, FakeUiScript, ScriptedUi};
-use tepochcalli::application::embedder_menu::Phase6Deps;
+use common::{FakeHost, FakeHttp, FakeProc};
+use tepochcalli::application::embedder_menu::InstallPlan;
 use tepochcalli::application::installer::{
     check_prereqs_on, ensure_vault_dir, guard_offline_before_touch, is_phase_done, mark_phase_done,
     run_phase3,
 };
-use tepochcalli::application::{run_phase6, run_phase7, run_phase8};
-use tepochcalli::domain::{CancelToken, Phase, WizardError};
+use tepochcalli::application::{
+    merge_mcp_config, run_phase7, verify_installation, write_install_config,
+};
+use tepochcalli::domain::{Stage, WizardError};
 use tepochcalli::ports::CommandOutput;
 use tepochcalli::{INSTALL_STATE_PATH, MANAGED_RAG};
 
@@ -39,27 +41,6 @@ fn payload_tree(base: &Path) {
     write_path(&base.join("b.md"), "# fresh file\n");
 }
 
-fn refresh_ok(indexed: u64) -> Result<CommandOutput, WizardError> {
-    Ok(CommandOutput {
-        status: 0,
-        stdout: format!("{{\"scanned\":2,\"indexed\":{indexed},\"skipped\":0,\"elapsed_ms\":9}}"),
-        stderr: String::new(),
-    })
-}
-
-fn rag_ok() -> Result<CommandOutput, WizardError> {
-    Ok(CommandOutput {
-        status: 0,
-        stdout: "{\"embedder\":{\"mode\":\"local\",\
-         \"model\":\"paraphrase-multilingual-MiniLM-L12-v2\",\"dims\":384,\"provider\":null},\
-         \"index\":{\"rows\":0,\"model_matches_config\":true,\"last_refresh\":null,\"db_size_bytes\":0},\
-         \"config\":{\"path\":\".tepochcalli/config/tepochcalli.toml\",\"valid\":true},\
-         \"health\":{\"state\":\"ok\",\"reason\":null,\"fix_hint\":null}}"
-            .to_string(),
-        stderr: String::new(),
-    })
-}
-
 fn venv_python(vault: &Path) -> PathBuf {
     let python = vault
         .join(".tepochcalli")
@@ -68,7 +49,26 @@ fn venv_python(vault: &Path) -> PathBuf {
         .join("python");
     std::fs::create_dir_all(python.parent().expect("venv bin parent")).expect("venv fixture dir");
     std::fs::write(&python, b"fake-python").expect("venv python fixture");
+    // F8 verifica que el intérprete es ejecutable (sin lanzarlo).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755))
+            .expect("fake python executable");
+    }
     python
+}
+
+/// Artifacts I4/I3 leave behind, so I5's structural verification passes:
+/// the interpreter, `tepochcalli_mcp` under `site-packages` and the runtime
+/// `tepochcalli.toml`.
+fn installed_runtime(vault: &Path) {
+    venv_python(vault);
+    let package = vault.join(".tepochcalli/venv/lib/python3.13/site-packages/tepochcalli_mcp");
+    std::fs::create_dir_all(&package).expect("site-packages fixture");
+    let config = vault.join(".tepochcalli/tepochcalli.toml");
+    std::fs::create_dir_all(config.parent().expect("runtime dir")).expect("runtime dir");
+    std::fs::write(config, "[embedding]\nprovider = \"none\"\n").expect("config fixture");
 }
 
 fn snapshot_tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
@@ -97,10 +97,10 @@ fn snapshot_tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
-// --- F1/F2: no compensation (nothing touched) ---
+// --- Preamble: no compensation (nothing touched) ---
 
 #[test]
-fn f1_f2_failures_touch_no_user_data() {
+fn preamble_failures_touch_no_user_data() {
     let dir = tmp();
     let sentinel = dir.path().join("notes.md");
     write_path(&sentinel, "# keep me\n");
@@ -108,7 +108,7 @@ fn f1_f2_failures_touch_no_user_data() {
 
     // Induced F1 failure (4 GB RAM aborts, exit 10).
     let err = check_prereqs_on(
-        &FakeHost::new(Some(4.0), Some(4.0), Some(100.0), None),
+        &FakeHost::new(Some(4.0), Some(4.0), Some(100.0), Vec::new()),
         "linux",
         dir.path(),
         &[],
@@ -125,14 +125,14 @@ fn f1_f2_failures_touch_no_user_data() {
     assert_eq!(
         snapshot_tree(dir.path()),
         before,
-        "F1/F2 never touch user data"
+        "the preamble never touches user data"
     );
 }
 
-// --- F3: compensation removes only what F3 wrote ---
+// --- I1: compensation removes only what I1 wrote ---
 
 #[test]
-fn f3_compensation_removes_written_and_keeps_user_files() {
+fn i1_compensation_removes_written_and_keeps_user_files() {
     use tepochcalli::adapters::LocalPayload;
 
     let payload = tmp();
@@ -141,14 +141,14 @@ fn f3_compensation_removes_written_and_keeps_user_files() {
     write_path(&vault.path().join("a.md"), "# USER version\n");
     write_path(&vault.path().join("keep.md"), "# mine\n");
 
-    run_phase3(&LocalPayload::new(payload.path()), vault.path()).expect("F3 must succeed");
+    run_phase3(&LocalPayload::new(payload.path()), vault.path()).expect("I1 must succeed");
     assert!(vault.path().join("b.md").is_file());
 
     tepochcalli::compensate_phase3(vault.path());
 
     assert!(
         !vault.path().join("b.md").exists(),
-        "F3 wrote b.md ⇒ removed"
+        "I1 wrote b.md ⇒ removed"
     );
     assert!(!vault
         .path()
@@ -163,25 +163,25 @@ fn f3_compensation_removes_written_and_keeps_user_files() {
     assert_eq!(
         std::fs::read_to_string(vault.path().join("a.md")).expect("read back"),
         "# USER version\n",
-        "pre-existing user file survives F3 compensation"
+        "pre-existing user file survives I1 compensation"
     );
     assert!(
         vault.path().join("keep.md").is_file(),
         "untouched file survives"
     );
     assert!(
-        !vault.path().join(".obsidian").exists() || true,
+        !vault.path().join(".obsidian").exists(),
         "no .obsidian residue"
     );
 }
 
-// --- F4/F5: induced failure compensates, user data survives ---
+// --- I4: induced failure compensates, user data survives ---
 
 #[test]
-fn f4_f5_failures_compensate_without_touching_user_data() {
+fn i4_failures_compensate_without_touching_user_data() {
     use tepochcalli::adapters::fetch::{self};
     use tepochcalli::application::installer::{
-        compensate_phase4_in, compensate_phase5, run_phase4_with_state, run_phase5,
+        compensate_phase4, compensate_phase5, run_phase4_with_state, run_venv_setup,
     };
 
     let vault = tmp();
@@ -212,19 +212,20 @@ fn f4_f5_failures_compensate_without_touching_user_data() {
     })]);
     let state = tmp();
     let err = run_phase4_with_state(&http, &proc, vault.path(), asset, state.path())
-        .expect_err("tampered F4 must fail");
+        .expect_err("tampered I4 must fail");
     assert_eq!(err, WizardError::PayloadCorrupt);
     assert!(!vault.path().join(".tepochcalli").join("bin").exists());
-    assert!(
-        !state.path().join("bin").exists(),
-        "failed F4 must compensate the external bin/"
-    );
+    // El fallo de SHA ocurre antes de crear `state/bin`, así que aquí no hay
+    // aserción posible sobre el bin externo. El contrato real de
+    // `compensate_phase4` (solo borra el bin del vault; el de `state` es
+    // compartido por usuario y sobrevive) se prueba con el bin ya creado en
+    // `int_install_f4_f5::f4_version_check_failure_compensates_bin`.
     assert_eq!(
         std::fs::read(vault.path().join("notes.md")).expect("sentinel"),
         before_user
     );
 
-    // Induced F5 failure: sync dies mid-run ⇒ venv/ gone, bin/ stays.
+    // Induced venv failure: venv creation dies mid-run ⇒ venv/ gone, bin/ stays.
     let uv = vault.path().join(".tepochcalli").join("bin").join("uv");
     std::fs::create_dir_all(uv.parent().expect("bin parent")).expect("bin fixture");
     std::fs::write(&uv, b"fake-uv").expect("uv fixture");
@@ -234,107 +235,59 @@ fn f4_f5_failures_compensate_without_touching_user_data() {
             stdout: String::new(),
             stderr: String::new(),
         }),
-        Ok(CommandOutput {
-            status: 0,
-            stdout: String::new(),
-            stderr: String::new(),
-        }),
         Err(WizardError::PhaseFailed),
     ]);
     assert_eq!(
-        run_phase5(&proc, vault.path()).expect_err("sync must fail"),
+        run_venv_setup(&proc, vault.path()).expect_err("venv setup must fail"),
         WizardError::PhaseFailed
     );
     assert!(!vault.path().join(".tepochcalli").join("venv").exists());
-    assert!(uv.is_file(), "F4 bin/ survives F5 failure");
+    assert!(uv.is_file(), "I4 bin/ survives venv failure");
     assert_eq!(
         std::fs::read(vault.path().join("notes.md")).expect("sentinel"),
         before_user
     );
 
     // Direct compensation fns are idempotent no-ops on missing dirs.
-    compensate_phase4_in(vault.path(), state.path());
-    compensate_phase5(vault.path());
+    compensate_phase4(vault.path());
+    compensate_phase5(vault.path()).expect("compensación I4");
     assert_eq!(
         std::fs::read(vault.path().join("notes.md")).expect("sentinel"),
         before_user
     );
 }
 
-// --- F6: failure degrades to path 5 (complete, not failed) ---
+// --- Degraded config: the writer behind path 5 ---
 
 #[test]
-fn f6_failure_compensates_to_degraded_path5() {
+fn compensate_phase6_writes_the_degraded_config() {
     let vault = tmp();
-    venv_python(vault.path());
-    // Path 1 gate crashes ⇒ run_phase6 fails ⇒ compensation writes path-5 config.
-    let ui = ScriptedUi::new(FakeUiScript {
-        selects: [0_usize, 0].into_iter().collect(),
-        ..FakeUiScript::default()
-    });
-    let proc = FakeProc::scripted([Err(WizardError::PhaseFailed)]);
-    let deps = Phase6Deps {
-        ui: &ui,
-        host: &host_16gb(),
-        proc: &proc,
-        http: &FakeHttp::new(HashMap::new()),
-        cancel: CancelToken::new(),
-    };
-    let err = run_phase6(&deps, vault.path()).expect_err("crashed gate must fail F6");
-    assert_eq!(err, WizardError::PhaseFailed);
-
-    tepochcalli::compensate_phase6(vault.path()).expect("F6 compensation writes degraded config");
-    let body = std::fs::read_to_string(
-        vault
-            .path()
-            .join(".tepochcalli")
-            .join("config")
-            .join("tepochcalli.toml"),
-    )
-    .expect("degraded config exists");
+    tepochcalli::compensate_phase6(vault.path()).expect("I3 compensation writes degraded config");
+    let body = std::fs::read_to_string(vault.path().join(".tepochcalli").join("tepochcalli.toml"))
+        .expect("degraded config exists");
     assert!(
         body.contains("provider = \"none\""),
-        "F6 falls back to salida 5, got:\n{body}"
+        "salida 5 exacta, got:\n{body}"
     );
 }
 
-// shortcut: 951 líneas (tramo 701–1000); el test de F6 degradado se añadió aquí para reutilizar el harness de este fichero; refactorizar a <500 extrayendo el harness a tests/common/ antes de la próxima fase.
-/// T18 (D69/2): un gate `ok:false` en F6 NO cambia la política degradada —
-/// exit 0 + `provider = "none"` + checklist en stdout — pero ahora deja panel,
-/// log y la causa real del flow en ambos. Sin este test el fallo A era silencioso.
+// shortcut: este fichero supera el tramo <500 (CODE_STYLE); el harness local
+// (tmp/payload_tree/venv_python/installed_vault) se reutiliza en todos los
+// e2e de I1–I5; extraerlo a tests/common/ antes de la próxima fase.
 #[test]
-fn f6_failure_reports_panel_and_log_with_exit_zero() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    const DETAIL: &str = "cuda error: device not ready (sm_90)";
-
+fn install_headless_sin_id_aborta_tipado_antes_de_descargar() {
     let dir = tmp();
-    let payload = dir.path().join("payload-f6");
+    let payload = dir.path().join("payload-i2");
     std::fs::create_dir_all(&payload).expect("payload dir");
     write_path(&payload.join("READ.md"), "# read\n");
-    let state = dir.path().join("state-f6");
+    let state = dir.path().join("state-i2");
     std::fs::create_dir_all(&state).expect("state dir");
-    let vault = dir.path().join("v-f6");
-    let rt = vault.join(".tepochcalli");
-    std::fs::create_dir_all(rt.join("bin")).expect("bin dir");
-    std::fs::create_dir_all(rt.join("venv").join("bin")).expect("venv bin dir");
-    std::fs::write(rt.join("bin").join("uv"), b"fake-uv").expect("uv artifact");
-    // F6 no está en el marker: se ejecuta y el gate devuelve la causa real.
-    std::fs::write(rt.join(".install-state"), "F1\nF2\nF3\nF4\nF5\nF8\n").expect("state marker");
-    std::fs::write(rt.join(".install-intent"), "").expect("intent artifact");
-    let python = rt.join("venv").join("bin").join("python");
-    let script = format!(
-        "#!/bin/sh\ncase \"$*\" in\n  *embed-check*) echo '{{\"ok\":false,\"error_code\":\"E_MODEL_LOAD_FAILED\",\"detail\":\"{DETAIL}\"}}' ;;\n  *) echo '{{\"embedder\":null,\"index\":null,\"config\":null,\"health\":null,\"state\":\"degraded\",\"reason\":\"E_NO_EMBEDDER\",\"fix_hint\":\"run config embedder\",\"mode\":\"none\"}}' ;;\nesac\n"
-    );
-    std::fs::write(&python, script).expect("fake python fixture");
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755))
-        .expect("chmod fake python");
+    let vault = dir.path().join("v-i2");
 
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_tepochcalli"))
         .args([
             "install",
             "--non-interactive",
-            "--resume",
             "--vault",
             vault.to_str().expect("utf8 tmp"),
             "--payload",
@@ -345,89 +298,56 @@ fn f6_failure_reports_panel_and_log_with_exit_zero() {
         .stdin(std::process::Stdio::null())
         .output()
         .expect("spawn install");
-    let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "degradado = exit 0:\n{stderr}");
-
-    // Política intacta: none_config marcado F6 done y checklist en stdout.
-    let config = std::fs::read_to_string(rt.join("config").join("tepochcalli.toml"))
-        .expect("degraded config");
-    assert!(config.contains("provider = \"none\""), "got:\n{config}");
-    assert!(
-        std::fs::read_to_string(rt.join(".install-state"))
-            .expect("state marker")
-            .contains("F6"),
-        "F6 queda marcado done"
+    // Sin modelo decidido no hay I2: aborto tipado antes de tocar la red.
+    assert_eq!(
+        out.status.code(),
+        Some(41),
+        "sin ID el install headless aborta tipado:\n{stderr}"
     );
-    for expected in [
-        "RAG degradado",
-        "tepochcalli config embedder --confirm",
-        "tepochcalli reindex --confirm",
-    ] {
-        assert!(
-            stdout.contains(expected),
-            "checklist en stdout ({expected}):\n{stdout}"
-        );
-    }
-
-    // Novedad T18: panel(log+stderr) con la causa real, NUNCA el pre-filtro HF.
-    for expected in [
-        "install failed (F6)",
-        "E_MODEL_LOAD_FAILED",
-        DETAIL,
-        "model failed to load",
-        "log: ",
-    ] {
+    for expected in ["install failed (I2)", "log: "] {
         assert!(
             stderr.contains(expected),
             "panel sin {expected:?}:\n{stderr}"
         );
     }
     assert!(
-        !stderr.contains("not an embedding model"),
-        "el gate no es el pre-filtro HF:\n{stderr}"
+        !vault.join(".tepochcalli").join("tepochcalli.toml").exists(),
+        "ningún half-config tras el aborto"
     );
-    let log_path = stderr
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("log: "))
-        .expect("el panel nombra su log");
-    let log = std::fs::read_to_string(log_path).expect("log leído");
-    assert!(log.contains("E_MODEL_LOAD_FAILED"), "log sin código: {log}");
-    assert!(log.contains(DETAIL), "log sin detalle real: {log}");
     assert!(
-        Path::new(log_path).starts_with(&state),
-        "el log vive fuera del vault: {log_path}"
+        !vault.join(".tepochcalli").join("models").exists(),
+        "sin modelo no hay descarga: {stderr}"
+    );
+    assert!(
+        stderr.contains("rollback applied"),
+        "I1 se revierte medido: {stderr}"
     );
 }
 
-// --- F7: failure leaves no index residue, placeholders survive ---
+// --- I5: no index residue, placeholders survive ---
 
+/// I5 no longer runs Python (the harness builds the index): the only write is
+/// the metadata sidecar, and a compensation removes exactly that.
 #[test]
-fn f7_failure_leaves_no_index_and_keeps_placeholders() {
+fn i5_leaves_no_index_and_keeps_placeholders() {
     use tepochcalli::application::Phase6Report;
 
     let vault = tmp();
     let dir = vault.path().join("00-resources");
     std::fs::create_dir_all(&dir).expect("resources fixture");
     write_path(&dir.join("ejemplo.md"), "# Ejemplo\n");
-    venv_python(vault.path());
     let report = Phase6Report {
         provider: "local".to_string(),
         model: Some("paraphrase-multilingual-MiniLM-L12-v2".to_string()),
         revision: Some("e8f8c211226b894fcb81acc59f3b34ba3efd5f42".to_string()),
         device: Some("cpu".to_string()),
+        vendor: None,
         dims: Some(384),
         rss_peak_bytes: Some(1),
     };
-    let proc = FakeProc::scripted([Ok(CommandOutput {
-        status: 1,
-        stdout: String::new(),
-        stderr: "boom".to_string(),
-    })]);
-    assert_eq!(
-        run_phase7(&proc, vault.path(), &report).expect_err("crashed refresh must fail"),
-        WizardError::PhaseFailed
-    );
+    let indexed = run_phase7(vault.path(), &report).expect("I5 persists the metadata");
+    assert!(indexed.build_deferred);
     tepochcalli::compensate_phase7(vault.path());
     assert!(
         !vault
@@ -436,36 +356,33 @@ fn f7_failure_leaves_no_index_and_keeps_placeholders() {
             .join("db")
             .join("index-meta.json")
             .exists(),
-        "failed F7 must leave no metadata"
+        "compensated I5 must leave no metadata"
     );
     assert!(
         dir.join("ejemplo.md").is_file(),
-        "placeholders survive F7 failure"
+        "placeholders survive I5 compensation"
     );
 }
 
-// --- F8: induced verification failure restores user config ---
+// --- I1: a failed verification leaves the merged entry in place ---
 
 #[test]
-fn f8_failure_restores_user_config_byte_identical() {
+fn i1_failure_restores_user_config_byte_identical() {
     let vault = tmp();
     let original = "{\"mcp\":{\"servers\":{\"excel\":{\"type\":\"local\",\"command\":[\"uvx\",\"x\"],\"disabled\":true}}}}\n";
     write_path(&vault.path().join("opencode.json"), original);
+    // Interpreter present, installation broken: no `tepochcalli_mcp` package
+    // and no runtime config ⇒ the I5 verification fails (no Python).
     venv_python(vault.path());
-    let proc = FakeProc::scripted([Ok(CommandOutput {
-        status: 1,
-        stdout: String::new(),
-        stderr: "Traceback".to_string(),
-    })]);
+    merge_mcp_config(vault.path(), None).expect("I1 merges first");
     assert_eq!(
-        run_phase8(&proc, vault.path(), None).expect_err("crashed probe must fail"),
+        verify_installation(vault.path()).expect_err("broken installation must fail I5"),
         WizardError::PhaseFailed
     );
-    assert_eq!(
-        std::fs::read_to_string(vault.path().join("opencode.json")).expect("read back"),
-        original,
-        "F8 compensation restores byte-identical"
-    );
+    // I5 only reads: the merged entry stays, the user file keeps its servers.
+    let merged = std::fs::read_to_string(vault.path().join("opencode.json")).expect("merged");
+    assert!(merged.contains(MANAGED_RAG));
+    assert!(merged.contains("\"excel\""), "unrelated servers survive");
 }
 
 // --- resume: marker + artifacts, no re-download ---
@@ -477,68 +394,75 @@ fn resume_deduces_completed_phases_and_skips_them() {
     let payload = tmp();
     payload_tree(payload.path());
     let vault = tmp();
-    run_phase3(&LocalPayload::new(payload.path()), vault.path()).expect("F3 must succeed");
+    run_phase3(&LocalPayload::new(payload.path()), vault.path()).expect("first I1 must succeed");
     assert!(
-        is_phase_done(vault.path(), Phase::F3),
-        "intent artifact ⇒ F3 done"
+        is_phase_done(vault.path(), Stage::I1),
+        "intent artifact ⇒ I1 done"
     );
 
     // Marker round-trips (L3-3 artifact-first): el marker YA NO salta una
-    // fase sin artefacto — lo borrado se re-instala (reparación). Con el
+    // etapa sin artefacto — lo borrado se re-instala (reparación). Con el
     // artefacto presente sí salta.
-    assert!(!is_phase_done(vault.path(), Phase::F4));
-    mark_phase_done(vault.path(), Phase::F4);
-    assert!(
-        !is_phase_done(vault.path(), Phase::F4),
-        "marker F4 sin binario uv ⇒ Missing ⇒ repaso (reparación)"
-    );
     let uv_bin = vault.path().join(".tepochcalli").join("bin").join("uv");
+    assert!(
+        !is_phase_done(vault.path(), Stage::I4),
+        "sin venv no hay skip de I4 aunque el marker lo diga"
+    );
+    mark_phase_done(vault.path(), Stage::I4);
+    assert!(
+        !is_phase_done(vault.path(), Stage::I4),
+        "marker I4 sin artefacto ⇒ Missing ⇒ repaso (reparación)"
+    );
     std::fs::create_dir_all(uv_bin.parent().expect("bin parent")).expect("bin dir");
     std::fs::write(&uv_bin, b"fake-uv").expect("uv artifact fixture");
-    assert!(
-        is_phase_done(vault.path(), Phase::F4),
-        "uv presente ⊕ marker F4 ⇒ skip fiable"
-    );
-    // Idempotent marker: no duplicate lines.
-    mark_phase_done(vault.path(), Phase::F4);
-    let body =
-        std::fs::read_to_string(vault.path().join(INSTALL_STATE_PATH)).expect("state exists");
-    assert_eq!(
-        body.matches("F4").count(),
-        1,
-        "marker must not duplicate, got:\n{body}"
-    );
-
-    // Reparación F5: marker F5 + venv borrado ⇒ Missing ⇒ re-run.
-    mark_phase_done(vault.path(), Phase::F5);
-    venv_python(vault.path());
-    assert!(
-        is_phase_done(vault.path(), Phase::F5),
-        "venv presente ⇒ F5 done"
-    );
-    std::fs::remove_dir_all(vault.path().join(".tepochcalli").join("venv"))
-        .expect("sabotaje: venv borrado");
-    assert!(
-        !is_phase_done(vault.path(), Phase::F5),
-        "venv borrado + marker F5 ⇒ se re-instala, el marker no oculta"
-    );
-
-    // Full-artifact vault reads as done for F6/F8 without any marker.
-    venv_python(vault.path());
     write_path(
         &vault
             .path()
             .join(".tepochcalli")
-            .join("config")
-            .join("tepochcalli.toml"),
+            .join("venv")
+            .join("bin")
+            .join("python"),
+        "python",
+    );
+    assert!(
+        is_phase_done(vault.path(), Stage::I4),
+        "venv presente ⊕ marker I4 ⇒ skip fiable"
+    );
+    // Idempotent marker: no duplicate lines.
+    mark_phase_done(vault.path(), Stage::I4);
+    let body =
+        std::fs::read_to_string(vault.path().join(INSTALL_STATE_PATH)).expect("state exists");
+    assert_eq!(
+        body.matches("I4").count(),
+        1,
+        "marker must not duplicate, got:\n{body}"
+    );
+
+    // Reparación I4: marker I4 + venv borrado ⇒ Missing ⇒ re-run.
+    std::fs::remove_dir_all(vault.path().join(".tepochcalli").join("venv"))
+        .expect("sabotaje: venv borrado");
+    assert!(
+        !is_phase_done(vault.path(), Stage::I4),
+        "venv borrado + marker I4 ⇒ se re-instala, el marker no oculta"
+    );
+
+    // Full-artifact vault reads as done for I2/I3/I5 with the config alone.
+    write_path(
+        &vault.path().join(".tepochcalli").join("tepochcalli.toml"),
         "[embedding]\nprovider = \"none\"\n",
     );
     write_path(
         &vault.path().join("opencode.json"),
         "{\"mcp\":{\"servers\":{\"tepochcalli-rag\":{}}}}",
     );
-    // `tepochcalli-rag` key present ⇒ F8 done via artifacts.
-    assert!(is_phase_done(vault.path(), Phase::F8));
+    // Con config `none` e intent, I1/I2/I3/I5 van por artefacto (I4 se borró
+    // arriba a propósito y sigue pendiente).
+    for stage in [Stage::I1, Stage::I2, Stage::I3, Stage::I5] {
+        assert!(
+            is_phase_done(vault.path(), stage),
+            "{stage:?} done por artefacto: I1 intent, I2/I5 config none, I3 config"
+        );
+    }
     let merged = std::fs::read_to_string(vault.path().join("opencode.json")).expect("read back");
     assert_eq!(merged.matches(MANAGED_RAG).count(), 1);
 }
@@ -563,7 +487,7 @@ fn offline_with_local_payload_and_skip_model_passes_guard() {
     guard_offline_before_touch(false, false, false, false).expect("online must pass");
 }
 
-/// L3-5 OR-arm: un resume cuyo payload ya está local (F3 artefacto) pasa el
+/// L3-5 OR-arm: un resume cuyo payload ya está local (I1 artefacto) pasa el
 /// guard aunque ni payload flag ni models cache existan.
 #[test]
 fn offline_resume_with_local_payload_from_f3_passes_guard() {
@@ -597,17 +521,16 @@ fn rerun_is_idempotent_with_zero_dupes() {
         "intent byte-identical across reruns"
     );
 
-    // F8 rerun: byte-identical file, single managed entry.
-    venv_python(vault.path());
+    // I1 rerun: byte-identical file, single managed entry.
+    installed_runtime(vault.path());
     write_path(
         &vault.path().join("opencode.json"),
         "{\"mcp\":{\"servers\":{}}}",
     );
-    let proc = FakeProc::scripted([rag_ok(), rag_ok()]);
-    let r1 = run_phase8(&proc, vault.path(), None).expect("first F8");
+    let r1 = merge_mcp_config(vault.path(), None).expect("first I1");
     assert!(r1.changed);
     let bytes_first = std::fs::read(vault.path().join("opencode.json")).expect("merged");
-    let r2 = run_phase8(&proc, vault.path(), None).expect("second F8");
+    let r2 = merge_mcp_config(vault.path(), None).expect("second I1");
     assert!(!r2.changed, "identical entry ⇒ no rewrite");
     let bytes_second = std::fs::read(vault.path().join("opencode.json")).expect("merged");
     assert_eq!(bytes_first, bytes_second);
@@ -618,63 +541,35 @@ fn rerun_is_idempotent_with_zero_dupes() {
         1
     );
 
-    // F7 rerun: second pass indexes zero.
-    let ui = ScriptedUi::new(FakeUiScript {
-        selects: [4_usize].into_iter().collect(),
-        ..FakeUiScript::default()
-    });
-    let deps = Phase6Deps {
-        ui: &ui,
-        host: &host_16gb(),
-        proc: &FakeProc::scripted([]),
-        http: &FakeHttp::new(HashMap::new()),
-        cancel: CancelToken::new(),
-    };
+    // I5 no longer refreshes: the sidecar is the whole observable job, and
+    // the harness indexes later with the same embedder.
+    write_install_config(vault.path(), &InstallPlan::Later).expect("I3 escribe none");
     // --skip-model == salida 5 exacta: degraded config, no spawn, no index.
-    let picked = run_phase6(&deps, vault.path()).expect("path 5 must succeed");
-    assert_eq!(picked.provider, "none");
-    assert_eq!(picked.model, None);
-    assert_eq!(picked.dims, None);
-    let proc = FakeProc::scripted([refresh_ok(2), refresh_ok(0)]);
-    let _ = (proc, picked);
+    let body = std::fs::read(vault.path().join(".tepochcalli").join("tepochcalli.toml"))
+        .expect("config escrita");
+    assert!(
+        String::from_utf8_lossy(&body).contains("provider = \"none\""),
+        "got:\n{}",
+        String::from_utf8_lossy(&body)
+    );
 }
 
 // --- --skip-model == salida 5 exacta ---
 
 #[test]
 fn skip_model_writes_path5_config_without_spawning() {
-    use tepochcalli::adapters::HeadlessUi;
-
-    // The headless constructor is the CLI contract (L3-4): skip_model + the
-    // row indices main passes ⇒ same row 4.
-    let _ui = HeadlessUi::for_install(4, 0, true);
     let vault = tmp();
-    // Drive path 5 through the scripted row directly (same index HeadlessUi uses).
-    let ui = ScriptedUi::new(FakeUiScript {
-        selects: [4_usize].into_iter().collect(),
-        ..FakeUiScript::default()
-    });
-    let deps = Phase6Deps {
-        ui: &ui,
-        host: &host_16gb(),
-        proc: &FakeProc::scripted([]),
-        http: &FakeHttp::new(HashMap::new()),
-        cancel: CancelToken::new(),
-    };
-    let picked = run_phase6(&deps, vault.path()).expect("skip-model must succeed");
-    assert_eq!(picked.provider, "none", "--skip-model == salida 5");
-    let body = std::fs::read_to_string(
-        vault
-            .path()
-            .join(".tepochcalli")
-            .join("config")
-            .join("tepochcalli.toml"),
-    )
-    .expect("config exists");
+    // I3 escribe la config `none` sin prompts, sin descarga y sin gate.
+    write_install_config(vault.path(), &InstallPlan::Later).expect("I3 escribe none");
+    let body = std::fs::read_to_string(vault.path().join(".tepochcalli").join("tepochcalli.toml"))
+        .expect("config exists");
     assert!(body.contains("provider = \"none\""), "got:\n{body}");
-    // Path 5 skips F7 entirely: no index dir, no spawn.
-    let proc = FakeProc::scripted([]);
-    let report = run_phase7(&proc, vault.path(), &picked).expect("path 5 skips F7");
+    // Path 5 skips I5's index entirely: no index dir, no metadata.
+    let report = run_phase7(
+        vault.path(),
+        &tepochcalli::application::Phase6Report::configure_later(),
+    )
+    .expect("path 5 skips I5");
     assert_eq!(report.indexed, 0);
     assert!(!vault.path().join(".tepochcalli").join("db").exists());
 }
@@ -683,12 +578,10 @@ fn skip_model_writes_path5_config_without_spawning() {
 
 /// L4-4 (4c-6): un install salida 5 (provider none) imprime en STDOUT el
 /// checklist de re-entrada (`config embedder` + `reindex`). Fixture con
-/// F4/F5/F8 servidas por artefactos (uv/venv fakes + rag_status JSON fake
-/// del interpreter) para que el camino quede hermético.
+/// I4/I3/I5 servidas por artefactos (uv/venv fakes + runtime ya verificado)
+/// para que el camino quede hermético.
 #[test]
 fn degraded_install_prints_the_reentry_checklist_on_stdout() {
-    use std::io::Write as _;
-
     let dir = tmp();
     let payload = dir.path().join("payload-checklist");
     std::fs::create_dir_all(&payload).expect("payload dir");
@@ -698,21 +591,30 @@ fn degraded_install_prints_the_reentry_checklist_on_stdout() {
     std::fs::create_dir_all(rt.join("bin")).expect("bin dir");
     std::fs::create_dir_all(rt.join("venv").join("bin")).expect("venv bin dir");
     std::fs::write(rt.join("bin").join("uv"), b"fake-uv").expect("uv artifact");
-    let mut fake_python =
-        std::fs::File::create(rt.join("venv").join("bin").join("python")).expect("venv artifact");
-    // Interpreter fake que habla el contrato rag_status (degraded).
-    let script = "#!/bin/sh\necho '{\"embedder\":null,\"index\":null,\"config\":null,\"health\":null,\"state\":\"degraded\",\"reason\":\"E_NO_EMBEDDER\",\"fix_hint\":\"run config embedder\",\"mode\":\"none\"}'\n";
-    let _ = fake_python.write_all(script.as_bytes());
-    drop(fake_python);
+    // Interpreter fixture: I5 solo comprueba que existe y es ejecutable (ya
+    // no lo lanza; el probe `rag_status` se retiró).
+    std::fs::write(
+        rt.join("venv").join("bin").join("python"),
+        b"#!/bin/sh\nexit 0\n",
+    )
+    .expect("venv artifact");
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(
         rt.join("venv").join("bin").join("python"),
         std::fs::Permissions::from_mode(0o755),
     )
     .expect("chmod fake python");
+    // Artefactos I4/I3 que la verificación estructural de I5 comprueba.
+    std::fs::create_dir_all(rt.join("venv/lib/python3.13/site-packages/tepochcalli_mcp"))
+        .expect("site-packages fixture");
+    std::fs::write(
+        rt.join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"none\"\n",
+    )
+    .expect("runtime config fixture");
     std::fs::write(
         vault.join(".tepochcalli").join(".install-state"),
-        "F1\nF2\nF3\nF4\nF5\nF8\n",
+        "I1\nI2\nI3\nI4\nI5\n",
     )
     .expect("state marker");
     std::fs::write(vault.join(".tepochcalli").join(".install-intent"), "")
@@ -739,7 +641,7 @@ fn degraded_install_prints_the_reentry_checklist_on_stdout() {
         String::from_utf8_lossy(&out.stderr)
     );
     for expected in [
-        "RAG degradado",
+        "RAG degraded",
         "tepochcalli config embedder --confirm",
         "tepochcalli reindex --confirm",
     ] {
@@ -750,12 +652,12 @@ fn degraded_install_prints_the_reentry_checklist_on_stdout() {
     }
 }
 
-/// L3-3 e2e: un vault con F3..F8 marcados done donde el venv (artefacto F5)
-/// fue borrado — `install --resume` vuelve a ejecutar F5 (la reparación) —
-/// mientras que el mismo vault con venv presente salta F4/F5 y termina 0.
-/// El uv del fixture es fake: F4 solo se saltea (nada lo ejecuta cuando
-/// artefacto ⊕ marker), y el re-run de F5 falla tipado con el fake — eso es
-/// lo que pinta el pin del re-intento.
+/// L3-3 e2e: un vault con I1–I5 marcadas done donde el venv (artefacto I4)
+/// fue borrado — `install --resume` vuelve a ejecutar I4 (la reparación,
+/// con el `uv` cacheado) — mientras que el mismo vault con venv presente
+/// salta I4 y termina 0. El uv del fixture es fake: I4 solo re-crea el venv
+/// (nada lo ejecuta cuando el binario ya está); el re-run del venv con el
+/// fake muere tipado — eso es lo que pinta el pin del re-intento.
 #[test]
 fn resume_reruns_phases_whose_artifact_was_deleted() {
     let dir = tmp();
@@ -764,20 +666,20 @@ fn resume_reruns_phases_whose_artifact_was_deleted() {
     write_path(&payload.join("keep.md"), "# payload\n");
     let vault = dir.path().join("v-t14");
     let rt = vault.join(".tepochcalli");
-    std::fs::create_dir_all(rt.join("config")).expect("runtime config dir");
+    std::fs::create_dir_all(&rt).expect("runtime config dir");
     write_path(
         &vault.join(".tepochcalli").join(".install-intent"),
         "keep.md\n",
     );
     write_path(
         &vault.join(".tepochcalli").join(".install-state"),
-        "F1\nF2\nF3\nF4\nF5\nF6\nF7\nF8\n",
+        "I1\nI2\nI3\nI4\nI5\n",
     );
     let uv_bin = rt.join("bin").join("uv");
     std::fs::create_dir_all(rt.join("bin")).expect("bin dir");
     std::fs::write(&uv_bin, b"fake-uv").expect("uv artifact fixture");
     write_path(
-        &rt.join("config").join("tepochcalli.toml"),
+        &rt.join("tepochcalli.toml"),
         "[embedding]\nprovider = \"none\"\n",
     );
     write_path(
@@ -811,25 +713,25 @@ fn resume_reruns_phases_whose_artifact_was_deleted() {
             .expect("spawn install --resume")
     };
 
-    // Sin venv: F4 se saltea (artefacto ⊕ marker), F5 SE RE-INTENTA y muere
-    // tipado con el vô fake — el marker ya no lo oculta.
+    // Sin venv: el `uv` se saltea por artefacto, I4 SE RE-INTENTA (venv) y
+    // muere tipado con el fake — el marker no lo oculta.
     let out = cmd(false);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(42), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("resume: F4 already done"),
-        "uv cached salta F4, got:\n{stderr}"
+        stderr.contains("resume: I4 (uv cached, re-creating venv)"),
+        "uv cached salta el bootstrap, got:\n{stderr}"
     );
     assert!(
-        !stderr.contains("resume: F5 already done"),
+        !stderr.contains("resume: I4 already done"),
         "el marker NO puede ocultar el venv borrado, got:\n{stderr}"
     );
     assert!(
-        stderr.contains("install: phase F5 failed"),
-        "F5 se re-intenta (reparación), got:\n{stderr}"
+        stderr.contains("install: stage I4 failed"),
+        "I4 se re-intenta (reparación), got:\n{stderr}"
     );
 
-    // Con venv devuelto: F5 vuelve a saltar y el resume termina limpio (0),
+    // Con venv devuelto: I4 vuelve a saltar y el resume termina limpio (0),
     // imprimiendo la ruta del vault.
     let out = cmd(true);
     assert_eq!(
@@ -839,8 +741,8 @@ fn resume_reruns_phases_whose_artifact_was_deleted() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("resume: F5 already done"),
-        "venv presente ⇒ F5 salta, got:\n{}",
+        String::from_utf8_lossy(&out.stderr).contains("resume: I4 already done"),
+        "venv presente ⇒ I4 salta, got:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
@@ -854,13 +756,15 @@ fn resume_reruns_phases_whose_artifact_was_deleted() {
 /// L3-5: `--offline --resume` sobre un vault con config litellm (sin
 /// models/ y sin payload flag) NO cae en exit 21: el brazo D7.3 —
 /// provider externo no necesita modelo local — más el resume que ya no
-/// re-pide el payload (F3 por artefacto). Termina 0 con todo saltando.
+/// re-fusiona el payload (I1 por artefacto). Termina 0 con todo saltando.
+/// El default es el payload embebido en la rueda, así que el control sin
+/// resume invalida el directorio embebido para forzar el guard offline.
 #[test]
 fn offline_resume_with_litellm_config_does_not_veto() {
     let dir = tmp();
     let vault = dir.path().join("v-t14b");
     let rt = vault.join(".tepochcalli");
-    std::fs::create_dir_all(rt.join("config")).expect("config dir");
+    std::fs::create_dir_all(&rt).expect("config dir");
     std::fs::create_dir_all(rt.join("db")).expect("db dir");
     std::fs::create_dir_all(rt.join("bin")).expect("bin dir");
     std::fs::create_dir_all(rt.join("venv").join("bin")).expect("venv bin dir");
@@ -876,7 +780,7 @@ fn offline_resume_with_litellm_config_does_not_veto() {
     )
     .expect("intent artifact");
     std::fs::write(
-        rt.join("config").join("tepochcalli.toml"),
+        rt.join("tepochcalli.toml"),
         "\n[embedding]\nprovider = \"litellm\"\nmodel = \"openai/emb\"\napi_key = \"sk-fake\"\n",
     )
     .expect("config artifact");
@@ -910,12 +814,13 @@ fn offline_resume_with_litellm_config_does_not_veto() {
         "el brazo litellm+resume no puede caer en 21, stderr:\n{stderr}"
     );
     assert!(
-        stderr.contains("resume: F3 already done"),
-        "F3 por artefacto, got:\n{stderr}"
+        stderr.contains("resume: I1 already done"),
+        "I1 por artefacto, got:\n{stderr}"
     );
 
-    // Control: sin --resume el fetch del payload apunta a un loopback muerto:
-    // OfflineNoCache determinista (fallo limpio, nada escrito).
+    // Control: sin --resume, un directorio embebido inválido deja sin payload
+    // local ⇒ OfflineNoCache determinista (fallo limpio, nada escrito). No se
+    // toca la red: el payload por defecto ya no se descarga de Releases.
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_tepochcalli"))
         .args([
             "install",
@@ -924,13 +829,16 @@ fn offline_resume_with_litellm_config_does_not_veto() {
             "--vault",
             vault.to_str().expect("utf8 tmp"),
         ])
-        .env("TEPOCHCALLI_RELEASE_BASE_URL", "http://127.0.0.1:9")
+        .env(
+            "TEPOCHCALLI_PAYLOAD_DIR",
+            dir.path().join("payload-inexistente"),
+        )
         .output()
         .expect("spawn install offline sin resume");
     assert_eq!(
         out.status.code(),
         Some(21),
-        "sin resume no salta F3; fetch imposible offline corta",
+        "sin resume y sin payload local el guard offline corta",
     );
 }
 

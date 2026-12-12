@@ -12,9 +12,10 @@ son los únicos módulos de la capa MCP que tocan el motor (`lancedb`, `cocoinde
 from __future__ import annotations
 
 import contextlib
+import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from tepochcalli_flow import citation
 from tepochcalli_flow.config import Config
@@ -28,13 +29,43 @@ if TYPE_CHECKING:
     from lancedb.table import AsyncTable
 
 
+_models_generation = 0
+"""Contador de versión del índice: la invalidación EXPLÍCITA de su caché.
+
+El ÚNICO escritor del índice en este proceso son los handlers de refresh
+(`index_refresh`/`add_source`, que en el composition root comparten
+`_refresh_once`); cada refresh efectivo llama `invalidate_models_cache()`. Se
+prefiere al `mtime` de lancedb 0.40 porque un `rename`/`version` interno no
+garantiza un mtime fiable y el contrato exige ver el modelo NUEVO tras un
+refresh sin reiniciar el proceso (test de `test_mcp_server_backend`).
+"""
+
+
+def invalidate_models_cache() -> None:
+    """Invalida el estado cacheado del índice tras un refresh (write path)."""
+    global _models_generation
+    _models_generation += 1
+
+
+class _IndexState(NamedTuple):
+    """Estado cacheable del índice derivado de UNA lectura de la tabla.
+
+    Solo lo que `search` necesita (`rows` + `models`): `indexed_at` NO entra
+    aquí — una tabla legacy/parcial sin esa columna debe seguir sirviendo
+    búsquedas (el gate de modelo solo mira `model`).
+    """
+
+    rows: int
+    models: frozenset[str]
+
+
 class _VaultSearchBackend:
     """`SearchBackend` sobre el vault real: lector Phase 1 + estado del índice.
 
     Implementa el puerto fino que `tools/search.py` consume (decisión T2:
     el handler depende del puerto, no del motor). Solo lectura. El lector y su
     embedder se construyen en la PRIMERA búsqueda (no en el arranque): el
-    proceso stdio no paga el coste de torch/MiniLM hasta que alguien busca.
+    proceso stdio no paga el coste de torch y del embedder hasta que alguien busca.
     """
 
     def __init__(self, vault_root: Path, config: Config) -> None:
@@ -42,6 +73,10 @@ class _VaultSearchBackend:
         self._vault_root = vault_root
         self._config = config
         self._reader: ChunkReader | None = None
+        self._reader_lock = threading.Lock()
+        """Candado de la construcción perezosa del lector (doble chequeo en `cited_chunks`)."""
+        self._state_cache: tuple[int, _IndexState] | None = None
+        self._db_size_cache: tuple[int, int] | None = None
 
     @property
     def config(self) -> Config:
@@ -56,49 +91,30 @@ class _VaultSearchBackend:
     async def index_models(self) -> set[str]:
         """Conjunto de `model` de las filas: vacío ⇒ índice inexistente (`INDEX_EMPTY`).
 
-        Revisión Phase 2: lo UNIQUE de la columna en un solo punto con el borde
-        de solo lectura de `_open_table` (review 2026-10-27): DB/tabla AUSENTE
-        sin conectar ⇒ vacío (lancedb 0.40 no expone `execute_sql`/DISTINCT —
-        coste residual documentado en `_select`); tabla EXISTENTE pero
-        ilegible ⇒ el `ValueError` SUBE (el guard lo vuelve `INTERNAL`) —
-        roto ya no finge vacío.
-
-        El open de la tabla sale de `_open_table` de ESTE módulo — la MISMA
-        apertura que `_select`/`index_meta` (W2/A-03: el handler ya comparte un
-        único open por llamada; la cache de la tabla a escala queda en
-        TECH_DEBT del eje perf, NO aquí: el docstring de `lancedb_reader.py`
-        congela open-por-llamada del lector por los loops async).
+        Sale del estado cacheado por `_index_state`: la proyección de filas
+        (O(n) en ancho mínimo) se paga UNA vez por refresh efectivo, no en cada
+        búsqueda. Tabla EXISTENTE pero ilegible ⇒ el `ValueError` SUBE (el
+        guard lo vuelve `INTERNAL`) — roto ya no finge vacío.
         """
-        return {str(row["model"]) for row in await self._select(["model"])}
+        return set((await self._index_state()).models)
 
     async def index_meta(self) -> IndexMeta:
         """DTO de estado del índice para `rag_status` (T4) — derivado, sin estado nuevo.
 
-        Revisión Phase 2 (2026-10-27): el TOTAL sale de `count_rows()` —O(1),
-        metadatos del fragmento, no lectura de filas—; `models` y
-        `last_refresh` siguen de una proyección de 2 columnas
-        (`max(indexed_at)`, ISO-8601 UTC con offset fijo ⇒ orden
-        lexicográfico = cronológico). `db_size_bytes` = walk de TODO
-        `<vault>/.tepochcalli/db/` — la spec dice `db/`, no solo el `.lance`.
+        `rows`/`models` salen del MISMO estado cacheado que `index_models` (una
+        lectura por refresh); `db_size_bytes` = walk de TODO
+        `<vault>/.tepochcalli/db/`, cacheado por la misma generación (la spec dice
+        `db/`, no solo el `.lance`). `last_refresh` se lee APARTE con su propia
+        proyección de `indexed_at`: `search` no puede depender de esa columna, así
+        que una tabla sin ella sigue sirviendo búsquedas y solo `rag_status`
+        escala (`INTERNAL`) — el contrato pre-ola de este DTO.
         """
-        db_root = self._vault_root / DB_RELPATH.parent
-        size = (
-            sum(path.stat().st_size for path in db_root.rglob("*") if path.is_file())
-            if db_root.is_dir()
-            else 0
-        )
-        async with self._open_table() as table:
-            if table is None:  # DB o tabla AUSENTE: índice inexistente (vacío honesto)
-                return IndexMeta(rows=0, models=set(), last_refresh=None, db_size_bytes=size)
-            total = await table.count_rows()
-            rows: list[dict[str, object]] = (
-                await table.query().select(["model", "indexed_at"]).to_list()
-            )
+        state = await self._index_state()
         return IndexMeta(
-            rows=total,
-            models={str(row["model"]) for row in rows},
-            last_refresh=max((str(row["indexed_at"]) for row in rows), default=None),
-            db_size_bytes=size,
+            rows=state.rows,
+            models=set(state.models),
+            last_refresh=None if state.rows == 0 else await self._last_refresh(),
+            db_size_bytes=self._db_size_bytes(),
         )
 
     @contextlib.asynccontextmanager
@@ -128,20 +144,72 @@ class _VaultSearchBackend:
         finally:
             db.close()  # type: ignore[no-untyped-call]  # close() sin anotar en lancedb 0.40.0
 
-    async def _select(self, columns: list[str]) -> list[dict[str, object]]:
-        """Proyección de columnas de `chunks` — costura compartida search/rag_status (T2/T4).
+    async def _index_state(self) -> _IndexState:
+        """Estado del índice cacheado por `_models_generation` (una lectura por refresh).
 
-        shortcut: lancedb 0.40.0 NO expone `execute_sql` — ni `SELECT DISTINCT
-        model` ni `SELECT MAX(indexed_at)` bajan como pushdown a DataFusion; la
-        proyección materializa solo ESAS columnas (cortas, sin `vector`) y el
-        coste residual es O(filas) en ancho mínimo. Ver `_open_table` para el
-        borde de ausencia/ilegibilidad (review 2026-10-27: roto ⇒ escala).
+        La generación se lee ANTES del `await`: si un refresh la incrementa
+        durante la lectura, el valor guardado queda con la vieja y la siguiente
+        llamada recalcula — nunca se publica un modelo equivocado.
+        """
+        generation = _models_generation
+        cached = self._state_cache
+        if cached is not None and cached[0] == generation:
+            return cached[1]
+        state = await self._read_index_state()
+        self._state_cache = (generation, state)
+        return state
+
+    async def _read_index_state(self) -> _IndexState:
+        """`count_rows()` (O(1)) y, SOLO con filas, UNA proyección de `model`.
+
+        Índice vacío ⇒ sin proyección (antes se materializaba una fila por
+        chunk en cada búsqueda y el `count_rows` ni se usaba). Ver `_open_table`
+        para el borde de ausencia/ilegibilidad (roto ⇒ escala).
+
+        shortcut: lancedb 0.40.0 no expone `execute_sql` (DISTINCT como
+        pushdown); la proyección O(n) se recalcula por refresh efectivo, no por
+        búsqueda.
+        """
+        async with self._open_table() as table:
+            if table is None:  # DB o tabla AUSENTE: índice inexistente (vacío honesto)
+                return _IndexState(0, frozenset())
+            total = await table.count_rows()
+            if total == 0:
+                return _IndexState(0, frozenset())
+            rows: list[dict[str, object]] = await table.query().select(["model"]).to_list()
+        return _IndexState(total, frozenset(str(row["model"]) for row in rows))
+
+    async def _last_refresh(self) -> str | None:
+        """`max(indexed_at)` con su PROPIA proyección — solo la consume `rag_status`.
+
+        ISO-8601 UTC con offset fijo ⇒ orden lexicográfico = cronológico. No se
+        cachea: `rag_status` es raro y una tabla sin `indexed_at` escala a
+        `INTERNAL` (contrato pre-ola), sin tocar el camino de `search`.
         """
         async with self._open_table() as table:
             if table is None:
-                return []
-            rows: list[dict[str, object]] = await table.query().select(columns).to_list()
-        return rows
+                return None
+            rows: list[dict[str, object]] = await table.query().select(["indexed_at"]).to_list()
+        return max((str(row["indexed_at"]) for row in rows), default=None)
+
+    def _db_size_bytes(self) -> int:
+        """Walk de `db/` cacheado por la misma generación del estado del índice.
+
+        El artefacto (LanceDB + estado del engine) solo crece con un refresh, que
+        ya invalida esta caché: `rag_status` repetido no repite el `rglob`.
+        """
+        generation = _models_generation
+        cached = self._db_size_cache
+        if cached is not None and cached[0] == generation:
+            return cached[1]
+        db_root = self._vault_root / DB_RELPATH.parent
+        size = (
+            sum(path.stat().st_size for path in db_root.rglob("*") if path.is_file())
+            if db_root.is_dir()
+            else 0
+        )
+        self._db_size_cache = (generation, size)
+        return size
 
     async def cited_chunks(
         self, query: str, top_k: int, path_filter: str | None
@@ -154,13 +222,17 @@ class _VaultSearchBackend:
         ⇒ `E_MODEL_INVALID` sin descargar nada.
         """
         if self._reader is None:
-            from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
+            # Doble chequeo bajo candado: dos búsquedas frías en paralelo no
+            # deben construir dos lectores (y dos ops/modelos) en carrera.
+            with self._reader_lock:
+                if self._reader is None:
+                    from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
 
-            self._config.apply_model_cache_env()
-            self._reader = LanceDBChunkReader(
-                self._vault_root / DB_RELPATH,
-                embed=_read_embedder(self._config),
-            )
+                    self._config.apply_model_cache_env()
+                    self._reader = LanceDBChunkReader(
+                        self._vault_root / DB_RELPATH,
+                        embed=_read_embedder(self._config),
+                    )
         return await self._reader.search(query, top_k, path_filter)
 
 

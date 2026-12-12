@@ -46,10 +46,10 @@
   <a href="https://semver.org">
     <img src="https://img.shields.io/badge/semver-3F3F3F?style=for-the-badge&logo=semver&logoColor=ffffff" alt="semver">
   </a>
-  <a href="https://gitdiagram.com/fisherk2/tepochcalli-opencode?utm_source=readme&utm_medium=badge">
-    <img src="https://gitdiagram.com/diagram-badge.svg" alt="semver">
-  </a>
+  <a href="https://gitdiagram.com/fisherk2/tepochcalli-opencode?utm_source=readme&utm_medium=badge"><img src="https://gitdiagram.com/diagram-badge.svg" alt="semver"></a>
 </p>
+
+> **Releases:** prereleases (`0.1.0b11`–`0.1.0b15`) ship on **PyPI only**, with no tag or GitHub Release; tag-driven GitHub Releases remain the contractual path for full releases.
 
 <p align="center">
 A production-grade workspace integrating researching and learning skills organized in slash commands and specialized agents to accelerate AI-assisted researching with RAG and semantic search approaches. Designed for students, researchers, and professionals who want consistent quality in AI-assisted Obsidian vaults.
@@ -64,7 +64,7 @@ A production-grade workspace integrating researching and learning skills organiz
     <td width="33%" valign="top" align="center">
       <br>
       <h3 align="center"><img src="https://api.iconify.design/boxicons/brain-filled.svg?color=%2355ffff" alt="" width="24" height="24">&nbsp; Skills</h3>
-      <p align="center"><b>39</b> installed in the vault, including the dedicated <code>tepochcalli-mcp</code> decision catalogue.</p>
+      <p align="center"><b>40</b> installed in the vault, including the dedicated <code>tepochcalli-mcp</code> decision catalogue.</p>
       <br>
     </td>
     <td width="33%" valign="top" align="center">
@@ -91,6 +91,7 @@ A production-grade workspace integrating researching and learning skills organiz
     <li><a href="#main-agents">Main Agents</a></li>
     <li><a href="#install--update--uninstall">Install / Update / Uninstall</a></li>
     <li><a href="#configuration">Configuration</a></li>
+    <li><a href="#manual-rag-setup-no-wizard">Manual RAG setup (no-wizard)</a></li>
     <li><a href="#workflow">Workflow</a></li>
     <li><a href="#commands">Commands</a></li>
     <li><a href="#mcp">MCP</a></li>
@@ -211,7 +212,7 @@ Alongside them, **164 subagents** ship in the payload (**169 agent files** total
 
 ## Install / Update / Uninstall
 
-**Tepochcalli** is a Rust CLI that materializes the Obsidian workspace into a target vault atomically.
+**Tepochcalli** is a Rust CLI that materializes the Obsidian workspace into a target vault atomically. Its wizard prompts in console with sequential blocks (`dialoguer` + `indicatif`; [ADR-019](docs/adr/adr-019-asistente-cli-consola.md), which retires the full-screen `ratatui` TUI); Ctrl+C is the only interactive cancel trigger — during a prompt it exits **41**, during a write/download phase it announces rollback V-18 and allows a forced exit (`EXIT=130`, leftovers possible).
 
 ### Quick install
 
@@ -234,10 +235,10 @@ cargo install --path crates/tepochcalli --locked
 | Command | Effect |
 | --- | --- |
 | `install` | Install the payload into the target vault |
-| `update` | Overwrite payload files, saving each replaced file as `<file>.bak` |
+| `update` | Replace payload files via atomic staging; backs up `tepochcalli.toml` and `opencode.json` to `.tepochcalli-backup-<UTC>/` ([ADR-022](docs/adr/adr-022-instalacion-staging-atomico.md), [ADR-024](docs/adr/adr-024-update-backup-merge.md)) |
 | `config embedder` | Pick provider / model / device; `--confirm` required; rebuilds the index |
 | `reindex` | Full re-index; `--confirm` required |
-| `uninstall` | Remove the installer artifacts; `--confirm` required |
+| `remove` | Remove the installer artifacts; `--confirm` required. Canonical since `0.1.0-beta.7` per [ADR-019](docs/adr/adr-019-asistente-cli-consola.md); `uninstall`/`desinstall` are deprecated aliases that name `remove` and expire at stable `0.1.0` |
 
 ### Flags
 
@@ -245,16 +246,52 @@ cargo install --path crates/tepochcalli --locked
 | --- | --- |
 | `--vault <dir>` | Vault directory (default: current directory) |
 | `--payload <dir>` | Local payload tree (dev/tests) |
-| `--payload-url <url>` + `--payload-sha256 <hex>` | Override the release asset URL and its expected digest |
-| `--non-interactive` | Never prompt; a missing answer is a typed error |
-| `--skip-model` | Preselect "configure later" (degraded, no index) |
-| `--resume` | Skip phases already done |
+| `--payload-url <url>` + `--payload-sha256 <hex>` | Compatibility override for older releases: fetch a payload tarball at this URL and check its SHA-256; by default the payload ships **inside the uvx wheel** |
+| `--non-interactive` | Never prompt; a missing answer is a typed error. The V-19 dependency gate is auto-accepted with a WARN |
+| `--skip-model` | Preselect "configure later" (degraded, model download stage skipped); it does **not** skip the V-19 gate — the MCP needs the venv for `rag_status` |
+| `--resume` | Skip stages already done (I1–I5 / U1–U5) |
 | `--offline` | No network: local payload + cached model only |
-| `--confirm` | Mandatory for destructive operations (`config embedder`, `reindex`, `uninstall`) |
-| `--keep-previous` | Retain the previous model cache after a swap |
+| `--confirm` | Mandatory for destructive operations (`config embedder`, `reindex`, `remove`) |
+| `--keep-previous` | **Obsolete ([ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)):** models accumulate under `MODEL_DIR`; the previous snapshot is retained, deletion only via "Delete model" or Remove |
 | `--help` / `--version` | Usage / version |
 
 Docs: [spec-installer-wizard](specs/spec-installer-wizard.md)
+
+### Recommended models
+
+The RAG does not accept every Hugging Face model. [CocoIndex's `SentenceTransformerEmbedder`](https://cocoindex.io/docs/ops/sentence_transformers) asks the model for **one fixed-size float32 vector per text chunk**, and our snapshot materializer loads it with `SentenceTransformer` under a pinned 40-hex commit SHA. The vector column takes its dimension from the embedder, so swapping models forces a re-index. These are compatibility requirements, not style preferences.
+
+| Requirement | Accepted | Rejected | Why |
+| --- | --- | --- | --- |
+| Output shape | One dense vector per chunk (`pipeline_tag: feature-extraction` / `sentence-similarity`) | Multi-vector / late-interaction (ColBERT, MaxSim) with one vector per token | LanceDB stores one vector per row and `embed()` returns a single array |
+| Code execution | Plain `config.json`, no `auto_map` / `custom_code` | `trust_remote_code`, `auto_map`, unknown `model_type` | The wizard denies custom code by default and the loader does not enable it |
+| Modality | Text-only embeddings | Page-image / multimodal retrievers | The index only sees Markdown text extracted by markitdown, never page images |
+| Revision | 40-hex commit SHA (`revision = "44399559…"`) | Branch or tag (`main`, `v1`) | A mutable ref breaks the reproducible `<models>/<slug>@<sha>/` snapshot |
+| Resource fit | The wizard probes your real RAM/GPU and shows a ✅/⚠️/⛔ badge; pick the tier that fits **your** host | A model needing more memory than the host or a device you do not have | Hardware varies from a few GB to 32 GB+; the gate reports what the model needs instead of assuming a fixed 8 GB |
+| Provider | `local` via sentence-transformers, or `litellm` for an API model | Chat/completion-only LLMs | The flow needs embeddings, not text generation |
+| Query convention | Symmetric models usable without prefixes | Asymmetric models needing `query:` / `passage:` prefixes | v1 sends the raw chunk and query text; such models install but rank worse |
+
+All models below are plain sentence-transformers text embedders (no `custom_code`), pinned to the commit SHA shown. Dimensions come from the embedder, so changing model forces a re-index.
+
+**These are suggestions, not menu rows.** The wizard never offers a model list and never preselects one: V-10 only asks how to run the embedder (CPU / CUDA / API key / configure later) and V-11 takes the Hugging Face ID as free text. When you type an ID, the wizard reads its metadata (weight and resident RAM) and shows a ✅/⚠️/⛔ classification against **your** hardware in the confirmation, before anything is downloaded. The table below is the compatibility reference for the ID you type — nothing here is installed or highlighted by default.
+
+| Tier | Model (Hugging Face) | Params | Dims | Languages | Pinned revision | When to pick it |
+| --- | --- | --- | --- | --- | --- | --- |
+| Light | [sentence-transformers/all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) | 23 M | 384 | English | `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` | Smallest index and fastest CPU indexing; good for small English vaults |
+| Light | [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) | 33 M | 384 | English | `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a` | Stronger English retrieval at still-small size |
+| Light | [ibm-granite/granite-embedding-97m-multilingual-r2](https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2) | 97 M | from embedder | Multilingual (100+) | `d0638e6c9b1f30388df3fd3187951b547c422883` | Light tier with multilingual queries |
+| Recommended | [ibm-granite/granite-embedding-311m-multilingual-r2](https://huggingface.co/ibm-granite/granite-embedding-311m-multilingual-r2) | 311 M | 768 | Multilingual (100+) | `44399559930365213510b1ee2eb15ded83374f0e` | Best balance of quality, size and CPU latency |
+| Recommended | [sentence-transformers/paraphrase-multilingual-mpnet-base-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-mpnet-base-v2) | 278 M | 768 | Multilingual (50+) | `4328cf26390c98c5e3c738b4460a05b95f4911f5` | Proven multilingual sentence embeddings |
+| Recommended | [intfloat/multilingual-e5-base](https://huggingface.co/intfloat/multilingual-e5-base) | 278 M | 768 | Multilingual (100+) | `d128750597153bb5987e10b1c3493a34e5a4502a` | Broad language coverage; add `query:` / `passage:` prefixes when you control the text |
+| High hardware (8–32 GB) | [BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3) | 568 M | 1024 | Multilingual (100+) | `5617a9f61b028005a4858fdac845db406aefb181` | Long passages and high recall when RAM/disk allow |
+| High hardware (8–32 GB) | [intfloat/multilingual-e5-large](https://huggingface.co/intfloat/multilingual-e5-large) | 560 M | 1024 | Multilingual (100+) | `3d7cfbdacd47fdda877c5cd8a79fbcc4f2a574f3` | Highest multilingual quality; needs the same prefixes as e5-base |
+| High hardware (8–32 GB) | [mixedbread-ai/mxbai-embed-large-v1](https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1) | 335 M | 1024 | English | `b33106f585b9ce46904ad7443a3b52b7a63e231c` | Top English retrieval scores; heavier index (1024 dims) |
+
+Multi-vector or multimodal models such as `ibm-granite/granite-embedding-748m-vision-r2` are **rejected**: they require `trust_remote_code`, use `MultiVectorEncoder` and produce variable-length vectors for MaxSim over page images, which is a different index from the single-vector column CocoIndex declares here.
+
+The HF tag filter (`embeddings`, `text-embeddings-inference`, `text-embeddings`, `embedding`) only suggests rows in the menu; it is not a security gate. You may type any model ID — the `test-embed` gate decides whether it actually works before anything is written.
+
+Download progress uses the real total from a `dry_run` listing, and heavy framework formats (`onnx`/`openvino`/`tf`/`pytorch`) are excluded from what gets fetched. The wizard denies `custom_code` by default: a metadata-only probe lists the `.py` files and names the repo and pinned SHA before asking for explicit consent, because third-party code would run inside the vault venv. Interrupted downloads are not resumable across processes — `huggingface_hub` 1.33.0 retries within a single run only, so `.cache/` is a workspace, not a resumable transfer.
 
 <p align="right">(<a href="#tepochcalli-obsidian-workspace">back to top</a>)</p>
 
@@ -262,7 +299,7 @@ Docs: [spec-installer-wizard](specs/spec-installer-wizard.md)
 
 ## Configuration
 
-The RAG is configured in two non-overlapping places: the **harness environment** (`opencode.json` → `mcp.servers.tepochcalli-rag.environment`) and **`tepochcalli.toml`** in `.tepochcalli/config/`.
+The RAG is configured in two non-overlapping places: the **harness environment** (`opencode.json` → `mcp.servers.tepochcalli-rag.environment`) and **`tepochcalli.toml`**, at the `.tepochcalli/` root per [ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md) (Accepted 2026-12-01: gitignored **per file**, `api_key` in clear text with `600` permissions, global `deny` for vault agents except the `.example`). There is no migration or notice for the old `.tepochcalli/config/` path (no stable version).
 
 ### MCP environment
 
@@ -301,19 +338,95 @@ Exact snippet from the payload (`opencode.json`):
 tepochcalli config embedder     # menu of 5 outputs; atomic swap with re-index
 ```
 
-> ⚠️ **Reinstalling does not erase your configuration**: The wizard's F8 phase **preserves** `environment` keys it does not manage and only imposes `TEPOCHCALLI_ROOT`, so your `INDEXER_DIR` and `TEPOCHCALLI_TOP_K` edits survive reinstalling.
+> ⚠️ **Reinstalling does not erase your configuration**: the wizard's MCP-config merge (now **Stage 1 · Copy workspace**, [ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)) **preserves** `environment` keys it does not manage and only imposes the managed ones (`TEPOCHCALLI_ROOT`, `MODEL_DIR`), so your `INDEXER_DIR` and `TEPOCHCALLI_TOP_K` edits survive reinstalling.
 
-For `device` or `chunking`, edit `.tepochcalli/config/tepochcalli.toml` directly (chunking forces re-index; device does not).
+For `device` or `chunking`, edit `.tepochcalli/tepochcalli.toml` directly ([ADR-021](docs/adr/adr-021-config-tepochcalli-toml.md)) (chunking forces re-index; device does not). The wizard generates `[chunking]` with **1536/192 bytes**, and `rag_status()` reports `index.configured_roots` (from `INDEXER_DIR`) additively next to `available_roots` (ADR-025).
 
 | Key | Section | How it is changed |
 | --- | --- | --- |
 | `provider`, `model`, `revision`, `api_key_env` / `api_key` | `[embedding]` | `tepochcalli config embedder` (never by hand) |
-| `device` | `[embedding]` | edit the TOML |
+| `device` | `[embedding]` | edit the TOML — one of `"cpu"` \| `"cuda"` \| `"cuda:N"` \| `"mps"`; the wizard maps CUDA by compute capability to `cu126` (5.0 ≤ CC < 7.5) or `cu130` ([ADR-027](docs/adr/adr-027-torch-por-compute-capability.md)), AMD/ROCm to `rocm714` TheRock with `[NVIDIA]`/`[AMD]` badges that block the wrong vendor (Linux only in v1, [ADR-028](docs/adr/adr-028-rocm-amd.md)); Windows/macOS build from source |
 | `max_chunk_size`, `overlap` | `[chunking]` | edit the TOML — **forces re-index** (changes chunking) |
 
 > `provider`/`model`/`revision`/`device` are written **atomically** by `tepochcalli config embedder`, and the server **re-reads the TOML on every call** (no caching), invalidating the backend when config changes. A copy in `environment` would be read **once at startup** and **shadow the swap**: a new-model index with old-model queries ⇒ `E_MODEL_INVALID` (or different dimensions if the provider changes).
 
 The `[search]` section of the TOML is **retired**: an old TOML that still has it only gets the unknown-section warning and the value is ignored — `top_k` is declared in `environment`.
+
+<p align="right">(<a href="#tepochcalli-obsidian-workspace">back to top</a>)</p>
+
+---
+
+## Manual RAG setup (no-wizard)
+
+The wizard automates everything below; run this by hand only when you want a reproducible,
+scripted install or are debugging one. Model location is the `MODEL_DIR` key of the MCP
+`environment` in `opencode.json` (default `.tepochcalli/models`; Enmienda 2026-12-07,
+[ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)): snapshots accumulate as
+`<MODEL_DIR>/<slug>@<sha>/` and nothing is auto-deleted. Which models are compatible is in
+§Recommended models; the wizard-managed path stays in §Configuration.
+
+```bash
+# You need `uv` on PATH (the only host prerequisite) and the vault materialized
+# (opencode.json + .tepochcalli/ present). Everything below runs FROM THE VAULT ROOT.
+cd /path/to/your-vault
+
+# 1) Where do models live? opencode.json → mcp.servers["tepochcalli-rag"]
+#    → environment.MODEL_DIR  (default: ".tepochcalli/models")
+export MODEL_DIR=".tepochcalli/models"
+export REPO_ID="BAAI/bge-m3"                     # your HuggingFace model id
+export SLUG="$(printf '%s' "$REPO_ID" | sed 's|/|__|g')"
+
+# 2) Pin the exact commit — there is no default model and no branch/tag revisions.
+export SHA="$(uvx --from "huggingface_hub==1.33.0" hf models info "$REPO_ID" \
+              --format json | jq -r .sha)"
+
+# 3) Inspect the download before fetching (needs network; prints files + total size).
+uvx --from "huggingface_hub==1.33.0" hf download "$REPO_ID" --revision "$SHA" \
+  --exclude "onnx/*" --exclude "openvino/*" --exclude "openvino_model.*" \
+  --exclude "*.h5" --exclude "*.onnx" --exclude "*.msgpack" --dry-run
+
+# 4) Download straight into <MODEL_DIR>/<slug>@<sha>/ — the layout Tepochcalli loads.
+#    With --local-dir nothing touches the global HF cache; a small .cache/huggingface/
+#    bookkeeping folder stays INSIDE the snapshot dir (keep it: enables offline re-use).
+uvx --from "huggingface_hub==1.33.0" hf download "$REPO_ID" --revision "$SHA" \
+  --exclude "onnx/*" --exclude "openvino/*" --exclude "openvino_model.*" \
+  --exclude "*.h5" --exclude "*.onnx" --exclude "*.msgpack" \
+  --local-dir "$MODEL_DIR/$SLUG@$SHA"
+
+# 5) Declare the model (the file may hold an api_key → mode 600):
+install -m 600 .tepochcalli/tepochcalli.toml.example .tepochcalli/tepochcalli.toml
+# then edit [embedding]:
+#   provider = "local"
+#   model    = "BAAI/bge-m3"          # == $REPO_ID
+#   revision = "<40-hex sha>"         # == $SHA, never a branch/tag
+#   device   = "cpu"                  # or "cuda", "cuda:0", "mps"
+
+# 6) Build the environment by hand (what the wizard's dependency stage does):
+uv python install 3.12
+(cd .tepochcalli && UV_PROJECT_ENVIRONMENT=venv uv venv venv && UV_PROJECT_ENVIRONMENT=venv uv sync --frozen)
+
+# 7) Verify without OpenCode (first put one note in 00-resources/):
+.tepochcalli/venv/bin/python -m tepochcalli_flow refresh
+TEPOCHCALLI_VAULT_ROOT="$PWD" .tepochcalli/venv/bin/python -m tepochcalli_flow.verify . --query "your question"
+du -sh "$MODEL_DIR/$SLUG@$SHA"
+# Then restart OpenCode: ask the agent for rag_status() and a search(query=...).
+```
+
+### Recommendations
+
+- **Pick embedding-tagged models** (`embeddings`, `text-embeddings`,
+  `text-embeddings-inference` / pipeline `sentence-similarity` or `feature-extraction`) and
+  single-vector sentence-transformers: the `test-embed` gate, not the tag list, is what decides.
+- **Match weight to RAM:** 8 GB is the host floor for venv + engine; a ~2.3 GB / 1024-dim model
+  like `BAAI/bge-m3` wants headroom, ideally a GPU.
+- **No model means degraded:** with no `[embedding]` configured, `rag_status()` reports
+  `provider: none` and `search` returns `E_NO_EMBEDDER` — by design, not an error state.
+- **Changing `model` forces a full re-index:** call `index_refresh()` afterwards; until then the
+  cross-model guard `E_MODEL_MISMATCH` blocks queries. Snapshots accumulate — there is no
+  auto-GC; deleting old ones is yours (wizard `Delete model` / `Remove`, or `rm` by hand).
+- **GPU only when detected:** set `device = "cuda"` / `"cuda:N"` with a real CUDA device
+  ([ADR-015](docs/adr/adr-015-dispositivo-inferencia-wizard.md)); `"mps"` where the TOML supports
+  it; otherwise keep `"cpu"`.
 
 <p align="right">(<a href="#tepochcalli-obsidian-workspace">back to top</a>)</p>
 
@@ -436,7 +549,7 @@ What it costs to ingest material into the index, by size. **First ingestion** = 
 `.md`/`.txt` notes are not measured per page: the Δ benchmark touches/creates 50 notes and refreshes in **4,3 s p95**, with embeddings included.
 
 - **Benchmark hardware:** Intel Core i7-8750H @ 2.20 GHz (6C/12T, 12 vCPU), 15.5 GiB RAM, zram swap 7.9 GB, CPython **3.12.14** from the payload venv, Linux 7.3.1. Reference filesystem **btrfs / NVMe** (`/dev/nvme0n1p3`, `/tmp/opencode`); the NTFS-3G mount is a declared limitation, not the measuring target ([protocol](docs/acceptance/protocol.md) §1, [method](docs/acceptance/documents.md) §1). This is the development host, not the clean 8 GB SSD VM in `docs/TRD.md` — the deviation is declared, not hidden.
-- **Embedding model:** the shipped default local **`paraphrase-multilingual-MiniLM-L12-v2`** (384 dimensions, CPU), used for both indexing and queries; the indexing RSS figures below include loading it (~1.3-1.8 GiB). Exact variant and dimensions are recorded in [no-interference.md](docs/acceptance/no-interference.md).
+- **Embedding model:** **you choose it** — a Hugging Face ID for local indexing and queries, or an API provider. There is no default or preselected model; with no model configured the RAG is `degraded` (`provider: none`, `search` → `E_NO_EMBEDDER`). The indexing RSS figures below include loading the model used in that measurement (~1.3-1.8 GiB); the measured variant and dimensions are recorded in [no-interference.md](docs/acceptance/no-interference.md).
 - **Method:** n=3 per row, nearest-rank percentile, monotonic clock, `VmHWM` peak of the child process (markitdown 190-255 MiB; indexing ≈1,5-1,8 GiB because it loads the model). Details and raw JSON in [docs/acceptance/documents.md](docs/acceptance/documents.md).
 - **Do not extrapolate per page.** Cost per page falls from 221 ms to 98 ms as the document grows (startup is amortized) and **is not monotonic**: a 444-page PDF with 527 k chars takes longer than a 335-page one with 1 M, because PDF composition rules, not page count. The figure that matters is the measurement, not multiplication.
 - **Large documents:** above ~300 pages the first ingestion exceeds 30 s, and v1 **does not cap pages**. `index_refresh` reports progress per document on `stderr`; refreshing such a book takes minutes, not seconds.

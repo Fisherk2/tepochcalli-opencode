@@ -1,12 +1,15 @@
 //! `tepochcalli` entrypoint: hand-rolled argv dispatch (no clap until T6).
 //!
 //! With no subcommand it opens the H5 menu (`run_home_cmd`), which routes
-//! each button to the use-case below. `install` runs F1→F2 for real (T7) +
-//! F3 payload merge (T8) + F4 `uv` bootstrap and F5 venv/`sync` (T9) + F6
-//! embedder menu (T11) + F7 initial index (T12); `config embedder` runs the
-//! D8.4 atomic swap (T16); `reindex --confirm` rebuilds the index (T17),
-//! `update` overwrites the 5 payload scopes with `.bak` (H7) and `uninstall`
-//! removes them (H8).
+//! each button to the use-case below. `install` runs the preamble (prereqs +
+//! vault dir) for real + I1 payload union and `mcp.servers` merge (MODEL_DIR
+//! first) + I2 model download via the HF CLI + I3 `tepochcalli.toml` +
+//! I4 dependency gate (V-19), `uv` bootstrap and venv + I5 deps, `test-embed`
+//! gate, `index-meta.json` with `revision` and structural verification.
+//! verification with no Python; `config embedder` runs change C1–C3 /
+//! delete D1–D3 with accumulation (ADR-023 §4.5, no auto-GC); `reindex --confirm` rebuilds the index (T17), `update` stages and
+//! publishes the payload scopes with `rename` (ADR-022) and `remove` renames
+//! the managed entries into the staging dir before deleting it.
 //!
 //! The command implementations live in the binary-private `cli/` modules
 //! (usage/report/install/install_phases/commands); the `application::*`
@@ -41,7 +44,15 @@ fn run(args: &[String], stdout: &mut dyn std::io::Write, stderr: &mut dyn std::i
         "install" => run_install(it.collect(), stdout, stderr),
         "update" => run_update_cmd(it.collect(), stdout, stderr),
         "reindex" => run_reindex_cmd(it.collect(), stdout, stderr),
-        "uninstall" => run_uninstall_cmd(it.collect(), stdout, stderr),
+        "remove" => run_uninstall_cmd(it.collect(), stdout, stderr),
+        "uninstall" | "desinstall" => {
+            let _ = writeln!(
+                stderr,
+                "WARNING: `{first}` is deprecated; use `tepochcalli remove`. \
+                 The `uninstall`/`desinstall` aliases expire in stable version 0.1.0."
+            );
+            run_uninstall_cmd(it.collect(), stdout, stderr)
+        }
         "config" => match it.next() {
             None => bare_config(stderr),
             Some("--help") => {
@@ -68,10 +79,14 @@ fn run(args: &[String], stdout: &mut dyn std::io::Write, stderr: &mut dyn std::i
 }
 
 fn main() -> ExitCode {
+    // S7: log por niveles desde el arranque (archivo + trail). El guard se
+    // suelta explícitamente antes de devolver el código: el `WorkerGuard`
+    // vuelca su buffer también en salidas ≠ 0 (flush documentado en
+    // `adapters::logging::LoggingGuard`). Devolver `ExitCode` —sin
+    // `process::exit`— deja UNA sola ruta de salida y ejecuta destructores.
+    let logging = tepochcalli::adapters::logging::init_logging();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = run(&args, &mut std::io::stdout(), &mut std::io::stderr());
-    if code != 0 {
-        std::process::exit(code.into());
-    }
-    ExitCode::SUCCESS
+    drop(logging);
+    ExitCode::from(code)
 }

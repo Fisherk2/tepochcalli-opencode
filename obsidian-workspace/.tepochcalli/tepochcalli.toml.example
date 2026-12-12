@@ -1,17 +1,24 @@
 # Plantilla de configuración del flow Tepochcalli (spec-embeddings.md §"Estructura
 # de `tepochcalli.toml` (config/)", D11).
 #
-# El archivo REAL vive en `.tepochcalli/config/tepochcalli.toml`, está en .gitignore
+# El archivo REAL vive en `.tepochcalli/tepochcalli.toml`, está en .gitignore
 # y NUNCA se commitea (puede contener la variable de una API key). Para usar esta
-# plantilla: mkdir -p config && cp tepochcalli.toml.example config/tepochcalli.toml
-# (relativo a este directorio `.tepochcalli/`).
+# plantilla, desde este directorio `.tepochcalli/`:
+#   install -m 600 tepochcalli.toml.example tepochcalli.toml
+# `install -m 600` es obligatorio, no un detalle: heredar el 0644 del `.example`
+# deja la API key legible por cualquier usuario del host, y ADR-021 exige 600
+# para una clave en claro. Si ya creaste el fichero con `cp`, ejecuta
+# `chmod 600 .tepochcalli/tepochcalli.toml`.
 #
 # Claves ausentes = default; TOML malformado o claves desconocidas = warning + default
 # (el loader nunca lanza; ver flow/tepochcalli_flow/config.py).
+# Sin modelo declarado, el RAG queda degradado: provider = "none" (E_NO_EMBEDDER).
+# No hay modelo ni revisión por defecto: declara SIEMPRE los tuyos.
 
 [embedding]
-provider = "local"            # local | litellm
-model = "paraphrase-multilingual-MiniLM-L12-v2"
+provider = "none"             # none | local | litellm
+# model = "<id-de-modelo-HF>"  # p. ej. org/nombre; sin comillas vacías ni default
+# revision = "<sha-de-40-hex>" # commit SHA del modelo local, nunca branch/tag
 device = "cpu"                # Solo provider="local": SentenceTransformer(..., device=). Opciones: "cpu" | "cuda" | "cuda:N" (p. ej. "cuda:0") | "mps" | "auto" (delega la detección). Valores de PyTorch/sentence-transformers: el loader no los valida; sin soporte falla al cargar el modelo, no al configurar.
 # provider = "litellm"
 # model = "openai/text-embedding-3-small"   # el prefijo antes de "/" es el proveedor (openai/, cohere/, voyage/, ollama/...); NO es una URL: el loader rechaza "://", "http" y "@"

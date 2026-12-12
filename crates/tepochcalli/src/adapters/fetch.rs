@@ -10,6 +10,8 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::domain::CancelToken;
+
 #[derive(Debug, Error)]
 pub enum FetchError {
     #[error("checksum mismatch for {url}: expected {expected}, got {actual}")]
@@ -20,18 +22,13 @@ pub enum FetchError {
     },
     #[error("bad sha256 hex (want 64 hex chars)")]
     BadChecksumFormat,
-    #[error("running {bin}: {source}")]
-    VersionCheck {
-        bin: String,
-        #[source]
-        source: std::io::Error,
-    },
-    #[error("non-UTF8 --version output from {0}")]
-    BadVersionOutput(String),
     /// Transfer over the defensive cap (`MAX_TRANSFER_BYTES`): a hostile
     /// server cannot dictate allocation (payload real tens de MB).
     #[error("transfer of {url} exceeds the {max_bytes}-byte cap")]
     TooLarge { url: String, max_bytes: u64 },
+    /// Cancelación del usuario (mismo significado que en `CommandRunner`).
+    #[error("download cancelled")]
+    Cancelled,
     #[error(transparent)]
     Http(#[from] ureq::Error),
     #[error(transparent)]
@@ -140,7 +137,15 @@ const TIMEOUT_CONNECT: Duration = Duration::from_secs(60);
 /// GET `url`, verify SHA-256, then write `dest`. The file is written ONLY
 /// after the hash matches, so a corrupt download never lands on disk.
 /// Redirects follow the client's bounded default; never runs scripts.
-pub fn fetch_verified(url: &str, dest: &Path, expected_sha256_hex: &str) -> Result<(), FetchError> {
+pub fn fetch_verified(
+    url: &str,
+    dest: &Path,
+    expected_sha256_hex: &str,
+    cancel: Option<&CancelToken>,
+) -> Result<(), FetchError> {
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return Err(FetchError::Cancelled);
+    }
     let expected = decode_sha256(expected_sha256_hex)?;
     // Sin `timeout_global`: ese budget cubría TODO incluido leer el body,
     // así que un enlace <17 MB/s abortaba a mitad del payload (cap 2 GiB /
@@ -160,6 +165,12 @@ pub fn fetch_verified(url: &str, dest: &Path, expected_sha256_hex: &str) -> Resu
     let mut body = response.body_mut().as_reader();
     loop {
         let n = body.read(&mut chunk)?;
+        // shortcut: se sondea por chunk leído; una conexión que no entrega
+        // ningún byte aguanta el timeout de cabeceras/lectura. Para abortar
+        // ese caso haría falta un watcher de socket.
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return Err(FetchError::Cancelled);
+        }
         if n == 0 {
             break;
         }
@@ -184,39 +195,4 @@ pub fn fetch_verified(url: &str, dest: &Path, expected_sha256_hex: &str) -> Resu
     }
     fs::write(dest, &bytes)?;
     Ok(())
-}
-
-/// `chmod 755` on Unix; no-op where the bit doesn't exist (Windows).
-pub fn make_executable(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mut perms = fs::metadata(path)?.permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(path, perms)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
-}
-
-/// Run `bin --version`, return stdout. Proves the fetched binary executes.
-pub fn run_version(bin: &Path) -> Result<String, FetchError> {
-    let bin_str = bin.display().to_string();
-    let out = std::process::Command::new(bin)
-        .arg("--version")
-        .output()
-        .map_err(|source| FetchError::VersionCheck {
-            bin: bin_str.clone(),
-            source,
-        })?;
-    if !out.status.success() {
-        return Err(FetchError::VersionCheck {
-            bin: bin_str,
-            source: std::io::Error::other(format!("exit status {}", out.status)),
-        });
-    }
-    String::from_utf8(out.stdout).map_err(|_| FetchError::BadVersionOutput(bin_str))
 }

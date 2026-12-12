@@ -127,5 +127,14 @@ del `AGENTS.md` del payload). **Reemplaza el freeze D-P5-1**: el inventario pasa
 * **Next review date:** 2027-05-11
 * **Revisit triggers:** cambio del array global sin re-verificación inline; nuevo rename de raíces; skill 42+.
 
+## Enmienda 2026-12-04 (Accepted) — staging atómico reemplaza el backup
+
+**Status: Accepted 2026-12-04** — orden del dueño; decisión de fondo:
+[ADR-022](adr-022-instalacion-staging-atomico.md). La regla de **backup obligatorio antes de
+pisar/quitar** que se atribuía a este ADR (y que vivía en `docs/CODE_STYLE.md` §Reglas específicas
+del payload) queda **reemplazada**: Update y Remove publican por staging atómico
+(`.tepochcalli-staging/` → validar → `rename`) y **no** hacen journal ni backup previo. El formato
+del payload, los permisos y el alcance de Update/Remove (§4.1) no cambian.
+
 ---
 *Template based on [MADR v4.0](https://adr.github.io/madr/) and [Nygard's ADR format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions).*

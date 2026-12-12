@@ -24,7 +24,7 @@ import re
 from pathlib import Path
 from typing import Final, Literal
 
-from .config import DEFAULT_EMBEDDING_MODEL, Config
+from .config import Config
 
 type DocKind = Literal["md", "markdown", "txt", "pdf", "docx", "pptx", "xlsx", "xls"]
 """Conjunto cerrado de `doc_kind` (spec-rag-engine.md §Fuentes; D43/D50)."""
@@ -288,15 +288,11 @@ def doc_kind_for(path: str | Path) -> DocKind:
     return kind
 
 
-def model_id(config: Config | None = None) -> str:
-    """Devuelve el id del embedder que guarda la fila en `model` (ADR-006, T4).
+def model_id(config: Config) -> str:
+    """Devuelve el id del embedder que guarda la fila en `model` (ADR-020, T4).
 
-    Con la config resuelta devuelve su embedder configurado; sin ella, el
-    default canónico importado de `config.py` — el único lugar del código donde
-    ese literal existe (spec-embeddings.md).
+    Sin modelo por defecto (C5.5): la config resuelta es la ÚNICA fuente del id.
     """
-    if config is None:
-        return DEFAULT_EMBEDDING_MODEL
     return config.embedding.model
 
 

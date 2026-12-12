@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from tepochcalli_mcp import summary
 
 SHORT = "# Informe\n\ncontenido breve\n"
@@ -80,6 +81,62 @@ def test_summary_reads_the_written_file_not_a_buffer(tmp_path: Path) -> None:
     assert first["chars"] == 4
     assert second["chars"] == 40, "stat/len del fichero, no del markdown en memoria"
     assert second["chars"] == len(target.read_text(encoding="utf-8"))
+
+
+# --- lectura acotada (P2 6.13: el resumen no carga el fichero entero) --------------
+
+
+LARGE_CHUNK = "línea con acentos y emoji 🚀\n"
+"""Bloque multibyte: `chars` ≠ `bytes` y el corte del preview cae en medio."""
+
+
+def _full_read_expectation(target: Path) -> tuple[int, int, str]:
+    """Valores del contrato calculados como el código anterior: `stat()` + lectura entera."""
+    text = target.read_text(encoding="utf-8")
+    return target.stat().st_size, len(text), text[: summary.PREVIEW_CHARS]
+
+
+def test_large_document_matches_a_full_read_without_reading_it_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """≥5 MB multibyte: mismo `bytes`/`chars`/`preview` que `read_text`, sin leerlo entero."""
+    target = tmp_path / "grande.md"
+    target.write_text(LARGE_CHUNK * 200_000, encoding="utf-8")
+    assert target.stat().st_size > 5_000_000, "el caso debe ser grande de verdad"
+    expected = _full_read_expectation(target)
+
+    def _forbidden(_self: Path, *_args: object, **_kwargs: object) -> str:
+        raise AssertionError("build_summary no debe leer el fichero entero")
+
+    monkeypatch.setattr(Path, "read_text", _forbidden)
+
+    payload = summary.build_summary(target, source_uri="x.docx")
+
+    assert (payload["bytes"], payload["chars"], payload["preview"]) == expected
+    assert payload["truncated"] is True
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        "sin newline final",
+        "a" * 500,
+        "a" * 501,
+        "a" * 499 + "ñññ",
+        "línea\r\ncon crlf\r\n",
+    ],
+)
+def test_scan_matches_a_full_read_at_the_edges(tmp_path: Path, raw: str) -> None:
+    """Vacío, sin newline final, corte exacto, 501, multibyte en el corte y CRLF."""
+    target = tmp_path / "edge.md"
+    target.write_bytes(raw.encode("utf-8"))
+    expected = _full_read_expectation(target)
+
+    payload = summary.build_summary(target, source_uri="x.docx")
+
+    assert (payload["bytes"], payload["chars"], payload["preview"]) == expected
+    assert ("truncated" in payload) is (expected[1] > summary.PREVIEW_CHARS)
 
 
 # --- serialize_budget ------------------------------------------------------------

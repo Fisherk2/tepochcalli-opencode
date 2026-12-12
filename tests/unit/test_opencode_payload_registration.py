@@ -5,7 +5,7 @@ merge se demuestra sobre una entrada **fabricada**
 (`tests/fixtures/opencode_payload_synthetic.json`) que ningún paso del producto
 genera, y el payload real se audita contra el contrato de D-P5-4:
 
-* el array global `permissions` (313 reglas, last-match-wins) **sí** existe y se
+* el array global `permissions` (321 reglas, last-match-wins) **sí** existe y se
   concatena antes del bloque inline de cada agente (ADR-012; ver
   `spec-payload-permissions` §Enmienda 2026-11-12);
 * `instructions` son rutas **relativas al vault** y cada una existe dentro de
@@ -46,6 +46,7 @@ RAG_ENTRY: dict[str, Any] = {
     "type": "local",
     "command": RAG_COMMAND,
     "cwd": ".",
+    "protocol": "legacy",
     "environment": {
         "INDEXER_DIR": "fake-notes",
         "TEPOCHCALLI_TOP_K": "7",
@@ -70,6 +71,7 @@ def _f8_merge(doc: dict[str, Any]) -> None:
         "type": "local",
         "command": RAG_COMMAND,
         "cwd": ".",
+        "protocol": "legacy",
         "environment": environment,
         "disabled": False,
     }
@@ -101,11 +103,13 @@ def test_merge_on_synthetic_input_leaves_the_rest_untouched() -> None:
 
 
 def test_payload_is_clean_and_contractual() -> None:
-    """El payload real cumple el contrato: global 313, instructions resolubles."""
+    """El payload real cumple el contrato: global 324, instructions resolubles."""
     doc = json.loads(PAYLOAD_JSON.read_text(encoding="utf-8"))
 
-    assert len(doc["permissions"]) == 313, (
-        "el bloque global de 313 reglas es la política de secretos"
+    # ADR-021 / C7 + órdenes del dueño 2026-12-03: +3 `read`, +5 `shell` y +2 `edit`;
+    # S1.8 (P5/ADR-024): +1 `edit` deny sobre el staging.
+    assert len(doc["permissions"]) == 324, (
+        "el bloque global de 324 reglas es la política de secretos y de escritura"
     )
     assert doc["default_agent"] == "itzamna"
     assert tuple(doc["instructions"]) == INSTRUCTIONS
@@ -125,10 +129,12 @@ def test_payload_is_clean_and_contractual() -> None:
         "type": "local",
         "command": RAG_COMMAND,
         "cwd": ".",
+        "protocol": "legacy",
         "environment": {
             # Payload v1 usa el scaffold en minúsculas; la spec-vault-structure
             # (§Nota de convención) tiene abierta la acción de alinearlo.
             "INDEXER_DIR": "00-resources",
+            "MODEL_DIR": ".tepochcalli/models",
             "TEPOCHCALLI_ROOT": ".",
             "TEPOCHCALLI_TOP_K": "5",
         },
