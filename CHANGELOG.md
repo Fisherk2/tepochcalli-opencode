@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Limpieza documental (2026-12-11, orden del dueño):** cuatro ADR superados movidos a `docs/adr/deprecated/` (003→014, 006→020, 013→014, 026→027/028) con **cuerpos congelados byte a byte** e índice en `deprecated/README.md`; eliminada la afirmación «MCP-first» de `AGENTS.md` (no era regla del vault); consolidación de deuda técnica; receta de publicación alpha **solo como propuesta futura de TD**, no implementada; `SPEC.md` 205→181, `AGENTS.md` 123→124 (la regla de autorización sustituye a la de §8), `docs/BACKLOG.md` 189→112 y supresión de su `## 8. Change log`, migrando la evidencia a este `## [Unreleased]`; `wizard-cli-vistas.md` 591→499 y `wizard-cli-flujo-consola.md` 507→494. Sin código, commit, tag, Release ni PyPI.
 
+## [0.1.0-beta.16] - 2026-12-11
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Publicación formal por tag — primera beta por el canal contractual** (CONTRIBUTING §6): el tag `tepochcalli-v0.1.0-beta.16` dispara `publish.yml` (rueda PyPI) y `release.yml` (tar del payload + sha256 como prerelease); las betas b11–b15 salieron solo a PyPI sin tag. El contenido del wheel es idéntico al de `0.1.0b15` salvo los metadatos de versión (bump one-version en 14 ficheros más esta sección), por orden del dueño (2026-12-11).
+- **Depuración documental incluida** (commits `faf61d1`, `a2f2827`): ADR-003/006/013/026 → `docs/adr/deprecated/` con índice `deprecated/README.md`; `## 8. Change log` eliminada de `docs/BACKLOG.md` con su evidencia única migrada a `## [Unreleased]`; `docs/TECH_DEBT.md` reescrito (60 pendientes / 31 completadas; cinco temas del dueño; TD-94 propuesta alpha no implementada); 15 punteros `BACKLOG §8` en ADRs activos → `CHANGELOG.md`; `wizard-cli-vistas.md` 591→489 y `spec-embeddings.md` 556→497. Solo documentación: cero cambios en `crates/` ni `obsidian-workspace/`.
+
 ## [0.1.0-beta.15] - 2026-12-11
 
 <!-- markdownlint-disable-next-line MD024 -->

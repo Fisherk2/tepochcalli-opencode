@@ -1,6 +1,6 @@
 # Contribuir a Tepochcalli
 
-> Guía del contribuidor para el flujo de CI/CD de la versión `0.1.0-beta.15`.
+> Guía del contribuidor para el flujo de CI/CD de la versión `0.1.0-beta.16`.
 > Prosa en español; comandos, rutas y nombres técnicos en English.
 > Reglas del repo: [AGENTS.md](AGENTS.md) · estilo: [docs/CODE_STYLE.md](docs/CODE_STYLE.md) ·
 > seguridad: [docs/SECURITY.md](docs/SECURITY.md) · plan: [docs/WORKFLOW.md](docs/WORKFLOW.md).
@@ -118,7 +118,7 @@ antiguas. El wizard por defecto toma el payload embebido en la rueda de `uvx`, s
 Releases (§Enmienda 2026-12-01 de `specs/spec-installer-wizard.md`).
 
 > **Dos caminos:** el protocolo **contractual** de release es el de abajo (tag `tepochcalli-v*` → `publish.yml`/`release.yml`).
-> Las betas `0.1.0b11`–`0.1.0b15` salieron **solo a PyPI** por orden del dueño, sin tag ni GitHub Release, con `just pypi-publish-beta`.
+> Las betas `b11`–`b15` salieron **solo a PyPI** por orden del dueño, sin tag ni GitHub Release, con `just pypi-publish-beta`.
 > Publicar alpha es propuesta futura registrada como TD, **no implementada** (no existe esa receta).
 
 1. Completar §3.3 pasos 1–4 (preparación local `just ci` incluida).
