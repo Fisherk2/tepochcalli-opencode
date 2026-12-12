@@ -35,6 +35,20 @@ pub struct SigintGuard {
 
 impl SigintGuard {
     /// Registra el handler; `None` si el sistema no permite instalarlo.
+    ///
+    /// Windows: `signal_hook::iterator` es Unix-only
+    /// (`cfg(all(not(windows), feature = "iterator"))`) y std no ofrece un
+    /// handler de SIGINT portable — el contrato ya contempla `None` y todos
+    /// los llamadores lo manejan como `Option`, así que allí el wizard
+    /// opera sin conversión de señal.
+    #[cfg(windows)]
+    #[must_use]
+    pub fn new(_cancel: &CancelToken) -> Option<Self> {
+        None
+    }
+
+    /// Registra el handler; `None` si el sistema no permite instalarlo.
+    #[cfg(unix)]
     #[must_use]
     pub fn new(cancel: &CancelToken) -> Option<Self> {
         let mut signals =
@@ -168,8 +182,9 @@ fn build_command(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)])
 
 /// Mata al hijo y a todos sus descendientes (D-009): un `kill` al hijo directo
 /// deja vivos los `uv`/`python` que heredaron los pipes y se vuelven huérfanos.
+/// `&mut` en ambos targets: `Child::kill` exige `&mut self` (E0596 en Windows).
 #[cfg(unix)]
-fn kill_group(child: &Child) {
+fn kill_group(child: &mut Child) {
     // `process_group(0)` (build_command) iguala el PGID al PID del hijo.
     let pid = child.id() as libc::pid_t;
     // SAFETY: `kill` no es memory-unsafe; `ESRCH` se ignora porque el watcher
@@ -180,7 +195,7 @@ fn kill_group(child: &Child) {
 }
 
 #[cfg(windows)]
-fn kill_group(child: &Child) {
+fn kill_group(child: &mut Child) {
     // Windows no ofrece aquí el grupo: se conserva el kill del hijo directo.
     let _ = child.kill();
 }
@@ -351,7 +366,7 @@ fn spawn_watcher(child: Arc<Mutex<Child>>, cancel: Option<CancelToken>) -> Recei
         std::thread::sleep(std::time::Duration::from_millis(50));
         if cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
             if let Ok(mut guard) = child.lock() {
-                kill_group(&guard);
+                kill_group(&mut guard);
                 let _ = guard.wait();
             }
             let _ = status_tx.send(Verdict::Cancelled);
@@ -424,7 +439,7 @@ fn run_inner(
             // que el lector publique el stderr vivo del gate (I-1). Drenar
             // ANTES del kill solo lee un canal aún abierto ⇒ stderr vacío.
             if let Ok(mut guard) = child.lock() {
-                kill_group(&guard);
+                kill_group(&mut guard);
                 let _ = guard.wait();
             }
             let (stdout, stderr) = text_rx.recv_timeout(DRAIN_AFTER_KILL).unwrap_or_default();
