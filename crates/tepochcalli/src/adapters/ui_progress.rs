@@ -82,7 +82,14 @@ fn has_tty() -> bool {
     // Exigimos ambas: indicatif dibuja en stderr, pero los prompts comparten
     // el TTY con stdout; si uno está redirigido, la sesión no es interactiva.
     // `NO_COLOR` no entra aquí: desactiva color, no la barra de progreso.
-    std::io::stdout().is_terminal() && std::io::stderr().is_terminal()
+    // `is_dumb` (TERM ausente o `dumb`, p. ej. GitHub Actions) TAMBIÉN:
+    // indicatif esconde el target (`ProgressDrawTarget::term()`), así que el
+    // camino TTY no pintaría NADA — ni barra ni líneas; en dumb la sesión
+    // sigue siendo interactiva (clears y prompts), así que va al texto
+    // plano, que sí se lee.
+    std::io::stdout().is_terminal()
+        && std::io::stderr().is_terminal()
+        && !dialoguer::console::is_dumb()
 }
 
 /// Envuelve `work` con la barra (TTY) o con líneas de texto (sin TTY).
@@ -272,10 +279,12 @@ impl LiveOutput for ActiveOutput {
     }
 
     /// Repinta la cabecera de la operación (con barra TTY) sobre la
-    /// pantalla recién limpiada por una gate; sin TTY no hay clear que
-    /// compensar y la cabecera sigue donde se pintó al entrar.
+    /// pantalla recién limpiada por una gate; sin sesión interactiva no
+    /// hay clear que compensar y la cabecera sigue donde se pintó al
+    /// entrar. El predicado es el del clear, NO la barra: con `TERM`
+    /// `dumb` hay clear (TTY real) pero texto plano sin barra.
     fn repaint_header(&self) {
-        if self.bar.is_some() {
+        if crate::ports::clears_on_screen() {
             eprintln!("{}", scrub_now(&self.header));
         }
     }

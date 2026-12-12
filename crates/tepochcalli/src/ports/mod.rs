@@ -16,8 +16,8 @@ pub use net::HttpClient;
 pub use payload::{MergeReport, PayloadSource};
 pub use proc::{CommandOutput, CommandRunner};
 pub use ui::{
-    advance_active_stage, clear_screen, current_live_output, emit_log, emit_milestone,
-    emit_progress, esc_rollback_warning, full_line, hardware_block, hardware_lines,
+    advance_active_stage, clear_screen, clears_on_screen, current_live_output, emit_log,
+    emit_milestone, emit_progress, esc_rollback_warning, full_line, hardware_block, hardware_lines,
     has_active_progress, header_line, is_progress_line, menu_screen, menu_status, milestone_line,
     normalize_line, operation_screen, rollback_screen, run_stage, screen_line, set_active_progress,
     set_active_stage_label, set_live_output, Decoration, LiveOutput, MenuView, Progress,

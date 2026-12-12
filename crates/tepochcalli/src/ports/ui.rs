@@ -378,7 +378,11 @@ fn clears_on(stdout_tty: bool, stderr_tty: bool) -> bool {
     stdout_tty && stderr_tty
 }
 
-fn clears_on_screen() -> bool {
+/// `true` si [`clear_screen`] borrará la pantalla (la misma sesión
+/// interactiva del predicado F5). La usa también la cabecera para saber
+/// si hay un clear que compensar tras una gate: en pipe no se repinta.
+#[must_use]
+pub fn clears_on_screen() -> bool {
     clears_on(
         std::io::stdout().is_terminal(),
         std::io::stderr().is_terminal(),
