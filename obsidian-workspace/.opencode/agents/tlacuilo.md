@@ -30,7 +30,7 @@ permissions:
     resource: "chilam"
     effect: deny
   - action: subagent
-    resource: "itzamna"
+    resource: "kukulkan"
     effect: deny
   - action: todowrite
     resource: "*"

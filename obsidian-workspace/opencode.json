@@ -9,11 +9,11 @@
     "buffer": 20000
   },
   "model": "opencode/big-pickle",
-  "default_agent": "itzamna",
+  "default_agent": "kukulkan",
   "agents": {
-    "itzamna": {
+    "kukulkan": {
       "model": "opencode/big-pickle",
-      "color": "#ffffff",
+      "color": "#aaff00",
       "request": {
         "body": {
           "temperature": 0.5
@@ -33,7 +33,7 @@
     },
     "pochteca": {
       "model": "opencode/mimo-v2.6-flash-free",
-      "color": "#00ff00",
+      "color": "#ffaaff",
       "request": {
         "body": {
           "temperature": 0.2
