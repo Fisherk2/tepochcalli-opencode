@@ -825,7 +825,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (Phase 5 — payload materializado, 2026-11-09)
 
 - **Payload materializado** — 15 artefactos de texto en `obsidian-workspace/`: **5 agentes**
-  (`itzamna`, `nezahualcoyotl`, `pochteca`, `chilam`, `tlacuilo`; cuerpos de 55/53/57/57/55 líneas,
+  (`kukulkan`, `nezahualcoyotl`, `pochteca`, `chilam`, `tlacuilo`; cuerpos de 55/53/57/57/55 líneas,
   ≤60), **9 comandos** (24-30 líneas, ≤35, byte-idénticos a `spec-payload-commands.md`) y el
   **`AGENTS.md` del vault** (7 secciones, 74 líneas) con la regla MCP-first, la de cita y la de
   no-contaminación de bandejas.
@@ -845,7 +845,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`opencode.json` del payload sin el array global de 313 reglas `permissions`** (D-P5-4): la
   política efectiva de cada agente es su bloque. `instructions` pasa a 4 rutas **vault-relative**
-  resolubles; `default_agent: itzamna`; `mcp.servers` y `references` intactos.
+  resolubles; `default_agent: kukulkan`; `mcp.servers` y `references` intactos.
 - **`01-Tasks/` renombrada a `01-tasks/`** (TD-8: renombrar, nunca crear) y sus 3 ficheros de 0
   bytes eliminados.
 - **El fixture del merge conservador se sustituye por un merge sintético** (D-P5-9): el test ya no

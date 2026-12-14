@@ -109,20 +109,20 @@ Five primary agents, named after figures from Mexican mythology, orchestrate the
 
 > **Model configuration:** Run `opencode models` to list available LLMs, or `/connect` inside the OpenCode TUI to add providers ([providers docs](https://opencode.ai/v2/docs/providers/)). The recommended models below are optional swaps (the defaults stay as shipped in `opencode.json`).
 
-### Itzamná — General Orchestrator
+### Kukulkán — General Orchestrator
 
 <table>
   <tr>
     <td width="30%" align="center" valign="top">
-      <img src="docs/img/itzamna.png" alt="Itzamná" width="240" style="border-radius: 10px;">
+      <img src="docs/img/kukulkan.png" alt="Kukulkán" width="240" style="border-radius: 10px;">
       <br><sub><i>Keeper of interaction and routing.</i></sub>
     </td>
     <td width="70%" valign="top">
-      Itzamná is the general orchestrator and the main interface with the user: it resolves general questions, offers contextual suggestions, explains the state of the workspace and routes requests to the specialized agents without executing the research pipeline. Named after the supreme Maya deity, patron of knowledge, writing and wisdom, it may read and review the general workspace context.
+      Kukulkán is the general orchestrator and the main interface with the user: it resolves general questions, offers contextual suggestions, explains the state of the workspace and routes requests to the specialized agents without executing the research pipeline. Named after the supreme Maya deity, patron of knowledge, writing and wisdom, it may read and review the general workspace context.
     </td>
   </tr>
   <tr><td colspan="2"><b>Role:</b> <code>General orchestrator — interaction and routing</code></td></tr>
-  <tr><td colspan="2"><b>Prompt:</b> <a href="obsidian-workspace/.opencode/agents/itzamna.md"><code>.opencode/agents/itzamna.md</code></a></td></tr>
+  <tr><td colspan="2"><b>Prompt:</b> <a href="obsidian-workspace/.opencode/agents/kukulkan.md"><code>.opencode/agents/kukulkan.md</code></a></td></tr>
   <tr><td colspan="2"><b>Default Model:</b> <code>opencode/big-pickle</code></td></tr>
   <tr><td colspan="2"><b>Recommended Models:</b> <code>big-pickle</code> <code>hy4-flash</code> <code>deepseek-v4.1-flash</code> <code>glm-5.3-flash</code> <code>qwen3.8-flash</code> <code>nemotron-3.5-lightning</code></td></tr>
   <tr><td colspan="2"><b>Model Guide:</b> Keep free <code>big-pickle</code> for trivial greeting/routing; for latency-sensitive orchestration prefer <code>hy4-flash</code> or <code>deepseek-v4.1-flash</code>, and use <code>qwen3.8-flash</code> or the low-cost <code>glm-5.3-flash</code> when the router must obey a strict tool/schema contract. A router benchmark found routed calls did not beat one strong single model; <code>big-pickle</code>/<code>hy4-flash</code>/<code>nemotron-3.5-lightning</code> are catalog defaults with specs unverified.</td></tr>
