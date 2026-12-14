@@ -45,7 +45,7 @@ instale Python, Node ni dependencias nativas.
 | F4 | Conversor Markdown | markitdown **como librería en proceso** en el venv: `convert_document`/`convert_base64`/`list_formats` escriben a disco y devuelven solo el resumen (summary-only); URL/DOCX/PPTX/XLSX/XLS/PDF/HTML → Markdown indexable; fallback `anydoc` deshabilitado (criterio 7) | spec-markitdown, ADR-009, ADR-011 |
 | F5 | Wizard atomico | Wizard CLI Rust de consola (`dialoguer 0.12` + `indicatif` — [ADR-019](adr/adr-019-asistente-cli-consola.md) Accepted 2026-12-01; retiro de `ratatui`/`crossterm` completado en S7), etapas por operación I/U/C/D/R con rollback ([ADR-023](adr/adr-023-instalacion-por-etapas.md)), bootstrap uv→venv→modelo→índice→config MCP; flags `--offline`, `--skip-model`; menú secuencial V-01…V-04 con gating por texto visible (antes: botones H5 por estado) | spec-installer-wizard, ADR-014, ADR-019 |
 | F6 | Distribución versionada | Canal único `uvx tepochcalli` (rueda PyPI vía maturin, ADR-014); canal heredado `cargo binstall` + cargo-dist en retiro (TD-51); instalación en un comando; payload y wizard versionan juntos | ADR-014, ADR-013 |
-| F7 | Metodología de investigación | `/rubric /research /validate /synthesize /cite /draft /review /transform /update` con agentes Itzamná/Nezahualcóyotl/Pochteca/Chilam/Tlacuilo | spec-agent-workflow |
+| F7 | Metodología de investigación | `/rubric /research /validate /synthesize /cite /draft /review /transform /update` con agentes Kukulkán/Nezahualcóyotl/Pochteca/Chilam/Tlacuilo | spec-agent-workflow |
 
 ### Nota destino 2026-11-18 (aprobada por FTR el 2026-11-19 — estado vigente)
 

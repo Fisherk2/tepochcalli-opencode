@@ -56,7 +56,7 @@ Los 5 commits `b4cc8ff`..`38f0248` inscriben permisos inline verificados en cada
 `spec-payload-permissions.md`: nezahualcóyotl (edit acotado a `01-tasks`, web deny,
 subagent deny, shell anti-redirección); pochteca (edit solo `01-tasks/research`, subagent
 allow con denies nominales, web allow); chilam (edit `03-citations` + `04-review`, web
-allow); tlacuilo (edit allow global, web allow); itzamná (edit ask global, web allow).
+allow); tlacuilo (edit allow global, web allow); kukulkán (edit ask global, web allow).
 `1ce44ca` añade el bloque `permissions` global de **313 reglas** anti-comandos
 destructivos (subagent ask, `external_directory` deny con allows a caches/toolchains/tmp,
 shell ask con granularidad por comando). **Revierte D-P4-2/D-P5-4** (eliminar el array

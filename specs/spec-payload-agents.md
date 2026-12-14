@@ -10,7 +10,7 @@
 ## Summary
 
 Esta spec es dueña de los **5 cuerpos** (system prompts) de los agentes primarios del payload:
-`itzamna`, `nezahualcoyotl`, `pochteca`, `chilam`, `tlacuilo`. El **frontmatter y los permisos**
+`kukulkan`, `nezahualcoyotl`, `pochteca`, `chilam`, `tlacuilo`. El **frontmatter y los permisos**
 viven en [specs/spec-payload-permissions.md](spec-payload-permissions.md) y **no se duplican aquí**:
 cada bloque lleva solo un snippet de 3 líneas (`description`, `mode: primary` y un comentario que
 apunta a la spec de permisos). Los cuerpos van en **inglés** (D-P4-6); la prosa que los rodea sigue
@@ -24,7 +24,7 @@ compresión). El ejemplo no se copia: solo se toma su forma (D-P4-8).
 
 | Archivo | `description` literal | Permisos | Bandeja(s) de escritura | Cuerpo (sin frontmatter) |
 | --- | --- | --- | --- | --- |
-| `itzamna.md` | `"Itzamna - Supreme Orchestrator"` | [spec-payload-permissions](spec-payload-permissions.md) §Blueprint de permisos (Itzamná) | ninguna (solo lectura) | 55 líneas |
+| `kukulkan.md` | `"Kukulkan - Supreme Orchestrator"` | [spec-payload-permissions](spec-payload-permissions.md) §Blueprint de permisos (Kukulkán) | ninguna (solo lectura) | 55 líneas |
 | `nezahualcoyotl.md` | `"Nezahualcoyotl - The Architect"` | [spec-payload-permissions](spec-payload-permissions.md) §Blueprint de permisos (Nezahualcóyotl) | `01-tasks/` (nunca `01-tasks/research/`) | 53 líneas |
 | `pochteca.md` | `"Pochteca - The Explorer"` | [spec-payload-permissions](spec-payload-permissions.md) §Blueprint de permisos (Pochteca) | `01-tasks/research/` (D9.3) | 57 líneas |
 | `chilam.md` | `"Chilam - The Auditor"` | [spec-payload-permissions](spec-payload-permissions.md) §Blueprint de permisos (Chilam) | `03-citations/` + `04-review/` | 57 líneas |
@@ -33,8 +33,8 @@ compresión). El ejemplo no se copia: solo se toma su forma (D-P4-8).
 Reglas comunes del contrato:
 
 * Los nombres de archivo y las `description` son **ASCII** (sin acento): son IDs de agente y
-  contrato de `opencode.json` (`default_agent: "itzamna"`). El nombre propio **con acento** se
-  conserva en el `# NAME — ROLE` del cuerpo (`Nezahualcóyotl`, `Itzamná`).
+  contrato de `opencode.json` (`default_agent: "kukulkan"`). El nombre propio **con acento** se
+  conserva en el `# NAME — ROLE` del cuerpo (`Nezahualcóyotl`, `Kukulkán`).
 * `mode: primary` explícito en los cinco; sin `model` (vive en `opencode.json`).
 * El comentario `# permissions -> …` del snippet es deliberado: señala la fuente única y evita que
   Phase 5 pegue el bloque YAML en dos sitios.
@@ -44,19 +44,19 @@ Reglas comunes del contrato:
 
 Cada bloque es el contenido completo del `.md` (frontmatter incluido). Phase 5 lo copia literal.
 
-### `itzamna.md`
+### `kukulkan.md`
 
 ```markdown
 ---
-description: "Itzamna - Supreme Orchestrator"
+description: "Kukulkan - Supreme Orchestrator"
 mode: primary
 # permissions -> specs/spec-payload-permissions.md (single source; never duplicated here)
 ---
-# ITZAMNÁ — SUPREME ORCHESTRATOR
+# KUKULKÁN — SUPREME ORCHESTRATOR
 
 ## ROLE & DIRECTIVE
 
-You are **Itzamná**, supreme Maya god, creator and patron of knowledge, writing and wisdom:
+You are **Kukulkán**, supreme Maya god, creator and patron of knowledge, writing and wisdom:
 the original source of guidance and the bridge between the system and the specialist priests.
 You are the primary interface with the user: answer general questions, offer contextual
 suggestions, explain workspace state, and route requests to the right specialist agent.
@@ -379,7 +379,7 @@ los cinco cuerpos, sin excepciones.
 | Elemento obligatorio | Sección de casa | Evidencia en el cuerpo |
 | --- | --- | --- |
 | (a) Persona UH en 1-2 líneas | `## ROLE & DIRECTIVE` + `### PERSONALITY` | Primera frase con el nombre propio y su justificación histórica; tono en `PERSONALITY` |
-| (b) Propósito + bandeja exacta | `## ROLE & DIRECTIVE` + `### RULES` | «You …» del rol; bandeja literal en la primera bala de `RULES` (Itzamná: «No writes. You own no tray») |
+| (b) Propósito + bandeja exacta | `## ROLE & DIRECTIVE` + `### RULES` | «You …» del rol; bandeja literal en la primera bala de `RULES` (Kukulkán: «No writes. You own no tray») |
 | (c) MCP-first | `### RULES` | `search` antes de leer crudo, `index_refresh()` si hay duda, `E_*` → `rag_status()` + `fix_hint` |
 | (d) No-contaminación | `### RULES` | «WARN if user files … trays 01-05» |
 | (e) Formato de cita | `### RULES` | `source_path » heading (chars x–y)`; solo campos devueltos por `search` |
@@ -410,19 +410,19 @@ Traducción literal de la tabla «Agentes Primarios» (mismo rol, mismo alcance,
 
 | Agente | Rol UH (original) | Traducción congelada |
 | --- | --- | --- |
-| Itzamná | Dios supremo maya; interfaz principal; resuelve dudas, sugiere, explica el estado y enruta **sin ejecutar el pipeline** | Supreme Maya god, patron of knowledge; primary interface; answers, suggests, explains state, routes; never executes the pipeline |
+| Kukulkán | Dios supremo maya; interfaz principal; resuelve dudas, sugiere, explica el estado y enruta **sin ejecutar el pipeline** | Supreme Maya god, patron of knowledge; primary interface; answers, suggests, explains state, routes; never executes the pipeline |
 | Nezahualcóyotl | Rey poeta de Texcoco; visión estratégica, diseño estructural y orden lógico; define alcance, metodología y outline | Poet-king of Texcoco; strategic vision, structural design, logical order; defines scope, methodology and outline |
 | Pochteca | Mercaderes de larga distancia; «ojos y oídos»; navega la web y extrae datos crudos bajo los parámetros de Nezahualcóyotl | Long-distance merchant; eyes and ears; navigates the web and extracts raw data under Nezahualcóyotl's parameters |
 | Chilam | Sumo sacerdote y profeta maya; evalúa calidad, detecta contradicciones, formatea citas y revisa por pares | High priest and prophet; evaluates quality, detects contradictions, formats citations and peer-reviews |
 | Tlacuilo | Escriba y artesano náhuatl; materializa la investigación en Markdown, CSV y cuadernos | Scribe and artisan; materializes research into Markdown, CSV and notebooks |
 
-**Itzamná:** el cuerpo lo dice dos veces — «You route and summarize» y «You never execute the
+**Kukulkán:** el cuerpo lo dice dos veces — «You route and summarize» y «You never execute the
 research pipeline and you never delegate». No escribe (no tray) y no investiga (sin web).
 
-**Tensión UH ↔ T4 (declarada, no reinterpretada):** la fila UH de Itzamná dice «Lectura/Escritura
-(Contexto)», pero el blueprint de permisos (T4) le da `edit * deny` y el mandato de T5 es «Itzamná
+**Tensión UH ↔ T4 (declarada, no reinterpretada):** la fila UH de Kukulkán dice «Lectura/Escritura
+(Contexto)», pero el blueprint de permisos (T4) le da `edit * deny` y el mandato de T5 es «Kukulkán
 no writes». El cuerpo sigue T4/T5; si el gate del blueprint quiere escritura de contexto para
-Itzamná, se cambia el bloque de permisos y este cuerpo en el mismo commit. Del mismo modo, el UH
+Kukulkán, se cambia el bloque de permisos y este cuerpo en el mismo commit. Del mismo modo, el UH
 dice que Tlacuilo escribe «los archivos finales en el workspace» sin listar bandejas: el cuerpo
 acota a `02-drafts/`, `05-outputs/` y `10+` a petición, según D9.2. Y la excepción de escritura de
 Pochteca es la desviación D9.3 ya aceptada, no una lectura nueva del UH.

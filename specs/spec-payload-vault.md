@@ -58,7 +58,7 @@ esta spec: los 5 system prompts están en [`spec-payload-agents.md`](spec-payloa
 [`spec-payload-permissions.md`](spec-payload-permissions.md) y el inventario/tabla 9×4 en
 [`spec-payload-skills.md`](spec-payload-skills.md); aquí queda el `AGENTS.md` del vault
 (§Blueprint). El enrutamiento usa el patrón nativo V2: el campo `agent:` de un comando cambia la
-sesión al primary indicado — Itzamná "enruta sin ejecutar" sin necesidad de spawns.
+sesión al primary indicado — Kukulkán "enruta sin ejecutar" sin necesidad de spawns.
 
 ## Detailed Design
 
@@ -168,7 +168,7 @@ Fuente: [permissions.mdx](https://github.com/anomalyco/opencode/blob/v2.1.2/serv
 * Comprobación mecánica en los bloques del payload: cero ocurrencias de `ñ`, `¿`, `¡` y de la lista de
   palabras inequívocas `el|la|los|las|para|con|por|una|del|que|cómo|según`. Una vocal acentuada por
   sí sola **no** es evidencia (aparece en nombres propios).
-* Excepción: los nombres propios son contrato y no se traducen — agentes (Itzamná, Nezahualcóyotl,
+* Excepción: los nombres propios son contrato y no se traducen — agentes (Kukulkán, Nezahualcóyotl,
   Pochteca, Chilam, Tlacuilo), bandejas, tools, estados de `procedencia` y formato de cita.
 
 ### Blueprint de permisos por agente
@@ -230,7 +230,7 @@ state.
 | `/draft` `/update` | Tlacuilo | `02-drafts/` |
 | `/transform` | Tlacuilo | `05-outputs/` |
 
-Itzamná (default agent) routes and summarizes; it does not run the pipeline: to start a
+Kukulkán (default agent) routes and summarizes; it does not run the pipeline: to start a
 phase, the user runs the matching command. No agent delegates to subagents.
 Phase gates: `/validate` anchors every claim to the index before a draft is accepted;
 `/cite` compiles no reference without resolved provenance (§5); `/draft` starts only from
@@ -279,7 +279,7 @@ Movida a [specs/spec-payload-skills.md](spec-payload-skills.md) (inventario defi
   despacho — `obsidian-workspace/` intocable hasta Phase 5 (ejecución); el contenido vive como blueprint de Phase 4.
 * **Convertir el blueprint en un ADR:** *rechazado:* no es una decisión nueva — D9/ADR-005/007 ya
   están Accepted; esto es documentación de ejecución (spec).
-* **Itzamná invocando subagents para "enrutar":** *rechazado:* viola la pureza de la sesión y el
+* **Kukulkán invocando subagents para "enrutar":** *rechazado:* viola la pureza de la sesión y el
   patrón V2 nativo (`agent:` en comandos cambia la sesión al primary).
 
 ## Trade-offs
@@ -288,7 +288,7 @@ Movida a [specs/spec-payload-skills.md](spec-payload-skills.md) (inventario defi
 * ⚠️ **Cons / Risks:** dos fuentes (esta spec + stubs actuales) hasta Phase 5 — el drift se corta con los criterios de aceptación; el deny-list de Tlacuilo depende de mantener el orden last-match.
 * ⚠️ **D-P4-3 — riesgo aceptado:** sin reglas `<server>_<tool>` por agente, `add_source`,
   `convert_document`, `convert_base64` y `list_formats` son invocables por CUALQUIER agente — incluido
-  Itzamná, que tiene `edit` denegado. El sistema de permisos no ve esas escrituras (son tools MCP,
+  Kukulkán, que tiene `edit` denegado. El sistema de permisos no ve esas escrituras (son tools MCP,
   no la acción `edit`): el control es el system prompt del rol más el borde B′ de `paths.py` (rutas
   dentro del vault). Un prompt inyectado desde `00-resources/` o un modelo que ignore la instrucción
   puede escribir en `00-resources/` vía `add_source`. Se acepta en v1 porque D-P4-3 deja el control
@@ -323,14 +323,14 @@ ejecutables sobre `obsidian-workspace/` tras la materialización:
 
 * **Permisos (fixtures D9.3 + e2e D9.1/D9.2):** escritura de Pochteca solo bajo
   `01-tasks/research/**`, denegada en todo lo demás; Chilam solo `03-citations/**` +
-  `04-review/**`; Tlacuilo/Nezahualcóyotl sin web; Itzamná sin `edit`.
+  `04-review/**`; Tlacuilo/Nezahualcóyotl sin web; Kukulkán sin `edit`.
 * **Tamaños:** cada agente ≤60 líneas, cada comando ≤35, `AGENTS.md` del vault ≤120
   (`wc -l` por archivo).
 * **Frontmatter:** cero `temperature|top_p|prompt:|permission:|tools:|disable|maxSteps`.
 * **Comandos:** cero `subtask` y cero `subagent:` en `.opencode/commands/*.md`; cero bloques
   `` !`cmd` `` y cero `@paths` en los 9 cuerpos.
 * **Skills:** todo nombre de skill citado existe en el `ls` de `.opencode/skills/` (40 definitivos 2026-11-09; Phase 5 verifica presencia, 0 retiros).
-* **Config:** `default_agent` resuelve a `itzamna`; ningún `.md` repite el `model` que ya define
+* **Config:** `default_agent` resuelve a `kukulkan`; ningún `.md` repite el `model` que ya define
   `opencode.json`.
 * **Idioma (D-P4-6):** cero marcadores del español en los bloques del payload — `ñ`, `¿`, `¡` y
   las palabras sueltas `el|la|los|las|para|con|por|una|del|que|cómo|según` —, exentos los
@@ -374,9 +374,9 @@ El blueprint de arriba queda como **diseño histórico Phase 4**; el payload rea
      que un `allow` global sobrevive detrás del bloque y ensancha la superficie en silencio. Sin
      array, el bloque del agente es la política completa y auditable (§Nota de fusión en
      [specs/spec-payload-permissions.md](spec-payload-permissions.md)).
-  2. **`default_agent` = `itzamna`:** confirmado por evidencia de `obsidian-workspace/`:
-     `itzamna.md` declara `mode: primary`, no está oculto y el valor de `opencode.json` ya es
-     `"itzamna"`; el nombre de archivo ASCII resuelve el ID.
+  2. **`default_agent` = `kukulkan`:** confirmado por evidencia de `obsidian-workspace/`:
+     `kukulkan.md` declara `mode: primary`, no está oculto y el valor de `opencode.json` ya es
+     `"kukulkan"`; el nombre de archivo ASCII resuelve el ID.
 
 ## References
 

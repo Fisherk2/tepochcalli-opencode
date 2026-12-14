@@ -140,7 +140,7 @@ fichero de contenido del payload (`.opencode/`, `AGENTS.md`, `opencode.json`).
 **Los 63 fallos de esa corrida (receta de la época: `python-test`) son pre-existentes y ajenos a T1** — todos en
 `test_payload_permissions.py` (62) y `test_opencode_payload_registration.py` (1), que leen los
 bloques `permissions` de `obsidian-workspace/.opencode/agents/*.md` y esperan `deny` donde hoy
-hay `ask` (p. ej. `.env` en `itzamna.md`, que no declara reglas `read`). Verificado en un
+hay `ask` (p. ej. `.env` en `kukulkan.md`, que no declara reglas `read`). Verificado en un
 worktree **limpio** en `HEAD` (`c2d19c9`, `/tmp/opencode/t1-pristine`, borrado después):
 **63 failed, 26 passed en 3,51 s** — el mismo rojo, sin una sola línea mía en el árbol. No se
 corrige aquí: el payload está **congelado** (D-P6-1) y el arreglo pertenece a su dueño. Queda

@@ -20,7 +20,7 @@ declara qué tools MCP invoca cada cuerpo.
 ## Contrato de cada comando
 
 Presupuesto por cuerpo: **≤35 líneas** (mismo techo que §Testing Strategy del blueprint).
-`agent:` solo puede ser uno de los cuatro primary con trabajo de pipeline (Itzamná no ejecuta).
+`agent:` solo puede ser uno de los cuatro primary con trabajo de pipeline (Kukulkán no ejecuta).
 
 | Comando | `agent:` | Bandeja (D9.2) | Frontmatter | Cuerpo (líneas) |
 | --- | --- | --- | --- | --- |

@@ -7,8 +7,8 @@
 | Rol | Descripción | Superficies | Inicial |
 | --- | --- | --- | --- |
 | Investigador (humano) | Dueño del vault | Obsidian (notas/PDFs) + terminal OpenCode | abrir vault |
-| Itzamná | Orquestador del workspace | enrutamiento, estado, sugerencias | conversación |
-| Especialistas | Nezahualcóyotl · Pochteca · Chilam · Tlacuilo | comandos `/rubric…/update` | vía Itzamná |
+| Kukulkán | Orquestador del workspace | enrutamiento, estado, sugerencias | conversación |
+| Especialistas | Nezahualcóyotl · Pochteca · Chilam · Tlacuilo | comandos `/rubric…/update` | vía Kukulkán |
 | tepochcalli-rag | MCP tools (7) | `search`, `index_refresh()`, `add_source`, `rag_status`, `convert_document`, `convert_base64`, `list_formats` | tool-call del agente |
 | markitdown | biblioteca en proceso | conversión a Markdown dentro de `tepochcalli-rag` (motor + tools del conversor) | `add_source` / `convert_*` |
 
@@ -19,7 +19,7 @@ Nota: la UI del producto dentro del vault es Obsidian + OpenCode; no hay pantall
 
 ```mermaid
 flowchart TD
-    A["Usuario abre vault y describe tema a Itzamná"] --> B["/rubric (Nezahualcóyotl)<br/>matriz: pregunta, alcance, criterios"]
+    A["Usuario abre vault y describe tema a Kukulkán"] --> B["/rubric (Nezahualcóyotl)<br/>matriz: pregunta, alcance, criterios"]
     B --> C["/research (Pochteca)<br/>index_refresh + search en 00-resources + web<br/>escribe solo 01-tasks/research/ (frontmatter obligatorio)"]
     C --> D["/validate (Chilam)<br/>informe de calidad en 04-review/, contradicciones"]
     D -->|No| C

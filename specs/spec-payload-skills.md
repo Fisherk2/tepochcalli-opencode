@@ -293,16 +293,16 @@ Reparto real de `subagent` en los 5 primarios (bloque `permissions` del frontmat
 
 | Agente | Bloque | `subagent *` | Denies nominales |
 | --- | --- | --- | --- |
-| `itzamna` | `agents/itzamna.md:20-34` | **allow** | `nezahualcoyotl`, `pochteca`, `chilam`, `tlacuilo` |
+| `kukulkan` | `agents/kukulkan.md:20-34` | **allow** | `nezahualcoyotl`, `pochteca`, `chilam`, `tlacuilo` |
 | `nezahualcoyotl` | `agents/nezahualcoyotl.md:38-40` | **deny** | — |
-| `pochteca` | `agents/pochteca.md:26-40` | **allow** | `nezahualcoyotl`, `itzamna`, `chilam`, `tlacuilo` |
-| `chilam` | `agents/chilam.md:20-34` | **allow** | `nezahualcoyotl`, `pochteca`, `itzamna`, `tlacuilo` |
-| `tlacuilo` | `agents/tlacuilo.md:20-34` | **allow** | `nezahualcoyotl`, `pochteca`, `chilam`, `itzamna` |
+| `pochteca` | `agents/pochteca.md:26-40` | **allow** | `nezahualcoyotl`, `kukulkan`, `chilam`, `tlacuilo` |
+| `chilam` | `agents/chilam.md:20-34` | **allow** | `nezahualcoyotl`, `pochteca`, `kukulkan`, `tlacuilo` |
+| `tlacuilo` | `agents/tlacuilo.md:20-34` | **allow** | `nezahualcoyotl`, `pochteca`, `chilam`, `kukulkan` |
 
 **Riesgo declarado: 4 de 5 primarios pueden delegar en cualquier subagente.** Los denies
 nominales solo bloquean a **los otros 4 primarios**: no acotan el catálogo de **165**
 agentes `mode: subagent` (`grep -h '^mode:' agents/*.md | sort | uniq -c` → 5 primary /
-165 subagent; `ls agents | wc -l` = 170). Es decir, `itzamna`,
+165 subagent; `ls agents | wc -l` = 170). Es decir, `kukulkan`,
 `pochteca`, `chilam` y `tlacuilo` pueden invocar cualquiera de los 165 sin restricción de
 nombre, aunque los cuerpos solo nombren 5. `nezahualcoyotl` es el único hermético, y es
 coherente con los cuerpos: `/rubric` y `/synthesize` no delegan y `agents/nezahualcoyotl.md:160`

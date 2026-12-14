@@ -26,7 +26,7 @@ Lo que **sí** está desalineado es la **documentación**, no el payload (§2): 
 | Comandos | `ls obsidian-workspace/.opencode/commands \| wc -l` | **9** |
 | Referencias extraídas | `python3 tests/e2e/verify_payload_refs.py` | **111** (71 skill · 15 subagente · 25 agente) |
 
-Los 5 primarios son `itzamna`, `nezahualcoyotl`, `pochteca`, `chilam` y `tlacuilo` (los únicos con `mode: primary`).
+Los 5 primarios son `kukulkan`, `nezahualcoyotl`, `pochteca`, `chilam` y `tlacuilo` (los únicos con `mode: primary`).
 
 ### Discrepancia de conteo (declarada, no corregida)
 
@@ -62,9 +62,9 @@ En el sentido contrario también falla: los cuerpos cargan skills que la tabla n
 
 | Agente | Bloque real | Efecto |
 | --- | --- | --- |
-| `itzamna` | `agents/itzamna.md:20-22` | `subagent *` **allow** |
+| `kukulkan` | `agents/kukulkan.md:20-22` | `subagent *` **allow** |
 | `nezahualcoyotl` | `agents/nezahualcoyotl.md:38-40` | `subagent *` **deny** |
-| `pochteca` | `agents/pochteca.md:26-40` | allow + 4 denies nominales (`nezahualcoyotl`, `itzamna`, `chilam`, `tlacuilo`) |
+| `pochteca` | `agents/pochteca.md:26-40` | allow + 4 denies nominales (`nezahualcoyotl`, `kukulkan`, `chilam`, `tlacuilo`) |
 | `chilam` | `agents/chilam.md:20-34` | allow + 4 denies nominales |
 | `tlacuilo` | `agents/tlacuilo.md:20-34` | allow + 4 denies nominales |
 
@@ -113,13 +113,13 @@ reparto de permisos de la tabla D2. No se toca ni un byte de `obsidian-workspace
 | `scientific-problem-selection` | rubric.md:14 | 1 | sí |
 | `scientific-writing` | draft.md:19, review.md:36 | 2 | sí |
 | `spreadsheet-analysis` | transform.md:29 | 1 | sí |
-| `tepochcalli-mcp` | cite.md:6, draft.md:9, research.md:38, review.md:9, synthesize.md:18, transform.md:59, update.md:10, update.md:15, validate.md:21, @itzamna.md:147, @itzamna.md:166, @nezahualcoyotl.md:143, @nezahualcoyotl.md:163, @pochteca.md:155, @pochteca.md:175, @chilam.md:147, @chilam.md:166, @tlacuilo.md:115, @tlacuilo.md:136 | 19 | sí |
+| `tepochcalli-mcp` | cite.md:6, draft.md:9, research.md:38, review.md:9, synthesize.md:18, transform.md:59, update.md:10, update.md:15, validate.md:21, @kukulkan.md:147, @kukulkan.md:166, @nezahualcoyotl.md:143, @nezahualcoyotl.md:163, @pochteca.md:155, @pochteca.md:175, @chilam.md:147, @chilam.md:166, @tlacuilo.md:115, @tlacuilo.md:136 | 19 | sí |
 | `websearch-engine` | research.md:50, update.md:27 | 2 | sí |
 | `what-if-oracle` | rubric.md:38 | 1 | sí |
 
 Convenio de la columna: sin prefijo = `obsidian-workspace/.opencode/commands/`; con `@` = `.opencode/agents/`
-(`@itzamna.md:147` es `agents/itzamna.md:147`). `tepochcalli-mcp` es la única skill que los 5 primarios cargan
-(2 citas por agente: `agents/itzamna.md:147` y `:166`, y el equivalente en los otros cuatro).
+(`@kukulkan.md:147` es `agents/kukulkan.md:147`). `tepochcalli-mcp` es la única skill que los 5 primarios cargan
+(2 citas por agente: `agents/kukulkan.md:147` y `:166`, y el equivalente en los otros cuatro).
 
 ### 3.2 Subagentes delegados (5 nombres, 15 citas)
 
@@ -137,11 +137,11 @@ Los 5 resuelven a `mode: subagent` (`grep -m1 '^mode:'` sobre cada uno). Cero de
 
 | Nombre | Fichero:línea | Citas | Presente |
 | --- | --- | --- | --- |
-| `chilam` | cite.md:3, review.md:3, validate.md:3, @itzamna.md:30, @pochteca.md:36, @tlacuilo.md:30 | 6 | sí |
-| `itzamna` | @pochteca.md:33, @chilam.md:30, @tlacuilo.md:33 | 3 | sí |
-| `nezahualcoyotl` | rubric.md:3, synthesize.md:3, @itzamna.md:24, @pochteca.md:30, @chilam.md:24, @tlacuilo.md:24 | 6 | sí |
-| `pochteca` | research.md:3, @itzamna.md:27, @chilam.md:27, @tlacuilo.md:27 | 4 | sí |
-| `tlacuilo` | draft.md:3, transform.md:3, update.md:3, @itzamna.md:33, @pochteca.md:39, @chilam.md:33 | 6 | sí |
+| `chilam` | cite.md:3, review.md:3, validate.md:3, @kukulkan.md:30, @pochteca.md:36, @tlacuilo.md:30 | 6 | sí |
+| `kukulkan` | @pochteca.md:33, @chilam.md:30, @tlacuilo.md:33 | 3 | sí |
+| `nezahualcoyotl` | rubric.md:3, synthesize.md:3, @kukulkan.md:24, @pochteca.md:30, @chilam.md:24, @tlacuilo.md:24 | 6 | sí |
+| `pochteca` | research.md:3, @kukulkan.md:27, @chilam.md:27, @tlacuilo.md:27 | 4 | sí |
+| `tlacuilo` | draft.md:3, transform.md:3, update.md:3, @kukulkan.md:33, @pochteca.md:39, @chilam.md:33 | 6 | sí |
 
 Los 9 `agent:` de comando resuelven a un primario (§4). Las 16 citas con prefijo `@` son `resource:` de bloques
 `action: subagent` en los frontmatter: nombran primarios que el agente **no** puede invocar, y los 5 existen.

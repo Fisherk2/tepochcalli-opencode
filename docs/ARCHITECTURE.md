@@ -26,7 +26,7 @@ graph TB
     end
 
     subgraph AGENTE["Capa de Agente"]
-        OC["OpenCode V2<br/>harness, comandos /rubric../update,<br/>agentes Itzamná..Tlacuilo"]
+        OC["OpenCode V2<br/>harness, comandos /rubric../update,<br/>agentes Kukulkán..Tlacuilo"]
         CFG["opencode.json<br/>mcp.servers"]
     end
 

@@ -10,7 +10,7 @@
 ## Summary
 
 Esta spec es dueña de la **frontera de seguridad** del payload: el frontmatter y el bloque
-`permissions` de los 5 agentes primarios (`.opencode/agents/{itzamna,nezahualcoyotl,pochteca,chilam,tlacuilo}.md`).
+`permissions` de los 5 agentes primarios (`.opencode/agents/{kukulkan,nezahualcoyotl,pochteca,chilam,tlacuilo}.md`).
 Los cuerpos (system prompts) viven en [specs/spec-payload-agents.md](spec-payload-agents.md) (T5); aquí
 solo se fija el header y la superficie de escritura (no se escribe en `obsidian-workspace/` en esta fase).
 
@@ -21,11 +21,11 @@ solo se fija el header y la superficie de escritura (no se escribe en `obsidian-
 Los cinco archivos comparten el mismo contrato de frontmatter: `description` entrecomillado en
 inglés con patrón «Name - Role» (D-P4-8), `mode: primary` explícito y **sin `model`** (vive en
 `opencode.json`, §Nota de fusión). El nombre de archivo es el ID del agente; `default_agent` de
-`opencode.json` debe resolver a `itzamna` (visible, sin `hidden`) — nombres sin acento:
+`opencode.json` debe resolver a `kukulkan` (visible, sin `hidden`) — nombres sin acento:
 
 | Archivo | `description` literal |
 | --- | --- |
-| `itzamna.md` · `nezahualcoyotl.md` · `pochteca.md` · `chilam.md` · `tlacuilo.md` | `"Itzamna - Supreme Orchestrator"` · `"Nezahualcoyotl - The Architect"` · `"Pochteca - The Explorer"` · `"Chilam - The Auditor"` · `"Tlacuilo - The Engineer"` |
+| `kukulkan.md` · `nezahualcoyotl.md` · `pochteca.md` · `chilam.md` · `tlacuilo.md` | `"Kukulkan - Supreme Orchestrator"` · `"Nezahualcoyotl - The Architect"` · `"Pochteca - The Explorer"` · `"Chilam - The Auditor"` · `"Tlacuilo - The Engineer"` |
 
 Cada cuerpo (system prompt, inglés, ≤60 líneas) incluye: persona UH (1-2 líneas); propósito en el
 workflow con su bandeja exacta; MCP-first (`search` de `tepochcalli-rag` antes de lectura cruda de
@@ -288,12 +288,12 @@ lista de deny va ENTERA detrás de `edit * allow`: mover una línea cambia la po
 `tepochcalli.toml`): sin ellos, `edit * allow` dejaría a Tlacuilo reescribir el fichero que dice
 mandar sobre su prompt o la config del harness.
 
-**Itzamná** (default_agent; orquestador — verificar que el nombre coincide con
-`default_agent: "itzamna"` en `opencode.json`, archivo `itzamna.md` sin acento) —
-`"Itzamna - Supreme Orchestrator"`:
+**Kukulkán** (default_agent; orquestador — verificar que el nombre coincide con
+`default_agent: "kukulkan"` en `opencode.json`, archivo `kukulkan.md` sin acento) —
+`"Kukulkan - Supreme Orchestrator"`:
 
 ```yaml
-permissions:                    # literal vigente: obsidian-workspace/.opencode/agents/itzamna.md
+permissions:                    # literal vigente: obsidian-workspace/.opencode/agents/kukulkan.md
   - {action: external_directory, resource: "*", effect: deny}   # frontera del vault
   - {action: edit,      resource: "*", effect: deny}            # su salida es análisis/enrutamiento
   - {action: subagent,  resource: "*", effect: deny}            # ~165 subagents Códice: inertes
@@ -333,7 +333,7 @@ investigación). Edit deny: su salida es análisis/enrutamiento/estado. Sin web:
   arrays de permisos (hoy: `model`, `color`, `request`, `steps`).
 * `model` (y `steps`/`color`) se quedan SOLO en el `agents` de `opencode.json`; no se duplican en
   el frontmatter del `.md`. Un solo lugar por campo.
-* `default_agent` debe resolver a `itzamna`: archivo real `itzamna.md` (sin acento), agente
+* `default_agent` debe resolver a `kukulkan`: archivo real `kukulkan.md` (sin acento), agente
   visible (sin `hidden`) y `mode: primary`.
 * `mcp.servers` para `tepochcalli-rag`: los añade el wizard (fase 8, spec-installer-wizard
   §Merge) — el payload NO los pre-carga.
@@ -355,7 +355,7 @@ Simulación ejecutada el 2026-11-04 con el intérprete del §Semántica de `perm
 agente — Pochteca (9): `edit 01-tasks/research/x.md` allow, `edit 02-drafts/x.md` deny · Nezahualcóyotl
 (6): `edit 01-tasks/research/x.md` deny, `edit 01-tasks/plan.md` allow · Chilam (6): `edit 03-citations/x.md`
 allow, `edit 02-drafts/x.md` deny · Tlacuilo (15): `edit 05-outputs/x.csv` allow; deny en `00-resources/x.md`,
-`AGENTS.md`, `opencode.json`, `.git/config` · Itzamná (6): `edit` cualquiera deny. Lectura de secretos en
+`AGENTS.md`, `opencode.json`, `.git/config` · Kukulkán (6): `edit` cualquiera deny. Lectura de secretos en
 los 5: `.env`, `sub/.env`, `.env.local`, `config/.env`, `secrets.env` → `deny`; sin reglas muertas. (El
 probe `read .tepochcalli/config/tepochcalli.toml` quedó **SUPERSEDED** por §Enmienda 2026-11-12: era `deny`
 en el diseño Phase 4 y `allow` en el payload real.)
@@ -440,7 +440,7 @@ ellas `read`, y **0** reglas en los 5 `.opencode/agents/*.md` que nombren `.tepo
 | Cobertura del backup | el backup de Remove vive dentro del vault como `.tepochcalli-backup-<stamp>/` (`maintenance.rs:61`) y contiene la config con la clave: sin la segunda regla, el `deny` se evade con `read .tepochcalli-backup-*/…` |
 | Espejo `shell` (2026-12-03) | 5 reglas nuevas tras `* ./.env.example allow` y antes de `* .npmrc`: `* .tepochcalli/tepochcalli.toml` deny, `* ./.tepochcalli/tepochcalli.toml` deny, `* .tepochcalli-backup-*/**/tepochcalli.toml` deny, `* .tepochcalli/tepochcalli.toml.example` allow, `* ./.tepochcalli/tepochcalli.toml.example` allow; los allow van detrás de los deny para que last-match-wins deje legible la plantilla trackeada |
 | Recuento | 313 reglas globales (medido `grep -c '"action"' obsidian-workspace/opencode.json` = 313) pasan a **316** con las 3 reglas `read` de S7, a **321** con las 5 reglas `shell` ordenadas el 2026-12-03 y a **323** con las 2 reglas `edit` del runtime (`*.tepochcalli/*` y `*.tepochcalli-backup-*`, 2026-12-03); el freeze del blueprint y el listado de 313 quedan documentados en [spec-payload-vault](spec-payload-vault.md) y §Enmienda 2026-11-12 |
-| Límite del `edit` global (2026-12-03) | V2 añade las reglas del agente **después** de las globales: `itzamna` las deja en `ask` y `chilam`/`tlacuilo` en `allow` con su `edit *` inline, así que el deny global solo protege a `pochteca` y `nezahualcoyotl`. Decisión del dueño 2026-12-03: no tocar agentes; el hueco queda pineado por `test_tepochcalli_runtime_edit_policy_is_pinned` |
+| Límite del `edit` global (2026-12-03) | V2 añade las reglas del agente **después** de las globales: `kukulkan` las deja en `ask` y `chilam`/`tlacuilo` en `allow` con su `edit *` inline, así que el deny global solo protege a `pochteca` y `nezahualcoyotl`. Decisión del dueño 2026-12-03: no tocar agentes; el hueco queda pineado por `test_tepochcalli_runtime_edit_policy_is_pinned` |
 | Test | `tests/unit/test_payload_permissions.py:51,206-208`: `GAP_READ_PATH` cambia a `.tepochcalli/tepochcalli.toml` y `test_tepochcalli_config_is_a_declared_gap` (aserto `allow`) pasa a aserto `deny` + un probe del `.example` que aserte `allow` y otro del backup que aserte `deny` |
 
 ### Criterios de aceptación medibles (S7)
