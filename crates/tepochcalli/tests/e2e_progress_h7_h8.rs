@@ -32,7 +32,7 @@ fn installed_vault() -> tempfile::TempDir {
         "[embedding]\nprovider = \"none\"\n",
     );
     write_rel(vault.path(), ".tepochcalli/uv.lock", "lock v1\n");
-    write_rel(vault.path(), ".opencode/agents/itzamna.md", "# viejo\n");
+    write_rel(vault.path(), ".opencode/agents/kukulkan.md", "# viejo\n");
     write_rel(vault.path(), "opencode.json", "{\"viejo\": true}\n");
     write_rel(vault.path(), "AGENTS.md", "# AGENTS del usuario\n");
     write_rel(vault.path(), "00-resources/nota.md", "# mi nota\n");
@@ -42,7 +42,7 @@ fn installed_vault() -> tempfile::TempDir {
 /// Payload de test con las entradas gestionadas S4.
 fn payload() -> tempfile::TempDir {
     let dir = tmp();
-    write_rel(dir.path(), ".opencode/agents/itzamna.md", "# nuevo\n");
+    write_rel(dir.path(), ".opencode/agents/kukulkan.md", "# nuevo\n");
     write_rel(
         dir.path(),
         ".tepochcalli/pyproject.toml",
@@ -121,7 +121,7 @@ fn update_sin_tty_nombra_sus_sub_hitos_en_texto_plano() {
     );
     // Semántica intacta: lo publicado es el payload y el usuario sobrevive.
     assert_eq!(
-        std::fs::read_to_string(vault.path().join(".opencode/agents/itzamna.md"))
+        std::fs::read_to_string(vault.path().join(".opencode/agents/kukulkan.md"))
             .expect("payload publicado"),
         "# nuevo\n"
     );

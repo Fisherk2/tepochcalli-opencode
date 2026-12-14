@@ -27,7 +27,7 @@ VAULT_ROOT = REPO_ROOT / "obsidian-workspace"
 AGENTS_DIR = VAULT_ROOT / ".opencode" / "agents"
 GLOBAL_JSON = VAULT_ROOT / "opencode.json"
 
-PRIMARY_AGENTS = ("itzamna", "nezahualcoyotl", "pochteca", "chilam", "tlacuilo")
+PRIMARY_AGENTS = ("kukulkan", "nezahualcoyotl", "pochteca", "chilam", "tlacuilo")
 
 # Rutas de secretos que el bloque global SÍ deniega (spec-payload-permissions
 # §Enmienda 2026-11-12). Si mañana desaparece una regla, el test cae.
@@ -95,18 +95,18 @@ PROBES: tuple[tuple[str, str, str, str], ...] = (
     ("tlacuilo", "edit", ".tepochcalli/config/x", "allow"),
     ("tlacuilo", "shell", "*", "ask"),
     ("tlacuilo", "subagent", "nezahualcoyotl", "deny"),
-    # Itzamná (6): enruta, lee y navega; `edit * ask`.
-    ("itzamna", "edit", "02-drafts/x.md", "ask"),
-    ("itzamna", "read", "*", "allow"),
-    ("itzamna", "webfetch", "*", "allow"),
-    ("itzamna", "websearch", "*", "allow"),
-    ("itzamna", "shell", "touch foo", "deny"),
-    ("itzamna", "subagent", "nezahualcoyotl", "deny"),
+    # Kukulkán (6): enruta, lee y navega; `edit * ask`.
+    ("kukulkan", "edit", "02-drafts/x.md", "ask"),
+    ("kukulkan", "read", "*", "allow"),
+    ("kukulkan", "webfetch", "*", "allow"),
+    ("kukulkan", "websearch", "*", "allow"),
+    ("kukulkan", "shell", "touch foo", "deny"),
+    ("kukulkan", "subagent", "nezahualcoyotl", "deny"),
 )
 
 # `subagent *` efectivo: el global pide `ask`; el bloque inline decide después.
 SUBAGENT_BROAD = {
-    "itzamna": "allow",
+    "kukulkan": "allow",
     "nezahualcoyotl": "deny",
     "pochteca": "allow",
     "chilam": "allow",
@@ -188,7 +188,7 @@ def test_probe_table_has_the_42_cases_of_the_spec() -> None:
         "nezahualcoyotl": 6,
         "chilam": 6,
         "tlacuilo": 15,
-        "itzamna": 6,
+        "kukulkan": 6,
     }
 
 
@@ -231,7 +231,7 @@ def test_tepochcalli_config_is_denied_via_shell(agent: str) -> None:
 # (V2: «Agent rules are appended after global rules»). Decisión del dueño
 # 2026-12-03: no tocar agentes; el bloque inline de cada agente gana por orden.
 INLINE_EDIT_OVERRIDES = {
-    "itzamna": "ask",
+    "kukulkan": "ask",
     "chilam": "allow",
     "tlacuilo": "allow",
 }

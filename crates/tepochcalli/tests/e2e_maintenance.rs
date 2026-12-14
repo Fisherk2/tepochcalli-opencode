@@ -69,7 +69,7 @@ fn installed_vault_with(config_model: &str, meta_model: &str) -> tempfile::TempD
             .path()
             .join(".opencode")
             .join("agents")
-            .join("itzamna.md"),
+            .join("kukulkan.md"),
         "# agente\n",
     )
     .expect("agent fixture");

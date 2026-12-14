@@ -23,7 +23,7 @@ fn read(root: &Path, rel: &str) -> String {
 /// never copy, plus runtime artifacts U3 must exclude.
 fn payload_fixture() -> tempfile::TempDir {
     let dir = tmp();
-    write_rel(dir.path(), ".opencode/agents/itzamna.md", "nuevo agente\n");
+    write_rel(dir.path(), ".opencode/agents/kukulkan.md", "nuevo agente\n");
     write_rel(
         dir.path(),
         ".tepochcalli/pyproject.toml",
@@ -61,7 +61,7 @@ fn payload_fixture() -> tempfile::TempDir {
 /// `none` TOML (U5 skips the sync): the binary stays hermetic.
 fn vault_fixture() -> tempfile::TempDir {
     let dir = tmp();
-    write_rel(dir.path(), ".opencode/agents/itzamna.md", "viejo agente\n");
+    write_rel(dir.path(), ".opencode/agents/kukulkan.md", "viejo agente\n");
     write_rel(dir.path(), ".opencode/skills/vieja/SKILL.md", "solo aquí\n");
     write_rel(
         dir.path(),
@@ -129,7 +129,7 @@ fn update_publishes_the_three_managed_paths_and_backs_up_configs() {
 
     // 1. U3 publica las 2 entradas; el `.example` del payload ganó.
     assert_eq!(
-        read(vault.path(), ".opencode/agents/itzamna.md"),
+        read(vault.path(), ".opencode/agents/kukulkan.md"),
         "nuevo agente\n"
     );
     assert_eq!(

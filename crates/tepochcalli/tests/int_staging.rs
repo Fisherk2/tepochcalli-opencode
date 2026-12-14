@@ -94,7 +94,7 @@ fn update_deps_ui<'a>(proc: &'a FakeProc, http: &'a FakeHttp) -> (UpdateDeps<'a>
 fn update_payload() -> tempfile::TempDir {
     let dir = tmp();
     write_rel(dir.path(), "AGENTS.md", "# AGENTS new\n");
-    write_rel(dir.path(), ".opencode/agents/itzamna.md", "new agent\n");
+    write_rel(dir.path(), ".opencode/agents/kukulkan.md", "new agent\n");
     write_rel(dir.path(), ".gitignore", "*.bak\n");
     write_rel(dir.path(), "opencode.json", "{\"payload\": true}\n");
     write_rel(
@@ -128,7 +128,7 @@ fn update_payload() -> tempfile::TempDir {
 fn update_vault() -> tempfile::TempDir {
     let dir = tmp();
     write_rel(dir.path(), "AGENTS.md", "# AGENTS old\n");
-    write_rel(dir.path(), ".opencode/agents/itzamna.md", "old agent\n");
+    write_rel(dir.path(), ".opencode/agents/kukulkan.md", "old agent\n");
     write_rel(dir.path(), ".opencode/skills/vieja/SKILL.md", "mine\n");
     write_rel(dir.path(), ".gitignore", "/venv\n");
     write_rel(
@@ -236,7 +236,7 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
     assert!(report.written > 0);
     // U3 publicó las 2 entradas; el `.example` del payload ganó.
     assert_eq!(
-        read(vault.path(), ".opencode/agents/itzamna.md"),
+        read(vault.path(), ".opencode/agents/kukulkan.md"),
         "new agent\n"
     );
     assert_eq!(
@@ -652,7 +652,10 @@ fn stage_tree_ignores_out_of_scope_and_excluded_entries() {
 
     assert!(!staging.path().join("AGENTS.md").exists());
     assert!(staging.path().join("opencode.json").is_file());
-    assert!(staging.path().join(".opencode/agents/itzamna.md").is_file());
+    assert!(staging
+        .path()
+        .join(".opencode/agents/kukulkan.md")
+        .is_file());
     assert!(staging.path().join(".tepochcalli/pyproject.toml").is_file());
     assert!(!staging.path().join("00-resources/no-viaja.md").exists());
     assert!(!staging.path().join(".tepochcalli/venv").exists());

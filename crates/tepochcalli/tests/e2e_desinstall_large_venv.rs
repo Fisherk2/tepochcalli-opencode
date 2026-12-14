@@ -108,7 +108,7 @@ fn fixture() -> Fixture {
     // .opencode/ con anidamiento.
     let agents = vault.path().join(".opencode/agents");
     std::fs::create_dir_all(&agents).expect("fixture .opencode");
-    for name in ["itzamna.md", "tlacuilo.md"] {
+    for name in ["kukulkan.md", "tlacuilo.md"] {
         std::fs::write(agents.join(name), "# agente\n").expect("agente");
     }
 

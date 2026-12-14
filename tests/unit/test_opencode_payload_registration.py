@@ -27,7 +27,7 @@ SYNTHETIC_JSON = (
     Path(__file__).resolve().parents[1] / "fixtures" / "opencode_payload_synthetic.json"
 )
 
-PRIMARY_AGENTS = ("itzamna", "nezahualcoyotl", "pochteca", "chilam", "tlacuilo")
+PRIMARY_AGENTS = ("kukulkan", "nezahualcoyotl", "pochteca", "chilam", "tlacuilo")
 INSTRUCTIONS = (
     ".opencode/skills/obsidian-markdown/SKILL.md",
     ".opencode/skills/obsidian-cli/SKILL.md",
@@ -111,7 +111,7 @@ def test_payload_is_clean_and_contractual() -> None:
     assert len(doc["permissions"]) == 324, (
         "el bloque global de 324 reglas es la política de secretos y de escritura"
     )
-    assert doc["default_agent"] == "itzamna"
+    assert doc["default_agent"] == "kukulkan"
     assert tuple(doc["instructions"]) == INSTRUCTIONS
     for relative in INSTRUCTIONS:
         assert (VAULT_ROOT / relative).is_file(), f"instrucción irresoluble: {relative}"

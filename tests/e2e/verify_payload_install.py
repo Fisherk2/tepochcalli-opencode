@@ -60,7 +60,7 @@ TAR_EXCLUDES = [
 # The 5 primary workspace agents: name -> (permission rules, mode).
 # Cifras según spec-payload-permissions §Blueprint de permisos por agente.
 EXPECTED_AGENTS = {
-    "itzamna": (16, "primary"),
+    "kukulkan": (16, "primary"),
     "nezahualcoyotl": (18, "primary"),
     "pochteca": (17, "primary"),
     "chilam": (18, "primary"),
@@ -254,8 +254,8 @@ def assert_vault(vault: Path) -> None:
             config = {}
         check("permissions" not in config, "opencode.json has a global `permissions` key")
         check(
-            config.get("default_agent") == "itzamna",
-            f"default_agent={config.get('default_agent')!r} (expected 'itzamna')",
+            config.get("default_agent") == "kukulkan",
+            f"default_agent={config.get('default_agent')!r} (expected 'kukulkan')",
         )
         servers = config.get("mcp", {}).get("servers", {})
         check(

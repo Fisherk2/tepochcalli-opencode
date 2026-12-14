@@ -29,7 +29,7 @@ from pathlib import Path
 
 PAYLOAD = Path(__file__).resolve().parents[2] / "obsidian-workspace"
 
-PRIMARY_AGENTS = ("itzamna", "nezahualcoyotl", "pochteca", "chilam", "tlacuilo")
+PRIMARY_AGENTS = ("kukulkan", "nezahualcoyotl", "pochteca", "chilam", "tlacuilo")
 
 _SPAN = re.compile(r"`([^`\n]+)`")
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]+")
