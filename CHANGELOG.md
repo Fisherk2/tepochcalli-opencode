@@ -31,6 +31,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Embed de lectura serializado en un loop dedicado:** las queries ya no hacen `asyncio.run(op.embed(...))` con loop nuevo por llamada ni inferencias concurrentes sobre la misma op; un único hilo con loop persistente y candado de inferencia serializa el embed de lectura (la primera carga ocurre una vez, bajo candado).
 - **Memo por contenido con re-sellado de ruta:** la parte cara de `index_file` se memoiza por sha256 del contenido + config (no por ruta): renombrar o mover un fichero ya no re-extrae ni re-embede, y la capa fina re-sella la ruta actual al upsertar para que las citas nunca lleven la ruta vieja; cambio de un byte = miss, y la primera pasada tras el cambio de clave reindexa una vez.
 
+## [0.1.0-beta.17] - 2026-12-15
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Hotfix de campo sobre `0.1.0-beta.16`, publicado solo en PyPI** (2026-12-15, por orden del dueño, canal `just pypi-publish-beta` de las betas b11–b15): sin tag, sin GitHub Release y sin push en esta preparación; el bump es el espejo one-version habitual (14 ficheros más esta sección y los locks generados).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- **`api_base`/`api_version` con construcción única y probe manual en V-12:** `[embedding]` gana `api_base` aditivo (excepción Azure acotada a su ruta vía `api_version`); write y read comparten una sola construcción de la op API y los fallos de proveedor se clasifican sin código nuevo con `details.cause`. El wizard pide la base como campo libre opcional (sin presets) y puede probar el modelo con exactamente una llamada real: el éxito no escribe nada por sí solo y el fallo no guarda configuración.
+- **`last_probe` persistido tras probe OK:** el resumen del último probe manual exitoso (dimensiones + latencia) queda en `rag_status.embedder.last_probe`; sin probe con éxito, el campo está ausente.
+- **Reporting aditivo de refresh y estado:** `index_refresh.files` lista solo documentos binarios y ficheros con problema (omitido si no hay detalle, claves congeladas intactas) y `rag_status` gana, omitidos si ausentes, el host de `api_base`, la bandera de conversión en curso y el último probe.
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- **Conversión síncrona cancelable a 1 h en subproceso sin huérfanos:** `convert_document`/`convert_base64`/`add_source` ya no abandonan el parse a los 120 s; el handler espera en subproceso acotado por `timeout.execution` = 3600000 ms en el payload y, al vencer o cancelar, el parse termina antes de responder (solo se escribe `.md` si terminó dentro del bound).
+- **Supervivencia del transporte MCP tras cierre del pipe y log persistente:** `__main__` captura el cierre del pipe stdio del cliente y sale limpio sin traceback, y el server escribe un log persistente rotado 5 MB × 3 bajo `.tepochcalli/logs/` (secretos redactados), con `stdout` exclusivo para JSON-RPC.
+- **Embed de lectura serializado en un loop dedicado:** fuera el `asyncio.run` por llamada en el camino caliente; un único hilo con loop persistente y candado de inferencia serializa el embed de lectura (la primera carga ocurre una vez, bajo candado).
+- **Headings derivados solo donde el extracto trae ATX:** el `heading` se deriva con el scanner real también en documentos extraídos (Office emite `#`); donde no hay ATX —el PDF de markitdown no los trae— sigue `null` honesto, sin heurística inventada.
+- **Memo por contenido con re-sellado de ruta:** la parte cara de `index_file` se memoiza por sha256 del contenido + config (no por ruta): renombrar o mover un fichero ya no re-extrae ni re-embede, y la capa fina re-sella la ruta actual al upsertar para que las citas nunca lleven la ruta vieja.
+
 ## [0.1.0-beta.16] - 2026-12-11
 
 <!-- markdownlint-disable-next-line MD024 -->
