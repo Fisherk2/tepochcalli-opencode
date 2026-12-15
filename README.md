@@ -554,6 +554,23 @@ What it costs to ingest material into the index, by size. **First ingestion** = 
 - **Do not extrapolate per page.** Cost per page falls from 221 ms to 98 ms as the document grows (startup is amortized) and **is not monotonic**: a 444-page PDF with 527 k chars takes longer than a 335-page one with 1 M, because PDF composition rules, not page count. The figure that matters is the measurement, not multiplication.
 - **Large documents:** above ~300 pages the first ingestion exceeds 30 s, and v1 **does not cap pages**. `index_refresh` reports progress per document on `stderr`; refreshing such a book takes minutes, not seconds.
 
+### API providers (field measurements)
+
+Same pipeline, other provider, other time: the wall times below are dominated by the provider round trips, with local extraction included in every row. Raw field data (beta.17, 2026-12-15): [docs/diagnosis/beta17-field-report.md](docs/diagnosis/beta17-field-report.md).
+
+| Provider / model | Work | `elapsed_ms` (wall `index_refresh`) | Requests / tokens reported | Cost reported |
+| --- | --- | --- | --- | --- |
+| OpenCode Go `qwen3-embedding-8b` (4096 dims) | Refresh A: 16 + 335 = 351 pages | 24m32s (1472.24 s) | 97 requests; 31.0k input tokens; 0 output | < $0.01 |
+| OpenCode Go `qwen3-embedding-8b` (4096 dims) | Refresh B: 444 pages alone (527068 chars extracted) | 10m18s (617.66 s) | — | — |
+| OpenRouter `nvidia/nemotron-3.5-embed-8b:free` | 16 + 444 + 335 = 795 pages reindexed after a model change | 3m10s (190.29 s) | — | $0 (free tier) |
+
+- **Manual probe (not a table row):** 1 Go call = 8330 ms (8.33 s), reported as "Embedding OK: dims=4096, latency=8330ms" plus "Download: none (API model)".
+- **Per-request latency:** ≈1.5 s/request observed on the Go provider dashboard during refresh A.
+- **Derived rule of three (derived, not measured):** cost ≤$0.01/351 pages ⇒ ≤$0.028/1000 pages at this density (unrounded bound $0.02849/1000 pages); ≤$0.01 for 31.0k reported input tokens ⇒ ≤$0.32/1M reported tokens (unrounded $0.3226/1M). Time: Go ≈4.2 s/page wall (refresh A) and ≈1.39 s/page (refresh B), local extraction included; OpenRouter ≈239 ms/page wall, and subtracting the local extraction above (≈149 s for the three documents: 3.5 + 50.6 + 95.1 s) leaves ≈41 s of embedding + upsert ⇒ ≈52 ms/page (derived).
+- **Honest flag:** the dashboard's 31.0k reported input tokens do not match chars/4 (≈250k for ~1.05M extracted chars). They are published exactly as the provider reported them: cost is extrapolated over **reported** tokens and time over **measured** pages/chars. No cause for the mismatch is claimed.
+- **Local vs API:** local on this host is ≈9.9 s/16 pages, ≈159 s/335 pages, $0 marginal, and `search` under the <500 ms criterion; Go `search` was observed at 2820 / 6865 / 4715 ms (2.8–6.9 s). Same pipeline with another provider gives another time: latency is tied to the provider, cost was ≈0 in both measured cases, and the variable is time (plus free-tier limits).
+- **Beta.18 latency gate:** on API embedders, `index_refresh` makes 1 probe call first and aborts without indexing if it takes over 10 s ([spec-mcp-server](specs/spec-mcp-server.md) §Enmienda beta.18, D-GATE).
+
 <p align="right">(<a href="#tepochcalli-obsidian-workspace">back to top</a>)</p>
 
 ---
