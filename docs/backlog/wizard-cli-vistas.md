@@ -283,24 +283,20 @@ Ingrese ID del modelo embedder de HuggingFace (e.g. ibm-granite/granite-embeddin
 
 [Listar ficheros/directorios a tocar]
 
-Ingrese ID del modelo embedder de tu OpenAI API (e.g. qwen3-embedding-8b):
+Provider base URL (optional; e.g. https://openrouter.ai/api/v1/ — leave empty for the provider default, without /embeddings) [Input text modificable de una linea: prompt unico de dialoguer con etiqueta+ejemplo+ayuda, sin etiqueta previa ni linea duplicada]
 
-▶️ [Input text modificable de una linea, donde el usuario debera ingresar el ID del modelo]
+Embedding model ID (e.g. nvidia/nemotron-3.5-embed-8b:free) [Input text modificable de una linea: prompt unico de dialoguer con etiqueta+ejemplo+ayuda, sin linea duplicada]
 
-URL base del proveedor (ejemplo OpenCode Go): https://opencode.ai/inference/go/openai/v1 (sin el sufijo /embeddings)
+API Key (not shown on screen) [Secret text modificable de una linea: prompt de input_secret, sin eco]
 
-API Key: 
-
-▶️ [Secret text modificable de una linea, donde el usuario debera ingresar el API_KEY de su proveedor]
-
-⚠️ Solo se acepta modelos dedicados al embedding, si ocurre algún error en el procesado de documentos, cambia de modelo, tu secret estará guardado en [Directorio donde se encuentra el archivo de configuración] en caso de que quieras rotar llaves.
+⚠️ Solo se acepta modelos dedicados al embedding, si ocurre algún error en el procesado de documentos, cambia de modelo, tu secret estará guardado en [Directorio donde se encuentra el archivo de configuración] en caso de que quieras rotar llaves, cada que cambies de modelo, deberar reindexar todos tus materiales.
 
 -> Aceptar
    Cancelar
 
 ```
 
-> Nota: Si el usuario presiona Cancelar, debera regresar a la pantalla del menu principal.
+> Nota: Si el usuario presiona Cancelar, debera regresar a la pantalla del menu principal. Cada campo se pide una sola vez, en orden base→ID→clave, con el prompt unico llevando etiqueta+ejemplo+ayuda (D-UI1: sin etiquetas previas ni lineas «▶️ Type…» duplicadas; ante un valor invalido se repinta con ⚠️ estatica sin eco de lo tecleado —jamas de la clave— y se re-pide el mismo prompt; Esc sale). Al pulsar «Probar modelo», la vista se limpia y muestra progreso estilo V-13 —operacion «Testing embedded model», linea de log solo-host `POST {host}/embeddings — 1 call`— durante la unica llamada; al terminar, el panel de resultado (Embedding OK dims/latency, o ⚠️ por causa retenida) se repinta limpio antes de Aceptar/Cancelar (D-PROBE, spec-installer-wizard §Enmienda beta.18).
 
 ### El usuario debe seleccionar si checar funcionalidad del modelo embebido o no (embed-check) - V-20
 

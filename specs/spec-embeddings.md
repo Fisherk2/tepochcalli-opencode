@@ -262,123 +262,38 @@ Camino recomendado (D8.4/ADR-008): `tepochcalli config embedder` ejecuta el swap
 
 ## Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)
 
-**Status: Accepted 2026-11-19** — aprobada por el FTR del dueño el 2026-11-19 y **gobierna el
-paso embedder de la Phase 6.5** (docs/WORKFLOW.md §Phase 6.5). Describe el destino del paso
-embedder del wizard según docs/BACKLOG.md §"Wizard de instalación: flujo destino (2026-11-18)"
-(H9); las secciones Accepted de arriba siguen describiendo el comportamiento vigente, que la
-fase sustituye. Depende de **ADR-015** (*Accepted* 2026-11-19) y de la enmienda coetánea
-(*Accepted*) en specs/spec-installer-wizard.md.
+**Status: Accepted 2026-11-19** (FTR del dueño; gobernó Phase 6.5, BACKLOG §H9; [ADR-015](../docs/adr/adr-015-dispositivo-inferencia-wizard.md)). *Contraída en beta.18: el cuerpo incorpora el resultado; se conserva el invariante.* `device` es clave **electiva** (`cpu`|`cuda`|`cuda:N`; sin autoselección por hardware), preservada en re-entrada y compartida por indexación y búsqueda. La variante de torch por CC/`device` y el gate con `--device`/`E_DEVICE_UNSUPPORTED` son de ADR-026/027/028 (§Ficha del modelo, §Gate test-embed).
 
-### `device` en el contrato del wizard (ref ADR-015)
-
-El wizard escribe la elección explícita del usuario en `[embedding].device` — clave **electiva** (`cpu` | `cuda` | `cuda:N`; sin autoselección por hardware) — y la re-entrada la preserva como preselección. La elección aplica por igual a indexación y búsquedas: comparten el mismo embedder.
-
-* **Enmiendas 2026-12-10/11 ([ADR-026](../docs/adr/deprecated/adr-026-torch-por-device.md), [ADR-027](../docs/adr/adr-027-torch-por-compute-capability.md), [ADR-028](../docs/adr/adr-028-rocm-amd.md), Accepted):** el `device` también selecciona la variante de torch — regla vigente de compute capability (`cu126` bajo CC 7.5, `cu130` en el resto, `rocm714` solo en Linux con `device = "cuda"` vía HIP) — y el gate `embed-check` recibe `--device <persistido>` hasta `SentenceTransformer(device=...)`, con precheck `E_DEVICE_UNSUPPORTED` y reintento CPU solo en Install. Contrato detallado: §Ficha del modelo elegido, §Gate test-embed, ADR-027/028 y `specs/spec-installer-wizard.md` (I5/V-08/V-10).
-* Drift conocido (a corregir en la implementación FUTURA, no en esta enmienda):
-  `local_config()` hardcodea `device = "cpu"` (`application/embedder_config.rs:42`) y
-  `picked_config_body()` del swap (`application/swap.rs:422`) la reutiliza — hoy la re-entrada
-  pisa el valor del usuario con `cpu`.
-* **Reafirma el rechazo a la autoselección en runtime** (§Alternatives Considered,
-  "Detección automática de GPU y selección de modelo en runtime" — no-determinismo del índice):
-  NO se reabre y sigue **RECHAZADA** también con esta enmienda Accepted. La opción GPU se
-  presenta como **botón deshabilitado con la razón "GPU no detectada"** cuando la sonda no la
-  encuentra; si el usuario la fuerza sobre un dispositivo no
-  disponible, se advierte con la cifra de procedencia `medido` y **nunca se bloquea** — el fallo
-  efectivo ocurriría al cargar el modelo, no al configurar (UH §H9).
+* Drift entonces documentado: `local_config()`/`picked_config_body()` hardcodeaban `device = "cpu"` (a corregir en implementación futura). Autoselección en runtime **RECHAZADA** (no-determinismo del índice): sin GPU detectada, botón deshabilitado con la razón; si se fuerza, aviso con la cifra `medido`, nunca bloqueo —el fallo ocurriría al cargar, no al configurar—.
 
 ### Catálogo local ACTIVO (aclaración de `all-MiniLM-L6-v2`)
 
-* Contradicción documentada y resuelta (corrección 2026-12-02, ADR-020; el texto anterior queda
-  como histórico): el **catálogo ACTIVO es `presets.toml`**, con filas **sin preselección ni marca de
-  recomendación** — IDs de ejemplo como `paraphrase-multilingual-MiniLM-L12-v2` (~470MB) y
-  `BAAI/bge-m3` (GPU recomendada, ~2300MB), reflejados en
-  `crates/tepochcalli/src/config/presets.toml`. El usuario teclea un ID de HF o elige API;
-  `all-MiniLM-L6-v2` queda **solo como ejemplo de la guarda `test-embed`**, no como preset
-  instalado.
-* La opción de **ID libre de HuggingFace** sigue vigente como salida del menú: descarga a
-  `.tepochcalli/models/`, portero **test-embed** (§Gate test-embed: frase de prueba, dims,
-  nombre real, rechazo de no-embeddings) y campo opcional `HF_TOKEN` para modelos gated.
-* Procedencia de las cifras (`declarado` catálogo / `estimado` fórmula `params × 4 bytes × 1.3`
-  / `medido` RSS del gate) y badges del host: véase §Tres fuentes de verdad y
-  spec-installer-wizard.md §D8.2 — no se duplican aquí.
+* **Catálogo ACTIVO = `presets.toml`** (`crates/tepochcalli/src/config/presets.toml`), **sin preselección ni marca de recomendación** (corrección 2026-12-02, ADR-020); ejemplos `paraphrase-multilingual-MiniLM-L12-v2` (~470MB) y `BAAI/bge-m3` (~2300MB); `all-MiniLM-L6-v2` es solo ejemplo de la guarda `test-embed`. ID libre de HF vigente: descarga a `.tepochcalli/models/`, portero **test-embed**, `HF_TOKEN` opcional. Procedencia/badges: §Tres fuentes de verdad y spec-installer-wizard §D8.2.
 
 ### Sin campo `endpoint` + guarda anti-exfiltración (LAG de documentación, comportamiento YA implementado)
 
-* `[embedding]` **NO tiene campo `endpoint`**: LiteLLM deriva proveedor y endpoint por defecto
-  del prefijo de `model` (p. ej. `openai/` → `https://api.openai.com/v1`). La API key de la
-  salida externa corresponde al endpoint **preestablecido** del proveedor; ni el wizard lo pide
-  ni el TOML lo escribe.
-* `api_key_env` es el **NOMBRE** de la variable de entorno y gana sobre `api_key` literal
-  (§Upgrade path: precedencia env-var > fichero, ya documentada).
-* El loader del flow **rechaza `://`, `http` o `@` dentro de `model`** con `provider =
-  "litellm"` (avisa y cae al default): un `model` con componente de endpoint haría que LiteLLM
-  enviara el texto del usuario a ESA URL — exfiltración por config. Está **ya implementado** en
-  `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:357-369`; esta enmienda lo
-  eleva a contrato documentado, sin cambiar el código.
-* Endpoint custom (Ollama/vLLM/proxy): se declara como **variable de entorno de LiteLLM**
-  (`OPENAI_BASE_URL`, `OLLAMA_API_BASE`) en `opencode.json` — fuera del TOML y del wizard, y no
-  es contrato de Tepochcalli sino de LiteLLM.
+* `[embedding]` **NO tiene campo `endpoint`**: LiteLLM deriva proveedor/endpoint del prefijo de `model` (`openai/` → `https://api.openai.com/v1`); la clave externa usa el endpoint preestablecido del proveedor (ni wizard ni TOML lo escriben); `api_key_env` gana sobre la literal (§Upgrade path).
+* Guarda anti-exfiltración (comportamiento ya implementado, aquí contrato): el loader **rechaza `://`, `http` o `@` dentro de `model`** con `provider = "litellm"` —sin ella, LiteLLM enviaría el texto del usuario a ESA URL por config—. Endpoint custom (Ollama/vLLM/proxy): variable de entorno de LiteLLM en `opencode.json`, contrato de LiteLLM. (Beta.17 precisa la construcción con `api_base`; §Enmienda beta.17.)
 
 ## Enmienda 2026-11-20 — descarga de embedder cancelable y sin red (ADR-016, H9)
 
-**Status: Accepted 2026-11-20** — orden directa de Fisherk2 («orden de Fisherk2, 2026-11-20»),
-registrada en docs/BACKLOG.md §2 / US-H9 y §4 / D-009. Decisión de fondo:
-[ADR-016](../docs/adr/adr-016-resiliencia-offline-y-rollback.md). **Refina** ADR-007/008/015 y la
-§Enmienda 2026-11-18 sin re-escribirlas. Alcance: **solo el flujo de descarga del modelo local**
-en H6/H9 (y H7 si descarga algo); la rama de API externa no descarga y el modo degradado de
-runtime **no cambia**.
+**Status: Accepted 2026-11-20** (orden de Fisherk2; BACKLOG §2/US-H9, §4/D-009; [ADR-016](../docs/adr/adr-016-resiliencia-offline-y-rollback.md)). Refina ADR-007/008/015 y §Enmienda 2026-11-18; alcance: solo la descarga del modelo local (H6/H9, H7 si descarga); la rama API no descarga y el degradado de runtime **no cambia**. *Contraída en beta.18.*
 
-### Preflight antes de tocar `.tepochcalli/models/`
-
-* Antes de crear el directorio estable `<models>/<slug>@<revision>/` o escribir en la caché
-  temporal de descarga, el wizard comprueba la conectividad mínima que la operación necesita
-  (API/host de HuggingFace para el snapshot; proveedor LiteLLM si la salida es API externa).
-* Sin red ⇒ **cancelar la operación con rollback** antes de escribir `[embedding]` en
-  `.tepochcalli/tepochcalli.toml`: error tipado con razón y acción correctiva (reconectar o usar
-  `--offline` con snapshot ya cacheado). No se crea ni se modifica `.tepochcalli/models/`, no se
-  toca `.tepochcalli/db/` y cualquier índice previo sigue servible. No hay instalación degradada
-  ni parcial por falta de red.
-* `--offline` (D7.3) conserva su regla: con snapshot válido no hay preflight; sin caché,
-  `E_OFFLINE_NO_CACHE` como en la matriz de edge cases.
+* **Preflight antes del primer escrito:** conectividad mínima según la operación (HF para snapshot; LiteLLM si API) antes de crear `<models>/<slug>@<revision>/` o la caché temporal. Sin red ⇒ cancelar con rollback antes de escribir `[embedding]`: error tipado con acción correctiva; `models/`/`db/` intactos e índice previo servible; ninguna instalación degradada ni parcial por falta de red.
+* `--offline` (D7.3) conserva su regla: snapshot válido ⇒ sin preflight; sin caché, `E_OFFLINE_NO_CACHE`.
 
 ### Cancelación en progreso y limpieza de parciales
 
-* El botón **Cancel** del TUI y `Ctrl+C` comparten el manejador de cancelación cooperativa de
-  `specs/spec-installer-wizard.md` §Enmienda 2026-11-20: detienen el stream, descartan el fichero
-  en escritura y descartan el **staging atómico** de la operación
-  ([ADR-022](../docs/adr/adr-022-instalacion-staging-atomico.md), Accepted 2026-12-04), cancelando la
-  instalación completa — no solo el paso embedder.
-* El directorio estable `<slug>@<revision>/` sigue publicándose por **rename atómico** solo tras
-  pasar el gate `test-embed` (§Gate test-embed, T6/D59). Un snapshot cancelado no se publica: se
-  borra el parcial y no queda `<slug>@*` a medias en `.tepochcalli/models/`.
-* Tras la compensación se verifica «sin restos»: ni parcial, ni marker de instalación, ni
-  `[embedding]` recién escrito. Los modelos locales (p. ej. `paraphrase-multilingual-MiniLM-L12-v2`) y el preset
-  `BAAI/bge-m3` quedan sujetos a la misma regla que un ID libre de HuggingFace.
+* **Cancel** y `Ctrl+C` comparten cancelación cooperativa (spec-installer-wizard §Enmienda 2026-11-20, hoy staging atómico ADR-022): detienen el stream, descartan el fichero y el staging, cancelan la instalación completa. El snapshot solo se publica por **rename atómico** tras el gate `test-embed` (T6/D59); cancelado ⇒ parcial borrado, nada a medias en `models/`. Verificación «sin restos» (ni parcial, ni marker, ni `[embedding]` nuevo) para presets e IDs libres por igual.
 
 ### Frontera con el modo degradado y con `sin dato` (R-offline-4)
 
-* El estado `degraded` de `rag_status()` (salida 5, `--skip-model`, `provider = "none"` →
-  `E_NO_EMBEDDER`) es un estado de **runtime** y **sigue vigente sin cambios**: responde honestamente
-  cuando el vault no tiene embedder, también tras una elección explícita del usuario. No es la
-  salida de una instalación cancelada por red.
-* La frase de US-H9 «si la API no responde, se muestra `sin dato` sin fallar la instalación»
-  (§Extracción de requisitos vía API pública de HuggingFace; ADR-015 §4.2) regula **únicamente la
-  estimación previa** de disco/RAM/GPU del menú. Si falla la API de estimación: `sin dato` y el
-  flujo continúa. Si falla la red en la **descarga real** del snapshot: cancelación con rollback
-  (R-offline-1/R-offline-2). Un `sin dato` no autoriza instalar parcialmente ni degrada el RAG.
-* El swap atómico D8.4 mantiene su invariante: el índice viejo permanece servable y el modelo
-  viejo solo se borra tras el éxito; ante cancelación, config, índice y modelo viejos quedan
-  intactos.
+* `degraded` (`rag_status`, salida 5/`--skip-model`/`provider = "none"` → `E_NO_EMBEDDER`) es estado de **runtime** vigente sin cambios; no es la salida de una instalación cancelada por red. «`sin dato`» (US-H9/ADR-015 §4.2) regula solo la **estimación previa** (§Extracción de requisitos): si falla la API de estimación ⇒ `sin dato` y el flujo continúa; si falla la red en la **descarga real** ⇒ cancelación con rollback. `sin dato` nunca autoriza instalar parcialmente ni degrada el RAG.
+* Swap D8.4: índice viejo servable durante el proceso y modelo viejo solo borrado tras el éxito; ante cancelación, config/índice/modelo viejos intactos.
 
 ### Verificación exigida a la implementación
 
-* Sin red antes del primer escrito → cancelación tipada, `.tepochcalli/models/` sin cambios y
-  `.tepochcalli/tepochcalli.toml` sin `[embedding]` nuevo.
-* Cancelación vía botón y vía `Ctrl+C` a mitad de descarga → cero parcial en `models/`, rollback
-  aplicado y verificación «sin restos».
-* No regresión: `rag_status()` con `provider = "none"` → `degraded` + `fix_hint`, `search` del MCP
-  `tepochcalli-rag` → `E_NO_EMBEDDER`, y `sin dato` solo en la estimación de requisitos.
-* Evidencia `declarado` hasta la implementación (ADR-016 §6).
+* Verificación: sin red ⇒ cancelación tipada sin tocar `models/` ni escribir `[embedding]`; cancelación (botón/Ctrl+C) a mitad ⇒ cero parcial + «sin restos»; no regresión en `degraded`/`E_NO_EMBEDDER` y `sin dato` solo en estimación. Evidencia `declarado` hasta implementación (ADR-016 §6).
 
 ## References
 
@@ -557,6 +472,7 @@ construcción única y el probe manual. El wizard se detalla en
   [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.17) y **no se escribe configuración**. Si
   el usuario **lo salta** ⇒ se permite guardar con aviso visible «sin probar».
 * La clave llega al probe por env o por fichero `600`, **nunca por argv**.
+* **beta.18:** el texto canónico del probe manual y del gate es `test` (1 llamada) — [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.18 (D-GATE).
 
 ### Excepción Azure (confirmada 2026-12-14)
 

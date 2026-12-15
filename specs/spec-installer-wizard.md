@@ -1,6 +1,6 @@
 # Spec: Wizard de instalación (TUI Rust atomico y versionado)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04) · **Enmienda 2026-12-04 — b10: F7 sin indexación y F8 estructural** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas por operación, V-19, MODEL_DIR y log por niveles** (FTR del dueño concedido el 2026-12-07; ADR-023/ADR-024) · **Split 2026-12-08 (S3)** — histórico 2026-11-13…2026-12-04 (b10) movido intacto a [spec-installer-historial.md](spec-installer-historial.md) (TD-82/TD-83) · **Enmienda 2026-12-08 (S3)** — Install I1–I5 (§Enmienda 2026-12-08) · **Enmienda 2026-12-11 (Accepted) — gate tipado y reintento CPU en Install** (ADR-027 §6; fila I5) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato)
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04) · **Enmienda 2026-12-04 — b10: F7 sin indexación y F8 estructural** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas por operación, V-19, MODEL_DIR y log por niveles** (FTR del dueño concedido el 2026-12-07; ADR-023/ADR-024) · **Split 2026-12-08 (S3)** — histórico 2026-11-13…2026-12-04 (b10) movido intacto a [spec-installer-historial.md](spec-installer-historial.md) (TD-82/TD-83) · **Enmienda 2026-12-08 (S3)** — Install I1–I5 (§Enmienda 2026-12-08) · **Enmienda 2026-12-11 (Accepted) — gate tipado y reintento CPU en Install** (ADR-027 §6; fila I5) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato) · **Enmienda beta.18 — V-12 sin prompt duplicado y probe con progreso 2026-12-15** (§Enmienda beta.18)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -49,26 +49,7 @@ Crate Rust `tepochcalli` (workspace con el payload `obsidian-workspace/` embebid
 
 ### Fases (atómicas, con compensación)
 
-```mermaid
-flowchart TD
-    S(["tepochcalli install --vault &lt;ruta&gt;"]) --> F1["1 Detección de prerrequisitos: Obsidian, OpenCode V2, SO/arch, RAM"]
-    F1 --> F2["2 Elegir/crear directorio del vault"]
-    F2 --> F3["3 Extraer payload template a &lt;vault&gt; (merge sin sobreescribir)"]
-    F3 --> F4["4 uv verificado y ejecutado en el state dir del SO; el vault recibe un symlink en .tepochcalli/bin/ (uv instala CPython gestionado)"]
-    F4 --> F5["5 uv venv + uv sync en .tepochcalli/venv/ (deps pineadas)"]
-    F5 --> F6["6 Paso Embedding provider — menú D7.1 (preselección, presets, test-embed, API LiteLLM, Configurar después)"]
-    F6 -->|"salidas 1-4"| F7["7 index-meta.json del embedder (sin indexar; index_refresh lo construye)"]
-    F6 -.->|"salida 5 o fallback por fallo de descarga/validación"| F8
-    F7 --> F8["8 Merge mcp.servers + verificación estructural (sin Python)"]
-    F8 --> OK["Listo: abrir el vault y usar OpenCode"]
-    F8 -.->|"estado degraded"| CHK["Checklist final de re-entrada: tepochcalli config embedder + index_refresh"]
-    F1 -. fallo .-> X["Rollback compensado + log + exit code"]
-    F4 -. fallo .-> X
-    F5 -. fallo .-> X
-    F7 -. fallo .-> X
-    F8 -. fallo .-> X
-    F2 -. usuario cancela .-> X
-```
+> *Diagrama F1–F8 retirado en beta.18 por redundante con la tabla siguiente y con §Enmienda 2026-12-07; el histórico completo vive en [spec-installer-historial.md](spec-installer-historial.md).*
 
 Nota D7: el paso "Embedding provider" (fase 6) va **entre** el venv sync (fase 5) y F7 para las
 salidas 1-4 del menú; F7 solo escribe `index-meta.json` (el índice lo construye el harness) y la
@@ -191,16 +172,9 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
 * Panel final rojo con: fase fallida, `status:` (exit code o «killed by a signal»), `detail:` (cola del stderr, 20 líneas/4 KB), comando de reintento (`tepochcalli install --resume`) y ruta del log abierto al arrancar (`$XDG_STATE_HOME/tepochcalli/install-<pid>.log` o el equivalente de `%LOCALAPPDATA%`; el log NO vive en el vault).
 * Códigos de salida: 0 ok; 10-19 prereqs; 20-29 red; 30-39 disco/permisos; 40+ fallo interno del motor.
 
-## Alternatives Considered
+## Alternatives Considered / Trade-offs
 
-* **bunx/npm (modelo de codice-opencode):** rechazado en D5 — añade Node/bun al host; **crates.io + cargo install:** exige toolchain Rust (ADR-003).
-* **Script bash + pip al host:** sin aislamiento ni rollback, contamina site-packages; **instalador gráfico/app store:** coste de mantenimiento sin beneficio para el perfil CLI/TUI.
-
-## Trade-offs
-
-* ✅ **Pros:** un comando; cero prereqs Python; atómico/resumible; el vault resultante es portable y auditable.
-* ⚠️ **Cons / Risks:** primer arranque requiere internet (wheels + modelo — límite declarado); binario multi-plataforma implica CI que mantener; un payload grande sube el tamaño de la rueda.
-* ⚖️ **Neutral:** aparece un sub-proyecto Rust en el repo (crates + dist) con su propio CI.
+**bunx/npm** (añade Node/bun al host, D5), **crates.io/cargo install** (toolchain Rust, ADR-003), **script bash + pip al host** (sin aislamiento ni rollback) e **instalador gráfico** (coste sin beneficio CLI) rechazados. Pros: un comando, cero prereqs Python, atómico/resumible, vault portable. Cons: primer arranque con internet, CI multi-plataforma y payload grande en la rueda.
 
 ## Testing Strategy
 
@@ -229,11 +203,7 @@ Ninguna pendiente. Resuelta (D21): `--resume` **deduce por artefactos presentes 
 
 ## Historial de enmiendas (movido 2026-12-08)
 
-Las enmiendas Accepted 2026-11-13…2026-12-04 (b10) —canal `cargo binstall`, flujo destino,
-resiliencia offline, filesystem-agnóstico, TUI responsive, F6/cancelación, QA beta.6, payload
-embebido, wizard CLI, V-18/V-05, V-10, staging atómico y b10— viven intactas en
-[spec-installer-historial.md](spec-installer-historial.md) (split TD-82/TD-83, S3). El contrato
-vigente empieza en la Enmienda 2026-12-07.
+Las enmiendas Accepted 2026-11-13…2026-12-04 (b10) viven intactas en [spec-installer-historial.md](spec-installer-historial.md) (split TD-82/TD-83, S3); el contrato vigente empieza en la Enmienda 2026-12-07.
 
 ## Enmienda 2026-12-07 — Etapas por operación (ADR-023/ADR-024, Accepted 2026-12-07)
 
@@ -354,42 +324,18 @@ la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
 
 ## Enmienda 2026-12-08 — S3 Install I1–I5 (Phase 6.13)
 
-**Status:** Documental S3 — implementa el contrato de la Enmienda 2026-12-07 en Install; S5
-(swap/GC), Update/Remove/CUDA/log intactos. Sin tag, Release, PyPI ni push.
+**Status:** Documental S3 — implementa §Enmienda 2026-12-07 en Install (contrato allí fijado; aquí solo el parte S3). Sin tag, Release, PyPI ni push.
 
-* **Enum `Stage` + runner:** `domain/phase.rs` pasa de F1–F8 a etapas por operación I/U/C/D/R con
-  los literales UI en inglés de ADR-023; el runner recorre I1→I5 en Install.
-* **I1** `install-copy-payload` («Copying workspace files…»): unión de árboles con el payload
-  ganando en conflicto en `.tepochcalli/`/`.opencode/`, merge por clave de
-  `mcp.servers.tepochcalli-rag` en `opencode.json` — **así `MODEL_DIR` queda vivo antes de I2**;
-  markers `.install-intent`/`.install-state` con los ids de etapa.
-* **I2** `install-download-model` («Downloading embedding model…»): hijo
-  `uvx --from "huggingface_hub==1.33.0" hf download` (S2) con tqdm del stderr a la barra; omitida
-  con «Set up later» (V-14) o API (V-12). *shortcut:* probe de exclusiones grueso en I2 — un
-  `find *.onnx` con red real lo verificaría (riesgo declarado en S2, no migrado aquí).
-* **I3** `install-write-config` («Writing configuration…»): escribe **solo**
-  `.tepochcalli/tepochcalli.toml` (`600`, ADR-021). *shortcut:* el token de una concesión
-  `trust_remote_code` previa no se migra solo — requiere `--trust-remote-code` explícito.
-* **V-19 + I4:** puerta «Dependencies» (scan de `uv.lock` sin parser TOML nuevo); «No»/Esc ⇒ V-18;
-  `--non-interactive` ⇒ YES implícito con WARN (P3); `--skip-model` **no** la salta. I4
-  `install-create-venv` («Creating virtual environment…») = bootstrap del `uv` pineado + `uv venv`.
-* **I5** `install-dependencies` («Installing dependencies…»): `uv sync --frozen` + import check +
-  gate `test-embed` (corre aquí porque exige `sentence-transformers` del venv; fallo ⇒
-  `provider = none`, RAG `degraded`, snapshot de I2 acumulado); cierra con `index-meta.json`
-  `{model, dims, revision}` y la verificación estructural ex-F8 (Rust, sin Python).
-* **Flags/compat:** `--skip-model` omite I2 + rama embedder; `--resume` evalúa por etapa (I2 hecho
-  ⇔ snapshot materializado); `.install-state` legacy b10 mapeado a `Stage` sin abortar re-entrada;
-  V-18 de Install conserva el snapshot completo (excepción P2 a R-offline-3, publicada como
-  `Kept: <id>@<sha>`).
-* **Evidencia:** 323 tests reescritos a `Stage`; `just rust-ci` 64 targets y `just quality`
-  (771 passed) verdes sobre `f279382`; split a 14 módulos <500. S5 (swap/GC), Update/Remove/CUDA
-  y log por niveles intactos.
+* **Enum/runner:** `domain/phase.rs` pasa de F1–F8 a `Stage` I/U/C/D/R (literales UI EN de ADR-023); Install recorre I1→I5.
+* **I1/I2:** unión de árboles con payload ganando + merge por clave (`MODEL_DIR` vivo antes de I2; markers de etapa); `hf download` (S2) con tqdm a la barra, omitida con «Set up later»/API. *shortcut:* probe de exclusiones grueso en I2.
+* **I3/V-19/I4:** escribe solo `tepochcalli.toml` (`600`); *shortcut:* concesión `trust_remote_code` previa no se migra sin `--trust-remote-code`. Puerta Dependencies (scan sin parser nuevo; No/Esc⇒V-18; `--non-interactive`⇒YES+WARN; `--skip-model` no la salta) + bootstrap `uv`/`venv`.
+* **I5:** `uv sync --frozen` + import check + gate `test-embed` (fallo ⇒ `provider = none`/`degraded`, snapshot conservado); cierra con `index-meta.json` y verificación estructural ex-F8.
+* **Flags:** `--skip-model` omite I2+embedder; `--resume` por etapa; `.install-state` legacy mapeado a `Stage`; V-18 conserva el snapshot (`Kept: <id>@<sha>`).
+* **Evidencia S3:** 323 tests a `Stage`; `rust-ci`/`quality` verdes sobre `f279382`. Update/Remove/CUDA/log intactos.
 
 ## Excepciones a la guía visual (2026-12-10)
 
-La guía visual vigente es `docs/backlog/wizard-cli-vistas.md` (V-01…V-20). El
-corrector de 2026-12-10 la implementa literalmente **con estas excepciones
-declaradas** (textos nuevos siempre en inglés, equivalente EN de la guía):
+La guía visual vigente es `docs/backlog/wizard-cli-vistas.md` (V-01…V-20); el corrector de 2026-12-10 la implementa **con estas excepciones declaradas** (textos nuevos en inglés, equivalente EN de la guía):
 
 * **UI en inglés (contrato):** todas las cadenas visibles van en inglés
   (`KEYS_MENU`/`KEYS_OPERATION`, estados del menú, prompts, etapas, resumen).
@@ -487,6 +433,58 @@ hasta que aquella la recoja.
 * ID con `://`, base `http` no-loopback, con userinfo/query/fragment o terminada en
   `/embeddings` ⇒ rechazados en pantalla antes de escribir nada.
 * Probe: contador de llamadas = 0 al saltar, = 1 al pedirlo; fallo ⇒ config intacta.
+
+## Enmienda beta.18 — V-12 sin prompt duplicado y probe con progreso
+
+**Status: congelamiento documental 2026-12-15** — informe de campo beta.17 del dueño
+([../docs/diagnosis/beta17-field-report.md](../docs/diagnosis/beta17-field-report.md)).
+Refina §Enmienda beta.17 (V-12 y su probe) sin tocar etapas I/U/C/D/R ni el gate local.
+
+### D-UI1 — V-12: un prompt por campo, sin duplicar
+
+* La pantalla ya **NO** pinta etiquetas de campo ni líneas falsas «▶️ Type…». Cuerpo =
+  ficheros a tocar + aviso de clave (mode `600`/gitignored) únicamente.
+* Cada campo se pide **UNA vez**, en orden base→ID→clave, con el prompt único de
+  `dialoguer` llevando etiqueta+ejemplo+ayuda:
+  1. `Provider base URL (optional; e.g. https://openrouter.ai/api/v1/ — leave empty for the provider default, without /embeddings)`
+  2. `Embedding model ID (e.g. nvidia/nemotron-3.5-embed-8b:free)`
+  3. secreto `API Key (not shown on screen)` (prompt de `input_secret`, sin eco).
+* Reintentos ante inválido: repintar la pantalla con línea ⚠️ estática (sin eco de lo
+  tecleado, jamás de la clave) y re-pedir el **MISMO** prompt; Esc cancela vía puerto como hoy.
+
+### D-UI2 — Sanitización V-12 (captura)
+
+* **Base:** reglas vigentes de `validated_api_base` (https salvo loopback http, sin
+  userinfo/query/fragment/`/embeddings`, sin whitespace/control, puerto 1..65535,
+  trim + sin `/` final al guardar) — sin cambio de contrato, solo se declaran vigentes.
+* **ID de modelo:** trim; no vacío; sin whitespace ni control en interior; sin `://`;
+  sin comillas, backslash ni backtick; no empieza por `-`; longitud ≤512. (Denylist
+  deliberada: IDs libres exactos de cada proveedor, ADR-020.)
+* **Clave:** trim; no vacía; sin control ni whitespace interior tras el trim; se registra
+  con `note_secrets` ANTES del probe (vigente); ningún mensaje de error la contiene.
+* **Cambio de comportamiento declarado:** vacío en ID/clave deja de abortar en silencio:
+  bucle de re-pedido con ⚠️ (Esc sigue saliendo). El loader Python de TOML editado a mano
+  NO se endurece más en beta.18 salvo paridad evidenciada.
+
+### D-PROBE — Probe manual con progreso estilo V-13
+
+* El probe manual se ejecuta dentro de una pantalla de operación estilo V-13 vía
+  `ui.run_stages` (limpia la vista, spinner+barra, banner/stage «Testing embedded model»,
+  1 hito): línea de log inicial solo-host `POST {host}/embeddings — 1 call` (host pelado
+  de la base validada; sin clave, sin userinfo, sin cuerpo).
+* Al salir de `run_stages`, el panel de resultado (Embedding OK dims/latency, o línea ⚠️
+  por causa retenida A11y-I1/I2) se repinta limpio antes del Accept/Cancel. `Skip`/
+  no-disponible quedan como hoy. En no-TTY, `run_stages` corre en línea sin ANSI
+  (contrato vigente, no se toca).
+
+### Criterios de aceptación de esta enmienda
+
+* El render de V-12 no contiene etiquetas duplicadas ni «▶️ Type…»; los tres prompts de
+  D-UI1 aparecen una vez cada uno, en orden base→ID→clave.
+* ID/clave vacío o inválido ⇒ ⚠️ sin eco y re-pedido del mismo prompt; Esc sale por el
+  puerto vigente. Ningún error contiene la clave.
+* Probe: durante la única llamada hay progreso visible en TTY y la línea de log es
+  solo-host; al terminar, panel limpio antes de Accept/Cancel; fallo ⇒ config intacta.
 
 ## References
 

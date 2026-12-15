@@ -1,6 +1,6 @@
 # Spec: Motor RAG — flujo CocoIndex multi-raíz sobre el vault
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas I4/I5 del wizard y `MODEL_DIR`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14 (nota bench-first de headings)** (§Enmienda beta.17 — congelamiento de contrato)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas I4/I5 del wizard y `MODEL_DIR`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14 (nota bench-first de headings)** (§Enmienda beta.17 — congelamiento de contrato) · **Nota beta.18 — gate de latencia tras el lock** (§Semántica incremental Δ)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -323,6 +323,7 @@ flowchart LR
   `last_refresh_roots`/`available_roots` para que vea qué está indexado en vez de adivinarlo
   (ADR-010 §4.1).
 * Concurrencia: un lockfile de un solo proceso en `.tepochcalli/flow/`; una segunda invocación devuelve `{scanned:0, indexed:0, skipped:0}` con nota `locked` en vez de correr dos escrituras (riesgo asumido en ADR-002 §6).
+* **Gate de latencia beta.18 (D-GATE, solo API):** tras el lock y antes de caminar ningún fichero, si el provider es `litellm` se hace exactamente 1 llamada probe `test` (misma construcción que la indexación); si tarda > `LATENCY_GATE_THRESHOLD_MS = 10_000` se aborta sin tocar el índice (`E_PROVIDER_LATENCY`, spec-mcp-server §Enmienda beta.18). Local/`none`: skip, cero llamadas extra.
 
 ### Presupuesto de escala (criterio 6)
 
@@ -462,16 +463,7 @@ y los benches M1 quedan intactos.
 
 ## Enmienda beta.17 — congelamiento de contrato
 
-**Status: nota de decisión 2026-12-14** — decisión del dueño del 2026-12-14 (informe
-[../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §4/§6-F3/§7.5).
-Nota **mínima y sin contrato nuevo**: en esta congelación **no** se decide ninguna dependencia de
-layout ni se toca **D54** (`heading` sigue `null` en todo documento extraído, §Ruta de documentos).
-
-* **Bench primero:** antes de decidir dependencia alguna (extractor con layout, tipos de granel o
-  cualquier otra), se ejecuta `just python-bench-pdf-heading --phase report` sobre las fixtures y
-  se publica la fracción de chunks con heading y el coste de extracción. Solo con esa cifra sobre
-  la mesa se reabre la decisión — que, si autoriza dependencia nueva, exigirá su ADR contra la
-  política de dos librerías (ADR-011), fuera de esta congelación.
+**Status: nota de decisión 2026-12-14** (informe [beta16](../docs/diagnosis/beta16-field-report.md) §4/§6-F3/§7.5) — **mínima y sin contrato nuevo**: ninguna dependencia de layout se decide sin el bench `just python-bench-pdf-heading --phase report` publicado (fracción con heading + coste); solo con esa cifra se reabre, y una dependencia nueva exigiría ADR contra ADR-011. El «D54 intacta» de esta nota queda sustituido por S9 abajo.
 
 ## Enmienda S9 (beta.17) — implementación F3.1/F5.3
 

@@ -1,6 +1,6 @@
 # Spec: Servidor MCP `tepochcalli-rag` (capa de comunicación)
 
-* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR` en `environment` y sidecar `revision`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato)
+* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR` en `environment` y sidecar `revision`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato) · **Enmienda beta.18 — gate de latencia en `index_refresh` 2026-12-15** (§Enmienda beta.18)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -267,17 +267,9 @@ Diseño determinista en el server (no depende del modelo):
 
 * Entrypoint: el server se invoca como `python -m tepochcalli_mcp` (D17 — el bit de ejecución se pierde en NTFS/fuseblk, lección (f) de Phase 1). `opencode.json` lo lanza como `[".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"]` con `cwd` = raíz del vault (spec-installer-wizard §merge de config); el console script `tepochcalli-mcp` sigue definido en el paquete pero **no se usa**.
 
-## Alternatives Considered
+## Alternatives Considered / Trade-offs
 
-* **Alternative A:** Plugin OpenCode inyectando contexto — rechazado por ADR-005 (acople temprano al harness; previsto como evolución).
-* **Alternative B:** CLI JSON vía bash — sin schema tipada; el modelo puede romper citas/presupuesto (ADR-005).
-* **Alternative C:** Delegar la selección de top-k/token budget al prompt del agente — transfiere una garantía medible al no-determinismo del LLM; rechazado.
-
-## Trade-offs
-
-* ✅ **Pros:** Contratos estables y testeables sin LLM; garantías de criterios 2-5 centralizadas; motor intercambiable.
-* ⚠️ **Cons:** Proceso extra por sesión; el truncado determinista puede cortar contexto que un humano editaría; doble mantenimiento de esquema (flow + server) hasta estabilizar.
-* ⚖️ **Neutral:** El equipo del vault aprende el patrón tool-contract de MCP.
+Plugin OpenCode (acople al harness) y CLI JSON vía bash (sin schema tipada) rechazados por ADR-005; delegar top-k/token budget al prompt del agente, rechazado (garantía medible → no-determinismo). Pros: contratos testeables sin LLM, criterios 2-5 centralizados, motor intercambiable. Cons: proceso extra por sesión y truncado determinista que puede cortar contexto.
 
 ## Testing Strategy
 
@@ -303,8 +295,7 @@ Diseño determinista en el server (no depende del modelo):
 
 ## Rollback / Monitoring
 
-* El server es stateless: revertir = checkout de la versión anterior + `uv sync`. El índice sobrevive independientes de versiones.
-* Métricas mínimas por tool-call (log local rotativo en flujo stderr del proceso, no persistente): `took_ms`, `results_n`, `truncated`, error codes.
+* El server es stateless: revertir = checkout + `uv sync`; el índice sobrevive. Métricas por tool-call (`took_ms`, `results_n`, `truncated`, códigos) en el log —persistente desde beta.17, §Log del MCP—.
 
 ## Open Questions
 
@@ -318,137 +309,30 @@ Diseño determinista en el server (no depende del modelo):
 
 ## Enmienda 2026-12-01 — ruta de config en el wire y fin del default (ADR-021/ADR-020)
 
-**Status: Accepted 2026-12-01** — enmienda aceptada; el FTR lo concedió el dueño el 2026-12-01.
-Decisiones de fondo: [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) (ruta) y
-[ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) (sin modelo default). **Los siete
-contratos de tool, el dialecto `E_*`, el token budget y la frontera B′ quedan intactos**: lo único que
-cambia en el wire es **un valor de campo**, más una etiqueta de comentario.
+**Status: Accepted 2026-12-01** (FTR del dueño) — [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) (ruta) y [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) (sin default). **Los siete contratos, el dialecto `E_*`, el token budget y B′ quedan intactos**: en el wire cambia un valor de campo (`config.path` → `.tepochcalli/tepochcalli.toml`, desde `CONFIG_RELPATH.as_posix()`) y el cuerpo de esta spec ya incorpora el resultado (ejemplos §`rag_status`, `trust_remote_code` aditivo al final de `embedder` —concesión visible para el agente—, lectura por llamada sin caché con `api_key` en claro `600`, gitignore por fichero).
 
-### Qué cambia respecto del texto vigente
+### Criterios de aceptación (contraídos en beta.18; el detalle vive en ADR-020/021)
 
-| Ancla reemplazada (esta spec) | Antes | Ahora |
-| --- | --- | --- |
-| §`rag_status` — dos ejemplos (`:118` y `:127`) | `"config": { "path": ".tepochcalli/config/tepochcalli.toml", … }` | `"config": { "path": ".tepochcalli/tepochcalli.toml", … }` — mismo tipo, mismo campo, valor nuevo (sale de `CONFIG_RELPATH.as_posix()`, así que es **por construcción** vault-relativo con `/`) |
-| §`rag_status` — comentario del primer ejemplo (`:111`) | «instalación sana (salida 1 del menú del wizard)» | «instalación sana con modelo elegido» — **no hay salida preseleccionada** (ADR-020); MiniLM es una fila del catálogo, no la instalación por omisión |
-| §Carga de configuración (`:248`) | «el server lee `.tepochcalli/config/tepochcalli.toml` en **cada llamada**»: `[embedding] provider/model/revision/device`, `[chunking] sizes` | misma regla de lectura (sin caché, por llamada) sobre la ruta nueva; la lista de claves reconocidas **gana `trust_remote_code`** ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §4.4) y el archivo puede llevar `api_key` **en claro** con permisos `600` |
-| §`rag_status` — bloque `embedder` (formas de `:112-116` y `:121-130`) | `mode`, `model`, `dims`, `provider` | campo **aditivo** `trust_remote_code` añadido al final (booleano, `false` por omisión; los cuatro clave originales conservan su orden): la re-entrada y el diagnóstico deben poder decir si el índice se sirve con código de tercero; sin el campo, la concesión sería invisible para el agente |
-| §Security Considerations (`:296`) | «la clave vive únicamente en `.tepochcalli/config/tepochcalli.toml` (gitignored) o `{env:VAR}`» | ruta nueva + gitignore **por fichero**; el server **nunca** loggea ni devuelve el contenido del toml (regla ya vigente: `E_API_AUTH` nombra solo el proveedor) |
-
-### Criterios de aceptación medibles
-
-* Contract test de `rag_status`: `config.path == ".tepochcalli/tepochcalli.toml"` en los dos brazos
-  (`ok` y `degraded`) y `config.valid` sigue siendo `parseo OK y problems vacío`. *(Errata 2026-12-09: la regla vigente es «parseo OK y sin problemas **bloqueantes**» — un aviso de `MODEL_DIR` aceptado no invalida; ver §`config.valid` y [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md).)*
-* Bloque `embedder` con el campo **aditivo** `trust_remote_code` reportado desde el toml: `true` solo si
-  el usuario lo concedió tras la advertencia ([ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md)
-  §4.4); ausente/`null` en los demás casos. Ninguna tool lo deduce del nombre del modelo.
-* Ninguna respuesta de ninguna tool contiene la cadena `config/tepochcalli.toml` ni el valor de
-  `api_key`; `budget.py` sin cambios (techo 1600 solo en el conversor).
-* Borrar el toml (o no haberlo nunca) produce exactamente la forma degradada ya especificada
-  (`health.state = degraded`, `reason = E_NO_EMBEDDER`, `fix_hint` de re-entrada): **ausencia de default
-  no es un error nuevo ni un código nuevo**.
-* Un `[embedding]` con `model` de 4096 dims sobre un índice de 384 → `E_MODEL_MISMATCH` igual que hoy
-  (ADR-020 no añade contrato, solo quita preselección).
-
-### Tabla de impacto (inventario anterior → destino)
-
-| ruta:línea | qué hace hoy | destino con esta enmienda |
-| --- | --- | --- |
-| `specs/spec-mcp-server.md:111,118,127,248,296` | literal de ruta y etiqueta «salida 1» | ruta nueva; comentario sin default |
-| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/server.py:72,310` | importa `CONFIG_RELPATH` y lo usa en `config_valid()` | sin cambio de código (usa la constante del flow) |
-| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/tools/rag_status.py:65,159-162` | expone `config.path` desde `CONFIG_RELPATH` | valor nuevo en el wire; `tests/integration/test_mcp_rag_status.py` y `tests/unit/test_mcp_rag_status_handler.py` actualizados |
-| `tests/e2e/verify_payload_install.py` | verifica la presencia de la config instalada | ruta nueva |
+* `rag_status`: `config.path == ".tepochcalli/tepochcalli.toml"` en ambos brazos; `config.valid` = parseo OK y sin problemas **bloqueantes** (errata 2026-12-09, §`config.valid`, ADR-025).
+* `trust_remote_code` desde el toml, `true` solo tras advertencia y concesión (ADR-020 §4.4); ninguna tool lo deduce del nombre; ninguna respuesta contiene `config/tepochcalli.toml` ni el valor de `api_key`; `budget.py` sin cambios.
+* Sin toml ⇒ forma degradada ya especificada (`E_NO_EMBEDDER`): **ausencia de default no es código nuevo**. `model` de 4096 dims sobre índice de 384 ⇒ `E_MODEL_MISMATCH` igual que hoy.
+* Impacto: `server.py`/`tools/rag_status.py` consumen `CONFIG_RELPATH` (sin cambio de código); `verify_payload_install.py` y los tests de `rag_status` verifican la ruta nueva.
 
 ## Enmienda 2026-12-02 (Accepted)
 
-**Status: Accepted 2026-12-02** — decisión del dueño en C4.5 (`CHANGELOG.md`). Confirma, sin
-cambiar el tipo ni añadir campo nuevo, el campo **aditivo `trust_remote_code`** en el bloque
-`embedder` de `rag_status` ya especificado en §Enmienda 2026-12-01: **booleano, `null` si no aplica**,
-reportado desde `.tepochcalli/tepochcalli.toml`, nunca deducido del nombre del modelo.
-
-* La constancia se registra **por `id`+SHA** (no booleano único) para que un swap con
-  `--keep-previous` no herede la concesión entre modelos; denegación por omisión e
-  `--non-interactive` intactos.
-* **La implementación del campo en el wire y su contract test corresponden a S6**; este lote es solo
-  documental. Los siete contratos de tool, el dialecto `E_*`, el presupuesto de tokens y la frontera
-  B′ siguen intactos.
-* **Precisión de S6 (C6):** en el wire el campo es **booleano y siempre presente** (`false` por
-  omisión), no `null`; los dos ejemplos de §`rag_status` y la lista de campos lo reflejan con el
-  orden `mode/model/dims/provider/trust_remote_code`. Lo anterior («`null` si no aplica») era la
-  previsión previa a la implementación; `dims` sigue `null` cuando no hay modelo default.
+**Status: Accepted 2026-12-02** (decisión C4.5) — confirma el aditivo `trust_remote_code` de §Enmienda 2026-12-01. Precisión S6 vigente en el cuerpo: **booleano y siempre presente** (`false` por omisión, orden `mode/model/dims/provider/trust_remote_code`; `dims` sigue `null` sin modelo), registrado **por `id`+SHA** para que un swap no herede la concesión; denegación por omisión y `--non-interactive` intactos. Contratos, `E_*`, tokens y B′ sin cambio.
 
 ## Enmienda 2026-12-07 — `MODEL_DIR` en el contrato y matching nombre+SHA (Accepted 2026-12-07)
 
-**Status: Accepted 2026-12-07** (FTR del dueño concedido el 2026-12-07) — decisiones D-014…D-020 del dueño 2026-12-07
-(docs/backlog/wizard-etapas-instalacion.md §6/§7), formalizadas en
-[ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md). **Los siete contratos de tool, el
-dialecto `E_*`, el presupuesto de tokens y la frontera B′ quedan intactos**: cambian la tabla de
-`environment` (una variable más) y la lectura del gate de mismatch.
-
-### Qué cambia el 2026-12-07 respecto del texto vigente
-
-| Ancla | Antes | Ahora |
-| --- | --- | --- |
-| §Carga de configuración — tabla env | 3 variables; `models/` derivado de `TEPOCHCALLI_ROOT` | 4ª fila `MODEL_DIR`: no obligatoria, default `.tepochcalli/models`, relativa al vault o absoluta dentro (B′), leída **al arrancar** — cambiarla exige reinicio, misma regla que `INDEXER_DIR` |
-| §`rag_status` y §`E_MODEL_MISMATCH` | matching solo por nombre (hoy `search.py:121-122` compara el `model` de las filas) | **nombre + SHA**: el sidecar `db/index-meta.json` gana `revision` y el matching lo usa — el gap de dos modelos con las mismas dims y distinto commit se cierra (ya no pasa desapercibido con la acumulación de snapshots) |
-| §`rag_status` — `unknown_env` y `KNOWN_ENV` | filtro `TEPOCH*`/`INDEXER`; `KNOWN_ENV` (`diagnostics.py:37-45`) sin `MODEL_DIR` | `KNOWN_ENV` y el filtro ganan `MODEL_DIR`: sin ello, la variable bien escrita aparecería como typo |
-| §`E_MODEL_INVALID` / §`E_OFFLINE_NO_CACHE` | literal «`models/`» | «`MODEL_DIR`» (la ruta es configurable; el default no cambia) |
-
-* **NO se añade campo `embedder.model_dir`:** `rag_status().embedder` conserva sus cinco claves.
-  La ubicación de modelos es contrato del `environment`, no del wire; un campo extra costaría al
-  presupuesto <200 tokens sin beneficio — el default está documentado y el agente no lo necesita.
-* La descarga por CLI (`uvx … hf download` como subprocess del wizard, etapa I2 — D-016/ADR-023)
-  **no cruza esta capa**: el MCP nunca descarga, solo consume snapshots presentes en `MODEL_DIR`
-  (spec-embeddings §Cache de modelos).
-
-### Criterios de aceptación (2026-12-07)
-
-* Contract tests: typo `MODEL_DIRR` cae en `unknown_env`; `MODEL_DIR` absoluta fuera del vault o con
-  `..` ⇒ `VALIDATION_ERROR`; dentro del vault pero fuera de `.tepochcalli/` ⇒ aceptada, `config.valid`
-  `true` con aviso corto en `problems`.
-* Dos modelos con las mismas dims y distinto SHA ⇒ `E_MODEL_MISMATCH` (hoy pasa por nombre);
-  `rag_status()` sin clave `model_dir` en `embedder` y <200 tokens.
+**Status: Accepted 2026-12-07** (FTR del dueño; D-014…D-020 en [wizard-etapas](../docs/backlog/wizard-etapas-instalacion.md) §6/§7; [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md)). Los siete contratos, `E_*`, tokens y B′ intactos; el cuerpo ya incorpora el resultado: fila `MODEL_DIR` en `environment` (default `.tepochcalli/models`, B′, leída al arrancar), matching **nombre+SHA** (`db/index-meta.json` gana `revision`; cierra dos modelos con mismas dims y distinto commit), `KNOWN_ENV`/filtro con `MODEL_DIR`, y «`MODEL_DIR`» en vez del literal «`models/`». La descarga por CLI del wizard (I2) no cruza esta capa: el MCP nunca descarga. Criterios: typo en `unknown_env`; fuera del vault/`..` ⇒ `VALIDATION_ERROR`; dentro pero fuera de `.tepochcalli/` ⇒ válida con aviso; mismo nombre distinto SHA ⇒ `E_MODEL_MISMATCH`.
 
 ## Enmienda 2026-12-08 — techo `rag_status` 220 y `config.model_dir` (Accepted 2026-12-08)
 
-Decisión: [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md) (Accepted 2026-12-08).
-Reemplaza, sin re-escribir el texto Accepted anterior:
-
-* La Enmienda 2026-12-07 decía «NO se añade campo `embedder.model_dir`» y pineaba <200
-  tokens. S1 publica el destino canónico como **`config.model_dir`** (no en `embedder`):
-  forma relativa corta (`.tepochcalli/models` por omisión; absoluta solo fuera del
-  runtime), resuelta desde la env `MODEL_DIR` o su default y validada en la frontera B′.
-* El techo de `rag_status` pasa de **<200 a <220 tokens** (`RAG_STATUS_TOKEN_CEILING` en
-  `tepochcalli_mcp/budget.py`): el campo añade ~9 tokens y el estado diagnóstico
-  (3 `problems` + 3 `unknown_env`) mide **205** — el `<200` estricto ya no cabe ni con
-  `null` (medido por estado: sano 157 · `none` 167 · mismatch 157 · 3 raíces 174 ·
-  diagnóstico 205). D7.3 intacta (barata por diseño, margen 15); `search` 1600,
-  criterio 4 ≤2000 y conversor intactos.
-* Gates actualizados: `test_payload_stays_under_220_tokens_in_every_state` (unit),
-  `_assert_tokens_under_ceiling` (integration) y los 2 asserts del wire
-  (`test_mcp_contract`).
+Decisión: [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md). Sustituye en su punto el «NO se añade `embedder.model_dir`» y el <200 de 2026-12-07: el destino canónico es **`config.model_dir`** (no en `embedder`; forma relativa corta, validada B′), el techo pasa a **<220 tokens** (`RAG_STATUS_TOKEN_CEILING`) —el campo añade ~9 y el estado diagnóstico mide 205 (sano 157 · `none` 167 · mismatch 157 · 3 raíces 174)— y D7.3, `search` 1600, criterio 4 y conversor quedan intactos. Gates: `test_payload_stays_under_220_tokens_in_every_state`, `_assert_tokens_under_ceiling` y los asserts del wire en `test_mcp_contract`.
 
 ## Enmienda 2026-12-10 — `protocol: "legacy"` en la entrada gestionada (beta.13)
 
-Corrección de config, sin re-escribir el texto Accepted anterior:
-
-* La entrada gestionada `mcp.servers.tepochcalli-rag` (plantilla del payload +
-  `expected_rag_entry` del wizard) fija **`"protocol": "legacy"`** tras `cwd`.
-  OpenCode sin el campo usa `auto` por defecto: sondea `server/discover`
-  (revisión 2026-07-28) antes del handshake; el server dual-era bloquea la
-  conexión en la era moderna al recibir el probe y rechaza el `initialize`
-  posterior (`-32022`: «connection is serving the 2026-07-28 protocol; the
-  initialize handshake is not accepted»). `legacy` salta el probe: el primer
-  frame es `initialize` y se negocia una versión pre-2026 (≤2025-11-25).
-* El pin es **del cliente** (campo de config de OpenCode), no del server:
-  `tepochcalli_mcp` y el pin `mcp==2.3.0` quedan intactos y el server sigue
-  anunciando ambas eras (handshake + 2026-07-28). Las 7 tools, sus shapes,
-  el dialecto `E_*` y la frontera B′ no cambian.
-* Propagación: el merge existente (`merge_mcp_config`) escribe la clave en
-  Install (I1) y en Update (U2, tras el backup U1), así que un vault creado
-  con beta.12 se repara con Update, sin reinstalar.
-* Sin ADR nuevo: no toca D1-D8, ni dependencias, ni shapes del contrato —
-  solo alinea la config emitida con la negociación ya soportada por ambas
-  partes (docs OpenCode §MCP servers / `protocol`).
+Corrección de config, sin re-escribir el texto Accepted anterior: la entrada gestionada `mcp.servers.tepochcalli-rag` fija **`"protocol": "legacy"`** tras `cwd`. Sin el campo, OpenCode usa `auto` (sondea `server/discover` 2026-07-28) y el server dual-era rechaza el `initialize` posterior (`-32022`); `legacy` salta el probe y negocia pre-2026 (≤2025-11-25). El pin es del cliente: `tepochcalli_mcp`/`mcp==2.3.0`, las 7 tools, shapes, `E_*` y B′ intactos. `merge_mcp_config` lo escribe en Install (I1) y Update (U2: un vault beta.12 se repara sin reinstalar). Sin ADR nuevo: no toca D1-D8 ni dependencias (docs OpenCode §MCP servers / `protocol`).
 
 ## Enmienda beta.17 — congelamiento de contrato
 
@@ -542,3 +426,58 @@ conversión bloqueante, que revierte el abandono S4min ([spec-markitdown](spec-m
   un parse dentro del bound escribe su `.md` como hoy.
 * `index_refresh` sin detalle ⇒ shape histórico exacto; con detalle ⇒ las 6 claves idénticas más
   `files`. `rag_status` sin base/probe/conversión ⇒ shape histórico exacto y <220 tokens.
+
+## Enmienda beta.18 — gate de latencia en `index_refresh` (D-GATE)
+
+**Status: congelamiento documental 2026-12-15** — informe de campo beta.17 del dueño
+([../docs/diagnosis/beta17-field-report.md](../docs/diagnosis/beta17-field-report.md)):
+con el mismo pipeline, otro proveedor cambia el tiempo (conclusión del dueño: la latencia
+es del proveedor). Solo añade el gate de abajo; shapes, taxonomía beta.17 y presupuestos
+intactos. Detalle del motor: [spec-rag-engine](spec-rag-engine.md) §Enmienda beta.18.
+
+### D-GATE — una llamada probe antes de indexar (solo provider API)
+
+* **Solo si el provider resuelto es `litellm` (API).** Local/`none`: cero llamadas extra,
+  comportamiento vigente.
+* **Orden:** tras adquirir/comprobar el lock del refresh (la respuesta `locked:true`
+  vigente precede) y ANTES de walk/extracción/indexación de cualquier fichero: exactamente
+  UNA llamada de embeddings con el texto corto de probe `test` por la misma construcción
+  de embedder que usa la indexación, midiendo latencia monotónica.
+* **Éxito y `latency_ms <= 10000`:** el refresh continúa (la llamada probe es coste
+  aceptado y declarado).
+* **Éxito y `latency_ms > 10000`:** abortar SIN tocar el índice (cero ficheros procesados,
+  `last_refresh` intacto) con el error tipado NUEVO de la tabla siguiente y `fix_hint`
+  accionable (reintentar más tarde o cambiar proveedor/modelo en Change Embedder).
+  Constante nombrada `LATENCY_GATE_THRESHOLD_MS = 10_000` en el flow (config),
+  referenciada en esta spec.
+* **La llamada probe FALLA:** manda la clasificación vigente del proveedor
+  (auth→`E_API_AUTH`, 404→`E_MODEL_INVALID`, timeout/red→`INTERNAL` con
+  `details.cause`, precedente beta.17); el gate nunca enmascara esas causas ni inventa
+  `latency_ms` en éxito.
+* Un refresh sin cambios pendientes TAMBIÉN paga la llamada (trade-off declarado: no se
+  pre-walkea para evitarla).
+* Línea de log del MCP con el motivo al abortar (infra de log beta.17 vigente).
+  El refresh del flow acepta el parámetro `latency_gate: bool = True`: la tool `index_refresh` lo usa en `True` (gate activo) y la invocación interna de `add_source`
+  pasa `latency_gate=False` —su comportamiento beta.17 queda intacto (el fichero recién escrito se indexa siempre en esa ruta, sin llamada probe extra). `search` y las
+  tools de conversión no invocan ese refresh: sin gate, sin cambio.
+
+### Tabla de errores — fila nueva y precedencias
+
+| Código | Significado | Tools que pueden emitirlo |
+| --- | --- | --- |
+| `E_PROVIDER_LATENCY` | La única llamada probe de `index_refresh` tuvo éxito pero tardó >10000 ms: se aborta sin indexar nada. `details: {cause: "latency_gate", latency_ms: <medido>, threshold_ms: 10000}`; `fix_hint` = reintentar más tarde o cambiar proveedor/modelo en Change Embedder | `index_refresh` |
+
+* **Precedencias:** (1) `locked:true` precede al gate (sin lock no hay llamada probe);
+  (2) si la llamada probe falla, manda su clasificación vigente y **nunca** sale
+  `E_PROVIDER_LATENCY`; (3) si el gate aborta, no hay walk ni ficheros: `last_refresh`
+  queda intacto. `E_PROVIDER_LATENCY` es el único código nuevo de beta.18.
+
+### Criterios de aceptación de esta enmienda
+
+* Provider `litellm` con probe de 10001 ms ⇒ `E_PROVIDER_LATENCY` con `details.cause="latency_gate"`, `latency_ms` medido y `threshold_ms: 10000`; 0 ficheros indexados y
+  `last_refresh` sin cambios; exactamente 1 llamada probe.
+* Probe ≤10000 ms ⇒ el refresh continúa; local/`none` ⇒ 0 llamadas extra; refresh sin
+  cambios con API ⇒ paga igualmente la única llamada.
+* Probe fallido (401/404/timeout) ⇒ `E_API_AUTH`/`E_MODEL_INVALID`/`INTERNAL` con su
+  `details.cause` vigente, jamás `E_PROVIDER_LATENCY`; con lock ocupado ⇒ `locked:true`
+  y 0 llamadas probe.
