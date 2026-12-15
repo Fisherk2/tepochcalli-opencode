@@ -55,25 +55,38 @@ import os
 import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
 import cocoindex as coco
 from cocoindex._internal.environment import default_env_loop
-from cocoindex.connectors import lancedb, localfs
+from cocoindex.connectors import lancedb
 from cocoindex.ops.sentence_transformers import SentenceTransformerEmbedder
-from cocoindex.resources.id import IdGenerator
 
 from . import config as flow_config
 from . import progress, source
-from .citation import normalize_source_path
+from .app_chunks import (
+    _clear_pass_outcomes,
+    _CoreResult,
+    _extract_and_embed,
+    _FileWork,
+    _pass_lock,
+    _pass_outcomes,
+    _pass_outcomes_snapshot,
+    _pass_starts,
+    _seal_consuming_cores,
+    _SealWork,
+    _sha256_file_or_empty,
+    index_file,
+)
+from .app_chunks import _sha256_file as _sha256_file  # noqa: F401  # re-export para tests (I6: vive en app_chunks)
+from .app_chunks import _verify_content_hash as _verify_content_hash  # noqa: F401  # re-export para tests
+from .citation import SOURCE_OFFSETS_DOC_KINDS
 from .config import VAULT_ROOT_ENV as VAULT_ROOT_ENV  # noqa: F401  # re-export explícito (mypy): tests y wiring consumen los nombres vía app (S2: la definición vive en config, sin motor)
 from .config import resolve_vault_root as resolve_vault_root
 from .layout import DB_RELPATH, ENGINE_STATE_RELPATH, LOCK_RELPATH, TABLE_NAME  # noqa: F401  # re-export: tests y wiring del flow consumen los nombres vía app
 from .model_store import ensure_local_model
-from .models import EMBEDDER, LANCE_DB, ROOT_KEY, ChunkRow, RefreshReport
-from .parsers import DocumentChunk, chunk_document, extract_text
+from .models import EMBEDDER, LANCE_DB, ROOT_KEY, ChunkRow, FileDetail, RefreshReport
 from .refresh_lock import acquire_refresh_lock as _acquire_refresh_lock
 from .refresh_lock import release_refresh_lock as _release_refresh_lock
 from .roots import DEFAULT_ROOTS
@@ -160,7 +173,15 @@ def _build_embedder(config: flow_config.Config) -> object:
         api_key = config.embedding.resolve_api_key()
         if api_key is None:
             raise EmbeddingApiKeyMissingError(config.embedding.api_key_env)
-        return LiteLLMEmbedder(config.embedding.model, api_key=api_key)
+        _remember_write_api_key(api_key)
+        # Construcción ÚNICA write/read (F1.2): prefijo OpenAI/Azure y kwargs
+        # de endpoint salen de `litellm_model_and_kwargs`, nunca de aquí.
+        effective_model, op_kwargs = flow_config.litellm_model_and_kwargs(
+            config.embedding.model, config.embedding.api_base, config.embedding.api_version
+        )
+        # La firma instalada tipa `**kwargs` como passthrough sin anotar a
+        # `litellm.aembedding` (api_base/api_version): borde acotado, no global.
+        return LiteLLMEmbedder(effective_model, api_key=api_key, **op_kwargs)  # type: ignore[arg-type]
     if provider == "none":
         raise EmbedderNotConfiguredError(
             "provider='none' (D15): sin embedder configurado — el MCP lo reporta "
@@ -179,6 +200,44 @@ def _build_embedder(config: flow_config.Config) -> object:
     )
 
 
+_WRITE_API_KEY: str | None = None
+"""Clave API resuelta por `_build_embedder` (M1): solo para scrubar logs.
+
+Se fija UNA vez por construcción del embedder de escritura; sin provider
+`litellm` queda `None` y el scrub es no-op. Jamás se loguea el valor.
+"""
+
+
+def _remember_write_api_key(api_key: str) -> None:
+    """Fija la clave resuelta para el scrub de logs del write path (M1)."""
+    global _WRITE_API_KEY
+    _WRITE_API_KEY = api_key
+
+
+def _scrub_secret(text: str) -> str:
+    """Sustituye la clave resuelta por `***` (no-op sin clave configurada)."""
+    if not _WRITE_API_KEY:
+        return text
+    return text.replace(_WRITE_API_KEY, "***")
+
+
+def _scrub_exception_chain(exc: BaseException) -> None:
+    """Scrubea los `args` (lo que `str()` y el traceback imprimen) de la cadena.
+
+    M1: el traceback con `exc_info` conserva líneas y tipos, pero ningún
+    mensaje de la cadena puede llevar la clave que el proveedor ecoara.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if current.args:
+            current.args = tuple(
+                _scrub_secret(arg) if isinstance(arg, str) else arg for arg in current.args
+            )
+        current = current.__cause__ or current.__context__
+
+
 def _observe_component_failure(exc: BaseException, ctx: coco.ExceptionContext) -> None:
     """Exception handler global: el fallo de UN fichero no aborta el delta (F5/T8).
 
@@ -192,7 +251,29 @@ def _observe_component_failure(exc: BaseException, ctx: coco.ExceptionContext) -
     aplica a los `mount_each` en segundo plano
     (https://cocoindex.io/docs/advanced_topics/exception_handlers/).
     """
+    _scrub_exception_chain(exc)  # M1: ni el mensaje ni el traceback llevan la clave
     logger.error("component build failed: %s (%s)", exc, ctx.stable_path, exc_info=exc)
+    # F4.2: el fallo queda también como outcome `error` de la pasada (la clave
+    # del mount es la ruta vault-relativa); `reason` = SOLO el tipo (sin texto
+    # libre del engine, que podría traer rutas absolutas o contenido).
+    # El `stable_path` del engine cita el componente: `/@index_file/"<ruta>"` —
+    # la cita del detalle es la ruta vault-relativa entrecomillada.
+    raw_path = str(ctx.stable_path)
+    quoted = raw_path.split('"')
+    outcome_path = quoted[1] if raw_path.startswith("/@") and len(quoted) > 2 else raw_path
+    with _pass_lock:
+        started = _pass_starts.pop(outcome_path, None)
+        # La capa fina ya pudo registrar el error con el tipo del núcleo (F5.3):
+        # su outcome manda; este es el respaldo para fallos sin pre-registro.
+        _pass_outcomes.setdefault(
+            outcome_path,
+            FileDetail(
+                path=outcome_path,
+                status="error",
+                ms=int((time.monotonic() - started) * 1000) if started is not None else 0,
+                reason=type(exc).__name__,
+            ),
+        )
 
 
 @coco.lifespan
@@ -219,78 +300,6 @@ async def provide_resources(builder: coco.EnvironmentBuilder) -> AsyncIterator[N
     yield
 
 
-@coco.fn
-async def write_chunk(
-    chunk: DocumentChunk,
-    id_gen: IdGenerator,
-    table: lancedb.TableTarget[ChunkRow],
-) -> None:
-    """Declara la fila LanceDB de un chunk: cita completa, id estable y vector (F1/F2).
-
-    El id sale de `IdGenerator.next_id(chunk.text)` — condición 3/3 de la purga
-    automática F2 — y el embedding de `use_context(EMBEDDER).embed()` (F6:
-    `normalize_embeddings` vive en `embed()`, no en el constructor).
-    """
-    table.declare_row(
-        row=ChunkRow(
-            id=await id_gen.next_id(chunk.text),
-            source_path=chunk.source_path,
-            doc_kind=chunk.doc_kind,
-            heading=chunk.heading,
-            char_start=chunk.char_start,
-            char_end=chunk.char_end,
-            text=chunk.text,
-            embedding=await coco.use_context(EMBEDDER).embed(chunk.text),
-            model=chunk.model,
-            indexed_at=datetime.now(UTC).isoformat(),
-        )
-    )
-
-
-@coco.fn(memo=True)
-async def index_file(
-    file: localfs.File,
-    table: lancedb.TableTarget[ChunkRow],
-    config: flow_config.Config,
-) -> None:
-    """Particiona un archivo con su cita derivada y fan-outea sus chunks (T5/T6).
-
-    Memoizable por contenido: un archivo inmutable no se re-parsea ni se
-    re-embebe (semántica Δ de spec-rag-engine §Semántica incremental); la clave
-    de memo depende de los ARGUMENTOS —el `localfs.File`, cuyo `base_dir=ROOT_KEY`
-    la ancla a la ruta RELATIVA al vault (D62), y el `config`—, nunca de la ruta
-    absoluta del vault. La cita es ese mismo relativo al vault (D41),
-    normalizado con `citation.normalize_source_path` — nunca a mano. El texto
-    sale de `parsers.extract_text`, el ÚNICO decodificador: md/txt en UTF-8
-    estricto (BOM incluido, byte a byte equivalente a la lectura directa) y
-    los binarios vía markitdown, cuyos offsets F1 se miden sobre el texto
-    extraído (D50, `offsets_ref="extract"`). Un extractor que falla lanza
-    `ExtractionError`: el componente de ESTE fichero falla aislado, queda
-    contado en `skipped` y NUNCA escribe una fila vacía (OM-11).
-    """
-    file_path = Path(os.fspath(file.file_path))
-    # Re-chequeo TOCTOU classify→read: el archivo pudo crecer (o conmutarse) tras
-    # el classifier; superarlo aquí falla el componente de ESTE fichero (aislado,
-    # el pase continúa) en vez de indexar >100MB. ANTES de extraer el texto:
-    # markitdown sobre un documento que creció costaría más antes de fallar igual.
-    if (size := os.stat(file_path).st_size) > source.DEFAULT_MAX_FILE_BYTES:
-        raise ValueError(
-            f"{file_path}: creció a {size} bytes tras el classify "
-            f"(> {source.DEFAULT_MAX_FILE_BYTES}); cambió durante el pase"
-        )
-    # `extract_text` está decorado con @coco.fn (D58): `as_async` lo ejecuta en
-    # un hilo (SyncFunction.as_async, cocoindex/_internal/function.py:952-954)
-    # sin bloquear el loop del environment y SIN salto a hilo manual (D60).
-    relative = file.file_path.path.as_posix()
-    progress.extraction_started(relative)
-    extraction_start = time.monotonic()
-    text = await extract_text.as_async(file_path)
-    progress.extraction_finished(relative, int((time.monotonic() - extraction_start) * 1000))
-    chunks = chunk_document(text, normalize_source_path(relative), config=config)
-    id_gen = IdGenerator()
-    await coco.map(write_chunk, chunks, id_gen, table)
-
-
 @dataclass(frozen=True)
 class _ScanTally:
     """Tally del pase de clasificación: lo que `build_flow` devuelve a `refresh_blocking`.
@@ -303,14 +312,20 @@ class _ScanTally:
     scanned: int
     """Entradas de ruta visitadas: candidatos entregados + descartes + silenciosas."""
 
+    candidates: tuple[tuple[str, bool], ...] = ()
+    """Indexables como `(cita, es_binario)`: el merge de F4.2 solo lista binarios."""
+
+    skips: tuple[FileDetail, ...] = ()
+    """Descartes de clasificación ya como detalle `skipped` con su `SkipReason`."""
+
 
 @coco.fn
 async def build_flow() -> _ScanTally:
     """Monta target gestionado, walk multi-raíz, fan-out por archivo e índices (T2/T6).
 
     El trío F2 queda completo aquí: `mount_table_target` (gestionado),
-    `coco.mount_each` (ruta de componente por archivo) y —dentro de
-    `write_chunk`— `IdGenerator.next_id(chunk.text)`.
+    `coco.mount_each` (ruta de componente por archivo) y —en el sellado—
+    `IdGenerator.next_id(chunk.text)`.
 
     Las raíces de la pasada viven en `_active_roots` (argumento de
     `refresh_blocking`); cada archivo se monta con una clave vault-relativa
@@ -329,16 +344,81 @@ async def build_flow() -> _ScanTally:
         TABLE_NAME,
         table_schema=await lancedb.TableSchema.from_class(ChunkRow, primary_key=["id"]),
     )
-    items, scanned = await _indexable_items(vault_root, _active_roots)
-    await coco.mount_each(index_file, items, table, config)
+    items, scanned, candidates, skips = await _indexable_items(vault_root, _active_roots)
+
+    # F5.3: el núcleo caro se monta UNA vez por contenido único como componente
+    # propio (`use_mount` con subpath = hash): su identidad estable entre
+    # pasadas es lo que hace hit tras renombrar — un memo llamado desde otro
+    # componente no cruza (sonda: el memo de CocoIndex es por componente padre).
+    # Un contenido que falla no aborta el pase: su causa viaja a la capa fina,
+    # que la registra como outcome `error` de cada fichero afectado.
+    def _core_key(work: _FileWork) -> str:
+        # I2 corrector: el SUFIJO forma parte de la identidad del núcleo —
+        # mismos bytes `.pdf`→`.md` NO comparten payload (doc_kind distinto).
+        if not work.content_hash:
+            return f"missing:{work.relative_path}"
+        return f"{work.content_hash}:{Path(work.relative_path).suffix.lower()}"
+
+    exemplars: dict[str, _FileWork] = {}
+    works_by_key: dict[str, list[_FileWork]] = {}
+    for _mount_key, work in items:
+        key = _core_key(work)
+        works_by_key.setdefault(key, []).append(work)
+        exemplars.setdefault(key, work)
+
+    async def _load_core(work: _FileWork) -> tuple[str, _CoreResult | str]:
+        key = _core_key(work)
+        try:
+            result = await coco.use_mount(
+                coco.component_subpath("_extract_and_embed", key),
+                _extract_and_embed,
+                work.content_hash,
+                vault_root / work.relative_path,
+                config,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — frontera por contenido (ver arriba)
+            # Vocabulario único (corrector): todo fallo del núcleo registra
+            # `extraction_failed`; el tipo y el detalle viven solo en este log.
+            logger.warning(
+                "Descartado %s: extraction_failed — %s: %s",
+                work.relative_path,
+                type(exc).__name__,
+                _scrub_secret(str(exc))[:300],
+            )
+            return key, "extraction_failed"
+        return key, result
+
+    async def _seal_batch(key: str, result: _CoreResult | str) -> None:
+        failure_reason = result if isinstance(result, str) else None
+        seal_items = [
+            (
+                work.relative_path,
+                _SealWork(
+                    file=work,
+                    payloads=result.payloads if isinstance(result, _CoreResult) else None,
+                    failure_reason=failure_reason,
+                    payload_digest=result.digest if isinstance(result, _CoreResult) else "",
+                ),
+            )
+            for work in works_by_key[key]
+        ]
+        await coco.mount_each(index_file, seal_items, table, config)
+        # I4: `result` deja de retenerse aquí (salvo los args ya montados).
+
+    await _seal_consuming_cores(list(exemplars.values()), _load_core, _seal_batch)
     table.declare_vector_index(column="embedding")
     table.declare_fts_index(column="text")
-    return _ScanTally(scanned=scanned)
+    # Los outcomes de componente se cosechan en `refresh_blocking` tras cerrar
+    # el update: el `mount_each` puede retornar antes de que el engine termine
+    # los componentes montados, y un snapshot aquí los perdería.
+    return _ScanTally(scanned=scanned, candidates=candidates, skips=skips)
 
 
 async def _indexable_items(
     vault_root: Path, roots: Sequence[str | Path] | None
-) -> tuple[list[tuple[str, localfs.File]], int]:
+) -> tuple[list[tuple[str, _FileWork]], int, tuple[tuple[str, bool], ...], tuple[FileDetail, ...]]:
     """Walk multi-raíz + clasificación F5; SOLO indexables + total visitado (T2).
 
     `source.scan_items` valida y deduplica las raíces (D44/D46/D47) y decide qué
@@ -346,27 +426,95 @@ async def _indexable_items(
     ilegibles, oversized y rutas fuera de la whitelist nunca montan componente
     — se loguean como descarte sin abortar el delta (§Fuentes).
 
-    Cada `localfs.File` se reconstruye con `localfs.FilePath(ruta_relativa,
-    base_dir=ROOT_KEY)`: la clave de memo es estable aunque el vault se mueva
-    (D62) y el CWD jamás entra en ella. La clave de `mount_each` es la misma
-    ruta relativa al vault.
+    Cada item lleva `(ruta relativa, sha256 del contenido)` (F5.3): la clave de
+    `mount_each` es la ruta relativa al vault —estable aunque el vault se mueva
+    (D62) y el CWD jamás entra— y el hash alimenta las dos claves de memo
+    (capa fina por ruta+hash; núcleo solo por hash). El hash se calcula aquí,
+    en hilos, porque la capa fina memoizada lo necesita como ARGUMENTO.
 
-    Devuelve `(items, scanned)`: además de los candidatos entregados (indexables
-    y descartes con motivo), `scanned` cuenta las entradas que el conector traga
-    en silencio y `source.unvisited_skips` recupera — symlink roto y directorio
-    ilegible—, de modo que la identidad `scanned == indexed + skipped` del
-    `RefreshReport` no mienta (hallazgo #5 de CP-B; spec-mcp-server §`index_refresh`).
+    Devuelve `(items, scanned, candidatos, skips)`: además de los candidatos
+    entregados (indexables y descartes con motivo), `scanned` cuenta las
+    entradas que el conector traga en silencio y `source.unvisited_skips`
+    recupera — symlink roto y directorio ilegible—, de modo que la identidad
+    `scanned == indexed + skipped` del `RefreshReport` no mienta (hallazgo #5
+    de CP-B; spec-mcp-server §`index_refresh`).
     """
     walked, scanned = await source.scan_items(vault_root, roots)
-    items: list[tuple[str, localfs.File]] = []
+    entries = [entry for entry in walked if isinstance(entry, source.SourceEntry)]
+
+    async def _hash_bounded(entry: source.SourceEntry) -> str:
+        # I4 corrector: el hashing también va acotado (semáforo), no un hilo
+        # desbocado por fichero del vault.
+        async with _hash_semaphore:
+            return await asyncio.to_thread(_sha256_file_or_empty, entry.path)
+
+    _hash_semaphore = asyncio.Semaphore(8)
+    hashes = await asyncio.gather(*(_hash_bounded(entry) for entry in entries))
+    items: list[tuple[str, _FileWork]] = []
+    candidates: list[tuple[str, bool]] = []
+    skips: list[FileDetail] = []
+    hash_by_path = {
+        entry.path: content_hash for entry, content_hash in zip(entries, hashes, strict=True)
+    }
     for entry in walked:
         if isinstance(entry, source.SourceEntry):
             relative = entry.path.relative_to(vault_root)
-            file = localfs.File(localfs.FilePath(relative, base_dir=ROOT_KEY))
-            items.append((relative.as_posix(), file))
+            items.append(
+                (
+                    relative.as_posix(),
+                    _FileWork(
+                        relative_path=relative.as_posix(),
+                        content_hash=hash_by_path[entry.path],
+                        absolute_path=str(entry.path),
+                    ),
+                )
+            )
+            # F4.2: binario = extraído vía markitdown (fuera de los kinds de texto).
+            candidates.append((relative.as_posix(), entry.doc_kind not in SOURCE_OFFSETS_DOC_KINDS))
         else:
             logger.warning("Descartado %s: %s — %s", entry.source_path, entry.reason, entry.detail)
-    return items, scanned
+            skips.append(
+                FileDetail(
+                    path=entry.source_path,
+                    status="skipped",
+                    ms=0,
+                    reason=str(entry.reason),
+                )
+            )
+    return items, scanned, tuple(candidates), tuple(skips)
+
+
+def _relevant_file_details(
+    candidates: tuple[tuple[str, bool], ...],
+    skips: tuple[FileDetail, ...],
+    outcomes: tuple[FileDetail, ...],
+) -> tuple[FileDetail, ...]:
+    """Merge F4.2 (puro): solo binarios y problemas, ordenado por cita.
+
+    * Descartes de clasificación: siempre (son el problema).
+    * Candidato CON outcome: entra si es binario o si no indexó (error); el
+      texto indexado normal queda fuera.
+    * Candidato SIN outcome: fue omitido por el memo — entra solo si es
+      binario (`skipped`/`unchanged`); el texto sin cambios queda fuera.
+    * Outcome `error` sin candidato (fichero caído del walk): entra igual.
+    """
+    by_path = {outcome.path: outcome for outcome in outcomes}
+    candidate_paths: set[str] = set()
+    details: list[FileDetail] = list(skips)
+    for path, is_binary in candidates:
+        candidate_paths.add(path)
+        outcome = by_path.get(path)
+        if outcome is not None:
+            if is_binary or outcome.status != "indexed":
+                details.append(outcome)
+        elif is_binary:
+            details.append(FileDetail(path=path, status="skipped", ms=0, reason="unchanged"))
+    details.extend(
+        outcome
+        for outcome in outcomes
+        if outcome.path not in candidate_paths and outcome.status == "error"
+    )
+    return tuple(sorted(details, key=lambda detail: detail.path))
 
 
 app = coco.App(coco.AppConfig(name="tepochcalli"), build_flow)
@@ -459,6 +607,7 @@ def refresh_blocking(directories: Sequence[str] | None = None) -> RefreshReport:
     global _active_roots
     previous_roots = _active_roots
     _active_roots = roots
+    _clear_pass_outcomes()  # F4.2: el registro es de ESTA pasada (lock ya adquirido)
     try:
         tally, stats = _update_blocking_with_stats()
     finally:
@@ -473,6 +622,7 @@ def refresh_blocking(directories: Sequence[str] | None = None) -> RefreshReport:
         elapsed_ms=int((time.monotonic() - start) * 1000),
         locked=False,
         roots=roots,
+        files=_relevant_file_details(tally.candidates, tally.skips, _pass_outcomes_snapshot()),
     )
     progress.refresh_finished(report)
     return report

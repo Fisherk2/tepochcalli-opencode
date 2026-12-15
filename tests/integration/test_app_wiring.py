@@ -78,15 +78,21 @@ def test_indexable_items_skips_a_symlink_that_escapes_the_vault_and_keeps_the_re
     except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
         pytest.skip(f"el filesystem no soporta symlinks: {exc}")
 
-    items, scanned = asyncio.run(app._indexable_items(vault, (citation.RESOURCES_DIR,)))
+    items, scanned, _candidates, skips = asyncio.run(
+        app._indexable_items(vault, (citation.RESOURCES_DIR,))
+    )
+    assert [skip.reason for skip in skips] == ["symlink_escape"]  # F4.2: el detalle lo lleva
 
     keys = {key for key, _file in items}
     assert "00-resources/ok.md" in keys
     assert not any(key.endswith("escape.md") for key in keys)
     assert scanned == 2  # ok.md + el symlink que escapa, ambos visitados
-    for _key, file in items:
-        assert file.file_path.base_dir is app.ROOT_KEY, (
-            "el FilePath debe construirse con base_dir=ROOT_KEY (D62)"
+    for key, work in items:
+        # F5.3: el item es (ruta vault-relativa, sha256) — la clave de memo por
+        # contenido viaja como hash; la ruta relativa sigue siendo la clave (D62).
+        assert work.relative_path == key
+        assert len(work.content_hash) == 64 and all(
+            character in "0123456789abcdef" for character in work.content_hash
         )
     messages = [record.getMessage() for record in caplog.records]
     assert any("symlink_escape" in message for message in messages), messages

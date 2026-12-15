@@ -215,6 +215,38 @@ def test_litellm_without_the_env_key_raises_typed_error_naming_only_the_variable
     assert FAKE_KEY not in repr(exc_info.value)
 
 
+def test_litellm_provider_with_api_base_uses_the_shared_construction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F1.2 write path: con `api_base`, la op recibe `openai/<id>` + kwarg (memo key).
+
+    La normalización es la MISMA función que el read path; el TOML guarda el id
+    pelado y el memo key lo prueba sin red (constructor inerte, como arriba).
+    """
+    from cocoindex.ops.litellm import LiteLLMEmbedder
+
+    monkeypatch.setenv(DEFAULT_API_KEY_ENV, FAKE_KEY)
+    config = Config(
+        models_dir=Path("/vault/.tepochcalli/models"),
+        embedding=EmbeddingConfig(
+            provider="litellm",
+            model="qwen3-embedding-8b",
+            api_base="https://opencode.ai/inference/go/openai/v1",
+        ),
+    )
+
+    embedder = flow_app._build_embedder(config)
+
+    assert isinstance(embedder, LiteLLMEmbedder)
+    assert embedder.__coco_memo_key__() == (
+        "openai/qwen3-embedding-8b",
+        {
+            "api_key": FAKE_KEY,
+            "api_base": "https://opencode.ai/inference/go/openai/v1",
+        },
+    )
+
+
 def test_none_provider_raises_typed_error_without_building_anything() -> None:
     """`none` (D15) ⇒ error tipado en el flow: nada se construye a medias."""
     with pytest.raises(flow_app.EmbedderNotConfiguredError):

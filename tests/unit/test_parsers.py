@@ -453,6 +453,36 @@ def test_heading_is_present_and_nullable_per_chunk_d13() -> None:
         assert chunk.doc_kind == "txt"
 
 
+def test_extracted_docx_with_atx_gets_the_scanner_heading_f31() -> None:
+    """F3.1 beta.17: donde el extracto trae ATX real, el escáner deriva el heading.
+
+    Sin ATX previo al chunk sigue siendo `None` honesto, jamás inventado.
+    """
+    text = "# Título del documento\n\n" + ("Prosa del informe con contenido citable. " * 120)
+    chunks = parsers.chunk_document(text, "00-resources/informe.docx")
+
+    assert chunks
+    assert all(chunk.doc_kind == "docx" for chunk in chunks)
+    assert any(chunk.heading == "Título del documento" for chunk in chunks)
+    assert all(chunk.heading in (None, "Título del documento") for chunk in chunks), (
+        "ningún heading que no venga del ATX del extracto"
+    )
+
+
+def test_extracted_pdf_without_atx_keeps_heading_none_f31() -> None:
+    """F3.1: un extracto PDF sin ATX (texto plano numerado) sigue `None` honesto.
+
+    Las líneas numeradas eran referencias al pie: prohibido inventar headings
+    por heurística — sin ATX en el extracto no hay heading que derivar.
+    """
+    text = "1. Primera referencia numerada del pie.\n2. Segunda línea plana sin título.\n" * 30
+    chunks = parsers.chunk_document(text, "00-resources/articulo.pdf")
+
+    assert chunks
+    assert all(chunk.heading is None for chunk in chunks)
+    assert all(chunk.doc_kind == "pdf" for chunk in chunks)
+
+
 def test_chunk_document_returns_no_chunks_for_empty_text() -> None:
     """Texto vacío → lista vacía: nada que citar, nada que validar."""
     assert parsers.chunk_document("", "vacia.md") == []

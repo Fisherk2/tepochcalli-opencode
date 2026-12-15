@@ -39,8 +39,8 @@ from support.mcp_server import running_server, server_env, warm_model
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow import citation
 
-REPORT_FIELDS = ["scanned", "indexed", "skipped", "elapsed_ms", "locked", "roots"]
-"""Orden exacto de `asdict(RefreshReport)` — el contrato NO cambia con la traza."""
+REPORT_FIELDS = ["scanned", "indexed", "skipped", "elapsed_ms", "locked", "roots", "files"]
+"""Orden exacto de `asdict(RefreshReport)`; F4.2 beta.17 añade `files` aditivo al final."""
 
 FIXTURE_PDF = Path(__file__).parents[1] / "fixtures" / "pdf" / "articulo_t7.pdf"
 """PDF real de 1 página (el caso con extractor markitdown, el que tarda)."""
@@ -92,7 +92,13 @@ def test_index_refresh_traces_the_pdf_in_stderr_and_keeps_the_json_shape(
     finally:
         stderr.close()
 
-    assert list(report) == REPORT_FIELDS, f"la traza no puede añadir campos: {list(report)}"
+    # F4.2 beta.17: las 6 claves históricas intactas y en orden; el binario
+    # añade `files` al final (aditivo) — el texto normal no aparece en él.
+    assert list(report) == REPORT_FIELDS, f"shape inesperado: {list(report)}"
+    files = report["files"]
+    assert len(files) == 1 and files[0]["path"] == "00-resources/ejemplo.pdf"
+    assert files[0]["status"] == "indexed" and isinstance(files[0]["ms"], int)
+    assert "reason" not in files[0], "sin motivo en un indexado: la clave se omite"
     assert (report["scanned"], report["indexed"], report["skipped"]) == (2, 2, 0)
 
     flat = " ".join(trace.split())  # el handler del hijo ajusta líneas: se compara el contenido
@@ -148,7 +154,8 @@ def test_locked_refresh_traces_the_lock_and_announces_no_documents(
         stderr.close()
         flow_app._release_refresh_lock(lock_fd)
 
-    assert list(report) == REPORT_FIELDS
+    # Bloqueado: sin detalle (F4.2 omite `files` vacío) ⇒ las 6 claves históricas.
+    assert list(report) == REPORT_FIELDS[:-1]
     assert report["locked"] is True
     assert "candado" in trace.lower(), f"la traza debe declarar el bloqueo:\n{trace}"
     assert "ejemplo.pdf" not in trace, f"sin update no hay documento que anunciar:\n{trace}"

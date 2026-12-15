@@ -39,6 +39,7 @@ import tomllib
 from dataclasses import Field, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, ClassVar, Final, Literal, Protocol
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +238,36 @@ class EmbeddingConfig:
     `resolve_api_key()`, nunca leyendo el campo a pelo.
     """
 
+    api_base: str | None = None
+    """URL base del endpoint API (`[embedding].api_base`, F1.1 beta.17) — solo `litellm`.
+
+    Aditivo y opcional: ausente ⇒ el id pasa a LiteLLM tal cual (rutas nativas
+    intactas); presente y válida ⇒ modelo efectivo `openai/<id>` + kwarg
+    `api_base` (ver `litellm_model_and_kwargs`). Malformada ⇒ warning y
+    `provider = "none"` en el loader, nunca lanza.
+    """
+
+    api_version: str | None = None
+    """Versión de API de Azure (`[embedding].api_version`, excepción Azure beta.17).
+
+    Aditivo y opcional, consumido solo por la ruta Azure: el `model` guardado es
+    el deployment y el kwarg es `api_version`. Presente ⇒ string no vacío sin
+    espacios (inválido ⇒ degrada a `none` con aviso).
+    """
+
+    last_probe_dims: int = 0
+    """Dims del último probe manual de API que el wizard persiste (F4.3 beta.17).
+
+    Aditivo y opcional: `0` = nunca se probó (o el wizard aún no lo escribe —
+    la persistencia es del slice de cierre); `rag_status` lo omite entonces.
+    """
+
+    last_probe_latency_ms: int = 0
+    """Latencia ms del último probe manual (par de `last_probe_dims`); `0` = ausente."""
+
+    last_probe_cause: str | None = None
+    """Causa clasificada del último probe fallido (token corto); `None` si no hubo fallo."""
+
     trust_remote_code: bool = False
     """Constancia del consentimiento informado para ejecutar código del repo HF.
 
@@ -257,6 +288,112 @@ class EmbeddingConfig:
         if from_env:
             return from_env
         return (self.api_key or "").strip() or None
+
+
+def litellm_model_and_kwargs(
+    model: str, api_base: str | None, api_version: str | None
+) -> tuple[str, dict[str, str]]:
+    """Construcción ÚNICA de la op API (F1.2): `(modelo efectivo, kwargs)` para LiteLLM.
+
+    * Con `api_version` (ruta Azure): `azure/<deployment>` (anti-doble) +
+      kwargs `api_base` (si hay) y `api_version`.
+    * Con `api_base`: `openai/<id>` (anti-doble) + kwarg `api_base` — requisito
+      documentado para endpoints OpenAI-compatibles (informe beta.16 §3).
+    * Sin base ni versión: el id tal cual y sin kwargs (nativas intactas).
+
+    El TOML guarda el id pelado del usuario; esta normalización vive solo aquí
+    y la usan igual el write path (`app._build_embedder`) y el read path
+    (`tepochcalli_mcp.embedder.build_read_cut`).
+    """
+    base = api_base or None
+    version = api_version or None
+    if version is not None:
+        effective = model if model.startswith("azure/") else f"azure/{model}"
+        kwargs: dict[str, str] = {}
+        if base is not None:
+            kwargs["api_base"] = base
+        kwargs["api_version"] = version
+        return effective, kwargs
+    if base is not None:
+        effective = model if model.startswith("openai/") else f"openai/{model}"
+        return effective, {"api_base": base}
+    return model, {}
+
+
+_LOOPBACK_HOSTS: Final = frozenset({"localhost", "127.0.0.1", "::1"})
+"""Hosts loopback admitidos con `http` en `api_base` (F1.1: https salvo loopback)."""
+
+
+def _is_valid_api_base(value: str) -> bool:
+    """¿`api_base` utilizable? https/http-loopback, sin userinfo/query/fragment/sufijo.
+
+    C1 (corrector): TODA la lectura de componentes de `urlparse` va en un solo
+    `try/except ValueError` — `urlparse` lanza al parsear (IPv6 sin cerrar,
+    netloc con caracteres NFKC inseguros como `／`) y `.port` lanza al leerlo
+    (no numérico o fuera de rango); el loader degrada a `none`, jamás lanza.
+    """
+    if not value or not value.isascii() or any(ch.isspace() for ch in value):
+        return False
+    try:
+        parsed = urlparse(value)
+        hostname = parsed.hostname
+        username = parsed.username
+        password = parsed.password
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme not in ("https", "http") or hostname is None:
+        return False
+    if port is not None and not 1 <= port <= 65535:
+        return False
+    if parsed.scheme == "http" and hostname not in _LOOPBACK_HOSTS:
+        return False
+    if username is not None or password is not None:
+        return False
+    if parsed.query or parsed.fragment:
+        return False
+    return not parsed.path.rstrip("/").endswith("/embeddings")
+
+
+def _is_valid_api_version(value: str) -> bool:
+    """¿`api_version` utilizable? String no vacío y sin espacios (ruta Azure, F1.1)."""
+    return bool(value) and not any(character.isspace() for character in value)
+
+
+EMBED_TIMEOUT_SECONDS: Final = 120.0
+"""Timeout de inferencia de un embed (corrector beta.17): UNA constante compartida.
+
+La usan el probe manual del wizard (`flow/__main__.cmd_embed_probe`, que la
+pasa como kwarg `timeout` a la llamada pineada) y el read path del MCP
+(`tepochcalli_mcp.embedder.EMBED_TIMEOUT`, mismo valor inyectable en tests).
+120 s = el bound histórico del probe en proceso.
+"""
+
+
+def provider_cause_token(exc: BaseException) -> str | None:
+    """Token cerrado de causa del proveedor por `status_code`/clase (F1.5), o `None`.
+
+    UNA sola tabla para los dos lados del seam (corrector): la consumen
+    `flow/__main__._probe_cause` (respaldo `network` si `None`) y
+    `tepochcalli_mcp.embedder._provider_cause` (→ `INTERNAL` sin causa si
+    `None`). Robusto entre versiones de litellm pineada: manda `status_code`
+    cuando la excepción lo trae.
+    """
+    status = getattr(exc, "status_code", None)
+    name = type(exc).__name__
+    if status in (401, 403) or name in {"AuthenticationError", "PermissionDeniedError"}:
+        return "auth"
+    if status == 404 or name == "NotFoundError":
+        return "not_found"
+    if status == 400 or name == "BadRequestError":
+        return "bad_request"
+    if status == 429 or name == "RateLimitError":
+        return "rate_limited"
+    if isinstance(exc, TimeoutError) or name in {"Timeout", "APITimeoutError"}:
+        return "timeout"
+    if isinstance(exc, ConnectionError) or name in {"APIConnectionError", "ConnectError"}:
+        return "network"
+    return None
 
 
 @dataclass(frozen=True)
@@ -483,6 +620,41 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
             config_path,
         )
         return replace(embedding, model="", provider="none")
+    # Minor corrector: estos campos solo aplican a `litellm` — fuera de ahí se
+    # ignoran con aviso, sin perder el embedder local/none por una base muerta.
+    if (
+        embedding.provider == "litellm"
+        and embedding.api_base is not None
+        and not _is_valid_api_base(embedding.api_base)
+    ):
+        # F1.1: base malformada ⇒ aviso y degradado `none`; jamás se construye
+        # una op con esa base (política del loader: nunca lanzar).
+        logger.warning(
+            "api_base inválido en [embedding] de %s; proveedor 'none' (base descartada)",
+            config_path,
+        )
+        return replace(embedding, provider="none")
+    if (
+        embedding.provider == "litellm"
+        and embedding.api_version is not None
+        and not _is_valid_api_version(embedding.api_version)
+    ):
+        logger.warning(
+            "api_version inválido en [embedding] de %s; proveedor 'none' (versión descartada)",
+            config_path,
+        )
+        return replace(embedding, provider="none")
+    if embedding.provider != "litellm":
+        if embedding.api_base is not None and not _is_valid_api_base(embedding.api_base):
+            logger.warning(
+                "api_base inválido en [embedding] de %s ignorado (provider != 'litellm')",
+                config_path,
+            )
+        if embedding.api_version is not None and not _is_valid_api_version(embedding.api_version):
+            logger.warning(
+                "api_version inválido en [embedding] de %s ignorado (provider != 'litellm')",
+                config_path,
+            )
     if embedding.provider != "litellm" and not is_sha40(embedding.revision):
         # `revision` vacía o branch/tag ⇒ el read path nunca resolvería un repo
         # mutable (ADR-020 §4.5). Se conserva el valor declarado, sin SHA inventado.

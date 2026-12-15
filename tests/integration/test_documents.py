@@ -59,13 +59,14 @@ CORRUPT_BYTES = bytes(range(256)) * 4
 """Binario que ningún convertidor de markitdown puede decodificar."""
 
 REFRESH_SCRIPT = """
-import dataclasses, json
+import dataclasses, json, logging, sys
+logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 from tepochcalli_flow.app import refresh_blocking
 print(json.dumps(dataclasses.asdict(refresh_blocking())), flush=True)
 """
 
 
-def _write_docx(path: Path) -> None:
+def _write_docx(path: Path, text: str = DOCX_TEXT) -> None:
     """Genera un `.docx` real con la stdlib (`zipfile`); el extra de markitdown solo lee."""
     content_types = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -89,7 +90,7 @@ def _write_docx(path: Path) -> None:
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         '<w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
         "<w:r><w:t>Titulo Docx</w:t></w:r></w:p>"
-        f"<w:p><w:r><w:t>{DOCX_TEXT}</w:t></w:r></w:p></w:body></w:document>"
+        f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
     )
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("[Content_Types].xml", content_types)
@@ -114,7 +115,7 @@ def indexed_documents(tmp_path_factory: pytest.TempPathFactory) -> Path:
     resources = vault / citation.RESOURCES_DIR
     resources.mkdir()
     (resources / "nota.md").write_text("# Nota\n\nProsa markdown citable.\n", encoding="utf-8")
-    _write_docx(resources / "informe.docx")
+    _write_docx(resources / "informe.docx", text=(DOCX_TEXT + " ") * 80)
     _write_xlsx(resources / "hoja.xlsx")
     index_vault(vault)
     return vault
@@ -123,7 +124,7 @@ def indexed_documents(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_docx_and_xlsx_are_indexed_from_the_original_with_extract_offsets(
     indexed_documents: Path,
 ) -> None:
-    """Binarios tal cual: `doc_kind` propio, `heading` nulo y slice sobre el extracto."""
+    """Binarios tal cual: `doc_kind` propio, heading del escáner (F3.1), slice del extracto."""
     rows = _read_rows(indexed_documents)
     by_source = {str(row["source_path"]): row for row in rows}
 
@@ -143,15 +144,23 @@ def test_docx_and_xlsx_are_indexed_from_the_original_with_extract_offsets(
         for row in rows_of:
             assert row["doc_kind"] == expected_kind
             assert citation.offsets_ref_for(expected_kind) == "extract"
-            assert row["heading"] is None, (
-                "D54: markitdown no conserva headings; no se inventa el del fichero"
-            )
             assert citation.verify_slice_identity(
                 extracted,
                 int(str(row["char_start"])),
                 int(str(row["char_end"])),
                 str(row["text"]),
             ), f"identidad F1 rota en {source_path}"
+
+    # F3.1: el Heading1 del docx sintético llega como ATX al extracto y el
+    # escáner lo deriva; la hoja sin ATX sigue `null` honesto.
+    assert any(
+        row["heading"] == "Titulo Docx"
+        for row in rows
+        if row["source_path"] == "00-resources/informe.docx"
+    )
+    assert all(
+        row["heading"] is None for row in rows if row["source_path"] == "00-resources/hoja.xlsx"
+    )
 
     docx_text = parsers.extract_text(indexed_documents / "00-resources/informe.docx")
     assert DOCX_TEXT in docx_text
@@ -184,10 +193,174 @@ def test_extraction_failures_are_skipped_without_rows_and_do_not_abort_the_pass(
     assert "corrupto.pdf" in proc.stderr and "corrupto" in proc.stderr
 
 
+def test_files_detail_lists_only_binaries_and_problems_across_two_passes(
+    tmp_path: Path,
+) -> None:
+    """F4.2 beta.17: `files` = binarios + problemas; el texto normal nunca aparece.
+
+    Pasada 1: `.md` nuevo (fuera), `.docx` nuevo (`indexed`), PDF corrupto y PDF
+    sin capa de texto (`error`). Pasada 2: el `.docx` omitido por memo aparece
+    `skipped`/`unchanged`; los errores se reintentan y vuelven a aparecer.
+    """
+    vault = tmp_path / "vault"
+    resources = vault / citation.RESOURCES_DIR
+    resources.mkdir(parents=True)
+    (resources / "sana.md").write_text("# Sana\n\nprosa.\n", encoding="utf-8")
+    _write_docx(resources / "informe.docx")
+    (resources / "escaneado.pdf").write_bytes(BLANK_PDF)
+    (resources / "corrupto.pdf").write_bytes(CORRUPT_BYTES)
+
+    first = _refresh(vault)
+    assert first.returncode == 0, f"la pasada 1 abortó:\n{first.stderr}"
+    report1 = json.loads(first.stdout.strip().splitlines()[-1])
+    assert (report1["scanned"], report1["indexed"], report1["skipped"]) == (4, 2, 2)
+    assert report1["scanned"] == report1["indexed"] + report1["skipped"]
+    by_path1 = {entry["path"]: entry for entry in report1["files"]}
+    assert set(by_path1) == {
+        "00-resources/corrupto.pdf",
+        "00-resources/escaneado.pdf",
+        "00-resources/informe.docx",
+    }, "el .md sano indexado NO se lista; binarios y errores sí"
+    assert by_path1["00-resources/informe.docx"]["status"] == "indexed"
+    assert by_path1["00-resources/informe.docx"]["ms"] >= 0
+    assert by_path1["00-resources/informe.docx"].get("reason") is None
+    for broken in ("00-resources/corrupto.pdf", "00-resources/escaneado.pdf"):
+        assert by_path1[broken]["status"] == "error", broken
+        assert by_path1[broken]["reason"] == "extraction_failed", broken
+
+    second = _refresh(vault)
+    assert second.returncode == 0, f"la pasada 2 abortó:\n{second.stderr}"
+    report2 = json.loads(second.stdout.strip().splitlines()[-1])
+    assert (report2["scanned"], report2["indexed"], report2["skipped"]) == (4, 0, 4)
+    by_path2 = {entry["path"]: entry for entry in report2["files"]}
+    assert by_path2["00-resources/informe.docx"]["status"] == "skipped"
+    assert by_path2["00-resources/informe.docx"]["reason"] == "unchanged"
+    assert "00-resources/sana.md" not in by_path2, "el texto sin cambios NO se lista"
+    assert by_path2["00-resources/corrupto.pdf"]["status"] == "error"
+
+
+def test_content_memo_rename_same_bytes_skips_reparse_and_reseals_path(
+    tmp_path: Path,
+) -> None:
+    """F5.3 beta.17: renombrar = hit del núcleo memoizado por contenido.
+
+    Pasada 1 indexa el `.docx` (con traza de extracción). Renombrado a otro
+    nombre con los MISMOS bytes, la pasada 2 no re-extrae (sin traza de
+    extracción del documento: el núcleo —extracción+embed— hitó por hash),
+    pero las filas quedan bajo la ruta NUEVA y ninguna bajo la vieja.
+    Cambiar el contenido con la misma ruta sí re-extrae y reindexa.
+    """
+    vault = tmp_path / "vault"
+    resources = vault / citation.RESOURCES_DIR
+    resources.mkdir(parents=True)
+    _write_docx(resources / "informe.docx")
+
+    first = _refresh(vault)
+    assert first.returncode == 0, f"la pasada 1 abortó:\n{first.stderr}"
+    assert "informe.docx" in first.stderr, "la 1ª pasada sí extrae el documento"
+    rows1 = _read_rows(vault)
+    assert {str(r["source_path"]) for r in rows1} == {"00-resources/informe.docx"}
+
+    (resources / "informe.docx").rename(resources / "renombrado.docx")
+    second = _refresh(vault)
+    assert second.returncode == 0, f"la pasada 2 abortó:\n{second.stderr}"
+    assert "renombrado.docx" not in second.stderr, (
+        "hit por contenido: la 2ª pasada NO re-extrae el binario renombrado"
+    )
+    rows2 = _read_rows(vault)
+    assert {str(r["source_path"]) for r in rows2} == {"00-resources/renombrado.docx"}, (
+        "las filas se re-sellan con la ruta nueva; ninguna cita la vieja"
+    )
+
+    _write_docx(resources / "renombrado.docx")  # reescrito (zip nuevo): contenido nuevo
+    third = _refresh(vault)
+    assert third.returncode == 0, f"la pasada 3 abortó:\n{third.stderr}"
+    _write_docx(resources / "renombrado.docx", text="Texto distinto tras el cambio de contenido.")
+    fourth = _refresh(vault)
+    assert fourth.returncode == 0, f"la pasada 4 abortó:\n{fourth.stderr}"
+    assert "renombrado.docx" in fourth.stderr, "contenido nuevo ⇒ re-extrae y reindexa"
+    rows4 = _read_rows(vault)
+    assert {str(r["source_path"]) for r in rows4} == {"00-resources/renombrado.docx"}
+    assert any("Texto distinto tras el cambio" in str(r["text"]) for r in rows4), (
+        "las filas llevan el texto del contenido nuevo"
+    )
+
+
+def test_sha256_file_beta17_streams_and_matches_hashlib(tmp_path: Path) -> None:
+    """El hash de contenido es sha256 completo del fichero (streaming por trozos)."""
+    from tepochcalli_flow.app import _sha256_file
+
+    data = (b"patron-1234" * 40_000) + b"cola"  # > 256 KiB: varios trozos
+    target = tmp_path / "grande.bin"
+    target.write_bytes(data)
+
+    import hashlib
+
+    assert _sha256_file(target) == hashlib.sha256(data).hexdigest()
+
+
+def test_files_detail_includes_silent_skips_from_the_shadow_walk(
+    tmp_path: Path,
+) -> None:
+    """Minor: los skips silenciosos (symlink roto) aparecen en `files` con su token."""
+    vault = tmp_path / "vault"
+    resources = vault / citation.RESOURCES_DIR
+    resources.mkdir(parents=True)
+    (resources / "sana.md").write_text("# Sana\n\nprosa.\n", encoding="utf-8")
+    try:
+        (resources / "roto.md").symlink_to(resources / "no_existe.md")
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
+        pytest.skip(f"el filesystem no soporta symlinks: {exc}")
+
+    proc = _refresh(vault)
+
+    assert proc.returncode == 0, f"el pase abortó:\n{proc.stderr}"
+    report = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert (report["scanned"], report["indexed"], report["skipped"]) == (2, 1, 1)
+    assert report["files"] == [
+        {"path": "00-resources/roto.md", "status": "skipped", "ms": 0, "reason": "broken_symlink"}
+    ]
+
+
+def test_content_memo_suffix_change_does_not_reuse_the_wrong_payload(
+    tmp_path: Path,
+) -> None:
+    """I2: mismos bytes `.docx`→`.md` NO hitan el payload docx (clave con sufijo).
+
+    Si reutilizara, las filas quedarían con `doc_kind="docx"` bajo la ruta
+    `.md`; correcto es re-extraer como texto (falla UTF-8 del zip) y no
+    dejar fila alguna con el payload equivocado.
+    """
+    vault = tmp_path / "vault"
+    resources = vault / citation.RESOURCES_DIR
+    resources.mkdir(parents=True)
+    _write_docx(resources / "informe.docx")
+
+    first = _refresh(vault)
+    assert first.returncode == 0, f"la pasada 1 abortó:\n{first.stderr}"
+    assert _read_rows(vault), "la 1ª pasada indexa el docx"
+
+    (resources / "informe.docx").rename(resources / "informe.md")
+    second = _refresh(vault)
+    assert second.returncode == 0, f"la pasada 2 abortó:\n{second.stderr}"
+    report = json.loads(second.stdout.strip().splitlines()[-1])
+    assert _read_rows(vault) == [], "sin filas del payload docx reciclado bajo .md"
+    assert report["files"] == [
+        {
+            "path": "00-resources/informe.md",
+            "status": "error",
+            "ms": 0,
+            "reason": "extraction_failed",
+        }
+    ]
+
+
 def _refresh(vault: Path) -> subprocess.CompletedProcess[str]:
     """Ejecuta `refresh_blocking()` en subproceso con el vault y el cache de modelo dados."""
     cache = resolve_model_cache()
-    models_link = link_model_cache(vault, cache)
+    models_link = vault / ".tepochcalli" / "models"
+    if not models_link.exists():  # una 2ª pasada sobre el mismo vault no re-enlaza
+        models_link = link_model_cache(vault, cache)
     env = {
         **os.environ,
         flow_app.VAULT_ROOT_ENV: str(vault),

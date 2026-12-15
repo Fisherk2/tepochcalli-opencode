@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import cocoindex as coco
 from cocoindex.connectors.lancedb import LanceAsyncConnection
@@ -106,6 +106,31 @@ class ChunkRow:
 
 
 @dataclass(frozen=True)
+class FileDetail:
+    """Detalle por fichero RELEVANTE de una pasada (F4.2 beta.17, aditivo ×2).
+
+    Solo binarios extraídos vía markitdown y ficheros con problema (decisión
+    del dueño 2026-12-14): el texto normal indexado o sin cambios jamás llega
+    aquí. `path` es la cita vault-relativa POSIX; `status` el resultado en la
+    pasada; `ms` su duración medida (0 en descartes de clasificación y en el
+    memo); `reason` el token estable del motivo (vacío de OS/archivo: jamás
+    texto libre) solo en `skipped`/`error`.
+    """
+
+    path: str
+    """Cita POSIX relativa al vault (D41)."""
+
+    status: Literal["indexed", "skipped", "error"]
+    """Resultado del fichero en esta pasada."""
+
+    ms: int
+    """Duración del fichero en la pasada, ms monótonos (0 si no se procesó)."""
+
+    reason: str | None = None
+    """Token estable del motivo (`oversized`, `extraction_failed`…); `None` si indexó."""
+
+
+@dataclass(frozen=True)
 class RefreshReport:
     """Reporte de un ciclo Δ de `index_refresh` (spec-mcp-server §Tool `index_refresh`).
 
@@ -141,6 +166,9 @@ class RefreshReport:
     * `roots`: las raíces de la pasada, tal como se pidieron (aditivo, ADR-010
       §4.1). Sin argumento es `("00-resources",)`; las raíces viven solo en la
       invocación y no sobreviven al proceso (D32).
+    * `files`: detalle aditivo (F4.2 beta.17) — solo binarios y ficheros con
+      problema, nunca el texto normal ni el texto sin cambios (decisión del
+      dueño 2026-12-14); vacío si la pasada no tuvo ninguno.
     """
 
     scanned: int
@@ -160,3 +188,10 @@ class RefreshReport:
 
     roots: tuple[str, ...]
     """Raíces pedidas en esta pasada, relativas al vault (ADR-010 §4.1; aditivo)."""
+
+    files: tuple[FileDetail, ...] = ()
+    """Detalle relevante de la pasada (F4.2 beta.17): solo binarios y problemas.
+
+    Aditivo y opcional por construcción (`()` por defecto): las 6 cuentas
+    congeladas no cambian y la serialización MCP omite la clave si está vacío.
+    """

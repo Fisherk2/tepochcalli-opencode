@@ -65,7 +65,7 @@ def _config(tmp_path: Path) -> Config:
     )
 
 
-def _never_api(_model: str, _key: str) -> _FakeOp:
+def _never_api(_model: str, _key: str, _kwargs: dict[str, str]) -> _FakeOp:
     raise AssertionError("la rama local no construye la op de API")
 
 

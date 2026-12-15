@@ -17,6 +17,11 @@ parsea); los errores inesperados van a stderr con código distinto de cero.
 * `probe-custom-code --model <id> --revision <sha>`: SOLO metadata de HF (tag
   `custom_code`, `auto_map` de `config.json` y rutas `.py` del tree); nunca
   descarga pesos ni importa el modelo. Imprime una línea JSON con el veredicto.
+* `embed-probe` (F1.3): probe manual de API que el wizard pide SOLO si el
+  usuario lo elige en V-12. Sin base URL (el wizard no conoce el endpoint
+  nativo): modelo/clave/versión llegan por env del hijo
+  (`TEPOCHCALLI_PROBE_MODEL`/`_API_KEY`/`_API_VERSION`, jamás argv) y sale
+  UNA línea JSON `{ok, dims, latency_ms, cause}` scrubeada.
 """
 
 from __future__ import annotations
@@ -26,11 +31,13 @@ import json
 import os
 import sys
 import tempfile
+import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from .config import is_sha40
+from .config import EMBED_TIMEOUT_SECONDS, is_sha40, provider_cause_token
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
@@ -407,6 +414,69 @@ def cmd_embed_check(
         }
 
 
+def _probe_cause(exc: Exception) -> str:
+    """Token cerrado de causa del proveedor (F1.5), vía la tabla ÚNICA del flow.
+
+    Corrector: `config.provider_cause_token` es la única tabla status→token;
+    este wrapper solo añade el respaldo histórico `network` para lo no
+    clasificado. Jamás `str(exc)` — puede contener la clave (plan §9).
+    """
+    return provider_cause_token(exc) or "network"
+
+
+def _embedding_dims(response: object) -> int:
+    """Dims de la primera embedding (`data[0]` dict u objeto de LiteLLM)."""
+    data = response.get("data") if isinstance(response, dict) else getattr(response, "data", None)
+    first = data[0]  # type: ignore[index]
+    embedding = first.get("embedding") if isinstance(first, dict) else first.embedding
+    return len(embedding)  # type: ignore[arg-type]
+
+
+def cmd_embed_probe(
+    model: str,
+    api_key: str,
+    api_version: str = "",
+    *,
+    embed_fn: Callable[..., object] | None = None,
+) -> dict[str, object]:
+    """UNA llamada a la op LiteLLM instalada (F1.3) y veredicto scrubeado.
+
+    Sin base (esta es la única vía del subcomando): `litellm_model_and_kwargs`
+    con `api_base=None` deja el id nativo tal cual y solo añade `api_version`
+    si el wizard la pasara (hoy siempre vacía; la ruta Azure no pasa por aquí).
+    Sin clave no hay llamada: causa `auth` sin tocar la red.
+    """
+    if not api_key:
+        return {"ok": False, "cause": "auth"}
+    if embed_fn is None:
+        import litellm
+
+        embed_fn = litellm.embedding
+    from .config import litellm_model_and_kwargs
+
+    effective, kwargs = litellm_model_and_kwargs(model, None, api_version or None)
+    started = time.perf_counter()
+    try:
+        # Los kwargs salen de `litellm_model_and_kwargs` (dict construido); la
+        # firma instalada de `litellm.embedding` no acepta ese unpack tipado.
+        # `timeout` va explícito: la firma pineada de `litellm.embedding` lo
+        # acepta (parámetro propio, default 600) — constante compartida 120 s.
+        response = embed_fn(  # type: ignore[call-overload]
+            model=effective, input="test", api_key=api_key, timeout=EMBED_TIMEOUT_SECONDS, **kwargs
+        )
+    except Exception as exc:  # noqa: BLE001 — el token viaja; el mensaje, jamás
+        return {"ok": False, "cause": _probe_cause(exc)}
+    try:
+        dims = _embedding_dims(response)
+    except Exception:  # noqa: BLE001 — respuesta inutilizable: causa cerrada
+        return {"ok": False, "cause": "bad_request"}
+    return {
+        "ok": True,
+        "dims": dims,
+        "latency_ms": int((time.perf_counter() - started) * 1000),
+    }
+
+
 def _probe_hub_metadata(
     repo_id: str, revision: str
 ) -> tuple[frozenset[str], dict[str, object], list[str]]:
@@ -464,7 +534,7 @@ def main(argv: list[str] | None = None) -> int:
     """Entrypoint: parsea el subcomando, imprime su JSON en stdout, devuelve el exit."""
     parser = argparse.ArgumentParser(
         prog="python -m tepochcalli_flow",
-        description="CLI mínimo del flow: refresh + embed-check + probe-custom-code.",
+        description="CLI mínimo del flow: refresh + embed-check + probe-custom-code + embed-probe.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("refresh", help="indexa el vault e imprime el RefreshReport en JSON")
@@ -490,6 +560,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     probe.add_argument("--model", required=True, help="id del modelo de HuggingFace")
     probe.add_argument("--revision", required=True, help="SHA de 40 hex del commit")
+    sub.add_parser(
+        "embed-probe",
+        help="probe manual F1.3: modelo/clave por env (TEPOCHCALLI_PROBE_*), nunca argv",
+    )
     args = parser.parse_args(argv)
     payload: object
     try:
@@ -497,6 +571,12 @@ def main(argv: list[str] | None = None) -> int:
             payload = run_refresh()
         elif args.command == "probe-custom-code":
             payload = cmd_probe_custom_code(args.model, args.revision)
+        elif args.command == "embed-probe":
+            payload = cmd_embed_probe(
+                os.environ.get("TEPOCHCALLI_PROBE_MODEL", ""),
+                os.environ.get("TEPOCHCALLI_PROBE_API_KEY", ""),
+                os.environ.get("TEPOCHCALLI_PROBE_API_VERSION", ""),
+            )
         else:
             payload = cmd_embed_check(
                 args.model,

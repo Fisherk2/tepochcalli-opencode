@@ -43,7 +43,7 @@ import dataclasses, json
 import cocoindex as coco
 from cocoindex._internal.function import SyncFunction
 from tepochcalli_flow import app as flow_app
-from tepochcalli_flow import parsers
+from tepochcalli_flow import app_chunks, parsers
 
 for helper in (parsers.extract_text, parsers.chunk_document, parsers._to_document_chunk):
     assert isinstance(helper, SyncFunction), f"{helper!r} no está decorado con @coco.fn"
@@ -53,6 +53,7 @@ def _extract(path):
     return path.read_text(encoding="utf-8")__SUFFIX__
 
 flow_app.extract_text = _extract
+app_chunks.extract_text = _extract  # I6: el núcleo vive en app_chunks y resuelve ahí
 
 def run(tag):
     report = flow_app.refresh_blocking()
@@ -78,8 +79,12 @@ def test_parser_helpers_are_logic_tracked_coco_functions() -> None:
 
 
 def test_index_file_extracts_via_the_decorated_helpers_as_async() -> None:
-    """AC (b): `index_file` usa `extract_text.as_async` (hilo del decorador), no `to_thread`."""
-    source = inspect.getsource(flow_app.index_file)
+    """AC (b): el núcleo usa `extract_text.as_async` (hilo del decorador), no `to_thread`.
+
+    F5.3: la extracción vive en `_extract_and_embed` (núcleo por contenido);
+    la capa fina `index_file` solo re-sella su payload.
+    """
+    source = inspect.getsource(flow_app._extract_and_embed)
 
     assert "extract_text.as_async(" in source
     assert "asyncio.to_thread(extract_text" not in source

@@ -14,9 +14,11 @@ Sirve specs/spec-rag-engine.md §Chunking, §Fuentes y §Ruta de documentos (T3)
   mide bytes, no chars) y devuelve registros de chunk que arrastran la cita
   DERIVADA con `citation.py` — `normalize_source_path`, `doc_kind_for`,
   `validate_offsets`, `verify_slice_identity`, `heading_before` y `model_id`
-  se REUTILIZAN, no se reimplementan. **D54:** todo documento binario produce
-  `heading=None` aunque markitdown emita `#` para un `.docx`; un heading
-  inventado sería una cita falsa.
+  se REUTILIZAN, no se reimplementan. **D54 acotado (F3.1 beta.17):** el
+  heading se deriva con el `HeadingScanner` real sobre el extracto en TODOS
+  los kinds — hay heading solo donde el extracto trae ATX (Office emite `#`;
+  el PDF extraído no trae ninguno ⇒ `None` honesto). Prohibido inventar
+  headings por heurística de líneas: un heading inventado sería una cita falsa.
 
 **Anclaje a la fuente instalada (R3):** `markitdown==0.1.9`.
 `markitdown/_markitdown.py:322` declara
@@ -201,8 +203,9 @@ def chunk_document(
 
     Para un documento binario, `text` es el extracto de markitdown y
     `char_start`/`char_end` se miden sobre ESTE string (nunca sobre el
-    binario); su `heading` es siempre `None` (D54), aunque el extracto contenga
-    líneas `#`: no se citan headings que markitdown no garantiza.
+    binario); su `heading` lo deriva el escáner sobre el extracto (F3.1): solo
+    hay heading donde el extracto trae ATX real — en un PDF extraído no hay
+    ninguno (medido 0) y sigue `None`.
 
     Ejemplo:
         >>> texto = "# Título\n\nprosa."
@@ -250,9 +253,9 @@ def _to_document_chunk(
             f"Offsets [{char_start}, {char_end}) no reproducen el chunk de {canonical_path} "
             "— identidad F1 rota (ver spec-rag-engine §Chunking)"
         )
-    derived_heading = (
-        scanner.heading_before(char_start) if kind in SOURCE_OFFSETS_DOC_KINDS else None
-    )
+    # F3.1 (D54 acotado): el escáner manda en todos los kinds — devuelve el
+    # último ATX previo o `None`; sin ATX en el extracto no hay heading.
+    derived_heading = scanner.heading_before(char_start)
     return DocumentChunk(
         source_path=canonical_path,
         doc_kind=kind,

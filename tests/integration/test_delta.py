@@ -127,7 +127,8 @@ EXPECTED_COUNTS = {
     "stale": (6, 0, 6),
 }
 
-REPORT_FIELDS = ["scanned", "indexed", "skipped", "elapsed_ms", "locked", "roots"]
+# F4.2 beta.17: `files` aditivo al final (detalle de binarios/problemas).
+REPORT_FIELDS = ["scanned", "indexed", "skipped", "elapsed_ms", "locked", "roots", "files"]
 
 RESOURCE_DIR_NAME = citation.RESOURCES_DIR
 
@@ -453,6 +454,8 @@ def test_refresh_report_is_a_frozen_typed_contract_without_any() -> None:
         "elapsed_ms": int,
         "locked": bool,
         "roots": tuple[str, ...],
+        # F4.2 beta.17: detalle aditivo tipado (sin `Any` tampoco aquí).
+        "files": tuple[flow_models.FileDetail, ...],
     }
     assert not any(hint is Any for hint in hints.values())
 
