@@ -11,6 +11,7 @@ mod embedder_gate;
 pub mod embedder_menu;
 mod embedder_options;
 mod embedder_pick;
+mod embedder_probe;
 mod embedder_snapshots;
 pub mod embedder_stages;
 mod embedder_types;
@@ -19,6 +20,7 @@ pub(crate) mod flow_cli;
 pub mod flow_contract;
 mod hf_cli;
 pub use embedder_gate::take_gate_stage;
+pub use embedder_probe::{probe_api_model, ApiProbeOutcome};
 pub use flow_contract::{take_gate_cause, GateCause};
 mod home;
 mod installed;
@@ -47,8 +49,8 @@ pub use embedder_delete::DeleteReport;
 pub use embedder_menu::{
     apply_trust_consent, compensate_phase6, config_path, download_preview, embedder_rows,
     litellm_config_present, probe_download_line, read_completed_report, remember_download_preview,
-    run_install_gate, run_phase6, take_install_plan, write_install_config, InstallPlan, Phase6Deps,
-    Phase6Report, Provenance,
+    run_install_gate, run_phase6, take_install_plan, write_install_config, InstallPlan, LastProbe,
+    Phase6Deps, Phase6Report, Provenance,
 };
 pub use embedder_snapshots::{format_gb, list_snapshots, SnapshotEntry};
 pub use embedder_stages::{

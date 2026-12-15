@@ -148,7 +148,12 @@ fn carried_report(plan: &InstallPlan) -> Phase6Report {
             report.vendor = *vendor;
             report
         }
-        InstallPlan::External { model, .. } => Phase6Report {
+        InstallPlan::External {
+            model,
+            api_base,
+            last_probe,
+            ..
+        } => Phase6Report {
             provider: "litellm".to_string(),
             model: Some(model.clone()),
             revision: None,
@@ -156,6 +161,8 @@ fn carried_report(plan: &InstallPlan) -> Phase6Report {
             vendor: None,
             dims: None,
             rss_peak_bytes: None,
+            api_base: api_base.clone(),
+            last_probe: *last_probe,
         },
         InstallPlan::Later => Phase6Report::configure_later(),
     }

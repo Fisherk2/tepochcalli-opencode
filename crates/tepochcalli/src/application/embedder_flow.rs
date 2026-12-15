@@ -174,26 +174,37 @@ fn finish_external(
 ) -> Result<Phase6Report, WizardError> {
     // V-12 ya respondió antes de V-05: el ID y la clave viven en el buzón y
     // no se vuelven a pedir bajo la barra (grafo del dueño).
-    let (model, api_key) = match preset {
+    let (model, api_key, api_base, last_probe) = match preset {
         Some(preset) => (
             preset.model.clone(),
             preset.api_key.clone().ok_or(WizardError::UserAborted)?,
+            preset.api_base.clone(),
+            preset.last_probe,
         ),
         None => {
             let model = ask_non_empty(
                 deps.ui,
                 "External model (e.g. openai/text-embedding-3-small)",
             )?;
+            // shortcut: la ruta sin buzón (scriptada) no pide base: pasa
+            // `None` y la config queda como antes de beta.17; la pantalla
+            // V-12 con sus tres campos es el camino del wizard.
             // shortcut: no provider-wide key check exists; a mistyped key
             // surfaces as E_API_AUTH at first embed (spec-embeddings edge table).
             let key =
                 ask_secret_non_empty(deps.ui, "API key (only stored in the gitignored config)")?;
-            (model, key)
+            (model, key, None, None)
         }
     };
     write_config(
         vault,
-        &external_config(I3_EXTERNAL_HEADER, &model, &api_key),
+        &external_config(
+            I3_EXTERNAL_HEADER,
+            &model,
+            &api_key,
+            api_base.as_deref(),
+            last_probe,
+        ),
     )?;
     Ok(Phase6Report {
         provider: Provider::Api.as_str().to_string(),
@@ -203,6 +214,8 @@ fn finish_external(
         vendor: None,
         dims: None,
         rss_peak_bytes: None,
+        api_base,
+        last_probe,
     })
 }
 
@@ -224,8 +237,15 @@ pub enum InstallPlan {
         /// guarda `device` y el sync de I5 lo lee de aquí vía el reporte.
         vendor: Option<crate::ports::GpuVendor>,
     },
-    /// Sin pesos locales: I3 escribe la config con la clave.
-    External { model: String, api_key: String },
+    /// Sin pesos locales: I3 escribe la config con la clave, su `api_base` si
+    /// el usuario la dio en V-12 (beta.17) y la evidencia del probe con éxito
+    /// (S8; `None` = sin esas claves en el TOML).
+    External {
+        model: String,
+        api_key: String,
+        api_base: Option<String>,
+        last_probe: Option<super::embedder_types::LastProbe>,
+    },
     /// Ruta 5: config `none`, sin modelo ni gate.
     Later,
 }
@@ -241,6 +261,8 @@ pub fn take_install_plan() -> Option<InstallPlan> {
         (EmbedderChoice::ExternalApi, Some(preset)) => Some(InstallPlan::External {
             model: preset.model,
             api_key: preset.api_key?,
+            api_base: preset.api_base,
+            last_probe: preset.last_probe,
         }),
         (
             EmbedderChoice::LocalCpu | EmbedderChoice::LocalCuda | EmbedderChoice::LocalRocm,
@@ -272,9 +294,21 @@ pub fn write_install_config(vault: &Path, plan: &InstallPlan) -> Result<(), Wiza
             vault,
             &local_config(I3_LOCAL_HEADER, model, revision.as_deref(), device),
         ),
-        InstallPlan::External { model, api_key } => {
-            write_config(vault, &external_config(I3_EXTERNAL_HEADER, model, api_key))
-        }
+        InstallPlan::External {
+            model,
+            api_key,
+            api_base,
+            last_probe,
+        } => write_config(
+            vault,
+            &external_config(
+                I3_EXTERNAL_HEADER,
+                model,
+                api_key,
+                api_base.as_deref(),
+                *last_probe,
+            ),
+        ),
         InstallPlan::Later => write_config(vault, &none_config(I3_NONE_HEADER)),
     }
 }
@@ -312,6 +346,8 @@ pub fn run_install_gate(
         vendor: None,
         dims: Some(gate.dims),
         rss_peak_bytes: Some(gate.rss_peak_bytes),
+        api_base: None,
+        last_probe: None,
     })
 }
 

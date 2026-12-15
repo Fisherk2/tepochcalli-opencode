@@ -15,9 +15,10 @@ use tepochcalli::adapters::ui_wizard::{
     mode_screen, plan_input, progress_screen, rollback_screen, summary_screen, v05_screen,
     v19_screen, v20_screen, EmbedderSub, VStep,
 };
+use tepochcalli::application::embedder_menu::take_preselected;
 use tepochcalli::application::{EmbedderPresence, HomeView};
 use tepochcalli::domain::{installed_state, menu_spec, EmbedderChoice, MenuAction, WizardError};
-use tepochcalli::ports::{HostFacts, MenuView, Ui};
+use tepochcalli::ports::{HostFacts, HttpClient, HttpPostError, MenuView, Ui};
 
 fn view(installed: Option<&str>, presence: EmbedderPresence) -> HomeView {
     HomeView {
@@ -162,6 +163,31 @@ fn v11_suggestion_is_text_and_v12_names_where_the_key_is_saved() {
     assert!(api.contains("API Key"), "{api}");
     assert!(api.contains(".tepochcalli/tepochcalli.toml"), "{api}");
     assert!(api.contains("600"), "{api}");
+    assert!(
+        api.contains("https://opencode.ai/inference/go/openai/v1"),
+        "{api}"
+    );
+    assert!(api.contains("without /embeddings"), "{api}");
+    // beta.17 (F1.3): tres campos en orden base→ID→clave; el ejemplo Go va
+    // integrado en el prompt de la base, sin línea suelta duplicada.
+    let base_at = api
+        .find("Provider base URL (optional")
+        .expect("prompt de la base opcional");
+    let id_at = api
+        .find("Enter your OpenAI API model ID")
+        .expect("prompt del ID");
+    let key_at = api.find("API Key:").expect("prompt de la clave");
+    assert!(
+        base_at < id_at && id_at < key_at,
+        "base → ID → clave:\n{api}"
+    );
+    assert_eq!(
+        api.matches("https://opencode.ai/inference/go/openai/v1")
+            .count(),
+        1,
+        "ejemplo Go integrado una sola vez:\n{api}"
+    );
+    assert!(api.contains("(e.g. qwen3-embedding-8b)"), "{api}");
 }
 
 #[test]
@@ -449,6 +475,425 @@ fn v11_id_invalido_repinta_con_error_y_repide() {
     assert!(
         captured.contains("Invalid HuggingFace model ID"),
         "el repintado con error quedó en la captura:\n{captured}"
+    );
+}
+
+/// Http fake del probe (F1.3): outcome guionizado y registro de la llamada
+/// (url, bearer, body) — la clave solo se aserta aquí, jamás en pantalla.
+struct ProbeHttp {
+    outcome: Result<(u16, Vec<u8>), HttpPostError>,
+    calls: RefCell<Vec<(String, String, String)>>,
+}
+
+impl ProbeHttp {
+    fn new(outcome: Result<(u16, Vec<u8>), HttpPostError>) -> Self {
+        Self {
+            outcome,
+            calls: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl HttpClient for ProbeHttp {
+    fn get(&self, _url: &str) -> Result<Vec<u8>, WizardError> {
+        Err(WizardError::NetDownload)
+    }
+    fn download(&self, _url: &str, _dest: &std::path::Path, _sha: &str) -> Result<(), WizardError> {
+        Err(WizardError::NetDownload)
+    }
+    fn probe(&self, _url: &str) -> Result<(), WizardError> {
+        Ok(())
+    }
+    fn post_bearer_json(
+        &self,
+        url: &str,
+        bearer: &str,
+        body: &str,
+        _timeout: std::time::Duration,
+    ) -> Result<(u16, Vec<u8>), HttpPostError> {
+        self.calls
+            .borrow_mut()
+            .push((url.to_string(), bearer.to_string(), body.to_string()));
+        self.outcome.clone()
+    }
+}
+
+fn v12_view() -> HomeView {
+    view(Some("0.1.0-beta.6"), EmbedderPresence::None)
+}
+
+fn plan_external(ui: &TapUi, v: &HomeView, http: &dyn HttpClient) -> Result<bool, WizardError> {
+    plan_input(
+        ui,
+        v,
+        Some((EmbedderChoice::ExternalApi, None)),
+        &[".tepochcalli/tepochcalli.toml"],
+        http,
+    )
+}
+
+/// V-12 beta.17: base inválida (http no-loopback) e ID con `://` repintan
+/// con error y re-piden; la base válida viaja recortada al buzón.
+#[test]
+fn v12_base_e_id_invalidos_repintan_y_la_base_viaja_al_buzon() {
+    let v = view(Some("0.1.0-beta.6"), EmbedderPresence::None);
+    let ui = TapUi::new(
+        vec![0, 0],
+        vec![
+            "http://example.com/v1".to_string(),
+            "https://opencode.ai/inference/go/openai/v1/".to_string(),
+            "https://qwen3-embedding-8b".to_string(),
+            "qwen3-embedding-8b".to_string(),
+            "sk-test".to_string(),
+        ],
+    );
+    let http = FakeHttp::new(std::collections::HashMap::new());
+    let accepted = plan_input(
+        &ui,
+        &v,
+        Some((EmbedderChoice::ExternalApi, None)),
+        &[".tepochcalli/tepochcalli.toml"],
+        &http,
+    )
+    .expect("tras los re-prompts el flujo cierra");
+    assert!(accepted);
+    let captured = ui.captured().join("\n");
+    assert!(
+        captured.contains("Invalid provider base URL"),
+        "base inválida repintada:\n{captured}"
+    );
+    assert!(
+        captured.contains("separate base and ID"),
+        "guía base/ID visible:\n{captured}"
+    );
+    let preset = take_preselected()
+        .and_then(|mailbox| mailbox.preset)
+        .expect("V-12 deja el preset en el buzón");
+    assert_eq!(
+        preset.api_base.as_deref(),
+        Some("https://opencode.ai/inference/go/openai/v1"),
+        "base recortada (sin `/` final) en el buzón"
+    );
+    assert_eq!(preset.model, "qwen3-embedding-8b");
+    assert_eq!(preset.api_key.as_deref(), Some("sk-test"));
+}
+
+/// V-12 beta.17: base vacía ⇒ sin `api_base` (comportamiento previo) y el
+/// buzón la lleva como `None`.
+#[test]
+fn v12_base_vacia_viaja_como_none_al_buzon() {
+    let v = view(Some("0.1.0-beta.6"), EmbedderPresence::None);
+    let ui = TapUi::new(
+        vec![0, 0],
+        vec![
+            String::new(),
+            "qwen3-embedding-8b".to_string(),
+            "sk-test".to_string(),
+        ],
+    );
+    let http = FakeHttp::new(std::collections::HashMap::new());
+    let accepted = plan_input(
+        &ui,
+        &v,
+        Some((EmbedderChoice::ExternalApi, None)),
+        &[".tepochcalli/tepochcalli.toml"],
+        &http,
+    )
+    .expect("base vacía es válida");
+    assert!(accepted);
+    let preset = take_preselected()
+        .and_then(|mailbox| mailbox.preset)
+        .expect("preset en el buzón");
+    assert_eq!(preset.api_base, None, "sin base ⇒ None, sin escritura");
+}
+
+/// F1.3: «Test embedded model» con éxito ⇒ UNA llamada compuesta
+/// `{base}/embeddings`, dims y latencia en pantalla, y el plan se
+/// preselecciona. La clave no aparece en ninguna captura.
+#[test]
+fn v12_probe_test_exito_preselecciona_y_muestra_dims() {
+    let v = v12_view();
+    let ui = TapUi::new(
+        vec![1, 0],
+        vec![
+            "https://api.example.com/v1".to_string(),
+            "embed-x".to_string(),
+            "sk-secret-xyz".to_string(),
+        ],
+    );
+    let http = ProbeHttp::new(Ok((
+        200,
+        br#"{"data":[{"embedding":[0.1,0.2,0.3]}]}"#.to_vec(),
+    )));
+    let accepted = plan_external(&ui, &v, &http).expect("probe ok ⇒ plan bueno");
+    assert!(accepted);
+    let captured = ui.captured().join("\n");
+    assert!(
+        captured.contains("Embedding OK"),
+        "éxito visible:\n{captured}"
+    );
+    assert!(
+        captured.contains("Test embedded model? (Enter = Skip, Esc = exit)"),
+        "A11y-Minor1: la etiqueta dice el default y la salida:\n{captured}"
+    );
+    assert!(captured.contains("dims=3"), "dims medidas:\n{captured}");
+    assert!(
+        captured.contains("latency="),
+        "latencia medida:\n{captured}"
+    );
+    assert!(
+        !captured.contains("sk-secret-xyz"),
+        "la clave jamás en pantalla:\n{captured}"
+    );
+    let calls = http.calls.borrow();
+    assert_eq!(calls.len(), 1, "exactamente una llamada de probe");
+    assert_eq!(calls[0].0, "https://api.example.com/v1/embeddings");
+    assert_eq!(calls[0].1, "sk-secret-xyz");
+    assert!(
+        calls[0].2.contains("\"model\": \"embed-x\""),
+        "{}",
+        calls[0].2
+    );
+    assert!(calls[0].2.contains("\"input\": \"test\""), "{}", calls[0].2);
+    let preset = take_preselected()
+        .and_then(|mailbox| mailbox.preset)
+        .expect("tras el probe ok el plan se preselecciona");
+    assert_eq!(preset.model, "embed-x");
+    let evidence = preset
+        .last_probe
+        .expect("el probe con éxito deja evidencia para el TOML (S8)");
+    assert_eq!(evidence.dims, 3, "las dims medidas viajan al buzón");
+}
+
+/// F1.3: probe ejecutado y fallido (401) ⇒ causa `auth` visible sin la clave
+/// (ni siquiera si el cuerpo del proveedor la repite), la config NO se
+/// preselecciona y se vuelve a V-12 a corregir; guardar exige Skip explícito.
+#[test]
+fn v12_probe_fallido_vuelve_a_v12_sin_preseleccionar() {
+    let v = v12_view();
+    let ui = TapUi::new(
+        vec![1, 0, 0],
+        vec![
+            "https://api.example.com/v1".to_string(),
+            "embed-roto".to_string(),
+            "sk-secret-xyz".to_string(),
+            "https://api.example.com/v1".to_string(),
+            "embed-bueno".to_string(),
+            "sk-secret-xyz".to_string(),
+        ],
+    );
+    let http = ProbeHttp::new(Ok((401, br#"{"error":"bad key sk-secret-xyz"}"#.to_vec())));
+    let accepted = plan_external(&ui, &v, &http).expect("segunda vuelta con Skip cierra");
+    assert!(accepted);
+    let captured = ui.captured().join("\n");
+    assert!(
+        captured.contains("Probe failed (auth)"),
+        "causa clasificada visible:\n{captured}"
+    );
+    assert!(
+        captured.contains("check the API key"),
+        "A11y-I2: cláusula accionable para auth:\n{captured}"
+    );
+    assert!(
+        !captured.contains("sk-secret-xyz"),
+        "ni el cuerpo crudo ni la clave cruzan a la pantalla:\n{captured}"
+    );
+    assert_eq!(http.calls.borrow().len(), 1, "una sola llamada (la pedida)");
+    let preset = take_preselected()
+        .and_then(|mailbox| mailbox.preset)
+        .expect("la segunda vuelta (Skip) sí preselecciona");
+    assert_eq!(
+        preset.model, "embed-bueno",
+        "el ID del probe fallido nunca se preseleccionó"
+    );
+    assert_eq!(
+        preset.last_probe, None,
+        "fallo + Skip posterior: sin evidencia de probe"
+    );
+}
+
+/// F1.3: Skip ⇒ cero llamadas, guarda permitida con aviso «configuration
+/// untested» junto al resumen; la selección es del usuario (default Skip).
+#[test]
+fn v12_probe_skip_no_llama_y_avisa_sin_probar() {
+    let v = v12_view();
+    let ui = TapUi::new(
+        vec![0, 0],
+        vec![
+            "https://api.example.com/v1".to_string(),
+            "embed-x".to_string(),
+            "sk-secret-xyz".to_string(),
+        ],
+    );
+    let http = ProbeHttp::new(Err(HttpPostError::Timeout));
+    let accepted = plan_external(&ui, &v, &http).expect("Skip guarda igual");
+    assert!(accepted);
+    let captured = ui.captured().join("\n");
+    assert!(
+        captured.to_lowercase().contains("untested"),
+        "aviso sin probar visible:\n{captured}"
+    );
+    assert!(
+        http.calls.borrow().is_empty(),
+        "Skip ⇒ contador de llamadas 0"
+    );
+    let preset = take_preselected()
+        .and_then(|mailbox| mailbox.preset)
+        .expect("el plan se preselecciona");
+    assert_eq!(preset.last_probe, None, "Skip ⇒ sin evidencia de probe");
+}
+
+/// F1.3 sin base: el wizard no conoce el endpoint nativo y sin venv en este
+/// momento (install fresco) el probe se declara no disponible y equivale a
+/// Skip con aviso — nunca bloquea ni llama por HTTP.
+#[test]
+fn v12_probe_sin_base_sin_venv_es_no_disponible_y_guarda() {
+    let v = v12_view();
+    let ui = TapUi::new(
+        vec![1, 0],
+        vec![
+            String::new(),
+            "mistral/embed-1".to_string(),
+            "sk-secret-xyz".to_string(),
+        ],
+    );
+    let http = ProbeHttp::new(Err(HttpPostError::Network));
+    let accepted = plan_external(&ui, &v, &http).expect("no disponible ⇒ guarda con aviso");
+    assert!(accepted);
+    let captured = ui.captured().join("\n");
+    assert!(
+        captured.contains("unavailable"),
+        "indisponibilidad declarada:\n{captured}"
+    );
+    assert!(
+        http.calls.borrow().is_empty(),
+        "sin base no hay POST directo"
+    );
+    let preset = take_preselected()
+        .and_then(|mailbox| mailbox.preset)
+        .expect("guarda como Skip");
+    assert_eq!(preset.api_base, None);
+    assert_eq!(preset.model, "mistral/embed-1");
+    assert_eq!(preset.last_probe, None, "no disponible ⇒ sin evidencia");
+}
+
+/// A11y-I1: la pantalla de error del probe NO se repinta limpia al instante:
+/// la siguiente pantalla mostrada antes del siguiente input conserva el
+/// texto «Probe failed» (si no, `clear_screen` lo borra del scrollback).
+#[test]
+fn v12_probe_fallido_la_pantalla_retiene_el_error() {
+    let v = v12_view();
+    let ui = TapUi::new(
+        vec![1, 0, 0],
+        vec![
+            "https://api.example.com/v1".to_string(),
+            "embed-roto".to_string(),
+            "sk-secret-xyz".to_string(),
+            "https://api.example.com/v1".to_string(),
+            "embed-bueno".to_string(),
+            "sk-secret-xyz".to_string(),
+        ],
+    );
+    let http = ProbeHttp::new(Ok((401, br#"{"error":"nope"}"#.to_vec())));
+    let accepted = plan_external(&ui, &v, &http).expect("segunda vuelta cierra");
+    assert!(accepted);
+    only_drain_mailbox();
+    // El último panel antes del SEGUNDO input de base debe ser el del error.
+    let events = ui.captured();
+    let base_inputs: Vec<usize> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with("INPUT Provider base URL"))
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(base_inputs.len(), 2, "dos rondas de captura: {events:?}");
+    let before_second = &events[..base_inputs[1]];
+    let last_panel = before_second
+        .iter()
+        .rev()
+        .find(|line| line.starts_with("PANEL"))
+        .expect("hay panel antes del segundo input");
+    assert!(
+        last_panel.contains("Probe failed"),
+        "la pantalla retenida muestra el error:\n{last_panel}"
+    );
+}
+
+fn only_drain_mailbox() {
+    let _ = take_preselected();
+}
+
+/// A11y-I2: cada causa lleva su cláusula accionable en la misma frase;
+/// timeout recomienda reintentar sin el genérico «correct the fields».
+#[test]
+fn v12_probe_fallido_nombra_la_accion_segun_la_causa() {
+    for (outcome, clause, forbidden) in [
+        (
+            Err(HttpPostError::Timeout),
+            "check the connection and retry",
+            "correct the fields",
+        ),
+        (
+            Ok((404, br#"{"error":"no model"}"#.to_vec())),
+            "check the base URL and model ID",
+            "",
+        ),
+    ] {
+        let v = v12_view();
+        let ui = TapUi::new(
+            vec![1, 0, 0],
+            vec![
+                "https://api.example.com/v1".to_string(),
+                "embed-x".to_string(),
+                "sk-secret-xyz".to_string(),
+                "https://api.example.com/v1".to_string(),
+                "embed-x".to_string(),
+                "sk-secret-xyz".to_string(),
+            ],
+        );
+        let http = ProbeHttp::new(outcome);
+        plan_external(&ui, &v, &http).expect("segunda vuelta (Skip) cierra");
+        only_drain_mailbox();
+        let captured = ui.captured().join("\n");
+        assert!(captured.contains(clause), "cláusula visible:\n{captured}");
+        if !forbidden.is_empty() {
+            assert!(
+                !captured.contains(forbidden),
+                "sin el genérico:\n{captured}"
+            );
+        }
+    }
+}
+
+/// L2: la clave recién capturada en V-12 queda anotada en el registro del
+/// scrubber (`note_secrets`) antes del probe, para que log/paneles la tapen
+/// aunque viaje en un stderr ajeno. Clave única por test (registro global).
+#[test]
+fn v12_clave_capturada_queda_anotada_en_el_scrubber() {
+    let v = v12_view();
+    let secret = "sk-noted-v12-7c1d";
+    let ui = TapUi::new(
+        vec![0, 0],
+        vec![
+            "https://api.example.com/v1".to_string(),
+            "embed-x".to_string(),
+            secret.to_string(),
+        ],
+    );
+    let http = ProbeHttp::new(Err(HttpPostError::Network));
+    let accepted = plan_external(&ui, &v, &http).expect("Skip cierra");
+    assert!(accepted);
+    only_drain_mailbox();
+    assert!(
+        tepochcalli::domain::failure::snapshot_secrets()
+            .iter()
+            .any(|known| known == secret),
+        "la clave capturada está anotada para el scrubber"
+    );
+    assert_eq!(
+        tepochcalli::domain::failure::scrub_now(&format!("k={secret}")),
+        "k=[redacted]",
+        "y el scrubber la enmascara"
     );
 }
 

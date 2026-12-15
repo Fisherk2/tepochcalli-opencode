@@ -345,6 +345,8 @@ fn i5_leaves_no_index_and_keeps_placeholders() {
         vendor: None,
         dims: Some(384),
         rss_peak_bytes: Some(1),
+        api_base: None,
+        last_probe: None,
     };
     let indexed = run_phase7(vault.path(), &report).expect("I5 persists the metadata");
     assert!(indexed.build_deferred);

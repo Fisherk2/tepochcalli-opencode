@@ -50,6 +50,19 @@ pub struct Phase6Deps<'a> {
     pub non_interactive: bool,
 }
 
+/// Evidencia del último probe manual con éxito (beta.17 S8): dims y latencia
+/// medidas de la única llamada F1.3. Viaja del buzón al builder
+/// (`external_config`), que la persiste como `last_probe_dims`/
+/// `last_probe_latency_ms` para que `rag_status.last_probe` la publique.
+/// `None` en toda la cadena = nunca se probó (o se saltó/falló): sin claves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastProbe {
+    /// Dimensiones del primer vector devuelto por el endpoint.
+    pub dims: u32,
+    /// Latencia medida de la llamada, en milisegundos.
+    pub latency_ms: u64,
+}
+
 /// What the install established: the `[embedding]` choice plus gate evidence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Phase6Report {
@@ -74,6 +87,13 @@ pub struct Phase6Report {
     pub dims: Option<u32>,
     /// Gate-measured RSS peak in bytes (`None` for paths 4-5).
     pub rss_peak_bytes: Option<u64>,
+    /// URL base del endpoint API (beta.17, F1.1): solo en memoria entre el
+    /// pick externo y la escritura de la config; `None` = sin base (LiteLLM
+    /// deriva por el prefijo del id, comportamiento previo intacto).
+    pub api_base: Option<String>,
+    /// Evidencia del probe manual con éxito (S8): se persiste en el TOML;
+    /// `None` = sin probe (skip/fallo/sin UI), cero claves `last_probe_*`.
+    pub last_probe: Option<LastProbe>,
 }
 
 impl Phase6Report {
@@ -90,6 +110,8 @@ impl Phase6Report {
             vendor: None,
             dims: None,
             rss_peak_bytes: None,
+            api_base: None,
+            last_probe: None,
         }
     }
 
@@ -105,6 +127,8 @@ impl Phase6Report {
             vendor: None,
             dims: None,
             rss_peak_bytes: None,
+            api_base: None,
+            last_probe: None,
         }
     }
 }
@@ -121,6 +145,12 @@ pub struct PresetModel {
     pub device: String,
     /// Clave de V-12: viaja solo en memoria hasta la config gitignored.
     pub api_key: Option<String>,
+    /// URL base opcional de V-12 (beta.17): `None` = campo vacío, no se
+    /// escribe `api_base` en el TOML (ausencia = comportamiento previo).
+    pub api_base: Option<String>,
+    /// Evidencia del probe manual con éxito (S8): `Some` solo si el usuario
+    /// probó en V-12 y la llamada respondió; el builder la persiste.
+    pub last_probe: Option<LastProbe>,
 }
 
 /// Contenido del buzón: la fila de V-10 con sus hechos y, si `--model` llegó

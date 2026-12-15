@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crate::adapters::fetch::{fetch_verified, FetchError};
 use crate::domain::{CancelToken, WizardError};
-use crate::ports::HttpClient;
+use crate::ports::{HttpClient, HttpPostError};
 
 /// GET timeout for every request (payloads, `uv` binary, HF estimates).
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -211,6 +211,49 @@ impl HttpClient for UreqHttpClient {
             return Err(WizardError::UserAborted);
         }
         fetch_verified(url, dest, expected_sha256, Some(cancel)).map_err(map_fetch_error)
+    }
+
+    /// F1.3: POST del probe con status explícito (sin convertirlo en error)
+    /// y presupuesto corto del llamador. Sin redirects: un 3xx jamás
+    /// reenvía el bearer a otro origen. El token viaja solo en memoria.
+    fn post_bearer_json(
+        &self,
+        url: &str,
+        bearer: &str,
+        body: &str,
+        timeout: Duration,
+    ) -> Result<(u16, Vec<u8>), HttpPostError> {
+        self.transport_allowed(url)
+            .map_err(|_| HttpPostError::Network)?;
+        // Guarda de cabecera: el builder de ureq/http paniquea ante un valor
+        // inválido; una clave con controles/espacios no es un bearer usable.
+        if bearer.is_empty() || !bearer.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
+            return Err(HttpPostError::Network);
+        }
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .build();
+        let agent = ureq::Agent::new_with_config(config);
+        match agent
+            .post(url)
+            .header("Authorization", format!("Bearer {bearer}"))
+            .header("Content-Type", "application/json")
+            .send(body)
+        {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                read_capped(response)
+                    .map(|bytes| (status, bytes))
+                    .map_err(|_| HttpPostError::Network)
+            }
+            Err(ureq::Error::Timeout(_)) => Err(HttpPostError::Timeout),
+            Err(ureq::Error::Io(io)) if io.kind() == ErrorKind::TimedOut => {
+                Err(HttpPostError::Timeout)
+            }
+            Err(_) => Err(HttpPostError::Network),
+        }
     }
 
     /// R-offline-1: solo importa «¿hay red?», así que un 4xx/5xx es `Ok`.

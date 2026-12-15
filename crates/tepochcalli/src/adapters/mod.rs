@@ -4,6 +4,7 @@
 //! `map_err` — no `unwrap`/`expect` in this tree.
 
 pub mod archive;
+pub mod embedder_v12;
 pub mod fetch;
 pub mod host;
 pub mod http;

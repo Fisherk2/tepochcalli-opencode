@@ -947,13 +947,37 @@ fn v14_v11_v12_llenan_el_buzon_sin_escribir_config() {
     assert_eq!(preset.model, "org/embed");
     assert_eq!(preset.device, "cpu");
     assert!(preset.api_key.is_none(), "el local no lleva clave");
+    assert!(preset.api_base.is_none(), "el local no lleva base");
+    assert!(preset.last_probe.is_none(), "el local no lleva evidencia");
 
-    preselect_external_model("go-embed", "clave-de-prueba", &host);
+    preselect_external_model(
+        "go-embed",
+        Some("https://opencode.ai/inference/go/openai/v1"),
+        "clave-de-prueba",
+        Some(tepochcalli::application::LastProbe {
+            dims: 384,
+            latency_ms: 42,
+        }),
+        &host,
+    );
     let api = take_preselected().expect("V-12 respondida");
     assert_eq!(api.choice, EmbedderChoice::ExternalApi);
     let preset = api.preset.expect("ID y clave ya decididos");
     assert_eq!(preset.model, "go-embed");
+    assert_eq!(
+        preset.api_base.as_deref(),
+        Some("https://opencode.ai/inference/go/openai/v1"),
+        "la base viaja en el buzón"
+    );
     assert_eq!(preset.api_key.as_deref(), Some("clave-de-prueba"));
+    assert_eq!(
+        preset.last_probe,
+        Some(tepochcalli::application::LastProbe {
+            dims: 384,
+            latency_ms: 42
+        }),
+        "la evidencia del probe viaja en el buzón"
+    );
     assert!(
         ui.events().is_empty(),
         "ninguna de estas tres funciones pregunta a la UI"

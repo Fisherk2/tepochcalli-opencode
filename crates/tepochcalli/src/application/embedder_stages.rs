@@ -376,7 +376,13 @@ fn write_change_config(
     let body = config_text(vault).unwrap_or_default();
     if picked.provider == Provider::Api.as_str() {
         let out = preserve_chunking_section(
-            &external_config(CHANGE_EXTERNAL_HEADER, packed.model, packed.key),
+            &external_config(
+                CHANGE_EXTERNAL_HEADER,
+                packed.model,
+                packed.key,
+                packed.api_base,
+                packed.last_probe,
+            ),
             &body,
         );
         return write_config(vault, &out);

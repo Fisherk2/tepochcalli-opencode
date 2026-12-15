@@ -142,6 +142,8 @@ mod tests {
             vendor: None,
             dims: Some(384),
             rss_peak_bytes: Some(1),
+            api_base: None,
+            last_probe: None,
         };
         let report = match run_phase7(vault.path(), &phase6) {
             Ok(report) => report,
@@ -180,6 +182,8 @@ mod tests {
             vendor: None,
             dims: None,
             rss_peak_bytes: None,
+            api_base: None,
+            last_probe: None,
         };
         let report = match run_phase7(vault.path(), &phase6) {
             Ok(report) => report,
@@ -234,6 +238,8 @@ mod tests {
             vendor: None,
             dims: Some(384),
             rss_peak_bytes: Some(1),
+            api_base: None,
+            last_probe: None,
         };
         if let Err(err) = run_phase7(vault.path(), &phase6) {
             panic!("run_phase7: {err:?}");

@@ -4,27 +4,32 @@
 //! pinta una pantalla con el bloque común de `adapters/ui_screen`. Las rutas
 //! son las del pegado del dueño y se comprueban aquí sin Terminal.
 //!
-//! Umbral 501-700 justificado (CODE_STYLE): un solo módulo tiene las 12
-//! pantallas V-05…V-18, el grafo y las preguntas que las recorren; partirlo
-//! por pantallas duplicaría el bloque común y rompería la comparación con la
-//! instantánea del dueño.
+//! Umbral 701-1000 justificado con advertencia (CODE_STYLE): un solo módulo
+//! tiene las pantallas V-05…V-18 salvo V-12 (extraída a `embedder_v12` en el
+//! corrector beta.17, I6: 1213 → 981 líneas), el grafo y las preguntas que
+//! las recorren; partirlo más duplicaría el bloque común y rompería la
+//! comparación con la instantánea del dueño. Bajar de 700 exige extraer el
+//! resto de pantallas a módulos propios (plan restante, sin prisa).
 
 use std::path::Path;
 
 use crate::adapters::ui_screen::{hardware_block, Decoration, Screen, KEYS_MENU};
-use crate::adapters::SysHostProbe;
-use crate::adapters::UreqHttpClient;
+use crate::adapters::{SysHostProbe, UreqHttpClient};
 use crate::application::embedder_menu::{
     ask_cuda_device, ask_rocm_device, blocked_vendor_lines, cuda_cc_suffix, is_cuda_n_row,
-    is_rocm_n_row, preselect_choice, preselect_external_model, preselect_local_model,
-    probe_download_line, remember_download_preview, rocm_gfx_suffix,
+    is_rocm_n_row, preselect_choice, preselect_local_model, probe_download_line,
+    remember_download_preview, rocm_gfx_suffix,
 };
 use crate::application::{embedder_rows, EmbedderPresence, HomeView};
 use crate::domain::{EmbedderChoice, MenuAction, WizardError};
+
+/// V-12 vive en su módulo (I6): se re-exporta para no romper las rutas
+/// existentes (`adapters::ui_wizard::api_screen` en tests y callers).
+pub use crate::adapters::embedder_v12::api_screen;
 use crate::ports::{GpuVendor, HostFacts, HostProbe, HttpClient, Ui, NO_DEFAULT};
 
 /// Pantallas que el grafo puede recorrer después del menú. `EmbedderInput`
-/// se resuelve en V-11 (ID de HF) o V-12 (ID + clave de API) según la fila.
+/// se resuelve en V-11 (ID de HF) o V-12 (base+ID+clave de API) según la fila.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VStep {
     Confirm,
@@ -88,7 +93,7 @@ pub fn absolute_vault(path: &Path) -> String {
         .into_owned()
 }
 
-fn base(
+pub(crate) fn base(
     view: &HomeView,
     title: &str,
     notice: Option<String>,
@@ -113,7 +118,7 @@ fn base(
 
 /// Líneas de scopes (`  - {scope}`) sin heading: el heading va en el
 /// campo `intro` de la Screen (`📂 {vault} -> {intro}`).
-fn scopes_lines(scopes: &[&str]) -> String {
+pub(crate) fn scopes_lines(scopes: &[&str]) -> String {
     let mut out = String::new();
     for scope in scopes {
         out.push_str(&format!("  - {scope}\n"));
@@ -275,32 +280,6 @@ pub fn hf_id_screen(view: &HomeView, scopes: &[&str]) -> Screen {
          https://huggingface.co/models?other=text-embeddings-inference\n\
          https://huggingface.co/models?other=text-embeddings\n\
          https://huggingface.co/models?other=embedding\n",
-    );
-    let mut screen = base(
-        view,
-        "🟣 Change Embedder 🟣",
-        None,
-        Some(KEYS_MENU),
-        Decoration::Angles,
-        body,
-    );
-    screen.intro =
-        Some("The following files/directories will be replaced and updated:".to_string());
-    screen
-}
-
-/// V-12: ID + clave secreta, con los ficheros a tocar al frente y el
-/// destino de la clave visible.
-#[must_use]
-pub fn api_screen(view: &HomeView, scopes: &[&str]) -> Screen {
-    let mut body = scopes_lines(scopes);
-    body.push_str(
-        "\nEnter your OpenAI API model ID (e.g. qwen3-embedding-8b):\n\n\
-         ▶️ Type the model ID\n\n\
-         API Key:\n\n\
-         ▶️ Type the key (it is not shown on screen)\n\n\
-         ⚠️ Only embedding-dedicated models are accepted. Your key is stored in \
-         `.tepochcalli/tepochcalli.toml` (mode 600 and gitignored).\n",
     );
     let mut screen = base(
         view,
@@ -589,8 +568,9 @@ pub fn ask_mode(
     Ok(Some((choice, device)))
 }
 
-/// V-11 (ID de HF) o V-12 (ID + clave): todo viaja al buzón en memoria, así
-/// que un «No» en V-05 no ha escrito ni un byte. `false` = «Cancelar» ⇒ menú.
+/// V-11 (ID de HF) o V-12 (base + ID + clave): todo viaja al buzón en
+/// memoria, así que un «No» en V-05 no ha escrito ni un byte.
+/// `false` = «Cancelar» ⇒ menú.
 /// S7: el device explícito de la fila cuda:N gana a la fila.
 pub fn plan_input(
     ui: &dyn Ui,
@@ -644,19 +624,10 @@ pub fn plan_input(
                 .unwrap_or("cpu");
             preselect_local_model(id, device, choice, &host);
         }
+        // V-12 vive en `embedder_v12` (I6); aquí solo se delega y el
+        // Accept/Cancel final de abajo sigue siendo de `plan_input`.
         Some((EmbedderChoice::ExternalApi, _)) => {
-            let mut screen = api_screen(view, scopes);
-            ui.screen_panel(&screen.render());
-            let id = ui.input("Embedding model ID of your API", None)?;
-            let key = ui.input_secret("API Key")?;
-            if id.trim().is_empty() || key.trim().is_empty() {
-                return Err(WizardError::UserAborted);
-            }
-            // Un proveedor API no descarga pesos locales: la línea va
-            // integrada en esta misma pantalla repintada (sin panel aparte).
-            screen.body.push_str("\nDownload: none (API model)\n");
-            ui.screen_panel(&screen.render());
-            preselect_external_model(id.trim(), key.trim(), &host);
+            crate::adapters::embedder_v12::plan_v12_input(ui, view, scopes, http, &host)?
         }
         Some((EmbedderChoice::ConfigureLater, _)) => {
             preselect_choice(EmbedderChoice::ConfigureLater, &host)

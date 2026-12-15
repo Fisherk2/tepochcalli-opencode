@@ -32,10 +32,31 @@ pub(crate) fn config_value(body: &str, key: &str) -> Option<String> {
     })
 }
 
+/// Writer-side escape for basic strings (TOML y JSON comparten esta forma):
+/// backslash y comilla escapados, controles C0 como `\n`/`\r`/`\t` cortos y
+/// el resto como `\\u00XX` — jamás un control crudo rompiendo la línea.
+fn escape_basic_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04X}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// TOML writer-side escape: backslash first, then the quote. Pinned pair
 /// reader↔writer: [`config_value`] undoes exactly this order (dd12cef).
 pub(crate) fn toml_escape(raw: &str) -> String {
-    raw.replace('\\', "\\\\").replace('"', "\\\"")
+    escape_basic_string(raw)
 }
 
 /// Minimal JSON reader for the one-line flow contracts (same hand-rolled
@@ -89,7 +110,7 @@ pub(crate) fn json_string(body: &str, key: &str) -> Option<String> {
 
 /// JSON writer-side escape (models written into sidecars/report bodies).
 pub(crate) fn json_escape(raw: &str) -> String {
-    raw.replace('\\', "\\\\").replace('"', "\\\"")
+    escape_basic_string(raw)
 }
 
 /// `true` cuando el cuerpo de config pide la ruta 5 degradada
@@ -279,6 +300,20 @@ mod tests {
         assert_eq!(json_u32(body, "n"), Some(42));
         assert_eq!(json_u32(body, "big"), None, "desbordar u32 no es 0");
         assert_eq!(json_u64(body, "missing"), None);
+    }
+
+    /// L5: controles C0 jamás crudos en TOML/JSON escritos (romperían la
+    /// línea o el parse): `\n`/`\r`/`\t` cortos y resto como `\\u00XX`.
+    #[test]
+    fn escapers_escape_control_characters() {
+        let raw = "a\nb\rc\td\u{1}e\u{1f}f";
+        let expected = "a\\nb\\rc\\td\\u0001e\\u001Ff";
+        assert_eq!(toml_escape(raw), expected);
+        assert_eq!(json_escape(raw), expected);
+        // El JSON resultante lo acepta un parser real y devuelve el original.
+        let quoted = format!("\"{}\"", json_escape(raw));
+        let parsed: String = serde_json::from_str(&quoted).expect("JSON válido");
+        assert_eq!(parsed, raw);
     }
 
     #[test]

@@ -12,7 +12,7 @@ pub mod proc;
 pub mod ui;
 
 pub use host::{GpuInfo, GpuVendor, HostFacts, HostProbe};
-pub use net::HttpClient;
+pub use net::{HttpClient, HttpPostError};
 pub use payload::{MergeReport, PayloadSource};
 pub use proc::{CommandOutput, CommandRunner};
 pub use ui::{

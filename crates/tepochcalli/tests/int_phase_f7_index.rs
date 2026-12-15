@@ -36,6 +36,8 @@ fn path1_report() -> Phase6Report {
         vendor: None,
         dims: Some(384),
         rss_peak_bytes: Some(650_000_000),
+        api_base: None,
+        last_probe: None,
     }
 }
 
@@ -48,6 +50,8 @@ fn path5_report() -> Phase6Report {
         vendor: None,
         dims: None,
         rss_peak_bytes: None,
+        api_base: None,
+        last_probe: None,
     }
 }
 
@@ -173,6 +177,8 @@ fn i5_external_provider_persists_model_with_null_dims_and_null_revision() {
         vendor: None,
         dims: None,
         rss_peak_bytes: None,
+        api_base: None,
+        last_probe: None,
     };
 
     let report: Phase7Report =

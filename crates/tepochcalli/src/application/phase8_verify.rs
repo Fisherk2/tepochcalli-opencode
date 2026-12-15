@@ -279,6 +279,7 @@ mod tests {
         std::fs::write(config, "[embedding]\nprovider = \"none\"\n").expect("config");
         let entry = super::super::phase8::expected_rag_entry(
             super::super::phase8::merged_environment(None).expect("env"),
+            serde_json::json!({"execution": super::super::phase8::EXECUTION_TIMEOUT_MS}),
         );
         let doc = serde_json::json!({"mcp": {"servers": {MANAGED_RAG: entry}}});
         std::fs::write(

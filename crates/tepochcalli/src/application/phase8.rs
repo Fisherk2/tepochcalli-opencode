@@ -44,6 +44,11 @@ pub(super) const CONTRACT_ROOT_ENV: &str = "TEPOCHCALLI_ROOT";
 pub const MODEL_DIR_ENV: &str = "MODEL_DIR";
 /// Default destination, relative to the vault (plural, S1).
 const MODELS_DEFAULT_DIR: &str = ".tepochcalli/models";
+/// Execution bound of the managed entry (beta.17: `timeout.execution` =
+/// 3600000 ms = 1 h caps a long-running tool call — spec-mcp-server
+/// §Enmienda beta.17). Imposed on the managed entry only; other servers'
+/// `timeout` values are never touched.
+pub const EXECUTION_TIMEOUT_MS: u64 = 3_600_000;
 /// Temp file for the atomic rename (same dir ⇒ same filesystem).
 const OPENCODE_TMP: &str = "opencode.json.tmp";
 
@@ -72,12 +77,16 @@ pub fn mcp_python_command() -> &'static str {
 }
 
 /// The exact entry I1 manages (spec-installer-wizard §Merge): key order is
-/// the payload's (`type/command/cwd/protocol/environment/disabled`), preserved by
+/// the payload's
+/// (`type/command/cwd/protocol/environment/timeout/disabled`), preserved by
 /// the `preserve_order` serializer on both write and comparison. `protocol`
 /// is pinned to `legacy` (spec-mcp-server §Enmienda 2026-12-10: skip OpenCode's
-/// auto `server/discover` probe; the server stays dual-era).
+/// auto `server/discover` probe; the server stays dual-era). `timeout` carries
+/// the imposed `execution` bound (beta.17) plus whatever sibling subkeys the
+/// existing entry already had (built by the caller in `merge_servers`).
 pub(super) fn expected_rag_entry(
     environment: serde_json::Map<String, serde_json::Value>,
+    timeout: serde_json::Value,
 ) -> serde_json::Value {
     serde_json::json!({
         "type": "local",
@@ -85,6 +94,7 @@ pub(super) fn expected_rag_entry(
         "cwd": ".",
         "protocol": "legacy",
         "environment": serde_json::Value::Object(environment),
+        "timeout": timeout,
         "disabled": false
     })
 }
@@ -165,9 +175,23 @@ fn merge_servers(doc: &mut serde_json::Value) -> Result<bool, WizardError> {
     if servers.shift_remove(STALE_MARKITDOWN).is_some() {
         changed = true;
     }
-    let expected = expected_rag_entry(merged_environment(
-        servers.get(MANAGED_RAG).and_then(|e| e.get("environment")),
-    )?);
+    // beta.17: `timeout.execution` = 1 h se impone solo en la entrada
+    // gestionada; las subclaves hermanas ya presentes (`startup`…) se
+    // conservan y un `timeout` no-objeto se sustituye por el objeto impuesto.
+    let mut timeout = match servers.get(MANAGED_RAG).and_then(|e| e.get("timeout")) {
+        Some(value @ serde_json::Value::Object(_)) => value.clone(),
+        _ => serde_json::json!({}),
+    };
+    if let Some(map) = timeout.as_object_mut() {
+        map.insert(
+            "execution".to_string(),
+            serde_json::json!(EXECUTION_TIMEOUT_MS),
+        );
+    }
+    let expected = expected_rag_entry(
+        merged_environment(servers.get(MANAGED_RAG).and_then(|e| e.get("environment")))?,
+        timeout,
+    );
     match servers.get(MANAGED_RAG) {
         Some(current) if current == &expected => {}
         _ => {

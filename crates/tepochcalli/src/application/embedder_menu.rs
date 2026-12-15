@@ -16,7 +16,7 @@ use crate::domain::{EmbedderChoice, WizardError};
 use crate::ports::{HostProbe, HttpClient, Ui};
 
 use super::embedder_types::store_preselected;
-pub use super::embedder_types::{Preselected, PresetModel};
+pub use super::embedder_types::{LastProbe, Preselected, PresetModel};
 use super::text::config_value;
 
 pub use super::embedder_flow::{
@@ -68,10 +68,19 @@ pub fn preselect_choice(choice: EmbedderChoice, host: &dyn HostProbe) {
     });
 }
 
-/// V-12 ya respondida: ID y clave viajan en memoria (`api_key` nunca se
-/// imprime ni se escribe antes de V-05). `run_phase6` y el cambio consumen el
-/// buzón en vez de volver a preguntar bajo la barra de progreso.
-pub fn preselect_external_model(model: &str, api_key: &str, host: &dyn HostProbe) {
+/// V-12 ya respondida: ID, clave, base opcional y evidencia del probe con
+/// éxito viajan en memoria (`api_key` nunca se imprime ni se escribe antes
+/// de V-05). `run_phase6` y el cambio consumen el buzón en vez de volver a
+/// preguntar bajo la barra de progreso. `api_base = None` (o vacío) = sin
+/// base: no se escribe la clave. `last_probe = None` = skip/fallo/sin UI:
+/// el builder no escribe claves `last_probe_*`.
+pub fn preselect_external_model(
+    model: &str,
+    api_base: Option<&str>,
+    api_key: &str,
+    last_probe: Option<LastProbe>,
+    host: &dyn HostProbe,
+) {
     store_preselected(Preselected {
         choice: EmbedderChoice::ExternalApi,
         facts: host.snapshot(),
@@ -80,6 +89,11 @@ pub fn preselect_external_model(model: &str, api_key: &str, host: &dyn HostProbe
             revision: None,
             device: "cpu".to_string(),
             api_key: Some(api_key.to_string()),
+            api_base: api_base
+                .map(str::trim)
+                .filter(|base| !base.is_empty())
+                .map(str::to_string),
+            last_probe,
         }),
     });
 }
@@ -101,6 +115,8 @@ pub fn preselect_local_model(
             revision: None,
             device: device.to_string(),
             api_key: None,
+            api_base: None,
+            last_probe: None,
         }),
     });
 }
@@ -177,6 +193,8 @@ pub fn preselect_model(
             revision: revision.map(str::to_string),
             device,
             api_key: None,
+            api_base: None,
+            last_probe: None,
         }),
     });
 }

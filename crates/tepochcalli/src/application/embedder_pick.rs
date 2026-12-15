@@ -34,6 +34,8 @@ pub(crate) fn preset_to_pick(
                     vendor: None,
                     dims: None,
                     rss_peak_bytes: None,
+                    api_base: preset.api_base.clone(),
+                    last_probe: preset.last_probe,
                 },
                 None,
             )));
@@ -157,6 +159,11 @@ fn pending_external(ui: &dyn Ui) -> Result<Phase6Report, WizardError> {
         vendor: None,
         dims: None,
         rss_peak_bytes: None,
+        // shortcut: el pick de menú sin pantalla V-12 no pide base (None);
+        // el cambio con buzón (V-12) la trae en `preset_to_pick`.
+        api_base: None,
+        // shortcut: sin V-12 no hay probe que evidenciar (None, S8).
+        last_probe: None,
     })
 }
 
@@ -174,6 +181,11 @@ fn unpack_external(packed: &str) -> (&str, Option<&str>) {
 pub(crate) struct Unpacked<'a> {
     pub(crate) model: &'a str,
     pub(crate) key: &'a str,
+    /// Base URL del pick externo (beta.17): viaja del reporte a C3 sin
+    /// empaquetar en el `model\0key` (ese par queda byte a byte).
+    pub(crate) api_base: Option<&'a str>,
+    /// Evidencia del probe con éxito (S8): mismo viaje sin empaquetar.
+    pub(crate) last_probe: Option<super::embedder_types::LastProbe>,
 }
 
 /// Guarda P0-1: un provider con embedder nunca puede quedar sin modelo vivo.
@@ -191,7 +203,12 @@ pub(crate) fn unpack_model(picked: &Phase6Report) -> Result<Option<Unpacked<'_>>
         if model.is_empty() || key.is_empty() {
             return Err(WizardError::ModelInvalid);
         }
-        return Ok(Some(Unpacked { model, key }));
+        return Ok(Some(Unpacked {
+            model,
+            key,
+            api_base: picked.api_base.as_deref(),
+            last_probe: picked.last_probe,
+        }));
     }
     if packed.is_empty() {
         return Err(WizardError::ModelInvalid);
@@ -199,6 +216,8 @@ pub(crate) fn unpack_model(picked: &Phase6Report) -> Result<Option<Unpacked<'_>>
     Ok(Some(Unpacked {
         model: packed,
         key: "",
+        api_base: None,
+        last_probe: None,
     }))
 }
 

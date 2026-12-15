@@ -287,6 +287,8 @@ Ingrese ID del modelo embedder de tu OpenAI API (e.g. qwen3-embedding-8b):
 
 ▶️ [Input text modificable de una linea, donde el usuario debera ingresar el ID del modelo]
 
+URL base del proveedor (ejemplo OpenCode Go): https://opencode.ai/inference/go/openai/v1 (sin el sufijo /embeddings)
+
 API Key: 
 
 ▶️ [Secret text modificable de una linea, donde el usuario debera ingresar el API_KEY de su proveedor]

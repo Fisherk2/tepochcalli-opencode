@@ -160,6 +160,7 @@ fn managed_entry(environment: serde_json::Value) -> String {
         "cwd": ".",
         "protocol": "legacy",
         "environment": environment,
+        "timeout": {"execution": 3600000},
         "disabled": false
     }}}})
     .to_string()
@@ -355,6 +356,69 @@ fn i1_entry_without_environment_gains_roots_and_model_dir() {
         serde_json::json!({ "TEPOCHCALLI_ROOT": ".", "MODEL_DIR": ".tepochcalli/models" }),
         "only the imposed keys"
     );
+}
+
+/// beta.17: la entrada gestionada lleva `timeout.execution = 3600000` al
+/// crearse y al fusionar sobre una previa distinta (conservando el resto de
+/// subclaves de `timeout`); el `timeout` de otros servers ajenos no se toca.
+#[test]
+fn i1_imposes_execution_timeout_on_the_managed_entry_only() {
+    // Vault nuevo (sin opencode.json): la entrada nace con el timeout.
+    let fresh = installed_vault();
+    let created = merge_mcp_config(fresh.path(), None).expect("I1 crea la entrada");
+    assert!(created.changed, "entrada nueva ⇒ changed");
+    let doc: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(fresh.path().join(OPENCODE_JSON)).expect("merge"),
+    )
+    .expect("merged parses");
+    assert_eq!(
+        doc["mcp"]["servers"][MANAGED_RAG]["timeout"]["execution"], 3600000,
+        "timeout de ejecución de 1 h al crear"
+    );
+
+    // Vault con timeout previo distinto en la gestionada y otro server con
+    // el suyo: se impone 3600000 solo en la gestionada.
+    let vault = installed_vault();
+    write_config(
+        vault.path(),
+        &serde_json::json!({"mcp": {"servers": {
+            MANAGED_RAG: {
+                "type": "local",
+                "command": [mcp_python_command(), "-m", "tepochcalli_mcp"],
+                "cwd": ".",
+                "protocol": "legacy",
+                "environment": {"TEPOCHCALLI_ROOT": ".", "MODEL_DIR": ".tepochcalli/models"},
+                "timeout": {"execution": 5000, "startup": 12345},
+                "disabled": false
+            },
+            "excel": {
+                "type": "local",
+                "command": ["uvx", "excel-mcp-server"],
+                "timeout": {"execution": 777},
+                "disabled": true
+            }
+        }}})
+        .to_string(),
+    );
+    let report = merge_mcp_config(vault.path(), None).expect("I1 fusiona");
+    assert!(
+        report.changed,
+        "timeout distinto ⇒ se reescribe la gestionada"
+    );
+    let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged");
+    let doc: serde_json::Value = serde_json::from_str(&merged).expect("merged parses");
+    let timeout = &doc["mcp"]["servers"][MANAGED_RAG]["timeout"];
+    assert_eq!(timeout["execution"], 3600000, "execution impuesto");
+    assert_eq!(
+        timeout["startup"], 12345,
+        "el resto de subclaves se conserva"
+    );
+    assert_eq!(
+        doc["mcp"]["servers"]["excel"]["timeout"]["execution"], 777,
+        "el timeout del server ajeno no se toca"
+    );
+    let second = merge_mcp_config(vault.path(), None).expect("segunda pasada");
+    assert!(!second.changed, "ya impuesto ⇒ no-op idempotente");
 }
 
 #[test]

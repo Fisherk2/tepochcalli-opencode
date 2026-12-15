@@ -1,8 +1,21 @@
 //! `HttpClient`: fetch bytes and download assets with SHA-256 verification.
 
 use std::path::Path;
+use std::time::Duration;
 
 use crate::domain::{CancelToken, WizardError};
+
+/// Transporte del POST del probe de API (beta.17): el status HTTP viaja en
+/// el `Ok` para clasificar la causa en el llamador; el `Err` separa solo
+/// plazo vencido de red caída — jamás lleva URLs con clave, cuerpos ni
+/// mensajes del proveedor (nada que filtrar por construcción).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpPostError {
+    /// El presupuesto de tiempo venció a mitad de la llamada.
+    Timeout,
+    /// DNS/conexión/TLS/reset: no hubo respuesta utilizable.
+    Network,
+}
 
 /// Network access (release payload, `uv` binary, HF API estimates).
 /// The `--offline` path (T14) bypasses this port entirely.
@@ -37,4 +50,17 @@ pub trait HttpClient {
     /// la pregunta es «¿hay red?», no «¿existe el asset?»). Fallo de transporte
     /// ⇒ `NetDownload`.
     fn probe(&self, url: &str) -> Result<(), WizardError>;
+    /// POST JSON mínimo del probe manual de API (beta.17, F1.3): devuelve
+    /// `(status, cuerpo)` sin convertir el status en error — clasificar es
+    /// trabajo del llamador. El bearer viaja solo en la cabecera, en memoria.
+    /// Default conservador `Network` para los fakes que no modelan el probe.
+    fn post_bearer_json(
+        &self,
+        _url: &str,
+        _bearer: &str,
+        _body: &str,
+        _timeout: Duration,
+    ) -> Result<(u16, Vec<u8>), HttpPostError> {
+        Err(HttpPostError::Network)
+    }
 }
