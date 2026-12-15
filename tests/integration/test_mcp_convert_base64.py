@@ -32,6 +32,24 @@ DOCX_TEXT = "Cuerpo del informe docx con texto citable."
 """Texto reconocible que el `.docx` generado debe aportar al Markdown."""
 
 
+async def _convert_bytes_async(
+    data: bytes, *, filename: str | None, extension: str, source_uri: str
+) -> str:
+    """Adaptador a la costura async (F2.3): el conversor real, ejecutado en hilo."""
+    return await asyncio.to_thread(
+        convert_bytes, data, filename=filename, extension=extension, source_uri=source_uri
+    )
+
+
+async def _convert_local_async(
+    path: Path, *, source_uri: str, extension_hint: str | None = None
+) -> str:
+    """Adaptador a la costura async (F2.3): el conversor real, ejecutado en hilo."""
+    return await asyncio.to_thread(
+        convert_local, path, source_uri=source_uri, extension_hint=extension_hint
+    )
+
+
 def _docx_bytes() -> bytes:
     """Genera un `.docx` real en memoria con la stdlib (`zipfile`)."""
     content_types = (
@@ -85,7 +103,7 @@ def test_base64_bytes_produce_the_same_markdown_as_the_document_path(tmp_path: P
             base64.b64encode(original.read_bytes()).decode("ascii"),
             filename="informe.docx",
             vault_root=lambda: vault,
-            convert=convert_bytes,
+            convert=_convert_bytes_async,
         )
     )
     from_path = asyncio.run(
@@ -93,7 +111,7 @@ def test_base64_bytes_produce_the_same_markdown_as_the_document_path(tmp_path: P
             "staging/informe.docx",
             "00-resources/desde-ruta.md",
             vault_root=lambda: vault,
-            convert=convert_local,
+            convert=_convert_local_async,
         )
     )
 
@@ -124,7 +142,7 @@ def test_without_filename_the_destination_and_source_uri_use_the_sha_prefix(
             base64.b64encode(raw).decode("ascii"),
             format="docx",
             vault_root=lambda: vault,
-            convert=convert_bytes,
+            convert=_convert_bytes_async,
         )
     )
 

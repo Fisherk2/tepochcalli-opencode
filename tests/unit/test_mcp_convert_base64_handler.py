@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -34,6 +34,16 @@ ENCODED = base64.b64encode(DATA).decode("ascii")
 
 CONTENT = "# Informe\n\ncuerpo convertido\n"
 """Markdown que la costura falsa devuelve en el camino feliz."""
+
+
+def _returning(markdown: str) -> Callable[..., Awaitable[str]]:
+    """Costura falsa async que devuelve `markdown` siempre (F2.3: seam async)."""
+
+    async def _convert(*_args: object, **_kwargs: object) -> str:
+        return markdown
+
+    return _convert
+
 
 DIGEST8 = hashlib.sha256(DATA).hexdigest()[:8]
 """Los 8 primeros hex del sha256: la identidad de `source_uri` sin `filename` (D38)."""
@@ -53,12 +63,14 @@ def _run(
     filename: str | None = None,
     *,
     vault: Path,
-    convert: Callable[..., str] | None = None,
+    convert: Callable[..., Awaitable[str]] | None = None,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
     """Ejecuta el handler con costuras falsas; devuelve `(payload, llamadas a convert)`."""
     calls: list[dict[str, object]] = []
 
-    def fake_convert(raw: bytes, *, filename: str | None, extension: str, source_uri: str) -> str:
+    async def fake_convert(
+        raw: bytes, *, filename: str | None, extension: str, source_uri: str
+    ) -> str:
         calls.append(
             {"data": raw, "filename": filename, "extension": extension, "source_uri": source_uri}
         )
@@ -236,7 +248,7 @@ def test_empty_markdown_is_source_unreachable_with_the_ocr_guide(
     """Escaneado sin texto ⇒ `SOURCE_UNREACHABLE` (guía OCR) y CERO parciales en disco."""
     vault = _vault(tmp_path)
 
-    payload, _calls = _run(filename="informe.docx", vault=vault, convert=lambda *_a, **_k: markdown)
+    payload, _calls = _run(filename="informe.docx", vault=vault, convert=_returning(markdown))
 
     assert _error_code(payload) == "SOURCE_UNREACHABLE"
     assert "OCR" in payload["error"]["message"]
@@ -246,7 +258,7 @@ def test_empty_markdown_is_source_unreachable_with_the_ocr_guide(
 def test_unexpected_conversion_failure_is_source_unreachable(tmp_path: Path) -> None:
     """Un convertidor roto ⇒ `SOURCE_UNREACHABLE` con la causa tipada; nada escrito."""
 
-    def broken(*_args: object, **_kwargs: object) -> str:
+    async def broken(*_args: object, **_kwargs: object) -> str:
         raise RuntimeError("corrupto")
 
     vault = _vault(tmp_path)
@@ -285,7 +297,7 @@ def test_different_content_on_an_existing_destination_is_validation_error(
     payload, _calls = _run(
         filename="informe.docx",
         vault=vault,
-        convert=lambda *_a, **_k: "# Otro\n\ncontenido distinto\n",
+        convert=_returning("# Otro\n\ncontenido distinto\n"),
     )
 
     assert _error_code(payload) == "VALIDATION_ERROR"

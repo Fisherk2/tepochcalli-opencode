@@ -32,7 +32,6 @@ mapeado ⇒ `INTERNAL` canónico, con el traceback solo en el log stderr.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -75,9 +74,7 @@ async def convert_document(
     except paths.VaultPathError as exc:
         return errors.validation_error(str(exc), exc.details)
     return await write_converted(
-        run_convert=lambda: asyncio.to_thread(
-            convert, source, source_uri=path, extension_hint=hint
-        ),
+        run_convert=lambda: convert(source, source_uri=path, extension_hint=hint),
         target=target,
         source_uri=path,
         vault_root=root,

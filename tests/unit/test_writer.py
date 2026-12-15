@@ -134,12 +134,15 @@ def test_add_source_uses_the_shared_writer(tmp_path: Path, monkeypatch: pytest.M
     source.parent.mkdir(parents=True)
     source.write_text("# Nota\n\nfuente real dentro del vault\n", encoding="utf-8")
 
+    async def _convert(_uri: str) -> str:
+        return CONTENT
+
     payload = asyncio.run(
         add_source.add_source(
             source.as_uri(),
             None,
             vault_root=lambda: tmp_path,
-            convert=lambda _uri: CONTENT,
+            convert=_convert,
             refresh=lambda: dict(REPORT),
             embedder_available=lambda: True,
             allowed_roots=lambda: ("00-resources",),

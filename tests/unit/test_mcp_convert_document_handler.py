@@ -20,7 +20,7 @@ y el cuerpo ausente del wire (OM-1) se gradúa allí, por stdio.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -29,6 +29,15 @@ from tepochcalli_mcp.tools import convert_document as handler
 
 CONTENT = "# Informe\n\ncuerpo convertido\n"
 """Markdown corto que la costura falsa devuelve en el camino feliz."""
+
+
+def _returning(markdown: str) -> Callable[..., Awaitable[str]]:
+    """Costura falsa async que devuelve `markdown` siempre (F2.3: seam async)."""
+
+    async def _convert(*_args: object, **_kwargs: object) -> str:
+        return markdown
+
+    return _convert
 
 
 def _vault(tmp_path: Path) -> Path:
@@ -47,12 +56,14 @@ def _run(
     format: str | None = None,
     *,
     vault: Path,
-    convert: Callable[..., str] | None = None,
+    convert: Callable[..., Awaitable[str]] | None = None,
 ) -> tuple[dict[str, object], list[tuple[Path, str]]]:
     """Ejecuta el handler con costuras falsas; devuelve `(payload, llamadas a convert)`."""
     calls: list[tuple[Path, str]] = []
 
-    def fake_convert(source: Path, *, source_uri: str, extension_hint: str | None = None) -> str:
+    async def fake_convert(
+        source: Path, *, source_uri: str, extension_hint: str | None = None
+    ) -> str:
         calls.append((source, source_uri))
         return CONTENT
 
@@ -146,7 +157,7 @@ def test_format_is_also_the_conversion_hint_for_a_suffixless_file(tmp_path: Path
     plain.write_text("cuerpo plano\n", encoding="utf-8")
     hints: list[str | None] = []
 
-    def convert(source: Path, *, source_uri: str, extension_hint: str | None) -> str:
+    async def convert(source: Path, *, source_uri: str, extension_hint: str | None) -> str:
         hints.append(extension_hint)
         assert source_uri == "documentos/informe"
         return CONTENT
@@ -239,7 +250,9 @@ def test_extension_outside_the_catalog_is_validation_error_with_the_list(
 def test_unsupported_format_from_the_seam_maps_to_validation_error(tmp_path: Path) -> None:
     """`UnsupportedFormatError` de la costura ⇒ `VALIDATION_ERROR` con la lista (D39)."""
 
-    def unsupported(_source: Path, *, source_uri: str, extension_hint: str | None = None) -> str:
+    async def unsupported(
+        _source: Path, *, source_uri: str, extension_hint: str | None = None
+    ) -> str:
         raise formats.UnsupportedFormatError(f"sin convertidor para {source_uri}")
 
     vault = _vault(tmp_path)
@@ -260,9 +273,7 @@ def test_empty_markdown_is_source_unreachable_with_the_ocr_guide(
     """Escaneado sin texto ⇒ `SOURCE_UNREACHABLE` (guía OCR) y CERO parciales en disco."""
     vault = _vault(tmp_path)
 
-    payload, _calls = _run(
-        "documentos/informe.docx", vault=vault, convert=lambda *_a, **_k: markdown
-    )
+    payload, _calls = _run("documentos/informe.docx", vault=vault, convert=_returning(markdown))
 
     assert _error_code(payload) == "SOURCE_UNREACHABLE"
     assert "OCR" in payload["error"]["message"]
@@ -298,7 +309,7 @@ def test_different_content_on_an_existing_destination_is_validation_error(
     payload, _calls = _run(
         "documentos/informe.docx",
         vault=vault,
-        convert=lambda *_a, **_k: "# Otro\n\ncontenido distinto\n",
+        convert=_returning("# Otro\n\ncontenido distinto\n"),
     )
 
     assert _error_code(payload) == "VALIDATION_ERROR"
@@ -310,7 +321,7 @@ def test_different_content_on_an_existing_destination_is_validation_error(
 def test_unexpected_conversion_failure_is_source_unreachable(tmp_path: Path) -> None:
     """Un convertidor roto ⇒ `SOURCE_UNREACHABLE` con la causa tipada; nada escrito."""
 
-    def broken(_source: Path, *, source_uri: str, extension_hint: str | None = None) -> str:
+    async def broken(_source: Path, *, source_uri: str, extension_hint: str | None = None) -> str:
         raise RuntimeError("corrupto")
 
     vault = _vault(tmp_path)

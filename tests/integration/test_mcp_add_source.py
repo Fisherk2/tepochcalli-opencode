@@ -303,7 +303,17 @@ def test_missing_resources_root_in_indexer_dir_is_rejected_before_converting(
     (staging / "notas.md").write_text(NOTAS, encoding="utf-8")
     env = {**server_env(tmp_path), "INDEXER_DIR": "documentos"}
     uri = (staging / "notas.md").as_uri()
-    before = _tree_snapshot(tmp_path)
+
+    def _snapshot_sin_log() -> dict[str, tuple[int, int | None]]:
+        # F4.1: el server crea `.tepochcalli/logs/` al arrancar (artefacto
+        # regenerable del runtime); esa escritura de arranque no es la tool.
+        return {
+            rel: value
+            for rel, value in _tree_snapshot(tmp_path).items()
+            if rel != ".tepochcalli" and not rel.startswith(".tepochcalli/logs")
+        }
+
+    before = _snapshot_sin_log()
 
     async def call() -> tuple[dict[str, object], bool]:
         async with running_server(env) as session:
@@ -317,7 +327,7 @@ def test_missing_resources_root_in_indexer_dir_is_rejected_before_converting(
     assert error["details"]["requested"] == "00-resources"
     assert error["details"]["allowed"] == ["documentos"]
     assert not (tmp_path / citation.RESOURCES_DIR).exists(), "nada escrito en 00-resources/"
-    assert _tree_snapshot(tmp_path) == before, "el gate corre antes de convertir o escribir"
+    assert _snapshot_sin_log() == before, "el gate corre antes de convertir o escribir"
 
 
 def test_locked_refresh_reports_engine_locked_and_keeps_the_file(

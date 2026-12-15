@@ -118,6 +118,9 @@
           "MODEL_DIR": ".tepochcalli/models",
           "TEPOCHCALLI_TOP_K": "5"
         },
+        "timeout": {
+          "execution": 3600000
+        },
         "disabled": false
       },
       "anydoc": {

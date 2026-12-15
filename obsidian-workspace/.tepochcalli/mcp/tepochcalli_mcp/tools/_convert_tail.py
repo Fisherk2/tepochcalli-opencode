@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+import threading
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Final, Protocol
 
@@ -24,12 +26,44 @@ from tepochcalli_flow.citation import RESOURCES_DIR
 
 from tepochcalli_mcp import errors, formats, paths, summary, writer
 
-CONVERT_TIMEOUT: Final = 120.0
-"""Guarda de pared del convert (S4min): tope de espera del parse en proceso.
+CONVERT_BOUND_SECONDS: Final = 3590.0
+"""Bound interno de la conversión (F2.3): `timeout.execution` (3600 s) menos
+10 s de margen para terminar el worker y responder antes del corte del host.
 
-El hilo del parse NO se cancela al expirar (los threads de
-`asyncio.to_thread` son ininterrumpibles); el timeout solo acota la espera
-del handler y el residuo se declara en la guía (`GUIDE_PARSE_TIMEOUT`)."""
+Al vencer, `wait_for` cancela la costura; la costura corre en subproceso
+(`convert_worker`) y su limpieza lo mata (terminate→gracia→kill) ANTES de que
+el timeout vuelva aquí como `TimeoutError`: nada sigue vivo tras retornar.
+Revierte el abandono de 120 s de S4min (hilo huérfano ininterrumpible)."""
+
+_conversion_lock = threading.Lock()
+"""Candado del contador de conversiones en curso (hilos de handlers/tests)."""
+
+_conversions_active = 0
+"""Conversiones en vuelo AHORA (las tres tools pasan por `conversion_tracker`)."""
+
+
+def conversion_in_progress() -> bool:
+    """¿Hay una conversión en curso en este proceso? (F4.3: solo lectura)."""
+    with _conversion_lock:
+        return _conversions_active > 0
+
+
+@contextmanager
+def conversion_tracker() -> Iterator[None]:
+    """Marca una conversión en curso durante el `await` del parse (F4.3).
+
+    Lo usan la cola (`write_converted`) y `add_source` (su propio await fuera
+    de la cola): `rag_status` lo lee por `conversion_in_progress` y solo
+    publica `index.conversion_in_progress=true` mientras dura.
+    """
+    global _conversions_active
+    with _conversion_lock:
+        _conversions_active += 1
+    try:
+        yield
+    finally:
+        with _conversion_lock:
+            _conversions_active -= 1
 
 
 class LocalConvert(Protocol):
@@ -37,10 +71,13 @@ class LocalConvert(Protocol):
 
     Un Protocol (patrón `SearchBackend` de `tools/search.py`) pina la firma
     REAL que `_convert_local_seam` construye en `server.py`: mypy strict
-    rechaza un wiring que deje de coincidir.
+    rechaza un wiring que deje de coincidir. Es ASYNC (F2.3): la implementación
+    corre el parse en subproceso terminable y cancela de verdad al bound.
     """
 
-    def __call__(self, path: Path, *, source_uri: str, extension_hint: str | None) -> str:
+    def __call__(
+        self, path: Path, *, source_uri: str, extension_hint: str | None
+    ) -> Awaitable[str]:
         """Markdown del documento del vault, con la pista como `extension_hint`."""
         ...
 
@@ -49,12 +86,12 @@ class BytesConvert(Protocol):
     """Costura del composition root para `convert_base64` (T10): `convert_bytes`.
 
     Firma REAL de `_convert_bytes_seam` (server.py) — idéntico patrón a
-    `LocalConvert`.
+    `LocalConvert`, async por F2.3.
     """
 
     def __call__(
         self, data: bytes, *, filename: str | None, extension: str, source_uri: str
-    ) -> str:
+    ) -> Awaitable[str]:
         """Markdown de los bytes en contexto (`BytesIO` + `StreamInfo`)."""
         ...
 
@@ -97,22 +134,42 @@ async def write_converted(
     `source_uri` es la identidad del input (nombra fallos y `written_to` vía
     `build_summary`); `tool` es solo el prefijo del log stderr.
     """
-    try:
-        content = await asyncio.wait_for(run_convert(), timeout=CONVERT_TIMEOUT)
-    except formats.UnsupportedFormatError as exc:
-        return errors.validation_error(str(exc), {"formats": list(formats.SUPPORTED_FORMATS)})
-    except TimeoutError:
-        # S4min: guarda de pared — el parse en proceso no se cancela; el
-        # residuo (hilo vivo) se declara en la guía.
-        return errors.source_unreachable(
-            source_uri, "TimeoutError", guide=errors.GUIDE_PARSE_TIMEOUT
-        )
-    except Exception as exc:  # corrupto, cifrado: no es una entrada mal escrita (D39)
-        # W-05: el URI fuga tal cual entraba; en log va REDACTADO (review eje 4)
-        # y TRUNCADO (log-forge: un URI kilométrico no infla el stderr).
-        redacted = paths.redact_uri(source_uri)[:300]
-        logger.exception("%s: fallo de conversión para %s", tool, redacted)
-        return errors.source_unreachable(source_uri, type(exc).__name__)
+    with conversion_tracker():
+        try:
+            content = await asyncio.wait_for(run_convert(), timeout=CONVERT_BOUND_SECONDS)
+        except formats.UnsupportedFormatError as exc:
+            return errors.validation_error(str(exc), {"formats": list(formats.SUPPORTED_FORMATS)})
+        except TimeoutError:
+            # F2.3: el bound venció y `wait_for` ya esperó a que la costura matara
+            # el worker (subproceso) antes de volver como timeout: nada corriendo.
+            logger.error(
+                "%s: conversión terminada cause=timeout_execution origen=%s bound_s=%s",
+                tool,
+                paths.redact_uri(source_uri)[:300],
+                CONVERT_BOUND_SECONDS,
+            )
+            return errors.source_unreachable(
+                source_uri, "timeout_execution", guide=errors.GUIDE_CONVERT_TIMEOUT
+            )
+        except asyncio.CancelledError:
+            # El cliente abandonó a mitad: el worker ya quedó terminado en la
+            # limpieza de la costura; se loguea el motivo y se propaga (nada que
+            # responder a un cliente muerto).
+            logger.error(
+                "%s: conversión cancelada cause=cancelled origen=%s bound_s=%s",
+                tool,
+                paths.redact_uri(source_uri)[:300],
+                CONVERT_BOUND_SECONDS,
+            )
+            raise
+        except Exception as exc:  # corrupto, cifrado: no es una entrada mal escrita (D39)
+            # W-05: el URI fuga tal cual entraba; en log va REDACTADO (review eje 4)
+            # y TRUNCADO (log-forge: un URI kilométrico no infla el stderr).
+            redacted = paths.redact_uri(source_uri)[:300]
+            logger.exception("%s: fallo de conversión para %s", tool, redacted)
+            kind = getattr(exc, "kind", None)
+            cause = kind if isinstance(kind, str) and kind else type(exc).__name__
+            return errors.source_unreachable(source_uri, cause)
     if not content.strip():
         return errors.source_unreachable(source_uri, "EmptyMarkdown", guide=errors.GUIDE_OCR)
     try:

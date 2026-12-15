@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -44,14 +44,14 @@ def _run(
     subdir: str | None = None,
     *,
     vault: Path,
-    convert: Callable[[str], str] | None = None,
+    convert: Callable[[str], Awaitable[str]] | None = None,
     report: dict[str, object] | None = None,
     allowed_roots: Callable[[], tuple[str, ...]] = lambda: ("00-resources",),
 ) -> tuple[dict[str, object], list[str]]:
     """Ejecuta el handler con seams falsos; devuelve `(payload, llamadas a seams)`."""
     calls: list[str] = []
 
-    def fake_convert(given_uri: str) -> str:
+    async def fake_convert(given_uri: str) -> str:
         calls.append(given_uri)
         return "# Nota convertida\n\ncontenido de prueba\n"
 
@@ -166,7 +166,7 @@ def test_convert_failure_maps_to_source_unreachable_with_the_literal_guide(
 ) -> None:
     """Fallo de fetch/convert ⇒ `SOURCE_UNREACHABLE` con la guía; el refresh NO corre."""
 
-    def broken_convert(_uri: str) -> str:
+    async def broken_convert(_uri: str) -> str:
         msg = "no suitable converter"
         raise RuntimeError(msg)
 

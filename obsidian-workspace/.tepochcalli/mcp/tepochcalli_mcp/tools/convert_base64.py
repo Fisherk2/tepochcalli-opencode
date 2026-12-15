@@ -31,7 +31,6 @@ pasan al conversor; no se interpretan, ejecutan ni inyectan en ningún prompt.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
 import hashlib
@@ -88,8 +87,8 @@ async def convert_base64(
     except paths.VaultPathError as exc:
         return errors.validation_error(str(exc), exc.details)
     return await write_converted(
-        run_convert=lambda: asyncio.to_thread(
-            convert, raw, filename=filename, extension=extension, source_uri=source_uri
+        run_convert=lambda: convert(
+            raw, filename=filename, extension=extension, source_uri=source_uri
         ),
         target=target,
         source_uri=source_uri,

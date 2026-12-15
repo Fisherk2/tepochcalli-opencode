@@ -28,6 +28,16 @@ from tepochcalli_mcp.tools import convert_document as handler
 DOCX_TEXT = "Cuerpo del informe docx con texto citable."
 """Texto reconocible que el `.docx` generado debe aportar al Markdown."""
 
+
+async def _convert_local_async(
+    path: Path, *, source_uri: str, extension_hint: str | None = None
+) -> str:
+    """Adaptador a la costura async (F2.3): el conversor real, ejecutado en hilo."""
+    return await asyncio.to_thread(
+        convert_local, path, source_uri=source_uri, extension_hint=extension_hint
+    )
+
+
 SENTINEL = "TEPOCHCALLI_BODY_SENTINEL"
 """Marca única del cuerpo grande: su presencia en el wire sería el defecto de `fix01`."""
 
@@ -83,7 +93,7 @@ def test_a_real_docx_is_converted_without_frontmatter_and_returns_the_summary(
         handler.convert_document(
             "staging/informe.docx",
             vault_root=lambda: vault,
-            convert=convert_local,
+            convert=_convert_local_async,
         )
     )
 

@@ -138,6 +138,9 @@ def test_payload_is_clean_and_contractual() -> None:
             "TEPOCHCALLI_ROOT": ".",
             "TEPOCHCALLI_TOP_K": "5",
         },
+        # F2.3 beta.17: la ejecución MCP queda acotada a 1 h en el payload
+        # (el bound interno de la conversión es 3590 s, con margen para morir).
+        "timeout": {"execution": 3600000},
         "disabled": False,
     }
     assert "markitdown" not in servers

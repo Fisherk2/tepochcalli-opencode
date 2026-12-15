@@ -2,8 +2,9 @@
 
 El camino de ENTRADA de material nuevo (tasks/plan.md §6 T5, criterio 7 de
 UH.md): el usuario da un `uri` http(s)/`file:`, el server lo convierte a
-Markdown con markitdown **en proceso** (D-b: misma librería, sin subproceso
-ni cliente MCP), lo deja citado en `00-resources/<subdir|_inbox>/` con
+Markdown con markitdown en un **worker terminable** (F2.3 beta.17: misma
+librería en subproceso matable, ni cliente MCP), lo deja citado en
+`00-resources/<subdir|_inbox>/` con
 frontmatter de trazabilidad (spec-markitdown §Contrato) y reindexa con el
 MISMO ciclo Δ de T3 — una sola tool call, patrón Facade (plan §8).
 
@@ -61,13 +62,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path, PurePosixPath
 
 from tepochcalli_flow.citation import RESOURCES_DIR
 
 from tepochcalli_mcp import embedder, errors, paths, writer
-from tepochcalli_mcp.tools._convert_tail import CONVERT_TIMEOUT
+from tepochcalli_mcp.tools._convert_tail import CONVERT_BOUND_SECONDS, conversion_tracker
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +92,7 @@ async def add_source(
     subdir: str | None = None,
     *,
     vault_root: Callable[[], Path],
-    convert: Callable[[str], str],
+    convert: Callable[[str], Awaitable[str]],
     refresh: Callable[[], dict[str, object]],
     embedder_available: Callable[[], bool],
     allowed_roots: Callable[[], tuple[str, ...]],
@@ -131,25 +132,39 @@ async def add_source(
         # VALIDATION_ERROR precede: el borde ya validó, y sin indexación
         # convertir/escribir solo fabricaría huérfanos. Igual que los hermanos.
         return errors.no_embedder()
-    try:
-        content = await asyncio.wait_for(asyncio.to_thread(convert, uri), timeout=CONVERT_TIMEOUT)
-    except paths.VaultPathError as exc:
-        # W-02: un redirect hacia la red interna sube como `VaultPathError` del
-        # guard por hop — entrada mal dirigida que el agente puede corregir
-        # (VALIDATION_ERROR), no inalcanzable; `exc.details` viene del guard.
-        return errors.validation_error(str(exc), exc.details)
-    except TimeoutError:
-        # S4min: guarda de pared — el parse en proceso no se cancela; el
-        # residuo (hilo vivo) se declara en la guía.
-        return errors.source_unreachable(
-            paths.redact_uri(uri), "TimeoutError", guide=errors.GUIDE_PARSE_TIMEOUT
-        )
-    except Exception as exc:  # fetch/convert: cualquier motivo ⇒ SOURCE_UNREACHABLE
-        # Review Phase 2 (eje 4): log y payload REDACTAN el URI (userinfo/query
-        # secreta); el original solo queda dentro de esta llamada (fetch ya corrió).
-        redacted = paths.redact_uri(uri)
-        logger.exception("add_source: fallo de fetch/convert para %s", redacted)
-        return errors.source_unreachable(redacted, type(exc).__name__)
+    with conversion_tracker():
+        try:
+            content = await asyncio.wait_for(convert(uri), timeout=CONVERT_BOUND_SECONDS)
+        except paths.VaultPathError as exc:
+            # W-02: un redirect hacia la red interna sube como `VaultPathError` del
+            # guard por hop — entrada mal dirigida que el agente puede corregir
+            # (VALIDATION_ERROR), no inalcanzable; `exc.details` viene del guard.
+            return errors.validation_error(str(exc), exc.details)
+        except TimeoutError:
+            # F2.3: el worker quedó terminado antes de este retorno (ver cola).
+            logger.error(
+                "add_source: conversión terminada cause=timeout_execution origen=%s bound_s=%s",
+                paths.redact_uri(uri)[:300],
+                CONVERT_BOUND_SECONDS,
+            )
+            return errors.source_unreachable(
+                paths.redact_uri(uri), "timeout_execution", guide=errors.GUIDE_CONVERT_TIMEOUT
+            )
+        except asyncio.CancelledError:
+            logger.error(
+                "add_source: conversión cancelada cause=cancelled origen=%s bound_s=%s",
+                paths.redact_uri(uri)[:300],
+                CONVERT_BOUND_SECONDS,
+            )
+            raise
+        except Exception as exc:  # fetch/convert: cualquier motivo ⇒ SOURCE_UNREACHABLE
+            # Review Phase 2 (eje 4): log y payload REDACTAN el URI (userinfo/query
+            # secreta); el original solo queda dentro de esta llamada (fetch ya corrió).
+            redacted = paths.redact_uri(uri)
+            logger.exception("add_source: fallo de fetch/convert para %s", redacted)
+            kind = getattr(exc, "kind", None)
+            cause = kind if isinstance(kind, str) and kind else type(exc).__name__
+            return errors.source_unreachable(redacted, cause)
     dest_dir = root / paths.resources_destination(subdir_rel)
     dest_dir.mkdir(parents=True, exist_ok=True)
     try:
