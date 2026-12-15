@@ -76,10 +76,20 @@ async def index_refresh(
         return errors.no_embedder()  # precede a todo: sin embedder no hay ciclo Δ
     try:
         report = await asyncio.to_thread(refresh, roots)  # bloqueante ⇒ FUERA del event loop
+    except embedder.EmbedderLatencyError as exc:
+        # D-GATE beta.18: el probe API tuvo éxito pero superó el umbral —
+        # el flow abortó antes del walk (`last_refresh` intacto).
+        return errors.provider_latency(exc.latency_ms, exc.threshold_ms)
     except embedder.EmbedderAuthError as exc:
         # T6: el composition root tradujo la clave ausente del flow (litellm
         # sin api_key_env) — el dialecto E_API_AUTH en vez de INTERNAL.
-        return errors.api_auth(str(exc))
+        return errors.api_auth(str(exc), cause=exc.cause)
+    except embedder.EmbedderModelError as exc:
+        # F1.5: 404/BadRequest del proveedor (probe fallido) — nunca latencia.
+        return errors.model_invalid(cause=exc.cause)
+    except embedder.EmbedderApiError as exc:
+        # F1.5: timeout/red del proveedor ⇒ INTERNAL con `details.cause`.
+        return errors.internal(cause=exc.cause)
     if report.get("locked"):
         return report  # candado retenido: Phase 1 ya garantiza los ceros y el no-update
     if not index_exists():

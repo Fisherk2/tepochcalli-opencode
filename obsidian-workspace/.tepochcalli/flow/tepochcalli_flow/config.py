@@ -360,6 +360,9 @@ def _is_valid_api_version(value: str) -> bool:
     return bool(value) and not any(character.isspace() for character in value)
 
 
+LATENCY_GATE_THRESHOLD_MS: Final = 10_000
+"""Gate beta.18 D-GATE (spec-mcp-server §Enmienda beta.18): probe API >10 s aborta el refresh."""
+
 EMBED_TIMEOUT_SECONDS: Final = 120.0
 """Timeout de inferencia de un embed (corrector beta.17): UNA constante compartida.
 

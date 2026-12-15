@@ -85,6 +85,13 @@ embedder`» — la matriz da la acción; este texto la vuelve reportable.
 """
 
 
+FIX_PROVIDER_LATENCY: Final = (
+    "Reintenta más tarde o cambia de proveedor/modelo en Change Embedder "
+    "(`tepochcalli config embedder`)."
+)
+"""Guía de `E_PROVIDER_LATENCY` (D-GATE beta.18, spec §Enmienda beta.18) — única fuente."""
+
+
 def validation_error(message: str, details: object = None) -> dict[str, object]:
     """`VALIDATION_ERROR` legado — argumentos inválidos en el borde MCP (plan §5)."""
     return {"error": {"code": "VALIDATION_ERROR", "message": message, "details": details}}
@@ -285,6 +292,29 @@ def offline_no_cache() -> dict[str, object]:
                 "(ni config de API disponible)."
             ),
             "fix_hint": FIX_OFFLINE_NO_CACHE,
+        }
+    }
+
+
+def provider_latency(latency_ms: int, threshold_ms: int) -> dict[str, object]:
+    """`E_PROVIDER_LATENCY` (D-GATE beta.18): probe API con éxito pero >umbral.
+
+    Aborta SIN indexar nada; `details` lleva solo la causa estable y los ms
+    medidos (spec §Enmienda beta.18) — jamás texto del proveedor ni la clave.
+    """
+    return {
+        "error": {
+            "code": "E_PROVIDER_LATENCY",
+            "message": (
+                f"La llamada probe del proveedor tardó {latency_ms} ms "
+                f"(umbral {threshold_ms} ms): se aborta sin indexar nada."
+            ),
+            "fix_hint": FIX_PROVIDER_LATENCY,
+            "details": {
+                "cause": "latency_gate",
+                "latency_ms": latency_ms,
+                "threshold_ms": threshold_ms,
+            },
         }
     }
 

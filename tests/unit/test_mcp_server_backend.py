@@ -344,12 +344,16 @@ def test_refresh_invalidates_the_models_cache_without_restarting(
     backend = server._VaultSearchBackend(tmp_path, load_config(tmp_path))
     assert asyncio.run(backend.index_models()) == {"modelo-A"}
 
-    def _refresh_blocking(directories: tuple[str, ...] | None = None) -> _FakeReport:
+    def _refresh_blocking(
+        directories: tuple[str, ...] | None = None, *, latency_gate: bool = True
+    ) -> _FakeReport:
         table.rows = [{"model": "modelo-B", "indexed_at": "2026-02-02T00:00:00+00:00"}]
         return _FakeReport(roots=list(directories or ()))
 
     fake_app = types.ModuleType("tepochcalli_flow.app")
     fake_app.EmbeddingApiKeyMissingError = type("EmbeddingApiKeyMissingError", (Exception,), {})
+    # D-GATE beta.18: el composition root importa también la excepción de latencia.
+    fake_app.ProviderLatencyGateError = type("ProviderLatencyGateError", (Exception,), {})
     fake_app.refresh_blocking = _refresh_blocking
     monkeypatch.setitem(sys.modules, "tepochcalli_flow.app", fake_app)
 

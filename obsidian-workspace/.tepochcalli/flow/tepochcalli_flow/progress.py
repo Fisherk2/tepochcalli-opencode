@@ -59,6 +59,19 @@ def refresh_started(roots: Sequence[str]) -> None:
     logger.info("refresh: inicio (raíces: %s)", ", ".join(roots))
 
 
+def refresh_latency_gate_aborted(latency_ms: int, threshold_ms: int) -> None:
+    """Gate beta.18 (D-GATE): el probe API superó el umbral — abortado antes de indexar.
+
+    Solo números (jamás la clave): la línea llega al log persistente
+    `.tepochcalli/logs/tepochcalli-rag.log` por los handlers raíz del MCP.
+    """
+    logger.info(
+        "[refresh] latency gate: probe %dms > %dms — aborted before indexing",
+        latency_ms,
+        threshold_ms,
+    )
+
+
 def refresh_locked() -> None:
     """Candado retenido por otro proceso: no hay update, y la traza no finge progreso."""
     logger.info("refresh: candado retenido por otro proceso — sin update")

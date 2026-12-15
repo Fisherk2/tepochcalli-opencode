@@ -78,6 +78,7 @@ from tepochcalli_flow.config import (
     MODEL_DIR_ENV,
     Config,
     load_config,
+    provider_cause_token,
 )
 from tepochcalli_flow.layout import DB_RELPATH
 
@@ -249,7 +250,9 @@ deja vacías. Lo escribe `_refresh_once` al cerrar un refresh no bloqueado.
 """
 
 
-def _refresh_once(directories: tuple[str, ...] | None = None) -> dict[str, object]:
+def _refresh_once(
+    directories: tuple[str, ...] | None = None, *, latency_gate: bool = True
+) -> dict[str, object]:
     """Seam T3 + raíces T8 + traducción T6: ciclo Δ + `asdict` — único punto que serializa.
 
     `refresh_blocking(directories)` es síncrono y bloqueante: el handler lo
@@ -277,12 +280,36 @@ def _refresh_once(directories: tuple[str, ...] | None = None) -> dict[str, objec
     siguiente `search`/`rag_status` re-lee los modelos en vez de servir la caché.
     """
     global _last_refresh_roots_state
-    from tepochcalli_flow.app import EmbeddingApiKeyMissingError, refresh_blocking
+    from tepochcalli_flow.app import (
+        EmbeddingApiKeyMissingError,
+        ProviderLatencyGateError,
+        refresh_blocking,
+    )
 
     try:
-        report = asdict(refresh_blocking(directories))
+        report = asdict(refresh_blocking(directories, latency_gate=latency_gate))
+    except ProviderLatencyGateError as exc:
+        # D-GATE beta.18: el probe API superó el umbral — nada se indexó.
+        raise embedder.EmbedderLatencyError(exc.latency_ms, exc.threshold_ms) from None
     except EmbeddingApiKeyMissingError as exc:
         raise embedder.EmbedderAuthError(exc.api_key_env) from None
+    except Exception as exc:
+        # Fallo del probe/índice YA clasificado por el proveedor (401/404/red):
+        # manda su causa vigente (F1.5), jamás latencia ni INTERNAL desnudo.
+        # Sin token de causa ⇒ propaga tal cual (el guard responde INTERNAL).
+        cause = provider_cause_token(exc)
+        if cause is None:
+            raise
+        cfg = _config_snapshot(_vault_root())[0]
+        if cause == "auth":
+            raise embedder.EmbedderAuthError(cfg.embedding.api_key_env, cause=cause) from None
+        # Low beta.18: NO se transporta `str(exc)` — un scrub por replace de la
+        # clave exacta no cubre ecos escapados del proveedor, y el mensaje
+        # scrubeado llegaría al log local vía `internal_guard` (ruta
+        # `add_source`). Texto fijo vacío; solo viaja el token `cause`.
+        if cause in ("not_found", "bad_request"):
+            raise embedder.EmbedderModelError("", cause=cause) from None
+        raise embedder.EmbedderApiError("", cause=cause) from None
     # F4.2 (beta.17): `files` es ADITIVO y opcional — sin detalle relevante la
     # clave se omite (forma histórica exacta) y `reason` solo viaja si aplica.
     raw_files = report.get("files")
@@ -308,7 +335,9 @@ def _refresh_configured() -> dict[str, object]:
     `add_source` se rechaza en el borde ANTES de escribir, así que el conjunto
     configurado es el que el target del flow debe reconciliar.
     """
-    return _refresh_once(_config_snapshot(_vault_root())[0].indexer_roots)
+    # D-GATE beta.18: la ruta interna de `add_source` NO lleva gate — su
+    # fichero recién escrito se indexa siempre (la tool `index_refresh` sí).
+    return _refresh_once(_config_snapshot(_vault_root())[0].indexer_roots, latency_gate=False)
 
 
 async def _convert_seam(uri: str) -> str:

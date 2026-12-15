@@ -230,7 +230,11 @@ def _seam_calls(
         monkeypatch.setenv("INDEXER_DIR", indexer_dir)
     seen: list[tuple[str, ...]] = []
 
-    def _spy(directories: tuple[str, ...] | None = None) -> dict[str, object]:
+    def _spy(
+        directories: tuple[str, ...] | None = None, *, latency_gate: bool = True
+    ) -> dict[str, object]:
+        # D-GATE beta.18: la ruta de `add_source` pasa el gate apagado siempre.
+        assert latency_gate is False
         seen.append(() if directories is None else directories)
         return {}
 

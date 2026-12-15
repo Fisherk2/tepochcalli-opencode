@@ -56,7 +56,7 @@ import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol, cast
 
 import cocoindex as coco
 from cocoindex._internal.environment import default_env_loop
@@ -121,6 +121,30 @@ class EmbedderNotConfiguredError(NotImplementedError):
     es la defensa para llamadas DIRECTAS al flow (verify/CLI/tests): nada se
     construye a medias.
     """
+
+
+class _EmbedOp(Protocol):
+    """Superficie mínima de la op de embeddings que consume el probe (beta.18)."""
+
+    async def embed(self, text: str) -> object:
+        """Vector del texto (se descarta: el probe solo mide latencia)."""
+        ...
+
+
+class ProviderLatencyGateError(RuntimeError):
+    """El probe de latencia superó el umbral (D-GATE beta.18): abortar sin indexar.
+
+    Solo números (`latency_ms`/`threshold_ms`): jamás texto del proveedor ni
+    la clave. El MCP lo traduce a `E_PROVIDER_LATENCY` en su composition root.
+    """
+
+    def __init__(self, latency_ms: int, threshold_ms: int) -> None:
+        """Solo números medidos: jamás texto del proveedor ni la clave."""
+        super().__init__(
+            f"latency gate: probe {latency_ms}ms > {threshold_ms}ms — aborted before indexing"
+        )
+        self.latency_ms = latency_ms
+        self.threshold_ms = threshold_ms
 
 
 class EmbeddingApiKeyMissingError(ValueError):
@@ -198,6 +222,31 @@ def _build_embedder(config: flow_config.Config) -> object:
         device=config.embedding.device,
         trust_remote_code=config.embedding.trust_remote_code,
     )
+
+
+def _latency_gate_probe(threshold_ms: int) -> None:
+    """Gate beta.18 (D-GATE): UNA llamada probe `test` solo si provider `litellm`.
+
+    Misma construcción que la indexación (`_build_embedder`); el vector se
+    descarta. Éxito lento ⇒ `ProviderLatencyGateError`; fallo del proveedor ⇒
+    la excepción cruda sigue (su clasificación vigente manda, nunca latencia).
+    `local`/`none` ⇒ cero llamadas extra, comportamiento vigente bit a bit.
+    """
+    config = flow_config.load_config(resolve_vault_root())
+    if config.embedding.provider != "litellm":
+        return
+    op = cast(_EmbedOp, _build_embedder(config))
+
+    async def _probe() -> int:
+        started = time.perf_counter()
+        await op.embed("test")
+        return int((time.perf_counter() - started) * 1000)
+
+    latency_ms = asyncio.run(_probe())
+    if latency_ms <= threshold_ms:
+        return
+    progress.refresh_latency_gate_aborted(latency_ms, threshold_ms)
+    raise ProviderLatencyGateError(latency_ms, threshold_ms)
 
 
 _WRITE_API_KEY: str | None = None
@@ -561,7 +610,12 @@ def _roots_for(directories: Sequence[str] | None) -> tuple[str, ...]:
     return tuple(directories)
 
 
-def refresh_blocking(directories: Sequence[str] | None = None) -> RefreshReport:
+def refresh_blocking(
+    directories: Sequence[str] | None = None,
+    *,
+    latency_gate: bool = True,
+    latency_gate_threshold_ms: int = flow_config.LATENCY_GATE_THRESHOLD_MS,
+) -> RefreshReport:
     """Ejecuta un ciclo Δ del flow con lock de un solo proceso y devuelve su reporte (T2/T8).
 
     Entrypoint del criterio 2 (spec-rag-engine §Semántica incremental) y de la
@@ -589,6 +643,12 @@ def refresh_blocking(directories: Sequence[str] | None = None) -> RefreshReport:
       solo una raíz rota —ausente o no-listable— propaga excepción: eso SÍ es
       una instalación rota y debe ser ruidoso (F5).
     * `elapsed_ms` mide adquisición del candado + update con `time.monotonic()`.
+    * **Gate de latencia (D-GATE beta.18):** con el candado ya adquirido y ANTES
+      de caminar ningún fichero, si `latency_gate` y el provider es `litellm` se
+      hace UNA llamada probe `test` (misma construcción `_build_embedder`);
+      éxito > `latency_gate_threshold_ms` ⇒ `ProviderLatencyGateError` sin
+      escrituras; fallo del probe ⇒ su excepción cruda. `add_source` pasa
+      `latency_gate=False` (su fichero se indexa siempre, sin probe extra).
     """
     roots = _roots_for(directories)
     start = time.monotonic()
@@ -609,6 +669,8 @@ def refresh_blocking(directories: Sequence[str] | None = None) -> RefreshReport:
     _active_roots = roots
     _clear_pass_outcomes()  # F4.2: el registro es de ESTA pasada (lock ya adquirido)
     try:
+        if latency_gate:
+            _latency_gate_probe(latency_gate_threshold_ms)
         tally, stats = _update_blocking_with_stats()
     finally:
         _active_roots = previous_roots

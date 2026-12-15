@@ -101,6 +101,20 @@ class EmbedderModelError(RuntimeError):
         self.cause = cause
 
 
+class EmbedderLatencyError(RuntimeError):
+    """Probe de latencia superó el umbral (D-GATE beta.18) — `E_PROVIDER_LATENCY`.
+
+    Solo números (`latency_ms`/`threshold_ms`), jamás texto del proveedor.
+    `RuntimeError` (nunca `ValueError`): misma lección que `EmbedderAuthError`.
+    """
+
+    def __init__(self, latency_ms: int, threshold_ms: int) -> None:
+        """Solo números medidos: jamás texto del proveedor ni la clave."""
+        super().__init__(f"latency gate: probe {latency_ms}ms > {threshold_ms}ms")
+        self.latency_ms = latency_ms
+        self.threshold_ms = threshold_ms
+
+
 class EmbedderUnavailableError(RuntimeError):
     """Corte pedido con config `none` — `E_NO_EMBEDDER` (defensa tras el seam R1)."""
 

@@ -67,7 +67,7 @@ def test_files_serialization_beta17_strips_reason_and_omits_empty(
     from tepochcalli_flow.models import RefreshReport
     from tepochcalli_mcp import server as mcp_server
 
-    def fake_refresh(_directories: object = None) -> object:
+    def fake_refresh(_directories: object = None, *, latency_gate: bool = True) -> object:
         return RefreshReport(
             scanned=2,
             indexed=1,
@@ -92,7 +92,7 @@ def test_files_serialization_beta17_strips_reason_and_omits_empty(
     ]
     assert report["files"] == [{"path": "00-resources/informe.docx", "status": "indexed", "ms": 42}]
 
-    def fake_refresh_empty(_directories: object = None) -> object:
+    def fake_refresh_empty(_directories: object = None, *, latency_gate: bool = True) -> object:
         return RefreshReport(
             scanned=1, indexed=1, skipped=0, elapsed_ms=1, locked=False, roots=("00-resources",)
         )

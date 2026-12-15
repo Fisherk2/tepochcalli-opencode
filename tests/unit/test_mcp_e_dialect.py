@@ -542,6 +542,34 @@ def test_index_refresh_maps_key_missing_to_e_api_auth(tmp_path: Path) -> None:
     assert FAKE_KEY not in json.dumps(payload)
 
 
+def test_index_refresh_maps_slow_probe_to_e_provider_latency(tmp_path: Path) -> None:
+    """D-GATE beta.18: probe lento ⇒ `E_PROVIDER_LATENCY` con details exactos."""
+    (tmp_path / "00-resources").mkdir()
+
+    def _slow_refresh(_roots: tuple[str, ...] = ()) -> dict[str, object]:
+        raise embedder.EmbedderLatencyError(12001, 10_000)
+
+    payload = asyncio.run(
+        refresh_handler.index_refresh(
+            vault_root=lambda: tmp_path,
+            default_roots=lambda: ("00-resources",),
+            refresh=_slow_refresh,
+            embedder_available=lambda: True,
+            index_exists=lambda: True,
+        )
+    )
+
+    error = payload["error"]
+    assert error["code"] == "E_PROVIDER_LATENCY"  # type: ignore[index]
+    assert error["details"] == {  # type: ignore[index]
+        "cause": "latency_gate",
+        "latency_ms": 12001,
+        "threshold_ms": 10_000,
+    }
+    assert error["fix_hint"] == errors.FIX_PROVIDER_LATENCY  # type: ignore[index]
+    assert FAKE_KEY not in json.dumps(payload)
+
+
 def test_add_source_maps_key_missing_to_e_api_auth(tmp_path: Path) -> None:
     """`add_source` también emite `E_API_AUTH` (spec §Códigos lo lista) — mismo seam de refresh."""
 
@@ -568,14 +596,15 @@ def test_add_source_maps_key_missing_to_e_api_auth(tmp_path: Path) -> None:
 # --- los 5 payloads juntos: el dialecto completo -----------------------------------------
 
 
-def test_all_five_e_codes_share_the_three_key_shape() -> None:
-    """Los 5 `E_*` con `{code,message,fix_hint}` y orden exacto (contract test D7.3)."""
+def test_all_e_codes_share_the_three_key_shape() -> None:
+    """Los 6 `E_*` (5 D7.3 + `E_PROVIDER_LATENCY` beta.18) con orden exacto."""
     payloads = [
         errors.no_embedder(),
         errors.api_auth(DEFAULT_API_KEY_ENV),
         errors.model_invalid(),
         errors.offline_no_cache(),
         errors.model_mismatch({"viejo"}, SAMPLE_MODEL),
+        errors.provider_latency(12001, 10_000),
     ]
     codes = []
     for payload in payloads:
@@ -590,4 +619,5 @@ def test_all_five_e_codes_share_the_three_key_shape() -> None:
         "E_MODEL_INVALID",
         "E_OFFLINE_NO_CACHE",
         "E_MODEL_MISMATCH",
+        "E_PROVIDER_LATENCY",
     ]
