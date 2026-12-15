@@ -19,12 +19,13 @@ el read path lo **exige** con `require_local_model` y NUNCA descarga: si falta,
   o rechazada (401/403). Transporta SOLO el nombre de `api_key_env`.
 * `EmbedderOfflineError` → `E_OFFLINE_NO_CACHE`: carga local que falla CON
   modo offline (`HF_HUB_OFFLINE`/`TRANSFORMERS_OFFLINE`).
-* `EmbedderModelError` → `E_MODEL_INVALID`: snapshot ausente o carga local
-  que falla sin offline (modelo corrupto/no-embeddings).
+* `EmbedderModelError` → `E_MODEL_INVALID`: snapshot ausente, carga local
+  que falla sin offline (modelo corrupto/no-embeddings) o proveedor
+  404/BadRequest (`details.cause` aditivo, F1.5).
 * `EmbedderUnavailableError` → `E_NO_EMBEDDER`: corte pedido con config
   `none` (defensa tras la costura `embedder_available`).
-* `EmbedderApiError` → `INTERNAL` (vía guard): rate limit/timeout/red — con
-  la clave SCRUBEADA (`str.replace(valor, "***")`) y elevado `from None`.
+* `EmbedderApiError` → `INTERNAL` con `details.cause`: rate limit/timeout/red
+  — con la clave SCRUBEADA (`str.replace(valor, "***")`) y elevado `from None`.
 
 **Seguridad de la clave:** la precedencia env > fichero vive en
 `EmbeddingConfig.resolve_api_key` (compartida con el flow); aquí solo se
@@ -36,11 +37,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Callable, Iterable
+import threading
+from collections.abc import Callable, Coroutine, Iterable
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Any, Final, Literal, Protocol, cast
+from urllib.parse import urlparse
 
-from tepochcalli_flow.config import Config
+from tepochcalli_flow.config import (
+    EMBED_TIMEOUT_SECONDS,
+    Config,
+    litellm_model_and_kwargs,
+    provider_cause_token,
+)
 from tepochcalli_flow.model_store import snapshot_defect
 
 logger = logging.getLogger(__name__)
@@ -64,9 +72,16 @@ class EmbedderAuthError(RuntimeError):
     GREEN de T6: el orden de los `except` importa tanto como las clases).
     """
 
-    def __init__(self, api_key_env: str) -> None:
-        """`api_key_env` es el nombre de la variable (nunca un valor de clave)."""
+    def __init__(self, api_key_env: str, cause: str | None = None) -> None:
+        """`api_key_env` es el nombre de la variable (nunca un valor de clave).
+
+        `cause` es el token corto de causa del proveedor (F1.5, p. ej. `"auth"`
+        ante un 401/403 real); `None` en el chequeo local sin clave. Viaja al
+        `details.cause` aditivo del payload, jamás el mensaje del proveedor.
+        """
         super().__init__(api_key_env)
+        self.api_key_env = api_key_env
+        self.cause = cause
 
 
 class EmbedderOfflineError(RuntimeError):
@@ -74,7 +89,16 @@ class EmbedderOfflineError(RuntimeError):
 
 
 class EmbedderModelError(RuntimeError):
-    """Snapshot ausente o carga local fallida sin offline — `E_MODEL_INVALID`."""
+    """Snapshot ausente, carga local fallida o proveedor 404/BadRequest — `E_MODEL_INVALID`.
+
+    `cause` (F1.5): token corto de la causa del proveedor (`"not_found"` /
+    `"bad_request"`) cuando el fallo viene de la API; `None` en la vía local.
+    """
+
+    def __init__(self, message: str, cause: str | None = None) -> None:
+        """`message` scrubeado por el caller; `cause` solo token estable o `None`."""
+        super().__init__(message)
+        self.cause = cause
 
 
 class EmbedderUnavailableError(RuntimeError):
@@ -82,11 +106,17 @@ class EmbedderUnavailableError(RuntimeError):
 
 
 class EmbedderApiError(RuntimeError):
-    """Fallo de API no cubierto (rate limit/timeout/red) — `INTERNAL` vía guard.
+    """Fallo de proveedor (429/timeout/red u otro) — `INTERNAL` con causa (F1.5).
 
     El mensaje llega YA SCRUBEADO desde `api_cut` y se eleva `from None`: el
-    traceback que el guard loggea no puede contener la clave.
+    log no puede contener la clave. `cause` es el token estable
+    (`"rate_limited"`/`"timeout"`/`"network"`) o `None` si no clasifica.
     """
+
+    def __init__(self, message: str, cause: str | None = None) -> None:
+        """`message` scrubeado por el caller; `cause` solo token estable o `None`."""
+        super().__init__(message)
+        self.cause = cause
 
 
 class AsyncEmbedder(Protocol):
@@ -100,8 +130,12 @@ class AsyncEmbedder(Protocol):
 type LocalOpFactory = Callable[[Path, str], AsyncEmbedder]
 """`(path_estable, device) -> op` — el composition root inyecta `SentenceTransformerEmbedder`."""
 
-type ApiOpFactory = Callable[[str, str], AsyncEmbedder]
-"""`(model, api_key) -> op` — el composition root inyecta `LiteLLMEmbedder`."""
+type ApiOpFactory = Callable[[str, str, dict[str, str]], AsyncEmbedder]
+"""`(modelo_efectivo, api_key, kwargs) -> op` — el composition root inyecta `LiteLLMEmbedder`.
+
+El modelo efectivo y los kwargs salen de `litellm_model_and_kwargs` (flow):
+esta fábrica solo construye la op, nunca normaliza endpoints (F1.2).
+"""
 
 
 def _offline_mode() -> bool:
@@ -121,6 +155,18 @@ def mode(config: Config) -> EmbedderMode:
     if provider == "none":
         return "none"
     return "local"
+
+
+def api_base_host(config: Config) -> str | None:
+    """Solo el host de `api_base` configurada (F4.3): sin esquema/puerto/path/query.
+
+    `None` sin base o si no hay host parseable — `rag_status` omite el campo;
+    jamás es un error nuevo (la validación dura vive en el loader, S3).
+    """
+    raw = config.embedding.api_base
+    if not raw:
+        return None
+    return urlparse(raw).hostname or None
 
 
 def is_available(config: Config) -> bool:
@@ -174,10 +220,92 @@ def build_read_cut(
         api_key = config.embedding.resolve_api_key()
         if api_key is None:
             raise EmbedderAuthError(api_key_env)
-        op = api_op_factory(config.embedding.model, api_key)
+        # Construcción ÚNICA write/read (F1.2): mismo helper que `app.py`.
+        effective_model, op_kwargs = litellm_model_and_kwargs(
+            config.embedding.model, config.embedding.api_base, config.embedding.api_version
+        )
+        op = api_op_factory(effective_model, api_key, op_kwargs)
         return api_cut(op, api_key=api_key, api_key_env=api_key_env)
     path = require_local_model(config)
     return local_cut(local_op_factory(path, config.embedding.device))
+
+
+# --- runner serializado del read path (F2.2 + bound I3): un loop, un vuelo, timeout ---
+
+EMBED_TIMEOUT: Final = EMBED_TIMEOUT_SECONDS
+"""Bound por llamada de embed en el caller (I3): 120 s compartidos con el probe.
+
+Inyectable en tests (`monkeypatch.setattr(embedder, "EMBED_TIMEOUT", …)`): se
+lee como global del módulo en cada llamada. Al vencer, el caller tipado
+recibe `TimeoutError` (los cortes lo traducen como hoy) PERO la corrutina en
+vuelo sigue reteniendo el lock del loop hasta terminar — nada se solapa.
+"""
+
+_embed_loop: asyncio.AbstractEventLoop | None = None
+"""Loop persistente del hilo dedicado; `None` hasta el primer embed (perezoso)."""
+
+_embed_loop_lock = threading.Lock()
+"""Creación del loop dedicado, una sola vez (doble chequeo con `_embed_loop`)."""
+
+_embed_async_lock: asyncio.Lock | None = None
+"""Lock de inferencia DENTRO del loop (creado por su hilo antes de `run_forever`).
+
+Su titularidad vive en el loop: una llamada que vence por timeout deja de
+esperar, pero su corrutina sigue con el lock hasta acabar — el siguiente
+embed se encola en el loop sin solapar jamás (max 1 en vuelo).
+"""
+
+
+def _loop_main(loop: asyncio.AbstractEventLoop) -> None:
+    """Hilo del loop: crea el lock de inferencia ya dentro del loop y sirve siempre."""
+    global _embed_async_lock
+    _embed_async_lock = asyncio.Lock()
+    loop.run_forever()
+
+
+def _dedicated_loop() -> asyncio.AbstractEventLoop:
+    """Loop del hilo daemon `tepochcalli-read-embed`, creado una vez bajo candado.
+
+    Si la creación falla, la excepción propaga: jamás se traga (sin loop no hay
+    embed de lectura posible, y el caller debe ver el fallo real).
+    """
+    global _embed_loop
+    if _embed_loop is not None:
+        return _embed_loop
+    with _embed_loop_lock:
+        if _embed_loop is None:
+            loop = asyncio.new_event_loop()
+            threading.Thread(
+                target=_loop_main, args=(loop,), name="tepochcalli-read-embed", daemon=True
+            ).start()
+            _embed_loop = loop
+    return _embed_loop
+
+
+async def _run_embedded[ResultT](
+    make_coro: Callable[[], Coroutine[Any, Any, ResultT]],
+) -> ResultT:
+    """El embed bajo el lock del loop: un vuelo a la vez, carga incluida (F2.2)."""
+    lock = _embed_async_lock
+    assert lock is not None  # creado en el hilo del loop antes de run_forever
+    async with lock:
+        return await make_coro()
+
+
+def _run_serialized[ResultT](make_coro: Callable[[], Coroutine[Any, Any, ResultT]]) -> ResultT:
+    """Envía el embed al loop dedicado (shield) y espera con bound `EMBED_TIMEOUT`.
+
+    I3: el timeout solo suelta al CALLER (tipado `TimeoutError`, que los cortes
+    ya traducen: api ⇒ cause `timeout`; local ⇒ su reintento/clasificación);
+    la corrutina en vuelo conserva el lock del loop hasta terminar y la
+    siguiente llamada se encola tras ella sin solapar.
+    """
+
+    async def _supervised() -> ResultT:
+        return await asyncio.shield(_run_embedded(make_coro))
+
+    future = asyncio.run_coroutine_threadsafe(_supervised(), _dedicated_loop())
+    return future.result(timeout=EMBED_TIMEOUT)
 
 
 def local_cut(op: AsyncEmbedder) -> Callable[[str], list[float]]:
@@ -185,9 +313,9 @@ def local_cut(op: AsyncEmbedder) -> Callable[[str], list[float]]:
 
     def cut(text: str) -> list[float]:
         try:
-            # `asyncio.run` en el hilo del lector (`asyncio.to_thread`): la op
-            # es async y este callable es sync por contrato del puerto.
-            return _to_floats(asyncio.run(op.embed(text)))
+            # Runner serializado en el loop dedicado (F2.2): este callable es
+            # sync por contrato del puerto y el lector lo invoca vía hilo.
+            return _to_floats(_run_serialized(lambda: op.embed(text)))
         except Exception as exc:  # noqa: BLE001 — frontera: se clasifica TODO
             # Un fallo de la PRIMERA carga puede ser transitorio (carrera de
             # construcción en frío, beta.14): se reintenta UNA vez y el detalle
@@ -195,7 +323,7 @@ def local_cut(op: AsyncEmbedder) -> Callable[[str], list[float]]:
             detail = f"{type(exc).__name__}: {exc}"
             logger.warning("local embed failed (first attempt, retrying once): %s", detail)
             try:
-                return _to_floats(asyncio.run(op.embed(text)))
+                return _to_floats(_run_serialized(lambda: op.embed(text)))
             except Exception as exc2:  # noqa: BLE001 — frontera: se clasifica TODO
                 detail = f"{type(exc2).__name__}: {exc2}"
                 logger.warning("local embed failed after retry: %s", detail)
@@ -212,22 +340,26 @@ def api_cut(
     api_key: str,
     api_key_env: str,
 ) -> Callable[[str], list[float]]:
-    """Ejecuta la op de API y conserva NUESTRO dialecto + scrub de la clave.
+    """Ejecuta la op de API y clasifica el fallo del proveedor (F1.5, sin códigos nuevos).
 
-    401/403 (por `status_code` o por nombre de clase) ⇒ `EmbedderAuthError`
-    con SOLO el nombre de la variable; cualquier otro fallo ⇒
-    `EmbedderApiError` con la clave reemplazada por `***` y `from None`.
+    401/403 ⇒ `EmbedderAuthError` (SOLO el nombre de la variable, causa
+    `"auth"`); 404/BadRequest ⇒ `EmbedderModelError` (`"not_found"` /
+    `"bad_request"`); 429/timeout/red ⇒ `EmbedderApiError` (→ `INTERNAL` con
+    `details.cause`). Todo mensaje viaja scrubeado (`***`) y `from None`.
     """
 
     def cut(text: str) -> list[float]:
         try:
-            return _to_floats(asyncio.run(op.embed(text)))
+            return _to_floats(_run_serialized(lambda: op.embed(text)))
         except EmbedderAuthError:
             raise
         except Exception as exc:  # noqa: BLE001 — frontera: se traduce TODO antes de elevar
             if _is_auth_error(exc):
-                raise EmbedderAuthError(api_key_env) from None
-            raise EmbedderApiError(_scrub(str(exc), api_key)) from None
+                raise EmbedderAuthError(api_key_env, cause="auth") from None
+            cause = _provider_cause(exc)
+            if cause in ("not_found", "bad_request"):
+                raise EmbedderModelError(_scrub(str(exc), api_key), cause=cause) from None
+            raise EmbedderApiError(_scrub(str(exc), api_key), cause=cause) from None
 
     return cut
 
@@ -242,6 +374,16 @@ def _is_auth_error(exc: BaseException) -> bool:
     if getattr(exc, "status_code", None) in (401, 403):
         return True
     return type(exc).__name__ in {"AuthenticationError", "PermissionDeniedError"}
+
+
+def _provider_cause(exc: BaseException) -> str | None:
+    """Token de causa del proveedor (F1.5) vía la tabla ÚNICA del flow (corrector).
+
+    `flow.config.provider_cause_token` es la única tabla status→token; aquí
+    solo se delega (el respaldo `network`/`None` lo decide cada lado: el probe
+    cae a `network`, los cortes a `INTERNAL` sin causa).
+    """
+    return provider_cause_token(exc)
 
 
 def _scrub(message: str, secret: str) -> str:

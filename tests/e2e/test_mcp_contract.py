@@ -266,7 +266,8 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
 
     shapes = asyncio.run(journey())
     # Orden EXACTO de claves por tool — plan §5 «Contrato de datos» (Hyrum/ADR-005).
-    assert shapes["index_refresh"] == REFRESH_FIELDS
+    # F4.2 beta.17: `files` aditivo final solo con binarios/problemas en la pasada.
+    assert shapes["index_refresh"] in (REFRESH_FIELDS, [*REFRESH_FIELDS, "files"])
     assert shapes["search"] == SEARCH_TOP_LEVEL_FIELDS
     assert shapes["rag_status"] == RAG_STATUS_BLOCKS
     assert shapes["add_source"] == ADD_SOURCE_FIELDS

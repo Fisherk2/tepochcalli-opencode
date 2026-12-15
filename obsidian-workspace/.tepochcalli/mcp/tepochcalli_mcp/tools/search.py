@@ -37,6 +37,7 @@ como `EmbedderApiError` YA SCRUBEADA: la clave no alcanza el log).
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import asdict
@@ -45,6 +46,8 @@ from typing import Protocol
 from tepochcalli_flow.ports import CitedChunk
 
 from tepochcalli_mcp import budget, embedder, errors, paths
+
+logger = logging.getLogger(__name__)
 
 
 class SearchBackend(Protocol):
@@ -125,15 +128,21 @@ async def search(
     except ValueError as exc:
         return errors.validation_error(str(exc))
     except embedder.EmbedderAuthError as exc:
-        return errors.api_auth(str(exc))  # str = SOLO el nombre de la env var
+        # str = SOLO el nombre de la env var; `cause` solo ante 401/403 real (F1.5).
+        return errors.api_auth(str(exc), cause=exc.cause)
     except embedder.EmbedderOfflineError:
         return errors.offline_no_cache()
-    except embedder.EmbedderModelError:
-        return errors.model_invalid()
+    except embedder.EmbedderModelError as exc:
+        return errors.model_invalid(cause=exc.cause)
+    except embedder.EmbedderApiError as exc:
+        # F1.5: proveedor caído ⇒ INTERNAL con `details.cause`; el detalle ya
+        # scrubeado queda en el log (stderr), nunca el cuerpo crudo ni la clave.
+        logger.error("embed de proveedor falló (cause=%s): %s", exc.cause, exc)
+        return errors.internal(cause=exc.cause)
     except embedder.EmbedderUnavailableError:
         return errors.no_embedder()
-    # El resto (EmbedderApiError ya scrubeado, errores del puerto, cualquier
-    # cosa) lo captura el decorador: INTERNAL canónico + traceback al log (G1).
+    # El resto (errores del puerto, cualquier otra cosa) lo captura el
+    # decorador: INTERNAL canónico + traceback al log (G1).
     kept, truncated = budget.apply_budget(chunks)
     # `asdict` copia los 7 campos EN SU ORDEN congelado (mismo patrón que
     # `_refresh_once` en `server.py`): el dataclass del puerto ES la forma del

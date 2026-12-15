@@ -23,6 +23,7 @@ vive en el LOG del server (stderr), jamás en el payload al cliente —
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 from collections.abc import Awaitable, Callable
@@ -120,13 +121,18 @@ def model_mismatch(index_models: set[str], expected: str) -> dict[str, object]:
     }
 
 
-def internal() -> dict[str, object]:
-    """Devuelve el payload legado `INTERNAL`: fallo inesperado; el detalle vive en el log."""
+def internal(cause: str | None = None) -> dict[str, object]:
+    """Devuelve el payload legado `INTERNAL`: fallo inesperado; el detalle vive en el log.
+
+    `cause` (F1.5): token corto de la causa del proveedor (`rate_limited` /
+    `timeout` / `network`) cuando el fallo viene clasificado de la API — viaja
+    como `details.cause` aditivo; sin causa, la forma histórica (`details: None`).
+    """
     return {
         "error": {
             "code": "INTERNAL",
             "message": "Error interno del server; revisa el log local (stderr) del proceso.",
-            "details": None,
+            "details": {"cause": cause} if cause else None,
         }
     }
 
@@ -151,16 +157,14 @@ usuario y se le ofrece el camino manual, nunca una conversión vacía.
 GUIDE_RETRY_SECONDS: Final = "Reintenta en segundos o ejecuta `index_refresh` después."
 """Guía de spec-mcp-server §Manejo de errores para `ENGINE_LOCKED` («reintentar en segundos»)."""
 
-GUIDE_PARSE_TIMEOUT: Final = (
-    "El parse superó el tope de 120 s y se abandonó la espera; el parse en proceso NO se "
-    "cancela: sigue en segundo plano y puede ocupar el server hasta terminar. Reintenta "
-    "después o usa una fuente más pequeña."
+GUIDE_CONVERT_TIMEOUT: Final = (
+    "La conversión se canceló al agotar el bound de 1 h y no queda nada corriendo; "
+    "divide el documento en partes o reinténtala con una fuente más pequeña."
 )
-"""Guía de `SOURCE_UNREACHABLE` para la guarda de pared del convert (S4min).
+"""Guía de `SOURCE_UNREACHABLE` para el bound de conversión (F2.3 beta.17).
 
-Honestidad sobre el residuo: el hilo del parse no se puede cancelar — se
-avisa que sigue ocupando el server hasta terminar (el lock del refresh solo
-existe dentro del propio `refresh`, no durante el convert)."""
+El worker ya quedó terminado antes de responder: no hay parse huérfano tras
+la respuesta; el coste visible es haber ocupado el server hasta el bound."""
 
 
 def source_unreachable(
@@ -224,43 +228,47 @@ def no_embedder() -> dict[str, object]:
     }
 
 
-def api_auth(api_key_env: str) -> dict[str, object]:
+def api_auth(api_key_env: str, cause: str | None = None) -> dict[str, object]:
     """`E_API_AUTH` (T6): clave ausente o rechazada al incrustar — nombra la ENV VAR.
 
     `api_key_env` es SOLO el nombre de la variable (config guarda el nombre,
     jamás el valor — spec-embeddings §Security): un valor de clave es
     estructuralmente imposible en este payload (plan §9 riesgo crítico).
-    Cubre la ausencia local (chequeo sin red) y el 401/403 de la API.
+    Cubre la ausencia local (chequeo sin red) y el 401/403 de la API; en ese
+    último caso `cause="auth"` viaja como `details.cause` aditivo (F1.5).
     """
-    return {
-        "error": {
-            "code": "E_API_AUTH",
-            "message": (
-                f"La clave de API declarada en `{api_key_env}` falta o fue rechazada "
-                "al incrustar la query."
-            ),
-            "fix_hint": FIX_API_AUTH,
-        }
+    payload: dict[str, object] = {
+        "code": "E_API_AUTH",
+        "message": (
+            f"La clave de API declarada en `{api_key_env}` falta o fue rechazada "
+            "al incrustar la query."
+        ),
+        "fix_hint": FIX_API_AUTH,
     }
+    if cause:
+        payload["details"] = {"cause": cause}
+    return {"error": payload}
 
 
-def model_invalid() -> dict[str, object]:
+def model_invalid(cause: str | None = None) -> dict[str, object]:
     """`E_MODEL_INVALID` (T6): el modelo no es materializable — dos causas, una guía.
 
     Descarga fallida o no-es-modelo de embeddings (la causa tipada con el
     detalle vive en el log vía el guard; al cliente va la guía, no el
-    traceback). Sin `details`: solo `E_MODEL_MISMATCH` lleva el alias.
+    traceback). Si el fallo viene del proveedor (404/BadRequest, F1.5),
+    `details.cause` nombra la causa; en la vía local no hay `details`.
     """
-    return {
-        "error": {
-            "code": "E_MODEL_INVALID",
-            "message": (
-                "El modelo de embeddings no es materializable (descarga fallida "
-                "o no es un modelo de embeddings)."
-            ),
-            "fix_hint": FIX_MODEL_INVALID,
-        }
+    payload: dict[str, object] = {
+        "code": "E_MODEL_INVALID",
+        "message": (
+            "El modelo de embeddings no es materializable (descarga fallida "
+            "o no es un modelo de embeddings)."
+        ),
+        "fix_hint": FIX_MODEL_INVALID,
     }
+    if cause:
+        payload["details"] = {"cause": cause}
+    return {"error": payload}
 
 
 def offline_no_cache() -> dict[str, object]:
@@ -307,6 +315,11 @@ def internal_guard[**P](
     async def guarded(*args: P.args, **kwargs: P.kwargs) -> dict[str, object]:
         try:
             return await handler(*args, **kwargs)
+        except asyncio.CancelledError:
+            # Un cliente que abandona no recibe payload: la cancelación sigue
+            # su curso (F2.3). `CancelledError` ES `Exception` desde 3.8: sin
+            # esta rama, el genérico de abajo la taparía con un `INTERNAL`.
+            raise
         except ModelDirError as exc:
             return validation_error(str(exc))
         except Exception:

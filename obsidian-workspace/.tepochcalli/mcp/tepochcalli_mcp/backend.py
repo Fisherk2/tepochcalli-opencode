@@ -243,7 +243,7 @@ def _local_op(path: Path, device: str) -> embedder.AsyncEmbedder:
     return SentenceTransformerEmbedder(str(path), device=device)
 
 
-def _api_op(model: str, api_key: str) -> embedder.AsyncEmbedder:
+def _api_op(model: str, api_key: str, kwargs: dict[str, str]) -> embedder.AsyncEmbedder:
     """Op de API de cocoindex (import perezoso: `litellm` no entra sin usarse).
 
     Rasgos de la op que el producto hereda (verificados en `ops/litellm.py`):
@@ -256,7 +256,11 @@ def _api_op(model: str, api_key: str) -> embedder.AsyncEmbedder:
     """
     from cocoindex.ops.litellm import LiteLLMEmbedder
 
-    return LiteLLMEmbedder(model, api_key=api_key)
+    # `kwargs` sale de la construcción única (`litellm_model_and_kwargs` en el
+    # flow, vía `embedder.build_read_cut`): `api_base`/`api_version` si aplica.
+    # Misma firma instalada que en el write path: `**kwargs` es passthrough a
+    # `litellm.aembedding` sin tipar — borde acotado con ignore puntual.
+    return LiteLLMEmbedder(model, api_key=api_key, **kwargs)  # type: ignore[arg-type]
 
 
 def _read_embedder(config: Config) -> Callable[[str], list[float]]:

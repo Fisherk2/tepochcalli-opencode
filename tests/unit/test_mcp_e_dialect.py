@@ -268,7 +268,7 @@ def _never_local(_path: Path, _device: str) -> _AsyncOp:
     raise AssertionError("la rama api no debe construir la op local")
 
 
-def _never_api(_model: str, _key: str) -> _AsyncOp:
+def _never_api(_model: str, _key: str, _kwargs: dict[str, str]) -> _AsyncOp:
     raise AssertionError("no debe construir la op de API sin clave")
 
 
@@ -280,7 +280,7 @@ def _api_cut(
 ) -> object:
     """Corte de API con la op doble inyectada (misma estrategia que `server`)."""
 
-    def _factory(model: str, api_key: str) -> _AsyncOp:
+    def _factory(model: str, api_key: str, _kwargs: dict[str, str]) -> _AsyncOp:
         if calls is not None:
             calls.append((model, api_key))
         return op
@@ -379,7 +379,7 @@ def test_litellm_read_wrapper_never_calls_the_provider_without_the_key(
     monkeypatch.delenv(DEFAULT_API_KEY_ENV, raising=False)
     calls: list[object] = []
 
-    def _factory(_model: str, _key: str) -> _AsyncOp:
+    def _factory(_model: str, _key: str, _kwargs: dict[str, str]) -> _AsyncOp:
         calls.append((_model, _key))
         return _AsyncOp()
 
@@ -544,12 +544,16 @@ def test_index_refresh_maps_key_missing_to_e_api_auth(tmp_path: Path) -> None:
 
 def test_add_source_maps_key_missing_to_e_api_auth(tmp_path: Path) -> None:
     """`add_source` también emite `E_API_AUTH` (spec §Códigos lo lista) — mismo seam de refresh."""
+
+    async def _convert(_uri: str) -> str:
+        return "# convertido\n"
+
     payload = asyncio.run(
         add_source_handler.add_source(
             "https://example.org/paper",
             None,
             vault_root=lambda: tmp_path,
-            convert=lambda uri: "# convertido\n",
+            convert=_convert,
             refresh=_auth_refresh,
             embedder_available=lambda: True,
             allowed_roots=lambda: ("00-resources",),

@@ -48,9 +48,10 @@ que serializa el `RefreshReport`), `_embedder_available` (costura `E_NO_EMBEDDER
 de `embedder.is_available`) y `_index_exists` — que el handler invoca bajo la
 MISMA guarda (`rag_status`, T4, consume `_meta_seam`/`_vault_config`/
 `_config_valid` de este mismo módulo). El wiring de `add_source` (T5): tres
-seams — `_vault_root`, `_convert_seam` (markitdown EN PROCESO vía
-`tepochcalli_mcp.convert`, import perezoso para no pagar su coste en
-`tools/list`) y `_refresh_once` (el MISMO de T3). **Desviación del plan §5
+seams — `_vault_root`, `_convert_seam` (markitdown en worker TERMINABLE vía
+`tepochcalli_mcp.convert_worker`, F2.3; el hijo importa la librería
+perezosamente para no pagar su coste en `tools/list`) y `_refresh_once`
+(el MISMO de T3). **Desviación del plan §5
 respecta a `convert.py`:** el diagrama dibuja `TOOLS → CONV`, pero la puerta
 de arquitectura (y la regla textual del mismo §5) impiden que `tools.*`
 importe `markitdown`; la costura se inyecta AQUÍ desde el composition root —
@@ -61,6 +62,7 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 import threading
 import tomllib
 from collections.abc import Awaitable
@@ -80,7 +82,16 @@ from tepochcalli_flow.config import (
 from tepochcalli_flow.layout import DB_RELPATH
 
 import tepochcalli_mcp.tools
-from tepochcalli_mcp import __version__, budget, diagnostics, embedder, paths, summary
+from tepochcalli_mcp import (
+    __version__,
+    budget,
+    convert_worker,
+    diagnostics,
+    embedder,
+    formats,
+    paths,
+    summary,
+)
 from tepochcalli_mcp.backend import _VaultSearchBackend, invalidate_models_cache
 from tepochcalli_mcp.tools import add_source as add_source_handler
 from tepochcalli_mcp.tools import convert_base64 as convert_base64_handler
@@ -89,6 +100,7 @@ from tepochcalli_mcp.tools import index_refresh as index_refresh_handler
 from tepochcalli_mcp.tools import list_formats as list_formats_handler
 from tepochcalli_mcp.tools import rag_status as rag_status_handler
 from tepochcalli_mcp.tools import search as search_handler
+from tepochcalli_mcp.tools._convert_tail import conversion_in_progress
 
 logger = logging.getLogger("tepochcalli_mcp")
 
@@ -271,6 +283,18 @@ def _refresh_once(directories: tuple[str, ...] | None = None) -> dict[str, objec
         report = asdict(refresh_blocking(directories))
     except EmbeddingApiKeyMissingError as exc:
         raise embedder.EmbedderAuthError(exc.api_key_env) from None
+    # F4.2 (beta.17): `files` es ADITIVO y opcional — sin detalle relevante la
+    # clave se omite (forma histórica exacta) y `reason` solo viaja si aplica.
+    raw_files = report.get("files")
+    if isinstance(raw_files, (list, tuple)) and raw_files:
+        report["files"] = [
+            {key: value for key, value in entry.items() if not (key == "reason" and value is None)}
+            if isinstance(entry, dict)
+            else entry
+            for entry in raw_files
+        ]
+    elif not raw_files:
+        report.pop("files", None)
     invalidate_models_cache()  # el índice pudo cambiar: la próxima lectura no reusa
     if not report["locked"]:
         _last_refresh_roots_state = tuple(str(root) for root in report["roots"])
@@ -287,39 +311,72 @@ def _refresh_configured() -> dict[str, object]:
     return _refresh_once(_config_snapshot(_vault_root())[0].indexer_roots)
 
 
-def _convert_seam(uri: str) -> str:
-    """Seam T5: markitdown EN PROCESO (D-b) — markdown con frontmatter, import perezoso.
+async def _convert_seam(uri: str) -> str:
+    """Seam T5/F2.3: fetch+convert en worker TERMINABLE — markdown con frontmatter.
 
-    El composition root es el ÚNICO punto que puede conocer `convert.py`
-    (importa `markitdown`, raíz prohibida en `tools.*`): el handler recibe
-    ESTA costura, no el módulo — desviación `TOOLS → CONV` documentada en
-    `tools/add_source.py`. El import dentro de la función (patrón
-    `_refresh_once`/`_vault_root`) mantiene `tools/list` y el arranque stdio
-    libres del coste de markitdown.
+    El composition root es el ÚNICO punto que puede conocer el conversor
+    (`convert_worker` → `convert.py` → `markitdown`, raíz prohibida en
+    `tools.*`): el handler recibe ESTA costura, no el módulo — desviación
+    `TOOLS → CONV` documentada en `tools/add_source.py`. El hijo importa
+    markitdown perezosamente, así que `tools/list` no paga ese coste.
+    `VaultPathError` del hijo (redirect SSRF) se restaura como tal.
     """
-    from tepochcalli_mcp.convert import convert_source
+    try:
+        return await convert_worker.run_conversion(
+            {"mode": "source", "uri": uri, "vault_root": str(_vault_root())}
+        )
+    except convert_worker.ConvertWorkerError as exc:
+        if exc.kind == "VaultPathError":
+            raise paths.VaultPathError(exc.message) from None
+        raise
 
-    return convert_source(uri)
 
-
-def _convert_local_seam(path: Path, *, source_uri: str, extension_hint: str | None) -> str:
-    """Seam T9: markitdown EN PROCESO sobre un documento del vault, sin frontmatter.
+async def _convert_local_seam(path: Path, *, source_uri: str, extension_hint: str | None) -> str:
+    """Seam T9/F2.3: worker sobre un documento del vault, sin frontmatter.
 
     W-06: la costura transporta el `format` del handler como `extension_hint`
     (pista de conversión del dueño); `None` sin pista (comportamiento previo).
     """
-    from tepochcalli_mcp.convert import convert_local
+    try:
+        return await convert_worker.run_conversion(
+            {
+                "mode": "local",
+                "path": str(path),
+                "source_uri": source_uri,
+                "extension_hint": extension_hint or "",
+                "vault_root": str(_vault_root()),
+            }
+        )
+    except convert_worker.ConvertWorkerError as exc:
+        if exc.kind == "UnsupportedFormatError":
+            raise formats.UnsupportedFormatError(exc.message) from None
+        raise
 
-    return convert_local(path, source_uri=source_uri, extension_hint=extension_hint)
 
-
-def _convert_bytes_seam(
+async def _convert_bytes_seam(
     data: bytes, *, filename: str | None, extension: str, source_uri: str
 ) -> str:
-    """Seam T10: markitdown EN PROCESO sobre bytes en contexto (`BytesIO` + `StreamInfo`)."""
-    from tepochcalli_mcp.convert import convert_bytes
-
-    return convert_bytes(data, filename=filename, extension=extension, source_uri=source_uri)
+    """Seam T10/F2.3: worker sobre bytes en contexto (fichero temporal de entrada)."""
+    fd, name = tempfile.mkstemp(prefix="tepochcalli-convert-bytes-", suffix=".bin")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        try:
+            return await convert_worker.run_conversion(
+                {
+                    "mode": "bytes",
+                    "input": name,
+                    "filename": filename or "",
+                    "extension": extension,
+                    "source_uri": source_uri,
+                }
+            )
+        except convert_worker.ConvertWorkerError as exc:
+            if exc.kind == "UnsupportedFormatError":
+                raise formats.UnsupportedFormatError(exc.message) from None
+            raise
+    finally:
+        Path(name).unlink(missing_ok=True)
 
 
 def _embedder_available() -> bool:
@@ -461,7 +518,7 @@ async def add_source(uri: str, subdir: str | None = None) -> CallToolResult:
 
     Una sola llamada (Facade, plan §T5): validación en el borde (D16 —
     `file:` fuera del vault ⇒ `VALIDATION_ERROR`), conversión con markitdown
-    EN PROCESO (D-b, costura `_convert_seam`), escritura atómica en
+    en worker terminable (F2.3, costura `_convert_seam`), escritura atómica en
     `00-resources/<subdir|_inbox>/` con frontmatter de trazabilidad
     (`source_uri`, `converted_at`) y ciclo Δ interno sobre EXACTAMENTE las
     raíces configuradas. `00-resources/` debe estar declarada en `INDEXER_DIR`:
@@ -587,6 +644,9 @@ async def rag_status() -> CallToolResult:
       inventario del vault, **no** el conjunto configurado.
     * `configured_roots` = raíces declaradas en `INDEXER_DIR` (las que
       `index_refresh` indexa de verdad); campo aditivo al final del bloque.
+    * `index.conversion_in_progress` = `true` SOLO mientras una conversión
+      bloqueante corre en este proceso (ausente en cualquier otro momento);
+      `embedder.api_base_host` = solo el host de la base API configurada, si hay.
     * `config.valid` = el `tepochcalli.toml` se pudo leer y parsear **y** no
       hay problemas BLOQUEANTES en `problems`; `false` si existe y está
       malformado o si hay problemas de entorno — ausente ⇒ `true` (fichero
@@ -625,5 +685,6 @@ async def rag_status() -> CallToolResult:
         configured_roots=_indexer_roots_seam,
         problems=_config_problems_seam,
         unknown_env=_unknown_env_seam,
+        conversion_in_progress=conversion_in_progress,
     )
     return tepochcalli_mcp.tools.json_result(payload)

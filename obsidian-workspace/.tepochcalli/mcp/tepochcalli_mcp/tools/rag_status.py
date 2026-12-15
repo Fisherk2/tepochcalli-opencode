@@ -69,6 +69,16 @@ descripción de la tool (lo que el agente lee):**
   `index_refresh` indexa de verdad). Se publica al final del bloque `index`;
   una lista patológica de raíces podría tensar el techo de 220 tokens — el
   presupuesto se pina con las listas canónicas de los tests.
+* **`api_base_host`** (aditivo, F4.3 beta.17) — solo el host de
+  `embedder.api_base` configurada (`embedder.api_base_host`); omitido sin base
+  o sin host parseable. Nunca esquema/puerto/path/query (superficie mínima).
+* **`last_probe`** (aditivo, F4.3) — resumen del último probe manual
+  persistido en config (`last_probe_dims`/`last_probe_latency_ms` en éxito,
+  `last_probe_cause` en fallo); omitido si nunca se probó o el wizard aún no
+  lo persiste (slice de cierre: hoy ningún camino lo escribe).
+* **`index.conversion_in_progress`** (aditivo, F4.3) — presente en `true` SOLO
+  mientras una conversión bloqueante corre en este proceso (contador de la
+  cola `_convert_tail`, vía costura); ausente en cualquier otro momento.
 """
 
 from __future__ import annotations
@@ -117,6 +127,24 @@ def _provider_of(mode: embedder.EmbedderMode, config: Config) -> str | None:
     return config.embedding.provider if mode == "api" else None
 
 
+def _last_probe_of(config: Config) -> dict[str, object] | None:
+    """Resumen del último probe persistido, o `None` si nunca se probó (F4.3).
+
+    Éxito ⇒ `{dims, latency_ms}` (solo los presentes); fallo ⇒ `{cause}`.
+    Los campos viven en `[embedding]` (`last_probe_*`, aditivos de S7): hoy
+    ningún camino los escribe todavía — los rellena el wizard en el slice de
+    cierre — así que en la práctica el campo se omite hasta entonces.
+    """
+    probe: dict[str, object] = {}
+    if config.embedding.last_probe_dims:
+        probe["dims"] = config.embedding.last_probe_dims
+    if config.embedding.last_probe_latency_ms:
+        probe["latency_ms"] = config.embedding.last_probe_latency_ms
+    if config.embedding.last_probe_cause:
+        probe["cause"] = config.embedding.last_probe_cause
+    return probe or None
+
+
 @errors.internal_guard
 async def rag_status(
     *,
@@ -129,6 +157,7 @@ async def rag_status(
     configured_roots: Callable[[], tuple[str, ...]],
     problems: Callable[[], tuple[Problem, ...]],
     unknown_env: Callable[[], tuple[str, ...]],
+    conversion_in_progress: Callable[[], bool] | None = None,
 ) -> dict[str, object]:
     """`{embedder, index, config, health}` — los 4 bloques congelados de §rag_status.
 
@@ -159,25 +188,34 @@ async def rag_status(
         state = "ok"
         reason = None
         fix_hint = None
+    embedder_block: dict[str, object] = {
+        "mode": mode,
+        "model": model,
+        # `dims` null: sin modelo default (ADR-020/C5.5) no hay dims sin
+        # cargar el embedder; el shape se conserva para una fuente futura.
+        "dims": None,
+        "provider": _provider_of(mode, config),
+        "trust_remote_code": config.embedding.trust_remote_code,
+    }
+    # F4.3 aditivos, omitidos si ausentes (la forma histórica no cambia sin ellos).
+    if (host := embedder.api_base_host(config)) is not None:
+        embedder_block["api_base_host"] = host
+    if (probe := _last_probe_of(config)) is not None:
+        embedder_block["last_probe"] = probe
+    index_block: dict[str, object] = {
+        "rows": meta["rows"],
+        "model_matches_config": matches,
+        "last_refresh": meta["last_refresh"],
+        "db_size_bytes": meta["db_size_bytes"],
+        "last_refresh_roots": list(last_refresh_roots()),
+        "available_roots": list(available_roots()),
+        "configured_roots": list(configured_roots()),
+    }
+    if conversion_in_progress is not None and conversion_in_progress():
+        index_block["conversion_in_progress"] = True
     return {
-        "embedder": {
-            "mode": mode,
-            "model": model,
-            # `dims` null: sin modelo default (ADR-020/C5.5) no hay dims sin
-            # cargar el embedder; el shape se conserva para una fuente futura.
-            "dims": None,
-            "provider": _provider_of(mode, config),
-            "trust_remote_code": config.embedding.trust_remote_code,
-        },
-        "index": {
-            "rows": meta["rows"],
-            "model_matches_config": matches,
-            "last_refresh": meta["last_refresh"],
-            "db_size_bytes": meta["db_size_bytes"],
-            "last_refresh_roots": list(last_refresh_roots()),
-            "available_roots": list(available_roots()),
-            "configured_roots": list(configured_roots()),
-        },
+        "embedder": embedder_block,
+        "index": index_block,
         # `CONFIG_RELPATH.as_posix()`: relativo POR CONSTRUCCIÓN y siempre con
         # `/` — jamás filtra el home ni cambia de forma con el SO (spec literal).
         # `model_dir` es el destino CANÓNICO resuelto (ADR-023 §4.3) en forma

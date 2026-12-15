@@ -110,7 +110,8 @@ def test_journey_from_question_to_cited_json_over_the_stdio_process(
     # 1) Ciclo Δ a través de la tool: idempotente sobre el índice del fixture.
     #    Exactamente los 3 indexables del golden (md + txt + PDF); el PDF cuenta en
     #    scanned — F-T7-2 cerrado, ahora por stdio.
-    assert list(refresh) == REFRESH_FIELDS
+    # F4.2 beta.17: el golden trae un PDF memoizado ⇒ `files` aditivo presente.
+    assert list(refresh) in (REFRESH_FIELDS, [*REFRESH_FIELDS, "files"])
     assert (refresh["scanned"], refresh["indexed"], refresh["skipped"]) == (3, 0, 3), (
         "el golden tiene exactamente 3 indexables ya memoizados: nada que reescribir"
     )
