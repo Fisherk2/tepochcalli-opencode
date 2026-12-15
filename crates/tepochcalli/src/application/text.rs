@@ -33,8 +33,8 @@ pub(crate) fn config_value(body: &str, key: &str) -> Option<String> {
 }
 
 /// Writer-side escape for basic strings (TOML y JSON comparten esta forma):
-/// backslash y comilla escapados, controles C0 como `\n`/`\r`/`\t` cortos y
-/// el resto como `\\u00XX` — jamás un control crudo rompiendo la línea.
+/// backslash y comilla escapados, controles C0 y DEL/C1 como `\n`/`\r`/`\t`
+/// cortos y el resto como `\\u00XX` — jamás un control crudo rompiendo la línea.
 fn escape_basic_string(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
@@ -44,7 +44,7 @@ fn escape_basic_string(raw: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
+            c if matches!(c as u32, 0x00..=0x1F | 0x7F..=0x9F) => {
                 out.push_str(&format!("\\u{:04X}", c as u32));
             }
             c => out.push(c),
@@ -303,11 +303,12 @@ mod tests {
     }
 
     /// L5: controles C0 jamás crudos en TOML/JSON escritos (romperían la
-    /// línea o el parse): `\n`/`\r`/`\t` cortos y resto como `\\u00XX`.
+    /// línea o el parse): `\n`/`\r`/`\t` cortos y resto como `\\u00XX`;
+    /// DEL/C1 (0x7F–0x9F) igual, prohibidos literales en TOML basic strings.
     #[test]
     fn escapers_escape_control_characters() {
-        let raw = "a\nb\rc\td\u{1}e\u{1f}f";
-        let expected = "a\\nb\\rc\\td\\u0001e\\u001Ff";
+        let raw = "a\nb\rc\td\u{1}e\u{1f}f\u{7f}g\u{9f}h";
+        let expected = "a\\nb\\rc\\td\\u0001e\\u001Ff\\u007Fg\\u009Fh";
         assert_eq!(toml_escape(raw), expected);
         assert_eq!(json_escape(raw), expected);
         // El JSON resultante lo acepta un parser real y devuelve el original.

@@ -740,6 +740,20 @@ impl ProgressTapUi {
         Self::default()
     }
 
+    /// Con guion (beta.18): captura specs Y responde prompts como `TapUi`.
+    pub fn with_script(selects: Vec<usize>, inputs: Vec<String>) -> Self {
+        Self {
+            inner: TapUi::new(selects, inputs),
+            specs: RefCell::new(Vec::new()),
+            done: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Captura de texto delegada en el `TapUi` interno.
+    pub fn captured(&self) -> Vec<String> {
+        self.inner.captured()
+    }
+
     /// Specs de cada `run_stages`, en orden de llamada.
     pub fn specs(&self) -> Vec<ProgressSpec> {
         self.specs.borrow().clone()

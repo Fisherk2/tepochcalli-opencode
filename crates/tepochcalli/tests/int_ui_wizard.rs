@@ -6,7 +6,7 @@ mod common;
 
 use std::cell::RefCell;
 
-use common::{FakeHttp, TapUi};
+use common::{FakeHttp, LogSink, ProgressTapUi, TapUi};
 use tepochcalli::adapters::ui_screen::{
     CONTACT_FOOTER, KEYS_MENU, KEYS_OPERATION, REPO_FOOTER, SEPARATOR,
 };
@@ -160,34 +160,22 @@ fn v11_suggestion_is_text_and_v12_names_where_the_key_is_saved() {
         "ningún modelo queda preseleccionado: {hf}"
     );
     let api = api_screen(&v, &[".tepochcalli/tepochcalli.toml"]).render();
-    assert!(api.contains("API Key"), "{api}");
     assert!(api.contains(".tepochcalli/tepochcalli.toml"), "{api}");
     assert!(api.contains("600"), "{api}");
-    assert!(
-        api.contains("https://opencode.ai/inference/go/openai/v1"),
-        "{api}"
-    );
-    assert!(api.contains("without /embeddings"), "{api}");
-    // beta.17 (F1.3): tres campos en orden base→ID→clave; el ejemplo Go va
-    // integrado en el prompt de la base, sin línea suelta duplicada.
-    let base_at = api
-        .find("Provider base URL (optional")
-        .expect("prompt de la base opcional");
-    let id_at = api
-        .find("Enter your OpenAI API model ID")
-        .expect("prompt del ID");
-    let key_at = api.find("API Key:").expect("prompt de la clave");
-    assert!(
-        base_at < id_at && id_at < key_at,
-        "base → ID → clave:\n{api}"
-    );
-    assert_eq!(
-        api.matches("https://opencode.ai/inference/go/openai/v1")
-            .count(),
-        1,
-        "ejemplo Go integrado una sola vez:\n{api}"
-    );
-    assert!(api.contains("(e.g. qwen3-embedding-8b)"), "{api}");
+    assert!(api.contains("gitignored"), "{api}");
+    // beta.18 (D-UI1): sin etiquetas de campo ni líneas falsas «▶️ Type…»;
+    // los tres prompts llevan etiqueta+ejemplo y aparecen al capturar.
+    for forbidden in [
+        "▶️ Type",
+        "Provider base URL",
+        "Enter your OpenAI API model ID",
+        "API Key:",
+    ] {
+        assert!(
+            !api.contains(forbidden),
+            "V-12 sin `{forbidden}` duplicado:\n{api}"
+        );
+    }
 }
 
 #[test]
@@ -895,6 +883,136 @@ fn v12_clave_capturada_queda_anotada_en_el_scrubber() {
         "k=[redacted]",
         "y el scrubber la enmascara"
     );
+}
+
+/// beta.18 (D-UI1/D-PROBE): los 3 prompts exactos, una vez y en orden
+/// base→ID→clave; el probe corre DENTRO de `run_stages` estilo V-13
+/// (banner/steps/stage/header, 1 hito) con la línea SOLO-HOST por la salida
+/// viva — jamás la clave.
+#[test]
+fn v12_probe_corre_en_run_stages_con_banner_v13_y_prompts_exactos() {
+    let v = v12_view();
+    let ui = ProgressTapUi::with_script(
+        vec![1, 0],
+        vec![
+            "https://api.example.com/v1".to_string(),
+            "embed-x".to_string(),
+            "sk-probe-line-xyz".to_string(),
+        ],
+    );
+    let http = ProbeHttp::new(Ok((200, br#"{"data":[{"embedding":[0.1,0.2]}]}"#.to_vec())));
+    let sink = LogSink::install();
+    let accepted = plan_input(
+        &ui,
+        &v,
+        Some((EmbedderChoice::ExternalApi, None)),
+        &[".tepochcalli/tepochcalli.toml"],
+        &http,
+    )
+    .expect("probe ok ⇒ plan bueno");
+    LogSink::uninstall();
+    assert!(accepted);
+    only_drain_mailbox();
+    let prompts: Vec<String> = ui
+        .captured()
+        .into_iter()
+        .filter(|line| line.starts_with("INPUT ") || line.starts_with("SECRET INPUT "))
+        .collect();
+    assert_eq!(
+        prompts,
+        [
+            "INPUT Provider base URL (optional; e.g. https://openrouter.ai/api/v1/ — leave empty for the provider default, without /embeddings)",
+            "INPUT Embedding model ID (e.g. nvidia/nemotron-3.5-embed-8b:free)",
+            "SECRET INPUT API Key (not shown on screen)",
+        ],
+        "un prompt por campo, en orden:\n{prompts:?}"
+    );
+    let specs = ui.specs();
+    assert_eq!(specs.len(), 1, "una sola pantalla de progreso: {specs:?}");
+    assert_eq!(specs[0].banner, "Testing embedded model");
+    assert_eq!(specs[0].steps, 1);
+    assert_eq!(specs[0].eta, None);
+    assert_eq!(specs[0].stage, Some("C"), "precedente C de embedder_stages");
+    assert!(
+        specs[0]
+            .header
+            .as_deref()
+            .is_some_and(|header| header.contains("🟣 Change Embedder 🟣")),
+        "header V-13:\n{:?}",
+        specs[0].header
+    );
+    assert_eq!(ui.done(), [1], "el hito se completa al volver el probe");
+    let logged = sink.text();
+    assert!(
+        logged.contains("POST api.example.com/embeddings — 1 call (probe)"),
+        "línea solo-host en la salida viva:\n{logged}"
+    );
+    assert!(
+        !logged.contains("sk-probe-line-xyz"),
+        "la clave jamás en el log:\n{logged}"
+    );
+    assert_eq!(http.calls.borrow().len(), 1, "exactamente una llamada");
+}
+
+/// beta.18 (D-UI2): ID/clave vacíos o inválidos ya NO abortan en silencio —
+/// ⚠️ estática sin eco y re-pedido del mismo prompt; el válido cierra.
+#[test]
+fn v12_id_y_clave_vacios_o_invalidos_repiden_sin_abortar() {
+    let v = v12_view();
+    let ui = TapUi::new(
+        vec![0, 0],
+        vec![
+            String::new(),
+            String::new(),
+            "a b".to_string(),
+            "mistral/embed-1".to_string(),
+            String::new(),
+            "bad key".to_string(),
+            "sk-ok-1".to_string(),
+        ],
+    );
+    let http = FakeHttp::new(std::collections::HashMap::new());
+    let accepted = plan_input(
+        &ui,
+        &v,
+        Some((EmbedderChoice::ExternalApi, None)),
+        &[".tepochcalli/tepochcalli.toml"],
+        &http,
+    )
+    .expect("tras los re-pedidos el flujo cierra (antes: UserAborted)");
+    assert!(accepted);
+    let captured = ui.captured().join("\n");
+    assert!(
+        captured.contains("⚠️ Invalid model ID"),
+        "ID inválido repintado:\n{captured}"
+    );
+    assert!(
+        captured.contains("⚠️ Invalid API key"),
+        "clave inválida repintada:\n{captured}"
+    );
+    assert!(
+        !captured.contains("bad key"),
+        "sin eco de la clave tecleada:\n{captured}"
+    );
+    assert_eq!(
+        captured
+            .matches("INPUT Embedding model ID (e.g. nvidia/nemotron-3.5-embed-8b:free)")
+            .count(),
+        3,
+        "mismo prompt de ID en cada re-pedido:\n{captured}"
+    );
+    assert_eq!(
+        captured
+            .matches("SECRET INPUT API Key (not shown on screen)")
+            .count(),
+        3,
+        "mismo prompt de clave en cada re-pedido:\n{captured}"
+    );
+    let preset = take_preselected()
+        .and_then(|mailbox| mailbox.preset)
+        .expect("preset en el buzón");
+    assert_eq!(preset.model, "mistral/embed-1");
+    assert_eq!(preset.api_key.as_deref(), Some("sk-ok-1"));
 }
 
 /// V-17: nombre humano de la acción (nunca el Debug) y notas de la guía
