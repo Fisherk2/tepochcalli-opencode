@@ -1,6 +1,6 @@
 # Spec: Wizard de instalación (TUI Rust atomico y versionado)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04) · **Enmienda 2026-12-04 — b10: F7 sin indexación y F8 estructural** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas por operación, V-19, MODEL_DIR y log por niveles** (FTR del dueño concedido el 2026-12-07; ADR-023/ADR-024) · **Split 2026-12-08 (S3)** — histórico 2026-11-13…2026-12-04 (b10) movido intacto a [spec-installer-historial.md](spec-installer-historial.md) (TD-82/TD-83) · **Enmienda 2026-12-08 (S3)** — Install I1–I5 (§Enmienda 2026-12-08) · **Enmienda 2026-12-11 (Accepted) — gate tipado y reintento CPU en Install** (ADR-027 §6; fila I5)
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04) · **Enmienda 2026-12-04 — b10: F7 sin indexación y F8 estructural** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas por operación, V-19, MODEL_DIR y log por niveles** (FTR del dueño concedido el 2026-12-07; ADR-023/ADR-024) · **Split 2026-12-08 (S3)** — histórico 2026-11-13…2026-12-04 (b10) movido intacto a [spec-installer-historial.md](spec-installer-historial.md) (TD-82/TD-83) · **Enmienda 2026-12-08 (S3)** — Install I1–I5 (§Enmienda 2026-12-08) · **Enmienda 2026-12-11 (Accepted) — gate tipado y reintento CPU en Install** (ADR-027 §6; fila I5) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -433,6 +433,60 @@ declaradas** (textos nuevos siempre en inglés, equivalente EN de la guía):
   cambios de config aplicados; snapshot descargado conservado en
   `MODEL_DIR`) y aborta con 41 — no hay compensación de la descarga,
   que se acumula por diseño (D-015).
+
+## Enmienda beta.17 — congelamiento de contrato
+
+**Status: congelamiento 2026-12-14** — decisiones cerradas por el dueño el 2026-12-14 (informe
+[../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §3/§6/§7).
+Solo congela la pantalla API **V-12** y su probe; etapas I/U/C/D/R, la guía visual V-01…V-20 y el
+gate local `test-embed` quedan intactos. Contrato del campo `api_base` y de la construcción:
+[spec-embeddings](spec-embeddings.md) §Enmienda beta.17. La guía `docs/backlog/wizard-cli-vistas.md`
+es trabajo ajeno en curso y **no se toca** en esta ola: esta enmienda es la fuente contractual
+hasta que aquella la recoja.
+
+### V-12 API: tres campos libres, sin presets
+
+* V-12 presenta **tres campos libres**: URL base (opcional), ID exacto de modelo (obligatorio) y
+  clave (obligatoria para guardar). **Sin presets** seleccionables de ningún proveedor. Como
+  ayuda sí se permiten **ejemplos de texto** junto al campo — p. ej. ID `qwen3-embedding-8b` y
+  base Go `https://opencode.ai/inference/go/openai/v1` — que no pre-rellenan ni preseleccionan
+  nada (misma regla «sin preselección» de ADR-020).
+* Si la base queda vacía, **no se escribe** `api_base` en el TOML: ausencia = comportamiento
+  previo (LiteLLM deriva por el prefijo del id). Si se rellena, se escribe tal cual en
+  `[embedding].api_base`; el `model` guardado es el ID sin reescribir (la normalización
+  `openai/<id>` vive solo en la construcción del embedder, spec-embeddings §Enmienda beta.17).
+
+### Validaciones en pantalla (corregibles, nunca silenciosas)
+
+* **Base:** `https` obligatoria, salvo `http` en loopback (`localhost`, `127.0.0.1`, `::1`); sin
+  userinfo, sin query, sin fragment y **sin sufijo `/embeddings`** (la base es el nivel `…/v1`;
+  el sufijo lo añade la llamada). Valor inválido ⇒ error en el campo y no se avanza.
+* **ID:** tal cual lo espera el endpoint — sin URL y sin que el usuario aporte el prefijo
+  `openai/` (es solo ayuda de texto; la construcción tolera un prefijo ya presente sin duplicarlo).
+  Un ID que contiene **`://`** se rechaza con la guía **«separa base e ID»** (texto visible en
+  inglés, contrato UI vigente): lo que parece una URL va al campo base, y el resto, al ID.
+
+### Probe manual estilo V-20 (1 llamada, solo si el usuario la pide)
+
+* Acción explícita «Probar modelo» (*Test model*): al seleccionarla se hace **exactamente 1
+  llamada real** a `(api_base, id, clave)`. Sin selección no hay llamada alguna (ni gate
+  automático ni reintentos).
+* **Éxito** ⇒ se muestran dimensiones y latencia medidas. **Ejecutado y fallido** ⇒ causa
+  clasificada sin filtrar la clave (misma tabla que el wire,
+  [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.17) y **no se escribe configuración**:
+  se vuelve a V-12 a corregir. **Saltado** ⇒ guardar está permitido con aviso visible «sin
+  probar» junto al resumen.
+* La clave nunca viaja por **argv**: llega al proceso del probe por variable de entorno o por
+  fichero `600`. Este probe es el análogo API del gate local `test-embed` de V-20, sin
+  sustituirlo: lo local sigue probándose descargando y cargando el modelo.
+
+### Criterios de aceptación de esta congelación
+
+* `external_config` con base ⇒ TOML con `api_base` + `model` pelado; sin base ⇒ TOML sin la
+  clave `api_base` (sin cambio respecto de beta.16).
+* ID con `://`, base `http` no-loopback, con userinfo/query/fragment o terminada en
+  `/embeddings` ⇒ rechazados en pantalla antes de escribir nada.
+* Probe: contador de llamadas = 0 al saltar, = 1 al pedirlo; fallo ⇒ config intacta.
 
 ## References
 

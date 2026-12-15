@@ -1,6 +1,6 @@
 # Spec: Integración de MarkItDown (extractor del motor y conversor del wire)
 
-* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03)
+* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -158,3 +158,39 @@ Ver §Seguridad del canal; política central en docs/SECURITY.md (no ingestión 
 * MarkItDown — <https://github.com/microsoft/markitdown> (librería `markitdown`, extras granulares; el server `markitdown-mcp` ya no se usa)
 * OpenCode V2 MCP servers — <https://opencode.ai/v2/docs/mcp-servers/>
 * specs/spec-mcp-server.md; specs/spec-rag-engine.md; docs/SECURITY.md; ADR-009; ADR-010; ADR-011
+
+## Enmienda beta.17 — congelamiento de contrato
+
+**Status: congelamiento 2026-12-14** — decisión del dueño del 2026-12-14 (informe
+[../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §1-R4/§2.2/§6-F2.3).
+**Revierte S4min en su punto de fondo**: el texto histórico de §Seguridad del canal («guarda de
+pared de 120 s… el hilo del parse no se cancela y sigue en segundo plano») queda **superado por
+esta enmienda** sin reescribirse. El resto de la spec (resumen de 5 claves, frontera B′,
+idempotencia, catálogo, caps de bytes) no cambia.
+
+* **Conversión síncrona bloqueante, acotada a 1 h:** `convert_document`, `convert_base64` y el
+  parse de `add_source` esperan al parse dentro de la llamada; no hay abandono a los 120 s. El
+  bound es **`timeout.execution` = 3600000 ms** en la entrada gestionada del `opencode.json` del
+  payload (configuración MCP del host, no del conversor: <https://opencode.ai/docs/mcp-servers/#timeouts>,
+  cita del informe §3). Los caps de bytes vigentes (fetch 105 MB, base64 140M chars, ingesta
+  100 MB) se mantienen.
+* **Sin huérfano:** al vencer el bound o al cancelar, la ejecución del parse **se termina antes
+  de retornar** — a nivel de contrato, ningún handler retorna mientras su parse continúa, y nada
+  sigue en segundo plano tras la respuesta. La guía histórica de «parse en segundo plano» se
+  retira. Solo un parse terminado dentro del bound alcanza la escritura atómica del `.md`.
+* **Error tipado:** `SOURCE_UNREACHABLE` con `details.cause` ∈ `timeout_execution` | `cancelled`
+  (campo aditivo, [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.17, donde queda la
+  justificación completa de la elección frente a `VALIDATION_ERROR`/`INTERNAL`) y **línea
+  obligatoria en el log del MCP con el motivo** de la terminación (log en
+  `.tepochcalli/logs/`, [spec-vault-structure](spec-vault-structure.md) §Enmienda beta.17).
+* **Riesgo actualizado (sustituye la aceptación S4min):** un documento hostil sigue pudiendo
+  ocupar el server *en proceso* (D-b intacta), ahora como máximo hasta el bound de 1 h y siempre
+  de forma visible — la bandera `conversion_in_progress` de `rag_status` lo declara mientras
+  bloquea (spec-mcp-server §Enmienda beta.17). Lo que se revierte es la invisibilidad del trabajo
+  tras la respuesta, no el coste en proceso deliberado.
+
+### Criterios de aceptación de esta congelación
+
+* Parse falso más lento que el bound ⇒ error tipado antes de 1 h de reloj de ejecución acotado,
+  motivo en el log, cero `.md` y ningún parse vivo tras la respuesta.
+* Parse dentro del bound ⇒ `.md` escrito y resumen de 5 claves idénticos a los de hoy.

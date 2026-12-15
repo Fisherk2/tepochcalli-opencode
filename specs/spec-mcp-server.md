@@ -1,6 +1,6 @@
 # Spec: Servidor MCP `tepochcalli-rag` (capa de comunicación)
 
-* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR` en `environment` y sidecar `revision`** (§Enmienda 2026-12-07)
+* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR` en `environment` y sidecar `revision`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -449,3 +449,96 @@ Corrección de config, sin re-escribir el texto Accepted anterior:
 * Sin ADR nuevo: no toca D1-D8, ni dependencias, ni shapes del contrato —
   solo alinea la config emitida con la negociación ya soportada por ambas
   partes (docs OpenCode §MCP servers / `protocol`).
+
+## Enmienda beta.17 — congelamiento de contrato
+
+**Status: congelamiento 2026-12-14** — decisiones cerradas por el dueño el 2026-12-14 (informe
+[../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §3/§6/§7,
+citas reutilizadas sin añadir externas nuevas). Todo lo de esta enmienda es **aditivo** salvo la
+conversión bloqueante, que revierte el abandono S4min ([spec-markitdown](spec-markitdown.md)
+§Enmienda beta.17): las 7 tools y la taxonomía cerrada (D39) **no crecen** — ningún código nuevo.
+
+### Errores de proveedor: misma taxonomía, causa en `details.cause`
+
+* El fallo del proveedor al embeber (lectura *y* en el probe del wizard) se clasifica sin código
+  nuevo: **404 / BadRequest ⇒ `E_MODEL_INVALID`**; **401 / 403 ⇒ `E_API_AUTH`** (como hasta hoy);
+  **429 / timeout / red ⇒ `INTERNAL` con causa**. En los tres casos la respuesta gana el campo
+  aditivo **`details.cause`**: nombre corto de la clase de causa del proveedor (p. ej. `not_found`,
+  `bad_request`, `rate_limited`, `timeout`, `network`), **scrubeado** — nunca la clave, nunca el
+  cuerpo de la petición. `fix_hint`/`message` nombran la causa; para el `INTERNAL` de proveedor
+  la guía ya no afirma «bug nuestro»: esa frase queda acotada al `INTERNAL` sin `details.cause`
+  de proveedor. Consumidores viejos ignoran `details` (aditivo, patrón Hyrum de ADR-005).
+* Justificación (informe §1-R5/§6-F1.5): hoy todo fallo API no-auth caía a `INTERNAL` opaco vía
+  el guard genérico; con esta tabla el agente distingue «modelo/endpoint mal» de «clave» y de
+  «proveedor caído» sin inventar códigos (D39 intacta).
+
+### Conversión síncrona y acotada a 1 h (revierte S4min)
+
+* `convert_document`, `convert_base64` y `add_source` convierten de forma **síncrona y
+  bloqueante**: el handler no abandona el parse a los 120 s ni retorna mientras este continúa. La
+  ejecución queda acotada por **`timeout.execution` = 3600000 ms (1 h)** en la entrada gestionada
+  `mcp.servers.tepochcalli-rag` del `opencode.json` del payload (tarea de implementación; esta
+  enmienda lo congela). No se depende del default del host (12 h:
+  <https://opencode.ai/docs/mcp-servers/#timeouts>, informe §3) — la frase histórica de §`index_refresh`
+  «el timeout del harness cubre 120 s» queda superada en ese punto. Los caps de bytes de entrada
+  vigentes se mantienen.
+* **Al vencer el bound o al cancelar** (cliente/host): la ejecución del parse **se termina antes
+  de retornar** — nada sigue en segundo plano tras la respuesta, sin huérfano invisible. La
+  respuesta es error tipado con causa y el log del MCP (abajo) lleva una **línea obligatoria con
+  el motivo** (`timeout` | `cancelled`). Solo se escribe `.md` si el parse terminó dentro del
+  bound (la escritura sigue yendo tras la conversión, como hoy).
+* **Código elegido para este timeout: `SOURCE_UNREACHABLE`** (existente, sin ADR). Justificación:
+  es el código de la escalera vigente (`spec-markitdown` §Enmienda beta.17) para «el documento
+  existe y es del tipo pedido pero no se puede convertir» — un parse que no acaba a tiempo no es
+  un argumento inválido (`VALIDATION_ERROR` culparía a la ruta, contra D64) ni un bug nuestro
+  (`INTERNAL` mentiría sobre la causa). Mantiene además la continuidad del mapeo previo
+  `TimeoutError` → `SOURCE_UNREACHABLE` (informe §1-R4), ahora con `details.cause` =
+  `timeout_execution` | `cancelled` distinguiendo el motivo.
+
+### `index_refresh`: detalle por fichero aditivo
+
+* La respuesta gana el campo **aditivo y opcional `files`**: cuando está presente, una entrada
+  por fichero de la pasada `{path, status, ms, reason?}` — `path` vault-relativo POSIX (misma
+  forma que `source_path` en `search`), `status` ∈ `indexed` | `skipped` | `error`, `ms` duración
+  del fichero en la pasada y `reason` solo cuando aplica (error o skip tipado, texto corto sin
+  secretos). Si no se calcula el detalle, el campo **se omite** (nunca `null` ambiguo).
+* **Alcance decidido por el dueño (2026-12-14, posterior a esta congelación):** `files` NO enumera
+  la pasada completa — lista **solo los documentos binarios** (extraídos vía markitdown) y
+  **cualquier fichero con problema** (`skipped`/`error` con motivo). El texto sin cambios y el
+  texto indexado normal no aparecen; sin binarios ni problemas, el campo se omite.
+* Las **6 claves congeladas no cambian**: `scanned`, `indexed`, `skipped`, `elapsed_ms`,
+  `locked`, `roots`, ni la semántica vigente de los contadores. Esto resuelve la pregunta abierta
+  histórica (§`index_refresh`, «sin detalle por fichero») a favor de campo aditivo en la respuesta,
+  no solo en el log.
+
+### `rag_status` aditivo: host, conversión en curso y último probe
+
+* Tres añadidos, **todos omitidos si ausentes** (forma actual intacta cuando no aplican):
+  `embedder.api_base_host` — **solo el host** de `api_base` configurada (sin esquema, puerto,
+  path, query ni userinfo; revelar el destino completo no aporta diagnóstico y sí superficie);
+  `embedder.last_probe` — resumen del último probe manual si existe (`dims`+`latency_ms` en éxito,
+  `cause` clasificada en fallo), ausente si nunca se probó;
+  `index.conversion_in_progress` — bandera presente en `true` **solo mientras** una conversión
+  bloqueante está en curso en este proceso.
+* El techo [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md) (`<220` tokens) **no se toca en
+  esta congelación**: la implementación lo re-mide con los campos presentes y, si un estado lo
+  excede, lo reporta antes de tocar el techo. `search` (1600) y el criterio 4, intactos.
+
+### Log del MCP
+
+* El server escribe además en `.tepochcalli/logs/` (contrato completo en
+  [spec-vault-structure](spec-vault-structure.md) §Enmienda beta.17); **`stderr` se mantiene** y
+  `stdout` sigue siendo exclusivo JSON-RPC. La línea de terminación de conversión de arriba y los
+  traceback del guard van a ese log **con los secretos redactados** (deber de redacción: ninguna
+  clave en log ni en `details.cause`). Esto sustituye, en ese punto, el «log local rotativo en
+  flujo stderr, no persistente» histórico de §Rollback / Monitoring.
+
+### Criterios de aceptación de esta congelación
+
+* Contrato con fake de proveedor: 404 ⇒ `E_MODEL_INVALID`, 401 ⇒ `E_API_AUTH`, 429/timeout/red ⇒
+  `INTERNAL`, los tres con `details.cause` sin clave; ningún código nuevo aparece en el wire.
+* Conversión de un parse más lento que el bound termina con `SOURCE_UNREACHABLE` +
+  `details.cause`, línea en el log con el motivo y **ningún parse vivo tras la respuesta**;
+  un parse dentro del bound escribe su `.md` como hoy.
+* `index_refresh` sin detalle ⇒ shape histórico exacto; con detalle ⇒ las 6 claves idénticas más
+  `files`. `rag_status` sin base/probe/conversión ⇒ shape histórico exacto y <220 tokens.

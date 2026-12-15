@@ -1,6 +1,6 @@
 # Spec: Motor RAG — flujo CocoIndex multi-raíz sobre el vault
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas I4/I5 del wizard y `MODEL_DIR`** (§Enmienda 2026-12-07)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas I4/I5 del wizard y `MODEL_DIR`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14 (nota bench-first de headings)** (§Enmienda beta.17 — congelamiento de contrato)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -374,9 +374,11 @@ flowchart LR
 * Integración — **identidad del reporte**: `scanned == indexed + skipped` en el 100 % de los
   refreshes de la suite (incluye oversized, symlink roto, directorio ilegible).
 * Golden-vault: 1 md + 1 PDF + 1 docx. Para el md, `original[char_start:char_end] == text` de la
-  fila; para el docx, `doc_kind == "docx"`, `offsets_ref == "extract"` y `heading is None`.
+  fila; para el docx, `doc_kind == "docx"`, `offsets_ref == "extract"` y `heading` derivado del
+  escáner sobre el extracto (F3.1: `None` en el docx sin ATX; poblado donde el extracto trae ATX).
 * **PDF sin headings, afirmado**: un `.pdf` con títulos visibles produce filas con
-  `heading is None` — el test fija el coste de D54 en vez de ocultarlo.
+  `heading is None` porque su extracto no trae ATX — el test fija el alcance real de D54 (F3.1) en
+  vez de ocultarlo: sin ATX en el extracto no hay heading que derivar.
 * **Poda**: un `.md` dentro de `.tepochcalli/` y otro en `.obsidian/` no producen filas ni skips al
   indexar la raíz del vault, y el tiempo del pase no escala con el tamaño de esos árboles.
 * **Cambio de parser invalida el memo (D58):** editar `parsers.extract_text`, repetir el refresh ⇒
@@ -457,3 +459,43 @@ y los benches M1 quedan intactos.
   pineado, **no re-descarga** (SHA de 40 hex cacheado ⇒ cero red, `_snapshot_download.py:262-279`).
 * `db/index-meta.json` gana el campo `revision`; el matching del mismatch pasa a **nombre + SHA**
   (spec-mcp-server §Enmienda 2026-12-07).
+
+## Enmienda beta.17 — congelamiento de contrato
+
+**Status: nota de decisión 2026-12-14** — decisión del dueño del 2026-12-14 (informe
+[../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §4/§6-F3/§7.5).
+Nota **mínima y sin contrato nuevo**: en esta congelación **no** se decide ninguna dependencia de
+layout ni se toca **D54** (`heading` sigue `null` en todo documento extraído, §Ruta de documentos).
+
+* **Bench primero:** antes de decidir dependencia alguna (extractor con layout, tipos de granel o
+  cualquier otra), se ejecuta `just python-bench-pdf-heading --phase report` sobre las fixtures y
+  se publica la fracción de chunks con heading y el coste de extracción. Solo con esa cifra sobre
+  la mesa se reabre la decisión — que, si autoriza dependencia nueva, exigirá su ADR contra la
+  política de dos librerías (ADR-011), fuera de esta congelación.
+
+## Enmienda S9 (beta.17) — implementación F3.1/F5.3
+
+**Status: decisión del dueño 2026-12-14** con el bench ya hecho (informe §4: PDF 0/47 chunks con
+heading aun levantando D54; docx sintético 3/4 con heading si se levanta). Sin dependencia nueva.
+
+### F3.1 — D54 acotado por formato
+
+* El `heading` se deriva con el `HeadingScanner` real sobre el extracto para **todos** los
+  `doc_kind` extraídos (`pdf/docx/pptx/xlsx/xls` además de `md/markdown/txt`): hay heading **solo
+  donde el extracto emite ATX** (Office emite `#`); el extracto PDF no trae ninguno (0 medido) ⇒
+  `null` honesto. Prohibido inventar headings por heurística de líneas (la muestra numerada eran
+  referencias al pie: una cita falsa). `offsets_ref` y la identidad F1 no cambian. Esto sustituye,
+  en ese punto, el «D54 intacta» de la nota mínima anterior.
+
+### F5.3 — Memo por contenido con re-sellado de ruta
+
+* La parte cara (extracción + chunking + embed) se memoiza por **contenido** —sha256 en streaming
+  del fichero— más la config relevante; la ruta **no** forma parte de la clave de ese núcleo. El
+  núcleo devuelve payload **sin ruta** y una capa fina por fichero re-sella la ruta **actual** al
+  upsertar (las citas de un fichero renombrado llevan la ruta nueva, jamás la vieja).
+* Mismos bytes con otra ruta = hit del núcleo (sin re-parseo ni re-embed; solo re-sellado);
+  contenido distinto con la misma ruta reindexa. Coste por pasada: leer cada fichero una vez para
+  hashear (streaming), no parsearlo.
+* **Reindex único por cambio de clave:** la primera pasada tras actualizar materializa la clave
+  nueva (una reindexación completa) y las siguientes ya hitan; no se maquilla. Los hits acotan a
+  idénticos bytes+config — un cambio de un byte es un miss nuevo, como manda el contenido.

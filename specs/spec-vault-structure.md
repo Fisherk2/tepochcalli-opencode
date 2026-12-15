@@ -1,6 +1,6 @@
 # Spec: Estructura del vault y aislamiento del runtime
 
-* **Status:** Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) — `00-resources/` pasa de «única raíz indexable» a **valor por omisión del índice** · **Enmendada 2026-11-13** — el canónico de la carpeta de entrada pasa a `00-resources/` (minúsculas) en las tres capas (ver §Enmienda 2026-11-13) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `tepochcalli.toml` en la raíz del runtime** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — config vieja sin aviso** (§Enmienda 2026-12-02) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, staging y backup de Update** (§Enmienda 2026-12-07).
+* **Status:** Approved; Amended 2026-11-02 (Phase 3.5; ADR-010 Accepted 2026-11-03) — `00-resources/` pasa de «única raíz indexable» a **valor por omisión del índice** · **Enmendada 2026-11-13** — el canónico de la carpeta de entrada pasa a `00-resources/` (minúsculas) en las tres capas (ver §Enmienda 2026-11-13) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — `tepochcalli.toml` en la raíz del runtime** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — config vieja sin aviso** (§Enmienda 2026-12-02) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, staging y backup de Update** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato).
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -286,3 +286,36 @@ transitorios de la raíz**, ya documentados en §Árbol canónico y §Estrategia
   backup quedan trackeados; tras Update existe `.tepochcalli-backup-<UTC>/` con los dos ficheros.
 * `INDEXER_DIR` apuntando a un `MODEL_DIR` fuera de `.tepochcalli/`: cero filas de pesos o
   bookkeeping en el índice (regla (f) + whitelist de 8).
+
+## Enmienda beta.17 — congelamiento de contrato
+
+**Status: congelamiento 2026-12-14** — decisión del dueño del 2026-12-14 (informe
+[../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §1-R4/R5/§6-F4.1).
+Añade **un solo** directorio al layout D2, sin tocar el resto: el log persistente del MCP.
+
+* **Layout:** `.tepochcalli/logs/` dentro del runtime, con el fichero `tepochcalli-rag.log` del
+  server `tepochcalli-rag` (traceback del guard, trazas de progreso y la línea obligatoria de
+  terminación de conversión de [spec-markitdown](spec-markitdown.md) §Enmienda beta.17). Vive bajo
+  el prefijo punto ⇒ nunca indexado (regla (c) de §Raíces del índice) y nunca visible para el
+  flujo diario de Obsidian.
+* **Rotación simple por tamaño (números congelados):** 5 MB por fichero, **3 copias rotadas**
+  (`.1`, `.2`, `.3`) ⇒ 20 MB máximo por vault. Sin compresión ni retención por fecha: el log es
+  diagnóstico de la sesión, no un archivo.
+* **Gitignore por directorio de runtime:** `.tepochcalli/logs/` entra en la estrategia gitignore
+  como artefacto regenerable (misma fila que `venv/`, `db/`, `models/`); añadirlo al template de
+  `obsidian-workspace/.gitignore` es **tarea de implementación declarada del payload**, no de esta
+  ola documental (mismo patrón que la nota de §Estrategia gitignore sobre staging/backup).
+* **Fuera del backup de Update:** [ADR-024](../docs/adr/adr-024-update-backup-merge.md) copia solo
+  `tepochcalli.toml` + `opencode.json` a `.tepochcalli-backup-<UTC>/`; los logs **no** se copian
+  (son regenerables por definición y pueden contener trazas de trabajo, no config).
+* **Redacción de secretos (deber):** ninguna clave API ni valor de `api_key`/`{env:VAR}` aparece
+  en el log; las causas y líneas de error se scrubean antes de escribir (misma obligación que
+  `details.cause` en [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.17).
+* `stderr` se mantiene tal cual (trazas de progreso y errores siguen yendo allí, además del
+  fichero); `stdout` sigue siendo exclusivo JSON-RPC.
+
+### Criterios de aceptación de esta congelación
+
+* Tras un fallo forzado del MCP, `.tepochcalli/logs/tepochcalli-rag.log` existe, contiene el
+  traceback/motivo y **no** contiene la clave configurada; el directorio está gitignored y fuera
+  de todo backup de Update.

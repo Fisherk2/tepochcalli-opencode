@@ -1,6 +1,6 @@
 # Spec: Estratégia de embeddings (sin default, cache y proveedores)
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — ID del usuario y concesiones por `id`+SHA** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin fallback de modelo** (§Enmienda 2026-12-02) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, acumulación y descarga CLI** (§Enmienda 2026-12-07) · **Enmienda 2026-12-11 (documental, sin cambio de contrato): prosa duplicada de ADR-020/027/028 contraída a punteros**
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — ID del usuario y concesiones por `id`+SHA** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin fallback de modelo** (§Enmienda 2026-12-02) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, acumulación y descarga CLI** (§Enmienda 2026-12-07) · **Enmienda 2026-12-11 (documental, sin cambio de contrato): prosa duplicada de ADR-020/027/028 contraída a punteros** · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -495,3 +495,83 @@ verificador/materializador de re-entrada del flow; el wizard ya no lo usa para d
   el `environment` del harness.
 * Cambio de modelo termina en el TOML: cero borrado automático del modelo viejo; V-17 muestra
   «índice obsoleto hasta `index_refresh`» y hasta entonces `search` responde `E_MODEL_MISMATCH`.
+
+## Enmienda beta.17 — congelamiento de contrato
+
+**Status: congelamiento 2026-12-14** — decisiones cerradas por el dueño el 2026-12-14 tras el
+informe de campo beta.16 ([../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md)
+§3/§6/§7; sus citas oficiales se reutilizan sin añadir ninguna externa nueva). Congela contrato
+antes que código; **sin ADR nuevo**: no sustituye ninguna decisión D1-D8 (embeddings sin default,
+selección en instalación y fronteras intactas) — solo añade el campo aditivo `api_base`, la
+construcción única y el probe manual. El wizard se detalla en
+[spec-installer-wizard](spec-installer-wizard.md) §Enmienda beta.17 y los errores del wire en
+[spec-mcp-server](spec-mcp-server.md) §Enmienda beta.17.
+
+### `api_base` en `[embedding]` (F1.1): URL base libre, sin presets
+
+* La salida API del wizard (V-12) pide **tres campos libres**: URL base opcional, ID exacto de
+  modelo y clave. **Sin presets** seleccionables ni preselección (coherente con ADR-020 para el
+  catálogo local). Sí se permiten **ejemplos de texto** en pantalla que ayudan a rellenar y no
+  pre-rellenan nada: ID `qwen3-embedding-8b` y, para OpenCode Go, base
+  `https://opencode.ai/inference/go/openai/v1` (endpoint Go con embeddings OpenAI-style y ese
+  modelo, según las citas del informe §3:
+  <https://opencode.ai/docs/console/go#embedding-models>).
+* `[embedding]` gana el campo **aditivo y opcional** `api_base` (ejemplo comentado en la
+  plantilla: `# api_base = "https://opencode.ai/inference/go/openai/v1"`). El `model` guardado es
+  el ID **tal cual lo espera el endpoint**: sin URL y sin prefijo `openai/` aportado por el
+  usuario. Un TOML sin `api_base` sigue siendo válido y se comporta como hasta hoy.
+* Validación de `api_base` (wizard: bloqueante y corregible en pantalla; loader: nunca lanza,
+  valor inválido degrada con aviso y no se construye ninguna op con esa base):
+  `https` obligatoria, salvo `http` en **loopback** (`localhost`, `127.0.0.1`, `::1`); sin
+  userinfo (`usuario:clave@`), sin query (`?…`) y sin fragment (`#…`); **sin sufijo
+  `/embeddings`** — la base termina en el nivel de API (p. ej. `…/v1`) y el sufijo lo añade la
+  llamada. La clave (`api_key` en claro `600` o `api_key_env`) conserva su precedencia vigente
+  (env > fichero) y **jamás viaja por argv** (env del subproceso o fichero `600`).
+
+### Construcción única write/read (F1.2)
+
+* Existe **una sola** construcción de la op API, usada igual por el write path (flow al indexar)
+  y por el read path (MCP al incrustar la query) — se cierra la divergencia de ejecución del
+  informe §1-R5. Regla:
+  * **Con `api_base`:** modelo efectivo LiteLLM = `openai/<id>`, salvo que el id ya empiece por
+    `openai/` (anti-doble `openai/openai/…`), más el kwarg `api_base`. Es el requisito documentado
+    para endpoints OpenAI-compatibles («Add `openai/` prefix to the model name… Requires api_base
+    parameter», informe §3: <https://docs.litellm.ai/docs/providers/openai_compatible> y
+    <https://docs.litellm.ai/docs/embedding/supported_embedding>); la op instalada pasa sus kwargs
+    a cada `litellm.aembedding` (`api_key`, `api_base`). El **body lleva el id sin el segmento
+    interno `openai/`** (para Go: POST `…/v1/embeddings` con `qwen3-embedding-8b`).
+  * **Sin `api_base`:** el id pasa **tal cual** a LiteLLM, sin prefijo añadido ni quitado — las
+    rutas nativas con prefijo de proveedor (p. ej. `mistral/mistral-embed`) quedan intactas.
+* La normalización vive **solo en la construcción**: el TOML guarda el id del usuario sin
+  reescribirlo. Configuraciones ya escritas con `model = "openai/…"` y sin base siguen valiendo
+  por la segunda rama.
+
+### Probe manual estilo V-20 (F1.3-probe)
+
+* En la pantalla API el usuario puede seleccionar «Probar modelo» (*Test model*) y **solo
+  entonces** se hace **exactamente 1 llamada real** al endpoint con `(api_base, id, clave)`. No
+  hay gate automático ni reintentos ocultos: sustituido aquí el «gate en vivo» obligatorio del
+  plan F1.4 del informe (§6) por esta decisión del dueño.
+* Éxito ⇒ se muestran **dimensiones y latencia** de la respuesta. Si se ejecutó y **falló** ⇒
+  causa clasificada sin filtrar la clave (misma tabla del wire:
+  [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.17) y **no se escribe configuración**. Si
+  el usuario **lo salta** ⇒ se permite guardar con aviso visible «sin probar».
+* La clave llega al probe por env o por fichero `600`, **nunca por argv**.
+
+### Excepción Azure (confirmada 2026-12-14)
+
+* **Excepción explícita, no silenciosa:** en Azure el «ID» es un **nombre de deployment** y hace
+  falta además la versión de API; ese valor **no** pasa por la ruta genérica base+ID de arriba sin
+  más. Ninguna pantalla ni construcción lo trata como un `openai/<id>` cualquiera.
+* **Mecanismo confirmado (dueño, 2026-12-14):** campo aditivo y opcional `api_version`
+  en `[embedding]`, consumido **solo** por la ruta Azure (ausente en cualquier otra ruta; el
+  wizard genérico no lo pide ni lo escribe). Kwarg exacto `api_version`; validación del
+  loader: string no vacío sin espacios (inválido ⇒ degrada a `none` con aviso, nunca lanza).
+
+### Criterios de aceptación de esta congelación
+
+* Sin `api_base`, toda config API previa se comporta byte a byte como antes (segunda rama).
+* Con `api_base`, un fake de la op aserta en write **y** en read `(model efectivo, api_base)` con
+  el body sin el segmento `openai/`; id que ya trae el prefijo no se duplica.
+* Probe: 0 llamadas si se salta (y guarda con aviso), 1 si se pide; fallo ⇒ cero escritura de
+  config y causa sin clave; éxito ⇒ dims+latencia visibles.
