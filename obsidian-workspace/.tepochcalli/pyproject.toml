@@ -101,13 +101,18 @@ explicit = false
 # markitdown/opentelemetry: pillow 12.3.0 (vía `markitdown[pdf,pptx]`) suma 5
 # CRITICAL corregidos en 13.0.0; soupsieve 3.0.3 y opentelemetry-api 1.45.1
 # tienen un advisory cada uno. Justificación: docs/adr/adr-018-*.md.
+# FZ-3/ADR-029: objetivo sentence-transformers 6.3.0 → transformers 5.27.1,
+# que exige huggingface-hub>=2.4,<3 (la causa del salto 1.x→2.x; cocoindex por
+# sí solo resuelve 1.33.0, probado en SP4). Van como constraints (sin directa
+# nueva, ADR-011) y el pin exacto garantiza el lock objetivo; `HF_PIN` del
+# wizard debe coincidir con el hub resuelto (2.7.0).
 [tool.uv]
 index-strategy = "unsafe-best-match"
 # `cpu`, `cu126`, `cu130` y `rocm714` nunca coexisten en un mismo venv
 # (ADR-026/027/028): sin esta declaración el resolver los uniría en un lock
 # imposible. Seis grupos por pares (uv no admite un grupo mutuo de >2).
 conflicts = [[{ extra = "cpu" }, { extra = "cu126" }], [{ extra = "cpu" }, { extra = "cu130" }], [{ extra = "cpu" }, { extra = "rocm714" }], [{ extra = "cu126" }, { extra = "cu130" }], [{ extra = "cu126" }, { extra = "rocm714" }], [{ extra = "cu130" }, { extra = "rocm714" }]]
-constraint-dependencies = ["litellm>=1.110.4,<1.111", "filelock>=4.2.1", "pillow>=13.0.0", "soupsieve>=4.0.0", "opentelemetry-api>=1.45.2"]
+constraint-dependencies = ["litellm>=1.110.4,<1.111", "filelock>=4.2.1", "pillow>=13.0.0", "soupsieve>=4.0.0", "opentelemetry-api>=1.45.2", "sentence-transformers==6.3.0", "transformers==5.27.1", "huggingface-hub==2.7.0"]
 
 [dependency-groups]
 dev = [

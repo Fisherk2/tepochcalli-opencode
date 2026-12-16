@@ -1,7 +1,7 @@
 //! Descarga de modelos vía CLI de HuggingFace (S2, ADR-023 §4.4).
 //!
 //! Sustituye la descarga en proceso (dentro del venv, vía librería) por
-//! el subprocess `uvx --from "huggingface_hub==1.33.0" hf download …` con cwd
+//! el subprocess `uvx --from "huggingface_hub==2.7.0" hf download …` con cwd
 //! en `state_dir()` (ADR-017) y el `uvx` del host (nunca el pineado del venv,
 //! que nace en I4). El gate `test-embed` (`embedder_gate`) no cambia de
 //! semántica: tras la descarga verifica el snapshot materializado.
@@ -26,8 +26,8 @@ use super::snapshots::{purge_new_snapshots, snapshot_dir, snapshot_names};
 use super::text::is_plausible_hf_id;
 
 /// Pin del CLI de HuggingFace (ADR-023 §4.4; `click` es dependencia núcleo,
-// errata documentada: el extra `huggingface_hub[cli]` no existe en v1.33.0).
-pub const HF_PIN: &str = "huggingface_hub==1.33.0";
+// errata documentada: el extra `huggingface_hub[cli]` no existe en v2.7.0).
+pub const HF_PIN: &str = "huggingface_hub==2.7.0";
 /// Globs de exclusión del snapshot (un solo `--exclude`, ADR-023 §4.4).
 pub const EXCLUDE_GLOBS: &str = "onnx/*,openvino/*,openvino_model.*,*.h5,*.onnx,*.msgpack";
 /// Programa lanzado: el `uvx` del host (prerequisito del canal `uvx tepochcalli`).
@@ -75,7 +75,7 @@ fn download_argv_parts(model_id: &str, revision: &str, dest: &Path, dry_run: boo
 }
 
 /// Comando exacto de descarga (ADR-023 §4.4): `uvx --from
-/// "huggingface_hub==1.33.0" hf download --revision <sha-40> --exclude
+/// "huggingface_hub==2.7.0" hf download --revision <sha-40> --exclude
 /// <globs> --local-dir <MODEL_DIR>/<slug>@<sha> -- <id>`.
 pub fn download_argv(
     model_id: &str,
@@ -87,7 +87,7 @@ pub fn download_argv(
 }
 
 /// `hf models info --format json -- <id>`: el SHA del HEAD (no existen `hf
-/// repo info` ni `hf rev-parse` en v1.33.0; el `--format` global lo consume
+/// repo info` ni `hf rev-parse` en v2.7.0; el `--format` global lo consume
 /// el grupo en cualquier posición, `_cli_utils._consume_format_flags_for_leaf`).
 pub fn models_info_argv(model_id: &str) -> Result<Vec<String>, WizardError> {
     if !is_plausible_hf_id(model_id) {
@@ -334,7 +334,7 @@ mod tests {
             download_argv("BAAI/bge-m3", SHA, dest).expect("argv válido"),
             [
                 "--from",
-                "huggingface_hub==1.33.0",
+                "huggingface_hub==2.7.0",
                 "hf",
                 "download",
                 "--revision",
@@ -356,7 +356,7 @@ mod tests {
             models_info_argv("BAAI/bge-m3").expect("argv válido"),
             [
                 "--from",
-                "huggingface_hub==1.33.0",
+                "huggingface_hub==2.7.0",
                 "hf",
                 "models",
                 "info",
@@ -376,7 +376,7 @@ mod tests {
             dry_run_argv("m", SHA, dest).expect("argv válido"),
             [
                 "--from",
-                "huggingface_hub==1.33.0",
+                "huggingface_hub==2.7.0",
                 "hf",
                 "download",
                 "--revision",
