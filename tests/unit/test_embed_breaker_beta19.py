@@ -196,11 +196,16 @@ def test_lifespan_builds_write_op_with_embed_timeout(
 
 
 def test_read_op_factory_builds_with_timeout_120() -> None:
-    """La factory de lectura MCP (`backend._api_op`) construye la op con timeout=120."""
+    """La factory de lectura MCP (`backend._api_op`) conserva timeout=120 en la forma 3b.
+
+    N1b (lectura acotada a 120 s) sigue vigente en la op directa single-shot que
+    sustituyó a la op de cocoindex en lectura (§Enmienda beta.20): ya no es
+    `LiteLLMEmbedder`, pero el deadline de construcción es el mismo 120 s.
+    """
     from cocoindex.ops.litellm import LiteLLMEmbedder
     from tepochcalli_mcp.backend import _api_op
 
     op = _api_op("openai/text-embedding-3-small", "sk-fake-adenda", {})
 
-    assert isinstance(op, LiteLLMEmbedder)
-    assert op._timeout == timedelta(seconds=EMBED_TIMEOUT_SECONDS) == timedelta(seconds=120)
+    assert not isinstance(op, LiteLLMEmbedder), "forma 3b: sin la op de cocoindex"
+    assert op._timeout == EMBED_TIMEOUT_SECONDS == 120  # type: ignore[attr-defined]

@@ -217,9 +217,10 @@ class _VaultSearchBackend:
         """Búsqueda por el puerto `ChunkReader` — el adaptador vectoriza la query (T2).
 
         El corte se construye con `_read_embedder` (este módulo, fábrica T6/D59):
-        usa `SentenceTransformerEmbedder` sobre el **mismo path local** que el
-        write path. Si el snapshot falta, `EmbedderModelError` sube al handler
-        ⇒ `E_MODEL_INVALID` sin descargar nada.
+        en `local` usa `SentenceTransformerEmbedder` sobre el **mismo path
+        local** que el write path (si el snapshot falta, `EmbedderModelError`
+        sube al handler ⇒ `E_MODEL_INVALID` sin descargar nada); en `api` usa
+        `_DirectLiteLLMOp` (forma 3b, single-shot, §Enmienda beta.20).
         """
         if self._reader is None:
             # Doble chequeo bajo candado: dos búsquedas frías en paralelo no
@@ -243,49 +244,98 @@ def _local_op(path: Path, device: str) -> embedder.AsyncEmbedder:
     return SentenceTransformerEmbedder(str(path), device=device)
 
 
-def _api_op(model: str, api_key: str, kwargs: dict[str, str]) -> embedder.AsyncEmbedder:
-    """Op de API de cocoindex (import perezoso: `litellm` no entra sin usarse).
+class _MissingVectorError(RuntimeError):
+    """Respuesta del proveedor sin vector (`data` vacío o sin `embedding`).
 
-    Rasgos de la op que el producto hereda (verificados en `ops/litellm.py`):
-    reintentos con backoff exponencial (1 s ×2, tope 30 s) dentro del deadline
-    `timeout` — cierra TD-16; batching de 64
-    (`@coco.fn.as_async(batching=True, max_batch_size=64)`); y un texto que
-    empieza por `data:…;base64,`, `gs://` o `files/` se incrusta con un espacio
-    delante — igual en write y read porque AMBOS usan esta op, así que la
-    búsqueda sigue siendo consistente.
-
-    Adenda D-ATTEMPTS (N1b): la op de lectura nace con `timeout=120`
-    (`embedder.EMBED_TIMEOUT`, misma constante `EMBED_TIMEOUT_SECONDS` del
-    flow): el bound del caller ya era 120 s; sin esto la corrutina seguía
-    reteniendo el lock serializado hasta 600 s tras el timeout del caller.
+    `status_code = 400` la clasifica como `BadRequestError` en la tabla única
+    (`flow.config.provider_cause_token`) ⇒ `bad_request`, mismo veredicto que
+    el probe ante una respuesta inutilizable. Nunca silencio.
     """
-    from cocoindex.ops.litellm import LiteLLMEmbedder
 
-    # `kwargs` sale de la construcción única (`litellm_model_and_kwargs` en el
-    # flow, vía `embedder.build_read_cut`): `api_base`/`api_version` si aplica.
-    # Misma firma instalada que en el write path: `**kwargs` es passthrough a
-    # `litellm.aembedding` sin tipar — borde acotado con ignore puntual.
-    return LiteLLMEmbedder(
-        model,
-        api_key=api_key,
-        timeout=embedder.EMBED_TIMEOUT,
-        **kwargs,  # type: ignore[arg-type]
+    status_code = 400
+
+
+def _first_vector(response: object) -> list[float]:
+    """Primer vector de `response.data` (dict u objeto de LiteLLM, como el probe)."""
+    data = response.get("data") if isinstance(response, dict) else getattr(response, "data", None)
+    if not isinstance(data, (list, tuple)) or not data:
+        raise _MissingVectorError("respuesta del proveedor sin `data`")
+    first = data[0]
+    embedding = (
+        first.get("embedding") if isinstance(first, dict) else getattr(first, "embedding", None)
     )
+    if embedding is None:
+        raise _MissingVectorError("respuesta del proveedor sin `embedding`")
+    return [float(value) for value in embedding]
+
+
+class _DirectLiteLLMOp:
+    """Op de API del read path — forma 3b: UNA llamada directa a `litellm.aembedding`.
+
+    SP3 falsó la forma 3a (`num_retries=0`/`max_retries=0` no hacen emerger el
+    429 al primer intento en litellm 1.110.4/1.113.5): el corte de lectura de
+    `search` no usa la op de cocoindex (que reintenta el 429 dentro de su
+    `retry_transient`) sino un single-shot tipo probe, así que el primer 429
+    emerge y clasifica `INTERNAL` + `details.cause="rate_limited"` en segundos,
+    sin agotar el deadline de 120 s (spec-mcp-server §Enmienda beta.20; excepción
+    consciente a D59, spec-embeddings §Excepción D59). El write path conserva
+    `LiteLLMEmbedder`.
+
+    `timeout=embedder.EMBED_TIMEOUT` (120 s, adenda D-ATTEMPTS N1b) y
+    `max_retries=0` (también los reintentos del SDK OpenAI); `litellm` se
+    importa perezoso: no entra sin usarse el provider de API.
+    """
+
+    def __init__(self, model: str, api_key: str, kwargs: dict[str, str]) -> None:
+        """`kwargs` = `api_base`/`api_version` ya normalizados por el flow (F1.2)."""
+        self._model = model
+        self._api_key = api_key
+        self._kwargs = kwargs
+        self._timeout = embedder.EMBED_TIMEOUT
+
+    async def embed(self, text: str) -> list[float]:
+        """Un solo intento al proveedor; el vector del texto o la excepción cruda."""
+        import litellm  # import perezoso: `litellm` no entra sin usarse
+
+        response = await litellm.aembedding(
+            model=self._model,
+            input=text,
+            api_key=self._api_key,
+            timeout=self._timeout,
+            max_retries=0,
+            **self._kwargs,
+        )
+        return _first_vector(response)
+
+
+def _api_op(model: str, api_key: str, kwargs: dict[str, str]) -> embedder.AsyncEmbedder:
+    """Op de API del corte de lectura — forma 3b (`_DirectLiteLLMOp`).
+
+    Sustituye a `cocoindex.ops.litellm.LiteLLMEmbedder` en LECTURA: su capa de
+    reintentos (`retry_transient`, backoff dentro del deadline) se tragaba el
+    429 hasta agotar los 120 s (spec-mcp-server §Enmienda beta.20). La
+    clasificación de errores y el loop serializado viven intactos en
+    `embedder.api_cut`/`build_read_cut`.
+    """
+    return _DirectLiteLLMOp(model, api_key, kwargs)
 
 
 def _read_embedder(config: Config) -> Callable[[str], list[float]]:
     """Fábrica del corte de LECTURA (T6/D59) — una sola implementación.
 
-    Construye la op de cocoindex con el **path estable** del snapshot
+    Construye la op con el **path estable** del snapshot
     (`config.embedding_model_path`) y se la pasa a `embedder.build_read_cut`
     (que aplica la estrategia de provider y el dialecto de errores). El módulo
-    `embedder` NO importa `cocoindex`: la frontera se cruza solo en este
-    módulo adaptador y en el composition root, como con `lancedb`/`markitdown`.
+    `embedder` NO importa `cocoindex` ni `litellm`: la frontera se cruza solo en
+    este módulo adaptador y en el composition root, como con
+    `lancedb`/`markitdown`.
 
-    - `local`: `SentenceTransformerEmbedder(str(path), device=…)` — la op
-      acepta «name **or path**» (fuente instalada: `ops/sentence_transformers.py:59-65`).
-    - `api`: `LiteLLMEmbedder(model, api_key=…)` — constructor inerte; los
-      reintentos con backoff y el batching de 64 son de la op (TD-16).
+    - `local`: `SentenceTransformerEmbedder(str(path), device=…)` — la op de
+      cocoindex acepta «name **or path**» (fuente instalada:
+      `ops/sentence_transformers.py:59-65`).
+    - `api`: `_DirectLiteLLMOp` (forma 3b) — una llamada single-shot a
+      `litellm.aembedding` con `timeout=120` y `max_retries=0`; sin reintentos
+      de cocoindex, el primer 429 emerge (spec-mcp-server §Enmienda beta.20).
     """
     return embedder.build_read_cut(
         config,

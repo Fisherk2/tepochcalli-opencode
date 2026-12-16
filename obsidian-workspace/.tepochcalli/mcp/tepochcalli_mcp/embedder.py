@@ -1,11 +1,12 @@
 """Hechos del embedder y estrategia de LECTURA inyectable — dialecto `E_*` (T6/D59).
 
 Este módulo **no importa `cocoindex`, `litellm` ni `sentence_transformers`**
-(la fábrica de providers vive en el composition root `server.py`, que construye
-`cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder` o
-`cocoindex.ops.litellm.LiteLLMEmbedder` y los inyecta aquí como dobles/op
-objects). Así el read path usa la MISMA implementación que el write path
-(D59) sin que el paquete `tepochcalli_mcp` dependa del motor.
+(las factories de providers se inyectan desde el adaptador `backend.py`, como
+dobles/op objects: `cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`
+en `local` y una op directa single-shot de `litellm.aembedding` en `api` — forma
+3b, spec-mcp-server §Enmienda beta.20). El write path conserva la op de
+cocoindex (`LiteLLMEmbedder`); la lectura de API es la excepción consciente a
+D59. El paquete `tepochcalli_mcp` no importa el motor en dominio ni handlers.
 
 **Una sola referencia de modelo:** ambos caminos resuelven
 `config.embedding_model_path` = `<vault>/.tepochcalli/models/<slug>@<sha>/`.
@@ -148,18 +149,18 @@ class EmbedderApiError(RuntimeError):
 
 
 class AsyncEmbedder(Protocol):
-    """Superficie mínima de la op de cocoindex que este módulo consume (D59)."""
+    """Superficie mínima de la op de lectura que este módulo consume (D59 / 3b)."""
 
     async def embed(self, text: str) -> object:
-        """Vector del texto (la op devuelve un `NDArray`; aquí solo se itera)."""
+        """Vector del texto (la op devuelve un `NDArray` o lista; aquí solo se itera)."""
         ...
 
 
 type LocalOpFactory = Callable[[Path, str], AsyncEmbedder]
-"""`(path_estable, device) -> op` — el composition root inyecta `SentenceTransformerEmbedder`."""
+"""`(path_estable, device) -> op` — el adaptador inyecta `SentenceTransformerEmbedder`."""
 
 type ApiOpFactory = Callable[[str, str, dict[str, str]], AsyncEmbedder]
-"""`(modelo_efectivo, api_key, kwargs) -> op` — el composition root inyecta `LiteLLMEmbedder`.
+"""`(modelo_efectivo, api_key, kwargs) -> op` — el adaptador inyecta la op 3b directa.
 
 El modelo efectivo y los kwargs salen de `litellm_model_and_kwargs` (flow):
 esta fábrica solo construye la op, nunca normaliza endpoints (F1.2).
