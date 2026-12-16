@@ -25,6 +25,7 @@ use super::embedder_gate::take_remote_code_consent;
 use super::embedder_menu::{select_embedder, take_preselected, Phase6Report};
 use super::embedder_pick::{confirm_or_abort, menu_pick, preset_to_pick, unpack_model, Unpacked};
 use super::embedder_snapshots::{active_model, list_snapshots, scan_panel};
+use super::installed_extra::{effective_extra, extra_for_sync, record_sync};
 use super::model_dir;
 use super::model_download::{run_download, snapshot_dir, snapshot_is_materialized, DownloadSpec};
 use super::text::config_value;
@@ -265,7 +266,19 @@ fn change_stages(
     }
     // C3: `[embedding]` y fin; V-17 avisa «índice obsoleto hasta `index_refresh`».
     progress.set_stage(Some(&format!("C3 {}", Stage::C3.ui_label())));
-    write_change_config(vault, picked, packed.as_ref())?;
+    let local_device = write_change_config(vault, picked, packed.as_ref())?;
+    // Solo TOML + marker: el venv no se sincroniza aquí (decisión beta.20).
+    // API/external conserva el extra efectivo; local re-sonda el host (cambio
+    // explícito de embedder) y graba el extra que Installation/Update desean.
+    let extra = match local_device {
+        Some(device) => {
+            let facts = deps.host.snapshot();
+            let vendor = picked.vendor.or_else(|| facts.primary_vendor());
+            extra_for_sync(Some(&device), vendor, facts.compute_capability())
+        }
+        None => effective_extra(vault).unwrap_or("cpu"),
+    };
+    record_sync(vault, extra);
     progress.advance();
     progress.set_stage(None);
     // F8: sin panel «Change complete» interno — el cierre visible es la
@@ -366,7 +379,7 @@ fn write_change_config(
     vault: &Path,
     picked: &Phase6Report,
     packed: Option<&Unpacked<'_>>,
-) -> Result<(), WizardError> {
+) -> Result<Option<String>, WizardError> {
     // shortcut: el `None` degradado no llega aquí (cae al borrado D1–D3).
     let Some(packed) = packed else {
         return Err(WizardError::Internal);
@@ -385,7 +398,7 @@ fn write_change_config(
             ),
             &body,
         );
-        return write_config(vault, &out);
+        return write_config(vault, &out).map(|()| None);
     }
     let live = config_value(&body, "device");
     let device = picked
@@ -403,5 +416,6 @@ fn write_change_config(
         out = with_trust_remote_code(&out);
     }
     let out = preserve_chunking_section(&out, &body);
-    write_config(vault, &out)
+    write_config(vault, &out)?;
+    Ok(Some(device.to_string()))
 }

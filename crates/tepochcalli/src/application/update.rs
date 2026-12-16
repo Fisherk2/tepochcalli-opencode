@@ -20,13 +20,17 @@
 //! Cada etapa es un sub-hito nombrado en la barra activa.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::domain::{CancelToken, Stage, WizardError};
 use crate::ports::{
-    run_stage, CommandRunner, HostProbe, HttpClient, PayloadSource, Progress, ProgressSpec, Ui,
+    emit_log, run_stage, CommandRunner, HostProbe, HttpClient, PayloadSource, Progress,
+    ProgressSpec, Ui,
 };
 
-use super::installed_extra::{effective_extra, extra_for_sync, params_for_extra, record_sync};
+use super::installed_extra::{
+    derived_from_venv, effective_extra, extra_for_sync, params_for_extra, read_marker, record_sync,
+};
 use super::installer::{GITIGNORE, OPENCODE_DIR, RUNTIME_DIR};
 use super::phase8::{merge_mcp_config, verify_installation, OPENCODE_JSON};
 use super::staging::{self, PublishMode, PublishReport};
@@ -208,22 +212,56 @@ fn update_guarded(
     Ok(written)
 }
 
-/// Extra del sync de U4/U5: sin device local (API/none) se conserva el
-/// efectivo ya instalado (nunca un flip diferido en silencio); con device
-/// local se re-sondea vendor/CC y decide `sync_extra`.
-fn resolve_extra(vault: &Path, deps: &UpdateDeps) -> &'static str {
+/// Extra del sync de U4/U5 y flip a anunciar: sin device local (API/none) se
+/// conserva el efectivo sin sonda; con device local solo se re-sondea si el
+/// marker falta o no casa con el `torch` del venv (Update ordinario reutiliza
+/// el marker). `flip = (efectivo, deseado)` cuando ambos difieren.
+fn resolve_extra(
+    vault: &Path,
+    deps: &UpdateDeps,
+) -> (&'static str, Option<(&'static str, &'static str)>) {
     let device = super::read_completed_report(vault)
         .filter(|report| report.provider == crate::domain::Provider::Local.as_str())
         .and_then(|report| report.device);
     let Some(device) = device else {
-        return effective_extra(vault).unwrap_or("cpu");
+        return (effective_extra(vault).unwrap_or("cpu"), None);
     };
+    let marker = read_marker(vault);
+    let derived = derived_from_venv(vault);
+    if let (Some(marker), Some(derived)) = (marker, derived) {
+        if marker == derived {
+            return (marker, None);
+        }
+    }
     let facts = deps.host.snapshot();
-    extra_for_sync(
+    let desired = extra_for_sync(
         Some(&device),
         facts.primary_vendor(),
         facts.compute_capability(),
-    )
+    );
+    let effective = derived.or(marker);
+    let flip = effective
+        .filter(|eff| *eff != desired)
+        .map(|eff| (eff, desired));
+    (desired, flip)
+}
+
+/// Sub-hito con marcas INFO de inicio/fin y `elapsed_ms` en el trail (D-018).
+fn timed_stage<T>(
+    progress: &Progress,
+    stage: &str,
+    label: &str,
+    work: impl FnOnce() -> Result<T, WizardError>,
+) -> Result<T, WizardError> {
+    emit_log(&format!("{stage} start"));
+    let started = Instant::now();
+    let outcome = run_stage(progress, label, work);
+    let status = if outcome.is_ok() { "done" } else { "failed" };
+    emit_log(&format!(
+        "{stage} {status} elapsed_ms={}",
+        started.elapsed().as_millis()
+    ));
+    outcome
 }
 
 /// U2: merge de `opencode.json` con la costura de I1 (solo
@@ -343,10 +381,24 @@ fn run_u4(
     deps: &UpdateDeps,
     progress: &Progress,
 ) -> Result<&'static str, WizardError> {
-    run_stage(progress, Stage::U4.ui_label(), || {
+    timed_stage(progress, "U4", Stage::U4.ui_label(), || {
         // La lista de V‑19 sale del `uv.lock` ya publicado por U3, filtrada
         // por el mismo extra que usará el sync de U5 (triple sintético).
-        let target = resolve_extra(vault, deps);
+        let (target, flip) = resolve_extra(vault, deps);
+        if let Some((effective, desired)) = flip {
+            // El flip se anuncia ANTES de cobrarlo (antes de la pregunta V-19).
+            ui.panel(
+                "Dependencies",
+                &format!(
+                    "Dependency extra change: {effective} → {desired}: the virtual \
+                     environment will be reinstalled (large download and a full \
+                     `uv sync` into `.tepochcalli/venv/`)."
+                ),
+            );
+            emit_log(&format!(
+                "U4 dependency extra change: {effective} -> {desired}: venv reinstalled"
+            ));
+        }
         let params = params_for_extra(target).ok_or(WizardError::Internal)?;
         let view = super::home_view(vault);
         super::installer_venv::v19_gate(
@@ -383,7 +435,7 @@ fn run_u5(
     progress: &Progress,
     target: &'static str,
 ) -> Result<(), WizardError> {
-    run_stage(progress, Stage::U5.ui_label(), || {
+    timed_stage(progress, "U5", Stage::U5.ui_label(), || {
         if !lock_changed && super::is_phase_done(vault, Stage::I5) {
             return Ok(());
         }
