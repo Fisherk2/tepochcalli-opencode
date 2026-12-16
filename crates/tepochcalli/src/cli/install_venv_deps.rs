@@ -4,6 +4,7 @@
 
 use tepochcalli::adapters::SysHostProbe;
 use tepochcalli::application::failure::log_milestone;
+use tepochcalli::application::installed_extra::{extra_for_sync, record_sync};
 use tepochcalli::application::{
     apply_trust_consent, compensate_phase7, home_view, mark_phase_done, offer_cpu_retry,
     read_completed_report, run_deps_sync, run_install_gate, run_phase4, run_phase7, run_venv_setup,
@@ -120,11 +121,12 @@ pub(crate) fn run_i5(
         .as_ref()
         .and_then(|report| report.vendor)
         .or_else(|| facts.primary_vendor());
+    let extra = extra_for_sync(device.as_deref(), vendor, cc);
     finish_step(
         run_phase_step(ctx.ui, ctx.path, Stage::I5, cancel, || {
             run_deps_sync(aware, ctx.path.as_path(), device.as_deref(), vendor, cc).map(|_| ())
         }),
-        |_| {},
+        |_| record_sync(ctx.path.as_path(), extra),
         |err| stage_failed(ctx.ui, ctx.path, Stage::I5, ctx.flags, err),
     )?;
     // El gate exige el venv de I4 (única reinterpretación legal del

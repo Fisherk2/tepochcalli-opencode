@@ -24,6 +24,7 @@ pub use embedder_probe::{probe_api_model, ApiProbeOutcome};
 pub use flow_contract::{take_gate_cause, GateCause};
 mod home;
 mod installed;
+pub mod installed_extra;
 pub mod installer;
 mod installer_venv;
 pub mod maintenance;

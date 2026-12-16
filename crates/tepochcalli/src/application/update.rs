@@ -26,6 +26,7 @@ use crate::ports::{
     run_stage, CommandRunner, HostProbe, HttpClient, PayloadSource, Progress, ProgressSpec, Ui,
 };
 
+use super::installed_extra::{effective_extra, extra_for_sync, params_for_extra, record_sync};
 use super::installer::{GITIGNORE, OPENCODE_DIR, RUNTIME_DIR};
 use super::phase8::{merge_mcp_config, verify_installation, OPENCODE_JSON};
 use super::staging::{self, PublishMode, PublishReport};
@@ -201,10 +202,28 @@ fn update_guarded(
         refresh_managed_config(ui, vault)
     })?;
     let (written, lock_changed) = run_u3(payload, vault, cancel, progress)?;
-    run_u4(ui, vault, deps, progress)?;
-    run_u5(vault, deps, lock_changed, progress)?;
+    let target = run_u4(ui, vault, deps, progress)?;
+    run_u5(vault, deps, lock_changed, progress, target)?;
     run_stage(progress, "Done", || Ok(()))?;
     Ok(written)
+}
+
+/// Extra del sync de U4/U5: sin device local (API/none) se conserva el
+/// efectivo ya instalado (nunca un flip diferido en silencio); con device
+/// local se re-sondea vendor/CC y decide `sync_extra`.
+fn resolve_extra(vault: &Path, deps: &UpdateDeps) -> &'static str {
+    let device = super::read_completed_report(vault)
+        .filter(|report| report.provider == crate::domain::Provider::Local.as_str())
+        .and_then(|report| report.device);
+    let Some(device) = device else {
+        return effective_extra(vault).unwrap_or("cpu");
+    };
+    let facts = deps.host.snapshot();
+    extra_for_sync(
+        Some(&device),
+        facts.primary_vendor(),
+        facts.compute_capability(),
+    )
 }
 
 /// U2: merge de `opencode.json` con la costura de I1 (solo
@@ -323,15 +342,12 @@ fn run_u4(
     vault: &Path,
     deps: &UpdateDeps,
     progress: &Progress,
-) -> Result<(), WizardError> {
+) -> Result<&'static str, WizardError> {
     run_stage(progress, Stage::U4.ui_label(), || {
         // La lista de V‑19 sale del `uv.lock` ya publicado por U3, filtrada
-        // por el device persistido (el mismo espejo que el sync de U5).
-        let device = super::read_completed_report(vault).and_then(|report| report.device);
-        // ADR-028: sin elección en memoria, vendor por precedencia de sonda.
-        let facts = deps.host.snapshot();
-        let cc = facts.compute_capability();
-        let vendor = facts.primary_vendor();
+        // por el mismo extra que usará el sync de U5 (triple sintético).
+        let target = resolve_extra(vault, deps);
+        let params = params_for_extra(target).ok_or(WizardError::Internal)?;
         let view = super::home_view(vault);
         super::installer_venv::v19_gate(
             ui,
@@ -339,21 +355,21 @@ fn run_u4(
             "update",
             "U4",
             vault,
-            device.as_deref(),
-            vendor,
-            cc,
+            params.0,
+            params.1,
+            params.2,
             &view,
         )?;
         if super::is_phase_done(vault, Stage::I4) {
             // F7: aviso informativo como línea de log, sin pantalla titulada.
             crate::ports::emit_log("The venv is already present (U4): nothing to repair.");
-            return Ok(());
+            return Ok(target);
         }
         if !super::installer_venv::uv_binary_path(vault).is_file() {
             super::installer_venv::run_phase4(deps.http, deps.proc, vault)?;
         }
         super::installer_venv::run_venv_setup(deps.proc, vault)?;
-        Ok(())
+        Ok(target)
     })
 }
 
@@ -365,18 +381,17 @@ fn run_u5(
     deps: &UpdateDeps,
     lock_changed: bool,
     progress: &Progress,
+    target: &'static str,
 ) -> Result<(), WizardError> {
     run_stage(progress, Stage::U5.ui_label(), || {
         if !lock_changed && super::is_phase_done(vault, Stage::I5) {
             return Ok(());
         }
-        // ADR-026/027/028: la variante de torch sigue al device persistido,
-        // al vendor de sonda (precedencia NVIDIA) y al CC (cu126 bajo 7.5).
-        let device = super::read_completed_report(vault).and_then(|report| report.device);
-        let facts = deps.host.snapshot();
-        let cc = facts.compute_capability();
-        let vendor = facts.primary_vendor();
-        super::installer_venv::run_deps_sync(deps.proc, vault, device.as_deref(), vendor, cc)?;
+        // ADR-026/027/028: U5 reutiliza el extra ya resuelto en U4 en vez de
+        // re-derivarlo del TOML/sonda (misma variante que anunció V-19).
+        let (device, vendor, cc) = params_for_extra(target).ok_or(WizardError::Internal)?;
+        super::installer_venv::run_deps_sync(deps.proc, vault, device, vendor, cc)?;
+        record_sync(vault, target);
         verify_installation(vault)
     })
 }
