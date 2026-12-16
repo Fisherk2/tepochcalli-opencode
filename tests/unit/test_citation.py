@@ -176,6 +176,37 @@ def test_heading_ignores_a_hash_after_a_mismatched_backtick_run_inside_an_open_s
     )
 
 
+def test_heading_for_chunk_includes_the_atx_line_that_opens_char_start() -> None:
+    """Chunk que abre en `## X` cita `X`; `heading_before` sigue devolviendo el previo."""
+    text = "# Raíz\n\n## Sección X\n\nProsa.\n"
+    scanner = citation.HeadingScanner(text)
+    start = text.index("## Sección X")
+
+    assert scanner.heading_for_chunk(start) == "Sección X"
+    assert scanner.heading_before(start) == "Raíz"
+
+
+def test_heading_for_chunk_mid_prose_keeps_the_previous_heading() -> None:
+    """Chunk que abre a mitad de prosa conserva el último heading anterior."""
+    text = "# Raíz\n\n## Sección X\n\nProsa del cuerpo.\n"
+    scanner = citation.HeadingScanner(text)
+
+    assert scanner.heading_for_chunk(text.index("Prosa")) == "Sección X"
+
+
+def test_heading_for_chunk_respects_fence_frontmatter_and_bom() -> None:
+    """El ATX que abre el chunk se pliega con las mismas reglas que `heading_before`."""
+    fenced = "## Real\n\n```\n## Falso\n```\n\nCuerpo.\n"
+    assert citation.HeadingScanner(fenced).heading_for_chunk(fenced.index("## Falso")) == "Real"
+    frontmatter = "---\n# comentario YAML\n---\n## Real\n\nCuerpo.\n"
+    assert (
+        citation.HeadingScanner(frontmatter).heading_for_chunk(frontmatter.index("# comentario"))
+        is None
+    )
+    bom = "\ufeff## Con BOM\n\nCuerpo.\n"
+    assert citation.HeadingScanner(bom).heading_for_chunk(0) == "Con BOM"
+
+
 # --- offsets -------------------------------------------------------------------
 
 

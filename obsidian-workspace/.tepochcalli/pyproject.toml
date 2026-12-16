@@ -11,7 +11,7 @@ dependencies = [
     # (docs/TRD.md §4: never pin them directly -> avoid version divergence).
     # [litellm] aporta la op `cocoindex.ops.litellm`; su pin de seguridad
     # (GHSA-92x9-889m-jgmw) vive en [tool.uv] constraint-dependencies, no aquí.
-    "cocoindex[lancedb,sentence-transformers,litellm]==1.0.25",
+    "cocoindex[lancedb,sentence-transformers,litellm]==1.4.0",
     # SDK MCP oficial v2 — spike T1 (2026-10-26, plan §3 «omen mayor»): en la v2
     # `FastMCP` se renombró a `MCPServer` (`mcp.server.fastmcp.*` ->
     # `mcp.server.mcpserver.*`; el import viejo lanza ModuleNotFoundError), el
@@ -23,7 +23,7 @@ dependencies = [
     # Extras granulares en vez de [all] (sin audio/YouTube/Azure: −125 MB); los
     # .doc/.ppt legacy y .rtf/.odt/.epub quedan fuera de alcance v1. Pin exacto:
     # la API 0.x es inestable (plan §9 «La API de markitdown cambia»).
-    "markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9",
+    "markitdown[docx,pptx,xlsx,xls,pdf]==0.1.10",
 ]
 
 [project.optional-dependencies]

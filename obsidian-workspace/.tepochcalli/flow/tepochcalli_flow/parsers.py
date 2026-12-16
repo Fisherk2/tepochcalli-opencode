@@ -253,9 +253,10 @@ def _to_document_chunk(
             f"Offsets [{char_start}, {char_end}) no reproducen el chunk de {canonical_path} "
             "— identidad F1 rota (ver spec-rag-engine §Chunking)"
         )
-    # F3.1 (D54 acotado): el escáner manda en todos los kinds — devuelve el
-    # último ATX previo o `None`; sin ATX en el extracto no hay heading.
-    derived_heading = scanner.heading_before(char_start)
+    # F3.1 (D54 acotado): el escáner manda en todos los kinds — último ATX
+    # previo, o el ATX que abre el chunk si `char_start` cae en su línea
+    # (cocoindex 1.4.0); sin ATX en el extracto no hay heading.
+    derived_heading = scanner.heading_for_chunk(char_start)
     return DocumentChunk(
         source_path=canonical_path,
         doc_kind=kind,

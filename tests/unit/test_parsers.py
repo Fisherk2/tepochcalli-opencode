@@ -389,12 +389,13 @@ def test_heading_before_recovers_the_first_atx_heading_hidden_by_a_bom() -> None
 
 
 def test_chunk_document_respects_the_byte_budget_and_overlap_d11() -> None:
-    """Chunks ≤1536 BYTES, solape ≤192 BYTES aplicado y sin contenido perdido (D11).
+    """Chunks ≤1536 BYTES, solape ≤192 BYTES en prosa y sin contenido perdido (D11).
 
-    El splitter corta limpio en bordes de heading (solo cae el separador, sin
-    solape); dentro de prosa sí aplica el solape pedido. Por eso se afirma el
-    PRESUPUESTO —ningún solape supera 192 bytes y alguno existe— y que los
-    huecos entre chunks son únicamente separadores en blanco.
+    cocoindex 1.4.0 corta limpio en cada borde de heading (el chunk empieza en
+    la línea ATX, sin solape); dentro de prosa sí aplica el solape pedido. Por
+    eso se afirma el PRESUPUESTO sobre `nota.md` —ningún solape supera 192
+    bytes y los huecos son solo separadores— y que una prosa sintética sin
+    headings produce solape real entre chunks.
     """
     text = (FIXTURE_VAULT / citation.RESOURCES_DIR / "nota.md").read_text(encoding="utf-8")
 
@@ -403,15 +404,27 @@ def test_chunk_document_respects_the_byte_budget_and_overlap_d11() -> None:
     assert len(chunks) >= 3  # la fixture debe producir «varios» chunks
     for chunk in chunks:
         assert len(chunk.text.encode("utf-8")) <= 1536
-    overlaps: list[int] = []
     for previous, current in itertools.pairwise(chunks):
         if current.char_start <= previous.char_end:
-            overlaps.append(len(text[current.char_start : previous.char_end].encode("utf-8")))
+            overlap = len(text[current.char_start : previous.char_end].encode("utf-8"))
+            assert overlap <= 192  # jamás exceder el presupuesto de solape (bytes)
         else:
             gap = text[previous.char_end : current.char_start]
             assert gap.strip() == ""  # corte limpio en heading: solo cae el separador
-    assert overlaps, "el chunk_overlap debe producir solape real entre chunks"
-    assert max(overlaps) <= 192  # y jamás exceder el presupuesto de solape (bytes)
+
+    prose = ("La prosa sintética sin headings debe partirse en chunks con solape real. ") * 100
+    prose_text = prose.strip() + "\n"
+    prose_chunks = parsers.chunk_document(prose_text, "nota-prosa.md")
+    assert len(prose_chunks) >= 2
+    for chunk in prose_chunks:
+        assert len(chunk.text.encode("utf-8")) <= 1536
+    overlaps = [
+        len(prose_text[current.char_start : previous.char_end].encode("utf-8"))
+        for previous, current in itertools.pairwise(prose_chunks)
+        if current.char_start <= previous.char_end
+    ]
+    assert len(overlaps) == len(prose_chunks) - 1, "en prosa debe haber solape entre cada par"
+    assert all(0 < overlap <= 192 for overlap in overlaps)
 
 
 def test_every_chunk_carries_complete_non_null_citation_metadata() -> None:
@@ -451,6 +464,27 @@ def test_heading_is_present_and_nullable_per_chunk_d13() -> None:
     for chunk in txt_chunks:
         assert chunk.heading is None  # D13: nullable explícito, campo presente
         assert chunk.doc_kind == "txt"
+
+
+def test_chunk_opening_on_an_atx_heading_cites_that_heading() -> None:
+    """Cocoindex 1.4.0 abre chunks en la línea ATX: ese chunk cita el heading que lo abre."""
+    text = (
+        "# Raíz\n\n"
+        + ("Primera sección con prosa suficiente para el presupuesto. " * 9)
+        + "\n\n## Sección X\n\n"
+        + ("Prosa de la segunda seccion con contenido suficiente. " * 20)
+    )
+    chunks = parsers.chunk_document(text, "00-resources/nota.md")
+    heading_start = text.index("## Sección X")
+
+    opening = [c for c in chunks if c.char_start == heading_start]
+    assert opening and opening[0].heading == "Sección X"
+    assert citation.heading_before(text, heading_start) == "Raíz"
+
+    prose = "## Sección X\n\n" + ("Prosa larga de la sección con contenido suficiente. " * 40)
+    prose_chunks = parsers.chunk_document(prose, "00-resources/prosa.md")
+    mid_prose = [c for c in prose_chunks if not c.text.startswith("#")]
+    assert mid_prose and all(c.heading == "Sección X" for c in mid_prose)
 
 
 def test_extracted_docx_with_atx_gets_the_scanner_heading_f31() -> None:

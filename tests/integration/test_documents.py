@@ -152,14 +152,15 @@ def test_docx_and_xlsx_are_indexed_from_the_original_with_extract_offsets(
             ), f"identidad F1 rota en {source_path}"
 
     # F3.1: el Heading1 del docx sintético llega como ATX al extracto y el
-    # escáner lo deriva; la hoja sin ATX sigue `null` honesto.
+    # escáner lo deriva; el `.xlsx` de markitdown abre con `## Sheet` (ATX
+    # real) y cocoindex 1.4.0 hace empezar el chunk en esa línea ⇒ se cita.
     assert any(
         row["heading"] == "Titulo Docx"
         for row in rows
         if row["source_path"] == "00-resources/informe.docx"
     )
     assert all(
-        row["heading"] is None for row in rows if row["source_path"] == "00-resources/hoja.xlsx"
+        row["heading"] == "Sheet" for row in rows if row["source_path"] == "00-resources/hoja.xlsx"
     )
 
     docx_text = parsers.extract_text(indexed_documents / "00-resources/informe.docx")

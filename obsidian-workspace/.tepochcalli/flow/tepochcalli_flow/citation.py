@@ -235,6 +235,22 @@ class HeadingScanner:
             pending.fold(line, index=index)
         return pending.heading
 
+    def heading_for_chunk(self, char_start: int) -> str | None:
+        """Heading de un chunk: incluye el ATX que abre `char_start` (cocoindex 1.4.0).
+
+        El `RecursiveSplitter` de 1.4.0 hace empezar los chunks en la línea de
+        heading (`## Sección`): `heading_before` (solo líneas previas) citaría la
+        sección anterior. Cuando `char_start` cae al inicio exacto de una línea
+        (`_scanned == char_start`), se pliega esa línea sobre una copia sin
+        avanzar el cursor compartido; el resto de la semántica es `heading_before`.
+        """
+        heading = self.heading_before(char_start)
+        if self._scanned != char_start or self._next_line >= len(self._lines):
+            return heading
+        pending = self._state.copy()
+        pending.fold(self._lines[self._next_line], index=self._next_line)
+        return pending.heading
+
 
 def heading_before(text: str, char_start: int) -> str | None:
     """Extrae el último heading ATX que precede a `char_start` (F1, T4).
