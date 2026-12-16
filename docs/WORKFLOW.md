@@ -84,11 +84,9 @@ Plantilla para el summary de una fase pendiente (copiar la fila; no es una fase 
 | Fase | Nombre | Objetivo | Entregables | Dependencias | Gate (criterio de salida, medible) |
 | --- | --- | --- | --- | --- | --- |
 | `<N>` | `<nombre>` | `<objetivo>` | `<entregables>` | `<dependencias>` | `<gate medible>` |
+| Hotfix beta.20 (campo beta.19) | Update sin flip de `extra` diferido, indexado API por lotes y 429 honesto | Sobre el árbol de pins refrescado (todo Python+Rust+maturin), hasta dejar `0.1.0-beta.20` preparada en local sin publicar | Freeze (enmiendas beta.20 en `spec-mcp-server`/`spec-rag-engine`/`spec-installer-wizard`/`spec-embeddings` + ADR-029 de pins) y spikes SP1–SP5 con criterio de salida; S-pins (relock completo, torch divergente por extra, hub 2.x alineado venv+`HF_PIN`, `uv` en commit separado) → S-batch (gather por documento sobre el batcher de la op con batch 32 inicial → 64 solo tras probe del dueño SP1, `max_inflight=4` intacto) → S-gate429 (probe single-shot + bound duro + `search` 3a/3b según spike SP3, sin `E_*` nuevo) → S-update (extra efectivo preservado en U5 + flip visible en V-19; `config embedder` solo actualiza TOML/marker, sin sync en el acto) → S-close (benchmarks README solo si se autoriza, CHANGELOG, bump espejo sin publicar) | Ninguna — fase única; diagnóstico [beta19-field-report](diagnosis/beta19-field-report.md) | Gate medible: refresh API de la fixture con requests ≤~160 y tokens invariantes; gate/`search` bajo 429 (fakes) ⇒ `cause=rate_limited` al primer intento/en segundos y suma de intentos ≤30 s + overhead declarado; Update sin cambio de embedder ⇒ 0 uninstall/install de `torch` y flip anunciado en V-19 si lo hay; árbol relockeado con `just ci` local completo en verde y rueda verificada; `0.1.0-beta.20` commiteada en local, **sin tag, Release ni PyPI** hasta OK expreso final |
 
-A 2026-12-08 no hay fases pendientes: la **Phase 6.13** se cerró en local con las 7
-tajadas S1–S7 entregadas (`fix/tui-issues`, `be99f7a`..`15c2612`; target `0.1.0-beta.11`, sin
-publicar) y su registro de cierre es la fila de la tabla de terminadas (§2); el detalle vive en
-`CHANGELOG.md` y en `docs/TECH_DEBT.md`. C5/C6/C7 se cerraron en la ola de review de 2026-12-09 (detalle en `CHANGELOG.md`).
+La fase pendiente vigente es **Hotfix beta.20 (campo beta.19)** (tabla de arriba): el detalle de slices, spikes y rollback vive en la planificación Phase 2 (`tasks/plan.md` §beta.20) y en [beta19-field-report](diagnosis/beta19-field-report.md); al cerrarla, su fila pasa a la tabla de terminadas (§2) con el formato de las filas beta.17–19.
 
 ## 3. Testing Strategy per Phase
 
