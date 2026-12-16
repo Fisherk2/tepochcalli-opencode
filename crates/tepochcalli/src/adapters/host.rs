@@ -151,9 +151,8 @@ impl HostProbe for SysHostProbe {
     fn disk_free_gb(&self, path: &Path) -> Option<f64> {
         // Canonicalize for the prefix match; fall back to the raw path.
         let probe = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let disks = Disks::new_with_refreshed_list();
+        let disks = Disks::new_with_refreshed_list().ok()?;
         let disk = disks
-            .list()
             .iter()
             .filter(|d| probe.starts_with(d.mount_point()))
             .max_by_key(|d| d.mount_point().as_os_str().len())?;
@@ -178,11 +177,10 @@ impl SysHostProbe {
         match cached {
             Some(facts) => facts,
             None => {
-                let mut sys = System::new_all();
-                sys.refresh_memory();
+                let sys = System::new_all().ok();
                 let facts = HostFacts {
-                    ram_total_gb: nonzero_gib(sys.total_memory()),
-                    ram_available_gb: nonzero_gib(sys.available_memory()),
+                    ram_total_gb: sys.as_ref().and_then(|s| nonzero_gib(s.total_memory())),
+                    ram_available_gb: sys.as_ref().and_then(|s| nonzero_gib(s.available_memory())),
                     gpus: gpu_probe(),
                 };
                 if let Ok(mut guard) = CACHE.lock() {
