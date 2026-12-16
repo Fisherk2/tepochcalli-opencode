@@ -57,6 +57,7 @@ torch
 * [x] T25 bump espejo 16 ficheros — 4bb5aee
 * [x] T26 CHANGELOG §beta.20; README solo con OK CP-B20-6 — 1ee8113
 * [ ] T27 revisión · `just ci` completo · `just coverage` · `just md-lint` · `just mermaid-check`
+  * T27 parcial: md-lint 0/92, mermaid-check OK, test-acceptance 10, bench-smoke Δ2591 ms, rust-wheel-verify OK (rueda 0.1.0b20, payload 956); pendiente decisión dueño just ci/coverage
 
 **CP-B20-6 ⛔** · [ ] ci/coverage verdes local · [ ] ¿autoriza README? · [ ] ¿OK publicación (tag o
 solo PyPI) o sin publicar? sin OK: ni tag ni Release ni PyPI ni `push`
