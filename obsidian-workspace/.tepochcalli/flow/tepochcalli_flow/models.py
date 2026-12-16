@@ -113,8 +113,11 @@ class FileDetail:
     del dueño 2026-12-14): el texto normal indexado o sin cambios jamás llega
     aquí. `path` es la cita vault-relativa POSIX; `status` el resultado en la
     pasada; `ms` su duración medida (0 en descartes de clasificación y en el
-    memo); `reason` el token estable del motivo (vacío de OS/archivo: jamás
-    texto libre) solo en `skipped`/`error`.
+    memo: extracción + chunking + embed del núcleo y sellado, o hasta el
+    fallo en error — D-FILE2 beta.19); `reason` el token estable del motivo
+    (vacío de OS/archivo: jamás texto libre) solo en `skipped`/`error`;
+    `cause` el token cerrado del proveedor, solo presente en `error` al
+    serializar (aquí `None` si no clasifica).
     """
 
     path: str
@@ -124,10 +127,14 @@ class FileDetail:
     """Resultado del fichero en esta pasada."""
 
     ms: int
-    """Duración del fichero en la pasada, ms monótonos (0 si no se procesó)."""
+    """Duración núcleo + sellado en ms monótonos (0 si no se procesó)."""
 
     reason: str | None = None
     """Token estable del motivo (`oversized`, `extraction_failed`…); `None` si indexó."""
+
+    cause: str | None = None
+    """Token cerrado del proveedor (`auth|not_found|bad_request|rate_limited|
+    timeout|network`); `None` si no clasifica. Solo viaja en entradas `error`."""
 
 
 @dataclass(frozen=True)

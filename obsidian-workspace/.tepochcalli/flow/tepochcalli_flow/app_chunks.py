@@ -143,6 +143,16 @@ class _ChunkPayload:
     vector_dtype: str
 
 
+class _EmbedPhaseError(RuntimeError):
+    """Fallo del segmento embed del núcleo (D-FILE2 beta.19): fase propia.
+
+    Envuelve SOLO las excepciones de embed/conversión de vectores de
+    `_extract_and_embed`, preservando la causa en `__cause__`: un rate-limit
+    del proveedor jamás se disfraza de error de extracción. Interno: jamás
+    cruza al wire (su clasificación sale como `embed_failed` + token cerrado).
+    """
+
+
 @coco.fn(memo=True, memo_key={"file_path": None})
 async def _extract_and_embed(
     content_hash: str, file_path: Path, config: flow_config.Config
@@ -173,27 +183,33 @@ async def _extract_and_embed(
     chunks = chunk_document(text, f"contenido{file_path.suffix}", config=config)
     payloads: list[_ChunkPayload] = []
     digest = hashlib.sha256()
-    for chunk in chunks:
-        vector = await coco.use_context(EMBEDDER).embed(chunk.text)
-        # Digest incremental del miss (D58): viaja memoizado y la capa fina lo
-        # usa como clave — un payload distinto (lógica nueva) ⇒ digest nuevo.
-        digest.update(chunk.text.encode("utf-8"))
-        digest.update(str(chunk.char_start).encode())
-        digest.update(str(chunk.char_end).encode())
-        digest.update((chunk.heading or "").encode("utf-8"))
-        digest.update(np.asarray(vector).tobytes())
-        payloads.append(
-            _ChunkPayload(
-                text=chunk.text,
-                heading=chunk.heading,
-                char_start=chunk.char_start,
-                char_end=chunk.char_end,
-                doc_kind=str(chunk.doc_kind),
-                model=chunk.model,
-                vector=[float(value) for value in vector.tolist()],
-                vector_dtype=str(vector.dtype),
+    # Segmento embed (D-FILE2 beta.19): todo fallo de aquí —embedder o
+    # conversión a vector— sale como `_EmbedPhaseError` con su causa; la
+    # extracción de arriba conserva su comportamiento intacto.
+    try:
+        for chunk in chunks:
+            vector = await coco.use_context(EMBEDDER).embed(chunk.text)
+            # Digest incremental del miss (D58): viaja memoizado y la capa fina lo
+            # usa como clave — un payload distinto (lógica nueva) ⇒ digest nuevo.
+            digest.update(chunk.text.encode("utf-8"))
+            digest.update(str(chunk.char_start).encode())
+            digest.update(str(chunk.char_end).encode())
+            digest.update((chunk.heading or "").encode("utf-8"))
+            digest.update(np.asarray(vector).tobytes())
+            payloads.append(
+                _ChunkPayload(
+                    text=chunk.text,
+                    heading=chunk.heading,
+                    char_start=chunk.char_start,
+                    char_end=chunk.char_end,
+                    doc_kind=str(chunk.doc_kind),
+                    model=chunk.model,
+                    vector=[float(value) for value in vector.tolist()],
+                    vector_dtype=str(vector.dtype),
+                )
             )
-        )
+    except Exception as exc:  # noqa: BLE001 — frontera de fase: se envuelve TODO el segmento
+        raise _EmbedPhaseError("embed phase failed") from exc
     return _CoreResult(payloads=tuple(payloads), digest=digest.hexdigest())
 
 
@@ -241,6 +257,30 @@ class _CoreResult:
     digest: str
     """sha256 de (textos, offsets, vectores) del payload en este miss."""
 
+    core_ms: int = 0
+    """Wall time del núcleo medido en `_load_core` (D-FILE2 beta.19): viaja al
+    sellado para que `FileDetail.ms` sea núcleo + sellado. Lo fija la capa de
+    orquestación con `dataclasses.replace`; el núcleo memoizado lo deja a 0."""
+
+
+@dataclass(frozen=True)
+class _CoreFailure:
+    """Fallo del núcleo ya clasificado por fase (D-FILE2 beta.19).
+
+    Viaja de `_load_core` al sellado en vez de la excepción cruda: el engine
+    memoiza resultados, no excepciones, y el token de causa cerrado debe
+    sobrevivir al componente sin depender de cómo envuelva el engine.
+    """
+
+    reason: str
+    """Token estable: `embed_failed` | `extraction_failed`."""
+
+    cause: str | None
+    """Token cerrado `provider_cause_token` de la causa; `None` si no clasifica."""
+
+    core_ms: int
+    """Tiempo del núcleo hasta el fallo, ms monótonos (suma al sellado)."""
+
 
 @dataclass(frozen=True)
 class _SealWork:
@@ -257,6 +297,12 @@ class _SealWork:
 
     payload_digest: str = ""
     """Digest del payload (del núcleo memoizado); vacío si el núcleo falló."""
+
+    cause: str | None = None
+    """Token cerrado de causa del proveedor (D-FILE2); solo si el núcleo falló."""
+
+    core_ms: int = 0
+    """Wall time del núcleo (D-FILE2): `FileDetail.ms` = core_ms + sellado."""
 
 
 def _seal_memo_key(work: _SealWork) -> tuple[str, str, str | None, str]:
@@ -310,8 +356,9 @@ async def index_file(
             FileDetail(
                 path=work.file.relative_path,
                 status="error",
-                ms=int((time.monotonic() - started) * 1000),
+                ms=work.core_ms + int((time.monotonic() - started) * 1000),
                 reason=reason,
+                cause=work.cause,
             )
         )
         raise RuntimeError(reason)
@@ -328,7 +375,7 @@ async def index_file(
         FileDetail(
             path=work.file.relative_path,
             status="indexed",
-            ms=int((time.monotonic() - started) * 1000),
+            ms=work.core_ms + int((time.monotonic() - started) * 1000),
         )
     )
 

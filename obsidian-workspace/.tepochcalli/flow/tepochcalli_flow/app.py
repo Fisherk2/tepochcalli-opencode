@@ -54,11 +54,12 @@ import logging
 import os
 import time
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final, Protocol, cast
 
 import cocoindex as coco
+from cocoindex._internal.deadline import DeadlineExceededError
 from cocoindex._internal.environment import default_env_loop
 from cocoindex.connectors import lancedb
 from cocoindex.ops.sentence_transformers import SentenceTransformerEmbedder
@@ -66,8 +67,11 @@ from cocoindex.ops.sentence_transformers import SentenceTransformerEmbedder
 from . import config as flow_config
 from . import progress, source
 from .app_chunks import (
+    _ChunkPayload,
     _clear_pass_outcomes,
+    _CoreFailure,
     _CoreResult,
+    _EmbedPhaseError,
     _extract_and_embed,
     _FileWork,
     _pass_lock,
@@ -132,19 +136,22 @@ class _EmbedOp(Protocol):
 
 
 class ProviderLatencyGateError(RuntimeError):
-    """El probe de latencia superó el umbral (D-GATE beta.18): abortar sin indexar.
+    """Los intentos acotados del probe superaron el umbral (D-GATE2 beta.19).
 
-    Solo números (`latency_ms`/`threshold_ms`): jamás texto del proveedor ni
-    la clave. El MCP lo traduce a `E_PROVIDER_LATENCY` en su composition root.
+    Solo números (`latency_ms`/`threshold_ms`/`attempts_ms`): jamás texto del
+    proveedor ni la clave. El MCP lo traduce a `E_PROVIDER_LATENCY`.
     """
 
-    def __init__(self, latency_ms: int, threshold_ms: int) -> None:
+    def __init__(
+        self, latency_ms: int, threshold_ms: int, attempts_ms: tuple[int, ...] = ()
+    ) -> None:
         """Solo números medidos: jamás texto del proveedor ni la clave."""
         super().__init__(
             f"latency gate: probe {latency_ms}ms > {threshold_ms}ms — aborted before indexing"
         )
         self.latency_ms = latency_ms
         self.threshold_ms = threshold_ms
+        self.attempts_ms = attempts_ms
 
 
 class EmbeddingApiKeyMissingError(ValueError):
@@ -168,7 +175,7 @@ class EmbeddingApiKeyMissingError(ValueError):
         self.api_key_env = api_key_env
 
 
-def _build_embedder(config: flow_config.Config) -> object:
+def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None = None) -> object:
     """Strategy/Factory de provider (T6, plan §6): la ÚNICA puerta de construcción.
 
     * `local` ⇒ materializa el snapshot `<models>/<slug>@<sha>/` (idempotente;
@@ -205,7 +212,13 @@ def _build_embedder(config: flow_config.Config) -> object:
         )
         # La firma instalada tipa `**kwargs` como passthrough sin anotar a
         # `litellm.aembedding` (api_base/api_version): borde acotado, no global.
-        return LiteLLMEmbedder(effective_model, api_key=api_key, **op_kwargs)  # type: ignore[arg-type]
+        # `timeout_seconds` (solo el gate beta.19) acota los reintentos
+        # internos de la op al umbral: parámetro `timeout` real del pin
+        # (`timedelta | float | None`, default 10 min); sin él, intacto.
+        call_kwargs: dict[str, object] = {**op_kwargs, "api_key": api_key}
+        if timeout_seconds is not None:
+            call_kwargs["timeout"] = timeout_seconds
+        return LiteLLMEmbedder(effective_model, **call_kwargs)  # type: ignore[arg-type]
     if provider == "none":
         raise EmbedderNotConfiguredError(
             "provider='none' (D15): sin embedder configurado — el MCP lo reporta "
@@ -224,29 +237,79 @@ def _build_embedder(config: flow_config.Config) -> object:
     )
 
 
-def _latency_gate_probe(threshold_ms: int) -> None:
-    """Gate beta.18 (D-GATE): UNA llamada probe `test` solo si provider `litellm`.
+_LATENCY_GATE_MAX_ATTEMPTS: Final = 3
+"""Intentos acotados del probe del gate (D-GATE2 beta.19)."""
 
-    Misma construcción que la indexación (`_build_embedder`); el vector se
-    descarta. Éxito lento ⇒ `ProviderLatencyGateError`; fallo del proveedor ⇒
-    la excepción cruda sigue (su clasificación vigente manda, nunca latencia).
+
+def _latency_gate_probe(threshold_ms: int) -> None:
+    """Gate beta.19 (D-GATE2): hasta 3 intentos acotados, solo si `litellm`.
+
+    La op del gate se construye UNA vez con `timeout` = umbral (verificado en
+    el pin `cocoindex==1.0.25` `ops/litellm.py`: segundos como número, los
+    reintentos internos corren DENTRO de ese deadline y su expiración lanza
+    `DeadlineExceededError`). Cada intento mide `embed("test")` con
+    `perf_counter` alrededor, sin esperas propias: primer intento
+    `<= umbral` ⇒ continúa; intento que agota el deadline cuenta como LENTO
+    con su elapsed medido; 3 lentos ⇒ `ProviderLatencyGateError` con
+    `attempts_ms`. Cualquier otra excepción del proveedor aborta propagando
+    tal cual (su clasificación vigente en la capa MCP manda, nunca latencia).
     `local`/`none` ⇒ cero llamadas extra, comportamiento vigente bit a bit.
+
+    Sin memo por intento: en el pin (`_internal/function.py`, `__call__` async)
+    el memo solo aplica con contexto de componente
+    (`if self._memo and parent_ctx is not None`); aquí no hay `Environment`,
+    así que cada intento es una llamada real al proveedor.
     """
     config = flow_config.load_config(resolve_vault_root())
     if config.embedding.provider != "litellm":
         return
-    op = cast(_EmbedOp, _build_embedder(config))
+    # El pin exige timeout positivo; un umbral inyectado <=0 (seam de tests
+    # heredado de beta.18) se acota a 1 ms: todo intento real lo supera.
+    timeout_seconds = max(threshold_ms, 1) / 1000.0
+    op = cast(_EmbedOp, _build_embedder(config, timeout_seconds=timeout_seconds))
 
-    async def _probe() -> int:
-        started = time.perf_counter()
-        await op.embed("test")
-        return int((time.perf_counter() - started) * 1000)
+    async def _run_attempts() -> tuple[bool, tuple[int, ...]]:
+        attempts: list[int] = []
+        for attempt in range(1, _LATENCY_GATE_MAX_ATTEMPTS + 1):
+            started = time.perf_counter()
+            try:
+                await op.embed("test")
+            except DeadlineExceededError:
+                # Agotar el deadline acotado = intento lento, jamás un fallo
+                # clasificado: se anota su elapsed y se sigue al siguiente.
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                attempts.append(latency_ms)
+                progress.refresh_latency_gate_attempt(attempt, latency_ms)
+                continue
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            attempts.append(latency_ms)
+            progress.refresh_latency_gate_attempt(attempt, latency_ms)
+            if latency_ms <= threshold_ms:
+                return True, tuple(attempts)
+        return False, tuple(attempts)
 
-    latency_ms = asyncio.run(_probe())
-    if latency_ms <= threshold_ms:
+    passed, attempts_ms = asyncio.run(_run_attempts())
+    if passed:
         return
-    progress.refresh_latency_gate_aborted(latency_ms, threshold_ms)
-    raise ProviderLatencyGateError(latency_ms, threshold_ms)
+    progress.refresh_latency_gate_aborted(attempts_ms[-1], threshold_ms, attempts_ms)
+    raise ProviderLatencyGateError(attempts_ms[-1], threshold_ms, attempts_ms)
+
+
+def _embed_phase_error_from(exc: BaseException) -> _EmbedPhaseError | None:
+    """Busca el `_EmbedPhaseError` en la cadena de causas (D-FILE2 beta.19).
+
+    El componente memoizado puede emerger envuelto por el engine: la fase se
+    detecta en la cadena (`__cause__`/`__context__`), no solo en el tipo
+    superficial — evidencia por el test de engine de beta.19.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, _EmbedPhaseError):
+            return current
+        current = current.__cause__ or current.__context__
+    return None
 
 
 _WRITE_API_KEY: str | None = None
@@ -415,8 +478,9 @@ async def build_flow() -> _ScanTally:
         works_by_key.setdefault(key, []).append(work)
         exemplars.setdefault(key, work)
 
-    async def _load_core(work: _FileWork) -> tuple[str, _CoreResult | str]:
+    async def _load_core(work: _FileWork) -> tuple[str, _CoreResult | _CoreFailure]:
         key = _core_key(work)
+        started = time.monotonic()
         try:
             result = await coco.use_mount(
                 coco.component_subpath("_extract_and_embed", key),
@@ -428,27 +492,54 @@ async def build_flow() -> _ScanTally:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — frontera por contenido (ver arriba)
-            # Vocabulario único (corrector): todo fallo del núcleo registra
-            # `extraction_failed`; el tipo y el detalle viven solo en este log.
+            # Clasificación por fases (D-FILE2 beta.19): embed ⇒ `embed_failed`
+            # + token cerrado de la causa; el resto del núcleo sigue
+            # `extraction_failed` como hasta ahora. El tipo y el detalle
+            # viven solo en este log (sin texto del proveedor en el wire).
+            core_ms = int((time.monotonic() - started) * 1000)
+            embed_exc = _embed_phase_error_from(exc)
+            if embed_exc is not None:
+                cause = flow_config.provider_cause_token(embed_exc.__cause__ or embed_exc)
+                logger.warning(
+                    "Descartado %s: embed_failed — %s: %s",
+                    work.relative_path,
+                    type(exc).__name__,
+                    _scrub_secret(str(exc))[:300],
+                )
+                return key, _CoreFailure(reason="embed_failed", cause=cause, core_ms=core_ms)
             logger.warning(
                 "Descartado %s: extraction_failed — %s: %s",
                 work.relative_path,
                 type(exc).__name__,
                 _scrub_secret(str(exc))[:300],
             )
-            return key, "extraction_failed"
-        return key, result
+            return key, _CoreFailure(reason="extraction_failed", cause=None, core_ms=core_ms)
+        core_ms = int((time.monotonic() - started) * 1000)
+        return key, replace(result, core_ms=core_ms)
 
-    async def _seal_batch(key: str, result: _CoreResult | str) -> None:
-        failure_reason = result if isinstance(result, str) else None
+    async def _seal_batch(key: str, result: _CoreResult | _CoreFailure) -> None:
+        if isinstance(result, _CoreFailure):
+            payloads: tuple[_ChunkPayload, ...] | None = None
+            failure_reason: str | None = result.reason
+            failure_cause: str | None = result.cause
+            core_ms = result.core_ms
+            payload_digest = ""
+        else:
+            payloads = result.payloads
+            failure_reason = None
+            failure_cause = None
+            core_ms = result.core_ms
+            payload_digest = result.digest
         seal_items = [
             (
                 work.relative_path,
                 _SealWork(
                     file=work,
-                    payloads=result.payloads if isinstance(result, _CoreResult) else None,
+                    payloads=payloads,
                     failure_reason=failure_reason,
-                    payload_digest=result.digest if isinstance(result, _CoreResult) else "",
+                    cause=failure_cause,
+                    core_ms=core_ms,
+                    payload_digest=payload_digest,
                 ),
             )
             for work in works_by_key[key]
@@ -643,12 +734,14 @@ def refresh_blocking(
       solo una raíz rota —ausente o no-listable— propaga excepción: eso SÍ es
       una instalación rota y debe ser ruidoso (F5).
     * `elapsed_ms` mide adquisición del candado + update con `time.monotonic()`.
-    * **Gate de latencia (D-GATE beta.18):** con el candado ya adquirido y ANTES
-      de caminar ningún fichero, si `latency_gate` y el provider es `litellm` se
-      hace UNA llamada probe `test` (misma construcción `_build_embedder`);
-      éxito > `latency_gate_threshold_ms` ⇒ `ProviderLatencyGateError` sin
-      escrituras; fallo del probe ⇒ su excepción cruda. `add_source` pasa
-      `latency_gate=False` (su fichero se indexa siempre, sin probe extra).
+    * **Gate de latencia (D-GATE2 beta.19):** con el candado ya adquirido y
+      ANTES de caminar ningún fichero, si `latency_gate` y el provider es
+      `litellm` se construye la op del gate UNA vez (con `timeout` = umbral)
+      y se hacen hasta 3 intentos probe `test` sin esperas propias; primer
+      intento `<= latency_gate_threshold_ms` (o deadline agotado = lento)
+      ⇒ continúa o, tras 3 lentos, `ProviderLatencyGateError` con
+      `attempts_ms` sin escrituras; fallo no-deadline ⇒ su excepción cruda.
+      `add_source` pasa `latency_gate=False` (su fichero se indexa siempre).
     """
     roots = _roots_for(directories)
     start = time.monotonic()

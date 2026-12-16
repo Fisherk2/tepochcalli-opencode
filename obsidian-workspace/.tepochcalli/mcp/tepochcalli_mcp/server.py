@@ -289,8 +289,11 @@ def _refresh_once(
     try:
         report = asdict(refresh_blocking(directories, latency_gate=latency_gate))
     except ProviderLatencyGateError as exc:
-        # D-GATE beta.18: el probe API superó el umbral — nada se indexó.
-        raise embedder.EmbedderLatencyError(exc.latency_ms, exc.threshold_ms) from None
+        # D-GATE2 beta.19: los intentos acotados superaron el umbral.
+        # `getattr`: fakes antiguos sin el campo aditivo siguen traduciendo.
+        raise embedder.EmbedderLatencyError(
+            exc.latency_ms, exc.threshold_ms, getattr(exc, "attempts_ms", ())
+        ) from None
     except EmbeddingApiKeyMissingError as exc:
         raise embedder.EmbedderAuthError(exc.api_key_env) from None
     except Exception as exc:
@@ -310,12 +313,19 @@ def _refresh_once(
         if cause in ("not_found", "bad_request"):
             raise embedder.EmbedderModelError("", cause=cause) from None
         raise embedder.EmbedderApiError("", cause=cause) from None
-    # F4.2 (beta.17): `files` es ADITIVO y opcional — sin detalle relevante la
-    # clave se omite (forma histórica exacta) y `reason` solo viaja si aplica.
+    # F4.2 (beta.17) + D-FILE2 (beta.19): `files` es ADITIVO y opcional — sin
+    # detalle relevante la clave se omite (forma histórica exacta); `reason`
+    # solo viaja si aplica y `cause` SOLO en entradas `error` (presente con
+    # `null` si no clasifica; ausente en no-error).
     raw_files = report.get("files")
     if isinstance(raw_files, (list, tuple)) and raw_files:
         report["files"] = [
-            {key: value for key, value in entry.items() if not (key == "reason" and value is None)}
+            {
+                key: value
+                for key, value in entry.items()
+                if not (key == "reason" and value is None)
+                and not (key == "cause" and entry.get("status") != "error")
+            }
             if isinstance(entry, dict)
             else entry
             for entry in raw_files

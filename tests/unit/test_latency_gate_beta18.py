@@ -27,16 +27,44 @@ class _AuthError(Exception):
 
 
 class _FakeEmbedder:
-    """Op async que registra textos; puede fallar como el proveedor real."""
+    """Op async que registra textos y guiona la latencia por llamada (beta.19).
 
-    def __init__(self, fail: Exception | None = None) -> None:
+    Cada llamada consume el siguiente guión: ``"ok"`` devuelve ya; ``"slow"``
+    duerme 50 ms y devuelve; ``"deadline"`` lanza el `DeadlineExceededError`
+    real del pin; una excepción se lanza tal cual. Agotado el guión, ``"ok"``.
+    El fallo programado solo aplica al texto probe (`test`), como en beta.18.
+    """
+
+    def __init__(
+        self,
+        fail: Exception | None = None,
+        script: list[str | Exception] | None = None,
+    ) -> None:
         self.calls: list[str] = []
         self._fail = fail
+        self._script = list(script or [])
 
     async def embed(self, text: str) -> list[float]:
         self.calls.append(text)
-        if self._fail is not None and text == "test":
-            raise self._fail
+        if text == "test":
+            if self._script:
+                action = self._script.pop(0)
+            elif self._fail is not None:
+                raise self._fail
+            else:
+                action = "ok"
+            if action == "deadline":
+                from cocoindex._internal.deadline import DeadlineExceededError
+
+                # Marcador del proveedor plantado (mismo literal que
+                # test_latency_gate_mcp_beta18): su ausencia en la excepción
+                # de dominio y en el log debe ser una aserción con dientes.
+                raise DeadlineExceededError("probe timeout PROVIDER-BODY-MARKER")
+            if isinstance(action, Exception):
+                raise action
+            if action == "slow":
+                await asyncio.sleep(0.05)
+            return [0.0, 0.0]
         return [0.0, 0.0]
 
 
@@ -59,8 +87,9 @@ def _install(monkeypatch: pytest.MonkeyPatch, fake: _FakeEmbedder) -> dict[str, 
     """Fakea construcción de embedder y update; devuelve el registro de la pasada."""
     seen: dict[str, object] = {"builds": 0, "walks": []}
 
-    def _build(_config: object) -> _FakeEmbedder:
+    def _build(_config: object, **kwargs: object) -> _FakeEmbedder:
         seen["builds"] = int(seen["builds"]) + 1  # type: ignore[arg-type]
+        seen["build_kwargs"] = kwargs
         return fake
 
     async def _embed_real() -> None:
@@ -112,13 +141,97 @@ def test_latency_gate_litellm_slow_probe_aborts_before_walk(
 
     assert caught.value.threshold_ms == -1
     assert caught.value.latency_ms >= 0
+    # beta.19: hasta 3 intentos acotados sobre la MISMA op (1 construcción).
+    assert len(caught.value.attempts_ms) == 3
+    assert caught.value.latency_ms == caught.value.attempts_ms[-1]
     assert seen["walks"] == [], "el gate aborta ANTES del walk: nada se procesa"
-    assert fake.calls == ["test"]
+    assert seen["builds"] == 1
+    assert fake.calls == ["test", "test", "test"]
     assert meta.read_text(encoding="utf-8") == '{"last_refresh": "intacto"}\n'
     # el lock quedó liberado tras el aborto
     fd = flow_app._acquire_refresh_lock(tmp_path)
     assert fd is not None
     flow_app._release_refresh_lock(fd)
+
+
+def test_gate_deadline_then_fast_probe_continues_with_two_calls(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """beta.19 (a): 1er intento agota deadline (lento) + 2º rápido ⇒ continúa.
+
+    La op se construye UNA vez con `timeout` = umbral inyectado (10 ms). El
+    texto del deadline lleva el marcador del proveedor: jamás aparece en el
+    log de progreso del gate (caplog no vacío: hay líneas `probe intento`).
+    """
+    _vault(tmp_path, "litellm", monkeypatch)
+    fake = _FakeEmbedder(script=["deadline", "ok"])
+    seen = _install(monkeypatch, fake)
+    caplog.set_level("INFO")
+
+    report = flow_app.refresh_blocking(("00-resources",), latency_gate_threshold_ms=10)
+
+    assert isinstance(report, RefreshReport) and not report.locked
+    assert seen["walks"] == [["test", "test"]], "2 probes reales antes del walk"
+    assert fake.calls == ["test", "test", "contenido real"]
+    assert seen["builds"] == 1
+    assert seen["build_kwargs"] == {"timeout_seconds": 0.01}
+    assert "probe intento 1:" in caplog.text and "probe intento 2:" in caplog.text
+    assert "PROVIDER-BODY-MARKER" not in caplog.text
+
+
+def test_gate_three_slow_probes_abort_with_attempts_ms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """beta.19 (b): 3 intentos lentos (>umbral inyectado) ⇒ aborto con intentos."""
+    _vault(tmp_path, "litellm", monkeypatch)
+    fake = _FakeEmbedder(script=["slow", "slow", "slow"])
+    seen = _install(monkeypatch, fake)
+
+    with pytest.raises(flow_app.ProviderLatencyGateError) as caught:
+        flow_app.refresh_blocking(("00-resources",), latency_gate_threshold_ms=10)
+
+    assert caught.value.threshold_ms == 10
+    assert len(caught.value.attempts_ms) == 3
+    assert all(ms > 10 for ms in caught.value.attempts_ms)
+    assert caught.value.latency_ms == caught.value.attempts_ms[-1]
+    assert fake.calls == ["test", "test", "test"]
+    assert seen["walks"] == []
+
+
+def test_gate_three_deadline_probes_abort_without_provider_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """beta.19 (b-bis): 3 deadlines ⇒ aborto; el marcador no viaja ni al error ni al log.
+
+    La excepción deadline del fake lleva `PROVIDER-BODY-MARKER`: se aserta su
+    ausencia en `str()`/`repr()` de la excepción de latencia y en sus campos
+    numéricos (el «payload» del gate en esta capa), y en los registros de
+    `caplog` —con las líneas `probe intento` presentes, captura no vacua—.
+    """
+    _vault(tmp_path, "litellm", monkeypatch)
+    fake = _FakeEmbedder(script=["deadline", "deadline", "deadline"])
+    seen = _install(monkeypatch, fake)
+    caplog.set_level("INFO")
+
+    with pytest.raises(flow_app.ProviderLatencyGateError) as caught:
+        flow_app.refresh_blocking(("00-resources",), latency_gate_threshold_ms=10)
+
+    assert len(caught.value.attempts_ms) == 3
+    assert caught.value.latency_ms == caught.value.attempts_ms[-1]
+    assert fake.calls == ["test", "test", "test"]
+    assert seen["walks"] == []
+    assert "PROVIDER-BODY-MARKER" not in str(caught.value)
+    assert "PROVIDER-BODY-MARKER" not in repr(caught.value)
+    assert "PROVIDER-BODY-MARKER" not in str(
+        (caught.value.latency_ms, caught.value.threshold_ms, caught.value.attempts_ms)
+    )
+    assert "probe intento 1:" in caplog.text and "probe intento 3:" in caplog.text
+    assert "aborted before indexing" in caplog.text
+    assert "PROVIDER-BODY-MARKER" not in caplog.text
 
 
 def test_local_provider_makes_no_probe_call(
@@ -160,6 +273,7 @@ def test_latency_gate_probe_auth_failure_propagates_unwrapped(
         flow_app.refresh_blocking(("00-resources",))
 
     assert seen["walks"] == []
+    assert fake.calls == ["test"], "beta.19 (c): el fallo aborta en el 1er intento"
 
 
 def test_locked_refresh_makes_zero_embedder_calls(

@@ -317,9 +317,15 @@ def test_files_detail_includes_silent_skips_from_the_shadow_walk(
     assert proc.returncode == 0, f"el pase abortó:\n{proc.stderr}"
     report = json.loads(proc.stdout.strip().splitlines()[-1])
     assert (report["scanned"], report["indexed"], report["skipped"]) == (2, 1, 1)
-    assert report["files"] == [
-        {"path": "00-resources/roto.md", "status": "skipped", "ms": 0, "reason": "broken_symlink"}
-    ]
+    (entry,) = report["files"]
+    entry_ms = entry.pop("ms")
+    assert isinstance(entry_ms, int) and entry_ms >= 0
+    assert entry == {
+        "path": "00-resources/roto.md",
+        "status": "skipped",
+        "reason": "broken_symlink",
+        "cause": None,
+    }
 
 
 def test_content_memo_suffix_change_does_not_reuse_the_wrong_payload(
@@ -345,14 +351,15 @@ def test_content_memo_suffix_change_does_not_reuse_the_wrong_payload(
     assert second.returncode == 0, f"la pasada 2 abortó:\n{second.stderr}"
     report = json.loads(second.stdout.strip().splitlines()[-1])
     assert _read_rows(vault) == [], "sin filas del payload docx reciclado bajo .md"
-    assert report["files"] == [
-        {
-            "path": "00-resources/informe.md",
-            "status": "error",
-            "ms": 0,
-            "reason": "extraction_failed",
-        }
-    ]
+    (entry,) = report["files"]
+    entry_ms = entry.pop("ms")
+    assert isinstance(entry_ms, int) and entry_ms > 0
+    assert entry == {
+        "path": "00-resources/informe.md",
+        "status": "error",
+        "reason": "extraction_failed",
+        "cause": None,
+    }
 
 
 def _refresh(vault: Path) -> subprocess.CompletedProcess[str]:

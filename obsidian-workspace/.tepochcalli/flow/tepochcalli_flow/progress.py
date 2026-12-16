@@ -59,16 +59,26 @@ def refresh_started(roots: Sequence[str]) -> None:
     logger.info("refresh: inicio (raíces: %s)", ", ".join(roots))
 
 
-def refresh_latency_gate_aborted(latency_ms: int, threshold_ms: int) -> None:
-    """Gate beta.18 (D-GATE): el probe API superó el umbral — abortado antes de indexar.
+def refresh_latency_gate_attempt(attempt: int, latency_ms: int) -> None:
+    """Gate beta.19 (D-GATE2): línea por intento del probe, solo números."""
+    logger.info("[refresh] latency gate: probe intento %d: %d ms", attempt, latency_ms)
 
-    Solo números (jamás la clave): la línea llega al log persistente
-    `.tepochcalli/logs/tepochcalli-rag.log` por los handlers raíz del MCP.
+
+def refresh_latency_gate_aborted(
+    latency_ms: int, threshold_ms: int, attempts_ms: Sequence[int] = ()
+) -> None:
+    """Gate beta.19 (D-GATE2): los intentos acotados superaron el umbral.
+
+    Solo números (jamás la clave ni texto del proveedor): la línea llega al
+    log persistente `.tepochcalli/logs/tepochcalli-rag.log` por los handlers
+    raíz del MCP.
     """
     logger.info(
-        "[refresh] latency gate: probe %dms > %dms — aborted before indexing",
+        "[refresh] latency gate: probe %dms > %dms en %d intentos (%s) — aborted before indexing",
         latency_ms,
         threshold_ms,
+        len(attempts_ms),
+        ", ".join(str(ms) for ms in attempts_ms),
     )
 
 

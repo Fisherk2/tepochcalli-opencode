@@ -296,11 +296,14 @@ def offline_no_cache() -> dict[str, object]:
     }
 
 
-def provider_latency(latency_ms: int, threshold_ms: int) -> dict[str, object]:
-    """`E_PROVIDER_LATENCY` (D-GATE beta.18): probe API con éxito pero >umbral.
+def provider_latency(
+    latency_ms: int, threshold_ms: int, attempts_ms: tuple[int, ...] = ()
+) -> dict[str, object]:
+    """`E_PROVIDER_LATENCY` (D-GATE2 beta.19): 3 intentos acotados >umbral.
 
-    Aborta SIN indexar nada; `details` lleva solo la causa estable y los ms
-    medidos (spec §Enmienda beta.18) — jamás texto del proveedor ni la clave.
+    Aborta SIN indexar nada; `details` lleva solo la causa estable, los ms
+    medidos y los intentos (aditivos `attempts_ms`/`attempts`; `latency_ms`
+    sigue siendo el último intento) — jamás texto del proveedor ni la clave.
     """
     return {
         "error": {
@@ -314,6 +317,8 @@ def provider_latency(latency_ms: int, threshold_ms: int) -> dict[str, object]:
                 "cause": "latency_gate",
                 "latency_ms": latency_ms,
                 "threshold_ms": threshold_ms,
+                "attempts_ms": list(attempts_ms),
+                "attempts": len(attempts_ms),
             },
         }
     }

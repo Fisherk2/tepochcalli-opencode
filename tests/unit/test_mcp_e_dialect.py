@@ -547,7 +547,7 @@ def test_index_refresh_maps_slow_probe_to_e_provider_latency(tmp_path: Path) -> 
     (tmp_path / "00-resources").mkdir()
 
     def _slow_refresh(_roots: tuple[str, ...] = ()) -> dict[str, object]:
-        raise embedder.EmbedderLatencyError(12001, 10_000)
+        raise embedder.EmbedderLatencyError(12001, 10_000, (11_000, 11_500, 12001))
 
     payload = asyncio.run(
         refresh_handler.index_refresh(
@@ -565,6 +565,8 @@ def test_index_refresh_maps_slow_probe_to_e_provider_latency(tmp_path: Path) -> 
         "cause": "latency_gate",
         "latency_ms": 12001,
         "threshold_ms": 10_000,
+        "attempts_ms": [11_000, 11_500, 12001],
+        "attempts": 3,
     }
     assert error["fix_hint"] == errors.FIX_PROVIDER_LATENCY  # type: ignore[index]
     assert FAKE_KEY not in json.dumps(payload)

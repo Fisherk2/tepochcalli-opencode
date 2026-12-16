@@ -102,17 +102,21 @@ class EmbedderModelError(RuntimeError):
 
 
 class EmbedderLatencyError(RuntimeError):
-    """Probe de latencia superó el umbral (D-GATE beta.18) — `E_PROVIDER_LATENCY`.
+    """Intentos del probe superaron el umbral (D-GATE2 beta.19) — `E_PROVIDER_LATENCY`.
 
-    Solo números (`latency_ms`/`threshold_ms`), jamás texto del proveedor.
-    `RuntimeError` (nunca `ValueError`): misma lección que `EmbedderAuthError`.
+    Solo números (`latency_ms`/`threshold_ms`/`attempts_ms`), jamás texto del
+    proveedor. `RuntimeError` (nunca `ValueError`): misma lección que
+    `EmbedderAuthError`.
     """
 
-    def __init__(self, latency_ms: int, threshold_ms: int) -> None:
+    def __init__(
+        self, latency_ms: int, threshold_ms: int, attempts_ms: tuple[int, ...] = ()
+    ) -> None:
         """Solo números medidos: jamás texto del proveedor ni la clave."""
         super().__init__(f"latency gate: probe {latency_ms}ms > {threshold_ms}ms")
         self.latency_ms = latency_ms
         self.threshold_ms = threshold_ms
+        self.attempts_ms = attempts_ms
 
 
 class EmbedderUnavailableError(RuntimeError):

@@ -77,9 +77,9 @@ async def index_refresh(
     try:
         report = await asyncio.to_thread(refresh, roots)  # bloqueante ⇒ FUERA del event loop
     except embedder.EmbedderLatencyError as exc:
-        # D-GATE beta.18: el probe API tuvo éxito pero superó el umbral —
+        # D-GATE2 beta.19: los intentos acotados superaron el umbral —
         # el flow abortó antes del walk (`last_refresh` intacto).
-        return errors.provider_latency(exc.latency_ms, exc.threshold_ms)
+        return errors.provider_latency(exc.latency_ms, exc.threshold_ms, exc.attempts_ms)
     except embedder.EmbedderAuthError as exc:
         # T6: el composition root tradujo la clave ausente del flow (litellm
         # sin api_key_env) — el dialecto E_API_AUTH en vez de INTERNAL.

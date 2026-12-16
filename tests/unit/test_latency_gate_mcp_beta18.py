@@ -89,7 +89,7 @@ def test_slow_probe_translates_and_last_refresh_roots_unchanged(
     monkeypatch.setattr(server, "_last_refresh_roots_state", ("00-resources",))
 
     def _fake(directories: object = None, *, latency_gate: bool = True) -> RefreshReport:
-        raise flow_app.ProviderLatencyGateError(12001, 10_000)
+        raise flow_app.ProviderLatencyGateError(12001, 10_000, (11_000, 11_500, 12001))
 
     monkeypatch.setattr(flow_app, "refresh_blocking", _fake)
 
@@ -97,6 +97,8 @@ def test_slow_probe_translates_and_last_refresh_roots_unchanged(
         server._refresh_once(("00-resources",))
 
     assert (caught.value.latency_ms, caught.value.threshold_ms) == (12001, 10_000)
+    # beta.19: los intentos por intento viajan aditivos (solo números).
+    assert caught.value.attempts_ms == (11_000, 11_500, 12001)
     assert server._last_refresh_roots_state == ("00-resources",)
 
 
@@ -153,4 +155,41 @@ def test_provider_body_never_reaches_domain_exception_or_tool_json(
     error = payload["error"]  # type: ignore[index]
     assert error["code"] == "INTERNAL"  # type: ignore[index]
     assert error["details"] == {"cause": "rate_limited"}  # type: ignore[index]
+    assert "PROVIDER-BODY-MARKER" not in json.dumps(payload)
+
+
+def test_latency_details_carry_attempts_without_provider_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """beta.19: `details` suma `attempts_ms`/`attempts`; sin texto del proveedor.
+
+    Costura: el handler usa `server._refresh_once` real; el fake del flow
+    aborta el gate con 3 intentos. Nada del cuerpo del proveedor puede
+    aparecer: la excepción de dominio solo transporta números.
+    """
+    _vault(tmp_path, monkeypatch)
+
+    def _fake(directories: object = None, *, latency_gate: bool = True) -> RefreshReport:
+        raise flow_app.ProviderLatencyGateError(12001, 10_000, (11_000, 11_500, 12001))
+
+    monkeypatch.setattr(flow_app, "refresh_blocking", _fake)
+
+    payload = asyncio.run(
+        refresh_handler.index_refresh(
+            vault_root=lambda: tmp_path,
+            default_roots=lambda: ("00-resources",),
+            refresh=server._refresh_once,
+            embedder_available=lambda: True,
+            index_exists=lambda: True,
+        )
+    )
+    error = payload["error"]  # type: ignore[index]
+    assert error["code"] == "E_PROVIDER_LATENCY"  # type: ignore[index]
+    assert error["details"] == {  # type: ignore[index]
+        "cause": "latency_gate",
+        "latency_ms": 12001,
+        "threshold_ms": 10_000,
+        "attempts_ms": [11_000, 11_500, 12001],
+        "attempts": 3,
+    }
     assert "PROVIDER-BODY-MARKER" not in json.dumps(payload)
