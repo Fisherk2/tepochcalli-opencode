@@ -44,7 +44,7 @@ export UV_PROJECT_ENVIRONMENT := "venv"
 # Raíz del proyecto Python (pyproject.toml + uv.lock + venv).
 flow_dir := "obsidian-workspace/.tepochcalli"
 # Ruff pineado a la misma versión que CI; corre desde la raíz para usar .ruff.toml.
-ruff := "uvx ruff@0.17.1"
+ruff := "uvx ruff@0.17.7"
 
 # Gate local completo por defecto: equivale a `just quality`.
 default: quality
