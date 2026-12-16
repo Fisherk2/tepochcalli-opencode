@@ -11,12 +11,14 @@ use common::helpers::write_rel;
 use common::{
     cmd_ok, host_16gb, FakeHost, FakeHttp, FakePayload, LogSink, RecordingProc, TapUi, UiEvent,
 };
-use tepochcalli::application::embedder_menu::{preselect_external_model, preselect_model};
+use tepochcalli::application::embedder_menu::{
+    preselect_choice, preselect_external_model, preselect_model,
+};
 use tepochcalli::application::installed_extra::{
-    effective_extra, read_marker, INSTALLED_EXTRA_PATH,
+    effective_extra, read_marker, record_sync, INSTALLED_EXTRA_PATH,
 };
 use tepochcalli::application::{run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome};
-use tepochcalli::domain::CancelToken;
+use tepochcalli::domain::{CancelToken, EmbedderChoice, WizardError};
 use tepochcalli::ports::{GpuInfo, GpuVendor};
 use tepochcalli::{run_update, UpdateDeps};
 
@@ -33,7 +35,7 @@ fn payload_fixture() -> tempfile::TempDir {
     dir
 }
 
-fn vault_fixture(toml: &str, torch_dist_info: &str) -> tempfile::TempDir {
+fn vault_fixture(toml: &str, dist_infos: &[&str]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("vault fixture");
     write_rel(
         dir.path(),
@@ -52,8 +54,11 @@ fn vault_fixture(toml: &str, torch_dist_info: &str) -> tempfile::TempDir {
     let site = dir
         .path()
         .join(".tepochcalli/venv/lib/python3.12/site-packages");
-    std::fs::create_dir_all(site.join(torch_dist_info)).expect("dist-info");
-    std::fs::write(site.join(torch_dist_info).join("METADATA"), "Name: torch\n").expect("torch");
+    for dist in dist_infos {
+        let entry = site.join(dist);
+        std::fs::create_dir_all(&entry).expect("dist-info");
+        std::fs::write(entry.join("METADATA"), "Name: torch\n").expect("torch");
+    }
     std::fs::create_dir_all(site.join("tepochcalli_mcp")).expect("paquete mcp");
     #[cfg(unix)]
     {
@@ -78,7 +83,7 @@ fn update_with_api_without_device_preserves_the_installed_cu126() {
     let payload = payload_fixture();
     let vault = vault_fixture(
         "[embedding]\nprovider = \"litellm\"\nmodel = \"text-embedding-3-small\"\n",
-        "torch-2.14.1+cu126.dist-info",
+        &["torch-2.14.1+cu126.dist-info"],
     );
     let proc = RecordingProc::scripted([cmd_ok(""), cmd_ok("")]);
     let http = FakeHttp::new(HashMap::new());
@@ -148,7 +153,7 @@ fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
     let payload = payload_fixture();
     let vault = vault_fixture(
         "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cuda\"\n",
-        "torch-2.14.1+cpu.dist-info",
+        &["torch-2.14.1+cpu.dist-info"],
     );
     let proc = RecordingProc::scripted([cmd_ok(""), cmd_ok("")]);
     let http = FakeHttp::new(HashMap::new());
@@ -168,29 +173,23 @@ fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
 
     assert_eq!(host.snapshot_count(), 1, "una sola re-sonda en U4");
     let events = ui.events();
-    let flip_pos = events
+    let gate_pos = events
         .iter()
         .position(|event| {
             matches!(
                 event,
-                UiEvent::Panel { title, body }
-                    if title == "Dependencies" && body.contains("cpu → cu126")
+                UiEvent::Panel { body, .. }
+                    if body.contains("📦 Dependencies 📦") && body.contains("cpu → cu126")
             )
         })
-        .unwrap_or_else(|| panic!("sin panel de flip: {events:?}"));
-    let gate_pos = events
-        .iter()
-        .position(|event| {
-            matches!(event, UiEvent::Panel { body, .. } if body.contains("📦 Dependencies 📦"))
-        })
-        .unwrap_or_else(|| panic!("sin pantalla V-19: {events:?}"));
+        .unwrap_or_else(|| panic!("V-19 sin el flip en su Screen: {events:?}"));
     let select_pos = events
         .iter()
         .position(|event| matches!(event, UiEvent::Select { .. }))
         .unwrap_or_else(|| panic!("sin pregunta V-19: {events:?}"));
     assert!(
-        flip_pos < gate_pos && gate_pos < select_pos,
-        "el flip se anuncia ANTES de la pregunta V-19: {events:?}"
+        gate_pos < select_pos,
+        "el flip va dentro de la Screen de V-19, antes de la pregunta: {events:?}"
     );
     let gate_body = events
         .iter()
@@ -202,6 +201,10 @@ fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
     assert!(
         gate_body.contains("`uv sync --frozen --no-dev --extra cu126`"),
         "V-19 lista la variante destino: {gate_body}"
+    );
+    assert!(
+        gate_body.contains("reinstalled") && gate_body.contains("large download"),
+        "V-19 anuncia el coste cualitativo: {gate_body}"
     );
     let calls = proc.calls();
     assert_eq!(calls.len(), 2, "sync + import-check: {calls:?}");
@@ -338,4 +341,274 @@ fn config_embedder_writes_marker_without_syncing_the_venv() {
     assert!(matches!(outcome, ChangeOutcome::Changed(_)), "{outcome:?}");
     assert!(proc.calls().is_empty(), "API no spawnea ni sincroniza");
     assert_eq!(marker(api.path()), "cu126\n");
+}
+
+/// F-1: flip decidido por `config embedder` (marker cu126, torch viejo cpu) con
+/// `uv.lock` igual e I5 done ⇒ V-19 lo anuncia y U5 ejecuta el sync aunque la
+/// guarda normal lo saltaría; el segundo Update no re-sonda ni sincroniza.
+#[test]
+fn decided_flip_forces_u5_sync_even_with_unchanged_lock_and_i5_done() {
+    let payload = payload_fixture();
+    let vault = vault_fixture(
+        "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cuda\"\n",
+        &["torch-2.14.1+cpu.dist-info"],
+    );
+    write_rel(vault.path(), ".tepochcalli/uv.lock", "lock v2\n");
+    write_rel(
+        vault.path(),
+        ".tepochcalli/db/index-meta.json",
+        "{\"model\":\"BAAI/bge-m3\",\"dims\":1}\n",
+    );
+    record_sync(vault.path(), "cu126");
+    let proc = RecordingProc::scripted([cmd_ok(""), cmd_ok("")]);
+    let http = FakeHttp::new(HashMap::new());
+    let host = host_nvidia_cc(6, 0);
+    let ui = TapUi::new(vec![0], vec![]);
+    let deps = UpdateDeps {
+        proc: &proc,
+        http: &http,
+        host: &host,
+        non_interactive: false,
+    };
+
+    run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+        .expect("flip con lock igual e I5 done");
+
+    let events = ui.events();
+    let flip_pos = events
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                UiEvent::Panel { body, .. }
+                    if body.contains("📦 Dependencies 📦") && body.contains("cpu → cu126")
+            )
+        })
+        .unwrap_or_else(|| panic!("V-19 sin flip: {events:?}"));
+    let select_pos = events
+        .iter()
+        .position(|event| matches!(event, UiEvent::Select { .. }))
+        .expect("pregunta V-19");
+    assert!(
+        flip_pos < select_pos,
+        "flip dentro de V-19 antes de preguntar"
+    );
+    let calls = proc.calls();
+    assert_eq!(calls.len(), 2, "sync forzado + import-check: {calls:?}");
+    assert!(
+        calls[0]
+            .args
+            .windows(2)
+            .any(|pair| pair == ["--extra", "cu126"]),
+        "U5 cobra el extra anunciado: {:?}",
+        calls[0].args
+    );
+    assert_eq!(marker(vault.path()), "cu126\n");
+    assert_eq!(host.snapshot_count(), 1);
+
+    // El sync real deja torch cu126: segundo Update sin flip ni sync.
+    let site = vault
+        .path()
+        .join(".tepochcalli/venv/lib/python3.12/site-packages");
+    std::fs::remove_dir_all(site.join("torch-2.14.1+cpu.dist-info")).expect("fuera torch cpu");
+    std::fs::create_dir_all(site.join("torch-2.14.1+cu126.dist-info")).expect("torch cu126");
+    let proc2 = RecordingProc::scripted([]);
+    let ui2 = TapUi::new(vec![0], vec![]);
+    let deps2 = UpdateDeps {
+        proc: &proc2,
+        http: &http,
+        host: &host,
+        non_interactive: false,
+    };
+    run_update(
+        &FakePayload::new(payload.path()),
+        &ui2,
+        vault.path(),
+        &deps2,
+    )
+    .expect("segundo update sin flip");
+    assert!(
+        proc2.calls().is_empty(),
+        "sin flip, lock igual e I5 done ⇒ salta U5"
+    );
+    assert!(
+        !ui2.panels().iter().any(|(_, body)| body.contains('→')),
+        "sin flip en el segundo Update: {:?}",
+        ui2.panels()
+    );
+    assert_eq!(host.snapshot_count(), 1, "sin re-sonda");
+    assert_eq!(marker(vault.path()), "cu126\n");
+}
+
+/// G7: subcasos de `resolve_extra`/flip a través del flujo real de Update.
+#[test]
+fn update_flip_cases_cover_marker_ambiguity_and_missing_evidence() {
+    const TOML_CUDA: &str =
+        "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cuda\"\n";
+    type FlipCase<'a> = (
+        &'a str,
+        Option<&'a str>,
+        &'a [&'a str],
+        (u8, u8),
+        Option<(&'a str, &'a str)>,
+        &'a str,
+    );
+    let cases: [FlipCase<'_>; 4] = [
+        (
+            "marker cu126 + torch cpu + CC 8.0",
+            Some("cu126"),
+            &["torch-2.14.1+cpu.dist-info"],
+            (8, 0),
+            Some(("cpu", "cu130")),
+            "cu130",
+        ),
+        (
+            "dist-info ambiguo + marker cu126 + CC 8.0",
+            Some("cu126"),
+            &["torch-2.14.1+cpu.dist-info", "torch-3.99.0+cu130.dist-info"],
+            (8, 0),
+            Some(("cu126", "cu130")),
+            "cu130",
+        ),
+        (
+            "sin marker ni torch + CC 6.0",
+            None,
+            &[],
+            (6, 0),
+            None,
+            "cu126",
+        ),
+        (
+            "sin marker + torch cu126 + CC 6.0",
+            None,
+            &["torch-2.14.1+cu126.dist-info"],
+            (6, 0),
+            None,
+            "cu126",
+        ),
+    ];
+    for (name, mark, dist_infos, cc, expected_flip, expected_extra) in cases {
+        let payload = payload_fixture();
+        let vault = vault_fixture(TOML_CUDA, dist_infos);
+        if let Some(extra) = mark {
+            record_sync(vault.path(), extra);
+        }
+        let proc = RecordingProc::scripted([cmd_ok(""), cmd_ok("")]);
+        let http = FakeHttp::new(HashMap::new());
+        let host = host_nvidia_cc(cc.0, cc.1);
+        let ui = TapUi::new(vec![], vec![]);
+        let deps = UpdateDeps {
+            proc: &proc,
+            http: &http,
+            host: &host,
+            non_interactive: true,
+        };
+        run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+            .unwrap_or_else(|err| panic!("{name}: {err:?}"));
+        assert_eq!(host.snapshot_count(), 1, "{name}: una re-sonda");
+        let panels = ui.panels();
+        match expected_flip {
+            Some((from, to)) => {
+                let needle = format!("{from} → {to}");
+                let panel = panels
+                    .iter()
+                    .find(|(_, body)| body.contains(&needle))
+                    .unwrap_or_else(|| panic!("{name}: sin flip `{needle}`: {panels:?}"));
+                assert!(
+                    panel.1.contains("reinstalled") && panel.1.contains("large download"),
+                    "{name}: coste cualitativo en V-19: {:?}",
+                    panel.1
+                );
+            }
+            None => assert!(
+                !panels.iter().any(|(_, body)| body.contains('→')),
+                "{name}: sin flip esperado: {panels:?}"
+            ),
+        }
+        let calls = proc.calls();
+        assert!(
+            calls[0]
+                .args
+                .windows(2)
+                .any(|pair| pair == ["--extra", expected_extra]),
+            "{name}: sync con --extra {expected_extra}: {:?}",
+            calls[0].args
+        );
+        assert_eq!(read_marker(vault.path()), Some(expected_extra), "{name}");
+    }
+}
+
+/// G11: Delete D3 vacía el TOML pero preserva marker y venv, sin sync.
+#[test]
+fn delete_preserves_marker_and_venv_without_spawning() {
+    let vault = vault_fixture(
+        "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cpu\"\n",
+        &["torch-2.14.1+cu126.dist-info"],
+    );
+    record_sync(vault.path(), "cu126");
+    write_rel(
+        vault.path(),
+        ".tepochcalli/models/BAAI__bge-m3@sha/config.json",
+        "{}\n",
+    );
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([]);
+    let host = host_16gb();
+    let deps = ChangeDeps {
+        ui: &ui,
+        host: &host,
+        proc: &proc,
+        http: &http,
+        cancel: CancelToken::new(),
+        uvx: std::path::PathBuf::from("uvx"),
+        non_interactive: true,
+    };
+    preselect_choice(EmbedderChoice::ConfigureLater, &host_16gb());
+    let outcome =
+        run_embedder_change(&deps, vault.path(), &ChangeOptions { confirm: true }).expect("delete");
+    assert!(matches!(outcome, ChangeOutcome::Deleted(_)), "{outcome:?}");
+    assert_eq!(marker(vault.path()), "cu126\n", "marker intacto");
+    assert!(
+        vault
+            .path()
+            .join(".tepochcalli/venv/lib/python3.12/site-packages/torch-2.14.1+cu126.dist-info")
+            .is_dir(),
+        "venv intacto"
+    );
+    assert!(proc.calls().is_empty(), "delete no sincroniza ni spawnea");
+    let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
+        .expect("toml tras D3");
+    assert!(body.contains("provider = \"none\""), "{body}");
+}
+
+/// G15: el fallo de U5 deja `U5 failed elapsed_ms=` en el trail (sin `done`).
+#[test]
+fn u5_failure_logs_failed_elapsed_ms() {
+    let payload = payload_fixture();
+    let vault = vault_fixture(
+        "[embedding]\nprovider = \"litellm\"\nmodel = \"text-embedding-3-small\"\n",
+        &["torch-2.14.1+cu126.dist-info"],
+    );
+    let proc = RecordingProc::scripted([Err(WizardError::PhaseFailed)]);
+    let http = FakeHttp::new(HashMap::new());
+    let host = FakeHost::new(Some(16.0), Some(16.0), Some(100.0), Vec::new());
+    let ui = TapUi::new(vec![], vec![]);
+    let deps = UpdateDeps {
+        proc: &proc,
+        http: &http,
+        host: &host,
+        non_interactive: true,
+    };
+    let sink = LogSink::install();
+    let err = run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+        .expect_err("sync fallido");
+    LogSink::uninstall();
+    assert_eq!(err, WizardError::PhaseFailed);
+    let log = sink.text();
+    assert!(
+        log.contains("U5 failed elapsed_ms="),
+        "log sin fallo de U5:\n{log}"
+    );
+    assert!(!log.contains("U5 done"), "no debe marcar done:\n{log}");
 }

@@ -1,16 +1,18 @@
 //! Extra efectivo de torch del venv (enmienda beta.20, FZ-4): el `torch`
-//! presente en el venv (`torch-*.dist-info`) es la evidencia y el marker
-//! `.tepochcalli/.installed-extra` el respaldo grabado tras un sync exitoso.
-//! `installer_venv.rs` no crece: un extra ya resuelto viaja a `sync_extra`
-//! como triple sintético (`params_for_extra`).
+//! presente en el venv (`torch-*.dist-info`) es la evidencia; el marker
+//! `.tepochcalli/.installed-extra` guarda el último extra registrado (sync
+//! verificado o `config embedder`) como respaldo. `installer_venv.rs` no
+//! crece: un extra ya resuelto viaja a `sync_extra` como triple sintético.
 
+use std::io::Write as _;
 use std::path::Path;
 
 use crate::ports::GpuVendor;
 
 use super::installer::{runtime_dir, VENV_DIR_NAME};
 
-/// Marker del extra que el último sync instaló (trimmed; desconocido se ignora).
+/// Marker del último extra registrado (sync o `config embedder`; trimmed;
+/// desconocido se ignora). El venv manda vía [`derived_from_venv`].
 pub const INSTALLED_EXTRA_PATH: &str = ".tepochcalli/.installed-extra";
 
 /// Extras conocidos: los mismos literales que `sync_extra` puede devolver.
@@ -49,20 +51,40 @@ pub(crate) fn params_for_extra(extra: &str) -> Option<SyncParams> {
     }
 }
 
-/// Graba `extra` como el instalado por el último sync (best-effort: un fallo
-/// de IO no rompe la operación; el `torch` del venv sigue siendo la verdad).
+/// Graba `extra` como el último extra registrado (tras un sync verificado o
+/// tras escribir el TOML de `config embedder`). El venv manda vía
+/// [`derived_from_venv`]; el marker es el respaldo. Best-effort: un fallo de
+/// IO no rompe la operación. Rechaza `.tepochcalli` symlink/no-dir y usa un
+/// tmp único (`create_new`) + `rename` para no seguir enlaces al escribir.
 pub fn record_sync(vault: &Path, extra: &str) {
     let Some(extra) = known(extra) else {
         return;
     };
     let path = vault.join(INSTALLED_EXTRA_PATH);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, format!("{extra}\n")).is_err() {
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let Ok(meta) = std::fs::symlink_metadata(parent) else {
+        return;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
         return;
     }
+    let tmp = parent.join(format!(".installed-extra.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+    else {
+        return;
+    };
+    if file.write_all(format!("{extra}\n").as_bytes()).is_err() {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    drop(file);
     if std::fs::rename(&tmp, &path).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -153,9 +175,15 @@ mod tests {
         dir
     }
 
+    fn empty_vault() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("vault fixture");
+        std::fs::create_dir(dir.path().join(".tepochcalli")).expect("runtime dir");
+        dir
+    }
+
     #[test]
     fn marker_roundtrip_validates_and_ignores_unknown() {
-        let dir = tempfile::tempdir().expect("vault fixture");
+        let dir = empty_vault();
         record_sync(dir.path(), "cu126");
         assert_eq!(read_marker(dir.path()), Some("cu126"));
         assert_eq!(
@@ -209,11 +237,51 @@ mod tests {
         let vault = vault_with_dist_info(&["torch-2.14.1+cu126.dist-info"]);
         record_sync(vault.path(), "cpu");
         assert_eq!(effective_extra(vault.path()), Some("cu126"));
-        let marked = tempfile::tempdir().expect("vault fixture");
+        let marked = empty_vault();
         record_sync(marked.path(), "rocm714");
         assert_eq!(effective_extra(marked.path()), Some("rocm714"));
-        let none = tempfile::tempdir().expect("vault fixture");
+        let none = empty_vault();
         assert_eq!(effective_extra(none.path()), None);
+    }
+
+    #[test]
+    fn record_sync_is_best_effort_and_rejects_bad_parents() {
+        let as_file = tempfile::tempdir().expect("vault fixture");
+        std::fs::write(as_file.path().join(".tepochcalli"), b"not a dir").expect("file parent");
+        record_sync(as_file.path(), "cpu");
+        assert_eq!(read_marker(as_file.path()), None);
+
+        let missing = tempfile::tempdir().expect("vault fixture");
+        record_sync(missing.path(), "cpu");
+        assert_eq!(
+            read_marker(missing.path()),
+            None,
+            "sin runtime no crea nada"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let dir = tempfile::tempdir().expect("vault fixture");
+            let outside = tempfile::tempdir().expect("outside fixture");
+            symlink(outside.path(), dir.path().join(".tepochcalli")).expect("symlink padre");
+            record_sync(dir.path(), "cu126");
+            assert_eq!(read_marker(dir.path()), None, "padre symlink rechazado");
+            assert!(!outside.path().join(".installed-extra").exists());
+
+            let dir = empty_vault();
+            let victim = outside.path().join("victim");
+            std::fs::write(&victim, b"intact").expect("victim fixture");
+            let tmp = dir.path().join(format!(
+                ".tepochcalli/.installed-extra.{}.tmp",
+                std::process::id()
+            ));
+            symlink(&victim, &tmp).expect("symlink tmp");
+            record_sync(dir.path(), "cu126");
+            assert_eq!(std::fs::read(&victim).expect("victim"), b"intact");
+            assert_eq!(read_marker(dir.path()), Some("cu126"));
+            assert!(!tmp.exists(), "el tmp symlink se retira sin seguirse");
+        }
     }
 
     #[test]

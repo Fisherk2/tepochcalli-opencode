@@ -1,14 +1,7 @@
 //! I4 (split de `installer.rs`, S3): bootstrap del `uv` pineado + venv + deps.
-//!
-//! El `uv` real vive en el OS state dir y el vault solo recibe un symlink en
-//! Unix (invariante de Codice, ADR-011); `models/`, `db/` y
-//! `tepochcalli.toml` nunca se tocan aquí (el deshacer total es T14).
-//! Re-exportado por `installer.rs` para conservar sus caminos públicos.
-//!
-//! shortcut: TODA falla de `std::fs` en este módulo se mapea a
-//! `WizardError::PermissionDenied` (convención T7); un `ENOSPC`/`ENOENT`
-//! llega al panel como permiso. Sube a diagnósticos por `ErrorKind` cuando
-//! T7/T15 los pida — hasta entonces la deuda está declarada aquí una vez.
+//! El `uv` real vive en el state dir y el vault solo recibe un symlink Unix
+//! (ADR-011); este módulo no toca `models/`, `db/` ni `tepochcalli.toml`.
+//! shortcut: toda falla de `std::fs` se mapea a `PermissionDenied` (T7).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -308,8 +301,9 @@ pub fn confirm_dependencies(
     view: &HomeView,
     packages: Option<&[(String, String)]>,
     extra: &str,
+    flip: Option<(&str, &str)>,
 ) -> Result<bool, WizardError> {
-    let screen = crate::adapters::ui_wizard::v19_screen(view, packages, extra);
+    let screen = crate::adapters::ui_wizard::v19_screen(view, packages, extra, flip);
     let picked = gate_select(
         ui,
         &screen.render(),
@@ -336,6 +330,7 @@ pub fn v19_gate(
     device: Option<&str>,
     vendor: Option<crate::ports::GpuVendor>,
     cc: Option<(u8, u8)>,
+    flip: Option<(&str, &str)>,
     view: &HomeView,
 ) -> Result<(), WizardError> {
     let extra = sync_extra(device, vendor, cc);
@@ -345,19 +340,25 @@ pub fn v19_gate(
             .as_ref()
             .map(|packages| format!(" ({} locked packages)", packages.len()))
             .unwrap_or_default();
+        let change = flip.map_or_else(String::new, |(from, to)| {
+            format!(
+                "; extra change `{from} → {to}`: the environment is reinstalled \
+                 (large download)"
+            )
+        });
         ui.panel(
             "Dependencies",
             &format!(
                 "warning: {command}: dependency gate (V-19) accepted implicitly \
-                 (--non-interactive){count}"
+                 (--non-interactive){count}{change}"
             ),
         );
         super::failure::log_milestone(&format!(
-            "{stage} V-19 accepted implicitly (--non-interactive)"
+            "{stage} V-19 accepted implicitly (--non-interactive){change}"
         ));
         return Ok(());
     }
-    if confirm_dependencies(ui, view, packages.as_deref(), extra)? {
+    if confirm_dependencies(ui, view, packages.as_deref(), extra, flip)? {
         super::failure::log_milestone(&format!("{stage} V-19 accepted"));
         Ok(())
     } else {
@@ -873,13 +874,12 @@ mod tests {
         assert!(sync_env().contains(&("UV_PROJECT_ENVIRONMENT", "venv")));
     }
 
-    /// V-19 (I4 = U4): un único panel y una única pregunta. El caller decide
-    /// el diagnóstico del «No», pero el texto no puede volver a divergir.
+    /// V-19 (I4 = U4): un único panel/pregunta; el texto no puede divergir.
     #[test]
     fn v19_panel_and_prompt_are_one_shared_text() {
         let accept = Capture::default();
         assert_eq!(
-            confirm_dependencies(&accept, &gate_view(), None, "cpu"),
+            confirm_dependencies(&accept, &gate_view(), None, "cpu", None),
             Ok(true)
         );
         let (title, body) = accept.panel.borrow().clone().expect("panel V-19");
@@ -905,7 +905,7 @@ mod tests {
             ..Capture::default()
         };
         assert_eq!(
-            confirm_dependencies(&reject, &gate_view(), None, "cpu"),
+            confirm_dependencies(&reject, &gate_view(), None, "cpu", None),
             Ok(false),
             "«No» = rechazo"
         );
@@ -1045,7 +1045,7 @@ mod tests {
         ];
         let accept = Capture::default();
         assert_eq!(
-            confirm_dependencies(&accept, &gate_view(), Some(&packages), "cpu"),
+            confirm_dependencies(&accept, &gate_view(), Some(&packages), "cpu", None),
             Ok(true)
         );
         let (_, body) = accept.panel.borrow().clone().expect("panel V-19");

@@ -50,6 +50,7 @@ pub(crate) fn run_i4(
         device.as_deref(),
         vendor,
         cc,
+        None,
         &view,
     ) {
         return Err(stage_failed(ui, path, Stage::I4, flags, err));
@@ -277,4 +278,220 @@ fn gate_and_verify(
     }
     mark_phase_done(path.as_path(), Stage::I5);
     Ok(picked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::path::Path;
+
+    use tepochcalli::adapters::{HeadlessUi, UreqHttpClient};
+    use tepochcalli::application::installed_extra::{read_marker, record_sync};
+    use tepochcalli::ports::{CommandOutput, CommandRunner, GpuVendor};
+
+    struct FakeRunner {
+        script: RefCell<VecDeque<Result<CommandOutput, WizardError>>>,
+        calls: RefCell<Vec<Vec<String>>>,
+    }
+
+    impl FakeRunner {
+        fn ok() -> Self {
+            let ok = |()| {
+                Ok(CommandOutput {
+                    status: 0,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                })
+            };
+            Self {
+                script: RefCell::new(VecDeque::from([ok(()), ok(())])),
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn failing() -> Self {
+            Self {
+                script: RefCell::new(VecDeque::from([Ok(CommandOutput {
+                    status: 1,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                })])),
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl CommandRunner for FakeRunner {
+        fn run(
+            &self,
+            _program: &str,
+            args: &[&str],
+            _cwd: &Path,
+            _env: &[(&str, &str)],
+        ) -> Result<CommandOutput, WizardError> {
+            self.calls
+                .borrow_mut()
+                .push(args.iter().map(|arg| (*arg).to_string()).collect());
+            self.script
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or(Err(WizardError::Internal))
+        }
+    }
+
+    fn vault_with_i5_artifacts() -> (tempfile::TempDir, VaultPath) {
+        let dir = tempfile::tempdir().expect("vault fixture");
+        let root = dir.path();
+        let runtime = root.join(".tepochcalli");
+        std::fs::create_dir_all(runtime.join("bin")).expect("bin");
+        std::fs::write(runtime.join("bin/uv"), b"uv").expect("uv fixture");
+        let python = runtime.join("venv/bin/python");
+        std::fs::create_dir_all(python.parent().expect("venv bin")).expect("venv bin");
+        std::fs::write(&python, b"python").expect("python fixture");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod python");
+        }
+        std::fs::create_dir_all(runtime.join("venv/lib/python3.12/site-packages/tepochcalli_mcp"))
+            .expect("mcp pkg");
+        std::fs::write(
+            runtime.join("tepochcalli.toml"),
+            "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\n",
+        )
+        .expect("toml");
+        tepochcalli::application::merge_mcp_config(root, None).expect("opencode merge");
+        let raw = root.to_str().expect("utf8").to_string();
+        (dir, VaultPath::new(&raw).expect("vault path"))
+    }
+
+    fn local_report() -> Phase6Report {
+        Phase6Report {
+            provider: "local".to_string(),
+            model: Some("BAAI/bge-m3".to_string()),
+            revision: Some("a".repeat(40)),
+            device: Some("cuda".to_string()),
+            vendor: Some(GpuVendor::Amd),
+            dims: None,
+            rss_peak_bytes: None,
+            api_base: None,
+            last_probe: None,
+        }
+    }
+
+    fn run_i5_fixture(
+        runner: &FakeRunner,
+    ) -> (
+        tempfile::TempDir,
+        VaultPath,
+        Result<Option<Phase6Report>, u8>,
+    ) {
+        let (dir, vault) = vault_with_i5_artifacts();
+        let ui = HeadlessUi::new(VecDeque::new(), VecDeque::new());
+        let cancel = CancelToken::default();
+        let aware = CancelAwareProc {
+            inner: runner,
+            cancel: &cancel,
+            vault: vault.as_path(),
+        };
+        let flags = RunFlags {
+            resume: false,
+            offline: false,
+            non_interactive: true,
+            skip_model: false,
+            model: None,
+            revision: None,
+            device: None,
+        };
+        let ctx = StageCtx {
+            path: &vault,
+            flags: &flags,
+            ui: &ui,
+        };
+        let http = UreqHttpClient::new();
+        let out = run_i5(
+            &ctx,
+            &mut Vec::new(),
+            &cancel,
+            &aware,
+            &http,
+            Some(local_report()),
+        );
+        (dir, vault, out)
+    }
+
+    /// G9: I5 exitoso graba el marker del extra instalado (`rocm714` por
+    /// vendor AMD en memoria) tras el sync.
+    #[test]
+    fn i5_success_records_the_installed_extra_marker() {
+        let runner = FakeRunner::ok();
+        let (dir, vault, out) = run_i5_fixture(&runner);
+        assert!(out.is_ok(), "I5 debe terminar: {out:?}");
+        assert_eq!(read_marker(vault.as_path()), Some("rocm714"));
+        let calls = runner.calls.borrow();
+        assert!(
+            calls[0]
+                .windows(2)
+                .any(|pair| pair == ["--extra", "rocm714"]),
+            "el sync usa el extra del reporte: {calls:?}"
+        );
+        drop(dir);
+    }
+
+    /// G9: un sync fallido no escribe marker nuevo ni pisa el previo.
+    #[test]
+    fn i5_sync_failure_leaves_the_marker_untouched() {
+        let runner = FakeRunner::failing();
+        let (dir, vault, out) = run_i5_fixture(&runner);
+        assert_eq!(
+            out.expect_err("sync status 1 debe fallar"),
+            WizardError::PhaseFailed.exit_code()
+        );
+        assert_eq!(read_marker(vault.as_path()), None, "sin marker nuevo");
+        drop(dir);
+
+        let runner = FakeRunner::failing();
+        let (dir, vault) = vault_with_i5_artifacts();
+        record_sync(vault.as_path(), "cpu");
+        let ui = HeadlessUi::new(VecDeque::new(), VecDeque::new());
+        let cancel = CancelToken::default();
+        let aware = CancelAwareProc {
+            inner: &runner,
+            cancel: &cancel,
+            vault: vault.as_path(),
+        };
+        let flags = RunFlags {
+            resume: false,
+            offline: false,
+            non_interactive: true,
+            skip_model: false,
+            model: None,
+            revision: None,
+            device: None,
+        };
+        let ctx = StageCtx {
+            path: &vault,
+            flags: &flags,
+            ui: &ui,
+        };
+        let http = UreqHttpClient::new();
+        let out = run_i5(
+            &ctx,
+            &mut Vec::new(),
+            &cancel,
+            &aware,
+            &http,
+            Some(local_report()),
+        );
+        assert!(out.is_err());
+        assert_eq!(
+            read_marker(vault.as_path()),
+            Some("cpu"),
+            "el marker previo sobrevive al fallo"
+        );
+        drop(dir);
+    }
 }

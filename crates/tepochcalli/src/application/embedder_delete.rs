@@ -84,6 +84,8 @@ fn delete_stages(
     // cuerpo `none` no trae ninguna de las tres).
     progress.set_stage(Some(&format!("D3 {}", Stage::D3.ui_label())));
     // D3 vacía `[embedding]` pero conserva el `[chunking]` a mano si lo hay.
+    // Preserva marker y venv: con `none` el siguiente Update conserva el
+    // extra efectivo vía derive/marker (sin sync ni flip).
     let out = preserve_chunking_section(
         &none_config(DELETE_NONE_HEADER),
         &config_text(vault).unwrap_or_default(),

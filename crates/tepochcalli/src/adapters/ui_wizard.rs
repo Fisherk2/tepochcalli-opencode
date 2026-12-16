@@ -385,8 +385,20 @@ pub fn rollback_screen(view: &HomeView, restored: &[String]) -> Screen {
 /// texto histórico de la puerta (`confirm_dependencies`): lista completa del
 /// lock si la hay, el comando de sync exacto y el aviso de venv local.
 #[must_use]
-pub fn v19_screen(view: &HomeView, packages: Option<&[(String, String)]>, extra: &str) -> Screen {
+pub fn v19_screen(
+    view: &HomeView,
+    packages: Option<&[(String, String)]>,
+    extra: &str,
+    flip: Option<(&str, &str)>,
+) -> Screen {
     let sync = format!("`uv sync --frozen --no-dev --extra {extra}`");
+    let change = flip.map_or_else(String::new, |(from, to)| {
+        format!(
+            "Dependency extra change: `{from} → {to}`: the virtual environment \
+             will be reinstalled (large download and a full `uv sync` into \
+             `.tepochcalli/venv/`).\n\n"
+        )
+    });
     let body = match packages {
         Some(packages) => {
             let mut body = format!(
@@ -409,6 +421,7 @@ pub fn v19_screen(view: &HomeView, packages: Option<&[(String, String)]>, extra:
              Nothing is installed on your host."
         ),
     };
+    let body = format!("{change}{body}");
     base(
         view,
         "📦 Dependencies 📦",

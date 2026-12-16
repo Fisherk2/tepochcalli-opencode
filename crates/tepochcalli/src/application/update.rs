@@ -206,8 +206,8 @@ fn update_guarded(
         refresh_managed_config(ui, vault)
     })?;
     let (written, lock_changed) = run_u3(payload, vault, cancel, progress)?;
-    let target = run_u4(ui, vault, deps, progress)?;
-    run_u5(vault, deps, lock_changed, progress, target)?;
+    let (target, force_sync) = run_u4(ui, vault, deps, progress)?;
+    run_u5(vault, deps, lock_changed, progress, target, force_sync)?;
     run_stage(progress, "Done", || Ok(()))?;
     Ok(written)
 }
@@ -380,21 +380,12 @@ fn run_u4(
     vault: &Path,
     deps: &UpdateDeps,
     progress: &Progress,
-) -> Result<&'static str, WizardError> {
+) -> Result<(&'static str, bool), WizardError> {
     timed_stage(progress, "U4", Stage::U4.ui_label(), || {
         // La lista de V‑19 sale del `uv.lock` ya publicado por U3, filtrada
         // por el mismo extra que usará el sync de U5 (triple sintético).
         let (target, flip) = resolve_extra(vault, deps);
         if let Some((effective, desired)) = flip {
-            // El flip se anuncia ANTES de cobrarlo (antes de la pregunta V-19).
-            ui.panel(
-                "Dependencies",
-                &format!(
-                    "Dependency extra change: {effective} → {desired}: the virtual \
-                     environment will be reinstalled (large download and a full \
-                     `uv sync` into `.tepochcalli/venv/`)."
-                ),
-            );
             emit_log(&format!(
                 "U4 dependency extra change: {effective} -> {desired}: venv reinstalled"
             ));
@@ -410,18 +401,20 @@ fn run_u4(
             params.0,
             params.1,
             params.2,
+            flip,
             &view,
         )?;
+        let force_sync = flip.is_some();
         if super::is_phase_done(vault, Stage::I4) {
             // F7: aviso informativo como línea de log, sin pantalla titulada.
-            crate::ports::emit_log("The venv is already present (U4): nothing to repair.");
-            return Ok(target);
+            emit_log("The venv is already present (U4): nothing to repair.");
+            return Ok((target, force_sync));
         }
         if !super::installer_venv::uv_binary_path(vault).is_file() {
             super::installer_venv::run_phase4(deps.http, deps.proc, vault)?;
         }
         super::installer_venv::run_venv_setup(deps.proc, vault)?;
-        Ok(target)
+        Ok((target, force_sync))
     })
 }
 
@@ -434,16 +427,18 @@ fn run_u5(
     lock_changed: bool,
     progress: &Progress,
     target: &'static str,
+    force_sync: bool,
 ) -> Result<(), WizardError> {
     timed_stage(progress, "U5", Stage::U5.ui_label(), || {
-        if !lock_changed && super::is_phase_done(vault, Stage::I5) {
+        if !lock_changed && !force_sync && super::is_phase_done(vault, Stage::I5) {
             return Ok(());
         }
         // ADR-026/027/028: U5 reutiliza el extra ya resuelto en U4 en vez de
         // re-derivarlo del TOML/sonda (misma variante que anunció V-19).
         let (device, vendor, cc) = params_for_extra(target).ok_or(WizardError::Internal)?;
         super::installer_venv::run_deps_sync(deps.proc, vault, device, vendor, cc)?;
+        verify_installation(vault)?;
         record_sync(vault, target);
-        verify_installation(vault)
+        Ok(())
     })
 }

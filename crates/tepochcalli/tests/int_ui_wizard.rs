@@ -311,7 +311,7 @@ fn v18_named_restored_files_and_keeps_the_common_block() {
 fn v19_y_v20_llevan_el_bloque_comun_completo() {
     let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
     let packages = vec![("torch".to_string(), "2.14.1+cpu".to_string())];
-    let v19 = v19_screen(&v, Some(&packages), "cpu").render();
+    let v19 = v19_screen(&v, Some(&packages), "cpu", None).render();
     for expected in [
         "Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6",
         KEYS_MENU,
