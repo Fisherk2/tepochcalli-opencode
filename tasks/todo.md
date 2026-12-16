@@ -26,19 +26,19 @@ PyPI, sin `push`.
 **CP-B20-2 ⛔** · [x] `just md-lint` verde · [x] `wc -l` <500 ×4 specs · [x] preguntar al dueño:
 ¿acepta ADR-029 (FTR→Accepted)? sin aceptación no T11 · [x] commit tanda documental
 
-* [ ] T11 maturin 1.16 ×3 + shortcut `Justfile:458-462`
-* [ ] T12 hub 2.7.0 venv+`HF_PIN`
-* [ ] T13 ruff 0.17.7 doble pin
-* [ ] T14 torch divergente + rocm 7.14.1, diff `uv.lock` inspeccionado
-* [ ] T15 litellm 1.113.5 + suelos
-* [ ] T16 mypy 2.4.1 strict verde o revert documentado + dev últimas
-* [ ] T17 cocoindex 1.4.0 + markitdown 0.1.10, SP2 re-medido
-* [ ] T18 Rust crate a crate `rust-update`
-* [ ] T19 uv 0.13.16 commit separado, quirk re-verificado
+* [x] T11 maturin 1.16 ×3 + shortcut `Justfile:458-462`
+* [x] T12 hub 2.7.0 venv+`HF_PIN`
+* [x] T13 ruff 0.17.7 doble pin
+* [x] T14 torch divergente + rocm 7.14.1, diff `uv.lock` inspeccionado
+* [x] T15 litellm 1.113.5 + suelos
+* [x] T16 mypy 2.4.1 strict verde o revert documentado + dev últimas
+* [x] T17 cocoindex 1.4.0 + markitdown 0.1.10, SP2 re-medido
+* [x] T18 Rust crate a crate `rust-update`
+* [x] T19 uv 0.13.16 commit separado, quirk re-verificado
 
-**CP-B20-3** · [ ] `just quality` · [ ] `just test-converter` · [ ] `just test-engine` ·
-[ ] `just rust-ci` · [ ] `just rust-wheel-verify` · [ ] `just payload-lock-check` ·
-[ ] `just bench-smoke` · [ ] `just third-party` sin diff
+**CP-B20-3** · [x] `just quality` · [x] `just test-converter` · [x] `just test-engine` ·
+[x] `just rust-ci` · [x] `just rust-wheel-verify` · [x] `just payload-lock-check` ·
+[x] `just bench-smoke` · [x] `just third-party` sin diff
 
 * [ ] T20 S-batch gather ordenado batch32, golden verde, `app_chunks` ≤500
 * [ ] T21 gate single-shot 429⇒`rate_limited` 1 intento + bound SP2, fakes 18276/429
