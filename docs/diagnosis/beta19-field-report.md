@@ -488,6 +488,49 @@ que lo cita hasta cerrarse con evidencia (probe, test dirigido o API del pin):
   tok/request, 8192 tok/input) · deadline cooperativo de `cocoindex` vía
   Context7
 
+## 9. Cierre beta.20 — resultado y verificación
+
+Causa raíz original: sobre pins envejecidos, Update sincronizaba el venv aunque el embedder
+no cambiara (flip de `extra` no anunciado), el indexado API emitía un request por chunk y el
+gate/`search` no trataban con honestidad un 429 (intentos ≥30 s y `cause=timeout`).
+
+- **Solución por frente:** Update conserva el `extra` efectivo (marker `.installed-extra` o
+  derivado del `torch-*.dist-info`), U5 lo reutiliza sin sonda y el flip se anuncia dentro de
+  V-19; `config embedder` solo toca TOML+marker. Batch de embeddings en ventanas de 64 sobre
+  el batcher de la op (transporte `[1,63]`×ventana, 150 chunks ⇒ 6 requests; tokens/coste
+  invariantes). Gate single-shot con bound duro: 429 al primer intento ⇒ `rate_limited` en 1
+  intento; solo la lentitud consume 3 intentos (suma ≤30 s + overhead). `search` en forma 3b
+  directa (`_DirectLiteLLMOp`) emite el 429 en segundos. Pins refrescados (ADR-029 *Accepted*,
+  FTR 2026-12-16: cocoindex 1.4.0, markitdown 0.1.10, litellm 1.113.5, torch divergente
+  `cpu`/`rocm714` 2.15.0 vs `cu126`/`cu130` 2.14.1, hub 2.7.0, mypy 2.4.1, ruff 0.17.7,
+  maturin 1.16.0, uv 0.13.16) y chunking 1.4.0 con `heading_for_chunk` (reindex requerido).
+- **Serie de cierre:** `4bb5aee` bump, `1ee8113` docs T26, `1d9b769` Rust corrector (F-1
+  flip→U5, a11y V-19, symlink, marker, tests), `4db3332` Python corrector (gate headroom,
+  pre-import, tests G1/G2/G5/G6/G14/G16/G12, spec local; G15 es Rust), `5e10eff` docs
+  corrector, `ae85c0f` T27 parcial. HEAD `ae85c0f`.
+- **Reviews 2.ª pasada:** code-reviewer GO (0 Critical/0 Important), security-auditor GO
+  (0 Critical/High/Medium; 1 Low preexistente), test-engineer GO (gaps cubiertos),
+  dependency-manager GO (OSV 0/213 Python + 0/180 Rust), a11y GO consola.
+- **Gates:** `just quality` 957 passed (ruff/fmt/mypy 46/clippy), `rust-ci` EXIT 0,
+  `rust-smoke` EXIT 0, `test-engine` 85, `test-converter` 12, `test-mcp-tools` 82,
+  `test-mcp-wire` 33 (composición desde CP-B20-4), `test-acceptance` 10, `bench-smoke` PASS
+  Δ2591 ms (índice frío 167 426 ms, scanned=50 indexed=50), `md-lint` 0/92, `mermaid-check`
+  OK, `rust-wheel-verify` OK (rueda local 14.924.359 B, payload 956 = `git ls-files`, uvx OK).
+- **Publicación:** `0.1.0-beta.20` solo en PyPI (`just pypi-publish-beta`, confirmación
+  stdin) — `tepochcalli-0.1.0b20-py3-none-manylinux_2_39_x86_64.whl`, 14 924 359 B,
+  `upload_time` 2026-12-16T22:38:31Z, sha256
+  `7037f830dd673a99876ec922750906e57007d0d4cbd9a4fb8f6451f55fb45e05`; probe
+  `uvx --refresh --from tepochcalli==0.1.0b20 tepochcalli --version` → `tepochcalli
+  0.1.0-beta.20` (1.ª falló por propagación, 2.ª OK tras 20 s). Cero tag, cero GitHub
+  Release, cero push.
+- **Residuales honestos:** `just ci` completo y `just coverage` **no ejecutados** (decisión
+  expresa del dueño al autorizar publicación PyPI-only; suites de módulo verdes por
+  composición a lo largo del hotfix); Low preexistente (traceback local MCP en excepción no
+  clasificada); `search` 3b pierde resiliencia ante 429 transitorio; marker no gitignored en
+  vaults viejos; TOCTOU teórico del marker; `verify_installation` fallido post-sync sin test;
+  `installer_venv.rs` 1226 líneas (deuda); artefactos posteriores al FTR fuera de alcance
+  (torch 2.16.0+cpu, mypy 2.5.0, litellm 1.114.0).
+
 ---
 
-_Diagnosis created by `/diagnosis` (Phase 1). Update this file if the fix reveals additional insights._
+*Diagnosis created by `/diagnosis` (Phase 1). Update this file if the fix reveals additional insights.*

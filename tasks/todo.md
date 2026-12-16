@@ -56,9 +56,7 @@ torch
 
 * [x] T25 bump espejo 16 ficheros — 4bb5aee
 * [x] T26 CHANGELOG §beta.20; README solo con OK CP-B20-6 — 1ee8113
-* [ ] T27 revisión · `just ci` completo · `just coverage` · `just md-lint` · `just mermaid-check`
-  * T27 parcial: md-lint 0/92, mermaid-check OK, test-acceptance 10, bench-smoke Δ2591 ms, rust-wheel-verify OK (rueda 0.1.0b20, payload 956); pendiente decisión dueño just ci/coverage
+* [x] T27 (alcance aprobado por el dueño: revisión final GO + md-lint 0/92 + mermaid-check OK + test-acceptance 10 + bench-smoke Δ2591 ms PASS + rust-wheel-verify OK rueda 0.1.0b20 14924359 B/payload 956; just ci completo y coverage omitidos por decisión expresa del dueño al publicar solo PyPI)
 
-**CP-B20-6 ⛔** · [ ] ci/coverage verdes local · [ ] ¿autoriza README? · [ ] ¿OK publicación (tag o
-solo PyPI) o sin publicar? sin OK: ni tag ni Release ni PyPI ni `push`
-· evidencia correctores: `1d9b769` (Rust F-1/a11y/tests); `4db3332` (Python: gate headroom/pre-import, tests G1/G2/G5/G6/G14/G16/G12, spec local)
+**CP-B20-6 ⛔** · [x] revisión GO 2.ª pasada (code/security/test/deps/a11y) · [x] README autorizado · [x] publicación solo PyPI `0.1.0b20` (14.924.359 B, 2026-12-16T22:38:31Z, probe uvx OK) sin tag/Release/push · [x] decisión dueño: publicar sin just ci/coverage (omitidos declarados)
+· evidencia: `4bb5aee` bump, `1ee8113` docs T26, `1d9b769` Rust (F-1 flip→U5/a11y V-19/symlink/marker/tests), `4db3332` Python (gate headroom/pre-import, tests G1/G2/G5/G6/G14/G16/G12, spec local), `5e10eff` docs corrector, `ae85c0f` T27 parcial; `test-mcp-wire` 33 por composición desde CP-B20-4
