@@ -40,7 +40,7 @@ PyPI, sin `push`.
 [x] `just rust-ci` · [x] `just rust-wheel-verify` · [x] `just payload-lock-check` ·
 [x] `just bench-smoke` · [x] `just third-party` sin diff
 
-* [ ] T20 S-batch gather ordenado batch32, golden verde, `app_chunks` ≤500
+* [x] T20 S-batch gather ordenado batch32, golden verde, `app_chunks` ≤500 — 920a410; 150 chunks golden ⇒ 6 requests [1,63]×2+[1,21], concurrencia 1; quality 920, engine 85, bench Δ1705 ms
 * [ ] T21 gate single-shot 429⇒`rate_limited` 1 intento + bound SP2, fakes 18276/429
 * [ ] T22 `search` 3a/3b ⇒ `rate_limited` sin 120 s
 
