@@ -131,7 +131,10 @@ impl HttpClient for FakeHttp {
 
     fn download(&self, url: &str, dest: &Path, expected_sha256: &str) -> Result<(), WizardError> {
         let bytes = self.get(url)?;
-        let actual = format!("{:x}", Sha256::digest(&bytes));
+        let actual: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         if actual != expected_sha256 {
             return Err(WizardError::PayloadCorrupt);
         }

@@ -19,7 +19,10 @@ pub fn running_as_root() -> bool {
 
 /// Hash hex SHA-256 de `bytes` (fixtures de payload/checksum).
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", sha2::Sha256::digest(bytes))
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Binario real del wizard para los e2e.

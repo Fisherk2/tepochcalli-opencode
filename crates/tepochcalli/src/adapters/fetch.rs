@@ -187,7 +187,7 @@ pub fn fetch_verified(
         return Err(FetchError::ChecksumMismatch {
             url: url.to_string(),
             expected: expected_sha256_hex.to_string(),
-            actual: format!("{digest:x}"),
+            actual: digest.iter().map(|b| format!("{b:02x}")).collect(),
         });
     }
     if let Some(parent) = dest.parent() {
