@@ -465,9 +465,13 @@ def test_apply_model_cache_env_runs_before_the_embedder_is_constructed() -> None
     `SentenceTransformerEmbedder` a la LLAMADA `_build_embedder(config)` —
     que sigue DESPUÉS de `apply_model_cache_env` en el cuerpo del lifespan,
     y la fábrica internamente no construye nada antes de su propia entrada.
+    **D-ATTEMPTS:** la llamada suma `timeout_seconds=flow_config.EMBED_TIMEOUT_SECONDS`;
+    el ancla es el call completo.
     """
     source = _lifespan_source()
-    assert source.index("apply_model_cache_env") < source.index("_build_embedder(config)")
+    assert source.index("apply_model_cache_env") < source.index(
+        "_build_embedder(config, timeout_seconds=flow_config.EMBED_TIMEOUT_SECONDS)"
+    )
 
 
 def test_model_cache_lands_outside_the_repo_never_in_the_payload(

@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Final
 
 import cocoindex as coco
 import numpy as np
@@ -150,7 +151,84 @@ class _EmbedPhaseError(RuntimeError):
     `_extract_and_embed`, preservando la causa en `__cause__`: un rate-limit
     del proveedor jamás se disfraza de error de extracción. Interno: jamás
     cruza al wire (su clasificación sale como `embed_failed` + token cerrado).
+
+    `cause_token` (adenda D-ATTEMPTS): token cerrado ya resuelto —lo fija el
+    breaker al cortar sin llamar al proveedor—; `_load_core` lo prefiere
+    sobre `provider_cause_token(causa)` cuando existe.
     """
+
+    def __init__(self, message: str, *, cause_token: str | None = None) -> None:
+        """`cause_token` solo si la causa ya viene clasificada (breaker)."""
+        super().__init__(message)
+        self.cause_token = cause_token
+
+
+_BREAKER_MAX_CONSECUTIVE_FAILURES: Final = 3
+"""Fallos embed consecutivos que disparan el breaker de la pasada (D-ATTEMPTS N3)."""
+
+
+class _EmbedBreaker:
+    """Breaker W=3 por pasada (adenda D-ATTEMPTS): corta pendientes, no en vuelo.
+
+    Estado en memoria, creado por `refresh_blocking` en cada pasada: contador
+    de fallos embed consecutivos, latcheo `tripped` y última cause observada.
+    `observe_success` resetea los consecutivos pero NUNCA deslatchea: un
+    núcleo en vuelo que acierta tras el disparo queda indexado sin rearmar.
+    Sin lock propio: el conteo ocurre en `_load_core` y el chequeo en el
+    cuerpo del núcleo, ambos sobre el loop del environment (un solo hilo).
+    """
+
+    def __init__(self) -> None:
+        self._consecutive_failures = 0
+        self.tripped = False
+        self._last_cause: str | None = None
+
+    def observe_failure(self, cause: str | None) -> None:
+        """Registra un `embed_failed`: incrementa, guarda la cause y dispara a los 3."""
+        self._consecutive_failures += 1
+        self._last_cause = cause
+        if self._consecutive_failures >= _BREAKER_MAX_CONSECUTIVE_FAILURES:
+            self.tripped = True
+
+    def observe_success(self) -> None:
+        """Registra un núcleo con éxito (incluido un hit de memo): resetea consecutivos."""
+        self._consecutive_failures = 0
+
+    def check(self) -> None:
+        """Si está disparado, aborta el núcleo con la última cause como token prefijado."""
+        if self.tripped:
+            raise _EmbedPhaseError("embed breaker tripped", cause_token=self._last_cause)
+
+
+_active_breaker: _EmbedBreaker | None = None
+"""Breaker de la pasada en curso (holder de módulo, como `_pass_outcomes`).
+
+Transporte por módulo y no por `ContextVar`: verificado por test de engine
+en la adenda D-ATTEMPTS —las tareas de componente del core Rust no heredan
+el contexto del hilo que llama a `refresh_blocking` (corrían con `None` y
+los 8 documentos llegaron al embedder)—. El lock de refresh serializa las
+pasadas, así que un solo holder activo es seguro; `refresh_blocking` lo fija
+tras el gate y lo restaura en `finally`, pase lo que pase.
+"""
+
+
+def _pass_breaker() -> _EmbedBreaker | None:
+    """Breaker de la pasada en curso; `None` fuera de un refresh (chequeo no-op)."""
+    return _active_breaker
+
+
+def _set_pass_breaker(breaker: _EmbedBreaker) -> _EmbedBreaker | None:
+    """Fija el breaker de la pasada y devuelve el anterior (para restaurarlo)."""
+    global _active_breaker
+    previous = _active_breaker
+    _active_breaker = breaker
+    return previous
+
+
+def _reset_pass_breaker(previous: _EmbedBreaker | None) -> None:
+    """Restaura el breaker anterior (lo llama `refresh_blocking` en `finally`)."""
+    global _active_breaker
+    _active_breaker = previous
 
 
 @coco.fn(memo=True, memo_key={"file_path": None})
@@ -165,7 +243,15 @@ async def _extract_and_embed(
     payload SIN ruta; el sellado con la ruta vigente es de `_seal_chunk`.
     Los embeddings de un documento van secuenciales en el miss (el paralelismo
     entre ficheros lo sigue dando el `mount_each` de componentes).
+
+    Adenda D-ATTEMPTS (N3): primera sentencia útil = chequeo del breaker de
+    la pasada ANTES de extraer —un núcleo pendiente disparado aborta sin
+    extracción con la última cause—. Los hits de memo no ejecutan este cuerpo
+    ⇒ inmunes por construcción (resellan igual, sin chequeo).
     """
+    breaker = _pass_breaker()
+    if breaker is not None:
+        breaker.check()
     try:
         display = file_path.relative_to(coco.use_context(ROOT_KEY)).as_posix()
     except ValueError:

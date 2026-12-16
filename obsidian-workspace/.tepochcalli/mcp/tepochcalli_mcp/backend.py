@@ -247,12 +247,17 @@ def _api_op(model: str, api_key: str, kwargs: dict[str, str]) -> embedder.AsyncE
     """Op de API de cocoindex (import perezoso: `litellm` no entra sin usarse).
 
     Rasgos de la op que el producto hereda (verificados en `ops/litellm.py`):
-    reintentos con backoff exponencial (1 s ×2, tope 30 s) dentro de un
-    `timeout` de 10 min — cierra TD-16; batching de 64
+    reintentos con backoff exponencial (1 s ×2, tope 30 s) dentro del deadline
+    `timeout` — cierra TD-16; batching de 64
     (`@coco.fn.as_async(batching=True, max_batch_size=64)`); y un texto que
     empieza por `data:…;base64,`, `gs://` o `files/` se incrusta con un espacio
     delante — igual en write y read porque AMBOS usan esta op, así que la
     búsqueda sigue siendo consistente.
+
+    Adenda D-ATTEMPTS (N1b): la op de lectura nace con `timeout=120`
+    (`embedder.EMBED_TIMEOUT`, misma constante `EMBED_TIMEOUT_SECONDS` del
+    flow): el bound del caller ya era 120 s; sin esto la corrutina seguía
+    reteniendo el lock serializado hasta 600 s tras el timeout del caller.
     """
     from cocoindex.ops.litellm import LiteLLMEmbedder
 
@@ -260,7 +265,12 @@ def _api_op(model: str, api_key: str, kwargs: dict[str, str]) -> embedder.AsyncE
     # flow, vía `embedder.build_read_cut`): `api_base`/`api_version` si aplica.
     # Misma firma instalada que en el write path: `**kwargs` es passthrough a
     # `litellm.aembedding` sin tipar — borde acotado con ignore puntual.
-    return LiteLLMEmbedder(model, api_key=api_key, **kwargs)  # type: ignore[arg-type]
+    return LiteLLMEmbedder(
+        model,
+        api_key=api_key,
+        timeout=embedder.EMBED_TIMEOUT,
+        **kwargs,  # type: ignore[arg-type]
+    )
 
 
 def _read_embedder(config: Config) -> Callable[[str], list[float]]:

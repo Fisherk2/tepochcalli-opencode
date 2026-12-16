@@ -53,6 +53,35 @@ report = flow_app.refresh_blocking(latency_gate=False)
 print(json.dumps(dataclasses.asdict(report)), flush=True)
 """
 
+_BREAKER_SCRIPT = """
+import asyncio, dataclasses, json, os
+import numpy as np
+from cocoindex.resources.schema import VectorSchema
+from tepochcalli_flow import app as flow_app
+
+SIDECAR = os.environ["BETA19_SIDECAR"]
+
+class RateLimitError(Exception):
+    status_code = 429
+
+class FakeEmbedder:
+    async def embed(self, text):
+        with open(SIDECAR, "a", encoding="utf-8") as fh:
+            fh.write(text + "\\n")
+        await asyncio.sleep(0.05)
+        raise RateLimitError("429 PROVIDER-BODY-MARKER")
+
+    async def __coco_vector_schema__(self):
+        return VectorSchema(dtype=np.dtype("float32"), size=8)
+
+    def __coco_memo_key__(self):
+        return ("fake-breaker", 8)
+
+flow_app._build_embedder = lambda config, **kwargs: FakeEmbedder()
+report = flow_app.refresh_blocking(latency_gate=False)
+print(json.dumps(dataclasses.asdict(report)), flush=True)
+"""
+
 
 def _write_docx(path: Path, text: str) -> None:
     """Un `.docx` mínimo legible por markitdown (patrón de test_documents)."""
@@ -83,15 +112,20 @@ def _write_docx(path: Path, text: str) -> None:
         archive.writestr("word/document.xml", document)
 
 
-def _refresh_in_subprocess(vault: Path) -> dict[str, object]:
+def _refresh_in_subprocess(
+    vault: Path,
+    script: str = _REFRESH_SCRIPT,
+    extra_env: dict[str, str] | None = None,
+) -> dict[str, object]:
     env = {
         **os.environ,
         "TEPOCHCALLI_VAULT_ROOT": str(vault),
         "FAKE_KEY_ENV": "sk-fake",
+        **(extra_env or {}),
     }
     env.pop("COCOINDEX_DB", None)
     proc = subprocess.run(
-        [sys.executable, "-c", _REFRESH_SCRIPT],
+        [sys.executable, "-c", script],
         env=env,
         capture_output=True,
         text=True,
@@ -195,3 +229,57 @@ def test_files_serialization_cause_only_in_error_entries(
     }
     assert entries["00-resources/corrupto.pdf"]["cause"] is None
     assert "cause" in entries["00-resources/corrupto.pdf"]
+
+
+def test_breaker_trips_after_three_embed_failures_and_spares_pending_calls(
+    tmp_path: Path,
+) -> None:
+    """D-ATTEMPTS (engine): embedder que siempre falla ⇒ el breaker corta los pendientes.
+
+    Cotas (concurrencia ≤4 en vuelo, sin orden exacto): llegan al embedder
+    entre 3 (para disparar) y 6 documentos (4 en vuelo + 1 tras el 1.º y 1
+    tras el 2.º fallo, antes del 3.º que dispara); el resto nunca toca el
+    embedder (fichero lateral), sale `embed_failed` con la misma cause y
+    `ms` sin el sleep del fake (pendiente ≈ solo sellado < trabajo real).
+    """
+    vault = tmp_path / "vault"
+    resources = vault / "00-resources"
+    resources.mkdir(parents=True)
+    (vault / ".tepochcalli").mkdir(exist_ok=True)
+    (vault / ".tepochcalli" / "tepochcalli.toml").write_text(
+        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\napi_key_env = "FAKE_KEY_ENV"\n',
+        encoding="utf-8",
+    )
+    total = 8
+    for i in range(total):
+        (resources / f"doc{i}.md").write_text(
+            f"# Doc {i}\n\nBREAKERDoc{i} cuerpo unico del documento {i}.\n",
+            encoding="utf-8",
+        )
+    sidecar = tmp_path / "embedder_calls.txt"
+
+    report = _refresh_in_subprocess(
+        vault,
+        script=_BREAKER_SCRIPT,
+        extra_env={"BETA19_SIDECAR": str(sidecar)},
+    )
+
+    assert (report["scanned"], report["indexed"], report["skipped"]) == (total, 0, total)
+    by_path = {entry["path"]: entry for entry in report["files"]}  # type: ignore[union-attr]
+    for i in range(total):
+        entry = by_path[f"00-resources/doc{i}.md"]
+        assert entry["status"] == "error"
+        assert entry["reason"] == "embed_failed"
+        assert entry["cause"] == "rate_limited"
+
+    called_text = sidecar.read_text(encoding="utf-8") if sidecar.exists() else ""
+    called = {i for i in range(total) if f"BREAKERDoc{i}" in called_text}
+    pending = set(range(total)) - called
+    assert 3 <= len(called) <= 6, "entre disparar (3) y la cota de en-vuelo (4+2)"
+    assert len(pending) >= 2, "los pendientes no llegaron al embedder tras el disparo"
+
+    ms_of = {i: int(by_path[f"00-resources/doc{i}.md"]["ms"]) for i in range(total)}
+    assert max(ms_of[i] for i in pending) < min(ms_of[i] for i in called), (
+        "pendiente ≈ core 0 + sellado, sin el sleep de 50 ms del embedder falso"
+    )
+    assert "PROVIDER-BODY-MARKER" not in json.dumps(report)

@@ -71,15 +71,19 @@ from .app_chunks import (
     _clear_pass_outcomes,
     _CoreFailure,
     _CoreResult,
+    _EmbedBreaker,
     _EmbedPhaseError,
     _extract_and_embed,
     _FileWork,
+    _pass_breaker,
     _pass_lock,
     _pass_outcomes,
     _pass_outcomes_snapshot,
     _pass_starts,
+    _reset_pass_breaker,
     _seal_consuming_cores,
     _SealWork,
+    _set_pass_breaker,
     _sha256_file_or_empty,
     index_file,
 )
@@ -212,9 +216,9 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
         )
         # La firma instalada tipa `**kwargs` como passthrough sin anotar a
         # `litellm.aembedding` (api_base/api_version): borde acotado, no global.
-        # `timeout_seconds` (solo el gate beta.19) acota los reintentos
-        # internos de la op al umbral: parámetro `timeout` real del pin
-        # (`timedelta | float | None`, default 10 min); sin él, intacto.
+        # `timeout_seconds` acota los reintentos internos de la op: el gate
+        # beta.19 le pasa el umbral y la escritura la adenda D-ATTEMPTS (120 s).
+        # Parámetro `timeout` real del pin (`timedelta | float | None`).
         call_kwargs: dict[str, object] = {**op_kwargs, "api_key": api_key}
         if timeout_seconds is not None:
             call_kwargs["timeout"] = timeout_seconds
@@ -407,7 +411,11 @@ async def provide_resources(builder: coco.EnvironmentBuilder) -> AsyncIterator[N
         builder.settings.db_path = vault_root / ENGINE_STATE_RELPATH
     builder.provide(LANCE_DB, await lancedb.connect_async(str(vault_root / DB_RELPATH)))
     builder.provide(ROOT_KEY, vault_root)
-    builder.provide(EMBEDDER, _build_embedder(config))
+    # Adenda D-ATTEMPTS (N1): la op de escritura litellm nace acotada a 120 s
+    # (= máx. 8 intentos de capa del pin); la rama local ignora el parámetro.
+    builder.provide(
+        EMBEDDER, _build_embedder(config, timeout_seconds=flow_config.EMBED_TIMEOUT_SECONDS)
+    )
     builder.set_exception_handler(_observe_component_failure)
     yield
 
@@ -499,7 +507,13 @@ async def build_flow() -> _ScanTally:
             core_ms = int((time.monotonic() - started) * 1000)
             embed_exc = _embed_phase_error_from(exc)
             if embed_exc is not None:
-                cause = flow_config.provider_cause_token(embed_exc.__cause__ or embed_exc)
+                # D-ATTEMPTS: el token prefijado del breaker manda sobre la tabla.
+                cause = embed_exc.cause_token or flow_config.provider_cause_token(
+                    embed_exc.__cause__ or embed_exc
+                )
+                breaker = _pass_breaker()
+                if breaker is not None:
+                    breaker.observe_failure(cause)
                 logger.warning(
                     "Descartado %s: embed_failed — %s: %s",
                     work.relative_path,
@@ -514,6 +528,12 @@ async def build_flow() -> _ScanTally:
                 _scrub_secret(str(exc))[:300],
             )
             return key, _CoreFailure(reason="extraction_failed", cause=None, core_ms=core_ms)
+        # D-ATTEMPTS: éxito observado (incluido hit de memo: el cuerpo no corrió,
+        # pero `_load_core` sí ve el resultado) resetea los consecutivos; el
+        # latcheo, si lo hay, manda (nunca se desarma desde aquí).
+        breaker = _pass_breaker()
+        if breaker is not None:
+            breaker.observe_success()
         core_ms = int((time.monotonic() - started) * 1000)
         return key, replace(result, core_ms=core_ms)
 
@@ -761,11 +781,21 @@ def refresh_blocking(
     previous_roots = _active_roots
     _active_roots = roots
     _clear_pass_outcomes()  # F4.2: el registro es de ESTA pasada (lock ya adquirido)
+    previous_breaker: _EmbedBreaker | None = None
+    breaker_armed = False
     try:
         if latency_gate:
             _latency_gate_probe(latency_gate_threshold_ms)
+        # D-ATTEMPTS: breaker nuevo por pasada, armado tras el gate (sin red al
+        # inicio el gate aborta antes y el breaker ni se arma). El camino
+        # `locked` ya retornó sin crear estado. Se restaura siempre
+        # (finally), incluido aborto del gate y cancelación.
+        previous_breaker = _set_pass_breaker(_EmbedBreaker())
+        breaker_armed = True
         tally, stats = _update_blocking_with_stats()
     finally:
+        if breaker_armed:
+            _reset_pass_breaker(previous_breaker)
         _active_roots = previous_roots
         _release_refresh_lock(lock_fd)
     file_stats = stats.by_component.get(FILE_PROCESSOR)
