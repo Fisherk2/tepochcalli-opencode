@@ -5,8 +5,8 @@
 > Fuente: informe completo del multi-agent-systems-architect, transcrito en esta sección, sobre el
 > diagnóstico de campo beta.19 ([docs/diagnosis/beta19-field-report.md](../../docs/diagnosis/beta19-field-report.md)).
 > Decisiones congeladas en el informe: orden cerrado **S-pins → S-batch → S-gate429 → S-update →
-> S-close**; batch API inicial **32** (64 solo tras SP1 verde y aprobación expresa del dueño, fuera de
-> esta fase); ADR-029 nace *Proposed* en T10 y solo pasa a *Accepted* por FTR del dueño en CP-B20-2;
+> S-close**; batch API **64 nativo** de la op, aprobado por el dueño en CP-B20-2 (SP1 verde: Go
+> acepta 128; SP4: `max_batch_size=64` interno fijo, sin parámetro); ADR-029 nace *Proposed* en T10 y solo pasa a *Accepted* por FTR del dueño en CP-B20-2;
 > SP1 lo ejecuta **solo el dueño, con su clave**, y no bloquea. Reglas permanentes: Justfile-first,
 > `CARGO_TARGET_DIR` bajo `/tmp/opencode/`, nada en segundo plano, commit ≤72 columnas + trailer,
 > ADR *Accepted* no se re-edita, sin tag, sin Release, sin PyPI y sin `push` en esta fase.
@@ -60,10 +60,10 @@ graph TB
     FZ4 --> CPB
     FZ5 --> CPB
     CPB --> PINS["S-pins T11-T19 (uv en commit separado al final)"]
-    PINS --> BATCH["S-batch T20 (batch 32, Python)"]
+    PINS --> BATCH["S-batch T20 (batch 64 nativo, Python)"]
     PINS --> GATE["S-gate429 T21-T22 (Python, tras S-batch: comparte app.py y embedder.py)"]
     PINS --> UPD["S-update T23-T24 (Rust, independiente en paralelo)"]
-    SP1 -.-> B64["batch 64 (solo si SP1 verde y el dueno lo aprueba: fuera de esta fase)"]
+    SP1 -.-> B64["SP1 verde (Go acepta 128): batch 64 nativo aprobado en CP-B20-2"]
     BATCH --> CLOSE["S-close T25-T28"]
     GATE --> CLOSE
     UPD --> CLOSE
@@ -125,9 +125,9 @@ FZ-3/FZ-5 como dato, no como fichero.
 
 **Objetivo/Instrucciones.** Probe de batch 64/128 contra el gateway **con la clave del dueño**, que
 devuelve solo acepta/rechaza; los agentes nunca lo ejecutan ni ven la credencial; no bloquea (el
-arranque es batch 32). **Ficheros:** ninguno; el resultado anotado es acepta/rechaza, sin secreto.
+arranque es batch 64 nativo). **Ficheros:** ninguno; el resultado anotado es acepta/rechaza, sin secreto.
 
-**CP-B20-1** · informe de spikes sin secretos · SP1 anotado o pendiente del dueño · `git status
+**CP-B20-1** · informe de spikes sin secretos · SP1 verde (Go acepta 64/128; OpenRouter 429 no concluyente) · `git status
 --porcelain` vacío · worktrees retirados · sin commit.
 
 #### T06 — FZ-1 `spec-mcp-server` (487 líneas hoy)
@@ -140,10 +140,10 @@ arranque es batch 32). **Ficheros:** ninguno; el resultado anotado es acepta/rec
 
 #### T07 — FZ-2 `spec-rag-engine` (494 líneas hoy)
 
-**Objetivo/Instrucciones.** Contraer primero; batch 32 como lanzamiento sobre el batcher de la op
-(`max_batch_size=64` configurado a 32 en esta fase), `max_inflight=4` intacto, breaker/digest/
+**Objetivo/Instrucciones.** Contraer primero; batch 64 nativo sobre el batcher de la op
+(`max_batch_size=64` interno fijo, sin parámetro), `max_inflight=4` intacto, breaker/digest/
 `_EmbedPhaseError` preservados, breaker cuenta lotes W=3, local intacto, cota del gate (`:482`)
-corregida; batch 64 solo tras SP1 verde + aprobación del dueño (fuera de esta fase). **Aceptación:**
+corregida; batch 64 aprobado por el dueño en CP-B20-2 (SP1 verde, Go acepta 128). **Aceptación:**
 `wc -l` <500. **Verificación:** `just md-lint` + `wc -l`. **Ficheros:** `specs/spec-rag-engine.md`.
 
 #### T08 — FZ-3 `spec-embeddings` (493 líneas hoy)
@@ -246,15 +246,17 @@ en el mismo commit). **Verificación:** `just quality`, `just rust-ci`, `just ru
 `just rust-wheel-verify` · `just payload-lock-check` · `just bench-smoke` · `just third-party`
 sin diff residual.
 
-#### T20 — S-batch (batch 32)
+#### T20 — S-batch (batch 64 nativo)
 
 **Objetivo/Instrucciones.** En `app_chunks.py:276-277`: lanzar `embed()` sin await inmediato y
 cosechar en orden de chunks; breaker previo (`:252-254`), digest (`:280-284`), `_EmbedPhaseError`
-(`:297-298` / `app.py:508-523`) y `max_inflight=4` intactos; el breaker cuenta lotes; tamaño 32 fijo
-en esta fase; extraer helper a módulo nuevo o contraer (no superar 500 sin justificación); local
-intacto. **Aceptación:** golden secuencial-vs-batched (fake desordenado) con payloads/orden/digest
-idénticos + requests del fake = `ceil(n/32)`; campo `requests` ≤~160 tokens con los invariantes de
-tokens intactos. **Verificación:** `just python-test-file embed` (test nuevo
+(`:297-298` / `app.py:508-523`) y `max_inflight=4` intactos; el breaker cuenta lotes; ventanas de 64
+sobre el batcher interno de la op (`max_batch_size=64` fijo, sin parámetro); extraer helper a módulo
+nuevo o contraer (no superar 500 sin justificación); local intacto. **Aceptación:** golden
+secuencial-vs-batched (fake desordenado) con payloads/orden/digest idénticos + requests del fake =
+`ceil(n/64)`; el batcher del pin corre inline el primer `embed` de cada ventana y agrupa el resto
+(medición golden `[1,63]` por ventana; 150 chunks ⇒ 6 requests); campo `requests` ≤~160 tokens con
+los invariantes de tokens intactos. **Verificación:** `just python-test-file embed` (test nuevo
 `test_batch_embed_beta20.py` o extensión de `test_embed_breaker_beta19.py`), `just test-engine`,
 `just quality`, `just bench-smoke`. **Ficheros:** `app_chunks.py` (+ módulo nuevo si el helper sale).
 **Rollback:** revert del commit.
@@ -376,7 +378,7 @@ PyPI, crates e índices citados en el diagnóstico §D. «sec» = secuencial; «
 
 | Riesgo | Mitigación en el plan |
 | --- | --- |
-| El gateway rechaza arrays <32 (SP1 pendiente del dueño) | Batch 32 conservador; el rechazo es visible, nunca silencioso; batch 64 fuera de esta fase |
+| El gateway rechaza arrays <64 (SP1 verde medido 64/128: Go acepta 128) | Batch 64 nativo aprobado en CP-B20-2; ante rechazo, fallback nativo de la op y el rechazo es visible, nunca silencioso |
 | cocoindex 1.4.0 mueve rutas privadas | SP4 se mide antes del relock (T03); revert por commit en T17 |
 | mypy 2 rompe `--strict` | Corregir anotaciones en el mismo commit o revertir el pin con constancia en ADR-029; nunca relajar el gate |
 | torch CUDA/ROCm no verificable en esta máquina | SP5 fija versiones por índices; hueco declarado en ADR-029 y en T14 |

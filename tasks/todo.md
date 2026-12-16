@@ -41,19 +41,20 @@ PyPI, sin `push`.
 [x] `just bench-smoke` · [x] `just third-party` sin diff
 
 * [x] T20 S-batch gather ordenado batch32, golden verde, `app_chunks` ≤500 — 920a410; 150 chunks golden ⇒ 6 requests [1,63]×2+[1,21], concurrencia 1; quality 920, engine 85, bench Δ1705 ms
-* [ ] T21 gate single-shot 429⇒`rate_limited` 1 intento + bound SP2, fakes 18276/429
-* [ ] T22 `search` 3a/3b ⇒ `rate_limited` sin 120 s
+* [x] T21 gate single-shot 429⇒`rate_limited` 1 intento + bound SP2, fakes 18276/429 — d037463; `latency_gate.py` nuevo (`app.py` 812→712)
+* [x] T22 `search` 3a/3b ⇒ `rate_limited` sin 120 s — 9cd702e; forma 3b (`_DirectLiteLLMOp`)
 
-**CP-B20-4** · [ ] `just quality` · [ ] `just test-engine` · [ ] `just test-converter` ·
-[ ] `just test-mcp-tools` · [ ] `just test-mcp-wire` · [ ] golden · [ ] commits separados
+**CP-B20-4** · [x] `just quality` 941 (930→941) · [x] `just test-engine` 85 · [x] `just test-converter` 12 ·
+[x] `just test-mcp-tools` 82 · [x] `just test-mcp-wire` 33 · [x] golden verde · [x] commits separados
+(d037463, 9cd702e; T20 920a410)
 
-* [ ] T23 `installed_extra.rs` marker/derivado/re-sonda, `installer_venv` no crece
-* [ ] T24 V-19 flip visible + `config` solo TOML (grep `run_deps_sync`)
+* [x] T23 `installed_extra.rs` marker/derivado/re-sonda, `installer_venv` no crece — 429143f; 1226 líneas
+* [x] T24 V-19 flip visible + `config` solo TOML (grep `run_deps_sync`) — 7146d5b; `update` 449 líneas
 
-**CP-B20-5** · [ ] `just rust-ci` · [ ] `just rust-smoke` · [ ] vault divergente sin cambio ⇒ 0 flip
+**CP-B20-5** · [x] `just rust-ci` · [x] `just rust-smoke` · [x] vault divergente sin cambio ⇒ 0 flip
 torch
 
-* [ ] T25 bump espejo 16 ficheros
+* [x] T25 bump espejo 16 ficheros — 4bb5aee
 * [ ] T26 CHANGELOG §beta.20; README solo con OK CP-B20-6
 * [ ] T27 revisión · `just ci` completo · `just coverage` · `just md-lint` · `just mermaid-check`
 
