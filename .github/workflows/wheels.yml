@@ -66,7 +66,7 @@ jobs:
           working-directory: crates/tepochcalli
           target: ${{ matrix.target }}
           manylinux: auto
-          maturin-version: v1.15.0
+          maturin-version: v1.16.0
           args: --release --out dist
 
       - name: Instala uv para ejecutar la rueda

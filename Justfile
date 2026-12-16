@@ -460,7 +460,7 @@ rust-wheel target_dir=cargo_target:
     # copias staged hace la receta idempotente (maturin 1.15). Quitar al subir
     # de versión si el fallo «Cannot repair wheel» ya no aparece.
     rm -f "{{target_dir}}/maturin/tepochcalli" {{target_dir}}/release/build/tepochcalli/*/out/tepochcalli
-    CARGO_TARGET_DIR="{{target_dir}}" uvx --from 'maturin[patchelf]==1.15.0' maturin build --release --out dist
+    CARGO_TARGET_DIR="{{target_dir}}" uvx --from 'maturin[patchelf]==1.16.0' maturin build --release --out dist
 
 # Acepta las dos formas de maturin: ELF directo en `*.data/scripts/` o stub
 # Python + binario en `tepochcalli.scripts/` (lo que pasa cuando el binario
