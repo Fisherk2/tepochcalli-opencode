@@ -316,3 +316,183 @@ def test_embed_texts_local_fake_embedder_preserves_order_and_results() -> None:
     for vector, text in zip(result, texts, strict=True):
         assert vector.dtype == np.float32
         assert vector.tolist() == np.asarray(_vector_for(text), dtype=np.float32).tolist()
+
+
+_BREAKER_SECOND_WINDOW_SCRIPT = """
+import dataclasses, json
+import numpy as np
+from cocoindex.resources.schema import VectorSchema
+from tepochcalli_flow import app as flow_app
+from tepochcalli_flow import app_chunks
+
+class RateLimitError(Exception):
+    status_code = 429
+CALLS = []
+class FakeEmbedder:
+    async def embed(self, text):
+        CALLS.append(text)
+        if len(CALLS) == 65:
+            raise RateLimitError("429 PROVIDER-BODY-MARKER")
+        return np.zeros(8, dtype=np.float32)
+    async def __coco_vector_schema__(self):
+        return VectorSchema(dtype=np.dtype("float32"), size=8)
+    def __coco_memo_key__(self):
+        return ("fake-breaker-second-window", 8)
+
+failures = []
+original = app_chunks._EmbedBreaker.observe_failure
+def recording_observe_failure(self, cause):
+    failures.append(cause)
+    original(self, cause)
+app_chunks._EmbedBreaker.observe_failure = recording_observe_failure
+flow_app._build_embedder = lambda config, **kwargs: FakeEmbedder()
+report = flow_app.refresh_blocking(latency_gate=False)
+data = {"report": dataclasses.asdict(report), "failures": failures, "calls": len(CALLS)}
+print(json.dumps(data), flush=True)
+"""
+
+
+def _content_with_many_chunks(count: int) -> str:
+    """Documento markdown con `count` secciones ATX (~1200 B cada una ⇒ un chunk c/u)."""
+    return "\n\n".join(
+        f"## Seccion {index}\n\nprosa {index} " + ("palabra " * 150) for index in range(count)
+    )
+
+
+def test_second_window_failure_counts_one_breaker_failure_and_stops_window_three(
+    tmp_path: Path,
+) -> None:
+    """G6: ventana 1 OK, llamada 65 con 429 ⇒ 1 fallo breaker, 0 filas y sin ventana 3."""
+    vault = tmp_path / "vault"
+    resources = vault / "00-resources"
+    resources.mkdir(parents=True)
+    (vault / ".tepochcalli").mkdir(exist_ok=True)
+    (vault / ".tepochcalli" / "tepochcalli.toml").write_text(
+        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\napi_key_env = "FAKE_KEY_ENV"\n',
+        encoding="utf-8",
+    )
+    content = _content_with_many_chunks(_CHUNK_COUNT)
+    chunks = parsers.chunk_document(content, "00-resources/falla.md")
+    assert len(chunks) == _CHUNK_COUNT, "el documento produce exactamente 150 chunks"
+    (resources / "falla.md").write_text(content, encoding="utf-8")
+
+    env = {
+        **os.environ,
+        "TEPOCHCALLI_VAULT_ROOT": str(vault),
+        "FAKE_KEY_ENV": "sk-fake",
+    }
+    env.pop("COCOINDEX_DB", None)
+    proc = subprocess.run(
+        [sys.executable, "-c", _BREAKER_SECOND_WINDOW_SCRIPT],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert proc.returncode == 0, f"el refresh abortó:\n{proc.stderr}"
+    assert "Task exception was never retrieved" not in proc.stderr
+    payload = json.loads(proc.stdout.strip().splitlines()[-1])
+    report = payload["report"]
+    assert payload["failures"] == ["rate_limited"], "un fallo de lote = un fallo del breaker"
+    assert payload["calls"] == 2 * EMBED_BATCH_SIZE, (
+        "ventana 1 (64) + ventana 2 (64): la ventana 3 no se lanza"
+    )
+    assert report["indexed"] == 0, "sin filas parciales: el documento no sella nada"
+    assert report["scanned"] == 1 and report["skipped"] == 1
+    entry = {item["path"]: item for item in report["files"]}["00-resources/falla.md"]
+    assert entry["status"] == "error"
+    assert entry["reason"] == "embed_failed"
+    assert entry["cause"] == "rate_limited"
+
+
+def test_embed_texts_mixed_window_waits_full_window_and_raises_first_error() -> None:
+    """G5(a): ventana mixta espera al 2.º que completa y lanza la 1.ª excepción en orden.
+
+    El 1.º falla inmediato, el 2.º duerme y completa, el 3.º falla después:
+    `gather(return_exceptions=True)` espera la ventana entera y la excepción
+    elevada es la primera en orden de ventana (no la que termine antes ni la
+    última), sin lanzar llamadas de ventanas posteriores (textos 64+).
+    """
+    calls: list[int] = []
+    completed: list[int] = []
+
+    async def _embed(text: str) -> NDArray[np.float32]:
+        index = int(text)
+        calls.append(index)
+        if index == 0:
+            raise RuntimeError("primera")
+        if index == 1:
+            await asyncio.sleep(0.01)
+            completed.append(index)
+            return np.asarray(_vector_for(text), dtype=np.float32)
+        if index == 2:
+            await asyncio.sleep(0.02)
+            raise RuntimeError("tercera")
+        return np.asarray(_vector_for(text), dtype=np.float32)
+
+    texts = [str(index) for index in range(70)]
+    with pytest.raises(RuntimeError, match="primera"):
+        asyncio.run(embed_texts(texts, _embed))
+
+    assert completed == [1], "la ventana se espera entera: el 2.º completa antes de elevar"
+    assert sorted(calls) == list(range(EMBED_BATCH_SIZE)), (
+        "solo la primera ventana: cero llamadas de ventanas posteriores"
+    )
+
+
+def test_embed_texts_empty_and_window_boundaries_preserve_order() -> None:
+    """G5(b): `[]`→`[]`; 64 textos = 1 ventana, 65 = 2 ventanas; orden de vectores.
+
+    API actual: `embed_texts(texts, embed)` no expone parámetro de ventana y
+    llama `embed` por texto; la ventana se observa por concurrencia (64 en
+    vuelo) y serialización (la 65.ª llamada no arranca hasta cerrar la 1.ª).
+    """
+    empty_calls: list[str] = []
+
+    async def _empty_embed(text: str) -> NDArray[np.float32]:
+        empty_calls.append(text)
+        return np.asarray(_vector_for(text), dtype=np.float32)
+
+    assert asyncio.run(embed_texts([], _empty_embed)) == []
+    assert empty_calls == []
+
+    def _run(count: int) -> tuple[int, int, bool, list[float]]:
+        calls = 0
+        inflight = 0
+        max_inflight = 0
+        finished_first_window = 0
+        second_wave_after_first_window = True
+
+        async def _embed(text: str) -> NDArray[np.float32]:
+            nonlocal calls, inflight, max_inflight, finished_first_window
+            nonlocal second_wave_after_first_window
+            index = int(text)
+            calls += 1
+            if index >= EMBED_BATCH_SIZE and finished_first_window < EMBED_BATCH_SIZE:
+                second_wave_after_first_window = False
+            inflight += 1
+            max_inflight = max(max_inflight, inflight)
+            await asyncio.sleep(0)
+            inflight -= 1
+            if index < EMBED_BATCH_SIZE:
+                finished_first_window += 1
+            return np.asarray(_vector_for(text), dtype=np.float32)
+
+        vectors = asyncio.run(embed_texts([str(i) for i in range(count)], _embed))
+        first_floats = [float(vector[0]) for vector in vectors]
+        return calls, max_inflight, second_wave_after_first_window, first_floats
+
+    calls64, max64, serial64, floats64 = _run(64)
+    expected64 = [float(np.asarray(_vector_for(str(i)), dtype=np.float32)[0]) for i in range(64)]
+    assert calls64 == 64
+    assert max64 == EMBED_BATCH_SIZE, "1 ventana: los 64 textos corren en vuelo"
+    assert serial64 is True
+    assert floats64 == expected64, "orden de vectores preservado"
+
+    calls65, max65, serial65, floats65 = _run(65)
+    expected65 = [float(np.asarray(_vector_for(str(i)), dtype=np.float32)[0]) for i in range(65)]
+    assert calls65 == 65
+    assert max65 == EMBED_BATCH_SIZE, "2 ventanas: nunca más de 64 en vuelo"
+    assert serial65 is True, "la 65.ª arranca solo tras cerrar la primera ventana"
+    assert floats65 == expected65

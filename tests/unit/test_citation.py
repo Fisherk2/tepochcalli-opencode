@@ -207,6 +207,22 @@ def test_heading_for_chunk_respects_fence_frontmatter_and_bom() -> None:
     assert citation.HeadingScanner(bom).heading_for_chunk(0) == "Con BOM"
 
 
+def test_heading_scanner_shared_cursor_sequential_and_backward_reset() -> None:
+    """G14: cursor compartido: el ATX de apertura no consume; la vuelta atrás resetea."""
+    text = "# A\n\n## B\n\nprosa1\n\n## C\n\nprosa2\n"
+    scanner = citation.HeadingScanner(text)
+    start_b = text.index("## B")
+    mid_prosa_b = text.index("prosa1")
+    start_c = text.index("## C")
+
+    assert scanner.heading_for_chunk(start_b) == "B"
+    assert scanner.heading_before(start_b) == "A", "el ATX de apertura no avanza el cursor"
+    assert scanner.heading_for_chunk(start_b) == "B", "repetir la consulta sigue citando B"
+    assert scanner.heading_for_chunk(mid_prosa_b) == "B"
+    assert scanner.heading_for_chunk(start_c) == "C"
+    assert scanner.heading_before(start_b) == "A", "consulta hacia atrás reinicia el cursor"
+
+
 # --- offsets -------------------------------------------------------------------
 
 

@@ -128,7 +128,7 @@ def test_latency_gate_litellm_fast_probe_is_first_and_continues(
     assert isinstance(report, RefreshReport) and not report.locked
     assert seen["walks"] == [["test"]], "el walk entra tras exactamente el probe"
     assert fake.calls == ["test", "contenido real"]
-    assert fake.timeouts == [10.0], "timeout del probe = umbral en segundos"
+    assert fake.timeouts == [11.0], "timeout del proveedor = umbral/1000 + 1.0 (headroom)"
 
 
 def test_latency_gate_litellm_slow_probe_aborts_before_walk(

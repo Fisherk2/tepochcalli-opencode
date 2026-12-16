@@ -15,7 +15,9 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import time
+import types
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,9 +25,14 @@ from types import SimpleNamespace
 import pytest
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow import latency_gate
+from tepochcalli_flow.config import Config, EmbeddingConfig
 from tepochcalli_flow.models import RefreshReport
 from tepochcalli_mcp import embedder, server
 from tepochcalli_mcp.tools import index_refresh as refresh_handler
+
+FAKE_KEY = "sk-beta20-clave-falsa-no-debe-salir"
+API_BASE = "https://opencode.ai/inference/go/openai/v1"
+KEY_ENV = "FAKE_BETA20_KEY_ENV"
 
 _OVERHEAD_MS = 25
 """Overhead declarado de cancelación por intento (event-loop + teardown `wait_for`).
@@ -78,11 +85,14 @@ def _install_probe(
     monkeypatch: pytest.MonkeyPatch, actions: list[str | BaseException]
 ) -> dict[str, object]:
     """Fakea `_single_shot_embed` y bloquea el update (debe abortar antes)."""
-    seen: dict[str, object] = {"probes": 0, "walks": 0}
+    seen: dict[str, object] = {"probes": 0, "walks": 0, "timeouts": []}
     script = list(actions)
 
     async def _single_shot(config: object, timeout_seconds: float) -> None:
         seen["probes"] = int(seen["probes"]) + 1  # type: ignore[arg-type]
+        timeouts = seen["timeouts"]
+        assert isinstance(timeouts, list)
+        timeouts.append(timeout_seconds)
         action = script.pop(0) if script else "hang"
         if isinstance(action, BaseException):
             raise action
@@ -97,6 +107,41 @@ def _install_probe(
     monkeypatch.setattr(latency_gate, "_single_shot_embed", _single_shot)
     monkeypatch.setattr(flow_app, "_update_blocking_with_stats", _update)
     return seen
+
+
+class _FakeTransport:
+    """Fake de `litellm.aembedding` en `sys.modules`: registra kwargs y guiona."""
+
+    def __init__(self, error: BaseException | None = None) -> None:
+        self.calls: list[dict[str, object]] = []
+        self._error = error
+
+    async def __call__(self, **kwargs: object) -> object:
+        self.calls.append(kwargs)
+        if self._error is not None:
+            raise self._error
+        return SimpleNamespace(data=[SimpleNamespace(embedding=[0.25, 0.5])])
+
+
+def _install_fake_litellm(monkeypatch: pytest.MonkeyPatch, transport: _FakeTransport) -> None:
+    """Módulo `litellm` falso en `sys.modules` (lo ve el import perezoso)."""
+    fake_module = types.ModuleType("litellm")
+    fake_module.aembedding = transport  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", fake_module)
+
+
+def _direct_config(*, api_base: str | None = None, api_version: str | None = None) -> Config:
+    return Config(
+        models_dir=Path("/vault/.tepochcalli/models"),
+        embedding=EmbeddingConfig(
+            provider="litellm",
+            model="id-pelado",
+            api_key=FAKE_KEY,
+            api_key_env=KEY_ENV,
+            api_base=api_base,
+            api_version=api_version,
+        ),
+    )
 
 
 @pytest.mark.parametrize(
@@ -279,3 +324,114 @@ def test_gate_seam_default_success_keeps_report_shape(
 
     assert isinstance(report, RefreshReport)
     assert not report.locked and report.scanned == 1
+
+
+@pytest.mark.parametrize(
+    ("api_base", "api_version", "expected_model", "expected_extra"),
+    [
+        (API_BASE, None, "openai/id-pelado", {"api_base": API_BASE}),
+        (None, "2024-10-21", "azure/id-pelado", {"api_version": "2024-10-21"}),
+    ],
+    ids=["api_base", "api_version_azure"],
+)
+def test_single_shot_embed_calls_aembedding_with_exact_kwargs(
+    monkeypatch: pytest.MonkeyPatch,
+    api_base: str | None,
+    api_version: str | None,
+    expected_model: str,
+    expected_extra: dict[str, str],
+) -> None:
+    """G1: `_single_shot_embed` real llama 1 vez a `litellm.aembedding` con kwargs F1.2."""
+    transport = _FakeTransport()
+    _install_fake_litellm(monkeypatch, transport)
+    config = _direct_config(api_base=api_base, api_version=api_version)
+
+    asyncio.run(latency_gate._single_shot_embed(config, 10.0))
+
+    assert len(transport.calls) == 1
+    assert transport.calls[0] == {
+        "model": expected_model,
+        "input": "test",
+        "api_key": FAKE_KEY,
+        "timeout": 10.0,
+        "max_retries": 0,
+        **expected_extra,
+    }
+
+
+def test_gate_real_429_with_fake_transport_emerges_without_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G1: 429 por el transporte fake + `_single_shot_embed` real ⇒ 1 llamada, sin walk."""
+    _vault(tmp_path, monkeypatch)
+    transport = _FakeTransport(error=RateLimitError("429 PROVIDER-BODY-MARKER sk-secret-real"))
+    _install_fake_litellm(monkeypatch, transport)
+
+    def _update() -> tuple[object, object]:
+        raise AssertionError("el walk no debe correr tras 429 del gate")
+
+    monkeypatch.setattr(flow_app, "_update_blocking_with_stats", _update)
+
+    with pytest.raises(flow_app.ProviderLatencyGateError) as caught:
+        flow_app.refresh_blocking(("00-resources",))
+
+    assert caught.value.cause == "rate_limited"
+    assert len(caught.value.attempts_ms) == 1
+    assert len(transport.calls) == 1, "el 429 emerge sin reintentos: single-shot"
+    call = transport.calls[0]
+    assert call["model"] == "fake-model"
+    assert call["input"] == "test"
+    assert call["api_key"] == "sk-secret-real"
+    assert call["timeout"] == pytest.approx(11.0), "umbral 10 s + headroom 1 s"
+    assert call["max_retries"] == 0
+    assert "PROVIDER-BODY-MARKER" not in str(caught.value)
+    assert "sk-secret-real" not in repr(caught.value)
+
+
+def test_provider_timeout_error_propagates_raw_not_latency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G2(a): `TimeoutError` del proveedor ⇒ fallo clasificable crudo, 1 probe, 0 walk."""
+    _vault(tmp_path, monkeypatch)
+    seen = _install_probe(monkeypatch, [TimeoutError("proveedor timeout")])
+
+    with pytest.raises(TimeoutError) as caught:
+        flow_app.refresh_blocking(("00-resources",), latency_gate_threshold_ms=10)
+
+    assert not isinstance(caught.value, flow_app.ProviderLatencyGateError)
+    assert seen["probes"] == 1
+    assert seen["walks"] == 0
+
+
+def test_cancelled_error_propagates_not_swallowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G2(b): `asyncio.CancelledError` del probe se propaga, nunca se traga."""
+    _vault(tmp_path, monkeypatch)
+    seen = _install_probe(monkeypatch, [asyncio.CancelledError()])
+
+    with pytest.raises(asyncio.CancelledError):
+        flow_app.refresh_blocking(("00-resources",), latency_gate_threshold_ms=10)
+
+    assert seen["probes"] == 1
+    assert seen["walks"] == 0
+
+
+def test_zero_threshold_clamps_bound_to_one_ms_with_headroom(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G2(c): `threshold_ms=0` ⇒ bound 1 ms y timeout interno 1 ms + headroom (1.001 s)."""
+    _vault(tmp_path, monkeypatch)
+    seen = _install_probe(monkeypatch, ["hang", "hang", "hang"])
+    started = time.perf_counter()
+
+    with pytest.raises(flow_app.ProviderLatencyGateError) as caught:
+        flow_app.refresh_blocking(("00-resources",), latency_gate_threshold_ms=0)
+
+    wall_ms = int((time.perf_counter() - started) * 1000)
+    assert caught.value.cause == "latency_gate"
+    assert caught.value.threshold_ms == 0
+    assert seen["probes"] == 3 and seen["walks"] == 0
+    assert seen["timeouts"] == pytest.approx([1.001, 1.001, 1.001])
+    assert all(ms <= 1 + _OVERHEAD_MS for ms in caught.value.attempts_ms)
+    assert wall_ms < 1000, "el bound acotado a 1 ms corta cada intento"

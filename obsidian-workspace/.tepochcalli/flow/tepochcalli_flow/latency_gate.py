@@ -84,6 +84,16 @@ class ProviderLatencyGateError(RuntimeError):
 _LATENCY_GATE_MAX_ATTEMPTS: Final = 3
 """Intentos de lentitud (3 lentos ⇒ aborto); un 429 aborta en el intento en que emerge."""
 
+_PROVIDER_TIMEOUT_HEADROOM_SECONDS: Final = 1.0
+"""Margen del timeout interno del proveedor sobre el bound duro del intento.
+
+El `wait_for(threshold)` debe ser SIEMPRE el que decide un intento lento; si el
+timeout del proveedor coincidiera con el bound, una carrera de doble timeout
+podría hacer emerger un `APITimeoutError` antes y clasificar `timeout` en vez
+de lentitud. Con 1 s de margen, un timeout del proveedor que aún emerja antes
+del `wait_for` es un fallo clasificable que propaga crudo (spec beta.20).
+"""
+
 
 async def _single_shot_embed(config: flow_config.Config, timeout_seconds: float) -> None:
     """UNA llamada directa a `litellm.aembedding` — sin reintentos de cocoindex.
@@ -91,7 +101,8 @@ async def _single_shot_embed(config: flow_config.Config, timeout_seconds: float)
     Seam monkeypateable en tests. Mismo patrón que `__main__.cmd_embed_probe`
     (resolución de clave y normalización de modelo compartidas con el write
     path); `max_retries=0` desactiva también los reintentos del SDK OpenAI.
-    `litellm` se importa perezoso: solo lo paga quien configura el proveedor.
+    `litellm` se importa perezoso aquí (tests inyectan `sys.modules["litellm"]`);
+    el probe lo precalienta una vez fuera del cronómetro del intento 1.
     """
     api_key = config.embedding.resolve_api_key()
     if api_key is None:
@@ -111,7 +122,9 @@ async def _single_shot_embed(config: flow_config.Config, timeout_seconds: float)
     )
 
 
-async def _attempt(config: flow_config.Config, timeout_seconds: float) -> BaseException | None:
+async def _attempt(
+    config: flow_config.Config, provider_timeout_seconds: float
+) -> BaseException | None:
     """Corre una llamada directa y devuelve la excepción del proveedor, o `None`.
 
     Captura `Exception` para que el `TimeoutError` de `asyncio.wait_for` sea
@@ -119,7 +132,7 @@ async def _attempt(config: flow_config.Config, timeout_seconds: float) -> BaseEx
     proveedor; `CancelledError` (BaseException) sigue propagándose.
     """
     try:
-        await _single_shot_embed(config, timeout_seconds)
+        await _single_shot_embed(config, provider_timeout_seconds)
     except Exception as exc:  # noqa: BLE001 — se re-lanza o clasifica en el probe
         return exc
     return None
@@ -132,13 +145,26 @@ def _latency_gate_probe(threshold_ms: int) -> None:
     Un 429 (cause `rate_limited`) aborta en ese intento; los demás errores
     clasificables se propagan crudos con su clasificación vigente. Solo la
     lentitud (vencimiento de `wait_for`) consume los 3 intentos.
+
+    `wait_for` lleva el bound desnudo (`threshold_ms` acotado a ≥1 ms) y el
+    timeout del proveedor lleva además `_PROVIDER_TIMEOUT_HEADROOM_SECONDS`:
+    `wait_for` decide siempre el intento lento y un timeout del proveedor que
+    emerja antes es un fallo clasificable (`timeout`) que propaga crudo. El
+    import de `litellm` se precalienta UNA vez aquí, fuera del cronómetro del
+    primer intento; sigue perezoso para `local`/`none`.
     """
     config = flow_config.load_config(flow_config.resolve_vault_root())
     if config.embedding.provider != "litellm":
         return
+    # Precalienta el import de litellm fuera de los timers del intento 1 (el
+    # coste de carga no se suma al probe). `_single_shot_embed` conserva su
+    # import perezoso para tests que inyectan `sys.modules["litellm"]`.
+    import litellm  # noqa: F401
+
     # El pin exige timeout positivo; un umbral inyectado <=0 (seam de tests)
     # se acota a 1 ms: todo intento real lo supera.
     timeout_seconds = max(threshold_ms, 1) / 1000.0
+    provider_timeout_seconds = timeout_seconds + _PROVIDER_TIMEOUT_HEADROOM_SECONDS
 
     async def _run_attempts() -> tuple[bool, tuple[int, ...]]:
         attempts: list[int] = []
@@ -146,7 +172,7 @@ def _latency_gate_probe(threshold_ms: int) -> None:
             started = time.perf_counter()
             try:
                 failure = await asyncio.wait_for(
-                    _attempt(config, timeout_seconds), timeout=timeout_seconds
+                    _attempt(config, provider_timeout_seconds), timeout=timeout_seconds
                 )
             except TimeoutError:
                 # Vencimiento del bound duro = intento lento, jamás un fallo
