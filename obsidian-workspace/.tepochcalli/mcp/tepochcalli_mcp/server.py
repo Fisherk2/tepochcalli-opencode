@@ -289,10 +289,13 @@ def _refresh_once(
     try:
         report = asdict(refresh_blocking(directories, latency_gate=latency_gate))
     except ProviderLatencyGateError as exc:
-        # D-GATE2 beta.19: los intentos acotados superaron el umbral.
-        # `getattr`: fakes antiguos sin el campo aditivo siguen traduciendo.
+        # beta.19/beta.20: gate abortado (lentitud o 429). `getattr`: fakes
+        # antiguos sin los campos aditivos siguen traduciendo.
         raise embedder.EmbedderLatencyError(
-            exc.latency_ms, exc.threshold_ms, getattr(exc, "attempts_ms", ())
+            exc.latency_ms,
+            exc.threshold_ms,
+            getattr(exc, "attempts_ms", ()),
+            cause=getattr(exc, "cause", "latency_gate"),
         ) from None
     except EmbeddingApiKeyMissingError as exc:
         raise embedder.EmbedderAuthError(exc.api_key_env) from None

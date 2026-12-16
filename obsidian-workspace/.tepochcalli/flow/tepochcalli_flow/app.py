@@ -56,10 +56,9 @@ import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final, Protocol, cast
+from typing import Final
 
 import cocoindex as coco
-from cocoindex._internal.deadline import DeadlineExceededError
 from cocoindex._internal.environment import default_env_loop
 from cocoindex.connectors import lancedb
 from cocoindex.ops.sentence_transformers import SentenceTransformerEmbedder
@@ -92,6 +91,9 @@ from .app_chunks import _verify_content_hash as _verify_content_hash  # noqa: F4
 from .citation import SOURCE_OFFSETS_DOC_KINDS
 from .config import VAULT_ROOT_ENV as VAULT_ROOT_ENV  # noqa: F401  # re-export explícito (mypy): tests y wiring consumen los nombres vía app (S2: la definición vive en config, sin motor)
 from .config import resolve_vault_root as resolve_vault_root
+from .latency_gate import EmbeddingApiKeyMissingError as EmbeddingApiKeyMissingError  # noqa: F401  # re-export: server/tests lo importan vía app
+from .latency_gate import ProviderLatencyGateError as ProviderLatencyGateError  # noqa: F401  # re-export: server/tests lo importan vía app
+from .latency_gate import _latency_gate_probe
 from .layout import DB_RELPATH, ENGINE_STATE_RELPATH, LOCK_RELPATH, TABLE_NAME  # noqa: F401  # re-export: tests y wiring del flow consumen los nombres vía app
 from .model_store import ensure_local_model
 from .models import EMBEDDER, LANCE_DB, ROOT_KEY, ChunkRow, FileDetail, RefreshReport
@@ -131,54 +133,6 @@ class EmbedderNotConfiguredError(NotImplementedError):
     """
 
 
-class _EmbedOp(Protocol):
-    """Superficie mínima de la op de embeddings que consume el probe (beta.18)."""
-
-    async def embed(self, text: str) -> object:
-        """Vector del texto (se descarta: el probe solo mide latencia)."""
-        ...
-
-
-class ProviderLatencyGateError(RuntimeError):
-    """Los intentos acotados del probe superaron el umbral (D-GATE2 beta.19).
-
-    Solo números (`latency_ms`/`threshold_ms`/`attempts_ms`): jamás texto del
-    proveedor ni la clave. El MCP lo traduce a `E_PROVIDER_LATENCY`.
-    """
-
-    def __init__(
-        self, latency_ms: int, threshold_ms: int, attempts_ms: tuple[int, ...] = ()
-    ) -> None:
-        """Solo números medidos: jamás texto del proveedor ni la clave."""
-        super().__init__(
-            f"latency gate: probe {latency_ms}ms > {threshold_ms}ms — aborted before indexing"
-        )
-        self.latency_ms = latency_ms
-        self.threshold_ms = threshold_ms
-        self.attempts_ms = attempts_ms
-
-
-class EmbeddingApiKeyMissingError(ValueError):
-    """`provider = "litellm"` sin clave en NINGUNA de las dos fuentes (T6).
-
-    Se detecta ANTES de cualquier llamada a la API (chequeo local, cero red:
-    `EmbeddingConfig.resolve_api_key()`). El mensaje nombra SOLO el nombre de la
-    variable y el campo del toml — nunca un valor de clave (plan §9 riesgo
-    crítico: «el traceback de litellm filtra la clave»; docs/SECURITY.md) — y el
-    nombre viaja además en el atributo `api_key_env`, que el composition root
-    del MCP (`server._refresh_once`) traduce a `E_API_AUTH` sin parsear mensajes.
-    """
-
-    def __init__(self, api_key_env: str) -> None:
-        """`api_key_env` es SOLO el nombre de la variable (jamás un valor)."""
-        super().__init__(
-            f"falta la clave del embedder: ni la variable de entorno {api_key_env!r} "
-            "ni `api_key` en [embedding] de tepochcalli.toml la definen — "
-            "define la clave para provider='litellm'"
-        )
-        self.api_key_env = api_key_env
-
-
 def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None = None) -> object:
     """Strategy/Factory de provider (T6, plan §6): la ÚNICA puerta de construcción.
 
@@ -216,9 +170,10 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
         )
         # La firma instalada tipa `**kwargs` como passthrough sin anotar a
         # `litellm.aembedding` (api_base/api_version): borde acotado, no global.
-        # `timeout_seconds` acota los reintentos internos de la op: el gate
-        # beta.19 le pasa el umbral y la escritura la adenda D-ATTEMPTS (120 s).
-        # Parámetro `timeout` real del pin (`timedelta | float | None`).
+        # `timeout_seconds` acota los reintentos internos de la op del write
+        # path (adenda D-ATTEMPTS, 120 s); el gate ya NO usa la op (single-shot
+        # directo en `latency_gate.py`). Parámetro `timeout` real del pin
+        # (`timedelta | float | None`).
         call_kwargs: dict[str, object] = {**op_kwargs, "api_key": api_key}
         if timeout_seconds is not None:
             call_kwargs["timeout"] = timeout_seconds
@@ -239,64 +194,6 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
         device=config.embedding.device,
         trust_remote_code=config.embedding.trust_remote_code,
     )
-
-
-_LATENCY_GATE_MAX_ATTEMPTS: Final = 3
-"""Intentos acotados del probe del gate (D-GATE2 beta.19)."""
-
-
-def _latency_gate_probe(threshold_ms: int) -> None:
-    """Gate beta.19 (D-GATE2): hasta 3 intentos acotados, solo si `litellm`.
-
-    La op del gate se construye UNA vez con `timeout` = umbral (verificado en
-    el pin `cocoindex==1.0.25` `ops/litellm.py`: segundos como número, los
-    reintentos internos corren DENTRO de ese deadline y su expiración lanza
-    `DeadlineExceededError`). Cada intento mide `embed("test")` con
-    `perf_counter` alrededor, sin esperas propias: primer intento
-    `<= umbral` ⇒ continúa; intento que agota el deadline cuenta como LENTO
-    con su elapsed medido; 3 lentos ⇒ `ProviderLatencyGateError` con
-    `attempts_ms`. Cualquier otra excepción del proveedor aborta propagando
-    tal cual (su clasificación vigente en la capa MCP manda, nunca latencia).
-    `local`/`none` ⇒ cero llamadas extra, comportamiento vigente bit a bit.
-
-    Sin memo por intento: en el pin (`_internal/function.py`, `__call__` async)
-    el memo solo aplica con contexto de componente
-    (`if self._memo and parent_ctx is not None`); aquí no hay `Environment`,
-    así que cada intento es una llamada real al proveedor.
-    """
-    config = flow_config.load_config(resolve_vault_root())
-    if config.embedding.provider != "litellm":
-        return
-    # El pin exige timeout positivo; un umbral inyectado <=0 (seam de tests
-    # heredado de beta.18) se acota a 1 ms: todo intento real lo supera.
-    timeout_seconds = max(threshold_ms, 1) / 1000.0
-    op = cast(_EmbedOp, _build_embedder(config, timeout_seconds=timeout_seconds))
-
-    async def _run_attempts() -> tuple[bool, tuple[int, ...]]:
-        attempts: list[int] = []
-        for attempt in range(1, _LATENCY_GATE_MAX_ATTEMPTS + 1):
-            started = time.perf_counter()
-            try:
-                await op.embed("test")
-            except DeadlineExceededError:
-                # Agotar el deadline acotado = intento lento, jamás un fallo
-                # clasificado: se anota su elapsed y se sigue al siguiente.
-                latency_ms = int((time.perf_counter() - started) * 1000)
-                attempts.append(latency_ms)
-                progress.refresh_latency_gate_attempt(attempt, latency_ms)
-                continue
-            latency_ms = int((time.perf_counter() - started) * 1000)
-            attempts.append(latency_ms)
-            progress.refresh_latency_gate_attempt(attempt, latency_ms)
-            if latency_ms <= threshold_ms:
-                return True, tuple(attempts)
-        return False, tuple(attempts)
-
-    passed, attempts_ms = asyncio.run(_run_attempts())
-    if passed:
-        return
-    progress.refresh_latency_gate_aborted(attempts_ms[-1], threshold_ms, attempts_ms)
-    raise ProviderLatencyGateError(attempts_ms[-1], threshold_ms, attempts_ms)
 
 
 def _embed_phase_error_from(exc: BaseException) -> _EmbedPhaseError | None:
@@ -754,13 +651,15 @@ def refresh_blocking(
       solo una raíz rota —ausente o no-listable— propaga excepción: eso SÍ es
       una instalación rota y debe ser ruidoso (F5).
     * `elapsed_ms` mide adquisición del candado + update con `time.monotonic()`.
-    * **Gate de latencia (D-GATE2 beta.19):** con el candado ya adquirido y
+    * **Gate de latencia (beta.20 single-shot):** con el candado ya adquirido y
       ANTES de caminar ningún fichero, si `latency_gate` y el provider es
-      `litellm` se construye la op del gate UNA vez (con `timeout` = umbral)
-      y se hacen hasta 3 intentos probe `test` sin esperas propias; primer
-      intento `<= latency_gate_threshold_ms` (o deadline agotado = lento)
-      ⇒ continúa o, tras 3 lentos, `ProviderLatencyGateError` con
-      `attempts_ms` sin escrituras; fallo no-deadline ⇒ su excepción cruda.
+      `litellm` se hace una llamada directa `litellm.aembedding` por intento
+      (sin la op de cocoindex), acotada con `wait_for(threshold)` duro. Un 429
+      del proveedor aborta en ese intento con `ProviderLatencyGateError`
+      (`cause="rate_limited"`); los demás errores clasificables se propagan
+      crudos con su clasificación vigente; solo la lentitud consume hasta 3
+      intentos, y 3 lentos ⇒ `ProviderLatencyGateError`
+      (`cause="latency_gate"`) con `attempts_ms` sin escrituras.
       `add_source` pasa `latency_gate=False` (su fichero se indexa siempre).
     """
     roots = _roots_for(directories)

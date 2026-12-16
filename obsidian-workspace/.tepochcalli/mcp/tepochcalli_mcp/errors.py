@@ -297,24 +297,35 @@ def offline_no_cache() -> dict[str, object]:
 
 
 def provider_latency(
-    latency_ms: int, threshold_ms: int, attempts_ms: tuple[int, ...] = ()
+    latency_ms: int,
+    threshold_ms: int,
+    attempts_ms: tuple[int, ...] = (),
+    cause: str = "latency_gate",
 ) -> dict[str, object]:
-    """`E_PROVIDER_LATENCY` (D-GATE2 beta.19): 3 intentos acotados >umbral.
+    """`E_PROVIDER_LATENCY` (beta.19/beta.20): lentitud o 429 en el gate.
 
-    Aborta SIN indexar nada; `details` lleva solo la causa estable, los ms
-    medidos y los intentos (aditivos `attempts_ms`/`attempts`; `latency_ms`
-    sigue siendo el último intento) — jamás texto del proveedor ni la clave.
+    `cause` ∈ `{latency_gate, rate_limited}` (beta.20) según 3 intentos lentos
+    o un 429 del proveedor. Aborta SIN indexar nada; `details` lleva solo la
+    causa estable, los ms medidos y los intentos (aditivos `attempts_ms`/
+    `attempts`; `latency_ms` es el último intento) — jamás texto del proveedor
+    ni la clave.
     """
+    if cause == "rate_limited":
+        message = (
+            f"El proveedor limitó la tasa (429) a los {latency_ms} ms: se aborta sin indexar nada."
+        )
+    else:
+        message = (
+            f"La llamada probe del proveedor tardó {latency_ms} ms "
+            f"(umbral {threshold_ms} ms): se aborta sin indexar nada."
+        )
     return {
         "error": {
             "code": "E_PROVIDER_LATENCY",
-            "message": (
-                f"La llamada probe del proveedor tardó {latency_ms} ms "
-                f"(umbral {threshold_ms} ms): se aborta sin indexar nada."
-            ),
+            "message": message,
             "fix_hint": FIX_PROVIDER_LATENCY,
             "details": {
-                "cause": "latency_gate",
+                "cause": cause,
                 "latency_ms": latency_ms,
                 "threshold_ms": threshold_ms,
                 "attempts_ms": list(attempts_ms),
