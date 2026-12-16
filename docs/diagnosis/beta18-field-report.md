@@ -6,7 +6,11 @@
 indexa), pero una indexación viable se aborta por un pico transitorio y los fallos
 del proveedor se reportan como si fueran PDFs corruptos
 **Status:** contrato `0.1.0-beta.19` implementado y verificado en local
-(D-GATE2/D-FILE2; §8) — listo para commits + bump/publicación PyPI-only beta.19
+(D-GATE2/D-FILE2; §8) — listo para commits + bump/publicación PyPI-only beta.19.
+**Adenda post-cierre 2026-12-15 (§8.3):** evidencia de logs recibida y decisión
+D-ATTEMPTS congelada e implementada y verificada en local (§8.3(c));
+beta.19 commiteada en local **sin publicar** (pausa explícita del dueño);
+quedan por ordenar los commits del delta corrector, el bump y la publicación.
 **Versión:** campo sobre `0.1.0-beta.18` · contrato beta.19 · rama `release/v0.1.0` @ `01e6a19`
 **Alcance:** informe de campo del dueño sobre beta.18 + diagnóstico de causa raíz
 verificado en el código pineado. Implementación beta.19 y verificación real en §8.
@@ -234,6 +238,10 @@ sección no publica nada.
   indeterminables** sin las líneas de log de §6 (tipos de excepción y tramos
   `extrayendo`/`extraído`): la petición al dueño sigue abierta; §4 se sostiene
   por lectura de código, pero el caso concreto de campo no queda cerrado.
+  **[Enmienda post-cierre 2026-12-15]** — cerrado por los logs del campo
+  recibidos tras este cierre: ver §8.3 (los 4 PDFs sí se extrajeron; causa =
+  cuota gratuita diaria agotada, reintentada hasta el deadline por lote). El
+  texto anterior queda intacto como histórico; no se reescribe en silencio.
 - **Patrón gemelo `api_cut` en la ruta de lectura intacto** (`embedder.py`):
   transporta aún `str(exc)` scrubeado fuera del camino del gate; es el mismo
   patrón que el corrector de seguridad cerró en el camino de intentos y queda
@@ -265,9 +273,152 @@ sección no publica nada.
 - **Trade-off D-GATE2:** un refresh sin cambios con provider API paga
   igualmente hasta 3 llamadas probe en el peor caso (1 en beta.18).
 
-### 8.3 Conclusión
+### 8.3 Adenda post-cierre — evidencia de logs de campo y decisión D-ATTEMPTS (2026-12-15)
 
-Listo para commits + bump/publicación PyPI-only beta.19.
+Tras el cierre de §8 llegaron los logs de campo del dueño que §6 pedía: cierran
+el caso concreto (R2/§4) y motivan una adenda de política de intentos —
+**D-ATTEMPTS**, aprobada por el dueño y congelada en
+[spec-mcp-server](../../specs/spec-mcp-server.md) §Enmienda beta.19 (adenda
+D-ATTEMPTS) y [spec-rag-engine](../../specs/spec-rag-engine.md) §Enmienda
+beta.19 (adenda D-ATTEMPTS). beta.19 está commiteada en local **sin publicar**
+(pausa explícita del dueño; rama `release/v0.1.0`): esta adenda se corrige en
+beta.19 **antes** de publicar.
+
+#### (a) Evidencia de logs y conclusión cerrada
+
+Refresh fallido de `elapsed_ms=1,706,700` (~28 min; el mismo de §2):
+
+| PDF | Extracción según log (`extrayendo`/`extraído`) | Resultado en la pasada |
+| --- | --- | --- |
+| 335 págs. | 230348 ms | `Descartado … extraction_failed — DeadlineExceededError` |
+| 444 págs. | 427030 ms | `Descartado … extraction_failed — DeadlineExceededError` |
+| 952 págs. | 422341 ms | `Descartado … extraction_failed — DeadlineExceededError` |
+| 1313 págs. | 489916 ms | `Descartado … extraction_failed — DeadlineExceededError` |
+| 16 págs. | 21327 ms | único indexado |
+
+- Los 4 PDFs grandes **sí se extrajeron** (tiempos de la tabla) y fallaron
+  después, en el embed: primero 429 `free-models-per-min` (límite 20/min,
+  `remaining=0`) y después 429 `free-models-per-day` (límite 50/día,
+  `remaining=0`; el propio error ofrece como remedy el reset diario o añadir
+  créditos). Los reintentos llegaron hasta **attempt 23** y la pasada cerró
+  con `DeadlineExceededError` ×4 (etiqueta beta.18; el tipo real es el
+  deadline de la op alcanzado tras agotar reintentos).
+- **Conclusión cerrada (CONFIRMADO):** no fue extracción ni corrupción — los
+  mismos PDFs se indexaron en refreshes previos del mismo log —; fue la
+  **cuota gratuita diaria agotada**, reintentada hasta el deadline por lote
+  con ≤4 núcleos en vuelo. §6 queda cerrado y la sospecha R2 confirmada en
+  causa (y corregida en forma por D-FILE2 + esta adenda).
+- Ruido menor sin efecto: `Task was destroyed… LoggingWorker` en un refresh
+  previo **exitoso** (`indexed=3`): teardown del loop del probe.
+
+#### (b) Decisión del dueño — D-ATTEMPTS, con sus números
+
+Hechos del pin (`cocoindex 1.0.25` / `litellm 1.110.4`, verificados en el
+venv; no se re-derivan aquí): la op `LiteLLMEmbedder` no expone tope de
+intentos y reintenta lo reintentable (429/408/409/425/5xx/transporte) con
+backoff 1→2→4→8→16→30→30… dentro de su `timeout` (default 600 s); equivalencia
+deadline→intentos máximos de capa: 30 s=5, 60 s=6, **120 s=8** (arranques 0,
+1, 3, 7, 15, 31, 61, 91), 600 s=24 — el «attempt 23» del log es esa capa, y
+cada intento de capa puede ser ≤3 HTTP (SDK openai, rama `openai/<id>`). El
+loop no lee `Retry-After` ni `X-RateLimit-Reset` ni distingue el 429
+por-minuto del diario.
+
+- **N1 — deadline de escritura = 120 s:** la op del lifespan de escritura se
+  construye con `timeout=120` vía la constante existente
+  `EMBED_TIMEOUT_SECONDS=120` (`config.py:366`, sin crear otra) ⇒ máx. 8
+  intentos de capa por llamada. Solo la rama `litellm` (la op local no recibe
+  `timeout`); el gate conserva su deadline propio = umbral (10 s), intacto.
+- **N1b — deadline de lectura = 120 s:** la op de lectura (read path MCP)
+  también se construye con `timeout=120`; el bound visible del caller no
+  cambia (ya 120 s), pero desaparece la corrutina zombi de hasta 600 s que
+  retenía el lock tras el timeout del caller.
+- **N2 — por fichero (sin cambio):** un lote embed fallido declara el
+  fichero `embed_failed` (status quo D-FILE2).
+- **N3 — circuit-breaker por refresh W=3:** se cuentan los núcleos (contenido
+  único) con `embed_failed` en orden de finalización; un éxito resetea los
+  consecutivos; al 3.er fallo consecutivo el breaker se dispara y queda
+  **latcheado** el resto de la pasada (un éxito posterior en vuelo no lo
+  rearma). Al inicio del cuerpo de un núcleo MISS (antes de extraer), si está
+  disparado se aborta sin extracción lanzando el fallo embed con la última
+  `cause` almacenada; los hits de memo no ejecutan el cuerpo y quedan
+  inmunes. Los núcleos ya en vuelo no se cancelan (sin token cruzado en el
+  pin) y corren hasta su deadline en paralelo; los pendientes disparados
+  salen `embed_failed` con la última `cause` y `ms` ≈ 0 (solo sellado), los
+  ya indexados quedan indexados y el refresh devuelve su `RefreshReport`
+  normal, sin excepción nueva de tool. Vale para cualquier provider y
+  también para `add_source` (misma pasada, `latency_gate=False`).
+- **Gate intacto:** sin red desde el inicio, el gate aborta a los 30 s
+  (3×10 s) con `E_PROVIDER_LATENCY` y cero ficheros tocados; el breaker ni se
+  arma. **`cause`:** `DeadlineExceededError` hereda de `TimeoutError` ⇒
+  `provider_cause_token` (`config.py:395`) ya clasifica la muerte por
+  deadline como `timeout`, sin cambio de tabla — al cortar se pierde el 429
+  original —; `rate_limited` solo si emerge el 429 mismo sin agotar el
+  deadline. El log local conserva el detalle del proveedor (scrub
+  beta.17/18 intacto).
+- **Efecto esperado sobre este caso (estimación de política, no medición):**
+  ruta mandante ≈ extracción más larga (489916 ms) + deadline embed nuevo
+  (120 s) ≈ **610 s frente a 1706700 ms** observados: **−62 %** esperado,
+  porque los pendientes ya no pagan reintentos hasta 600 s por lote tras el
+  3.er fallo consecutivo.
+
+#### (c) Corrección en beta.19 antes de publicar — verificación real del corrector
+
+La adenda D-ATTEMPTS se implementó en el delta corrector sobre beta.19
+(timeout 120 s en escritura y lectura con la constante existente + breaker
+W=3: conteo en `_load_core`, chequeo pre-extracción en el cuerpo del núcleo
+miss, latcheo y semántica de pendientes de §(b)) y se verificó con las
+cifras siguientes, tal cual se ejecutaron. Intactos: el gate D-GATE2
+(3 intentos × umbral, aborto a los 30 s sin red), D-FILE2
+(`embed_failed`/`cause`/`ms` del núcleo) y el scrub de logs/payload. Las
+cifras de §8.1 son las de beta.19 pre-adenda.
+
+| Frente | Resultado real del corrector | Qué aserta |
+| --- | --- | --- |
+| Timeouts 120 s | `embed_breaker` **6 passed**, timeouts por captura: lifespan **120**, op real `_timeout==120s` frente a **600 s sin parámetro**, lectura **120** | Escritura y lectura quedan acotadas a 120 s (máx. 8 intentos de capa por llamada frente a 24 a 600 s), reutilizando la constante única existente |
+| Breaker W=3 | `embed_breaker` **6 passed** (estado: 2 fallos no disparan / 3.º sí con última `cause` / reset sin deslatcheo; el cuerpo aborta antes de extraer) · `refresh_files` **6 passed** (engine real con embedder siempre-429 registrando en fichero lateral: 8 docs, **0 indexados**, todos `embed_failed`/`rate_limited`, llegaron al embedder entre 3 y 6 docs, ≥2 pendientes sin tocarlo y con `ms` menor que todo trabajo real) | Al 3.er fallo embed consecutivo el breaker se latchea; los pendientes salen `embed_failed` sin extracción ni llamada al embedder y con `ms` solo de sellado |
+| Tests dirigidos y calidad | `latency_gate` **16 passed** · `just quality` verde: ruff limpio, fmt **329 ficheros**, mypy strict **44 ficheros**, **912 unit passed** (101 s) | El gate D-GATE2 y los contratos de tipos/estilo quedan intactos tras la adenda |
+| Suites engine / MCP tools | `just test-engine`: **85 por composición** —1.ª corrida **84 passed / 1 failed** (pytest 2132 s; receta 2150 s), el fallo era el literal de fuente `_build_embedder(config)` en `test_pipeline_integration.py:470` (la adenda cambia el call del lifespan), ajustado al call completo conservando la aserción de orden y re-corrido focalizado: **1 passed (76,59 s)**— · `just test-mcp-tools`: **82 passed** (receta 1256 s), sin ediciones | Shapes del wire y del engine en verde sobre el árbol corregido; `test-engine` verde por composición, no por re-corrida entera tras el ajuste |
+| Seguridad del delta | **GO, 0 hallazgos** (Critical/High/Medium/Low/Info = 0): holder de módulo restaurado en todos los caminos de `refresh_blocking` (`locked` ni crea estado; gate/cancelación/excepción vía `finally` con anterior capturado); `cause_token` solo del vocabulario cerrado o `null`; timeouts 120 reutilizando la constante única | Sin fuga de texto del proveedor al wire ni al log por la adenda, sin constantes duplicadas |
+| Barrido final | `just test-mcp-wire` **33 passed** (392 s) · `just test-acceptance` **10 passed** (2 s) · `just bench-smoke` **PASS, Δ 1935 ms** (n=1, cold 26548 ms, 50/50; `bench-run-20261216T035710Z.json`) · `just md-lint` **0 issues / 90 ficheros** | Wire, aceptación golden y benchmark de delta en verde sobre el árbol final |
+| Herencia por deadline (pin) | Verificado en el venv (debugger): `DeadlineExceededError` hereda de `TimeoutError` ⇒ `cause:"timeout"` en muertes por deadline **sin tocar la tabla** | La clasificación vigente cubre el deadline sin vocabulario nuevo |
+
+**Desviación de implementación declarada:** el transporte del breaker es
+un holder de módulo (`_active_breaker`, patrón `_active_roots`
+preexistente) y **no** `ContextVar` como prescribía el encargo inicial — el
+test de engine lo falsó (las tareas del core Rust no heredan el contexto del
+hilo llamante: los 8 docs llegaron al embedder); la evidencia quedó en el
+docstring del holder. Las specs congeladas no nombran el mecanismo, sin
+conflicto.
+
+**Residuales de la adenda (sin maquillar):**
+
+- **El holder asume pasadas serializadas por el lock de refresh:** dos
+  refreshes concurrentes en proceso exigirían otro transporte; hoy el lock
+  lo impide.
+- **La probabilidad de abortar una indexación viable** (batch salvable
+  entre 120–600 s) sigue **sin cuantificar** (depende de la ventana de
+  cuota).
+- **`cause:"timeout"` en muertes por deadline pierde el 429 original**
+  (decisión del dueño, limitación del pin); el log local conserva el
+  detalle del proveedor.
+- **`test-engine` verde por composición** (ver la fila de suites): el
+  ajuste del literal de fuente se re-corrió focalizado, no la suite entera.
+- **Ruido `Task destroyed… LoggingWorker`** puede seguir apareciendo al
+  cerrar el loop del probe (observado inofensivo en campo, sin cambio en
+  esta adenda).
+- **`api_cut` y demás residuales de §8.2 intactos.**
+
+La publicación sigue en pausa: beta.19 no se publica tal cual está
+commiteada en local; quedan por ordenar los commits del delta corrector, el
+bump y la publicación.
+
+### 8.4 Conclusión (enmendada por §8.3)
+
+Sustituye el cierre anterior («Listo para commits + bump/publicación
+PyPI-only beta.19»): los commits locales ya existen, la publicación está en
+pausa y D-ATTEMPTS ya está implementada y verificada en local (§8.3(c));
+quedan por ordenar los commits del delta corrector, el bump y la
+publicación.
 
 ---
 

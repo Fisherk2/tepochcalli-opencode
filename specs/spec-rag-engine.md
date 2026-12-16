@@ -1,6 +1,6 @@
 # Spec: Motor RAG — flujo CocoIndex multi-raíz sobre el vault
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas I4/I5 del wizard y `MODEL_DIR`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14 (nota bench-first de headings)** (§Enmienda beta.17 — congelamiento de contrato) · **Nota beta.18 — gate de latencia tras el lock** (§Semántica incremental Δ) · **Enmienda beta.19 — D-GATE2/D-FILE2** (§Enmienda beta.19)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas I4/I5 del wizard y `MODEL_DIR`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14 (nota bench-first de headings)** (§Enmienda beta.17 — congelamiento de contrato) · **Nota beta.18 — gate de latencia tras el lock** (§Semántica incremental Δ) · **Enmienda beta.19 — D-GATE2/D-FILE2** (§Enmienda beta.19) · **Adenda beta.19 D-ATTEMPTS 2026-12-15** (§Enmienda beta.19 (adenda D-ATTEMPTS))
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -313,11 +313,7 @@ flowchart LR
   `last_refresh_roots`/`available_roots` para que vea qué está indexado en vez de adivinarlo
   (ADR-010 §4.1).
 * Concurrencia: un lockfile de un solo proceso en `.tepochcalli/flow/`; una segunda invocación devuelve `{scanned:0, indexed:0, skipped:0}` con nota `locked` en vez de correr dos escrituras (riesgo asumido en ADR-002 §6).
-* **Gate beta.19 (D-GATE2, solo API; sustituye el de 1 llamada de beta.18):** tras el lock
-  y antes del walk, solo provider `litellm`: hasta 3 intentos secuenciales de `embed("test")`
-  cronometrado, cada uno acotado al umbral (`LATENCY_GATE_THRESHOLD_MS = 10_000`); primer
-  intento `<=10000` ⇒ continúa, 3 lentos ⇒ aborto sin tocar el índice (`E_PROVIDER_LATENCY`,
-  spec-mcp-server §Enmienda beta.19). Local/`none`: skip, cero llamadas extra.
+* **Gate beta.19 (D-GATE2, solo API; sustituye el de 1 llamada de beta.18):** tras el lock y antes del walk, solo provider `litellm`: hasta 3 intentos secuenciales de `embed("test")` cronometrado, cada uno acotado al umbral (`LATENCY_GATE_THRESHOLD_MS = 10_000`); primer intento `<=10000` ⇒ continúa, 3 lentos ⇒ aborto sin tocar el índice (`E_PROVIDER_LATENCY`, spec-mcp-server §Enmienda beta.19). Local/`none`: skip, cero llamadas extra.
 
 ### Presupuesto de escala (criterio 6)
 
@@ -483,16 +479,16 @@ heading aun levantando D54; docx sintético 3/4 con heading si se levanta). Sin 
 
 **Status: congelamiento documental 2026-12-15** — campo beta.18 ([beta18](../docs/diagnosis/beta18-field-report.md) §3/§4). Sustituye el mecanismo beta.18 de §Semántica incremental Δ; contrato completo en [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.19.
 
-* **Pipeline del gate:** tras el lock y antes del walk, solo `litellm`. La op del gate se construye
-  **una vez por refresh** y se reutiliza en hasta 3 intentos secuenciales de `embed("test")` con
-  `perf_counter` alrededor, sin esperas propias; su `timeout` de construcción = umbral (10000 ms;
-  vencerlo, incl. `DeadlineExceededError`, cuenta como lento y acota los reintentos internos de
-  la op): un intento = una llamada acotada, no una pasada de 600 s. Primer `<=10000` ⇒ continúa;
-  3 lentos ⇒ `E_PROVIDER_LATENCY`
-  sin tocar índice; fallo no-deadline ⇒ clasificación vigente, nunca `E_PROVIDER_LATENCY`. Sin
-  memo por intento: llamada real (residual declarado si el pin no lo permite). Escritura/lectura
-  conservan su deadline.
-* **Núcleo y `ms`:** extracción (markitdown/UTF-8) → chunking → embed → sellado de ruta. `extraction_failed` solo si falla la extracción; **`embed_failed`** si falla el embedder en el núcleo (ya no se disfraza un rate-limit).
-  `files[].ms` = núcleo + sellado (en error, hasta el fallo) y `cause` solo en entradas `error`,
-  del vocabulario `provider_cause_token` (spec-mcp-server §Enmienda beta.19). Sin backoff nuevo
-  ni OCR (sin capa ⇒ `extraction_failed`); `max_inflight_requests` fuera de beta.19.
+* **Pipeline del gate:** tras el lock y antes del walk, solo `litellm`. La op del gate se construye **una vez por refresh** y se reutiliza en hasta 3 intentos secuenciales de `embed("test")` con `perf_counter` alrededor, sin esperas propias; su `timeout` de construcción = umbral (10000 ms; vencerlo, incl. `DeadlineExceededError`, cuenta como lento y acota los reintentos internos de la op): un intento = una llamada acotada, no una pasada de 600 s. Primer `<=10000` ⇒ continúa; 3 lentos ⇒ `E_PROVIDER_LATENCY` sin tocar índice; fallo no-deadline ⇒ clasificación vigente, nunca `E_PROVIDER_LATENCY`. Sin memo por intento: llamada real (residual declarado si el pin no lo permite). Escritura/lectura: deadline 120 s (adenda D-ATTEMPTS abajo).
+* **Núcleo y `ms`:** extracción (markitdown/UTF-8) → chunking → embed → sellado de ruta. `extraction_failed` solo si falla la extracción; **`embed_failed`** si falla el embedder en el núcleo (ya no se disfraza un rate-limit). `files[].ms` = núcleo + sellado (en error, hasta el fallo) y `cause` solo en entradas `error`, del vocabulario `provider_cause_token` (spec-mcp-server §Enmienda beta.19). Sin backoff nuevo ni OCR (sin capa ⇒ `extraction_failed`); `max_inflight_requests` fuera de beta.19.
+
+## Enmienda beta.19 (adenda D-ATTEMPTS) — dónde vive el breaker y el deadline de la op de escritura
+
+**Status: adenda de congelamiento 2026-12-15 (decisión del dueño)** — contrato observable en [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.19 (adenda D-ATTEMPTS); evidencia de campo en [diagnóstico beta.18](../docs/diagnosis/beta18-field-report.md) §8.3. Contracción editorial para mantener <500 líneas: solo se quitaron saltos de línea manuales de §Semántica incremental Δ y de §Enmienda beta.19 anterior (texto íntegro, salvo el deadline corregido); ninguna norma vigente se pierde. El pin (`cocoindex 1.0.25` / `litellm 1.110.4`) no expone tope de intentos ni cancelación cruzada: el deadline de la op es la única cota por llamada (120 s = máx. 8 intentos de capa; detalle en la spec MCP).
+
+* **Deadline de la op de escritura (N1):** el lifespan de escritura construye la op `litellm` con `timeout=EMBED_TIMEOUT_SECONDS` (120, constante existente, sin crear otra); la rama local no recibe `timeout`. La op del gate es otra construcción, con su `timeout` = umbral (10000 ms) intacto; escritura y lectura comparten el valor 120 (la de lectura vive en la capa MCP, N1b).
+* **Estado del breaker (por pasada, en memoria):** al inicio de cada pasada de refresh se crean contador de consecutivos, bandera de latcheo y última `cause`; no persiste entre pasadas. Se arma tras pasar el gate (sin red al inicio ⇒ aborto del gate a los 30 s, cero ficheros, breaker ni armado) y aplica a cualquier provider, también a la pasada interna de `add_source` (`latency_gate=False`).
+* **Conteo en `_load_core` (N3):** cuando un núcleo (contenido único) termina, `_load_core` registra el resultado **en orden de finalización**: `embed_failed` incrementa los consecutivos y guarda su `cause` como última; un núcleo con éxito los resetea a 0. Al 3.er consecutivo se dispara el breaker y queda **latcheado** para el resto de la pasada: un éxito posterior en vuelo **no** lo rearma (el reset solo limpia consecutivos, nunca el latcheo).
+* **Chequeo pre-extracción en el cuerpo del núcleo MISS:** antes de extraer, el cuerpo consulta el estado; si está disparado aborta **sin extracción** lanzando el fallo embed con la última `cause` almacenada, que `_load_core` publica como `embed_failed` con esa `cause` y `ms` ≈ 0 (solo sellado). Los hits de memo no ejecutan el cuerpo (sin chequeo, inmunes) y resellan por el camino habitual.
+* **En vuelo y cierre de pasada:** los núcleos ya iniciados **no se cancelan** (sin token cruzado en el pin) y corren hasta su deadline de 120 s en paralelo; sus éxitos quedan indexados sin rearmar el breaker. La pasada cierra con su reporte normal (`scanned/indexed/skipped/elapsed_ms/locked/roots` + `files[]`), sin excepción nueva: los pendientes disparados cuentan en `skipped` como el resto de errores.
+* **`cause` (sin cambio de tabla):** `DeadlineExceededError` hereda de `TimeoutError` ⇒ `provider_cause_token` (`config.py:395`) ya clasifica toda muerte por deadline como `timeout` — el 429 original se pierde al cortar — y `rate_limited` solo aparece si emerge el 429 mismo. Un lote embed fallido sigue declarando su fichero `embed_failed` (N2, sin cambio).
