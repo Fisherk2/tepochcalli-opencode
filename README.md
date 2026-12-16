@@ -291,7 +291,7 @@ Multi-vector or multimodal models such as `ibm-granite/granite-embedding-748m-vi
 
 The HF tag filter (`embeddings`, `text-embeddings-inference`, `text-embeddings`, `embedding`) only suggests rows in the menu; it is not a security gate. You may type any model ID — the `test-embed` gate decides whether it actually works before anything is written.
 
-Download progress uses the real total from a `dry_run` listing, and heavy framework formats (`onnx`/`openvino`/`tf`/`pytorch`) are excluded from what gets fetched. The wizard denies `custom_code` by default: a metadata-only probe lists the `.py` files and names the repo and pinned SHA before asking for explicit consent, because third-party code would run inside the vault venv. Interrupted downloads are not resumable across processes — `huggingface_hub` 1.33.0 retries within a single run only, so `.cache/` is a workspace, not a resumable transfer.
+Download progress uses the real total from a `dry_run` listing, and heavy framework formats (`onnx`/`openvino`/`tf`/`pytorch`) are excluded from what gets fetched. The wizard denies `custom_code` by default: a metadata-only probe lists the `.py` files and names the repo and pinned SHA before asking for explicit consent, because third-party code would run inside the vault venv. Interrupted downloads are not resumable across processes — `huggingface_hub` 2.7.0 retries within a single run only, so `.cache/` is a workspace, not a resumable transfer.
 
 <p align="right">(<a href="#tepochcalli-obsidian-workspace">back to top</a>)</p>
 
@@ -377,18 +377,18 @@ export REPO_ID="BAAI/bge-m3"                     # your HuggingFace model id
 export SLUG="$(printf '%s' "$REPO_ID" | sed 's|/|__|g')"
 
 # 2) Pin the exact commit — there is no default model and no branch/tag revisions.
-export SHA="$(uvx --from "huggingface_hub==1.33.0" hf models info "$REPO_ID" \
+export SHA="$(uvx --from "huggingface_hub==2.7.0" hf models info "$REPO_ID" \
               --format json | jq -r .sha)"
 
 # 3) Inspect the download before fetching (needs network; prints files + total size).
-uvx --from "huggingface_hub==1.33.0" hf download "$REPO_ID" --revision "$SHA" \
+uvx --from "huggingface_hub==2.7.0" hf download "$REPO_ID" --revision "$SHA" \
   --exclude "onnx/*" --exclude "openvino/*" --exclude "openvino_model.*" \
   --exclude "*.h5" --exclude "*.onnx" --exclude "*.msgpack" --dry-run
 
 # 4) Download straight into <MODEL_DIR>/<slug>@<sha>/ — the layout Tepochcalli loads.
 #    With --local-dir nothing touches the global HF cache; a small .cache/huggingface/
 #    bookkeeping folder stays INSIDE the snapshot dir (keep it: enables offline re-use).
-uvx --from "huggingface_hub==1.33.0" hf download "$REPO_ID" --revision "$SHA" \
+uvx --from "huggingface_hub==2.7.0" hf download "$REPO_ID" --revision "$SHA" \
   --exclude "onnx/*" --exclude "openvino/*" --exclude "openvino_model.*" \
   --exclude "*.h5" --exclude "*.onnx" --exclude "*.msgpack" \
   --local-dir "$MODEL_DIR/$SLUG@$SHA"

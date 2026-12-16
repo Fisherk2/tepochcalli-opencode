@@ -458,7 +458,7 @@ rust-wheel target_dir=cargo_target:
     cd {{crate_dir}}
     # shortcut: maturin parchea ese ELF in-place (hardlink dentro del target) y
     # una 2ª corrida no sabe reparar una rueda ya parcheada; borrar sus dos
-    # copias staged hace la receta idempotente (maturin 1.15). Quitar al subir
+    # copias staged hace la receta idempotente (maturin 1.16). Quitar al subir
     # de versión si el fallo «Cannot repair wheel» ya no aparece.
     rm -f "{{target_dir}}/maturin/tepochcalli" {{target_dir}}/release/build/tepochcalli/*/out/tepochcalli
     CARGO_TARGET_DIR="{{target_dir}}" uvx --from 'maturin[patchelf]==1.16.0' maturin build --release --out dist

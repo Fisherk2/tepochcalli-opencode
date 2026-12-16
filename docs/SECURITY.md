@@ -176,7 +176,7 @@ GitHub Release; el protocolo contractual de release por tag (`publish.yml`/`rele
 | Wizard `install.sh`/binarios (canal heredado) | `cargo binstall` / scripts de releases antiguas; hoy no hay assets binarios en Releases (ver README §Troubleshooting) | SHA-256 del asset cuando existe; caveat `curl \| sh`: inspeccionar el script o usar `uvx` |
 | `uv` | astral-sh (binario oficial, fase 4 wizard) | checksum del wizard |
 | Wheels Python (`cocoindex[lancedb,sentence-transformers,litellm]`, `markitdown[docx,pptx,xlsx,xls,pdf]`, `sentence-transformers`) | PyPI vía `uv sync`, pineado por `uv.lock` | hashes del lockfile |
-| Modelo de embeddings elegido (ID de HF libre o fila del catálogo; sin default) | HuggingFace, repositorio del ID elegido | revisión pin por SHA documentada en specs/spec-embeddings.md; snapshot en `<MODEL_DIR>/<slug>@<sha>/` vía subprocess `uvx --from "huggingface_hub==1.33.0" hf download … --local-dir` (D-016/ADR-023, Accepted 2026-12-07); cache en `MODEL_DIR` (default `models/`) |
+| Modelo de embeddings elegido (ID de HF libre o fila del catálogo; sin default) | HuggingFace, repositorio del ID elegido | revisión pin por SHA documentada en specs/spec-embeddings.md; snapshot en `<MODEL_DIR>/<slug>@<sha>/` vía subprocess `uvx --from "huggingface_hub==2.7.0" hf download … --local-dir` (D-016/ADR-023, Accepted 2026-12-07); cache en `MODEL_DIR` (default `models/`) |
 | Payload del vault (tarball template, **compatibilidad**) | asset `tepochcalli-workspace-<ver>.tar.gz` de la misma GitHub Release, **solo** con `--payload-url` + `--payload-sha256` | SHA-256 del sidecar (obligatorio con el override); en el default no hay descarga del payload |
 
 Regla: ninguna descarga pasa por espejos/proxies de terceros por defecto; `--offline` desactiva
@@ -191,7 +191,7 @@ red más allá del mirror configurado), lista los `.py`, nombra repo+SHA y advie
 tercero se ejecuta en el venv del vault y puede leer `00-resources/`, `.tepochcalli/db/` y el TOML
 con la API key. Solo un **Yes** explícito activa `--trust-remote-code` y escribe la constancia en
 `.tepochcalli/tepochcalli.toml`; bajo `--non-interactive` el bloqueo es tipado (43-45), sin escribir
-modelo. No hay reanudación entre procesos: `huggingface_hub` 1.33.0 solo reintenta dentro de una
+modelo. No hay reanudación entre procesos: `huggingface_hub` 2.7.0 solo reintenta dentro de una
 corrida y `.cache/` es un workspace, no una descarga reanudable.
 
 ## Model de amenaza resumido (v1)

@@ -24,6 +24,7 @@
 .tepochcalli/db/
 .tepochcalli/models/
 /.tepochcalli/tepochcalli.toml
+/.tepochcalli/.installed-extra
 .tepochcalli-staging*/
 .tepochcalli-backup-*/
 

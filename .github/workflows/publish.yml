@@ -69,7 +69,7 @@ jobs:
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
           "${HOME}/.local/bin/just" --version
 
-      # `wheel-data/` está gitignored: sin este staging, maturin 1.15 muere con
+      # `wheel-data/` está gitignored: sin este staging, maturin 1.16 muere con
       # «No such data directory» y la rueda saldría sin payload. La receta
       # stagea desde `git ls-files`, construye, comprueba techo/contenido y
       # ejecuta `uvx --from <rueda> tepochcalli --version`.

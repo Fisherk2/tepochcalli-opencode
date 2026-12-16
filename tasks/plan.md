@@ -64,7 +64,7 @@ graph TB
     PINS --> GATE["S-gate429 T21-T22 (Python, tras S-batch: comparte app.py y embedder.py)"]
     PINS --> UPD["S-update T23-T24 (Rust, independiente en paralelo)"]
     SP1 -.-> B64["SP1 verde (Go acepta 128): batch 64 nativo aprobado en CP-B20-2"]
-    BATCH --> CLOSE["S-close T25-T28"]
+    BATCH --> CLOSE["S-close T25-T27"]
     GATE --> CLOSE
     UPD --> CLOSE
 ```

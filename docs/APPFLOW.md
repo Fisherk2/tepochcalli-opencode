@@ -220,7 +220,7 @@ instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la cap
    carpeta `.tepochcalli/config/` desaparece; `api_key` en claro con permisos `600` y gitignore
    **por fichero** (el staging de la rueda es `git ls-files -z -- obsidian-workspace`: lo no
    ignorado viajaría a PyPI). Modelo en `MODEL_DIR` (default `.tepochcalli/models`, D-015) vía
-   subprocess `uvx --from "huggingface_hub==1.33.0" hf download` (D-016, ADR-023 Accepted 2026-12-07; era
+   subprocess `uvx --from "huggingface_hub==2.7.0" hf download` (D-016, ADR-023 Accepted 2026-12-07; era
    `huggingface_hub` 1.33.0 en proceso).
 7. **Embedders (ADR-020 Accepted 2026-12-01):** **sin default de modelo** — catálogo sugerido + ID libre de
    HuggingFace saneado a modelos con etiquetas de embedding; gate `test-embed`; `--skip-model`
@@ -439,7 +439,7 @@ o re-entrada `tepochcalli config embedder`):**
    badge `Recomendable ✅/⚠️/⛔`) → «Cambiar Modelo» → V-10 → V-11 (ID HF) o V-12 (API) → V-05.
 2. V-13 pinta **C1 `List models`** (todo `MODEL_DIR`; el objetivo lleva badge `update` si existe
    o `install` si no; HEAD vía `hf models info`) → **C2 `Download model`**
-   (`uvx --from "huggingface_hub==1.33.0" hf download` al HEAD o al id nuevo; los modelos se
+   (`uvx --from "huggingface_hub==2.7.0" hf download` al HEAD o al id nuevo; los modelos se
    **acumulan** — sin auto-GC, D-015) → **C3 `Write config`** (`.tepochcalli/tepochcalli.toml`).
 3. V-17: aviso **«índice obsoleto hasta `index_refresh`»** y listado de `MODEL_DIR` (nombre,
    directorio, peso GB). El re-index pertenece al harness (b10/D-019); `--keep-previous` deja de

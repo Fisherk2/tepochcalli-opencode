@@ -217,6 +217,8 @@ cada major con su verificación dirigida y su reversión posible por commit.
 ## 9. Notas de enmienda
 
 * FTR del dueño concedido 2026-12-16 en CP-B20-2; el lote por defecto de S-batch queda en el batcher interno de la op (64), con SP1 aceptando 128 en gateway GO.
+* Nota 2026-12-16: el pin `huggingface_hub==2.7.0` de este ADR supera también la mención `1.33.0` del cuerpo congelado de ADR-023 (sin re-editarlo); la auditoría OSV 2026-12-16 sobre `uv.lock` (213 paquetes) y `Cargo.lock` (180 crates) devolvió 0 advisories (control `pillow 12.3.0`=62), cerrando el hueco OSV declarado en §6.
+
 *Sin notas de reversión al aceptar el ADR (2026-12-16). Toda reversión o shim que fuerce un major
 se anota aquí con fecha y motivo, según §8.*
 

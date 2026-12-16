@@ -55,8 +55,9 @@ PyPI, sin `push`.
 torch
 
 * [x] T25 bump espejo 16 ficheros — 4bb5aee
-* [ ] T26 CHANGELOG §beta.20; README solo con OK CP-B20-6
+* [x] T26 CHANGELOG §beta.20; README solo con OK CP-B20-6 — 1ee8113
 * [ ] T27 revisión · `just ci` completo · `just coverage` · `just md-lint` · `just mermaid-check`
 
 **CP-B20-6 ⛔** · [ ] ci/coverage verdes local · [ ] ¿autoriza README? · [ ] ¿OK publicación (tag o
 solo PyPI) o sin publicar? sin OK: ni tag ni Release ni PyPI ni `push`
+· evidencia correctores: `1d9b769` (Rust F-1/a11y/tests); `4db3332` (Python: gate headroom/pre-import, tests G1/G2/G5/G6/G14/G16/G12, spec local)
