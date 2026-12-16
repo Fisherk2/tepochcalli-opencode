@@ -36,16 +36,19 @@ dependencies = [
 # https://download.pytorch.org/whl/cu130/torch/); `cu126` = wheel CUDA 12.6
 # (torch 2.14.1+cu126 en https://download.pytorch.org/whl/cu126/torch/) para
 # GPUs con compute capability <7.5 (≥5.0), que cu130 no compila.
+# SP5/ADR-029: torch divergente por extra — `cpu` y `rocm714` fijan 2.15.0
+# (existe en esos índices); `cu126`/`cu130` se quedan en 2.14.1 porque 2.15
+# no está publicado en esos índices a la fecha 2026-12-16.
 # Son extras en conflicto por pares: `uv sync` exige exactamente uno (el
 # wizard elige según `device` + CC sonda; el dev repo usa `cpu`, ver Justfile
 # `python-sync`).
-cpu = ["torch==2.14.1"]
+cpu = ["torch==2.15.0"]
 cu126 = ["torch==2.14.1"]
 cu130 = ["torch==2.14.1"]
-# ADR-028: rueda ROCm 7.14 TheRock (torch 2.14.1+rocm7.14) para GPU AMD en
-# Linux; su METADATA arrastra `rocm[device-all,libraries]==7.14.*` (todas las
-# gfx) y `triton-rocm`. El device persistido sigue siendo "cuda" (shim HIP).
-rocm714 = ["torch==2.14.1", "rocm[device-all,libraries]==7.14.*"]
+# ADR-028: rueda ROCm 7.14 TheRock (torch 2.15.0+rocm7.14, triton-rocm 3.9)
+# para GPU AMD en Linux; su METADATA arrastra `rocm[device-all,libraries]==7.14.*`
+# (todas las gfx) y `triton-rocm`. El device persistido sigue siendo "cuda" (shim HIP).
+rocm714 = ["torch==2.15.0", "rocm[device-all,libraries]==7.14.*"]
 
 [project.scripts]
 # Forma real de invocación: `python -m tepochcalli_mcp` (D17: el bit de
