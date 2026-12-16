@@ -121,11 +121,11 @@ constraint-dependencies = ["litellm>=1.113.5,<1.114", "filelock>=4.6.1", "pillow
 
 [dependency-groups]
 dev = [
-    "mypy==1.20.2",
-    "pytest",
-    "coverage",
+    "mypy==2.4.1",
+    "pytest>=9.2.0",
+    "coverage>=7.18.0",
     "ruff==0.17.7",
-    "pytest-xdist>=3.8.0",
+    "pytest-xdist>=3.9.0",
 ]
 
 [tool.ruff]
