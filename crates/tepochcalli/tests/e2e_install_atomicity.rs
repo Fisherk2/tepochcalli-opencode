@@ -207,7 +207,7 @@ fn i4_failures_compensate_without_touching_user_data() {
     let http = FakeHttp::new(files);
     let proc = FakeProc::scripted([Ok(CommandOutput {
         status: 0,
-        stdout: "uv 0.12.9".to_string(),
+        stdout: format!("uv {}", fetch::UV_VERSION),
         stderr: String::new(),
     })]);
     let state = tmp();

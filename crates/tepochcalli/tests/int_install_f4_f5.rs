@@ -132,7 +132,7 @@ fn stage_residue(dir: &Path) -> Vec<String> {
 
 #[test]
 fn uv_asset_table_covers_all_platforms_with_real_pins() {
-    assert_eq!(fetch::UV_VERSION, "0.12.9");
+    assert_eq!(fetch::UV_VERSION, "0.13.16");
     for (os, arch, filename) in [
         ("linux", "x86_64", "uv-x86_64-unknown-linux-gnu.tar.gz"),
         ("linux", "aarch64", "uv-aarch64-unknown-linux-gnu.tar.gz"),
@@ -325,7 +325,7 @@ fn i4_ok_creates_venv_with_project_env() {
     );
     let uv_str = uv.to_str().expect("utf8 tmp").to_string();
     // Every `uv` call runs in the project dir (pyproject.toml + uv.lock live
-    // there) with the uv 0.12.9 quirk env (the venv location is ONLY honored
+    // there) with the uv 0.13.16 quirk env (the venv location is ONLY honored
     // via `UV_PROJECT_ENVIRONMENT`, same as the repo's own Justfile).
     for call in &calls {
         assert_eq!(
@@ -363,7 +363,7 @@ fn i5_ok_runs_sync_frozen_with_project_env() {
     assert_eq!(calls.len(), 2, "sync + import check, got: {calls:?}");
     let uv_str = uv.to_str().expect("utf8 tmp").to_string();
     // Every `uv` call runs in the project dir (pyproject.toml + uv.lock live
-    // there) with the uv 0.12.9 quirk env (the venv location is ONLY honored
+    // there) with the uv 0.13.16 quirk env (the venv location is ONLY honored
     // via `UV_PROJECT_ENVIRONMENT`, same as the repo's own Justfile).
     assert_eq!(
         calls[0].program, uv_str,
@@ -473,11 +473,11 @@ fn compensate_fns_are_idempotent_and_never_touch_runtime_data() {
     assert_sentinels_intact(vault.path());
 }
 
-/// Real download of the pinned uv 0.12.9 asset for this platform + `uv
+/// Real download of the pinned uv 0.13.16 asset for this platform + `uv
 /// --version` through the real adapters. Ignored by default: needs network
 /// and ~19 MB. Never runs `sync` (torch would be ~1 GB).
 #[test]
-#[ignore = "real network: downloads the uv 0.12.9 release asset and runs `uv --version` (no sync)"]
+#[ignore = "real network: downloads the uv 0.13.16 release asset and runs `uv --version` (no sync)"]
 fn real_uv_asset_downloads_and_reports_version() {
     let asset = fetch::uv_asset_for_current_platform().expect("platform covered");
     let vault = tmp();

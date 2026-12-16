@@ -45,39 +45,39 @@ pub struct UvAsset {
 /// Official release base (astral-sh/uv GitHub releases, no remote scripts).
 pub const UV_RELEASE_BASE: &str = "https://github.com/astral-sh/uv/releases/download";
 
-/// Pinned `uv` (repo canonical: Justfile + `ci.yml` pin **0.12.9**).
-pub const UV_VERSION: &str = "0.12.9";
+/// Pinned `uv` (repo canonical: Justfile + `ci.yml` pin **0.13.16**).
+pub const UV_VERSION: &str = "0.13.16";
 
 pub const UV_ASSETS: &[UvAsset] = &[
     UvAsset {
         os: "linux",
         arch: "x86_64",
         filename: "uv-x86_64-unknown-linux-gnu.tar.gz",
-        sha256_hex: "ec7a99cd05e0cd7f80243f135ce1361c76835cb0ee60055d14d20eba8eba1460",
+        sha256_hex: "26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806",
     },
     UvAsset {
         os: "linux",
         arch: "aarch64",
         filename: "uv-aarch64-unknown-linux-gnu.tar.gz",
-        sha256_hex: "c36fe17937ff6bd16dc42fc13854b5465999fcab2efe0af559381e945e3c6001",
+        sha256_hex: "749fd234af76f25cbcce0d2d2e9be86e3c0d66fbfe41d8154f29f29b9face1fe",
     },
     UvAsset {
         os: "macos",
         arch: "x86_64",
         filename: "uv-x86_64-apple-darwin.tar.gz",
-        sha256_hex: "e1ca175824f1056589ce9908f7631879ebc3c36535b5e63dc06510beb370b4c1",
+        sha256_hex: "e76e05d64074f93886ea529d35cbadea6e416761c901912ccf2e921529b51ef2",
     },
     UvAsset {
         os: "macos",
         arch: "aarch64",
         filename: "uv-aarch64-apple-darwin.tar.gz",
-        sha256_hex: "301f72afaf54060f92da7016cb0115bd077f43a9c8e39c1d8170a0bac80fd398",
+        sha256_hex: "6705a3fdf9d789910aeb02bcd0b5aa865c62e7a524c5ef997599f263d98ec94c",
     },
     UvAsset {
         os: "windows",
         arch: "x86_64",
         filename: "uv-x86_64-pc-windows-msvc.zip",
-        sha256_hex: "ddbfcee1ac615a0499f6aa97b5ec8ebdf3ee4a7714a48055ec2ba0030e3cf810",
+        sha256_hex: "340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351",
     },
 ];
 

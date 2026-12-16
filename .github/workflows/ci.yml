@@ -100,17 +100,17 @@ jobs:
         # primer error de cualquier paso `run`).
         shell: bash
     env:
-      # uv 0.12.9 ignora [tool.uv] project-environment: solo env var (Justfile:42).
+      # uv 0.13.16 ignora [tool.uv] project-environment: solo env var (Justfile:42).
       UV_PROJECT_ENVIRONMENT: venv
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      # setup-uv instala uv 0.12.9 (misma versión pineada en el Justfile) y
+      # setup-uv instala uv 0.13.16 (misma versión pineada en el Justfile) y
       # cachea ~/.cache/uv: `enable-cache` es "auto" por defecto (action.yml de
       # esa revisión) ⇒ activo en pull_request/push sobre runners de GitHub.
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          version: "0.12.9"
+          version: "0.13.16"
 
       - name: Instala CPython 3.12 (gestionado por uv)
         # Patrón documentado por setup-uv (FAQ «Do I still need setup-python»):

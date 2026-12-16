@@ -20,11 +20,12 @@
 # coverage 50m46s / 97 % ⇒ la regla 3 todavía NO se cumple (sin maquillar).
 # El gate `suite-budget` (regla de 5 min) se retiró: su regla fue reemplazada.
 #
-# Se exporta UV_PROJECT_ENVIRONMENT=venv porque uv 0.12.9 ignora la clave
-# `[tool.uv] project-environment` del pyproject.toml: la única forma de que uv
-# reutilice obsidian-workspace/.tepochcalli/venv (en vez de crear `.venv`) es
-# la variable de entorno. Exportarla aquí evita que cada persona la recuerde y
-# garantiza paridad local ↔ CI, donde el workflow la fija exactamente igual.
+# Se exporta UV_PROJECT_ENVIRONMENT=venv porque uv 0.13.16 (y 0.12.9) ignora la
+# clave `[tool.uv] project-environment` del pyproject.toml ("unknown setting"
+# medido con el binario 0.13.16): la única forma de que uv reutilice
+# obsidian-workspace/.tepochcalli/venv (en vez de crear `.venv`) es la variable
+# de entorno. Exportarla aquí evita que cada persona la recuerde y garantiza
+# paridad local ↔ CI, donde el workflow la fija exactamente igual.
 #
 # Contrato de nombres: `python-*` toca SOLO Python (venv del vault), `rust-*`
 # toca SOLO el wizard Rust, y las recetas SIN prefijo son el punto de entrada
@@ -38,7 +39,7 @@
 # Falla ruidosamente en el primer error: ni pipes silenciosos ni variables vacías.
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# Quirk uv 0.12.9 (ver cabecera): el venv del proyecto SOLO se honra por env var.
+# Quirk uv 0.13.16 (ver cabecera): el venv del proyecto SOLO se honra por env var.
 export UV_PROJECT_ENVIRONMENT := "venv"
 
 # Raíz del proyecto Python (pyproject.toml + uv.lock + venv).

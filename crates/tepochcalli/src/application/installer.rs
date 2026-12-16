@@ -82,7 +82,7 @@ pub const VENV_DIR_NAME: &str = "venv";
 /// Scratch dir prefix under the OS state root; each `install_uv` invocation
 /// appends pid+seq and removes its own stage on success and failure alike.
 pub const UV_STAGE_DIR: &str = ".uv-stage";
-/// Quirk uv 0.12.9: the project venv location is ONLY honored via env var
+/// Quirk uv 0.13.16: the project venv location is ONLY honored via env var
 /// (same quirk the repo's own Justfile + `ci.yml` work around).
 pub const UV_PROJECT_ENVIRONMENT: (&str, &str) = ("UV_PROJECT_ENVIRONMENT", "venv");
 /// ADR-026/N0: sin esto, un target en NTFS/fuseblk obliga a uv a copiar cada

@@ -16,7 +16,7 @@
 tocan uno solo.
 
 Python se ejecuta SIEMPRE vía recetas de `just`: el Justfile exporta `UV_PROJECT_ENVIRONMENT=venv`
-(quirk uv 0.12.9: sin esa var, uv crea un `.venv` paralelo con deriva impredecible). Un `uv` crudo
+(quirk uv 0.13.16: sin esa var, uv crea un `.venv` paralelo con deriva impredecible). Un `uv` crudo
 a mano fuera de la receta es la fuente de entornos dobles. El
 gate de tipos es **real y estricto**: `just typecheck` corre `mypy` con `strict = true` fijado en
 `[tool.mypy]` de su
