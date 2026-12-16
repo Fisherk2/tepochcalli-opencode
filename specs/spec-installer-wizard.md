@@ -1,6 +1,6 @@
 # Spec: Wizard de instalación (TUI Rust atomico y versionado)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04) · **Enmienda 2026-12-04 — b10: F7 sin indexación y F8 estructural** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas por operación, V-19, MODEL_DIR y log por niveles** (FTR del dueño concedido el 2026-12-07; ADR-023/ADR-024) · **Split 2026-12-08 (S3)** — histórico 2026-11-13…2026-12-04 (b10) movido intacto a [spec-installer-historial.md](spec-installer-historial.md) (TD-82/TD-83) · **Enmienda 2026-12-08 (S3)** — Install I1–I5 (§Enmienda 2026-12-08) · **Enmienda 2026-12-11 (Accepted) — gate tipado y reintento CPU en Install** (ADR-027 §6; fila I5) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato) · **Enmienda beta.18 — V-12 sin prompt duplicado y probe con progreso 2026-12-15** (§Enmienda beta.18)
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04) · **Enmienda 2026-12-04 — b10: F7 sin indexación y F8 estructural** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas por operación, V-19, MODEL_DIR y log por niveles** (FTR del dueño concedido el 2026-12-07; ADR-023/ADR-024) · **Split 2026-12-08 (S3)** — histórico 2026-11-13…2026-12-04 (b10) movido intacto a [spec-installer-historial.md](spec-installer-historial.md) (TD-82/TD-83) · **Enmienda 2026-12-08 (S3)** — Install I1–I5 (§Enmienda 2026-12-08) · **Enmienda 2026-12-11 (Accepted) — gate tipado y reintento CPU en Install** (ADR-027 §6; fila I5) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato) · **Enmienda beta.18 — V-12 sin prompt duplicado y probe con progreso 2026-12-15** (§Enmienda beta.18) · **Enmienda beta.20 — extra efectivo preservado, V-19 y observabilidad** (§Enmienda beta.20)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -41,20 +41,14 @@ Crate Rust `tepochcalli` (workspace con el payload `obsidian-workspace/` embebid
 
 ## Detailed Design
 
-> **Histórico (pre-2026-12-07):** las «8 fases F1–F8», el swap de modelo con auto-GC y
-> `--keep-previous` de esta parte describen el contrato **anterior**, reemplazado por las
-> **etapas por operación I/U/C/D/R** (§Enmienda 2026-12-07) y por
-> [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md)/[ADR-024](../docs/adr/adr-024-update-backup-merge.md).
+> **Histórico (pre-2026-12-07):** las «8 fases F1–F8», el swap con auto-GC y `--keep-previous` describen el contrato anterior, reemplazado por las **etapas I/U/C/D/R** (§Enmienda 2026-12-07; [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md)/[ADR-024](../docs/adr/adr-024-update-backup-merge.md)).
 > Se conserva como contexto; **no es contrato vigente** (errata 2026-12-09).
 
 ### Fases (atómicas, con compensación)
 
 > *Diagrama F1–F8 retirado en beta.18 por redundante con la tabla siguiente y con §Enmienda 2026-12-07; el histórico completo vive en [spec-installer-historial.md](spec-installer-historial.md).*
 
-Nota D7: el paso "Embedding provider" (fase 6) va **entre** el venv sync (fase 5) y F7 para las
-salidas 1-4 del menú; F7 solo escribe `index-meta.json` (el índice lo construye el harness) y la
-salida 5 la omite y termina con el checklist degraded. Un fallo de descarga o validación del modelo
-en la fase 6 **no aborta la instalación**: hace fallback a la salida 5 (ver §Fases, fila 6).
+Nota D7: el paso "Embedding provider" (fase 6) va **entre** el venv sync (fase 5) y F7 para las salidas 1-4; F7 solo escribe `index-meta.json` (lo construye el harness) y la salida 5 la omite (checklist degraded). Un fallo de descarga/validación en fase 6 **no aborta**: fallback a la salida 5 (§Fases, fila 6).
 
 | # | Fase | Compensación en fallo |
 | --- | --- | --- |
@@ -77,11 +71,7 @@ en la fase 6 **no aborta la instalación**: hace fallback a la salida 5 (ver §F
 
 #### D8.1 — Filas de requisitos visibles ANTES de seleccionar (NFR cero-sorpresas)
 
-Cada fila del menú "Embedding provider" —presets y IDs libres de HuggingFace por igual— muestra
-pre-elección: `💾 disk (MB) · 🧠 RAM requirement · 🎮 GPU status`, cada número con su procedencia
-(`medido`/`estimado`/`declarado`) — nunca presentar una estimación como promesa. Las tres fuentes, la
-fórmula `params × 4 bytes × 1.3` y la extracción de metadatos viven en specs/spec-embeddings.md
-§Tres fuentes de verdad; el RSS pico se muestrea en el gate test-embed para TODO camino local.
+Cada fila del menú "Embedding provider" —presets e IDs libres de HuggingFace— muestra pre-elección `💾 disk (MB) · 🧠 RAM requirement · 🎮 GPU status`, cada número con procedencia (`medido`/`estimado`/`declarado`), nunca una estimación como promesa. Fuentes, fórmula `params × 4 bytes × 1.3` y metadatos: specs/spec-embeddings.md §Tres fuentes de verdad; el RSS pico se muestrea en el gate test-embed para TODO camino local.
 
 #### D8.2 — Secuencia de detección del host (al entrar en el paso)
 
@@ -100,10 +90,7 @@ fórmula `params × 4 bytes × 1.3` y la extracción de metadatos viven en specs
 
 #### D8.3 — Advertir, nunca bloquear (locked)
 
-El badge `no recomendado` es advertencia; la selección sigue siendo posible (cuantización,
-"sé lo que hago", la máquina más grande de mañana). No se re-regula: aplica la fila existente
-de la matriz de edge cases de specs/spec-embeddings.md ("GPU insuficiente para `BAAI/bge-m3` →
-advertencia, no bloqueo").
+El badge `no recomendado` es advertencia; la selección sigue siendo posible (cuantización, "sé lo que hago", la máquina más grande de mañana). No se re-regula: aplica la fila existente de la matriz de edge cases de specs/spec-embeddings.md ("GPU insuficiente para `BAAI/bge-m3` → advertencia, no bloqueo").
 
 ### Swap de modelo atómico sin reinstalar (D8.4/ADR-008)
 
@@ -207,21 +194,9 @@ Las enmiendas Accepted 2026-11-13…2026-12-04 (b10) viven intactas en [spec-ins
 
 ## Enmienda 2026-12-07 — Etapas por operación (ADR-023/ADR-024, Accepted 2026-12-07)
 
-**Status: Accepted 2026-12-07** — orden del dueño 2026-12-07, **FTR del dueño concedido el 2026-12-07**. Decisiones de
-fondo: [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) (etapas, `MODEL_DIR` canónico,
-descarga por CLI de HF, log por niveles) y [ADR-024](../docs/adr/adr-024-update-backup-merge.md)
-(backup de Update y merge de Install — reemplazo parcial de ADR-022). Registro:
-[wizard-etapas-instalacion](../docs/backlog/wizard-etapas-instalacion.md) §6 (D-014…D-020 y erratas)
-y §7 (P1–P6 con las respuestas del dueño). UI normativa:
-[wizard-cli-vistas](../docs/backlog/wizard-cli-vistas.md) (V-01…V-19 y su appflow). **No cambian** el
-canal `uvx`, la UI/UX, los códigos de salida ni el contrato MCP; cambia la mecánica interna de
-V-06/V-09/V-13/V-15/V-16: las 8 fases F1–F8 pasan a **etapas por operación** con id interno y label
-en inglés.
+**Status: Accepted 2026-12-07** — **FTR del dueño concedido el 2026-12-07**. Decisiones: [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) (etapas, `MODEL_DIR` canónico, descarga por CLI de HF, log por niveles) y [ADR-024](../docs/adr/adr-024-update-backup-merge.md) (backup de Update y merge de Install — reemplazo parcial de ADR-022). Registro: [wizard-etapas-instalacion](../docs/backlog/wizard-etapas-instalacion.md) §6 (D-014…D-020 y erratas) y §7 (P1–P6). UI normativa: [wizard-cli-vistas](../docs/backlog/wizard-cli-vistas.md) (V-01…V-19 y su appflow). **No cambian** canal `uvx`, UI/UX, códigos de salida ni contrato MCP; las 8 fases F1–F8 pasan a **etapas por operación** (id interno, label en inglés) en V-06/V-09/V-13/V-15/V-16.
 
-**Preámbulo (sin numerar, por operación):** prereqs + destino + **preflight R-offline-1 por
-operación** — sondea PyPI y HuggingFace según lo que la operación necesite; la sonda `--dry-run` de
-V-14/V-11 aporta evidencia viva de la descarga — todo **antes del primer escrito**; **V-05** confirma
-la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
+**Preámbulo (sin numerar, por operación):** prereqs + destino + **preflight R-offline-1 por operación** (sondea PyPI/HuggingFace según lo que necesite la operación; la sonda `--dry-run` de V-14/V-11 aporta evidencia viva) — todo **antes del primer escrito**; **V-05** confirma la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
 
 ### 🟦 Install — I1–I5 (V-15 → V-19 → V-15 → V-17)
 
@@ -234,17 +209,9 @@ la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
 | **I4** `install-create-venv` · "Creating virtual environment…" | Sub-paso bootstrap del `uv` pineado (SHA-256, `state_dir()` + symlink en el vault, ADR-017) + `uv venv` con `--clear` idempotente | retirar `venv/` y `bin/` del vault y del state root, nunca el state root (logs) | <30 s |
 | **I5** `install-dependencies` · "Installing dependencies…" | `uv sync --frozen` + import check + gate `test-embed`, que **corre aquí** porque exige `sentence-transformers` del venv, tras la puerta **V‑20 opt-in**: default `Saltar` (sin responder = no correr), duración anunciada desde el presupuesto del gate; `--non-interactive` omite con el hito `gate omitted: non-interactive`; saltar **no** es fallo (`dims: null` en el meta, la verificación corre igual y V‑17 avisa «modelo sin verificar»); Esc en V‑20 ⇒ rollback V‑18. Fallo del gate si corre: con `device` CUDA se pregunta si reintentar el gate en CPU ([ADR-027](../docs/adr/adr-027-torch-por-compute-capability.md) §6) — aceptar persiste `device = "cpu"` (escritor de I3, provider/modelo intactos) y completa sin re-descargar ni re-sincronizar; declinar/Esc o un segundo fallo ⇒ `stage_failed` (rollback V‑18, exit 45, snapshot de I2 conservado, que sobrevive acumulado en todo caso). Cierra con `index-meta.json` `{model, dims, revision}` y la verificación estructural **ex-F8** (Rust, sin Python) | borrar `venv/` y `index-meta.json`; snapshot de I2 conservado | <6 min (presupuesto del gate `embed-check`: 1800 s, override `TEPOCHCALLI_GATE_TIMEOUT_SECS` — en NTFS/fuseblk en frío el arranque solo puede superar los antiguos 900 s: import-check frío 175,3 s e imports ML 269,4 s medidos en beta.11) |
 
-* **Errata 2026-12-09 (I2 `--exclude`):** el comando canónico usa **un solo** `--exclude` con lista
-  separada por comas (`EXCLUDE_GLOBS` en `application/hf_cli.rs:32`), como fija
-  [ADR-023 §4.4](../docs/adr/adr-023-instalacion-por-etapas.md); los `--exclude` repetidos de la
-  fila I2 son la forma histórica del borrador.
+* **Errata 2026-12-09 (I2 `--exclude`):** el comando canónico usa **un solo** `--exclude` con lista separada por comas (`EXCLUDE_GLOBS` en `application/hf_cli.rs:32`; [ADR-023 §4.4](../docs/adr/adr-023-instalacion-por-etapas.md)); los `--exclude` repetidos de la fila I2 son la forma histórica del borrador.
 
-* **Regla V-18 Install (P2):** la cancelación o el fallo en I4/I5 —y el «No» de V-19— **conserva el
-  snapshot `<slug>@<sha>` completo** bajado en esta corrida; el log y el panel publican `Kept:
-  embedding model <id>@<sha> — reused on next install` y solo se purgan los parciales. Excepción
-  expresa a R-offline-3, donde «documentos» = notas, PDFs y config del usuario. `--resume`: I2 hecho
-  ⇔ snapshot materializado — no se re-baja (`hf` omite los ficheros completos por etag; sigue sin
-  haber reanudación a nivel de byte).
+* **Regla V-18 Install (P2):** la cancelación o el fallo en I4/I5 —y el «No» de V-19— **conserva el snapshot `<slug>@<sha>` completo**; log y panel publican `Kept: embedding model <id>@<sha> — reused on next install` y solo se purgan los parciales (excepción expresa a R-offline-3, donde «documentos» = notas, PDFs y config del usuario). `--resume`: I2 hecho ⇔ snapshot materializado — no se re-baja (`hf` omite por etag; sin reanudación a nivel de byte).
 
 ### 🟩 Update — U1–U5 (V-06 → V-19 → V-06 → V-17)
 
@@ -260,15 +227,9 @@ la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
 
 > **Erratas 2026-12-09 (Update, contra el código y ADR-023/ADR-024):**
 >
-> * **U2 label:** el literal vigente es `Updating configuration…` — lo fijan
->   [ADR-023:91](../docs/adr/adr-023-instalacion-por-etapas.md) y `domain/phase.rs:95`; la fila de
->   arriba dice `Refreshing configuration…` (histórico del borrador).
-> * **U1 backup:** el backup **no se borra** si la operación no llega a pisar los configs; el código
->   (`rollback_update`) restaura y **conserva** el directorio (ADR-024 §4.1: los backups no se purgan
->   solos, los gestiona el usuario). La compensación de la fila U1 queda superada.
-> * **U3 granularidad:** el código publica **solo `.opencode/` y `.tepochcalli/`** por `rename`;
->   `opencode.json` se fusiona por clave en **U2**, no en U3. Las «3 entradas» del ADR nombran la
->   superficie gestionada, no tres `rename` distintos.
+> * **U2 label:** el literal vigente es `Updating configuration…` ([ADR-023:91](../docs/adr/adr-023-instalacion-por-etapas.md), `domain/phase.rs:95`); la fila de arriba dice `Refreshing configuration…` (histórico del borrador).
+> * **U1 backup:** el backup **no se borra** si la operación no llega a pisar los configs; `rollback_update` restaura y **conserva** el directorio (ADR-024 §4.1: los backups no se purgan solos, los gestiona el usuario). La compensación de la fila U1 queda superada.
+> * **U3 granularidad:** el código publica **solo `.opencode/` y `.tepochcalli/`** por `rename`; `opencode.json` se fusiona por clave en **U2**, no en U3 («3 entradas» = superficie gestionada, no tres `rename`).
 
 ### 🟪 Change — C1–C3 · 🟥 Delete — D1–D3 · 🔴 Remove — R1–R4
 
@@ -485,6 +446,35 @@ Refina §Enmienda beta.17 (V-12 y su probe) sin tocar etapas I/U/C/D/R ni el gat
   puerto vigente. Ningún error contiene la clave.
 * Probe: durante la única llamada hay progreso visible en TTY y la línea de log es
   solo-host; al terminar, panel limpio antes de Accept/Cancel; fallo ⇒ config intacta.
+
+## Enmienda beta.20 — Extra efectivo preservado, V-19 honesta y observabilidad de etapas
+
+**Status: enmienda beta.20 (FZ-4)** — cierra el hueco de campo beta.19 §A ([../docs/diagnosis/beta19-field-report.md](../docs/diagnosis/beta19-field-report.md) §A): un Update cobró 392,9 s por un flip `cu126 → cpu` diferido que ningún comando anterior había sincronizado. Decisiones del dueño: Update preserva el `extra`/`device` efectivo y `config embedder` nunca sincroniza el `venv`.
+
+### Extra efectivo preservado (marker + reuso en U5)
+
+* El wizard persiste el `extra` que el último sync instaló —marker bajo `.tepochcalli/` o derivado del `torch` presente en el venv— tras el seam `installed_extra` de la planificación (módulo nuevo `installed_extra.rs`; `installer_venv.rs`, 1226 líneas, no crece) y **U5 lo REUTILIZA** en vez de re-derivarlo del TOML/sonda.
+* Re-sonda vendor/CC solo en Install, ante cambio explícito de embedder, o si el marker falta/no casa con el `torch` presente (mitigación: vault mudado a otra GPU). Con provider API (`device=None`) el `extra` queda el ya instalado y nunca se cobra un flip diferido en silencio.
+
+### Puerta V-19: el flip se anuncia antes de cobrarse
+
+* Si el `extra` efectivo difiere del deseado, V-19 anuncia el flip **antes** de cobrarlo («`cu126 → cpu`: se reinstala el entorno» + coste cualitativo); sin flip, texto actual. El coste deja de descubrirse en U5.
+
+### `config embedder`: solo TOML + marker, nunca sync del venv
+
+* `config embedder` solo actualiza `tepochcalli.toml` + marker; **NUNCA** sincroniza el venv (decisión del dueño). Invariante verificable: los únicos llamantes de `run_deps_sync` siguen siendo Install y U5 (orden de etapas vigente).
+
+### Observabilidad de etapas U4/U5
+
+* U4/U5 registran `elapsed` por etapa en el log del wizard (INFO inicio/fin, D-018), sin cambiar tiempos: el U4 huérfano de 122,6 s de campo queda atribuible en futuras corridas.
+
+### `uv` 0.13.16 en commit separado
+
+* La subida `uv 0.12.9 → 0.13.16` va en **commit separado**, tras el resto de S-pins, con re-verificación del quirk `UV_PROJECT_ENVIRONMENT` (retirarlo solo con evidencia); no se mezcla con el relock.
+
+### Criterios de aceptación
+
+* Vault con venv cu126 + embedder API sin device ⇒ Update sin cambio de embedder = 0 uninstall/install de torch; flip decidido ⇒ anunciado en V-19.
 
 ## References
 

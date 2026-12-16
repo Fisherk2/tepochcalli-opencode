@@ -1,6 +1,6 @@
 # Spec: Estratégia de embeddings (sin default, cache y proveedores)
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — ID del usuario y concesiones por `id`+SHA** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin fallback de modelo** (§Enmienda 2026-12-02) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, acumulación y descarga CLI** (§Enmienda 2026-12-07) · **Enmienda 2026-12-11 (documental, sin cambio de contrato): prosa duplicada de ADR-020/027/028 contraída a punteros** · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-12-01 — catálogo sin default y descarga agnóstica (Accepted 2026-12-01)** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — ID del usuario y concesiones por `id`+SHA** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin fallback de modelo** (§Enmienda 2026-12-02) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, acumulación y descarga CLI** (§Enmienda 2026-12-07) · **Enmienda 2026-12-11 (documental, sin cambio de contrato): prosa duplicada de ADR-020/027/028 contraída a punteros** · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato) · **Enmienda beta.20 — refresco de pins, condicionada a ADR-029 Accepted** (§Enmienda beta.20 — refresco de pins)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -103,7 +103,7 @@ Embebido en el binario Rust del wizard vía `include_str!`. Actualizar modelos =
 | `rec_ram_gb` | float | (D8.1) RAM cómoda (holgada) — denominador del ratio de badge D8.2 |
 
 ```toml
-# presets.toml (embebido en el binario) — v2 con campos de hardware (D8.1/ADR-008), sin default (ADR-020)
+# presets.toml (embebido) — v2 hardware (D8.1/ADR-008), sin default (ADR-020). Fila BGE-M3 (mismos valores que la tabla §presets): hf_id="BAAI/bge-m3", dims=1024, size_mb=disk_mb=2300, min_ram_gb=2.4, rec_ram_gb=2.9, gpu_recommended=true, recommended_flag=false
 [[preset]]
 name = "MiniLM multilingüe"
 hf_id = "paraphrase-multilingual-MiniLM-L12-v2"
@@ -115,25 +115,13 @@ min_ram_gb = 0.7
 rec_ram_gb = 1.0
 gpu_recommended = false
 # sin recommended_flag (ADR-020): ninguna fila se preselecciona
-
-[[preset]]
-name = "BGE-M3 (GPU)"
-hf_id = "BAAI/bge-m3"
-dims = 1024
-size_mb = 2300
-disk_mb = 2300
-min_ram_gb = 2.4
-rec_ram_gb = 2.9
-gpu_recommended = true
-recommended_flag = false
 ```
 
 #### Tres fuentes de verdad de los requisitos (D8.1/ADR-008)
 
-Cada fila del menú muestra `💾 disk (MB) · 🧠 RAM requirement · 🎮 GPU status` ANTES de la
-selección, para presets y para IDs libres de HuggingFace. Fuentes en orden decreciente de
-certidumbre; **todo número mostrado se etiqueta con su procedencia** (`medido`/`estimado`/`declarado`)
-— nunca presentar una estimación como promesa (NFR cero-sorpresas).
+Cada fila muestra `💾 disk (MB) · 🧠 RAM requirement · 🎮 GPU status` ANTES de la selección
+(presets e IDs libres); **todo número se etiqueta** (`medido`/`estimado`/`declarado`) — nunca una
+estimación como promesa (NFR cero-sorpresas).
 
 | Fuente | Certidumbre | Cómo se obtiene | Cuándo aplica |
 | --- | --- | --- | --- |
@@ -230,21 +218,16 @@ Camino recomendado (D8.4/ADR-008): `tepochcalli config embedder` ejecuta el swap
 
 ## Alternatives Considered
 
-* **Hardcodear un modelo sin config:** *rechazado:* responde NO a las preguntas de deuda cognitiva de BACKLOG.md (modelos locales configurables + API key externa).
-* **Detección automática de GPU y selección de modelo en runtime:** *rechazado:* no-determinismo de índices (un mismo vault cambiaría de espacio vectorial según hardware) → viola el principio "un índice, un modelo".
-* **Compartir cache de modelos global (`~/.cache/huggingface`):** *rechazado:* el vault debe ser autocontenido (criterio portabilidad) y `models/` bajo `.tepochcalli/` es parte de D2.
+* **Hardcodear un modelo sin config** y **autoselección de GPU en runtime:** *rechazados* — el primero no responde a la deuda cognitiva de BACKLOG.md (modelos configurables + API key externa); la segunda rompe el determinismo ("un índice, un modelo": el espacio vectorial no puede depender del hardware).
+* **Compartir cache global (`~/.cache/huggingface`):** *rechazado:* el vault debe ser autocontenido (portabilidad) y `models/` bajo `.tepochcalli/` es parte de D2.
 
 ## Trade-offs
 
-* ✅ **Pros:** offline-after-first-run; coste $0; privacidad; camino de mejora sin fork del motor.
-* ⚠️ **Cons / Risks:** peso del modelo elegido + re-index al cambiar modelo; la calidad en prosa técnica depende del ID seleccionado.
-* ⚖️ **Neutral:** aparece una superficie de config (`tepochcalli.toml`) que el wizard debe validar/mergear sin pisar al usuario.
+* ✅ **Pros:** offline-after-first-run; coste $0; privacidad; mejora sin fork del motor. ⚠️ **Cons:** peso del modelo + re-index al cambiarlo; calidad según el ID elegido. ⚖️ **Neutral:** nueva superficie `tepochcalli.toml` que el wizard valida/mergea sin pisar al usuario.
 
 ## Testing Strategy
 
-* Unit: parser de `tepochcalli.toml` (sin modelo inventado si faltan claves ⇒ `degraded`).
-* Integración: fixture que cambia modelo y asserta `INDEX_STALE_MODEL` y éxito tras re-index.
-* Perf: latencia de query-embed en CPU de referencia alimenta el presupuesto de spec-mcp-server (≤120ms).
+* Unit (parser de `tepochcalli.toml`: sin modelo inventado si faltan claves ⇒ `degraded`); integración (fixture de cambio de modelo: `INDEX_STALE_MODEL` y éxito tras re-index); perf (latencia de query-embed en CPU de referencia → presupuesto de spec-mcp-server, ≤120ms).
 
 ## Security Considerations
 
@@ -290,10 +273,7 @@ Camino recomendado (D8.4/ADR-008): `tepochcalli config embedder` ejecuta el swap
 
 * `degraded` (`rag_status`, salida 5/`--skip-model`/`provider = "none"` → `E_NO_EMBEDDER`) es estado de **runtime** vigente sin cambios; no es la salida de una instalación cancelada por red. «`sin dato`» (US-H9/ADR-015 §4.2) regula solo la **estimación previa** (§Extracción de requisitos): si falla la API de estimación ⇒ `sin dato` y el flujo continúa; si falla la red en la **descarga real** ⇒ cancelación con rollback. `sin dato` nunca autoriza instalar parcialmente ni degrada el RAG.
 * Swap D8.4: índice viejo servable durante el proceso y modelo viejo solo borrado tras el éxito; ante cancelación, config/índice/modelo viejos intactos.
-
-### Verificación exigida a la implementación
-
-* Verificación: sin red ⇒ cancelación tipada sin tocar `models/` ni escribir `[embedding]`; cancelación (botón/Ctrl+C) a mitad ⇒ cero parcial + «sin restos»; no regresión en `degraded`/`E_NO_EMBEDDER` y `sin dato` solo en estimación. Evidencia `declarado` hasta implementación (ADR-016 §6).
+* **Verificación exigida:** sin red ⇒ cancelación tipada sin tocar `models/` ni escribir `[embedding]`; cancelación (botón/Ctrl+C) a mitad ⇒ cero parcial + «sin restos»; no regresión en `degraded`/`E_NO_EMBEDDER` y `sin dato` solo en estimación. Evidencia `declarado` hasta implementación (ADR-016 §6).
 
 ## References
 
@@ -329,12 +309,7 @@ La tabla comparativa quedó contraída el 2026-12-11: el contrato resultante ya 
   Si el repo trae la etiqueta `custom_code` **o** un `auto_map` en `config.json`, el wizard (a) lista los
   `.py` que se van a ejecutar, (b) exige confirmación explícita con advertencia visible, (c) fuerza pineo
   por SHA de 40 hex, (d) deja constancia en `.tepochcalli/tepochcalli.toml` (`trust_remote_code = true`),
-  que reportan la re-entrada y `rag_status`. Caso que motivó la decisión:
-  `mistralai/Mistral-Multimodal-Embed-1B` declara `model_type: mistral_contrastive` con `auto_map` a
-  `configuration_mistral_contrastive.py`, `modeling_mistral_contrastive.py`,
-  `image_processing_mistral_contrastive.py` y `processing_mistral_contrastive.py`; sin la concesión **no
-  carga**, así que la denegación absoluta lo dejaría fuera del catálogo. El filtro de etiquetas **no** es
-  una guarda de seguridad: `embeddings` ✓ no implica confianza.
+  que reportan la re-entrada y `rag_status`. Caso motivador: `mistralai/Mistral-Multimodal-Embed-1B` (`model_type: mistral_contrastive`, `auto_map` a `configuration_mistral_contrastive.py`, `modeling_mistral_contrastive.py`, `image_processing_mistral_contrastive.py` y `processing_mistral_contrastive.py`); sin concesión **no carga** — la denegación absoluta lo dejaría fuera del catálogo. El filtro de etiquetas **no** es guarda de seguridad: `embeddings` ✓ ≠ confianza.
 * **`--non-interactive` (CI, re-instalación): bloquear y fallar tipado** (dueño 2026-12-01). Sin TTY no
   hay a quién confirmar: un candidato que exija `trust_remote_code` **no se descarga ni se materializa**
   y falla con el error tipado de candidato rechazado (banda 43-45 del wizard, sin código de salida nuevo)
@@ -345,48 +320,22 @@ La tabla comparativa quedó contraída el 2026-12-11: el contrato resultante ya 
 
 ### Criterios de aceptación medibles
 
-* `just test-engine`/`test-mcp-tools` en verde con `model_store.py` re-escrito a «reintentable»: cero
-  promesas de reanudación en código, docs o TUI (`grep -rniE "reanud|resume" flow mcp crates/tepochcalli/src`
-  sin hits sobre la descarga).
-* Gate `test-embed` y barra de progreso sobre un ID libre **no listada** en el catálogo: el % tiene
-  denominador real o no se imprime % (fallback a estado).
-* `revision` no-SHA rechazado antes de tocar red; dos corridas del mismo id+SHA no repiten descarga de
-  lo ya terminado.
-* Cambio de dims (384 → 4096) produce `E_MODEL_MISMATCH`/`INDEX_STALE_MODEL` y exige
-  `tepochcalli reindex --confirm` (sin mezcla de vectores).
-* Fixture con `auto_map` servido por mirror local, corridos los dos modos: en `--non-interactive` falla
-  tipado (banda 43-45) con cero escritos en `models/` y cero red fuera del loopback; en interactivo, tras
-  listar los `.py` y confirmar, materializa y deja `[embedding].trust_remote_code = true` visible en la
-  re-entrada y en `rag_status`.
-
-### Tabla de impacto (inventario anterior → destino)
-
-Contraída el 2026-12-11: el inventario anterior (`config/`, `DEFAULT_EMBEDDING_MODEL`, «caché reanudable», `recommended_flag`, asertos de reanudación en el gate) queda sustituido por las reglas ya vigentes en el cuerpo de esta spec. El detalle por fichero vive en [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) §Impacto.
+* `just test-engine`/`test-mcp-tools` en verde con `model_store.py` re-escrito a «reintentable»: cero promesas de reanudación en código, docs o TUI (`grep -rniE "reanud|resume" flow mcp crates/tepochcalli/src` sin hits sobre la descarga).
+* Gate `test-embed` y barra de progreso sobre un ID libre **no listada** en el catálogo: el % tiene denominador real o no se imprime % (fallback a estado).
+* `revision` no-SHA rechazado antes de tocar red; dos corridas del mismo id+SHA no repiten descarga de lo ya terminado.
+* Cambio de dims (384 → 4096) produce `E_MODEL_MISMATCH`/`INDEX_STALE_MODEL` y exige `tepochcalli reindex --confirm` (sin mezcla de vectores).
+* Fixture con `auto_map` servido por mirror local, corridos los dos modos: en `--non-interactive` falla tipado (banda 43-45) con cero escritos en `models/` y cero red fuera del loopback; en interactivo, tras listar los `.py` y confirmar, materializa y deja `[embedding].trust_remote_code = true` visible en la re-entrada y en `rag_status`. (Inventario anterior → destino: ADR-020 §Impacto.)
 
 ## Enmienda 2026-12-02 (Accepted)
 
-**Status: Accepted 2026-12-02** — decisiones del dueño cerradas en C4.5 y registradas en
-`CHANGELOG.md`; **prevalece** sobre la §Enmienda 2026-12-01 en los puntos que aquí se corrigen,
-sin borrar su texto.
+**Status: Accepted 2026-12-02** — decisiones del dueño cerradas en C4.5 y registradas en `CHANGELOG.md`; **prevalece** sobre la §Enmienda 2026-12-01 en los puntos que aquí se corrigen, sin borrar su texto.
 
-* **ID canónico en V-10…V-13:** el **ID que teclea el usuario**; los nombres concretos son solo
-  ejemplos entre paréntesis, sin default ni fila obligatoria.
-* **Mistral/Qwen:** **ejemplos del prompt, nunca filas de `presets.toml`**; el gate `test-embed`
-  decide sobre el ID del usuario. Límite declarado: **no se descargaron los ~2,48 GB** para medir
-  `mistral_contrastive`, y **ninguna ID de ejemplo se promociona a catálogo**.
-* **`trust_remote_code`:** **registro por `id`+SHA** (p. ej. `[embedding.concesiones]`), no booleano
-  único, para que la concesión **no se herede entre modelos** en un swap con `--keep-previous`.
-  Denegación por omisión y bloqueo bajo `--non-interactive` intactos; la variante exacta del error
-  en la banda 43-45 la fija la implementación de S6 con `just rust-test`.
-* `huggingface_hub` 1.33.0 quedó **autorizada por el dueño el 2026-12-01** (ADR-020 Accepted): no
-  está «sujeta a visto bueno».
-* **C5.5 (orden del dueño 2026-12-02), retirada del fallback:** no hay modelo default ni
-  preseleccionado; si `[embedding].model`/`revision` faltan **no se inventa ningún ID** ⇒ RAG
-  `degraded` (`provider none`, `E_NO_EMBEDDER`). Los ejemplos anteriores de esta spec quedan como
-  históricos, no como recomendación vigente.
-* `ibm-granite/granite-embedding-748m-vision-r2` **no se sugiere**: es multi-vector, exige
-  `custom_code`/`trust_remote_code` y produce vectores de longitud variable, incompatible con la
-  columna single-vector; sigue **RECHAZADO** en README, sin fila de catálogo ni tabla de tiers.
+* **ID canónico en V-10…V-13:** el **ID que teclea el usuario**; los nombres concretos son solo ejemplos entre paréntesis, sin default ni fila obligatoria.
+* **Mistral/Qwen:** **ejemplos del prompt, nunca filas de `presets.toml`**; el gate `test-embed` decide sobre el ID del usuario. Límite declarado: **no se descargaron los ~2,48 GB** para medir `mistral_contrastive`, y **ninguna ID de ejemplo se promociona a catálogo**.
+* **`trust_remote_code`:** **registro por `id`+SHA** (p. ej. `[embedding.concesiones]`), no booleano único, para que la concesión **no se herede entre modelos** en un swap con `--keep-previous`. Denegación por omisión y bloqueo bajo `--non-interactive` intactos; la variante exacta del error en la banda 43-45 la fija la implementación de S6 con `just rust-test`.
+* `huggingface_hub` 1.33.0 quedó **autorizada por el dueño el 2026-12-01** (ADR-020 Accepted): no está «sujeta a visto bueno».
+* **C5.5 (orden del dueño 2026-12-02), retirada del fallback:** no hay modelo default ni preseleccionado; si `[embedding].model`/`revision` faltan **no se inventa ningún ID** ⇒ RAG `degraded` (`provider none`, `E_NO_EMBEDDER`). Los ejemplos anteriores quedan como históricos, no como recomendación vigente.
+* `ibm-granite/granite-embedding-748m-vision-r2` **no se sugiere**: multi-vector, exige `custom_code`/`trust_remote_code` y produce vectores de longitud variable, incompatible con la columna single-vector; sigue **RECHAZADO** en README, sin fila de catálogo ni tabla de tiers.
 
 ## Enmienda 2026-12-07 — `MODEL_DIR`, acumulación y descarga por CLI `hf` (Accepted 2026-12-07)
 
@@ -491,3 +440,43 @@ construcción única y el probe manual. El wizard se detalla en
   el body sin el segmento `openai/`; id que ya trae el prefijo no se duplica.
 * Probe: 0 llamadas si se salta (y guarda con aviso), 1 si se pide; fallo ⇒ cero escritura de
   config y causa sin clave; éxito ⇒ dims+latencia visibles.
+
+## Enmienda beta.20 — refresco de pins Python (condicionada a ADR-029 Accepted)
+
+**Status: condicionada** — sin ADR-029 *Accepted* (CP-B20-2) ningún pin de abajo se toca.
+Versiones verificadas el 2026-12-16 contra PyPI/crates.io/índices PyTorch
+([diagnóstico beta.19](../docs/diagnosis/beta19-field-report.md) §D; SP3/SP4/SP5). **Prevalece**
+sobre el pin `huggingface_hub==1.33.0` de §Cache de modelos y §Enmienda 2026-12-07, y sobre los
+rangos de versión de ADR-018/027/028 solo en lo que la tabla fija; el resto de esta spec (sin
+default, gate `test-embed`, `MODEL_DIR`) queda intacto.
+
+| Superficie (Python) | Actual (beta.19) | Destino beta.20 | Condición / fuente |
+| --- | --- | --- | --- |
+| `cocoindex` | 1.0.25 | 1.4.0 | SP4: imports privados `cocoindex._internal.deadline.DeadlineExceededError` (`app.py:62`) y `default_env_loop` (`app.py:63`) **intactos en la misma ruta** en 1.4.0, **sin shim**; efecto forzado `watchdog 6→7.1.1`; SUBIR CON TEST DIRIGIDO (PyPI, §D). Transitivos del relock (`lancedb`/`pyarrow`) suben con el diff de `uv.lock` inspeccionado completo |
+| `markitdown` | 0.1.9 | 0.1.10 | Solo con `just test-converter` en verde (PyPI, §D) |
+| `litellm` (constraint del payload) | `>=1.110.4,<1.111` | `>=1.113.5,<1.114` | Exige **ADR-029 *Accepted*** (revisit de ADR-018); SP3 midió que ni con 1.113.5 emerge el 429 al primer intento vía reintentos ⇒ forma **3b** en [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.20 (PyPI, §D) |
+| `torch` — extra `cpu` | 2.14.1 | **2.15.0** | Índice PyTorch `cpu` (SP5); `requires_python>=3.11` en 2.15 sin impacto (payload en cp312) |
+| `torch` — extra `rocm714` | 2.14.1, meta `rocm 7.14.*` | **2.15.0**, meta `rocm 7.14.*` intacta → resuelve `7.14.1` | Índice PyTorch `rocm7.14`; rama rocm con `triton-rocm ~=3.9`; `requires_python>=3.11` sin impacto en cp312 |
+| `torch` — extras `cu126`/`cu130` | 2.14.1 | 2.14.1 (**sin cambio**) | **No existe 2.15.0** en los índices `cu126`/`cu130` (SP5, §D) ⇒ **divergencia por extra**; rangos CC de ADR-027 intactos (5.0 ≤ CC <7.5 → `cu126`; resto de CUDA → `cu130`) |
+| `sentence-transformers` / `transformers` | vía extra `cocoindex[sentence-transformers]`, sin pin directo / transitivo | 6.3.0 / 5.27.1 | PyPI (§D); `transformers` 5.27.1 fuerza `huggingface-hub>=2.4,<3` |
+| `huggingface-hub` | 1.33.0 (venv + `HF_PIN` en `hf_cli.rs:30`) | **2.7.0, alineado venv + `HF_PIN`** | SP4: `cocoindex` 1.4.0 **solo no** fuerza hub 2.x; lo fuerza `transformers` 5.27.1 vía `sentence-transformers` 6.3.0 en T12 — alinear `HF_PIN` es parte de esta enmienda; re-verificar `snapshot_download`/CLI contra la doc 2.x (PyPI, §D) |
+| Suelos `constraint-dependencies` | `filelock>=4.2.1`, `pillow>=13.0.0`, `soupsieve>=4.0.0`, `opentelemetry-api>=1.45.2` | Suelo de `filelock`/`soupsieve`/`opentelemetry-api` a la última verificada 2026-12-16; `pillow` 13.0.0 ya última, sin cambio | PyPI (§D; el diagnóstico no fija número nuevo para estos suelos) |
+| `mypy` (dev) | 1.20.2 | 2.4.1 | Major con `--strict` **intacto** (`just python-typecheck`, sin overrides); si rompe: corregir anotaciones **o revertir el pin con constancia en ADR-029** — nunca relajar el gate (PyPI, §D) |
+| `ruff` | 0.17.1 **doble pin** (`pyproject.toml` dev + `uvx ruff@0.17.1` en `Justfile`) | 0.17.7 en **ambos** a la vez | Mover los dos pins en el mismo commit; un pin solo, prohibido (PyPI, §D) |
+| `pytest` / `coverage` / `pytest-xdist` (dev) | sin pin / suelos | Últimas verificadas 2026-12-16 | PyPI (§D; sin número fijado en el diagnóstico) |
+
+**Referencia cruzada Rust/maturin/uv (no se norma aquí):** vive en ADR-029/FZ-4 —
+`maturin 1.16.0` ×3 sitios, `signal-hook 0.4`/`sha2 0.11`/`sysinfo 0.40`/`ureq 3.6` SUBIR CON
+TEST dirigido (ruta SIGINT, verificación SHA-256 de `uv`, `just rust-smoke`) y `uv 0.13.16` en
+commit separado (crates.io/PyPI/GitHub Releases, §D).
+
+**Excepción D59 — forma 3b de `search`:** remite a [spec-mcp-server](spec-mcp-server.md)
+§Enmienda beta.20. Consecuencia declarada aquí: la lectura va **sin la op compartida** cuando
+clasifica un 429 (llamada directa tipo probe) y pierde a sabiendas su resiliencia transitoria
+solo en ese camino.
+
+### Huecos declarados
+
+* Gfx compilado en `torch 2.15.0`+`rocm 7.14.*` sin verificar en hardware AMD real (G1 de SP5); cobertura CUDA/ROCm **no medible en esta máquina** — solo el extra `cpu` es verificable localmente.
+* Auditoría OSV/CVE del árbol relockeado **pendiente en S-pins** (el diagnóstico §D declara el hueco y que no existe receta de auditoría).
+* Riesgo gateway de batch API **no verificado** (SP1 lo ejecuta solo el dueño, con su clave; no bloquea el arranque batch 32 de FZ-2).

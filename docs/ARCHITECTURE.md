@@ -317,6 +317,7 @@ graph TB
 | [ADR-026](adr/deprecated/adr-026-torch-por-device.md) | Variante de torch según el device elegido: extras `cpu`/`cu130` en conflicto en un único lock, wizard con `--extra` por device + `--no-dev` + `UV_LINK_MODE=copy`, gate con `--device` hasta `SentenceTransformer(device=...)` | Deprecated (replaced by ADR-027/028) | 2026-12-10 |
 | [ADR-027](adr/adr-027-torch-por-compute-capability.md) | Variante de torch según el compute capability sonda: extras `cpu`/`cu126`/`cu130` en conflicto por pares en un único lock (180 paquetes); CUDA con 5.0 ≤ CC <7.5 → `cu126`, resto de CUDA → `cu130`; supersede solo el mapeo device→extra de ADR-026 | **Accepted** (FTR concedido 2026-12-11) | 2026-12-11 |
 | [ADR-028](adr/adr-028-rocm-amd.md) | Ejecución ROCm para GPU AMD: cuarto extra `rocm714` TheRock (`device-all`, 210 paquetes) en conflicto por pares; filas con badges `[NVIDIA]`/`[AMD]` y vendor equivocado bloqueado (nunca seleccionable); persiste `device = "cuda"` vía HIP; solo Linux | **Accepted** | 2026-12-11 |
+| [ADR-029](adr/adr-029-refresco-pins-beta20.md) | Refresco total de pins beta.20 (Python+Rust+maturin, torch divergente por extra); refina ADR-011/018/020/027/028 | **Accepted** (FTR concedido 2026-12-16) | 2026-12-16 |
 
 ## Key decisions summary
 

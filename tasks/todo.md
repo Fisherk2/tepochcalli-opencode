@@ -4,26 +4,27 @@
 **Orden cerrado:** S-pins → S-batch → S-gate429 → S-update → S-close. Sin tag, sin Release, sin
 PyPI, sin `push`.
 
-* [ ] T00 Scratch worktrees `/tmp/opencode/beta20-<SPn>`, recetas `just` desde scratch, retirada al
+* [x] T00 Scratch worktrees `/tmp/opencode/beta20-<SPn>`, recetas `just` desde scratch, retirada al
       cerrar
-* [ ] T01 (SP2) Cancelación real del pin medida (fake 18276 ms): veredicto registrado
-* [ ] T02 (SP3) `num_retries=0` en litellm 1.110.4 y 1.113.5: forma 3a/3b elegida
-* [ ] T03 (SP4) Imports privados cocoindex 1.4.0 confirmados o rutas nuevas listadas
-* [ ] T04 (SP5) Índices torch: versión por extra y rangos CC fijados
-* [ ] T05 (SP1) ⛔ Solo el dueño con su clave: probe batch gateway 64/128, resultado sin clave, no
-      bloquea
+* [x] T01 (SP2) Cancelación real del pin medida (fake 18276 ms): veredicto registrado
+* [x] T02 (SP3) `num_retries=0` en litellm 1.110.4 y 1.113.5: forma 3a/3b elegida
+* [x] T03 (SP4) Imports privados cocoindex 1.4.0 confirmados o rutas nuevas listadas
+* [x] T04 (SP5) Índices torch: versión por extra y rangos CC fijados
+* [x] T05 (SP1) ⛔ Solo el dueño con su clave: probe batch gateway 64/128, resultado sin clave, no
+      bloquea (ejecutado por agente con autorización del dueño: primero OpenRouter 429 no
+      concluyente, después Go 64/128 aceptados vía curl UA-httpx)
 
-**CP-B20-1** · [ ] informe SP2–SP5 sin secretos · [ ] SP1 anotado o pendiente del dueño ·
-[ ] `git status --porcelain` vacío · [ ] worktrees retirados · sin commit
+**CP-B20-1** · [x] informe SP2–SP5 sin secretos · [x] SP1 anotado o pendiente del dueño ·
+[x] `git status --porcelain` vacío · [x] worktrees retirados · sin commit
 
-* [ ] T06 (FZ-1) Contraer + enmienda `spec-mcp-server`; `wc -l` <500
-* [ ] T07 (FZ-2) `spec-rag-engine` batch32/conteo lote; `wc -l` <500
-* [ ] T08 (FZ-3) `spec-embeddings` hub2.x/litellm/torch; `wc -l` <500
-* [ ] T09 (FZ-4) `spec-installer-wizard` marker/V-19/config-solo-TOML/uv; `wc -l` <500
-* [ ] T10 (FZ-5) ADR-029 *Proposed* + fila en ARCHITECTURE
+* [x] T06 (FZ-1) Contraer + enmienda `spec-mcp-server`; `wc -l` <500
+* [x] T07 (FZ-2) `spec-rag-engine` batch32/conteo lote; `wc -l` <500
+* [x] T08 (FZ-3) `spec-embeddings` hub2.x/litellm/torch; `wc -l` <500
+* [x] T09 (FZ-4) `spec-installer-wizard` marker/V-19/config-solo-TOML/uv; `wc -l` <500
+* [x] T10 (FZ-5) ADR-029 *Proposed* + fila en ARCHITECTURE
 
-**CP-B20-2 ⛔** · [ ] `just md-lint` verde · [ ] `wc -l` <500 ×4 specs · [ ] preguntar al dueño:
-¿acepta ADR-029 (FTR→Accepted)? sin aceptación no T11 · [ ] commit tanda documental
+**CP-B20-2 ⛔** · [x] `just md-lint` verde · [x] `wc -l` <500 ×4 specs · [x] preguntar al dueño:
+¿acepta ADR-029 (FTR→Accepted)? sin aceptación no T11 · [x] commit tanda documental
 
 * [ ] T11 maturin 1.16 ×3 + shortcut `Justfile:458-462`
 * [ ] T12 hub 2.7.0 venv+`HF_PIN`

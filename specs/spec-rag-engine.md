@@ -1,6 +1,6 @@
 # Spec: Motor RAG — flujo CocoIndex multi-raíz sobre el vault
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas I4/I5 del wizard y `MODEL_DIR`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14 (nota bench-first de headings)** (§Enmienda beta.17 — congelamiento de contrato) · **Nota beta.18 — gate de latencia tras el lock** (§Semántica incremental Δ) · **Enmienda beta.19 — D-GATE2/D-FILE2** (§Enmienda beta.19) · **Adenda beta.19 D-ATTEMPTS 2026-12-15** (§Enmienda beta.19 (adenda D-ATTEMPTS))
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas I4/I5 del wizard y `MODEL_DIR`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14 (nota bench-first de headings)** (§Enmienda beta.17 — congelamiento de contrato) · **Nota beta.18 — gate de latencia tras el lock** (§Semántica incremental Δ) · **Enmienda beta.19 — D-GATE2/D-FILE2** (§Enmienda beta.19) · **Adenda beta.19 D-ATTEMPTS 2026-12-15** (§Enmienda beta.19 (adenda D-ATTEMPTS)) · **Enmienda beta.20 — batch de embeddings en escritura (FZ-2)** (§Enmienda beta.20)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -143,47 +143,17 @@ async def build_flow(roots: list[str]) -> _ScanTally:
 
 ### Fuentes (sources)
 
-* **N raíces, declaradas por el usuario:** `index_refresh()` no recibe argumentos; el conjunto sale
-  de `INDEXER_DIR` (env del harness, multi-valor por comas; fallback `00-resources`). Las raíces
-  viven **solo** en el entorno del proceso: no hay `index.roots` en `tepochcalli.toml`, no tocan el
-  wizard, no sobreviven al proceso y el MCP no puede añadirlas ni quitarlas — cambiarlas es editar
-  la variable y reiniciar el MCP (ADR-010 §4.1, D32/D42). La recursión, la raíz-fichero y el dedup
-  se aplican a **ese** conjunto.
-* **Validación en el borde MCP, antes de tocar el disco:** cada raíz del conjunto declarado se
-  valida en `paths.py` (existe, es directorio o fichero con extensión soportada, dentro del vault,
-  sin `..`) y un fallo devuelve `VALIDATION_ERROR` con `details.suggestions` (D64, ADR-010 §4.8).
-  Motivo verificado: `localfs.walk_dir` lanza `ValueError("Path is not a directory: …")`
-  (`connectors/localfs/_source.py:109-110`) y el `internal_guard` lo convertiría en un falso
-  «fallo interno» por una carpeta mal escrita.
-* **Recursión a cualquier profundidad:** `localfs.walk_dir(..., recursive=True)` con `**/*` ya la
-  ofrece; la multi-raíz no añade límite. El anidamiento dentro de una raíz es libre.
-* **Raíz-fichero (D46):** una raíz puede ser un **fichero suelto**. El motor NO lo pasa a
-  `walk_dir` (que exige un directorio) sino que lo entrega como una entrada única, ya validada por
-  el borde (existencia + extensión en la whitelist).
-* **Dedup de raíces solapadas (D46):** una raíz dentro de otra —o repetida— se deduplica antes de
-  caminar; sin dedup el mismo fichero contaría dos veces y `scanned == indexed + skipped` mentiría.
-* **Whitelist ampliada a 8 (D43):** `md`, `markdown`, `txt`, `pdf`, `docx`, `pptx`, `xlsx`, `xls`
-  en un solo lugar (`WHITELIST_PATTERNS`); `DocKind` espeja el mismo conjunto cerrado. Sin OCR y
-  sin audio/vídeo: el catálogo es dato curado, no la lista de extras del lock (ADR-011).
-* **Frontera de los symlinks = el VAULT, no la raíz (D47):** `classify_file` rechaza el link cuyo
-  target **resuelto** sale del vault. Con una raíz ambos límites coincidían; con N, un link de
-  `documentos/` a `materiales/x.pdf` es legítimo (ambos dentro del vault y ambos indexables).
-* **Exclusiones globales con poda:** `PatternFilePathMatcher` con `**/.*` + `**/.git/**`. El
-  conector comprueba `is_dir_included` **antes de encolar** el subdirectorio
-  (`_source.py:136-138`): lo excluido no se recorre ⇒ indexar la raíz del vault no baja a
-  `.tepochcalli/venv/` (2,4 GB), `.obsidian/` ni `.trash/`. No hacen falta patrones nuevos
-  (ADR-010 §4.9).
-* **F3 (trampa verificada):** `included_patterns=["**/*.md"]` por sí solo **NO excluye
-  directorios-punto** — el globset de Rust hace casar `*` con segmentos iniciales `.` (control:
-  `.oculto/ignorar.md` queda INCLUIDO). La exclusión exige `excluded_patterns=["**/.*"]`
-  explícito; los globs son relativos al root del walk y usan barras normales.
-* **F5 (regla nuestra, no del conector):** `walk_dir` no ofrece límite de tamaño ni hook de
-  errores; un symlink roto se omite en silencio y un directorio ilegible también
-  (`except PermissionError: continue`). La regla «>100MB / roto / ilegible → `skipped` con motivo,
-  sin abortar el delta» se implementa en `source.py` con `SkipReason` tipado, y su recuento entra
-  en `scanned` (ADR-010 §4.9: lo que falta es **contar**, no recorrer).
-* **`source_path` es relativo al vault**, no a la raíz pedida (§Target, D41): con dos raíces, el
-  relativo a la raíz colisiona.
+* **N raíces, declaradas por el usuario:** `index_refresh()` no recibe argumentos; el conjunto sale de `INDEXER_DIR` (env del harness, multi-valor por comas; fallback `00-resources`). Las raíces viven **solo** en el entorno del proceso: no hay `index.roots` en `tepochcalli.toml`, no tocan el wizard, no sobreviven al proceso y el MCP no puede añadirlas ni quitarlas — cambiarlas es editar la variable y reiniciar el MCP (ADR-010 §4.1, D32/D42). La recursión, la raíz-fichero y el dedup se aplican a **ese** conjunto.
+* **Validación en el borde MCP, antes de tocar el disco:** cada raíz del conjunto declarado se valida en `paths.py` (existe, es directorio o fichero con extensión soportada, dentro del vault, sin `..`) y un fallo devuelve `VALIDATION_ERROR` con `details.suggestions` (D64, ADR-010 §4.8). Motivo verificado: `localfs.walk_dir` lanza `ValueError("Path is not a directory: …")` (`connectors/localfs/_source.py:109-110`) y el `internal_guard` lo convertiría en un falso «fallo interno» por una carpeta mal escrita.
+* **Recursión a cualquier profundidad:** `localfs.walk_dir(..., recursive=True)` con `**/*` ya la ofrece; la multi-raíz no añade límite. El anidamiento dentro de una raíz es libre.
+* **Raíz-fichero (D46):** una raíz puede ser un **fichero suelto**. El motor NO lo pasa a `walk_dir` (que exige un directorio) sino que lo entrega como una entrada única, ya validada por el borde (existencia + extensión en la whitelist).
+* **Dedup de raíces solapadas (D46):** una raíz dentro de otra —o repetida— se deduplica antes de caminar; sin dedup el mismo fichero contaría dos veces y `scanned == indexed + skipped` mentiría.
+* **Whitelist ampliada a 8 (D43):** `md`, `markdown`, `txt`, `pdf`, `docx`, `pptx`, `xlsx`, `xls` en un solo lugar (`WHITELIST_PATTERNS`); `DocKind` espeja el mismo conjunto cerrado. Sin OCR y sin audio/vídeo: el catálogo es dato curado, no la lista de extras del lock (ADR-011).
+* **Frontera de los symlinks = el VAULT, no la raíz (D47):** `classify_file` rechaza el link cuyo target **resuelto** sale del vault. Con una raíz ambos límites coincidían; con N, un link de `documentos/` a `materiales/x.pdf` es legítimo (ambos dentro del vault y ambos indexables).
+* **Exclusiones globales con poda:** `PatternFilePathMatcher` con `**/.*` + `**/.git/**`. El conector comprueba `is_dir_included` **antes de encolar** el subdirectorio (`_source.py:136-138`): lo excluido no se recorre ⇒ indexar la raíz del vault no baja a `.tepochcalli/venv/` (2,4 GB), `.obsidian/` ni `.trash/`. No hacen falta patrones nuevos (ADR-010 §4.9).
+* **F3 (trampa verificada):** `included_patterns=["**/*.md"]` por sí solo **NO excluye directorios-punto** — el globset de Rust hace casar `*` con segmentos iniciales `.` (control: `.oculto/ignorar.md` queda INCLUIDO). La exclusión exige `excluded_patterns=["**/.*"]` explícito; los globs son relativos al root del walk y usan barras normales.
+* **F5 (regla nuestra, no del conector):** `walk_dir` no ofrece límite de tamaño ni hook de errores; un symlink roto se omite en silencio y un directorio ilegible también (`except PermissionError: continue`). La regla «>100MB / roto / ilegible → `skipped` con motivo, sin abortar el delta» se implementa en `source.py` con `SkipReason` tipado, y su recuento entra en `scanned` (ADR-010 §4.9: lo que falta es **contar**, no recorrer).
+* **`source_path` es relativo al vault**, no a la raíz pedida (§Target, D41): con dos raíces, el relativo a la raíz colisiona.
 
 ### Chunking
 
@@ -296,24 +266,11 @@ flowchart LR
 
 * Disparo: la herramienta MCP `index_refresh()` (no un cron ni un watcher residente del vault; Obsidian-safe) ejecuta un ciclo de actualización de CocoIndex estilo `cocoindex update` sobre el delta acumulado.
 * Budget de aceptación: delta de ≤50 archivos pequeños (md/txt) en <30s medidos desde inicio de `index_refresh()` hasta commit en LanceDB. **Los documentos binarios se miden aparte** (D51, §Ruta de documentos): no entran en esa cifra.
-* **D58 — `@coco.fn` en los helpers de parseo y cita:** `extract_text`, `chunk_document` y los
-  helpers de cita se decoran con `@coco.fn` (sin `memo=True`). Sin el decorador, un helper es
-  **invisible** al fingerprint: cambiar el parser **no invalida** el memo del fichero y el índice
-  queda obsoleto en silencio. Con el decorador, nuestra lógica entra en la identidad del memo.
-* **D62 — identidad de memo por raíz:** cada raíz se materializa como `ContextKey[Path]` con clave
-  **estable**, y todos los `FilePath` de esa raíz se construyen con `base_dir=` esa clave — **nunca**
-  con un `Path` pelado. Verificado en el pin `1.0.25`: `to_file_path` resuelve un `Path` contra el
-  **CWD del proceso** (`connectors/localfs/_common.py:69-75`), de modo que la clave de memo
-  dependería de dónde se lanzó el server. Con la clave explícita, **mover el vault no invalida el
-  índice**.
-* **Cada pasada declara el conjunto completo de raíces** —el que fija `INDEXER_DIR`—: el target de
-  CocoIndex reconcilia el estado declarado, así que una pasada que declarara un subconjunto
-  purgaría las filas del resto. Por eso no hay override por llamada: el agente no puede ampliar ni
-  reducir el alcance, y el reporte gana `roots` (aditivo) con `rag_status` publicando
-  `last_refresh_roots`/`available_roots` para que vea qué está indexado en vez de adivinarlo
-  (ADR-010 §4.1).
+* **D58 — `@coco.fn` en los helpers de parseo y cita:** `extract_text`, `chunk_document` y los helpers de cita se decoran con `@coco.fn` (sin `memo=True`). Sin el decorador, un helper es **invisible** al fingerprint: cambiar el parser **no invalida** el memo del fichero y el índice queda obsoleto en silencio. Con el decorador, nuestra lógica entra en la identidad del memo.
+* **D62 — identidad de memo por raíz:** cada raíz se materializa como `ContextKey[Path]` con clave **estable**, y todos los `FilePath` de esa raíz se construyen con `base_dir=` esa clave — **nunca** con un `Path` pelado. Verificado en el pin `1.0.25`: `to_file_path` resuelve un `Path` contra el **CWD del proceso** (`connectors/localfs/_common.py:69-75`), de modo que la clave de memo dependería de dónde se lanzó el server. Con la clave explícita, **mover el vault no invalida el índice**.
+* **Cada pasada declara el conjunto completo de raíces** —el que fija `INDEXER_DIR`—: el target de CocoIndex reconcilia el estado declarado, así que una pasada que declarara un subconjunto purgaría las filas del resto. Por eso no hay override por llamada: el agente no puede ampliar ni reducir el alcance, y el reporte gana `roots` (aditivo) con `rag_status` publicando `last_refresh_roots`/`available_roots` para que vea qué está indexado en vez de adivinarlo (ADR-010 §4.1).
 * Concurrencia: un lockfile de un solo proceso en `.tepochcalli/flow/`; una segunda invocación devuelve `{scanned:0, indexed:0, skipped:0}` con nota `locked` en vez de correr dos escrituras (riesgo asumido en ADR-002 §6).
-* **Gate beta.19 (D-GATE2, solo API; sustituye el de 1 llamada de beta.18):** tras el lock y antes del walk, solo provider `litellm`: hasta 3 intentos secuenciales de `embed("test")` cronometrado, cada uno acotado al umbral (`LATENCY_GATE_THRESHOLD_MS = 10_000`); primer intento `<=10000` ⇒ continúa, 3 lentos ⇒ aborto sin tocar el índice (`E_PROVIDER_LATENCY`, spec-mcp-server §Enmienda beta.19). Local/`none`: skip, cero llamadas extra.
+* **Gate beta.19 (D-GATE2, solo API; sustituye el de 1 llamada de beta.18):** tras el lock y antes del walk, solo provider `litellm`: hasta 3 intentos secuenciales de `embed("test")` cronometrado, cada uno acotado al umbral (`LATENCY_GATE_THRESHOLD_MS = 10_000`); primer intento `<=10000` ⇒ continúa, 3 lentos ⇒ aborto sin tocar el índice (`E_PROVIDER_LATENCY`, spec-mcp-server §Enmienda beta.19). Local/`none`: skip, cero llamadas extra. La cota «cada intento acotado al umbral» queda corregida por §Enmienda beta.20 (bound medido del pin + `wait_for` duro).
 
 ### Presupuesto de escala (criterio 6)
 
@@ -492,3 +449,14 @@ heading aun levantando D54; docx sintético 3/4 con heading si se levanta). Sin 
 * **Chequeo pre-extracción en el cuerpo del núcleo MISS:** antes de extraer, el cuerpo consulta el estado; si está disparado aborta **sin extracción** lanzando el fallo embed con la última `cause` almacenada, que `_load_core` publica como `embed_failed` con esa `cause` y `ms` ≈ 0 (solo sellado). Los hits de memo no ejecutan el cuerpo (sin chequeo, inmunes) y resellan por el camino habitual.
 * **En vuelo y cierre de pasada:** los núcleos ya iniciados **no se cancelan** (sin token cruzado en el pin) y corren hasta su deadline de 120 s en paralelo; sus éxitos quedan indexados sin rearmar el breaker. La pasada cierra con su reporte normal (`scanned/indexed/skipped/elapsed_ms/locked/roots` + `files[]`), sin excepción nueva: los pendientes disparados cuentan en `skipped` como el resto de errores.
 * **`cause` (sin cambio de tabla):** `DeadlineExceededError` hereda de `TimeoutError` ⇒ `provider_cause_token` (`config.py:395`) ya clasifica toda muerte por deadline como `timeout` — el 429 original se pierde al cortar — y `rate_limited` solo aparece si emerge el 429 mismo. Un lote embed fallido sigue declarando su fichero `embed_failed` (N2, sin cambio).
+
+## Enmienda beta.20 — batch de embeddings en escritura sobre el batcher interno de la op (FZ-2)
+
+**Status: enmienda beta.20 (T07/FZ-2)** — campo beta.19 ([beta19](../docs/diagnosis/beta19-field-report.md) §B); contracción editorial previa: solo saltos de línea manuales unidos en §Fuentes y §Semántica incremental Δ (texto íntegro, ninguna norma vigente se pierde).
+
+* **Batch en escritura:** `_extract_and_embed` lanza los `embed()` del documento **sin await inmediato** y cosecha los resultados **en el orden de chunks**, sobre el batcher interno de la op pineada. Hecho SP4 medido: en `cocoindex 1.4.0` el batching es interno y fijo (`@coco.fn.as_async(batching=True, max_batch_size=64)` en `ops/litellm.py:530`; el constructor público **no** expone `max_batch_size`) ⇒ el tamaño de lote efectivo es el de la op (**64**) **sin parámetro nuevo** en nuestro código; ante un rechazo del proveedor la op parte el lote (comportamiento ya presente en el pin).
+* **Evidencia SP1 (contexto):** el gateway OpenCode GO de campo acepta lotes de 64 y 128 vía `curl` con UA `httpx` (200, dims 1536); la vía `litellm` batched queda cubierta por `test-engine` con fakes en la implementación, no por más probes en vivo. OpenRouter free queda como caso de cuota por requests/día que el batch reduce ~64×.
+* **Invariantes intactos:** chequeo del breaker **antes de la extracción**, digest incremental por chunk **en orden**, `_EmbedPhaseError` ⇒ `embed_failed` con `cause`, `max_inflight=4` entre ficheros **sin cambio**, camino local `SentenceTransformer` intacto y coste/tokens invariantes (mismo texto embebido).
+* **Breaker por lote:** el breaker W=3 cuenta **fallos por lote consecutivo** (un lote fallido = 1 fallo del breaker), no por chunk; los pendientes siguen saliendo `embed_failed` sin trabajo nuevo.
+* **Cota del gate corregida:** sustituye la afirmación «un intento = una llamada acotada al umbral» de §Enmienda beta.19 —la cota vigente es el **bound de ejecución medido en el pin (SP2) + `wait_for` duro en el gate**—; la anomalía de campo de 18276 ms, no reproducida en dobles, queda **declarada, no maquillada**.
+* **Aceptación:** golden secuencial-vs-batched (orden, digest y payloads idénticos), requests del fake = `ceil(n/64)` con la op real, y objetivo de campo requests ≤~160 con tokens invariantes.

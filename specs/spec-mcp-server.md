@@ -1,6 +1,6 @@
 # Spec: Servidor MCP `tepochcalli-rag` (capa de comunicación)
 
-* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR` en `environment` y sidecar `revision`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato) · **Enmienda beta.18 — gate de latencia en `index_refresh` 2026-12-15** (§Enmienda beta.18) · **Enmienda beta.19 — D-GATE2/D-FILE2 2026-12-15** (§Enmienda beta.19) · **Adenda beta.19 D-ATTEMPTS 2026-12-15** (§Enmienda beta.19 (adenda D-ATTEMPTS))
+* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR` en `environment` y sidecar `revision`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato) · **Enmienda beta.18 — gate de latencia en `index_refresh` 2026-12-15** (§Enmienda beta.18) · **Enmienda beta.19 — D-GATE2/D-FILE2 2026-12-15** (§Enmienda beta.19) · **Adenda beta.19 D-ATTEMPTS 2026-12-15** (§Enmienda beta.19 (adenda D-ATTEMPTS)) · **Enmienda beta.20 — gate single-shot, bound honesto y `search` 3b (FZ-1)** (§Enmienda beta.20)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -330,95 +330,39 @@ Corrección de config, sin re-escribir el texto Accepted anterior: la entrada ge
 
 ## Enmienda beta.17 — congelamiento de contrato
 
-**Status: congelamiento 2026-12-14** — decisiones cerradas por el dueño el 2026-12-14 (informe
-[../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §3/§6/§7,
-citas reutilizadas sin añadir externas nuevas). Todo lo de esta enmienda es **aditivo** salvo la
-conversión bloqueante, que revierte el abandono S4min ([spec-markitdown](spec-markitdown.md)
-§Enmienda beta.17): las 7 tools y la taxonomía cerrada (D39) **no crecen** — ningún código nuevo.
+**Status: congelamiento 2026-12-14** — decisiones cerradas por el dueño el 2026-12-14 (informe [../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §3/§6/§7, citas reutilizadas sin añadir externas nuevas). Todo lo de esta enmienda es **aditivo** salvo la conversión bloqueante, que revierte el abandono S4min ([spec-markitdown](spec-markitdown.md) §Enmienda beta.17): las 7 tools y la taxonomía cerrada (D39) **no crecen** — ningún código nuevo.
 
 ### Errores de proveedor: misma taxonomía, causa en `details.cause`
 
-* El fallo del proveedor al embeber (lectura *y* en el probe del wizard) se clasifica sin código
-  nuevo: **404 / BadRequest ⇒ `E_MODEL_INVALID`**; **401 / 403 ⇒ `E_API_AUTH`** (como hasta hoy);
-  **429 / timeout / red ⇒ `INTERNAL` con causa**. En los tres casos la respuesta gana el campo
-  aditivo **`details.cause`**: nombre corto de la clase de causa del proveedor (p. ej. `not_found`,
-  `bad_request`, `rate_limited`, `timeout`, `network`), **scrubeado** — nunca la clave, nunca el
-  cuerpo de la petición. `fix_hint`/`message` nombran la causa; para el `INTERNAL` de proveedor
-  la guía ya no afirma «bug nuestro»: esa frase queda acotada al `INTERNAL` sin `details.cause`
-  de proveedor. Consumidores viejos ignoran `details` (aditivo, patrón Hyrum de ADR-005).
-* Justificación (informe §1-R5/§6-F1.5): hoy todo fallo API no-auth caía a `INTERNAL` opaco vía
-  el guard genérico; con esta tabla el agente distingue «modelo/endpoint mal» de «clave» y de
-  «proveedor caído» sin inventar códigos (D39 intacta).
+* El fallo del proveedor al embeber (lectura *y* en el probe del wizard) se clasifica sin código nuevo: **404 / BadRequest ⇒ `E_MODEL_INVALID`**; **401 / 403 ⇒ `E_API_AUTH`** (como hasta hoy); **429 / timeout / red ⇒ `INTERNAL` con causa**. En los tres casos la respuesta gana el campo aditivo **`details.cause`**: nombre corto de la clase de causa del proveedor (p. ej. `not_found`, `bad_request`, `rate_limited`, `timeout`, `network`), **scrubeado** — nunca la clave, nunca el cuerpo de la petición. `fix_hint`/`message` nombran la causa; para el `INTERNAL` de proveedor la guía ya no afirma «bug nuestro»: esa frase queda acotada al `INTERNAL` sin `details.cause` de proveedor. Consumidores viejos ignoran `details` (aditivo, patrón Hyrum de ADR-005).
+* Justificación (informe §1-R5/§6-F1.5): hoy todo fallo API no-auth caía a `INTERNAL` opaco vía el guard genérico; con esta tabla el agente distingue «modelo/endpoint mal» de «clave» y de «proveedor caído» sin inventar códigos (D39 intacta).
 
 ### Conversión síncrona y acotada a 1 h (revierte S4min)
 
-* `convert_document`, `convert_base64` y `add_source` convierten de forma **síncrona y
-  bloqueante**: el handler no abandona el parse a los 120 s ni retorna mientras este continúa. La
-  ejecución queda acotada por **`timeout.execution` = 3600000 ms (1 h)** en la entrada gestionada
-  `mcp.servers.tepochcalli-rag` del `opencode.json` del payload (tarea de implementación; esta
-  enmienda lo congela). No se depende del default del host (12 h:
-  <https://opencode.ai/docs/mcp-servers/#timeouts>, informe §3) — la frase histórica de §`index_refresh`
-  «el timeout del harness cubre 120 s» queda superada en ese punto. Los caps de bytes de entrada
-  vigentes se mantienen.
-* **Al vencer el bound o al cancelar** (cliente/host): la ejecución del parse **se termina antes
-  de retornar** — nada sigue en segundo plano tras la respuesta, sin huérfano invisible. La
-  respuesta es error tipado con causa y el log del MCP (abajo) lleva una **línea obligatoria con
-  el motivo** (`timeout` | `cancelled`). Solo se escribe `.md` si el parse terminó dentro del
-  bound (la escritura sigue yendo tras la conversión, como hoy).
-* **Código elegido para este timeout: `SOURCE_UNREACHABLE`** (existente, sin ADR). Justificación:
-  es el código de la escalera vigente (`spec-markitdown` §Enmienda beta.17) para «el documento
-  existe y es del tipo pedido pero no se puede convertir» — un parse que no acaba a tiempo no es
-  un argumento inválido (`VALIDATION_ERROR` culparía a la ruta, contra D64) ni un bug nuestro
-  (`INTERNAL` mentiría sobre la causa). Mantiene además la continuidad del mapeo previo
-  `TimeoutError` → `SOURCE_UNREACHABLE` (informe §1-R4), ahora con `details.cause` =
-  `timeout_execution` | `cancelled` distinguiendo el motivo.
+* `convert_document`, `convert_base64` y `add_source` convierten de forma **síncrona y bloqueante**: el handler no abandona el parse a los 120 s ni retorna mientras este continúa. La ejecución queda acotada por **`timeout.execution` = 3600000 ms (1 h)** en la entrada gestionada `mcp.servers.tepochcalli-rag` del `opencode.json` del payload (tarea de implementación; esta enmienda lo congela). No se depende del default del host (12 h: <https://opencode.ai/docs/mcp-servers/#timeouts>, informe §3) — la frase histórica de §`index_refresh` «el timeout del harness cubre 120 s» queda superada en ese punto. Los caps de bytes de entrada vigentes se mantienen.
+* **Al vencer el bound o al cancelar** (cliente/host): la ejecución del parse **se termina antes de retornar** — nada sigue en segundo plano tras la respuesta, sin huérfano invisible. La respuesta es error tipado con causa y el log del MCP (abajo) lleva una **línea obligatoria con el motivo** (`timeout` | `cancelled`). Solo se escribe `.md` si el parse terminó dentro del bound (la escritura sigue yendo tras la conversión, como hoy).
+* **Código elegido para este timeout: `SOURCE_UNREACHABLE`** (existente, sin ADR). Justificación: es el código de la escalera vigente (`spec-markitdown` §Enmienda beta.17) para «el documento existe y es del tipo pedido pero no se puede convertir» — un parse que no acaba a tiempo no es un argumento inválido (`VALIDATION_ERROR` culparía a la ruta, contra D64) ni un bug nuestro (`INTERNAL` mentiría sobre la causa). Mantiene además la continuidad del mapeo previo `TimeoutError` → `SOURCE_UNREACHABLE` (informe §1-R4), ahora con `details.cause` = `timeout_execution` | `cancelled` distinguiendo el motivo.
 
 ### `index_refresh`: detalle por fichero aditivo
 
-* La respuesta gana el campo **aditivo y opcional `files`**: cuando está presente, una entrada
-  por fichero de la pasada `{path, status, ms, reason?}` — `path` vault-relativo POSIX (misma
-  forma que `source_path` en `search`), `status` ∈ `indexed` | `skipped` | `error`, `ms` duración
-  del fichero en la pasada y `reason` solo cuando aplica (error o skip tipado, texto corto sin
-  secretos). Si no se calcula el detalle, el campo **se omite** (nunca `null` ambiguo).
-* **Alcance decidido por el dueño (2026-12-14, posterior a esta congelación):** `files` NO enumera
-  la pasada completa — lista **solo los documentos binarios** (extraídos vía markitdown) y
-  **cualquier fichero con problema** (`skipped`/`error` con motivo). El texto sin cambios y el
-  texto indexado normal no aparecen; sin binarios ni problemas, el campo se omite.
-* Las **6 claves congeladas no cambian**: `scanned`, `indexed`, `skipped`, `elapsed_ms`,
-  `locked`, `roots`, ni la semántica vigente de los contadores. Esto resuelve la pregunta abierta
-  histórica (§`index_refresh`, «sin detalle por fichero») a favor de campo aditivo en la respuesta,
-  no solo en el log.
+* La respuesta gana el campo **aditivo y opcional `files`**: cuando está presente, una entrada por fichero de la pasada `{path, status, ms, reason?}` — `path` vault-relativo POSIX (misma forma que `source_path` en `search`), `status` ∈ `indexed` | `skipped` | `error`, `ms` duración del fichero en la pasada y `reason` solo cuando aplica (error o skip tipado, texto corto sin secretos). Si no se calcula el detalle, el campo **se omite** (nunca `null` ambiguo).
+* **Alcance decidido por el dueño (2026-12-14, posterior a esta congelación):** `files` NO enumera la pasada completa — lista **solo los documentos binarios** (extraídos vía markitdown) y **cualquier fichero con problema** (`skipped`/`error` con motivo). El texto sin cambios y el texto indexado normal no aparecen; sin binarios ni problemas, el campo se omite.
+* Las **6 claves congeladas no cambian**: `scanned`, `indexed`, `skipped`, `elapsed_ms`, `locked`, `roots`, ni la semántica vigente de los contadores. Esto resuelve la pregunta abierta histórica (§`index_refresh`, «sin detalle por fichero») a favor de campo aditivo en la respuesta, no solo en el log.
 
 ### `rag_status` aditivo: host, conversión en curso y último probe
 
-* Tres añadidos, **todos omitidos si ausentes** (forma actual intacta cuando no aplican):
-  `embedder.api_base_host` — **solo el host** de `api_base` configurada (sin esquema, puerto,
-  path, query ni userinfo; revelar el destino completo no aporta diagnóstico y sí superficie);
-  `embedder.last_probe` — resumen del último probe manual si existe (`dims`+`latency_ms` en éxito,
-  `cause` clasificada en fallo), ausente si nunca se probó;
-  `index.conversion_in_progress` — bandera presente en `true` **solo mientras** una conversión
-  bloqueante está en curso en este proceso.
-* El techo [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md) (`<220` tokens) **no se toca en
-  esta congelación**: la implementación lo re-mide con los campos presentes y, si un estado lo
-  excede, lo reporta antes de tocar el techo. `search` (1600) y el criterio 4, intactos.
+* Tres añadidos, **todos omitidos si ausentes** (forma actual intacta cuando no aplican): `embedder.api_base_host` — **solo el host** de `api_base` configurada (sin esquema, puerto, path, query ni userinfo; revelar el destino completo no aporta diagnóstico y sí superficie); `embedder.last_probe` — resumen del último probe manual si existe (`dims`+`latency_ms` en éxito, `cause` clasificada en fallo), ausente si nunca se probó; `index.conversion_in_progress` — bandera presente en `true` **solo mientras** una conversión bloqueante está en curso en este proceso.
+* El techo [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md) (`<220` tokens) **no se toca en esta congelación**: la implementación lo re-mide con los campos presentes y, si un estado lo excede, lo reporta antes de tocar el techo. `search` (1600) y el criterio 4, intactos.
 
 ### Log del MCP
 
-* El server escribe además en `.tepochcalli/logs/` (contrato en
-  [spec-vault-structure](spec-vault-structure.md) §Enmienda beta.17); **`stderr` se mantiene**,
-  `stdout` sigue exclusivo JSON-RPC y la línea de terminación/tracebacks van a ese log
-  **con secretos redactados** (ninguna clave en log ni en `details.cause`), sustituyendo
-  el «log rotativo no persistente» histórico de §Rollback / Monitoring.
+* El server escribe además en `.tepochcalli/logs/` (contrato en [spec-vault-structure](spec-vault-structure.md) §Enmienda beta.17); **`stderr` se mantiene**, `stdout` sigue exclusivo JSON-RPC y la línea de terminación/tracebacks van a ese log **con secretos redactados** (ninguna clave en log ni en `details.cause`), sustituyendo el «log rotativo no persistente» histórico de §Rollback / Monitoring.
 
 ### Criterios de aceptación de esta congelación
 
-* Contrato con fake de proveedor: 404 ⇒ `E_MODEL_INVALID`, 401 ⇒ `E_API_AUTH`, 429/timeout/red ⇒
-  `INTERNAL`, los tres con `details.cause` sin clave; ningún código nuevo aparece en el wire.
-* Conversión de un parse más lento que el bound termina con `SOURCE_UNREACHABLE` +
-  `details.cause`, línea en el log con el motivo y **ningún parse vivo tras la respuesta**;
-  un parse dentro del bound escribe su `.md` como hoy.
-* `index_refresh` sin detalle ⇒ shape histórico exacto; con detalle ⇒ las 6 claves idénticas más
-  `files`. `rag_status` sin base/probe/conversión ⇒ shape histórico exacto y <220 tokens.
+* Contrato con fake de proveedor: 404 ⇒ `E_MODEL_INVALID`, 401 ⇒ `E_API_AUTH`, 429/timeout/red ⇒ `INTERNAL`, los tres con `details.cause` sin clave; ningún código nuevo aparece en el wire.
+* Conversión de un parse más lento que el bound termina con `SOURCE_UNREACHABLE` + `details.cause`, línea en el log con el motivo y **ningún parse vivo tras la respuesta**; un parse dentro del bound escribe su `.md` como hoy.
+* `index_refresh` sin detalle ⇒ shape histórico exacto; con detalle ⇒ las 6 claves idénticas más `files`. `rag_status` sin base/probe/conversión ⇒ shape histórico exacto y <220 tokens.
 
 ## Enmienda beta.19 — gate acotado por intento y clasificación por fichero (D-GATE2/D-FILE2)
 
@@ -427,7 +371,7 @@ conversión bloqueante, que revierte el abandono S4min ([spec-markitdown](spec-m
 ### D-GATE2 — hasta 3 intentos acotados de la medición del probe (solo `litellm`)
 
 * **Orden y construcción:** tras el lock (`locked:true` precede, cero llamadas) y antes del walk, solo provider `litellm` (local/`none`: cero extra). La op del gate se construye **una vez por refresh** y se reutiliza; escritura/lectura: deadline 120 s (§Enmienda beta.19 (adenda D-ATTEMPTS)).
-* **Medición:** hasta **3 intentos** secuenciales de la medición del probe del wizard: texto `test`, `embed("test")` con `perf_counter` inmediatamente alrededor, **sin esperas propias**. El `timeout` de construcción del gate = umbral (10000 ms): vencerlo cuenta como lento (incluye `DeadlineExceededError` de la op), acotando los reintentos internos: cada intento es **una** llamada acotada, no una pasada de 600 s.
+* **Medición:** hasta **3 intentos** secuenciales de la medición del probe del wizard: texto `test`, `embed("test")` con `perf_counter` inmediatamente alrededor, **sin esperas propias**. El `timeout` de construcción del gate = umbral (10000 ms): vencerlo cuenta como lento (incluye `DeadlineExceededError` de la op). **Corrección beta.20:** esa cota no es dura —el intento en vuelo puede exceder el umbral y la suma superar 30 s (campo beta.19: 18276 ms)—; el bound vigente es el de §Enmienda beta.20 (`wait_for(threshold)` por intento).
 * **Corte/aborto y coste:** primer intento `<=10000` ⇒ continúa. Solo 3 intentos lentos ⇒ aborta sin tocar índice ni `last_refresh`, con `E_PROVIDER_LATENCY` y el `fix_hint` de beta.18 (reintentar o cambiar proveedor/modelo en Change Embedder). Proveedor saturado paga hasta 3 probes (vs 1 en beta.18); un pico único ya no aborta una indexación viable y un refresh sin cambios paga igual (no se pre-walkea para evitarlo).
 * **Fallo ≠ latencia:** intento fallido **no** por deadline (auth/modelo/red no reintentable) aborta ahí con su clasificación vigente (`E_API_AUTH`/`E_MODEL_INVALID`/`INTERNAL` + `details.cause`), nunca `E_PROVIDER_LATENCY`, sin consumir más intentos. Sin texto del proveedor en `error.code`/`message`; causa cerrada scrubeada en `details.cause`.
 * **Log, excepciones y memo:** línea por intento solo números (`probe intento <i>: <ms> ms`) y veredicto existente adaptado. `ProviderLatencyGateError`/`EmbedderLatencyError` llevan `attempts_ms` aditivo; traducción `server.py`/`errors.py` intacta. `latency_gate=True` en `index_refresh`, `False` en `add_source`; `search`/conversor sin cambio. Cada intento es llamada **real** al proveedor (sin memo de `embed("test")` fuera del `Environment`): verificar el mecanismo en `cocoindex 1.0.25`; si no es evitable limpiamente, residual declarado en el diagnóstico, no maquillado.
@@ -436,7 +380,7 @@ conversión bloqueante, que revierte el abandono S4min ([spec-markitdown](spec-m
 
 | Código | Significado | Tools que pueden emitirlo |
 | --- | --- | --- |
-| `E_PROVIDER_LATENCY` | Los 3 intentos probe de `index_refresh` superaron 10000 ms (cada uno acotado al umbral): se aborta sin indexar nada. `details: {cause: "latency_gate", latency_ms: <ms del último intento>, threshold_ms: 10000, attempts_ms: [<ms de cada intento, solo números>], attempts: 3}` (`attempts_ms`/`attempts` aditivos); `fix_hint` = reintentar más tarde o cambiar proveedor/modelo en Change Embedder | `index_refresh` |
+| `E_PROVIDER_LATENCY` | Los 3 intentos probe de `index_refresh` superaron 10000 ms (bound por intento según §Enmienda beta.20; un 429 al primer intento aborta con `cause: "rate_limited"`): se aborta sin indexar nada. `details: {cause: "latency_gate", latency_ms: <ms del último intento>, threshold_ms: 10000, attempts_ms: [<ms de cada intento, solo números>], attempts: 3}` (`attempts_ms`/`attempts` aditivos); `fix_hint` = reintentar más tarde o cambiar proveedor/modelo en Change Embedder | `index_refresh` |
 
 * **Precedencias:** (1) `locked:true` precede (sin lock, cero llamadas); (2) fallo no-deadline manda su clasificación, nunca `E_PROVIDER_LATENCY`; (3) aborto ⇒ sin walk ni ficheros y `last_refresh` intacto. `attempts_ms`/`attempts` son aditivos.
 
@@ -485,3 +429,28 @@ conversión bloqueante, que revierte el abandono S4min ([spec-markitdown](spec-m
 * Construcción `litellm` de escritura y de lectura con `timeout=EMBED_TIMEOUT_SECONDS` (120); la del gate sigue en 10000 ms. Muertes por deadline ⇒ `cause: "timeout"`; 429 emergente sin agotar deadline ⇒ `cause: "rate_limited"`.
 * Tras 3 `embed_failed` consecutivos de núcleos, el siguiente núcleo MISS no extrae: sale `embed_failed` con la última `cause` y `ms` ≈ 0; un hit de memo resella; un núcleo en vuelo termina por su cuenta y su éxito no rearma el breaker; el refresh devuelve su `RefreshReport` normal.
 * Un éxito de núcleo antes del 3.er fallo resetea los consecutivos (2 fallos + éxito + 1 fallo no dispara); `add_source` está sujeto al breaker aunque no al gate; sin red al inicio, el gate manda (30 s, `E_PROVIDER_LATENCY`, cero ficheros).
+
+## Enmienda beta.20 — gate single-shot ante 429, bound honesto y `search` 3b (FZ-1)
+
+**Alcance:** `index_refresh` (gate) y `search` (lectura); shapes y taxonomía intactos, sin códigos `E_*` nuevos. Sustituye en su punto la cota D-GATE2 de §Enmienda beta.19 (el `timeout` de construcción ya no se declara cota dura) y el camino de `search` ante un 429. SP1 (gateway Go acepta lotes 128 vía curl UA-httpx) es contexto del batch ([spec-rag-engine](spec-rag-engine.md)), no contrato de esta spec.
+
+### Gate en `index_refresh`: error de proveedor single-shot
+
+* **429 al primer intento aborta con su causa:** un error clasificable del proveedor (429) al primer intento aborta en 1 intento, sin consumir los 3 reservados a la lentitud y sin tocar índice ni `last_refresh`, con `E_PROVIDER_LATENCY` y `details.cause = "rate_limited"` —mismo código que la lentitud: `details.cause ∈ {latency_gate, rate_limited}` según sea lentitud o 429—. Los demás errores clasificables conservan su clasificación vigente (`E_API_AUTH`/`E_MODEL_INVALID`/`INTERNAL` + `details.cause`, beta.17/beta.19).
+* **Precedencia:** `locked:true` > error de proveedor (429) > lentitud. Solo la lentitud sin error de proveedor consume los 3 intentos; 3 lentos ⇒ `details.cause = "latency_gate"` como en beta.19.
+
+### Bound por intento (SP2)
+
+* Cada intento de lentitud lleva `wait_for(threshold)` duro sobre el `await`: la cota prometida pasa a **suma ≤30 s + overhead declarado** de cancelación.
+* SP2 sobre el pin declara **bound de ejecución** (la cancelación llega al transporte, sin zombi duradero); la anomalía de campo de 18276 ms no se reprodujo en los dobles y no se excluye una primera llamada en frío como explicación. En los fakes de regresión, `attempts_ms` no supera el umbral por intento.
+
+### `search`: forma 3b (SP3)
+
+* SP3 falsó la forma 3a en litellm 1.110.4 y 1.113.5: ni `num_retries=0` ni `max_retries=0` hacen emerger el 429 al primer intento. El corte de lectura de `search` usa por tanto la **forma 3b**: llamada directa única tipo probe, sin reintentos internos; el primer 429 emerge y clasifica `INTERNAL` + `details.cause="rate_limited"` en segundos, sin agotar el deadline de 120 s.
+* **Coste aceptado:** se pierde la resiliencia ante un 429 transitorio por-minuto (la escritura conserva la política de la adenda D-ATTEMPTS); es excepción consciente a D59 (misma op write/read), a referenciar desde [spec-embeddings](spec-embeddings.md).
+
+### Guardas (criterios de aceptación)
+
+* Fake HTTP-en-vuelo >ventana (clase 18276 ms) ⇒ ningún intento excede el bound (`wait_for(threshold)`); `attempts_ms` por intento ≤ umbral.
+* Fake 429 inmediato en el gate ⇒ 1 intento, `cause="rate_limited"`, 0 ficheros tocados e índice/`last_refresh` intactos.
+* `search` bajo 429 (fake) ⇒ `INTERNAL` con `cause="rate_limited"` en segundos, sin agotar los 120 s; lentitud sin 429 en el gate ⇒ 3 intentos acotados, suma ≤30 s + overhead declarado.
