@@ -472,7 +472,7 @@ construcción única y el probe manual. El wizard se detalla en
   [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.17) y **no se escribe configuración**. Si
   el usuario **lo salta** ⇒ se permite guardar con aviso visible «sin probar».
 * La clave llega al probe por env o por fichero `600`, **nunca por argv**.
-* **beta.18:** el texto canónico del probe manual y del gate es `test` (1 llamada) — [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.18 (D-GATE).
+* **beta.19:** el texto canónico es `test` — probe manual: 1 llamada real; gate beta.19: hasta 3 intentos acotados por el umbral — [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.19 (D-GATE2).
 
 ### Excepción Azure (confirmada 2026-12-14)
 

@@ -1,6 +1,6 @@
 # Spec: Motor RAG — flujo CocoIndex multi-raíz sobre el vault
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas I4/I5 del wizard y `MODEL_DIR`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14 (nota bench-first de headings)** (§Enmienda beta.17 — congelamiento de contrato) · **Nota beta.18 — gate de latencia tras el lock** (§Semántica incremental Δ)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4); Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas I4/I5 del wizard y `MODEL_DIR`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14 (nota bench-first de headings)** (§Enmienda beta.17 — congelamiento de contrato) · **Nota beta.18 — gate de latencia tras el lock** (§Semántica incremental Δ) · **Enmienda beta.19 — D-GATE2/D-FILE2** (§Enmienda beta.19)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -212,37 +212,29 @@ del venv y del flow (ADR-011 §4.3). `parse_document` despacha por `doc_kind`:
 * **Binarios** → markitdown en proceso. Los offsets citan el **texto extraído**
   (`offsets_ref="extract"`): el binario no es espacio de cita porque no es texto. El slice del
   extracto reproduce `text`; el del binario, no.
-* **El PDF pierde la jerarquía de headings (D54).** markitdown extrae texto plano, así que
-  `heading` es `null` en toda cita de PDF. No se disimula con el título del fichero —un heading
-  inventado es una cita falsa—; el criterio 5 se apoya en `source_path` + `doc_kind` + offsets, y
-  como `text` se persiste en la fila, la cita es **reproducible**. Recuperar la jerarquía
-  (Docling u otro extractor) exige revertir ADR-011 y pagar sus 225 MB y 2,0 GB de RSS pico.
-* **El texto extraído se persiste en la fila (`text`)** ⇒ la cita sobrevive a una actualización de
-  markitdown que cambie su salida: se cita el texto que se indexó, no lo que el extractor
-  produciría hoy.
-* **Documentos binarios fuera del Δ de 30 s (D51):** markitdown tarda segundos por documento y un
-  `.docx` de 200 páginas no cabe en el presupuesto de 50 md/txt. Se publican dos medidas —Δ de
-  **texto** (md/txt, el contrato de 30 s) y Δ de **documentos**— en vez de una promesa que se
-  rompe sola.
-* **Sin OCR:** un PDF escaneado no tiene capa de texto ⇒ skip tipado con motivo (el conversor, en
-  cambio, responde `SOURCE_UNREACHABLE`, ADR-009). Nunca se emite una fila vacía.
-* **La extracción es síncrona:** `MarkItDown().convert` va tras `@coco.fn.as_async` (o un hilo), no
-  directo en el event loop del server (D60).
-* **Memoización:** el parse de un documento inmutable no se repite; la firma incluye la **lógica**
-  del parser gracias a `@coco.fn` (§Semántica incremental, D58).
+* **El PDF pierde la jerarquía de headings (D54).** El extracto markitdown es texto plano ⇒
+  `heading` `null` en citas PDF, sin disimularlo con el título (un heading inventado es cita
+  falsa): el criterio 5 se apoya en `source_path` + `doc_kind` + offsets y `text` persistido
+  hace la cita **reproducible**. Recuperarla exige revertir ADR-011 (225 MB, 2,0 GB RSS pico).
+* **El texto extraído se persiste en la fila (`text`)** ⇒ la cita sobrevive a una actualización
+  de markitdown: se cita el texto indexado, no el que el extractor produciría hoy.
+* **Documentos binarios fuera del Δ de 30 s (D51):** markitdown tarda segundos por documento
+  (un `.docx` de 200 págs. no cabe en el presupuesto de 50 md/txt): Δ de **texto** (contrato
+  de 30 s) y Δ de **documentos** se publican aparte.
+* **Sin OCR:** PDF escaneado ⇒ skip tipado con motivo (el conversor responde `SOURCE_UNREACHABLE`, ADR-009); nunca fila vacía.
+* **La extracción es síncrona:** `MarkItDown().convert` va tras `@coco.fn.as_async` (o un hilo), no directo en el event loop (D60).
+* **Memoización:** el parse de un documento inmutable no se repite; la firma incluye la **lógica** del parser vía `@coco.fn` (§Semántica incremental, D58).
 
 ### Embeddings
 
 * Sin default: `SentenceTransformerEmbedder` con el ID local elegido por el usuario (o LiteLLM para
   API) — ADR-020. El cache vive en `.tepochcalli/models/`.
-* **D59 — un solo embedder para write y read.** Write y read usan **la misma** implementación
-  (`cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`) y el modelo se referencia por
-  **ruta local materializada** `<models>/<slug>@<sha>/`. El bug que cierra: hoy write usa la op sin
-  `revision` (⇒ «main») y read usa `SentenceTransformer(revision=MODEL_REVISION)`; si el upstream
-  mueve `main`, el binario que indexa y el que incrusta la query **no son el mismo fichero** y el
-  espacio vectorial se desalinea sin error visible. La op acepta «name **or path**» ⇒ la ruta local
-  es el pin, sin inventar API. Snapshot ausente ⇒ `E_MODEL_INVALID` con guía; **nunca** descarga
-  silenciosa de otro modelo.
+* **D59 — un solo embedder para write y read.** Ambos usan **la misma** implementación
+  (`cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`) por **ruta local**
+  `<models>/<slug>@<sha>/` (la op acepta «name **or path**» ⇒ la ruta es el pin, sin inventar
+  API): cierra que write (sin `revision` ⇒ «main») y read (`revision=MODEL_REVISION`) indexen
+  con ficheros distintos si upstream mueve `main`. Snapshot ausente ⇒ `E_MODEL_INVALID`; **nunca**
+  descarga silenciosa de otro modelo.
 * **D60 — `as_async` + batching:** los embeddings se calculan con `@coco.fn.as_async` y se agrupan
   en lotes según la op. El event loop del server no se bloquea durante el refresh, y el batching es
   del backend, no código nuestro (no hay saltos a hilo manuales).
@@ -285,10 +277,8 @@ del venv y del flow (ADR-011 §4.3). `parse_document` despacha por `doc_kind`:
 }
 ```
 
-`offsets_ref` **se deriva en lectura** de `doc_kind` (no es columna) y viaja como campo
-**aditivo** junto a esas seis claves (Hyrum: nunca se retira una clave). El `source_path` del
-ejemplo solo localiza el PDF porque es vault-relativo: `clima.pdf` a secas sería ambiguo si
-`documentos/` tuviera otro.
+`offsets_ref` **se deriva en lectura** de `doc_kind` (no es columna; campo **aditivo** junto
+a las seis claves, Hyrum): solo el `source_path` vault-relativo localiza el PDF sin ambigüedad entre raíces.
 
 ### Semántica incremental Δ (criterio 2)
 
@@ -323,7 +313,11 @@ flowchart LR
   `last_refresh_roots`/`available_roots` para que vea qué está indexado en vez de adivinarlo
   (ADR-010 §4.1).
 * Concurrencia: un lockfile de un solo proceso en `.tepochcalli/flow/`; una segunda invocación devuelve `{scanned:0, indexed:0, skipped:0}` con nota `locked` en vez de correr dos escrituras (riesgo asumido en ADR-002 §6).
-* **Gate de latencia beta.18 (D-GATE, solo API):** tras el lock y antes de caminar ningún fichero, si el provider es `litellm` se hace exactamente 1 llamada probe `test` (misma construcción que la indexación); si tarda > `LATENCY_GATE_THRESHOLD_MS = 10_000` se aborta sin tocar el índice (`E_PROVIDER_LATENCY`, spec-mcp-server §Enmienda beta.18). Local/`none`: skip, cero llamadas extra.
+* **Gate beta.19 (D-GATE2, solo API; sustituye el de 1 llamada de beta.18):** tras el lock
+  y antes del walk, solo provider `litellm`: hasta 3 intentos secuenciales de `embed("test")`
+  cronometrado, cada uno acotado al umbral (`LATENCY_GATE_THRESHOLD_MS = 10_000`); primer
+  intento `<=10000` ⇒ continúa, 3 lentos ⇒ aborto sin tocar el índice (`E_PROVIDER_LATENCY`,
+  spec-mcp-server §Enmienda beta.19). Local/`none`: skip, cero llamadas extra.
 
 ### Presupuesto de escala (criterio 6)
 
@@ -417,21 +411,17 @@ flowchart LR
 
 ### A) opendataloader-pdf — <https://github.com/opendataloader-project/opendataloader-pdf>
 
-* **Qué es:** parser PDF→Markdown/JSON/HTML (motor local Java, orden de lectura XY-Cut++, bounding boxes por elemento) + modo `hybrid` cuyo backend **es literalmente Docling** (`docling-fast`; el extra `[hybrid]` instala docling + docling-serve; el OCR — EasyOCR/Tesseract/RapidOCR — corre vía ese backend, no en el modo local).
-* **Veredicto: VIGILAR — no adoptar.** Desde ADR-011 el PDF **sí** pasa por markitdown, así que su ventaja teórica (headings, 0.824 vs 0.821 sobre Docling) sería real; pero adoptarlo exige **Java 11+ en el host** (viola ADR-003/ADR-004: el investigador no instala nada) y un **servidor en el puerto 5002** (viola la regla sin demonios/puertos de ADR-002/ADR-005), paga un stack completo para una jerarquía que el criterio 5 no exige, y sus ventajas reales (bounding boxes, anti prompt-injection) no las consume ningún requisito de docs/BACKLOG.md.
-* **Revisit trigger:** si el criterio 5 pasa a exigir headings en PDFs (hoy D54 los declara nulos) o se activa OCR v1; benchmark replicado por terceros.
-* **Coste de adopción registrado:** ADR nuevo + cambio de §Ruta de documentos + reindex completo (los offsets F1 cambian) + revalidación de benches M1/M2 y golden-vault.
+* **Qué es + veredicto VIGILAR — no adoptar:** parser PDF→Markdown/JSON/HTML (Java local, orden XY-Cut++, bounding boxes) + modo `hybrid` con backend **literalmente Docling** (`docling-fast`; OCR EasyOCR/Tesseract/RapidOCR vía ese backend, no en local). Desde ADR-011 el PDF ya pasa por markitdown: su ventaja en headings (0.824 vs 0.821) sería real, pero exige **Java 11+ en el host** (viola ADR-003/004: el investigador no instala nada) y un **servidor en el puerto 5002** (viola ADR-002/005), por una jerarquía que el criterio 5 no exige.
+* **Trigger/coste:** revisitar si el criterio 5 exige headings en PDFs o se activa OCR v1 (con benchmark replicado); coste = ADR nuevo + cambio de §Ruta de documentos + reindex completo (los offsets F1 cambian) + revalidación de benches M1/M2 y golden-vault.
 
 ### B) PixelRAG — <https://github.com/StarTrail-org/PixelRAG>
 
-* **Qué es:** framework de **RAG visual** (paper PIXELRAG, Berkeley SkyLab — misma org que LEANN): renderiza páginas/PDF a **tiles JPEG** (Chromium headless) y recupera con embedding VLM `Qwen3-VL-2B`; índice FAISS/Qdrant + FastAPI con puerto. **No es un scraper y NO produce markdown** (su único texto es `innerText` opcional plano, sin headings).
-* **Veredicto: DESCARTAR como dependencia; vigilar solo la idea (captura visual).** La vía `add_source`→markitdown ya cubre URL→markdown; su salida JPEG no es indexable por CocoIndex + un embedder de texto; es un **segundo stack RAG** que choca con ADR-001/ADR-002 (CocoIndex+LanceDB), ADR-005 (puertos/daemon) y ADR-006 (VLM vs MiniLM CPU, $0). Único gap que destapa: **rendering JS** (markitdown no ejecuta JS) — si algún día duele, vía ADR de herramienta focalizada captura→markdown, no PixelRAG.
+* **Qué es + veredicto DESCARTAR (vigilar solo la captura visual):** framework de **RAG visual** (PixelRAG, SkyLab — misma org que LEANN): renderiza páginas/PDF a **tiles JPEG** (Chromium headless) y recupera con embedding VLM `Qwen3-VL-2B` (FAISS/Qdrant + FastAPI con puerto). **No produce markdown** y su JPEG no es indexable por CocoIndex + embedder de texto: segundo stack RAG que choca con ADR-001/002, ADR-005 y ADR-006. Gap que destapa: **rendering JS** (markitdown no ejecuta JS) — vía ADR de herramienta focalizada captura→markdown, no PixelRAG.
 * **Revisit trigger:** caso de uso "tabla/gráfico que el markdown pierde" o SPA pesada problemática → ADR nuevo de captura puntual.
 
 ### C) book-to-skill — <https://github.com/virgiliojr94/book-to-skill>
 
-* **Qué es:** skill instalable (`~/.agents/skills/`) que destila libros → skill (`SKILL.md` + `chapters/`): extracción determinista (modo *technical* → **Docling**, que ya no es nuestro extractor desde ADR-011) + síntesis con LLM (~$1/libro); filosofía *"extract structure, never raw text"* — **tira el texto crudo**, sin índice vectorial ni citas offset-level.
-* **Veredicto: NO INSTALAR.** (1) Gate: `obsidian-workspace/.opencode/` congelado hasta el blueprint de Phase 4 (spec-payload-vault). (2) Redundante: el vault ya tiene el skill `markitdown/` y el producto convierte vía `add_source`. (3) Choca con el criterio 5 de docs/BACKLOG.md: la destilación elimina el original y produce síntesis sin citas verificables.
+* **Qué es + veredicto NO INSTALAR:** skill instalable (`~/.agents/skills/`) que destila libros → skill (`SKILL.md` + `chapters/`) con extracción Docling (fuera de nuestro stack desde ADR-011) + síntesis LLM (~$1/libro), filosofía *"extract structure, never raw text"* sin índice vectorial ni citas offset-level. Gate: `obsidian-workspace/.opencode/` congelado hasta Phase 4 (spec-payload-vault); redundante (ya hay skill `markitdown/` y `add_source`); choca con el criterio 5 (síntesis sin citas verificables).
 * **Revisit trigger:** si el usuario pide un workflow de "destilación de libros en síntesis reutilizables" → decisión de blueprint en Phase 4, no instalación casual.
 
 ### D) Cross-reference — opendraft
@@ -440,22 +430,19 @@ flowchart LR
 
 ## Enmienda 2026-12-07 — materialización del modelo por etapas del wizard (Accepted 2026-12-07)
 
-**Status: Accepted 2026-12-07** (FTR del dueño concedido el 2026-12-07) — D-014/D-016 (docs/backlog/wizard-etapas-instalacion.md §6/§7),
-formalizadas en [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md). Enmienda **mínima**:
-el flujo interno del flow no se reescribe; Δ<30 s (criterio 2), el Δ de documentos aparte (D51)
-y los benches M1 quedan intactos.
+**Status: Accepted 2026-12-07** (FTR del dueño) — D-014/D-016 (docs/backlog/wizard-etapas-instalacion.md §6/§7),
+formalizadas en [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md). Enmienda **mínima**: el
+flow no se reescribe; Δ<30 s, Δ de documentos aparte (D51) y benches M1 intactos.
 
-* Las referencias históricas a **F5/F7 del wizard** (venv → materialización/`index-meta.json`)
-  en el flujo de instalación quedan **re-etiquetadas como etapas I4/I5** del wizard CLI
-  (spec-installer-wizard §Enmienda 2026-12-07, ADR-023). Los labels **F1–F6 dentro de esta spec
-  son hallazgos del spike de Phase 1, no fases del wizard: no se re-etiquetan**.
-* El snapshot se lee de `<MODEL_DIR>/<slug>@<sha>/` (`MODEL_DIR` = env del harness, default
-  `.tepochcalli/models`; spec-mcp-server §Carga de configuración). El literal `MODEL_PATH` de
-  §Proposed Solution se mantiene como **el default** de esa ruta.
-* `model_store.ensure_local_model` sigue existiendo como **verificador/materializador de
-  re-entrada del flow** (ruta manual: README §Manual RAG setup), pero el wizard **ya no lo usa
-  para descargar**: la bajada es el subprocess `uvx --from "huggingface_hub==1.33.0"
-  hf download … --local-dir` de la etapa I2 (D-016/ADR-023), antes de existir el venv.
+* Las referencias **F5/F7 del wizard** (venv → materialización/`index-meta.json`) quedan
+  **re-etiquetadas I4/I5** (spec-installer-wizard §Enmienda 2026-12-07, ADR-023); los **F1–F6
+  de esta spec** son hallazgos del spike, no fases: no se re-etiquetan.
+* El snapshot se lee de `<MODEL_DIR>/<slug>@<sha>/` (env del harness, default
+  `.tepochcalli/models`; spec-mcp-server §Carga de configuración); el literal `MODEL_PATH`
+  de §Proposed Solution queda como **el default** de esa ruta.
+* `model_store.ensure_local_model` queda como **verificador/materializador de re-entrada**
+  (ruta manual, README §Manual RAG setup); el wizard ya no descarga con él: la bajada es el
+  subprocess `uvx --from "huggingface_hub==1.33.0" hf download … --local-dir` de I2 (D-016/ADR-023), antes del venv.
 * El gate `test-embed` de I5 corre en **modo cache-hit** sobre `MODEL_DIR`: carga el snapshot
   pineado, **no re-descarga** (SHA de 40 hex cacheado ⇒ cero red, `_snapshot_download.py:262-279`).
 * `db/index-meta.json` gana el campo `revision`; el matching del mismatch pasa a **nombre + SHA**
@@ -491,3 +478,21 @@ heading aun levantando D54; docx sintético 3/4 con heading si se levanta). Sin 
 * **Reindex único por cambio de clave:** la primera pasada tras actualizar materializa la clave
   nueva (una reindexación completa) y las siguientes ya hitan; no se maquilla. Los hits acotan a
   idénticos bytes+config — un cambio de un byte es un miss nuevo, como manda el contenido.
+
+## Enmienda beta.19 — gate acotado por intento y clasificación del núcleo (D-GATE2/D-FILE2)
+
+**Status: congelamiento documental 2026-12-15** — campo beta.18 ([beta18](../docs/diagnosis/beta18-field-report.md) §3/§4). Sustituye el mecanismo beta.18 de §Semántica incremental Δ; contrato completo en [spec-mcp-server](spec-mcp-server.md) §Enmienda beta.19.
+
+* **Pipeline del gate:** tras el lock y antes del walk, solo `litellm`. La op del gate se construye
+  **una vez por refresh** y se reutiliza en hasta 3 intentos secuenciales de `embed("test")` con
+  `perf_counter` alrededor, sin esperas propias; su `timeout` de construcción = umbral (10000 ms;
+  vencerlo, incl. `DeadlineExceededError`, cuenta como lento y acota los reintentos internos de
+  la op): un intento = una llamada acotada, no una pasada de 600 s. Primer `<=10000` ⇒ continúa;
+  3 lentos ⇒ `E_PROVIDER_LATENCY`
+  sin tocar índice; fallo no-deadline ⇒ clasificación vigente, nunca `E_PROVIDER_LATENCY`. Sin
+  memo por intento: llamada real (residual declarado si el pin no lo permite). Escritura/lectura
+  conservan su deadline.
+* **Núcleo y `ms`:** extracción (markitdown/UTF-8) → chunking → embed → sellado de ruta. `extraction_failed` solo si falla la extracción; **`embed_failed`** si falla el embedder en el núcleo (ya no se disfraza un rate-limit).
+  `files[].ms` = núcleo + sellado (en error, hasta el fallo) y `cause` solo en entradas `error`,
+  del vocabulario `provider_cause_token` (spec-mcp-server §Enmienda beta.19). Sin backoff nuevo
+  ni OCR (sin capa ⇒ `extraction_failed`); `max_inflight_requests` fuera de beta.19.

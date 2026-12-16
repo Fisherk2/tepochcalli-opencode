@@ -1,6 +1,6 @@
 # Spec: Servidor MCP `tepochcalli-rag` (capa de comunicación)
 
-* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR` en `environment` y sidecar `revision`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato) · **Enmienda beta.18 — gate de latencia en `index_refresh` 2026-12-15** (§Enmienda beta.18)
+* **Status:** Approved 2026-10-27 (FTR Phase 2→3, docs/WORKFLOW.md §4) · Amended 2026-11-02 (Phase 3.5; ADR-009/010/011 Accepted 2026-11-03) · Amended 2026-11-03 (rev. 2: `index_refresh` sin argumentos, orden del dueño) · Amended 2026-11-12 (T2-bis: traza de progreso en `index_refresh` por `stderr`; contrato JSON intacto) · **Enmienda 2026-12-01 (Accepted 2026-12-01) — ruta de config y fin del default** (§Enmienda 2026-12-01) · **Enmienda 2026-12-02 (Accepted) — `trust_remote_code` en `rag_status`** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin modelo default en los ejemplos** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR` en `environment` y sidecar `revision`** (§Enmienda 2026-12-07) · **Enmienda beta.17 — congelamiento de contrato 2026-12-14** (§Enmienda beta.17 — congelamiento de contrato) · **Enmienda beta.18 — gate de latencia en `index_refresh` 2026-12-15** (§Enmienda beta.18) · **Enmienda beta.19 — D-GATE2/D-FILE2 2026-12-15** (§Enmienda beta.19)
 * **Date:** 2026-10-21
 * **Author:** Arquitecto (entrevista /spec)
 * **Reviewers:** Product Owner (usuario)
@@ -245,7 +245,6 @@ Diseño determinista en el server (no depende del modelo):
 * Techo duro: si la suma estimada (peso por carácter: CJK/emoji ⇒ 1 token/car, ES/EN ⇒ 4 chars/token — revisión Phase 2, 2026-10-27) excede 1600, se descartan resultados de menor `score` y se marca `truncated: true` — deja ≥400 tokens de margen para la pregunta del usuario y la respuesta generada dentro de los 2000 totales (criterio 4 REAL también en chino/japonés).
 * Fixtures de test assertan la cota con queries adversas (unicode, listas, PDFs con tablas).
 * `rag_status`: su shape fijo de cuatro bloques (`embedder/index/config/health`) lo mantiene **<200 tokens** por construcción (techo vigente `<220`, [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md)) — el coste de llamarlo ante cualquier `E_*` es despreciable (D7.3/ADR-007). Las dos listas D67 (`last_refresh_roots`, `available_roots`) son nombres de directorios de primer nivel; `configured_roots` viene de `INDEXER_DIR` (D67 intacto): ninguna rompe el presupuesto `<220`.
-  > Enmienda 2026-12-08 (Accepted, [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md)): el techo pasa a **<220 tokens** (`RAG_STATUS_TOKEN_CEILING` en `budget.py`) porque `config.model_dir` (forma relativa corta, §Enmienda 2026-12-08 al final) añade ~9 tokens y el estado diagnóstico mide 205. Ver `## Enmienda 2026-12-08` al final de esta spec.
 * Conversor: ~200 tokens típicos (resumen de 5 claves, `preview` ≤500) y techo 1600 con el **mismo estimador** de `budget.py`. El coste es constante respecto al tamaño del documento porque el cuerpo no cruza el wire (D36).
 
 ### Carga de configuración
@@ -311,12 +310,7 @@ Plugin OpenCode (acople al harness) y CLI JSON vía bash (sin schema tipada) rec
 
 **Status: Accepted 2026-12-01** (FTR del dueño) — [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md) (ruta) y [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) (sin default). **Los siete contratos, el dialecto `E_*`, el token budget y B′ quedan intactos**: en el wire cambia un valor de campo (`config.path` → `.tepochcalli/tepochcalli.toml`, desde `CONFIG_RELPATH.as_posix()`) y el cuerpo de esta spec ya incorpora el resultado (ejemplos §`rag_status`, `trust_remote_code` aditivo al final de `embedder` —concesión visible para el agente—, lectura por llamada sin caché con `api_key` en claro `600`, gitignore por fichero).
 
-### Criterios de aceptación (contraídos en beta.18; el detalle vive en ADR-020/021)
-
-* `rag_status`: `config.path == ".tepochcalli/tepochcalli.toml"` en ambos brazos; `config.valid` = parseo OK y sin problemas **bloqueantes** (errata 2026-12-09, §`config.valid`, ADR-025).
-* `trust_remote_code` desde el toml, `true` solo tras advertencia y concesión (ADR-020 §4.4); ninguna tool lo deduce del nombre; ninguna respuesta contiene `config/tepochcalli.toml` ni el valor de `api_key`; `budget.py` sin cambios.
-* Sin toml ⇒ forma degradada ya especificada (`E_NO_EMBEDDER`): **ausencia de default no es código nuevo**. `model` de 4096 dims sobre índice de 384 ⇒ `E_MODEL_MISMATCH` igual que hoy.
-* Impacto: `server.py`/`tools/rag_status.py` consumen `CONFIG_RELPATH` (sin cambio de código); `verify_payload_install.py` y los tests de `rag_status` verifican la ruta nueva.
+Criterios (contraídos en beta.18; detalle en ADR-020/021): `config.path == ".tepochcalli/tepochcalli.toml"` en ambos brazos; `config.valid` = parseo OK sin problemas **bloqueantes** (errata 2026-12-09); sin toml ⇒ `E_NO_EMBEDDER` (**ausencia de default no es código nuevo**) y 4096 dims sobre índice de 384 ⇒ `E_MODEL_MISMATCH`. `trust_remote_code` desde el toml (`true` solo tras advertencia, ADR-020 §4.4; ninguna tool lo deduce del nombre); ninguna respuesta contiene `config/tepochcalli.toml` ni `api_key`; `budget.py` sin cambios; `server.py`/`tools/rag_status.py` consumen `CONFIG_RELPATH`, verificado por `verify_payload_install.py` y los tests.
 
 ## Enmienda 2026-12-02 (Accepted)
 
@@ -410,12 +404,11 @@ conversión bloqueante, que revierte el abandono S4min ([spec-markitdown](spec-m
 
 ### Log del MCP
 
-* El server escribe además en `.tepochcalli/logs/` (contrato completo en
-  [spec-vault-structure](spec-vault-structure.md) §Enmienda beta.17); **`stderr` se mantiene** y
-  `stdout` sigue siendo exclusivo JSON-RPC. La línea de terminación de conversión de arriba y los
-  traceback del guard van a ese log **con los secretos redactados** (deber de redacción: ninguna
-  clave en log ni en `details.cause`). Esto sustituye, en ese punto, el «log local rotativo en
-  flujo stderr, no persistente» histórico de §Rollback / Monitoring.
+* El server escribe además en `.tepochcalli/logs/` (contrato en
+  [spec-vault-structure](spec-vault-structure.md) §Enmienda beta.17); **`stderr` se mantiene**,
+  `stdout` sigue exclusivo JSON-RPC y la línea de terminación/tracebacks van a ese log
+  **con secretos redactados** (ninguna clave en log ni en `details.cause`), sustituyendo
+  el «log rotativo no persistente» histórico de §Rollback / Monitoring.
 
 ### Criterios de aceptación de esta congelación
 
@@ -427,57 +420,78 @@ conversión bloqueante, que revierte el abandono S4min ([spec-markitdown](spec-m
 * `index_refresh` sin detalle ⇒ shape histórico exacto; con detalle ⇒ las 6 claves idénticas más
   `files`. `rag_status` sin base/probe/conversión ⇒ shape histórico exacto y <220 tokens.
 
-## Enmienda beta.18 — gate de latencia en `index_refresh` (D-GATE)
+## Enmienda beta.19 — gate acotado por intento y clasificación por fichero (D-GATE2/D-FILE2)
 
-**Status: congelamiento documental 2026-12-15** — informe de campo beta.17 del dueño
-([../docs/diagnosis/beta17-field-report.md](../docs/diagnosis/beta17-field-report.md)):
-con el mismo pipeline, otro proveedor cambia el tiempo (conclusión del dueño: la latencia
-es del proveedor). Solo añade el gate de abajo; shapes, taxonomía beta.17 y presupuestos
-intactos. Detalle del motor: [spec-rag-engine](spec-rag-engine.md) §Enmienda beta.18.
+**Status: congelamiento documental 2026-12-15** — campo beta.18 ([../docs/diagnosis/beta18-field-report.md](../docs/diagnosis/beta18-field-report.md) §3/§4).
+**Sustituye el mecanismo de beta.18** (1 llamada) y amplía `files[]` de beta.17; shapes intactos.
+Vigentes de beta.18: solo `litellm`, tras lock, `add_source` `latency_gate=False`, clasificación
+en fallo, `fix_hint`, `LATENCY_GATE_THRESHOLD_MS = 10_000`. Motor: [spec-rag-engine](spec-rag-engine.md) §Enmienda beta.19.
 
-### D-GATE — una llamada probe antes de indexar (solo provider API)
+### D-GATE2 — hasta 3 intentos acotados de la medición del probe (solo `litellm`)
 
-* **Solo si el provider resuelto es `litellm` (API).** Local/`none`: cero llamadas extra,
-  comportamiento vigente.
-* **Orden:** tras adquirir/comprobar el lock del refresh (la respuesta `locked:true`
-  vigente precede) y ANTES de walk/extracción/indexación de cualquier fichero: exactamente
-  UNA llamada de embeddings con el texto corto de probe `test` por la misma construcción
-  de embedder que usa la indexación, midiendo latencia monotónica.
-* **Éxito y `latency_ms <= 10000`:** el refresh continúa (la llamada probe es coste
-  aceptado y declarado).
-* **Éxito y `latency_ms > 10000`:** abortar SIN tocar el índice (cero ficheros procesados,
-  `last_refresh` intacto) con el error tipado NUEVO de la tabla siguiente y `fix_hint`
-  accionable (reintentar más tarde o cambiar proveedor/modelo en Change Embedder).
-  Constante nombrada `LATENCY_GATE_THRESHOLD_MS = 10_000` en el flow (config),
-  referenciada en esta spec.
-* **La llamada probe FALLA:** manda la clasificación vigente del proveedor
-  (auth→`E_API_AUTH`, 404→`E_MODEL_INVALID`, timeout/red→`INTERNAL` con
-  `details.cause`, precedente beta.17); el gate nunca enmascara esas causas ni inventa
-  `latency_ms` en éxito.
-* Un refresh sin cambios pendientes TAMBIÉN paga la llamada (trade-off declarado: no se
-  pre-walkea para evitarla).
-* Línea de log del MCP con el motivo al abortar (infra de log beta.17 vigente).
-  El refresh del flow acepta el parámetro `latency_gate: bool = True`: la tool `index_refresh` lo usa en `True` (gate activo) y la invocación interna de `add_source`
-  pasa `latency_gate=False` —su comportamiento beta.17 queda intacto (el fichero recién escrito se indexa siempre en esa ruta, sin llamada probe extra). `search` y las
-  tools de conversión no invocan ese refresh: sin gate, sin cambio.
+* **Orden y construcción:** tras el lock (`locked:true` precede, cero llamadas) y antes del
+  walk, solo provider `litellm` (local/`none`: cero extra). La op del gate se construye
+  **una vez por refresh** y se reutiliza; escritura/lectura conservan su deadline por defecto.
+* **Medición:** hasta **3 intentos** secuenciales de la medición del probe del wizard:
+  texto `test`, `embed("test")` con `perf_counter` inmediatamente alrededor, **sin esperas
+  propias**. El `timeout` de construcción del gate = umbral (10000 ms): vencerlo cuenta
+  como lento (incluye `DeadlineExceededError` de la op), acotando los reintentos internos:
+  cada intento es **una** llamada acotada, no una pasada de 600 s.
+* **Corte/aborto y coste:** primer intento `<=10000` ⇒ continúa. Solo 3 intentos lentos ⇒
+  aborta sin tocar índice ni `last_refresh`, con `E_PROVIDER_LATENCY` y el `fix_hint` de
+  beta.18 (reintentar o cambiar proveedor/modelo en Change Embedder). Proveedor saturado
+  paga hasta 3 probes (vs 1 en beta.18); un pico único ya no aborta una indexación viable
+  y un refresh sin cambios paga igual (no se pre-walkea para evitarlo).
+* **Fallo ≠ latencia:** intento fallido **no** por deadline (auth/modelo/red no
+  reintentable) aborta ahí con su clasificación vigente (`E_API_AUTH`/`E_MODEL_INVALID`/
+  `INTERNAL` + `details.cause`), nunca `E_PROVIDER_LATENCY`, sin consumir más intentos.
+  Sin texto del proveedor en `error.code`/`message`; causa cerrada scrubeada en `details.cause`.
+* **Log, excepciones y memo:** línea por intento solo números (`probe intento <i>: <ms> ms`)
+  y veredicto existente adaptado. `ProviderLatencyGateError`/`EmbedderLatencyError` llevan
+  `attempts_ms` aditivo; traducción `server.py`/`errors.py` intacta. `latency_gate=True` en
+  `index_refresh`, `False` en `add_source`; `search`/conversor sin cambio. Cada intento es
+  llamada **real** al proveedor (sin memo de `embed("test")` fuera del `Environment`):
+  verificar el mecanismo en `cocoindex 1.0.25`; si no es evitable limpiamente, residual
+  declarado en el diagnóstico, no maquillado.
 
 ### Tabla de errores — fila nueva y precedencias
 
 | Código | Significado | Tools que pueden emitirlo |
 | --- | --- | --- |
-| `E_PROVIDER_LATENCY` | La única llamada probe de `index_refresh` tuvo éxito pero tardó >10000 ms: se aborta sin indexar nada. `details: {cause: "latency_gate", latency_ms: <medido>, threshold_ms: 10000}`; `fix_hint` = reintentar más tarde o cambiar proveedor/modelo en Change Embedder | `index_refresh` |
+| `E_PROVIDER_LATENCY` | Los 3 intentos probe de `index_refresh` superaron 10000 ms (cada uno acotado al umbral): se aborta sin indexar nada. `details: {cause: "latency_gate", latency_ms: <ms del último intento>, threshold_ms: 10000, attempts_ms: [<ms de cada intento, solo números>], attempts: 3}` (`attempts_ms`/`attempts` aditivos); `fix_hint` = reintentar más tarde o cambiar proveedor/modelo en Change Embedder | `index_refresh` |
 
-* **Precedencias:** (1) `locked:true` precede al gate (sin lock no hay llamada probe);
-  (2) si la llamada probe falla, manda su clasificación vigente y **nunca** sale
-  `E_PROVIDER_LATENCY`; (3) si el gate aborta, no hay walk ni ficheros: `last_refresh`
-  queda intacto. `E_PROVIDER_LATENCY` es el único código nuevo de beta.18.
+* **Precedencias:** (1) `locked:true` precede (sin lock, cero llamadas); (2) fallo
+  no-deadline manda su clasificación, nunca `E_PROVIDER_LATENCY`; (3) aborto ⇒ sin walk
+  ni ficheros y `last_refresh` intacto. `attempts_ms`/`attempts` son aditivos.
+
+### D-FILE2 — `files[]`: `embed_failed`, `cause` y `ms` del núcleo
+
+* `reason: extraction_failed` **solo** para fallos de extracción (markitdown corrupto o
+  sin capa de texto, UTF-8, `OSError` de lectura, TOCTOU de hash). Token estable nuevo
+  **`embed_failed`** para fallos del embedder dentro del núcleo (proveedor
+  429/timeout/5xx/auth…, conversión de vectores): un rate-limit jamás se disfraza de
+  «PDF corrupto».
+* Campo aditivo **`cause`**: siempre en `error` (`null` si no clasifica), ausente si
+  no-error (convención beta.17). Vocabulario cerrado `provider_cause_token`
+  (`config.py:376-399`): `auth` · `not_found` · `bad_request` · `rate_limited` ·
+  `timeout` · `network`; sin valores nuevos.
+* `ms` mide lo que su docstring promete: extracción + chunking + embed (núcleo) +
+  sellado, por fichero; en error, tiempo hasta el fallo. Un error de núcleo ya no puede
+  dar `ms=0` salvo fallo instantáneo real (<1 ms truncado). Resto de campos sin cambio.
+* Sin backoff nuevo a nivel de pasada (el de la op pineada ya existe, acotado por
+  deadline por batch) y sin OCR: un PDF sin capa de texto sigue `extraction_failed`
+  honesto. `max_inflight_requests`/concurrencia contra el proveedor: fuera de beta.19.
 
 ### Criterios de aceptación de esta enmienda
 
-* Provider `litellm` con probe de 10001 ms ⇒ `E_PROVIDER_LATENCY` con `details.cause="latency_gate"`, `latency_ms` medido y `threshold_ms: 10000`; 0 ficheros indexados y
-  `last_refresh` sin cambios; exactamente 1 llamada probe.
-* Probe ≤10000 ms ⇒ el refresh continúa; local/`none` ⇒ 0 llamadas extra; refresh sin
-  cambios con API ⇒ paga igualmente la única llamada.
-* Probe fallido (401/404/timeout) ⇒ `E_API_AUTH`/`E_MODEL_INVALID`/`INTERNAL` con su
-  `details.cause` vigente, jamás `E_PROVIDER_LATENCY`; con lock ocupado ⇒ `locked:true`
-  y 0 llamadas probe.
+* Provider `litellm` con 3 intentos >10000 ms ⇒ `E_PROVIDER_LATENCY` con
+  `details.cause="latency_gate"`, `latency_ms` = último intento, `threshold_ms: 10000`,
+  `attempts_ms` (3 números) y `attempts: 3`; 0 ficheros y `last_refresh` intacto.
+* Un intento `<=10000` (aunque sea el 3.º) ⇒ el refresh continúa; local/`none` ⇒ 0
+  llamadas extra; refresh sin cambios con API ⇒ paga el gate igualmente.
+* Intento fallido no-deadline ⇒ `E_API_AUTH`/`E_MODEL_INVALID`/`INTERNAL` con su
+  `details.cause` vigente, jamás `E_PROVIDER_LATENCY` y sin consumir más intentos; sin
+  texto del proveedor en `code`/`message`; lock ocupado ⇒ `locked:true` y 0 llamadas.
+* `files[]`: fallo del embedder ⇒ `reason: "embed_failed"` + `cause` del vocabulario
+  cerrado; fallo de extracción ⇒ `extraction_failed`; `ms` cubre el núcleo hasta el
+  fallo (sin `ms=0` espurio) y las entradas no-error no llevan `cause`.
