@@ -29,6 +29,7 @@ from cocoindex.resources.id import IdGenerator
 from . import config as flow_config
 from . import progress, source
 from .citation import normalize_source_path
+from .embed_batch import embed_texts
 from .models import EMBEDDER, ROOT_KEY, ChunkRow, FileDetail
 from .parsers import ExtractionError, chunk_document, extract_text
 
@@ -241,8 +242,8 @@ async def _extract_and_embed(
     `memo_key` (API pineada 1.0.25: `None` excluye el parámetro de la huella):
     mismos bytes con otro nombre = hit, sin re-parsear ni re-embeder. Devuelve
     payload SIN ruta; el sellado con la ruta vigente es de `_seal_chunk`.
-    Los embeddings de un documento van secuenciales en el miss (el paralelismo
-    entre ficheros lo sigue dando el `mount_each` de componentes).
+    Embeddings en ventanas de 64 (un lote en vuelo por documento; entre
+    ficheros sigue `max_inflight=4` en el `mount_each`).
 
     Adenda D-ATTEMPTS (N3): primera sentencia útil = chequeo del breaker de
     la pasada ANTES de extraer —un núcleo pendiente disparado aborta sin
@@ -269,12 +270,12 @@ async def _extract_and_embed(
     chunks = chunk_document(text, f"contenido{file_path.suffix}", config=config)
     payloads: list[_ChunkPayload] = []
     digest = hashlib.sha256()
-    # Segmento embed (D-FILE2 beta.19): todo fallo de aquí —embedder o
-    # conversión a vector— sale como `_EmbedPhaseError` con su causa; la
-    # extracción de arriba conserva su comportamiento intacto.
+    # Segmento embed (D-FILE2 beta.19): todo fallo de aquí —embedder o vector—
+    # sale como `_EmbedPhaseError` con su causa; la extracción queda intacta.
     try:
-        for chunk in chunks:
-            vector = await coco.use_context(EMBEDDER).embed(chunk.text)
+        embedder = coco.use_context(EMBEDDER)
+        vectors = await embed_texts([chunk.text for chunk in chunks], embedder.embed)
+        for chunk, vector in zip(chunks, vectors, strict=True):
             # Digest incremental del miss (D58): viaja memoizado y la capa fina lo
             # usa como clave — un payload distinto (lógica nueva) ⇒ digest nuevo.
             digest.update(chunk.text.encode("utf-8"))
