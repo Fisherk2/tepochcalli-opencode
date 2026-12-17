@@ -195,15 +195,21 @@ ningún otro comando de publicación): la rueda verificada es local.
   16 ficheros, con los locks regenerados solo vía `just`
   (`rust-lock-refresh`, `payload-lock`, `third-party`) y la sección
   `## [0.1.0-beta.22] - 2026-12-17` en `CHANGELOG.md`.
-- **NO publicado (decisión del dueño en este ciclo):** sin tag, sin GitHub
-  Release, sin push y sin publicar a PyPI. Este diagnóstico entra en el
-  commit siguiente al bump; su hash no se cita aquí porque aún no existe al
-  escribir estas líneas.
-- **Verificación de no-publicación en PyPI:** `curl -s
-  https://pypi.org/pypi/tepochcalli/0.1.0b22/json` responde
-  `{"message": "Not Found"}` y el código HTTP medido con
-  `curl -s -o /dev/null -w "%{http_code}"` sobre la misma URL es **404**:
-  la versión `0.1.0b22` no existe en PyPI.
-- **Rollback:** al no haber publicación remota, no hay nada que revertir
-  fuera del repo; si el ciclo se abortara, bastaría revertir en local los
-  commits del bump y de este diagnóstico.
+- **Publicado solo en PyPI (orden expresa del dueño en el turno de
+  publicación):** sin tag, sin GitHub Release y sin push, vía
+  `just pypi-publish-beta`. Rueda
+  `tepochcalli-0.1.0b22-py3-none-manylinux_2_39_x86_64.whl`
+  (14.950.285 B, `upload_time` 2026-12-17T09:04:18.709955Z, sha256
+  `5528a2a8272bee8fc24a8bb41cb0f15cb80c5cd15a17549d749dfd829294c11d`);
+  probe `uvx --refresh --from tepochcalli==0.1.0b22 tepochcalli --version`
+  OK en el 2.º intento tras 20 s (el 1.º falló por propagación del índice)
+  → `tepochcalli 0.1.0-beta.22`. `just ci` completo y `just coverage`
+  omitidos por decisión expresa del dueño (mismo camino que beta.20/beta.21);
+  los gates rápidos de §4 son los de la preparación pre-publicación.
+- **Evidencia pre-publicación (momento previo a publicar):** `curl -s
+  https://pypi.org/pypi/tepochcalli/0.1.0b22/json` respondía
+  `{"message": "Not Found"}` (HTTP **404**): la versión `0.1.0b22` no
+  existía en PyPI antes de esta publicación.
+- **Rollback:** el filename `0.1.0b22` es inmutable en PyPI; una corrección
+  exige una versión nueva (nunca reutilizar `0.1.0b22`), sin tag/Release/push
+  en este ciclo.

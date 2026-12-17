@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- markdownlint-disable-next-line MD024 -->
 ### Changed
 
+- **Publicado solo en PyPI** (2026-12-17, por orden del dueño, canal `just pypi-publish-beta`): rueda `tepochcalli-0.1.0b22-py3-none-manylinux_2_39_x86_64.whl` (14.950.285 B, `upload_time` 2026-12-17T09:04:18.709955Z, sha256 `5528a2a8272bee8fc24a8bb41cb0f15cb80c5cd15a17549d749dfd829294c11d`); sin tag, sin GitHub Release y sin push; probe `uvx --refresh --from tepochcalli==0.1.0b22 tepochcalli --version` → `tepochcalli 0.1.0-beta.22` en el 2.º intento tras 20 s (el 1.º falló por propagación del índice); `just ci` completo y `just coverage` omitidos por decisión expresa del dueño.
 - **V-19 muestra solo el delta de dependencias (`d862c2e`):** NEW/UPDATE/DELETE por nombre en vez de la lista completa; Update salta la pantalla y el sync si el delta es vacío con extra/venv verificados.
 - **Update migra el `tepochcalli.toml` real en U2 (`2021df6`, ADR-031):** rename `api_key_env`→`env_name_api_key` conservando el valor, bloque `[extraction]` comentado añadido, negativos conservadores, backup U1 + escritura `600`; C3/D3 preservan `[extraction]`.
 - **`rag_status` expone `config.extraction` efectivo (`95bf4d3`, ADR-030):** el techo sube de 220 a 250 medido.
@@ -30,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Test del pin de maturin re-apuntado (`0a940c2`):** el pin se verifica ahora contra `scripts/rust-wheel.sh`.
 - **Poda conservadora de comentarios (`c80cbcb`):** −82 líneas netas; el grueso (por-qué/trazas) se conserva.
 
-**Estado:** la versión `0.1.0-beta.22` está PREPARADA EN LOCAL y NO publicada (decisión del dueño en este ciclo; sin entrada de evidencia PyPI): sin tag, sin GitHub Release, sin push y sin publicar a PyPI. El bump es el espejo one-version de `44aaa97` (beta.21), con los locks regenerados vía `just` (`rust-lock-refresh`, `payload-lock`, `third-party`).
+**Estado:** publicado solo en PyPI (ver el primer bullet); sin tag, sin GitHub Release y sin push. El bump es el espejo one-version de `44aaa97` (beta.21), con los locks regenerados vía `just` (`rust-lock-refresh`, `payload-lock`, `third-party`).
 
 ## [0.1.0-beta.21] - 2026-12-16
 
