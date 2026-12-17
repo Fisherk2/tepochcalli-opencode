@@ -4,8 +4,12 @@
 set -euo pipefail
 
 if (( $# == 0 )); then
-    echo "Uso: scripts/mermaid-check.sh <fichero.md>..." >&2
-    exit 2
+    # Sin argumentos: el conjunto por defecto del repo (docs/*.md, specs/*.md
+    # y los tres .md de la raíz), anclado en la raíz del repo.
+    repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+    cd "${repo_root}"
+    shopt -s nullglob
+    set -- docs/*.md specs/*.md AGENTS.md SPEC.md README.md
 fi
 
 status=0

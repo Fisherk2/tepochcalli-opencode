@@ -116,82 +116,23 @@ python-typecheck:
 # mcp-tools: las 8 suites de integración de tools/handlers (add_source, budget
 # adverso + token, rag_status, refresh + progress, search, server).
 test-mcp-tools:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    just --quiet logs-prune
-    trap 'just --quiet logs-prune' EXIT
-    start="$(date +%s)"
-    status=0
-    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
-        ../../tests/integration/test_mcp_add_source.py \
-        ../../tests/integration/test_mcp_budget_adversarial.py \
-        ../../tests/integration/test_mcp_rag_status.py \
-        ../../tests/integration/test_mcp_refresh.py \
-        ../../tests/integration/test_mcp_refresh_progress.py \
-        ../../tests/integration/test_mcp_search.py \
-        ../../tests/integration/test_mcp_server.py \
-        ../../tests/integration/test_mcp_token_budget.py || status=$?
-    echo "test-mcp-tools: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
-    exit "${status}"
+    bash scripts/test-mcp-tools.sh
 
 # mcp-wire: los 4 e2e que ejercen el contrato por stdio — contract, journey,
 # transversal y la matriz de formatos del criterio 7.
 test-mcp-wire:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    just --quiet logs-prune
-    trap 'just --quiet logs-prune' EXIT
-    start="$(date +%s)"
-    status=0
-    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
-        ../../tests/e2e/test_mcp_contract.py \
-        ../../tests/e2e/test_mcp_journey.py \
-        ../../tests/e2e/test_mcp_transversal.py \
-        ../../tests/e2e/test_format_matrix.py || status=$?
-    echo "test-mcp-wire: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
-    exit "${status}"
+    bash scripts/test-mcp-wire.sh
 
 # Alias de las DOS mitades (≈24 min). Para iterar, corre UNA de las dos.
 test-mcp: test-mcp-tools test-mcp-wire
 
 # engine: el motor RAG — walk, indexación, Δ, lectura, verify y relevancia.
 test-engine:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    just --quiet logs-prune
-    trap 'just --quiet logs-prune' EXIT
-    start="$(date +%s)"
-    status=0
-    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
-        ../../tests/integration/test_app_wiring.py \
-        ../../tests/integration/test_change_detection.py \
-        ../../tests/integration/test_delta.py \
-        ../../tests/integration/test_documents.py \
-        ../../tests/integration/test_model_snapshot.py \
-        ../../tests/integration/test_multi_root_e2e.py \
-        ../../tests/integration/test_pdf.py \
-        ../../tests/integration/test_pipeline_integration.py \
-        ../../tests/integration/test_read_port.py \
-        ../../tests/integration/test_search_relevance.py \
-        ../../tests/integration/test_verify_spot_check.py || status=$?
-    echo "test-engine: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
-    exit "${status}"
+    bash scripts/test-engine.sh
 
 # converter: markitdown en proceso — las 3 tools del conversor + su contract e2e.
 test-converter:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    just --quiet logs-prune
-    trap 'just --quiet logs-prune' EXIT
-    start="$(date +%s)"
-    status=0
-    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
-        ../../tests/integration/test_mcp_convert_base64.py \
-        ../../tests/integration/test_mcp_convert_document.py \
-        ../../tests/integration/test_mcp_list_formats.py \
-        ../../tests/e2e/test_mcp_conversor_contract.py || status=$?
-    echo "test-converter: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
-    exit "${status}"
+    bash scripts/test-converter.sh
 
 # Aceptación: los tests que NO pertenecen a ningún módulo — la guarda del
 # criterio 6 (`support/test_corpus_manifest.py`, 5 tests) y el verificador T14
@@ -199,17 +140,7 @@ test-converter:
 # verde sin esas dos guardas: brecha detectada al medir los módulos (2026-11-17).
 # Fuera de `ci` siguen solo los 3 tests marcados `slow` (`python-test-slow`).
 test-acceptance:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    just --quiet logs-prune
-    trap 'just --quiet logs-prune' EXIT
-    start="$(date +%s)"
-    status=0
-    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml \
-        ../../tests/support/test_corpus_manifest.py \
-        ../../tests/e2e/test_methodology_evidence.py || status=$?
-    echo "test-acceptance: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
-    exit "${status}"
+    bash scripts/test-acceptance.sh
 
 # Solo tests unitarios: iteración rápida sin integración ni e2e.
 # `-c pyproject.toml` porque con un arg POSICIONAL (`../../tests/unit`) pytest
@@ -242,13 +173,7 @@ python-test-durations *args:
 # Cobertura real con subprocesos (refresh/verify corren en hijos): gate >=95 %.
 # Medido 2026-11-16: 50m46s, 97 % (regla 2 del dueño: <30 min — aún no cumplida).
 python-coverage:
-    cd {{flow_dir}} && uv run --extra cpu python -m coverage erase
-    cd {{flow_dir}} && \
-        PYTHONPATH=../../tests/support/covhook \
-        COVERAGE_PROCESS_START=pyproject.toml \
-        uv run --extra cpu python -m pytest -m "not slow" -q
-    cd {{flow_dir}} && uv run --extra cpu python -m coverage combine
-    cd {{flow_dir}} && uv run --extra cpu python -m coverage report -m
+    bash scripts/python-coverage.sh
 
 # Benchmark Δ completo con p95: medición local, nunca en CI.
 python-bench:
@@ -425,137 +350,14 @@ rust-publish target_dir=cargo_target:
 # `release.yml`): maturin lo coloca en `<rueda>.data/data/` y `uvx` lo deja en
 # `<venv>/obsidian-workspace/`, de donde lo lee el wizard por defecto.
 rust-wheel target_dir=cargo_target:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    stage="{{crate_dir}}/wheel-data/data/obsidian-workspace"
-    rm -rf "{{crate_dir}}/wheel-data"
-    mkdir -p "${stage}"
-    # Git-aware: SOLO ficheros rastreados entran, aunque estén en disco los
-    # ~4,4 GB de runtime/cachés gitignored. Las exclusiones siguen como
-    # cinturón y tirantes (un tracked bajo `.obsidian/` tampoco debe viajar).
-    git ls-files -z -- obsidian-workspace \
-      | tar \
-        --exclude='obsidian-workspace/.obsidian' \
-        --exclude='obsidian-workspace/.tepochcalli/venv' \
-        --exclude='obsidian-workspace/.tepochcalli/db' \
-        --exclude='obsidian-workspace/.tepochcalli/models' \
-        --exclude='obsidian-workspace/.tepochcalli/bin' \
-        --exclude='obsidian-workspace/.tepochcalli/tepochcalli.toml' \
-        --exclude='obsidian-workspace/.tepochcalli/.venv' \
-        --exclude='obsidian-workspace/.tepochcalli/.uv-stage' \
-        --exclude='obsidian-workspace/.tepochcalli/.payload-stage' \
-        --exclude='obsidian-workspace/.tepochcalli/.install-intent' \
-        --exclude='obsidian-workspace/.tepochcalli/.coverage' \
-        --exclude='obsidian-workspace/.tepochcalli/.mypy_cache' \
-        --exclude='obsidian-workspace/.tepochcalli/.pytest_cache' \
-        --exclude='obsidian-workspace/.tepochcalli/.ruff_cache' \
-        --exclude='__pycache__' \
-        --exclude='*.pyc' \
-        --exclude='target' \
-        --transform='s,^obsidian-workspace/,,' \
-        --null --files-from=- -cf - \
-      | tar -C "${stage}" -xf -
-    cd {{crate_dir}}
-    # shortcut: maturin parchea ese ELF in-place (hardlink dentro del target) y
-    # una 2ª corrida no sabe reparar una rueda ya parcheada; borrar sus dos
-    # copias staged hace la receta idempotente (maturin 1.16). Quitar al subir
-    # de versión si el fallo «Cannot repair wheel» ya no aparece.
-    rm -f "{{target_dir}}/maturin/tepochcalli" {{target_dir}}/release/build/tepochcalli/*/out/tepochcalli
-    CARGO_TARGET_DIR="{{target_dir}}" uvx --from 'maturin[patchelf]==1.16.0' maturin build --release --out dist
+    bash scripts/rust-wheel.sh "{{target_dir}}"
 
 # Acepta las dos formas de maturin: ELF directo en `*.data/scripts/` o stub
 # Python + binario en `tepochcalli.scripts/` (lo que pasa cuando el binario
 # enlaza libs externas). La versión sale de `Cargo.toml` (one-version rule):
 # maturin la normaliza a PEP 440 en el nombre (`0.1.0-beta.2` -> `0.1.0b1`).
 rust-wheel-verify: rust-wheel
-    #!/usr/bin/env bash
-    set -euo pipefail
-    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' {{crate_dir}}/Cargo.toml | head -1)"
-    core="${version%%-*}"
-    wheel="$(ls -t {{crate_dir}}/dist/*.whl | head -1)"
-    echo "rueda: ${wheel} (versión ${version})"
-    case "$(basename "${wheel}")" in
-        *"tepochcalli-${core}"*) ;;
-        *) echo "FALLO: el nombre de la rueda no lleva la versión ${core}" >&2; exit 1 ;;
-    esac
-    # Techo de 20 MiB: beta.10 midió 6,6 MB y beta.11 (con la skill LaTeX) mide
-    # 13,3 MiB de rueda. Un salto por encima del techo significa que el staging
-    # se fue sin exclusiones y arrastra venv/models/cachés (~4,4 GB en disco).
-    # NUNCA publicar con esa rueda.
-    max_wheel_bytes=20971520
-    wheel_bytes="$(stat -c %s "${wheel}")"
-    if [ "${wheel_bytes}" -gt "${max_wheel_bytes}" ]; then
-        echo "FALLO: rueda de ${wheel_bytes} bytes supera el techo de ${max_wheel_bytes} bytes (¿staging sin exclusiones?)" >&2
-        exit 1
-    fi
-    echo "tamaño OK: ${wheel_bytes} bytes (techo ${max_wheel_bytes} bytes)"
-    python3 -m zipfile -l "${wheel}"
-    names="$(python3 -m zipfile -l "${wheel}" | awk '{ print $1 }')"
-    if printf '%s\n' "${names}" | grep -qE '(\.data/scripts|\.scripts)/tepochcalli$'; then
-        echo "contenido OK: binario presente en la rueda"
-    else
-        echo "FALLO: la rueda no contiene el binario tepochcalli" >&2; exit 1
-    fi
-    # El payload va en `.data/data/obsidian-workspace/`: sin AGENTS.md no hay
-    # prefijo del que partir y el wizard no tendría nada que fusionar en F3.
-    prefix="$(printf '%s\n' "${names}" \
-        | grep -E '\.data/data/obsidian-workspace/AGENTS\.md$' | head -1 \
-        | sed 's#/AGENTS\.md$##')"
-    test -n "${prefix}" || { echo "FALLO: la rueda no trae el payload embebido" >&2; exit 1; }
-    for required in AGENTS.md opencode.json .tepochcalli/uv.lock \
-                    .tepochcalli/flow/ .tepochcalli/mcp/; do
-        printf '%s\n' "${names}" | grep -qF "${prefix}/${required}" \
-            || { echo "FALLO: falta ${required} en el payload de la rueda" >&2; exit 1; }
-    done
-    # Ningún artefacto de runtime ni ajustes de Obsidian pueden viajar: el
-    # merge de F3 nunca debe pisar `.obsidian/` del usuario ni arrastrar venv.
-    for forbidden in .obsidian/ .tepochcalli/venv/ .tepochcalli/db/ \
-                     .tepochcalli/models/ .tepochcalli/bin/ \
-                     .tepochcalli/tepochcalli.toml; do
-        # El config es un fichero exacto: `-Fx` evita que `.toml.example` case
-        # como substring del nombre en la lista de la rueda.
-        if [ "${forbidden}" = ".tepochcalli/tepochcalli.toml" ]; then
-            if printf '%s\n' "${names}" | grep -qFx "${prefix}/${forbidden}"; then
-                echo "FALLO: ${forbidden} no debe estar en el payload de la rueda" >&2; exit 1
-            fi
-        elif printf '%s\n' "${names}" | grep -qF "${prefix}/${forbidden}"; then
-            echo "FALLO: ${forbidden} no debe estar en el payload de la rueda" >&2; exit 1
-        fi
-    done
-    # Igualdad de conjuntos contra `git ls-files`: ni un fichero no rastreado
-    # (p.ej. `*.egg-info`, cachés) ni un tracked que el staging haya perdido.
-    tmp="$(mktemp -d)"
-    trap 'rm -rf "${tmp}"' EXIT
-    printf '%s\n' "${names}" \
-        | sed -n "s#^${prefix}/##p" \
-        | grep -v '/$' \
-        | LC_ALL=C sort -u > "${tmp}/wheel.txt"
-    # Verificación bidireccional también sobre el staging: ni un fichero copiado
-    # sin tracking ni un tracked descartado por `tar`. Se reutiliza tracked.txt;
-    # los dos `comm` de abajo hacen la comparación en ambos sentidos.
-    find "{{crate_dir}}/wheel-data/data/obsidian-workspace" -type f -printf '%P\n' \
-        >> "${tmp}/wheel.txt"
-    LC_ALL=C sort -u -o "${tmp}/wheel.txt" "${tmp}/wheel.txt"
-    git ls-files -- obsidian-workspace \
-        | sed 's#^obsidian-workspace/##' \
-        | LC_ALL=C sort -u > "${tmp}/tracked.txt"
-    extra="$(LC_ALL=C comm -23 "${tmp}/wheel.txt" "${tmp}/tracked.txt")"
-    if [ -n "${extra}" ]; then
-        echo "FALLO: ficheros extra en el payload de la rueda (no rastreados):" >&2
-        echo "${extra}" >&2
-        exit 1
-    fi
-    missing="$(LC_ALL=C comm -13 "${tmp}/wheel.txt" "${tmp}/tracked.txt")"
-    if [ -n "${missing}" ]; then
-        echo "FALLO: ficheros rastreados ausentes en el payload de la rueda:" >&2
-        echo "${missing}" >&2
-        exit 1
-    fi
-    echo "contenido OK: payload embebido en ${prefix} ($(wc -l < "${tmp}/tracked.txt") ficheros, igual a git ls-files)"
-    out="$(uvx --from "${wheel}" tepochcalli --version)"
-    test "${out}" = "tepochcalli ${version}" \
-        || { echo "FALLO: '${out}' != 'tepochcalli ${version}'" >&2; exit 1; }
-    echo "uvx OK: ${out}"
+    bash scripts/rust-wheel-verify.sh
 
 # --- Publicación a PyPI (betas): NO es un gate, jamás en ci/quality ---
 # SOLO se ejecuta con autorización explícita del autor del proyecto. IRREVERSIBLE:
@@ -563,92 +365,13 @@ rust-wheel-verify: rust-wheel
 # Token desde `.env` (gitignorado), nunca en argv (`--token` se ve en `ps`).
 # Uso: `just pypi-publish-beta` o `just pypi-publish-beta 0.1.0-beta.21`.
 pypi-publish-beta version="0.1.0-beta.21": rust-wheel-verify
-    #!/usr/bin/env bash
-    set -euo pipefail; set +x
-    version={{quote(version)}}  # just no exporta parámetros a recetas shebang; quote evita inyección
-    cargo_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' {{crate_dir}}/Cargo.toml | head -1)"
-    [[ "$version" == "$cargo_version" ]] || { echo "FALLO: ${version} != Cargo.toml ${cargo_version}" >&2; exit 1; }
-    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+$ ]] \
-        || { echo "FALLO: ${version} no es prerelease" >&2; exit 1; }
-    grep -qF "## [${version}]" CHANGELOG.md || { echo "FALLO: CHANGELOG sin ## [${version}]" >&2; exit 1; }
-    git diff --quiet && git diff --cached --quiet \
-        || { echo "FALLO: cambios rastreados/staged en el árbol" >&2; exit 1; }
-    test -f .env || { echo "FALLO: falta .env con UV_PUBLISH_TOKEN" >&2; exit 1; }
-    set -a; source .env; set +a
-    : "${UV_PUBLISH_TOKEN:?FALLO: token vacío en .env}"
-    [[ "$UV_PUBLISH_TOKEN" != *PEGAR_AQUI* ]] || { echo "FALLO: token placeholder en .env" >&2; exit 1; }
-    for tool in uv curl jq; do command -v "$tool" >/dev/null || { echo "FALLO: falta ${tool}" >&2; exit 1; }; done
-    shopt -s nullglob; pep440="${version/-beta./b}"
-    wheels=( {{crate_dir}}/dist/*"tepochcalli-${pep440}"*.whl ); shopt -u nullglob
-    [[ ${#wheels[@]} -gt 0 ]] || { echo "FALLO: sin ruedas ${pep440} en dist/" >&2; exit 1; }
-    uv publish --dry-run --no-attestations "${wheels[@]}"
-    echo "IRREVERSIBLE: PyPI no reutiliza filenames; ${pep440} no se puede deshacer."
-    printf 'Escribe exactamente %s para publicar: ' "$version" >&2
-    read -r answer || { echo "ABORTADO: sin entrada (exit 2)" >&2; exit 2; }
-    [[ "$answer" == "$version" ]] || { echo "ABORTADO: confirmación distinta (exit 2)" >&2; exit 2; }
-    UV_PUBLISH_TOKEN="${UV_PUBLISH_TOKEN}" uv publish --no-attestations "${wheels[@]}"
-    # info.version solo informa: prefiere estable; el criterio de éxito es .urls.
-    probe() {
-        local latest urls
-        latest="$(curl -fsS https://pypi.org/pypi/tepochcalli/json | jq -r '.info.version' 2>/dev/null || true)"
-        echo "última versión publicada: ${latest:-desconocida}" >&2
-        urls="$(curl -fsS -H 'Cache-Control: no-cache' \
-            "https://pypi.org/pypi/tepochcalli/${pep440}/json?cb=$(date +%s)" \
-            | jq -r '.urls | length' 2>/dev/null || true)"
-        echo "${urls:-0}"
-    }
-    found=0
-    for attempt in {1..6}; do
-        n="$(probe)"
-        if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )); then found="$n"; break; fi
-        echo "intento ${attempt}/6: sin rastro de ${pep440}; 15 s" >&2; sleep 15
-    done
-    if (( found == 0 )); then
-        for attempt in {1..4}; do
-            n="$(probe)"
-            if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )); then found="$n"; break; fi
-            echo "intento ${attempt}/4 (2ª fase): sin rastro; 30 s" >&2; sleep 30
-        done
-    fi
-    status=0
-    if (( found > 0 )); then
-        echo "CONFIRMADO: ${pep440} con ${found} fichero(s)"
-        echo "URL: https://pypi.org/project/tepochcalli/${pep440}/"
-    else
-        echo "NO CONFIRMADO tras ~3,5 min: no hay SLA; la CDN puede tardar ~15 min." >&2
-        printf 'Reintento: curl -fsS -H "Cache-Control: no-cache" https://pypi.org/pypi/tepochcalli/%s/json | jq ".urls | length"\n' "$pep440" >&2
-        status=1
-    fi
-    printf 'RECORDATORIO: uvx cachea; usa uvx --refresh tepochcalli@%s\n  o: uvx --refresh --from '\''tepochcalli==%s'\'' tepochcalli --version\n' "$pep440" "$pep440" >&2
-    exit "${status}"
+    bash scripts/pypi-publish-beta.sh "{{version}}"
 
 # Path 5: `--skip-model`, sin descargar modelos de 470 MB; la red solo se usa
 # para `uv` y `uv sync`, con el payload local del repo.
 # Smoke local del instalador en un vault efímero.
 rust-smoke target_dir=cargo_target:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    just --quiet logs-prune
-    trap 'just --quiet logs-prune; [[ -z "${work:-}" ]] || rm -rf -- "${work}"' EXIT
-    export CARGO_TARGET_DIR="{{target_dir}}"
-    work="$(mktemp -d)"
-    payload="${work}/payload/.tepochcalli"
-    vault="${work}/vault"
-    mkdir -p "${payload}"
-    cp obsidian-workspace/.tepochcalli/pyproject.toml \
-        obsidian-workspace/.tepochcalli/uv.lock \
-        "${payload}/"
-    cp -r obsidian-workspace/.tepochcalli/flow \
-        obsidian-workspace/.tepochcalli/mcp \
-        "${payload}/"
-    cargo run --locked --manifest-path crates/tepochcalli/Cargo.toml -- install \
-        --non-interactive --skip-model \
-        --vault "${vault}" \
-        --payload "${work}/payload"
-    test -f "${vault}/00-resources/ejemplo.md"
-    test -f "${vault}/00-resources/ejemplo.pdf"
-    grep -q '"tepochcalli-rag"' "${vault}/opencode.json"
-    echo "wizard-smoke OK: path-5 instalado y verificado (vault efímero ya borrado)"
+    bash scripts/rust-smoke.sh "{{target_dir}}"
 
 # Se conserva porque `.github/workflows/release.yml`, CHANGELOG.md y los
 # registros de tareas citan el nombre antiguo; retirar tras actualizarlos.
@@ -718,11 +441,7 @@ md-lint:
 # Chequeo estático de los bloques Mermaid de docs/*.md, specs/*.md, AGENTS.md,
 # SPEC.md y README.md: sin CLI nueva, corre scripts/mermaid-check.sh (awk).
 mermaid-check:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    shopt -s nullglob
-    files=(docs/*.md specs/*.md AGENTS.md SPEC.md README.md)
-    bash scripts/mermaid-check.sh "${files[@]}"
+    bash scripts/mermaid-check.sh
 
 # `git ls-files` excluye por construcción los gitignored (venv/, db/, models/, target/) y
 # se filtra además el payload congelado `.opencode/`; se mide el árbol de trabajo.
@@ -731,57 +450,12 @@ mermaid-check:
 # `///`/`//!` y `#[…]`. Banda 10–15 %; >15 % = watch (fix04 §Política de comentarios).
 # Mide la densidad de comentarios de TODO el codebase versionado (.rs/.py), sin compactar.
 comment-density:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    declare -a names=("Rust src" "Rust tests" "Python flow" "Python mcp" "Python tests" "Otros")
-    declare -a nf=(0 0 0 0 0 0) nl=(0 0 0 0 0 0) nc=(0 0 0 0 0 0)
-    while IFS= read -r -d '' f; do
-        [[ "$f" == */.opencode/* ]] && continue
-        case "$f" in
-            crates/*/src/*) i=0 ;;
-            crates/*/tests/*) i=1 ;;
-            */flow/*) i=2 ;;
-            */mcp/*) i=3 ;;
-            tests/*|*/tests/*) i=4 ;;
-            *) i=5 ;;
-        esac
-        nf[$i]=$(( ${nf[$i]} + 1 ))
-        nl[$i]=$(( ${nl[$i]} + $(wc -l < "$f") ))
-        if [[ "$f" == *.rs ]]; then
-            nc[$i]=$(( ${nc[$i]} + $(awk '/(^|[[:space:]])\/\//{n++}END{print n+0}' "$f") ))
-        else
-            nc[$i]=$(( ${nc[$i]} + $(awk '/(^|[[:space:]])#/{n++}END{print n+0}' "$f") ))
-        fi
-    done < <(git ls-files -z '*.rs' '*.py')
-    printf '%-12s %7s %9s %10s %9s\n' AREA FILES LINES COMMENTS DENSITY
-    for i in "${!names[@]}"; do
-        [[ ${nf[$i]} -gt 0 ]] || continue
-        d=$(awk -v c="${nc[$i]}" -v l="${nl[$i]}" 'BEGIN { if (l) printf "%.2f%%", 100*c/l; else printf "n/a" }')
-        printf '%-12s %7d %9d %10d %9s\n' "${names[$i]}" "${nf[$i]}" "${nl[$i]}" "${nc[$i]}" "$d"
-    done
-    tf=0; tl=0; tc=0
-    for i in "${!names[@]}"; do tf=$((tf+${nf[$i]})); tl=$((tl+${nl[$i]})); tc=$((tc+${nc[$i]})); done
-    d=$(awk -v c="$tc" -v l="$tl" 'BEGIN { if (l) printf "%.2f%%", 100*c/l; else printf "n/a" }')
-    printf '%-12s %7d %9d %10d %9s\n' GLOBAL "$tf" "$tl" "$tc" "$d"
-    awk -v c="${nc[0]}" -v l="${nl[0]}" 'BEGIN { if (l && 100*c/l > 15) printf "WATCH: Rust src >15%% (%.2f%%) — no compactar\n", 100*c/l }'
-    printf 'Nota: no cuenta docstrings Python ni bloques /* */; recuento variable con ///, //! y #[…].\n'
+    bash scripts/comment-density.sh
 
 # Genera THIRD-PARTY.md desde el grafo del binario (licencias del `Cargo.lock`).
 # Se regenera al subir de versión; el fichero va commiteado.
 third-party target_dir=cargo_target:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    rows="$(cd {{crate_dir}} && CARGO_TARGET_DIR="{{target_dir}}" cargo tree -e normal --format '{p}|{l}' --prefix none | sort -u)"
-    {
-        echo '# Third-party licenses — wizard `tepochcalli`'
-        echo
-        echo 'El binario distribuido enlaza estáticamente las crates listadas abajo (generado'
-        echo 'con `just third-party` desde el grafo de `Cargo.lock`). Todas son permisivas'
-        echo '(MIT/Apache-2.0/BSD/ISC/Zlib/Unicode/MPL) y los textos completos de sus'
-        echo 'licencias viajan con cada crate en crates.io; el `LICENSE` de la raíz es MIT.'
-        echo
-        echo "${rows}"
-    } > ../../THIRD-PARTY.md
+    bash scripts/third-party.sh "{{target_dir}}"
 
 # --- Hooks de git y etiquetas del repo (soporte de CI/CD) ---
 
@@ -836,41 +510,7 @@ ci: python-sync quality test-mcp-tools test-mcp-wire test-engine test-converter 
 # nunca rompe una receta de test. El log abierto es el más nuevo por mtime, así
 # que la poda no lo alcanza (heurística: no hay garantía si el reloj salta).
 logs-prune:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    if [[ -n "${XDG_STATE_HOME:-}" ]]; then
-        state_dir="${XDG_STATE_HOME}/tepochcalli"
-    elif [[ -n "${HOME:-}" ]]; then
-        state_dir="${HOME}/.local/state/tepochcalli"
-    else
-        state_dir="${TMPDIR:-/tmp}/tepochcalli-$$"
-    fi
-    [[ -d "${state_dir}" ]] || exit 0
-    listing="$(mktemp)" || exit 0
-    trap 'rm -f -- "${listing}"' EXIT
-    if ! find "${state_dir}" -maxdepth 1 -type f -name '*.log' \
-        -printf '%T@\t%p\0' > "${listing}" 2>/dev/null; then
-        echo "tepochcalli logs: no se pudo listar ${state_dir}" >&2
-        exit 0
-    fi
-    keep=100
-    mapfile -d '' -t entries < "${listing}"
-    total="${#entries[@]}"
-    (( total > keep )) || exit 0
-    mapfile -d '' -t sorted < <(printf '%s\0' "${entries[@]}" | LC_ALL=C sort -z -rn)
-    pruned=0
-    for (( i = keep; i < total; i++ )); do
-        path="${sorted[i]#*$'\t'}"
-        if rm -f -- "${path}"; then
-            pruned=$(( pruned + 1 ))
-        else
-            echo "tepochcalli logs: no se pudo borrar ${path}" >&2
-        fi
-    done
-    if (( pruned > 0 )); then
-        printf 'tepochcalli logs: %d podados, %d conservados en %s\n' "${pruned}" "${keep}" "${state_dir}"
-    fi
-    exit 0
+    bash scripts/logs-prune.sh
 
 # Cualquier `.venv` accidental lo crea un `uv` invocado a mano sin
 # UV_PROJECT_ENVIRONMENT. No toca fuentes ni `venv/`.
