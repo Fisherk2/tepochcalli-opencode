@@ -121,7 +121,7 @@ def build_reader(vault_root: Path) -> LanceDBChunkReader:
     path = config.embedding_model_path
     if not is_materialized(config):
         raise FileNotFoundError(
-            f"snapshot local ausente en {path}; ejecuta `tepochcalli config embedder`"
+            f"snapshot local ausente en {path}; ejecuta `uvx tepochcalli config embedder`"
         )
     op = SentenceTransformerEmbedder(str(path), device=config.embedding.device)
 

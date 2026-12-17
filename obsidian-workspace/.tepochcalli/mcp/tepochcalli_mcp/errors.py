@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 INDEX_STALE_MODEL_ALIAS: Final = "INDEX_STALE_MODEL"
 """Alias legado de `E_MODEL_MISMATCH`, viaja en `details.legacy_code` (spec §Códigos)."""
 
-FIX_NO_EMBEDDER: Final = "Ejecuta `tepochcalli config embedder` y luego `index_refresh()`"
+FIX_NO_EMBEDDER: Final = "Ejecuta `uvx tepochcalli config embedder` y luego `index_refresh()`"
 """Solución exacta de spec §rag_status para `E_NO_EMBEDDER` — única fuente de verdad.
 
 La usan el payload `errors.no_embedder()` Y `health.fix_hint` de la tool
@@ -47,25 +47,30 @@ al agente a reportar este texto, no un error crudo).
 """
 
 FIX_MODEL_MISMATCH: Final = (
-    "Reconstruye el índice con el modelo configurado: "
-    "`tepochcalli reindex --confirm` (spec-embeddings §swap)"
+    "Ejecuta `index_refresh()` para reconstruir el índice con el modelo configurado; "
+    "si el modelo local no está materializado o el device es incompatible, "
+    "ejecuta `uvx tepochcalli config embedder` y reintenta"
 )
-"""Solución de `E_MODEL_MISMATCH` (comando literal de spec §INDEX_STALE_MODEL).
+"""Solución de `E_MODEL_MISMATCH` (beta.23): el remedio primario es la tool MCP.
+
+El contrato vigente (enmienda 2026-12-07) declara el índice obsoleto hasta
+`index_refresh`; ningún `fix_hint` puede ordenar un CLI bare imposible tras
+instalar vía `uvx`.
 
 Misma dualidad que `FIX_NO_EMBEDDER`: payload de error Y `health.fix_hint` de
 `rag_status` (T4) — un solo texto para ambas superficies.
 """
 
 FIX_API_AUTH: Final = (
-    "Ejecuta `tepochcalli config embedder` y re-ingresa la clave; "
+    "Ejecuta `uvx tepochcalli config embedder` y re-ingresa la clave; "
     "la clave nunca se registra en logs"
 )
 """Texto LITERAL de spec-mcp-server §Códigos para `E_API_AUTH` (T6) — única fuente."""
 
 FIX_MODEL_INVALID: Final = (
     "Verifica `[embedding].model` y materializa el snapshot con "
-    "`tepochcalli config embedder`; si el índice era de otro modelo, "
-    "reconstruye con `tepochcalli reindex --confirm`."
+    "`uvx tepochcalli config embedder`; si el índice era de otro modelo, "
+    "ejecuta `index_refresh()` para reconstruirlo."
 )
 """Guía de `E_MODEL_INVALID` (T6).
 
@@ -76,18 +81,18 @@ accionable y directo; T8 la fija en los contract tests.
 
 FIX_OFFLINE_NO_CACHE: Final = (
     "Sin red no puedo descargar el modelo: quita el modo offline o precarga "
-    "`.tepochcalli/models/` con `tepochcalli config embedder`."
+    "`.tepochcalli/models/` con `uvx tepochcalli config embedder`."
 )
 """Guía de `E_OFFLINE_NO_CACHE` (T6) — derivada de spec-embeddings §Matriz de edge cases.
 
-«`--offline` sin `models/` cacheado ⇒ quitar `--offline` o `tepochcalli config
-embedder`» — la matriz da la acción; este texto la vuelve reportable.
+«`--offline` sin `models/` cacheado ⇒ quitar `--offline` o `uvx tepochcalli
+config embedder`» — la matriz da la acción; este texto la vuelve reportable.
 """
 
 
 FIX_PROVIDER_LATENCY: Final = (
     "Reintenta más tarde o cambia de proveedor/modelo en Change Embedder "
-    "(`tepochcalli config embedder`)."
+    "(`uvx tepochcalli config embedder`)."
 )
 """Guía de `E_PROVIDER_LATENCY` (D-GATE beta.18, spec §Enmienda beta.18) — única fuente."""
 

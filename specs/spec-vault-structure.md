@@ -226,7 +226,7 @@ bandejas, `INDEXER_DIR` ni las reglas de no-interferencia 1-7.
   vacío en el vault.
 * **Sin migrador** (decisión del dueño 2026-12-01, [ADR-021](../docs/adr/adr-021-config-tepochcalli-toml.md)
   §4.3): un fixture con solo `.tepochcalli/config/tepochcalli.toml` produce aviso tipado que nombra ambas
-  rutas y pide `tepochcalli config embedder`; **cero escrituras**, cero borrados, el fichero viejo queda
+  rutas y pide `uvx tepochcalli config embedder`; **cero escrituras**, cero borrados, el fichero viejo queda
   byte-idéntico y no aparece `.tepochcalli/tepochcalli.toml`.
 * `git check-ignore -v <vault>/.tepochcalli/tepochcalli.toml` responde con la regla **de fichero** en
   las dos capas; ningún `.gitignore` sigue nombrando `.tepochcalli/config/`.

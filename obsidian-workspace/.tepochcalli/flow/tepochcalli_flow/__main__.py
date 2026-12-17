@@ -197,27 +197,39 @@ def _hip_arch_supported(gcn_arch: str, arch_list: object) -> bool:
 def _precheck_cuda_device(device: str | None) -> None:
     """Gate tipado ADR-027/028: device sin kernels en la rueda ⇒ error claro.
 
-    Solo con `torch.cuda.is_available()` (en builds CPU `get_arch_list()` es
-    `[]` y `get_device_capability()` lanza: la guarda es obligatoria). Todo
-    atributo de torch se toca vía `getattr` con default: un fake o un build
-    sin CUDA salta la comprobación en vez de romper el gate con un
-    `AttributeError` disfrazado de fallo de carga. Con build HIP
+    Un device `cuda*` sin build CUDA utilizable (`is_available()` falso o API
+    `torch.cuda` ausente) es `DeviceUnsupportedError` tipado, jamás silencio:
+    antes degradaba a un `AssertionError` opaco del embedder. Con build ya
+    disponible, los atributos restantes se tocan vía `getattr` con default
+    (sin capability legible se salta el resto del precheck). Con build HIP
     (`torch.version.hip` truthy, ADR-028) la regla es otra rama: la gfx del
     device (`gcnArchName`) debe pertenecer al `get_arch_list()` HIP — la
     regla sm_ de CUDA daría falso bloqueo sobre ROCm.
     """
     if device is None or not device.startswith("cuda"):
         return
-    import torch
+    try:
+        import torch
+    except Exception as exc:  # noqa: BLE001 — sin torch no hay build CUDA posible
+        raise DeviceUnsupportedError(
+            f"device {device!r} requires a CUDA build of torch (torch import failed: "
+            f"{type(exc).__name__}); rerun with device=cpu"
+        ) from None
 
     cuda = getattr(torch, "cuda", None)
     is_available = getattr(cuda, "is_available", None)
     capability = getattr(cuda, "get_device_capability", None)
     arch_list = getattr(cuda, "get_arch_list", None)
     if not callable(is_available) or not callable(arch_list):
-        return
+        raise DeviceUnsupportedError(
+            f"device {device!r} requires a CUDA build of torch (torch.cuda unavailable "
+            "in this build); rerun with device=cpu"
+        )
     if not is_available():
-        return
+        raise DeviceUnsupportedError(
+            f"device {device!r} requested but CUDA is not available in this torch "
+            "build; rerun with device=cpu"
+        )
     index = 0
     if device.startswith("cuda:"):
         try:
@@ -291,7 +303,7 @@ class EmbedCheckError(Exception):
     """El embed-check no pudo medirse (plataforma sin `resource`, etc.)."""
 
 
-def run_refresh() -> dict[str, int]:
+def run_refresh() -> dict[str, object]:
     """Un ciclo Δ sobre el vault y su `RefreshReport` como dict (costura de test).
 
     Import perezoso de `app` (arrastra `cocoindex`): el import del CLI y su
@@ -308,6 +320,10 @@ def run_refresh() -> dict[str, int]:
         "indexed": report.indexed,
         "skipped": report.skipped,
         "elapsed_ms": report.elapsed_ms,
+        # Aditivo (beta.23): el rebuild MCP por subproceso fresco necesita
+        # distinguir «candado retenido» de una pasada vacía real; el parser
+        # del wizard ignora la clave extra.
+        "locked": report.locked,
     }
 
 

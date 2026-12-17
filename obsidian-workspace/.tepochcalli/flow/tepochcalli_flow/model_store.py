@@ -345,7 +345,7 @@ def ensure_local_model(
         defect = snapshot_defect(stable, config.embedding.revision)
         raise LocalEntryNotFoundError(
             f"snapshot local incompleto en modo offline ({stable}): {defect}; "
-            "vuelve a descargarlo con `tepochcalli config embedder`"
+            "vuelve a descargarlo con `uvx tepochcalli config embedder`"
         )
     if stable.is_symlink():
         stable.unlink()

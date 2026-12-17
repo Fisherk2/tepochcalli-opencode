@@ -184,6 +184,14 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
             "provider='none' (D15): sin embedder configurado — el MCP lo reporta "
             "como E_NO_EMBEDDER ANTES de llegar aquí"
         )
+    # Device tipado ANTES de materializar nada (beta.23): un `cuda*` sin
+    # build CUDA utilizable fallaba como `AssertionError` opaco aguas abajo
+    # (log de campo) — el mismo precheck del gate lo nombra aquí, sin
+    # escrituras previas. Import perezoso: `__main__` solo importa `config`
+    # a nivel módulo, sin ciclo con este.
+    from .__main__ import _precheck_cuda_device
+
+    _precheck_cuda_device(config.embedding.device)
     # La DESCARGA de aquí nunca honra el TOML (`trust_remote_code`): sin
     # consentimiento por corrida, un repo que exija código remoto falla y el
     # usuario debe pasar por el wizard (`config embedder`), que sí lo pide —

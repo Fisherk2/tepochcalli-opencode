@@ -23,6 +23,8 @@ el read path lo **exige** con `require_local_model` y NUNCA descarga: si falta,
 * `EmbedderModelError` → `E_MODEL_INVALID`: snapshot ausente, carga local
   que falla sin offline (modelo corrupto/no-embeddings) o proveedor
   404/BadRequest (`details.cause` aditivo, F1.5).
+* `EmbedderMismatchError` → `E_MODEL_MISMATCH`: el rebuild tras un swap
+  falló y quedan nombrados el modelo del índice y el configurado.
 * `EmbedderUnavailableError` → `E_NO_EMBEDDER`: corte pedido con config
   `none` (defensa tras la costura `embedder_available`).
 * `EmbedderApiError` → `INTERNAL` con `details.cause`: rate limit/timeout/red
@@ -130,6 +132,25 @@ class EmbedderLatencyError(RuntimeError):
         self.cause = cause
 
 
+class EmbedderMismatchError(RuntimeError):
+    """Rebuild ante mismatch fallido (beta.23) — `E_MODEL_MISMATCH`.
+
+    El índice es de OTRO modelo y el subproceso fresco de reconstrucción no
+    pudo completarse (snapshot ausente, device incompatible, dims): el
+    seam lleva AMBOS nombres (`index_models`/`expected_model`) y el handler
+    construye `errors.model_mismatch(...)` — jamás `INTERNAL` desnudo para
+    un swap que el usuario puede cerrar con `uvx tepochcalli config
+    embedder`. `RuntimeError` (nunca `ValueError`): misma lección que
+    `EmbedderAuthError`.
+    """
+
+    def __init__(self, index_models: set[str], expected_model: str) -> None:
+        """Solo nombres de modelo: jamás texto del subproceso ni la clave."""
+        super().__init__(f"index models {sorted(index_models)} != configured {expected_model!r}")
+        self.index_models = set(index_models)
+        self.expected_model = expected_model
+
+
 class EmbedderUnavailableError(RuntimeError):
     """Corte pedido con config `none` — `E_NO_EMBEDDER` (defensa tras el seam R1)."""
 
@@ -215,13 +236,14 @@ def require_local_model(config: Config) -> Path:
     NO materializa ni importa torch: valida el snapshot `<models>/<slug>@<sha>/`
     (manifiesto + pesos, y la revisión si el snapshot la declara) — el mismo que
     escribe el write path. El mensaje dice qué falta e incluye la guía
-    `tepochcalli config embedder` que el agente reporta.
+    `uvx tepochcalli config embedder` que el agente reporta.
     """
     path = config.embedding_model_path
     defect = snapshot_defect(path, config.embedding.revision)
     if defect is not None:
         raise EmbedderModelError(
-            f"snapshot local inválido en {path}: {defect}; ejecuta `tepochcalli config embedder`"
+            f"snapshot local inválido en {path}: {defect}; "
+            "ejecuta `uvx tepochcalli config embedder`"
         )
     return path
 

@@ -198,6 +198,16 @@ async def add_source(
         # INTERNAL. El archivo YA se escribió: tras reponer la clave basta con
         # `index_refresh` — el texto del fix lo dice.
         return errors.api_auth(str(exc))
+    except embedder.EmbedderMismatchError as exc:
+        # beta.23: comparte el seam `_refresh_once` con `index_refresh` — el
+        # rebuild ante mismatch no pudo completarse. El archivo YA se
+        # escribió; tras materializar el modelo basta `index_refresh()`.
+        return errors.model_mismatch(exc.index_models, exc.expected_model)
+    except embedder.EmbedderModelError as exc:
+        # beta.23: device `cuda*` sin build CUDA (o modelo no materializable)
+        # traducido por el seam — tipado, jamás INTERNAL. Ídem: el archivo
+        # quedó y se indexa con el `index_refresh()` posterior al arreglo.
+        return errors.model_invalid(cause=exc.cause)
     if report.get("locked"):
         return errors.engine_locked(details={"written_to": written_to})
     indexed = {field: report[field] for field in INDEXED_FIELDS}

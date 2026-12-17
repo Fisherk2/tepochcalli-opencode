@@ -312,10 +312,15 @@ def test_embed_check_cpu_device_skips_precheck(monkeypatch: pytest.MonkeyPatch) 
     assert seen == [], "sin device CUDA no se consulta la capability"
 
 
-def test_embed_check_cuda_unavailable_skips_precheck(
+def test_embed_check_cuda_unavailable_is_device_unsupported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Rueda CPU (`is_available()` False): precheck saltado, builder intentado."""
+    """Rueda CPU (`is_available()` False) + device cuda ⇒ tipado, sin construir.
+
+    Beta.23: antes el precheck saltaba en silencio y la construcción moría
+    aguas abajo como `E_MODEL_LOAD_FAILED` genérico (o `AssertionError` en
+    el flow); ahora es `E_DEVICE_UNSUPPORTED` antes de construir.
+    """
     calls: list[str | None] = []
     _fake_torch_cuda(monkeypatch, available=False, capability=(6, 1), archs=[])
     monkeypatch.setattr(cli, "build_embedder_for_model", _embedder_builder(calls))
@@ -323,8 +328,10 @@ def test_embed_check_cuda_unavailable_skips_precheck(
 
     payload = cli.cmd_embed_check("org/model", None, device="cuda")
 
-    assert payload["ok"] is True
-    assert calls == ["cuda"]
+    assert payload["ok"] is False
+    assert payload["error_code"] == "E_DEVICE_UNSUPPORTED"
+    assert calls == [], "el builder no debió construirse (build sin CUDA)"
+    assert "device=cpu" in str(payload["detail"])
 
 
 def test_hip_arch_supported_membership_by_normalized_gfx() -> None:
@@ -791,6 +798,9 @@ def test_device_flag_reaches_the_loader_kwargs(
         types.SimpleNamespace(SentenceTransformer=_FakeSentenceTransformer),
     )
     monkeypatch.setattr(cli, "rss_peak_bytes", lambda: 0)
+    # Beta.23: con la rueda CPU real el precheck ya no salta en silencio —
+    # este test aisla que el flag llega al loader, con un CUDA fake soportado.
+    _fake_torch_cuda(monkeypatch, capability=(8, 0), archs=["sm_80"])
 
     assert (
         cli.main(["embed-check", "--model", "org/x", "--revision", SHA, "--device", "cuda:1"]) == 0

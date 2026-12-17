@@ -60,8 +60,13 @@ el detalle y su rationale viven en el docstring de `tools/add_source.py`.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import json
 import logging
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import tomllib
@@ -76,6 +81,7 @@ from tepochcalli_flow.config import (
     CONFIG_RELPATH,
     INDEXER_DIR_ENV,
     MODEL_DIR_ENV,
+    VAULT_ROOT_ENV,
     Config,
     load_config,
     provider_cause_token,
@@ -250,6 +256,142 @@ deja vacías. Lo escribe `_refresh_once` al cerrar un refresh no bloqueado.
 """
 
 
+_FRESH_REFRESH_TIMEOUT_SECONDS: Final = 900
+"""Bound del subproceso fresco de rebuild — paridad con el wizard (`REFRESH_TIMEOUT`)."""
+
+
+def _is_device_unsupported(exc: BaseException) -> bool:
+    """Cadena de causas con un `DeviceUnsupportedError` del flow (por nombre).
+
+    Por NOMBRE de clase (nunca `isinstance`): el lifespan puede envolver el
+    fallo y el gate corre como `__main__` (clase distinta, mismo nombre).
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if type(current).__name__ == "DeviceUnsupportedError":
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _guard_device(config: Config) -> None:
+    """Device `cuda*` sin build CUDA ⇒ `EmbedderModelError` tipado, sin escrituras.
+
+    Corre en el seam ANTES de tocar el índice: el lifespan de un proceso MCP
+    caliente no se re-provee tras un swap de device, así que fiarlo solo a
+    `_build_embedder` dejaría el caso en silencio en este proceso. El
+    precheck es el mismo del gate (`flow/__main__._precheck_cuda_device`).
+    """
+    if config.embedding.provider != "local" or not config.embedding.device.startswith("cuda"):
+        return
+    from tepochcalli_flow.__main__ import DeviceUnsupportedError, _precheck_cuda_device
+
+    try:
+        _precheck_cuda_device(config.embedding.device)
+    except DeviceUnsupportedError as exc:
+        raise embedder.EmbedderModelError(str(exc)) from None
+
+
+def _index_mismatch() -> tuple[set[str], str] | None:
+    """`(modelos_del_índice, esperado)` si hay filas de OTRO modelo; si no `None`.
+
+    Mismo patrón que `search` (`index_models != {expected_model}`), vía el
+    backend cacheado por generación: una lectura de estado por refresh, no
+    por búsqueda. Sin modelo configurado (`none`/vacío) no hay cruce que
+    juzgar — el corte `E_NO_EMBEDDER` del handler ya respondió antes.
+    """
+    config = _config_snapshot(_vault_root())[0]
+    if config.embedding.provider == "none":
+        return None
+    backend = _backend()
+    if not backend.expected_model:
+        return None
+    models = asyncio.run(backend.index_models())
+    if models and models != {backend.expected_model}:
+        return models, backend.expected_model
+    return None
+
+
+def _run_fresh_refresh_subprocess(vault_root: Path) -> dict[str, object]:
+    """Rebuild en SUBPROCESO FRESCO: `sys.executable -m tepochcalli_flow refresh`.
+
+    El mismo mecanismo que el wizard (`flow_contract::spawn_refresh`): un
+    proceso nuevo re-provee el lifespan del flow con la config vigente
+    (modelo/device nuevos), cosa que un proceso MCP caliente no hace.
+    stdout = UNA línea JSON de contadores (+ `locked` aditivo); cualquier
+    fallo (spawn, rc≠0, JSON ilegible) es `RuntimeError` SIN texto del hijo
+    — su stderr puede ecoar detalle del proveedor; el caller lo traduce.
+    """
+    env = {**os.environ, VAULT_ROOT_ENV: str(vault_root)}
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "tepochcalli_flow", "refresh"],
+            cwd=str(vault_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=_FRESH_REFRESH_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"fresh refresh spawn failed: {type(exc).__name__}") from None
+    if proc.returncode != 0:
+        logger.error("fresh refresh subprocess failed rc=%s", proc.returncode)
+        raise RuntimeError(f"fresh refresh subprocess exited {proc.returncode}")
+    try:
+        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+        counters = {
+            key: int(payload[key]) for key in ("scanned", "indexed", "skipped", "elapsed_ms")
+        }
+        locked = payload.get("locked", False)
+        if not isinstance(locked, bool):
+            raise ValueError("locked no es bool")
+    except Exception as exc:  # noqa: BLE001 — stdout ilegible = rebuild no probado
+        raise RuntimeError(f"fresh refresh output unparseable: {type(exc).__name__}") from None
+    return {**counters, "locked": locked}
+
+
+def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> None:
+    """Sidecar `db/index-meta.json` al modelo reconstruido (solo si existe).
+
+    El wizard lee el sidecar para detectar drift (`maintenance::run_reindex`):
+    tras un rebuild MCP exitoso quedaría nombrando el modelo viejo. Se
+    reescribe atómico (tmp + `os.replace`, `600`) con `dims: null` — los
+    contadores del refresh no llevan dims y mentir con las viejas sería
+    peor; el wizard las mide con su gate si las necesita. Si el sidecar no
+    existe (vault degraded sin embedder nunca escrito por el wizard) NO se
+    inventa: `resume` del wizard usa su existencia como marca I5. Un fallo
+    de escritura se loguea y se traga: el índice ya es la verdad para MCP.
+    """
+    sidecar = vault_root / DB_RELPATH.parent / "index-meta.json"
+    if not sidecar.is_file():
+        return
+    body = (
+        json.dumps(
+            {
+                "model": config.embedding.model or None,
+                "dims": None,
+                "revision": config.embedding.revision or None,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        + "\n"
+    )
+    tmp = sidecar.parent / (sidecar.name + ".tmp")
+    try:
+        tmp.write_text(body, encoding="utf-8")
+        with contextlib.suppress(OSError):
+            tmp.chmod(0o600)
+        os.replace(tmp, sidecar)
+    except OSError:
+        logger.warning("no se pudo actualizar el sidecar del índice tras el rebuild")
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+
+
 def _refresh_once(
     directories: tuple[str, ...] | None = None, *, latency_gate: bool = True
 ) -> dict[str, object]:
@@ -278,6 +420,13 @@ def _refresh_once(
     **Invalidación (eje perf):** tras un refresh exitoso se bumpea la generación
     del índice (`invalidate_models_cache`) — es el ÚNICO escritor, así que la
     siguiente `search`/`rag_status` re-lee los modelos en vez de servir la caché.
+
+    **Rebuild ante mismatch (beta.23):** si las filas son de OTRO modelo que
+    el configurado, el Δ en este proceso escribiría con el embedder del
+    lifespan caliente (viejo) — se reconstruye en subproceso fresco
+    (`_run_fresh_refresh_subprocess`) y se sintetiza el reporte de 6 claves
+    (`files[]` omitido es válido). Sin mismatch: el Δ normal, sin subproceso.
+    El device `cuda*` sin build CUDA se juzga ANTES de tocar el índice.
     """
     global _last_refresh_roots_state
     from tepochcalli_flow.app import (
@@ -285,6 +434,33 @@ def _refresh_once(
         ProviderLatencyGateError,
         refresh_blocking,
     )
+
+    vault_root = _vault_root()
+    config = _config_snapshot(vault_root)[0]
+    _guard_device(config)
+    mismatch = _index_mismatch()
+    if mismatch is not None:
+        index_models, expected_model = mismatch
+        try:
+            fresh = _run_fresh_refresh_subprocess(vault_root)
+        except Exception:
+            raise embedder.EmbedderMismatchError(index_models, expected_model) from None
+        # El CLI fresco indexa las raíces CONFIGURADAS (sin argumento): el
+        # reporte las declara tal cual, aunque `directories` pidiera otras.
+        fresh_roots = tuple(str(root) for root in config.indexer_roots)
+        fresh_report: dict[str, object] = {
+            "scanned": fresh["scanned"],
+            "indexed": fresh["indexed"],
+            "skipped": fresh["skipped"],
+            "elapsed_ms": fresh["elapsed_ms"],
+            "locked": bool(fresh.get("locked", False)),
+            "roots": list(fresh_roots),
+        }
+        invalidate_models_cache()
+        if not fresh_report["locked"]:
+            _update_sidecar_after_rebuild(vault_root, config)
+            _last_refresh_roots_state = fresh_roots
+        return fresh_report
 
     try:
         report = asdict(refresh_blocking(directories, latency_gate=latency_gate))
@@ -300,6 +476,13 @@ def _refresh_once(
     except EmbeddingApiKeyMissingError as exc:
         raise embedder.EmbedderAuthError(exc.env_name_api_key) from None
     except Exception as exc:
+        if _is_device_unsupported(exc):
+            # beta.23: el lifespan lo elevó envuelto — tipado, jamás INTERNAL
+            # desnudo ni el `AssertionError` crudo del log de campo.
+            raise embedder.EmbedderModelError(
+                "device CUDA no disponible en este build de torch; "
+                "ejecuta `uvx tepochcalli config embedder`"
+            ) from None
         # Fallo del probe/índice YA clasificado por el proveedor (401/404/red):
         # manda su causa vigente (F1.5), jamás latencia ni INTERNAL desnudo.
         # Sin token de causa ⇒ propaga tal cual (el guard responde INTERNAL).

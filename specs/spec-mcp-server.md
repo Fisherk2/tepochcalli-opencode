@@ -133,7 +133,7 @@ Contrato: `rag_status()` — sin argumentos. Devuelve el diagnóstico mínimo de
                 "extraction": { "max_file_bytes": 104857600, "max_total_chars": 20000000,
                                 "max_output_chars": 10000000 } },
   "health":   { "state": "degraded", "reason": "E_NO_EMBEDDER",
-                "fix_hint": "Ejecuta `tepochcalli config embedder` y luego `index_refresh()`" } }
+                "fix_hint": "Ejecuta `uvx tepochcalli config embedder` y luego `index_refresh()`" } }
 ```
 
 * `index.last_refresh_roots`: raíces de la última indexación **de la sesión** (D42/ADR-010 §4.1); `[]` si aún no hubo refresh. Hace observable qué dejó indexado la pasada anterior.
@@ -189,7 +189,7 @@ Toda falla → tool result con `isError` y payload JSON canónico (nunca texto l
 | --- | --- | --- |
 | `VALIDATION_ERROR` | argumentos inválidos: `top_k` fuera de rango, glob malformado, `subdir` fuera de `00-resources`, **ruta inexistente, tipo equivocado, raíz fuera del vault o con `..`, formato no soportado, base64 sin pista de tipo**, destino ocupado con contenido distinto | reintentar corrigiendo args (los `details.suggestions` bastan) |
 | `INDEX_EMPTY` | tabla `chunks` inexistente **con embedder configurado** (sin embedder el estado es `E_NO_EMBEDDER`, que tiene precedencia) | invocar `index_refresh()`; si devuelve `E_NO_EMBEDDER` → `rag_status()` y reportar fix_hint |
-| `INDEX_STALE_MODEL` | dims/modelo del índice ≠ config actual | avisar usuario: requiere `tepochcalli reindex --confirm` (spec-embeddings; alias D7.3: `E_MODEL_MISMATCH`) |
+| `INDEX_STALE_MODEL` | dims/modelo del índice ≠ config actual | avisar usuario: `index_refresh()` reconstruye con el modelo configurado (spec-embeddings; alias D7.3: `E_MODEL_MISMATCH`); si el rebuild no puede completarse (snapshot/device/dims), error tipado con guía `uvx tepochcalli config embedder` |
 | `ENGINE_LOCKED` | `add_source`: su refresh interno quedó bloqueado por otro proceso (`index_refresh` **no** emite este error: devuelve `{scanned:0, indexed:0, skipped:0, locked:true}`) | reintentar en segundos |
 | `SOURCE_UNREACHABLE` | **solo** el documento existe y es del tipo pedido pero no se puede leer/convertir (escaneado sin capa de texto, corrupto, cifrado); en `add_source`, fallo de fetch/convert | informar y ofrecer OCR manual o guardar el `.md` a mano |
 | `INTERNAL` | **solo** bug nuestro (detalles al log, nunca al cliente) | reportar issue |
@@ -215,14 +215,14 @@ Además de los códigos heredados de la tabla anterior, los tools emitidos desde
 ```jsonc
 { "error": { "code": "E_API_AUTH",
              "message": "La clave de OpenAI (LiteLLM) fue rechazada al incrustar la query.",
-             "fix_hint": "Ejecuta `tepochcalli config embedder` y re-ingresa la clave; la clave nunca se registra en logs" } }
+             "fix_hint": "Ejecuta `uvx tepochcalli config embedder` y re-ingresa la clave; la clave nunca se registra en logs" } }
 ```
 
 | Código | Significado | Tools que pueden emitirlo |
 | --- | --- | --- |
 | `E_NO_EMBEDDER` | sin modelo local ni API configurada (modo `none`) | `search`, `index_refresh`, `add_source` (diagnóstico en `rag_status`) |
 | `E_API_AUTH` | clave de API inválida/expirada — detectada al primer embed; se nombra el proveedor, la clave NUNCA se loggea | `search`, `index_refresh`, `add_source` |
-| `E_MODEL_MISMATCH` | `config.model` ≠ modelo registrado en los metadatos del índice **o** `config.revision` ≠ `revision` del sidecar (matching nombre+SHA, §Enmienda 2026-12-07); `search` se niega a cruzar dims | `search`, `index_refresh` |
+| `E_MODEL_MISMATCH` | `config.model` ≠ modelo registrado en los metadatos del índice **o** `config.revision` ≠ `revision` del sidecar (matching nombre+SHA, §Enmienda 2026-12-07); `search` se niega a cruzar dims; en `index_refresh`/`add_source` el rebuild ante mismatch (subproceso fresco del flow) no pudo completarse — jamás `INTERNAL` para este swap | `search`, `index_refresh`, `add_source` |
 | `E_MODEL_INVALID` | modelo custom de HuggingFace que fallaría el test-embed o no es embedding model (p.ej. snapshot de `MODEL_DIR` corrompido post-instalación) | `search`, `index_refresh`, `add_source` |
 | `E_OFFLINE_NO_CACHE` | modo `--offline` sin snapshot cacheado en `MODEL_DIR` ni config API presente | `search`, `index_refresh`, `add_source` |
 

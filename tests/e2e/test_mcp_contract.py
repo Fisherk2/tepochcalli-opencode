@@ -468,7 +468,7 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
         # Literal del ejemplo «instalación con Configurar después» de
         # spec-mcp-server §rag_status — la regla del vault obliga a reportar
         # ESTE texto (anclado en la spec, no en `errors.FIX_NO_EMBEDDER`).
-        "fix_hint": "Ejecuta `tepochcalli config embedder` y luego `index_refresh()`",
+        "fix_hint": "Ejecuta `uvx tepochcalli config embedder` y luego `index_refresh()`",
     }
     assert (
         budget.estimate_tokens(json.dumps(status, ensure_ascii=False))
@@ -596,10 +596,11 @@ def test_model_mismatch_travels_the_wire_without_crossing_dims(
     assert "modelo-de-otra-vida" in error["message"]
     assert SAMPLE_MODEL in error["message"]
     assert error["fix_hint"] == errors.FIX_MODEL_MISMATCH
-    # Ancla a la spec §INDEX_STALE_MODEL («requiere `tepochcalli reindex --confirm`»):
+    # Ancla a la spec §INDEX_STALE_MODEL (beta.23: `index_refresh()` reconstruye):
     # sin esto el texto del fix viaja auto-referenciado y una derivación silenciosa
     # del literal pasaría inadvertida (la unidad solo leía no-vacío para este código).
-    assert "reindex --confirm" in error["fix_hint"]
+    assert "index_refresh()" in error["fix_hint"]
+    assert "reindex --confirm" not in error["fix_hint"]
     assert error["details"] == {"legacy_code": "INDEX_STALE_MODEL"}
 
 

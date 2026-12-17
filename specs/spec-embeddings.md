@@ -159,7 +159,7 @@ resuelve con precedencia env-var > fichero (§Upgrade path); el flow y el MCP co
 | API key inválida/expirada (salida 4) | detectada al primer embed → `E_API_AUTH` (proveedor nombrado, clave NUNCA loggeada) | valida la clave con un test-embed en el paso; reintento sin continuar | `tepochcalli config embedder` (re-ingresar clave) |
 | Modelo HF no-válido (no es embedding model, salida 3) | no alcanza al motor si el gate funciona; índice corrupto → `E_MODEL_INVALID` | rechazo en el gate test-embed; no escribe config (flag implícita: volver al menú) | `tepochcalli config embedder` |
 | Modelo gated sin `HF_TOKEN` (salida 3) | n/a (la descarga ocurre en el wizard, no en el motor) | descarga 401 → pide `HF_TOKEN` opcional; no bloquea otras salidas | `tepochcalli config embedder` con `HF_TOKEN` |
-| Mismatch config vs índice (`config.model` ≠ modelo del índice) | `search` se niega a cruzar dims → `E_MODEL_MISMATCH` | advierte en re-instalación/re-entrada; nunca re-indexa solo | `tepochcalli reindex --confirm` |
+| Mismatch config vs índice (`config.model` ≠ modelo del índice) | `search` se niega a cruzar dims → `E_MODEL_MISMATCH`; `index_refresh()` reconstruye vía subproceso fresco del flow | advierte en re-instalación/re-entrada; nunca re-indexa solo | `index_refresh()`; si el rebuild no puede completarse, `uvx tepochcalli config embedder` y reintentar |
 | GPU insuficiente para `BAAI/bge-m3` (salida 2) | sin código: funciona pero excede presupuestos de latencia (lento) | detección de GPU → advertencia, no bloqueo (peso ~2.3GB mostrado) | `tepochcalli config embedder` (elegir default/preset CPU) |
 | `--offline` sin `models/` cacheado | modo offline sin cache → `E_OFFLINE_NO_CACHE` | `--offline` solo válido si hay `models/` o config API presente; si no, fallo limpio | quitar `--offline` o `tepochcalli config embedder` |
 
@@ -219,8 +219,8 @@ se ignora (el loader nunca lanza).
 Camino recomendado (D8.4/ADR-008): `tepochcalli config embedder` ejecuta el swap atómico sin reinstalar — el índice viejo permanece servable durante el re-index y el modelo viejo solo se borra tras el éxito (`--keep-previous` desactiva el GC). **SUPERSEDED 2026-12-07 (§Enmienda 2026-12-07, ADR-023/D-019): el auto-GC y `--keep-previous` dejan de necesitarce — los modelos se acumulan en `MODEL_DIR`; el cambio termina en la escritura del TOML, el aviso de re-index viaja a V-17 («índice obsoleto hasta `index_refresh`») y `E_MODEL_MISMATCH` (vigente, ahora nombre+SHA) protege el cruce hasta ese refresh.** La secuencia de estados e invariantes viven en specs/spec-installer-wizard.md §Swap atómico; no se duplican aquí. El procedimiento manual equivalente:
 
 1. Editar `[embedding]` en `tepochcalli.toml`.
-2. El próximo `index_refresh` detecta mismatch (campo `model` de las filas vs config) → responde `INDEX_STALE_MODEL` (spec-mcp-server §errores; dialecto D7.3: `E_MODEL_MISMATCH`) y `search` se niega a cruzar dims.
-3. Ejecutar re-index completo: vaciar tabla `chunks` en `.tepochcalli/db/` y regenerar (`cocoindex update` — la CLI de v1 no tiene paso `setup`, D11). El wizard ofrece el comando destructivo con confirmación explícita `tepochcalli reindex --confirm` (D7.4, specs/spec-installer-wizard.md §Re-entrada; no se duplica el procedimiento aquí).
+2. El próximo `index_refresh` detecta mismatch (campo `model` de las filas vs config) y reconstruye; hasta entonces `search` se niega a cruzar dims (`E_MODEL_MISMATCH`, alias legado `INDEX_STALE_MODEL`, spec-mcp-server §errores).
+3. El rebuild corre en un subproceso fresco del flow (`python -m tepochcalli_flow refresh` vía el seam MCP) porque el lifespan de un proceso caliente no se re-provee tras el swap; no se vacía la tabla a mano. Si el rebuild no puede completarse (snapshot ausente, device incompatible, dims), responde `E_MODEL_MISMATCH` tipado — remedio: `uvx tepochcalli config embedder` y reintentar. Ningún `fix_hint` ordena un CLI bare imposible tras instalar vía `uvx`.
 4. Consecuencia registrada: docs/TECH_DEBT.md TD-3 (re-index = tiempo de CPU proporcional al corpus; sin modelo externo, sin costo $).
 
 ## Alternatives Considered
@@ -330,7 +330,7 @@ La tabla comparativa quedó contraída el 2026-12-11: el contrato resultante ya 
 * `just test-engine`/`test-mcp-tools` en verde con `model_store.py` re-escrito a «reintentable»: cero promesas de reanudación en código, docs o TUI (`grep -rniE "reanud|resume" flow mcp crates/tepochcalli/src` sin hits sobre la descarga).
 * Gate `test-embed` y barra de progreso sobre un ID libre **no listada** en el catálogo: el % tiene denominador real o no se imprime % (fallback a estado).
 * `revision` no-SHA rechazado antes de tocar red; dos corridas del mismo id+SHA no repiten descarga de lo ya terminado.
-* Cambio de dims (384 → 4096) produce `E_MODEL_MISMATCH`/`INDEX_STALE_MODEL` y exige `tepochcalli reindex --confirm` (sin mezcla de vectores).
+* Cambio de dims (384 → 4096): `search` responde `E_MODEL_MISMATCH`/`INDEX_STALE_MODEL` sin cruzar dims e `index_refresh()` reconstruye vía subproceso fresco (sin mezcla de vectores); si el rebuild falla, `E_MODEL_MISMATCH` tipado, jamás `INTERNAL`.
 * Fixture con `auto_map` servido por mirror local, corridos los dos modos: en `--non-interactive` falla tipado (banda 43-45) con cero escritos en `models/` y cero red fuera del loopback; en interactivo, tras listar los `.py` y confirmar, materializa y deja `[embedding].trust_remote_code = true` visible en la re-entrada y en `rag_status`. (Inventario anterior → destino: ADR-020 §Impacto.)
 
 ## Enmienda 2026-12-02 (Accepted)

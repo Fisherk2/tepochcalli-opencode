@@ -351,6 +351,11 @@ def test_refresh_invalidates_the_models_cache_without_restarting(
         return _FakeReport(roots=list(directories or ()))
 
     fake_app = types.ModuleType("tepochcalli_flow.app")
+    # Beta.23: `_refresh_once` resuelve el vault vía el seam del composition
+    # root ANTES del Δ (guardia de device/detección de mismatch) — el fake
+    # debe exponer la misma superficie de `app` que el root importa.
+    fake_app.VAULT_ROOT_ENV = "TEPOCHCALLI_VAULT_ROOT"
+    fake_app.resolve_vault_root = lambda: tmp_path
     fake_app.EmbeddingApiKeyMissingError = type("EmbeddingApiKeyMissingError", (Exception,), {})
     # D-GATE beta.18: el composition root importa también la excepción de latencia.
     fake_app.ProviderLatencyGateError = type("ProviderLatencyGateError", (Exception,), {})

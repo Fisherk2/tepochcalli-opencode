@@ -86,8 +86,14 @@ async def index_refresh(
         # T6: el composition root tradujo la clave ausente del flow (litellm
         # sin env_name_api_key) — el dialecto E_API_AUTH en vez de INTERNAL.
         return errors.api_auth(str(exc), cause=exc.cause)
+    except embedder.EmbedderMismatchError as exc:
+        # beta.23: el índice es de otro modelo y el rebuild del seam no pudo
+        # completarse (snapshot/device/dims) — tipado con ambos nombres.
+        return errors.model_mismatch(exc.index_models, exc.expected_model)
     except embedder.EmbedderModelError as exc:
         # F1.5: 404/BadRequest del proveedor (probe fallido) — nunca latencia.
+        # beta.23: también el device `cuda*` sin build CUDA que el seam
+        # tradujo antes de tocar el índice.
         return errors.model_invalid(cause=exc.cause)
     except embedder.EmbedderApiError as exc:
         # F1.5: timeout/red del proveedor ⇒ INTERNAL con `details.cause`.

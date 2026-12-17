@@ -95,7 +95,9 @@ def test_no_embedder_uses_the_e_dialect_shape_with_exact_fix_hint() -> None:
     assert list(error) == ["code", "message", "fix_hint"]
     assert error["code"] == "E_NO_EMBEDDER"
     assert isinstance(error["message"], str) and error["message"]
-    assert error["fix_hint"] == ("Ejecuta `tepochcalli config embedder` y luego `index_refresh()`")
+    assert error["fix_hint"] == (
+        "Ejecuta `uvx tepochcalli config embedder` y luego `index_refresh()`"
+    )
 
 
 def test_payloads_are_json_serializable_without_ascii_escaping() -> None:
@@ -183,7 +185,7 @@ def test_api_auth_uses_the_e_dialect_and_names_only_the_env_variable() -> None:
 def test_api_auth_fix_hint_is_the_spec_literal() -> None:
     """`FIX_API_AUTH` es el texto literal de spec-mcp-server §Códigos (`E_API_AUTH`)."""
     assert errors.FIX_API_AUTH == (
-        "Ejecuta `tepochcalli config embedder` y re-ingresa la clave; "
+        "Ejecuta `uvx tepochcalli config embedder` y re-ingresa la clave; "
         "la clave nunca se registra en logs"
     )
 
@@ -196,7 +198,8 @@ def test_model_invalid_uses_the_e_dialect_with_actionable_fix() -> None:
     assert list(error) == ["code", "message", "fix_hint"]
     assert error["code"] == "E_MODEL_INVALID"
     assert error["fix_hint"] == errors.FIX_MODEL_INVALID
-    assert "reindex --confirm" in error["fix_hint"], "la guía lleva el comando exacto"
+    assert "index_refresh()" in error["fix_hint"], "el remedio primario es la tool MCP"
+    assert "reindex --confirm" not in error["fix_hint"], "ningún fix_hint ordena el CLI bare"
 
 
 def test_offline_no_cache_uses_the_e_dialect_with_actionable_fix() -> None:
