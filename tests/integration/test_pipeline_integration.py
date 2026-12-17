@@ -544,9 +544,6 @@ def test_litellm_provider_wires_lifespan_with_lite_llm_embedder(
     )
 
 
-# --- helpers ---------------------------------------------------------------------
-
-
 def _warm_model_cache() -> None:
     """Carga el modelo UNA vez con red permitida (después: solo lectura de cache).
 

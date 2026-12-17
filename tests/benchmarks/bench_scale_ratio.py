@@ -441,9 +441,6 @@ def _phase_delta(arm: str, start: int, cycles: int, pass_no: int) -> dict[str, A
     }
 
 
-# --- Brazo fuseblk/NTFS-3G --------------------------------------------------
-
-
 def _phase_ntfs() -> dict[str, Any]:
     """Materializa el vault NTFS (corpus de T1) e **indexa en frío en ese mismo FS**."""
     from tepochcalli_flow import app as flow_app
@@ -481,9 +478,6 @@ def _phase_ntfs() -> dict[str, Any]:
             "memo del engine no cruza el cambio de ruta ⇒ re-embed completo por refresh)"
         ),
     }
-
-
-# --- Informe ----------------------------------------------------------------
 
 
 def _arm_delta(arm: str) -> dict[str, Any]:

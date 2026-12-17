@@ -33,9 +33,6 @@ def _chunk(score: float, text: str = "x" * 400, *, heading: str | None = None) -
     )
 
 
-# --- estimador -----------------------------------------------------------------
-
-
 def test_estimate_tokens_is_chars_over_four_plus_citation_overhead() -> None:
     """Peso latin: 4 chars/token + el 25 de citación (path+heading+offsets)."""
     assert budget.estimate_tokens("") == budget.CITATION_OVERHEAD_TOKENS
@@ -99,9 +96,6 @@ def test_budget_counts_the_heading_in_the_chunk_cost() -> None:
     assert truncated is True, "corta: el heading ya paga su talla"
 
 
-# --- top_k efectivo ------------------------------------------------------------
-
-
 @pytest.mark.parametrize(("requested", "effective"), [(1, 1), (5, 5), (8, 8), (9, 8), (20, 8)])
 def test_effective_top_k_clamps_to_the_hard_cap_of_eight(requested: int, effective: int) -> None:
     """`min(solicitado, 8)`: el tope duro evita payloads fuera de presupuesto (plan §5)."""
@@ -113,9 +107,6 @@ def test_effective_top_k_rejects_values_outside_the_contract_range(invalid: int)
     """Fuera de [1,20] → `ValueError`; el handler la mapea a `VALIDATION_ERROR`."""
     with pytest.raises(ValueError, match="top_k"):
         budget.effective_top_k(invalid)
-
-
-# --- truncado determinista ------------------------------------------------------
 
 
 def test_budget_keeps_everything_under_the_ceiling_without_truncating() -> None:

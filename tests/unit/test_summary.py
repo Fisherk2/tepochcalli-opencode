@@ -30,9 +30,6 @@ def _written(vault: Path, text: str = SHORT) -> Path:
     return target
 
 
-# --- build_summary ---------------------------------------------------------------
-
-
 def test_summary_has_the_five_keys_in_the_frozen_order(tmp_path: Path) -> None:
     """Orden de claves = contrato (Hyrum): ningún test puede pasar con sexta clave."""
     vault = tmp_path / "vault"
@@ -137,9 +134,6 @@ def test_scan_matches_a_full_read_at_the_edges(tmp_path: Path, raw: str) -> None
 
     assert (payload["bytes"], payload["chars"], payload["preview"]) == expected
     assert ("truncated" in payload) is (expected[1] > summary.PREVIEW_CHARS)
-
-
-# --- serialize_budget ------------------------------------------------------------
 
 
 def test_small_summary_serializes_untouched(tmp_path: Path) -> None:

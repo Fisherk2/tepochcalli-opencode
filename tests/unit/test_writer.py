@@ -37,9 +37,6 @@ def _target(tmp_path: Path) -> Path:
     return directory / "informe.md"
 
 
-# --- escritura atómica -----------------------------------------------------------
-
-
 def test_writes_the_file_and_returns_its_path(tmp_path: Path) -> None:
     """Camino feliz: contenido UTF-8 en el destino, sin temporales huérfanos."""
     target = _target(tmp_path)

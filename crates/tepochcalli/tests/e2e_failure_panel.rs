@@ -1,4 +1,3 @@
-// --- tests/failure_ux.rs ---
 // Failure UX (T15): panel content, log location outside the vault,
 // sentinel-secret redaction, exit-code/`E_*` preservation, and
 // stderr/stdout separation.
@@ -404,7 +403,6 @@ fn help_success_output_stays_on_stdout() {
     );
 }
 
-// --- tests/maintenance_failure.rs ---
 // T17 failure UX: `reindex`/`uninstall` share `main.rs::report_maintenance_failure`,
 // que hasta ahora no tenía ninguna aserción (solo el `report_failure` de
 // `install` estaba cubierto en `failure_ux.rs`). Aquí se fija contra el

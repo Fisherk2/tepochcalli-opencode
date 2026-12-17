@@ -265,8 +265,6 @@ mod tests {
         assert!(!provider_is_none("[embedding]\nmodel = \"x\"\n"));
     }
 
-    // ---- JSON readers ----------------------------------------------------
-
     #[test]
     fn json_raw_reads_quoted_and_bare_values() {
         let body = "{\"model\":\"a\\\"b\",\"n\":42,\"flag\":true}";

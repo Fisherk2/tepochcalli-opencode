@@ -74,8 +74,6 @@ import pytest
 import tepochcalli_flow
 import tepochcalli_mcp
 
-# --- constantes de la regla ----------------------------------------------------
-
 PACKAGE: Final = "tepochcalli_flow"
 """Raíz del paquete in-project cuyo cierre transitivo se analiza."""
 
@@ -302,9 +300,6 @@ def _walk_imports(start: str) -> list[tuple[list[str], str]]:
 def _describe(chain: list[str], target: str) -> str:
     """Cadena de dependencia legible para el mensaje de fallo."""
     return " -> ".join([*chain, target])
-
-
-# --- tests ---------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("module", DOMAIN_MODULES + MCP_PURE_DOMAIN_MODULES + MCP_TOOL_MODULES)

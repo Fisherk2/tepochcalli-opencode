@@ -19,8 +19,6 @@ import pytest
 from tepochcalli_flow import citation
 from tepochcalli_flow import config as flow_config
 
-# --- source_path ---------------------------------------------------------------
-
 
 def test_source_path_is_vault_relative_and_preserves_free_nesting() -> None:
     """La cita es POSIX relativa al VAULT: no prefija ni retira raíz (ADR-010 D41)."""
@@ -68,9 +66,6 @@ def test_source_path_rejects_an_empty_citation() -> None:
     for empty in ("", ".", "./", "/"):
         with pytest.raises(citation.CitationError):
             citation.normalize_source_path(empty)
-
-
-# --- heading -------------------------------------------------------------------
 
 
 def test_heading_returns_last_parent_before_offset() -> None:
@@ -223,9 +218,6 @@ def test_heading_scanner_shared_cursor_sequential_and_backward_reset() -> None:
     assert scanner.heading_before(start_b) == "A", "consulta hacia atrás reinicia el cursor"
 
 
-# --- offsets -------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("doc_kind", "expected"),
     [
@@ -311,9 +303,6 @@ def test_verify_slice_identity_is_false_on_out_of_bounds_offsets() -> None:
     assert not citation.verify_slice_identity(text, 0, len(text) + 1, "contenido real")
 
 
-# --- doc_kind ------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("filename", "expected"),
     [
@@ -345,9 +334,6 @@ def test_doc_kind_raises_when_extension_is_missing() -> None:
     """Sin extensión también es un error tipado y cuelga de `CitationError` (CODE_STYLE)."""
     with pytest.raises(citation.CitationError):
         citation.doc_kind_for("sin-extension")
-
-
-# --- model ---------------------------------------------------------------------
 
 
 def test_model_id_requires_the_resolved_config() -> None:

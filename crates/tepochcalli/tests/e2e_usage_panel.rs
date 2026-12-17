@@ -222,14 +222,12 @@ fn config_embedder_non_interactive_without_confirm_reports_usage() {
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
-// ---------------------------------------------------------------------------
 // Precedencia 2 vs 41: con `--confirm` ausente Y sin TTY, gana el gate que
 // cada comando comprueba primero. El orden es contrato (no uniforme):
 //   reindex / remove ··· `--confirm` (2) → tty (41)
 //   config embedder ···· tty (41) → `--confirm` (2)
 //   update ············· `--payload*` (2, no tiene `--confirm`) → tty (41)
 // Los cuatro casos se fijan aquí: sin TTY, stdin es `/dev/null` (no terminal).
-// ---------------------------------------------------------------------------
 
 /// `reindex` sin `--confirm` y sin TTY: el flag ausente es uso (2) y precede al
 /// 41 de «no TTY» — el orden inverso al de `config embedder`.

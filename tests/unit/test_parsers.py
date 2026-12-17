@@ -298,9 +298,6 @@ def test_whitelist_covers_the_eight_supported_formats_in_one_place() -> None:
     assert not matcher.is_file_included(Path("a.rtf"))
 
 
-# --- extract_text ---------------------------------------------------------------
-
-
 def test_extract_text_reads_markdown_and_txt_directly(tmp_path: Path) -> None:
     """`.md`, `.markdown` y `.txt` se leen directamente (§Fuentes: lectura directa en T5)."""
     md = tmp_path / "una.md"
@@ -383,9 +380,6 @@ def test_heading_before_recovers_the_first_atx_heading_hidden_by_a_bom() -> None
     text = BOM + "# Título con BOM\n\nprosa.\n"
 
     assert citation.heading_before(text, text.index("prosa")) == "Título con BOM"
-
-
-# --- chunk_document -------------------------------------------------------------
 
 
 def test_chunk_document_respects_the_byte_budget_and_overlap_d11() -> None:

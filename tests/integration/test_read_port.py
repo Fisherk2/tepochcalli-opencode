@@ -425,9 +425,6 @@ def test_lexical_and_semantic_queries_both_return_cited_hits(
         assert 0.0 <= chunk.score <= 1.0
 
 
-# --- latencia preliminar ---------------------------------------------------------
-
-
 @pytest.mark.slow
 def test_search_latency_p95_under_500ms_preliminary(reader: LanceDBChunkReader) -> None:
     """PRELIMINAR: p95 < 500ms sobre 10 consultas del corpus dorado (~7 chunks).
@@ -553,9 +550,6 @@ def test_verify_cli_rejects_top_k_below_one(tmp_path: Path) -> None:
     )
     assert proc.returncode == 2
     assert "--top-k" in proc.stderr
-
-
-# --- helpers ----------------------------------------------------------------------
 
 
 def _search(

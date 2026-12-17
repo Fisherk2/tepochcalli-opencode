@@ -427,11 +427,7 @@ async def _convert_bytes_seam(
 
 
 def _embedder_available() -> bool:
-    """Seam T3: costura `E_NO_EMBEDDER` vía `embedder.is_available` (torch perezoso).
-
-    T6 sustituirá el cuerpo por la lectura real de `provider` (D15) sin tocar
-    el handler — la dependencia ya apunta a la costura.
-    """
+    """Seam T3: costura `E_NO_EMBEDDER` vía `embedder.is_available` (torch perezoso; D15)."""
     from tepochcalli_mcp.embedder import is_available
 
     return is_available(_config_snapshot(_vault_root())[0])

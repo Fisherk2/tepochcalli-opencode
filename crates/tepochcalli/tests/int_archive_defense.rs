@@ -136,8 +136,6 @@ fn is_rejection(err: &ArchiveError) -> bool {
     )
 }
 
-// --- attack matrix ---
-
 const ATTACKS: &[(&str, Member)] = &[
     ("../evil.txt", Member::File("pwned")),
     ("/abs.txt", Member::File("pwned")),

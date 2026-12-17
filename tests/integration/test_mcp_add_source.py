@@ -107,9 +107,6 @@ def source_vault(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     return vault, models_link
 
 
-# --- positivos --------------------------------------------------------------------------
-
-
 def test_add_source_file_writes_frontmatter_and_indexes_the_chunk(
     source_vault: tuple[Path, Path],
 ) -> None:
@@ -212,9 +209,6 @@ def test_add_source_twice_gets_the_numeric_suffix(source_vault: tuple[Path, Path
 
     assert first_to == "00-resources/_inbox/colision.md"
     assert second_to == "00-resources/_inbox/colision-2.md"
-
-
-# --- negativos ----------------------------------------------------------------------------
 
 
 def test_file_outside_the_vault_is_rejected_d16(source_vault: tuple[Path, Path]) -> None:

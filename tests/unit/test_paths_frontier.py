@@ -33,9 +33,6 @@ def _vault(tmp_path: Path) -> Path:
     return vault
 
 
-# --- dentro del vault -----------------------------------------------------------
-
-
 def test_relative_path_inside_resolves_to_the_absolute_path(tmp_path: Path) -> None:
     """Dentro ⇒ ruta ABSOLUTA resuelta (la que el motor y el conversor consumen)."""
     vault = _vault(tmp_path)
@@ -65,9 +62,6 @@ def test_a_destination_with_existing_parent_returns_the_future_target(tmp_path: 
 
     assert target == (vault / "documentos" / "nuevo.md").resolve()
     assert not target.exists()
-
-
-# --- fuera del vault o escape ----------------------------------------------------
 
 
 def test_absolute_path_outside_the_vault_is_rejected(tmp_path: Path) -> None:
