@@ -1,48 +1,48 @@
-# Spec: System prompts de los 5 agentes del payload (OpenCode V2)
+# Spec: System prompts of the payload's 5 agents (OpenCode V2)
 
-* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-09** (D-P5-2: skills citadas alineadas al congelado de 40; reglas V2 re-verificadas contra el tag v2.2.6) · **Enmendada 2026-11-09 (T2)** (líneas en blanco MD022/MD032 tras los `###` de los 5 cuerpos; presupuesto ≤60 medido sin frontmatter) · **Enmendada 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): permisos inline, comentario single-source retirado)
-* **Fase:** Phase 4 (diseño) — calpulli T5; Phase 5 materializa los 5 cuerpos de forma literal
+* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate granted by owner freeze: 40 definitive skills, `cf17f31`/`2e62e60`) · **Amended 2026-11-09** (D-P5-2: cited skills aligned to the freeze of 40; V2 rules re-verified against tag v2.2.6) · **Amended 2026-11-09 (T2)** (MD022/MD032 blank lines after the `###` headings of the 5 bodies; ≤60 budget measured without frontmatter) · **Amended 2026-11-11** ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md): inline permissions, single-source comment removed)
+* **Phase:** Phase 4 (design) — calpulli T5; Phase 5 materializes the 5 bodies literally
 * **Date:** 2026-11-04
 * **Author:** prompt-engineer (calpulli T5, Phase 4)
-* **Reviewers:** Product Owner (usuario)
-* **Traceability:** [docs/BACKLOG.md](../docs/BACKLOG.md) (BACKLOG.md §2 / US-009), [specs/spec-payload-permissions.md](spec-payload-permissions.md) (frontmatter y bloques `permissions`), [specs/spec-agent-workflow.md](spec-agent-workflow.md) (D9.2 bandejas, D9.3 desviación de Pochteca), [specs/spec-payload-vault.md](spec-payload-vault.md) (§Reglas de formato, D-P4-6/D-P4-8); guía canónica de formato: `agent_example.md` (raíz, untracked, D-P4-8)
+* **Reviewers:** Product Owner (user)
+* **Traceability:** [docs/BACKLOG.md](../docs/BACKLOG.md) (BACKLOG.md §2 / US-009), [specs/spec-payload-permissions.md](spec-payload-permissions.md) (frontmatter and `permissions` blocks), [specs/spec-agent-workflow.md](spec-agent-workflow.md) (D9.2 trays, D9.3 Pochteca deviation), [specs/spec-payload-vault.md](spec-payload-vault.md) (§Format rules, D-P4-6/D-P4-8); canonical format guide: `agent_example.md` (root, untracked, D-P4-8)
 
 ## Summary
 
-Esta spec es dueña de los **5 cuerpos** (system prompts) de los agentes primarios del payload:
-`kukulkan`, `nezahualcoyotl`, `pochteca`, `chilam`, `tlacuilo`. El **frontmatter y los permisos**
-viven en [specs/spec-payload-permissions.md](spec-payload-permissions.md) y **no se duplican aquí**:
-cada bloque lleva solo un snippet de 3 líneas (`description`, `mode: primary` y un comentario que
-apunta a la spec de permisos). Los cuerpos van en **inglés** (D-P4-6); la prosa que los rodea sigue
-en español. **No se escribe nada en `obsidian-workspace/` en esta fase.**
+This spec owns the **5 bodies** (system prompts) of the payload's primary agents:
+`kukulkan`, `nezahualcoyotl`, `pochteca`, `chilam`, `tlacuilo`. The **frontmatter and permissions**
+live in [specs/spec-payload-permissions.md](spec-payload-permissions.md) and are **not duplicated here**:
+each block carries only a 3-line snippet (`description`, `mode: primary` and a comment pointing
+to the permissions spec). The bodies are in **English** (D-P4-6); the surrounding prose stayed in
+Spanish at the time (historical; since ADR-032, in force, documentation is in English except BACKLOG.md). **Nothing is written into `obsidian-workspace/` in this phase.**
 
-La guía `agent_example.md` (123 líneas) se encontró y se siguió: mismo header YAML, mismo esqueleto
-de secciones y mismo tono; el tope del vault (≤60 líneas) obliga a comprimir (ver §Decisiones de
-compresión). El ejemplo no se copia: solo se toma su forma (D-P4-8).
+The `agent_example.md` guide (123 lines) was found and followed: same YAML header, same section
+skeleton and same tone; the vault ceiling (≤60 lines) forces compression (see §Compression
+decisions). The example is not copied: only its form is taken (D-P4-8).
 
-## Contrato de cada `.md`
+## Contract of each `.md`
 
-| Archivo | `description` literal | Permisos | Bandeja(s) de escritura | Cuerpo (sin frontmatter) |
+| File | Literal `description` | Permissions | Write tray(s) | Body (without frontmatter) |
 | --- | --- | --- | --- | --- |
-| `kukulkan.md` | `"Kukulkan - Supreme Orchestrator"` | [spec-payload-permissions](spec-payload-permissions.md) §Blueprint de permisos (Kukulkán) | ninguna (solo lectura) | 55 líneas |
-| `nezahualcoyotl.md` | `"Nezahualcoyotl - The Architect"` | [spec-payload-permissions](spec-payload-permissions.md) §Blueprint de permisos (Nezahualcóyotl) | `01-tasks/` (nunca `01-tasks/research/`) | 53 líneas |
-| `pochteca.md` | `"Pochteca - The Explorer"` | [spec-payload-permissions](spec-payload-permissions.md) §Blueprint de permisos (Pochteca) | `01-tasks/research/` (D9.3) | 57 líneas |
-| `chilam.md` | `"Chilam - The Auditor"` | [spec-payload-permissions](spec-payload-permissions.md) §Blueprint de permisos (Chilam) | `03-citations/` + `04-review/` | 57 líneas |
-| `tlacuilo.md` | `"Tlacuilo - The Engineer"` | [spec-payload-permissions](spec-payload-permissions.md) §Blueprint de permisos (Tlacuilo) | `02-drafts/` + `05-outputs/` (+ `10+` a petición) | 55 líneas |
+| `kukulkan.md` | `"Kukulkan - Supreme Orchestrator"` | [spec-payload-permissions](spec-payload-permissions.md) §Permission blueprint (Kukulkán) | none (read-only) | 55 lines |
+| `nezahualcoyotl.md` | `"Nezahualcoyotl - The Architect"` | [spec-payload-permissions](spec-payload-permissions.md) §Permission blueprint (Nezahualcóyotl) | `01-tasks/` (never `01-tasks/research/`) | 53 lines |
+| `pochteca.md` | `"Pochteca - The Explorer"` | [spec-payload-permissions](spec-payload-permissions.md) §Permission blueprint (Pochteca) | `01-tasks/research/` (D9.3) | 57 lines |
+| `chilam.md` | `"Chilam - The Auditor"` | [spec-payload-permissions](spec-payload-permissions.md) §Permission blueprint (Chilam) | `03-citations/` + `04-review/` | 57 lines |
+| `tlacuilo.md` | `"Tlacuilo - The Engineer"` | [spec-payload-permissions](spec-payload-permissions.md) §Permission blueprint (Tlacuilo) | `02-drafts/` + `05-outputs/` (+ `10+` on request) | 55 lines |
 
-Reglas comunes del contrato:
+Common contract rules:
 
-* Los nombres de archivo y las `description` son **ASCII** (sin acento): son IDs de agente y
-  contrato de `opencode.json` (`default_agent: "kukulkan"`). El nombre propio **con acento** se
-  conserva en el `# NAME — ROLE` del cuerpo (`Nezahualcóyotl`, `Kukulkán`).
-* `mode: primary` explícito en los cinco; sin `model` (vive en `opencode.json`).
-* El comentario `# permissions -> …` del snippet es deliberado: señala la fuente única y evita que
-  Phase 5 pegue el bloque YAML en dos sitios.
-* Los cuerpos no heredan nada de los stubs actuales (O-7): se redactan desde `docs/BACKLOG.md` y D9.2.
+* Filenames and `description` values are **ASCII** (unaccented): they are agent IDs and an
+  `opencode.json` contract (`default_agent: "kukulkan"`). The proper name **with accent** is
+  kept in the body's `# NAME — ROLE` heading (`Nezahualcóyotl`, `Kukulkán`).
+* Explicit `mode: primary` in all five; no `model` (it lives in `opencode.json`).
+* The snippet's `# permissions -> …` comment is deliberate: it marks the single source and prevents
+  Phase 5 from pasting the YAML block in two places.
+* The bodies inherit nothing from the current stubs (O-7): they are drafted from `docs/BACKLOG.md` and D9.2.
 
-## Cuerpos congelados
+## Frozen bodies
 
-Cada bloque es el contenido completo del `.md` (frontmatter incluido). Phase 5 lo copia literal.
+Each block is the complete contents of the `.md` (frontmatter included). Phase 5 copies it literally.
 
 ### `kukulkan.md`
 
@@ -371,44 +371,44 @@ Vault `AGENTS.md` → outline in `01-tasks/`, evidence in `01-tasks/research/`, 
 - **Do not invoke from:** planning, collection, validation or citation-gate phases.
 ```
 
-## Mapeo de los 6 elementos obligatorios
+## Mapping of the 6 mandatory elements
 
-Los seis elementos del contrato T5 caen en secciones de casa; la columna «Dónde» es la misma en
-los cinco cuerpos, sin excepciones.
+The six elements of the T5 contract land in house sections; the "Where" column is the same across
+the five bodies, with no exceptions.
 
-| Elemento obligatorio | Sección de casa | Evidencia en el cuerpo |
+| Mandatory element | House section | Evidence in the body |
 | --- | --- | --- |
-| (a) Persona UH en 1-2 líneas | `## ROLE & DIRECTIVE` + `### PERSONALITY` | Primera frase con el nombre propio y su justificación histórica; tono en `PERSONALITY` |
-| (b) Propósito + bandeja exacta | `## ROLE & DIRECTIVE` + `### RULES` | «You …» del rol; bandeja literal en la primera bala de `RULES` (Kukulkán: «No writes. You own no tray») |
-| (c) MCP-first | `### RULES` | `search` antes de leer crudo, `index_refresh()` si hay duda, `E_*` → `rag_status()` + `fix_hint` |
-| (d) No-contaminación | `### RULES` | «WARN if user files … trays 01-05» |
-| (e) Formato de cita | `### RULES` | `source_path » heading (chars x–y)`; solo campos devueltos por `search` |
-| (f) Cláusula del `AGENTS.md` | `### RULES` | «The vault's `AGENTS.md` governs and is editable; it outranks this prompt.» |
+| (a) UH persona in 1-2 lines | `## ROLE & DIRECTIVE` + `### PERSONALITY` | First sentence with the proper name and its historical justification; tone in `PERSONALITY` |
+| (b) Purpose + exact tray | `## ROLE & DIRECTIVE` + `### RULES` | The role's "You …"; literal tray in the first bullet of `RULES` (Kukulkán: "No writes. You own no tray") |
+| (c) MCP-first | `### RULES` | `search` before raw reads, `index_refresh()` when in doubt, `E_*` → `rag_status()` + `fix_hint` |
+| (d) Non-contamination | `### RULES` | "WARN if user files … trays 01-05" |
+| (e) Citation format | `### RULES` | `source_path » heading (chars x–y)`; only fields returned by `search` |
+| (f) `AGENTS.md` clause | `### RULES` | "The vault's `AGENTS.md` governs and is editable; it outranks this prompt." |
 
-## Decisiones de compresión
+## Compression decisions
 
-`agent_example.md` ocupa 123 líneas; el tope por `.md` es ≤60. Se recorta forma, nunca contrato:
+`agent_example.md` runs 123 lines; the per-`.md` ceiling is ≤60. Form is cut, never contract:
 
-* **`### DELEGATION PROTOCOL` → `### NO-DELEGATION`.** Sustitución declarada aquí y dentro de cada
-  cuerpo. D9: ninguno de los cinco delega; `subagent * deny` en los cinco bloques de permisos. Se
-  eliminan el escaneo de `agents/`, las tres bloques de `task()` y el grading de subagentes.
-* **`### CAPABILITIES`:** listas largas → frases con verbo y entregable. Se conserva el comando que
-  dispara cada capacidad (`/rubric`, `/research`, `/validate`…), que es el contrato real.
-* **`### PERSONALITY`:** seis líneas fijas (Tone / Opening / Closing / Ritual / Taboo / E.g.),
-  una por atributo; sin párrafos.
-* **`## SOURCES OF TRUTH`:** una sola línea de cadena con flechas `→`; se elimina la explicación de
-  la guía. El orden respeta los permisos de cada rol (sin web donde el UH la niega).
-* **`### RULES`:** se conservan las cuatro reglas de proyecto (MCP-first, no-contaminación, cita,
-  `AGENTS.md`) y la frontera de bandeja; se eliminan las reglas genéricas de la guía (trailer
-  `Co-Authored-By`, `ls agents/`, refactor >1000 líneas) que no aplican a un vault de investigación.
-* **`## COMPOSITION`:** tres balas (direct / via / not from); se elimina «Delegate to subagents
-  when», incompatible con NO-DELEGATION.
+* **`### DELEGATION PROTOCOL` → `### NO-DELEGATION`.** Substitution stated here and inside each
+  body. D9: none of the five delegates; `subagent * deny` in the five permission blocks. The
+  `agents/` scan, the three `task()` blocks and subagent grading are removed.
+* **`### CAPABILITIES`:** long lists → sentences with a verb and a deliverable. The command that
+  triggers each capability (`/rubric`, `/research`, `/validate`…) is kept, as it is the real contract.
+* **`### PERSONALITY`:** six fixed lines (Tone / Opening / Closing / Ritual / Taboo / E.g.),
+  one per attribute; no paragraphs.
+* **`## SOURCES OF TRUTH`:** a single arrow chain line `→`; the guide's explanation is removed.
+  The order respects each role's permissions (no web where the UH denies it).
+* **`### RULES`:** the four project rules (MCP-first, non-contamination, citation,
+  `AGENTS.md`) and the tray boundary are kept; the guide's generic rules (the
+  `Co-Authored-By` trailer, `ls agents/`, refactor >1000 lines) that do not apply to a research vault are removed.
+* **`## COMPOSITION`:** three bullets (direct / via / not from); "Delegate to subagents
+  when" is removed, incompatible with NO-DELEGATION.
 
-## Fidelidad de persona (docs/BACKLOG.md)
+## Persona fidelity (docs/BACKLOG.md)
 
-Traducción literal de la tabla «Agentes Primarios» (mismo rol, mismo alcance, mismo nombre propio):
+Literal translation of the "Agentes Primarios" table (same role, same scope, same proper name; the original column stays in Spanish as quoted from BACKLOG.md):
 
-| Agente | Rol UH (original) | Traducción congelada |
+| Agent | UH role (original, Spanish) | Frozen translation |
 | --- | --- | --- |
 | Kukulkán | Dios supremo maya; interfaz principal; resuelve dudas, sugiere, explica el estado y enruta **sin ejecutar el pipeline** | Supreme Maya god, patron of knowledge; primary interface; answers, suggests, explains state, routes; never executes the pipeline |
 | Nezahualcóyotl | Rey poeta de Texcoco; visión estratégica, diseño estructural y orden lógico; define alcance, metodología y outline | Poet-king of Texcoco; strategic vision, structural design, logical order; defines scope, methodology and outline |
@@ -416,58 +416,58 @@ Traducción literal de la tabla «Agentes Primarios» (mismo rol, mismo alcance,
 | Chilam | Sumo sacerdote y profeta maya; evalúa calidad, detecta contradicciones, formatea citas y revisa por pares | High priest and prophet; evaluates quality, detects contradictions, formats citations and peer-reviews |
 | Tlacuilo | Escriba y artesano náhuatl; materializa la investigación en Markdown, CSV y cuadernos | Scribe and artisan; materializes research into Markdown, CSV and notebooks |
 
-**Kukulkán:** el cuerpo lo dice dos veces — «You route and summarize» y «You never execute the
-research pipeline and you never delegate». No escribe (no tray) y no investiga (sin web).
+**Kukulkán:** the body says it twice — "You route and summarize" and "You never execute the
+research pipeline and you never delegate". It does not write (no tray) and does not research (no web).
 
-**Tensión UH ↔ T4 (declarada, no reinterpretada):** la fila UH de Kukulkán dice «Lectura/Escritura
-(Contexto)», pero el blueprint de permisos (T4) le da `edit * deny` y el mandato de T5 es «Kukulkán
-no writes». El cuerpo sigue T4/T5; si el gate del blueprint quiere escritura de contexto para
-Kukulkán, se cambia el bloque de permisos y este cuerpo en el mismo commit. Del mismo modo, el UH
-dice que Tlacuilo escribe «los archivos finales en el workspace» sin listar bandejas: el cuerpo
-acota a `02-drafts/`, `05-outputs/` y `10+` a petición, según D9.2. Y la excepción de escritura de
-Pochteca es la desviación D9.3 ya aceptada, no una lectura nueva del UH.
+**UH ↔ T4 tension (stated, not reinterpreted):** Kukulkán's UH row says "Lectura/Escritura
+(Contexto)" [read/write (context)], but the permission blueprint (T4) gives him `edit * deny` and the T5 mandate is "Kukulkán
+no writes". The body follows T4/T5; if the blueprint gate wants context writing for
+Kukulkán, the permission block and this body change in the same commit. Likewise, the UH
+says Tlacuilo writes "los archivos finales en el workspace" [the final files in the workspace] without listing trays: the body
+bounds him to `02-drafts/`, `05-outputs/` and `10+` on request, per D9.2. And Pochteca's write exception
+is the already-accepted D9.3 deviation, not a new reading of the UH.
 
-## Verificación (Phase 5)
+## Verification (Phase 5)
 
-* `wc -l` del cuerpo (sin frontmatter): 55 / 53 / 57 / 57 / 55 — todos ≤60.
-* Grep de los 6 elementos por agente: 6/6 (tabla §Mapeo).
-* Grep de skills: solo se citan `spreadsheet-analysis`, `data-analysis`, `data-plotting`,
-  `posters-generator`, `pdf`, `image-prompt-generator`, `markdown-mermaid-writing`,
-  verificadas con `test -d` en `.opencode/skills/` (2026-11-09).
-* Chequeo de idioma: 0 ocurrencias de `ñ`, `¿`, `¡` y de `el|la|los|las|para|con|por|una|del|que|cómo|según`
-  como palabra suelta dentro de los 5 bloques (nombres propios y estados de `procedencia` exentos).
+* Body `wc -l` (without frontmatter): 55 / 53 / 57 / 57 / 55 — all ≤60.
+* Grep for the 6 elements per agent: 6/6 (§Mapping table).
+* Skills grep: only `spreadsheet-analysis`, `data-analysis`, `data-plotting`,
+  `posters-generator`, `pdf`, `image-prompt-generator`, `markdown-mermaid-writing` are cited,
+  verified with `test -d` in `.opencode/skills/` (2026-11-09).
+* Language check: 0 occurrences of `ñ`, `¿`, `¡` and of `el|la|los|las|para|con|por|una|del|que|cómo|según`
+  as standalone words inside the 5 blocks (proper names and `procedencia` states exempt).
 * `npx --yes markdownlint-cli2 specs/spec-payload-agents.md` → 0 issues.
-* `git diff --stat -- obsidian-workspace` vacío; `git status --short` solo muestra este fichero.
+* `git diff --stat -- obsidian-workspace` empty; `git status --short` shows only this file.
 
-## Notas de Phase 5
+## Phase 5 notes
 
-* El snippet de frontmatter **no es el frontmatter final**: Phase 5 añade el bloque `permissions`
-  de [specs/spec-payload-permissions.md](spec-payload-permissions.md) bajo `mode: primary` y
-  conserva el comentario como puntero. No se pega el YAML aquí (fuente única).
-* `description` ASCII vs. nombre con acento en el `#`: intencional. El ID de agente no lleva
-  acento; el nombre propio sí.
-* El cuerpo es el system prompt completo: no hay `system` en el frontmatter (V2).
-* Si Phase 5 detecta una divergencia entre un cuerpo y `docs/BACKLOG.md`, gana `docs/BACKLOG.md` y se abre
-  enmienda fechada; no se reinterpreta el pipeline.
+* The frontmatter snippet is **not the final frontmatter**: Phase 5 adds the `permissions` block of
+  [specs/spec-payload-permissions.md](spec-payload-permissions.md) under `mode: primary` and
+  keeps the comment as a pointer. The YAML is not pasted here (single source).
+* ASCII `description` vs. accented name in the `#`: intentional. The agent ID carries no
+  accent; the proper name does.
+* The body is the complete system prompt: there is no `system` in the frontmatter (V2).
+* If Phase 5 detects a divergence between a body and `docs/BACKLOG.md`, `docs/BACKLOG.md` wins and a dated
+  amendment is opened; the pipeline is not reinterpreted.
 
 ## Open Questions
 
-* Ninguna abierta. La única decisión pendiente del blueprint (borrado del array global
-  `permissions` de `opencode.json`) pertenece a [specs/spec-payload-permissions.md](spec-payload-permissions.md)
-  §Nota de fusión, no a los cuerpos.
+* None open. The blueprint's only pending decision (deleting the global `permissions` array
+  of `opencode.json`) belongs to [specs/spec-payload-permissions.md](spec-payload-permissions.md)
+  §Merge note, not to the bodies.
 
-## Enmienda 2026-11-11 — permisos inline ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md))
+## Amendment 2026-11-11 — inline permissions ([ADR-012](../docs/adr/adr-012-formato-payload-revisado.md))
 
-Los 5 cuerpos de arriba siguen vigentes; cambia el frontmatter: el payload real
-(`b4cc8ff`..`38f0248`) lleva el **bloque `permissions` inline verificado** en cada `.md`
-y **retiró el comentario** `# permissions -> specs/spec-payload-permissions.md (single
-source; never duplicated here)`. La columna «Permisos» de la tabla §Contrato se lee
-ahora como «bloque inline del `.md` + array global 313 reglas de `opencode.json`».
-Detalle en [spec-payload-permissions](spec-payload-permissions.md) §Enmienda 2026-11-11.
+The 5 bodies above remain in force; the frontmatter changes: the real payload
+(`b4cc8ff`..`38f0248`) carries the **verified inline `permissions` block** in each `.md`
+and **removed the comment** `# permissions -> specs/spec-payload-permissions.md (single
+source; never duplicated here)`. The "Permissions" column of the §Contract table now reads
+as "inline block of the `.md` + global array of 313 rules of `opencode.json`".
+Detail in [spec-payload-permissions](spec-payload-permissions.md) §Amendment 2026-11-11.
 
 ## References
 
 * [docs/BACKLOG.md](../docs/BACKLOG.md) (BACKLOG.md §2 / US-009)
 * [specs/spec-payload-permissions.md](spec-payload-permissions.md) · [specs/spec-payload-vault.md](spec-payload-vault.md) · [specs/spec-agent-workflow.md](spec-agent-workflow.md) · [specs/spec-payload-skills.md](spec-payload-skills.md)
-* `agent_example.md` (raíz, untracked, D-P4-8)
-* OpenCode V2 docs (agents/commands/permissions) — verificación 2026-11-04
+* `agent_example.md` (root, untracked, D-P4-8)
+* OpenCode V2 docs (agents/commands/permissions) — verification 2026-11-04
