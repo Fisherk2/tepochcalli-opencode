@@ -1,195 +1,192 @@
-# Protocolo de aceptación — Phase 6
+# Acceptance protocol — Phase 6
 
-> **Fecha:** 2026-11-12 · **Fase:** Phase 6 — E2E Acceptance · **Estado:** borrador para CP-0
-> (revisión del dueño; sin aprobación, ningún calpulli mide).
+> **Date:** 2026-11-12 · **Phase:** Phase 6 — E2E Acceptance · **Status:** draft for CP-0
+> (owner review; with no approval, no calpulli measures).
 >
-> **Fuente de verdad de los criterios:** `docs/BACKLOG.md §1 / C1–C7`.
-> **Metodología de la corrida:** `docs/WORKFLOW.md` §Phase 6 (líneas 271-294).
-> **Protocolos numéricos:** `docs/TRD.md` §6.1 (método, líneas 80-97) y §6.2 (umbrales, 99-117).
-> **Jerarquía de evidencia (D8):** `medido > estimado > declarado`. Cada cifra de este
-> documento lleva su comando (`nproc`, `df -T`, `wc -l`…) o su fuente con `ruta:línea`.
-> **Este calpulli no ha medido nada:** el protocolo se escribe antes de medir (D-P6-8). Las
-> cifras que aparecen son baselines **ya registrados** en el repo, citados con su origen.
+> **Source of truth of the criteria:** `docs/BACKLOG.md §1 / C1–C7`.
+> **Methodology of the run:** `docs/WORKFLOW.md` §Phase 6 (lines 271-294).
+> **Numeric protocols:** `docs/TRD.md` §6.1 (method, lines 80-97) and §6.2 (thresholds, 99-117).
+> **Evidence hierarchy (D8):** `measured > estimated > declared`. Each figure in this
+> document carries its command (`nproc`, `df -T`, `wc -l`…) or its source with `path:line`.
+> **This calpulli has measured nothing:** the protocol is written before measuring (D-P6-8). The
+> figures that appear are baselines **already recorded** in the repo, cited with their origin.
 
-## 1. Host y filesystem de referencia (D-P6-3)
+## 1. Reference host and filesystem (D-P6-3)
 
-| Hecho | Valor | Comando / fuente |
+| Fact | Value | Command / source |
 | --- | --- | --- |
 | CPU | Intel Core i7-8750H @ 2.20 GHz, **6C/12T** | `lscpu` (`Model name`, `CPU(s)`) |
-| vCPU visibles | **12** | `nproc` → `12` |
-| RAM total | **15,5 GiB** | `awk '/MemTotal/{print $2/1048576}' /proc/meminfo` → `15.5 GiB`; `free -g` redondea a `15` |
-| Interprete pineado | **CPython 3.12.14** | `obsidian-workspace/.tepochcalli/venv/bin/python -V` |
-| Interprete del host | CPython 3.14.9 (system) | `python3 -V` — **no** es el que corre el motor; los benches usan el venv del payload |
-| Swap | zram **7,9 GB** (7,7 GiB, prioridad 100) | `swapon --show` → `/dev/zram0 7.7G`; `cat /sys/block/zram0/disksize` → `8.3 GB` brutos |
-| FS de referencia | **btrfs / NVMe** | `df -T /tmp/opencode` → `/dev/nvme0n1p3 btrfs` |
-| FS de contraste | **fuseblk (NTFS-3G)** | `df -T /mnt/HDDFish` → `/dev/sda1 fuseblk` |
+| Visible vCPUs | **12** | `nproc` → `12` |
+| Total RAM | **15,5 GiB** | `awk '/MemTotal/{print $2/1048576}' /proc/meminfo` → `15.5 GiB`; `free -g` rounds to `15` |
+| Pinned interpreter | **CPython 3.12.14** | `obsidian-workspace/.tepochcalli/venv/bin/python -V` |
+| Host interpreter | CPython 3.14.9 (system) | `python3 -V` — **not** the one running the engine; the benches use the payload venv |
+| Swap | zram **7,9 GB** (7,7 GiB, priority 100) | `swapon --show` → `/dev/zram0 7.7G`; `cat /sys/block/zram0/disksize` → `8.3 GB` raw |
+| Reference FS | **btrfs / NVMe** | `df -T /tmp/opencode` → `/dev/nvme0n1p3 btrfs` |
+| Contrast FS | **fuseblk (NTFS-3G)** | `df -T /mnt/HDDFish` → `/dev/sda1 fuseblk` |
 
-**Decisión de medición (D-P6-3, `docs/TRD.md:163`; antes `tasks/plan.md:45`):**
+**Measurement decision (D-P6-3, `docs/TRD.md:163`; formerly `tasks/plan.md:45`):**
 
-* La cifra que **decide** el PASS/FAIL de los criterios 2, 3 y 6 es la medida en
-  **btrfs/NVMe** (`/tmp/opencode`). Todo bench que escriba corpus pasa `--dir` apuntando ahí.
-* **NTFS-3G es límite conocido, no objetivo de optimización en v1.** Se mide igual y se
-  publica con su cifra y su causa en la columna de límites de la tabla §6.3; un FAIL en
-  NTFS-3G **no** bloquea la release por sí solo, pero se declara.
-* El repositorio vive en NTFS-3G: un bench lanzado sin `--dir` mide el filesystem equivocado
+* The figure that **decides** the PASS/FAIL of criteria 2, 3 and 6 is the one measured on
+  **btrfs/NVMe** (`/tmp/opencode`). Every bench that writes a corpus passes `--dir` pointing there.
+* **NTFS-3G is a known limit, not an optimization target in v1.** It is measured all the same and
+  published with its figure and its cause in the limits column of table §6.3; a FAIL on
+  NTFS-3G does **not** block the release by itself, but it is declared.
+* The repository lives on NTFS-3G: a bench launched with no `--dir` measures the wrong filesystem
   (`tests/benchmarks/bench_delta.py:58-63`).
-* **Desviación declarada vs `docs/TRD.md:82`:** TRD pide «VM limpia, 8GB, SSD»; este host es
-  el de desarrollo (15,5 GiB, zram, btrfs/NVMe), no la VM de referencia. La desviación ya está
-  registrada para Phase 1 en `docs/WORKFLOW.md:38` y se mantiene por ausencia de VM; el FTR
-  debe verla escrita, no silenciada.
+* **Declared deviation vs `docs/TRD.md:82`:** TRD asks for a "clean VM, 8GB, SSD"; this host is
+  the development one (15,5 GiB, zram, btrfs/NVMe), not the reference VM. The deviation is already
+  recorded for Phase 1 in `docs/WORKFLOW.md:38` and is maintained for lack of a VM; the FTR
+  must see it written, not silenced.
 
-## 2. Los 7 criterios de BACKLOG.md, literales
+## 2. The 7 BACKLOG.md criteria, literal
 
-Copiados **textualmente** de `docs/BACKLOG.md §1 / C1–C7` (sin parafrasear, sin corregir
-mayúsculas ni tildes):
+Copied **textually** from `docs/BACKLOG.md §1 / C1–C7` (no paraphrasing, no correcting
+capitalization or accents):
 
-1. El vault de Obsidian funciona normalmente sin interferencias
-2. Los archivos nuevos se indexan automáticamente en menos de 30 segundos cuando Opencode invoca la función del MCP correspondiente
-3. Las búsquedas semánticas devuelven resultados relevantes en menos de 500ms
-4. El consumo de tokens por consulta es inferior a 2000 tokens (incluyendo contexto)
-5. Las respuestas del agente incluyen citas precisas a las fuentes originales
-6. El sistema puede manejar vaults de hasta 10,000 notas y 1,000 PDFs sin degradación de rendimiento
-7. Pueda procesar distintos formatos de texto, si no, utilizar el convertidor Markdown para que pueda manipularse adecuadamente.
+1. The Obsidian vault works normally without interference
+2. New files are indexed automatically in under 30 seconds when Opencode invokes the corresponding MCP function
+3. Semantic searches return relevant results in under 500ms
+4. Token consumption per query is below 2000 tokens (including context)
+5. Agent responses include precise citations to the original sources
+6. The system can handle vaults of up to 10,000 notes and 1,000 PDFs without performance degradation
+7. It can process different text formats; otherwise, use the Markdown converter so that it can be manipulated appropriately.
 
-| # | Cota exacta que se mide |
+| # | Exact bound being measured |
 | --- | --- |
-| 1 | Cualitativa: vault operativo, `.obsidian/` intacto, 0 puertos nuevos |
-| 2 | Δ de indexación **< 30 s** (`index_refresh` invocado por el agente) |
+| 1 | Qualitative: working vault, `.obsidian/` intact, 0 new ports |
+| 2 | Indexing Δ **< 30 s** (`index_refresh` invoked by the agent) |
 | 3 | `search` **< 500 ms** |
-| 4 | **< 2000 tokens** por consulta, contexto incluido |
-| 5 | Citas con `source_path` + `heading` + offsets **reproducibles** |
-| 6 | **10 000 notas + 1 000 PDFs** sin degradación de rendimiento |
-| 7 | Formatos distintos procesables, con el conversor Markdown como fallback |
+| 4 | **< 2000 tokens** per query, context included |
+| 5 | Citations with `source_path` + `heading` + **reproducible** offsets |
+| 6 | **10 000 notes + 1 000 PDFs** with no performance degradation |
+| 7 | Different processable formats, with the Markdown converter as fallback |
 
-### Gate adicional D9 — **no es el criterio 8**
+### Additional D9 gate — **it is not criterion 8**
 
-`docs/WORKFLOW.md:287` lo dice literalmente: *«Gate adicional (no criterio UH) — no forma parte
-de la tabla de 7 criterios de BACKLOG.md (no se renumeran ni se añade un "criterio 8")»*.
+`docs/WORKFLOW.md:287` says it literally: *"Additional gate (not a UH criterion) — it is not part
+of the table of 7 BACKLOG.md criteria (they are not renumbered nor is a 'criterion 8' added)"*.
 
-* **Contenido:** methodology e2e de los 9 comandos (`/rubric → /update`) sobre corpus golden,
-  con bandejas D9.2, permission fixtures D9.3 y frontmatters assertados (`docs/WORKFLOW.md:266`).
-* **Estado de partida:** **no ejecutado**. La corrida se difirió en Phase 5 (D-P5-10, TD-31) y
-  el runbook `tests/phase5-methodology-runbook.md` está escrito contra el formato **anterior** a
-  la ola canónica del 2026-11-12 (`tests/phase6-methodology-runbook.md:3`; antes `tasks/plan.md:76`).
-* **Quién lo ejecuta:** el QA humano (D-P6-2, `tests/phase6-methodology-runbook.md:3`; antes `tasks/plan.md:44`); no es automatizable. Phase 6
-  entrega scaffolding y verificación mecánica (T14) y la corrida es de T15. Sin corrida se
-  declara **NO EJECUTADO**, nunca verde.
+* **Content:** e2e methodology of the 9 commands (`/rubric → /update`) over a golden corpus,
+  with D9.2 trays, D9.3 permission fixtures and asserted frontmatters (`docs/WORKFLOW.md:266`).
+* **Starting state:** **not executed**. The run was deferred in Phase 5 (D-P5-10, TD-31) and
+  the runbook `tests/phase5-methodology-runbook.md` is written against the format **prior** to
+  the canonical wave of 2026-11-12 (`tests/phase6-methodology-runbook.md:3`; formerly `tasks/plan.md:76`).
+* **Who runs it:** human QA (D-P6-2, `tests/phase6-methodology-runbook.md:3`; formerly `tasks/plan.md:44`); it is not automatable. Phase 6
+  delivers scaffolding and mechanical verification (T14) and the run is T15's. With no run it is
+  declared **NOT EXECUTED**, never green.
 
-## 3. Tabla de huecos
+## 3. Gap table
 
-Rutas verificadas con `ls`/`grep` el 2026-11-12. `n` y método: nearest-rank sobre n=20
-(`sorted[ceil(0.95·n)−1]`) es la convención del repo.
+Paths verified with `ls`/`grep` on 2026-11-12. `n` and method: nearest-rank over n=20
+(`sorted[ceil(0.95·n)−1]`) is the repo convention.
 
-| Criterio | Bench/test que lo mide hoy | Cifra actual y método | Calpulli que lo cierra |
+| Criterion | Bench/test measuring it today | Current figure and method | Calpulli closing it |
 | --- | --- | --- | --- |
-| 1. Sin interferencias | `no existe` como test ejecutable. Solo checklist en prosa: `specs/spec-vault-structure.md:147` (assert `.obsidian/` byte-idéntico, 0 puertos nuevos, 0 archivos `.`-prefijados en la API de Obsidian) | no medida | **T9** |
-| 2. Δ < 30 s | `tests/benchmarks/bench_delta.py` (Δ de texto, corpus 50 md/txt, 20 ciclos; binarios medidos aparte vía `pdf_policy`, `bench_delta.py:417`) | **4 299 ms** p95 de texto, n=20 nearest-rank (`docs/WORKFLOW.md:115`, M11). PDF de 30 páginas con markitdown: **no medido** (TD-2) | **T2** (coste del PDF) + **T5** (escala) |
-| 3. `search` < 500 ms | `tests/benchmarks/bench_search.py` (corpus 100 ficheros, n=20, por etapas) · a escala, `tests/benchmarks/bench_delta_scale.py` (solo walk, sin `search` a 10k/1k) | **52 ms** p95 cliente / **49 ms** `took_ms`, n=20, corpus 100 ficheros (`docs/WORKFLOW.md:57`, M2). **No medido sobre 10k/1k** | **T4** (con el corpus de **T1**) |
-| 4. ≤ 2000 tokens | `tests/integration/test_mcp_budget_adversarial.py` (techo 1600 por `chars/4 + 25`) · medidor e2e del harness: `no existe` | **no medida** con tokenizador real: la cota 1600 se estima con `chars/4 + 25` (`docs/TRD.md:92`) | **T6** |
-| 5. Citas precisas | `tests/e2e/test_mcp_journey.py` (golden **grabado**: `source_path` real, slice del md == `text`, `heading is None` en PDF, `offsets_ref` `source`/`extract`) · re-verificación contra el archivo vivo: `no existe` (TD-13) | e2e grabado verde; **sin re-verificación post-indexación** y **sin recall etiquetado** (TD-15) | **T7** (con el recall de **T3**) |
-| 6. 10k notas + 1k PDFs | `tests/benchmarks/bench_delta_scale.py` (10 000 md + 1 000 PDF, 20 Δ + walk-only, `--dir`/`--keep`) | btrfs **26 967 ms** PASS (90 % del budget) · NTFS-3G **39 501 ms** FAIL · walk-only 7,2 s vs **17,6 s** (`docs/TECH_DEBT.md:200-201`, bench P-02). **Sin manifiesto de hash** del corpus | **T5** (con el corpus de **T1**) |
-| 7. Multi-formato | Conversor probado por tool (`tests/integration/test_mcp_convert_document.py`, `tests/unit/test_formats.py`), catálogo de 8 formatos · **matriz** docx/xlsx/html/url → indexable: `no existe` | «8 formatos» declarado, **sin matriz ejecutable** | **T8** |
-| Gate D9 (no criterio 8) | `tests/phase5-methodology-runbook.md` (runbook, formato pre-2026-11-12) · verificador mecánico: lo entrega T14 | **no ejecutado** (TD-31, D-P5-10) | **T14** (scaffolding) + **T15** (corrida QA) |
+| 1. No interference | `does not exist` as an executable test. Prose checklist only: `specs/spec-vault-structure.md:147` (assert `.obsidian/` byte-identical, 0 new ports, 0 `.`-prefixed files in Obsidian's API) | not measured | **T9** |
+| 2. Δ < 30 s | `tests/benchmarks/bench_delta.py` (text Δ, corpus 50 md/txt, 20 cycles; binaries measured separately via `pdf_policy`, `bench_delta.py:417`) | text p95 **4 299 ms**, n=20 nearest-rank (`docs/WORKFLOW.md:115`, M11). 30-page PDF with markitdown: **not measured** (TD-2) | **T2** (PDF cost) + **T5** (scale) |
+| 3. `search` < 500 ms | `tests/benchmarks/bench_search.py` (corpus 100 files, n=20, by stages) · at scale, `tests/benchmarks/bench_delta_scale.py` (walk only, no `search` at 10k/1k) | client p95 **52 ms** / `took_ms` **49 ms**, n=20, corpus 100 files (`docs/WORKFLOW.md:57`, M2). **Not measured on 10k/1k** | **T4** (with **T1**'s corpus) |
+| 4. ≤ 2000 tokens | `tests/integration/test_mcp_budget_adversarial.py` (1600 ceiling by `chars/4 + 25`) · harness e2e measurer: `does not exist` | **not measured** with a real tokenizer: the 1600 bound is estimated with `chars/4 + 25` (`docs/TRD.md:92`) | **T6** |
+| 5. Precise citations | `tests/e2e/test_mcp_journey.py` (recorded **golden**: real `source_path`, md slice == `text`, `heading is None` on PDF, `offsets_ref` `source`/`extract`) · re-verification against the live file: `does not exist` (TD-13) | recorded e2e green; **no post-indexing re-verification** and **no labelled recall** (TD-15) | **T7** (with **T3**'s recall) |
+| 6. 10k notes + 1k PDFs | `tests/benchmarks/bench_delta_scale.py` (10 000 md + 1 000 PDF, 20 Δ + walk-only, `--dir`/`--keep`) | btrfs **26 967 ms** PASS (90 % of the budget) · NTFS-3G **39 501 ms** FAIL · walk-only 7,2 s vs **17,6 s** (`docs/TECH_DEBT.md:200-201`, P-02 bench). **No hash manifest** of the corpus | **T5** (with **T1**'s corpus) |
+| 7. Multi-format | Converter tested per tool (`tests/integration/test_mcp_convert_document.py`, `tests/unit/test_formats.py`), catalog of 8 formats · **matrix** docx/xlsx/html/url → indexable: `does not exist` | "8 formats" declared, **no executable matrix** | **T8** |
+| D9 gate (not criterion 8) | `tests/phase5-methodology-runbook.md` (runbook, pre-2026-11-12 format) · mechanical verifier: delivered by T14 | **not executed** (TD-31, D-P5-10) | **T14** (scaffolding) + **T15** (QA run) |
 
-**Desviaciones del protocolo que el FTR debe ver escritas (drift detectado en T0):**
+**Protocol deviations the FTR must see written (drift detected at T0):**
 
-* **Corpus de PDFs:** `docs/TRD.md:84` pide 1 000 PDFs de **5-40 páginas**; el bench existente
-  genera **1 página** (`tests/benchmarks/bench_delta_scale.py:7,106`). Con 1 página el coste de
-  extracción por documento queda subestimado (TD-2). T1 (corpus con manifiesto) y T2 (PDF de 30
-  páginas) existen para cerrar esto.
-* **Corpus de `search`:** TRD §6 pide 100 queries sobre 10k/1k; hoy el bench usa 100 **ficheros**
-  y 20 queries (`tests/benchmarks/bench_search.py:133,181`).
-* **Punto de medición:** TRD fija «tool-call recibido → respuesta serializada»; `bench_search.py`
-  publica **dos** cifras (cliente stdio y `took_ms`). La que **decide el criterio** es
-  `p95_client_ms` —incluye IPC y es lo que vive el usuario—; `p95_server_took_ms` se publica
-  como el punto de medición de la spec (`specs/spec-mcp-server.md` §Presupuesto de latencia; antes `tasks/plan.md` §5 T4).
+* **PDF corpus:** `docs/TRD.md:84` asks for 1 000 PDFs of **5-40 pages**; the existing bench
+  generates **1 page** (`tests/benchmarks/bench_delta_scale.py:7,106`). With 1 page the per-document extraction
+  cost is underestimated (TD-2). T1 (corpus with manifest) and T2 (30-page PDF) exist to close this.
+* **`search` corpus:** TRD §6 asks for 100 queries over 10k/1k; today the bench uses 100 **files**
+  and 20 queries (`tests/benchmarks/bench_search.py:133,181`).
+* **Measurement point:** TRD sets "tool-call received → serialized response"; `bench_search.py`
+  publishes **two** figures (stdio client and `took_ms`). The one **deciding the criterion** is
+  `p95_client_ms` —it includes IPC and is what the user lives—; `p95_server_took_ms` is published
+  as the spec's measurement point (`specs/spec-mcp-server.md` §Latency budget; formerly `tasks/plan.md` §5 T4).
 
-## 4. Tabla §6.3 con `Result` vacía y `origen de la cifra`
+## 4. Table §6.3 with empty `Result` and `figure origin`
 
-Copiada de `docs/WORKFLOW.md:277-285`, con columna nueva al final (convención de T16, D-P6-7).
-`Result` queda **☐** hasta que el calpulli dueño la rellene con una cifra y su origen.
+Copied from `docs/WORKFLOW.md:277-285`, with a new column at the end (T16 convention, D-P6-7).
+`Result` stays **☐** until the owning calpulli fills it with a figure and its origin.
 
-| Criterio BACKLOG.md | Test | Result | origen de la cifra |
+| BACKLOG.md criterion | Test | Result | figure origin |
 | --- | --- | --- | --- |
-| 1. Sin interferencias | checklist Vault-OK post-instalación (0 puertos, `.obsidian/` intacto, UI limpia) | ☐ | T9 → script de checklist + `ss -ltnp` + hash de `.obsidian/` |
-| 2. Δ <30s | bench `index_refresh` 20 corridas típicas | ☐ | T2/T5 → `bench_delta.py` y `bench_delta_scale.py`, p95 n=20 nearest-rank, btrfs |
-| 3. Búsqueda <500ms | bench `search` p95 sobre corpus 10k/1k | ☐ | T4 → `bench_search.py` a escala, `p95_client_ms` (n=100 nearest-rank) + `p95_server_took_ms` |
-| 4. ≤2000 tokens/consulta | fixture adverso + medidor e2e del harness | ☐ | T6 → payload del server + tokenizador real del harness |
-| 5. Citas precisas | golden answers: 100% con `source_path`+`heading`+offsets reproducibles | ☐ | T7 → `test_mcp_journey.py` ampliado + `verify.py --spot-check` |
-| 6. 10k notas + 1k PDFs | stress corpus + regresión de latencia vs 10% | ☐ | T5 → `bench_delta_scale.py` (10 % vs 100 %), corpus con manifiesto de T1 |
-| 7. Multi-formato | matriz conversión (docx/xlsx/html/url) → indexable | ☐ | T8 → matriz ejecutable + fixture por formato |
+| 1. No interference | post-installation Vault-OK checklist (0 ports, `.obsidian/` intact, clean UI) | ☐ | T9 → checklist script + `ss -ltnp` + `.obsidian/` hash |
+| 2. Δ <30s | `index_refresh` bench, 20 typical runs | ☐ | T2/T5 → `bench_delta.py` and `bench_delta_scale.py`, p95 n=20 nearest-rank, btrfs |
+| 3. Search <500ms | `search` bench p95 over the 10k/1k corpus | ☐ | T4 → `bench_search.py` at scale, `p95_client_ms` (n=100 nearest-rank) + `p95_server_took_ms` |
+| 4. ≤2000 tokens/query | adverse fixture + harness e2e measurer | ☐ | T6 → server payload + harness's real tokenizer |
+| 5. Precise citations | golden answers: 100% with reproducible `source_path`+`heading`+offsets | ☐ | T7 → extended `test_mcp_journey.py` + `verify.py --spot-check` |
+| 6. 10k notes + 1k PDFs | stress corpus + latency regression vs 10% | ☐ | T5 → `bench_delta_scale.py` (10 % vs 100 %), T1-manifest corpus |
+| 7. Multi-format | conversion matrix (docx/xlsx/html/url) → indexable | ☐ | T8 → executable matrix + fixture per format |
 
-Gate adicional (`docs/WORKFLOW.md:289-291`):
+Additional gate (`docs/WORKFLOW.md:289-291`):
 
-| Gate | Test | Result | origen de la cifra |
+| Gate | Test | Result | figure origin |
 | --- | --- | --- | --- |
-| Methodology e2e (§Phase 5 Validación D9) completo en corpus golden | corrida `/rubric→/update` con bandeajes D9.2 + permission fixtures D9.3 + frontmatters assertados | ☐ | T14 → runbook actualizado + verificador; T15 → corrida del QA (o **NO EJECUTADO**) |
+| Complete methodology e2e (§Phase 5 D9 Validation) on a golden corpus | `/rubric→/update` run with D9.2 trays + D9.3 permission fixtures + asserted frontmatters | ☐ | T14 → updated runbook + verifier; T15 → QA run (or **NOT EXECUTED**) |
 
-## 5. Deuda re-declarada (D-P6-4)
+## 5. Re-declared debt (D-P6-4)
 
-Fuente: `docs/TECH_DEBT.md` (deuda vigente; antes `tasks/plan.md:46`). La deuda **en alcance** se paga en Phase 6;
-la **fuera de alcance** se re-declara abierta, no se cierra por omisión.
+Source: `docs/TECH_DEBT.md` (current debt; formerly `tasks/plan.md:46`). Debt **in scope** is paid in Phase 6;
+debt **out of scope** is re-declared open, it is not closed by omission.
 
-| Deuda | Estado | Calpulli | Motivo / nota |
+| Debt | Status | Calpulli | Reason / note |
 | --- | --- | --- | --- |
-| TD-2 — coste de extracción de binarios; PDF de 30 páginas sin medir | En alcance | **T2** | Afecta al criterio 2; nunca hubo cifra con markitdown |
-| TD-13 — la cita no se re-verifica contra el archivo vivo | En alcance | **T7** | Afecta al criterio 5 (cita válida en forma, falsa contra el vault vivo) |
-| TD-15 — sin eval de relevancia (recall) | En alcance | **T3** | Afecta a los criterios 3 y 5; habilita el umbral de §6 |
-| TD-27 — PDF sin jerarquía de headings (D54) | En alcance | **T10** | Se resuelve **midiendo** el impacto en el criterio 5 (D-P6-5) |
-| TD-28 — `embedder_menu.rs` con 894 líneas | En alcance | **T11** | Tramo 701-1000 con advertencia; refactor a <500 |
-| TD-29 — `require_local_model` solo mira que el directorio no esté vacío | En alcance | **T11** | Endurecer la comprobación del snapshot |
-| TD-34 — refs del payload a skills sin verificar | En alcance | **T12** | Solo lectura del payload; `git diff --stat -- obsidian-workspace` vacío |
-| D-b — Windows fuera de la matriz y sin probar | En alcance | **T13** | Se cierra como **declaración honesta** de soporte (D-P6-6), no como «probado» |
-| **M6 — CI y release nunca ejecutados** | **Fuera** | — | Motivo textual: es una decisión de **producto/entrega** (publicar una release de prueba), no un criterio de aceptación del sistema instalado; se re-declara **abierta** en T16 |
-| **TD-32 — advertencias de tamaño en el wizard y `RecordingProc` clonado** | **Fuera** | — | Motivo textual: **no seleccionada** en D-P6-4; T11 solo toca `embedder_menu.rs` y `embedder.py`, no `installer.rs` ni los ficheros de test; se re-declara **abierta** en T16 |
+| TD-2 — binary extraction cost; 30-page PDF unmeasured | In scope | **T2** | Affects criterion 2; there was never a figure with markitdown |
+| TD-13 — the citation is not re-verified against the live file | In scope | **T7** | Affects criterion 5 (citation valid in form, false against the live vault) |
+| TD-15 — no relevance eval (recall) | In scope | **T3** | Affects criteria 3 and 5; enables §6's threshold |
+| TD-27 — PDF with no heading hierarchy (D54) | In scope | **T10** | Resolved by **measuring** the impact on criterion 5 (D-P6-5) |
+| TD-28 — `embedder_menu.rs` with 894 lines | In scope | **T11** | 701-1000 stretch with a warning; refactor to <500 |
+| TD-29 — `require_local_model` only checks that the directory is not empty | In scope | **T11** | Harden the snapshot check |
+| TD-34 — payload refs to skills unverified | In scope | **T12** | Read-only on the payload; `git diff --stat -- obsidian-workspace` empty |
+| D-b — Windows outside the matrix and untested | In scope | **T13** | Closed as an **honest declaration** of support (D-P6-6), not as "tested" |
+| **M6 — CI and release never executed** | **Out** | — | Verbatim reason: it is a **product/delivery** decision (publishing a test release), not an acceptance criterion of the installed system; re-declared **open** at T16 |
+| **TD-32 — size warnings in the wizard and cloned `RecordingProc`** | **Out** | — | Verbatim reason: **not selected** in D-P6-4; T11 only touches `embedder_menu.rs` and `embedder.py`, not `installer.rs` nor the test files; re-declared **open** at T16 |
 
-## 6. Umbrales propuestos (a fijar en CP-0, D-P6-8)
+## 6. Proposed thresholds (to be set at CP-0, D-P6-8)
 
-**Estado: APROBADOS en CP-0 (2026-11-12) por el dueño, sin cambios sobre la propuesta.** Están
-vigentes y escritos en `docs/TRD.md` §6.2 desde antes de la primera medición.
+**Status: APPROVED at CP-0 (2026-11-12) by the owner, with no changes to the proposal.** They are
+in force and written in `docs/TRD.md` §6.2 since before the first measurement.
 
-1. **Recall@5 = 1.0** sobre el golden vault, con **n = 10 consultas etiquetadas** (mix ES/EN,
-   `query → source_path` esperado), siguiendo el patrón de TD-15 (`docs/TECH_DEBT.md:26`).
-   «Etiquetada» = el `source_path` correcto se fija **antes** de correr la consulta.
-2. **Deriva FTS = caída de recall en español > 10 % relativo** al comparar FTS activa
-   (`ANN + FTS` con fusión RRF) contra **solo ANN**, sobre las mismas consultas ES etiquetadas.
-   Referencia del hallazgo: FTS declarada sin `language` ⇒ stemming/stopwords solo en inglés
+1. **Recall@5 = 1.0** over the golden vault, with **n = 10 labelled queries** (ES/EN mix,
+   `query → expected source_path`), following TD-15's pattern (`docs/TECH_DEBT.md:26`).
+   "Labelled" = the correct `source_path` is set **before** running the query.
+2. **FTS drift = Spanish recall drop > 10 % relative** when comparing active FTS
+   (`ANN + FTS` with RRF fusion) against **ANN only**, over the same labelled ES queries.
+   Reference of the finding: FTS declared with no `language` ⇒ stemming/stopwords in English only
    (`docs/TECH_DEBT.md:189-190`, `flow/tepochcalli_flow/app.py:341`).
 
-**Reglas de uso (D-P6-8):**
+**Rules of use (D-P6-8):**
 
-* Se escriben en `docs/TRD.md` §6.2 **antes** de medir y **no se ajustan después de ver el
-  resultado**; T3 y T4 los aplican tal cual.
-* Si CP-0 cambia una cifra, se corrige **en este documento y en TRD §6.2 antes** de la primera
-  medición, y el cambio se registra con fecha y motivo.
-* Si el umbral no se cumple, el resultado es un **hallazgo** (deuda o decisión), no un umbral
-  renegociado.
+* They are written in `docs/TRD.md` §6.2 **before** measuring and **are not adjusted after seeing the
+  result**; T3 and T4 apply them as-is.
+* If CP-0 changes a figure, it is corrected **in this document and in TRD §6.2 before** the first
+  measurement, and the change is recorded with date and reason.
+* If the threshold is not met, the result is a **finding** (debt or decision), not a renegotiated threshold.
 
-## 7. Conflicto de numeración en `docs/TRD.md` §6
+## 7. Numbering conflict in `docs/TRD.md` §6
 
-Hecho verificado (`grep -n '^## ' docs/TRD.md`): **§6 no tiene subsecciones** — va de la línea 78
-a la 95 y le sigue §7 en la 97. Sin embargo la casa ya cita «TRD §6.2» al menos dos veces:
+Verified fact (`grep -n '^## ' docs/TRD.md`): **§6 has no subsections** — it runs from line 78
+to 95 and §7 follows at 97. Yet the house already cites "TRD §6.2" at least twice:
 
-* `docs/TECH_DEBT.md:26` (TD-15): *«publicar método/umbral en TRD §6.2»*.
-* `docs/WORKFLOW.md:38` (M1): *«Protocolo TRD §6.2»*.
+* `docs/TECH_DEBT.md:26` (TD-15): *"publish method/threshold in TRD §6.2"*.
+* `docs/WORKFLOW.md:38` (M1): *"TRD §6.2 protocol"*.
 
-Existe, por tanto, una referencia a una sección **que no existe**. Se resuelve creando, en el
-mismo T0 (calpulli siguiente), dos subsecciones dentro de §6:
+There exists, therefore, a reference to a section **that does not exist**. It is resolved by creating, in the
+same T0 (next calpulli), two subsections inside §6:
 
-* **§6.1 «Método»** — el contenido actual de §6 (host/corpus/instrumentación + tabla de
-  protocolos), sin cambios de fondo.
-* **§6.2 «Umbrales»** — los dos umbrales de §6 aprobados en CP-0.
+* **§6.1 "Method"** — §6's current content (host/corpus/instrumentation + protocols table), with no substantive changes.
+* **§6.2 "Thresholds"** — the two §6 thresholds approved at CP-0.
 
-Al crearlas, las citas existentes («TRD §6.2») pasan a ser correctas sin editarlas.
+When creating them, the existing citations ("TRD §6.2") become correct with no editing.
 
-## 8. Lo que este protocolo NO hace
+## 8. What this protocol does NOT do
 
-* **No mide.** Ni un bench, ni un test de rendimiento, ni una corrida de `search`/`index_refresh`.
-* **No estima cifras nuevas.** Las que aparecen son baselines ya registrados, con su origen.
-* **No ejecuta** ningún bench ni materializa corpus; T0 es lectura del repo.
-* **No toca el payload** `obsidian-workspace/` (ni agentes, ni comandos, ni skills).
-* **No modifica** `docs/BACKLOG.md`, `README.md`, `LICENSE` ni `docs/TRD.md` (el §6.1/§6.2 lo escribe
-  el calpulli siguiente dentro del mismo T0).
-* **No cierra deuda:** §5 re-declara; M6 y TD-32 quedan **abiertas**.
-* **No aprueba nada:** este documento es el objeto de CP-0; sin aprobación, las cifras de §6 son
-  propuestas.
+* **It does not measure.** Not a bench, not a performance test, not a `search`/`index_refresh` run.
+* **It does not estimate new figures.** Those appearing are already-recorded baselines, with their origin.
+* **It does not execute** any bench nor materialize a corpus; T0 is repo reading.
+* **It does not touch** the `obsidian-workspace/` payload (neither agents, nor commands, nor skills).
+* **It does not modify** `docs/BACKLOG.md`, `README.md`, `LICENSE` or `docs/TRD.md` (the §6.1/§6.2 is written by
+  the next calpulli inside the same T0).
+* **It does not close debt:** §5 re-declares; M6 and TD-32 stay **open**.
+* **It approves nothing:** this document is CP-0's object; with no approval, §6's figures are
+  proposals.

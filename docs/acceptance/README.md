@@ -1,37 +1,37 @@
-# Evidencia de aceptación (Phase 6 — E2E Acceptance)
+# Acceptance evidence (Phase 6 — E2E Acceptance)
 
-Evidencia **medida** de la aceptación E2E de los 7 criterios de [BACKLOG.md](../BACKLOG.md): qué se midió,
-con qué método, sobre qué host y con qué resultado. Cada cifra lleva su comando; la que no se
-midió se declara como tal.
+**Measured** evidence of the E2E acceptance of the 7 criteria of [BACKLOG.md](../BACKLOG.md): what was measured,
+with what method, on what host and with what result. Each figure carries its command; what was not
+measured is declared as such.
 
-**No es un diagnóstico.** Un diagnóstico ([`docs/diagnosis/`](../diagnosis/README.md)) explica la
-causa raíz de un issue; aquí se publica evidencia de aceptación, aunque en el camino aparezca un
-hallazgo que acabe como deuda.
+**It is not a diagnosis.** A diagnosis ([`docs/diagnosis/`](../diagnosis/README.md)) explains the
+root cause of an issue; here acceptance evidence is published, even if along the way a
+finding appears that ends up as debt.
 
-**Jerarquía de evidencia (D8):** `medido > estimado > declarado`. Se publica lo medido con su
-método; lo estimado y lo declarado se etiquetan y nunca se presentan como medición.
+**Evidence hierarchy (D8):** `measured > estimated > declared`. What was measured is published with its
+method; what is estimated and declared is labelled and is never presented as a measurement.
 
-| Fichero | Qué contiene | Criterios de BACKLOG.md |
+| File | What it contains | BACKLOG.md criteria |
 | --- | --- | --- |
-| [protocol.md](protocol.md) | Protocolo y umbrales: host de referencia, filesystem de contraste, huecos por criterio, gate D9 | 1-7 (base de todos) + gate D9 |
-| [corpus.md](corpus.md) | Corpus de escala 10 000 notas + 1 000 PDFs, con manifiesto de hashes reproducible | 6 |
-| [documents.md](documents.md) | Coste real de extraer documentos binarios con markitdown (PDF de 30/335/1 313 páginas) | 2 y 7 |
-| [payload-refs.md](payload-refs.md) | Auditoría de las 111 refs del payload a skills/agentes (0 huérfanas) | 1 + gate D9 |
-| [search-scale.md](search-scale.md) | `search` a escala 10k/1k (p95) y deriva del índice FTS ES/EN | 3 y 6 |
-| [scale-ratio.md](scale-ratio.md) | Brazos 10 % vs 100 %: Δ de indexación y `search` (ratio vs cota 2×), walk-only y límite fuseblk/NTFS-3G | 6 (+2 y 3) |
-| [token-budget.md](token-budget.md) | Tokens por consulta con tokenizador real: payload del server (estimador vs real) y total e2e con la respuesta citada | 4 |
-| [citations.md](citations.md) | Identidad F1 re-verificada contra el archivo vivo (`verify.py --spot-check`): tasa de citas reproducibles, par exit 0/≠0 y solo lectura de `db/` | 5 |
-| [pdf-heading.md](pdf-heading.md) | Impacto de D54 (TD-27): qué parte de la cita de PDF sin `heading` es de la política y qué parte del extractor — 8 PDF reales, 6 303 chunks, el caso «query cuyo único material es un PDF» y la recomendación **firmada 2026-11-13** (se reafirma D54) | 5 (diagnóstico del anchor de cita) |
-| [format-matrix.md](format-matrix.md) | Matriz ejecutable de 9 formatos (índice vs conversor) con `doc_kind`/`offsets_ref`/indexabilidad/`source_path`, la distinción `written_to` vs cita, y los GAP con su mensaje real (`.doc`, `.ppt`, PDF escaneado, `url` sin egress) | 7 |
-| [no-interference.md](no-interference.md) | Criterio 1 sobre un vault **instalado por el wizard**: `.obsidian/` byte-idéntico, 0 puertos nuevos (las dos listas `ss -ltnp` publicadas), 0 basura oculta, vault válido — con el RED de la guarda (`--fault obsidian` y `--fault port`) y el hallazgo del alias `00-Resources` / `00-resources` | 1 |
+| [protocol.md](protocol.md) | Protocol and thresholds: reference host, contrast filesystem, gaps per criterion, D9 gate | 1-7 (base of all) + D9 gate |
+| [corpus.md](corpus.md) | Scale corpus 10 000 notes + 1 000 PDFs, with a reproducible hash manifest | 6 |
+| [documents.md](documents.md) | Real cost of extracting binary documents with markitdown (30/335/1 313-page PDF) | 2 and 7 |
+| [payload-refs.md](payload-refs.md) | Audit of the payload's 111 refs to skills/agents (0 orphans) | 1 + D9 gate |
+| [search-scale.md](search-scale.md) | `search` at 10k/1k scale (p95) and ES/EN FTS index drift | 3 and 6 |
+| [scale-ratio.md](scale-ratio.md) | 10 % vs 100 % arms: indexing Δ and `search` (ratio vs 2× bound), walk-only and fuseblk/NTFS-3G limit | 6 (+2 and 3) |
+| [token-budget.md](token-budget.md) | Tokens per query with a real tokenizer: server payload (estimator vs real) and e2e total with the cited answer | 4 |
+| [citations.md](citations.md) | F1 identity re-verified against the live file (`verify.py --spot-check`): reproducible-citation rate, exit 0/≠0 pair and read-only access to `db/` | 5 |
+| [pdf-heading.md](pdf-heading.md) | Impact of D54 (TD-27): what part of the PDF citation with no `heading` belongs to the policy and what part to the extractor — 8 real PDFs, 6 303 chunks, the case "query whose only material is a PDF" and the recommendation **signed 2026-11-13** (D54 is reaffirmed) | 5 (diagnosis of the citation anchor) |
+| [format-matrix.md](format-matrix.md) | Executable matrix of 9 formats (index vs converter) with `doc_kind`/`offsets_ref`/indexability/`source_path`, the `written_to` vs citation distinction, and the GAPs with their real message (`.doc`, `.ppt`, scanned PDF, `url` with no egress) | 7 |
+| [no-interference.md](no-interference.md) | Criterion 1 on a vault **installed by the wizard**: `.obsidian/` byte-identical, 0 new ports (the two `ss -ltnp` lists published), 0 hidden litter, valid vault — with the guard's RED (`--fault obsidian` and `--fault port`) and the `00-Resources` / `00-resources` alias finding | 1 |
 
-Las corridas de aceptación son **evidencia medida**: los `.json` y las tablas de estas páginas
-registran las rutas tal como estaban en disco al medir (el alias histórico `00-Resources/` en
-varias de ellas) y **no se reescriben**. El canónico desde el 2026-11-13 es `00-resources/`
-(mayúsculas y minúsculas eran carpetas distintas en el vault medido); ver
-[spec-vault-structure](../../specs/spec-vault-structure.md) §Enmienda 2026-11-13.
+The acceptance runs are **measured evidence**: the `.json` files and the tables on these pages
+record the paths as they were on disk when measured (the historical `00-Resources/` alias in
+several of them) and **are not rewritten**. The canonical one since 2026-11-13 is `00-resources/`
+(upper and lower case were different folders in the measured vault); see
+[spec-vault-structure](../../specs/spec-vault-structure.md) §Amendment 2026-11-13.
 
-Si llega otra fase de aceptación, este directorio se parte en subcarpetas `acceptance/phaseN/` para no mezclar evidencias.
+If another acceptance phase arrives, this directory is split into subfolders `acceptance/phaseN/` so as not to mix evidence.
 
-El protocolo de método y umbrales vive también en [TRD.md](../TRD.md) §6.1-§6.2 y la metodología
-de la corrida en [WORKFLOW.md](../WORKFLOW.md) §Phase 6.
+The method and thresholds protocol also lives in [TRD.md](../TRD.md) §6.1-§6.2 and the methodology
+of the run in [WORKFLOW.md](../WORKFLOW.md) §Phase 6.
