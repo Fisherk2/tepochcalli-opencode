@@ -363,6 +363,75 @@ def test_content_memo_suffix_change_does_not_reuse_the_wrong_payload(
     }
 
 
+def _write_dense_pdf(path: Path, pages: int = 120) -> None:
+    """PDF sintético denso (>1M glifos, 120 págs.) con ensamblador mínimo stdlib.
+
+    Regresión beta.20: con el default de `markitdown==0.1.10`
+    (`max_total_chars=2M` contando dos pasadas) la extracción por la ruta real
+    `parsers.extract_text` fallaba con `PDF total character limit exceeded`;
+    con `PdfLimits(max_total_chars=20_000_000)` del payload extrae >1M chars.
+    Generador derivado de la reproducción de campo (sin dependencias nuevas).
+    """
+    line = (
+        "El zorro marron rapido salta sobre el perro perezoso en el laboratorio "
+        "sintetico de reproduccion con texto denso repetido para superar el limite. "
+    )
+
+    def escape(text: str) -> str:
+        return text.replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
+
+    kids = " ".join(f"{5 + 2 * i} 0 R" for i in range(pages))
+    objects: list[bytes] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {pages} >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+    ]
+    for page in range(1, pages + 1):
+        ops: list[str] = []
+        y = 760
+        for i in range(68):
+            text = (f"Pag {page} linea {i}: " + line * 2)[:150]
+            ops.append(f"BT /F1 8 Tf 36 {y} Td ({escape(text)}) Tj ET")
+            y -= 10
+        encoded = ("\n".join(ops) + "\n").encode("latin-1")
+        objects.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> "
+            f"/Contents {6 + 2 * (page - 1)} 0 R >>".encode()
+        )
+        objects.append(
+            b"<< /Length "
+            + str(len(encoded)).encode()
+            + b" >>\nstream\n"
+            + encoded
+            + b"\nendstream"
+        )
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets: list[int] = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode() + b"0000000000 65535 f \n"
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    ).encode()
+    path.write_bytes(bytes(out))
+
+
+def test_dense_pdf_over_one_million_glyphs_extracts_via_real_route(tmp_path: Path) -> None:
+    """Ruta real `parsers.extract_text`: >1M chars sin `ExtractionError` (beta.20)."""
+    pdf = tmp_path / "libro-denso.pdf"
+    _write_dense_pdf(pdf)
+
+    text = parsers.extract_text(pdf)
+
+    assert len(text) > 1_000_000
+
+
 def _refresh(vault: Path) -> subprocess.CompletedProcess[str]:
     """Ejecuta `refresh_blocking()` en subproceso con el vault y el cache de modelo dados."""
     cache = resolve_model_cache()

@@ -20,7 +20,7 @@ Sirve specs/spec-rag-engine.md §Chunking, §Fuentes y §Ruta de documentos (T3)
   el PDF extraído no trae ninguno ⇒ `None` honesto). Prohibido inventar
   headings por heurística de líneas: un heading inventado sería una cita falsa.
 
-**Anclaje a la fuente instalada (R3):** `markitdown==0.1.9`.
+**Anclaje a la fuente instalada (R3):** `markitdown==0.1.10`.
 `markitdown/_markitdown.py:322` declara
 `MarkItDown.convert(source: str | requests.Response | Path | BinaryIO, *,
 stream_info=None, **kwargs) -> DocumentConverterResult`; el texto vive en
@@ -54,7 +54,7 @@ from typing import Final
 import cocoindex as coco
 from cocoindex.ops.text import RecursiveSplitter
 from cocoindex.resources.chunk import Chunk
-from markitdown import MarkItDown, MarkItDownException
+from markitdown import MarkItDown, MarkItDownException, PdfLimits, ResourceLimitExceeded
 
 from .citation import (
     SOURCE_OFFSETS_DOC_KINDS,
@@ -71,6 +71,9 @@ from .config import ChunkingConfig, Config
 
 SPLITTER: Final = RecursiveSplitter()
 """Instancia única del splitter: estadoless, seguro entre documentos (§Chunking)."""
+
+# 0.1.10: 2 pasadas cuentan glifos hacia 2M (~1M salida); 20M no toca otros cupos.
+_PDF_LIMITS: Final = PdfLimits(max_total_chars=20_000_000)
 
 _SPLITTER_LANGUAGE: Final[dict[DocKind, str]] = {
     "md": "markdown",
@@ -162,14 +165,16 @@ def extract_text(file_path: Path) -> str:
 def _extract_markdown(file_path: Path) -> str:
     """Extrae un documento binario con markitdown y valida que tenga texto.
 
-    Fuente instalada `markitdown==0.1.9`: `MarkItDown().convert(path).markdown`
+    Fuente instalada `markitdown==0.1.10`: `MarkItDown(pdf_limits=...).convert(path).markdown`
     (ver docstring del módulo). Los fallos del extractor se traducen a
     `ExtractionError`; un extracto vacío o solo espacios también — es el caso
     típico de un PDF escaneado sin OCR (fuera de alcance v1) y jamás debe
     producir una fila vacía.
     """
     try:
-        markdown = MarkItDown().convert(file_path).markdown
+        markdown = MarkItDown(pdf_limits=_PDF_LIMITS).convert(file_path).markdown
+    except ResourceLimitExceeded as exc:
+        raise ExtractionError(f"límite de extracción PDF superado: {exc}") from exc
     except MarkItDownException as exc:
         raise ExtractionError(f"documento corrupto, cifrado o no soportado: {exc}") from exc
     except OSError as exc:

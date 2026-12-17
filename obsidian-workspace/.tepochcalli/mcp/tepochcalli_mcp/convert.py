@@ -1,9 +1,9 @@
 """Conversión de fuentes externas a Markdown con markitdown EN PROCESO (D-b, T5).
 
-Anclado contra el paquete INSTALADO (`markitdown==0.1.9`, source-driven, no de
+Anclado contra el paquete INSTALADO (`markitdown==0.1.10`, source-driven, no de
 memoria): `MarkItDown().convert(source: str | requests.Response | Path |
 BinaryIO, *, stream_info=None, **kwargs) -> DocumentConverterResult` — en
-0.1.9 el campo activo del resultado es `result.markdown` (`text_content` está
+0.1.10 el campo activo del resultado es `result.markdown` (`text_content` está
 soft-deprecado en su propio docstring). Sin subproceso y sin cliente MCP
 (decisión D-b del plan §2): la MISMA librería en el MISMO venv, coste cero
 adicional sobre D18.
@@ -46,7 +46,7 @@ from typing import Final
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import requests
-from markitdown import MarkItDown, StreamInfo
+from markitdown import MarkItDown, PdfLimits, StreamInfo
 from markitdown._exceptions import UnsupportedFormatException
 
 from tepochcalli_mcp import formats, paths
@@ -60,6 +60,9 @@ _MAX_RESPONSE_BYTES: Final = 105_000_000
 
 _FETCH_TIMEOUT: Final = (10.0, 60.0)
 """Timeout del prefetch W-02: (conexión 10 s, lectura entre paquetes 60 s)."""
+
+# 0.1.10: 2 pasadas cuentan glifos hacia 2M (~1M salida); 20M no toca otros cupos.
+_PDF_LIMITS: Final = PdfLimits(max_total_chars=20_000_000)
 
 
 class _PinnedIPAdapter(requests.adapters.HTTPAdapter):
@@ -159,7 +162,7 @@ def convert_source(uri: str) -> str:
     source: str | requests.Response
     scheme = urlsplit(uri).scheme
     source = _fetch_http(uri) if scheme in ("http", "https") else uri
-    markdown = MarkItDown().convert(source).markdown
+    markdown = MarkItDown(pdf_limits=_PDF_LIMITS).convert(source).markdown
     redacted = json.dumps(redact_uri(uri), ensure_ascii=False)
     stamp = datetime.now(UTC).isoformat(timespec="seconds")
     return f"---\nsource_uri: {redacted}\nconverted_at: {stamp}\n---\n\n{markdown}\n"
@@ -246,7 +249,9 @@ def convert_local(path: Path, *, source_uri: str, extension_hint: str | None = N
     """
     stream_info = StreamInfo(extension=extension_hint) if extension_hint else None
     try:
-        return MarkItDown().convert(str(path), stream_info=stream_info).markdown
+        return (
+            MarkItDown(pdf_limits=_PDF_LIMITS).convert(str(path), stream_info=stream_info).markdown
+        )
     except UnsupportedFormatException:
         raise _unsupported(source_uri) from None
 
@@ -254,7 +259,7 @@ def convert_local(path: Path, *, source_uri: str, extension_hint: str | None = N
 def convert_bytes(data: bytes, *, filename: str | None, extension: str, source_uri: str) -> str:
     """Convierte bytes en contexto a Markdown, SIN frontmatter (T10/D36).
 
-    Anclado al paquete INSTALADO (`markitdown==0.1.9`): `StreamInfo` es
+    Anclado al paquete INSTALADO (`markitdown==0.1.10`): `StreamInfo` es
     `@dataclass(kw_only=True, frozen=True)` con `extension`/`filename`
     (`markitdown/_stream_info.py:5-16`) y `MarkItDown().convert(source,
     *, stream_info=None)` acepta un `BinaryIO` (`_markitdown.py:322-366`,
@@ -270,7 +275,7 @@ def convert_bytes(data: bytes, *, filename: str | None, extension: str, source_u
     """
     try:
         return (
-            MarkItDown()
+            MarkItDown(pdf_limits=_PDF_LIMITS)
             .convert(
                 io.BytesIO(data), stream_info=StreamInfo(extension=extension, filename=filename)
             )
