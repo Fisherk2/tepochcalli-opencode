@@ -221,8 +221,8 @@ def _journey_driver() -> None:
     (resources_dir / "efimero.md").write_text(EFIMERO_V2, encoding="utf-8")
     original_items = flow_app._indexable_items
 
-    async def vanish_after_classify(vault_root: Path, roots: object) -> object:
-        items = await original_items(vault_root, roots)
+    async def vanish_after_classify(vault_root: Path, roots: object, **kwargs: object) -> object:
+        items = await original_items(vault_root, roots, **kwargs)
         (resources_dir / "efimero.md").unlink()
         return items
 

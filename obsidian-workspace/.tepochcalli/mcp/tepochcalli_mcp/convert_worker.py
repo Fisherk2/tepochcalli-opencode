@@ -69,14 +69,24 @@ class ConvertWorkerError(RuntimeError):
 
     Lo traducen las seams de `server.py` al dialecto de dominio
     (`UnsupportedFormatError`, `VaultPathError`) o lo consume la cola como
-    causa (`details.cause`) del `SOURCE_UNREACHABLE`.
+    causa (`details.cause`) del `SOURCE_UNREACHABLE`. Un límite de extracción
+    viaja con `limit_kind`/`limit_chars` (protocolo `LIMIT:<kind>:<chars>`).
     """
 
-    def __init__(self, kind: str, message: str = "") -> None:
+    def __init__(
+        self,
+        kind: str,
+        message: str = "",
+        *,
+        limit_kind: str | None = None,
+        limit_chars: int | None = None,
+    ) -> None:
         """`kind` estable (nombre de tipo); `message` recortado por el runner."""
         super().__init__(message or kind)
         self.kind = kind
         self.message = message or kind
+        self.limit_kind = limit_kind
+        self.limit_chars = limit_chars
 
 
 def _worker_error(stderr_text: str, returncode: int | None) -> ConvertWorkerError:
@@ -86,6 +96,18 @@ def _worker_error(stderr_text: str, returncode: int | None) -> ConvertWorkerErro
         return ConvertWorkerError("UnsupportedFormatError", line.partition(":")[2][:300])
     if line.startswith("VAULTPATH:"):
         return ConvertWorkerError("VaultPathError", line.partition(":")[2][:300])
+    if line.startswith("LIMIT:"):
+        _kind, _sep, _chars = line.partition(":")[2].rpartition(":")
+        try:
+            _limit_chars = int(_chars) if _sep else None
+        except ValueError:
+            _limit_chars = None
+        return ConvertWorkerError(
+            "ExtractionLimitError",
+            line[:300],
+            limit_kind=_kind or None,
+            limit_chars=_limit_chars,
+        )
     if line.startswith("ERROR:"):
         return ConvertWorkerError(line.partition(":")[2][:100] or "WorkerError")
     kind = f"WorkerExit{returncode}" if returncode is not None else "WorkerExit"
@@ -198,7 +220,12 @@ def main() -> int:
     from tepochcalli_flow.config import resolve_vault_root
 
     from tepochcalli_mcp import formats, paths
-    from tepochcalli_mcp.convert import convert_bytes, convert_local, convert_source
+    from tepochcalli_mcp.convert import (
+        ExtractionLimitError,
+        convert_bytes,
+        convert_local,
+        convert_source,
+    )
 
     try:
         spec: dict[str, object] = json.loads(sys.stdin.buffer.read().decode("utf-8"))
@@ -217,13 +244,16 @@ def main() -> int:
                 local_path,
                 source_uri=_spec_str(spec, "source_uri"),
                 extension_hint=_spec_str(spec, "extension_hint") or None,
+                vault_root=vault_root,
             )
         elif mode == "bytes":
+            _bytes_root = _spec_str(spec, "vault_root")
             markdown = convert_bytes(
                 Path(_spec_str(spec, "input")).read_bytes(),
                 filename=_spec_str(spec, "filename") or None,
                 extension=_spec_str(spec, "extension"),
                 source_uri=_spec_str(spec, "source_uri"),
+                vault_root=Path(_bytes_root) if _bytes_root else resolve_vault_root(),
             )
         elif mode == "source":
             # L3: misma revalidación SSRF/D16 del borde, reusando el guard.
@@ -235,10 +265,15 @@ def main() -> int:
                 )
             except ValueError:
                 raise paths.VaultPathError(f"uri rechazada: {paths.redact_uri(uri)!r}") from None
-            markdown = convert_source(uri)
+            markdown = convert_source(
+                uri, vault_root=Path(spec_root) if spec_root else resolve_vault_root()
+            )
         else:
             print("ERROR:UsageError", file=sys.stderr, flush=True)
             return 2
+    except ExtractionLimitError as exc:
+        print(f"LIMIT:{exc.limit_kind}:{exc.limit_chars}", file=sys.stderr, flush=True)
+        return 5
     except formats.UnsupportedFormatError as exc:
         print(f"UNSUPPORTED:{exc}", file=sys.stderr, flush=True)
         return 3

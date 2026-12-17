@@ -167,7 +167,7 @@ def test_engine_locked_is_legacy_shape_with_retry_guide() -> None:
 def test_api_auth_uses_the_e_dialect_and_names_only_the_env_variable() -> None:
     """`E_API_AUTH` (T6): `{code,message,fix_hint}`; el mensaje nombra la ENV VAR, no la clave.
 
-    El constructor recibe SOLO el nombre de `api_key_env` — un valor cebo no
+    El constructor recibe SOLO el nombre de `env_name_api_key` — un valor cebo no
     puede aparecer en el payload porque ni siquiera se le pasa.
     """
     payload = errors.api_auth("TEPOCHCALLI_EMBED_API_KEY")

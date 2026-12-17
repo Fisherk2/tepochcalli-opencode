@@ -267,7 +267,7 @@ def _refresh_once(
     `_last_refresh_roots_state` — un candado retenido no es una indexación.
 
     **Traducción T6 (aquí, en el composition root — dirección correcta flow→mcp):**
-    `EmbeddingApiKeyMissingError` del flow (litellm sin `api_key_env`) ⇒
+    `EmbeddingApiKeyMissingError` del flow (litellm sin `env_name_api_key`) ⇒
     `embedder.EmbedderAuthError` de dominio, que `index_refresh`/`add_source`
     responden como `E_API_AUTH`. `from None` corta la cadena: el log del guard
     nunca hereda texto del flow. Los rechazos de API que ocurren DENTRO del
@@ -298,7 +298,7 @@ def _refresh_once(
             cause=getattr(exc, "cause", "latency_gate"),
         ) from None
     except EmbeddingApiKeyMissingError as exc:
-        raise embedder.EmbedderAuthError(exc.api_key_env) from None
+        raise embedder.EmbedderAuthError(exc.env_name_api_key) from None
     except Exception as exc:
         # Fallo del probe/índice YA clasificado por el proveedor (401/404/red):
         # manda su causa vigente (F1.5), jamás latencia ni INTERNAL desnudo.
@@ -308,7 +308,7 @@ def _refresh_once(
             raise
         cfg = _config_snapshot(_vault_root())[0]
         if cause == "auth":
-            raise embedder.EmbedderAuthError(cfg.embedding.api_key_env, cause=cause) from None
+            raise embedder.EmbedderAuthError(cfg.embedding.env_name_api_key, cause=cause) from None
         # Low beta.18: NO se transporta `str(exc)` — un scrub por replace de la
         # clave exacta no cubre ecos escapados del proveedor, y el mensaje
         # scrubeado llegaría al log local vía `internal_guard` (ruta
@@ -319,7 +319,10 @@ def _refresh_once(
     # F4.2 (beta.17) + D-FILE2 (beta.19): `files` es ADITIVO y opcional — sin
     # detalle relevante la clave se omite (forma histórica exacta); `reason`
     # solo viaja si aplica y `cause` SOLO en entradas `error` (presente con
-    # `null` si no clasifica; ausente en no-error).
+    # `null` si no clasifica; ausente en no-error). Los campos de límites
+    # (`size_bytes`/`limit_bytes`/`limit_kind`/`limit_chars`) solo viajan
+    # cuando aplican (valor no `None`): sin ruido en indexados/sin cambios.
+    _limit_keys = ("size_bytes", "limit_bytes", "limit_kind", "limit_chars")
     raw_files = report.get("files")
     if isinstance(raw_files, (list, tuple)) and raw_files:
         report["files"] = [
@@ -328,6 +331,7 @@ def _refresh_once(
                 for key, value in entry.items()
                 if not (key == "reason" and value is None)
                 and not (key == "cause" and entry.get("status") != "error")
+                and not (key in _limit_keys and value is None)
             }
             if isinstance(entry, dict)
             else entry
@@ -411,6 +415,7 @@ async def _convert_bytes_seam(
                     "filename": filename or "",
                     "extension": extension,
                     "source_uri": source_uri,
+                    "vault_root": str(_vault_root()),
                 }
             )
         except convert_worker.ConvertWorkerError as exc:

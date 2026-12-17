@@ -49,7 +49,7 @@ for helper in (parsers.extract_text, parsers.chunk_document, parsers._to_documen
     assert isinstance(helper, SyncFunction), f"{helper!r} no está decorado con @coco.fn"
 
 @coco.fn
-def _extract(path):
+def _extract(path, **_kwargs):
     return path.read_text(encoding="utf-8")__SUFFIX__
 
 flow_app.extract_text = _extract

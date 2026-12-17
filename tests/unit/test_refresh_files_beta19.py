@@ -146,7 +146,8 @@ def test_files_classify_embed_vs_extraction_and_ms_measures_core(
     resources.mkdir(parents=True)
     (vault / ".tepochcalli").mkdir(exist_ok=True)
     (vault / ".tepochcalli" / "tepochcalli.toml").write_text(
-        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\napi_key_env = "FAKE_KEY_ENV"\n',
+        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\n'
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
         encoding="utf-8",
     )
     _write_docx(resources / "informe.docx", "Cuerpo citable del informe. " * 10)
@@ -247,7 +248,8 @@ def test_breaker_trips_after_three_embed_failures_and_spares_pending_calls(
     resources.mkdir(parents=True)
     (vault / ".tepochcalli").mkdir(exist_ok=True)
     (vault / ".tepochcalli" / "tepochcalli.toml").write_text(
-        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\napi_key_env = "FAKE_KEY_ENV"\n',
+        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\n'
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
         encoding="utf-8",
     )
     total = 8

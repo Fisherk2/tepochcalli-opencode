@@ -510,7 +510,7 @@ def test_litellm_provider_wires_lifespan_with_lite_llm_embedder(
 
     Antes (Phase 1) el lifespan lanzaba `EmbeddingProviderNotImplementedError`
     — T6 existe para levantar esa limitación. Ahora provee
-    `LiteLLMEmbedder(model, api_key=…)` con la clave de `api_key_env` leída
+    `LiteLLMEmbedder(model, api_key=…)` con la clave de `env_name_api_key` leída
     del entorno, SIN llamada a la API en el lifespan (el constructor es
     inerte; la dim se descubre en `__coco_vector_schema__`, dentro del update).
     `COCOINDEX_DB` se fija para saltar el settings del stub de builder.

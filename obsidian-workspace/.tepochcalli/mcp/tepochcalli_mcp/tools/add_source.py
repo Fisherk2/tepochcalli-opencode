@@ -162,6 +162,10 @@ async def add_source(
             # secreta); el original solo queda dentro de esta llamada (fetch ya corrió).
             redacted = paths.redact_uri(uri)
             logger.exception("add_source: fallo de fetch/convert para %s", redacted)
+            # Límite de extracción: honesto con kind/valor, jamás «inaccesible».
+            limit_payload = errors.extraction_limit_from(exc)
+            if limit_payload is not None:
+                return limit_payload
             kind = getattr(exc, "kind", None)
             cause = kind if isinstance(kind, str) and kind else type(exc).__name__
             return errors.source_unreachable(redacted, cause)
@@ -189,7 +193,7 @@ async def add_source(
     try:
         report = await asyncio.to_thread(refresh)
     except embedder.EmbedderAuthError as exc:
-        # T6: clave ausente del flow (litellm sin api_key_env) traducida por el
+        # T6: clave ausente del flow (litellm sin env_name_api_key) traducida por el
         # composition root — `E_API_AUTH` (spec §Códigos lista add_source) y no
         # INTERNAL. El archivo YA se escribió: tras reponer la clave basta con
         # `index_refresh` — el texto del fix lo dice.

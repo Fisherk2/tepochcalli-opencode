@@ -34,7 +34,7 @@ El usuario quiere embebidos locales "donde configure sus modelos" y, a la vez, l
 
 ## Proposed Solution
 
-El flow lee `[embedding]` de `tepochcalli.toml`: `provider = "local"` o `provider = "litellm"` con `model` y `api_key_env` —o `provider = "none"`, sin valor por omisión—. Para `local`, CocoIndex usa `SentenceTransformerEmbedder` con el ID elegido por el usuario, materializado en `<models>/<slug>@<revision>/`, y el entorno del venv/vault apunta `SENTENCE_TRANSFORMERS_HOME=$VAULT/.tepochcalli/models` — la descarga ocurre una vez (wizard, fase de modelos) y nunca más viaja por red. Para externo, LiteLLM resuelve el resto.
+El flow lee `[embedding]` de `tepochcalli.toml`: `provider = "local"` o `provider = "litellm"` con `model` y `env_name_api_key` —o `provider = "none"`, sin valor por omisión—. Para `local`, CocoIndex usa `SentenceTransformerEmbedder` con el ID elegido por el usuario, materializado en `<models>/<slug>@<revision>/`, y el entorno del venv/vault apunta `SENTENCE_TRANSFORMERS_HOME=$VAULT/.tepochcalli/models` — la descarga ocurre una vez (wizard, fase de modelos) y nunca más viaja por red. Para externo, LiteLLM resuelve el resto.
 
 ## Detailed Design
 
@@ -63,7 +63,7 @@ El flow lee `[embedding]` de `tepochcalli.toml`: `provider = "local"` o `provide
 ### Upgrade path (config, no código)
 
 * `BAAI/bge-m3` (1024 dims, GPU recomendada): cambiar `model` en `[embedding]` → ejecutar re-index completo → refresh. Documentado para usuarios con hardware.
-* API externa (OpenAI/Voyage/Cohere/etc. vía LiteLLM): `provider = "litellm"`, `model = "openai/text-embedding-3-small"` (ejemplo). La clave tiene dos fuentes, resueltas en un solo sitio (`EmbeddingConfig.resolve_api_key()`, flow y MCP comparten la regla): la variable de entorno nombrada por `api_key_env = "TEPOCHCALLI_EMBED_API_KEY"` — referenciable desde opencode.json con `{env:TEPOCHCALLI_EMBED_API_KEY}` — o la clave literal `api_key = "sk-…"` que el wizard escribe en `tepochcalli.toml` (gitignored). **Precedencia: la env var gana**; el fichero es el fallback. Coste: la indexación consume API tokens — advertencia visible en docs y en el wizard si se activa.
+* API externa (OpenAI/Voyage/Cohere/etc. vía LiteLLM): `provider = "litellm"`, `model = "openai/text-embedding-3-small"` (ejemplo). La clave tiene dos fuentes, resueltas en un solo sitio (`EmbeddingConfig.resolve_api_key()`, flow y MCP comparten la regla): la variable de entorno nombrada por `env_name_api_key = "TEPOCHCALLI_EMBED_API_KEY"` — referenciable desde opencode.json con `{env:TEPOCHCALLI_EMBED_API_KEY}` — o la clave literal `api_key = "sk-…"` que el wizard escribe en `tepochcalli.toml` (gitignored). **Precedencia: la env var gana**; el fichero es el fallback. Una apunta, la otra contiene: `env_name_api_key` guarda solo el **nombre** (el secreto vive en el entorno del proceso que lanza OpenCode/MCP) y `api_key` es el **valor** literal — trampa: una clave vieja aún exportada en el entorno tapará la literal recién escrita en el toml. Coste: la indexación consume API tokens — advertencia visible en docs y en el wizard si se activa.
 
 ### Selección de provider en instalación (D7 — ADR-007)
 
@@ -177,14 +177,21 @@ revision = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"   # SHA HF del modelo (T6/
 device = "cpu"                # device explícito para SentenceTransformerEmbedder(..., device=...); sobre-escribible por el usuario (ADR-008)
 # provider = "litellm"
 # model = "openai/text-embedding-3-small"
-# api_key_env = "TEPOCHCALLI_EMBED_API_KEY"
-# api_key = "sk-..."          # alternativa LITERAL a api_key_env (gitignored); la env var gana si existe
+# env_name_api_key = "TEPOCHCALLI_EMBED_API_KEY"
+# api_key = "sk-..."          # alternativa LITERAL a env_name_api_key (gitignored); la env var gana si existe
 # provider = "none"           # D15: sin embedder — RAG en modo degraded (E_NO_EMBEDDER) hasta `tepochcalli config embedder`
 
 [chunking]
 max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking
 overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)
+
+[extraction]
+max_file_bytes = 104857600    # bytes por fichero (F5); rango [1048576, 1073741824]
+max_total_chars = 20000000    # glifos PDF (doble pasada ⇒ ≈mitad de salida); rango [1000000, 200000000]
+max_output_chars = 10000000   # chars de salida PDF; rango [1000000, 100000000]
 ```
+
+La sección `[extraction]` es **aditiva** (como `[chunking]`, sin ADR: no toca D1-D8): sin clave manda el default del motor; cualquier valor que no sea `int` positivo dentro de su rango (`bool`/`float`/`str`/cero/negativo/fuera de rango) ⇒ **warning + default de ese campo** y el loader no lanza (las hermanas válidas se respetan). `max_chars_per_page = 100000` es interno del pin y **no** es configurable. Las mismas cifras de rango viven en el loader (`config.py`), esta spec y el comentario de `tepochcalli.toml.example`. En `[embedding]`, `device` solo admite `cpu` | `cuda` | `cuda:N` (N entero ≥0) | `mps` | `auto` en minúsculas exactas (ADR-015): inválido ⇒ warning con el valor + `device = "cpu"`, **sin degradar** provider/modelo (campo periférico: `cpu` mantiene el RAG útil, a diferencia de `api_base`); `env_name_api_key` solo admite el patrón de nombre de entorno `^[A-Za-z_][A-Za-z0-9_]*$`: inválido ⇒ warning + `TEPOCHCALLI_EMBED_API_KEY`, sin tocar `api_key` (cuyo valor jamás se loguea). `[chunking]` se acota igual: `max_chunk_size` ∈ [256, 32768] bytes, `overlap` ∈ [0, 32767] bytes y pareja `overlap < max_chunk_size` efectivos (si no, ambos defaults 1536/192; detalle en [spec-rag-engine](spec-rag-engine.md) §Chunking F4). Renombre en esta versión: la clave TOML solo-nombre anterior ya no se reconoce (warning de clave desconocida + default `TEPOCHCALLI_EMBED_API_KEY`); con el nombre por defecto el comportamiento no cambia.
 
 `top_k`, `INDEXER_DIR` y `MODEL_DIR` **no** son claves del toml: son variables de entorno del
 harness (`opencode.json` → `mcp.servers.tepochcalli-rag.environment`; contrato y validación en
@@ -255,7 +262,7 @@ Camino recomendado (D8.4/ADR-008): `tepochcalli config embedder` ejecuta el swap
 
 ### Sin campo `endpoint` + guarda anti-exfiltración (LAG de documentación, comportamiento YA implementado)
 
-* `[embedding]` **NO tiene campo `endpoint`**: LiteLLM deriva proveedor/endpoint del prefijo de `model` (`openai/` → `https://api.openai.com/v1`); la clave externa usa el endpoint preestablecido del proveedor (ni wizard ni TOML lo escriben); `api_key_env` gana sobre la literal (§Upgrade path).
+* `[embedding]` **NO tiene campo `endpoint`**: LiteLLM deriva proveedor/endpoint del prefijo de `model` (`openai/` → `https://api.openai.com/v1`); la clave externa usa el endpoint preestablecido del proveedor (ni wizard ni TOML lo escriben); `env_name_api_key` gana sobre la literal (§Upgrade path).
 * Guarda anti-exfiltración (comportamiento ya implementado, aquí contrato): el loader **rechaza `://`, `http` o `@` dentro de `model`** con `provider = "litellm"` —sin ella, LiteLLM enviaría el texto del usuario a ESA URL por config—. Endpoint custom (Ollama/vLLM/proxy): variable de entorno de LiteLLM en `opencode.json`, contrato de LiteLLM. (Beta.17 precisa la construcción con `api_base`; §Enmienda beta.17.)
 
 ## Enmienda 2026-11-20 — descarga de embedder cancelable y sin red (ADR-016, H9)
@@ -389,7 +396,7 @@ construcción única y el probe manual. El wizard se detalla en
   `https` obligatoria, salvo `http` en **loopback** (`localhost`, `127.0.0.1`, `::1`); sin
   userinfo (`usuario:clave@`), sin query (`?…`) y sin fragment (`#…`); **sin sufijo
   `/embeddings`** — la base termina en el nivel de API (p. ej. `…/v1`) y el sufijo lo añade la
-  llamada. La clave (`api_key` en claro `600` o `api_key_env`) conserva su precedencia vigente
+  llamada. La clave (`api_key` en claro `600` o `env_name_api_key`) conserva su precedencia vigente
   (env > fichero) y **jamás viaja por argv** (env del subproceso o fichero `600`).
 
 ### Construcción única write/read (F1.2)

@@ -14,7 +14,7 @@ Fuentes ancladas contra la fuente INSTALADA (source-driven-development):
   `_model_name_or_path`/`_device` (los pinna este test).
 * `specs/spec-embeddings.md` §Matriz + plan §6 T6 — `none` ⇒ error tipado en
   el flow (el MCP emite `E_NO_EMBEDDER` ANTES de llegar aquí); `litellm` sin
-  la clave de `api_key_env` ⇒ error tipado cuyo mensaje nombra SOLO la
+  la clave de `env_name_api_key` ⇒ error tipado cuyo mensaje nombra SOLO la
   variable, nunca el valor (riesgo crítico plan §9).
 """
 
@@ -28,8 +28,8 @@ import pytest
 from cocoindex.ops.sentence_transformers import SentenceTransformerEmbedder
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow.config import (
-    DEFAULT_API_KEY_ENV,
     DEFAULT_EMBEDDING_DEVICE,
+    DEFAULT_ENV_NAME_API_KEY,
     Config,
     EmbeddingConfig,
 )
@@ -135,7 +135,7 @@ def test_local_load_keeps_the_deny_by_default(tmp_path: Path) -> None:
 def test_litellm_provider_builds_lite_llm_embedder_with_key_from_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`litellm` ⇒ `LiteLLMEmbedder(model, api_key=…)` con la clave de `api_key_env`.
+    """`litellm` ⇒ `LiteLLMEmbedder(model, api_key=…)` con la clave de `env_name_api_key`.
 
     La clave sale SOLO del entorno (config guarda el nombre de la variable,
     jamás el valor — spec-embeddings §Security); el constructor es inerte
@@ -144,7 +144,7 @@ def test_litellm_provider_builds_lite_llm_embedder_with_key_from_env(
     """
     from cocoindex.ops.litellm import LiteLLMEmbedder
 
-    monkeypatch.setenv(DEFAULT_API_KEY_ENV, FAKE_KEY)
+    monkeypatch.setenv(DEFAULT_ENV_NAME_API_KEY, FAKE_KEY)
 
     embedder = flow_app._build_embedder(_config("litellm", model=LITELLM_MODEL))
 
@@ -163,7 +163,7 @@ def test_litellm_provider_reads_the_key_from_the_toml_when_the_env_is_unset(
     """
     from cocoindex.ops.litellm import LiteLLMEmbedder
 
-    monkeypatch.delenv(DEFAULT_API_KEY_ENV, raising=False)
+    monkeypatch.delenv(DEFAULT_ENV_NAME_API_KEY, raising=False)
 
     embedder = flow_app._build_embedder(
         _config("litellm", model=LITELLM_MODEL, api_key=LEAK_SECRET)
@@ -181,7 +181,7 @@ def test_litellm_provider_prefers_the_env_key_over_the_toml(
     from cocoindex.ops.litellm import LiteLLMEmbedder
 
     env_secret = "sk-LEAK-TEST-entorno-gana"
-    monkeypatch.setenv(DEFAULT_API_KEY_ENV, env_secret)
+    monkeypatch.setenv(DEFAULT_ENV_NAME_API_KEY, env_secret)
 
     embedder = flow_app._build_embedder(
         _config("litellm", model=LITELLM_MODEL, api_key=LEAK_SECRET)
@@ -195,20 +195,20 @@ def test_litellm_provider_prefers_the_env_key_over_the_toml(
 def test_litellm_without_the_env_key_raises_typed_error_naming_only_the_variable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Sin `api_key_env` en el entorno ⇒ error tipado, SIN red y SIN nombrar valores.
+    """Sin `env_name_api_key` en el entorno ⇒ error tipado, SIN red y SIN nombrar valores.
 
     El chequeo es un `os.environ.get` — nunca se llega a litellm. El mensaje
     nombra SOLO el nombre de la variable; una cebo en OTRA variable demuestra
     que ningún valor de clave puede filtrarse.
     """
-    monkeypatch.delenv(DEFAULT_API_KEY_ENV, raising=False)
+    monkeypatch.delenv(DEFAULT_ENV_NAME_API_KEY, raising=False)
     monkeypatch.setenv("OTRA_VAR_CON_CLAVE", FAKE_KEY)  # cebo
 
     with pytest.raises(flow_app.EmbeddingApiKeyMissingError) as exc_info:
         flow_app._build_embedder(_config("litellm", model=LITELLM_MODEL))
 
     message = str(exc_info.value)
-    assert DEFAULT_API_KEY_ENV in message, "nombra QUÉ variable falta (accionable)"
+    assert DEFAULT_ENV_NAME_API_KEY in message, "nombra QUÉ variable falta (accionable)"
     # Veraz sobre la fuente: el fallback del fichero también es una vía de clave.
     assert "api_key" in message
     assert FAKE_KEY not in message
@@ -225,7 +225,7 @@ def test_litellm_provider_with_api_base_uses_the_shared_construction(
     """
     from cocoindex.ops.litellm import LiteLLMEmbedder
 
-    monkeypatch.setenv(DEFAULT_API_KEY_ENV, FAKE_KEY)
+    monkeypatch.setenv(DEFAULT_ENV_NAME_API_KEY, FAKE_KEY)
     config = Config(
         models_dir=Path("/vault/.tepochcalli/models"),
         embedding=EmbeddingConfig(

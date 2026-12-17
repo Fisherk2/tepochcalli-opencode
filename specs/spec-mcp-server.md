@@ -454,3 +454,10 @@ Corrección de config, sin re-escribir el texto Accepted anterior: la entrada ge
 * Fake HTTP-en-vuelo >ventana (clase 18276 ms) ⇒ ningún intento excede el bound (`wait_for(threshold)`); `attempts_ms` por intento ≤ umbral.
 * Fake 429 inmediato en el gate ⇒ 1 intento, `cause="rate_limited"`, 0 ficheros tocados e índice/`last_refresh` intactos.
 * `search` bajo 429 (fake) ⇒ `INTERNAL` con `cause="rate_limited"` en segundos, sin agotar los 120 s; lentitud sin 429 en el gate ⇒ 3 intentos acotados, suma ≤30 s + overhead declarado.
+
+## Enmienda — límites de extracción configurables y feedback en `files[]`
+
+**Alcance:** aditivo; sin código nuevo (D39 intacta) ni ADR (config como `[chunking]`; límites y rangos en [spec-embeddings](spec-embeddings.md) §Estructura y [spec-rag-engine](spec-rag-engine.md) §Fuentes F5).
+
+* **`files[]` gana campos de límite** (`size_bytes`, `limit_bytes`, `limit_kind`, `limit_chars`, todos `None` por defecto en el dataclass): en el wire solo viajan cuando aplican (valor no nulo), como `reason`/`cause`. Semántica por estado: `oversized` ⇒ `size_bytes` real + `limit_bytes` = `max_file_bytes` efectivo; `extraction_failed` por cupo PDF ⇒ `limit_kind` ∈ {`pdf_total_chars`, `pdf_output_chars`, `pdf_per_page_chars`, `pdf_input_bytes`} + `limit_chars` = valor efectivo que ligó (en `pdf_input_bytes` va en bytes) + `size_bytes` del walk, con `limit_bytes = None` (no es un descarte por tamaño); el resto de estados (`indexed`/`unchanged`/otros errores) no lleva ninguno. Nunca se inventa un conteo de chars.
+* **Conversor honesto ante límite:** un `ResourceLimitExceeded` de markitdown ya no cae a `SOURCE_UNREACHABLE` («inaccesible/corrupto»): responde `VALIDATION_ERROR` con `details: {limit_kind, limit_chars}` y mensaje «supera el límite de procesamiento … (kind: valor)» en `convert_document`, `convert_base64` y `add_source`. Es el código fiel disponible sin crecer la taxonomía: el documento existe y es del tipo pedido, pero viola un cupo de entrada configurable —la acción del agente es dividirlo o ajustar `[extraction]`—; el detalle vive en `details`, no en texto libre.

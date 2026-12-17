@@ -72,7 +72,8 @@ def _vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "00-resources" / "nota.md").write_text("# nota\n", encoding="utf-8")
     (tmp_path / ".tepochcalli").mkdir(exist_ok=True)
     (tmp_path / ".tepochcalli" / "tepochcalli.toml").write_text(
-        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\napi_key_env = "FAKE_KEY_ENV"\n',
+        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\n'
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
@@ -137,7 +138,7 @@ def _direct_config(*, api_base: str | None = None, api_version: str | None = Non
             provider="litellm",
             model="id-pelado",
             api_key=FAKE_KEY,
-            api_key_env=KEY_ENV,
+            env_name_api_key=KEY_ENV,
             api_base=api_base,
             api_version=api_version,
         ),
@@ -296,13 +297,13 @@ def test_gate_missing_api_key_raises_typed_error_without_network(
     with pytest.raises(flow_app.EmbeddingApiKeyMissingError) as caught:
         flow_app.refresh_blocking(("00-resources",))
 
-    assert caught.value.api_key_env == "FAKE_KEY_ENV"
+    assert caught.value.env_name_api_key == "FAKE_KEY_ENV"
 
     with pytest.raises(embedder.EmbedderAuthError) as translated:
         server._refresh_once(("00-resources",))
 
     assert translated.value.cause is None
-    assert translated.value.api_key_env == "FAKE_KEY_ENV"
+    assert translated.value.env_name_api_key == "FAKE_KEY_ENV"
 
 
 def test_gate_seam_default_success_keeps_report_shape(

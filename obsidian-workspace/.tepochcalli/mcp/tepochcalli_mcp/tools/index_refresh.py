@@ -84,7 +84,7 @@ async def index_refresh(
         )
     except embedder.EmbedderAuthError as exc:
         # T6: el composition root tradujo la clave ausente del flow (litellm
-        # sin api_key_env) — el dialecto E_API_AUTH en vez de INTERNAL.
+        # sin env_name_api_key) — el dialecto E_API_AUTH en vez de INTERNAL.
         return errors.api_auth(str(exc), cause=exc.cause)
     except embedder.EmbedderModelError as exc:
         # F1.5: 404/BadRequest del proveedor (probe fallido) — nunca latencia.

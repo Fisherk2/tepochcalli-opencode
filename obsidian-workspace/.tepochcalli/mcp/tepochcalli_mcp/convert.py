@@ -46,8 +46,9 @@ from typing import Final
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import requests
-from markitdown import MarkItDown, PdfLimits, StreamInfo
+from markitdown import MarkItDown, PdfLimits, ResourceLimitExceeded, StreamInfo
 from markitdown._exceptions import UnsupportedFormatException
+from tepochcalli_flow.config import ExtractionConfig, load_config
 
 from tepochcalli_mcp import formats, paths
 from tepochcalli_mcp.paths import redact_uri
@@ -61,8 +62,61 @@ _MAX_RESPONSE_BYTES: Final = 105_000_000
 _FETCH_TIMEOUT: Final = (10.0, 60.0)
 """Timeout del prefetch W-02: (conexión 10 s, lectura entre paquetes 60 s)."""
 
-# 0.1.10: 2 pasadas cuentan glifos hacia 2M (~1M salida); 20M no toca otros cupos.
-_PDF_LIMITS: Final = PdfLimits(max_total_chars=20_000_000)
+PDF_MAX_CHARS_PER_PAGE: Final = 100_000
+"""Cupo interno por página del pin — NO configurable (fuera de `[extraction]`)."""
+
+
+def _pdf_limits(extraction: ExtractionConfig) -> PdfLimits:
+    """`PdfLimits` efectivos: `max_input_bytes` SIGUE a `max_file_bytes` configurado.
+
+    Mismo patrón que `parsers` (cada paquete construye el suyo; sin importar
+    el flow de motor desde aquí): el guard de entrada del pin (128 MiB) jamás
+    liga por debajo de un cap subido por el usuario.
+    """
+    return PdfLimits(
+        max_input_bytes=extraction.max_file_bytes,
+        max_chars_per_page=PDF_MAX_CHARS_PER_PAGE,
+        max_total_chars=extraction.max_total_chars,
+        max_output_chars=extraction.max_output_chars,
+    )
+
+
+_PDF_LIMITS: Final = _pdf_limits(ExtractionConfig())
+"""Cupos por defecto del motor (sin `[extraction]` en el TOML)."""
+
+
+class ExtractionLimitError(Exception):
+    """Un cupo `PdfLimits` ligó al convertir: `limit_kind` + valor efectivo.
+
+    Cruza la costura del worker como `LIMIT:<kind>:<chars>` y el handler la
+    mapea a `VALIDATION_ERROR` honesto (`errors.extraction_limit_from`) —
+    jamás a `SOURCE_UNREACHABLE`. Los literales mapeados son los reales del
+    pin (`markitdown/_pdf_limits.py` 0.1.10).
+    """
+
+    def __init__(self, limit_kind: str | None, limit_chars: int | None) -> None:
+        """`limit_kind` cerrado del cupo; `limit_chars` su valor efectivo."""
+        super().__init__(f"límite de extracción superado: {limit_kind} ({limit_chars})")
+        self.limit_kind = limit_kind
+        self.limit_chars = limit_chars
+
+
+def _limit_from_message(message: str, extraction: ExtractionConfig) -> ExtractionLimitError:
+    """Traduce `ResourceLimitExceeded` del pin a la excepción tipada de esta capa."""
+    if "PDF total character limit exceeded" in message:
+        return ExtractionLimitError("pdf_total_chars", extraction.max_total_chars)
+    if "PDF output character limit exceeded" in message:
+        return ExtractionLimitError("pdf_output_chars", extraction.max_output_chars)
+    if "PDF per-page character limit exceeded" in message:
+        return ExtractionLimitError("pdf_per_page_chars", PDF_MAX_CHARS_PER_PAGE)
+    if "PDF input byte limit exceeded" in message:
+        return ExtractionLimitError("pdf_input_bytes", extraction.max_file_bytes)
+    return ExtractionLimitError(None, None)
+
+
+def _extraction_for(vault_root: Path | None) -> ExtractionConfig:
+    """Límites efectivos: `load_config(vault_root)` (nunca lanza) o defaults sin vault."""
+    return load_config(vault_root).extraction if vault_root is not None else ExtractionConfig()
 
 
 class _PinnedIPAdapter(requests.adapters.HTTPAdapter):
@@ -146,7 +200,7 @@ def _fetch_via(url: str, pinned: tuple[str, str, dict[str, str]] | None) -> requ
     )
 
 
-def convert_source(uri: str) -> str:
+def convert_source(uri: str, *, vault_root: Path | None = None) -> str:
     """Convierte `uri` (http(s)/file) a Markdown con frontmatter de trazabilidad.
 
     Cualquier fallo —red, formato no soportado, archivo ilegible— sube como
@@ -162,7 +216,11 @@ def convert_source(uri: str) -> str:
     source: str | requests.Response
     scheme = urlsplit(uri).scheme
     source = _fetch_http(uri) if scheme in ("http", "https") else uri
-    markdown = MarkItDown(pdf_limits=_PDF_LIMITS).convert(source).markdown
+    extraction = _extraction_for(vault_root)
+    try:
+        markdown = MarkItDown(pdf_limits=_pdf_limits(extraction)).convert(source).markdown
+    except ResourceLimitExceeded as exc:
+        raise _limit_from_message(str(exc), extraction) from exc
     redacted = json.dumps(redact_uri(uri), ensure_ascii=False)
     stamp = datetime.now(UTC).isoformat(timespec="seconds")
     return f"---\nsource_uri: {redacted}\nconverted_at: {stamp}\n---\n\n{markdown}\n"
@@ -227,7 +285,13 @@ def _drain_body(response: requests.Response) -> None:
     response._content_consumed = True
 
 
-def convert_local(path: Path, *, source_uri: str, extension_hint: str | None = None) -> str:
+def convert_local(
+    path: Path,
+    *,
+    source_uri: str,
+    extension_hint: str | None = None,
+    vault_root: Path | None = None,
+) -> str:
     """Convierte un documento del vault a Markdown, SIN frontmatter (D36/T9).
 
     `source_uri` es la entrada tal como la dio el agente: no se usa para leer
@@ -248,15 +312,27 @@ def convert_local(path: Path, *, source_uri: str, extension_hint: str | None = N
     excepción markitdown ⇒ `SOURCE_UNREACHABLE` en el handler.
     """
     stream_info = StreamInfo(extension=extension_hint) if extension_hint else None
+    extraction = _extraction_for(vault_root)
     try:
         return (
-            MarkItDown(pdf_limits=_PDF_LIMITS).convert(str(path), stream_info=stream_info).markdown
+            MarkItDown(pdf_limits=_pdf_limits(extraction))
+            .convert(str(path), stream_info=stream_info)
+            .markdown
         )
+    except ResourceLimitExceeded as exc:
+        raise _limit_from_message(str(exc), extraction) from exc
     except UnsupportedFormatException:
         raise _unsupported(source_uri) from None
 
 
-def convert_bytes(data: bytes, *, filename: str | None, extension: str, source_uri: str) -> str:
+def convert_bytes(
+    data: bytes,
+    *,
+    filename: str | None,
+    extension: str,
+    source_uri: str,
+    vault_root: Path | None = None,
+) -> str:
     """Convierte bytes en contexto a Markdown, SIN frontmatter (T10/D36).
 
     Anclado al paquete INSTALADO (`markitdown==0.1.10`): `StreamInfo` es
@@ -273,14 +349,17 @@ def convert_bytes(data: bytes, *, filename: str | None, extension: str, source_u
     `convert_local`: `UnsupportedFormatException` ⇒ `formats.
     UnsupportedFormatError`; el resto sube ⇒ `SOURCE_UNREACHABLE` en el borde.
     """
+    extraction = _extraction_for(vault_root)
     try:
         return (
-            MarkItDown(pdf_limits=_PDF_LIMITS)
+            MarkItDown(pdf_limits=_pdf_limits(extraction))
             .convert(
                 io.BytesIO(data), stream_info=StreamInfo(extension=extension, filename=filename)
             )
             .markdown
         )
+    except ResourceLimitExceeded as exc:
+        raise _limit_from_message(str(exc), extraction) from exc
     except UnsupportedFormatException:
         raise _unsupported(source_uri) from None
 

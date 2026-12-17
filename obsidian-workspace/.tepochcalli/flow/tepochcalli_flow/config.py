@@ -20,10 +20,11 @@ indexables por omisión, `Config.indexer_roots`). `TEPOCHCALLI_TOP_K` (el defaul
 de `search`) NO se lee aquí: lo consume `tepochcalli_mcp.budget` en import,
 donde tampoco hay vault del que leer el toml.
 
-Seguridad: dos fuentes de clave, env > fichero (fix cross-layer 2026-10-28). `api_key_env` es el
-NOMBRE de la variable; `api_key` es la clave literal que el wizard escribe en el
+Seguridad: dos fuentes de clave, env > fichero (fix cross-layer 2026-10-28).
+`env_name_api_key` es el NOMBRE de la variable; `api_key` es la clave literal
+que el wizard escribe en el
 toml gitignored. Ninguna de las dos se renderiza: `api_key` lleva `repr=False` y
-el log del loader solo nombra `api_key_env` (docs/SECURITY.md;
+el log del loader solo nombra `env_name_api_key` (docs/SECURITY.md;
 spec-embeddings.md §Security Considerations).
 
 Este módulo es código de dominio: NO importa `cocoindex` ni `lancedb` (test de
@@ -53,10 +54,26 @@ DEFAULT_EMBEDDING_PROVIDER: Final[EmbeddingProvider] = "none"
 """Proveedor por defecto; `none` = instalación degradada (D15/T6)."""
 
 DEFAULT_EMBEDDING_DEVICE: Final = "cpu"
-DEFAULT_API_KEY_ENV: Final = "TEPOCHCALLI_EMBED_API_KEY"
+DEFAULT_ENV_NAME_API_KEY: Final = "TEPOCHCALLI_EMBED_API_KEY"
 DEFAULT_MAX_CHUNK_SIZE: Final = 1536
 DEFAULT_CHUNK_OVERLAP: Final = 192
+MIN_MAX_CHUNK_SIZE: Final = 256
+MAX_MAX_CHUNK_SIZE: Final = 32768
+MIN_CHUNK_OVERLAP: Final = 0
+MAX_CHUNK_OVERLAP: Final = 32767
 DEFAULT_TOP_K: Final = 5
+DEFAULT_MAX_FILE_BYTES: Final = 104_857_600
+"""Default del motor para `[extraction].max_file_bytes` (100 MiB; F5)."""
+DEFAULT_MAX_TOTAL_CHARS: Final = 20_000_000
+"""Default del motor para `[extraction].max_total_chars` (glifos, doble pasada)."""
+DEFAULT_MAX_OUTPUT_CHARS: Final = 10_000_000
+"""Default del motor para `[extraction].max_output_chars` (chars de salida)."""
+MIN_MAX_FILE_BYTES: Final = 1_048_576
+MAX_MAX_FILE_BYTES: Final = 1_073_741_824
+MIN_MAX_TOTAL_CHARS: Final = 1_000_000
+MAX_MAX_TOTAL_CHARS: Final = 200_000_000
+MIN_MAX_OUTPUT_CHARS: Final = 1_000_000
+MAX_MAX_OUTPUT_CHARS: Final = 100_000_000
 DEFAULT_INDEXER_ROOTS: Final[tuple[str, ...]] = ("00-resources",)
 """Raíces indexadas cuando `INDEXER_DIR` no declara ninguna (`citation.RESOURCES_DIR`).
 
@@ -207,14 +224,14 @@ T6: el loader lo advertía y caía a `local` EN SILENCIO justamente cuando la
 config degradada lo escribe. Es corrección de hechos (ADR-007 ya había
 decidido el estado `none`) ⇒ sin ADR nuevo (plan §2 D15).
 """
-_KNOWN_SECTIONS: Final = ("embedding", "chunking")
+_KNOWN_SECTIONS: Final = ("embedding", "chunking", "extraction")
 
 
 @dataclass(frozen=True)
 class EmbeddingConfig:
     """Sección `[embedding]` — spec-embeddings.md §tepochcalli.toml; device: E1 (D11).
 
-    `api_key_env` es el nombre de la variable y `api_key` la clave literal que
+    `env_name_api_key` es el nombre de la variable y `api_key` la clave literal que
     el wizard escribe en el toml gitignored; solo se usan con
     `provider = "litellm"` y SIEMPRE vía `resolve_api_key()`.
     """
@@ -229,12 +246,14 @@ class EmbeddingConfig:
     """
 
     device: str = DEFAULT_EMBEDDING_DEVICE
-    api_key_env: str = DEFAULT_API_KEY_ENV
+    """`cpu|cuda|cuda:N|mps|auto` (minúsculas exactas, ADR-015); inválido ⇒ `cpu` con aviso."""
+    env_name_api_key: str = DEFAULT_ENV_NAME_API_KEY
+    """Nombre de entorno `^[A-Za-z_][A-Za-z0-9_]*$`; inválido ⇒ default con aviso."""
     api_key: str | None = field(default=None, repr=False)
     """Clave LITERAL del toml (el wizard la escribe en el fichero gitignored).
 
     `repr=False`: ni `repr(EmbeddingConfig())` ni `repr(Config())` la exponen —
-    en logs sale solo el símbolo `api_key_env`. Se resuelve siempre vía
+    en logs sale solo el símbolo `env_name_api_key`. Se resuelve siempre vía
     `resolve_api_key()`, nunca leyendo el campo a pelo.
     """
 
@@ -277,14 +296,14 @@ class EmbeddingConfig:
     """
 
     def resolve_api_key(self) -> str | None:
-        """Clave del proveedor: env nombrada por `api_key_env`, si no `api_key`, si no `None`.
+        """Clave del proveedor: env nombrada por `env_name_api_key`, si no `api_key`, si no `None`.
 
         Única implementación de la precedencia (env > fichero) para los dos
         readers (`app.py` y `tepochcalli_mcp/embedder.py`). Recorta espacios y
         trata la cadena vacía como ausente; devuelve SOLO el valor a mano, que
         nunca debe concatenarse en mensajes, `repr` ni logs.
         """
-        from_env = os.environ.get(self.api_key_env, "").strip()
+        from_env = os.environ.get(self.env_name_api_key, "").strip()
         if from_env:
             return from_env
         return (self.api_key or "").strip() or None
@@ -360,6 +379,24 @@ def _is_valid_api_version(value: str) -> bool:
     return bool(value) and not any(character.isspace() for character in value)
 
 
+_DEVICE_RE: Final = re.compile(r"^(cpu|cuda|cuda:\d+|mps|auto)$")
+"""Devices admitidos de `[embedding].device` — minúsculas exactas (ADR-015, como el wizard)."""
+
+
+def _is_valid_device(value: str) -> bool:
+    """¿`device` utilizable? Solo `cpu` | `cuda` | `cuda:N` (N≥0) | `mps` | `auto`."""
+    return _DEVICE_RE.fullmatch(value) is not None
+
+
+_API_KEY_ENV_RE: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+"""Patrón de nombre de variable de entorno para `[embedding].env_name_api_key`."""
+
+
+def _is_valid_env_name_api_key(value: str) -> bool:
+    """¿`env_name_api_key` es un nombre de entorno buscable? `^[A-Za-z_][A-Za-z0-9_]*$`."""
+    return _API_KEY_ENV_RE.fullmatch(value) is not None
+
+
 LATENCY_GATE_THRESHOLD_MS: Final = 10_000
 """Gate beta.18 D-GATE (spec-mcp-server §Enmienda beta.18): probe API >10 s aborta el refresh."""
 
@@ -401,10 +438,32 @@ def provider_cause_token(exc: BaseException) -> str | None:
 
 @dataclass(frozen=True)
 class ChunkingConfig:
-    """Sección `[chunking]` — en BYTES, no chars (F4/D11, spec-rag-engine.md §Chunking)."""
+    """Sección `[chunking]` — en BYTES, no chars (F4/D11, spec-rag-engine.md §Chunking).
+
+    Rangos admitidos (loader = spec F4 = ejemplo): `max_chunk_size` en
+    [256, 32768] bytes, `overlap` en [0, 32767] bytes y la pareja exige
+    `overlap < max_chunk_size` efectivos; fuera de rango o de tipo no-`int`
+    ⇒ warning + default (la pareja inválida restaura AMBOS defaults).
+    """
 
     max_chunk_size: int = DEFAULT_MAX_CHUNK_SIZE
     overlap: int = DEFAULT_CHUNK_OVERLAP
+
+
+@dataclass(frozen=True)
+class ExtractionConfig:
+    """Sección `[extraction]`: límites por fichero de tamaño y de extracción PDF.
+
+    Sin clave en el TOML manda el default del motor (comportamiento histórico);
+    valor fuera de rango o de tipo no-`int` ⇒ warning + default de ese campo
+    (nunca lanza). Rangos admitidos: `max_file_bytes` en [1 MiB, 1 GiB],
+    `max_total_chars` en [1M, 200M] glifos, `max_output_chars` en [1M, 100M].
+    `max_chars_per_page` (100000) es interno y NO configurable.
+    """
+
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
+    max_total_chars: int = DEFAULT_MAX_TOTAL_CHARS
+    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS
 
 
 @dataclass(frozen=True)
@@ -418,6 +477,7 @@ class Config:
     models_dir: Path = field(compare=False)
     embedding: EmbeddingConfig = EmbeddingConfig()
     chunking: ChunkingConfig = ChunkingConfig()
+    extraction: ExtractionConfig = ExtractionConfig()
     indexer_roots: tuple[str, ...] = DEFAULT_INDEXER_ROOTS
     """Raíces indexables por omisión (`INDEXER_DIR`), relativas al vault (ADR-010)."""
 
@@ -468,19 +528,18 @@ def load_config(vault_root: Path) -> Config:
     resolved = Config(
         models_dir=resolve_models_dir(vault_root),
         embedding=_resolve_embedding(_section(raw, "embedding", config_path), config_path),
-        chunking=_merge_section(
-            "chunking", ChunkingConfig(), _section(raw, "chunking", config_path), config_path
-        ),
+        chunking=_resolve_chunking(_section(raw, "chunking", config_path), config_path),
+        extraction=_resolve_extraction(_section(raw, "extraction", config_path), config_path),
         indexer_roots=_indexer_roots_from_env(),
     )
     logger.debug(
-        "Config de %s: provider=%s model=%s device=%s api_key_env=%s "
+        "Config de %s: provider=%s model=%s device=%s env_name_api_key=%s "
         "(solo se propaga el nombre de la variable, jamás su valor)",
         config_path,
         resolved.embedding.provider,
         resolved.embedding.model,
         resolved.embedding.device,
-        resolved.embedding.api_key_env,
+        resolved.embedding.env_name_api_key,
     )
     return resolved
 
@@ -589,13 +648,121 @@ def _matches_type(value: object, expected: type) -> bool:
     return isinstance(value, expected)
 
 
+_CHUNKING_RANGES: Final[dict[str, tuple[int, int]]] = {
+    "max_chunk_size": (MIN_MAX_CHUNK_SIZE, MAX_MAX_CHUNK_SIZE),
+    "overlap": (MIN_CHUNK_OVERLAP, MAX_CHUNK_OVERLAP),
+}
+"""Rangos admitidos de `[chunking]` (loader = spec F4 = ejemplo, una sola cifra)."""
+
+
+def _resolve_chunking(values: dict[str, object], config_path: Path) -> ChunkingConfig:
+    """Mergea `[chunking]` por tipo + rango, con guarda de pareja (warning + default).
+
+    Mismo patrón que `_resolve_extraction`: `_merge_section` corta el tipo
+    (`bool`/`float`/`str` ⇒ default con aviso, hermanas intactas) y el rango
+    corta cero/negativos/enormes. Encima, la pareja exige
+    `overlap < max_chunk_size` EFECTIVOS: si no se cumple se restauran AMBOS
+    defaults (1536/192), sin inventar valores intermedios — determinista.
+    El loader jamás lanza por esta sección.
+    """
+    defaults = ChunkingConfig()
+    merged = _merge_section("chunking", defaults, values, config_path)
+    updates: dict[str, int] = {}
+    for name, (low, high) in _CHUNKING_RANGES.items():
+        value = getattr(merged, name)
+        if not low <= value <= high:
+            logger.warning(
+                "Valor de '%s' en [chunking] de %s: %s fuera de rango [%s, %s]; "
+                "se usa el default %s",
+                name,
+                config_path,
+                value,
+                low,
+                high,
+                getattr(defaults, name),
+            )
+            updates[name] = getattr(defaults, name)
+    effective = replace(merged, **updates) if updates else merged
+    if effective.overlap >= effective.max_chunk_size:
+        logger.warning(
+            "Pareja [chunking] inválida en %s: overlap=%s debe ser menor que "
+            "max_chunk_size=%s; se restauran ambos defaults (%s/%s)",
+            config_path,
+            effective.overlap,
+            effective.max_chunk_size,
+            defaults.max_chunk_size,
+            defaults.overlap,
+        )
+        return defaults
+    return effective
+
+
+_EXTRACTION_RANGES: Final[dict[str, tuple[int, int]]] = {
+    "max_file_bytes": (MIN_MAX_FILE_BYTES, MAX_MAX_FILE_BYTES),
+    "max_total_chars": (MIN_MAX_TOTAL_CHARS, MAX_MAX_TOTAL_CHARS),
+    "max_output_chars": (MIN_MAX_OUTPUT_CHARS, MAX_MAX_OUTPUT_CHARS),
+}
+"""Rangos admitidos de `[extraction]` (loader = specs = ejemplo, una sola cifra)."""
+
+
+def _resolve_extraction(values: dict[str, object], config_path: Path) -> ExtractionConfig:
+    """Mergea `[extraction]` y acota cada campo a su rango (warning + default si no).
+
+    Reusa `_merge_section` para el tipo (solo `int` positivo sin `bool`; el
+    resto —negativo ya lo corta el rango, cero/float/str lo corta el tipo— ⇒
+    default con aviso, hermanas intactas) y añade el chequeo de rango.
+    El loader jamás lanza por esta sección.
+    """
+    defaults = ExtractionConfig()
+    merged = _merge_section("extraction", defaults, values, config_path)
+    updates: dict[str, int] = {}
+    for name, (low, high) in _EXTRACTION_RANGES.items():
+        value = getattr(merged, name)
+        if not low <= value <= high:
+            logger.warning(
+                "Valor de '%s' en [extraction] de %s: %s fuera de rango [%s, %s]; "
+                "se usa el default %s",
+                name,
+                config_path,
+                value,
+                low,
+                high,
+                getattr(defaults, name),
+            )
+            updates[name] = getattr(defaults, name)
+    return replace(merged, **updates) if updates else merged
+
+
 def _resolve_embedding(values: dict[str, object], config_path: Path) -> EmbeddingConfig:
     """Mergea `[embedding]` y valida provider/model/revisión (spec, D15, ADR-020).
 
     Sin modelo, SHA inválido o endpoint en el id: aviso y `provider = "none"`.
     El loader nunca inventa un modelo ni un SHA (C5.5) y sigue sin lanzar.
+
+    `device`/`env_name_api_key` se sanitizan ANTES de las salidas tempranas, con
+    warning + default de campo y SIN degradar el provider: son campos
+    periféricos — un `device` inválido cae a `cpu` (el RAG sigue útil) y un
+    `env_name_api_key` imposible cae al nombre por defecto, conservando `api_key`
+    (cuyo valor jamás se loguea; el NOMBRE `env_name_api_key` sí es logueable).
     """
     embedding = _merge_section("embedding", EmbeddingConfig(), values, config_path)
+    if not _is_valid_device(embedding.device):
+        logger.warning(
+            "device inválido %r en [embedding] de %s; se usa el default '%s' "
+            "(valores: cpu, cuda, cuda:N, mps, auto)",
+            embedding.device,
+            config_path,
+            DEFAULT_EMBEDDING_DEVICE,
+        )
+        embedding = replace(embedding, device=DEFAULT_EMBEDDING_DEVICE)
+    if not _is_valid_env_name_api_key(embedding.env_name_api_key):
+        logger.warning(
+            "env_name_api_key inválido %r en [embedding] de %s; se usa el default '%s'",
+            embedding.env_name_api_key,
+            config_path,
+            DEFAULT_ENV_NAME_API_KEY,
+        )
+        embedding = replace(embedding, env_name_api_key=DEFAULT_ENV_NAME_API_KEY)
     if not embedding.model:
         logger.warning(
             "model vacío en [embedding] de %s; sin modelo por defecto, proveedor 'none'",

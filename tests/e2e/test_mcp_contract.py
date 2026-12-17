@@ -76,7 +76,7 @@ from support.mcp_server import (
     server_env,
     wire_payload,
 )
-from tepochcalli_flow.config import DEFAULT_API_KEY_ENV, MODEL_DIR_ENV, model_slug
+from tepochcalli_flow.config import DEFAULT_ENV_NAME_API_KEY, MODEL_DIR_ENV, model_slug
 from tepochcalli_mcp import budget, errors
 
 FIXTURE_VAULT = Path(__file__).parents[1] / "fixtures" / "vault_markdown"
@@ -543,7 +543,7 @@ def test_api_auth_travels_the_wire_from_search_on_litellm_without_key(
     clone = _cloned_vault(vault, tmp_path)
     _write_toml(clone, f'[embedding]\nprovider = "litellm"\nmodel = "{SAMPLE_MODEL}"\n')
     # ANTES de montar la env: el hijo hereda `os.environ` sin la clave.
-    monkeypatch.delenv(DEFAULT_API_KEY_ENV, raising=False)
+    monkeypatch.delenv(DEFAULT_ENV_NAME_API_KEY, raising=False)
     env = server_env(clone, models_link)
 
     async def call() -> tuple[CallToolResult, dict[str, object]]:
@@ -557,7 +557,7 @@ def test_api_auth_travels_the_wire_from_search_on_litellm_without_key(
     error = payload["error"]
     assert list(error) == ["code", "message", "fix_hint"]
     assert error["code"] == "E_API_AUTH"
-    assert DEFAULT_API_KEY_ENV in error["message"], "nombra QUÉ clave (accionable)"
+    assert DEFAULT_ENV_NAME_API_KEY in error["message"], "nombra QUÉ clave (accionable)"
     assert error["fix_hint"] == errors.FIX_API_AUTH
     assert "sk-" not in result.content[0].text, "jamás un valor de clave en el wire"
 

@@ -128,7 +128,7 @@ def _install_core_stubs(
         raise AssertionError(f"clave de contexto inesperada: {key!r}")
 
     class _Extract:
-        async def as_async(self, _path: Path) -> str:
+        async def as_async(self, _path: Path, **_kwargs: object) -> str:
             return "texto extraido"
 
     monkeypatch.setattr(app_chunks.coco, "use_context", _use_context)
@@ -267,7 +267,8 @@ def test_failed_document_counts_one_breaker_failure_not_one_per_chunk(
     resources.mkdir(parents=True)
     (vault / ".tepochcalli").mkdir(exist_ok=True)
     (vault / ".tepochcalli" / "tepochcalli.toml").write_text(
-        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\napi_key_env = "FAKE_KEY_ENV"\n',
+        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\n'
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
         encoding="utf-8",
     )
     content = "# Falla\n\n" + "palabra " * 1000
@@ -368,7 +369,8 @@ def test_second_window_failure_counts_one_breaker_failure_and_stops_window_three
     resources.mkdir(parents=True)
     (vault / ".tepochcalli").mkdir(exist_ok=True)
     (vault / ".tepochcalli" / "tepochcalli.toml").write_text(
-        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\napi_key_env = "FAKE_KEY_ENV"\n',
+        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\n'
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
         encoding="utf-8",
     )
     content = _content_with_many_chunks(_CHUNK_COUNT)

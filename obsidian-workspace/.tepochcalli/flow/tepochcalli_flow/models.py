@@ -136,6 +136,22 @@ class FileDetail:
     """Token cerrado del proveedor (`auth|not_found|bad_request|rate_limited|
     timeout|network`); `None` si no clasifica. Solo viaja en entradas `error`."""
 
+    size_bytes: int | None = None
+    """Tamaño real del fichero cuando aplica (aditivo): en `oversized` y en
+    `extraction_failed` por límite PDF; `None` en el resto."""
+
+    limit_bytes: int | None = None
+    """`max_file_bytes` efectivo solo en `oversized`; en un límite PDF de
+    extracción es `None` (no es un descarte por tamaño de fichero)."""
+
+    limit_kind: str | None = None
+    """Cupo PDF que ligó (`pdf_total_chars|pdf_output_chars|
+    pdf_per_page_chars|pdf_input_bytes`); solo en `extraction_failed` por límite."""
+
+    limit_chars: int | None = None
+    """Valor efectivo del límite que ligó (en `pdf_input_bytes`, ese valor es
+    en bytes); solo junto a `limit_kind`."""
+
 
 @dataclass(frozen=True)
 class RefreshReport:

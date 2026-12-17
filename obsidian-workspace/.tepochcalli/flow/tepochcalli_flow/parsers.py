@@ -67,13 +67,32 @@ from .citation import (
     validate_offsets,
     verify_slice_identity,
 )
-from .config import ChunkingConfig, Config
+from .config import ChunkingConfig, Config, ExtractionConfig
 
 SPLITTER: Final = RecursiveSplitter()
 """Instancia única del splitter: estadoless, seguro entre documentos (§Chunking)."""
 
-# 0.1.10: 2 pasadas cuentan glifos hacia 2M (~1M salida); 20M no toca otros cupos.
-_PDF_LIMITS: Final = PdfLimits(max_total_chars=20_000_000)
+PDF_MAX_CHARS_PER_PAGE: Final = 100_000
+"""Cupo interno por página de markitdown 0.1.10 — NO configurable (`[extraction]`)."""
+
+
+def _pdf_limits(extraction: ExtractionConfig) -> PdfLimits:
+    """`PdfLimits` efectivos: `max_input_bytes` SIGUE a `max_file_bytes` configurado.
+
+    Así el guard de entrada del pin (128 MiB de fábrica) jamás liga por debajo
+    de un cap subido por el usuario en `[extraction]`. El resto de cupos sale
+    de la misma sección; `max_chars_per_page` queda en su constante interna.
+    """
+    return PdfLimits(
+        max_input_bytes=extraction.max_file_bytes,
+        max_chars_per_page=PDF_MAX_CHARS_PER_PAGE,
+        max_total_chars=extraction.max_total_chars,
+        max_output_chars=extraction.max_output_chars,
+    )
+
+
+_PDF_LIMITS: Final = _pdf_limits(ExtractionConfig())
+"""Cupos por defecto del motor (sin `[extraction]` en el TOML)."""
 
 _SPLITTER_LANGUAGE: Final[dict[DocKind, str]] = {
     "md": "markdown",
@@ -101,10 +120,22 @@ class ExtractionError(Exception):
     indexa como fila vacía: se lanza antes de trocear.
     """
 
-    def __init__(self, detail: str) -> None:
-        """`detail` distingue «corrupto/cifrado» de «sin capa de texto»."""
+    def __init__(
+        self,
+        detail: str,
+        *,
+        limit_kind: str | None = None,
+        limit_chars: int | None = None,
+    ) -> None:
+        """`detail` distingue «corrupto/cifrado» de «sin capa de texto».
+
+        `limit_kind`/`limit_chars` solo cuando ligó un cupo `PdfLimits`: token
+        cerrado del cupo y su valor efectivo (feedback de `files[]`/convert).
+        """
         super().__init__(f"extraction_failed: {detail}")
         self.detail = detail
+        self.limit_kind = limit_kind
+        self.limit_chars = limit_chars
 
 
 @dataclass(frozen=True)
@@ -133,8 +164,25 @@ class DocumentChunk:
     """Embedder que va a vectorizar el chunk — detección de índice mixto (ADR-006)."""
 
 
+def _limit_for_message(message: str, extraction: ExtractionConfig) -> tuple[str | None, int | None]:
+    """Mapea el literal REAL del pin (`_pdf_limits.py` 0.1.10) a `(kind, valor efectivo)`.
+
+    Literales cerrados del paquete instalado, sin substring inventado: cada
+    mensaje de `ResourceLimitExceeded` nombra exactamente un cupo.
+    """
+    if "PDF total character limit exceeded" in message:
+        return "pdf_total_chars", extraction.max_total_chars
+    if "PDF output character limit exceeded" in message:
+        return "pdf_output_chars", extraction.max_output_chars
+    if "PDF per-page character limit exceeded" in message:
+        return "pdf_per_page_chars", PDF_MAX_CHARS_PER_PAGE
+    if "PDF input byte limit exceeded" in message:
+        return "pdf_input_bytes", extraction.max_file_bytes
+    return None, None
+
+
 @coco.fn
-def extract_text(file_path: Path) -> str:
+def extract_text(file_path: Path, *, extraction: ExtractionConfig | None = None) -> str:
     """Extrae el texto de un archivo según su extensión (§Fuentes, §Ruta de documentos).
 
     **Tracked (`@coco.fn`, D58):** su lógica entra en el fingerprint del
@@ -159,10 +207,10 @@ def extract_text(file_path: Path) -> str:
     kind = doc_kind_for(file_path)
     if kind in SOURCE_OFFSETS_DOC_KINDS:
         return file_path.read_text(encoding="utf-8")
-    return _extract_markdown(file_path)
+    return _extract_markdown(file_path, ExtractionConfig() if extraction is None else extraction)
 
 
-def _extract_markdown(file_path: Path) -> str:
+def _extract_markdown(file_path: Path, extraction: ExtractionConfig) -> str:
     """Extrae un documento binario con markitdown y valida que tenga texto.
 
     Fuente instalada `markitdown==0.1.10`: `MarkItDown(pdf_limits=...).convert(path).markdown`
@@ -172,9 +220,14 @@ def _extract_markdown(file_path: Path) -> str:
     producir una fila vacía.
     """
     try:
-        markdown = MarkItDown(pdf_limits=_PDF_LIMITS).convert(file_path).markdown
+        markdown = MarkItDown(pdf_limits=_pdf_limits(extraction)).convert(file_path).markdown
     except ResourceLimitExceeded as exc:
-        raise ExtractionError(f"límite de extracción PDF superado: {exc}") from exc
+        limit_kind, limit_chars = _limit_for_message(str(exc), extraction)
+        raise ExtractionError(
+            f"límite de extracción PDF superado: {exc}",
+            limit_kind=limit_kind,
+            limit_chars=limit_chars,
+        ) from exc
     except MarkItDownException as exc:
         raise ExtractionError(f"documento corrupto, cifrado o no soportado: {exc}") from exc
     except OSError as exc:

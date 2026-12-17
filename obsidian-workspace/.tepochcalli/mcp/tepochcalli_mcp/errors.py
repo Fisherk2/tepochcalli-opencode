@@ -97,6 +97,41 @@ def validation_error(message: str, details: object = None) -> dict[str, object]:
     return {"error": {"code": "VALIDATION_ERROR", "message": message, "details": details}}
 
 
+def extraction_limit(limit_kind: str, limit_chars: int) -> dict[str, object]:
+    """Límite de extracción superado: `VALIDATION_ERROR` honesto con kind/valor.
+
+    El documento existe y es del tipo pedido, pero supera un cupo de
+    `[extraction]` — no es «corrupto» ni «inaccesible»: la acción es dividir
+    el documento o subir el cupo en `tepochcalli.toml`. Sin código nuevo (D39).
+    """
+    unit = "bytes" if limit_kind == "pdf_input_bytes" else "chars"
+    return validation_error(
+        f"El documento supera el límite de procesamiento de extracción "
+        f"({limit_kind}: {limit_chars} {unit}); divídelo o ajusta "
+        f"`[extraction]` en tepochcalli.toml y reintenta.",
+        {"limit_kind": limit_kind, "limit_chars": limit_chars},
+    )
+
+
+def extraction_limit_from(exc: BaseException) -> dict[str, object] | None:
+    """Payload de límite si `exc` lo trae tipado (`limit_kind`/`limit_chars`), si no `None`.
+
+    Lo comparten la cola del conversor y `add_source`: el tipo puede ser el
+    de `convert` en proceso o el `ConvertWorkerError` reconstruido del hijo —
+    en ambos casos los atributos son los mismos y cerrados.
+    """
+    limit_kind = getattr(exc, "limit_kind", None)
+    limit_chars = getattr(exc, "limit_chars", None)
+    if (
+        isinstance(limit_kind, str)
+        and limit_kind
+        and isinstance(limit_chars, int)
+        and not isinstance(limit_chars, bool)
+    ):
+        return extraction_limit(limit_kind, limit_chars)
+    return None
+
+
 def index_empty() -> dict[str, object]:
     """`INDEX_EMPTY` legado — tabla `chunks` inexistente; la guía es `index_refresh()`."""
     return {
@@ -235,10 +270,10 @@ def no_embedder() -> dict[str, object]:
     }
 
 
-def api_auth(api_key_env: str, cause: str | None = None) -> dict[str, object]:
+def api_auth(env_name_api_key: str, cause: str | None = None) -> dict[str, object]:
     """`E_API_AUTH` (T6): clave ausente o rechazada al incrustar — nombra la ENV VAR.
 
-    `api_key_env` es SOLO el nombre de la variable (config guarda el nombre,
+    `env_name_api_key` es SOLO el nombre de la variable (config guarda el nombre,
     jamás el valor — spec-embeddings §Security): un valor de clave es
     estructuralmente imposible en este payload (plan §9 riesgo crítico).
     Cubre la ausencia local (chequeo sin red) y el 401/403 de la API; en ese
@@ -247,7 +282,7 @@ def api_auth(api_key_env: str, cause: str | None = None) -> dict[str, object]:
     payload: dict[str, object] = {
         "code": "E_API_AUTH",
         "message": (
-            f"La clave de API declarada en `{api_key_env}` falta o fue rechazada "
+            f"La clave de API declarada en `{env_name_api_key}` falta o fue rechazada "
             "al incrustar la query."
         ),
         "fix_hint": FIX_API_AUTH,

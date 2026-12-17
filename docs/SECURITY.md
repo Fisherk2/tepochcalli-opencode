@@ -112,9 +112,9 @@ requeriría rewiring del conector, fuera del scope v1):
 * El servidor no expone autenticación (ninguna hace falta en stdio local): la seguridad es la
   del usuario de la máquina.
 * Configuración con secretos: sustitución `{env:VAR}` en `opencode.json` — nunca literal de
-  clave en el JSON commiteado; o `api_key_env` apuntando a variable en
+  clave en el JSON commiteado; o `env_name_api_key` apuntando a variable en
   `.tepochcalli/tepochcalli.toml` local (raíz del runtime).
-* **Clave de API (camino `litellm`):** `api_key_env` guarda **solo el nombre** de la
+* **Clave de API (camino `litellm`):** `env_name_api_key` guarda **solo el nombre** de la
   variable, nunca el valor. La clave no aparece en logs, en el `repr()` de embedder/config ni
   en ningún payload MCP (test de no-fuga, T6); las excepciones de API se reescriben con el
   valor redactado como `***` (`EmbedderApiError`, `embedder.py`) y `from None` para no
@@ -157,7 +157,7 @@ GitHub Release; el protocolo contractual de release por tag (`publish.yml`/`rele
   del usuario).
 * **Clave literal del wizard:** el `api_key` de `[embedding]` sigue viviendo **solo** en
   `.tepochcalli/tepochcalli.toml` (raíz del runtime, gitignored por fichero, §Nunca se commitea); en `opencode.json` solo
-  `{env:VAR}` o `api_key_env` con el **nombre** de la variable, nunca el valor.
+  `{env:VAR}` o `env_name_api_key` con el **nombre** de la variable, nunca el valor.
 * **Anti-exfiltración en `model` (cross-ref):** la guarda que rechaza `://`, `http` y `@` dentro del
   `model` de LiteLLM está **implementada** (`.tepochcalli/flow/tepochcalli_flow/config.py:357-369`) y se
   documenta en la Enmienda 2026-11-18 de
@@ -202,7 +202,7 @@ corrida y `.cache/` es un workspace, no una descarga reanudable.
 | Inyección de prompt vía material ingerido | media | medio | regla de datos-como-citas + `/validate`/`/cite` |
 | Lectura de archivos sensibles por markitdown | media | medio-alto | §MarkItDown arriba; **B′** — entrada y salida validadas dentro del vault (`paths`), `file:` fuera ⇒ `VALIDATION_ERROR`; uso guiado por petición explícita |
 | `arbitrary file write` vía el conversor | baja | alto | `writer.write_atomic` (temp + rename) + idempotencia D66: nunca sobrescribe material del usuario; destino por defecto `00-resources/` (ADR-009) |
-| Fuga de clave de API vía logs o payloads MCP | baja | alto | `api_key_env` guarda solo el nombre; redacción `***` en excepciones; test de no-fuga en logs/`repr`/payload (T6) |
+| Fuga de clave de API vía logs o payloads MCP | baja | alto | `env_name_api_key` guarda solo el nombre; redacción `***` en excepciones; test de no-fuga en logs/`repr`/payload (T6) |
 | Índice expuesto al sincronizar el vault | media | medio | `db/` fuera de git; advertir en APPFLOW/README futuro: nubes personales (OneDrive/Dropbox) copiarían `.tepochcalli/db/` — recomendar excluir el vault o la ruta de sync |
 | Supply-chain (deps Rust/Python) | baja | alto | pins (uv.lock, Cargo.lock), publicación contractual por tag con CI (betas: receta autorizada, solo PyPI) |
 

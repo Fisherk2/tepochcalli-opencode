@@ -88,7 +88,7 @@ def _config(
             provider="litellm",
             model="id-pelado",
             api_key=api_key,
-            api_key_env=KEY_ENV,
+            env_name_api_key=KEY_ENV,
             api_base=api_base,
             api_version=api_version,
         ),
@@ -253,5 +253,5 @@ def test_direct_op_without_api_key_is_auth_error_without_transport(
     with pytest.raises(embedder.EmbedderAuthError) as caught:
         backend._read_embedder(_config(api_key=None))
 
-    assert caught.value.api_key_env == KEY_ENV
+    assert caught.value.env_name_api_key == KEY_ENV
     assert transport.calls == []

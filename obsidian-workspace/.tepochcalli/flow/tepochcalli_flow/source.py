@@ -66,11 +66,14 @@ from cocoindex.connectors import localfs
 from cocoindex.resources.file import FilePathMatcher, PatternFilePathMatcher
 
 from .citation import SOURCE_OFFSETS_DOC_KINDS, DocKind, doc_kind_for, normalize_source_path
+from .config import DEFAULT_MAX_FILE_BYTES as DEFAULT_MAX_FILE_BYTES
+from .config import ExtractionConfig
 from .roots import IndexRoot, normalize_roots
 from .walk_skips import unvisited_skips
 
-DEFAULT_MAX_FILE_BYTES: Final = 100 * 1024 * 1024
-"""Umbral `>100MB → skipped` de spec-rag-engine.md §Fuentes (F5); inyectable en tests."""
+# Umbral `>100MB → skipped` (§Fuentes F5), inyectable en tests. La constante
+# vive en `config` (default del motor de `[extraction]`) y se reexporta aquí
+# para los consumidores históricos (`source.DEFAULT_MAX_FILE_BYTES`).
 
 WHITELIST_PATTERNS: Final[tuple[str, ...]] = (
     "**/*.md",
@@ -164,6 +167,15 @@ class SkippedSource:
     detail: str
     """Explicación humana del motivo, para el log del refresh (§Rollback / Monitoring)."""
 
+    size_bytes: int | None = None
+    """Tamaño observado cuando el `stat()` del pase lo conoce (feedback `files[]`)."""
+
+    limit_kind: str | None = None
+    """Cupo PDF que ligó en un probe de extracción; `None` si no aplicó."""
+
+    limit_chars: int | None = None
+    """Valor efectivo del cupo que ligó; solo junto a `limit_kind`."""
+
 
 type WalkItem = SourceEntry | SkippedSource
 """Elemento de un pase de walk: entrada indexable o descarte con motivo (§Fuentes)."""
@@ -191,6 +203,7 @@ def walk_sources(
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     path_matcher: FilePathMatcher | None = None,
     probe_extraction: bool = True,
+    extraction: ExtractionConfig | None = None,
 ) -> list[WalkItem]:
     """Recorre las `roots` del vault (recursivo) y clasifica cada archivo (§Fuentes).
 
@@ -223,6 +236,7 @@ def walk_sources(
             max_file_bytes=max_file_bytes,
             path_matcher=path_matcher,
             probe_extraction=probe_extraction,
+            extraction=extraction,
         )
     )
     return sorted(items, key=lambda item: item.source_path)
@@ -235,6 +249,7 @@ async def scan_items(
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     path_matcher: FilePathMatcher | None = None,
     probe_extraction: bool = False,
+    extraction: ExtractionConfig | None = None,
 ) -> tuple[list[WalkItem], int]:
     """Core del pase multi-raíz: candidatos + clasificación + entradas silenciosas.
 
@@ -259,12 +274,13 @@ async def scan_items(
                     root.path,
                     max_file_bytes=max_file_bytes,
                     probe_extraction=probe_extraction,
+                    extraction=extraction,
                 )
             )
             scanned += 1
             continue
         scanned += await _scan_directory(
-            vault_root, root, items, max_file_bytes, matcher, probe_extraction
+            vault_root, root, items, max_file_bytes, matcher, probe_extraction, extraction
         )
     return items, scanned
 
@@ -276,6 +292,7 @@ async def _scan_directory(
     max_file_bytes: int,
     matcher: FilePathMatcher,
     probe_extraction: bool,
+    extraction: ExtractionConfig | None = None,
 ) -> int:
     """Camina UNA raíz-directorio: candidatos + clasificación + silenciosas."""
     candidates = await _connector_candidates(root.path, matcher)
@@ -295,6 +312,7 @@ async def _scan_directory(
                 max_file_bytes=max_file_bytes,
                 probe_extraction=probe_extraction,
                 resolved_parent=resolved,
+                extraction=extraction,
             )
         )
     silent = unvisited_skips(vault_root, root.path, path_matcher=matcher)
@@ -322,6 +340,7 @@ def classify_file(
     size_bytes: int | None = None,
     probe_extraction: bool = False,
     resolved_parent: Path | None = None,
+    extraction: ExtractionConfig | None = None,
 ) -> WalkItem:
     """Aplica la regla F5 a un archivo y devuelve su entrada o su skip con motivo.
 
@@ -370,6 +389,7 @@ def classify_file(
             source_path,
             SkipReason.UNREADABLE,
             "sin permiso de lectura (chmod/propiedad) — el pase continúa sin él (F5)",
+            size_bytes=observed_size,
         )
     if observed_size > max_file_bytes:
         return SkippedSource(
@@ -377,18 +397,22 @@ def classify_file(
             source_path,
             SkipReason.OVERSIZED,
             f"{observed_size} bytes superan el umbral de {max_file_bytes} bytes (F5)",
+            size_bytes=observed_size,
         )
     if probe_extraction and kind not in SOURCE_OFFSETS_DOC_KINDS:
         from .parsers import ExtractionError, extract_text
 
         try:
-            extract_text(file_path)
+            extract_text(file_path, extraction=extraction)
         except ExtractionError as exc:
             return SkippedSource(
                 file_path,
                 source_path,
                 SkipReason.EXTRACTION_FAILED,
                 exc.detail,
+                size_bytes=observed_size,
+                limit_kind=exc.limit_kind,
+                limit_chars=exc.limit_chars,
             )
     return SourceEntry(file_path, source_path, kind, observed_size)
 

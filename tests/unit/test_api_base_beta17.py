@@ -225,7 +225,9 @@ def _status_error(name: str, status: int | None) -> BaseException:
 )
 def test_classification_beta17_provider_errors(error: BaseException, code: str, cause: str) -> None:
     """Proveedor ⇒ código congelado + `details.cause`; la clave falsa jamás sale."""
-    cut = embedder.api_cut(_FailingOp(error), api_key=FAKE_KEY, api_key_env="API_KEY_ENV_FALSA")
+    cut = embedder.api_cut(
+        _FailingOp(error), api_key=FAKE_KEY, env_name_api_key="API_KEY_ENV_FALSA"
+    )
     backend = _CutBackend(cut)
 
     payload = asyncio.run(

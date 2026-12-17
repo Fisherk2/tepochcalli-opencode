@@ -126,6 +126,9 @@ class _FileWork:
     absolute_path: str = ""
     """Ruta absoluta para leer/stat (fuera de toda clave: no memoiza ni cita)."""
 
+    size_bytes: int | None = None
+    """Tamaño del walk (`SourceEntry.size_bytes`); feedback en `extraction_failed`."""
+
 
 @dataclass(frozen=True)
 class _ChunkPayload:
@@ -262,7 +265,7 @@ async def _extract_and_embed(
     # `extract_text` está decorado con @coco.fn (D58): `as_async` lo ejecuta en
     # un hilo sin bloquear el loop del environment (D60). Es el ÚNICO
     # decodificador: md/txt UTF-8 estricto; binarios vía markitdown (D50).
-    text = await extract_text.as_async(file_path)
+    text = await extract_text.as_async(file_path, extraction=config.extraction)
     progress.extraction_finished(display, int((time.monotonic() - extraction_start) * 1000))
     _verify_content_hash(file_path, content_hash)  # I1: TOCTOU hash↔lectura
     # La ruta sintética solo aporta el sufijo (`doc_kind`): la cita real la
@@ -368,6 +371,12 @@ class _CoreFailure:
     core_ms: int
     """Tiempo del núcleo hasta el fallo, ms monótonos (suma al sellado)."""
 
+    limit_kind: str | None = None
+    """Cupo PDF que ligó (`ExtractionError.limit_kind`); solo límite de extracción."""
+
+    limit_chars: int | None = None
+    """Valor efectivo del cupo que ligó; solo junto a `limit_kind`."""
+
 
 @dataclass(frozen=True)
 class _SealWork:
@@ -390,6 +399,12 @@ class _SealWork:
 
     core_ms: int = 0
     """Wall time del núcleo (D-FILE2): `FileDetail.ms` = core_ms + sellado."""
+
+    limit_kind: str | None = None
+    """Cupo PDF que ligó; viaja del `_CoreFailure` al `FileDetail` del sellado."""
+
+    limit_chars: int | None = None
+    """Valor efectivo del cupo que ligó; solo junto a `limit_kind`."""
 
 
 def _seal_memo_key(work: _SealWork) -> tuple[str, str, str | None, str]:
@@ -429,16 +444,23 @@ async def index_file(
         else coco.use_context(ROOT_KEY) / work.file.relative_path
     )
     # Re-chequeo TOCTOU classify→read (como hasta hoy): crecer tras el walk
-    # falla ESTE componente en vez de indexar >100MB.
-    if (size := os.stat(file_path).st_size) > source.DEFAULT_MAX_FILE_BYTES:
+    # falla ESTE componente en vez de indexar por encima del cap efectivo.
+    # Sin config (tests históricos con `config=None`) manda la constante del motor.
+    _byte_limit = (
+        config.extraction.max_file_bytes if config is not None else source.DEFAULT_MAX_FILE_BYTES
+    )
+    if (size := os.stat(file_path).st_size) > _byte_limit:
         raise ValueError(
             f"{file_path}: creció a {size} bytes tras el classify "
-            f"(> {source.DEFAULT_MAX_FILE_BYTES}); cambió durante el pase"
+            f"(> {_byte_limit}); cambió durante el pase"
         )
     _record_pass_start(work.file.relative_path)
     started = time.monotonic()
     if work.failure_reason is not None or work.payloads is None:
         reason = work.failure_reason or "ExtractionError"
+        # Feedback de límites: solo `extraction_failed` lleva size/limit_*;
+        # `limit_bytes` queda `None` (no es un descarte por tamaño).
+        _is_limit = reason == "extraction_failed" and work.limit_kind is not None
         _record_pass_outcome(
             FileDetail(
                 path=work.file.relative_path,
@@ -446,6 +468,9 @@ async def index_file(
                 ms=work.core_ms + int((time.monotonic() - started) * 1000),
                 reason=reason,
                 cause=work.cause,
+                size_bytes=work.file.size_bytes if _is_limit else None,
+                limit_kind=work.limit_kind if _is_limit else None,
+                limit_chars=work.limit_chars if _is_limit else None,
             )
         )
         raise RuntimeError(reason)

@@ -66,7 +66,7 @@ KNOWN_ENV: Final = frozenset(
         "INDEXER_DIR",
         TOP_K_ENV,
         MODEL_DIR_ENV,  # destino canónico de modelos (ADR-023 §4.3)
-        "TEPOCHCALLI_EMBED_API_KEY",  # default de `EmbeddingConfig.api_key_env`
+        "TEPOCHCALLI_EMBED_API_KEY",  # default de `EmbeddingConfig.env_name_api_key`
     }
 )
 """Variables que el sistema SÍ lee; `unknown_env` no las reporta."""

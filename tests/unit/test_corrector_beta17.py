@@ -193,7 +193,7 @@ def test_i3_embed_timeout_types_and_next_call_queues_without_overlap(
     """I3: 1ª llamada vence por timeout (cause timeout); la 2ª espera su turno y triunfa."""
     monkeypatch.setattr(embedder, "EMBED_TIMEOUT", 0.3)
     op = _HangingOp()
-    cut = embedder.api_cut(op, api_key=FAKE_KEY, api_key_env="API_KEY_ENV_FALSA")
+    cut = embedder.api_cut(op, api_key=FAKE_KEY, env_name_api_key="API_KEY_ENV_FALSA")
     executor = ThreadPoolExecutor(max_workers=2)
     try:
         with pytest.raises(embedder.EmbedderApiError) as exc_info:

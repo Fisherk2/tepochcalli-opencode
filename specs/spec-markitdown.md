@@ -194,3 +194,7 @@ idempotencia, catálogo, caps de bytes) no cambia.
 * Parse falso más lento que el bound ⇒ error tipado antes de 1 h de reloj de ejecución acotado,
   motivo en el log, cero `.md` y ningún parse vivo tras la respuesta.
 * Parse dentro del bound ⇒ `.md` escrito y resumen de 5 claves idénticos a los de hoy.
+
+## Enmienda — límite de extracción superado en el conversor
+
+Un `ResourceLimitExceeded` del pin (cupos `[extraction]` efectivos vía `load_config(vault_root)` en los tres sitios de `convert.py`; motor: [spec-rag-engine](spec-rag-engine.md)) ya no sube como fallo genérico a `SOURCE_UNREACHABLE`: cruza el worker como límite tipado (`limit_kind` cerrado + valor efectivo) y las tres tools responden `VALIDATION_ERROR` con `details: {limit_kind, limit_chars}` y el mensaje «supera el límite de procesamiento». Resto de la escalera (D39) intacto: corrupto/cifrado/sin capa siguen `SOURCE_UNREACHABLE`; detalle en [spec-mcp-server](spec-mcp-server.md) §Enmienda — límites de extracción.

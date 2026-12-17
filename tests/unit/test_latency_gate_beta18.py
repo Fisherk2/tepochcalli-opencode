@@ -85,7 +85,7 @@ def _vault(tmp_path: Path, provider: str, monkeypatch: pytest.MonkeyPatch) -> Pa
     revision = '\nrevision = "' + "a" * 40 + '"' if provider == "local" else ""
     (tmp_path / ".tepochcalli" / "tepochcalli.toml").write_text(
         f'[embedding]\nprovider = "{provider}"\nmodel = "fake-model"{revision}\n'
-        'api_key_env = "FAKE_KEY_ENV"\n',
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))

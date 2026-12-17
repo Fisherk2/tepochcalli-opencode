@@ -71,7 +71,7 @@ def test_unknown_provider_still_warns_and_falls_back_to_none(
 
 
 def test_none_config_keeps_the_other_embedding_defaults(tmp_path: Path) -> None:
-    """`none` conserva device/api_key_env, pero sin modelo declarado no inventa uno."""
+    """`none` conserva device/env_name_api_key, pero sin modelo declarado no inventa uno."""
     _write_config(tmp_path, NONE_TOML)
 
     config = flow_config.load_config(tmp_path)
@@ -79,7 +79,7 @@ def test_none_config_keeps_the_other_embedding_defaults(tmp_path: Path) -> None:
     assert config.embedding.model == ""
     assert config.embedding.revision == ""
     assert config.embedding.device == flow_config.DEFAULT_EMBEDDING_DEVICE
-    assert config.embedding.api_key_env == flow_config.DEFAULT_API_KEY_ENV
+    assert config.embedding.env_name_api_key == flow_config.DEFAULT_ENV_NAME_API_KEY
 
 
 def test_non_sha_revision_degrades_to_none_without_invented_sha(

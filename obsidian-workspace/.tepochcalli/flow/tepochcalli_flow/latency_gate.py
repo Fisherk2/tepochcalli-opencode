@@ -36,18 +36,18 @@ class EmbeddingApiKeyMissingError(ValueError):
     `EmbeddingConfig.resolve_api_key()`). El mensaje nombra SOLO el nombre de la
     variable y el campo del toml — nunca un valor de clave (plan §9 riesgo
     crítico: «el traceback de litellm filtra la clave»; docs/SECURITY.md) — y el
-    nombre viaja además en el atributo `api_key_env`, que el composition root
+    nombre viaja además en el atributo `env_name_api_key`, que el composition root
     del MCP (`server._refresh_once`) traduce a `E_API_AUTH` sin parsear mensajes.
     """
 
-    def __init__(self, api_key_env: str) -> None:
-        """`api_key_env` es SOLO el nombre de la variable (jamás un valor)."""
+    def __init__(self, env_name_api_key: str) -> None:
+        """`env_name_api_key` es SOLO el nombre de la variable (jamás un valor)."""
         super().__init__(
-            f"falta la clave del embedder: ni la variable de entorno {api_key_env!r} "
+            f"falta la clave del embedder: ni la variable de entorno {env_name_api_key!r} "
             "ni `api_key` en [embedding] de tepochcalli.toml la definen — "
             "define la clave para provider='litellm'"
         )
-        self.api_key_env = api_key_env
+        self.env_name_api_key = env_name_api_key
 
 
 class ProviderLatencyGateError(RuntimeError):
@@ -106,7 +106,7 @@ async def _single_shot_embed(config: flow_config.Config, timeout_seconds: float)
     """
     api_key = config.embedding.resolve_api_key()
     if api_key is None:
-        raise EmbeddingApiKeyMissingError(config.embedding.api_key_env)
+        raise EmbeddingApiKeyMissingError(config.embedding.env_name_api_key)
     effective_model, op_kwargs = flow_config.litellm_model_and_kwargs(
         config.embedding.model, config.embedding.api_base, config.embedding.api_version
     )

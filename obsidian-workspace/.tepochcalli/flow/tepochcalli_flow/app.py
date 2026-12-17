@@ -31,7 +31,7 @@ Sin reimplementación: el walk y los skips F5 salen de `source.build_path_matche
 **Alcance de provider (spec-embeddings §Embeddings + D15/T6):** Strategy en el
 lifespan vía `_build_embedder` — `local` ⇒ `SentenceTransformerEmbedder`
 pineado; `litellm` ⇒ `LiteLLMEmbedder(model, api_key=…)` con la clave leída de
-`api_key_env` (sin clave ⇒ error tipado ANTES de cualquier llamada, con un
+`env_name_api_key` (sin clave ⇒ error tipado ANTES de cualquier llamada, con un
 mensaje que nombra solo la variable); `none` (D15) ⇒ `EmbedderNotConfiguredError` — el MCP
 responde `E_NO_EMBEDDER` ANTES de llegar aquí con sus costuras `is_available`.
 «No se construye a medias» sigue siendo la regla: cada provider o se cablea
@@ -97,6 +97,7 @@ from .latency_gate import _latency_gate_probe
 from .layout import DB_RELPATH, ENGINE_STATE_RELPATH, LOCK_RELPATH, TABLE_NAME  # noqa: F401  # re-export: tests y wiring del flow consumen los nombres vía app
 from .model_store import ensure_local_model
 from .models import EMBEDDER, LANCE_DB, ROOT_KEY, ChunkRow, FileDetail, RefreshReport
+from .parsers import ExtractionError
 from .refresh_lock import acquire_refresh_lock as _acquire_refresh_lock
 from .refresh_lock import release_refresh_lock as _release_refresh_lock
 from .roots import DEFAULT_ROOTS
@@ -142,7 +143,7 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
       path» (firma instalada `ops/sentence_transformers.py:59-65`). Ambos
       caminos (write y read) usan el MISMO path ⇒ mismo binario (D59).
     * `litellm` ⇒ `LiteLLMEmbedder(model, api_key=…)` con la clave de
-      `EmbeddingConfig.resolve_api_key()` (env var `api_key_env` si existe;
+      `EmbeddingConfig.resolve_api_key()` (env var `env_name_api_key` si existe;
       si no, la `api_key` literal del toml gitignored que escribe el wizard —
       misma precedencia que el reader del MCP, una sola implementación). Fuente
       instalada `cocoindex==1.0.25/ops/litellm.py`: los kwargs pasan «to every
@@ -161,7 +162,7 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
 
         api_key = config.embedding.resolve_api_key()
         if api_key is None:
-            raise EmbeddingApiKeyMissingError(config.embedding.api_key_env)
+            raise EmbeddingApiKeyMissingError(config.embedding.env_name_api_key)
         _remember_write_api_key(api_key)
         # Construcción ÚNICA write/read (F1.2): prefijo OpenAI/Azure y kwargs
         # de endpoint salen de `litellm_model_and_kwargs`, nunca de aquí.
@@ -194,6 +195,23 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
         device=config.embedding.device,
         trust_remote_code=config.embedding.trust_remote_code,
     )
+
+
+def _extraction_error_from(exc: BaseException) -> ExtractionError | None:
+    """Busca el `ExtractionError` en la cadena de causas (feedback de límites).
+
+    Igual que `_embed_phase_error_from`: el componente puede emerger envuelto
+    por el engine; `limit_kind`/`limit_chars` se leen del error tipado, nunca
+    de texto libre.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ExtractionError):
+            return current
+        current = current.__cause__ or current.__context__
+    return None
 
 
 def _embed_phase_error_from(exc: BaseException) -> _EmbedPhaseError | None:
@@ -361,7 +379,9 @@ async def build_flow() -> _ScanTally:
         TABLE_NAME,
         table_schema=await lancedb.TableSchema.from_class(ChunkRow, primary_key=["id"]),
     )
-    items, scanned, candidates, skips = await _indexable_items(vault_root, _active_roots)
+    items, scanned, candidates, skips = await _indexable_items(
+        vault_root, _active_roots, extraction=config.extraction
+    )
 
     # F5.3: el núcleo caro se monta UNA vez por contenido único como componente
     # propio (`use_mount` con subpath = hash): su identidad estable entre
@@ -424,7 +444,14 @@ async def build_flow() -> _ScanTally:
                 type(exc).__name__,
                 _scrub_secret(str(exc))[:300],
             )
-            return key, _CoreFailure(reason="extraction_failed", cause=None, core_ms=core_ms)
+            extract_exc = _extraction_error_from(exc)
+            return key, _CoreFailure(
+                reason="extraction_failed",
+                cause=None,
+                core_ms=core_ms,
+                limit_kind=extract_exc.limit_kind if extract_exc is not None else None,
+                limit_chars=extract_exc.limit_chars if extract_exc is not None else None,
+            )
         # D-ATTEMPTS: éxito observado (incluido hit de memo: el cuerpo no corrió,
         # pero `_load_core` sí ve el resultado) resetea los consecutivos; el
         # latcheo, si lo hay, manda (nunca se desarma desde aquí).
@@ -441,12 +468,16 @@ async def build_flow() -> _ScanTally:
             failure_cause: str | None = result.cause
             core_ms = result.core_ms
             payload_digest = ""
+            failure_limit_kind: str | None = result.limit_kind
+            failure_limit_chars: int | None = result.limit_chars
         else:
             payloads = result.payloads
             failure_reason = None
             failure_cause = None
             core_ms = result.core_ms
             payload_digest = result.digest
+            failure_limit_kind = None
+            failure_limit_chars = None
         seal_items = [
             (
                 work.relative_path,
@@ -457,6 +488,8 @@ async def build_flow() -> _ScanTally:
                     cause=failure_cause,
                     core_ms=core_ms,
                     payload_digest=payload_digest,
+                    limit_kind=failure_limit_kind,
+                    limit_chars=failure_limit_chars,
                 ),
             )
             for work in works_by_key[key]
@@ -474,7 +507,10 @@ async def build_flow() -> _ScanTally:
 
 
 async def _indexable_items(
-    vault_root: Path, roots: Sequence[str | Path] | None
+    vault_root: Path,
+    roots: Sequence[str | Path] | None,
+    *,
+    extraction: flow_config.ExtractionConfig | None = None,
 ) -> tuple[list[tuple[str, _FileWork]], int, tuple[tuple[str, bool], ...], tuple[FileDetail, ...]]:
     """Walk multi-raíz + clasificación F5; SOLO indexables + total visitado (T2).
 
@@ -496,7 +532,13 @@ async def _indexable_items(
     `scanned == indexed + skipped` del `RefreshReport` no mienta (hallazgo #5
     de CP-B; spec-mcp-server §`index_refresh`).
     """
-    walked, scanned = await source.scan_items(vault_root, roots)
+    effective = flow_config.ExtractionConfig() if extraction is None else extraction
+    walked, scanned = await source.scan_items(
+        vault_root,
+        roots,
+        max_file_bytes=effective.max_file_bytes,
+        extraction=effective,
+    )
     entries = [entry for entry in walked if isinstance(entry, source.SourceEntry)]
 
     async def _hash_bounded(entry: source.SourceEntry) -> str:
@@ -523,6 +565,7 @@ async def _indexable_items(
                         relative_path=relative.as_posix(),
                         content_hash=hash_by_path[entry.path],
                         absolute_path=str(entry.path),
+                        size_bytes=entry.size_bytes,
                     ),
                 )
             )
@@ -530,12 +573,21 @@ async def _indexable_items(
             candidates.append((relative.as_posix(), entry.doc_kind not in SOURCE_OFFSETS_DOC_KINDS))
         else:
             logger.warning("Descartado %s: %s — %s", entry.source_path, entry.reason, entry.detail)
+            # Feedback de límites (solo donde aplica): `oversized` lleva
+            # size/limit_bytes efectivos; un probe con cupo PDF, limit_*.
+            _oversized = entry.reason is source.SkipReason.OVERSIZED
             skips.append(
                 FileDetail(
                     path=entry.source_path,
                     status="skipped",
                     ms=0,
                     reason=str(entry.reason),
+                    size_bytes=entry.size_bytes
+                    if (_oversized or entry.limit_kind is not None)
+                    else None,
+                    limit_bytes=effective.max_file_bytes if _oversized else None,
+                    limit_kind=entry.limit_kind,
+                    limit_chars=entry.limit_chars,
                 )
             )
     return items, scanned, tuple(candidates), tuple(skips)

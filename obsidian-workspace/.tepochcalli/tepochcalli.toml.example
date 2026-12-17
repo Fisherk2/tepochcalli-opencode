@@ -17,16 +17,25 @@
 
 [embedding]
 provider = "none"             # none | local | litellm
-# model = "<id-de-modelo-HF>"  # p. ej. org/nombre; sin comillas vacías ni default
+# model = "org/nombre"  # local: id de Hugging Face; litellm: proveedor/modelo (sin URL; loader rechaza ://, http, @); sin default
 # revision = "<sha-de-40-hex>" # commit SHA del modelo local, nunca branch/tag
-device = "cpu"                # Solo provider="local": SentenceTransformer(..., device=). Opciones: "cpu" | "cuda" | "cuda:N" (p. ej. "cuda:0") | "mps" | "auto" (delega la detección). Valores de PyTorch/sentence-transformers: el loader no los valida; sin soporte falla al cargar el modelo, no al configurar.
-# provider = "litellm"
-# model = "openai/text-embedding-3-small"   # el prefijo antes de "/" es el proveedor (openai/, cohere/, voyage/, ollama/...); NO es una URL: el loader rechaza "://", "http" y "@"
-# api_key_env = "TEPOCHCALLI_EMBED_API_KEY"  # NOMBRE de la variable de entorno; gana sobre api_key
-# api_key = "sk-..."                         # clave literal alternativa (la escribe el wizard; el fichero real está en .gitignore)
+device = "cpu"                # Solo provider="local": SentenceTransformer(..., device=). Opciones: "cpu" | "cuda" | "cuda:N" (p. ej. "cuda:0") | "mps" | "auto" (delega la detección). Valores admitidos exactos del loader (minúsculas): cpu | cuda | cuda:N (N entero ≥0) | mps | auto; cualquier otro ⇒ warning en el log + device = "cpu" (provider/modelo intactos).
+# env_name_api_key = "TEPOCHCALLI_EMBED_API_KEY"  # nombre de la variable de entorno donde vive la clave (la literal va en api_key); patrón ^[A-Za-z_][A-Za-z0-9_]*$; inválido ⇒ warning + default
+# api_key = "sk-..."                         # VALOR literal de la clave (la escribe el wizard; el fichero real está en .gitignore con permisos 600)
 # api_base = "https://opencode.ai/inference/go/openai/v1"  # endpoint OpenAI-compatible opcional: https (http solo loopback), sin userinfo/query/fragment ni sufijo /embeddings; el modelo efectivo pasa a openai/<id>
 # api_version = "2024-10-21"  # solo ruta Azure (el model es el deployment); ausente en cualquier otra ruta
 
 [chunking]
-max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking
-overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)
+max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking. Rango admitido [256, 32768] bytes; default 1536. No-entero o fuera de rango (bool/float/str/cero/negativo/enorme) ⇒ warning en el log + default 1536 de ese campo (el loader nunca lanza; las hermanas válidas se respetan salvo la pareja, ver abajo)
+overlap = 192                 # unidad: BYTES, no chars. Rango admitido [0, 32767] bytes; default 192 (12,5% de max_chunk_size, mismo ratio que el 128/1024 original en chars). No-entero o fuera de rango ⇒ warning + default 192. Interacción de pareja: overlap debe ser MENOR que max_chunk_size efectivos; si overlap >= max_chunk_size, warning + se restauran AMBOS defaults (1536/192), sin valores intermedios
+
+# Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:
+# copiar el ejemplo no cambia defaults — descomenta para sobrescribir.
+# Fuera de rango/tipo ⇒ warning + default del campo (hermanas intactas).
+# Interacciones: (a) glifos >2× max_output_chars no sirve: liga la salida;
+# (b) max_file_bytes también gobierna PdfLimits.max_input_bytes.
+# max_chars_per_page=100000 es interno, no configurable.
+[extraction]
+# max_file_bytes = 104857600   # bytes por fichero en el walk (F5); rango admitido [1048576, 1073741824]; default 104857600 (100 MiB)
+# max_total_chars = 20000000   # glifos PDF contados en las dos pasadas (≈mitad de salida); rango admitido [1000000, 200000000]; default 20000000
+# max_output_chars = 10000000  # chars de salida PDF/markdown; rango admitido [1000000, 100000000]; default 10000000

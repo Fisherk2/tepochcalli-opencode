@@ -167,6 +167,10 @@ async def write_converted(
             # y TRUNCADO (log-forge: un URI kilométrico no infla el stderr).
             redacted = paths.redact_uri(source_uri)[:300]
             logger.exception("%s: fallo de conversión para %s", tool, redacted)
+            # Límite de extracción: honesto con kind/valor, jamás «inaccesible».
+            limit_payload = errors.extraction_limit_from(exc)
+            if limit_payload is not None:
+                return limit_payload
             kind = getattr(exc, "kind", None)
             cause = kind if isinstance(kind, str) and kind else type(exc).__name__
             return errors.source_unreachable(source_uri, cause)

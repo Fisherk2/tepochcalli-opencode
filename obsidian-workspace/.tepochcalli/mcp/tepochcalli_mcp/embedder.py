@@ -17,7 +17,7 @@ el read path lo **exige** con `require_local_model` y NUNCA descarga: si falta,
 **Excepciones de dominio** (las que los handlers traducen al dialecto `E_*`):
 
 * `EmbedderAuthError` → `E_API_AUTH`: clave AUSENTE (chequeo local, sin red)
-  o rechazada (401/403). Transporta SOLO el nombre de `api_key_env`.
+  o rechazada (401/403). Transporta SOLO el nombre de `env_name_api_key`.
 * `EmbedderOfflineError` → `E_OFFLINE_NO_CACHE`: carga local que falla CON
   modo offline (`HF_HUB_OFFLINE`/`TRANSFORMERS_OFFLINE`).
 * `EmbedderModelError` → `E_MODEL_INVALID`: snapshot ausente, carga local
@@ -73,15 +73,15 @@ class EmbedderAuthError(RuntimeError):
     GREEN de T6: el orden de los `except` importa tanto como las clases).
     """
 
-    def __init__(self, api_key_env: str, cause: str | None = None) -> None:
-        """`api_key_env` es el nombre de la variable (nunca un valor de clave).
+    def __init__(self, env_name_api_key: str, cause: str | None = None) -> None:
+        """`env_name_api_key` es el nombre de la variable (nunca un valor de clave).
 
         `cause` es el token corto de causa del proveedor (F1.5, p. ej. `"auth"`
         ante un 401/403 real); `None` en el chequeo local sin clave. Viaja al
         `details.cause` aditivo del payload, jamás el mensaje del proveedor.
         """
-        super().__init__(api_key_env)
-        self.api_key_env = api_key_env
+        super().__init__(env_name_api_key)
+        self.env_name_api_key = env_name_api_key
         self.cause = cause
 
 
@@ -245,16 +245,16 @@ def build_read_cut(
             "provider='none' (D15): no hay corte de embeddings que construir"
         )
     if provider_mode == "api":
-        api_key_env = config.embedding.api_key_env
+        env_name_api_key = config.embedding.env_name_api_key
         api_key = config.embedding.resolve_api_key()
         if api_key is None:
-            raise EmbedderAuthError(api_key_env)
+            raise EmbedderAuthError(env_name_api_key)
         # Construcción ÚNICA write/read (F1.2): mismo helper que `app.py`.
         effective_model, op_kwargs = litellm_model_and_kwargs(
             config.embedding.model, config.embedding.api_base, config.embedding.api_version
         )
         op = api_op_factory(effective_model, api_key, op_kwargs)
-        return api_cut(op, api_key=api_key, api_key_env=api_key_env)
+        return api_cut(op, api_key=api_key, env_name_api_key=env_name_api_key)
     path = require_local_model(config)
     return local_cut(local_op_factory(path, config.embedding.device))
 
@@ -367,7 +367,7 @@ def api_cut(
     op: AsyncEmbedder,
     *,
     api_key: str,
-    api_key_env: str,
+    env_name_api_key: str,
 ) -> Callable[[str], list[float]]:
     """Ejecuta la op de API y clasifica el fallo del proveedor (F1.5, sin códigos nuevos).
 
@@ -384,7 +384,7 @@ def api_cut(
             raise
         except Exception as exc:  # noqa: BLE001 — frontera: se traduce TODO antes de elevar
             if _is_auth_error(exc):
-                raise EmbedderAuthError(api_key_env, cause="auth") from None
+                raise EmbedderAuthError(env_name_api_key, cause="auth") from None
             cause = _provider_cause(exc)
             if cause in ("not_found", "bad_request"):
                 raise EmbedderModelError(_scrub(str(exc), api_key), cause=cause) from None

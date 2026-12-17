@@ -326,6 +326,10 @@ def test_files_detail_includes_silent_skips_from_the_shadow_walk(
         "status": "skipped",
         "reason": "broken_symlink",
         "cause": None,
+        "size_bytes": None,
+        "limit_bytes": None,
+        "limit_kind": None,
+        "limit_chars": None,
     }
 
 
@@ -360,6 +364,10 @@ def test_content_memo_suffix_change_does_not_reuse_the_wrong_payload(
         "status": "error",
         "reason": "extraction_failed",
         "cause": None,
+        "size_bytes": None,
+        "limit_bytes": None,
+        "limit_kind": None,
+        "limit_chars": None,
     }
 
 

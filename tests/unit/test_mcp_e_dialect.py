@@ -29,7 +29,7 @@ import logging
 from pathlib import Path
 
 import pytest
-from tepochcalli_flow.config import DEFAULT_API_KEY_ENV, Config, EmbeddingConfig
+from tepochcalli_flow.config import DEFAULT_ENV_NAME_API_KEY, Config, EmbeddingConfig
 from tepochcalli_flow.ports import CitedChunk
 from tepochcalli_mcp import embedder, errors
 from tepochcalli_mcp.tools import add_source as add_source_handler
@@ -173,7 +173,7 @@ def test_model_mismatch_precedes_api_auth_and_never_embeds_the_query() -> None:
 
 def test_api_auth_is_emitted_when_all_prior_gates_pass() -> None:
     """Con índice sano y modelo alineado, el fallo de credenciales ⇒ `E_API_AUTH`."""
-    backend = _Backend(cited_error=embedder.EmbedderAuthError(DEFAULT_API_KEY_ENV))
+    backend = _Backend(cited_error=embedder.EmbedderAuthError(DEFAULT_ENV_NAME_API_KEY))
 
     payload = _search(backend=backend)
 
@@ -181,7 +181,7 @@ def test_api_auth_is_emitted_when_all_prior_gates_pass() -> None:
     assert result.is_error is True
     error = json.loads(result.content[0].text)["error"]
     assert error["code"] == "E_API_AUTH"
-    assert DEFAULT_API_KEY_ENV in error["message"]
+    assert DEFAULT_ENV_NAME_API_KEY in error["message"]
     assert error["fix_hint"] == errors.FIX_API_AUTH
     assert backend.cited_calls == 1
 
@@ -319,7 +319,7 @@ def test_litellm_read_wrapper_raises_auth_error_on_401_without_key_in_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """401 de la op ⇒ `EmbedderAuthError` con SOLO el nombre de la env var."""
-    monkeypatch.setenv(DEFAULT_API_KEY_ENV, FAKE_KEY)
+    monkeypatch.setenv(DEFAULT_ENV_NAME_API_KEY, FAKE_KEY)
 
     class _Fake401Error(Exception):
         status_code = 401
@@ -331,7 +331,7 @@ def test_litellm_read_wrapper_raises_auth_error_on_401_without_key_in_message(
     with pytest.raises(embedder.EmbedderAuthError) as exc_info:
         cut("una consulta")
 
-    assert str(exc_info.value) == DEFAULT_API_KEY_ENV
+    assert str(exc_info.value) == DEFAULT_ENV_NAME_API_KEY
     assert FAKE_KEY not in str(exc_info.value)
     assert FAKE_KEY not in repr(exc_info.value)
     assert calls == [(LITELLM_MODEL, FAKE_KEY)], "la op se construyó con la clave"
@@ -341,7 +341,7 @@ def test_litellm_read_wrapper_returns_the_embedding_as_floats() -> None:
     """Camino de éxito: el vector de la op se normaliza a `list[float]`."""
     monkeypatch_env = pytest.MonkeyPatch()
     try:
-        monkeypatch_env.setenv(DEFAULT_API_KEY_ENV, FAKE_KEY)
+        monkeypatch_env.setenv(DEFAULT_ENV_NAME_API_KEY, FAKE_KEY)
         op = _AsyncOp(result=[0.25, 1, "2.5"])
         cut = _api_cut(op)
 
@@ -358,7 +358,7 @@ def test_litellm_read_wrapper_reads_the_key_from_the_toml_when_the_env_is_unset(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Sin env var, la clave sale de `[embedding].api_key` (lo que escribe el wizard)."""
-    monkeypatch.delenv(DEFAULT_API_KEY_ENV, raising=False)
+    monkeypatch.delenv(DEFAULT_ENV_NAME_API_KEY, raising=False)
     op = _AsyncOp(result=[0.5])
     calls: list[tuple[str, str]] = []
     cut = _api_cut(
@@ -376,7 +376,7 @@ def test_litellm_read_wrapper_never_calls_the_provider_without_the_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Sin clave ⇒ `EmbedderAuthError` ANTES de construir la op (cero red)."""
-    monkeypatch.delenv(DEFAULT_API_KEY_ENV, raising=False)
+    monkeypatch.delenv(DEFAULT_ENV_NAME_API_KEY, raising=False)
     calls: list[object] = []
 
     def _factory(_model: str, _key: str, _kwargs: dict[str, str]) -> _AsyncOp:
@@ -390,7 +390,7 @@ def test_litellm_read_wrapper_never_calls_the_provider_without_the_key(
             api_op_factory=_factory,
         )
 
-    assert str(exc_info.value) == DEFAULT_API_KEY_ENV
+    assert str(exc_info.value) == DEFAULT_ENV_NAME_API_KEY
     assert calls == [], "el chequeo de clave es local: la op ni se construye"
 
 
@@ -398,7 +398,7 @@ def test_litellm_read_wrapper_scrubs_the_key_from_non_auth_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Rate limit u otro fallo ⇒ `EmbedderApiError` con la clave SCRUBEADA y `from None`."""
-    monkeypatch.setenv(DEFAULT_API_KEY_ENV, FAKE_KEY)
+    monkeypatch.setenv(DEFAULT_ENV_NAME_API_KEY, FAKE_KEY)
 
     class _Fake429Error(Exception):
         status_code = 429
@@ -421,14 +421,14 @@ def test_litellm_auth_errors_are_classified_by_class_name_without_status_code(
     monkeypatch: pytest.MonkeyPatch, error_name: str
 ) -> None:
     """401/403 que llegan SOLO por nombre de clase (sin `status_code`) ⇒ `EmbedderAuthError`."""
-    monkeypatch.setenv(DEFAULT_API_KEY_ENV, FAKE_KEY)
+    monkeypatch.setenv(DEFAULT_ENV_NAME_API_KEY, FAKE_KEY)
     fake_error = type(error_name, (Exception,), {})
     cut = _api_cut(_AsyncOp(error=fake_error(f"rechazado con {FAKE_KEY}")))
 
     with pytest.raises(embedder.EmbedderAuthError) as exc_info:
         cut("una consulta")
 
-    assert str(exc_info.value) == DEFAULT_API_KEY_ENV, "solo el nombre de la env var"
+    assert str(exc_info.value) == DEFAULT_ENV_NAME_API_KEY, "solo el nombre de la env var"
     assert FAKE_KEY not in str(exc_info.value)
 
 
@@ -520,7 +520,7 @@ def test_real_offline_factory_failure_surfaces_as_e_offline_in_search(
 
 def _auth_refresh(_roots: tuple[str, ...] = ()) -> dict[str, object]:
     """El seam de refresh del composition root tradujo la clave ausente (server._refresh_once)."""
-    raise embedder.EmbedderAuthError(DEFAULT_API_KEY_ENV)
+    raise embedder.EmbedderAuthError(DEFAULT_ENV_NAME_API_KEY)
 
 
 def test_index_refresh_maps_key_missing_to_e_api_auth(tmp_path: Path) -> None:
@@ -602,7 +602,7 @@ def test_all_e_codes_share_the_three_key_shape() -> None:
     """Los 6 `E_*` (5 D7.3 + `E_PROVIDER_LATENCY` beta.18) con orden exacto."""
     payloads = [
         errors.no_embedder(),
-        errors.api_auth(DEFAULT_API_KEY_ENV),
+        errors.api_auth(DEFAULT_ENV_NAME_API_KEY),
         errors.model_invalid(),
         errors.offline_no_cache(),
         errors.model_mismatch({"viejo"}, SAMPLE_MODEL),

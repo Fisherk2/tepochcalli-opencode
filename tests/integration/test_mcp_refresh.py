@@ -305,7 +305,7 @@ def test_refresh_without_api_key_for_litellm_reports_e_api_auth(
     """Config `litellm` SIN la clave ⇒ `E_API_AUTH` canónico — sin red, sin valor de clave.
 
     El flow falla en SU fábrica con el error tipado de clave ausente ANTES de
-    cualquier llamada a la API (chequeo local de `api_key_env`);
+    cualquier llamada a la API (chequeo local de `env_name_api_key`);
     `server._refresh_once` lo traduce a la excepción de dominio del server y
     `index_refresh` responde el dialecto `E_*`. El hijo corre con el canario
     `nonet` de este módulo: cualquier dial real lo convertiría en `INTERNAL`

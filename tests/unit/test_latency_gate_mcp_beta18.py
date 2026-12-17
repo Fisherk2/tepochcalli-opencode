@@ -30,7 +30,8 @@ def _vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "00-resources").mkdir()
     (tmp_path / ".tepochcalli").mkdir()
     (tmp_path / ".tepochcalli" / "tepochcalli.toml").write_text(
-        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\napi_key_env = "FAKE_KEY_ENV"\n',
+        '[embedding]\nprovider = "litellm"\nmodel = "fake-model"\n'
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))

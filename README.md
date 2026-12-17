@@ -344,7 +344,7 @@ For `device` or `chunking`, edit `.tepochcalli/tepochcalli.toml` directly ([ADR-
 
 | Key | Section | How it is changed |
 | --- | --- | --- |
-| `provider`, `model`, `revision`, `api_key_env` / `api_key` | `[embedding]` | `tepochcalli config embedder` (never by hand) |
+| `provider`, `model`, `revision`, `env_name_api_key` / `api_key` | `[embedding]` | `tepochcalli config embedder` (never by hand) |
 | `device` | `[embedding]` | edit the TOML — one of `"cpu"` \| `"cuda"` \| `"cuda:N"` \| `"mps"`; the wizard maps CUDA by compute capability to `cu126` (5.0 ≤ CC < 7.5) or `cu130` ([ADR-027](docs/adr/adr-027-torch-por-compute-capability.md)), AMD/ROCm to `rocm714` TheRock with `[NVIDIA]`/`[AMD]` badges that block the wrong vendor (Linux only in v1, [ADR-028](docs/adr/adr-028-rocm-amd.md)); Windows/macOS build from source |
 | `max_chunk_size`, `overlap` | `[chunking]` | edit the TOML — **forces re-index** (changes chunking) |
 
@@ -552,7 +552,22 @@ What it costs to ingest material into the index, by size. **First ingestion** = 
 - **Embedding model:** **you choose it** — a Hugging Face ID for local indexing and queries, or an API provider. There is no default or preselected model; with no model configured the RAG is `degraded` (`provider: none`, `search` → `E_NO_EMBEDDER`). The indexing RSS figures below include loading the model used in that measurement (~1.3-1.8 GiB); the measured variant and dimensions are recorded in [no-interference.md](docs/acceptance/no-interference.md).
 - **Method:** n=3 per row, nearest-rank percentile, monotonic clock, `VmHWM` peak of the child process (markitdown 190-255 MiB; indexing ≈1,5-1,8 GiB because it loads the model). Details and raw JSON in [docs/acceptance/documents.md](docs/acceptance/documents.md).
 - **Do not extrapolate per page.** Cost per page falls from 221 ms to 98 ms as the document grows (startup is amortized) and **is not monotonic**: a 444-page PDF with 527 k chars takes longer than a 335-page one with 1 M, because PDF composition rules, not page count. The figure that matters is the measurement, not multiplication.
-- **Large documents:** above ~300 pages the first ingestion exceeds 30 s, and v1 **does not cap pages**. `index_refresh` reports progress per document on `stderr`; refreshing such a book takes minutes, not seconds.
+- **Large documents:** above ~300 pages the first ingestion exceeds 30 s. There is no page cap as such, but per-file byte and character limits apply (see [Per-document extraction limits](#per-document-extraction-limits) below). `index_refresh` reports progress per document on `stderr`; refreshing such a book takes minutes, not seconds.
+
+### Per-document extraction limits
+
+There is no page cap as such. PDF extraction is bounded **per file** — not per vault — by the limits below (`markitdown` `PdfLimits`). The values are **defaults configurable** via the `[extraction]` section of `.tepochcalli/tepochcalli.toml` (see the commented example in `obsidian-workspace/.tepochcalli/tepochcalli.toml.example`); out-of-range values fall back to the default with a warning, and the effective limits are reported back in `index_refresh` (`files[]`).
+
+| Limit | Default value | Notes |
+| --- | --- | --- |
+| Input file size | 100 MB (`max_file_bytes`) | Above this the file is skipped (`skipped`, with `size_bytes`/`limit_bytes` in `files[]`); the library input guard follows this cap |
+| Extracted text (output) | 10 000 000 chars per PDF (`max_output_chars`) | Output cap; raising the glyph budget above 2× this cap does not help — this cap binds first |
+| Total glyph budget | 20 000 000 (`max_total_chars`) | Counts glyphs including repeated extraction (the converter makes two passes, pdfplumber + pdfminer), so 20M glyphs ≈ 10M output chars in normal prose |
+| Glyphs per page | 100 000 | `max_chars_per_page`; internal, not configurable; not binding on normal pages |
+
+The page equivalent depends on density: ~6 600 pages at 1 500 chars/page · ~5 000 at 2 000 · ~4 000 at 2 500 · ~3 333 at 3 000 · ~2 500 at 4 000 (dense). Anchors measured above: 952 pages = 2 278 941 chars (~2 394/page) and 1 313 pages = 3 344 734 chars (~2 548/page), so a field book at ~2 500 chars/page fits up to ~4 000 pages — roughly 3× the 1 313-page book.
+
+If a PDF exceeds a character cap it is not indexed, and `files[]` records which limit bound (`limit_kind`/`limit_chars`, plus the file size) — not corruption; the converter tools answer with that same limit instead of an unreachable-source error. Image-heavy PDFs may hit the file-size cap before the character cap.
 
 ### API providers (field measurements)
 
