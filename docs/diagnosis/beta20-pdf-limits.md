@@ -168,9 +168,21 @@ Cifras del informe del commit `887fa0f`:
 
 ## 8. Estado
 
-Los commits `a1c74c2` (fix base) y `887fa0f` (frente combinado) están en
-local sobre `e23ce9b`. Sin bump de versión, sin push, sin tag y sin PR:
-la publicación de beta.21 queda pendiente de orden del dueño.
+Publicado solo en PyPI como `0.1.0-beta.21` (por orden expresa del dueño,
+canal `just pypi-publish-beta`; bump `44aaa97` sobre `78395d3`):
+
+- Rueda `tepochcalli-0.1.0b21-py3-none-manylinux_2_39_x86_64.whl`
+  (14.930.820 B, `upload_time` 2026-12-17T03:57:05Z,
+  sha256 `cc5db8b57bff7df2402ae57035adc207b5792e7d9990012d6b5e24c130086cfc`).
+- Probe independiente `uvx --refresh --from tepochcalli==0.1.0b21
+  tepochcalli --version` → `tepochcalli 0.1.0-beta.21` (1.er intento
+  fallido por propagación del índice; 2.º OK tras 20 s).
+- Sin tag, sin GitHub Release y sin push; gates pre-publicación verdes
+  (`quality` 1034, `md-lint` 0/93, `mermaid-check`, `test-acceptance` 10,
+  `bench-smoke` Δ 2078 ms, `rust-wheel-verify` con payload 956 =
+  `git ls-files`). `just ci` completo y `just coverage` omitidos por
+  decisión expresa del dueño, como en beta.20 (evidencia de suites de la
+  serie en §6).
 
 ### Referencias
 
