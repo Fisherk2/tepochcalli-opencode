@@ -1,76 +1,76 @@
-# ADR-026: Variante de torch según el device elegido
+# ADR-026: Torch variant according to the chosen device
 
-* **Status:** Accepted 2026-12-10 — decisión del dueño (sesión 2026-12-10, slice S3/D2)
+* **Status:** Accepted 2026-12-10 — owner's decision (session 2026-12-10, slice S3/D2)
 * **Date:** 2026-12-10
-* **Decision Makers:** Fisherk2 (dueño; decisión D2 + exclusión de dev deps en el venv de usuario)
-* **Consulted:** [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (device explícito; su trigger de revisión invita a extender los backends de torch bajo el mismo contrato) · [ADR-018](adr-018-refresco-pines-dependencias-payload.md) (política de pines; el pin no cambia) · guía oficial de uv `guides/integration/pytorch` (Context7 `/astral-sh/uv`, 2026-12-10) · índices PyTorch medidos 2026-12-10
-* **Informed:** mantenedores de `pyproject.toml`/`uv.lock` del payload, del wizard (`installer_venv`, `flow_contract`) y del repo dev (Justfile/CI)
-* **Traceability:** evidencia de índice 2026-12-10: `torch-2.14.1+cu130` publicado en <https://download.pytorch.org/whl/cu130/torch/> (24 wheels); `cu126` también publica 2.14.1 (24), `cu128`/`cu129` ninguno (0); `2.14.1+cpu` en <https://download.pytorch.org/whl/cpu/torch/>
+* **Decision Makers:** Fisherk2 (owner; D2 decision + exclusion of dev deps in the user venv)
+* **Consulted:** [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (explicit device; its review trigger invites extending the torch backends under the same contract) · [ADR-018](adr-018-refresco-pines-dependencias-payload.md) (pin policy; the pin does not change) · official uv guide `guides/integration/pytorch` (Context7 `/astral-sh/uv`, 2026-12-10) · PyTorch indexes measured 2026-12-10
+* **Informed:** maintainers of the payload `pyproject.toml`/`uv.lock`, of the wizard (`installer_venv`, `flow_contract`) and of the dev repo (Justfile/CI)
+* **Traceability:** index evidence 2026-12-10: `torch-2.14.1+cu130` published at <https://download.pytorch.org/whl/cu130/torch/> (24 wheels); `cu126` also publishes 2.14.1 (24), `cu128`/`cu129` none (0); `2.14.1+cpu` at <https://download.pytorch.org/whl/cpu/torch/>
 
 ## 1. Context and Problem Statement
 
-El pin CPU incondicional de `torch==2.14.1` (2026-10-21, vía fuente a `pytorch-cpu`) es anterior a ADR-015 (device explícito, 2026-11-19): el wizard persiste `device` y el flow lo honra en runtime, pero el `uv sync` del wizard nunca lo veía — toda instalación resolvía ruedas solo-CPU aunque el usuario hubiera elegido CUDA. Además, el gate `embed-check` cargaba el modelo sin `device=`. Y el sync de usuario instalaba el grupo `dev` (pytest/mypy/ruff…), que es del repo, no del vault.
+The unconditional CPU pin of `torch==2.14.1` (2026-10-21, via source to `pytorch-cpu`) predates ADR-015 (explicit device, 2026-11-19): the wizard persists `device` and the flow honors it at runtime, but the wizard's `uv sync` never saw it — every installation resolved CPU-only wheels even if the user had chosen CUDA. In addition, the `embed-check` gate loaded the model without `device=`. And the user sync installed the `dev` group (pytest/mypy/ruff…), which belongs to the repo, not to the vault.
 
 ## 2. Decision Drivers
 
-* **El device elegido manda también en disco:** si el usuario elige CUDA, el venv debe contener la variante CUDA; si elige CPU, la CPU — nunca ambas (extras en conflicto).
-* **Un solo lock universal:** un `uv.lock` que contenga ambas variantes; la elección se hace en tiempo de sync, no en tiempo de lock.
-* **Preservar la intención uv#9446:** uv ignora los source-pins sobre deps transitivas; el pin directo de torch debe seguir existiendo por variante para rutear cada extra a su index.
-* **El venv de usuario no lleva herramientas de desarrollo** (decisión del dueño en esta sesión).
+* **The chosen device also rules on disk:** if the user chooses CUDA, the venv must contain the CUDA variant; if CPU, the CPU one — never both (conflicting extras).
+* **A single universal lock:** one `uv.lock` containing both variants; the choice is made at sync time, not at lock time.
+* **Preserve the uv#9446 intent:** uv ignores source-pins on transitive deps; the direct torch pin must keep existing per variant to route each extra to its index.
+* **The user venv carries no development tools** (owner's decision in this session).
 
 ## 3. Considered Options
 
-* **Option A (elegida):** extras `cpu`/`cu130` en conflicto (`[tool.uv] conflicts`), cada uno con `torch==2.14.1` y source a su index explícito; el wizard pasa `--extra` según el device persistido.
-* **Option B:** subir el pin de torch a una versión presente en ambos índices — innecesaria: 2.14.1 ya publica `+cpu` y `+cu130` (evidencia arriba); tocaría ADR-018 sin necesidad.
-* **Option C:** `default-extras = ["cpu"]` en vez de `--extra` explícito por invocación — no adoptada: la interacción default+explícito frente a `conflicts` dejaría el sync CUDA del wizard dependiente de una semántica no verificada; el patrón explícito por invocación es el de la guía oficial.
+* **Option A (chosen):** extras `cpu`/`cu130` in conflict (`[tool.uv] conflicts`), each with `torch==2.14.1` and source to its explicit index; the wizard passes `--extra` according to the persisted device.
+* **Option B:** raise the torch pin to a version present in both indexes — unnecessary: 2.14.1 already publishes `+cpu` and `+cu130` (evidence above); it would touch ADR-018 without need.
+* **Option C:** `default-extras = ["cpu"]` instead of an explicit `--extra` per invocation — not adopted: the default+explicit interaction against `conflicts` would leave the wizard's CUDA sync dependent on unverified semantics; the explicit per-invocation pattern is that of the official guide.
 
 ## 4. Decision Outcome
 
-**Chosen option:** Option A, porque es el patrón oficial de uv para PyTorch por extra, mantiene un único lock y hace efectiva en disco la elección de device de ADR-015.
+**Chosen option:** Option A, because it is uv's official pattern for PyTorch by extra, keeps a single lock and makes ADR-015's device choice effective on disk.
 
-* `pyproject.toml`: torch sale de `[project] dependencies` a `[project.optional-dependencies]` (`cpu`, `cu130`), con `conflicts = [[{extra="cpu"}, {extra="cu130"}]]` y `[tool.uv.sources]` por extra a los indexes explícitos `pytorch-cpu`/`pytorch-cu130`.
-* Wizard: `uv sync --frozen --no-dev --extra <extra>` (`cuda`/`cuda:N` → `cu130`; resto, incluidos api/none, → `cpu` por forma de venv uniforme) con `UV_LINK_MODE=copy` (N0: sin fallback de hardlink entre filesystems; en NTFS/fuseblk el sync frío medía 400,1 s con copia completa).
-* Gate: el wizard pasa `--device <persistido>` a `embed-check` y el flow lo entrega a `SentenceTransformer(device=...)`; si la rueda instalada no soporta el device, el fallo sube como fallo del gate — nunca fallback silencioso a CPU.
-* Repo dev: `just python-sync` y cada `uv run` del Justfile llevan `--extra cpu` (medido: sin el extra, `uv run` instalaba la pila `cu130` —20 paquetes— sobre la variante CPU); el sync de CI igual.
+* `pyproject.toml`: torch leaves `[project] dependencies` for `[project.optional-dependencies]` (`cpu`, `cu130`), with `conflicts = [[{extra="cpu"}, {extra="cu130"}]]` and `[tool.uv.sources]` per extra to the explicit `pytorch-cpu`/`pytorch-cu130` indexes.
+* Wizard: `uv sync --frozen --no-dev --extra <extra>` (`cuda`/`cuda:N` → `cu130`; the rest, including api/none, → `cpu` for a uniform venv shape) with `UV_LINK_MODE=copy` (N0: no hardlink fallback between filesystems; on NTFS/fuseblk the cold sync measured 400.1 s with full copy).
+* Gate: the wizard passes `--device <persisted>` to `embed-check` and the flow delivers it to `SentenceTransformer(device=...)`; if the installed wheel does not support the device, the failure rises as a gate failure — never a silent fallback to CPU.
+* Dev repo: `just python-sync` and every `uv run` in the Justfile carry `--extra cpu` (measured: without the extra, `uv run` installed the `cu130` stack —20 packages— over the CPU variant); the CI sync likewise.
 
 ### 4.1 Confirmation
 
-* `just payload-lock-check` verde y el lock contiene `2.14.1+cpu` y `2.14.1+cu130`.
-* Tests Rust fijan la matriz device→extra (`sync_args`) y `--no-dev`/`UV_LINK_MODE=copy`; el fake Python fija que `--device` llega a los kwargs del constructor.
-* `just python-sync`, `just rust-ci`, lint/fmt/tipos Python y `test_flow_cli` verdes (2026-12-10).
+* `just payload-lock-check` green and the lock contains `2.14.1+cpu` and `2.14.1+cu130`.
+* Rust tests pin the device→extra matrix (`sync_args`) and `--no-dev`/`UV_LINK_MODE=copy`; the Python fake pins that `--device` reaches the constructor kwargs.
+* `just python-sync`, `just rust-ci`, Python lint/fmt/types and `test_flow_cli` green (2026-12-10).
 
 ## 5. Pros and Cons of the Options
 
-### Option A — extras en conflicto + `--extra` por device
+### Option A — conflicting extras + `--extra` by device
 
-* ✅ **Pros:** el device elegido se materializa en disco; un solo lock; patrón oficial uv.
-* ⚠️ **Cons:** elegir CUDA descarga la pila completa (~5 GB frente a ~1–2 GB de la variante CPU).
-* ⚖️ **Neutral:** el sync exige exactamente un extra; ningún `uv sync`/`uv run` del repo puede ser «bare».
+* ✅ **Pros:** the chosen device is materialized on disk; a single lock; official uv pattern.
+* ⚠️ **Cons:** choosing CUDA downloads the full stack (~5 GB vs ~1–2 GB for the CPU variant).
+* ⚖️ **Neutral:** the sync requires exactly one extra; no `uv sync`/`uv run` in the repo can be "bare".
 
-### Option B — subir el pin de torch
+### Option B — raise the torch pin
 
-* ✅ **Pros:** elegiría versión con cu builds garantizados.
-* ⚠️ **Cons:** innecesario (2.14.1 ya está en ambos índices) y reabre la política de pines de ADR-018.
+* ✅ **Pros:** it would choose a version with guaranteed cu builds.
+* ⚠️ **Cons:** unnecessary (2.14.1 is already in both indexes) and it reopens ADR-018's pin policy.
 
 ### Option C — `default-extras`
 
-* ✅ **Pros:** ningún invocador necesitaría `--extra`.
-* ⚠️ **Cons:** riesgo de conflicto default+explícito en el sync CUDA; semántica no verificada.
+* ✅ **Pros:** no caller would need `--extra`.
+* ⚠️ **Cons:** default+explicit conflict risk in the CUDA sync; unverified semantics.
 
 ## 6. Consequences
 
-* ✅ **Positives:** instalar con GPU deja de ser CPU-only en silencio; el gate mide el modelo en el device real; el venv de usuario deja de arrastrar el grupo `dev`.
-* ⚠️ **Negatives / Risks:** ~5 GB extra cuando se elige CUDA; en NTFS el tiempo de copia sigue siendo el coste dominante (`UV_LINK_MODE=copy` lo hace explícito, no gratis); la variante `cu130` solo existe si PyTorch publica ese wheel para el pin (caveat de disponibilidad de índice: si una versión pineada no tuviera build CUDA, toca Option B); en macOS la variante CUDA no instala (la guía de uv lo advierte) — el wizard mapea `mps`/`auto` a `cpu`.
-* ⚖️ **Neutral / Paradigm Shifts:** todo `uv sync`/`uv run` del repo declara `--extra cpu`; un venv de desarrollo fresco necesita `just python-sync` antes de la primera corrida (los `uv run` posteriores conservan la variante instalada).
+* ✅ **Positives:** installing with a GPU stops being silently CPU-only; the gate measures the model on the real device; the user venv stops dragging the `dev` group.
+* ⚠️ **Negatives / Risks:** ~5 GB extra when CUDA is chosen; on NTFS copy time remains the dominant cost (`UV_LINK_MODE=copy` makes it explicit, not free); the `cu130` variant only exists if PyTorch publishes that wheel for the pin (index-availability caveat: if a pinned version had no CUDA build, Option B applies); on macOS the CUDA variant does not install (the uv guide warns about it) — the wizard maps `mps`/`auto` to `cpu`.
+* ⚖️ **Neutral / Paradigm Shifts:** every `uv sync`/`uv run` in the repo declares `--extra cpu`; a fresh development venv needs `just python-sync` before the first run (later `uv run`s keep the installed variant).
 
 ## 7. Related Decisions
 
-* [ADR-015](adr-015-dispositivo-inferencia-wizard.md) — device explícito; este ADR ejerce su trigger de revisión sobre backends de torch sin tocar su contrato.
-* [ADR-018](adr-018-refresco-pines-dependencias-payload.md) — política de pines: el pin `torch==2.14.1` no cambia, solo cambia dónde vive.
-* [ADR-011](adr-011-politica-dependencias-dos-librerias.md) — dos librerías: se mantiene; torch sigue siendo transitivo vía `sentence-transformers`, pineado directo por variante.
+* [ADR-015](adr-015-dispositivo-inferencia-wizard.md) — explicit device; this ADR exercises its review trigger on torch backends without touching its contract.
+* [ADR-018](adr-018-refresco-pines-dependencias-payload.md) — pin policy: the `torch==2.14.1` pin does not change, only where it lives.
+* [ADR-011](adr-011-politica-dependencias-dos-librerias.md) — two libraries: kept; torch remains transitive via `sentence-transformers`, directly pinned per variant.
 
 ## 8. Compliance and Review
 
-* **Success metrics:** una instalación con `device = "cuda"` contiene `torch+cu130` y su `embed-check` corre con `--device cuda…`; una con `cpu`, `torch+cpu`; `just payload-lock-check` verde.
+* **Success metrics:** an installation with `device = "cuda"` contains `torch+cu130` and its `embed-check` runs with `--device cuda…`; one with `cpu`, `torch+cpu`; `just payload-lock-check` green.
 * **Next review date:** 2027-06-10
-* **Revisit triggers:** que el pin de torch deje de publicar build CUDA o CPU en su índice; que aparezca un backend nuevo (otro `cuXXX`/`mps`) que el wizard deba ofrecer; que `default-extras` demuestre semántica segura frente a `conflicts`.
+* **Revisit triggers:** the torch pin stops publishing a CUDA or CPU build in its index; a new backend appears (another `cuXXX`/`mps`) that the wizard must offer; `default-extras` demonstrates safe semantics against `conflicts`.

@@ -1,17 +1,17 @@
-# ADRs deprecados — `docs/adr/deprecated/`
+# Deprecated ADRs — `docs/adr/deprecated/`
 
-> Índice de decisiones **históricas**, conservadas como registro inmutable. Los cuerpos están
-> **congelados byte a byte**: nunca se re-editan, ni siquiera para corregir enlaces relativos
-> escritos cuando el fichero vivía en `docs/adr/`. Para la decisión vigente, sigue el
-> reemplazo; el índice vivo está en [docs/ARCHITECTURE.md](../../ARCHITECTURE.md) y en
+> Index of **historical** decisions, kept as an immutable record. Their bodies are
+> **frozen byte by byte**: they are never re-edited, not even to fix relative links
+> written when the file lived in `docs/adr/`. For the current decision, follow the
+> replacement; the live index is in [docs/ARCHITECTURE.md](../../ARCHITECTURE.md) and in
 > [SPEC.md](../../../SPEC.md).
 
-| ADR | Razón de la deprecación | Reemplazo vigente |
+| ADR | Reason for deprecation | Current replacement |
 | --- | --- | --- |
-| [ADR-003 — cargo-dist + GitHub Releases](adr-003-distribucion-cargo-dist.md) | Backend de release nunca materializado: `dist.toml` borrado, TD-51 cerrada | [ADR-014](../adr-014-distribucion-uvx-pypi.md) (canal `uvx` + PyPI) |
-| [ADR-006 — MiniLM como embedding default](adr-006-minilm-multilingue-default.md) | Se retira el modelo default y la preselección: no hay modelo por omisión | [ADR-020](../adr-020-catalogo-embedders-sin-default.md) |
-| [ADR-013 — canal `cargo binstall`](adr-013-distribucion-cargo-binstall.md) | Canal sustituido; `cargo binstall` queda como heredado | [ADR-014](../adr-014-distribucion-uvx-pypi.md) |
-| [ADR-026 — torch por device](adr-026-torch-por-device.md) | Solo su mapeo `device`→extra queda superseded por el compute capability; el resto del cuerpo sigue vigente | [ADR-027](../adr-027-torch-por-compute-capability.md) y [ADR-028](../adr-028-rocm-amd.md) |
+| [ADR-003 — cargo-dist + GitHub Releases](adr-003-distribucion-cargo-dist.md) | Release backend never materialized: `dist.toml` deleted, TD-51 closed | [ADR-014](../adr-014-distribucion-uvx-pypi.md) (`uvx` + PyPI channel) |
+| [ADR-006 — MiniLM as default embedding](adr-006-minilm-multilingue-default.md) | The default model and preselection are retired: there is no default model | [ADR-020](../adr-020-catalogo-embedders-sin-default.md) |
+| [ADR-013 — `cargo binstall` channel](adr-013-distribucion-cargo-binstall.md) | Channel replaced; `cargo binstall` remains as legacy | [ADR-014](../adr-014-distribucion-uvx-pypi.md) |
+| [ADR-026 — torch by device](adr-026-torch-por-device.md) | Only its `device`→extra mapping is superseded by compute capability; the rest of the body remains in force | [ADR-027](../adr-027-torch-por-compute-capability.md) and [ADR-028](../adr-028-rocm-amd.md) |
 
-El cambio de decisión se hace siempre con ADR nuevo que reemplaza al anterior (regla D1-D8 de
-[AGENTS.md](../../../AGENTS.md)); los ADR `Accepted` no se re-editan.
+A decision change is always made with a new ADR replacing the previous one (D1-D8 rule in
+[AGENTS.md](../../../AGENTS.md)); `Accepted` ADRs are not re-edited.

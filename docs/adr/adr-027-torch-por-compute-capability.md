@@ -1,78 +1,78 @@
-# ADR-027: Variante de torch según el compute capability de la GPU
+# ADR-027: Torch variant according to the GPU compute capability
 
-* **Status:** Accepted, 2026-12-11 — FTR del dueño: cu126 automático elegido vía question en sesión 2026-12-11
+* **Status:** Accepted, 2026-12-11 — owner's FTR: automatic cu126 chosen via question in session 2026-12-11
 * **Date:** 2026-12-11
-* **Decision Makers:** Fisherk2 (dueño; decisión en sesión 2026-12-11: GPU con CC <7.5 → extra `cu126` auto-seleccionado por el CC sonda)
-* **Consulted:** [ADR-026](deprecated/adr-026-torch-por-device.md) (variante por device; este ADR **supersede** solo su mapeo device→extra, el resto sigue vigente) · [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (device explícito) · fuente primaria PyTorch `torch/cuda/__init__.py` v2.14.1 (`PYTORCH_RELEASES_CODE_CC`) · índices PyTorch verificados 2026-12-11
-* **Informed:** mantenedores de `pyproject.toml`/`uv.lock` del payload y del wizard (`installer_venv`, sonda de host)
-* **Traceability:** fallo de campo beta.13 (GTX 1050, sm_61: la rueda `+cu130` no compila su arquitectura y el gate `embed-check` muere al cargar el modelo); lock regenerado 2026-12-11: 163 → 180 paquetes, 914 181 → 977 770 bytes, con `torch 2.14.1+cu126` presente (linux+win)
+* **Decision Makers:** Fisherk2 (owner; decision in session 2026-12-11: GPU with CC <7.5 → extra `cu126` auto-selected by the probed CC)
+* **Consulted:** [ADR-026](deprecated/adr-026-torch-por-device.md) (variant by device; this ADR **supersedes** only its device→extra mapping, the rest remains in force) · [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (explicit device) · PyTorch primary source `torch/cuda/__init__.py` v2.14.1 (`PYTORCH_RELEASES_CODE_CC`) · PyTorch indexes verified 2026-12-11
+* **Informed:** maintainers of the payload `pyproject.toml`/`uv.lock` and of the wizard (`installer_venv`, host probe)
+* **Traceability:** beta.13 field failure (GTX 1050, sm_61: the `+cu130` wheel does not compile its architecture and the `embed-check` gate dies loading the model); lock regenerated 2026-12-11: 163 → 180 packages, 914 181 → 977 770 bytes, with `torch 2.14.1+cu126` present (linux+win)
 
 ## 1. Context and Problem Statement
 
-ADR-026 mapea todo device CUDA a la única rueda `cu130`. Pero PyTorch compila cada rueda CUDA para un conjunto cerrado de arquitecturas: según `PYTORCH_RELEASES_CODE_CC` (fuente primaria `torch/cuda/__init__.py` v2.14.1), la rueda cu126 cubre los códigos {50, 60, 70, 75, 80, 86, 90} y la cu130 {75, 80, 86, 90, 100, 120}. Una GPU con compute capability <7.5 (p. ej. la GTX 1050 sm_61 del fallo beta.13) recibe una rueda que no puede ejecutar su arquitectura: el sync «funciona» y el gate muere al construir el modelo en CUDA. La sonda de host solo devolvía el nombre de la GPU; el CC ni se preguntaba.
+ADR-026 maps every CUDA device to the single `cu130` wheel. But PyTorch compiles each CUDA wheel for a closed set of architectures: according to `PYTORCH_RELEASES_CODE_CC` (primary source `torch/cuda/__init__.py` v2.14.1), the cu126 wheel covers codes {50, 60, 70, 75, 80, 86, 90} and cu130 {75, 80, 86, 90, 100, 120}. A GPU with compute capability <7.5 (e.g. the GTX 1050 sm_61 of the beta.13 failure) receives a wheel that cannot execute its architecture: the sync "works" and the gate dies building the model on CUDA. The host probe only returned the GPU name; the CC was never even asked.
 
 ## 2. Decision Drivers
 
-* **La rueda debe corresponder a la arquitectura real:** el mapeo device→extra necesita el CC sonda, no solo el device persistido.
-* **Un solo lock universal:** las tres variantes (`cpu`, `cu126`, `cu130`) conviven en el mismo `uv.lock`; la elección se hace en tiempo de sync (mismo principio que ADR-026), con conflictos por pares entre los tres extras.
-* **Sin CC conocido se conserva el comportamiento ADR-026** (CUDA → cu130): la sonda puede fallar y eso nunca debe tumbar la instalación.
-* **CC <5.0 no lo compila ninguna rueda** (cu126 empieza en el código 50): se mapea a cu130 y el gate tipado explica el remedio (ver §6).
-* **El pin no cambia:** `torch==2.14.1` sigue siendo el pin (ADR-018); solo se añade un tercer extra con su index explícito.
+* **The wheel must match the real architecture:** the device→extra mapping needs the probed CC, not only the persisted device.
+* **A single universal lock:** the three variants (`cpu`, `cu126`, `cu130`) coexist in the same `uv.lock`; the choice is made at sync time (same principle as ADR-026), with pairwise conflicts among the three extras.
+* **Without a known CC, ADR-026 behavior is kept** (CUDA → cu130): the probe can fail and that must never bring down the installation.
+* **No wheel compiles CC <5.0** (cu126 starts at code 50): it maps to cu130 and the typed gate explains the remedy (see §6).
+* **The pin does not change:** `torch==2.14.1` remains the pin (ADR-018); only a third extra with its explicit index is added.
 
 ## 3. Considered Options
 
-* **Option A (elegida):** tercer extra `cu126` (`torch==2.14.1` desde `https://download.pytorch.org/whl/cu126`, index explícito) + conflictos por pares `cpu↔cu126`, `cpu↔cu130`, `cu126↔cu130`; la sonda pregunta `compute_cap` además del nombre y `sync_extra(device, cc)` elige: CUDA con 5.0 ≤ CC < 7.5 → `cu126`; resto de CUDA (CC ≥7.5, desconocido, <5.0) → `cu130`; no-CUDA → `cpu`.
-* **Option B:** detectar el CC solo para avisar (sin cambiar la rueda) — rechazada: el aviso no evita el fallo de campo; el dueño eligió el automático vía question (2026-12-11).
-* **Option C:** bajar el pin de torch a una versión con rueda que cubra CC <7.5 y ≥7.5 a la vez — no existe tal rueda única en los índices verificados (las ruedas son por versión de CUDA con sets de arch disjuntos en el borde 7.5); tocaría ADR-018 sin necesidad.
+* **Option A (chosen):** third extra `cu126` (`torch==2.14.1` from `https://download.pytorch.org/whl/cu126`, explicit index) + pairwise conflicts `cpu↔cu126`, `cpu↔cu130`, `cu126↔cu130`; the probe asks `compute_cap` in addition to the name and `sync_extra(device, cc)` chooses: CUDA with 5.0 ≤ CC < 7.5 → `cu126`; rest of CUDA (CC ≥7.5, unknown, <5.0) → `cu130`; non-CUDA → `cpu`.
+* **Option B:** detect the CC only to warn (without changing the wheel) — rejected: the warning does not prevent the field failure; the owner chose the automatic one via question (2026-12-11).
+* **Option C:** lower the torch pin to a version with a wheel covering CC <7.5 and ≥7.5 at once — no such single wheel exists in the verified indexes (wheels are by CUDA version with arch sets disjoint at the 7.5 edge); it would touch ADR-018 without need.
 
 ## 4. Decision Outcome
 
-**Chosen option:** Option A, porque `torch==2.14.1+cu126` existe en el índice cu126 (24 wheels cp312 linux/win, verificado 2026-12-11), el patrón es el mismo de ADR-026 extendido a tres extras, y el CC es un dato que `nvidia-smi` ya expone en la misma consulta del nombre.
+**Chosen option:** Option A, because `torch==2.14.1+cu126` exists in the cu126 index (24 cp312 linux/win wheels, verified 2026-12-11), the pattern is the same as ADR-026 extended to three extras, and the CC is data that `nvidia-smi` already exposes in the same query as the name.
 
-* `pyproject.toml`: extra `cu126 = ["torch==2.14.1"]`, source `{ index = "pytorch-cu126", extra = "cu126" }` e index explícito `https://download.pytorch.org/whl/cu126`; `conflicts` pasa a tres grupos por pares (uv no admite un grupo triple mutuo).
-* Sonda: `nvidia-smi --query-gpu=name,compute_cap --format=csv,noheader`; la primera línea se parte por la ÚLTIMA coma (un nombre con coma no rompe el CC), `6.1` → `(6, 1)`; fallo de parseo o vía rocm ⇒ `compute_capability: None` (la GPU existe, el CC no se sabe). Solo la primera GPU manda: con GPUs heterogéneas el CC es el de la primera (atajo declarado).
-* Wizard: `sync_extra(device, cc)` según la tabla de Option A; el CC llega a `sync_args`, `locked_packages`, `v19_gate` y `run_deps_sync` desde el snapshot memoizado de la sonda en Install (`SysHostProbe`) y en Update (`UpdateDeps.host`). Las etiquetas CUDA de V-10/V-08 muestran el CC medido y, bajo 7.5, la mención `cu126 wheel`.
-* Filtro del lock (V-19) generalizado a tres forks desde el lock regenerado: torch por sufijo `+cpu/+cu126/+cu130`; `nvidia-*-cu12` → cu126; `nvidia-*-cu13` y los `nvidia-*` pelones (ruedas cu13 sin sufijo en este lock) → cu130; `cuda-toolkit`/`cuda-bindings` comparten nombre entre forks y se discriminan por versión (`12.*` vs `13.*`).
+* `pyproject.toml`: extra `cu126 = ["torch==2.14.1"]`, source `{ index = "pytorch-cu126", extra = "cu126" }` and explicit index `https://download.pytorch.org/whl/cu126`; `conflicts` becomes three pairwise groups (uv does not admit a mutual triple group).
+* Probe: `nvidia-smi --query-gpu=name,compute_cap --format=csv,noheader`; the first line is split at the LAST comma (a name with a comma does not break the CC), `6.1` → `(6, 1)`; parse failure or via rocm ⇒ `compute_capability: None` (the GPU exists, the CC is unknown). Only the first GPU rules: with heterogeneous GPUs the CC is that of the first (declared shortcut).
+* Wizard: `sync_extra(device, cc)` according to Option A's table; the CC reaches `sync_args`, `locked_packages`, `v19_gate` and `run_deps_sync` from the probe's memoized snapshot in Install (`SysHostProbe`) and in Update (`UpdateDeps.host`). The CUDA labels of V-10/V-08 show the measured CC and, below 7.5, the `cu126 wheel` mention.
+* Lock filter (V-19) generalized to three forks from the regenerated lock: torch by suffix `+cpu/+cu126/+cu130`; `nvidia-*-cu12` → cu126; `nvidia-*-cu13` and the bare `nvidia-*` (cu13 wheels without suffix in this lock) → cu130; `cuda-toolkit`/`cuda-bindings` share a name across forks and are discriminated by version (`12.*` vs `13.*`).
 
 ### 4.1 Confirmation
 
-* `just payload-lock` EXIT 0 (2026-12-11): «Resolved 180 packages», `torch v2.14.1+cu126` presente junto a `+cpu`/`+cu130`; el fork cu12 entra con `cuda-toolkit 12.6.3`, `cuda-bindings 12.9.11` y los `nvidia-*-cu12` (cublas, cupti, nvrtc, runtime, cudnn, cufft, cufile, curand, cusolver, cusparse, cusparselt, nccl, nvjitlink, nvshmem, nvtx).
-* Tests Rust fijan la matriz device+CC→extra (incl. `<5.0` → cu130 y CC desconocido → cu130) y el filtro de tres forks sobre un lock sintético con ambas ramas de `cuda-toolkit`/`cuda-bindings`.
-* `just payload-lock-check` y `just rust-ci` verdes tras regenerar (slice 1, 2026-12-11).
+* `just payload-lock` EXIT 0 (2026-12-11): "Resolved 180 packages", `torch v2.14.1+cu126` present alongside `+cpu`/`+cu130`; the cu12 fork enters with `cuda-toolkit 12.6.3`, `cuda-bindings 12.9.11` and the `nvidia-*-cu12` (cublas, cupti, nvrtc, runtime, cudnn, cufft, cufile, curand, cusolver, cusparse, cusparselt, nccl, nvjitlink, nvshmem, nvtx).
+* Rust tests pin the device+CC→extra matrix (incl. `<5.0` → cu130 and unknown CC → cu130) and the three-fork filter over a synthetic lock with both `cuda-toolkit`/`cuda-bindings` branches.
+* `just payload-lock-check` and `just rust-ci` green after regenerating (slice 1, 2026-12-11).
 
 ## 5. Pros and Cons of the Options
 
-### Option A — tercer extra cu126 por CC sonda
+### Option A — third cu126 extra by probed CC
 
-* ✅ **Pros:** las GPU 5.0–7.4 instalan una rueda que sí compila su arquitectura; el pin `2.14.1` se conserva en las tres variantes; sin CC se conserva el comportamiento ADR-026.
-* ⚠️ **Cons:** el lock crece (163 → 180 paquetes; +63 KiB en disco del lock y la pila cu12 completa en el índice del resolver); tres grupos de conflicto por pares en vez de uno.
-* ⚖️ **Neutral:** Update re-sincroniza por el mismo mapeo (sin migración de TOML: el device persistido no cambia, cambia la rueda que el mismo device+CC elige); el filtro V-19 sigue siendo una aproximación sin resolver markers (declarado en su `shortcut:`), ahora con `triton`/`cuda-pathfinder` en ambas listas CUDA.
+* ✅ **Pros:** GPUs 5.0–7.4 install a wheel that does compile their architecture; the `2.14.1` pin is kept in all three variants; without a CC, ADR-026 behavior is kept.
+* ⚠️ **Cons:** the lock grows (163 → 180 packages; +63 KiB on disk of the lock and the full cu12 stack in the resolver index); three pairwise conflict groups instead of one.
+* ⚖️ **Neutral:** Update re-syncs by the same mapping (no TOML migration: the persisted device does not change, the wheel that the same device+CC chooses changes); the V-19 filter remains an approximation without resolving markers (declared in its `shortcut:`), now with `triton`/`cuda-pathfinder` in both CUDA lists.
 
-### Option B — avisar sin cambiar la rueda
+### Option B — warn without changing the wheel
 
-* ✅ **Pros:** cero crecimiento del lock.
-* ⚠️ **Cons:** el fallo de campo beta.13 se repetiría con mejor mensaje; rechazada por el dueño (cu126 automático).
+* ✅ **Pros:** zero lock growth.
+* ⚠️ **Cons:** the beta.13 field failure would repeat with a better message; rejected by the owner (automatic cu126).
 
-### Option C — cambiar el pin de torch
+### Option C — change the torch pin
 
-* ✅ **Pros:** un solo extra CUDA.
-* ⚠️ **Cons:** no hay rueda única que cubra ambos lados del borde 7.5 en 2.14.1; reabriría la política de pines (ADR-018) para resolver lo que Option A resuelve con un extra más.
+* ✅ **Pros:** a single CUDA extra.
+* ⚠️ **Cons:** there is no single wheel covering both sides of the 7.5 edge in 2.14.1; it would reopen the pin policy (ADR-018) to solve what Option A solves with one more extra.
 
 ## 6. Consequences
 
-* ✅ **Positives:** una GTX 1050 (sm_61) instala `torch+cu126` y el gate corre en su GPU; el nombre solo ya no decide la rueda en silencio (V-10/V-08 muestran el CC).
-* ⚠️ **Negatives / Risks:** el lock universal es más pesado y el resolver tarda más en frío; GPUs con CC <5.0 siguen sin rueda válida (→ cu130 por la tabla, con el gate tipado como explicación); una sonda que devuelva un CC erróneo elegiría la rueda equivocada (el parseo es estricto y falla a `None` ⇒ cu130, el comportamiento anterior).
-* ⚖️ **Neutral / Paradigm Shifts:** `sync_extra` pasa a recibir el CC (todo caller lo hila desde su sonda: Install y Update incluidos); ningún `tepochcalli.toml` migra — el device persistido se conserva tal cual.
-* ⚖️ **Gate tipado y reintento CPU (mismo slice, 2026-12-11):** `embed-check` lleva un precheck que replica la regla de arch de torch (`DEVICE_REQUIREMENT`) y falla con `E_DEVICE_UNSUPPORTED` antes de construir el modelo si la rueda no tiene kernels para la GPU. En Install, un fallo del gate con device CUDA pregunta explícitamente si reintentar en CPU (aceptar persiste `device = "cpu"` y completa sin re-descargar; declinar o un segundo fallo conserva la semántica fatal V-18/exit 45 con el snapshot preservado). Change (C2) no ofrece reintento: aborta sin aplicar, intacto.
+* ✅ **Positives:** a GTX 1050 (sm_61) installs `torch+cu126` and the gate runs on its GPU; the name alone no longer decides the wheel silently (V-10/V-08 show the CC).
+* ⚠️ **Negatives / Risks:** the universal lock is heavier and the resolver takes longer cold; GPUs with CC <5.0 still have no valid wheel (→ cu130 by the table, with the typed gate as explanation); a probe returning a wrong CC would choose the wrong wheel (parsing is strict and fails to `None` ⇒ cu130, the previous behavior).
+* ⚖️ **Neutral / Paradigm Shifts:** `sync_extra` now receives the CC (every caller threads it from its probe: Install and Update included); no `tepochcalli.toml` migrates — the persisted device is kept as-is.
+* ⚖️ **Typed gate and CPU retry (same slice, 2026-12-11):** `embed-check` carries a precheck replicating torch's arch rule (`DEVICE_REQUIREMENT`) and fails with `E_DEVICE_UNSUPPORTED` before building the model if the wheel has no kernels for the GPU. In Install, a gate failure with a CUDA device explicitly asks whether to retry on CPU (accepting persists `device = "cpu"` and completes without re-downloading; declining or a second failure keeps the fatal V-18/exit 45 semantics with the snapshot preserved). Change (C2) offers no retry: it aborts without applying, intact.
 
 ## 7. Related Decisions
 
-* [ADR-026](deprecated/adr-026-torch-por-device.md) — variante por device: **este ADR supersede únicamente su mapeo device→extra** (`cuda`→`cu130` pasa a `cuda+CC<7.5`→`cu126`); el resto de ADR-026 (extras en conflicto, `--no-dev`, `UV_LINK_MODE=copy`, gate con `--device`) sigue vigente intacto.
-* [ADR-015](adr-015-dispositivo-inferencia-wizard.md) — device explícito: el CC no autoselecciona device alguno; solo elige la rueda dentro del device ya elegido.
-* [ADR-018](adr-018-refresco-pines-dependencias-payload.md) — política de pines: el pin `torch==2.14.1` no cambia.
+* [ADR-026](deprecated/adr-026-torch-por-device.md) — variant by device: **this ADR supersedes only its device→extra mapping** (`cuda`→`cu130` becomes `cuda+CC<7.5`→`cu126`); the rest of ADR-026 (conflicting extras, `--no-dev`, `UV_LINK_MODE=copy`, gate with `--device`) remains in force intact.
+* [ADR-015](adr-015-dispositivo-inferencia-wizard.md) — explicit device: the CC does not auto-select any device; it only chooses the wheel within the already chosen device.
+* [ADR-018](adr-018-refresco-pines-dependencias-payload.md) — pin policy: the `torch==2.14.1` pin does not change.
 
 ## 8. Compliance and Review
 
-* **Success metrics:** una instalación con GPU CC <7.5 contiene `torch+cu126`; con CC ≥7.5 o desconocido, `torch+cu130`; con `cpu`, `torch+cpu`; `just payload-lock-check` verde.
+* **Success metrics:** an installation with a GPU CC <7.5 contains `torch+cu126`; with CC ≥7.5 or unknown, `torch+cu130`; with `cpu`, `torch+cpu`; `just payload-lock-check` green.
 * **Next review date:** 2027-06-11
-* **Revisit triggers:** que el pin de torch deje de publicar build `+cu126` o `+cu130` en su índice; que PyTorch unifique los sets de arch por rueda; que aparezca otro borde de CC que exija un cuarto extra.
+* **Revisit triggers:** the torch pin stops publishing a `+cu126` or `+cu130` build in its index; PyTorch unifies the arch sets per wheel; another CC edge appears requiring a fourth extra.

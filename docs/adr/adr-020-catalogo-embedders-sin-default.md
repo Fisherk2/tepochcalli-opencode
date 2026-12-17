@@ -1,467 +1,459 @@
-# ADR-020: Catálogo de embedders sin modelo default — el contrato no conoce el modelo
+# ADR-020: Embedder catalog with no default model — the contract does not know the model
 
-* **Status:** Accepted 2026-12-01 — el FTR lo concedió el dueño el 2026-12-01; la decisión 2
-  (`custom_code`/`trust_remote_code`, incluido el bloqueo tipado bajo `--non-interactive`) queda
-  **refrendada** (patrón: ADR-014/015 nacieron *Proposed* el 2026-11-18 y quedaron *Accepted* el
+* **Status:** Accepted 2026-12-01 — the owner granted the FTR on 2026-12-01; decision 2
+  (`custom_code`/`trust_remote_code`, including the typed blocking under `--non-interactive`) is
+  **endorsed** (pattern: ADR-014/015 were born *Proposed* on 2026-11-18 and became *Accepted* on
   2026-11-19)
 * **Date:** 2026-12-01
-* **Decision Makers:** Fisherk2 (dueño; pantallas V-10…V-13 y orden de 2026-12-01 de quitar el
-  default); Arquitecto (redacción)
-* **Consulted:** `obsidian-workspace/.tepochcalli/.venv/…/huggingface_hub` **1.33.0** leído en la
-  fuente instalada (2026-12-01): `file_download.py:2003,2042-2045,317-321,343,377-378,441-445,488-493,182-205` ·
+* **Decision Makers:** Fisherk2 (owner; screens V-10…V-13 and order of 2026-12-01 to remove the
+  default); Architect (drafting)
+* **Consulted:** `obsidian-workspace/.tepochcalli/.venv/…/huggingface_hub` **1.33.0** read in the
+  installed source (2026-12-01): `file_download.py:2003,2042-2045,317-321,343,377-378,441-445,488-493,182-205` ·
   `_snapshot_download.py:262-279` · `errors.py:486` · `constants.py:169,341` ·
   [ADR-006](deprecated/adr-006-minilm-multilingue-default.md) §4 · [ADR-007](adr-007-seleccion-embedder-instalacion.md)
   D7.1 · [ADR-016](adr-016-resiliencia-offline-y-rollback.md) §2.2/§2.3 ·
-  [ADR-011](adr-011-politica-dependencias-dos-librerias.md) §4.5 (un solo embedder)
-* **Informed:** autor del wizard (Rust), mantenedor del flow (`tepochcalli_flow.model_store`), QA,
-  autores de docs/BACKLOG.md §4 (re-numeración D-011/D-012/D-013)
-* **Traceability:** [spec-embeddings](../../specs/spec-embeddings.md) §Enmienda 2026-12-01 ·
-  [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Enmienda 2026-12-01 ·
-  [ADR-019](adr-019-asistente-cli-consola.md) (hermana: quién pinta el progreso) ·
-  [ADR-021](adr-021-config-tepochcalli-toml.md) (hermana: dónde vive `revision`/`api_key`)
+  [ADR-011](adr-011-politica-dependencias-dos-librerias.md) §4.5 (a single embedder)
+* **Informed:** wizard author (Rust), flow maintainer (`tepochcalli_flow.model_store`), QA,
+  authors of docs/BACKLOG.md §4 (re-numbering D-011/D-012/D-013)
+* **Traceability:** [spec-embeddings](../../specs/spec-embeddings.md) §Amendment 2026-12-01 ·
+  [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Amendment 2026-12-01 ·
+  [ADR-019](adr-019-asistente-cli-consola.md) (sister: who paints progress) ·
+  [ADR-021](adr-021-config-tepochcalli-toml.md) (sister: where `revision`/`api_key` live)
 
-> **Nota de alcance:** este ADR **REEMPLAZA el modelo default preseleccionado** de
-> [ADR-006](deprecated/adr-006-minilm-multilingue-default.md) §4 (la elección de `paraphrase-multilingual-MiniLM-L12-v2`
-> como default del sistema) y la **D7.1** de
-> [ADR-007](adr-007-seleccion-embedder-instalacion.md) §4.1 («menú «Embedding provider» con default
-> preseleccionado»; recordatorio: ADR-007 ya reemplazó en su día solo ADR-006 §4.1). ADR-006 y ADR-007
-> quedan **byte-idénticos** (no se re-editan *Accepted*): MiniLM sigue siendo **fila del catálogo**, no
-> default del contrato. Consecuencia administrativa: **obliga a re-numerar D-006 y D7.1** en
-> docs/BACKLOG.md §4, que escribe otro agente con el vocabulario acordado `D-011`/`D-012`/`D-013`.
-> Además **refuta una afirmación del código vigente** (§4.6) sin re-escribir
+> **Scope note:** this ADR **REPLACES the preselected default model** of
+> [ADR-006](deprecated/adr-006-minilm-multilingue-default.md) §4 (the choice of `paraphrase-multilingual-MiniLM-L12-v2`
+> as the system default) and the **D7.1** of
+> [ADR-007](adr-007-seleccion-embedder-instalacion.md) §4.1 ("Embedding provider menu with a preselected
+> default"; reminder: ADR-007 already replaced in its day only ADR-006 §4.1). ADR-006 and ADR-007
+> stay **byte-identical** (Accepted ADRs are not re-edited): MiniLM remains a **catalog row**, not the
+> contract's default. Administrative consequence: **forces re-numbering D-006 and D7.1** in
+> docs/BACKLOG.md §4, which another agent writes with the agreed vocabulary `D-011`/`D-012`/`D-013`.
+> It also **refutes a claim of the current code** (§4.6) without rewriting
 > [ADR-016](adr-016-resiliencia-offline-y-rollback.md).
 
 ## 1. Context and Problem Statement
 
-El contrato del wizard y del flow **hardcodea el modelo**: `presets.toml:9-10` fija `size_mb`/`disk_mb`,
-`config/presets.toml` pinea una `revision` y la salida 1 del menú D7.1 está preseleccionada. Con ello,
-los números que ve el usuario son `declarado` por un mantenedor, no `medido` por la máquina, y el
-catálogo manda sobre la realidad del repo de HuggingFace.
+The wizard and flow contract **hardcode the model**: `presets.toml:9-10` fixes `size_mb`/`disk_mb`,
+`config/presets.toml` pins a `revision` and output 1 of the D7.1 menu is preselected. With that,
+the numbers the user sees are `declarado` by a maintainer, not `medido` by the machine, and the
+catalog rules over the HuggingFace repo reality.
 
-Al preparar el flujo destino V-10…V-13 se verificó contra la fuente pineada
-(`huggingface_hub` **1.33.0**, transitiva vía `uv.lock:1071-1073`, **no declarada** en el
-`pyproject.toml` del vault) que tres cosas dadas por ciertas no lo son:
+When preparing the target flow V-10…V-13 it was verified against the pinned source
+(`huggingface_hub` **1.33.0**, transitive via `uv.lock:1071-1073`, **not declared** in the
+vault's `pyproject.toml`) that three taken-for-granted things are not so:
 
-1. **No hay reanudación entre procesos.** El fichero parcial se llama
-   `<stem>.<nonce-uuid>.incomplete` (`file_download.py:2003`) —el nonce es único por corrida— y el
-   `finally` lo borra: *«On failure, do not keep a partial file around: it could not be reused anyway
-   since the temporary name is unique to this download»* (`file_download.py:2042-2045`). Dentro de una
-   misma corrida sí hay reintento con cabecera `Range:` hasta 5 veces
-   (`file_download.py:343,377-378,467-483`). `resume_download` y `local_dir_use_symlinks` **no existen**
-   en 1.33.0.
-2. **El total del porcentaje puede no existir.** Si `Content-Encoding ≠ identity` el tamaño sin
-   comprimir no es conocido y la librería devuelve `None` (`file_download.py:317-321`): una barra con
-   `total=None` no puede imprimir porcentaje honesto.
-3. **La verificación post-descarga es de tamaño, no de re-hash** (`file_download.py:441-445,488-493`);
-   la integridad fuerte la da Xet (content-addressable), no `huggingface_hub`.
+1. **There is no cross-process resumption.** The partial file is named
+   `<stem>.<nonce-uuid>.incomplete` (`file_download.py:2003`) —the nonce is unique per run— and the
+   `finally` deletes it: *"On failure, do not keep a partial file around: it could not be reused anyway
+   since the temporary name is unique to this download"* (`file_download.py:2042-2045`). Within a single
+   run there is a retry with a `Range:` header up to 5 times
+   (`file_download.py:343,377-378,467-483`). `resume_download` and `local_dir_use_symlinks` **do not exist**
+   in 1.33.0.
+2. **The percentage total may not exist.** If `Content-Encoding ≠ identity` the uncompressed size is
+   unknown and the library returns `None` (`file_download.py:317-321`): a bar with
+   `total=None` cannot print an honest percentage.
+3. **Post-download verification is by size, not re-hash** (`file_download.py:441-445,488-493`);
+   strong integrity comes from Xet (content-addressable), not from `huggingface_hub`.
 
-Falta además una definición de «default»: los mockups V-11/V-12 piden al usuario un **ID** (de HF o del
-proveedor de API), así que preseleccionar MiniLM contradice la pantalla canónica.
+Missing besides is a definition of "default": the V-11/V-12 mockups ask the user for an **ID** (from HF or from the
+API provider), so preselecting MiniLM contradicts the canonical screen.
 
 ## 2. Decision Drivers
 
-* **El contrato no conoce el modelo:** ningún número, ni el denominador del progreso, ni el prefiltro
-  de archivos, ni la cota de disco puede salir de un literal del catálogo.
-* **Reproducibilidad:** `revision` SIEMPRE commit SHA de 40 hex. Con SHA, y ya cacheado, la librería
-  **no hace red** (`_snapshot_download.py:262-279`: `REGEX_COMMIT_HASH.fullmatch(revision)` salta
-  `repo_info`); con branch o tag el repo es mutable y el snapshot materializado puede no ser lo pineado.
-* **Honestidad de cifras (ADR-008 D8.1):** `medido`/`estimado`/`declarado` etiqueta cada número.
-* **Un solo embedder (ADR-011 §4.5):** cambiar dims exige re-index completo — LanceDB no mezcla
-  dimensiones (consecuencia registrada en ADR-006 §6 y spec-installer-wizard §Swap).
-* **Prerrequisito F1:** RAM ≥ 8 GB; si una ID escrita a mano excede el piso, la pantalla lo dice con la
-  cifra medida antes de bajar el primer byte (la orientación es el badge, no una fila del catálogo).
-* **Cero dependencia nueva:** `huggingface_hub` ya está en el lock como transitiva de `cocoindex`/
-  `sentence-transformers`; no se declara, se lee su comportamiento.
+* **The contract does not know the model:** no number, neither the progress denominator, nor the file prefilter,
+  nor the disk bound may come from a catalog literal.
+* **Reproducibility:** `revision` ALWAYS a 40-hex commit SHA. With a SHA, and already cached, the library
+  **does no network** (`_snapshot_download.py:262-279`: `REGEX_COMMIT_HASH.fullmatch(revision)` skips
+  `repo_info`); with a branch or tag the repo is mutable and the materialized snapshot may not be what was pinned.
+* **Honesty of figures (ADR-008 D8.1):** `medido`/`estimado`/`declarado` labels every number.
+* **A single embedder (ADR-011 §4.5):** changing dims requires a full re-index — LanceDB does not mix
+  dimensions (consequence recorded in ADR-006 §6 and spec-installer-wizard §Swap).
+* **F1 prerequisite:** RAM ≥ 8 GB; if a hand-written ID exceeds the floor, the screen says so with the
+  measured figure before downloading the first byte (guidance is the badge, not a catalog row).
+* **Zero new dependency:** `huggingface_hub` is already in the lock as a transitive of `cocoindex`/
+  `sentence-transformers`; it is not declared, its behavior is read.
 
 ## 3. Considered Options
 
-* **Option A — sin default: contrato derivado del repo, IDs de ejemplo solo en el prompt (elegida).**
-* **Option B — mantener MiniLM preseleccionado** (estatus quo de ADR-006/007 D7.1).
-* **Option C — default derivado del hardware detectado** (elegir modelo según RAM/VRAM).
-* **Option D — resolver `revision` a branch/tag `main`** y dejar que HF resuelva el SHA en runtime.
+* **Option A — no default: repo-derived contract, example IDs only in the prompt (chosen).**
+* **Option B — keep MiniLM preselected** (status quo of ADR-006/007 D7.1).
+* **Option C — default derived from detected hardware** (choose a model by RAM/VRAM).
+* **Option D — resolve `revision` to the `main` branch/tag** and let HF resolve the SHA at runtime.
 
 ## 4. Decision Outcome
 
-**Chosen option: A**, porque es la única que satisface a la vez la pantalla canónica (V-11/V-12 piden
-un ID), el prerequisito F1 (el usuario ve qué pide el modelo antes de bajarlo) y la política de cifras:
-el contrato deja de depender de literales del catálogo.
+**Chosen option: A**, because it is the only one simultaneously satisfying the canonical screen (V-11/V-12 ask for
+an ID), the F1 prerequisite (the user sees what the model requires before downloading it) and the figure policy:
+the contract stops depending on catalog literals.
 
-### 4.1 Sin modelo default preseleccionado
+### 4.1 No preselected default model
 
-El menú de embedder **no preselecciona** ningún modelo. `paraphrase-multilingual-MiniLM-L12-v2`
-(384 dims, ~470 MB, CPU) queda como **fila del catálogo** con su `revision`
-`e8f8c211226b894fcb81acc59f3b34ba3efd5f42`; elegir provider/modelo es decisión explícita del usuario.
-Esto **sustituye** el default de ADR-006 §4 y la preselección de ADR-007 D7.1 sin re-editarlos.
+The embedder menu **does not preselect** any model. `paraphrase-multilingual-MiniLM-L12-v2`
+(384 dims, ~470 MB, CPU) remains as a **catalog row** with its `revision`
+`e8f8c211226b894fcb81acc59f3b34ba3efd5f42`; choosing a provider/model is an explicit user decision.
+This **replaces** ADR-006 §4's default and ADR-007 D7.1's preselection without re-editing them.
 
-**`recommended_flag` sale del contrato** (decisión explícita del dueño el 2026-12-01; sustituye la
-recomendación que la primera redacción de este ADR había dejado en su §Preguntas abiertas). Medido en
+**`recommended_flag` leaves the contract** (owner's explicit decision on 2026-12-01; replaces the
+recommendation that this ADR's first draft had left in its §Open questions). Measured in
 `crates/tepochcalli/src/config/presets.toml`: `:3` `name = "MiniLM multilingüe (default)"`, `:14`
-`recommended_flag = true`, `:30` `recommended_flag = false`. Destino:
+`recommended_flag = true`, `:30` `recommended_flag = false`. Destination:
 
-* Se **retira el campo `recommended_flag`** y el sufijo «(default)» del `name`: si nada marca una opción
-  por omisión, no queda un segundo mecanismo de preselección disfrazado de dato.
-* **ADR-007 D7.2** («`recommended_flag`: Marca RECOMENDADO / pre-seleccionado (exactamente un preset)»)
-  queda **reemplazado en ese punto** por este ADR: se enlaza [ADR-007](adr-007-seleccion-embedder-instalacion.md),
-  no se re-edita. Lo demás de D7.2 (catálogo como datos, `presets.toml` embebido vía `include_str!`) sigue.
-* La orientación al usuario **no desaparece**: pasa a ser solo el badge `Recomendable: ✅/⚠️/⛔` de las
-  pantallas, calculado con **peso medido + hardware del host** (instantánea del dueño `:172,:205,:261`),
-  que es la regla D8.2/D8.3 ya vigente — advertir, nunca bloquear.
+* The **`recommended_flag` field is retired** and the "(default)" suffix from `name`: if nothing marks an option
+  by default, no second disguised-as-data preselection mechanism remains.
+* **ADR-007 D7.2** ("`recommended_flag`: marks RECOMMENDED / pre-selected (exactly one preset)")
+  is **replaced at that point** by this ADR: [ADR-007](adr-007-seleccion-embedder-instalacion.md) is linked,
+  not re-edited. The rest of D7.2 (catalog as data, `presets.toml` embedded via `include_str!`) stands.
+* User guidance **does not disappear**: it becomes only the screens' `Recomendable: ✅/⚠️/⛔` badge, computed
+  with **measured weight + host hardware** (owner's snapshot `:172,:205,:261`),
+  which is the already-current D8.2/D8.3 rule — warn, never block.
 
-### 4.2 Los IDs citados son EJEMPLOS del prompt, no filas contractuales del catálogo
+### 4.2 The cited IDs are prompt EXAMPLES, not contractual catalog rows
 
-Verificado en la instantánea del dueño: `docs/backlog/wizard-cli-instantanea-dueno-2026-12-01.md:287`
-dice «Ingrese ID del modelo embedder de HuggingFace (**e.g.** `mistralai/Mistral-Multimodal-Embed-1B`)» y
-`:313` «Ingrese ID del modelo embedder de tu OpenAI API (**e.g.** `qwen3-embedding-8b`)». Son **texto
-ilustrativo del prompt**: el contrato no exige que ninguno de los dos exista en `presets.toml`, ni que
-se puedan instalar. Lo que el contrato sí fija es el camino: el usuario escribe un ID, pasa el filtro de
-etiquetas y el gate `test-embed`, y los números que ve se miden en ese momento.
+Verified in the owner's snapshot: `docs/backlog/wizard-cli-instantanea-dueno-2026-12-01.md:287`
+says "Enter the HuggingFace embedder model ID (**e.g.** `mistralai/Mistral-Multimodal-Embed-1B`)" and
+`:313` "Enter your OpenAI API embedder model ID (**e.g.** `qwen3-embedding-8b`)". They are **illustrative prompt
+text**: the contract does not require either to exist in `presets.toml`, nor to be
+installable. What the contract does fix is the path: the user writes an ID, passes the tag filter
+and the `test-embed` gate, and the figures they see are measured at that moment.
 
-Si una de esas dos IDs se lista algún día como sugerencia, sus cifras van etiquetadas
-`declarado (API HF, 2026-12-01)` y **sin promesa de instalabilidad**:
+If one of those two IDs is ever listed as a suggestion, its figures are labeled
+`declarado (API HF, 2026-12-01)` and **with no installability promise**:
 
-| ID citada como ejemplo | Parámetros / pesos (declarado) | SHA de la revisión a pinear si se adopta | Etiquetas HF | Límite que hay que decir |
+| ID cited as example | Parameters / weights (declarado) | Revision SHA to pin if adopted | HF tags | Limit that must be stated |
 | --- | --- | --- | --- | --- |
-| `mistralai/Mistral-Multimodal-Embed-1B` | 1.241.620.224 params BF16 ⇒ ~2,48 GB | `bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff` | `embeddings`, `multilingual`, `sentence-transformers`, **`custom_code`** | repo mutable (`lastModified` 2026-12-01T16:42:58Z) ⇒ SHA obligatorio; **no carga sin `trust_remote_code`** (§4.4) |
-| `Qwen/Qwen3-Embedding-8B` | 7.567.295.488 params BF16 ⇒ ~15,1 GB en 4 shards; **4096 dims** | `1d8ad4ca9b3dd8059ad90a75d4983776a23d44af` | `text-embeddings-inference`, `sentence-transformers` | **excede el prerequisito F1 (RAM ≥ 8 GB: bf16 pide ~16 GB)**; con 4096 dims exige re-index completo (LanceDB no mezcla dims) |
+| `mistralai/Mistral-Multimodal-Embed-1B` | 1.241.620.224 BF16 params ⇒ ~2.48 GB | `bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff` | `embeddings`, `multilingual`, `sentence-transformers`, **`custom_code`** | mutable repo (`lastModified` 2026-12-01T16:42:58Z) ⇒ mandatory SHA; **does not load without `trust_remote_code`** (§4.4) |
+| `Qwen/Qwen3-Embedding-8B` | 7.567.295.488 BF16 params ⇒ ~15.1 GB in 4 shards; **4096 dims** | `1d8ad4ca9b3dd8059ad90a75d4983776a23d44af` | `text-embeddings-inference`, `sentence-transformers` | **exceeds the F1 prerequisite (RAM ≥ 8 GB: bf16 asks ~16 GB)**; with 4096 dims it requires a full re-index (LanceDB does not mix dims) |
 
-La fórmula canónica de RAM sigue siendo `params × 4 bytes × 1.3` (ADR-008 D8.1) para fp32; en bf16 los
-pesos son ~2 bytes/param, de ahí las cifras de arriba. **Ninguna fila se preselecciona** (§4.1).
+The canonical RAM formula remains `params × 4 bytes × 1.3` (ADR-008 D8.1) for fp32; in bf16 the
+weights are ~2 bytes/param, hence the figures above. **No row is preselected** (§4.1).
 
-### 4.3 Ningún número del contrato depende del modelo
+### 4.3 No contract number depends on the model
 
-| Superficie | Regla nueva | Fuente del número |
+| Surface | New rule | Number source |
 | --- | --- | --- |
-| `allow_patterns` de la descarga | se deriva de **lo que lista el repo** (pesos + `config.json` + tokenizer); excluye duplicados `onnx/`, `openvino/`, `tf/`, `pytorch/` | `list_repo_tree(revision=<sha>)` |
-| Peso total a bajar | NUNCA el `size_mb`/`disk_mb` de `crates/tepochcalli/src/config/presets.toml:9-10` | `snapshot_download(..., dry_run=True)` → `DryRunFileInfo.file_size` / `will_download` / `is_cached` (`file_download.py:182-205`) |
-| Denominador del % de descarga | total = suma de `file_size` de lo que `will_download` es `True`; **si el total no existe (compresión), no hay %: se muestra estado** | `dry_run` antes del primer byte; fallback `list_repo_tree` → `size` por fichero |
-| Badges 💾 / 🧠 / 🎮 para IDs fuera del catálogo | pasan de `declarado` a `medido` (RSS del gate test-embed + disco real de `models/`) | gate ya existente (spec-embeddings §Tres fuentes) |
-| Nombre del directorio estable | `<models>/<slug>@<sha>/` con SHA de 40 hex exigido | invariante T6/D59, reforzada |
+| Download `allow_patterns` | derived from **what the repo lists** (weights + `config.json` + tokenizer); excludes `onnx/`, `openvino/`, `tf/`, `pytorch/` duplicates | `list_repo_tree(revision=<sha>)` |
+| Total weight to download | NEVER the `size_mb`/`disk_mb` of `crates/tepochcalli/src/config/presets.toml:9-10` | `snapshot_download(..., dry_run=True)` → `DryRunFileInfo.file_size` / `will_download` / `is_cached` (`file_download.py:182-205`) |
+| Download % denominator | total = sum of `file_size` for whatever `will_download` is `True`; **if the total does not exist (compression), there is no %: status is shown** | `dry_run` before the first byte; fallback `list_repo_tree` → per-file `size` |
+| 💾 / 🧠 / 🎮 badges for IDs outside the catalog | go from `declarado` to `medido` (test-embed gate RSS + real `models/` disk) | already-existing gate (spec-embeddings §Three sources) |
+| Stable directory name | `<models>/<slug>@<sha>/` with a required 40-hex SHA | T6/D59 invariant, reinforced |
 
-Dato que justifica el filtro: **el repo completo de MiniLM son 4,62 GB frente a los 470 MB del preset**
-—si el patrón de descarga es «todo el repo», el `declarado` del catálogo miente por 10×.
+Datum justifying the filter: **MiniLM's full repo is 4.62 GB vs the preset's 470 MB**
+—if the download pattern is "the whole repo", the catalog's `declarado` lies by 10×.
 
-### 4.4 Guarda de `custom_code` / `trust_remote_code` — **decidido: denegar por omisión, con advertencia y confirmación** (dueño 2026-12-01)
+### 4.4 `custom_code` / `trust_remote_code` guard — **decided: deny by default, with warning and confirmation** (owner 2026-12-01)
 
-El filtro de etiquetas de V-11 (acepta `other=embeddings`, `other=text-embeddings-inference`,
-`other=text-embeddings`, `other=embedding`) **NO es una guarda de seguridad**: un modelo etiquetado
-`embeddings` puede exigir `trust_remote_code=True` y entonces **ejecuta Python escrito por el autor del
-repo dentro del venv del vault**. `embeddings` ✓ no implica seguridad: el filtro decide *validez de
-candidato*, no *confianza*.
+V-11's tag filter (accepts `other=embeddings`, `other=text-embeddings-inference`,
+`other=text-embeddings`, `other=embedding`) **is NOT a security guard**: a model tagged
+`embeddings` may require `trust_remote_code=True` and then **executes Python written by the repo author
+inside the vault venv**. `embeddings` ✓ does not imply safety: the filter decides *candidate validity*, not
+*trust*.
 
-Contrato del wizard y del flow:
+Wizard and flow contract:
 
-1. **`trust_remote_code` deshabilitado por defecto** (denegar por omisión).
-2. Si el repo elegido trae la etiqueta `custom_code` **o** un `auto_map` en su `config.json`, el wizard
-   debe: (a) **listar los ficheros `.py` que se van a ejecutar**; (b) **exigir confirmación explícita**
-   del usuario con la advertencia visible (nombra el repo, el SHA y que el código es de un tercero);
-   (c) **forzar pineo por commit SHA de 40 hex** — nunca branch ni tag; (d) **dejar constancia de la
-   concesión** en `.tepochcalli/tepochcalli.toml` (`[embedding] trust_remote_code = true`,
-   [ADR-021](adr-021-config-tepochcalli-toml.md)) para que la re-entrada y `rag_status` la reporten.
-3. La fila `custom_code` del catálogo es **bandera visible**, no metadato silencioso.
+1. **`trust_remote_code` disabled by default** (deny by default).
+2. If the chosen repo carries the `custom_code` tag **or** an `auto_map` in its `config.json`, the wizard
+   must: (a) **list the `.py` files to be executed**; (b) **require explicit user confirmation**
+   with the visible warning (names the repo, the SHA and that the code is a third party's);
+   (c) **force pinning by 40-hex commit SHA** — never a branch or tag; (d) **record the
+   grant** in `.tepochcalli/tepochcalli.toml` (`[embedding] trust_remote_code = true`,
+   [ADR-021](adr-021-config-tepochcalli-toml.md)) so re-entry and `rag_status` report it.
+3. The catalog's `custom_code` row is a **visible flag**, not silent metadata.
 
-Caso concreto que motivó la decisión: `mistralai/Mistral-Multimodal-Embed-1B` define
-`model_type: mistral_contrastive` con `auto_map` hacia `configuration_mistral_contrastive.py`,
-`modeling_mistral_contrastive.py`, `image_processing_mistral_contrastive.py` y
-`processing_mistral_contrastive.py`. **Sin `trust_remote_code` no carga**, así que una denegación absoluta
-lo dejaría fuera del catálogo; el repo además es mutable (`lastModified` 2026-12-01T16:42:58Z), que es
-por lo que (c) es obligatorio.
+Concrete case motivating the decision: `mistralai/Mistral-Multimodal-Embed-1B` defines
+`model_type: mistral_contrastive` with an `auto_map` toward `configuration_mistral_contrastive.py`,
+`modeling_mistral_contrastive.py`, `image_processing_mistral_contrastive.py` and
+`processing_mistral_contrastive.py`. **Without `trust_remote_code` it does not load**, so an absolute denial
+would leave it out of the catalog; the repo is also mutable (`lastModified` 2026-12-01T16:42:58Z), which is
+why (c) is mandatory.
 
-Riesgo residual **declarado con nombre**: el código del autor, una vez concedido, corre en el venv del
-vault y puede leer `00-resources/` (el material del investigador), `.tepochcalli/db/` (el índice) y el
-propio `.tepochcalli/tepochcalli.toml`, que lleva la **API key en claro**
-([ADR-021](adr-021-config-tepochcalli-toml.md)). Por eso la advertencia **no es opcional** ni puede
-sobreentenderse.
+Residual risk **declared by name**: the author's code, once granted, runs in the vault venv
+and can read `00-resources/` (the researcher's material), `.tepochcalli/db/` (the index) and the
+`.tepochcalli/tepochcalli.toml` itself, which carries the **plaintext API key**
+([ADR-021](adr-021-config-tepochcalli-toml.md)). That is why the warning **is not optional** nor can it be
+taken for granted.
 
-**`--non-interactive` ante un candidato que exige `trust_remote_code`: bloquear y fallar tipado**
-(dueño 2026-12-01). Sin TTY no hay a quién confirmar, así que la denegación por omisión es absoluta:
+**`--non-interactive` facing a candidate requiring `trust_remote_code`: block and fail typed**
+(owner 2026-12-01). With no TTY there is nobody to confirm with, so deny-by-default is absolute:
 
-* El wizard **no descarga ni materializa** ese modelo en modo `--non-interactive` (CI, re-instalación,
-  `--offline` con candidato nuevo): falla con el error tipado de candidato rechazado — banda de modelos
-  de `domain/error.rs:89-111`, **sin abrir código de salida nuevo** (la matriz queda intacta)— y con la
-  acción correctiva explícita: volver a la corrida interactiva y ejecutar `tepochcalli config embedder`.
-* **La concesión no se hereda silenciosamente:** `[embedding] trust_remote_code = true` escrito en una
-  corrida interactiva previa **no** autoriza una descarga nueva en no-interactivo; esa descarga exige
-  re-advertencia y, sin TTY, falla como arriba. Lo único que la constancia autoriza sin preguntar es
-  **cargar el snapshot `<slug>@<sha>/` ya materializado** — es decir, el runtime del MCP (`search`,
-  `index_refresh`) sigue funcionando en proceso headless; si no, la denegación rompería el vault ya
-  instalado.
-* Coherencia con `--non-interactive` vigente: la regla de spec-installer-wizard §TUI (D23) —«falla con
-  error tipado si le falta una respuesta»— es la misma familia; `custom_code` es un caso particular.
+* The wizard **does not download or materialize** that model in `--non-interactive` mode (CI, re-installation,
+  `--offline` with a new candidate): it fails with the typed rejected-candidate error — model band of
+  `domain/error.rs:89-111`, **with no new exit code opened** (the matrix stays intact)— and with the
+  explicit corrective action: return to the interactive run and execute `tepochcalli config embedder`.
+* **The grant is not silently inherited:** `[embedding] trust_remote_code = true` written in a
+  previous interactive run does **not** authorize a new non-interactive download; that download requires
+  re-warning and, with no TTY, fails as above. The only thing the record authorizes unasked is
+  **loading the already-materialized `<slug>@<sha>/` snapshot** — i.e. the MCP runtime (`search`,
+  `index_refresh`) keeps working in a headless process; otherwise denial would break the already
+  installed vault.
+* Coherence with current `--non-interactive`: spec-installer-wizard §TUI's rule (D23) —"fails with a
+  typed error if it lacks an answer"— is the same family; `custom_code` is a particular case.
 
-Requisito verificable (prueba de aceptación, tajada 6 de
-[ADR-019](adr-019-asistente-cli-consola.md) §4.4): un fixture con `auto_map` servido por mirror local
-(sin red) corrido con `--non-interactive` ⇒ salida tipada de la banda 43-45, cero escritos en
-`.tepochcalli/models/`, cero peticiones de red fuera del loopback, y el panel nombra `tepochcalli
-config embedder` como re-entrada. El mismo fixture en modo interactivo, tras confirmar, sí materializa.
+Verifiable requirement (acceptance test, slice 6 of
+[ADR-019](adr-019-asistente-cli-consola.md) §4.4): a fixture with `auto_map` served by a local mirror
+(no network) run with `--non-interactive` ⇒ typed output of band 43-45, zero writes in
+`.tepochcalli/models/`, zero network requests beyond loopback, and the panel names `tepochcalli
+config embedder` as re-entry. The same fixture in interactive mode, after confirming, does materialize.
 
-### 4.5 Modo API: el ID es del proveedor, no de HuggingFace
+### 4.5 API mode: the ID belongs to the provider, not to HuggingFace
 
-El modo API (V-12) apunta a OpenCode Go `https://opencode.ai/inference/go/openai/v1/embeddings` con
-`Authorization: Bearer $OPENCODE_API_KEY`, modelos `text-embedding-3-small`, `qwen3-embedding-8b` y
-`gemini-embedding-2`. Consecuencia de vocabulario: el ejemplo `qwen3-embedding-8b` de V-12 es un **ID de
-Go**, no de HF — **la validación de etiquetas HF no aplica al modo API** (no hay repo que consultar; la
-validación real es un test-embed contra el endpoint con la clave del usuario). La guarda anti-exfiltración
-ya vigente (rechazar `://`, `http`, `@` dentro de `model`, `config.py:357-369`) sigue aplicando.
+API mode (V-12) points at OpenCode Go `https://opencode.ai/inference/go/openai/v1/embeddings` with
+`Authorization: Bearer $OPENCODE_API_KEY`, models `text-embedding-3-small`, `qwen3-embedding-8b` and
+`gemini-embedding-2`. Vocabulary consequence: V-12's `qwen3-embedding-8b` example is a **Go ID**,
+not an HF one — **HF tag validation does not apply to API mode** (there is no repo to query; real
+validation is a test-embed against the endpoint with the user's key). The anti-exfiltration guard
+already current (reject `://`, `http`, `@` inside `model`, `config.py:357-369`) keeps applying.
 
-### 4.6 Refutación documentada: la caché «reanudable» es FALSA
+### 4.6 Documented refutation: the "resumable" cache is FALSE
 
-El texto vigente afirma que la descarga sobrevive a una cancelación y reanuda:
+The current text claims the download survives a cancellation and resumes:
 
-* `flow/tepochcalli_flow/model_store.py:9-12` — «una caché ESTABLE dentro de `<models>/.cache/<slug>@<sha>/`,
-  **reanudable tras una cancelación**»; y `:98` — «shortcut: la caché HF es reanudable».
-* `application/embedder_gate.rs:102` («`purge_partials` la conserva para reanudar»), `:116-118`
-  («Caché HF reanudable del flow … para que la próxima corrida reanude el blob parcial») y el assert de
-  `:243-244` («`.cache/` se conserva **para reanudar**»).
+* `flow/tepochcalli_flow/model_store.py:9-12` — "a STABLE cache inside `<models>/.cache/<slug>@<sha>/`,
+  **resumable after a cancellation**"; and `:98` — "shortcut: the HF cache is resumable".
+* `application/embedder_gate.rs:102` ("`purge_partials` keeps it to resume"), `:116-118`
+  ("Resumable HF cache from the flow … so the next run resumes the partial blob") and the assert at
+  `:243-244` ("`.cache/` is kept **to resume**").
 
-En `huggingface_hub` 1.33.0 eso es **imposible**: el nombre del parcial lleva un nonce por corrida
-(`file_download.py:2003`) y el `finally` lo elimina (`:2042-2045`). Lo que sí sobrevive es lo ya
-**terminado**: los blobs completos en caché y el directorio estable `<slug>@<sha>/` no se tocan, así que
-una re-ejecución **omite los ficheros ya bajados** (eso es lo que hoy se observa y se confundió con
-reanudación). Corrección: la semántica canónica es **«reintentable a nivel de fichero, no reanudable a
-nivel de byte»**. Esto **no reescribe** [ADR-016](adr-016-resiliencia-offline-y-rollback.md): su §2.2/§2.3
-(«se eliminan los artefactos parciales», «se verifica que no quedan restos») es justo lo que la librería
-hace; el ADR queda **refrendado** y es el código quien se alinea. Consecuencia viva: el progreso de V-13
-no puede prometer «se reanuda», solo «lo ya bajado no se repite».
+In `huggingface_hub` 1.33.0 that is **impossible**: the partial's name carries a per-run nonce
+(`file_download.py:2003`) and the `finally` deletes it (`:2042-2045`). What does survive is what is already
+**finished**: complete blobs in cache and the stable `<slug>@<sha>/` directory are untouched, so a
+re-run **skips already-downloaded files** (that is what is observed today and was confused with
+resumption). Correction: the canonical semantics is **"retryable at file level, not resumable at
+byte level"**. This **does not rewrite** [ADR-016](adr-016-resiliencia-offline-y-rollback.md): its §2.2/§2.3
+("partial artifacts are deleted", "it is verified that no remnants remain") is exactly what the library
+does; the ADR is **endorsed** and the code aligns. Live consequence: V-13's progress
+cannot promise "it resumes", only "what was already downloaded is not repeated".
 
-Detalle clasificado: `IncompleteSnapshotError` existe en 1.x (`errors.py:486`) y **no está nombrado** en
-`_DOWNLOAD_ERROR_NAMES` (`flow/tepochcalli_flow/__main__.py:45-59`), pero la taxonomía **sí lo captura**
-porque `classify_embed_error` (`:66-77`) cruza el MRO (`{base.__name__ for base in type(exc).__mro__}`) y
-la clase hereda de `LocalEntryNotFoundError`, que sí está en el conjunto. Se exige **test de regresión**
-de ese hecho, no añadir el nombre al frozenset.
+Classified detail: `IncompleteSnapshotError` exists in 1.x (`errors.py:486`) and **is not named** in
+`_DOWNLOAD_ERROR_NAMES` (`flow/tepochcalli_flow/__main__.py:45-59`), but the taxonomy **does capture it**
+because `classify_embed_error` (`:66-77`) crosses the MRO (`{base.__name__ for base in type(exc).__mro__}`) and
+the class inherits from `LocalEntryNotFoundError`, which is in the set. A **regression test** of that
+fact is required, not adding the name to the frozenset.
 
 ## 5. Pros and Cons of the Options
 
-### Option A — sin default: contrato derivado del repo, IDs de ejemplo en el prompt (elegida)
+### Option A — no default: repo-derived contract, example IDs in the prompt (chosen)
 
-* ✅ **Pros:** el contrato es agnóstico; cifras `medido`/`dry_run` en vez de `declarado`; reproducible
-  por SHA (con SHA cacheado, cero red); coherente con V-11/V-12; la guarda `custom_code` se puede auditar.
-* ⚠️ **Cons:** se pierde el «ready-to-use cero-decisión» de ADR-006 (hay que elegir); obliga a
-  re-numerar D-006/D7.1 en BACKLOG §4; `dry_run` añade una llamada de red antes de la descarga.
-* ⚖️ **Neutral:** `presets.toml` pasa de ser **fuente de los números** a referencia curada sin cifras
-  canónicas ni marca de recomendación; `size_mb`/`disk_mb` quedan como documentación humana.
+* ✅ **Pros:** the contract is agnostic; `medido`/`dry_run` figures instead of `declarado`; reproducible
+  by SHA (with a cached SHA, zero network); coherent with V-11/V-12; the `custom_code` guard is auditable.
+* ⚠️ **Cons:** ADR-006's zero-decision "ready-to-use" is lost (a choice must be made); forces
+  re-numbering D-006/D7.1 in BACKLOG §4; `dry_run` adds a network call before the download.
+* ⚖️ **Neutral:** `presets.toml` goes from being the **figures source** to a curated reference with no canonical
+  figures or recommendation mark; `size_mb`/`disk_mb` remain as human documentation.
 
-### Option B — mantener MiniLM preseleccionado
+### Option B — keep MiniLM preselected
 
-* ✅ **Pros:** camino feliz cero-decisión (la razón original de ADR-007 D7.1); cero cambios.
-* ⚠️ **Cons:** contradice las pantallas V-11/V-12; deja el contrato atado a `size_mb` del catálogo;
-  no fuerza el pineo de SHA en repos mutables.
-* ⚖️ **Neutral:** es lo que hay hoy; mantenerlo no arregla la caché «reanudable».
+* ✅ **Pros:** zero-decision happy path (ADR-007 D7.1's original reason); zero changes.
+* ⚠️ **Cons:** contradicts screens V-11/V-12; leaves the contract tied to the catalog's `size_mb`;
+  does not force SHA pinning on mutable repos.
+* ⚖️ **Neutral:** it is what there is today; keeping it does not fix the "resumable" cache.
 
-### Option C — default según hardware detectado
+### Option C — default by detected hardware
 
-* ✅ **Pros:** «elige bien por mí».
-* ⚠️ **Cons:** **rechazado ya tres veces** (ADR-007/008, ADR-015 §6 y spec-embeddings §Alternatives):
-  no-determinismo del espacio vectorial del mismo vault. Volver a proponerlo exige reabrir ese rechazo.
-* ⚖️ **Neutral:** la detección de hardware sigue, pero solo para badges y advertencias.
+* ✅ **Pros:** "choose well for me".
+* ⚠️ **Cons:** **already rejected three times** (ADR-007/008, ADR-015 §6 and spec-embeddings §Alternatives):
+  vector-space non-determinism of the same vault. Proposing it again requires reopening that rejection.
+* ⚖️ **Neutral:** hardware detection stays, but only for badges and warnings.
 
 ### Option D — `revision = "main"`
 
-* ✅ **Pros:** «último» siempre, sin mantenimiento del pin.
-* ⚠️ **Cons:** repo mutable (Mistral movido el mismo 2026-12-01); fuerza un `repo_info` en cada corrida
-  (`_snapshot_download.py:262-279` lo omite solo con SHA); rompe `<slug>@<sha>/` y la promesa de
-  reproducibilidad de docs/SECURITY.md §provenance.
-* ⚖️ **Neutral:** resuelve a SHA una sola vez y pinear es equivalente con menos riesgo.
+* ✅ **Pros:** "latest" always, with no pin maintenance.
+* ⚠️ **Cons:** mutable repo (Mistral moved the same 2026-12-01); forces a `repo_info` on every run
+  (`_snapshot_download.py:262-279` skips it only with a SHA); breaks `<slug>@<sha>/` and the
+  reproducibility promise of docs/SECURITY.md §provenance.
+* ⚖️ **Neutral:** it resolves to a SHA once only and pinning is equivalent with less risk.
 
 ## 6. Consequences
 
-* ✅ **Positives:** el wizard puede mostrar un porcentaje que existe; «sin restos» de ADR-016 deja de
-  ser una promesa que el código tenga que implementar a mano —la da la librería—; la mutabilidad de un
-  repo deja de poder cambiarle los pesos al usuario; los IDs libres obtienen badges `medido` igual que
-  los presets.
-* ⚠️ **Negatives / Risks:** el «ready-to-use» se pierde (la primera instalación exige decidir modelo, y
-  sin GPU la elección grande está fuera de F1); con la política de §4.4 en vigor, un `embeddings` +
-  `custom_code` **puede** ejecutar código de tercero — no porque la guarda falla, sino porque el usuario
-  la concede informado; el total de `dry_run` es una foto del repo (un repo mutable puede cambiar entre
-  la foto y la descarga — mitigado por el SHA); el ejemplo `Qwen/Qwen3-Embedding-8B` de la pantalla **no
-  cabe** en el prerequisito F1, así que si el usuario lo escribe a mano el wizard debe decírselo con la
-  cifra medida antes de bajar nada.
-* ⚖️ **Paradigm shifts:** el modelo deja de ser configuración con default y pasa a ser identidad
-  (id + SHA) declarada por el usuario; `huggingface_hub` pasa de «librería opaca» a contrato conocido
-  (líneas citadas); las pantallas V-11/V-12/V-13 cambian su texto de caché (nada dice «se reanuda»).
+* ✅ **Positives:** the wizard can show a percentage that exists; ADR-016's "no remnants" stops
+  being a promise the code must implement by hand —the library provides it—; a repo's mutability
+  stops being able to change the user's weights; free IDs obtain `medido` badges just like
+  presets.
+* ⚠️ **Negatives / Risks:** "ready-to-use" is lost (first installation requires choosing a model, and
+  with no GPU the large choice is outside F1); with §4.4's policy in force, an `embeddings` +
+  `custom_code` **can** execute third-party code — not because the guard fails, but because the user
+  grants it informed; the `dry_run` total is a photo of the repo (a mutable repo may change between
+  the photo and the download — mitigated by the SHA); the screen's `Qwen/Qwen3-Embedding-8B` example **does not
+  fit** the F1 prerequisite, so if the user types it by hand the wizard must tell them with the
+  measured figure before downloading anything.
+* ⚖️ **Paradigm shifts:** the model stops being configuration with a default and becomes identity
+  (id + SHA) declared by the user; `huggingface_hub` goes from "opaque library" to known contract
+  (cited lines); screens V-11/V-12/V-13 change their cache text (nothing says "it resumes").
 
 ## 7. Related Decisions
 
-* [ADR-006](deprecated/adr-006-minilm-multilingue-default.md) — **reemplazado en su default** (§4/§4.1); sigue
-  siendo la fuente de la elección técnica de MiniLM como fila y del coste del cambio de dims.
-* [ADR-007](adr-007-seleccion-embedder-instalacion.md) — **reemplazada la preselección de D7.1 y el
-  punto de D7.2 que exigía «exactamente un preset `recommended_flag`»**; el
-  menú de cinco salidas, D7.2 (`presets.toml` como datos), D7.3 (`--offline`) y D7.4 (re-entrada) siguen.
-* [ADR-008](adr-008-transparencia-hardware-cambio-modelo.md) — **refrendado y extendido**: D8.1 exigía
-  procedencia por número; aquí el denominador del % pasa a `dry_run` y los badges de IDs libres a `medido`.
-* [ADR-016](adr-016-resiliencia-offline-y-rollback.md) — **refrendado, no refutado**: R-offline-2/3
-  coinciden con el `finally` de la librería; lo refutado es el comentario del código (§4.6).
-* [ADR-011](adr-011-politica-dependencias-dos-librerias.md) §4.5 — un solo embedder por índice; base del
-  requisito de re-index al cambiar dims.
-* [ADR-019](adr-019-asistente-cli-consola.md) — hermana: `indicatif` pinta el hook `tqdm_class` que este
-  ADR define (barras agregadas «Downloading bytes»/«Reconstructing»).
-* [ADR-021](adr-021-config-tepochcalli-toml.md) — hermana: `[embedding].revision`,
-  `trust_remote_code` y `api_key` viven en `.tepochcalli/tepochcalli.toml`.
+* [ADR-006](deprecated/adr-006-minilm-multilingue-default.md) — **replaced in its default** (§4/§4.1); remains
+  the source of MiniLM's technical choice as a row and of the dims-change cost.
+* [ADR-007](adr-007-seleccion-embedder-instalacion.md) — **replaced D7.1's preselection and the
+  D7.2 point requiring "exactly one `recommended_flag` preset"**; the
+  five-exit menu, D7.2 (`presets.toml` as data), D7.3 (`--offline`) and D7.4 (re-entry) stand.
+* [ADR-008](adr-008-transparencia-hardware-cambio-modelo.md) — **endorsed and extended**: D8.1 required
+  per-number provenance; here the % denominator becomes `dry_run` and free-ID badges become `medido`.
+* [ADR-016](adr-016-resiliencia-offline-y-rollback.md) — **endorsed, not refuted**: R-offline-2/3
+  coincide with the library's `finally`; what is refuted is the code comment (§4.6).
+* [ADR-011](adr-011-politica-dependencias-dos-librerias.md) §4.5 — a single embedder per index; basis of the
+  re-index requirement when changing dims.
+* [ADR-019](adr-019-asistente-cli-consola.md) — sister: `indicatif` paints the `tqdm_class` hook this
+  ADR defines (aggregate "Downloading bytes"/"Reconstructing" bars).
+* [ADR-021](adr-021-config-tepochcalli-toml.md) — sister: `[embedding].revision`,
+  `trust_remote_code` and `api_key` live in `.tepochcalli/tepochcalli.toml`.
 
 ## 8. Compliance and Review
 
-* **Success metrics:** un usuario puede instalar con un ID que no esté en el catálogo y ver disco y RAM
-  `medido`; el % de descarga nunca aparece sin total real; dos corridas del mismo id+SHA en un vault
-  nuevo no repiten red para lo ya cacheado; cero referencias a `resume_download` o
-  `local_dir_use_symlinks` en el repo; cero textos «se reanuda/retoma la descarga» en docs y TUI.
-* **Criterios medibles — asignados a las tajadas 5 y 6 del presupuesto de 7 de
-  [ADR-019](adr-019-asistente-cli-consola.md) §4.4:** tajada 5 = `revision` no-SHA rechazado antes de
-  tocar red y catálogo sin preselección (`int_embedder_menu` reescrito); tajada 6 = `dry_run` devuelve
-  total antes del primer byte, `allow_patterns` derivado del listado (un repo con `onnx/`/`openvino/`/
-  `flax/`/`tf/` baja solo pesos + `config.json` + tokenizer) y un fixture con `auto_map` exige
-  confirmación explícita y deja constancia en el toml.
-* **Otros criterios:** clasificación de `IncompleteSnapshotError` por MRO (test de regresión); el badge
-  `Recomendable` sale del peso **medido** del repo consultado + RAM/VRAM del host (no de un campo del
-  catálogo); escribir a mano la ID de ejemplo `Qwen/Qwen3-Embedding-8B` muestra su cifra de RAM y la
-  advertencia de re-index por dims antes de bajar el primer byte.
+* **Success metrics:** a user can install with an ID not in the catalog and see disk and RAM
+  `medido`; the download % never appears without a real total; two runs of the same id+SHA in a new
+  vault do not repeat network for what is already cached; zero references to `resume_download` or
+  `local_dir_use_symlinks` in the repo; zero "the download resumes/continues" texts in docs and TUI.
+* **Measurable criteria — assigned to slices 5 and 6 of the 7-slice budget of
+  [ADR-019](adr-019-asistente-cli-consola.md) §4.4:** slice 5 = non-SHA `revision` rejected before
+  touching network and a catalog with no preselection (`int_embedder_menu` rewritten); slice 6 = `dry_run` returns a
+  total before the first byte, `allow_patterns` derived from the listing (a repo with `onnx/`/`openvino/`/
+  `flax/`/`tf/` downloads only weights + `config.json` + tokenizer) and a fixture with `auto_map` requires
+  explicit confirmation and leaves a record in the toml.
+* **Other criteria:** `IncompleteSnapshotError` classification via MRO (regression test); the
+  `Recomendable` badge comes from the **measured** weight of the queried repo + host RAM/VRAM (not from a catalog
+  field); hand-typing the example ID `Qwen/Qwen3-Embedding-8B` shows its RAM figure and the
+  dims re-index warning before downloading the first byte.
 * **Next review date:** 2027-03-01
-* **Revisit triggers:** HF publica una reanudación oficial (o `hf_xet` la soporta) ⇒ reabrir §4.6; el
-  dueño cambie la política de `trust_remote_code` (por omisión o sin confirmación) ⇒ reabrir §4.4;
-  `huggingface_hub` suba de majors en el lock ⇒ releer las líneas citadas (R3: doc de la versión
-  pineada); aparezca un modelo de catálogo con dims ≠ LanceDB del índice activo sin aviso ⇒ endurecer
-  la guarda de re-index.
+* **Revisit triggers:** HF publishes an official resumption (or `hf_xet` supports it) ⇒ reopen §4.6; the
+  owner changes the `trust_remote_code` policy (by default or without confirmation) ⇒ reopen §4.4;
+  `huggingface_hub` rises in majors in the lock ⇒ reread the cited lines (R3: pinned-version doc);
+  a catalog model appears with dims ≠ the active index's LanceDB without warning ⇒ harden
+  the re-index guard.
 
-## Impacto verificado (2026-12-01)
+## Verified impact (2026-12-01)
 
-| ruta:línea | qué hace | destino |
+| path:line | what it does | destination |
 | --- | --- | --- |
-| `obsidian-workspace/.tepochcalli/uv.lock:1071-1073` | pinea `huggingface-hub 1.33.0` (transitiva, no declarada) | fuente de verdad del contrato de descarga |
-| `.../huggingface_hub/file_download.py:2003` | nombra el parcial con nonce uuid por corrida | prueba de que no hay reanudación entre procesos |
-| `.../huggingface_hub/file_download.py:2042-2045` | `finally` → `tmp_path.unlink(missing_ok=True)` + comentario «could not be reused» | refutación de `model_store.py:9-12,98` |
-| `.../huggingface_hub/file_download.py:317-321` | `Content-Encoding ≠ identity` ⇒ total `None` | reglas del % (§4.3) y su fallback |
-| `.../huggingface_hub/file_download.py:343,377-378,467-483` | `_nb_retries = 5` y `Range:` intra-corrida | semántica «reintentable, no reanudable» |
-| `.../huggingface_hub/file_download.py:182-205` | `DryRunFileInfo` (`file_size`, `is_cached`, `will_download`) | origen del total honesto |
-| `.../huggingface_hub/file_download.py:441-445,488-493` | chequeo de consistencia **por tamaño** (no re-hash) | límite de verificación; Xet da la integridad fuerte |
-| `.../huggingface_hub/_snapshot_download.py:262-279` | con SHA de 40 hex se omite `repo_info` (cero red) | exige `revision` = SHA |
-| `.../huggingface_hub/errors.py:486` | `IncompleteSnapshotError(LocalEntryNotFoundError)` | capturado hoy por el MRO; exige test |
-| `.../huggingface_hub/constants.py:169,341` | `HF_HOME/hub` y `HF_HOME/xet` | `models/hub/` y `models/xet/` pasan a layout documentado (hoy ausente de specs) |
-| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/model_store.py:9-12,98` | afirma caché «reanudable» | **se corrige** (docstring + `shortcut:`) |
-| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/__main__.py:45-59,66-77` | `_DOWNLOAD_ERROR_NAMES` y clasificación por MRO | test de regresión de `IncompleteSnapshotError` |
-| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:42,46` | `CONFIG_RELPATH` y `DEFAULT_EMBEDDING_MODEL` | ruta nueva (ADR-021) y **default retirado** |
-| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py` (cargador de `[embedding]`) | claves reconocidas: `provider`, `model`, `revision`, `device`, `api_key`, `api_key_env` | **entra `trust_remote_code`** (constancia de la concesión, §4.4); clave desconocida = aviso + default (regla ya vigente) |
-| `crates/tepochcalli/src/application/embedder_config.rs` (`write_config`/`picked_config_body`) | escribe el cuerpo de `[embedding]` | escribe también la constancia cuando el usuario confirmó `custom_code` |
-| `crates/tepochcalli/src/config/presets.toml:3,14,30` | `name = "MiniLM multilingüe (default)"`, `recommended_flag = true` / `false` | **`recommended_flag` retirado del contrato** y sufijo «(default)» fuera del nombre (§4.1) |
-| `crates/tepochcalli/src/config/presets.toml:9-10` | `size_mb = 470` / `disk_mb = 500` | pasan a nota humana; el número canónico sale de `dry_run` |
-| `crates/tepochcalli/src/config/presets.toml` (filas) | dos presets: MiniLM y `BAAI/bge-m3` | **sin filas nuevas obligatorias**: `mistralai/Mistral-Multimodal-Embed-1B` y `Qwen/Qwen3-Embedding-8B` son ejemplos del prompt (§4.2), no entradas que el catálogo deba materializar |
-| `crates/tepochcalli/src/application/embedder_gate.rs:102,116-118,243-244` | conservan `.cache/` «para reanudar» | comentario y test re-escritos a «lo ya terminado no se repite» |
-| `crates/tepochcalli/src/application/embedder_options.rs` / `embedder_menu.rs` | construyen el menú D7.1 con preselección y leen `recommended_flag` | menú sin default; el campo **sale** del parser y del menú (badge `Recomendable` calculado) |
-| docs/backlog/wizard-cli-flujo-consola.md §Criterios (US-V11, US-V12, US-V13) | pantallas de ID libre, API y descarga | texto de caché y de etiquetas corregido (dueño: otro agente) |
+| `obsidian-workspace/.tepochcalli/uv.lock:1071-1073` | pins `huggingface-hub 1.33.0` (transitive, undeclared) | download contract source of truth |
+| `.../huggingface_hub/file_download.py:2003` | names the partial with a per-run uuid nonce | proof there is no cross-process resumption |
+| `.../huggingface_hub/file_download.py:2042-2045` | `finally` → `tmp_path.unlink(missing_ok=True)` + "could not be reused" comment | refutation of `model_store.py:9-12,98` |
+| `.../huggingface_hub/file_download.py:317-321` | `Content-Encoding ≠ identity` ⇒ `None` total | % rules (§4.3) and their fallback |
+| `.../huggingface_hub/file_download.py:343,377-378,467-483` | `_nb_retries = 5` and intra-run `Range:` | "retryable, not resumable" semantics |
+| `.../huggingface_hub/file_download.py:182-205` | `DryRunFileInfo` (`file_size`, `is_cached`, `will_download`) | honest-total source |
+| `.../huggingface_hub/file_download.py:441-445,488-493` | consistency check **by size** (no re-hash) | verification limit; Xet gives strong integrity |
+| `.../huggingface_hub/_snapshot_download.py:262-279` | with a 40-hex SHA `repo_info` is skipped (zero network) | requires `revision` = SHA |
+| `.../huggingface_hub/errors.py:486` | `IncompleteSnapshotError(LocalEntryNotFoundError)` | captured today via the MRO; requires a test |
+| `.../huggingface_hub/constants.py:169,341` | `HF_HOME/hub` and `HF_HOME/xet` | `models/hub/` and `models/xet/` become documented layout (absent from specs today) |
+| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/model_store.py:9-12,98` | claims a "resumable" cache | **corrected** (docstring + `shortcut:`) |
+| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/__main__.py:45-59,66-77` | `_DOWNLOAD_ERROR_NAMES` and MRO classification | `IncompleteSnapshotError` regression test |
+| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:42,46` | `CONFIG_RELPATH` and `DEFAULT_EMBEDDING_MODEL` | new path (ADR-021) and **default retired** |
+| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py` (`[embedding]` loader) | recognized keys: `provider`, `model`, `revision`, `device`, `api_key`, `api_key_env` | **`trust_remote_code` enters** (grant record, §4.4); unknown key = warning + default (already-current rule) |
+| `crates/tepochcalli/src/application/embedder_config.rs` (`write_config`/`picked_config_body`) | writes the `[embedding]` body | also writes the record when the user confirmed `custom_code` |
+| `crates/tepochcalli/src/config/presets.toml:3,14,30` | `name = "MiniLM multilingüe (default)"`, `recommended_flag = true` / `false` | **`recommended_flag` retired from the contract** and "(default)" suffix out of the name (§4.1) |
+| `crates/tepochcalli/src/config/presets.toml:9-10` | `size_mb = 470` / `disk_mb = 500` | become a human note; the canonical figure comes from `dry_run` |
+| `crates/tepochcalli/src/config/presets.toml` (rows) | two presets: MiniLM and `BAAI/bge-m3` | **no mandatory new rows**: `mistralai/Mistral-Multimodal-Embed-1B` and `Qwen/Qwen3-Embedding-8B` are prompt examples (§4.2), not entries the catalog must materialize |
+| `crates/tepochcalli/src/application/embedder_gate.rs:102,116-118,243-244` | keep `.cache/` "to resume" | comment and test rewritten to "what is already finished is not repeated" |
+| `crates/tepochcalli/src/application/embedder_options.rs` / `embedder_menu.rs` | build the D7.1 menu with preselection and read `recommended_flag` | menu with no default; the field **leaves** the parser and the menu (computed `Recomendable` badge) |
+| docs/backlog/wizard-cli-flujo-consola.md §Criteria (US-V11, US-V12, US-V13) | free-ID, API and download screens | cache and tag text corrected (owner: another agent) |
 
-## Preguntas abiertas — resueltas por el dueño el 2026-12-01/02
+## Open questions — resolved by the owner on 2026-12-01/02
 
-Ya no queda ninguna pregunta abierta. Las decisiones del 2026-12-01 quedan registradas en §4.1/§4.2/
-§4.4 (filtro de etiquetas, `custom_code`/`trust_remote_code` con bloqueo tipado bajo
-`--non-interactive`, salida de `recommended_flag` y del sufijo «(default)») y en la tabla de alias de
-[ADR-019](adr-019-asistente-cli-consola.md) §4.5. El dueño las completa el 2026-12-02:
+No open question remains. The 2026-12-01 decisions are recorded in §4.1/§4.2/
+§4.4 (tag filter, `custom_code`/`trust_remote_code` with typed blocking under
+`--non-interactive`, exit of `recommended_flag` and of the "(default)" suffix) and in the alias table of
+[ADR-019](adr-019-asistente-cli-consola.md) §4.5. The owner completes them on 2026-12-02:
 
-1. **ID canónico citado en V-10…V-13:** es **el ID que teclea el usuario**. Los nombres concretos que
-   aparecen en los textos son **solo ejemplos entre paréntesis**, no un default ni una fila obligatoria
-   del catálogo; no hay ID que el contrato preseleccione.
-2. **IDs Mistral/Qwen:** son **ejemplos del prompt, nunca filas de `presets.toml`**. El gate
-   `test-embed` decide sobre el ID del usuario (si el `sentence-transformers` pineado desconoce
-   `model_type: mistral_contrastive`, rechaza con `E_MODEL_INVALID`). **Límite declarado:** no se
-   descargaron los ~2,48 GB para medir `mistralai/Mistral-Multimodal-Embed-1B`, y **ninguna ID de
-   ejemplo se promociona a catálogo**; no es un vacío del contrato.
-3. **Variante exacta del fallo bajo `--non-interactive`:** §4.4 fija la banda (43-45, sin código nuevo);
-   cuál de las tres variantes se usa **la decide la implementación de S6 con `just rust-test`**. No es
-   un vacío del contrato.
+1. **Canonical ID cited in V-10…V-13:** it is **the ID the user types**. The concrete names appearing
+   in the texts are **only parenthetical examples**, not a default nor a mandatory catalog row;
+   there is no ID the contract preselects.
+2. **Mistral/Qwen IDs:** they are **prompt examples, never `presets.toml` rows**. The `test-embed`
+   gate decides on the user's ID (if the pinned `sentence-transformers` does not know
+   `model_type: mistral_contrastive`, it rejects with `E_MODEL_INVALID`). **Declared limit:** the ~2.48 GB were not
+   downloaded to measure `mistralai/Mistral-Multimodal-Embed-1B`, and **no example ID is
+   promoted to catalog**; it is not a contract gap.
+3. **Exact variant of the failure under `--non-interactive`:** §4.4 fixes the band (43-45, no new code);
+   which of the three variants is used is **decided by S6's implementation with `just rust-test`**. It is not
+   a contract gap.
 
-> **Corrección de estado:** este ADR está **Accepted 2026-12-01** y `huggingface_hub` 1.33.0 quedó
-> **autorizada por el dueño el 2026-12-01** (es transitiva en el lock; no se declara una dependencia
-> nueva). No sigue «sujeta a visto bueno».
+> **Status correction:** this ADR is **Accepted 2026-12-01** and `huggingface_hub` 1.33.0 was
+> **authorized by the owner on 2026-12-01** (it is transitive in the lock; no new dependency is
+> declared). It is no longer "subject to approval".
 
-## Enmienda 2026-12-02 — ejemplo recomendado del prompt V-11
+## Amendment 2026-12-02 — recommended prompt example of V-11
 
-El dueño sustituye el ejemplo `mistralai/Mistral-Multimodal-Embed-1B` por
-**`ibm-granite/granite-embedding-311m-multilingual-r2`** en el texto del prompt V-11, como
-**modelo recomendado**, para que el usuario no elija por defecto un modelo que exige
-`trust_remote_code` y cuyo objetivo declarado son imágenes/vídeo. El ID sigue siendo **texto del
-placeholder**: no preselecciona fila, no crea un default y no añade una fila al catálogo. §4.2 y §4.4
-se leen con esta enmienda; el registro histórico de Mistral en R-020/TD-76 y en la instantánea
-congelada del dueño permanece intacto.
+The owner replaces the `mistralai/Mistral-Multimodal-Embed-1B` example with
+**`ibm-granite/granite-embedding-311m-multilingual-r2`** in the V-11 prompt text, as the
+**recommended model**, so the user does not default-choose a model requiring
+`trust_remote_code` and whose declared target is images/video. The ID remains **placeholder text**:
+it preselects no row, creates no default and adds no catalog row. §4.2 and §4.4
+are read with this amendment; the historical Mistral record in R-020/TD-76 and in the owner's frozen
+snapshot remains intact.
 
-## Enmienda 2026-12-02 (C5.5) — retirada del fallback y Granite 748m
+## Amendment 2026-12-02 (C5.5) — fallback retirement and Granite 748m
 
-Orden del dueño de 2026-12-02: el **fallback de `paraphrase-multilingual-MiniLM-L12-v2` queda retirado** de los contratos y de la documentación viva —ni default ni preselección— y **no se inventa ningún modelo** cuando `tepochcalli.toml` está incompleto: RAG `degraded`, `provider none`, `E_NO_EMBEDDER`. §4.1 se lee con esta enmienda; el texto Accepted del 2026-12-01 y los registros históricos no se reescriben.
+Owner's order of 2026-12-02: the **fallback of `paraphrase-multilingual-MiniLM-L12-v2` is retired** from the contracts and live documentation —neither default nor preselection— and **no model is invented** when `tepochcalli.toml` is incomplete: RAG `degraded`, `provider none`, `E_NO_EMBEDDER`. §4.1 is read with this amendment; the Accepted 2026-12-01 text and historical records are not rewritten.
 
-`ibm-granite/granite-embedding-748m-vision-r2` **no es una sugerencia**: es multi-vector, exige `custom_code`/`trust_remote_code` y no encaja en la columna single-vector de CocoIndex; continúa **RECHAZADO** en README, sin fila en el catálogo ni entrada en la tabla de tiers. La enmienda de hoy que propone Granite 311m como ejemplo del prompt sigue vigente y **no se extiende al 748m**.
+`ibm-granite/granite-embedding-748m-vision-r2` **is not a suggestion**: it is multi-vector, requires `custom_code`/`trust_remote_code` and does not fit CocoIndex's single-vector column; it remains **REJECTED** in README, with no catalog row nor tier-table entry. Today's amendment proposing Granite 311m as a prompt example remains in force and **is not extended to the 748m**.
 
-## Enmienda 2026-12-02 (C6) — §4.4 implementado: probe, consentimiento, 43-45 y constancia
+## Amendment 2026-12-02 (C6) — §4.4 implemented: probe, consent, 43-45 and record
 
-**Status: en curso / pendiente de gates** (tajada S6 de `docs/WORKFLOW.md` §6.12); no cierra la ADR
-ni reescribe el texto Accepted de §4.4. El porcentaje usa el total real de
-`snapshot_download(dry_run=True)` (`file_size`/`will_download`), con `allow_patterns` derivado de
-`list_repo_tree(repo_id, revision=<sha>, recursive=True)` sin `onnx`/`openvino`/`tf`/`pytorch`; sin
-total se muestra texto de estado, nunca un `%` inventado. La guarda de `custom_code`/`auto_map` es
-**denegada por omisión**: el CLI `probe-custom-code --model <id> --revision <40-hex sha>` consulta
-**solo metadatos** —sin pesos y sin red más allá del mirror configurado—, lista los `.py`, nombra
-repo+SHA y explica que el código de tercero se ejecuta en el venv del vault y puede leer
-`00-resources/`, `.tepochcalli/db/` y el TOML con la API key; solo un **Yes** explícito activa
-`--trust-remote-code` y deja constancia `[embedding] trust_remote_code = true` en
-`.tepochcalli/tepochcalli.toml` (raíz del runtime, ADR-021). Bajo `--non-interactive` ⇒ error tipado
-en la banda **43-45**, cero escrituras de modelo y panel que nombra `tepochcalli config embedder`;
-la constancia **no se hereda** para una descarga nueva no interactiva (solo para cargar un snapshot
-`<slug>@<sha>/` ya materializado). `rag_status` expone un único campo aditivo `trust_remote_code`
-(bool). **Shortcut declarado:** con `revision=None` el repo no se puede sondear — hay que pinar el
-SHA. No hay reanudación entre procesos: `huggingface_hub` 1.33.0 borra los `.incomplete` en `finally`
-y reintenta con `Range:` solo dentro de una corrida (§4.6 intacto).
+**Status: in progress / pending gates** (slice S6 of `docs/WORKFLOW.md` §6.12); it does not close the ADR
+nor rewrite §4.4's Accepted text. The percentage uses the real total of
+`snapshot_download(dry_run=True)` (`file_size`/`will_download`), with `allow_patterns` derived from
+`list_repo_tree(repo_id, revision=<sha>, recursive=True)` with no `onnx`/`openvino`/`tf`/`pytorch`; with no
+total, status text is shown, never an invented `%`. The `custom_code`/`auto_map` guard is
+**denied by default**: the `probe-custom-code --model <id> --revision <40-hex sha>` CLI queries
+**only metadata** —no weights and no network beyond the configured mirror—, lists the `.py` files, names
+repo+SHA and explains that third-party code runs in the vault venv and can read
+`00-resources/`, `.tepochcalli/db/` and the TOML with the API key; only an explicit **Yes** activates
+`--trust-remote-code` and leaves the record `[embedding] trust_remote_code = true` in
+`.tepochcalli/tepochcalli.toml` (runtime root, ADR-021). Under `--non-interactive` ⇒ typed error
+in band **43-45**, zero model writes and a panel naming `tepochcalli config embedder`;
+the record **is not inherited** for a new non-interactive download (only to load an already-materialized `<slug>@<sha>/` snapshot). `rag_status` exposes a single additive `trust_remote_code`
+field (bool). **Declared shortcut:** with `revision=None` the repo cannot be probed — the SHA must be pinned. There is no cross-process resumption: `huggingface_hub` 1.33.0 deletes the `.incomplete` files in `finally`
+and retries with `Range:` only within a run (§4.6 intact).
 
-## Enmienda 2026-12-03 — el menú no ofrece modelos: V-10 elige modo de ejecución
+## Amendment 2026-12-03 — the menu offers no models: V-10 chooses the execution mode
 
-**Status: Accepted** (orden del dueño 2026-12-03, sobre la instantánea 2026-12-01 —eliminada por
-D-020/Q7—; norma visual vigente:
+**Status: Accepted** (owner's order 2026-12-03, on the 2026-12-01 snapshot —deleted by
+D-020/Q7—; current visual standard:
 [`docs/backlog/wizard-cli-vistas.md`](../backlog/wizard-cli-vistas.md) V-10/V-11/V-12).
-El texto Accepted del 2026-12-01 y las enmiendas del 2026-12-02 quedan **intactos**; esta enmienda
-precisa cómo se leen §4.1 y §4.2.
+The Accepted 2026-12-01 text and the 2026-12-02 amendments stay **intact**; this amendment
+specifies how §4.1 and §4.2 are read.
 
-La instantánea fija V-10 como un selector de **modo de ejecución**, no de modelos:
+The snapshot fixes V-10 as an **execution-mode** selector, not models:
 
-| Fila V-10 | Efecto |
+| V-10 row | Effect |
 | --- | --- |
-| `CPU — usar procesador` | camino local; el ID se teclea en V-11; `device = "cpu"` |
-| `CUDA — usar GPU` | idem con `device = "cuda"`; **la fila no se ofrece si la sonda no ve GPU** |
-| `API Key — usar OpenAI's Embeddings API` | V-12: ID del proveedor + API key |
-| `Configurar después (sin índice, RAG degraded)` | sin embedder; `provider = none` (§4.1, C5.5) |
-| `Cancelar` | aborta con exit 41, sin escrituras |
+| `CPU — usar procesador` | local path; the ID is typed in V-11; `device = "cpu"` |
+| `CUDA — usar GPU` | idem with `device = "cuda"`; **the row is not offered if the probe sees no GPU** |
+| `API Key — usar OpenAI's Embeddings API` | V-12: provider ID + API key |
+| `Configurar después (sin índice, RAG degraded)` | no embedder; `provider = none` (§4.1, C5.5) |
+| `Cancelar` | aborts with exit 41, no writes |
 
-Ninguna fila queda preseleccionada (`NO_DEFAULT`) y **el ID de HuggingFace se teclea siempre** en
-V-11/V-12 con el ejemplo en el texto del prompt — que es exactamente lo que §4.2 ya declaraba: los
-IDs citados son ejemplos, no filas del contrato.
+No row is preselected (`NO_DEFAULT`) and **the HuggingFace ID is always typed** in
+V-11/V-12 with the example in the prompt text — which is exactly what §4.2 already declared: the cited
+IDs are examples, not contract rows.
 
-**Retiro del catálogo embebido.** `crates/tepochcalli/src/config/presets.toml` y sus símbolos
-(`Preset`, `catalog_rows`, `parse_presets`, `EmbedderChoice::{PresetDefault, PresetLarge}`) **se
-eliminan**: el menú no ofrece modelos. La tabla de tiers de `README.md` es **documentación de
-compatibilidad** —qué modelos funcionan si los tecleas—, nunca la lista de opciones del wizard. El
-nombre `PresetDefault` desaparece, con lo que la deuda **TD-81 queda cerrada sin rename**.
+**Retirement of the embedded catalog.** `crates/tepochcalli/src/config/presets.toml` and its symbols
+(`Preset`, `catalog_rows`, `parse_presets`, `EmbedderChoice::{PresetDefault, PresetLarge}`) are
+**removed**: the menu offers no models. The `README.md` tier table is **compatibility documentation**
+—which models work if you type them—, never the wizard's option list. The
+`PresetDefault` name disappears, whereby debt **TD-81 is closed with no rename**.
 
-**El badge ✅/⚠️/⛔ sobrevive, con otra fuente.** No era un adorno del catálogo: es la clasificación
-del modelo **que el usuario tecleó** contra el hardware del host, y se muestra en la **confirmación
-previa a la descarga**. Su entrada pasa de las cifras curadas de `presets.toml` a los metadatos de
-HuggingFace que el sondeo ya lee (`ram_mb = params × 4 B × 1.3`, `disk_mb` = suma de `siblings[].size`,
-`gated`, `embedding_tag`), con los umbrales de D8.2 intactos (≥1.5× ⇒ ✅; ≥1× ⇒ ⚠️; por debajo ⇒ ⛔;
-sin dato de RAM ⇒ `Unknown`) y D8.3 intacto (el ⛔ avisa, no bloquea). Sin estimación no se pinta una
-cifra inventada. La confirmación ocurre **antes** de que el gate materialice el modelo: un «No»
-aborta con exit 41 sin descargar y sin escribir config.
+**The ✅/⚠️/⛔ badge survives, with another source.** It was not catalog decoration: it is the classification
+of the **user-typed** model against host hardware, shown in the **pre-download confirmation**. Its input moves from `presets.toml`'s curated figures to the HuggingFace metadata the probe already reads (`ram_mb = params × 4 B × 1.3`, `disk_mb` = sum of `siblings[].size`, `gated`, `embedding_tag`), with D8.2 thresholds intact (≥1.5× ⇒ ✅; ≥1× ⇒ ⚠️; below ⇒ ⛔; no RAM datum ⇒ `Unknown`) and D8.3 intact (the ⛔ warns, does not block). With no estimate, no invented figure is painted. Confirmation happens **before** the gate materializes the model: a "No" aborts with exit 41 without downloading and without writing config.
 
-**Consecuencia obligatoria: un pick local sin SHA-40 no escribe config.** Con el catálogo fuera, ya
-no hay revisión de reserva. Si el sondeo de metadatos no fija una revisión de 40 hex, el wizard
-**falla tipado** y no escribe `tepochcalli.toml`; escribirlo sin `revision` producía un `provider =
-"local"` que el lector Python degrada a `none` (`config.py:381`) mientras el panel anunciaba `local`
-— una mentira de procedencia que §4.1/C5.5 prohíben. Sigue sin inventarse ningún SHA.
+**Mandatory consequence: a local pick with no 40-hex SHA writes no config.** With the catalog gone, there is
+no fallback revision any more. If the metadata probe does not fix a 40-hex revision, the wizard
+**fails typed** and does not write `tepochcalli.toml`; writing it without `revision` produced a `provider =
+"local"` that the Python reader degrades to `none` (`config.py:381`) while the panel announced `local`
+— a provenance lie that §4.1/C5.5 forbid. No SHA is invented either.
 
-## Enmienda de reemplazo (2026-12-07, Accepted)
+## Replacement amendment (2026-12-07, Accepted)
 
-**Status: Accepted 2026-12-07** — FTR del dueño concedido el 2026-12-07 (registro D-016 en
-`docs/backlog/wizard-etapas-instalacion.md`). Prevalece sobre **§4.3 y §4.6** solo donde describen el
-**vehículo** de la descarga: deja de ser `snapshot_download` **en proceso** y pasa a subprocess
+**Status: Accepted 2026-12-07** — owner's FTR granted on 2026-12-07 (record D-016 in
+`docs/backlog/wizard-etapas-instalacion.md`). It prevails over **§4.3 and §4.6** only where they describe the
+download **vehicle**: it stops being **in-process** `snapshot_download` and becomes the subprocess
 `uvx --from "huggingface_hub==1.33.0" hf download <id> --revision <sha-40> --exclude <globs>
---local-dir <MODEL_DIR>/<slug>@<sha>` desde `state_dir()`; la barra `%` consume el `tqdm` del stderr
-del hijo y el total sale de `--dry-run` (sin red: `DryRunError` ⇒ sin `%`). **Errata de la orden:** el
-extra `huggingface_hub[cli]` **no existe** en v1.33.0 (`click` es dependencia núcleo). Quedan
-**intactos y vigentes**: `revision` SHA de 40 hex, globs de exclusión de formatos pesados, el total
-real del dry-run (R-018/R-020), la **no reanudación entre procesos** (el `finally` de la librería
-sigue siendo la prueba), la guarda `custom_code`/`trust_remote_code` (§4.4), el sin-default (§4.1 /
-C5.5) y el contrato V-10…V-13. Decisión de fondo: [ADR-023](adr-023-instalacion-por-etapas.md) §4.4.
-Este texto Accepted no se re-edita.
+--local-dir <MODEL_DIR>/<slug>@<sha>` from `state_dir()`; the `%` bar consumes the child's stderr `tqdm`
+and the total comes from `--dry-run` (no network: `DryRunError` ⇒ no `%`). **Order errata:** the
+`huggingface_hub[cli]` extra **does not exist** in v1.33.0 (`click` is a core dependency). Remaining
+**intact and in force**: 40-hex SHA `revision`, heavy-format exclusion globs, the
+dry-run real total (R-018/R-020), **no cross-process resumption** (the library's `finally`
+remains the proof), the `custom_code`/`trust_remote_code` guard (§4.4), the no-default (§4.1 /
+C5.5) and the V-10…V-13 contract. Substantive decision: [ADR-023](adr-023-instalacion-por-etapas.md) §4.4.
+This Accepted text is not re-edited.
 
 ---
-*Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*
+*Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

@@ -1,157 +1,157 @@
-# ADR-030: Techo de tokens de `rag_status` 220→250 por `config.extraction`
+# ADR-030: `rag_status` token ceiling 220→250 for `config.extraction`
 
-* **Status:** Accepted 2026-12-17 — orden expresa del dueño en el ciclo beta.22 (Fix 3)
+* **Status:** Accepted 2026-12-17 — express order of the owner in the beta.22 cycle (Fix 3)
 * **Date:** 2026-12-17
-* **Decision Makers:** Fisherk2 (dueño; decisión); subagente (redacción e implementación)
-* **Consulted:** [ADR-025](adr-025-techo-rag-status-220.md) §6/§8 (subir el techo exige ADR
-  nuevo) · `ExtractionConfig`/`_resolve_extraction` de
-  `flow/tepochcalli_flow/config.py` · medición Paso 0 del 2026-12-17 con el estimador
-  real (`budget.estimate_tokens`) y objetos `Problem` reales (sonda temporal eliminada
-  tras medir)
-* **Informed:** mantenedores de `specs/spec-mcp-server.md` (§Presupuesto, §`rag_status`),
-  `tepochcalli_mcp/budget.py`, `tools/rag_status.py` y los gates de tokens
+* **Decision Makers:** Fisherk2 (owner; decision); subagent (drafting and implementation)
+* **Consulted:** [ADR-025](adr-025-techo-rag-status-220.md) §6/§8 (raising the ceiling requires a new
+  ADR) · `ExtractionConfig`/`_resolve_extraction` from
+  `flow/tepochcalli_flow/config.py` · Step 0 measurement of 2026-12-17 with the real
+  estimator (`budget.estimate_tokens`) and real `Problem` objects (temporary probe removed
+  after measuring)
+* **Informed:** maintainers of `specs/spec-mcp-server.md` (§Budget, §`rag_status`),
+  `tepochcalli_mcp/budget.py`, `tools/rag_status.py` and the token gates
   (unit/integration/e2e)
-* **Traceability:** Fix 3 de beta.22 (orden del dueño 2026-12-17: `rag_status()` debe
-  devolver la configuración efectiva de `[extraction]`); el pin roto del estado
-  diagnóstico se corrige en este frente
+* **Traceability:** Fix 3 of beta.22 (owner's order 2026-12-17: `rag_status()` must
+  return the effective `[extraction]` configuration); the broken pin of the diagnostic
+  state is corrected in this front
 
 ## 1. Context and Problem Statement
 
-`rag_status()` publicaba en `config` solo `path`/`model_dir`/`valid`/`problems`/
-`unknown_env`: el agente no podía ver qué límites de extracción rigen de verdad en el
-vault. El loader ya entrega esos límites sanitizados y efectivos
-(`Config.extraction`: defaults 104857600/20000000/10000000; un valor fuera de rango o
-de tipo no-`int` cae al default de su campo con warning en log, jamás lanza), así que
-publicarlos no exige re-parsear el TOML ni tocar el loader.
+`rag_status()` published in `config` only `path`/`model_dir`/`valid`/`problems`/
+`unknown_env`: the agent could not see which extraction limits truly govern in the
+vault. The loader already delivers those limits sanitized and effective
+(`Config.extraction`: defaults 104857600/20000000/10000000; an out-of-range or
+non-`int` value falls back to its field's default with a log warning, never raises), so
+publishing them requires neither re-parsing the TOML nor touching the loader.
 
-El coste del fragmento nuevo se midió antes de fijar nada (Paso 0, estimador real,
-los 5 estados canónicos de ADR-025):
+The cost of the new fragment was measured before fixing anything (Step 0, real estimator,
+ADR-025's 5 canonical states):
 
-| Estado | Base hoy (sin fragmento) | `+ config.extraction` (defaults) | `+ config.extraction` (override) |
+| State | Base today (no fragment) | `+ config.extraction` (defaults) | `+ config.extraction` (override) |
 | --- | --- | --- | --- |
-| sano | 166 | 192 (+26) | 192 (+26) |
+| healthy | 166 | 192 (+26) | 192 (+26) |
 | `none` | 177 | 203 (+26) | 203 (+26) |
 | mismatch | 189 | 215 (+26) | 215 (+26) |
-| 3 raíces | 191 | 217 (+26) | 217 (+26) |
-| diagnóstico | 214 | **240 (+26)** | **240 (+26)** |
+| 3 roots | 191 | 217 (+26) | 217 (+26) |
+| diagnostic | 214 | **240 (+26)** | **240 (+26)** |
 
-Override medido: 209715200/30000000/15000000 (9/8/8 dígitos, como los defaults
-104857600/20000000/10000000 — por eso el coste es idéntico). Las bases de hoy difieren
-de la tabla de ADR-025 (157/167/157/174/205) porque el shape creció después
-(`configured_roots` de beta.15 y el `fix_hint` vigente), no porque el estimador cambie.
+Measured override: 209715200/30000000/15000000 (9/8/8 digits, like the defaults
+104857600/20000000/10000000 — that is why the cost is identical). Today's bases differ
+from ADR-025's table (157/167/157/174/205) because the shape grew afterwards
+(beta.15's `configured_roots` and the current `fix_hint`), not because the estimator changed.
 
-**El pin del estado diagnóstico estaba roto y medía otra cosa:** el test pasaba `str`
-donde el handler espera objetos `Problem` (`diagnostics.py`). El handler hacía
-`AttributeError: 'str' object has no attribute 'blocking'` en `tools/rag_status.py`,
-la guarda compartida lo traducía a `INTERNAL` (57 tokens) y el assert
-`< RAG_STATUS_TOKEN_CEILING` pasaba midiendo el error, no el diagnóstico.
-Reproducido en el Paso 0 y corregido en este frente (estado construido con `Problem`
-reales: 214 sin fragmento, 240 con él).
+**The diagnostic state's pin was broken and measured something else:** the test passed `str`
+where the handler expects `Problem` objects (`diagnostics.py`). The handler raised
+`AttributeError: 'str' object has no attribute 'blocking'` in `tools/rag_status.py`,
+the shared guard translated it to `INTERNAL` (57 tokens) and the assert
+`< RAG_STATUS_TOKEN_CEILING` passed measuring the error, not the diagnosis.
+Reproduced in Step 0 and corrected in this front (state built with real
+`Problem` objects: 214 without fragment, 240 with it).
 
-Con el fragmento, el diagnóstico corregido mide **240 > 220**: el techo vigente no
-cabe, y ADR-025 §6/§8 exige un ADR nuevo para subirlo (este).
+With the fragment, the corrected diagnostic measures **240 > 220**: the current ceiling does not
+fit, and ADR-025 §6/§8 requires a new ADR to raise it (this one).
 
 ## 2. Decision Drivers
 
-* **Orden del dueño:** la configuración efectiva de `[extraction]` debe ser visible en
-  `rag_status()` — es lo que el agente necesita para diagnosticar límites sin leer el
-  TOML a mano.
-* **Valores efectivos, nunca re-parseo:** se publican los enteros de
-  `Config.extraction` ya sanitizados por el loader (con sus nombres del TOML); el
-  handler no toca el fichero.
-* **D7.3 intacta:** la tool sigue siendo barata por diseño; 240 < 250 deja margen 10
-  con el shape congelado (6 claves en `config`, siempre presente).
-* **Alcance mínimo:** solo el techo de `rag_status` y el campo nuevo; `search` (1600),
-  el criterio 4 (≤2000) y el conversor no se tocan. Nada de `[chunking]` en el wire
-  (no pedido; costaría ~13 tokens más).
+* **Owner's order:** the effective `[extraction]` configuration must be visible in
+  `rag_status()` — it is what the agent needs to diagnose limits without reading the
+  TOML by hand.
+* **Effective values, never re-parsing:** the loader-sanitized integers of
+  `Config.extraction` are published (with their TOML names); the
+  handler does not touch the file.
+* **D7.3 intact:** the tool remains cheap by design; 240 < 250 leaves margin 10
+  with the frozen shape (6 keys in `config`, always present).
+* **Minimal scope:** only the `rag_status` ceiling and the new field; `search` (1600),
+  criterion 4 (≤2000) and the converter are untouched. No `[chunking]` on the wire
+  (not requested; it would cost ~13 more tokens).
 
 ## 3. Considered Options
 
-* **Option A (elegida):** `config.extraction` siempre presente como última clave de
-  `config`, techo `<250` solo para `rag_status` con la constante nombrada
-  `RAG_STATUS_TOKEN_CEILING` y asserts actualizados (unit/integration/e2e).
-* **Option B:** no publicar el fragmento — rechazada: es la orden expresa del dueño y
-  el agente perdería la única superficie donde ve los límites efectivos.
-* **Option C:** publicar el fragmento solo si `[extraction]` está escrita en el TOML —
-  rechazada: oculta los defaults justo donde mandan (vaultes sin la sección) y hace
-  el shape condicional sin necesidad (el loader siempre resuelve la sección).
+* **Option A (chosen):** `config.extraction` always present as the last key of
+  `config`, ceiling `<250` only for `rag_status` with the named constant
+  `RAG_STATUS_TOKEN_CEILING` and updated asserts (unit/integration/e2e).
+* **Option B:** do not publish the fragment — rejected: it is the owner's express order and
+  the agent would lose the only surface where it sees the effective limits.
+* **Option C:** publish the fragment only if `[extraction]` is written in the TOML —
+  rejected: it hides the defaults exactly where they rule (vaults without the section) and makes
+  the shape conditional for no need (the loader always resolves the section).
 
 ## 4. Decision Outcome
 
-**Chosen option: A**, por orden expresa del dueño en el ciclo beta.22.
+**Chosen option: A**, by express order of the owner in the beta.22 cycle.
 
-`rag_status()` devuelve `config.extraction =
-{"max_file_bytes": …, "max_total_chars": …, "max_output_chars": …}` como **última**
-clave del bloque `config`, siempre presente, con los enteros efectivos de
-`Config.extraction` (post-sanitización; defaults del motor cuando la sección falta o
-un campo es inválido). El techo documentado y pineado de `rag_status` pasa de `<220`
-a **`<250` tokens** (mismo estimador `budget.estimate_tokens`, sin tocar su fórmula;
-240 medidos + margen 10, redondeado a decena). El resto de presupuestos queda intacto:
-`search` 1600 (`PAYLOAD_TOKEN_CEILING`), criterio 4 ≤2000, conversor ~200/1600.
+`rag_status()` returns `config.extraction =
+{"max_file_bytes": …, "max_total_chars": …, "max_output_chars": …}` as the **last**
+key of the `config` block, always present, with the effective integers of
+`Config.extraction` (post-sanitization; engine defaults when the section is missing or
+a field is invalid). The documented and pinned ceiling of `rag_status` goes from `<220`
+to **`<250` tokens** (same `budget.estimate_tokens` estimator, without touching its formula;
+240 measured + margin 10, rounded to the ten). The rest of the budgets stays intact:
+`search` 1600 (`PAYLOAD_TOKEN_CEILING`), criterion 4 ≤2000, converter ~200/1600.
 
-`problems[]` **no** cambia: los warnings del loader ante un valor inválido de
-`[extraction]` siguen viviendo solo en el log (limitación vigente, declarada en la
-spec; no se superficializan en `problems` ni invalidan `config.valid`).
+`problems[]` does **not** change: the loader warnings for an invalid `[extraction]`
+value keep living only in the log (current limitation, declared in the
+spec; they are neither surfaced in `problems` nor do they invalidate `config.valid`).
 
 ### 4.1 Confirmation
 
-* `RAG_STATUS_TOKEN_CEILING = 250` en `tepochcalli_mcp/budget.py` (única fuente; sin
-  literales 250/220 en asserts — todos asertan contra la constante).
-* `config.extraction` último y siempre presente en `tools/rag_status.py`, leído de
-  `Config.extraction`; sin `[chunking]`.
-* Gates en verde: `test_payload_stays_under_250_tokens_in_every_state` (unit, con el
-  diagnóstico corregido a `Problem` reales + estados override y beta.17-con-extraction),
-  `_assert_tokens_under_ceiling` (integration), asserts del wire (e2e `test_mcp_contract`)
-  y `test_rag_status_beta17_budget_under_250_with_all_fields_present`.
-* Medidas pineadas (defaults = override): sano 192 · none 203 · mismatch 215 ·
-  3 raíces 217 · diagnóstico 240.
+* `RAG_STATUS_TOKEN_CEILING = 250` in `tepochcalli_mcp/budget.py` (single source; no
+  250/220 literals in asserts — all assert against the constant).
+* `config.extraction` last and always present in `tools/rag_status.py`, read from
+  `Config.extraction`; no `[chunking]`.
+* Gates green: `test_payload_stays_under_250_tokens_in_every_state` (unit, with the
+  diagnostic corrected to real `Problem` objects + override and beta.17-with-extraction states),
+  `_assert_tokens_under_ceiling` (integration), wire asserts (e2e `test_mcp_contract`)
+  and `test_rag_status_beta17_budget_under_250_with_all_fields_present`.
+* Pinned measurements (defaults = override): healthy 192 · none 203 · mismatch 215 ·
+  3 roots 217 · diagnostic 240.
 
 ## 5. Pros and Cons of the Options
 
-### Option A — techo 250 + campo siempre presente
+### Option A — ceiling 250 + always-present field
 
-* ✅ **Pros:** el agente ve los límites efectivos sin leer el TOML; margen 10 medido;
-  un solo número con nombre, trazable a esta decisión; pin diagnóstico honesto.
-* ⚠️ **Cons:** el peor caso canónico sube de 214 a 240 reales; otro campo futuro
-  reabrirá el debate.
-* ⚖️ **Neutral:** el techo sigue siendo construcción (no depende del modelo ni de la red).
+* ✅ **Pros:** the agent sees the effective limits without reading the TOML; measured margin 10;
+  a single named number, traceable to this decision; honest diagnostic pin.
+* ⚠️ **Cons:** the canonical worst case rises from 214 to 240 real; another future field
+  will reopen the debate.
+* ⚖️ **Neutral:** the ceiling remains by construction (it depends neither on the model nor on the network).
 
-### Option B — no publicar el fragmento
+### Option B — do not publish the fragment
 
-* ✅ **Pros:** cero cambio de techo.
-* ⚠️ **Cons:** incumple la orden del dueño; los límites quedan invisibles en el wire.
+* ✅ **Pros:** zero ceiling change.
+* ⚠️ **Cons:** breaches the owner's order; the limits stay invisible on the wire.
 
-### Option C — fragmento condicional a la sección escrita
+### Option C — fragment conditional on the written section
 
-* ✅ **Pros:** en vaultes sin `[extraction]` el payload no crece.
-* ⚠️ **Cons:** el agente no ve los defaults que sí rigen; shape inestable según el TOML.
+* ✅ **Pros:** in vaults without `[extraction]` the payload does not grow.
+* ⚠️ **Cons:** the agent does not see the defaults that do govern; unstable shape depending on the TOML.
 
 ## 6. Consequences
 
-* ✅ `spec-mcp-server.md` gana la enmienda beta.22 (esta decisión) + puntero en
-  §Presupuesto; el texto Accepted anterior no se reescribe.
-* ✅ D7.3 («barata por diseño») intacta: 240 < 250 con el shape congelado.
-* ⚠️ Limitación vigente declarada: un `[extraction]` inválido se corrige en silencio
-  al default del campo y su warning **solo** se ve en el log — `problems[]` y
-  `config.valid` no lo reflejan (sin superficializar en este frente).
-* ⚠️ Si otro campo futuro acerca el diagnóstico a 250, subir de nuevo exige otro ADR —
-  no se mueve el número en código sin decisión (revisit trigger).
+* ✅ `spec-mcp-server.md` gains the beta.22 amendment (this decision) + pointer in
+  §Budget; the previous Accepted text is not rewritten.
+* ✅ D7.3 ("cheap by design") intact: 240 < 250 with the frozen shape.
+* ⚠️ Declared current limitation: an invalid `[extraction]` is silently corrected
+  to the field's default and its warning is **only** seen in the log — `problems[]` and
+  `config.valid` do not reflect it (without surfacing it in this front).
+* ⚠️ If another future field brings the diagnostic close to 250, raising it again requires another ADR —
+  the number is not moved in code without a decision (revisit trigger).
 
 ## 7. Related Decisions
 
-* [ADR-025](adr-025-techo-rag-status-220.md) (techo 200→220; este ADR lo sustituye en
-  el número y añade `config.extraction` — su §6/§8 es la vía de esta subida)
-* [ADR-023](adr-023-instalacion-por-etapas.md) §4.3 (`MODEL_DIR` canónico, base de
+* [ADR-025](adr-025-techo-rag-status-220.md) (ceiling 200→220; this ADR replaces it in
+  the number and adds `config.extraction` — its §6/§8 is the path for this raise)
+* [ADR-023](adr-023-instalacion-por-etapas.md) §4.3 (canonical `MODEL_DIR`, basis of
   `config.model_dir`)
-* `spec-mcp-server.md` §Presupuesto + §`rag_status` (techo y shape vigentes)
-* `spec-embeddings.md`/`spec-rag-engine.md` §Fuentes F5 (sección `[extraction]`: rangos
-  y defaults que el loader sanitiza — sin cambio en este frente)
+* `spec-mcp-server.md` §Budget + §`rag_status` (current ceiling and shape)
+* `spec-embeddings.md`/`spec-rag-engine.md` §Sources F5 (`[extraction]` section: ranges
+  and defaults the loader sanitizes — unchanged in this front)
 
 ## 8. Compliance and Review
 
-* **Success metrics:** gates de tokens en verde 6 meses sin tocar el número; ningún
-  issue de «respuesta citada cara» atribuible a `rag_status`.
+* **Success metrics:** token gates green for 6 months without touching the number; no
+  "expensive cited response" issue attributable to `rag_status`.
 * **Next review date:** 2027-06-17
-* **Revisit triggers:** un campo aditivo nuevo que mida ≥245 en el estado diagnóstico;
-  un cambio de estimador en `budget.py`; la superficialización de los warnings del
-  loader en `problems[]` (hoy log-only) si se decide acometerla.
+* **Revisit triggers:** a new additive field measuring ≥245 in the diagnostic state;
+  an estimator change in `budget.py`; surfacing the loader warnings in `problems[]`
+  (today log-only) if it is decided to undertake it.

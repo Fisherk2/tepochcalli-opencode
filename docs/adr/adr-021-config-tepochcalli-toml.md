@@ -1,281 +1,281 @@
-# ADR-021: Config del usuario en la raíz del runtime — `.tepochcalli/tepochcalli.toml` y adiós `config/`
+# ADR-021: User config at the runtime root — `.tepochcalli/tepochcalli.toml` and farewell `config/`
 
-* **Status:** Accepted 2026-12-01 — el FTR lo concedió el dueño el 2026-12-01; la ubicación y el
-  régimen de la clave (D-013) quedan **refrendados**, incluido el registro de la concesión
-  `trust_remote_code` que exige [ADR-020](adr-020-catalogo-embedders-sin-default.md) §4.4 (patrón:
-  ADR-014/015 nacieron *Proposed* el 2026-11-18 y quedaron *Accepted* el 2026-11-19)
-  · **Puntero:** la `## Enmienda 2026-12-02 (Accepted) — cierre C7` al final refrenda el gitignore
-  por fichero, el `deny` global y la **sin migración ni aviso** de la ruta vieja, sin reescribir
+* **Status:** Accepted 2026-12-01 — the owner granted the FTR on 2026-12-01; the location and the
+  key regime (D-013) are **endorsed**, including the record of the `trust_remote_code` grant that
+  [ADR-020](adr-020-catalogo-embedders-sin-default.md) §4.4 requires (pattern: ADR-014/015 were born
+  *Proposed* on 2026-11-18 and became *Accepted* on 2026-11-19)
+  · **Pointer:** the closing `## Amendment 2026-12-02 (Accepted) — C7 closure` at the end endorses the per-file gitignore,
+  the global `deny` and the **no migration or warning** of the old path, without rewriting
   §4.1/§4.3.
 * **Date:** 2026-12-01
-* **Decision Makers:** Fisherk2 (dueño; orden 2026-12-01 y decisión D-013 en
-  docs/backlog/decisiones.md); Arquitecto (redacción)
-* **Consulted:** `crates/tepochcalli/src/application/embedder_config.rs:16,78,95` (únicos creadores de
-  `config/`) · `Justfile:416,492-494` (staging y guardas de la rueda) ·
+* **Decision Makers:** Fisherk2 (owner; order 2026-12-01 and decision D-013 in
+  docs/backlog/decisiones.md); Architect (drafting)
+* **Consulted:** `crates/tepochcalli/src/application/embedder_config.rs:16,78,95` (sole creators of
+  `config/`) · `Justfile:416,492-494` (wheel staging and guards) ·
   `crates/tepochcalli/src/application/maintenance.rs:54-59,275,310,324` ·
-  `tests/unit/test_payload_permissions.py:50-51,206` y `obsidian-workspace/opencode.json:1506` ·
-  [ADR-011](adr-011-politica-dependencias-dos-librerias.md) (payload) · docs/SECURITY.md §tabla de
-  artefactos · [ADR-012](adr-012-formato-payload-revisado.md) (formato del payload)
-* **Informed:** mantenedores de `specs/spec-vault-structure.md`, `specs/spec-embeddings.md`,
-  `specs/spec-mcp-server.md`; autor de `specs/spec-payload-permissions.md` (regla `deny` global — ese
-  fichero NO lo toca este lote)
-* **Traceability:** [spec-vault-structure](../../specs/spec-vault-structure.md) §Enmienda 2026-12-01 ·
-  [spec-embeddings](../../specs/spec-embeddings.md) §Enmienda 2026-12-01 ·
-  [spec-mcp-server](../../specs/spec-mcp-server.md) §Enmienda 2026-12-01 ·
-  [ADR-019](adr-019-asistente-cli-consola.md) y [ADR-020](adr-020-catalogo-embedders-sin-default.md)
-  (hermanas del mismo lote) · docs/backlog/decisiones.md §4 (D-013)
+  `tests/unit/test_payload_permissions.py:50-51,206` and `obsidian-workspace/opencode.json:1506` ·
+  [ADR-011](adr-011-politica-dependencias-dos-librerias.md) (payload) · docs/SECURITY.md §artifact table ·
+  [ADR-012](adr-012-formato-payload-revisado.md) (payload format)
+* **Informed:** maintainers of `specs/spec-vault-structure.md`, `specs/spec-embeddings.md`,
+  `specs/spec-mcp-server.md`; author of `specs/spec-payload-permissions.md` (global `deny` rule — that
+  file is NOT touched by this batch)
+* **Traceability:** [spec-vault-structure](../../specs/spec-vault-structure.md) §Amendment 2026-12-01 ·
+  [spec-embeddings](../../specs/spec-embeddings.md) §Amendment 2026-12-01 ·
+  [spec-mcp-server](../../specs/spec-mcp-server.md) §Amendment 2026-12-01 ·
+  [ADR-019](adr-019-asistente-cli-consola.md) and [ADR-020](adr-020-catalogo-embedders-sin-default.md)
+  (sisters of the same batch) · docs/backlog/decisiones.md §4 (D-013)
 
-> **Nota de alcance:** este ADR **REEMPLAZA la ubicación** de `tepochcalli.toml` dentro del layout D2
-> de [spec-vault-structure](../../specs/spec-vault-structure.md) y del §Estructura de
-> `tepochcalli.toml` (config/) de [spec-embeddings](../../specs/spec-embeddings.md). **No reabre**
-> ninguna de las decisiones D1-D8: el contenido del toml (`[embedding]`, `[chunking]`), su papel de
-> config única y `provider`/`model`/`revision`/`device`/`api_key` son los de ADR-007/ADR-015/ADR-020.
-> ADRs *Accepted* intocados; el `AGENTS.md` raíz, SPEC.md y `docs/SECURITY.md` ya referencian la ruta
-> nueva por otro agente.
+> **Scope note:** this ADR **REPLACES the location** of `tepochcalli.toml` within the D2 layout
+> of [spec-vault-structure](../../specs/spec-vault-structure.md) and the Structure (config/) section of
+> `tepochcalli.toml` in [spec-embeddings](../../specs/spec-embeddings.md). It **does not reopen**
+> any of the D1-D8 decisions: the TOML content (`[embedding]`, `[chunking]`), its role as sole
+> config and `provider`/`model`/`revision`/`device`/`api_key` are those of ADR-007/ADR-015/ADR-020.
+> `Accepted` ADRs untouched; the root `AGENTS.md`, SPEC.md and `docs/SECURITY.md` already reference the new
+> path by another agent.
 
 ## 1. Context and Problem Statement
 
-`tepochcalli.toml` guarda la configuración que el dueño quiere **ver y editar** —proveedor, modelo,
-`revision`, `device` y, en el modo API, la **clave del proveedor** (`api_key` en claro, decisión
-explícita de D-013)— y vive en `<vault>/.tepochcalli/config/tepochcalli.toml`. Un subdirectorio con un
-solo fichero añade profundidad sin añadir significado: la V-12 tiene que decir «tu secret queda en
-[directorio donde está la config]» y la respuesta honesta hoy es una ruta de dos niveles dentro de una
-carpeta oculta.
+`tepochcalli.toml` holds the configuration the owner wants to **see and edit** —provider, model,
+`revision`, `device` and, in API mode, the **provider key** (`api_key` in plaintext, explicit
+decision D-013)— and it lives at `<vault>/.tepochcalli/config/tepochcalli.toml`. A subdirectory with a
+single file adds depth without adding meaning: V-12 has to say "your secret stays in
+[directory where the config is]" and the honest answer today is a two-level path inside a
+hidden folder.
 
-Verificado en el árbol (2026-12-01): **`config/` solo alojaba ese fichero**. Los únicos creadores del
-directorio son `application/embedder_config.rs:16` (constante `CONFIG_DIR = "config"`), `:78`
-(`create_dir_all`) y `:95` (`config_path`); en la capa Python el camino lo fija
-`flow/tepochcalli_flow/config.py:42` (`CONFIG_RELPATH`). La aparición de `"config"` en
-`mcp/tepochcalli_mcp/tools/rag_status.py:161` es un **campo JSON** del reporte (`config.path` vale
-`CONFIG_RELPATH.as_posix()`), no una ruta de directorio.
+Verified in the tree (2026-12-01): **`config/` housed only that file**. The only creators of the
+directory are `application/embedder_config.rs:16` (the `CONFIG_DIR = "config"` constant), `:78`
+(`create_dir_all`) and `:95` (`config_path`); in the Python layer the path is fixed by
+`flow/tepochcalli_flow/config.py:42` (`CONFIG_RELPATH`). The appearance of `"config"` in
+`mcp/tepochcalli_mcp/tools/rag_status.py:161` is a **JSON field** of the report (`config.path` equals
+`CONFIG_RELPATH.as_posix()`), not a directory path.
 
-Mover la ruta, sin embargo, toca cuatro superficies que hoy **confían en ella**: el empaquetado de la
-rueda PyPI, el backup de Remove, el modelo de permisos del vault y la plantilla de credenciales. Cada
-una se cierra abajo con un requisito verificable.
+Moving the path, however, touches four surfaces that today **trust it**: PyPI wheel packaging, the
+Remove backup, the vault permission model and the credential template. Each
+is closed below with a verifiable requirement.
 
 ## 2. Decision Drivers
 
-* **Visibilidad y editabilidad:** el usuario abre `.tepochcalli/` (ya la conoce por `models/`, `db/`) y
-  ve su config; nada de cavar un subdirectorio.
-* **Una ruta, tres capas:** el mismo literal lo consumen el wizard (Rust), el flow y el MCP (Python) —
-  tiene que seguir siendo una sola constante por capa, verificable cross-capa.
-* **No fuga a PyPI:** el staging de la rueda es `git ls-files -z -- obsidian-workspace` (`Justfile:416`);
-  lo que deje de estar ignorado **viaja publicado**.
-* **No pérdida de la clave:** Remove hace backup de lo irreemplazable; si la ruta cambia y el scope no,
-  la clave se queda sin copia (y sin aviso).
-* **No lectura por los agentes:** hoy `read * allow` (`obsidian-workspace/opencode.json:1506`) permite a
-  los 5 agentes leer el fichero — GAP declarado mientras no había secreto; con `api_key` en claro deja
-  de ser inocuo.
-* **Cero re-diseño:** no se cambian claves ni semántica del toml; se cambia dónde vive.
+* **Visibility and editability:** the user opens `.tepochcalli/` (they already know it from `models/`, `db/`) and
+  sees their config; no digging into a subdirectory.
+* **One path, three layers:** the same literal is consumed by the wizard (Rust), the flow and the MCP (Python) —
+  it must remain a single constant per layer, verifiable cross-layer.
+* **No leak to PyPI:** the wheel staging is `git ls-files -z -- obsidian-workspace` (`Justfile:416`);
+  whatever stops being ignored **travels published**.
+* **No loss of the key:** Remove backs up the irreplaceable; if the path changes and the scope does not,
+  the key is left without a copy (and without a warning).
+* **No reading by agents:** today `read * allow` (`obsidian-workspace/opencode.json:1506`) lets
+  the 5 agents read the file — a declared GAP while there was no secret; with `api_key` in plaintext it
+  stops being harmless.
+* **Zero redesign:** neither TOML keys nor semantics change; where it lives changes.
 
 ## 3. Considered Options
 
-* **Option A — dejarlo en `config/` y reforzar el gitignore:** cero movimiento, más profundidad.
-* **Option B — mover a `.tepochcalli/tepochcalli.toml` y conservar `config/` vacío:** compatibilidad con
-  vaults instalados.
-* **Option C — mover a `.tepochcalli/tepochcalli.toml` y eliminar `config/` del layout (elegida).**
+* **Option A — leave it in `config/` and reinforce the gitignore:** zero movement, more depth.
+* **Option B — move to `.tepochcalli/tepochcalli.toml` and keep an empty `config/`:** compatibility with
+  installed vaults.
+* **Option C — move to `.tepochcalli/tepochcalli.toml` and remove `config/` from the layout (chosen).**
 
 ## 4. Decision Outcome
 
-**Chosen option: C**, porque `config/` no es un contenedor con semántica: solo alojaba este fichero.
-Conservarlo (B) dejaría un directorio vacío que Obsidian muestra como residuo (el propio comentario de
-`embedder_config.rs:74` ya se queja de ver residuos del config dir en el vault) y obligaría a mantener
-dos rutas válidas; la A no resuelve el problema que motivó el cambio.
+**Chosen option: C**, because `config/` is not a container with semantics: it housed only this file.
+Keeping it (B) would leave an empty directory that Obsidian shows as residue (the comment in
+`embedder_config.rs:74` itself already complains about seeing config-dir residue in the vault) and would force maintaining
+two valid paths; A does not solve the problem that motivated the change.
 
-### 4.1 Requisitos verificables que cierran los riesgos
+### 4.1 Verifiable requirements closing the risks
 
-| # | Riesgo | Requisito verificable (gate) |
+| # | Risk | Verifiable requirement (gate) |
 | --- | --- | --- |
-| a | **Fuga a PyPI** (el staging es `git ls-files -z -- obsidian-workspace`, `Justfile:416`) | La guarda `forbidden` del recipe de la rueda (`Justfile:492-494`) compara con **`grep -qF` (substring)**, así que una regla ingenua `.tepochcalli/tepochcalli.toml` cazaría también `tepochcalli.toml.example` — que es **legítimo, está trackeado y viaja** en la rueda. Exigido: **anclaje exacto de ruta** (match de la entrada completa `<prefix>/.tepochcalli/tepochcalli.toml`, no substring) y **un verificador que pruebe las dos cosas**: que la ruta real está ausente de la rueda **y** que `tepochcalli.toml.example` sigue presente. Un gate que solo falla si encuentra algo no detecta haber excluido de más. |
-| b | **Backup de Remove** | `UNINSTALL_BACKUP_SCOPES` (`maintenance.rs:54-59`) hoy incluye `.tepochcalli/config`; pasa a incluir `.tepochcalli/tepochcalli.toml` (el directorio ya no existe). Idem los tres mensajes «contiene `.tepochcalli/config/`, posible API key» (`maintenance.rs:275,310,324`) y el de CLI (`commands.rs:289`). Exigido: test que instale, escriba una clave ficticia, ejecute Remove y **asoerte que el backup contiene el fichero con la clave** y que el texto del panel nombra la ruta nueva. |
-| c | **Permisos del vault** | `tests/unit/test_payload_permissions.py:50-51,206-208` documentan como **GAP declarado** que los 5 agentes leen la config por la regla global `read * allow` (`obsidian-workspace/opencode.json:1506`). Con `api_key` en claro eso ya no es inocuo. **Cerrado como especificación el 2026-12-01:** el `deny` sobre `.tepochcalli/tepochcalli.toml`, su hermana para el backup `.tepochcalli-backup-*/**/tepochcalli.toml` (que copia la clave, `maintenance.rs:61`) y la excepción `tepochcalli.toml.example` están escritos en [spec-payload-permissions](../../specs/spec-payload-permissions.md) §Enmienda 2026-12-01 (Accepted 2026-12-01), con el cambio de aserto del test. **Aplicación real en S7**, autorizado por el dueño el 2026-12-01 (cierra **TD-75**, `docs/TECH_DEBT.md:97`). |
-| d | **Plantilla de credenciales** | `obsidian-workspace/.tepochcalli/tepochcalli.toml.example` instruye hoy `mkdir -p config && cp … config/tepochcalli.toml` y documenta `api_key` en claro: **queda obsoleta**. Autorizado por el dueño el 2026-12-01 solo para **ESPECIFICAR** su reescritura (no para editar el payload en este lote). Requisitos de la nueva plantilla: copiar a `.tepochcalli/tepochcalli.toml` (sin `mkdir`), aviso de `chmod 600`/`icacls` equivalente, y recordatorio de que **el fichero real nunca se commitea**. Cambiar la plantilla activa la puerta de `## Security` del AGENTS.md (aviso + visto bueno). |
-| e | **Permisos e ignorancia** | El fichero real se escribe con permisos privados (`set_user_private`, ya usado hoy en `embedder_config.rs:81` vía `application/installer.rs:310`) ⇒ `600` en Unix; en Windows, el equivalente del ACL actual. El gitignore pasa de **directorio** a **por fichero** en las dos capas: raíz `.gitignore:221-225` y payload `obsidian-workspace/.gitignore:22-26` (la regla `.tepochcalli/config/` se sustituye por `.tepochcalli/tepochcalli.toml`). |
-| f | **Contrato MCP visible** | `rag_status.config.path` devuelve literalmente `CONFIG_RELPATH.as_posix()` (`tools/rag_status.py:159-162`); al cambiar la constante cambia la respuesta del wire. Exigido: contract test actualizado del campo `path` y spec actualizada (ver enmienda en spec-mcp-server). |
+| a | **Leak to PyPI** (the staging is `git ls-files -z -- obsidian-workspace`, `Justfile:416`) | The wheel recipe's `forbidden` guard (`Justfile:492-494`) compares with **`grep -qF` (substring)**, so a naive `.tepochcalli/tepochcalli.toml` rule would also catch `tepochcalli.toml.example` — which is **legitimate, tracked and travels** in the wheel. Required: **exact path anchoring** (full-entry match `<prefix>/.tepochcalli/tepochcalli.toml`, not substring) and **a verifier proving both things**: that the real path is absent from the wheel **and** that `tepochcalli.toml.example` is still present. A gate that only fails when it finds something cannot detect over-exclusion. |
+| b | **Remove backup** | `UNINSTALL_BACKUP_SCOPES` (`maintenance.rs:54-59`) today includes `.tepochcalli/config`; it now includes `.tepochcalli/tepochcalli.toml` (the directory no longer exists). Likewise the three "contains `.tepochcalli/config/`, possible API key" messages (`maintenance.rs:275,310,324`) and the CLI one (`commands.rs:289`). Required: a test that installs, writes a dummy key, runs Remove and **asserts the backup contains the file with the key** and that the panel text names the new path. |
+| c | **Vault permissions** | `tests/unit/test_payload_permissions.py:50-51,206-208` document as a **declared GAP** that the 5 agents read the config via the global `read * allow` rule (`obsidian-workspace/opencode.json:1506`). With `api_key` in plaintext that is no longer harmless. **Closed as a specification on 2026-12-01:** the `deny` over `.tepochcalli/tepochcalli.toml`, its sister for the `.tepochcalli-backup-*/**/tepochcalli.toml` backup (which copies the key, `maintenance.rs:61`) and the `tepochcalli.toml.example` exception are written in [spec-payload-permissions](../../specs/spec-payload-permissions.md) §Amendment 2026-12-01 (Accepted 2026-12-01), with the test assert change. **Real application in S7**, authorized by the owner on 2026-12-01 (closes **TD-75**, `docs/TECH_DEBT.md:97`). |
+| d | **Credential template** | `obsidian-workspace/.tepochcalli/tepochcalli.toml.example` today instructs `mkdir -p config && cp … config/tepochcalli.toml` and documents `api_key` in plaintext: **it becomes obsolete**. Authorized by the owner on 2026-12-01 only to **SPECIFY** its rewrite (not to edit the payload in this batch). New-template requirements: copy to `.tepochcalli/tepochcalli.toml` (no `mkdir`), `chmod 600`/`icacls`-equivalent warning, and a reminder that **the real file is never committed**. Changing the template activates AGENTS.md's `## Security` gate (warning + approval). |
+| e | **Permissions and ignoring** | The real file is written with private permissions (`set_user_private`, already used today in `embedder_config.rs:81` via `application/installer.rs:310`) ⇒ `600` on Unix; on Windows, the current ACL equivalent. The gitignore goes from **directory** to **per-file** in both layers: root `.gitignore:221-225` and payload `obsidian-workspace/.gitignore:22-26` (the `.tepochcalli/config/` rule is replaced by `.tepochcalli/tepochcalli.toml`). |
+| f | **Visible MCP contract** | `rag_status.config.path` literally returns `CONFIG_RELPATH.as_posix()` (`tools/rag_status.py:159-162`); changing the constant changes the wire response. Required: updated contract test for the `path` field and updated spec (see amendment in spec-mcp-server). |
 
-| g | **Constancia de `trust_remote_code`** | El toml pasa a ser también el registro de la concesión de código de tercero ([ADR-020](adr-020-catalogo-embedders-sin-default.md) §4.4, decidido el 2026-12-01): `[embedding] trust_remote_code = true` se escribe **solo** tras advertencia + confirmación explícita, siempre con `revision` SHA de 40 hex. Exigido: la re-entrada `config embedder` y `rag_status` **reportan** la bandera (nunca la asumen), y la regla `deny` del vault (c) cubre el fichero entero — la bandera no es un secreto, pero su presencia explica al usuario por qué el modelo carga código ajeno. |
+| g | **Record of `trust_remote_code`** | The TOML also becomes the record of the third-party code grant ([ADR-020](adr-020-catalogo-embedders-sin-default.md) §4.4, decided on 2026-12-01): `[embedding] trust_remote_code = true` is written **only** after warning + explicit confirmation, always with a 40-hex SHA `revision`. Required: the `config embedder` re-entry and `rag_status` **report** the flag (never assume it), and the vault's `deny` rule (c) covers the whole file — the flag is not a secret, but its presence explains to the user why the model loads foreign code. |
 
-### 4.2 Confirmación
+### 4.2 Confirmation
 
-* **Demoable dentro del presupuesto de 7 tajadas de
-  [ADR-019](adr-019-asistente-cli-consola.md) §4.4:** este ADR ocupa la **tajada 7** (config en la raíz
-  y `remove` canónico) y aporta la mitad Python de la **tajada 6** (la constancia `trust_remote_code`
-  vive en este fichero). Cortes internos demoables por separado: (1) constante y escritura con `600`;
-  (2) lectura del flow/MCP (`rag_status.config.path` nuevo, `search` intacto); (3) Remove/rollback
-  (backup y mensajes); (4) guardas de la rueda y gitignore por fichero; (5) regla `deny` del payload con
-  su test de permisos.
-* **Criterios medibles:** cero usos de la ruta vieja **como destino de escritura o de lectura de
-  config** — la ruta vieja solo se nombra en §4.3 como historial, **sin aviso** (Enmienda 2026-12-02); el verificador de la rueda
-  prueba la ausencia del fichero real **y** la presencia del `.example`; `git check-ignore -v
-  <vault>/.tepochcalli/tepochcalli.toml` responde con la regla de fichero en las dos capas; ningún
-  `.gitignore` sigue ignorando `.tepochcalli/config/`; dos instalaciones sucesivas no dejan `config/`
-  vacío en el vault; el test de permisos aserta `deny` en la config y en el backup, `allow` en el `.example`.
+* **Demonstrable within the 7-slice budget of
+  [ADR-019](adr-019-asistente-cli-consola.md) §4.4:** this ADR occupies **slice 7** (config at the root
+  and canonical `remove`) and provides the Python half of **slice 6** (the `trust_remote_code` record
+  lives in this file). Separately demonstrable internal cuts: (1) constant and writing with `600`;
+  (2) flow/MCP reading (new `rag_status.config.path`, `search` intact); (3) Remove/rollback
+  (backup and messages); (4) wheel guards and per-file gitignore; (5) payload `deny` rule with
+  its permission test.
+* **Measurable criteria:** zero uses of the old path **as a config write or read destination** — the old path
+  is named only in §4.3 as history, **with no warning** (Amendment 2026-12-02); the wheel verifier
+  proves the real file's absence **and** the `.example`'s presence; `git check-ignore -v
+  <vault>/.tepochcalli/tepochcalli.toml` answers with the file rule in both layers; no
+  `.gitignore` keeps ignoring `.tepochcalli/config/`; two successive installations do not leave an empty `config/`
+  in the vault; the permission test asserts `deny` on the config and the backup, `allow` on the `.example`.
 
-### 4.3 Sin migración de vaults con `config/` — decidido por el dueño el 2026-12-01
+### 4.3 No migration of vaults with `config/` — decided by the owner on 2026-12-01
 
-No hay `tepochcalli config --migrate` ni movimiento automático del fichero. Si existe
-`.tepochcalli/config/tepochcalli.toml` y **no** existe `.tepochcalli/tepochcalli.toml`, el wizard:
+There is no `tepochcalli config --migrate` nor automatic movement of the file. If
+`.tepochcalli/config/tepochcalli.toml` exists and `.tepochcalli/tepochcalli.toml` does **not** exist, the wizard:
 
-1. **detecta** la ruta vieja y **avisa** con panel tipado (nombra ambas rutas y que la config no se
-   mueve sola);
-2. **pide re-entrada** en `tepochcalli config embedder` para escribir la config en la raíz;
-3. **no escribe, no borra y no copia** el fichero viejo: el vault queda exactamente como estaba, sin
-   `.tepochcalli/tepochcalli.toml` nuevo y sin `config/` tocado.
+1. **detects** the old path and **warns** with a typed panel (names both paths and that the config does not
+   move on its own);
+2. **asks for re-entry** at `tepochcalli config embedder` to write the config at the root;
+3. **does not write, delete or copy** the old file: the vault stays exactly as it was, with no
+   new `.tepochcalli/tepochcalli.toml` and no touched `config/`.
 
-Motivo declarado: mover un fichero que puede contener `api_key` sin intervención del usuario mezcla dos
-responsabilidades (ruta y credencial) en un paso no auditable; con `0.1.0-beta` en curso, el aviso con
-re-entrada es más barato que un migrador que haya que mantener y testear.
+Declared reason: moving a file that may contain `api_key` without user intervention mixes two
+responsibilities (path and credential) in an unauditable step; with `0.1.0-beta` under way, the warning with
+re-entry is cheaper than a migrator that must be maintained and tested.
 
-Criterio de aceptación (S7): fixture con solo la ruta vieja ⇒ el wizard termina con el aviso tipado, **cero
-escrituras** y el fichero viejo byte-idéntico; fixture con ambas ⇒ usa la nueva y no escribe la vieja;
-fixture sin ninguna ⇒ comportamiento normal de F6 (V-11/V-12 escriben la raíz con `600`).
+Acceptance criterion (S7): fixture with only the old path ⇒ the wizard ends with the typed warning, **zero
+writes** and the old file byte-identical; fixture with both ⇒ uses the new one and does not write the old one;
+fixture with neither ⇒ normal F6 behavior (V-11/V-12 write the root with `600`).
 
-> **Enmienda 2026-12-02 (Accepted) — prevalece sobre el paso 1 y sobre el criterio de aceptación de
-> esta §4.3:** decisión del dueño: **sin aviso** de config vieja, porque **no hay versión estable
-> publicada**. No existe migración ni `tepochcalli config --migrate`; el texto de arriba que pedía
-> «avisar / aviso tipado» queda como historial y no se aplica. La comprobación que sigue es solo que
-> el fichero viejo queda byte-idéntico y no se escribe la ruta nueva.
+> **Amendment 2026-12-02 (Accepted) — prevails over step 1 and over the acceptance criterion of
+> this §4.3:** owner's decision: **no warning** about old config, because **no stable version is
+> published**. There is no migration nor `tepochcalli config --migrate`; the text above asking for
+> "warn / typed warning" remains as history and is not applied. The check that follows is only that
+> the old file stays byte-identical and the new path is not written.
 
 ## 5. Pros and Cons of the Options
 
-### Option C — mover y eliminar `config/` (elegida)
+### Option C — move and remove `config/` (chosen)
 
-* ✅ **Pros:** el usuario ve su config; una sola ruta por capa; desaparece un directorio sin contenido
-  adicional; el gitignore por fichero es más estrecho que el de directorio.
-* ⚠️ **Cons:** rompe compatibilidad con vaults ya instalados que tengan `config/tepochcalli.toml`
-  (requiere migración o lectura de ambas rutas durante una versión); toca la frontera del contrato MCP
-  (`rag_status.config.path`) y la política de permisos del payload.
-* ⚖️ **Neutral:** la clave pasa a estar en claro en una ruta más visible: el `deny` (c) deja de ser
-  opcional.
+* ✅ **Pros:** the user sees their config; a single path per layer; a directory with no additional content
+  disappears; the per-file gitignore is narrower than the directory one.
+* ⚠️ **Cons:** it breaks compatibility with already-installed vaults holding `config/tepochcalli.toml`
+  (requires migration or reading both paths for one version); it touches the MCP contract boundary
+  (`rag_status.config.path`) and the payload permission policy.
+* ⚖️ **Neutral:** the key becomes plaintext on a more visible path: the `deny` (c) stops being
+  optional.
 
-### Option A — dejarlo y reforzar el gitignore
+### Option A — leave it and reinforce the gitignore
 
-* ✅ **Pros:** cero cambios de código ni de contrato; cero riesgo de fuga por olvido de una ruta.
-* ⚠️ **Cons:** no resuelve la motivación (visibilidad); un `config/` con un fichero sigue siendo
-  profundidad sin semántica.
-* ⚖️ **Neutral:** es el estatus quo; mantiene el GAP de permisos igual de inocuo (sin clave en claro no
-  molesta, con clave sí).
+* ✅ **Pros:** zero code or contract changes; zero leak risk from forgetting a path.
+* ⚠️ **Cons:** it does not solve the motivation (visibility); a `config/` with one file remains
+  depth without semantics.
+* ⚖️ **Neutral:** it is the status quo; it keeps the permission GAP equally harmless (with no plaintext key it does not
+  bother, with a key it does).
 
-### Option B — mover y conservar `config/`
+### Option B — move and keep `config/`
 
-* ✅ **Pros:** tolerancia a vaults antiguos sin reescribir el lector.
-* ⚠️ **Cons:** dos rutas válidas indefinidamente (la peor propiedad para un instalador idempotente) y
-  un directorio vacío visible en Obsidian.
-* ⚖️ **Neutral:** la tolerancia se puede lograr con una migración puntual (C + lectura de la ruta vieja
-  una vez), sin conservar el layout.
+* ✅ **Pros:** tolerance for old vaults without rewriting the reader.
+* ⚠️ **Cons:** two valid paths indefinitely (the worst property for an idempotent installer) and
+  an empty directory visible in Obsidian.
+* ⚖️ **Neutral:** tolerance can be achieved with a one-off migration (C + reading the old path
+  once), without keeping the layout.
 
 ## 6. Consequences
 
-* ✅ **Positives:** la config del embedder es editable sin conocer el layout interno; el layout D2 se
-  simplifica a `flow/ mcp/ db/ models/ venv/ bin/ + pyproject.toml + tepochcalli.toml`; gitignore y
-  backup pasan a nombrar ficheros, no contenedores, que es lo que realmente importa para una clave.
-* ⚠️ **Negatives / Risks:** **mover la ruta sin actualizar la guarda `forbidden` de la rueda publica la
-  clave del usuario en PyPI** (el riesgo duro de este ADR; mitigado por el requisito a, que exige
-  verificador en los dos sentidos); los vaults instalados con `config/` quedan con un fichero huérfano
-  hasta la migración; el contrato MCP cambia un valor de campo (aditivo en forma, no en tipo); la regla
-  `deny` del payload abre un cambio en `obsidian-workspace/opencode.json` fuera del alcance de este lote.
-* ⚖️ **Paradigm shifts:** `.tepochcalli/` deja de tener una zona de «config» separada: lo regenerable
-  (`venv/`, `db/`, `models/`, `bin/`) y lo irreemplazable (`tepochcalli.toml`) se distinguen por fichero
-  y no por carpeta — que es como ya lo trata el backup de Remove (D-008).
+* ✅ **Positives:** the embedder config is editable without knowing the internal layout; the D2 layout is
+  simplified to `flow/ mcp/ db/ models/ venv/ bin/ + pyproject.toml + tepochcalli.toml`; gitignore and
+  backup come to name files, not containers, which is what really matters for a key.
+* ⚠️ **Negatives / Risks:** **moving the path without updating the wheel's `forbidden` guard publishes the
+  user's key to PyPI** (this ADR's hard risk; mitigated by requirement a, which requires a
+  two-way verifier); installed vaults with `config/` are left with an orphaned file
+  until migration; the MCP contract changes one field value (additive in form, not in type); the payload's
+  `deny` rule opens a change in `obsidian-workspace/opencode.json` outside this batch's scope.
+* ⚖️ **Paradigm shifts:** `.tepochcalli/` stops having a separate "config" zone: the regenerable
+  (`venv/`, `db/`, `models/`, `bin/`) and the irreplaceable (`tepochcalli.toml`) are distinguished per-file
+  and not per-folder — which is how Remove's backup already treats them (D-008).
 
 ## 7. Related Decisions
 
-* [ADR-020](adr-020-catalogo-embedders-sin-default.md) — hermana: define **qué** claves hay en el fichero
-  (`revision` SHA obligatorio, `trust_remote_code` decidido el 2026-12-01 con su constancia, `api_key` en claro).
-* [ADR-019](adr-019-asistente-cli-consola.md) — hermana: V-12/V-13 muestran la ruta nueva en consola.
-* [ADR-012](adr-012-formato-payload-revisado.md) — formato del payload donde vive la plantilla de
-  credenciales y las reglas de permisos.
-* [ADR-014](adr-014-distribucion-uvx-pypi.md) — canal que empaqueta el payload: la guarda (a) vive en su
-  recipe de `Justfile`.
+* [ADR-020](adr-020-catalogo-embedders-sin-default.md) — sister: defines **which** keys are in the file
+  (mandatory SHA `revision`, `trust_remote_code` decided on 2026-12-01 with its record, plaintext `api_key`).
+* [ADR-019](adr-019-asistente-cli-consola.md) — sister: V-12/V-13 show the new path in the console.
+* [ADR-012](adr-012-formato-payload-revisado.md) — payload format where the credential template
+  and the permission rules live.
+* [ADR-014](adr-014-distribucion-uvx-pypi.md) — channel packaging the payload: guard (a) lives in its
+  `Justfile` recipe.
 * [ADR-004](adr-004-uv-venv-aislado.md) / [ADR-017](adr-017-instalacion-filesystem-agnostica.md) —
-  intactos: `.tepochcalli/venv/` y `bin/uv` no cambian de sitio.
-* docs/SECURITY.md — su tabla de artefactos (`config/` → `tepochcalli.toml`) la actualiza otro agente.
+  intact: `.tepochcalli/venv/` and `bin/uv` do not change place.
+* docs/SECURITY.md — another agent updates its artifact table (`config/` → `tepochcalli.toml`).
 
 ## 8. Compliance and Review
 
-* **Success metrics:** 0 instalaciones que dejen `config/` en el vault; 0 claves en el árbol de la rueda
-  publicado (verificador con caso positivo y negativo); `rag_status.config.path` = `.tepochcalli/tepochcalli.toml`
-  en los contract tests; lectura de `api_key` **denegada** a los 5 agentes por regla global.
+* **Success metrics:** 0 installations leaving `config/` in the vault; 0 keys in the published wheel tree
+  (verifier with positive and negative case); `rag_status.config.path` = `.tepochcalli/tepochcalli.toml`
+  in the contract tests; `api_key` reading **denied** to the 5 agents by global rule.
 * **Next review date:** 2027-03-01
-* **Revisit triggers:** si el toml acumula segunda sección de secretos (p. ej. `HF_TOKEN` persistido) ⇒
-  reabrir si corresponde un fichero de credenciales aparte; si HF/uv exigen un segundo fichero de config
-  del runtime ⇒ volver a Option B con reglas explícitas; si la migración de vaults antiguos se muestra
-  frecuente ⇒ añadir `tepochcalli config --migrate`.
+* **Revisit triggers:** if the TOML accumulates a second secrets section (e.g. a persisted `HF_TOKEN`) ⇒
+  reopen whether a separate credential file applies; if HF/uv require a second runtime config file
+  ⇒ return to Option B with explicit rules; if migration of old vaults proves
+  frequent ⇒ add `tepochcalli config --migrate`.
 
-## Impacto verificado (2026-12-01)
+## Verified impact (2026-12-01)
 
-Superficies enumeradas como **impacto**; nada se implementa en este lote (cero código).
+Surfaces enumerated as **impact**; nothing is implemented in this batch (zero code).
 
-| ruta:línea | qué hace | destino |
+| path:line | what it does | destination |
 | --- | --- | --- |
-| `crates/tepochcalli/src/application/embedder_config.rs:16` | `const CONFIG_DIR: &str = "config"` | muere (ya no hay directorio) |
-| `crates/tepochcalli/src/application/embedder_config.rs:78` | `create_dir_all(vault/.tepochcalli/config)` en `write_config` | escribe en `.tepochcalli/` directamente |
-| `crates/tepochcalli/src/application/embedder_config.rs:81` | `set_user_private(&tmp)` (definido en `application/installer.rs:310`) | se queda: mecanismo del `600` |
-| `crates/tepochcalli/src/application/embedder_config.rs:95` | `config_path()` = `<vault>/.tepochcalli/config/tepochcalli.toml` | ruta nueva; sigue siendo la fuente única |
-| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:42,205` | `CONFIG_RELPATH` y su uso en `load_config` | literal nuevo; **única** definición cross-capa |
-| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/server.py:72,310` | importa `CONFIG_RELPATH`; lo usa en `config_valid()` | sin cambio de código (usa la constante) |
-| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/tools/rag_status.py:159-162` | `"config": {"path": CONFIG_RELPATH.as_posix(), …}` | valor del wire cambia (contract test + spec) |
-| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/tools/rag_status.py:161` | el campo JSON `config` (no una ruta) | queda como documentación de que `config/` no era dependencia |
-| `crates/tepochcalli/src/application/rollback.rs:198,218,321,340-343` | snapshot/restore del fichero y asserts con la ruta vieja | ruta nueva en el journal y en los asserts |
-| `crates/tepochcalli/src/cli/install_phases.rs:629-631` | fixture F6 que crea `.tepochcalli/config/` | fixture reescrita |
-| `crates/tepochcalli/src/application/maintenance.rs:54-59,275,310,324` | `UNINSTALL_BACKUP_SCOPES` + 3 mensajes «posible API key» | scope y textos con la ruta nueva |
-| `crates/tepochcalli/src/cli/commands.rs:289` | aviso de backup en `uninstall`/`remove` | texto con la ruta nueva |
-| `Justfile:416` | staging `git ls-files -z -- obsidian-workspace` | unchanged (por eso la guarda importa) |
-| `Justfile:492-494` | bucle `forbidden` con `grep -qF` (substring) | anclaje exacto + caso positivo/negativo |
-| `.gitignore:221-225` | ignora `obsidian-workspace/.tepochcalli/config/` | regla **por fichero** |
-| `obsidian-workspace/.gitignore:22-26` | ignora `.tepochcalli/config/` en el vault | regla **por fichero** |
-| `obsidian-workspace/.tepochcalli/tepochcalli.toml.example` | plantilla trackeada: `mkdir -p config && cp …` y `api_key` | reescritura especificada (§4.1 d) |
-| `obsidian-workspace/opencode.json:1506` | `read * allow` global (decide sobre la config) | + `deny` de la config, `deny` del backup, `allow` del `.example` — especificado en spec-payload-permissions §Enmienda 2026-12-01, aplicado en S7 |
-| `docs/TECH_DEBT.md:97` | **TD-75**: GAP de permisos sobre la config con `api_key` | se cierra con esa regla y su cambio de aserto (S7) |
-| `specs/spec-payload-permissions.md` §Enmienda 2026-12-01 | solo documentaba el GAP (`allow`) | especifica las 3 reglas del array global (config, backup, `.example`) y su prueba — aplicación en S7 |
-| `tests/unit/test_payload_permissions.py:50-51,206-208` | GAP declarado (`allow`, no `ask`) | pasa a `deny` + probes del `.example` y del backup |
-| `crates/tepochcalli/tests/{int_rollback_integrity,int_phase_f8_mcp_merge,e2e_failure_panel,e2e_install_atomicity,e2e_maintenance,e2e_desinstall_large_venv,int_failure_frame_contract,int_swap_external}.rs` | 15 ocurrencias de la ruta + 12 usos de `config_path()` (27 sitios, 8 ficheros) | reescritos con la ruta nueva |
-| `tests/{e2e/verify_payload_install.py,unit/test_config.py,unit/test_mcp_rag_status_handler.py,integration/test_mcp_rag_status.py,unit/test_payload_permissions.py}` | 5 ficheros de tests Python referencian la ruta | reescritos con la ruta nueva |
+| `crates/tepochcalli/src/application/embedder_config.rs:16` | `const CONFIG_DIR: &str = "config"` | dies (there is no directory any more) |
+| `crates/tepochcalli/src/application/embedder_config.rs:78` | `create_dir_all(vault/.tepochcalli/config)` in `write_config` | writes directly into `.tepochcalli/` |
+| `crates/tepochcalli/src/application/embedder_config.rs:81` | `set_user_private(&tmp)` (defined in `application/installer.rs:310`) | stays: the `600` mechanism |
+| `crates/tepochcalli/src/application/embedder_config.rs:95` | `config_path()` = `<vault>/.tepochcalli/config/tepochcalli.toml` | new path; remains the single source |
+| `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:42,205` | `CONFIG_RELPATH` and its use in `load_config` | new literal; **sole** cross-layer definition |
+| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/server.py:72,310` | imports `CONFIG_RELPATH`; uses it in `config_valid()` | no code change (uses the constant) |
+| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/tools/rag_status.py:159-162` | `"config": {"path": CONFIG_RELPATH.as_posix(), …}` | wire value changes (contract test + spec) |
+| `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/tools/rag_status.py:161` | the JSON `config` field (not a path) | stays as documentation that `config/` was not a dependency |
+| `crates/tepochcalli/src/application/rollback.rs:198,218,321,340-343` | snapshot/restore of the file and asserts with the old path | new path in the journal and the asserts |
+| `crates/tepochcalli/src/cli/install_phases.rs:629-631` | F6 fixture creating `.tepochcalli/config/` | rewritten fixture |
+| `crates/tepochcalli/src/application/maintenance.rs:54-59,275,310,324` | `UNINSTALL_BACKUP_SCOPES` + 3 "possible API key" messages | scope and texts with the new path |
+| `crates/tepochcalli/src/cli/commands.rs:289` | backup warning in `uninstall`/`remove` | text with the new path |
+| `Justfile:416` | staging `git ls-files -z -- obsidian-workspace` | unchanged (that is why the guard matters) |
+| `Justfile:492-494` | `forbidden` loop with `grep -qF` (substring) | exact anchoring + positive/negative case |
+| `.gitignore:221-225` | ignores `obsidian-workspace/.tepochcalli/config/` | **per-file** rule |
+| `obsidian-workspace/.gitignore:22-26` | ignores `.tepochcalli/config/` in the vault | **per-file** rule |
+| `obsidian-workspace/.tepochcalli/tepochcalli.toml.example` | tracked template: `mkdir -p config && cp …` and `api_key` | specified rewrite (§4.1 d) |
+| `obsidian-workspace/opencode.json:1506` | global `read * allow` (decides on the config) | + config `deny`, backup `deny`, `.example` `allow` — specified in spec-payload-permissions §Amendment 2026-12-01, applied in S7 |
+| `docs/TECH_DEBT.md:97` | **TD-75**: permission GAP on the config with `api_key` | closes with that rule and its assert change (S7) |
+| `specs/spec-payload-permissions.md` §Amendment 2026-12-01 | documented only the GAP (`allow`) | specifies the 3 global-array rules (config, backup, `.example`) and its test — application in S7 |
+| `tests/unit/test_payload_permissions.py:50-51,206-208` | declared GAP (`allow`, not `ask`) | becomes `deny` + `.example` and backup probes |
+| `crates/tepochcalli/tests/{int_rollback_integrity,int_phase_f8_mcp_merge,e2e_failure_panel,e2e_install_atomicity,e2e_maintenance,e2e_desinstall_large_venv,int_failure_frame_contract,int_swap_external}.rs` | 15 occurrences of the path + 12 uses of `config_path()` (27 sites, 8 files) | rewritten with the new path |
+| `tests/{e2e/verify_payload_install.py,unit/test_config.py,unit/test_mcp_rag_status_handler.py,integration/test_mcp_rag_status.py,unit/test_payload_permissions.py}` | 5 Python test files reference the path | rewritten with the new path |
 
-## Preguntas abiertas — resueltas por el dueño
+## Open questions — resolved by the owner
 
-Resueltas por el dueño el 2026-12-01/02; **no queda ninguna pregunta abierta**. Ya están integradas
-como decisión la ruta `.tepochcalli/tepochcalli.toml` con `api_key` en claro, `600` y gitignore por
-fichero (D-013), la constancia `trust_remote_code` en este fichero
-([ADR-020](adr-020-catalogo-embedders-sin-default.md) §4.4) y la regla `deny` del vault, especificada en
-[spec-payload-permissions](../../specs/spec-payload-permissions.md) §Enmienda 2026-12-01 y aplicada en
-S7 (cierra TD-75). El dueño cierra las dos restantes:
+Resolved by the owner on 2026-12-01/02; **no open question remains**. Already integrated
+as a decision: the `.tepochcalli/tepochcalli.toml` path with plaintext `api_key`, `600` and per-file gitignore
+(D-013), the `trust_remote_code` record in this file
+([ADR-020](adr-020-catalogo-embedders-sin-default.md) §4.4) and the vault's `deny` rule, specified in
+[spec-payload-permissions](../../specs/spec-payload-permissions.md) §Amendment 2026-12-01 and applied in
+S7 (closes TD-75). The owner closes the remaining two:
 
-1. **Forma de la constancia `trust_remote_code`:** **registro por `id`+SHA** (p. ej.
-   `[embedding.concesiones]`), **no un booleano único**, para que la concesión **no se herede entre
-   modelos** en un swap con `--keep-previous`. La **denegación por omisión** y el **bloqueo bajo
-   `--non-interactive`** quedan intactos.
-2. **Config vieja:** **sin aviso**, porque **no hay versión estable publicada**. No existe migración
-   ni `tepochcalli config --migrate`; esto corrige la redacción original de §4.3, que sí pedía avisar
-   (ver la `Enmienda 2026-12-02 (Accepted)` de §4.3, que prevalece).
+1. **Form of the `trust_remote_code` record:** **record by `id`+SHA** (e.g.
+   `[embedding.concesiones]`), **not a single boolean**, so the grant **is not inherited between
+   models** in a swap with `--keep-previous`. **Denial by omission** and **blocking under
+   `--non-interactive`** remain intact.
+2. **Old config:** **no warning**, because **no stable version is published**. There is no migration
+   nor `tepochcalli config --migrate`; this corrects §4.3's original wording, which did ask to warn
+   (see §4.3's `Amendment 2026-12-02 (Accepted)`, which prevails).
 
-## Enmienda 2026-12-02 (Accepted) — cierre C7
+## Amendment 2026-12-02 (Accepted) — C7 closure
 
-**Status: Accepted 2026-12-02** — orden del dueño registrada en [CHANGELOG.md](../../CHANGELOG.md) (C7) y en
-`docs/WORKFLOW.md` §Phase 6.12. El texto Accepted 2026-12-01 queda intacto: esta enmienda solo
-refrenda tres puntos ya decididos y los da por cerrados en S7.
+**Status: Accepted 2026-12-02** — owner's order recorded in [CHANGELOG.md](../../CHANGELOG.md) (C7) and in
+`docs/WORKFLOW.md` §Phase 6.12. The Accepted 2026-12-01 text stays intact: this amendment only
+endorses three already-decided points and closes them in S7.
 
-* **Gitignore por fichero:** la ruta real `.tepochcalli/tepochcalli.toml` se ignora en las dos capas
-  (raíz del repo y payload) y **no viaja** en la rueda (`git ls-files -z -- obsidian-workspace`);
-  el `tepochcalli.toml.example` trackeado **sí viaja** — verificador bidireccional. Permisos `600`
-  en Unix (equivalente ACL en Windows).
-* **`deny` global:** los 5 agentes del vault tienen **denegada** la lectura de la config y de su
-  copia en el backup; el `.example` queda permitido (spec-payload-permissions §Enmienda 2026-12-01;
-  cierra TD-75).
-* **Sin migración ni aviso:** `.tepochcalli/config/` no se mueve, no se borra y no se copia; no
-  existe `config --migrate`. Como no hay versión estable publicada, el texto de §4.3 que pedía
-  «avisar» queda como historial: prevalecen su enmienda inline y §«Preguntas abiertas — resueltas».
-* `0.1.0-beta.7` es **solo target declarado**: sin tag, Release, PyPI ni push.
+* **Per-file gitignore:** the real `.tepochcalli/tepochcalli.toml` path is ignored in both layers
+  (repo root and payload) and **does not travel** in the wheel (`git ls-files -z -- obsidian-workspace`);
+  the tracked `tepochcalli.toml.example` **does travel** — bidirectional verifier. `600` permissions
+  on Unix (ACL equivalent on Windows).
+* **Global `deny`:** the vault's 5 agents have config reading **denied**, and of its
+  backup copy; the `.example` stays allowed (spec-payload-permissions §Amendment 2026-12-01;
+  closes TD-75).
+* **No migration or warning:** `.tepochcalli/config/` is not moved, deleted or copied; there is no
+  `config --migrate`. Since no stable version is published, §4.3's text asking to
+  "warn" stays as history: its inline amendment and §"Open questions — resolved" prevail.
+* `0.1.0-beta.7` is **declared target only**: no tag, Release, PyPI or push.
 
-## Enmienda 2026-12-04 (Accepted) — Remove sin backup de la config
+## Amendment 2026-12-04 (Accepted) — Remove with no config backup
 
-**Status: Accepted 2026-12-04** — orden del dueño; decisión de fondo:
-[ADR-022](adr-022-instalacion-staging-atomico.md). El **backup de Remove** que esta decisión pedía
-para no perder la `api_key` (`UNINSTALL_BACKUP_SCOPES`, §b del plan de impacto) **desaparece**:
-Remove borra directo, sin copia previa, y la config se va con el resto de `.tepochcalli/`. La
-ubicación `.tepochcalli/tepochcalli.toml`, los permisos `600`, el gitignore por fichero y las reglas
-`deny` del payload siguen vigentes; las reglas `deny` deben cubrir además
-`.tepochcalli-staging/**` mientras exista.
+**Status: Accepted 2026-12-04** — owner's order; substantive decision:
+[ADR-022](adr-022-instalacion-staging-atomico.md). The **Remove backup** this decision requested
+so as not to lose the `api_key` (`UNINSTALL_BACKUP_SCOPES`, §b of the impact plan) **disappears**:
+Remove deletes directly, with no prior copy, and the config goes with the rest of `.tepochcalli/`. The
+`.tepochcalli/tepochcalli.toml` location, the `600` permissions, the per-file gitignore and the payload's `deny` rules
+remain in force; the `deny` rules must additionally cover
+`.tepochcalli-staging/**` while it exists.
 
 ---
-*Formato: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*
+*Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

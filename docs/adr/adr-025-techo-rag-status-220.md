@@ -1,102 +1,102 @@
-# ADR-025: Techo de tokens de `rag_status` 200→220 por `config.model_dir`
+# ADR-025: `rag_status` token ceiling 200→220 for `config.model_dir`
 
-* **Status:** Accepted 2026-12-08 — decisión del dueño concedida el 2026-12-08
+* **Status:** Accepted 2026-12-08 — owner's decision granted on 2026-12-08
 * **Date:** 2026-12-08
-* **Decision Makers:** Fisherk2 (dueño; decisión); subagente (redacción e implementación S1)
-* **Consulted:** [ADR-023](adr-023-instalacion-por-etapas.md) §4.3 (MODEL_DIR canónico) ·
-  `tasks/plan.md` §S1 + `tasks/todo.md` S1.1–S1.4 · medidas por estado 2026-12-08
-  (sonda temporal eliminada tras medir)
-* **Informed:** mantenedores de `specs/spec-mcp-server.md` (§Presupuesto, Enmienda 2026-12-07),
-  `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/budget.py` y los gates de tokens
+* **Decision Makers:** Fisherk2 (owner; decision); subagent (drafting and S1 implementation)
+* **Consulted:** [ADR-023](adr-023-instalacion-por-etapas.md) §4.3 (canonical MODEL_DIR) ·
+  `tasks/plan.md` §S1 + `tasks/todo.md` S1.1–S1.4 · per-state measurements 2026-12-08
+  (temporary probe removed after measuring)
+* **Informed:** maintainers of `specs/spec-mcp-server.md` (§Budget, Amendment 2026-12-07),
+  `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/budget.py` and the token gates
   (unit/integration/e2e)
-* **Traceability:** [CHANGELOG.md](../../CHANGELOG.md) (fila 2026-12-08) · decisión del dueño
-  2026-12-08 (techo 220 + forma relativa corta, STOP previo con números)
+* **Traceability:** [CHANGELOG.md](../../CHANGELOG.md) (2026-12-08 row) · owner's decision
+  2026-12-08 (ceiling 220 + short relative form, prior STOP with numbers)
 
 ## 1. Context and Problem Statement
 
-La Enmienda 2026-12-07 de `spec-mcp-server.md` (§Presupuesto, §Criterios) fijó dos cosas en
-tensión: publicar `MODEL_DIR` en el contrato y mantener `rag_status` <200 tokens por
-construcción. S1 implementó la publicación como `config.model_dir` en forma relativa corta
-(`.tepochcalli/models`, 20 chars) y la medición por estado dio **205 tokens en el estado
-diagnóstico** (sano 157 · `none` 167 · mismatch 157 · 3 raíces 174 · diagnóstico 205), frente
-al baseline pre-S1 ≈195–196. El assert es estricto (`< 200`): ni siquiera `null` cabría
-(19 chars ⇒ 200). Con path absoluto eran 206; el relativo ahorra 1 token y, sobre todo, deja
-el coste **independiente del vault** (los tmp de CI miden ~60 chars: en absoluto empujarían
-también el estado sano de integration).
+The 2026-12-07 Amendment of `spec-mcp-server.md` (§Budget, §Criteria) fixed two things in
+tension: publishing `MODEL_DIR` in the contract and keeping `rag_status` <200 tokens by
+construction. S1 implemented the publication as `config.model_dir` in short relative form
+(`.tepochcalli/models`, 20 chars) and the per-state measurement gave **205 tokens in the
+diagnostic state** (healthy 157 · `none` 167 · mismatch 157 · 3 roots 174 · diagnostic 205), against
+the pre-S1 baseline ≈195–196. The assert is strict (`< 200`): not even `null` would fit
+(19 chars ⇒ 200). With an absolute path it was 206; the relative form saves 1 token and, above all, leaves
+the cost **independent of the vault** (CI tmp dirs measure ~60 chars: in absolute form they would also push
+the integration healthy state).
 
 ## 2. Decision Drivers
 
-* **No falsear el contrato:** ni techo maquillado por test ni valor recortado a ciegas — la
-  opción «clave de 1 letra con null» cabe pero no es «el valor resuelto».
-* **D7.3 intacta:** la tool sigue siendo barata por diseño; 205 < 220 deja margen 15 con el
-  shape congelado (5 claves en `config`, tope 3 en listas).
-* **Alcance mínimo:** solo el techo de `rag_status`; el techo 1600 de `search`, el criterio 4
-  (≤2000/consulta) y el presupuesto del conversor no se tocan.
+* **Do not falsify the contract:** neither a ceiling dressed up by a test nor a value blindly trimmed — the
+  "1-letter key with null" option fits but is not "the resolved value".
+* **D7.3 intact:** the tool remains cheap by design; 205 < 220 leaves margin 15 with the
+  frozen shape (5 keys in `config`, cap 3 on lists).
+* **Minimal scope:** only the `rag_status` ceiling; the 1600 ceiling of `search`, criterion 4
+  (≤2000/query) and the converter budget are untouched.
 
 ## 3. Considered Options
 
-* **Option A (elegida):** techo `<220` solo para `rag_status`, con constante nombrada
-  `RAG_STATUS_TOKEN_CEILING` en `budget.py` y asserts actualizados (unit/integration/e2e).
-* **Option B:** quitar `model_dir` del payload — rechazada: S1 y ADR-023 §4.3 exigen
-  publicar el destino canónico donde el agente lo ve sin indexar.
-* **Option C:** publicar vacío/`null` condicional — rechazada: oculta el valor justo en el
-  caso que lo necesita (override fuera de `.tepochcalli/`) y el test lo probaría en vacío.
+* **Option A (chosen):** ceiling `<220` only for `rag_status`, with the named constant
+  `RAG_STATUS_TOKEN_CEILING` in `budget.py` and updated asserts (unit/integration/e2e).
+* **Option B:** remove `model_dir` from the payload — rejected: S1 and ADR-023 §4.3 require
+  publishing the canonical destination where the agent sees it without indexing.
+* **Option C:** publish conditionally empty/`null` — rejected: it hides the value exactly in the
+  case that needs it (override outside `.tepochcalli/`) and the test would prove it in a vacuum.
 
 ## 4. Decision Outcome
 
-**Chosen option: A**, por decisión del dueño 2026-12-08.
+**Chosen option: A**, by owner's decision 2026-12-08.
 
-El techo documentado y pineado de `rag_status` pasa de `<200` a **`<220` tokens** (mismo
-estimador `budget.estimate_tokens`, sin tocar su fórmula). El resto de presupuestos queda
-intacto: `search` 1600 (`PAYLOAD_TOKEN_CEILING`), criterio 4 ≤2000, conversor ~200/1600.
+The documented and pinned ceiling of `rag_status` goes from `<200` to **`<220` tokens** (same
+`budget.estimate_tokens` estimator, without touching its formula). The rest of the budgets stays
+intact: `search` 1600 (`PAYLOAD_TOKEN_CEILING`), criterion 4 ≤2000, converter ~200/1600.
 
 ### 4.1 Confirmation
 
-* `RAG_STATUS_TOKEN_CEILING = 220` en `tepochcalli_mcp/budget.py` (única fuente; sin
-  literales 220/200 en asserts).
-* Gates en verde: `test_payload_stays_under_220_tokens_in_every_state` (unit),
-  `_assert_tokens_under_ceiling` (integration, 4 estados), 2 asserts del wire
+* `RAG_STATUS_TOKEN_CEILING = 220` in `tepochcalli_mcp/budget.py` (single source; no
+  220/200 literals in asserts).
+* Gates green: `test_payload_stays_under_220_tokens_in_every_state` (unit),
+  `_assert_tokens_under_ceiling` (integration, 4 states), 2 wire asserts
   (e2e `test_mcp_contract`).
-* Medidas pineadas: sano 157 · none 167 · mismatch 157 · 3 raíces 174 · diagnóstico 205.
+* Pinned measurements: healthy 157 · none 167 · mismatch 157 · 3 roots 174 · diagnostic 205.
 
 ## 5. Pros and Cons of the Options
 
-### Option A — techo 220
+### Option A — ceiling 220
 
-* ✅ **Pros:** desbloquea S1 sin recortar información; margen 15 medido; un solo número
-  con nombre, trazable a esta decisión.
-* ⚠️ **Cons:** el peor caso sube de 196 a 205 reales; otro campo futuro reabrirá el debate.
-* ⚖️ **Neutral:** el techo sigue siendo construcción (no depende del modelo ni de la red).
+* ✅ **Pros:** unblocks S1 without trimming information; measured margin 15; a single named number,
+  traceable to this decision.
+* ⚠️ **Cons:** the worst case rises from 196 to 205 real; another future field will reopen the debate.
+* ⚖️ **Neutral:** the ceiling remains by construction (it depends neither on the model nor on the network).
 
-### Option B — quitar el campo
+### Option B — remove the field
 
-* ✅ **Pros:** cero cambio de techo.
-* ⚠️ **Cons:** incumple S1/ADR-023 §4.3 (el agente no ve el destino sin indexar).
+* ✅ **Pros:** zero ceiling change.
+* ⚠️ **Cons:** breaches S1/ADR-023 §4.3 (the agent does not see the destination without indexing).
 
-### Option C — valor condicional vacío
+### Option C — conditionally empty value
 
-* ✅ **Pros:** cabe en 200.
-* ⚠️ **Cons:** falsea el contrato: el gate pasaría en vacío y producción pagaría igual.
+* ✅ **Pros:** fits in 200.
+* ⚠️ **Cons:** falsifies the contract: the gate would pass in a vacuum and production would pay the same.
 
 ## 6. Consequences
 
-* ✅ `spec-mcp-server.md` gana `## Enmienda 2026-12-08 (Accepted)` + puntero en §Presupuesto;
-  el texto Accepted anterior no se reescribe.
-* ✅ D7.3 («barata por diseño») intacta: 205 < 220 con el shape congelado.
-* ⚠️ Si otro campo futuro acerca el diagnóstico a 220, subir de nuevo exige otro ADR — no
-  se mueve el número en código sin decisión (revisit trigger).
+* ✅ `spec-mcp-server.md` gains `## Amendment 2026-12-08 (Accepted)` + pointer in §Budget;
+  the previous Accepted text is not rewritten.
+* ✅ D7.3 ("cheap by design") intact: 205 < 220 with the frozen shape.
+* ⚠️ If another future field brings the diagnostic close to 220, raising it again requires another ADR — the
+  number is not moved in code without a decision (revisit trigger).
 
 ## 7. Related Decisions
 
-* [ADR-023](adr-023-instalacion-por-etapas.md) §4.3 (MODEL_DIR canónico, base del campo)
-* `spec-mcp-server.md` §Presupuesto + Enmienda 2026-12-07 (techo <200 y «sin `model_dir`»,
-  reemplazados por la Enmienda 2026-12-08 de este ADR)
-* [CHANGELOG.md](../../CHANGELOG.md), fila 2026-12-08
+* [ADR-023](adr-023-instalacion-por-etapas.md) §4.3 (canonical MODEL_DIR, basis of the field)
+* `spec-mcp-server.md` §Budget + Amendment 2026-12-07 (ceiling <200 and "without `model_dir`",
+  replaced by this ADR's 2026-12-08 Amendment)
+* [CHANGELOG.md](../../CHANGELOG.md), 2026-12-08 row
 
 ## 8. Compliance and Review
 
-* **Success metrics:** gates de tokens en verde 6 meses sin tocar el número; ningún issue
-  de «respuesta citada cara» atribuible a `rag_status`.
+* **Success metrics:** token gates green for 6 months without touching the number; no
+  "expensive cited response" issue attributable to `rag_status`.
 * **Next review date:** 2027-06-08
-* **Revisit triggers:** un campo aditivo nuevo que mida ≥215 en el estado diagnóstico; un
-  cambio de estimador en `budget.py`.
+* **Revisit triggers:** a new additive field measuring ≥215 in the diagnostic state; an
+  estimator change in `budget.py`.
