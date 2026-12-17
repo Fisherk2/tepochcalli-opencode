@@ -1,437 +1,435 @@
-# Diagnosis: campo 0.1.0-beta.18 — el gate aborta con 32265 ms y el reintento tarda 28 min disfrazando la causa
+# Diagnosis: 0.1.0-beta.18 field — the gate aborts at 32265 ms and the retry takes 28 min disguising the cause
 
-**Issue:** sesión de campo del dueño (sin issue en GitHub)
+**Issue:** owner field session (no GitHub issue)
 **Date:** 2026-12-15
-**Severity:** media — sin pérdida de datos (el índice queda intacto y el reintento
-indexa), pero una indexación viable se aborta por un pico transitorio y los fallos
-del proveedor se reportan como si fueran PDFs corruptos
-**Status:** contrato `0.1.0-beta.19` implementado y verificado en local
-(D-GATE2/D-FILE2; §8) — listo para commits + bump/publicación PyPI-only beta.19.
-**Adenda post-cierre 2026-12-15 (§8.3):** evidencia de logs recibida y decisión
-D-ATTEMPTS congelada e implementada y verificada en local (§8.3(c));
-beta.19 commiteada en local **sin publicar** (pausa explícita del dueño);
-quedan por ordenar los commits del delta corrector, el bump y la publicación.
-**Versión:** campo sobre `0.1.0-beta.18` · contrato beta.19 · rama `release/v0.1.0` @ `01e6a19`
-**Alcance:** informe de campo del dueño sobre beta.18 + diagnóstico de causa raíz
-verificado en el código pineado. Implementación beta.19 y verificación real en §8.
+**Severity:** media — no data loss (the index stays intact and the retry
+indexes), but a viable indexing is aborted by a transient spike and provider failures
+are reported as if they were corrupt PDFs
+**Status:** `0.1.0-beta.19` contract implemented and verified locally
+(D-GATE2/D-FILE2; §8) — ready for commits + beta.19 PyPI-only bump/publication.
+**Post-close addendum 2026-12-15 (§8.3):** log evidence received and decision
+D-ATTEMPTS frozen and implemented and verified locally (§8.3(c));
+beta.19 committed locally **unpublished** (express owner pause);
+the corrector-delta commits, bump and publication remain to be ordered.
+**Version:** field on `0.1.0-beta.18` · beta.19 contract · branch `release/v0.1.0` @ `01e6a19`
+**Scope:** owner field report on beta.18 + root-cause diagnosis
+verified in the pinned code. beta.19 implementation and real verification in §8.
 
 ---
 
-## 0. Método, evidencia y límites
+## 0. Method, evidence and limits
 
-Evidencia de este diagnóstico, sin ejecución nueva:
+Evidence for this diagnosis, with no new execution:
 
-- Informe de campo beta.18 del dueño (2026-12-15), transcrito en §1: probe
-  inicial del modelo API, dos `index_refresh()` y `rag_status` antes/después.
-- Diagnóstico de causa raíz **ya verificado** en el código pineado
-  (`cocoindex 1.0.25`, venv del payload y wizard), citado por fichero:línea en
-  §3/§4. Esta fase no lo re-deriva: lo usa como fuente y lo ordena en R1/R2.
-- Specs vigentes al congelar: `spec-mcp-server` §Enmienda beta.18 (D-GATE de
-  1 llamada) y `spec-rag-engine` §Semántica incremental Δ (nota beta.18).
+- Owner's beta.18 field report (2026-12-15), transcribed in §1: initial
+  API-model probe, two `index_refresh()` and `rag_status` before/after.
+- Root-cause diagnosis **already verified** in the pinned code
+  (`cocoindex 1.0.25`, payload venv and wizard), cited by file:line in
+  §3/§4. This phase does not re-derive it: it uses it as source and orders it as R1/R2.
+- Specs in force when freezing: `spec-mcp-server` §Amendment beta.18 (D-GATE of
+  1 call) and `spec-rag-engine` §Incremental Δ semantics (beta.18 note).
 
-Límites declarados:
+Declared limits:
 
-- El reparto exacto de los ~28 min del segundo refresh **no es determinable
-  desde código** (§4): hay tres sumideros posibles y ningún desglose por tramos
-  en la evidencia de campo. La evidencia de log que lo cerraría se pide en §6.
-- Los 32265 ms del gate son indistinguibles entre reintentos con backoff y una
-  única respuesta lenta (§3): el loop pineado no loguea intentos.
-- Queda una hipótesis menor abierta (memo de `embed("test")` fuera del
-  `Environment`, §3): no se afirma ni se descarta sin verificar el pin, y
-  D-GATE2 la convierte en requisito/residual declarado.
+- The exact split of the second refresh's ~28 min **is not determinable
+  from code** (§4): there are three possible sinks and no per-stretch breakdown
+  in the field evidence. The log evidence that would close it is requested in §6.
+- The gate's 32265 ms are indistinguishable between backoff retries and a
+  single slow response (§3): the pinned loop does not log attempts.
+- A minor open hypothesis remains (memo of `embed("test")` outside the
+  `Environment`, §3): it is neither claimed nor ruled out without verifying the pin, and
+  D-GATE2 turns it into a declared requirement/residual.
 
-Etiquetas: **CONFIRMADO** (medido en campo o verificado en código) ·
-**SOSPECHA DEL DUEÑO** (no verificada) · **DECISIÓN** (congelada para beta.19,
-no se re-litiga).
+Labels: **CONFIRMADO** (measured in the field or verified in code) ·
+**SOSPECHA DEL DUEÑO** (unverified) · **DECISIÓN** (frozen for beta.19,
+not re-litigated).
 
 ---
 
-## 1. Tabla R1–R2: observación → etiqueta → lectura
+## 1. R1–R2 table: observation → label → reading
 
-### R1 — El gate aborta un refresh que el probe midió sano
+### R1 — The gate aborts a refresh the probe measured healthy
 
-| Observación | Etiqueta | Lectura |
+| Observation | Label | Reading |
 | --- | --- | --- |
-| Probe inicial del modelo API (OpenRouter, `nvidia/nemotron-3.5-embed-8b:free`, 4096 dims): `last_probe_latency_ms = 344` | CONFIRMADO | El modelo responde en 344 ms por la medición del wizard |
-| 1.er `index_refresh()`: abortado por `E_PROVIDER_LATENCY` (`latency_ms=32265`, `threshold_ms=10000`, `cause=latency_gate`), sin indexar nada; `rag_status` pre/post sano | CONFIRMADO | El gate beta.18 (1 llamada) aborta sin tocar el índice; la instalación no está degradada |
-| La medición del gate (32265 ms) no es comparable a la del probe (344 ms) | CONFIRMADO (§3) | Son dos timers sobre llamadas distintas: dentro del primero van los reintentos internos de la op pineada |
+| Initial API-model probe (OpenRouter, `nvidia/nemotron-3.5-embed-8b:free`, 4096 dims): `last_probe_latency_ms = 344` | CONFIRMADO | The model answers in 344 ms by the wizard's measurement |
+| 1st `index_refresh()`: aborted by `E_PROVIDER_LATENCY` (`latency_ms=32265`, `threshold_ms=10000`, `cause=latency_gate`), indexing nothing; healthy pre/post `rag_status` | CONFIRMADO | The beta.18 gate (1 call) aborts without touching the index; the installation is not degraded |
+| The gate measurement (32265 ms) is not comparable to the probe's (344 ms) | CONFIRMADO (§3) | They are two timers over different calls: inside the first go the pinned op's internal retries |
 
-### R2 — El reintento tarda ~28 min y etiqueta mal 4 de 5 ficheros
+### R2 — The retry takes ~28 min and mislabels 4 of 5 files
 
-| Observación | Etiqueta | Lectura |
+| Observation | Label | Reading |
 | --- | --- | --- |
-| 2.º `index_refresh()`: éxito tras `elapsed_ms=1,706,700` (~28 min), `scanned=5, indexed=1, skipped=4` | CONFIRMADO | La pasada completa con APIs lentas/saturadas |
-| `files[]`: `00-resources/16-pages.pdf` indexado (`ms=298`); 4 PDFs grandes (335/444/952/1313 págs.) en `error/extraction_failed` con `ms=0` | CONFIRMADO | El único indexado es el PDF pequeño; los 4 grandes salen como fallo de extracción |
-| «Los 4 fallos son el límite de requests del proveedor gratuito» | SOSPECHA DEL DUEÑO | Plausible (§4), pero `extraction_failed` no distingue causa: sin el tipo real del log (§6) no se puede confirmar |
+| 2nd `index_refresh()`: success after `elapsed_ms=1,706,700` (~28 min), `scanned=5, indexed=1, skipped=4` | CONFIRMADO | The full pass with slow/saturated APIs |
+| `files[]`: `00-resources/16-pages.pdf` indexed (`ms=298`); 4 large PDFs (335/444/952/1313 pages.) in `error/extraction_failed` with `ms=0` | CONFIRMADO | The only indexed one is the small PDF; the 4 large ones come out as extraction failure |
+| «Los 4 fallos son el límite de requests del proveedor gratuito» | SOSPECHA DEL DUEÑO | Plausible (§4), but `extraction_failed` does not distinguish cause: without the log's real type (§6) it cannot be confirmed |
 
-Corrección beta.19: D-GATE2 (§5) para R1 — hasta 3 intentos acotados al umbral,
-misma medición que el probe del wizard; D-FILE2 (§5) para R2 — `embed_failed` +
-`cause` para que un fallo del proveedor no se disfrace de extracción.
+beta.19 correction: D-GATE2 (§5) for R1 — up to 3 attempts bounded by the threshold,
+same measurement as the wizard probe; D-FILE2 (§5) for R2 — `embed_failed` +
+`cause` so a provider failure is not disguised as extraction.
 
 ---
 
-## 2. Campo en una tabla
+## 2. Field in one table
 
-| Medida | Valor de campo (beta.18) |
+| Measure | Field value (beta.18) |
 | --- | --- |
-| Probe wizard (OpenRouter `:free`, 4096 dims) | `last_probe_latency_ms = 344` |
-| Gate 1.er intento | `E_PROVIDER_LATENCY`, `latency_ms=32265 > threshold_ms=10000`, 0 indexados, `rag_status` sano pre/post |
-| 2.º `index_refresh()` | `elapsed_ms=1,706,700` (~28 min), `scanned=5, indexed=1, skipped=4` |
-| `16-pages.pdf` | indexado, `ms=298` |
-| 4 PDFs grandes (335/444/952/1313 págs.) | `error/extraction_failed`, `ms=0` en los cuatro |
+| Wizard probe (OpenRouter `:free`, 4096 dims) | `last_probe_latency_ms = 344` |
+| Gate 1st attempt | `E_PROVIDER_LATENCY`, `latency_ms=32265 > threshold_ms=10000`, 0 indexed, healthy pre/post `rag_status` |
+| 2nd `index_refresh()` | `elapsed_ms=1,706,700` (~28 min), `scanned=5, indexed=1, skipped=4` |
+| `16-pages.pdf` | indexed, `ms=298` |
+| 4 large PDFs (335/444/952/1313 pages.) | `error/extraction_failed`, `ms=0` on all four |
 
 ---
 
-## 3. Diagnóstico verificado — R1: el timer del gate y el del probe miden cosas distintas
+## 3. Verified diagnosis — R1: the gate timer and the probe timer measure different things
 
-**CONFIRMADO en código.** La medición del gate **no es comparable** a la del
-probe del wizard:
+**CONFIRMADO in code.** The gate measurement **is not comparable** to the
+wizard probe's:
 
-- El timer del gate (`flow/tepochcalli_flow/app.py:235-245`) envuelve solo
-  `await op.embed("test")`, pero dentro van los **reintentos internos con
-  backoff de la op pineada** (`cocoindex 1.0.25`, `litellm.py:214-236` del venv:
-  408/409/425/429/5xx/transporte, backoff 1→30 s, **sin cap de intentos**,
-  deadline por defecto 600 s no sobreescrito en `app.py:203-208`). Una cola
-  `:free` con 429s transforma «una llamada lenta» en «1+2+4+8+16 s de esperas +
-  las respuestas».
-- El probe del wizard con base es **un POST ureq sin reintentos**, timeout
-  global 30 s (`embedder_probe.rs:63-90`, `http.rs:233-243`); sin base,
-  subprocess con timer tras imports y
+- The gate timer (`flow/tepochcalli_flow/app.py:235-245`) wraps only
+  `await op.embed("test")`, but inside go the **internal backoff retries of the
+  pinned op** (`cocoindex 1.0.25`, venv's `litellm.py:214-236`:
+  408/409/425/429/5xx/transport, backoff 1→30 s, **no attempt cap**,
+  default deadline 600 s not overridden at `app.py:203-208`). A `:free` queue
+  with 429s turns «one slow call» into «1+2+4+8+16 s of waits +
+  the responses».
+- The wizard probe with base is **one retry-less ureq POST**, global
+  timeout 30 s (`embedder_probe.rs:63-90`, `http.rs:233-243`); with no base,
+  subprocess with a timer after imports and
   `litellm.embedding(timeout=120)` (`flow/tepochcalli_flow/__main__.py:451-476`).
-  Ambos timers **excluyen construcción/imports**.
-- El gate construye una **instancia desechable por refresh** (`app.py:238`),
-  distinta de la de escritura (`app.py:347`) y de la de lectura
-  (`mcp/tepochcalli_mcp/embedder.py:241`): su primer uso paga
-  cliente/DNS/TLS **dentro** del timer.
-- Los 32265 ms son **indistinguibles** entre «varios 429 con backoff
-  (1+2+4+8+16 = 31 s)» y «una respuesta lenta en cola `:free`»: el loop
-  pineado no loguea intentos, así que ni el log actual puede separarlos.
-- Hipótesis menor abierta: posible hit de memo de `embed("test")` fuera del
-  `Environment` de CocoIndex. Si ocurriera, el gate mediría una caché, no al
-  proveedor — en dirección contraria a observar 32 s, pero debe quedar
-  excluido por diseño (D-GATE2 §5 del plan).
+  Both timers **exclude construction/imports**.
+- The gate builds a **disposable instance per refresh** (`app.py:238`),
+  distinct from the write one (`app.py:347`) and the read one
+  (`mcp/tepochcalli_mcp/embedder.py:241`): its first use pays
+  client/DNS/TLS **inside** the timer.
+- The 32265 ms are **indistinguishable** between «several 429s with backoff
+  (1+2+4+8+16 = 31 s)» and «one slow response queued on `:free`»: the pinned
+  loop does not log attempts, so not even the current log can separate them.
+- Minor open hypothesis: possible memo hit of `embed("test")` outside the
+  CocoIndex `Environment`. If it occurred, the gate would measure a cache, not the
+  provider — in the opposite direction to observing 32 s, but it must be
+  excluded by design (D-GATE2 §5 of the plan).
 
-Conclusión R1: beta.18 comparó contra el umbral de 10000 ms una medición que
-incluye reintentos sin cap y puesta en frío. El umbral no era el problema:
-lo era **qué** se cronometraba.
+R1 conclusion: beta.18 compared against the 10000 ms threshold a measurement that
+includes uncapped retries and cold start. The threshold was not the problem:
+what was being timed was.
 
 ---
 
-## 4. Diagnóstico verificado — R2: `extraction_failed` es el cajón donde cae el embedder
+## 4. Verified diagnosis — R2: `extraction_failed` is the drawer where the embedder lands
 
-**CONFIRMADO en código.** Un fallo del proveedor (429/timeout/5xx agotados, o
-un error duro) termina como `error/extraction_failed`, y el `ms` reportado no
-mide el trabajo que dice medir:
+**CONFIRMADO in code.** A provider failure (exhausted 429/timeout/5xx, or
+a hard error) ends as `error/extraction_failed`, and the reported `ms` does not
+measure the work it claims to measure:
 
-- El núcleo **no tiene try en el embed** (`flow/.../app_chunks.py:177`) y
-  `_load_core` **colapsa toda excepción del núcleo al mismo token**
-  (`app.py:428-439`); el tipo real de la excepción solo vive en una línea
-  WARNING del log. Por eso el síntoma visible es «PDF corrupto» aunque la
-  causa sea un rate-limit — exactamente la sospecha del dueño en R2, que el
-  reporte actual no puede confirmar ni refutar.
-- `ms=0`/`ms=298` miden **solo el sellado** (`app_chunks.py:300-333`, con
-  `started` en `:306`), nunca extracción ni embed — contra lo que promete el
-  docstring de `models.py:115-127`. Un error de núcleo que tardó minutos en
-  agotar reintentos se publica como `ms=0`.
-- Los ~28 min se reparten entre tres sumideros, **sin reparto determinable
-  desde código**: reintentos por batch (deadline 600 s/batch de la op),
-  embeds secuenciales por chunk (`app_chunks.py:176-177`) y extracción
-  markitdown en proceso sin timeout ni streaming (tope único de 100 MiB en
+- The core **has no try on the embed** (`flow/.../app_chunks.py:177`) and
+  `_load_core` **collapses every core exception to the same token**
+  (`app.py:428-439`); the exception's real type only lives in one
+  WARNING log line. That is why the visible symptom is «PDF corrupto» although the
+  cause is a rate-limit — exactly the owner's R2 suspicion, which the
+  current report can neither confirm nor refute.
+- `ms=0`/`ms=298` measure **only the sealing** (`app_chunks.py:300-333`, with
+  `started` at `:306`), never extraction nor embed — against what the
+  docstring of `models.py:115-127` promises. A core error that took minutes to
+  exhaust retries is published as `ms=0`.
+- The ~28 min split among three sinks, **with no determinable split
+  from code**: per-batch retries (op deadline 600 s/batch),
+  sequential per-chunk embeds (`app_chunks.py:176-177`) and markitdown extraction
+  in-process with no timeout nor streaming (single 100 MiB cap in
   `source.py:72`; `parsers.py:171-182`).
-- Un PDF sin capa de texto produce `ExtractionError` honesto (nunca 0 chunks
-  indexados en silencio): ese caso sí es `extraction_failed` y el diseño
-  beta.19 lo conserva.
-- Los fallos **no se memoizan**: cada pasada reintenta el núcleo entero, así
-  que un proveedor saturado se paga entero en cada refresh.
+- A PDF with no text layer produces an honest `ExtractionError` (never 0 chunks
+  silently indexed): that case is indeed `extraction_failed` and the beta.19 design
+  preserves it.
+- Failures **are not memoised**: each pass retries the whole core, so
+  a saturated provider is paid in full on every refresh.
 
-Conclusión R2: el vocabulario `files[]` de beta.17 tiene un solo token de
-error de núcleo y lo usa para dos causas opuestas (extracción vs embedder);
-y su `ms` mide el sellado, no el núcleo. La sospecha del dueño (límite del
-tier gratuito) es compatible con el código, pero la evidencia que la cierra
-es el tipo de excepción en el log (§6), no el token público.
+R2 conclusion: beta.17's `files[]` vocabulary has a single core-error token
+and uses it for two opposite causes (extraction vs embedder);
+and its `ms` measures the sealing, not the core. The owner's suspicion (free-tier
+limit) is compatible with the code, but the evidence that closes it
+is the exception type in the log (§6), not the public token.
 
 ---
 
-## 5. Plan beta.19 (decisiones cerradas)
+## 5. beta.19 plan (closed decisions)
 
-Congelado en [spec-mcp-server](../../specs/spec-mcp-server.md) §Enmienda
-beta.19 (contrato) y [spec-rag-engine](../../specs/spec-rag-engine.md)
-§Enmienda beta.19 (pipeline/núcleo). El probe del wizard **no cambia**
-(`spec-installer-wizard` intacta).
+Frozen in [spec-mcp-server](../../specs/spec-mcp-server.md) §Amendment
+beta.19 (contract) and [spec-rag-engine](../../specs/spec-rag-engine.md)
+§Amendment beta.19 (pipeline/core). The wizard probe **does not change**
+(`spec-installer-wizard` intact).
 
-| # | Decisión | Cambia respecto de beta.18 | Aceptación (resumen) |
+| # | Decision | Changes relative to beta.18 | Acceptance (summary) |
 | --- | --- | --- | --- |
-| D-GATE2 | Gate de latencia acotado por intento, solo `litellm` y solo en `index_refresh` (tras lock; `add_source` sigue `latency_gate=False`): la op del gate se construye **una vez por refresh** y se reutiliza en hasta **3 intentos** secuenciales de la medición del probe del wizard (texto `test`, `embed("test")` con `perf_counter` alrededor, sin esperas propias); el `timeout` de construcción del gate = umbral (10000 ms), así que vencerlo —incluido `DeadlineExceededError`— cuenta como intento lento y acota los reintentos internos de la op (un intento = una llamada acotada, no una pasada de 600 s). Corte al primer `<=10000`; aborto solo si los 3 superan, con `E_PROVIDER_LATENCY` y `details` aditivo `{attempts_ms, attempts: 3}` (+ `latency_ms` del último intento). Fallo no-deadline ⇒ clasificación vigente, nunca `E_PROVIDER_LATENCY`. Sin memo por intento (llamada real; residual declarado si el pin no lo permite). Log por intento solo números. Escritura/lectura conservan su deadline por defecto | De «1 llamada que envuelve reintentos sin cap» a «3 intentos acotados al umbral, misma op reutilizada» | 3 lentos ⇒ aborto sin tocar índice/`last_refresh`; un intento `<=10000` (aunque sea el 3.º) ⇒ continúa; local/`none` ⇒ 0 extra; coste declarado: hasta 3 probes antes de abortar |
-| D-FILE2 | Reporting por fichero: `extraction_failed` **solo** para fallos de extracción (markitdown corrupto/sin capa, UTF-8, `OSError` de lectura, TOCTOU de hash); token estable nuevo **`embed_failed`** para fallos del embedder en el núcleo (429/timeout/5xx/auth…, conversión de vectores). Campo aditivo `cause`: siempre en entradas `error` (`null` si no clasifica), ausente si no-error; vocabulario cerrado = `provider_cause_token` real del flow (`config.py:376-399`: `auth`, `not_found`, `bad_request`, `rate_limited`, `timeout`, `network`). `ms` = extracción+chunking+embed (núcleo) + sellado; en error, hasta el fallo (sin `ms=0` espurio salvo <1 ms real) | De un token para todo el núcleo y un `ms` de solo-sellado a clasificación extracción/embed con causa y tiempo del núcleo | Fallo de proveedor ⇒ `embed_failed` + `cause` (p. ej. `rate_limited`); PDF sin capa ⇒ `extraction_failed` honesto; sin backoff nuevo de pasada ni OCR; `max_inflight_requests` fuera de beta.19 |
+| D-GATE2 | Per-attempt bounded latency gate, only `litellm` and only in `index_refresh` (after lock; `add_source` stays `latency_gate=False`): the gate op is built **once per refresh** and reused across up to **3 sequential attempts** of the wizard probe's measurement (text `test`, `embed("test")` with `perf_counter` around it, no waits of its own); the gate construction `timeout` = threshold (10000 ms), so expiring it —including `DeadlineExceededError`— counts as a slow attempt and bounds the op's internal retries (one attempt = one bounded call, not a 600 s pass). Cut at the first `<=10000`; abort only if all 3 exceed, with `E_PROVIDER_LATENCY` and additive `details` `{attempts_ms, attempts: 3}` (+ `latency_ms` of the last attempt). Non-deadline failure ⇒ current classification, never `E_PROVIDER_LATENCY`. No memo per attempt (real call; declared residual if the pin does not allow it). Per-attempt log numbers only. Write/read keep their default deadline | From «1 call wrapping uncapped retries» to «3 attempts bounded by the threshold, same op reused» | 3 slow ⇒ abort without touching index/`last_refresh`; one `<=10000` attempt (even the 3rd) ⇒ continues; local/`none` ⇒ 0 extra; declared cost: up to 3 probes before aborting |
+| D-FILE2 | Per-file reporting: `extraction_failed` **only** for extraction failures (markitdown corrupt/no-layer, UTF-8, read `OSError`, hash TOCTOU); new stable token **`embed_failed`** for embedder failures in the core (429/timeout/5xx/auth…, vector conversion). Additive `cause` field: always on `error` entries (`null` if unclassified), absent if no-error; closed vocabulary = the flow's real `provider_cause_token` (`config.py:376-399`: `auth`, `not_found`, `bad_request`, `rate_limited`, `timeout`, `network`). `ms` = extraction+chunking+embed (core) + sealing; on error, up to the failure (no spurious `ms=0` except real <1 ms) | From one token for the whole core and a sealing-only `ms` to extraction/embed classification with cause and core time | Provider failure ⇒ `embed_failed` + `cause` (e.g. `rate_limited`); no-layer PDF ⇒ honest `extraction_failed`; no new pass backoff nor OCR; `max_inflight_requests` out of beta.19 |
 
 ---
 
-## 6. Evidencia de campo pendiente (para cerrar el caso concreto)
+## 6. Pending field evidence (to close the concrete case)
 
-Para confirmar la sospecha R2 en **esta** sesión de campo hacen falta, del log
-`.tepochcalli/logs/tepochcalli-rag.log`, **solo los tipos** — sin detalle de
-mensajes ni claves (redactar cualquier texto libre antes de compartir):
+To confirm the R2 suspicion in **this** field session, needed from the log
+`.tepochcalli/logs/tepochcalli-rag.log`, **only the types** — no message
+detail nor keys (redact any free text before sharing):
 
-1. Las líneas `Descartado <ruta>: extraction_failed — <Tipo>` de los 4 PDFs
-   grandes (335/444/952/1313 págs.): el `<Tipo>` es la excepción real que hoy
-   solo se ve en el WARNING (§4). Si son tipos de rate-limit/timeout/red ⇒
-   eran fallos del embedder (la sospecha del dueño queda confirmada y
-   D-FILE2 los habría publicado como `embed_failed`); si son
-   `ExtractionError` ⇒ extracción honesta y el problema es otro.
-2. Las líneas `extrayendo` / `extraído en <n> ms` por PDF: separan cuánto de
-   los ~28 min fue extracción markitdown frente a embeds/reintentos.
-3. La línea del gate del 1.er intento (veredicto con intentos tras beta.19;
-   en beta.18, la línea de aborto): ancla el `latency_ms=32265` a su log.
+1. The `Descartado <ruta>: extraction_failed — <Tipo>` lines of the 4 large
+   PDFs (335/444/952/1313 pages.): `<Tipo>` is the real exception today
+   only seen in the WARNING (§4). If they are rate-limit/timeout/network types ⇒
+   they were embedder failures (the owner's suspicion stands confirmed and
+   D-FILE2 would have published them as `embed_failed`); if they are
+   `ExtractionError` ⇒ honest extraction and the problem is elsewhere.
+2. The `extrayendo` / `extraído en <n> ms` lines per PDF: they separate how much of
+   the ~28 min was markitdown extraction versus embeds/retries.
+3. The 1st attempt's gate line (verdict with attempts after beta.19;
+   in beta.18, the abort line): it anchors `latency_ms=32265` to its log.
 
-Sin esas líneas, §4 se sostiene por lectura de código pero el caso concreto
-del dueño queda **abierto**: no se afirma la causa de los 4 fallos ni el
-reparto de los 28 min.
-
----
-
-## 7. Riesgos y trade-offs declarados
-
-- **Hasta 3 probes antes de abortar** (vs 1 en beta.18): un proveedor
-  saturado paga las tres llamadas; a cambio, un único pico transitorio ya no
-  aborta una indexación viable. Un refresh sin cambios sigue pagando el gate
-  (trade-off beta.18 intacto, no se pre-walkea para evitarlo).
-- **Memo residual posible:** si en `cocoindex 1.0.25` no se puede impedir
-  limpiamente que un intento se sirva de memoización fuera del `Environment`,
-  D-GATE2 exige declararlo residual en el diagnóstico de verificación (§8),
-  no maquillarlo como llamada real.
-- **Sin backoff nuevo ni concurrencia nueva en beta.19:** el backoff de la op
-  pineada ya existe (acotado por deadline por batch) y
-  `max_inflight_requests`/concurrencia contra el proveedor queda fuera
-  (spec separada si procede). Un tier gratuito saturado seguirá siendo lento;
-  beta.19 solo deja de abortarlo por un pico y de llamarlo «PDF corrupto».
-- **Sin OCR:** un PDF sin capa de texto sigue `extraction_failed` honesto.
-- **`search` sigue sin gate** (alcance beta.18 intacto): una query con
-  proveedor lento tarda lo que tarde el proveedor.
+Without those lines, §4 holds by code reading but the owner's concrete case
+stays **open**: neither the 4 failures' cause nor the 28 min split is claimed.
 
 ---
 
-## 8. Cierre beta.19 — verificación real (2026-12-15)
+## 7. Declared risks and trade-offs
 
-**Status del hotfix:** implementado y verificado en local con las cifras de
-esta sección, tal cual se ejecutaron (sin redondear en silencio); commits,
-bump `0.1.0-beta.19` y publicación PyPI-only pendientes de orden — esta
-sección no publica nada.
+- **Up to 3 probes before aborting** (vs 1 in beta.18): a saturated
+  provider pays all three calls; in exchange, a single transient spike no longer
+  aborts a viable indexing. A no-change refresh keeps paying the gate
+  (beta.18 trade-off intact, not pre-walked to avoid it).
+- **Possible residual memo:** if in `cocoindex 1.0.25` it cannot be cleanly prevented
+  that an attempt be served from memoisation outside the `Environment`,
+  D-GATE2 demands declaring it residual in the verification diagnosis (§8),
+  not disguising it as a real call.
+- **No new backoff nor new concurrency in beta.19:** the pinned op's backoff
+  already exists (bounded by per-batch deadline) and
+  `max_inflight_requests`/concurrency against the provider stays out
+  (separate spec if applicable). A saturated free tier will keep being slow;
+  beta.19 only stops aborting it over a spike and calling it «PDF corrupto».
+- **No OCR:** a no-text-layer PDF stays honest `extraction_failed`.
+- **`search` stays gateless** (beta.18 scope intact): a query with a
+  slow provider takes whatever the provider takes.
 
-### 8.1 Tabla de verificación por frente
+---
 
-| Frente / suite | Resultado real | Qué aserta respecto de D-GATE2 / D-FILE2 |
+## 8. beta.19 close — real verification (2026-12-15)
+
+**Hotfix status:** implemented and verified locally with the figures of
+this section, as executed (no silent rounding); commits,
+`0.1.0-beta.19` bump and PyPI-only publication pending an order — this
+section publishes nothing.
+
+### 8.1 Verification table per front
+
+| Front / suite | Real result | What it asserts regarding D-GATE2 / D-FILE2 |
 | --- | --- | --- |
-| Freeze documental | `just md-lint` **0 issues en 90 ficheros** (se mantiene 0 tras este cierre) | Contratos D-GATE2/D-FILE2 congelados en specs y vocabulario `provider_cause_token` citado exacto |
-| Python gate | `just python-test-file latency_gate` **16 passed (58,26 s)** —incluye el endurecimiento del Info de seguridad: marcador plantado en la excepción deadline y ausencia en payload/str y `caplog`— | D-GATE2: hasta 3 intentos acotados al umbral (timeout de construcción del gate = umbral de 10000 ms), op construida una vez por refresh y reutilizada; corte al primer intento `<=10000`; 3 lentos ⇒ `E_PROVIDER_LATENCY` con `attempts_ms`/`attempts: 3`; fallo no-deadline ⇒ clasificación vigente, jamás `E_PROVIDER_LATENCY`; `locked:true` ⇒ 0 llamadas; local/`none` ⇒ 0 extra; log por intento solo números; `add_source` exento (`latency_gate=False`) |
-| Python files/`ms` | `just python-test-file refresh_files` **5 passed (73 s)**; engine real en subproceso: 429 ⇒ `embed_failed`/`cause="rate_limited"`/`ms≥50`, corrupto ⇒ `extraction_failed`, docx indexado con `ms` de núcleo | D-FILE2: fallo del embedder ⇒ `embed_failed` + `cause` del vocabulario cerrado; fallo de extracción ⇒ `extraction_failed` honesto; `ms` = núcleo hasta el fallo + sellado (sin `ms=0` espurio); sin `cause` en entradas no-error del wire |
-| Python calidad | `just quality` verde: ruff limpio, fmt-check **328 ficheros**, mypy strict **44 ficheros**, **904 unit passed (134 s)**, rust-lint incluido sin cambios Rust | Sin regresión de contratos ni de tipos en flow/MCP tras cablear el gate de 3 intentos y el reporting `files[]` |
-| Engine | `just test-engine` **85 por composición**: 1.ª corrida 83 passed / 2 failed (990,74 s pytest; 999 s receta), ambos fallos de shape intencional beta.19 (`"cause": None`; `ms` real 14 en `extraction_failed`; el skip `broken_symlink` mantiene `ms=0` porque nace en el shadow walk, `app.py:620`, fuera de núcleo/sellado); ajuste solo en `tests/integration/test_documents.py` y re-corrida focalizada de esos 2 tests: **2 passed (132,50 s)** | Shapes de `index_refresh`/`files[]` en la capa flow tras el lock y antes de caminar ningún fichero; headings PDF siguen `null` sin cambio; escritura/lectura conservan su deadline por defecto |
-| MCP tools | `just test-mcp-tools` **82 passed** (pytest 1586,32 s; receta 1595 s), sin ediciones | Cableado MCP del gate de 3 intentos y de `files[]` (`embed_failed` + `cause` + `ms` de núcleo); `search`/conversión sin gate y sin cambio |
-| Seguridad (diff beta.19) | **GO** — 0 Critical, 0 High, 0 Medium, 0 Low nuevos; 2 Info: (1) test del marcador tautológico en el camino de intentos ⇒ cerrado ANTES de publicar (marcador plantado en la excepción deadline + ausencia en payload/str y `caplog`); (2) este §8 pendiente ⇒ se cierra con esta tarea | El camino de intentos del gate no filtra texto del proveedor al wire ni al log vía excepción, y su test lo aserta con marcador plantado (no tautológico) |
-| Memo del gate (pin cocoindex 1.0.25) | Verificado en el pin: `embed("test")` fuera del `Environment` no puede servirse de memo (`function.py`: `parent_ctx is not None` requerido) ⇒ **sin residual por esa vía** | D-GATE2 medido: cada intento del gate es una llamada real al proveedor, no una caché (§3, hipótesis menor cerrada) |
-| Barrido final sobre el árbol completo | `just test-mcp-wire` **33 passed** (433,53 s pytest; 434 s receta —bajo el límite informativo TD-38 de 600 s en esta corrida, sin afirmar regresión ni mejora: la variabilidad entre corridas es conocida—) · `just test-acceptance` **10 passed (2,23 s)** · `just bench-smoke` **PASS, Δ 2566 ms < 10000 ms** (cold 34789 ms, scanned=50/indexed=50, n=1 sin percentil; JSON `bench-run-20261216T020116Z.json`) · `just md-lint` **0 issues / 90 ficheros** | Shapes del wire (incluida la fila `E_PROVIDER_LATENCY` con `attempts_ms`/`attempts`), aceptación golden y benchmark de delta en verde sobre el árbol ya corregido |
-| Campo (reintento del dueño) | **No ejecutado en esta verificación** — sigue dependiendo de la evidencia de §6 | Con proveedor `:free` saturado: un pico transitorio ya no aborta si un intento entra en umbral; los fallos de proveedor se publican como `embed_failed` con su `cause` (asertado en subproceso con engine real, no en el vault de campo) |
+| Documentary freeze | `just md-lint` **0 issues in 90 files** (stays 0 after this close) | D-GATE2/D-FILE2 contracts frozen in specs and exact-quoted `provider_cause_token` vocabulary |
+| Python gate | `just python-test-file latency_gate` **16 passed (58,26 s)** —includes the security Info hardening: marker planted in the deadline exception and absence in payload/str and `caplog`— | D-GATE2: up to 3 attempts bounded by the threshold (gate construction timeout = 10000 ms threshold), op built once per refresh and reused; cut at the first `<=10000` attempt; 3 slow ⇒ `E_PROVIDER_LATENCY` with `attempts_ms`/`attempts: 3`; non-deadline failure ⇒ current classification, never `E_PROVIDER_LATENCY`; `locked:true` ⇒ 0 calls; local/`none` ⇒ 0 extra; per-attempt log numbers only; `add_source` exempt (`latency_gate=False`) |
+| Python files/`ms` | `just python-test-file refresh_files` **5 passed (73 s)**; real engine in subprocess: 429 ⇒ `embed_failed`/`cause="rate_limited"`/`ms≥50`, corrupt ⇒ `extraction_failed`, docx indexed with core `ms` | D-FILE2: embedder failure ⇒ `embed_failed` + `cause` from the closed vocabulary; extraction failure ⇒ honest `extraction_failed`; `ms` = core up to the failure + sealing (no spurious `ms=0`); no `cause` on wire no-error entries |
+| Python quality | green `just quality`: clean ruff, fmt-check **328 files**, strict mypy **44 files**, **904 unit passed (134 s)**, rust-lint included with no Rust changes | No contract or type regression in flow/MCP after wiring the 3-attempt gate and `files[]` reporting |
+| Engine | `just test-engine` **85 by composition**: 1st run 83 passed / 2 failed (990,74 s pytest; 999 s recipe), both intentional beta.19 shape failures (`"cause": None`; real `ms` 14 in `extraction_failed`; the `broken_symlink` skip keeps `ms=0` because it is born in the shadow walk, `app.py:620`, outside core/sealing); adjustment only in `tests/integration/test_documents.py` and focused re-run of those 2 tests: **2 passed (132,50 s)** | `index_refresh`/`files[]` shapes at the flow layer after the lock and before walking any file; PDF headings stay `null` unchanged; write/read keep their default deadline |
+| MCP tools | `just test-mcp-tools` **82 passed** (pytest 1586,32 s; recipe 1595 s), with no edits | MCP wiring of the 3-attempt gate and `files[]` (`embed_failed` + `cause` + core `ms`); `search`/conversion with no gate and no change |
+| Security (beta.19 diff) | **GO** — 0 new Critical, 0 High, 0 Medium, 0 Low; 2 Info: (1) tautological marker test on the attempts path ⇒ closed BEFORE publishing (marker planted in the deadline exception + absence in payload/str and `caplog`); (2) this §8 pending ⇒ closed with this task | The gate attempts path leaks no provider text to the wire nor to the log via exception, and its test asserts it with a planted marker (not tautological) |
+| Gate memo (cocoindex 1.0.25 pin) | Verified in the pin: `embed("test")` outside the `Environment` cannot be served from memo (`function.py`: `parent_ctx is not None` required) ⇒ **no residual by that route** | Measured D-GATE2: each gate attempt is a real provider call, not a cache (§3, minor hypothesis closed) |
+| Final sweep over the full tree | `just test-mcp-wire` **33 passed** (433,53 s pytest; 434 s recipe —under TD-38's 600 s informative limit in this run, with no regression nor improvement claimed: inter-run variability is known—) · `just test-acceptance` **10 passed (2,23 s)** · `just bench-smoke` **PASS, Δ 2566 ms < 10000 ms** (cold 34789 ms, scanned=50/indexed=50, n=1 with no percentile; `bench-run-20261216T020116Z.json`) · `just md-lint` **0 issues / 90 files** | Wire shapes (including the `E_PROVIDER_LATENCY` row with `attempts_ms`/`attempts`), golden acceptance and delta benchmark green on the already-corrected tree |
+| Field (owner retry) | **Not executed in this verification** — still depends on the §6 evidence | With a saturated `:free` provider: a transient spike no longer aborts if one attempt enters threshold; provider failures are published as `embed_failed` with their `cause` (asserted in subprocess with a real engine, not in the field vault) |
 
-### 8.2 Residuales declarados (sin maquillar)
+### 8.2 Declared residuals (undisguised)
 
-- **Causa concreta de los 4 `extraction_failed` y reparto de los ~28 min
-  indeterminables** sin las líneas de log de §6 (tipos de excepción y tramos
-  `extrayendo`/`extraído`): la petición al dueño sigue abierta; §4 se sostiene
-  por lectura de código, pero el caso concreto de campo no queda cerrado.
-  **[Enmienda post-cierre 2026-12-15]** — cerrado por los logs del campo
-  recibidos tras este cierre: ver §8.3 (los 4 PDFs sí se extrajeron; causa =
-  cuota gratuita diaria agotada, reintentada hasta el deadline por lote). El
-  texto anterior queda intacto como histórico; no se reescribe en silencio.
-- **Patrón gemelo `api_cut` en la ruta de lectura intacto** (`embedder.py`):
-  transporta aún `str(exc)` scrubeado fuera del camino del gate; es el mismo
-  patrón que el corrector de seguridad cerró en el camino de intentos y queda
-  como candidato a corrector análogo, **fuera de beta.19**.
-- **WARNING local con scrub por coincidencia exacta** (log con permisos `0600`,
-  nunca el wire): residual preexistente del camino de núcleo, sin cambio en
+- **Concrete cause of the 4 `extraction_failed` and split of the ~28 min
+  indeterminable** without the §6 log lines (exception types and
+  `extrayendo`/`extraído` stretches): the request to the owner stays open; §4 holds
+  by code reading, but the concrete field case is not closed.
+  **[Post-close amendment 2026-12-15]** — closed by the field logs received
+  after this close: see §8.3 (the 4 PDFs were indeed extracted; cause =
+  exhausted daily free quota, retried to the per-batch deadline). The
+  preceding text stays intact as history; it is not silently rewritten.
+- **Twin `api_cut` pattern on the read route intact** (`embedder.py`):
+  still carries scrubbed `str(exc)` outside the gate path; it is the same
+  pattern the security corrector closed on the attempts path and remains
+  a candidate for an analogous corrector, **outside beta.19**.
+- **Local WARNING with exact-match scrub** (log with `0600` permissions,
+  never the wire): pre-existing residual of the core path, unchanged in
   beta.19.
-- **`latency_ms` de un intento cortado por deadline es una cota temporal
-  ≈ umbral por diseño**: el timeout de construcción del gate (= umbral) acota
-  el intento, así que la magnitud original `>10000 ms` no se conserva en el
-  valor reportado.
-- **`ms=0` legítimo solo en skips del shadow walk** (p. ej. `broken_symlink`,
-  que nace en `app.py:620`, fuera de núcleo/sellado); en el resto de errores
-  `ms` mide el núcleo hasta el fallo.
-- **A nivel flow (`asdict`) las entradas no-error también llevan
-  `cause: None`**: el wire lo filtra —solo las entradas `error` lo exponen—,
-  pero el dict interno no distingue «ausente» de «null».
-- **`test-engine` verde por composición** (83 passed intactos + 2 focalizados
-  tras el ajuste de shape en `test_documents.py`), no re-corrida entera tras
-  ese ajuste: la suite completa no se re-ejecutó sobre el árbol final.
-- **Tiempos de `test-engine` (999 s) y `test-mcp-tools` (1595 s) sobre el
-  límite informativo TD-38** (600 s), sin fallo; y `test-mcp-wire` bajo ese
-  límite en esta corrida (434 s) **sin afirmar mejora**: la variabilidad entre
-  corridas es conocida.
-- **`bench-smoke` con n=1 no sustituye al p95**: PASS de delta con una sola
-  muestra (Δ 2566 ms, JSON `bench-run-20261216T020116Z.json`), sin percentil.
-- **Headings PDF:** siguen `null` sin cambio (el PDF de markitdown no trae
-  ATX; sin heurística nueva en beta.19).
-- **Trade-off D-GATE2:** un refresh sin cambios con provider API paga
-  igualmente hasta 3 llamadas probe en el peor caso (1 en beta.18).
+- **`latency_ms` of an attempt cut by deadline is a time bound
+  ≈ threshold by design**: the gate construction timeout (= threshold) bounds
+  the attempt, so the original `>10000 ms` magnitude is not preserved in the
+  reported value.
+- **Legitimate `ms=0` only in shadow-walk skips** (e.g. `broken_symlink`,
+  born at `app.py:620`, outside core/sealing); in all other errors
+  `ms` measures the core up to the failure.
+- **At flow level (`asdict`) no-error entries also carry
+  `cause: None`**: the wire filters it —only `error` entries expose it—,
+  but the internal dict does not distinguish «absent» from «null».
+- **`test-engine` green by composition** (83 intact passed + 2 focused
+  after the shape adjustment in `test_documents.py`), not a full re-run after
+  that adjustment: the full suite was not re-executed on the final tree.
+- **`test-engine` (999 s) and `test-mcp-tools` (1595 s) times over the
+  TD-38 informative limit** (600 s), with no failure; and `test-mcp-wire` under that
+  limit in this run (434 s) **with no improvement claimed**: run-to-run
+  variability is known.
+- **`bench-smoke` with n=1 does not substitute p95**: PASS of delta with a single
+  sample (Δ 2566 ms, `bench-run-20261216T020116Z.json`), with no percentile.
+- **PDF headings:** stay `null` unchanged (markitdown's PDF carries no
+  ATX; no new heuristic in beta.19).
+- **D-GATE2 trade-off:** a no-change refresh with an API provider likewise pays
+  up to 3 probe calls in the worst case (1 in beta.18).
 
-### 8.3 Adenda post-cierre — evidencia de logs de campo y decisión D-ATTEMPTS (2026-12-15)
+### 8.3 Post-close addendum — field log evidence and D-ATTEMPTS decision (2026-12-15)
 
-Tras el cierre de §8 llegaron los logs de campo del dueño que §6 pedía: cierran
-el caso concreto (R2/§4) y motivan una adenda de política de intentos —
-**D-ATTEMPTS**, aprobada por el dueño y congelada en
-[spec-mcp-server](../../specs/spec-mcp-server.md) §Enmienda beta.19 (adenda
-D-ATTEMPTS) y [spec-rag-engine](../../specs/spec-rag-engine.md) §Enmienda
-beta.19 (adenda D-ATTEMPTS). beta.19 está commiteada en local **sin publicar**
-(pausa explícita del dueño; rama `release/v0.1.0`): esta adenda se corrige en
-beta.19 **antes** de publicar.
+After §8 closed, the owner's field logs arrived that §6 asked for: they close
+the concrete case (R2/§4) and motivate an attempts-policy addendum —
+**D-ATTEMPTS**, approved by the owner and frozen in
+[spec-mcp-server](../../specs/spec-mcp-server.md) §Amendment beta.19 (D-ATTEMPTS
+addendum) and [spec-rag-engine](../../specs/spec-rag-engine.md) §Amendment
+beta.19 (D-ATTEMPTS addendum). beta.19 is committed locally **unpublished**
+(express owner pause; branch `release/v0.1.0`): this addendum is corrected in
+beta.19 **before** publishing.
 
-#### (a) Evidencia de logs y conclusión cerrada
+#### (a) Log evidence and closed conclusion
 
-Refresh fallido de `elapsed_ms=1,706,700` (~28 min; el mismo de §2):
+Failed refresh of `elapsed_ms=1,706,700` (~28 min; the same as §2):
 
-| PDF | Extracción según log (`extrayendo`/`extraído`) | Resultado en la pasada |
+| PDF | Extraction per log (`extrayendo`/`extraído`) | Result on the pass |
 | --- | --- | --- |
-| 335 págs. | 230348 ms | `Descartado … extraction_failed — DeadlineExceededError` |
-| 444 págs. | 427030 ms | `Descartado … extraction_failed — DeadlineExceededError` |
-| 952 págs. | 422341 ms | `Descartado … extraction_failed — DeadlineExceededError` |
-| 1313 págs. | 489916 ms | `Descartado … extraction_failed — DeadlineExceededError` |
-| 16 págs. | 21327 ms | único indexado |
+| 335 pages. | 230348 ms | `Descartado … extraction_failed — DeadlineExceededError` |
+| 444 pages. | 427030 ms | `Descartado … extraction_failed — DeadlineExceededError` |
+| 952 pages. | 422341 ms | `Descartado … extraction_failed — DeadlineExceededError` |
+| 1313 pages. | 489916 ms | `Descartado … extraction_failed — DeadlineExceededError` |
+| 16 pages. | 21327 ms | sole indexed |
 
-- Los 4 PDFs grandes **sí se extrajeron** (tiempos de la tabla) y fallaron
-  después, en el embed: primero 429 `free-models-per-min` (límite 20/min,
-  `remaining=0`) y después 429 `free-models-per-day` (límite 50/día,
-  `remaining=0`; el propio error ofrece como remedy el reset diario o añadir
-  créditos). Los reintentos llegaron hasta **attempt 23** y la pasada cerró
-  con `DeadlineExceededError` ×4 (etiqueta beta.18; el tipo real es el
-  deadline de la op alcanzado tras agotar reintentos).
-- **Conclusión cerrada (CONFIRMADO):** no fue extracción ni corrupción — los
-  mismos PDFs se indexaron en refreshes previos del mismo log —; fue la
-  **cuota gratuita diaria agotada**, reintentada hasta el deadline por lote
-  con ≤4 núcleos en vuelo. §6 queda cerrado y la sospecha R2 confirmada en
-  causa (y corregida en forma por D-FILE2 + esta adenda).
-- Ruido menor sin efecto: `Task was destroyed… LoggingWorker` en un refresh
-  previo **exitoso** (`indexed=3`): teardown del loop del probe.
+- The 4 large PDFs **were indeed extracted** (table times) and failed
+  afterwards, at the embed: first 429 `free-models-per-min` (20/min limit,
+  `remaining=0`) and then 429 `free-models-per-day` (50/day limit,
+  `remaining=0`; the error itself offers as remedy the daily reset or adding
+  credits). Retries reached **attempt 23** and the pass closed
+  with `DeadlineExceededError` ×4 (beta.18 label; the real type is the
+  op deadline reached after exhausting retries).
+- **Closed conclusion (CONFIRMADO):** it was neither extraction nor corruption — the
+  same PDFs indexed in prior refreshes of the same log —; it was the
+  **exhausted daily free quota**, retried to the per-batch deadline
+  with ≤4 cores in flight. §6 stands closed and the R2 suspicion confirmed in
+  cause (and corrected in shape by D-FILE2 + this addendum).
+- Minor noise with no effect: `Task was destroyed… LoggingWorker` on a prior
+  **successful** refresh (`indexed=3`): teardown of the probe loop.
 
-#### (b) Decisión del dueño — D-ATTEMPTS, con sus números
+#### (b) Owner decision — D-ATTEMPTS, with its numbers
 
-Hechos del pin (`cocoindex 1.0.25` / `litellm 1.110.4`, verificados en el
-venv; no se re-derivan aquí): la op `LiteLLMEmbedder` no expone tope de
-intentos y reintenta lo reintentable (429/408/409/425/5xx/transporte) con
-backoff 1→2→4→8→16→30→30… dentro de su `timeout` (default 600 s); equivalencia
-deadline→intentos máximos de capa: 30 s=5, 60 s=6, **120 s=8** (arranques 0,
-1, 3, 7, 15, 31, 61, 91), 600 s=24 — el «attempt 23» del log es esa capa, y
-cada intento de capa puede ser ≤3 HTTP (SDK openai, rama `openai/<id>`). El
-loop no lee `Retry-After` ni `X-RateLimit-Reset` ni distingue el 429
-por-minuto del diario.
+Pin facts (`cocoindex 1.0.25` / `litellm 1.110.4`, verified in the
+venv; not re-derived here): the `LiteLLMEmbedder` op exposes no attempt cap
+and retries the retryable (429/408/409/425/5xx/transport) with
+backoff 1→2→4→8→16→30→30… inside its `timeout` (default 600 s); layer
+deadline→maximum-attempts equivalence: 30 s=5, 60 s=6, **120 s=8** (starts 0,
+1, 3, 7, 15, 31, 61, 91), 600 s=24 — the log's «attempt 23» is that layer, and
+each layer attempt can be ≤3 HTTP (openai SDK, `openai/<id>` branch). The
+loop neither reads `Retry-After` nor `X-RateLimit-Reset` nor distinguishes the per-minute 429
+from the daily one.
 
-- **N1 — deadline de escritura = 120 s:** la op del lifespan de escritura se
-  construye con `timeout=120` vía la constante existente
-  `EMBED_TIMEOUT_SECONDS=120` (`config.py:366`, sin crear otra) ⇒ máx. 8
-  intentos de capa por llamada. Solo la rama `litellm` (la op local no recibe
-  `timeout`); el gate conserva su deadline propio = umbral (10 s), intacto.
-- **N1b — deadline de lectura = 120 s:** la op de lectura (read path MCP)
-  también se construye con `timeout=120`; el bound visible del caller no
-  cambia (ya 120 s), pero desaparece la corrutina zombi de hasta 600 s que
-  retenía el lock tras el timeout del caller.
-- **N2 — por fichero (sin cambio):** un lote embed fallido declara el
-  fichero `embed_failed` (status quo D-FILE2).
-- **N3 — circuit-breaker por refresh W=3:** se cuentan los núcleos (contenido
-  único) con `embed_failed` en orden de finalización; un éxito resetea los
-  consecutivos; al 3.er fallo consecutivo el breaker se dispara y queda
-  **latcheado** el resto de la pasada (un éxito posterior en vuelo no lo
-  rearma). Al inicio del cuerpo de un núcleo MISS (antes de extraer), si está
-  disparado se aborta sin extracción lanzando el fallo embed con la última
-  `cause` almacenada; los hits de memo no ejecutan el cuerpo y quedan
-  inmunes. Los núcleos ya en vuelo no se cancelan (sin token cruzado en el
-  pin) y corren hasta su deadline en paralelo; los pendientes disparados
-  salen `embed_failed` con la última `cause` y `ms` ≈ 0 (solo sellado), los
-  ya indexados quedan indexados y el refresh devuelve su `RefreshReport`
-  normal, sin excepción nueva de tool. Vale para cualquier provider y
-  también para `add_source` (misma pasada, `latency_gate=False`).
-- **Gate intacto:** sin red desde el inicio, el gate aborta a los 30 s
-  (3×10 s) con `E_PROVIDER_LATENCY` y cero ficheros tocados; el breaker ni se
-  arma. **`cause`:** `DeadlineExceededError` hereda de `TimeoutError` ⇒
-  `provider_cause_token` (`config.py:395`) ya clasifica la muerte por
-  deadline como `timeout`, sin cambio de tabla — al cortar se pierde el 429
-  original —; `rate_limited` solo si emerge el 429 mismo sin agotar el
-  deadline. El log local conserva el detalle del proveedor (scrub
-  beta.17/18 intacto).
-- **Efecto esperado sobre este caso (estimación de política, no medición):**
-  ruta mandante ≈ extracción más larga (489916 ms) + deadline embed nuevo
-  (120 s) ≈ **610 s frente a 1706700 ms** observados: **−62 %** esperado,
-  porque los pendientes ya no pagan reintentos hasta 600 s por lote tras el
-  3.er fallo consecutivo.
+- **N1 — write deadline = 120 s:** the write lifespan's op is
+  built with `timeout=120` via the existing constant
+  `EMBED_TIMEOUT_SECONDS=120` (`config.py:366`, creating no other) ⇒ max. 8
+  layer attempts per call. Only the `litellm` branch (the local op receives no
+  `timeout`); the gate keeps its own deadline = threshold (10 s), intact.
+- **N1b — read deadline = 120 s:** the read op (MCP read path)
+  is likewise built with `timeout=120`; the caller's visible bound does not
+  change (already 120 s), but the zombie coroutine of up to 600 s that
+  held the lock after the caller's timeout disappears.
+- **N2 — per file (unchanged):** a failed embed batch declares the
+  file `embed_failed` (D-FILE2 status quo).
+- **N3 — per-refresh circuit-breaker W=3:** cores (unique content) with
+  `embed_failed` are counted in completion order; a success resets the
+  consecutive ones; at the 3rd consecutive failure the breaker trips and stays
+  **latched** for the rest of the pass (a later in-flight success does not
+  re-arm it). At the start of a MISS core's body (before extracting), if it is
+  tripped, abort without extraction by raising the embed failure with the last stored
+  `cause`; memo hits do not run the body and stay
+  immune. Cores already in flight are not cancelled (no cross-token in the
+  pin) and run to their deadline in parallel; tripped pending ones
+  exit `embed_failed` with the last `cause` and `ms` ≈ 0 (sealing only), the
+  already-indexed stay indexed and the refresh returns its normal `RefreshReport`,
+  with no new tool exception. It holds for any provider and
+  also for `add_source` (same pass, `latency_gate=False`).
+- **Gate intact:** with no network from the start, the gate aborts at 30 s
+  (3×10 s) with `E_PROVIDER_LATENCY` and zero files touched; the breaker is not even
+  armed. **`cause`:** `DeadlineExceededError` inherits from `TimeoutError` ⇒
+  `provider_cause_token` (`config.py:395`) already classifies deadline death
+  as `timeout`, with no table change — on cut, the original 429 is lost
+  —; `rate_limited` only if the 429 itself emerges without exhausting the
+  deadline. The local log keeps the provider detail (beta.17/18 scrub
+  intact).
+- **Expected effect on this case (policy estimate, not measurement):**
+  commanding route ≈ longest extraction (489916 ms) + new embed deadline
+  (120 s) ≈ **610 s versus 1706700 ms** observed: **−62 %** expected,
+  because pending ones no longer pay retries to 600 s per batch after the
+  3rd consecutive failure.
 
-#### (c) Corrección en beta.19 antes de publicar — verificación real del corrector
+#### (c) Correction in beta.19 before publishing — real corrector verification
 
-La adenda D-ATTEMPTS se implementó en el delta corrector sobre beta.19
-(timeout 120 s en escritura y lectura con la constante existente + breaker
-W=3: conteo en `_load_core`, chequeo pre-extracción en el cuerpo del núcleo
-miss, latcheo y semántica de pendientes de §(b)) y se verificó con las
-cifras siguientes, tal cual se ejecutaron. Intactos: el gate D-GATE2
-(3 intentos × umbral, aborto a los 30 s sin red), D-FILE2
-(`embed_failed`/`cause`/`ms` del núcleo) y el scrub de logs/payload. Las
-cifras de §8.1 son las de beta.19 pre-adenda.
+The D-ATTEMPTS addendum was implemented in the corrector delta on beta.19
+(timeout 120 s on write and read with the existing constant + breaker
+W=3: counting in `_load_core`, pre-extraction check in the miss core's body,
+latching and pending semantics of §(b)) and verified with the
+following figures, as executed. Intact: the D-GATE2 gate
+(3 attempts × threshold, abort at 30 s with no network), D-FILE2
+(`embed_failed`/`cause`/core `ms`) and the log/payload scrub. The
+§8.1 figures are pre-addendum beta.19's.
 
-| Frente | Resultado real del corrector | Qué aserta |
+| Front | Real corrector result | What it asserts |
 | --- | --- | --- |
-| Timeouts 120 s | `embed_breaker` **6 passed**, timeouts por captura: lifespan **120**, op real `_timeout==120s` frente a **600 s sin parámetro**, lectura **120** | Escritura y lectura quedan acotadas a 120 s (máx. 8 intentos de capa por llamada frente a 24 a 600 s), reutilizando la constante única existente |
-| Breaker W=3 | `embed_breaker` **6 passed** (estado: 2 fallos no disparan / 3.º sí con última `cause` / reset sin deslatcheo; el cuerpo aborta antes de extraer) · `refresh_files` **6 passed** (engine real con embedder siempre-429 registrando en fichero lateral: 8 docs, **0 indexados**, todos `embed_failed`/`rate_limited`, llegaron al embedder entre 3 y 6 docs, ≥2 pendientes sin tocarlo y con `ms` menor que todo trabajo real) | Al 3.er fallo embed consecutivo el breaker se latchea; los pendientes salen `embed_failed` sin extracción ni llamada al embedder y con `ms` solo de sellado |
-| Tests dirigidos y calidad | `latency_gate` **16 passed** · `just quality` verde: ruff limpio, fmt **329 ficheros**, mypy strict **44 ficheros**, **912 unit passed** (101 s) | El gate D-GATE2 y los contratos de tipos/estilo quedan intactos tras la adenda |
-| Suites engine / MCP tools | `just test-engine`: **85 por composición** —1.ª corrida **84 passed / 1 failed** (pytest 2132 s; receta 2150 s), el fallo era el literal de fuente `_build_embedder(config)` en `test_pipeline_integration.py:470` (la adenda cambia el call del lifespan), ajustado al call completo conservando la aserción de orden y re-corrido focalizado: **1 passed (76,59 s)**— · `just test-mcp-tools`: **82 passed** (receta 1256 s), sin ediciones | Shapes del wire y del engine en verde sobre el árbol corregido; `test-engine` verde por composición, no por re-corrida entera tras el ajuste |
-| Seguridad del delta | **GO, 0 hallazgos** (Critical/High/Medium/Low/Info = 0): holder de módulo restaurado en todos los caminos de `refresh_blocking` (`locked` ni crea estado; gate/cancelación/excepción vía `finally` con anterior capturado); `cause_token` solo del vocabulario cerrado o `null`; timeouts 120 reutilizando la constante única | Sin fuga de texto del proveedor al wire ni al log por la adenda, sin constantes duplicadas |
-| Barrido final | `just test-mcp-wire` **33 passed** (392 s) · `just test-acceptance` **10 passed** (2 s) · `just bench-smoke` **PASS, Δ 1935 ms** (n=1, cold 26548 ms, 50/50; `bench-run-20261216T035710Z.json`) · `just md-lint` **0 issues / 90 ficheros** | Wire, aceptación golden y benchmark de delta en verde sobre el árbol final |
-| Herencia por deadline (pin) | Verificado en el venv (debugger): `DeadlineExceededError` hereda de `TimeoutError` ⇒ `cause:"timeout"` en muertes por deadline **sin tocar la tabla** | La clasificación vigente cubre el deadline sin vocabulario nuevo |
+| 120 s timeouts | `embed_breaker` **6 passed**, captures-verified timeouts: lifespan **120**, real op `_timeout==120s` versus **600 s with no parameter**, read **120** | Write and read are bounded to 120 s (max. 8 layer attempts per call versus 24 at 600 s), reusing the single existing constant |
+| Breaker W=3 | `embed_breaker` **6 passed** (state: 2 failures do not trip / 3rd does with last `cause` / reset with no unlatching; the body aborts before extracting) · `refresh_files` **6 passed** (real engine with an always-429 embedder recording to a side file: 8 docs, **0 indexed**, all `embed_failed`/`rate_limited`, between 3 and 6 docs reached the embedder, ≥2 pending without touching it and with `ms` lower than all real work) | At the 3rd consecutive embed failure the breaker latches; pending ones exit `embed_failed` with no extraction nor embedder call and with sealing-only `ms` |
+| Targeted tests and quality | `latency_gate` **16 passed** · green `just quality`: clean ruff, fmt **329 files**, strict mypy **44 files**, **912 unit passed** (101 s) | The D-GATE2 gate and type/style contracts stay intact after the addendum |
+| Engine / MCP tools suites | `just test-engine`: **85 by composition** —1st run **84 passed / 1 failed** (pytest 2132 s; recipe 2150 s), the failure was the source literal `_build_embedder(config)` at `test_pipeline_integration.py:470` (the addendum changes the lifespan call), adjusted to the full call keeping the order assertion and focused re-run: **1 passed (76,59 s)**— · `just test-mcp-tools`: **82 passed** (recipe 1256 s), with no edits | Wire and engine shapes green on the corrected tree; `test-engine` green by composition, not by full re-run after the adjustment |
+| Delta security | **GO, 0 findings** (Critical/High/Medium/Low/Info = 0): module holder restored on all `refresh_blocking` paths (`locked` creates no state at all; gate/cancellation/exception via `finally` with captured previous); `cause_token` only from the closed vocabulary or `null`; 120 timeouts reusing the single constant | No provider-text leak to the wire nor to the log by the addendum, no duplicated constants |
+| Final sweep | `just test-mcp-wire` **33 passed** (392 s) · `just test-acceptance` **10 passed** (2 s) · `just bench-smoke` **PASS, Δ 1935 ms** (n=1, cold 26548 ms, 50/50; `bench-run-20261216T035710Z.json`) · `just md-lint` **0 issues / 90 files** | Wire, golden acceptance and delta benchmark green on the final tree |
+| Deadline inheritance (pin) | Verified in the venv (debugger): `DeadlineExceededError` inherits from `TimeoutError` ⇒ `cause:"timeout"` on deadline deaths **without touching the table** | Current classification covers the deadline with no new vocabulary |
 
-**Desviación de implementación declarada:** el transporte del breaker es
-un holder de módulo (`_active_breaker`, patrón `_active_roots`
-preexistente) y **no** `ContextVar` como prescribía el encargo inicial — el
-test de engine lo falsó (las tareas del core Rust no heredan el contexto del
-hilo llamante: los 8 docs llegaron al embedder); la evidencia quedó en el
-docstring del holder. Las specs congeladas no nombran el mecanismo, sin
-conflicto.
+**Declared implementation deviation:** the breaker's transport is
+a module holder (`_active_breaker`, the pre-existing `_active_roots` pattern) and **not**
+`ContextVar` as the initial brief prescribed — the
+engine test falsified it (Rust core tasks do not inherit the calling thread's context: the 8 docs reached the embedder); the evidence stayed in the
+holder's docstring. The frozen specs do not name the mechanism, with no
+conflict.
 
-**Residuales de la adenda (sin maquillar):**
+**Addendum residuals (undisguised):**
 
-- **El holder asume pasadas serializadas por el lock de refresh:** dos
-  refreshes concurrentes en proceso exigirían otro transporte; hoy el lock
-  lo impide.
-- **La probabilidad de abortar una indexación viable** (batch salvable
-  entre 120–600 s) sigue **sin cuantificar** (depende de la ventana de
-  cuota).
-- **`cause:"timeout"` en muertes por deadline pierde el 429 original**
-  (decisión del dueño, limitación del pin); el log local conserva el
-  detalle del proveedor.
-- **`test-engine` verde por composición** (ver la fila de suites): el
-  ajuste del literal de fuente se re-corrió focalizado, no la suite entera.
-- **Ruido `Task destroyed… LoggingWorker`** puede seguir apareciendo al
-  cerrar el loop del probe (observado inofensivo en campo, sin cambio en
-  esta adenda).
-- **`api_cut` y demás residuales de §8.2 intactos.**
+- **The holder assumes lock-serialised passes:** two
+  concurrent in-process refreshes would demand another transport; today the lock
+  prevents it.
+- **The probability of aborting a viable indexing** (batch savable
+  between 120–600 s) stays **unquantified** (it depends on the quota
+  window).
+- **`cause:"timeout"` on deadline deaths loses the original 429**
+  (owner decision, pin limitation); the local log keeps the
+  provider detail.
+- **`test-engine` green by composition** (see the suites row): the
+  source-literal adjustment was focused re-run, not the whole suite.
+- **`Task destroyed… LoggingWorker` noise** may keep appearing upon
+  closing the probe loop (observed harmless in the field, unchanged in
+  this addendum).
+- **`api_cut` and the other §8.2 residuals intact.**
 
-La publicación sigue en pausa: beta.19 no se publica tal cual está
-commiteada en local; quedan por ordenar los commits del delta corrector, el
-bump y la publicación.
+Publication stays paused: beta.19 is not published as it stands
+committed locally; the corrector delta's commits, the
+bump and publication remain to be ordered.
 
-### 8.4 Conclusión (enmendada por §8.3)
+### 8.4 Conclusion (amended by §8.3)
 
-Sustituye el cierre anterior («Listo para commits + bump/publicación
-PyPI-only beta.19»): los commits locales ya existen, la publicación está en
-pausa y D-ATTEMPTS ya está implementada y verificada en local (§8.3(c));
-quedan por ordenar los commits del delta corrector, el bump y la
-publicación.
+It replaces the previous close («Ready for commits + PyPI-only
+beta.19 bump/publication»): the local commits already exist, publication is paused
+and D-ATTEMPTS is already implemented and verified locally (§8.3(c));
+the corrector delta's commits, the bump and
+publication remain to be ordered.
 
 ---
 
 ## References
 
-- Contrato: [spec-mcp-server](../../specs/spec-mcp-server.md) §Enmienda
-  beta.19 · [spec-rag-engine](../../specs/spec-rag-engine.md) §Enmienda
-  beta.19 y §Semántica incremental Δ (gate)
-- Diagnósticos previos: [beta17-field-report](beta17-field-report.md) (D-GATE
-  beta.18, §8 cerrado) · [beta16-field-report](beta16-field-report.md)
-- Código citado: `flow/tepochcalli_flow/app.py:203-208,235-245,347,428-439` ·
+- Contract: [spec-mcp-server](../../specs/spec-mcp-server.md) §Amendment
+  beta.19 · [spec-rag-engine](../../specs/spec-rag-engine.md) §Amendment
+  beta.19 and §Incremental Δ semantics (gate)
+- Previous diagnoses: [beta17-field-report](beta17-field-report.md) (D-GATE
+  beta.18, §8 closed) · [beta16-field-report](beta16-field-report.md)
+- Cited code: `flow/tepochcalli_flow/app.py:203-208,235-245,347,428-439` ·
   `app_chunks.py:176-177,300-333` · `config.py:376-399` (`provider_cause_token`)
-  y `:363` (`LATENCY_GATE_THRESHOLD_MS`) · `models.py:115-127` · `source.py:72`
-  · `parsers.py:171-182` · `mcp/tepochcalli_mcp/embedder.py:241` · op pineada
-  `cocoindex 1.0.25` (`litellm.py:214-236`, venv) · probe del wizard
+  and `:363` (`LATENCY_GATE_THRESHOLD_MS`) · `models.py:115-127` · `source.py:72`
+  · `parsers.py:171-182` · `mcp/tepochcalli_mcp/embedder.py:241` · pinned op
+  `cocoindex 1.0.25` (`litellm.py:214-236`, venv) · wizard probe
   `embedder_probe.rs:63-90`, `http.rs:233-243`, `flow/__main__.py:451-476`

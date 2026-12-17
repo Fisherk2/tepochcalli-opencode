@@ -1,38 +1,38 @@
-# Diagnósticos técnicos
+# Technical Diagnoses
 
-Este directorio contiene **solo diagnósticos de issues** del proyecto: análisis de causa raíz
-de bugs, incidentes y problemas técnicos, con un formato común para que sean trazables.
+This directory contains **only issue diagnoses** for the project: root-cause analysis
+of bugs, incidents and technical problems, with a common format so they are traceable.
 
-La **evidencia de aceptación** (mediciones E2E de los 7 criterios de [BACKLOG.md](../BACKLOG.md)) **no vive
-aquí**: se publica en [`docs/acceptance/`](../acceptance/README.md).
+**Acceptance evidence** (E2E measurements for the 7 criteria in [BACKLOG.md](../BACKLOG.md)) **does not live
+here**: it is published in [`docs/acceptance/`](../acceptance/README.md).
 
-## Propósito
+## Purpose
 
-- Capturar el análisis de causa raíz de bugs, incidentes y problemas técnicos
-- Dejar un registro buscable de diagnósticos pasados para consulta futura
-- Detectar patrones recurrentes que merezcan automatización o una corrección sistémica
+- Capture the root-cause analysis of bugs, incidents and technical problems
+- Leave a searchable record of past diagnoses for future consultation
+- Detect recurring patterns that deserve automation or a systemic fix
 
-## Índice
+## Index
 
-| Fichero | Issue | Fecha | Severidad |
+| File | Issue | Date | Severity |
 | --- | --- | --- | --- |
-| [fix01-conversor-satura-contexto-llm.md](fix01-conversor-satura-contexto-llm.md) | El conversor satura el contexto del LLM | 2026-10-30 | — |
+| [fix01-conversor-satura-contexto-llm.md](fix01-conversor-satura-contexto-llm.md) | The converter saturates the LLM context | 2026-10-30 | — |
 
-<!-- Añadir aquí las entradas según se creen diagnósticos. La evidencia de aceptación
-     (Phase 6: criterios 1-7) no vive aquí: se publica en `docs/acceptance/`. -->
+<!-- Add entries here as diagnoses are created. Acceptance evidence
+     (Phase 6: criteria 1-7) does not live here: it is published in `docs/acceptance/`. -->
 
-## Flujo de trabajo
+## Workflow
 
-1. Se identifica un issue (reporte de usuario, alerta automatizada, revisión de código)
-2. Se ejecuta `/diagnosis` para analizar y documentar la causa raíz
-3. Se ejecuta `/plan` para crear el plan de ejecución de la corrección
-4. Se actualiza el diagnóstico si la corrección revela información adicional
+1. An issue is identified (user report, automated alert, code review)
+2. `/diagnosis` is run to analyse and document the root cause
+3. `/plan` is run to create the execution plan for the fix
+4. The diagnosis is updated if the fix reveals additional information
 
-## Plantilla
+## Template
 
-Usa `diagnosis-template.md` como punto de partida para nuevos diagnósticos.
+Use `diagnosis-template.md` as the starting point for new diagnoses.
 
-## Convención de nombres
+## Naming convention
 
 <!-- markdownlint-disable MD040 -->
 ```
@@ -40,5 +40,5 @@ fix<NNN>-<short-description>.md
 ```
 <!-- markdownlint-enable MD040 -->
 
-Donde `<NNN>` es un número secuencial (01, 02, ...) y `<short-description>` es un resumen
-kebab-case del issue.
+Where `<NNN>` is a sequential number (01, 02, ...) and `<short-description>` is a
+kebab-case summary of the issue.

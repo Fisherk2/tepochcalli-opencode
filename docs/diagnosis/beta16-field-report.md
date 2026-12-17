@@ -1,474 +1,470 @@
-# Diagnosis: campo 0.1.0-beta.16 — fiabilidad, headings PDF, observabilidad, rendimiento
+# Diagnosis: 0.1.0-beta.16 field — reliability, PDF headings, observability, performance
 
-**Issue:** sesión de campo del dueño (R1–R5, sin issue en GitHub)
+**Issue:** owner field session (R1–R5, no GitHub issue)
 **Date:** 2026-12-14
 **Severity:** high
-**Status:** implementado — hotfix beta.17 implementado y verificado en local (2026-12-15); commits y despliegue pendientes de orden
-**Versión:** `0.1.0-beta.16` · rama `release/v0.1.0` · HEAD `6dc167c` (árbol limpio al empezar, verificado)
-**Alcance:** diagnóstico original (2026-12-14) + cierre documental de la implementación beta.17 (§8, 2026-12-15). Cero commits, cero push en esta fase de cierre.
+**Status:** implemented — beta.17 hotfix implemented and verified locally (2026-12-15); commits and deployment pending an order
+**Version:** `0.1.0-beta.16` · branch `release/v0.1.0` · HEAD `6dc167c` (clean tree at start, verified)
+**Scope:** original diagnosis (2026-12-14) + documentary close of the beta.17 implementation (§8, 2026-12-15). Zero commits, zero push in this closing phase.
 
 ---
 
-## 0. Método, evidencia y límites
+## 0. Method, evidence and limits
 
-Método (skills `debugging-and-error-recovery`, `find-docs`,
+Method (skills `debugging-and-error-recovery`, `find-docs`,
 `source-driven-development`, `security-and-hardening`, `codebase-memory`):
-hipótesis falsables contra código pineado + fuente instalada en el venv del
-payload + docs oficiales citadas; ninguna afirmación externa de memoria.
+falsifiable hypotheses against pinned code + source installed in the payload
+venv + cited official docs; no external claim from memory.
 
-Evidencia producida en esta sesión:
+Evidence produced in this session:
 
-- Lectura directa con `file:line` de las rutas calientes: fábrica embedder,
-  `search`/`errors`, transporte stdio (server + SDK `mcp==2.3.0` y `anyio`
-  instalados), conversor (guarda de 120 s), `parsers`/`citation`, builders del
-  wizard Rust y `embed-check`.
-- Specs vigentes: `spec-mcp-server`, `spec-rag-engine`, `spec-embeddings`,
+- Direct reading with `file:line` of the hot paths: embedder factory,
+  `search`/`errors`, stdio transport (server + installed `mcp==2.3.0` and `anyio`
+  SDK), converter (120 s guard), `parsers`/`citation`, Rust wizard builders and `embed-check`.
+- Current specs: `spec-mcp-server`, `spec-rag-engine`, `spec-embeddings`,
   `spec-markitdown`.
-- Docs oficiales: OpenCode Go/Console y LiteLLM (URLs en §3).
-- Bench real ejecutado (receta `just`, primer plano):
+- Official docs: OpenCode Go/Console and LiteLLM (URLs in §3).
+- Real bench executed (`just` recipe, foreground):
   `just python-bench-pdf-heading --phase extract --pdf <16-pages.pdf>` →
   `headings_in_extract: 0`, `chunks_with_heading_if_policy_allowed: 0`
-  (53.568 chars en 4,7 s). Es la única ejecución de proyecto de la sesión.
+  (53.568 chars in 4,7 s). It is the session's only project execution.
 
-Límites declarados (honestidad de diagnóstico):
+Declared limits (diagnostic honesty):
 
-- El grafo `codebase-memory` (proyecto `tepochcalli-flow`) está
-  **desactualizado** (conserva `SearchConfig`, sección `[search]` y firmas
-  previas a ADR-020/021): no sirvió para trazar; el trazado se hizo por lectura
-  directa con `file:line`.
-- **Prueba API mínima: OMITIDA** (veredicto completo en §3): las vars de la
-  plantilla (`API_MODEL_ID`/`API_KEY_MODEL`, `.env.example:16-17`) no están en
-  el entorno del proceso (booleano comprobado: UNSET) y el fichero gitignored
-  que las contiene está vedado a shell/`read` por las reglas `deny *.env` del
-  propio payload (`obsidian-workspace/opencode.json:1534-1546,1568-1576`).
-  Leerlo habría impreso el secreto en la transcripción. **Ningún valor de
-  secreto aparece en este informe ni salió por la terminal; ninguna clave se
-  envió a host alguno.**
-- Modelo agente de campo = Pickle (gama media-baja): su paralelismo y sus
-  lecturas se etiquetan RUIDO-PICKLE como *disparador*, nunca como causa raíz.
+- The `codebase-memory` graph (project `tepochcalli-flow`) is
+  **outdated** (keeps `SearchConfig`, the `[search]` section and pre-ADR-020/021 signatures): it did not serve for tracing; tracing was done by
+  direct reading with `file:line`.
+- **Minimal API test: SKIPPED** (full verdict in §3): the template's variables
+  (`API_MODEL_ID`/`API_KEY_MODEL`, `.env.example:16-17`) are not in
+  the process environment (checked boolean: UNSET) and the gitignored file
+  containing them is barred to shell/`read` by the payload's own `deny *.env` rules
+  (`obsidian-workspace/opencode.json:1534-1546,1568-1576`).
+  Reading it would have printed the secret in the transcript. **No secret value
+  appears in this report nor left via the terminal; no key was sent
+  to any host.**
+- Field agent model = Pickle (low-mid range): its parallelism and its
+  readings are labelled RUIDO-PICKLE as *trigger*, never as root cause.
 
-Etiquetas: **CONFIRMADO** (código/medición/doc oficial lo prueban) ·
-**CÓDIGO** (evidente en el código, sin medición de campo) ·
-**HIPÓTESIS** (plausible, falsable, sin evidencia suficiente) ·
-**RUIDO-PICKLE** (artefacto del agente de campo).
-
----
-
-## 1. Tabla R1–R5: observación → etiqueta → causa raíz
-
-### R1 — `index_refresh` de `335-pages.pdf` (262.935 s, rows 42→894)
-
-| Observación | Etiqueta | Causa raíz (`file:line`) |
-| --- | --- | --- |
-| 262,9 s para un PDF | CÓDIGO | D51: los binarios quedan **fuera** del Δ<30 s por spec (`spec-rag-engine.md:223-225,360`). Cuellos: extracción markitdown en proceso (`parsers.py:170`) — Phase 6 midió 50,6 s solo de extracción en este mismo PDF (`progress.py:5-6`) — + embed por chunk en el write path (`app.py:243`). |
-| `heading: null` siempre | CONFIRMADO | Diseño D54: `parsers.py:253-255` fuerza `None` si `doc_kind ∉ {md,markdown,txt}`; spec lo fija (`spec-rag-engine.md:215-216,274`) y hay test que lo pina (`spec-rag-engine.md:377-379`). Ver §4. |
-| Sinopsis con chunks sueltos, metadatos incompletos | CÓDIGO | Consecuencia de D54: sin heading, la cita cuelga de `source_path`+offsets (`offsets_ref="extract"`, `citation.py:71-85`). No es corrupción: es el contrato vigente. |
-
-### R2 — `444-pages.pdf` (249.207 s), 9 searches en paralelo, crash MCP
-
-| Observación | Etiqueta | Causa raíz (`file:line`) |
-| --- | --- | --- |
-| 249,2 s | CÓDIGO | Idem R1 (D51 + extracción + embed). |
-| 9 searches en paralelo → «Connection closed», proceso exit 1 (`anyio.BrokenResourceError`) | RUIDO-PICKLE (disparador) + CÓDIGO (causa) | El agente paralelizó; el server no serializa el embed de lectura: cada `search` entra en `asyncio.to_thread` (`lancedb_reader.py:226`) y allí `asyncio.run(op.embed(...))` con loop nuevo por llamada e hilo (`embedder.py:190,224`). Nueve primeros embeds concurrentes sobre la misma op (la carga perezosa del modelo no está bajo candado: el `RLock` de `server.py:106-114` solo cubre la *construcción* del backend/reader, `backend.py:224-235`). Cadena completa en §2. |
-| Una query falló también en secuencial | HIPÓTESIS | Compatible con server caído/rearrancado en frío (recarga del modelo en la primera búsqueda) o con el reintento-unavez de `local_cut` (`embedder.py:197-204`). Sin log persistente no es verificable — ese es justamente el frente de observabilidad. |
-| Query TOC a `16-pages.pdf`: `took_ms: 212286`, `truncated: true` | CÓDIGO | `took_ms` incluye el embed **por construcción** (`search.py:142-144`, spec §Presupuestos): mide engine frío + contención concurrente, no la búsqueda caliente que el criterio 3 (<500 ms p95) presupone. |
-
-### R3 — Lote de 4 PDF renombrados (3.121.576 ms ≈ 52 min)
-
-| Observación | Etiqueta | Causa raíz (`file:line`) |
-| --- | --- | --- |
-| 52 min de pasada; renombrar = reindexar todo | CÓDIGO | La clave de memo de `index_file` es `(FilePath con base vault-relativa, config)` (`app.py:250-270`, D62): un renombrado es un fichero nuevo ⇒ re-extracción + re-embed completos. Sin deduplicación por contenido en el contrato. |
-| `scanned=5/skipped=1` sin detalle por fichero | CÓDIGO | `RefreshReport` no tiene detalle por fichero por diseño (`models.py:108-162`): el detalle vive solo en stderr (`progress.py:45-75`, `app.py:195`). La spec deja abierta si el Δ de documentos debe ser campo (`spec-rag-engine.md:402`). |
-| `heading: null` en TODOS los chunks PDF | CONFIRMADO | D54 (`parsers.py:253-255`). Además, medido: el extracto markitdown de estos PDF no contiene ATX (§4), así que ni levantando D54 habría headings en PDF. |
-| Chunk de `952-pages.pdf` corrupto/ilegible | CÓDIGO | `parsers.py:175-180`: único gate de calidad = «no vacío tras strip». Texto basura de extracción (ligaduras/codificación pdfminer) se indexa tal cual; no hay heurística de legibilidad ni cuarentena. |
-
-### R4 — `convert_document`: OK 16 págs; 1313 págs `SOURCE_UNREACHABLE` a ~120 s
-
-| Observación | Etiqueta | Causa raíz (`file:line`) |
-| --- | --- | --- |
-| 16 págs OK (53.743 B) | CONFIRMADO | El conversor en proceso funciona en documentos pequeños. |
-| 1313 págs: error a los ~120 s, sin `.md` | CONFIRMADO | **Origen del 120 s localizado**: constante propia `CONVERT_TIMEOUT = 120.0` en `tools/_convert_tail.py:27`, aplicada con `asyncio.wait_for(..., timeout=CONVERT_TIMEOUT)` en `:101` (y en `add_source.py:135`). Al expirar: `TimeoutError` → `errors.source_unreachable(..., "TimeoutError", guide=GUIDE_PARSE_TIMEOUT)` (`_convert_tail.py:104-109`). La escritura (`write_atomic`, `:119`) nunca se alcanza ⇒ no hay `.md`. **No es el timeout del host**: el de ejecución MCP de OpenCode vale 12 h por defecto (§3). |
-| «El parse parecía seguir en segundo plano huérfano» | CONFIRMADO | Diseño S4min declarado: el hilo de `asyncio.to_thread` es ininterrumpible y **no se cancela** (`_convert_tail.py:30-32`; guía literal en `errors.py:154-163`: «el parse en proceso NO se cancela: sigue en segundo plano y puede ocupar el server»); riesgo aceptado en `spec-markitdown.md:125`. El dueño ordenó lo contrario (conversión síncrona bloqueante, 2026-12-14): es una decisión de spec a revertir, no un descuido. |
-| Sin estado de jobs; `rag_status` no expone conversiones | CONFIRMADO | No existe estado de conversiones: los handlers son stateless y los seams de `rag_status` (`server.py:618-628`) no incluyen ningún conversor. |
-
-### R5 — Cambio a API (`litellm` + `qwen3-embedding-8b`): índice «ok», todo `search` INTERNAL
-
-| Observación | Etiqueta | Causa raíz (`file:line`) |
-| --- | --- | --- |
-| Wizard escribe `provider/model/api_key` pelados | CONFIRMADO | `external_config` (`crates/.../embedder_config.rs:284-294`) emite solo esas tres claves + `[chunking]`. **No pide ni escribe `api_base`** (cero ocurrencias de `api_base` en todo el payload Python y en el wizard). |
-| Gate `test-embed` no cubre el camino API | CONFIRMADO | V-20 solo corre si `provider == Local` (`embedder_stages.rs:199-203`); `embed-check` es solo SentenceTransformer local (`flow/__main__.py:392-394`). Una config API inválida (modelo sin proveedor, endpoint inexistente, clave rechazada) se escribe **sin ninguna prueba en vivo**. |
-| Reindex 557.966 s «5/5», rows 6298 constantes, DB 100→152 MB, `model_matches_config: true` | HIPÓTESIS | El mecanismo exacto del write path no es concluyente con la evidencia disponible (sin log, no se puede saber si hubo HTTP, a qué host, o qué devolvió). Hechos sólidos: (a) **cero consumo en el panel Go** ⇒ ninguna llamada llegó al endpoint Go; (b) en la versión pineada de LiteLLM, un modelo pelado desconocido sin `api_base` ni prefijo no resuelve proveedor y falla **en local** con `BadRequestError` («LLM Provider NOT provided…»), sin tocar la red (`litellm/.../get_llm_provider_logic.py:577-591`; el ID pelado no existe en el cost-map embebido, solo variantes con prefijo `scaleway/…`, `novita/…`); (c) el sello `model` de fila es un string de config (`citation.py:291-296`), no prueba de qué embedder calculó el vector. `rag_status` ok solo afirma config+filas, nunca hace un embed de prueba (§3). |
-| Todo `search` → `INTERNAL` («revisa el log local (stderr)») | CONFIRMADO | Cadena: `api_cut` (`embedder.py:227-230`) traduce todo fallo API no-auth a `EmbedderApiError`; el handler `search` **no lo captura** (solo Auth/Offline/Model/Unavailable, `search.py:127-135`, con el comentario explícito en `:135-136`) ⇒ `@internal_guard` lo convierte en `INTERNAL` canónico (`errors.py:284-314`). Un fallo de proveedor nunca es `E_API_AUTH` ni `E_MODEL_INVALID` por esta vía: siempre `INTERNAL`, y la taxonomía dice que `INTERNAL` es «solo bug nuestro» (`spec-mcp-server.md:190`) — el mensaje miente sobre la causa. |
-| Sin fichero de log del MCP en el vault; traceback ausente en el log de OpenCode | CONFIRMADO | `__main__.py:20-21`: `logging.basicConfig(stream=sys.stderr)` y `server.run()` sin más. Todo el diagnóstico (tracebacks del guard, `progress.py`, `_observe_component_failure`) va a un stderr de hijo stdio que el host no persiste en el vault. No hay fichero de log en `.tepochcalli/`. |
-
-Divergencia write/read (pregunta central del encargo): **no divergen en
-construcción** — ambos caminos hacen `LiteLLMEmbedder(model, api_key=…)`
-pelado (`app.py:163` en el flow; `backend.py:259` vía `embedder.py:177` en
-lectura) y comparten `resolve_api_key()` (precedencia env > fichero,
-`config.py:248-259`) — pero **sí divergen en ejecución**: el write corre
-dentro del engine CocoIndex (loop persistente, batching de 64 de la op,
-`ops/litellm.py:417,460` instaladas) mientras el read hace un
-`asyncio.run(op.embed(text))` con loop nuevo por query (`embedder.py:224`),
-fuera del batcher del engine. Y divergen en clasificación de errores: el
-write aísla el fallo por fichero en el log (`app.py:182-195`); el read lo
-surfaca como `INTERNAL` opaco.
+Labels: **CONFIRMADO** (code/measurement/official doc proves it) ·
+**CÓDIGO** (evident in the code, no field measurement) ·
+**HIPÓTESIS** (plausible, falsifiable, insufficient evidence) ·
+**RUIDO-PICKLE** (field-agent artifact).
 
 ---
 
-## 2. Cadenas causales
+## 1. R1–R5 table: observation → label → root cause
 
-### 2.1 Transporte: timeout/contención → disconnect → crash (R2)
+### R1 — `index_refresh` of `335-pages.pdf` (262.935 s, rows 42→894)
+
+| Observation | Label | Root cause (`file:line`) |
+| --- | --- | --- |
+| 262,9 s for a PDF | CÓDIGO | D51: binaries stay **outside** the Δ<30 s by spec (`spec-rag-engine.md:223-225,360`). Bottlenecks: in-process markitdown extraction (`parsers.py:170`) — Phase 6 measured 50,6 s of extraction alone on this same PDF (`progress.py:5-6`) — + per-chunk embed on the write path (`app.py:243`). |
+| `heading: null` always | CONFIRMADO | Design D54: `parsers.py:253-255` forces `None` if `doc_kind ∉ {md,markdown,txt}`; spec fixes it (`spec-rag-engine.md:215-216,274`) and a test pins it (`spec-rag-engine.md:377-379`). See §4. |
+| Synopsis with loose chunks, incomplete metadata | CÓDIGO | Consequence of D54: with no heading, the citation hangs from `source_path`+offsets (`offsets_ref="extract"`, `citation.py:71-85`). It is not corruption: it is the current contract. |
+
+### R2 — `444-pages.pdf` (249.207 s), 9 parallel searches, MCP crash
+
+| Observation | Label | Root cause (`file:line`) |
+| --- | --- | --- |
+| 249,2 s | CÓDIGO | Same as R1 (D51 + extraction + embed). |
+| 9 parallel searches → «Connection closed», process exit 1 (`anyio.BrokenResourceError`) | RUIDO-PICKLE (trigger) + CÓDIGO (cause) | The agent parallelised; the server does not serialise the read embed: each `search` enters `asyncio.to_thread` (`lancedb_reader.py:226`) and there `asyncio.run(op.embed(...))` with a new loop per call and thread (`embedder.py:190,224`). Nine concurrent first embeds on the same op (lazy model load is not under a lock: the `RLock` of `server.py:106-114` only covers backend/reader *construction*, `backend.py:224-235`). Full chain in §2. |
+| One query also failed sequentially | HIPÓTESIS | Compatible with a cold-dead/restarted server (model reload on the first search) or with `local_cut`'s retry-once (`embedder.py:197-204`). Without a persistent log it is unverifiable — that is precisely the observability front. |
+| TOC query to `16-pages.pdf`: `took_ms: 212286`, `truncated: true` | CÓDIGO | `took_ms` includes the embed **by construction** (`search.py:142-144`, spec §Presupuestos): it measures cold engine + concurrent contention, not the hot search criterion 3 (<500 ms p95) presupposes. |
+
+### R3 — Batch of 4 renamed PDFs (3.121.576 ms ≈ 52 min)
+
+| Observation | Label | Root cause (`file:line`) |
+| --- | --- | --- |
+| 52 min pass; renaming = reindexing everything | CÓDIGO | The `index_file` memo key is `(FilePath with vault-relative base, config)` (`app.py:250-270`, D62): a rename is a new file ⇒ full re-extraction + re-embed. No content deduplication in the contract. |
+| `scanned=5/skipped=1` with no per-file detail | CÓDIGO | `RefreshReport` has no per-file detail by design (`models.py:108-162`): detail lives only on stderr (`progress.py:45-75`, `app.py:195`). The spec leaves open whether the document Δ must be a field (`spec-rag-engine.md:402`). |
+| `heading: null` on ALL PDF chunks | CONFIRMADO | D54 (`parsers.py:253-255`). Additionally, measured: these PDFs' markitdown extract contains no ATX (§4), so even lifting D54 there would be no PDF headings. |
+| Corrupt/illegible chunk of `952-pages.pdf` | CÓDIGO | `parsers.py:175-180`: sole quality gate = «non-empty after strip». Garbage extraction text (pdfminer ligatures/encoding) is indexed as-is; no readability heuristic nor quarantine. |
+
+### R4 — `convert_document`: OK 16 pages; 1313 pages `SOURCE_UNREACHABLE` at ~120 s
+
+| Observation | Label | Root cause (`file:line`) |
+| --- | --- | --- |
+| 16 pages OK (53.743 B) | CONFIRMADO | The in-process converter works on small documents. |
+| 1313 pages: error at ~120 s, no `.md` | CONFIRMADO | **Origin of the 120 s located**: own constant `CONVERT_TIMEOUT = 120.0` at `tools/_convert_tail.py:27`, applied with `asyncio.wait_for(..., timeout=CONVERT_TIMEOUT)` at `:101` (and at `add_source.py:135`). On expiry: `TimeoutError` → `errors.source_unreachable(..., "TimeoutError", guide=GUIDE_PARSE_TIMEOUT)` (`_convert_tail.py:104-109`). The write (`write_atomic`, `:119`) is never reached ⇒ no `.md`. **It is not the host timeout**: OpenCode's MCP execution timeout is 12 h by default (§3). |
+| «The parse seemed to keep going orphaned in the background» | CONFIRMADO | Declared S4min design: the `asyncio.to_thread` thread is uninterruptible and **is not cancelled** (`_convert_tail.py:30-32`; literal guide at `errors.py:154-163`: «el parse en proceso NO se cancela: sigue en segundo plano y puede ocupar el server»); risk accepted at `spec-markitdown.md:125`. The owner ordered the opposite (blocking synchronous conversion, 2026-12-14): it is a spec decision to reverse, not an oversight. |
+| No job state; `rag_status` does not expose conversions | CONFIRMADO | No conversion state exists: handlers are stateless and the `rag_status` seams (`server.py:618-628`) include no converter. |
+
+### R5 — Switch to API (`litellm` + `qwen3-embedding-8b`): index «ok», every `search` INTERNAL
+
+| Observation | Label | Root cause (`file:line`) |
+| --- | --- | --- |
+| Wizard writes bare `provider/model/api_key` | CONFIRMADO | `external_config` (`crates/.../embedder_config.rs:284-294`) emits only those three keys + `[chunking]`. **It neither asks for nor writes `api_base`** (zero occurrences of `api_base` in the whole Python payload and in the wizard). |
+| `test-embed` gate does not cover the API path | CONFIRMADO | V-20 only runs if `provider == Local` (`embedder_stages.rs:199-203`); `embed-check` is local SentenceTransformer only (`flow/__main__.py:392-394`). An invalid API config (model with no provider, nonexistent endpoint, rejected key) is written **with no live test**. |
+| Reindex 557.966 s «5/5», rows 6298 constant, DB 100→152 MB, `model_matches_config: true` | HIPÓTESIS | The write path's exact mechanism is inconclusive with the available evidence (no log, cannot know if there was HTTP, to which host, or what it returned). Solid facts: (a) **zero consumption on the Go panel** ⇒ no call reached the Go endpoint; (b) in the pinned LiteLLM version, a bare unknown model with no `api_base` nor prefix resolves no provider and fails **locally** with `BadRequestError` («LLM Provider NOT provided…»), without touching the network (`litellm/.../get_llm_provider_logic.py:577-591`; the bare ID does not exist in the embedded cost-map, only prefixed variants `scaleway/…`, `novita/…`); (c) the row `model` stamp is a config string (`citation.py:291-296`), not proof of which embedder computed the vector. A green `rag_status` only asserts config+rows, never does a test embed (§3). |
+| Every `search` → `INTERNAL` («revisa el log local (stderr)») | CONFIRMADO | Chain: `api_cut` (`embedder.py:227-230`) turns every non-auth API failure into `EmbedderApiError`; the `search` handler **does not capture it** (only Auth/Offline/Model/Unavailable, `search.py:127-135`, with the explicit comment at `:135-136`) ⇒ `@internal_guard` turns it into canonical `INTERNAL` (`errors.py:284-314`). A provider failure is never `E_API_AUTH` nor `E_MODEL_INVALID` by this route: always `INTERNAL`, and the taxonomy says `INTERNAL` is «only our bug» (`spec-mcp-server.md:190`) — the message lies about the cause. |
+| No MCP log file in the vault; traceback absent from the OpenCode log | CONFIRMADO | `__main__.py:20-21`: `logging.basicConfig(stream=sys.stderr)` and `server.run()` with nothing else. All diagnostics (guard tracebacks, `progress.py`, `_observe_component_failure`) go to a stdio-child stderr the host does not persist in the vault. There is no log file in `.tepochcalli/`. |
+
+Write/read divergence (the brief's central question): **they do not diverge in
+construction** — both paths do a bare `LiteLLMEmbedder(model, api_key=…)`
+(`app.py:163` in the flow; `backend.py:259` via `embedder.py:177` on
+read) and share `resolve_api_key()` (env > file precedence,
+`config.py:248-259`) — but **they do diverge in execution**: the write runs
+inside the CocoIndex engine (persistent loop, batching of 64 of the op,
+installed `ops/litellm.py:417,460`) while the read does an
+`asyncio.run(op.embed(text))` with a new loop per query (`embedder.py:224`),
+outside the engine's batcher. And they diverge in error classification: the
+write isolates the per-file failure in the log (`app.py:182-195`); the read
+surfaces it as opaque `INTERNAL`.
+
+---
+
+## 2. Causal chains
+
+### 2.1 Transport: timeout/contention → disconnect → crash (R2)
 
 ```text
-agente lanza 9 searches en paralelo (RUIDO-PICKLE)
-  → 9 hilos × asyncio.run(op.embed) sobre la MISMA op local sin serializar
-    (lancedb_reader.py:226 ∥ embedder.py:190; primera carga sin candado)
-  → embeds concurrentes lentos/contendidos (took_ms 212 s medido)
-  → el cliente abandona/cancela o el proceso muere bajo presión
-  → pipe stdout roto: stdout_writer.write/flush lanza
-    anyio.BrokenResourceError (mcp/server/stdio.py:204-205 del SDK pineado)
-  → NO se captura: stdio.py:206-207 solo captura ClosedResourceError, y en
-    anyio instalado BrokenResourceError y ClosedResourceError son clases
-    HERMANAS (ambas heredan directamente de Exception:
-    anyio/_core/_exceptions.py:12 y :71)
-  → la excepción sube por el task group (stdio.py:209-212)
-  → server.run() en __main__.py:21 sin try/except
-  → traceback a stderr + exit 1 → el host ve «Connection closed»
+agent launches 9 searches in parallel (RUIDO-PICKLE)
+  → 9 threads × asyncio.run(op.embed) on the SAME local op without serialising
+    (lancedb_reader.py:226 ∥ embedder.py:190; first load with no lock)
+  → slow/contended concurrent embeds (took_ms 212 s measured)
+  → the client abandons/cancels or the process dies under pressure
+  → broken stdout pipe: stdout_writer.write/flush raises
+    anyio.BrokenResourceError (mcp/server/stdio.py:204-205 of the pinned SDK)
+  → NOT captured: stdio.py:206-207 only captures ClosedResourceError, and in
+    installed anyio BrokenResourceError and ClosedResourceError are SIBLING classes
+    (both inherit directly from Exception:
+    anyio/_core/_exceptions.py:12 and :71)
+  → the exception climbs through the task group (stdio.py:209-212)
+  → server.run() at __main__.py:21 with no try/except
+  → traceback to stderr + exit 1 → the host sees «Connection closed»
 ```
 
-El timeout de ejecución del host **no** es el disparador: OpenCode MCP usa
-12 h por defecto para `execution` (docs oficiales, §3) y el payload no lo
-sobrescribe (`opencode.json:110-122` sin campo `timeout`). El disparador es
-la contención (o una muerte del proceso bajo la misma); el mecanismo de
-salida con código 1 está CONFIRMADO en código. Defensa correcta en beta.17:
-capturar `BrokenResourceError` en `__main__` (salida limpia sin traceback) +
-serializar el embed de lectura (un solo loop persistente y un candado de
-inferencia), que elimina a la vez la contención y la causa del pipe roto.
+The host execution timeout is **not** the trigger: OpenCode MCP uses
+12 h by default for `execution` (official docs, §3) and the payload does not
+override it (`opencode.json:110-122` with no `timeout` field). The trigger is
+contention (or a process death under the same); the exit-with-code-1 mechanism is CONFIRMED in code. Correct defence in beta.17:
+capture `BrokenResourceError` in `__main__` (clean exit with no traceback) +
+serialise the read embed (a single persistent loop and an inference lock),
+which removes both the contention and the broken-pipe cause at once.
 
-### 2.2 Conversión: 120 s → `SOURCE_UNREACHABLE` → huérfano (R4)
+### 2.2 Conversion: 120 s → `SOURCE_UNREACHABLE` → orphan (R4)
 
 ```text
 convert_document(1313-pages.pdf)
   → asyncio.wait_for(to_thread(markitdown), 120 s)   [_convert_tail.py:27,101]
-  → TimeoutError NO porque el host corte (12 h), sino por la guarda propia
+  → TimeoutError NOT because the host cuts it (12 h), but because of its own guard
   → SOURCE_UNREACHABLE + GUIDE_PARSE_TIMEOUT        [_convert_tail.py:104-109]
-  → return inmediato; el hilo de parse SIGUE (ininterrumpible, :30-32)
-  → sin .md (la escritura va tras el convert, :119)
-  → el hilo huérfano compite por el GIL/proceso hasta terminar solo;
-    rag_status no lo muestra (no hay estado) ⇒ invisible para el agente
+  → immediate return; the parse thread KEEPS GOING (uninterruptible, :30-32)
+  → no .md (the write goes after the convert, :119)
+  → the orphan thread competes for the GIL/process until it finishes alone;
+    rag_status does not show it (no state) ⇒ invisible to the agent
 ```
 
 ---
 
-## 3. Veredicto API (R5)
+## 3. API verdict (R5)
 
-**El endpoint existe y soporta el modelo.** Documentación oficial:
+**The endpoint exists and supports the model.** Official documentation:
 
-- OpenCode Go expone embeddings OpenAI-style en
-  `https://opencode.ai/inference/go/openai/v1/embeddings` y lista
-  `qwen3-embedding-8b` entre sus modelos de embedding (con clave Go; los
-  clientes RAG pueden llamar sin header de sesión):
+- OpenCode Go exposes OpenAI-style embeddings at
+  `https://opencode.ai/inference/go/openai/v1/embeddings` and lists
+  `qwen3-embedding-8b` among its embedding models (with a Go key; the
+  RAG clients may call without a session header):
   <https://opencode.ai/docs/console/go#embedding-models>
-- OpenCode Console/Zen sirve el mismo modelo en
+- OpenCode Console/Zen serves the same model at
   `https://opencode.ai/inference/openai/v1/embeddings`:
   <https://opencode.ai/docs/zen/> (§«Embedding models»: «Call them on
-  OpenAI's Embeddings API with a Console key»). Su API de modelos declara
-  para `qwen3-embedding-8b`: `api.embeddings.base_url =
+  OpenAI's Embeddings API with a Console key»). Its models API declares
+  for `qwen3-embedding-8b`: `api.embeddings.base_url =
   https://opencode.ai/inference/go/openai/v1`.
-- Requisito LiteLLM para endpoints OpenAI-compatibles: prefijo `openai/` en
-  el modelo **y** `api_base` obligatorio:
-  <https://docs.litellm.ai/docs/embedding/supported_embedding> y
+- LiteLLM requirement for OpenAI-compatible endpoints: `openai/` prefix on the
+  model **and** mandatory `api_base`:
+  <https://docs.litellm.ai/docs/embedding/supported_embedding> and
   <https://docs.litellm.ai/docs/providers/openai_compatible>
   («Add `openai/` prefix to the model name… Requires api_base parameter»).
-- La op instalada lo confirma: `LiteLLMEmbedder(model, **kwargs)` pasa sus
-  kwargs a cada `litellm.aembedding` («e.g., `api_key`, `api_base`»,
-  `cocoindex/ops/litellm.py:292-294` instaladas) — el producto nunca los pasa.
-- Timeout del host (descarta la hipótesis «el harness cortó a 120 s»):
-  `execution` MCP por defecto = 12 horas; configurable por servidor con
-  `timeout.execution` en ms:
+- The installed op confirms it: `LiteLLMEmbedder(model, **kwargs)` passes its
+  kwargs to each `litellm.aembedding` («e.g., `api_key`, `api_base`»,
+  installed `cocoindex/ops/litellm.py:292-294`) — the product never passes them.
+- Host timeout (rules out the hypothesis «the harness cut at 120 s»):
+  MCP `execution` default = 12 hours; configurable per server with
+  `timeout.execution` in ms:
   <https://opencode.ai/docs/mcp-servers/#timeouts>
-  (la suposición de la spec «el timeout del harness cubre 120 s»,
-  `spec-mcp-server.md:87`, está obsoleta frente a esta doc).
+  (the spec's assumption «the harness timeout covers 120 s»,
+  `spec-mcp-server.md:87`, is obsolete against this doc).
 
-**Por qué `search` devuelve INTERNAL con índice «ok» y cero consumo en Go:**
-sin `api_base` ni prefijo, LiteLLM no puede rutear `qwen3-embedding-8b` al
-endpoint Go (en la versión pineada el ID pelado ni siquiera resuelve
-proveedor: falla en local antes de la red — consistente con el cero de
-consumo). Ese fallo cae en `api_cut` → `EmbedderApiError` → no capturado en
-`search` → `INTERNAL` genérico, mientras `rag_status` (que jamás incrusta)
-sigue diciendo ok porque el sello `model` de las filas coincide con la
-config. El «índice ok» del reindex es HIPÓTESIS (§1-R5): o hubo HTTP a otro
-destino con una clave válida allí, o el reporte no implicó embed nuevo; el
-panel Go vacío descarta el destino Go en ambos casos.
+**Why `search` returns INTERNAL with an «ok» index and zero consumption on Go:**
+without `api_base` nor prefix, LiteLLM cannot route `qwen3-embedding-8b` to the
+Go endpoint (in the pinned version the bare ID does not even resolve a
+provider: it fails locally before the network — consistent with the zero
+consumption). That failure lands in `api_cut` → `EmbedderApiError` → uncaptured in
+`search` → generic `INTERNAL`, while `rag_status` (which never
+embeds) keeps saying ok because the rows' `model` stamp matches the
+config. The reindex's «índice ok» is HIPÓTESIS (§1-R5): either there was HTTP to another
+destination with a valid key there, or the report involved no new embed; the
+empty Go panel rules out the Go destination in both cases.
 
-**Prueba API mínima: omitida con motivo exacto** (§0): condición (b)
-cumplida (Go soporta embeddings, cita arriba); condición (a) no ejecutable
-sin violar la política `deny *.env` ni exponer el secreto. No se envió la
-clave a ningún host.
+**Minimal API test: skipped with exact reason** (§0): condition (b)
+met (Go supports embeddings, cited above); condition (a) not executable
+without violating the `deny *.env` policy nor exposing the secret. The key was sent to
+no host.
 
-**Qué debería escribir el wizard** (decisión del dueño: cualquier ID
-OpenAI-style vía cualquier proveedor): `api_base` configurable en
-`[embedding]` y, al construir la op, `model` con prefijo `openai/` + ese
-`api_base` (p. ej. para Go: `api_base =
-"https://opencode.ai/inference/go/openai/v1"`, modelo efectivo
-`openai/qwen3-embedding-8b` → POST `…/v1/embeddings` con el ID pelado, que
-es el ID oficial en ese endpoint). Detalle en el plan (§6-F1).
+**What the wizard should write** (owner decision: any OpenAI-style ID
+via any provider): configurable `api_base` in
+`[embedding]` and, when building the op, `model` with `openai/` prefix + that
+`api_base` (e.g. for Go: `api_base =
+"https://opencode.ai/inference/go/openai/v1"`, effective model
+`openai/qwen3-embedding-8b` → POST `…/v1/embeddings` with the bare ID, which
+is the official ID at that endpoint). Detail in the plan (§6-F1).
 
 ---
 
-## 4. Headings `null` en PDF
+## 4. `null` headings on PDF
 
-Dos capas distintas (la bench de la casa ya las separa,
+Two distinct layers (the in-house bench already separates them,
 `tests/benchmarks/bench_pdf_heading.py`):
 
-1. **Política (nuestra):** D54 fuerza `heading=None` en todo documento
-   extraído (`parsers.py:253-255`); la spec lo declara y los tests lo pinan
-   (`spec-rag-engine.md:215-216,377-379`). Es decisión deliberada («un
+1. **Policy (ours):** D54 forces `heading=None` on every extracted
+   document (`parsers.py:253-255`); the spec declares it and tests pin it
+   (`spec-rag-engine.md:215-216,377-379`). It is a deliberate decision («un
    heading inventado sería una cita falsa», `parsers.py:17-19`).
-2. **Extracción (markitdown):** medido en esta sesión sobre
-   `16-pages.pdf`: el extracto **no contiene ninguna línea ATX**
-   (`headings_in_extract: 0`; tampoco setext). markitdown saca texto plano
-   del PDF (pdfminer), sin jerarquía. Para `.docx`/`.pptx` sí emite `#`
+2. **Extraction (markitdown):** measured in this session on
+   `16-pages.pdf`: the extract **contains no ATX line**
+   (`headings_in_extract: 0`; no setext either). markitdown pulls plain text
+   out of the PDF (pdfminer), with no hierarchy. For `.docx`/`.pptx` it does emit `#`
    (docstring `parsers.py:17-19`).
 
-Consecuencia: levantar D54 sin más daría headings en Office y **seguiría
-dando cero en PDF**. Headings PDF reales exigen estructura del extractor
-(tamaño de fuente/layout: p. ej. PyMuPDF/pdfplumber) — dependencia nueva
-(decisión ADR-011) y coste de extracción mayor. Las heurísticas por línea
-numerada son peligrosas como cita: en la muestra medida las líneas
-numeradas eran referencias al pie, no secciones (falsas citas). El frente
-«headings PDF» de beta.17 necesita decisión del dueño (§7), no solo código.
+Consequence: lifting D54 alone would give headings on Office and **keep
+giving zero on PDF**. Real PDF headings demand extractor structure
+(font size/layout: e.g. PyMuPDF/pdfplumber) — a new dependency
+(ADR-011 decision) and greater extraction cost. Per-numbered-line heuristics
+are dangerous as citations: in the measured sample the numbered lines
+were footnotes references, not sections (false citations). The
+beta.17 «PDF headings» front needs an owner decision (§7), not just code.
 
 ---
 
-## 5. Rendimiento: campo vs criterios y cuellos localizados
+## 5. Performance: field vs criteria and located bottlenecks
 
-| Criterio (spec/BACKLOG) | Campo beta.16 | Veredicto |
+| Criterion (spec/BACKLOG) | beta.16 field | Verdict |
 | --- | --- | --- |
-| C2: Δ «<30 s» | Solo aplica a texto (D51 excluye binarios, `spec-rag-engine.md:223-225`). PDFs: 249–263 s/fichero; lote 52 min | Fuera de contrato por D51, pero sin cota publicada: el Δ de documentos se mide en bench (`just python-bench-documents`), no en campo |
-| C3: `search` <500 ms p95 | Query con `took_ms: 212286` (frío + 9 en paralelo) | El criterio presupone caliente; en frío/concurrente incumple por 400×. El embed va dentro de `took_ms` por construcción (`search.py:142-144`) |
-| C5: citas precisas | `heading: null` en todo PDF; 1 chunk corrupto indexado | Contrato vigente (D54) pero insuficiente para el dueño; calidad de extracción sin gate (`parsers.py:175-180`) |
+| C2: Δ «<30 s» | Applies only to text (D51 excludes binaries, `spec-rag-engine.md:223-225`). PDFs: 249–263 s/file; batch 52 min | Out of contract by D51, but with no published bound: the document Δ is measured in bench (`just python-bench-documents`), not in the field |
+| C3: `search` <500 ms p95 | Query with `took_ms: 212286` (cold + 9 in parallel) | The criterion presupposes hot; cold/concurrent it fails by 400×. The embed goes inside `took_ms` by construction (`search.py:142-144`) |
+| C5: precise citations | `heading: null` on every PDF; 1 corrupt chunk indexed | Current contract (D54) but insufficient for the owner; extraction quality with no gate (`parsers.py:175-180`) |
 
-Cuellos de botella localizados en código (por orden de impacto esperado):
+Bottlenecks located in code (by expected impact order):
 
-1. **Extracción markitdown en proceso, síncrona por fichero** (`parsers.py:170`;
-   50,6 s medidos para 335 págs en Phase 6, `progress.py:5-6`). Es el suelo
-   de R1/R3; el embed solo puede empezar cuando el texto está entero
+1. **In-process markitdown extraction, synchronous per file** (`parsers.py:170`;
+   50,6 s measured for 335 pages in Phase 6, `progress.py:5-6`). It is the floor
+   of R1/R3; the embed can only start when the text is whole
    (`app.py:287-291`).
-2. **Recarga del embedder por pasada**: el lifespan construye el embedder en
-   cada `index_refresh` (`app.py:210-218`); en local, la primera inferencia
-   de cada pasada paga la carga del modelo. En lectura, la recarga es por
-   proceso (backend cacheado, `server.py:201-228`) — tras un crash, la
-   primera `search` paga todo el frío (R2).
-3. **Embed de lectura 1-a-1 con `asyncio.run` por llamada** (`embedder.py:190,224`):
-   sin batching entre queries y con loop nuevo por llamada; en paralelo,
-   N inferencias concurrentes sin serializar ni agrupar. El write path sí
-   usa el batching de 64 de las ops (`ops/litellm.py:417`, instalada).
-4. **Memo por ruta** (D62): renombrar/mover un PDF = re-extraer + re-embeder
-   entero (R3).
-5. **Reintento ciego del corte local** (`embedder.py:197-198`): ante un
-   fallo transitorio de primera carga reintenta una vez — correcto contra
-   la carrera de beta.14, pero duplica el coste de cualquier fallo real.
-6. **Sin detalle por fichero en el reporte**: `elapsed_ms` total es la única
-   cifra; saber qué fichero tardó/falló exige el stderr que el host no
-   persiste (§1-R3/R5).
+2. **Embedder reload per pass**: the lifespan builds the embedder on
+   each `index_refresh` (`app.py:210-218`); locally, the first inference
+   of each pass pays the model load. On read, reload is per
+   process (cached backend, `server.py:201-228`) — after a crash, the
+   first `search` pays all the cold cost (R2).
+3. **1-to-1 read embed with `asyncio.run` per call** (`embedder.py:190,224`):
+   no batching between queries and a new loop per call; in parallel,
+   N concurrent inferences unserialised and ungrouped. The write path does
+   use the ops' batching of 64 (`ops/litellm.py:417`, installed).
+4. **Memo by path** (D62): renaming/moving a PDF = re-extracting + re-embedding
+   whole (R3).
+5. **Blind retry of the local cut** (`embedder.py:197-198`): on a
+   first-load transient failure it retries once — correct against
+   beta.14's race, but doubles the cost of any real failure.
+6. **No per-file detail in the report**: total `elapsed_ms` is the only
+   figure; knowing which file took/failed demands the stderr the host does not
+   persist (§1-R3/R5).
 
-Nota de ruido: el modelo de campo es Pickle; sus 9 searches en paralelo
-son un disparador del agente, no un uso razonable que beta.17 deba
-optimizar — pero el server debe *sobrevivirlos* (serializar y no morir).
-
----
-
-## 6. Plan beta.17 (P0/P1 por frente)
-
-P0 = bloquea el uso real o rompe el proceso. P1 = mejora necesaria tras P0.
-Cada cambio: ficheros · spec/ADR · test de aceptación · riesgo. Recetas vía
-`just` siempre (`just quality`, `just ci`, suites por capa).
-
-### F1 — Fiabilidad API (`api_base`, routing, clasificación) · P0
-
-| # | Cambio | Ficheros | Spec/ADR | Aceptación | Riesgo |
-| --- | --- | --- | --- | --- | --- |
-| F1.1 | Campo aditivo `api_base` en `[embedding]` (opcional): validación https-sin-userinfo (http solo loopback), sin query/fragment | `flow/config.py` (dataclass + `_resolve_embedding`), plantilla `tepochcalli.toml.example` | Enmienda `spec-embeddings` (estructura toml) | `just python-test-file api_base` (nuevo) + `just quality` | Bajo: aditivo; `api_base` malformado degrada a `none` con warning, nunca lanza (política del loader) |
-| F1.2 | Construcción única de la op API: si hay `api_base`, effective model = `openai/<id>` (si no trae prefijo) + `api_base=…` kwarg; si no hay base, pasar el ID tal cual (prefijos de proveedor conocidos siguen funcionando). **Misma función en write y read** | `flow/app.py:_build_embedder`, `mcp/backend.py:_api_op` (+ firma `ApiOpFactory` en `mcp/embedder.py`) | Enmienda `spec-embeddings` §API externa (hoy `spec-embeddings.md:37,66` asume «LiteLLM resuelve el resto» sin base) | Test con fake op que aserta `(model, api_key, api_base)` en ambos caminos; `just test-mcp-tools`, `just test-engine` | Medio: normalización de prefijo puede duplicar (`openai/openai/…`) si el usuario ya lo trae — cubrir con test |
-| F1.3 | Wizard: pedir `api_base` (opcional; presets Go/Zen + libre), escribirlo en `external_config`, avisar si modelo pelado + sin base + sin prefijo conocido (irroutable) | `crates/.../embedder_config.rs`, `embedder_menu.rs`/`embedder_flow.rs`, `ui_wizard.rs` | Enmienda `spec-installer-wizard` + `spec-embeddings` | `just rust-ci` (tests de builder con/sin base) + `just rust-smoke` | Medio: UX nueva en menú API; no bloquear (permitir vacío = comportamiento actual) |
-| F1.4 | Gate en vivo para API (equivalente a `test-embed` local): un embed real contra `(api_base, model, clave)` ANTES de escribir la config; fallo ⇒ no se escribe, con causa clasificada sin filtrar la clave | `crates/.../embedder_gate.rs`, `flow/__main__.py` (subcomando probe litellm) | Enmienda `spec-embeddings`/`spec-installer-wizard` | Test con endpoint falso en loopback (costura `TEPOCHCALLI_RELEASE_BASE_URL` ya usada por instaladores) en `just rust-ci` | Alto en UX/diseño: gasta una llamada real por cambio de embedder; la clave viaja al subproceso por env/fichero 600, jamás por argv |
-| F1.5 | Clasificación de fallos de proveedor en lectura: `BadRequestError`/404 ⇒ `E_MODEL_INVALID`; 401/403 ⇒ `E_API_AUTH` (ya); 429/timeout/red ⇒ `INTERNAL` **con el nombre de la causa en `details` aditivo**. No crear códigos nuevos (D39) | `mcp/embedder.py:api_cut`, `mcp/tools/search.py`, `mcp/errors.py` | Enmienda `spec-mcp-server` §errores (taxonomía intacta, `details` aditivo) | Contract tests en `just test-mcp-tools` | Bajo: `details` es aditivo; scrub de clave ya existe (`embedder.py:247-249`) |
-
-Recorte si hay que reducir: F1.4 (gate en vivo) puede bajar a P1; F1.1–F1.3
-y F1.5 son el mínimo para que el camino API funcione y se diagnostique.
-
-### F2 — Fiabilidad de transporte y conversión síncrona · P0
-
-| # | Cambio | Ficheros | Spec/ADR | Aceptación | Riesgo |
-| --- | --- | --- | --- | --- | --- |
-| F2.1 | `__main__`: capturar `BrokenResourceError` (y `ClosedResourceError`) alrededor de `server.run()` → salida 0 limpia, sin traceback | `mcp/__main__.py` | Sin cambio de contrato (supervivencia de proceso) | Test e2e que cierra el pipe del cliente con una llamada en vuelo y aserta exit 0 (`just test-mcp-wire`) | Bajo |
-| F2.2 | Embed de lectura serializado en **un** loop persistente dedicado (hilo con su `run_forever`) + candado de inferencia: nada de `asyncio.run` por llamada; la primera carga ocurre una vez bajo candado | `mcp/embedder.py` (`local_cut`/`api_cut`), `flow/adapters/lancedb_reader.py:226` | Sin cambio de contrato | Test de 9 `search` concurrentes en frío sin crash ni timeouts (`just python-test-file concurrent`) | Medio: toca el camino caliente; vigilar que `rag_status` no se bloquee tras el candado |
-| F2.3 | Conversión **síncrona bloqueante**: eliminar la espera con abandono (`wait_for` 120 s) en `convert_document`/`convert_base64`/`add_source`; el handler espera al parse (el host da 12 h de ejecución por defecto; aun así, fijar `timeout.execution` explícito en el `opencode.json` del payload, p. ej. 1 h, para no depender del default) | `mcp/tools/_convert_tail.py` (fuera `CONVERT_TIMEOUT` como abandono), `mcp/tools/add_source.py`, `mcp/errors.py` (fuera `GUIDE_PARSE_TIMEOUT`), `obsidian-workspace/opencode.json` (timeout MCP) | **Enmienda que revierte S4min** en `spec-markitdown.md:125` + `spec-mcp-server.md:87` (dueño, 2026-12-14) | `just test-converter` + test nuevo: PDF grande falso que tarda >120 s termina y escribe el `.md` | Medio: un parse hostil ocupa el server hasta acabar (riesgo ya aceptado en S4min, ahora sin huérfano invisible); caps de bytes existentes se mantienen |
-| F2.4 | Si F2.3 se acepta, la guía de timeout desaparece: un parse que nunca acaba solo muere con el proceso o con el timeout de ejecución del host — declararlo en la spec | `spec-markitdown`, `spec-mcp-server` | (incluido en F2.3) | Revisión de spec | Bajo |
-
-Fuera de beta.17 si hay recorte: nada de F2 — es el frente que mata procesos.
-
-### F3 — Headings PDF · P1 (con decisión previa del dueño, §7)
-
-| # | Cambio | Ficheros | Spec/ADR | Aceptación | Riesgo |
-| --- | --- | --- | --- | --- | --- |
-| F3.1 | Levantar D54 **solo donde el extractor emite ATX** (docx/pptx/xlsx/xls): `scanner.heading_before` también para `doc_kind` extraídos con markdown estructurado; PDF sigue `None` | `flow/parsers.py:253-255` | Enmienda `spec-rag-engine` (D54 acotado por formato) | `just test-engine` (docx con `#` ⇒ heading poblado) + `just python-bench-pdf-heading --phase extract` | Bajo: headings reales del extracto, sin inventar |
-| F3.2 | (Opcional, solo con OK del dueño) Extractor PDF con layout (PyMuPDF/pdfplumber) como fuente de headings: derivar heading por bloque/tamaño y mapear offsets al texto extraído | `flow/parsers.py`, `citation.py` (scanner por bloques), `pyproject.toml` | **ADR nuevo** (nueva dependencia; toca la política ADR-011 de dos librerías) + enmienda `spec-rag-engine` | `just python-bench-pdf-heading --phase report` con fracción de chunks con heading medida + `just test-engine` | Alto: coste de extracción (¿×2–3?), offsets extract deben seguir siendo exactos (F1); falsas jerarquías = citas falsas |
-| F3.3 | Gate de legibilidad mínimo al indexar binarios: si la fracción de caracteres «basura» (controles/reemplazo) supera un umbral, el fichero se cuenta `skipped` con motivo en el detalle (F4.1) en vez de indexar basura | `flow/parsers.py:_extract_markdown` | Aditivo (sin cambio de contrato MCP) | Test con fixture corrupta en `just test-engine` | Bajo: umbral conservador; nunca descartar texto bueno por heurística agresiva |
-
-### F4 — Observabilidad · P0 (mínimo) / P1 (detalle por fichero)
-
-| # | Cambio | Ficheros | Spec/ADR | Aceptación | Riesgo |
-| --- | --- | --- | --- | --- | --- |
-| F4.1 | Log persistente del server MCP: `logging` a fichero en `.tepochcalli/` (gitignored, rotación simple) además de stderr; el traceback del guard y los eventos de `progress` quedan en disco en el vault | `mcp/__main__.py`, `flow/layout.py` (ruta) | Aditivo (sin contrato MCP); enmienda menor `spec-vault-structure` (layout) | `just test-mcp-wire`: tras un fallo forzado, el fichero de log existe y contiene el traceback sin clave | Bajo: cuidar permisos si el log pudiera contener URIs (ya redactados en handlers) |
-| F4.2 | Detalle por fichero en el reporte de refresh: campo aditivo opcional (nombre + estado + ms por binario) sin tocar las 6 claves congeladas | `flow/models.py:RefreshReport`, `flow/app.py`, `mcp/tools/index_refresh.py`, `mcp/tools/rag_status.py` (¿resumen?) | Enmienda `spec-mcp-server` §`index_refresh` + `spec-rag-engine:402` (resuelve tu pregunta abierta: sí, como campo aditivo) | Contract test en `just test-mcp-tools` (forma antigua sigue válida para lectores viejos) | Medio: `RefreshReport` se serializa «tal cual» (Hyrum); campo nuevo = None/lista vacía por defecto |
-| F4.3 | `rag_status`: exponer (a) estado de conversión en curso (bandera «ocupado hasta HH:MM» mientras F2.3 bloquea) y (b) resultado del último probe de embedder si existe (F1.4) | `mcp/tools/rag_status.py`, `server.py` (seams) | Enmienda `spec-mcp-server` §`rag_status` (aditivo; techo de tokens ADR-025 a revisar: <220) | `just test-mcp-tools` + medir coste en tokens | Medio: cada campo nuevo come el techo de 220; pódalo antes de añadir |
-
-### F5 — Rendimiento de indexación · P1
-
-| # | Cambio | Ficheros | Spec/ADR | Aceptación | Riesgo |
-| --- | --- | --- | --- | --- | --- |
-| F5.1 | Medir antes de optimizar: `just python-bench-documents` y `just python-bench-pdf-heading --phase report` sobre las 5 fixtures, con desglose extracción/embed/escritura publicado (TRD §6.1) | — (solo bench) | Sin cambio | Cifras en el PR de beta.17 | Nulo |
-| F5.2 | Embedder del flow construido una vez por proceso en vez de por pasada (lifespan persistente entre `refresh_blocking` si el proceso ya lo tiene) o, si CocoIndex no lo permite sin refactor, documentar el coste de recarga y mantenerlo | `flow/app.py` | Sin cambio de contrato | `just test-engine` + bench Δ antes/después | Medio: el entorno CocoIndex se crea por `update` (`app.py:391-401`); tocarlo puede romper el memo — solo con bench que lo justifique |
-| F5.3 | Memo por contenido además de por ruta (hash del fichero como parte de la clave de `index_file`) para que renombrar no reindexe | `flow/app.py`, `flow/source.py` | Enmienda `spec-rag-engine` §Δ (semántica de memo) | Test: copiar PDF con otro nombre ⇒ segunda pasada `indexed=0` | Medio: hashear 5 MB por fichero cuesta ms; el beneficio es en renombrados (caso R3) |
-| F5.4 | `search` en frío: precarga opt-in del embedder al arrancar el server (`tools/list` ya paga poco; la primera búsqueda no debe pagar 200 s) — solo si F5.1 muestra que la carga domina | `mcp/__main__.py`, `mcp/backend.py` | Sin cambio | `just python-bench-search` (primera query en frío medida) | Medio: arrancar torch siempre encarece el arranque (30 s de `startup` del host) |
-
-Orden sugerido de ejecución: F2.1 → F2.2 → F1.1/F1.2/F1.5 → F4.1 (P0 mínimo
-viable: el server no muere, el camino API enruta, los fallos se leen) →
-F2.3 → F1.3/F1.4 → F4.2/F4.3 → F3.1 → F5.1 → resto P1 según bench.
+Noise note: the field model is Pickle; its 9 parallel searches
+are an agent trigger, not a reasonable use beta.17 should
+optimise — but the server must *survive them* (serialise and not die).
 
 ---
 
-## 7. Decisiones que quedan abiertas para el dueño
+## 6. beta.17 plan (P0/P1 per front)
 
-1. **`api_base`**: ¿https estricto (recomendado) con excepción loopback http,
-   o libertad total? ¿El wizard ofrece presets (Go
+P0 = blocks real use or breaks the process. P1 = necessary improvement after P0.
+Each change: files · spec/ADR · acceptance test · risk. Recipes via
+`just` always (`just quality`, `just ci`, per-layer suites).
+
+### F1 — API reliability (`api_base`, routing, classification) · P0
+
+| # | Change | Files | Spec/ADR | Acceptance | Risk |
+| --- | --- | --- | --- | --- | --- |
+| F1.1 | Additive `api_base` field in `[embedding]` (optional): https-no-userinfo validation (http loopback only), no query/fragment | `flow/config.py` (dataclass + `_resolve_embedding`), `tepochcalli.toml.example` template | Amendment to `spec-embeddings` (toml structure) | `just python-test-file api_base` (new) + `just quality` | Low: additive; malformed `api_base` degrades to `none` with a warning, never raises (loader policy) |
+| F1.2 | Single API-op construction: if there is `api_base`, effective model = `openai/<id>` (if it carries no prefix) + `api_base=…` kwarg; if there is no base, pass the ID as-is (known provider prefixes keep working). **Same function on write and read** | `flow/app.py:_build_embedder`, `mcp/backend.py:_api_op` (+ `ApiOpFactory` signature in `mcp/embedder.py`) | Amendment to `spec-embeddings` §External API (today `spec-embeddings.md:37,66` assumes «LiteLLM resolves the rest» with no base) | Test with a fake op asserting `(model, api_key, api_base)` on both paths; `just test-mcp-tools`, `just test-engine` | Medium: prefix normalisation can duplicate (`openai/openai/…`) if the user already carries it — cover with a test |
+| F1.3 | Wizard: ask for `api_base` (optional; Go/Zen presets + free), write it in `external_config`, warn if bare model + no base + no known prefix (unroutable) | `crates/.../embedder_config.rs`, `embedder_menu.rs`/`embedder_flow.rs`, `ui_wizard.rs` | Amendment to `spec-installer-wizard` + `spec-embeddings` | `just rust-ci` (builder tests with/without base) + `just rust-smoke` | Medium: new UX in the API menu; do not block (allow empty = current behaviour) |
+| F1.4 | Live gate for API (equivalent to local `test-embed`): a real embed against `(api_base, model, key)` BEFORE writing the config; failure ⇒ nothing is written, with the cause classified without leaking the key | `crates/.../embedder_gate.rs`, `flow/__main__.py` (litellm probe subcommand) | Amendment to `spec-embeddings`/`spec-installer-wizard` | Test with a fake loopback endpoint (the `TEPOCHCALLI_RELEASE_BASE_URL` seam already used by installers) in `just rust-ci` | High in UX/design: spends a real call per embedder change; the key travels to the subprocess via env/600 file, never via argv |
+| F1.5 | Provider-failure classification on read: `BadRequestError`/404 ⇒ `E_MODEL_INVALID`; 401/403 ⇒ `E_API_AUTH` (already); 429/timeout/network ⇒ `INTERNAL` **with the cause name in additive `details`**. No new codes (D39) | `mcp/embedder.py:api_cut`, `mcp/tools/search.py`, `mcp/errors.py` | Amendment to `spec-mcp-server` §errors (taxonomy intact, additive `details`) | Contract tests in `just test-mcp-tools` | Low: `details` is additive; key scrub already exists (`embedder.py:247-249`) |
+
+Cut if reduction is needed: F1.4 (live gate) can drop to P1; F1.1–F1.3
+and F1.5 are the minimum for the API path to work and be diagnosed.
+
+### F2 — Transport reliability and synchronous conversion · P0
+
+| # | Change | Files | Spec/ADR | Acceptance | Risk |
+| --- | --- | --- | --- | --- | --- |
+| F2.1 | `__main__`: capture `BrokenResourceError` (and `ClosedResourceError`) around `server.run()` → clean exit 0, no traceback | `mcp/__main__.py` | No contract change (process survival) | e2e test closing the client's pipe with a call in flight and asserting exit 0 (`just test-mcp-wire`) | Low |
+| F2.2 | Read embed serialised in **one** dedicated persistent loop (thread with its `run_forever`) + inference lock: no `asyncio.run` per call; first load happens once under lock | `mcp/embedder.py` (`local_cut`/`api_cut`), `flow/adapters/lancedb_reader.py:226` | No contract change | Test of 9 concurrent cold `search` with no crash nor timeouts (`just python-test-file concurrent`) | Medium: touches the hot path; watch that `rag_status` is not blocked behind the lock |
+| F2.3 | **Blocking synchronous** conversion: remove the wait-with-abandonment (`wait_for` 120 s) in `convert_document`/`convert_base64`/`add_source`; the handler waits for the parse (the host gives 12 h execution by default; even so, pin an explicit `timeout.execution` in the payload's `opencode.json`, e.g. 1 h, so as not to depend on the default) | `mcp/tools/_convert_tail.py` (out `CONVERT_TIMEOUT` as abandonment), `mcp/tools/add_source.py`, `mcp/errors.py` (out `GUIDE_PARSE_TIMEOUT`), `obsidian-workspace/opencode.json` (MCP timeout) | **Amendment reversing S4min** at `spec-markitdown.md:125` + `spec-mcp-server.md:87` (owner, 2026-12-14) | `just test-converter` + new test: slow fake large PDF >120 s finishes and writes the `.md` | Medium: a hostile parse occupies the server until it ends (risk already accepted in S4min, now with no invisible orphan); existing byte caps are kept |
+| F2.4 | If F2.3 is accepted, the timeout guide disappears: a parse that never ends only dies with the process or with the host's execution timeout — declare it in the spec | `spec-markitdown`, `spec-mcp-server` | (included in F2.3) | Spec review | Low |
+
+Out of beta.17 if cut: nothing of F2 — it is the front that kills processes.
+
+### F3 — PDF headings · P1 (prior owner decision required, §7)
+
+| # | Change | Files | Spec/ADR | Acceptance | Risk |
+| --- | --- | --- | --- | --- | --- |
+| F3.1 | Lift D54 **only where the extractor emits ATX** (docx/pptx/xlsx/xls): `scanner.heading_before` also for `doc_kind` extracted with structured markdown; PDF stays `None` | `flow/parsers.py:253-255` | Amendment to `spec-rag-engine` (D54 bounded by format) | `just test-engine` (docx with `#` ⇒ populated heading) + `just python-bench-pdf-heading --phase extract` | Low: real extract headings, no inventing |
+| F3.2 | (Optional, owner OK only) Layout PDF extractor (PyMuPDF/pdfplumber) as heading source: derive heading by block/size and map offsets to the extracted text | `flow/parsers.py`, `citation.py` (per-block scanner), `pyproject.toml` | **New ADR** (new dependency; touches ADR-011's two-library policy) + amendment to `spec-rag-engine` | `just python-bench-pdf-heading --phase report` with measured heading-chunk fraction + `just test-engine` | High: extraction cost (×2–3?), extract offsets must stay exact (F1); false hierarchies = false citations |
+| F3.3 | Minimal readability gate when indexing binaries: if the «garbage» character fraction (controls/replacement) exceeds a threshold, the file counts `skipped` with a reason in the detail (F4.1) instead of indexing garbage | `flow/parsers.py:_extract_markdown` | Additive (no MCP contract change) | Test with a corrupt fixture in `just test-engine` | Low: conservative threshold; never discard good text by aggressive heuristic |
+
+### F4 — Observability · P0 (minimum) / P1 (per-file detail)
+
+| # | Change | Files | Spec/ADR | Acceptance | Risk |
+| --- | --- | --- | --- | --- | --- |
+| F4.1 | Persistent log of the MCP server: `logging` to a file in `.tepochcalli/` (gitignored, simple rotation) in addition to stderr; the guard's traceback and `progress` events stay on disk in the vault | `mcp/__main__.py`, `flow/layout.py` (path) | Additive (no MCP contract); minor amendment to `spec-vault-structure` (layout) | `just test-mcp-wire`: after a forced failure, the log file exists and contains the traceback without a key | Low: mind permissions if the log could contain URIs (already redacted in handlers) |
+| F4.2 | Per-file detail in the refresh report: optional additive field (name + state + ms per binary) without touching the 6 frozen keys | `flow/models.py:RefreshReport`, `flow/app.py`, `mcp/tools/index_refresh.py`, `mcp/tools/rag_status.py` (summary?) | Amendment to `spec-mcp-server` §`index_refresh` + `spec-rag-engine:402` (answers your open question: yes, as an additive field) | Contract test in `just test-mcp-tools` (old shape stays valid for old readers) | Medium: `RefreshReport` is serialised «as-is» (Hyrum); new field = None/empty list by default |
+| F4.3 | `rag_status`: expose (a) in-progress conversion state («busy until HH:MM» flag while F2.3 blocks) and (b) last embedder probe result if any (F1.4) | `mcp/tools/rag_status.py`, `server.py` (seams) | Amendment to `spec-mcp-server` §`rag_status` (additive; ADR-025 token ceiling to review: <220) | `just test-mcp-tools` + measure token cost | Medium: each new field eats the 220 ceiling; prune before adding |
+
+### F5 — Indexing performance · P1
+
+| # | Change | Files | Spec/ADR | Acceptance | Risk |
+| --- | --- | --- | --- | --- | --- |
+| F5.1 | Measure before optimising: `just python-bench-documents` and `just python-bench-pdf-heading --phase report` over the 5 fixtures, with published extraction/embed/write breakdown (TRD §6.1) | — (bench only) | No change | Figures in the beta.17 PR | Null |
+| F5.2 | Flow embedder built once per process instead of per pass (persistent lifespan between `refresh_blocking` if the process already has it) or, if CocoIndex does not allow it without a refactor, document the reload cost and keep it | `flow/app.py` | No contract change | `just test-engine` + Δ bench before/after | Medium: the CocoIndex environment is created per `update` (`app.py:391-401`); touching it can break the memo — only with a justifying bench |
+| F5.3 | Memo by content in addition to by path (file hash as part of the `index_file` key) so renaming does not reindex | `flow/app.py`, `flow/source.py` | Amendment to `spec-rag-engine` §Δ (memo semantics) | Test: copy PDF under another name ⇒ second pass `indexed=0` | Medium: hashing 5 MB per file costs ms; the benefit is on renames (R3 case) |
+| F5.4 | Cold `search`: opt-in embedder preload at server start (`tools/list` already pays little; the first search must not pay 200 s) — only if F5.1 shows loading dominates | `mcp/__main__.py`, `mcp/backend.py` | No change | `just python-bench-search` (first cold query measured) | Medium: always starting torch makes startup dearer (host's 30 s `startup`) |
+
+Suggested execution order: F2.1 → F2.2 → F1.1/F1.2/F1.5 → F4.1 (viable minimum P0:
+the server does not die, the API path routes, failures are read) →
+F2.3 → F1.3/F1.4 → F4.2/F4.3 → F3.1 → F5.1 → rest of P1 per bench.
+
+---
+
+## 7. Decisions still open for the owner
+
+1. **`api_base`**: strict https (recommended) with a loopback-http exception,
+   or total freedom? Does the wizard offer presets (Go
    `https://opencode.ai/inference/go/openai/v1`, Zen
-   `https://opencode.ai/inference/openai/v1`) o solo texto libre? ¿Se expone
-   `api_base` en `rag_status` (no es secreto, pero revela el destino) o solo
-   un booleano «configurado»? `[F1]`
-2. **Normalización de prefijo**: ¿el wizard reescribe el ID del usuario a
-   `openai/<id>` cuando hay `api_base`, o se guarda tal cual y la
-   normalización vive solo en la construcción de la op? `[F1.2]`
-3. **Gate en vivo API (F1.4)**: ¿se gasta una llamada real al cambiar de
-   embedder API? ¿Con qué timeout y cuántas reintentos?
-4. **Conversión bloqueante (F2.3)**: valor del `timeout.execution` MCP en el
-   payload (¿1 h?). ¿Se mantiene algún cap de bytes/tamaño por conversión
-   además de los actuales (fetch 105 MB / base64 140M)?
-5. **Headings PDF (F3.2)**: ¿se autoriza evaluar una dependencia de layout
-   (ADR nuevo contra la política de dos librerías, ADR-011) o se acepta
-   «heading poblado solo en Office» (F3.1) y PDF con cita por offsets? La
-   bench `python-bench-pdf-heading --phase report` debe dar la cifra antes
-   de decidir.
-6. **Log persistente (F4.1)**: ¿ruta en `.tepochcalli/logs/`? ¿retención
-   (últimos N MB / rotación por tamaño)? ¿Se incluye en el backup de Update?
-7. **Detalle por fichero (F4.2)**: ¿campo aditivo en el reporte de
-   `index_refresh`, o solo en el log (F4.1) y en `rag_status`? Ocupa techo
-   de tokens (ADR-025: 220) si va en `rag_status`.
-8. **Taxonomía (F1.5)**: ¿se acepta mapear «proveedor/modelo no enrutable»
-   a `E_MODEL_INVALID` con `details.cause`, o prefieres un código nuevo
-   (exige ADR y rompe D39)?
-9. **Write path de R5**: para cerrar la HIPÓTESIS del reindex «ok» sin
-   consumo Go haría falta el stderr de aquella sesión (inexistente). ¿Se
-   repite la secuencia histórica (swap local→API, reindex, search) con el
-   log de F4.1 ya presente antes de dar F1 por verificado en campo?
+   `https://opencode.ai/inference/openai/v1`) or only free text? Is
+   `api_base` exposed in `rag_status` (it is not a secret, but it reveals the destination) or only
+   a «configured» boolean? `[F1]`
+2. **Prefix normalisation**: does the wizard rewrite the user's ID to
+   `openai/<id>` when there is `api_base`, or is it stored as-is and normalisation lives only in op construction? `[F1.2]`
+3. **API live gate (F1.4)**: is a real call spent when changing an
+   API embedder? With what timeout and how many retries?
+4. **Blocking conversion (F2.3)**: MCP `timeout.execution` value in the
+   payload (1 h?). Is some byte/size cap per conversion kept
+   besides the current ones (fetch 105 MB / base64 140M)?
+5. **PDF headings (F3.2)**: is evaluating a layout dependency authorised
+   (new ADR against the two-library policy, ADR-011) or is
+   «populated heading only on Office» (F3.1) accepted and PDF with offset citations? The
+   `python-bench-pdf-heading --phase report` bench must give the figure before
+   deciding.
+6. **Persistent log (F4.1)**: path in `.tepochcalli/logs/`? Retention
+   (last N MB / size rotation)? Included in the Update backup?
+7. **Per-file detail (F4.2)**: additive field in the `index_refresh` report,
+   or only in the log (F4.1) and in `rag_status`? It occupies the token
+   ceiling (ADR-025: 220) if it goes in `rag_status`.
+8. **Taxonomy (F1.5)**: is mapping «unroutable provider/model»
+   to `E_MODEL_INVALID` with `details.cause` accepted, or do you prefer a new code
+   (demands an ADR and breaks D39)?
+9. **Write path of R5**: to close the HIPÓTESIS of the «ok» reindex without
+   Go consumption would need that session's stderr (nonexistent). Is
+   the historical sequence repeated (local→API swap, reindex, search) with the
+   F4.1 log already present before declaring F1 field-verified?
 
 ---
 
-## 8. Cierre beta.17 — implementación y verificación (2026-12-15)
+## 8. beta.17 close — implementation and verification (2026-12-15)
 
-**Status del hotfix:** implementado y verificado en local; commits y despliegue
-pendientes de orden expresa. Sin bump de versión ni sección de release en esta
-fase: la preparación de release es un paso aparte, no ordenado aquí.
+**Hotfix status:** implemented and verified locally; commits and deployment
+pending an express order. No version bump nor release section in this
+phase: release preparation is a separate step, not ordered here.
 
-### 8.1 Qué se implementó (S1–S9 + correctores)
+### 8.1 What was implemented (S1–S9 + correctors)
 
-Las tajadas S1–S9 cubrieron, por frentes:
+The S1–S9 slices covered, by front:
 
-- **Supervivencia del transporte y log:** captura del cierre del pipe del MCP
-  `tepochcalli-rag` (salida limpia, sin traceback) y log persistente rotado
-  5 MB × 3 bajo `.tepochcalli/`, además de `stderr`.
-- **Embed de lectura serializado:** un único loop dedicado y candado de
-  inferencia; fuera el `asyncio.run` por llamada en el camino caliente.
-- **`api_base`/`api_version` y construcción única:** campo aditivo en
-  `[embedding]` (con la excepción Azure acotada a su ruta), una sola
-  construcción write/read de la op API y errores de proveedor tipados con
-  `details.cause` sin código nuevo.
-- **V-12 y probe manual:** campo URL base opcional con ejemplos de texto (sin
-  presets), probe manual de exactamente una llamada solo si el usuario lo pide
-  y `last_probe` persistido tras un probe OK.
-- **Conversión cancelable sin huérfanos:** conversión en subproceso, acotada a
-  1 h, con `timeout.execution` fijado en el payload; al vencer o cancelar, el
-  parse termina antes de responder.
-- **Reporting:** `index_refresh.files` solo con binarios/problemas y
-  `rag_status` aditivo (`api_base_host`, conversión en curso, último probe).
-- **Headings ATX y memo por contenido:** heading derivado solo donde el
-  extracto trae ATX; memo por sha256 de contenido con re-sellado de la ruta
-  actual al upsertar (un renombrado no re-extrae ni re-embede).
-- **Correctores:** pase corrector tras la review (Critical C1 y menores) con
-  los gates re-verdes antes del rerun final.
+- **Transport survival and log:** capture of the MCP `tepochcalli-rag` pipe closure
+  (clean exit, no traceback) and persistent log rotated
+  5 MB × 3 under `.tepochcalli/`, in addition to `stderr`.
+- **Serialised read embed:** a single dedicated loop and inference
+  lock; out with `asyncio.run` per call on the hot path.
+- **`api_base`/`api_version` and single construction:** additive field in
+  `[embedding]` (with the Azure exception bounded to its route), a single
+  write/read construction of the API op and typed provider errors with
+  `details.cause` and no new code.
+- **V-12 and manual probe:** optional base-URL field with text examples (no
+  presets), manual single-call probe only if the user asks for it,
+  and `last_probe` persisted after an OK probe.
+- **Cancellable conversion with no orphans:** subprocess conversion, bounded to
+  1 h, with `timeout.execution` pinned in the payload; on expiry or cancellation, the
+  parse ends before answering.
+- **Reporting:** `index_refresh.files` only with binaries/problems and
+  additive `rag_status` (`api_base_host`, conversion in progress, last probe).
+- **ATX headings and memo by content:** heading derived only where the
+  extract carries ATX; memo by content sha256 with current-path re-stamping
+  at upsert (a rename neither re-extracts nor re-embeds).
+- **Correctors:** correction pass after review (Critical C1 and minors) with
+  gates re-green before the final rerun.
 
-### 8.2 Verificación (cifras locales, primer plano vía `just`)
+### 8.2 Verification (local figures, foreground via `just`)
 
-- **Composición completa pre-corrector:** 9/9 en 65m30s.
-- **Gates del corrector, verdes:** `just test-engine` 85 tests,
+- **Full pre-corrector composition:** 9/9 in 65m30s.
+- **Corrector gates, green:** `just test-engine` 85 tests,
   `just test-converter` 12, `just test-mcp-tools` 82,
-  `just quality` 886 unit y `just rust-ci` completa.
-- **Rerun post-corrector, verde:** `just test-mcp-wire` 33 tests en 351 s,
-  `just test-acceptance` 10 tests y bench de delta (`bench-smoke`) Δ 1917 ms.
-- El detalle de comando, conteo y tiempo de cada tramo queda en el registro de
-  la ejecución; ninguna cifra de esta sección viene de CI ni de campo.
+  `just quality` 886 unit and full `just rust-ci`.
+- **Post-corrector rerun, green:** `just test-mcp-wire` 33 tests in 351 s,
+  `just test-acceptance` 10 tests and delta bench (`bench-smoke`) Δ 1917 ms.
+- The command/count/time detail of each stretch stays in the execution
+  record; no figure in this section comes from CI nor the field.
 
 ### 8.3 Ship Decision
 
-1. **NO-GO inicial** tras la primera review: Critical C1 abierto.
-2. **Corrector aplicado** sobre ese hallazgo (y menores de la misma review).
-3. **GO condicionado** a re-verificar lo corregido con gates + rerun.
-4. **Condición cumplida:** el rerun post-corrector de §8.2 salió verde
-   (wire 33 en 351 s, acceptance 10, Δ 1917 ms) ⇒ decisión revisada **GO**
-   para el cierre local. El GO no publica nada: commits y despliegue siguen
-   pendientes de orden.
+1. **Initial NO-GO** after the first review: Critical C1 open.
+2. **Corrector applied** on that finding (and minors of the same review).
+3. **Conditioned GO** on re-verifying what was corrected with gates + rerun.
+4. **Condition met:** the §8.2 post-corrector rerun came out green
+   (wire 33 in 351 s, acceptance 10, Δ 1917 ms) ⇒ revised decision **GO**
+   for the local close. The GO publishes nothing: commits and deployment still
+   pending an order.
 
-### 8.4 Riesgos residuales (declarados, sin maquillar)
+### 8.4 Residual risks (declared, undisguised)
 
-- **Spawn de conversión sin probar en Windows:** el subproceso de conversión
-  se verificó en Linux; CI también es Linux. Windows queda sin evidencia.
-- **Combo patológico de `rag_status` contra el techo 220 sin medir:** los
-  campos aditivos nuevos no se midieron en su combinación máxima; el techo de
-  ADR-025 no se tocó y el riesgo queda abierto.
-- **`asyncio.run` del verificador CLI intacto por diseño:** el serializado
-  cubre el embed de lectura del server MCP; el CLI de verificación conserva
-  su forma previa deliberadamente.
-- **CVEs no verificados:** no hay escáner en el entorno; ninguna afirmación
-  de ausencia de vulnerabilidades en dependencias se deriva de esta entrega.
-- **Minor `anyio` transitiva usada directa:** `__main__.py` importa
-  `anyio` (dependencia transitiva del SDK `mcp`) de forma directa; conocido.
-- **`ui_wizard.rs` en 983 líneas:** tramo 701–1000 de CODE_STYLE; la
-  justificación se deja en el commit del wizard, como exige la convención.
-- **Headings PDF siguen `null` por diseño:** el extracto markitdown de PDF no
-  trae ATX (0 medido, §4); solo hay heading donde el extracto lo emite.
-- **Primera `search` en frío ~25 s aceptada:** F5.4 quedó sin código por
-  decisión; el coste de la primera búsqueda tras arrancar se asume.
-- **Primera pasada tras el memo por contenido reindexa una vez:** el cambio
-  de clave por contenido materializa la clave nueva con una reindexación
-  completa única; las siguientes ya hitan (§Enmienda S9 de `spec-rag-engine`).
+- **Conversion spawn untested on Windows:** the conversion subprocess
+  was verified on Linux; CI is also Linux. Windows has no evidence.
+- **Pathological `rag_status` combo against the 220 ceiling unmeasured:** the
+  new additive fields were not measured in their maximum combination; the ceiling of
+  ADR-025 was not touched and the risk stays open.
+- **CLI verifier's `asyncio.run` intact by design:** serialisation
+  covers the MCP server's read embed; the verification CLI keeps
+  its previous shape deliberately.
+- **Unverified CVEs:** there is no scanner in the environment; no claim
+  of absence of vulnerabilities in dependencies is derived from this delivery.
+- **Minor `anyio` used directly as transitive:** `__main__.py` imports
+  `anyio` (transitive dependency of the `mcp` SDK) directly; known.
+- **`ui_wizard.rs` at 983 lines:** 701–1000 CODE_STYLE band; the
+  justification is left in the wizard commit, as the convention demands.
+- **PDF headings stay `null` by design:** the markitdown PDF extract carries no
+  ATX (0 measured, §4); there is a heading only where the extract emits it.
+- **First cold `search` ~25 s accepted:** F5.4 stayed uncoded by
+  decision; the cost of the first search after starting is assumed.
+- **First pass after content memo reindexes once:** the content-key
+  change materialises the new key with one full reindexing;
+  subsequent ones already hit (§Amendment S9 of `spec-rag-engine`).
 
 ---
 
 ## References
 
-- Código: `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/{embedder.py,server.py,__main__.py,backend.py,errors.py,convert.py,tools/search.py,tools/index_refresh.py,tools/convert_document.py,tools/add_source.py,tools/_convert_tail.py}`,
+- Code: `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/{embedder.py,server.py,__main__.py,backend.py,errors.py,convert.py,tools/search.py,tools/index_refresh.py,tools/convert_document.py,tools/add_source.py,tools/_convert_tail.py}`,
   `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/{app.py,config.py,models.py,parsers.py,citation.py,progress.py,adapters/lancedb_reader.py,__main__.py}`,
   `crates/tepochcalli/src/application/{embedder_config.rs,embedder_stages.rs,embedder_gate.rs}`,
-  `obsidian-workspace/opencode.json:108-122` (MCP sin `timeout`).
-- SDK pineado (venv del payload): `mcp/server/stdio.py:196-212`,
+  `obsidian-workspace/opencode.json:108-122` (MCP with no `timeout`).
+- Pinned SDK (payload venv): `mcp/server/stdio.py:196-212`,
   `anyio/_core/_exceptions.py:12,71`, `cocoindex/ops/litellm.py:292-294,417,460`,
   `litellm/litellm_core_utils/get_llm_provider_logic.py:577-591`.
 - Specs: `specs/spec-mcp-server.md:87,190,203,227-237`,
   `specs/spec-rag-engine.md:215-216,223-225,360,377-379,402`,
   `specs/spec-embeddings.md:37,66,186-193`, `specs/spec-markitdown.md:125`.
-- Docs oficiales: [OpenCode Go — embedding models](https://opencode.ai/docs/console/go#embedding-models) ·
+- Official docs: [OpenCode Go — embedding models](https://opencode.ai/docs/console/go#embedding-models) ·
   [OpenCode Console/Zen](https://opencode.ai/docs/zen/) ·
   [OpenCode MCP servers — timeouts](https://opencode.ai/docs/mcp-servers/#timeouts) ·
   [LiteLLM — supported embedding](https://docs.litellm.ai/docs/embedding/supported_embedding) ·

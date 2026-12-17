@@ -1,13 +1,13 @@
-# C4 — demo PTY de cancelación por alcance (S4, retrabajo final 2026-12-02)
+# C4 — PTY demo of scoped cancellation (S4, final rework 2026-12-02)
 
-> Evidencia sobre `fix/tui-issues` con el binario de `just rust-build`. Todo en
-> primer plano (`script(1)`, `timeout(1)`, emisor de `0x03` en la PTY); `ps`
-> ⇒ 0 al cerrar cada demo.
+> Evidence on `fix/tui-issues` with the binary from `just rust-build`. All in
+> the foreground (`script(1)`, `timeout(1)`, emitter of `0x03` on the PTY); `ps`
+> ⇒ 0 when closing each demo.
 
-## 1. V-05 (confirmación) ⇒ 41, vault byte-idéntico
+## 1. V-05 (confirmation) ⇒ 41, byte-identical vault
 
-V-05 es la confirmación «¿Deseas …?» de `cli/home.rs:119-127`, ANTES de
-despachar; no es la selección de embedder (V-10/V-11).
+V-05 is the «¿Deseas …?» confirmation of `cli/home.rs:119-127`, BEFORE
+dispatching; it is not the embedder selection (V-10/V-11).
 
 ```sh
 V=/tmp/opencode/c4r-prompt-1796232894
@@ -17,30 +17,30 @@ mkdir -p "$V"; printf '# nota del usuario\n' > "$V/nota.md"
       /tmp/opencode/c4r-prompt2.log
 ```
 
-Salida: `== V-05 — Confirmación ==` → `¿Deseas instalar Tepochcalli?` →
-`== Cancelado ==` → `EXIT=41`. Contenido del vault antes y después: solo
-`nota.md`. Sin `SigintGuard` en `home.rs` el mismo gesto daba 130 (evidencia
-que justificó añadirlo); V-05 no se movió.
+Output: `== V-05 — Confirmación ==` → `¿Deseas instalar Tepochcalli?` →
+`== Cancelado ==` → `EXIT=41`. Vault content before and after: only
+`nota.md`. Without `SigintGuard` in `home.rs` the same gesture gave 130 (evidence
+that justified adding it); V-05 was not moved.
 
-## 2. Regresión de señal tardía en `install` directo (arreglada)
+## 2. Late-signal regression in direct `install` (fixed)
 
-`prepare_install` escribía F1/F2 y luego `run_install` soltaba el guard antes
-de devolver 41: un `--resume` posterior encontraba los marcadores hechos.
-Arreglo: las dos `mark_phase_done(F1/F2)` viven ahora en
-`run_phases_and_rollback`, justo tras `SigintGuard::new(&cancel)`.
-`resume_skip` no consulta F1/F2 (solo F3..F8), así que la semántica de resume
-no cambia.
+`prepare_install` wrote F1/F2 and then `run_install` released the guard before
+returning 41: a later `--resume` found the markers done.
+Fix: the two `mark_phase_done(F1/F2)` now live in
+`run_phases_and_rollback`, just after `SigintGuard::new(&cancel)`.
+`resume_skip` does not consult F1/F2 (only F3..F8), so the resume semantics
+do not change.
 
-Demo (`/tmp/opencode/c4r-final-v18.log`): SIGINT en la ventana de prompt,
-`EXIT=41`, `.install-state` queda con solo `F4` (marcado a mano en el fixture),
-**sin F1/F2 huérfanos**. Test `cancel_tardia_despues_de_f2_no_deja_marcadores`
-(RED en `/tmp/opencode/red_marcadores.log`, GREEN tras el cambio) comprueba
-además que `rollback_install` sobre el snapshot retira ambos marcadores.
+Demo (`/tmp/opencode/c4r-final-v18.log`): SIGINT in the prompt window,
+`EXIT=41`, `.install-state` remains with only `F4` (marked by hand in the fixture),
+**without orphan F1/F2**. Test `cancel_tardia_despues_de_f2_no_deja_marcadores`
+(RED in `/tmp/opencode/red_marcadores.log`, GREEN after the change) also checks
+that `rollback_install` over the snapshot removes both markers.
 
-## 3. V-18: aviso ANTES de compensar + salida forzada
+## 3. V-18: notice BEFORE compensating + forced exit
 
-Fixture: vault con F4 marcada y payload local de 4.003 ficheros para que la
-compensación dure ~100 ms.
+Fixture: vault with F4 marked and a local payload of 4.003 files so that the
+compensation lasts ~100 ms.
 
 ```sh
 P=/tmp/opencode/c4r-mini-1796234914
@@ -61,33 +61,33 @@ install: no cierres la terminal durante la compensación (V-18)
 EXIT=130
 ```
 
-* Aviso impreso **antes** de `rollback_install`: no aparece
-  `rollback elapsed_ms` porque el proceso murió durante la compensación.
-* `EXIT=130`: segunda señal → salida forzada, no absorbida.
-* Quedaron restos reales: `.install-state` con `F1 F2 F3 F4` y ficheros del
-  payload. **No se promete «sin restos» en este camino.**
-* `ps` ⇒ 0 procesos.
+* Notice printed **before** `rollback_install`: `rollback elapsed_ms` does not appear
+  because the process died during the compensation.
+* `EXIT=130`: second signal → forced exit, not absorbed.
+* Real remains were left: `.install-state` with `F1 F2 F3 F4` and payload files.
+  **«sin restos» is not promised on this path.**
+* `ps` ⇒ 0 processes.
 
-**Hallazgo que explica `allow_forced_exit`:** `drop(SigintGuard)` no restaura
-el handler por omisión; `signal-hook` conserva su handler global y descarta
-SIGINT sin acción registrada (demo anterior: ráfaga → `EXIT=41` y
-«rollback aplicado», `elapsed_ms=87`). `allow_forced_exit(stderr)` registra
-`register_conditional_shutdown(SIGINT, 130, …)` (API segura, sin `unsafe`) al
-entrar en V-18, y escribe un aviso en stderr si el registro falla, para no
-prometer una salida inexistente.
+**Finding explaining `allow_forced_exit`:** `drop(SigintGuard)` does not restore
+the default handler; `signal-hook` keeps its global handler and discards
+SIGINT with no registered action (previous demo: burst → `EXIT=41` and
+«rollback aplicado», `elapsed_ms=87`). `allow_forced_exit(stderr)` registers
+`register_conditional_shutdown(SIGINT, 130, …)` (safe API, no `unsafe`) upon
+entering V-18, and writes a notice to stderr if the registration fails, so as not to
+promise a nonexistent exit.
 
-## 4. Compensación COMPLETADA
+## 4. COMPLETED compensation
 
-`just rust-test-filter rollback_tiempo_paralelo`: 11.000 ficheros nuevos,
-`wall_ms` 630 ms medidos, aserto `<= 15 s`; referencia beta.5 = 15,0 s
-(mediana, no SLA). No se asume <5 s. `elapsed_ms` y `verify()` intactos;
-I-3 (señal tardía no reetiqueta fallo de fase) se conserva.
+`just rust-test-filter rollback_tiempo_paralelo`: 11.000 new files,
+`wall_ms` 630 ms measured, assertion `<= 15 s`; beta.5 reference = 15,0 s
+(median, not SLA). <5 s is not assumed. `elapsed_ms` and `verify()` intact;
+I-3 (late signal does not relabel a phase failure) is preserved.
 
-## 5. Decisión C2 — `CANCEL_NOTICE`
+## 5. Decision C2 — `CANCEL_NOTICE`
 
-Se reimprime por stderr desde `cancel_notice()`, antes de cada
-`rollback_install` (F2 y F3..F8). ADR-019 §4.6 cede la región de pantalla, no
-el aviso; disuade de interrumpir pero ya no impide la salida forzada.
+Reprinted to stderr from `cancel_notice()`, before each
+`rollback_install` (F2 and F3..F8). ADR-019 §4.6 cedes the screen region, not
+the notice; it dissuades from interrupting but no longer prevents forced exit.
 
 ## 6. Gates
 
@@ -98,6 +98,6 @@ just rust-test-filter rollback_permite_salida_forzada...  → RED → GREEN
 just rust-ci / just rust-test-nonet / just rust-fmt       → ok
 ```
 
-`std_proc.rs`, `error.rs`, `Cargo.toml`, `tasks/*`, ADRs y specs sin diff por
-mi parte; salidas 10–46 intactas; cero `ratatui`/`crossterm` en `src/`.
-Sin commit.
+`std_proc.rs`, `error.rs`, `Cargo.toml`, `tasks/*`, ADRs and specs unchanged by
+me; outputs 10–46 intact; zero `ratatui`/`crossterm` in `src/`.
+No commit.
