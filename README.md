@@ -335,7 +335,7 @@ Exact snippet from the payload (`opencode.json`):
 ### Changing model or provider
 
 ```bash
-tepochcalli config embedder     # menu of 5 outputs; atomic swap with re-index
+uvx tepochcalli config embedder     # menu of 5 outputs; atomic swap with re-index
 ```
 
 > ⚠️ **Reinstalling does not erase your configuration**: the wizard's MCP-config merge (now **Stage 1 · Copy workspace**, [ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)) **preserves** `environment` keys it does not manage and only imposes the managed ones (`TEPOCHCALLI_ROOT`, `MODEL_DIR`), so your `INDEXER_DIR` and `TEPOCHCALLI_TOP_K` edits survive reinstalling.
@@ -344,11 +344,11 @@ For `device` or `chunking`, edit `.tepochcalli/tepochcalli.toml` directly ([ADR-
 
 | Key | Section | How it is changed |
 | --- | --- | --- |
-| `provider`, `model`, `revision`, `env_name_api_key` / `api_key` | `[embedding]` | `tepochcalli config embedder` (never by hand) |
+| `provider`, `model`, `revision`, `env_name_api_key` / `api_key` | `[embedding]` | `uvx tepochcalli config embedder` (never by hand) |
 | `device` | `[embedding]` | edit the TOML — one of `"cpu"` \| `"cuda"` \| `"cuda:N"` \| `"mps"`; the wizard maps CUDA by compute capability to `cu126` (5.0 ≤ CC < 7.5) or `cu130` ([ADR-027](docs/adr/adr-027-torch-por-compute-capability.md)), AMD/ROCm to `rocm714` TheRock with `[NVIDIA]`/`[AMD]` badges that block the wrong vendor (Linux only in v1, [ADR-028](docs/adr/adr-028-rocm-amd.md)); Windows/macOS build from source |
 | `max_chunk_size`, `overlap` | `[chunking]` | edit the TOML — **forces re-index** (changes chunking) |
 
-> `provider`/`model`/`revision`/`device` are written **atomically** by `tepochcalli config embedder`, and the server **re-reads the TOML on every call** (no caching), invalidating the backend when config changes. A copy in `environment` would be read **once at startup** and **shadow the swap**: a new-model index with old-model queries ⇒ `E_MODEL_INVALID` (or different dimensions if the provider changes).
+> `provider`/`model`/`revision`/`device` are written **atomically** by `uvx tepochcalli config embedder`, and the server **re-reads the TOML on every call** (no caching), invalidating the backend when config changes. A copy in `environment` would be read **once at startup** and **shadow the swap**: a new-model index with old-model queries ⇒ `E_MODEL_INVALID` (or different dimensions if the provider changes).
 
 The `[search]` section of the TOML is **retired**: an old TOML that still has it only gets the unknown-section warning and the value is ignored — `top_k` is declared in `environment`.
 
@@ -405,7 +405,7 @@ install -m 600 .tepochcalli/tepochcalli.toml.example .tepochcalli/tepochcalli.to
 uv python install 3.12
 (cd .tepochcalli && UV_PROJECT_ENVIRONMENT=venv uv venv venv && UV_PROJECT_ENVIRONMENT=venv uv sync --frozen)
 
-# 7) Verify without OpenCode (first put one note in 00-resources/):
+# 7) Verify without OpenCode (developer-only, not a user workflow; first put one note in 00-resources/):
 .tepochcalli/venv/bin/python -m tepochcalli_flow refresh
 TEPOCHCALLI_VAULT_ROOT="$PWD" .tepochcalli/venv/bin/python -m tepochcalli_flow.verify . --query "your question"
 du -sh "$MODEL_DIR/$SLUG@$SHA"
@@ -579,6 +579,19 @@ Same pipeline, other provider, other time: the wall times below are dominated by
 | OpenCode Go `qwen3-embedding-8b` (4096 dims) | Refresh B: 444 pages alone (527068 chars extracted) | 10m18s (617.66 s) | — | — |
 | OpenRouter `nvidia/nemotron-3.5-embed-8b:free` | 16 + 444 + 335 = 795 pages reindexed after a model change | 3m10s (190.29 s) | — | $0 (free tier) |
 | OpenCode AI `text-embedding-3-small` (1536 dims), beta.19 | Refresh: 5 PDFs (16+335+444+952+1313 = 3060 pp), 4983 new rows (1315→6298) | 43m28s (2607.5 s) | 5327 requests; 2.0M input tokens; 0 output | $0.04 |
+
+Field measurement on beta.22 (`text-embedding-3-small` via litellm/API, host `opencode.ai` according to field `rag_status`): 5 PDFs indexed in 2 `index_refresh` runs.
+
+| PDF | Pages | Per-file time (ms) |
+| --- | ---: | ---: |
+| `16-pages.pdf` | 16 | 17,381 |
+| `335-pages.pdf` | 335 | 164,926 |
+| `444-pages.pdf` | 444 | 197,300 |
+| `952-pages.pdf` | 952 | 436,373 |
+| `1313-pages.pdf` | 1,313 | 464,662 |
+| **Total** | **3,060** | **1,280,642** |
+
+**Note:** sum of per-file times ≠ wall-clock elapsed per run (284,185 ms / 470,990 ms) due to internal parallelism — do not add runs or compare against the per-file sum. Local-model run failed; no timings recorded.
 
 - **Manual probe (not a table row):** 1 Go call = 8330 ms (8.33 s), reported as "Embedding OK: dims=4096, latency=8330ms" plus "Download: none (API model)".
 - **Per-request latency:** ≈1.5 s/request observed on the Go provider dashboard during refresh A.
