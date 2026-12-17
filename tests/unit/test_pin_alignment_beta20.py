@@ -33,12 +33,12 @@ def _match(pattern: str, text: str, *, description: str) -> str:
     return match.group(1)
 
 
-def test_maturin_pin_is_aligned_across_justfile_pyproject_and_wheels_workflow() -> None:
-    """Maturin igual en Justfile, crates pyproject y `.github/workflows/wheels.yml`."""
-    justfile = _match(
+def test_maturin_pin_is_aligned_across_wheel_script_pyproject_and_wheels_workflow() -> None:
+    """Maturin igual en `scripts/rust-wheel.sh`, crates pyproject y wheels.yml."""
+    wheel_script = _match(
         r"maturin\[patchelf\]\s*==\s*([0-9][0-9.]*)",
-        _read("Justfile"),
-        description="Justfile maturin[patchelf]",
+        _read("scripts/rust-wheel.sh"),
+        description="scripts/rust-wheel.sh maturin[patchelf]",
     )
     crate_pyproject = _match(
         r"requires\s*=\s*\[[^\]]*\"maturin\s*==\s*([0-9][0-9.]*)\"",
@@ -51,7 +51,9 @@ def test_maturin_pin_is_aligned_across_justfile_pyproject_and_wheels_workflow() 
         description="wheels.yml maturin-version",
     )
 
-    assert justfile == crate_pyproject == wheels
+    assert wheel_script == crate_pyproject == wheels
+    # Sitio único: el cuerpo se extrajo a scripts/; el Justfile no porta el pin.
+    assert not re.search(r"maturin\[patchelf\]\s*==", _read("Justfile"))
 
 
 def test_ruff_pin_is_aligned_between_justfile_and_payload_dev_dependencies() -> None:
