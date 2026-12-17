@@ -710,6 +710,11 @@ async def rag_status() -> CallToolResult:
     * `config.unknown_env` = variables que parecen nuestras y no lo son
       (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…): una clave mal escrita no se ignora
       en silencio. Tope 3. Ninguno de los dos degrada `health`.
+    * `config.extraction` = límites EFECTIVOS de `[extraction]`
+      (`max_file_bytes`/`max_total_chars`/`max_output_chars`, post-sanitización
+      del loader; defaults del motor si la sección falta), última clave de
+      `config`, siempre presente (ADR-030). Los avisos del loader ante un
+      valor inválido solo viven en el log (limitación vigente).
     * `mode`: `local` (peso en `.tepochcalli/models/`), `api` (LiteLLM:
       `provider` nombra el proveedor —hoy la clave `litellm` que la config
       puede expresar—, `model` su id) o `none` (T6/D15).
@@ -718,7 +723,7 @@ async def rag_status() -> CallToolResult:
       exacto al usuario —nunca el error crudo— (regla del vault,
       specs/spec-agent-workflow.md).
 
-    Coste <220 tokens por construcción (spec-mcp-server §Presupuesto, ADR-025):
+    Coste <250 tokens por construcción (spec-mcp-server §Presupuesto, ADR-030):
     es la llamada que D7.3 exige ante cualquier error SIN penalizar la
     conversación.
     """

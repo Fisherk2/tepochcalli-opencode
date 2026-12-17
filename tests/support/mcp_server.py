@@ -99,7 +99,7 @@ RAG_STATUS_INNER_KEYS = {
         "available_roots",
         "configured_roots",
     ],
-    "config": ["path", "model_dir", "valid", "problems", "unknown_env"],
+    "config": ["path", "model_dir", "valid", "problems", "unknown_env", "extraction"],
     "health": ["state", "reason", "fix_hint"],
 }
 """Orden exacto DENTRO de cada bloque de `rag_status` — spec §rag_status literal."""

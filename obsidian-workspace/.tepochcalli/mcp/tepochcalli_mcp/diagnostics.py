@@ -8,8 +8,8 @@ cada raíz de `Config.indexer_roots`, `TEPOCHCALLI_TOP_K`) y `unknown_env` caza 
 PARECEN nuestros y no lo son (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…).
 
 Los mensajes son cortos (≤80 chars) y planos: el bloque `config` de
-`rag_status` tiene un presupuesto de <220 tokens (spec-mcp-server §Presupuesto,
-ADR-025).
+`rag_status` tiene un presupuesto de <250 tokens (spec-mcp-server §Presupuesto,
+ADR-030).
 El tope de 3 elementos —el último es `… y N más`— evita que una config muy rota
 hinche el payload; el contador sale del propio `len`, sin claves nuevas.
 

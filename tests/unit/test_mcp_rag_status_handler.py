@@ -1,12 +1,14 @@
-"""T4: handler `rag_status` — 4 bloques congelados, health accionable y <220 tokens (plan §6).
+"""T4: handler `rag_status` — 4 bloques congelados, health accionable y <250 tokens (plan §6).
 
 Fuentes de verdad:
 
 * tasks/plan.md §6 T4 AC + tasks/todo.md T4.
 * specs/spec-mcp-server.md §Tool `rag_status` — los DOS ejemplos JSON son la
-  referencia literal del shape; §Presupuesto de tokens (<220 por construcción
-  desde [ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md),
-  Accepted 2026-12-08: `config.model_dir` añade ~9 tokens).
+  referencia literal del shape; §Presupuesto de tokens (<250 por construcción
+  desde [ADR-030](../../../../docs/adr/adr-030-techo-rag-status-extraction.md),
+  Accepted 2026-12-17: `config.extraction` añade 26 tokens medidos; el techo
+  220 de [ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md) queda
+  sustituido en ese punto).
 * ADR-007/D7.3 — `reason` exclusivamente de la taxonomía `E_*`; ante cualquier
   `E_*` el agente llama esta tool y reporta el `fix_hint` exacto.
 
@@ -39,9 +41,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 
-from tepochcalli_flow.config import Config, EmbeddingConfig
+import pytest
+from tepochcalli_flow.config import (
+    CONFIG_RELPATH,
+    Config,
+    EmbeddingConfig,
+    ExtractionConfig,
+    load_config,
+)
 from tepochcalli_mcp import budget, embedder, errors
 from tepochcalli_mcp.diagnostics import Problem
 from tepochcalli_mcp.tools import json_result
@@ -59,14 +69,27 @@ SANE_META: status_handler.IndexMeta = {
 
 
 def _config(
-    *, provider: str = "local", model: str = SAMPLE_MODEL, trust_remote_code: bool = False
+    *,
+    provider: str = "local",
+    model: str = SAMPLE_MODEL,
+    trust_remote_code: bool = False,
+    extraction: ExtractionConfig | None = None,
+    api_base: str | None = None,
+    last_probe_dims: int = 0,
+    last_probe_latency_ms: int = 0,
 ) -> Config:
     """Config construida a mano — el loader real no puede expresar `none` (D15/T6)."""
     return Config(
         models_dir=Path("/vault/.tepochcalli/models"),
         embedding=EmbeddingConfig(
-            provider=provider, model=model, trust_remote_code=trust_remote_code
+            provider=provider,
+            model=model,
+            trust_remote_code=trust_remote_code,
+            api_base=api_base,
+            last_probe_dims=last_probe_dims,
+            last_probe_latency_ms=last_probe_latency_ms,
         ),
+        extraction=extraction if extraction is not None else ExtractionConfig(),
     )
 
 
@@ -81,6 +104,7 @@ def _call(
     configured_roots: tuple[str, ...] = ("00-resources",),
     problems: tuple[Problem, ...] = (),
     unknown_env: tuple[str, ...] = (),
+    conversion_in_progress: bool = False,
 ) -> dict[str, object]:
     """Invoca el handler en su propio loop con seams de doble (cada test, aislado)."""
     resolved = config if config is not None else _config()
@@ -102,6 +126,7 @@ def _call(
             configured_roots=lambda: configured_roots,
             problems=lambda: problems,
             unknown_env=lambda: unknown_env,
+            conversion_in_progress=lambda: conversion_in_progress,
         )
     )
 
@@ -130,7 +155,14 @@ def test_four_blocks_with_exact_key_order_inside_each_block() -> None:
         "available_roots",
         "configured_roots",
     ]
-    assert list(payload["config"]) == ["path", "model_dir", "valid", "problems", "unknown_env"]
+    assert list(payload["config"]) == [
+        "path",
+        "model_dir",
+        "valid",
+        "problems",
+        "unknown_env",
+        "extraction",
+    ]
     assert list(payload["health"]) == ["state", "reason", "fix_hint"]
 
 
@@ -189,7 +221,74 @@ def test_config_path_is_the_relative_toml_literal() -> None:
         "valid": True,
         "problems": [],
         "unknown_env": [],
+        "extraction": {
+            "max_file_bytes": 104_857_600,
+            "max_total_chars": 20_000_000,
+            "max_output_chars": 10_000_000,
+        },
     }
+
+
+def _write_toml(tmp_path: Path, text: str) -> None:
+    """Escribe el `tepochcalli.toml` de la fixture bajo el vault temporal."""
+    path = tmp_path / CONFIG_RELPATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_extraction_reports_engine_defaults_when_section_absent(tmp_path: Path) -> None:
+    """Sin `[extraction]`: el wire lleva los defaults efectivos del motor, último en `config`."""
+    payload = _call(config=load_config(tmp_path))
+
+    config_block = payload["config"]
+    assert config_block["extraction"] == {  # type: ignore[index]
+        "max_file_bytes": 104_857_600,
+        "max_total_chars": 20_000_000,
+        "max_output_chars": 10_000_000,
+    }
+    assert list(config_block)[-1] == "extraction"  # type: ignore[arg-type]
+
+
+def test_extraction_valid_override_via_load_config_is_echoed_exactly(tmp_path: Path) -> None:
+    """Override válido en el TOML ⇒ el wire ecoa los enteros efectivos (post-sanitización)."""
+    _write_toml(
+        tmp_path,
+        "[extraction]\n"
+        "max_file_bytes = 209715200\n"
+        "max_total_chars = 30000000\n"
+        "max_output_chars = 15000000\n",
+    )
+
+    payload = _call(config=load_config(tmp_path))
+
+    assert payload["config"]["extraction"] == {  # type: ignore[index]
+        "max_file_bytes": 209_715_200,
+        "max_total_chars": 30_000_000,
+        "max_output_chars": 15_000_000,
+    }
+
+
+def test_extraction_invalid_override_falls_back_in_log_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`max_total_chars = -1` ⇒ default del campo + warning en LOG; `problems` sigue `[]`.
+
+    Limitación vigente y declarada (ADR-030): los warnings del loader de
+    `[extraction]` NO se superficializan en `config.problems[]` — solo viven
+    en el log — así que `valid` permanece `true` y `problems` vacío.
+    """
+    caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
+    _write_toml(tmp_path, "[extraction]\nmax_total_chars = -1\n")
+
+    config = load_config(tmp_path)  # el loader jamás lanza por esta sección
+    payload = _call(config=config)
+
+    assert payload["config"]["extraction"]["max_total_chars"] == 20_000_000  # type: ignore[index]
+    assert payload["config"]["valid"] is True  # type: ignore[index]
+    assert payload["config"]["problems"] == []  # type: ignore[index]
+    assert any("max_total_chars" in record.message for record in caplog.records), (
+        "warning en log que nombra el campo rechazado"
+    )
 
 
 def test_config_problems_flip_valid_false_and_are_listed_verbatim() -> None:
@@ -337,15 +436,17 @@ def test_trust_remote_code_is_additive_and_read_from_config() -> None:
     assert list(embedder_block) == ["mode", "model", "dims", "provider", "trust_remote_code"]  # type: ignore[arg-type]
 
 
-# --- presupuesto: <220 tokens (D7.3: barata por diseño; ADR-025) -----------------------
+# --- presupuesto: <250 tokens (D7.3: barata por diseño; ADR-030) -----------------------
 
 
-def test_payload_stays_under_220_tokens_in_every_state() -> None:
-    """Los 5 estados por debajo del techo de §Presupuesto (alias anterior: `..._200_...`).
+def test_payload_stays_under_250_tokens_in_every_state() -> None:
+    """Los estados por debajo del techo de §Presupuesto (alias: `..._220_...`, `..._200_...`).
 
-    [ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md) (Accepted
-    2026-12-08): `config.model_dir` añade ~9 tokens y el estado diagnóstico
-    mide 205 — el `<200` estricto ya no cabe ni con `null`.
+    [ADR-030](../../../../docs/adr/adr-030-techo-rag-status-extraction.md) (Accepted
+    2026-12-17): `config.extraction` añade 26 tokens medidos y el estado
+    diagnóstico corregido (con `Problem` reales) mide 240 con el fragmento —
+    el techo 220 de ADR-025 ya no cabe. Medición Paso 0 (estimador real):
+    sano 192 · none 203 · mismatch 215 · 3 raíces 217 · diagnóstico 240.
     """
     for payload in (
         _call(),
@@ -354,20 +455,49 @@ def test_payload_stays_under_220_tokens_in_every_state() -> None:
             meta={"rows": 3, "models": {"modelo-viejo"}, "last_refresh": None, "db_size_bytes": 0}
         ),
         # T8: tres raíces en ambos arrays siguen bajo el techo (sin recorte).
-        # Beta.15: `configured_roots` con tres raíces también cabe (<220).
+        # Beta.15: `configured_roots` con tres raíces también cabe (<250).
         _call(
             last_refresh_roots=("00-resources", "documentos", "materiales"),
             available_roots=("00-resources", "documentos", "materiales"),
             configured_roots=("00-resources", "documentos", "materiales"),
         ),
         # Diagnóstico: 3 problemas (el tope) + 3 variables desconocidas siguen bajo el techo.
+        # `Problem` REALES: pasar `str` hacía `AttributeError` → INTERNAL y el
+        # pin medía el error (57 tokens), no el diagnóstico (214 sin fragmento).
         _call(
             problems=(
-                "INDEXER_DIR: 'documentos' no existe (¿'documentos'?)",
-                "INDEXER_DIR: fuera del vault: '/etc'",
-                "TEPOCHCALLI_TOP_K: 'cinco' fuera de [1,20]",
+                Problem("INDEXER_DIR: 'documentos' no existe (¿'documentos'?)"),
+                Problem("INDEXER_DIR: fuera del vault: '/etc'"),
+                Problem("TEPOCHCALLI_TOP_K: 'cinco' fuera de [1,20]"),
             ),
             unknown_env=("INDEXER_DRI", "TEPOCHALLI_ROOT", "TEPOCHALLI_TOPX"),
+        ),
+        # Override de `[extraction]` (9/8/8 dígitos): mismo coste que los defaults.
+        _call(
+            config=_config(
+                extraction=ExtractionConfig(
+                    max_file_bytes=209_715_200,
+                    max_total_chars=30_000_000,
+                    max_output_chars=15_000_000,
+                )
+            )
+        ),
+        # Beta.17 con extraction: host + último probe + conversión en curso, todo presente.
+        _call(
+            config=_config(
+                provider="litellm",
+                model="modelo-api",
+                api_base="https://opencode.ai/inference/go/openai/v1",
+                last_probe_dims=1024,
+                last_probe_latency_ms=250,
+            ),
+            meta={
+                "rows": 5,
+                "models": {"modelo-api"},
+                "last_refresh": "2026-10-21T14:32:10+00:00",
+                "db_size_bytes": 18_400_000,
+            },
+            conversion_in_progress=True,
         ),
     ):
         cost = budget.estimate_tokens(json.dumps(payload, ensure_ascii=False))

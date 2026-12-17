@@ -1,8 +1,8 @@
 """Handler de `rag_status`: diagnóstico barato de los 4 bloques (T4, plan §6).
 
 La tool que D7.3/ADR-007 hacen obligatoria ante cualquier `E_*`: el agente la
-llama SIN penalizar la conversación (§Presupuesto: <220 tokens por
-construcción, ADR-025) y reporta el `fix_hint` exacto — nunca el error crudo.
+llama SIN penalizar la conversación (§Presupuesto: <250 tokens por
+construcción, ADR-030) y reporta el `fix_hint` exacto — nunca el error crudo.
 
 El handler depende de seams/DTO (test de arquitectura T2): NO importa
 `tepochcalli_flow.app`, `lancedb` ni `cocoindex`. El composition root entrega
@@ -48,6 +48,13 @@ descripción de la tool (lo que el agente lee):**
   (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…): una clave mal escrita no se ignora en
   silencio. Tope 3. Ninguno de los dos degrada `health` (un `INDEXER_DIR` malo
   no rompe `search`: el índice existente sigue sirviendo, D39).
+* **`config.extraction`** (aditivo, beta.22; ADR-030) — límites EFECTIVOS de
+  `[extraction]` post-sanitización del loader (`Config.extraction`,
+  `max_file_bytes`/`max_total_chars`/`max_output_chars`, los nombres del TOML),
+  siempre presente como ÚLTIMA clave de `config` (defaults del motor si la
+  sección falta). Los warnings del loader ante un valor inválido NO se
+  superficializan en `problems` (limitación vigente: solo viven en el log).
+  Sin `[chunking]` en el wire (no pedido).
 * **`health`** — precedencia `E_NO_EMBEDDER` > `E_MODEL_MISMATCH` > `ok`.
   `reason` solo admite `E_*` (spec §Códigos): un índice vacío con embedder
   sano es `ok` (ningún `E_*` aplica) y `config.valid=false` NO degrada la
@@ -63,12 +70,12 @@ descripción de la tool (lo que el agente lee):**
   son indexables (`paths.vault_dirs`: fuera los de punto). El agente pregunta
   qué hay en vez de adivinar qué carpeta indexar. **No es el conjunto
   configurado**: es el inventario del vault. Con tres raíces el payload
-  sigue bajo el techo de 220 tokens (lo pina el test de presupuesto).
+  sigue bajo el techo de 250 tokens (lo pina el test de presupuesto; ADR-030).
 * **`configured_roots`** (aditivo, beta.15) — raíces declaradas en
   `INDEXER_DIR` tal cual las parsee `Config.indexer_roots` (las que
   `index_refresh` indexa de verdad). Se publica al final del bloque `index`;
-  una lista patológica de raíces podría tensar el techo de 220 tokens — el
-  presupuesto se pina con las listas canónicas de los tests.
+  una lista patológica de raíces podría tensar el techo de 250 tokens — el
+  presupuesto se pina con las listas canónicas de los tests (ADR-030).
 * **`api_base_host`** (aditivo, F4.3 beta.17) — solo el host de
   `embedder.api_base` configurada (`embedder.api_base_host`); omitido sin base
   o sin host parseable. Nunca esquema/puerto/path/query (superficie mínima).
@@ -231,6 +238,14 @@ async def rag_status(
             "valid": config_valid() and not any(p.blocking for p in config_problems),
             "problems": [p.message for p in config_problems],
             "unknown_env": list(config_unknown),
+            # Límites EFECTIVOS post-sanitización (`Config.extraction` ya viene
+            # acotado por el loader; jamás se re-parsea el TOML aquí). Última
+            # clave de `config`, siempre presente (ADR-030).
+            "extraction": {
+                "max_file_bytes": config.extraction.max_file_bytes,
+                "max_total_chars": config.extraction.max_total_chars,
+                "max_output_chars": config.extraction.max_output_chars,
+            },
         },
         "health": {"state": state, "reason": reason, "fix_hint": fix_hint},
     }

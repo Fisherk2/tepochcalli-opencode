@@ -1,7 +1,8 @@
-"""T4: `rag_status` end-to-end — estado sano real, toml malformado y <220 tokens (plan §6).
+"""T4: `rag_status` end-to-end — estado sano real, toml malformado y <250 tokens (plan §6).
 
-Fuentes de verdad: tasks/todo.md T4 (3 estados + assert de tokens <220 desde
-[ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md), Accepted 2026-12-08);
+Fuentes de verdad: tasks/todo.md T4 (3 estados + assert de tokens <250 desde
+[ADR-030](../../../../docs/adr/adr-030-techo-rag-status-extraction.md), Accepted 2026-12-17;
+el <220 de [ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md) queda sustituido);
 specs/spec-mcp-server.md §Tool `rag_status` (shape literal) + §Presupuesto;
 la regla de la gotera T4-T10: **cero aserciones dependientes del tiempo**.
 
@@ -92,7 +93,7 @@ def _write_local_config(vault: Path) -> None:
 def test_sane_install_reports_the_full_block_contract(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
-    """Vault real (2 md) → `index_refresh` de la tool → `rag_status` sano, <220 tokens."""
+    """Vault real (2 md) → `index_refresh` de la tool → `rag_status` sano, <250 tokens (ADR-030)."""
     vault = tmp_path_factory.mktemp("vault-t4-ok")
     resources = vault / citation.RESOURCES_DIR
     resources.mkdir(parents=True)
@@ -181,6 +182,11 @@ def test_malformed_toml_reports_valid_false_without_degrading_health(tmp_path: P
         "valid": False,
         "problems": [],
         "unknown_env": [],
+        "extraction": {
+            "max_file_bytes": 104_857_600,
+            "max_total_chars": 20_000_000,
+            "max_output_chars": 10_000_000,
+        },
     }
     assert payload["embedder"]["mode"] == "none", "sin modelo por defecto: toml roto degrada"
     assert payload["health"] == {

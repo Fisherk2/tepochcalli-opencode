@@ -333,6 +333,7 @@ def test_each_tool_returns_placeholder_with_exact_contract_shape(
                 "valid",
                 "problems",
                 "unknown_env",
+                "extraction",
             ]
             assert list(status["health"]) == ["state", "reason", "fix_hint"]
             payloads["rag_status"] = list(status)

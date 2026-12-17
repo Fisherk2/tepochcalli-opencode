@@ -5,7 +5,7 @@ Fuentes de verdad (el test se escribe contra LA SPEC, no contra la implementaci�
 * specs/spec-mcp-server.md §API / Interface Design (las 4 tools y sus
   ejemplos), §Manejo de errores («isError + payload JSON canónico, nunca
   texto libre»), §Códigos de error estructurados (los 5 `E_*` con
-  `{error:{code,message,fix_hint}}`), §Presupuesto (`rag_status` <220 desde ADR-025).
+  `{error:{code,message,fix_hint}}`), §Presupuesto (`rag_status` <250 desde ADR-030).
 * tasks/plan.md §5 «Contrato de datos» (claves y orden EXACTOS) +
   «Taxonomía de errores» + §6 T8 AC (incluido CP-D).
 * tasks/todo.md → T8 AC + deuda D6-5 + decisiones ya tomadas (F-T7-1).
@@ -399,6 +399,11 @@ def test_canonical_model_dir_symlink_is_accepted_on_the_wire(
         "valid": True,
         "problems": [],
         "unknown_env": [],
+        "extraction": {
+            "max_file_bytes": 104_857_600,
+            "max_total_chars": 20_000_000,
+            "max_output_chars": 10_000_000,
+        },
     }
 
 
@@ -436,7 +441,7 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
 
     status_result, status, search_result, search, refresh_result, refresh = asyncio.run(journey())
 
-    # rag_status: 4 bloques exactos, degraded con su guía y techo ADR-025 (D7.3).
+    # rag_status: 4 bloques exactos, degraded con su guía y techo ADR-030 (D7.3).
     assert not status_result.is_error
     assert list(status) == RAG_STATUS_BLOCKS
     for block, keys in RAG_STATUS_INNER_KEYS.items():

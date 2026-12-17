@@ -38,14 +38,17 @@ CITATION_OVERHEAD_TOKENS: Final = 25
 PAYLOAD_TOKEN_CEILING: Final = 1600
 """Techo duro del payload de `search` — la cota 2000 de UH.md menos el margen del agente."""
 
-RAG_STATUS_TOKEN_CEILING: Final = 220
+RAG_STATUS_TOKEN_CEILING: Final = 250
 """Techo del payload de `rag_status` — barato por diseño (D7.3), no gratis.
 
 200 bastaba con 4 claves en `config`; `config.model_dir` (ADR-023 §4.3, forma
-relativa corta) añade ~9 tokens y el estado diagnóstico mide 205 (sano 157 ·
-none 167 · mismatch 157 · 3 raíces 174). Subido 200→220 por
-[ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md) (Accepted
-2026-12-08): `search` (1600) y el criterio 4 (≤2000) intactos.
+relativa corta) añadió ~9 tokens —subido 200→220 por ADR-025— y
+`config.extraction` (valores efectivos, ADR-030) añade **26 tokens medidos**
+en cada estado canónico. Medición 2026-12-17 con este estimador y `Problem`
+reales en el estado diagnóstico (sano 192 · none 203 · mismatch 215 ·
+3 raíces 217 · diagnóstico 240): subido 220→250 por
+[ADR-030](../../../../docs/adr/adr-030-techo-rag-status-extraction.md)
+(Accepted 2026-12-17): `search` (1600) y el criterio 4 (≤2000) intactos.
 """
 
 TOP_K_MIN: Final = 1

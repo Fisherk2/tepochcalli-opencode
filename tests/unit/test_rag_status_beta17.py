@@ -3,7 +3,7 @@
 Contrato (spec-mcp-server §Enmienda beta.17): `embedder.api_base_host` solo si
 hay `api_base` (solo el host); `embedder.last_probe` solo si hay resultado del
 probe persistido en config; `index.conversion_in_progress` presente en `true`
-SOLO durante una conversión. Todo omitido si ausente. Techo <220 tokens.
+SOLO durante una conversión. Todo omitido si ausente. Techo <250 tokens (ADR-030).
 """
 
 from __future__ import annotations
@@ -138,8 +138,8 @@ def test_rag_status_beta17_conversion_in_progress_only_during_conversion(
     assert "conversion_in_progress" not in after["index"]  # type: ignore[arg-type]
 
 
-def test_rag_status_beta17_budget_under_220_with_all_fields_present() -> None:
-    """Con los tres campos aditivos presentes, el payload canónico sigue <220 tokens."""
+def test_rag_status_beta17_budget_under_250_with_all_fields_present() -> None:
+    """Los tres aditivos (+ `config.extraction`) presentes siguen <250 tokens (ADR-030)."""
     config = _config(
         api_base="https://opencode.ai/inference/go/openai/v1",
         last_probe_dims=1024,
