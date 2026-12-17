@@ -1,154 +1,154 @@
-# ADR-008: Transparencia de hardware y cambio de modelo sin reinstalar
+# ADR-008: Hardware transparency and model change without reinstalling
 
 * **Status:** Accepted
 * **Date:** 2026-10-21
-* **Decision Makers:** Arquitecto (follow-up entrevista /spec), Product Owner (usuario — aprobó las cuatro opciones "Recommended" del layer D8 vía question tool, 2026-10-21)
-* **Consulted:** API pública de HuggingFace (verificado en vivo 2026-10-21 contra `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`); crate `sysinfo`; ADR-006 §6 (consecuencia de re-index)
-* **Informed:** Autor del wizard (Rust), mantenedores de specs/spec-embeddings.md y specs/spec-installer-wizard.md, usuarios del vault
-* **Traceability:** solicitud del usuario 2026-10-21 (NFR "cero-sorpresas" de hardware + UX de "cambié de opinión / elegí mal"); **refina (no reemplaza) ADR-007** D7.1 (menú "Embedding provider") y D7.4 (comandos de re-entrada `tepochcalli config embedder` / `tepochcalli reindex --confirm`); se apoya en ADR-006 §6 (LanceDB no puede mezclar dims → re-index completo) y ADR-004 (venv donde corre el embedder); docs/BACKLOG.md (requisitos, no se edita sin autorización del dueño); [CHANGELOG.md](../../CHANGELOG.md) (registro de cambios + ADR/enmienda si es decisión)
+* **Decision Makers:** Architect (/spec interview follow-up), Product Owner (user — approved the four "Recommended" options of the D8 layer via the question tool, 2026-10-21)
+* **Consulted:** Public HuggingFace API (verified live 2026-10-21 against `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`); `sysinfo` crate; ADR-006 §6 (re-index consequence)
+* **Informed:** Author of the wizard (Rust), maintainers of specs/spec-embeddings.md and specs/spec-installer-wizard.md, vault users
+* **Traceability:** user request 2026-10-21 (hardware "zero surprises" NFR + "I changed my mind / I chose wrong" UX); **refines (does not replace) ADR-007** D7.1 ("Embedding provider" menu) and D7.4 (re-entry commands `tepochcalli config embedder` / `tepochcalli reindex --confirm`); rests on ADR-006 §6 (LanceDB cannot mix dims → full re-index) and ADR-004 (venv where the embedder runs); docs/BACKLOG.md (requirements, not edited without the owner's authorization); [CHANGELOG.md](../../CHANGELOG.md) (change log + ADR/amendment if it is a decision)
 
 ## 1. Context and Problem Statement
 
-ADR-007 dio libertad de elegir embedder, pero el menú no responde la pregunta que más caro sale
-errar: **¿cabrá este modelo en MI máquina?** (disco, RAM, GPU). Hoy el usuario solo lo descubre
-tras la descarga o ante un índice lento/fallante. Además, la corrección de una elección errónea no
-tiene camino de ida y vuelta atómico: `tepochcalli config embedder` avisa del `E_MODEL_MISMATCH`
-pero el swap práctico implicaba reinstall o un re-index destructivo "a ciegas" (el índice viejo se
-vacía antes de saber si el nuevo funciona). Nace la capa D8: requisitos visibles ANTES de elegir
-y swap atómico sin reinstalar el workspace.
+ADR-007 gave the freedom to choose an embedder, but the menu does not answer the question that is
+most expensive to get wrong: **will this model fit on MY machine?** (disk, RAM, GPU). Today the user only finds out
+after the download or facing a slow/failing index. Moreover, correcting a wrong choice has
+no atomic round-trip path: `tepochcalli config embedder` warns about `E_MODEL_MISMATCH`
+but the practical swap implied reinstall or a blind destructive re-index (the old index is
+emptied before knowing whether the new one works). Layer D8 is born: requirements visible BEFORE choosing
+and an atomic swap without reinstalling the workspace.
 
 ## 2. Decision Drivers
 
-* NFR cero-sorpresas: los requisitos de hardware (💾 disk · 🧠 RAM · 🎮 GPU) deben verse antes de la selección, para presets y para IDs libres de HuggingFace.
-* Detección honesta sin promesas: todo número mostrado lleva su procedencia (`medido`/`estimado`/`declarado`); una estimación nunca se presenta como garantía.
-* No reinstalar ante elección errónea: "cambié de opinión / elegí mal" debe resolverse con un swap de modelo atómico, con rollback y sin tocar el resto del vault.
-* Mantenimiento de defaults acotado: los datos de hardware curados viven en `presets.toml` (capa declarada), no en la UI — regla de ADR-007 D7.2 intacta.
-* Superficie MCP estable: la capa D8 toca solo la instalación (wizard + spec-embeddings); el contrato MCP (`rag_status`, códigos `E_*`) no cambia en esta ola.
+* Zero-surprises NFR: hardware requirements (💾 disk · 🧠 RAM · 🎮 GPU) must be seen before selection, for presets and for free HuggingFace IDs.
+* Honest detection with no promises: every displayed number carries its provenance (`medido`/`estimado`/`declarado`); an estimate is never presented as a guarantee.
+* No reinstalling for a wrong choice: "I changed my mind / I chose wrong" must be resolved with an atomic model swap, with rollback and without touching the rest of the vault.
+* Bounded maintenance of defaults: curated hardware data lives in `presets.toml` (declared layer), not in the UI — ADR-007 D7.2 rule intact.
+* Stable MCP surface: the D8 layer touches only installation (wizard + spec-embeddings); the MCP contract (`rag_status`, `E_*` codes) does not change in this wave.
 
 ## 3. Considered Options
 
-Ejes de decisión (cada uno con su opción elegida):
+Decision axes (each with its chosen option):
 
-* **Eje 1 — badge incómodo:** **Option A: bloquear-duro** (el wizard impide elegir un modelo que no cabe) vs **Option B: advertir** (badge `no recomendado`, selección libre). *Elegida: B.*
-* **Eje 2 — origen de requisitos:** **Option A: declarar-requisitos-sin-detección** (solo `presets.toml`, host ignorado) vs **Option B: autodetección+badges** (capas declarado → estimado → medido con perfilado del host). *Elegida: B, en las dos capas (declarado siempre; autodetección opt-in scope confirmado).*
-* **Eje 3 — camino del swap:** **Option A: re-download-sin-rollback** (vaciar índice, regenerar, rezar) vs **Option B: flujo atómico** (índice viejo servable durante el re-index; old model solo se borra tras éxito; cualquier fallo = rollback cero). *Elegida: B.*
+* **Axis 1 — uncomfortable badge:** **Option A: hard-block** (the wizard prevents choosing a model that does not fit) vs **Option B: warn** (`no recomendado` badge, free selection). *Chosen: B.*
+* **Axis 2 — provenance of requirements:** **Option A: declare-requirements-without-detection** (only `presets.toml`, host ignored) vs **Option B: autodetection+badges** (layers declared → estimated → measured with host profiling). *Chosen: B, in its two layers (declared always; autodetection opt-in, confirmed scope).*
+* **Axis 3 — swap path:** **Option A: re-download-without-rollback** (empty the index, regenerate, pray) vs **Option B: atomic flow** (old index servable during the re-index; old model deleted only after success; any failure = zero rollback). *Chosen: B.*
 
 ## 4. Decision Outcome
 
-**Chosen option: las tres B**, porque convierten la incertidumbre de hardware en información
-accionable pre-elección sin quitar libertad al usuario (coherente con ADR-007 D7.1: advertir, no
-imponer) y hacen del swap de modelo una operación reversible hasta el conmutador atómico final.
-La capa codificada es D8.1-D8.4, aprobada por el usuario el 2026-10-21.
+**Chosen option: the three Bs**, because they turn hardware uncertainty into
+pre-choice actionable information without taking freedom away from the user (consistent with ADR-007 D7.1: warn, do not
+impose) and make the model swap a reversible operation up to the final atomic switch.
+The codified layer is D8.1-D8.4, approved by the user on 2026-10-21.
 
-### 4.1 D8.1 — Requisitos de hardware visibles ANTES de seleccionar
+### 4.1 D8.1 — Hardware requirements visible BEFORE selecting
 
-Cada fila del menú muestra, pre-elección: `💾 disk (MB) · 🧠 RAM requirement · 🎮 GPU status`,
-tanto para presets como para IDs libres de HuggingFace. Tres fuentes de verdad en orden
-decreciente de certidumbre, cada número etiquetado con su procedencia:
+Each menu row shows, pre-choice: `💾 disk (MB) · 🧠 RAM requirement · 🎮 GPU status`,
+for presets and for free HuggingFace IDs alike. Three sources of truth in decreasing
+order of certainty, each number labeled with its provenance:
 
-1. **Medido** (ground truth): el gate test-embed de ADR-007 D7.1 se extiende a muestrear el pico de RSS durante la prueba de embedding para TODOS los caminos locales (presets y HF custom por igual); el wizard muestra la huella medida una vez ejercitado el modelo.
-2. **Estimado (API HF)**: para cualquier id de HF, el wizard consulta la API pública ANTES de descargar: `safetensors.parameters.total` (conteo de parámetros), tamaños de blobs de model.safetensors (disco exacto), campo `gated` (→ requisito de `HF_TOKEN` visible temprano) y `pipeline_tag` + tags (`sentence-similarity`/`feature-extraction`/`sentence-transformers`) como pre-filtro barato del gate (un modelo sin ninguno de los tres se rechaza como "not an embedding model" con semántica `E_MODEL_INVALID`). Fórmula de RAM, canónica: `params × 4 bytes × 1.3 overhead factor` (fp32, CPU resident). VRAM para modo GPU: el mismo tamaño de pesos + margen de activaciones.
-3. **Declarado (presets.toml v2)**: campos de hardware curados en la schema ya existente: `disk_mb` (int), `min_ram_gb` (float), `rec_ram_gb` (float, holgado), `gpu_recommended` (bool, ya existía — se conserva). `presets.toml` sigue embebido vía `include_str!` en el binario Rust; la UI nunca hardcodea datos de modelos.
+1. **Medido** (ground truth): the test-embed gate of ADR-007 D7.1 is extended to sample peak RSS during the embedding test for ALL local paths (presets and custom HF alike); the wizard shows the measured footprint once the model has been exercised.
+2. **Estimado (HF API)**: for any HF id, the wizard queries the public API BEFORE downloading: `safetensors.parameters.total` (parameter count), blob sizes of model.safetensors (exact disk), `gated` field (→ early visible `HF_TOKEN` requirement) and `pipeline_tag` + tags (`sentence-similarity`/`feature-extraction`/`sentence-transformers`) as a cheap pre-filter of the gate (a model with none of the three is rejected as "not an embedding model" with `E_MODEL_INVALID` semantics). Canonical RAM formula: `params × 4 bytes × 1.3 overhead factor` (fp32, CPU resident). VRAM for GPU mode: the same weight size + activation margin.
+3. **Declarado (presets.toml v2)**: curated hardware fields in the already existing schema: `disk_mb` (int), `min_ram_gb` (float), `rec_ram_gb` (float, roomy), `gpu_recommended` (bool, already existed — kept). `presets.toml` stays embedded via `include_str!` in the Rust binary; the UI never hardcodes model data.
 
-Regla NFR: todo número mostrado se etiqueta con su procedencia (`medido`/`estimado`/`declarado`)
-— nunca presentar una estimación como promesa.
+NFR rule: every displayed number is labeled with its provenance (`medido`/`estimado`/`declarado`)
+— never present an estimate as a promise.
 
-### 4.2 D8.2 — Autodetección del host + badges (alcance opt-in CONFIRMADO)
+### 4.2 D8.2 — Host autodetection + badges (opt-in scope CONFIRMED)
 
-En el paso "Embedding provider" el wizard sondea: RAM total y disco libre vía crate `sysinfo`;
-presencia de GPU vía probe opcional de `nvidia-smi`/`rocm-smi` en PATH (ausencia silenciosa = no
-hay GPU, no es error). Badge por opción calculado por ratio (`rec_ram_gb` / RAM disponible):
-`recommended` (cabe con ≥50% de margen), `viable` (cabe, margen bajo), `no recomendado` (el
-requisimiento estimado excede la RAM disponible, o `gpu_recommended` && sin GPU detectada). Si el
-sondeo falla (`/proc` ilegible, plataforma exótica): fallback a valores declarados, SIN badge de
-veredicto, y la instalación continúa normal — nunca un crash. Ejemplo (host de 4 GB de RAM): fila
-MiniLM badge `recommended` (≈0.5 GB disk, ~0.9 GB est. RAM); fila `BAAI/bge-m3` badge
-`no recomendado` (≈2.3 GB disk, ~2.9 GB est. RAM).
+At the "Embedding provider" step the wizard probes: total RAM and free disk via the `sysinfo` crate;
+GPU presence via an optional probe of `nvidia-smi`/`rocm-smi` in PATH (silent absence = no
+GPU, not an error). Badge per option computed by ratio (`rec_ram_gb` / available RAM):
+`recommended` (fits with ≥50% margin), `viable` (fits, low margin), `no recomendado` (the
+estimated requirement exceeds the available RAM, or `gpu_recommended` && no GPU detected). If the
+probe fails (unreadable `/proc`, exotic platform): fallback to declared values, WITHOUT a verdict
+badge, and installation continues normally — never a crash. Example (4 GB RAM host): MiniLM row
+with `recommended` badge (≈0.5 GB disk, ~0.9 GB est. RAM); `BAAI/bge-m3` row with `no recomendado` badge
+(≈2.3 GB disk, ~2.9 GB est. RAM).
 
-### 4.3 D8.3 — Advertir, nunca bloquear (locked)
+### 4.3 D8.3 — Warn, never block (locked)
 
-Un badge `no recomendado` es advertencia; la selección sigue siendo posible (cuantización,
-"sé lo que hago", la máquina más grande de mañana). Coherente con la fila ya existente de la
-matriz de edge cases en specs/spec-embeddings.md ("GPU insuficiente para `BAAI/bge-m3` →
-advertencia, no bloqueo") — se referencia, no se re-regula.
+A `no recomendado` badge is a warning; selection remains possible (quantization,
+"I know what I'm doing", tomorrow's bigger machine). Consistent with the already existing row of the
+edge-case matrix in specs/spec-embeddings.md ("Insufficient GPU for `BAAI/bge-m3` →
+warning, not blocking") — referenced, not re-regulated.
 
-### 4.4 D8.4 — Swap de modelo atómico sin reinstalar el workspace
+### 4.4 D8.4 — Atomic model swap without reinstalling the workspace
 
-Extiende `tepochcalli config embedder` (D7.4) a un flujo completo de swap — la respuesta
-user-facing a "cambié de opinión / elegí mal":
+Extends `tepochcalli config embedder` (D7.4) into a complete swap flow — the
+user-facing answer to "I changed my mind / I chose wrong":
 
-1. Muestra el estado actual: model, dims, filas del índice, tamaño de db (lectura local con forma `rag_status`).
-2. El usuario elige el nuevo embedder (mismo menú D7.1 + transparencia D8.1 + badges D8.2).
-3. Advertencia explícita de re-index: re-index completo requerido (LanceDB no puede mezclar dimensiones — consecuencia ADR-006 §6), tiempo estimado desde el tamaño del índice actual; requiere `--confirm` (evoca el contrato de comando D7.4: `tepochcalli reindex --confirm`).
-4. Descarga del modelo nuevo → gate test-embed (RSS medido registrado) → re-index con el nuevo embedder. EL ÍNDICE VIEJO PERMANECE INTACTO Y SERVABLE DURANTE TODO EL PROCESO (el target gestionado de CocoIndex construye filas nuevas; la tabla vieja no se elimina hasta el éxito).
-5. Éxito → conmutación atómica de `config.model` + metadatos; ENTONCES se borra el cache del modelo viejo de `models/` (auto-GC). El flag `--keep-previous` desactiva el borrado.
-6. Fallo en CUALQUIER paso → rollback: config, índice viejo y modelo viejo intactos; el vault nunca queda en half-state. Durante todo el flujo la disponibilidad de `search` solo degrada para la indexación de archivos nuevos, nunca para lecturas del índice existente.
+1. Shows the current state: model, dims, index rows, db size (local reading with `rag_status` shape).
+2. The user chooses the new embedder (same D7.1 menu + D8.1 transparency + D8.2 badges).
+3. Explicit re-index warning: full re-index required (LanceDB cannot mix dimensions — ADR-006 §6 consequence), estimated time from the current index size; requires `--confirm` (evokes the D7.4 command contract: `tepochcalli reindex --confirm`).
+4. Download of the new model → test-embed gate (measured RSS recorded) → re-index with the new embedder. THE OLD INDEX REMAINS INTACT AND SERVABLE THROUGHOUT THE PROCESS (the CocoIndex managed target builds new rows; the old table is not deleted until success).
+5. Success → atomic switch of `config.model` + metadata; THEN the old model's cache is deleted from `models/` (auto-GC). The `--keep-previous` flag disables deletion.
+6. Failure at ANY step → rollback: config, old index and old model intact; the vault never ends up in a half-state. Throughout the flow, `search` availability only degrades for indexing new files, never for reads of the existing index.
 
-Superficie opcional de higiene (nice-to-have, marcado P2): `tepochcalli models list` /
+Optional hygiene surface (nice-to-have, marked P2): `tepochcalli models list` /
 `tepochcalli models prune`.
 
 ## 5. Pros and Cons of the Options
 
-### Option B — advertir (Eje 1, elegida)
+### Option B — warn (Axis 1, chosen)
 
-* ✅ **Pros:** libertad intacta (misma filosofía D7.1); el usuario con cuantización o hardware atípico no queda excluido; cero código de bloqueo.
-* ⚠️ **Cons:** alguien elegirá el modelo grande y sufrirá — mitigado por badge + advertencia + swap D8.4 barato.
-* ⚖️ **Neutral:** consistente con la regla existente "advertencia, no bloqueo" de la matriz D7.
+* ✅ **Pros:** freedom intact (same D7.1 philosophy); the user with quantization or atypical hardware is not excluded; zero blocking code.
+* ⚠️ **Cons:** someone will choose the large model and suffer — mitigated by badge + warning + cheap D8.4 swap.
+* ⚖️ **Neutral:** consistent with the existing "warning, not blocking" rule of the D7 matrix.
 
-### Option A — autodetección+badges (Eje 2, elegida en dos capas)
+### Option A — autodetection+badges (Axis 2, chosen in two layers)
 
-* ✅ **Pros:** requisito verificado contra el host real (no genérico); `medido` da ground truth sin prometer de más; `estimado` cubre IDs libres sin tocar disco.
-* ⚠️ **Cons:** superficie de detección nueva (sondeos de SO que pueden fallar → fallback obligatorio); dependencia de la API de HF para ids custom en hosts sin red (degrada a `declarado`).
-* ⚖️ **Neutral:** la capa declarada (`presets.toml` v2) sigue siendo la fuente curada; los nuevos campos son aditivos.
+* ✅ **Pros:** requirement verified against the real host (not generic); `medido` gives ground truth without overpromising; `estimado` covers free IDs without touching disk.
+* ⚠️ **Cons:** new detection surface (OS probes that may fail → mandatory fallback); dependence on the HF API for custom ids on hosts without network (degrades to `declarado`).
+* ⚖️ **Neutral:** the declared layer (`presets.toml` v2) remains the curated source; the new fields are additive.
 
-### Option B — flujo atómico (Eje 3, elegida)
+### Option B — atomic flow (Axis 3, chosen)
 
-* ✅ **Pros:** el swap deja de requerir reinstall ni fe; invariantes claras (índice viejo servable durante el re-index; modelo viejo borrado solo post-éxito); fallo = cero cambio de estado.
-* ⚠️ **Cons:** el flujo debe mantener dos cuerpos de filas (viejas/nuevas) simultáneamente — más disco transitorio; la conmutación atómica y el auto-GC son lógica nueva del wizard; borrar el modelo viejo es irreversible (mitigado por `--keep-previous`).
-* ⚖️ **Neutral:** aprovecha el target gestionado de CocoIndex (ya re-escribe filas por hash); el contrato MCP no cambia — `E_MODEL_MISMATCH` sigue siendo la señal de mismatch mientras el swap está pendiente.
+* ✅ **Pros:** the swap no longer requires reinstall or faith; clear invariants (old index servable during the re-index; old model deleted only post-success); failure = zero state change.
+* ⚠️ **Cons:** the flow must hold two row bodies (old/new) simultaneously — more transient disk; the atomic switch and auto-GC are new wizard logic; deleting the old model is irreversible (mitigated by `--keep-previous`).
+* ⚖️ **Neutral:** takes advantage of the CocoIndex managed target (already rewrites rows by hash); the MCP contract does not change — `E_MODEL_MISMATCH` remains the mismatch signal while the swap is pending.
 
-### Options rechazadas (A de Eje 1, A de Eje 2, A de Eje 3)
+### Rejected options (A of Axis 1, A of Axis 2, A of Axis 3)
 
-* ❌ Bloquear-duro: viola la filosofía de libertad de ADR-007 y castiga hardware atípico.
-* ❌ Solo-declarado: ignora el host real; "8GB RAM" en el doc no responde "¿en MI laptop de 4GB?".
-* ❌ Re-download-sin-rollback: convierte "elegí mal" en pérdida de servicio de búsqueda durante todo el re-index — inaceptable como respuesta al driver cero-sorpresas.
+* ❌ Hard-block: violates ADR-007's freedom philosophy and punishes atypical hardware.
+* ❌ Declared-only: ignores the real host; "8GB RAM" in the doc does not answer "on MY 4GB laptop?".
+* ❌ Re-download-without-rollback: turns "I chose wrong" into a loss of search service throughout the re-index — unacceptable as an answer to the zero-surprises driver.
 
 ## 6. Consequences
 
-* ✅ **Positives:** transparencia pre-elección con procedencia honesta del número; "elegí mal" se resuelve sin reinstalar con invariante de cero half-state; los defaults curados siguen siendo datos (`presets.toml` v2) — la UI del wizard nunca se toca (ADR-007 D7.2 intacto); el contrato MCP queda estable en esta ola.
-* ⚠️ **Negatives / Risks:** la medición de RSS añade segundos a la instalación (se paga una vez por modelo); la dependencia de la API de HF para validar ids custom falla en offline → fallback a `declarado` (nunca crash); el borrado del modelo viejo post-éxito es irreversible → mitigado por `--keep-previous`; dos cuerpos de filas durante el re-index suben el pico transitorio de disco; los umbrales de badge son heurística (rec_ram_gb / RAM) que puede etiquetar mal en hardware exótico → fallback sin veredicto lo acota.
-* ⚖️ **Neutral:** la superficie CLI del wizard crece (flags del swap + P2 opcional `tepochcalli models list` / `tepochcalli models prune`); el swap D8.4 sustituye en la práctica al procedimiento manual de spec-embeddings como camino recomendado, sin deprimirlo.
+* ✅ **Positives:** pre-choice transparency with honest provenance of the number; "I chose wrong" is resolved without reinstalling with a zero half-state invariant; curated defaults remain data (`presets.toml` v2) — the wizard UI is never touched (ADR-007 D7.2 intact); the MCP contract stays stable in this wave.
+* ⚠️ **Negatives / Risks:** RSS measurement adds seconds to installation (paid once per model); dependence on the HF API to validate custom ids fails offline → fallback to `declarado` (never crash); deletion of the old model post-success is irreversible → mitigated by `--keep-previous`; two row bodies during the re-index raise the transient disk peak; badge thresholds are a heuristic (rec_ram_gb / RAM) that may mislabel on exotic hardware → verdict-free fallback bounds it.
+* ⚖️ **Neutral:** the wizard's CLI surface grows (swap flags + optional P2 `tepochcalli models list` / `tepochcalli models prune`); the D8.4 swap substitutes in practice the manual procedure of spec-embeddings as the recommended path, without deprecating it.
 
 ## 7. Related Decisions
 
-* ADR-007 — **refinado, no reemplazado**: ADR-007 permanece Accepted; D8 añade la capa de transparencia (D8.1-D8.3) sobre su menú D7.1 y la semántica atómica sobre sus comandos D7.4 (`tepochcalli config embedder`, `tepochcalli reindex --confirm`, `presets.toml`, códigos `E_*` intocados).
-* ADR-006 §6 — la consecuencia "dimensión fija del store → re-index completo al cambiar modelo" es el motivo del paso 3 (advertencia) y del re-index del swap.
-* ADR-004 — el RSS se mide dentro del venv gestionado por uv; la cache de modelos que GC-kea el swap vive en `.tepochcalli/models/`.
-* ADR-005 — durante el swap el índice viejo sigue servido por los mismos contratos MCP; `E_MODEL_MISMATCH` marca el estado pre-conmutación.
+* ADR-007 — **refined, not replaced**: ADR-007 remains Accepted; D8 adds the transparency layer (D8.1-D8.3) on its D7.1 menu and the atomic semantics on its D7.4 commands (`tepochcalli config embedder`, `tepochcalli reindex --confirm`, `presets.toml`, `E_*` codes untouched).
+* ADR-006 §6 — the consequence "fixed store dimension → full re-index on model change" is the reason for step 3 (warning) and for the swap's re-index.
+* ADR-004 — RSS is measured inside the uv-managed venv; the model cache that the swap GCs lives in `.tepochcalli/models/`.
+* ADR-005 — during the swap the old index keeps being served by the same MCP contracts; `E_MODEL_MISMATCH` marks the pre-switch state.
 
 ## 8. Compliance and Review
 
 * **Success metrics / confirmation (Phase 5, docs/WORKFLOW.md):**
-  * host fixture de 4 GB de RAM → la fila de `BAAI/bge-m3` muestra badge `no recomendado` y aun así es seleccionable; la fila MiniLM muestra `recommended`; cada número lleva etiqueta de procedencia (`medido`/`estimado`/`declarado`).
-  * swap en vault fixture: durante el re-index el índice viejo queda **consultable** (una `search` de prueba resuelve contra filas viejas) y tras el éxito el modelo viejo **no está** en `models/` (auto-GC); con `--keep-previous` sí está.
-  * descarga interrumpida a mitad del swap → cambio de estado CERO: config, índice viejo y modelo viejo idénticos byte-a-byte al pre-swap.
-  * gate test-embed: para presets Y custom HF, el RSS pico se mide y se muestra como `medido`; un id sin `pipeline_tag`/tags de embedding es rechazado pre-descarga con semántica `E_MODEL_INVALID`.
-* **Next review date:** 2027-04-21 (junto con ADR-006/ADR-007).
-* **Revisit triggers:** si la divergencia medido-vs-estimado supera ~2× sistemáticamente en presets → recalibrar el factor 1.3 de la fórmula; si la API de HF cambia campos (`safetensors.parameters.total`/`gated`) → re-validar la extracción D8.1 y bump de release del wizard; si `presets.toml` necesitara campos fuera de la schema → D7.2 se re-abre (trigger heredado de ADR-007 §8); si los badges generaran soporte excesivo ("me dijiste viable y se cayó") → revisar umbrales con datos de telemetry-free logs locales.
+  * 4 GB RAM host fixture → the `BAAI/bge-m3` row shows a `no recomendado` badge and is still selectable; the MiniLM row shows `recommended`; every number carries a provenance label (`medido`/`estimado`/`declarado`).
+  * swap on a vault fixture: during the re-index the old index stays **queryable** (a test `search` resolves against old rows) and after success the old model is **not** in `models/` (auto-GC); with `--keep-previous` it is.
+  * download interrupted halfway through the swap → ZERO state change: config, old index and old model byte-for-byte identical to pre-swap.
+  * test-embed gate: for presets AND custom HF, peak RSS is measured and shown as `medido`; an id with no embedding `pipeline_tag`/tags is rejected pre-download with `E_MODEL_INVALID` semantics.
+* **Next review date:** 2027-04-21 (together with ADR-006/ADR-007).
+* **Revisit triggers:** if the measured-vs-estimated divergence systematically exceeds ~2× on presets → recalibrate the 1.3 factor of the formula; if the HF API changes fields (`safetensors.parameters.total`/`gated`) → revalidate the D8.1 extraction and bump the wizard release; if `presets.toml` needed fields outside the schema → D7.2 is reopened (trigger inherited from ADR-007 §8); if badges generated excessive support ("you told me viable and it crashed") → review thresholds with telemetry-free local log data.
 
-## Enmienda 2026-12-02 (Accepted, C5.5) — badge no es recomendación de modelo
+## Amendment 2026-12-02 (Accepted, C5.5) — badge is not a model recommendation
 
-El badge `recommended` de la fila MiniLM en el host fixture de §8 es un **resultado calculado** de peso medido y hardware, no un modelo recomendado por el sistema ni una preselección. Desde ADR-020 (Accepted 2026-12-01) y la orden del dueño de 2026-12-02, **no hay modelo default ni preseleccionado**; el texto Accepted de este ADR se conserva como registro histórico.
+The `recommended` badge of the MiniLM row on the §8 host fixture is a **computed result** of measured weight and hardware, not a model recommended by the system nor a preselection. Since ADR-020 (Accepted 2026-12-01) and the owner's order of 2026-12-02, **there is no default or preselected model**; the Accepted text of this ADR is kept as a historical record.
 
-## Enmienda de reemplazo (2026-12-07, Accepted)
+## Replacement amendment (2026-12-07, Accepted)
 
-**Status: Accepted 2026-12-07** — FTR del dueño concedido el 2026-12-07 (registro D-019 en
-`docs/backlog/wizard-etapas-instalacion.md`). Prevalece sobre **§4.4 (D8.4) paso 5**: el **auto-GC**
-del modelo viejo tras el éxito del swap y el flag `--keep-previous` **desaparecen** — los modelos se
-**acumulan** en `MODEL_DIR` y las únicas rutas de borrado son `Delete model` y `Remove`; el re-index
-deja de ser parte del swap del wizard (termina en la escritura del TOML; V-17 avisa del índice
-obsoleto hasta `index_refresh`; `E_MODEL_MISMATCH` vigente). D8.1–D8.3 (transparencia de hardware,
-badges con procedencia, advertir sin bloquear) quedan **intactos**. Decisión de fondo:
-[ADR-023](adr-023-instalacion-por-etapas.md) §4.5. Este texto Accepted no se re-edita.
+**Status: Accepted 2026-12-07** — owner FTR granted on 2026-12-07 (record D-019 in
+`docs/backlog/wizard-etapas-instalacion.md`). Prevails over **§4.4 (D8.4) step 5**: the **auto-GC**
+of the old model after swap success and the `--keep-previous` flag **disappear** — models
+**accumulate** in `MODEL_DIR` and the only deletion paths are `Delete model` and `Remove`; the re-index
+stops being part of the wizard swap (it ends at the TOML writing; V-17 warns about the stale index
+until `index_refresh`; `E_MODEL_MISMATCH` remains in force). D8.1–D8.3 (hardware transparency,
+badges with provenance, warn without blocking) stay **intact**. Substantive decision:
+[ADR-023](adr-023-instalacion-por-etapas.md) §4.5. This Accepted text is not re-edited.
 
 ---
