@@ -1,9 +1,9 @@
 # Third-party licenses — wizard `tepochcalli`
 
-El binario distribuido enlaza estáticamente las crates listadas abajo (generado
-con `just third-party` desde el grafo de `Cargo.lock`). Todas son permisivas
-(MIT/Apache-2.0/BSD/ISC/Zlib/Unicode/MPL) y los textos completos de sus
-licencias viajan con cada crate en crates.io; el `LICENSE` de la raíz es MIT.
+The distributed binary statically links the crates listed below (generated
+with `just third-party` from the `Cargo.lock` graph). All are permissive
+(MIT/Apache-2.0/BSD/ISC/Zlib/Unicode/MPL) and the full texts of their
+licenses ship with each crate on crates.io; the root `LICENSE` is MIT.
 
 adler2 v2.0.1|0BSD OR MIT OR Apache-2.0
 aes v0.9.4|MIT OR Apache-2.0

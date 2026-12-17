@@ -1,135 +1,135 @@
 # Technical Debt Register — Tepochcalli v1
 
-**Date:** 2026-10-21 | **Author:** Arquitecto (entrevista /spec) | **Status:** Active.
+**Date:** 2026-10-21 | **Author:** Architect (interview /spec) | **Status:** Active.
 
-Deuda conocida y aceptada al diseñar el sistema. Cada entrada: descripción, por qué existe, coste si se ignora, y acción/oráculo para pagarla.
+Known debt accepted when designing the system. Each entry: description, why it exists, cost if ignored, and action/oracle to pay it.
 
-> Estado a 2026-12-11: **60 pendientes** y **31 completadas**. Recuento medido sobre las filas `| TD-` de cada sección; se considera pendiente toda deuda marcada «Acotada» o parcialmente pagada. La tabla de pendientes está ordenada de mayor a menor complejidad (L → M → S).
+> Status at 2026-12-11: **60 pending** and **31 completed**. Measured recount over the `| TD-` rows of each section; debt marked "Bounded" or partially paid counts as pending. The pending table is ordered from highest to lowest complexity (L → M → S).
 
-## Deuda técnica completada
+## Completed technical debt
 
-| ID | Deuda | Cierre (fecha y evidencia) |
+| ID | Debt | Closure (date and evidence) |
 | --- | --- | --- |
-| TD-1 | Glue flow+MCP propio con tests de contrato y golden vault | 2026-10-27 Phase 2: «Pagada»; 404 tests, capa fina vía `ChunkReader` |
-| TD-2 | Coste PDFs/docx fuera del Δ de 30 s | 2026-11-12 T2: CERRADA A+B; 335 pág = 50,6 s; progreso en `stderr` |
-| TD-3 | Cambio de modelo exige re-index; detección y comando | 2026-10-28 T17: cerrada; `reindex --confirm` real, 16 tests e2e |
-| TD-8 | Alias de carpetas `00-Resources`/`01-Tasks` vs canónico | 2026-11-13: extendida y resuelta; case exacto en flow/payload/wizard |
-| TD-13 | Cita no re-verificada contra el archivo vivo | 2026-11-13 T7: CERRADA; `--spot-check` 6/6, exit 1 al editar |
-| TD-15 | Sin eval de relevancia de recuperación | 2026-11-12 T3: CERRADA; recall@5 = 1.00 (10/10), 20 notas |
-| TD-16 | Read path sin reintentos ante fallo LiteLLM | 2026-11-03 T6: CERRADA; `LiteLLMEmbedder` con backoff (D56) |
-| TD-18 | Lectores config/JSON duplicados en el wizard | 2026-10-29: PAGADO; set único en `text.rs`, +692/−836 |
-| TD-26 | D42: raíces del índice viajaban por llamada | 2026-11-03: Cerrada; `INDEXER_DIR` persistente, `index_refresh()` sin args |
-| TD-27 | D54: PDF sin jerarquía de headings | 2026-11-13 T10: CERRADA; reafirmada, 0/6 303 citas con heading |
-| TD-28 | `embedder_menu.rs` en 894 líneas | 2026-11-13 T11-a: CERRADA; 298 + 4 módulos planos, 178 literales |
-| TD-29 | `require_local_model` solo veía directorio no vacío | 2026-11-13 T11-b: CERRADA; `snapshot_defect`, 4 tests |
-| TD-30 | Fixture de merge rebasado (compara payload consigo mismo) | 2026-11-09: CERRADA; merge sintético D-P5-9, idempotencia 875 ficheros |
-| TD-33 | Formato revisado del payload (ADR-012) sin documentar | 2026-11-11: pagada en la ola; ADR-012 + 4 specs + SPEC.md |
-| TD-45 | Divergencia de versión one-version Cargo vs pyproject | 2026-11-19 T1: CERRADA; ambos a `0.1.0` canónica |
-| TD-46 | ADR-014/015 Proposed y deps sin aprobar | 2026-11-19 T0/T1: CERRADA; Accepted + maturin/ratatui/crossterm |
-| TD-47 | Drift de `device`: presets sin campo y swap lo pisa | 2026-11-19 T4: CERRADA; `Preset.device`, preservado, 386 tests |
-| TD-48 | `update`/`desinstall` inexistentes o con alcance reducido | 2026-11-19 T5: CERRADA; backup `.bak`, 0,293 s / 1,44 s |
-| TD-49 | TUI full-screen con botones (ratatui+crossterm) | 2026-11-19 T8: CERRADA; verificado en TTY real 80×24 |
-| TD-50 | Guarda anti-exfiltración del loader sin test | 2026-11-19 T6: CERRADA; `test_config.py:412`, 707 tests |
-| TD-51 | Retiro materializado de cargo-dist no ejecutado | 2026-11-23 Phase 6.7: CERRADA; `dist.toml` borrado, `release.yml` 1 job |
-| TD-54 | `e2e_swap.rs` en 1068 líneas | 2026-11-23 `c2bad3c`: CERRADA; 4 ficheros, 24 tests idénticos |
-| TD-59 | Directorios vacíos tras el rollback | 2026-11-23 `8e7ba72`: CERRADA; `compensate_phase3` poda ancestros |
-| TD-68 | ENOSPC mapeado como `PermissionDenied` | 2026-11-23 `8b329c3`: CERRADA; `StorageFull`→`DiskFull` (30) |
-| R6 | `pyproject.toml` omite el subpaquete `tepochcalli_mcp.tools` | 2026-10-28 T9: cerrada; import verificado en F5, re-check en T20 |
-| D-b | Windows fuera de matriz y sin probar | 2026-11-13: CERRADA firmada como «declarado»; verificación en TD-52/55 |
-| M6 | Release nunca ejecutada (CI y release con assets) | 2026-11-24 CI run `45316624910`; tags beta.1/beta.2 con tar+sha256; wheels PyPI 0.1.0b1/b2 |
-| `opencode_payload_before_t9.json` | Fixture pre-T9 que envejece con el payload | 2026-11-09 (TD-30): sustituido por `opencode_payload_synthetic.json` (verificado) |
-| TD-63 | `split_once('\0')` sin ejercitador tras acotación | 2026-12-03 (`c5744f2`): CERRADA; `swap::unpack_external` es el único lector del par `model\0api_key` |
-| TD-67 | `payload.rs` 759 líneas; walker duplicado ~25-30 líneas | 2026-12-03 (`fbc77df`): CERRADA; `walk_tree` + `EntryPolicy` con las tres guardas en un solo sitio; 606 líneas |
-| TD-74 | La afirmación «caché HF reanudable» es falsa en `huggingface_hub` 1.33.0 | 2026-12-03 (`ffd2fb7`): CERRADA; `model_store.py:16` y `embedder_gate.rs:303` niegan la reanudación entre procesos |
-| TD-81 | `EmbedderChoice::PresetDefault` nombraba «default» lo que era la primera fila del catálogo, contra ADR-020 | 2026-12-03 (`88a1e74`): CERRADA sin rename; el catálogo y la variante se retiran y V-10 pasa a elegir modo de ejecución (Enmienda 2026-12-03 de ADR-020) |
-| TD-84 | Payload MODEL_DIR canónico (ADR-023 §4.3, ADR-024 §4.1): plural en ambos `opencode.json`, deny `edit` sobre staging (global 324) y 2 líneas P5 en el template `.gitignore` | 2026-12-08 (S1 Phase 6.13): CERRADA; `config.py` (`MODEL_DIR_ENV` + `resolve_models_dir` + `ModelDirError`), `diagnostics.py` (`KNOWN_ENV` + `model_dir_problems`), `rag_status` relativo con `ValueError`→`VALIDATION_ERROR`; `payload_permissions` 143 + `model_dir` 17 + `opencode_payload_registration` 2 en verde, `quality` y `md-lint` 0 issues |
-| TD-82 / TD-83 / TD-85 / TD-85-parte-S3 | Split de `specs/spec-installer-wizard.md` (>500 líneas), enmienda de etapas I/U/C/D/R, renombrado `Stage` (F1–F8 → I/U/C/D/R, `.install-state` legacy mapeado) y retiro del auto-GC | 2026-12-08 (S3/S5 Phase 6.13): **CERRADAS** — contrato vigente 365 líneas + histórico 375 (ambos <500) con enlaces re-indexados; 323 tests a `Stage`; `swap.rs` (925) y `embedder_gc.rs` (139) borrados con `--keep-previous` muerto (`grep gc/keep` vacío en `crates/tepochcalli/src`, `grep F[1-8]` solo histórico comentado); `int_embedder_stages.rs` (9 tests), `just rust-ci` (60 targets), `just quality` (771) y `just md-lint`/`mermaid-check` verdes |
-| TD-7 | Inventario de skills desalineado con `spec-payload-skills.md` | 2026-12-09: CERRADA; spec enmendada a **40** (+ `latex-document-skill`, `197d534`) y sus 81 previews `examples/` retirados (`8f298a9`) |
+| TD-1 | Own flow+MCP glue with contract tests and golden vault | 2026-10-27 Phase 2: "Paid"; 404 tests, thin layer via `ChunkReader` |
+| TD-2 | PDF/docx cost outside the 30 s Δ | 2026-11-12 T2: CLOSED A+B; 335 pages = 50,6 s; progress on `stderr` |
+| TD-3 | Model change requires re-index; detection and command | 2026-10-28 T17: closed; real `reindex --confirm`, 16 e2e tests |
+| TD-8 | Folder alias `00-Resources`/`01-Tasks` vs canonical | 2026-11-13: extended and resolved; exact case in flow/payload/wizard |
+| TD-13 | Citation not re-verified against the live file | 2026-11-13 T7: CLOSED; `--spot-check` 6/6, exit 1 on edit |
+| TD-15 | No retrieval-relevance eval | 2026-11-12 T3: CLOSED; recall@5 = 1.00 (10/10), 20 notes |
+| TD-16 | Read path with no retries on LiteLLM failure | 2026-11-03 T6: CLOSED; `LiteLLMEmbedder` with backoff (D56) |
+| TD-18 | Duplicated config/JSON readers in the wizard | 2026-10-29: PAID; single set in `text.rs`, +692/−836 |
+| TD-26 | D42: index roots travelled per call | 2026-11-03: Closed; persistent `INDEXER_DIR`, `index_refresh()` with no args |
+| TD-27 | D54: PDF with no heading hierarchy | 2026-11-13 T10: CLOSED; reaffirmed, 0/6 303 citations with heading |
+| TD-28 | `embedder_menu.rs` at 894 lines | 2026-11-13 T11-a: CLOSED; 298 + 4 flat modules, 178 literals |
+| TD-29 | `require_local_model` only saw a non-empty directory | 2026-11-13 T11-b: CLOSED; `snapshot_defect`, 4 tests |
+| TD-30 | Rebased merge fixture (compares the payload with itself) | 2026-11-09: CLOSED; synthetic merge D-P5-9, 875-file idempotence |
+| TD-33 | Revised payload format (ADR-012) undocumented | 2026-11-11: paid in the wave; ADR-012 + 4 specs + SPEC.md |
+| TD-45 | One-version divergence Cargo vs pyproject | 2026-11-19 T1: CLOSED; both at canonical `0.1.0` |
+| TD-46 | ADR-014/015 Proposed and deps unapproved | 2026-11-19 T0/T1: CLOSED; Accepted + maturin/ratatui/crossterm |
+| TD-47 | `device` drift: presets with no field and swap overwrites it | 2026-11-19 T4: CLOSED; `Preset.device`, preserved, 386 tests |
+| TD-48 | `update`/`desinstall` nonexistent or with reduced scope | 2026-11-19 T5: CLOSED; `.bak` backup, 0,293 s / 1,44 s |
+| TD-49 | Full-screen TUI with buttons (ratatui+crossterm) | 2026-11-19 T8: CLOSED; verified on a real 80×24 TTY |
+| TD-50 | Loader anti-exfiltration guard with no test | 2026-11-19 T6: CLOSED; `test_config.py:412`, 707 tests |
+| TD-51 | cargo-dist retirement materialized not executed | 2026-11-23 Phase 6.7: CLOSED; `dist.toml` deleted, `release.yml` 1 job |
+| TD-54 | `e2e_swap.rs` at 1068 lines | 2026-11-23 `c2bad3c`: CLOSED; 4 files, 24 identical tests |
+| TD-59 | Empty directories after the rollback | 2026-11-23 `8e7ba72`: CLOSED; `compensate_phase3` prunes ancestors |
+| TD-68 | ENOSPC mapped as `PermissionDenied` | 2026-11-23 `8b329c3`: CLOSED; `StorageFull`→`DiskFull` (30) |
+| R6 | `pyproject.toml` omits the `tepochcalli_mcp.tools` subpackage | 2026-10-28 T9: closed; import verified in F5, re-check in T20 |
+| D-b | Windows out of matrix and untested | 2026-11-13: CLOSED signed as "declared"; verification in TD-52/55 |
+| M6 | Release never executed (CI and release with assets) | 2026-11-24 CI run `45316624910`; beta.1/beta.2 tags with tar+sha256; PyPI wheels 0.1.0b1/b2 |
+| `opencode_payload_before_t9.json` | Pre-T9 fixture ageing with the payload | 2026-11-09 (TD-30): replaced by `opencode_payload_synthetic.json` (verified) |
+| TD-63 | `split_once('\0')` with no exerciser after bounding | 2026-12-03 (`c5744f2`): CLOSED; `swap::unpack_external` is the sole reader of the `model\0api_key` pair |
+| TD-67 | `payload.rs` 759 lines; duplicated walker ~25-30 lines | 2026-12-03 (`fbc77df`): CLOSED; `walk_tree` + `EntryPolicy` with the three guards in one place; 606 lines |
+| TD-74 | The claim "resumable HF cache" is false in `huggingface_hub` 1.33.0 | 2026-12-03 (`ffd2fb7`): CLOSED; `model_store.py:16` and `embedder_gate.rs:303` deny cross-process resumption |
+| TD-81 | `EmbedderChoice::PresetDefault` named "default" what was the catalog's first row, against ADR-020 | 2026-12-03 (`88a1e74`): CLOSED with no rename; the catalog and the variant are retired and V-10 goes on to choose the execution mode (2026-12-03 Amendment of ADR-020) |
+| TD-84 | Canonical payload MODEL_DIR (ADR-023 §4.3, ADR-024 §4.1): plural in both `opencode.json` files, staging `edit` deny (global 324) and 2 P5 lines in the `.gitignore` template | 2026-12-08 (S1 Phase 6.13): CLOSED; `config.py` (`MODEL_DIR_ENV` + `resolve_models_dir` + `ModelDirError`), `diagnostics.py` (`KNOWN_ENV` + `model_dir_problems`), relative `rag_status` with `ValueError`→`VALIDATION_ERROR`; `payload_permissions` 143 + `model_dir` 17 + `opencode_payload_registration` 2 green, `quality` and `md-lint` 0 issues |
+| TD-82 / TD-83 / TD-85 / TD-85-part-S3 | Split of `specs/spec-installer-wizard.md` (>500 lines), stages I/U/C/D/R amendment, `Stage` rename (F1–F8 → I/U/C/D/R, legacy `.install-state` mapped) and auto-GC retirement | 2026-12-08 (S3/S5 Phase 6.13): **CLOSED** — current contract 365 lines + history 375 (both <500) with re-indexed links; 323 tests to `Stage`; `swap.rs` (925) and `embedder_gc.rs` (139) deleted with dead `--keep-previous` (`gc/keep` grep empty in `crates/tepochcalli/src`, `F[1-8]` grep commented-historical only); `int_embedder_stages.rs` (9 tests), `just rust-ci` (60 targets), `just quality` (771) and `just md-lint`/`mermaid-check` green |
+| TD-7 | Skills inventory misaligned with `spec-payload-skills.md` | 2026-12-09: CLOSED; spec amended to **40** (+ `latex-document-skill`, `197d534`) and its 81 `examples/` previews retired (`8f298a9`) |
 
-## Deuda técnica pendiente
+## Pending technical debt
 
-| ID | Deuda | Complejidad | Próxima acción |
+| ID | Debt | Complexity | Next action |
 | --- | --- | --- | --- |
-| TD-4 | Obsolescencia del índice con editores externos; sin watcher | L | Decidir `auto_refresh` opt-in en spec nueva (rompe ADR-002) |
-| TD-5 | Migración LEANN sin ejecutar (97 % menos storage) | L | Revisar en 2027-04 con bench bajo contrato ADR-005 |
-| TD-6 | MCP-first en prompt editable; tracker de plugin/tool abierto | L | Verificar regla en prompts y decidir plugin Phase 6+ |
-| TD-11 | TOCTOU de symlinks/hardlinks sin re-chequeo fd | L | Re-chequear al leer si el conector expone `O_NOFOLLOW` |
-| TD-22 | OfficeCLI como conversor/path soportado: integrar el binario autocontenido (release v1.0.164, 2026-12-07, Apache-2.0) y su MCP nativo `officecli mcp opencode`; instalación oficial `curl -fsSL https://raw.githubusercontent.com/iOfficeAI/OfficeCLI/main/install.sh \| bash` (Windows `install.ps1`); los digest sha256 por asset y `SHA256SUMS` **ya vienen en el release**; retiro de 6 skills y de la entrada MCP `excel` | L | Implementar el soporte de Office CLI como conversor/path de Tepochcalli (no «plumbing» de checksums, ya provisto upstream): <https://github.com/iOfficeAI/OfficeCLI> · <https://api.github.com/repos/iOfficeAI/OfficeCLI/releases/latest> · <https://raw.githubusercontent.com/iOfficeAI/OfficeCLI/main/install.sh> |
-| TD-31 | Corrida D9 de los 9 comandos diferida al QA | L | Correr runbook con transcript y árbol final; enmendar si falla |
-| TD-35 | FTS en inglés sobre corpus ES: 4/7 pares flexivos | L | Medir 3 opciones con `fts_probe.py` y escribir ADR |
-| TD-36 | Criterio 6: ratio Δ 6,17× (15,7 s vs 2,5 s) | L | Decidir ADR sobre walk; medir con `bench_scale_ratio.py` |
-| TD-37 | Techo 1600 tokens es estimación: 1789 reales, 5 de margen | L | Bajar techo a ~1500 o reformular con ADR sobre ADR-005 |
-| TD-43 | Refactors estructurales deferidos (run_phases 10 params, matches) | L | Pasada de refactoring dedicada, sin mezclar con features |
-| TD-44 | Diez sugerencias de seguridad sin fijar (http, secretos, @latest) | L | Hardening por tandas; empezar por (a) downgrade http y (j) DNS |
-| TD-52 | Smoke TTY/uvx en Windows nunca ejercitado | L | Runner windows-latest con consola real, recorrer 4 escenarios H5 |
-| TD-55 | Ctrl+C y rollback bajo `uvx` en Windows sin probar | L | Cancelar a mitad de descarga en Windows y verificar rollback |
-| TD-57 | Residuo de F3 sin intent: copias no distinguibles | L | Journal por fichero o snapshot del árbol F3 para borrar |
-| TD-65 | Barra real salvo H6: sin feed de bytes para F3–F8 | L | Añadir feed de bytes al contrato del flow para F3–F8 |
-| TD-71 | Canal publicado incompleto: OIDC y decisión de binarios | L | Migrar `publish.yml` a Trusted Publishing y decidir binarios |
-| D6-4 | Fallos API dentro del update de cocoindex salen `INTERNAL` | L | Engancharse a retries/batch de cocoindex o aceptar como límite |
-| CR-6 | SDK responde tipos inválidos con texto libre | L | Adoptar validación/hook canónico si MCP v2 lo publica |
-| TD-77 | Ruta de la rueda sin verificar en Windows: la resolución del payload embebido (`TEPOCHCALLI_PAYLOAD_DIR` → `current_exe().canonicalize()/../..`) no corre en Windows; PyPI publica `0.1.0b15` solo como `manylinux` (beta.15, 2026-12-11). No existe un TD específico de macOS: Windows/macOS quedan **build-from-source**, sin ruedas publicadas para esas plataformas | L | Verificar en el runner windows-latest de TD-52 (no duplicar: TD-52/55 ya cubren consola y Ctrl+C); macOS queda como riesgo declarado, sin TD propio |
-| F-T20 | Spec wizard Approved sin probar contra tabla §6.3 | L | Ejecutar tabla §6.3; divergencias ⇒ ADR o nota de mapeo |
-| TD-14 | Regla de cita y `/validate`/`/cite` con evidencia desactualizada | M | Re-verificar regla en prompts y refrescar evidencia |
-| TD-17 | `E_API_AUTH` nombra solo la env var, no el toml | M | Redactar mensaje sin fuente; sync docstring/spec/test |
-| TD-19 | Cuatro loops de flags CLI copiados en `main.rs` | M | Extraer parser con tabla de spec y test nuevo |
-| TD-20 | `map_io`/`map_fs_err` blanket vs clasificación de `http.rs` | M | Aplicar bandas V-6 con test por `ErrorKind` |
-| TD-21 | Mini-parsers JSON hand-rolled con `serde_json` disponible | M | Migrar con auditoría byte-a-byte de fixtures |
-| TD-23 | `WizardError::ModelMismatch` variante muerta | M | Decidir guarda real o documentar como reservado MCP |
-| TD-24 | F5 import-check: segundo spawn python fuera de `flow_cli.rs` | M | Adoptar `run_flow_cli` con `extra_env=&[]` o documentar |
-| TD-25 | `swap.rs` swallow `unwrap_or(("", ""))` en litellm sin NUL | M | `ok_or(Internal)?` + test `litellm sin NUL → Err` |
-| TD-32 | `installer.rs` 795 y `int_phase_f8_mcp_merge.rs` 854 líneas | M | Extraer a <500 y `RecordingProc` a `tests/common/` |
-| TD-38 | Coste de arranque del stack ML en los gates: `test-mcp-tools`/`test-engine` siguen sobre el tope blando de 600 s (beta.15: **821 s**/**854 s**); el import del stack con 3 workers xdist cuesta ~250 s. Veredicto F1 (beta.15, sin cambio de código): la primera `index_refresh` tarda **251 s** frente a **13 s** en caliente — coste inherente en proceso (lifespan de CocoIndex una vez por proceso, import lazy de torch/modelo + warmup CUDA, primera creación de LMDB/tabla), amplificado en NTFS/fuseblk; `bench_delta` mide p95 **en caliente por diseño**. No es un bug: el dueño ordenó no corregirlo en F1; evidencia en `CHANGELOG.md` (`[Unreleased]`) | M | Optimizar la importación del stack ML en el gate `test-embed` (ya existe arranque ligero en `embed-check`): re-baselinear con el mismo procedimiento y decidir si compartir proceso write/read; el límite de 600 s sigue siendo informativo |
-| TD-39 | Segundo `os.walk` + lstat por fichero en `walk_skips` | M | Tras reasentar tests, iterar `DirEntry` de `scandir` |
-| TD-40 | `index_models()` materializa ~100-200k dicts por `search` (**medido 2026-12-03**: 36,5 ms de un p95 de 97 ms, el 38 %; O(chunks), amenaza los criterios de `<500 ms` y de escala a 10k notas) | M | Cachear por mtime/`table.version()` + `to_arrow().unique()` |
-| TD-41 | Extracción two-phase retiene hasta 2 GiB en RAM | M | Streaming al stage cuando el payload se acerque al cap |
-| TD-42 | Brazo `{ok:false}` de `parse_refresh` inalcanzable en wire | M | Reasentar 4 tests a la forma real o documentar defensa |
-| TD-53 | `--payload` del checkout arrastra `venv/` de 2,1 GB | M | Excluir runtime en `LocalPayload` o validar y abortar |
-| TD-56 | Barra de progreso verificada solo en `TestBackend` | M | Smoke en TTY real capturando 2 frames separados |
-| TD-58 | Byte-identidad en `db/`, `bin/`, `venv/` tras re-ejecución | M | Comparar árboles derivados o excluir del contrato |
-| TD-60 | Panel dice «sin red» aunque el host esté inalcanzable | M | Distinguir host inalcanzable de sin red + e2e |
-| TD-61 | `mirror_pending` sin sonda tras el consentimiento del prompt de consola (`dialoguer`; antes «consentimiento TUI» — ADR-019 Accepted 2026-12-01) | M | Sonda post-consentimiento con TTY simulado |
-| TD-62 | Carrera hijo-ya-muerto no determinista en `run_inner` | M | Puerto/reloj inyectable para el veredicto del watcher |
-| TD-64 | Test #9 Linux-only: depende de `setsid` | M | Sustituto portable o medirlo en Windows (TD-55) |
-| TD-69 | Redirecciones `ureq` sin re-validar esquema por salto | M | Decidir threat model; usar `https_only` por petición |
-| TD-70 | `update` sin panel de consentimiento y `https_only` fijo | M | Resolver de payload único entre `install` y `update` |
-| D6-3 | `verify.py` ignora provider y embebe en local siempre | M | Reusar fábrica `tepochcalli_mcp.embedder` desde `verify.py` |
-| CR-1 | `_scrub` solo borra la cadena exacta del secreto | M | Normalizar encodings conocidos (URL, escapes JSON) |
-| CR-7 | `O_EXCL`/retry multiusuario en `_write_atomic` | M | Solo si aparece caso multiusuario (TD-11/R5) |
-| CR-8 | `db_size_bytes` sigue con `rglob` recursivo de `db/` | M | `os.scandir` de 1 nivel o caché por sesión |
-| TD-75 | GAP de permisos del vault: `read * allow` global (`obsidian-workspace/opencode.json:1506`) hace legible `tepochcalli.toml` con `api_key` en claro por los 5 agentes (`tests/unit/test_payload_permissions.py:51,208` lo documentan como GAP) | M | Regla global `deny` en la ruta nueva con exclusiones (p. ej. `tepochcalli.toml.example`) y test de allow-GAP a deny — ADR-021 §Impacto c; la regla la escribe el dueño en spec-payload-permissions + payload |
-| TD-76 | Carga de `mistralai/Mistral-Multimodal-Embed-1B` (`custom_code`/`auto_map`) con el `sentence-transformers` pineado **sin medir**: ADR-020 §Preguntas abiertas 3 quedó **resuelta por el dueño el 2026-12-02** — Mistral/Qwen son solo **ejemplos del prompt**, no se promocionan a `presets.toml`, **no se descargan los ~2,48 GB** y el gate `test-embed` decide sobre el ID del usuario | M | **Sin medición prevista**: el límite queda declarado en [ADR-020](adr/adr-020-catalogo-embedders-sin-default.md) §Preguntas abiertas resueltas; ninguna ID de ejemplo se promociona a catálogo |
-| TD-9 | `FutureWarning` de `get_sentence_embedding_dimension` sin disparar | S | Correr suite Phase 1 antes de aceptar bumps |
-| TD-10 / TD-12 | **Revisión de pins RAG/MCP y eliminación de duplicados.** Líneas directas de `obsidian-workspace/.tepochcalli/pyproject.toml:8-27`: `cocoindex[lancedb,sentence-transformers,litellm]==1.0.25`, `mcp==2.3.0`, `markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9`; `uv.lock` = **210 paquetes**. No hay dependencias directas duplicadas: `lancedb`/`pyarrow`/`litellm`/`sentence-transformers` llegan por extras de cocoindex y `beautifulsoup4`/`markdownify`/`requests`/`openpyxl`/`python-pptx`/`pdfminer-six` por extras de markitdown. Upstream: cocoindex **1.4.0**, markitdown **0.1.10** (2026-12-03), mcp **2.3.0** (vigente). ADR-011 mantiene cocoindex + markitdown como las únicas dos librerías | S | Recortar extras/constraints, **no** borrar las líneas directas. El salto a cocoindex 1.4.0 es API-significant: verificar código y benchmarks antes de actuar; oráculo `uv.lock` + suite delta en cada bump. Fuentes: <https://pypi.org/pypi/cocoindex/json> · <https://pypi.org/pypi/markitdown/json> · <https://pypi.org/pypi/mcp/json> |
-| TD-34 | Refs a skills/subagentes del payload sin verificar | S | `ls .opencode/skills` + grep de carga en QA (TD-31) |
-| TD-66 | Guion agotado y Ctrl+C ambos `UserAborted` | S | Añadir contexto de uso si se necesita diagnóstico |
-| TD-72 | `release.yml` ejecutado; falta archivar evidencia del guard | S | Archivar release+asset+`sha256sum -c` del guard |
-| TD-73 | `THIRD-PARTY.md` sin textos completos de licencia | S | Generar aviso con textos antes de release GA |
-| R5 | TOCTOU de slug en `add_source`, aceptado single-user | S | Evaluar `O_EXCL`/reintento si llega multi-proceso |
-| D6-6 | Primera indexación litellm: llamada extra de dims | S | Vigilar que cocoindex no la añada por pasada |
-| F-T7-4 | Spec pide asserts de `took_ms` <500 en CI (anti-flake) | S | Enmendar §Testing: bench local, no CI |
-| FIX_OFFLINE_NO_CACHE | Literal del `fix_hint` sin ancla en spec | S | Fijar literal en spec o test con fuente externa |
-| Q-2 | 4 puntos de margen: `refresh_lock` 83 %, `verify` 94 % | S | Cubrir ramas del lock y `verify.py` |
-| Q-3 | Precedencia `VALIDATION_ERROR > E_NO_EMBEDDER` sin test | S | Test por pares al tocar `add_source` |
-| CR-2 | `INDEXED_FIELDS` sin `Final` | S | Añadir `Final` al tocar `add_source` |
-| CR-3 | `_meta_seam` rename pendiente en `rag_status` | S | Renombrar con el próximo wiring de `rag_status` |
-| CR-4 | Shadowing de `effective_top_k` en `search.py` | S | Renombrar variable en próxima pasada sobre `search` |
-| TD-78 | `parsers.py:225` (`model = "" if config is None else model_id(config)`) es la única rama que puede estampar `model: ""`, y ningún test fija su semántica aguas abajo: el read path compara contra `model_id(config)` no vacío y leería esas filas como `E_MODEL_MISMATCH`. Su único caller de producción (`app.py:295`) pasa config siempre | S | Eliminar la rama (exigir config) o cubrirla con un test que declare la semántica esperada |
-| TD-79 | Tres mappers `io::Error → WizardError` con defaults que discrepan: `payload.rs` (else→30), `maintenance.rs` (else→31) y `swap::map_fs_err`, que descarta el kind entero. Unificarlos con `From<std::io::Error>` **cambia códigos 30↔31** | M | Decidir el mapeo canónico, unificarlo y pinear el código por caso |
-| TD-80 | Flake en los dos tests `#[cfg(test)]` de `TEPOCHCALLI_PAYLOAD_DIR`: comparten la env var y `EnvGuard` restaura el valor del vecino, así que uno puede observar el `remove_var` del otro (~1 de 40 corridas) | S | Serializar ambos tests con un `Mutex` de módulo |
-| TD-86 | La caché de `models()` en `backend.py:31-46` (`_models_generation`) solo se invalida con `invalidate_models_cache()`, que llaman los handlers de refresh del proceso; un escritor externo (flow/`reindex` en otro proceso) no la ve hasta el siguiente refresh → `rag_status` puede reportar un conteo/modelo viejo | M | Decidir contrato multi-escritor: detectar `table.version()`/mtime o documentar el invariante de escritor único y el `invalidate` explícito |
-| TD-87 | `phase7.rs`, `phase8.rs` y `phase8_verify.rs` conservan los nombres F7/F8 aunque implementan I5 (index-meta) e I1 (merge `mcp.servers`); el renombre a `Stage` paró en el enum y el runner | M | Renombrar módulos y sus `mod`/rutas cuando una pasada toque el flujo Install (coste alto: churn de imports/tests) |
-| TD-88 | `embedder_pick.rs:29-33` empaqueta la API key en `Phase6Report.model` con separador `\0` (`format!("{}\u{0}{key}", preset.model)`), camino único y preexistente | S | Documentar el contrato del par `model\0api_key` o migrar a un campo dedicado al tocar el picker |
-| TD-89 | `adapters/logging.rs` mide 667 líneas con ~6 responsabilidades (subscriber, writers, redactor, trail, archivo rotado, flush); entra en el tramo 501–700 justificado, pero es candidato a split | M | Partir por seam (redactor / writers / trail) en una pasada de refactor dedicada |
-| TD-90 | `map_fs` (`maintenance.rs:202-207`) mapea `EXDEV` a `PhaseFailed` con el errno en `detail` en vez de darle un código de error propio | S | Añadir variante/código dedicado si un tercer call-site necesita distinguir el cruce de filesystem |
-| TD-91 | `logs-prune` (`Justfile:823-869`) no tiene test automatizado: 35 líneas de bash destructivo (`rm -f`) cuyo único aval es el self-check manual registrado en `CHANGELOG.md` | S | `tests/support/test_logs_prune.py` en `test-acceptance`: `tmp_path` como `XDG_STATE_HOME` (105 `.log` + señuelos), corre la receta con `just --justfile`, assert 100 `.log`/borrados correctos/segunda corrida silenciosa; `skip` sin GNU `find -printf` |
-| TD-92 | Variantes CUDA `cu130`/`cu126` y runtime ROCm/AMD sin smoke de extremo a extremo en GPUs reales de sus clases: `cu130` verificado solo a nivel de lock (S3/ADR-026 `c3d16de`, gate `--device` con fakes); `cu126` (5.0 ≤ CC < 7.5, ADR-027 `f16aa7f`) igual, sin corrida real — la primera de campo es la GTX 1050 (sm_61) del dueño, cuyo fallo con `cu130` en beta.13 (rollback a ~24 min, snapshot conservado) motiva ambas; ningún Install con `device=cuda*` ha sincronizado `--extra cu130`/`cu126` ni ejecutado `SentenceTransformer(device=...)` sobre hardware CUDA. La orquestación del reintento CPU tras fallo del gate (`558bcb3`: precheck `E_DEVICE_UNSUPPORTED` + `offer_cpu_retry` en Install) carece de e2e: solo tests unitarios del helper/prompt | M | Disparador: corridas de campo del dueño — Install completo con `device=cuda` en la GTX 1050 (sync `cu126` + gate V-20 sin saltar, tiempos y errores) y, cuando haya GPU CC ≥ 7.5, el equivalente `cu130`; y una corrida AMD Linux real (sync `rocm714` + gate HIP sin saltar) cuando haya hardware AMD disponible; seam e2e del reintento CPU (gate forzado a fallar ⇒ prompt ⇒ persiste `device=cpu` sin re-descarga; aborto ⇒ rollback); la variante ROCm (`rocm714`, ADR-028) suma la falta de corrida real install+gate HIP en Linux AMD (pendiente de campo; en Windows/macOS las filas AMD quedan bloqueadas por diseño, sin ruedas ROCm); hasta entonces las tres variantes se declaran verificadas solo a nivel de lock/unitario |
-| TD-93 | `embedder_presence` (`crates/tepochcalli/src/application/installed.rs:41-54`) declara `LocalModel` con tal de que `.tepochcalli/models/` tenga una primera entrada, incluido el junk de `HF_HOME` (bookkeeping ajeno a un snapshot pineado) que el escaneo C1 de Change ya filtra con `list_snapshots` (`1133fbe`, `f464096`); la cabecera Home puede afirmar modelo local sin snapshot válido | S | Reutilizar `list_snapshots` filtrado (nombre pineado + directorio) en cuanto se toque `installed.rs`; test: models solo con junk ⇒ `None` |
-| TD-94 | **Publicación alpha — propuesta futura, NO implementada.** Convertir `just pypi-publish-beta` en `just pypi-publish-alpha` para prereleases `alpha`; betas y releases completos pasan por el protocolo tag-driven de `CONTRIBUTING.md` (guard tag == Cargo.toml == CHANGELOG y environment `release`). El regex de `Justfile:570` ya acepta `alpha`, así que solo cambiarían el nombre/default de la receta y los portadores de versión cuando se implemente. **Esta orden no toca el Justfile** | S | Con autorización expresa del dueño: renombrar receta + default y alinear portadores de versión en el mismo cambio; sin tocar `CONTRIBUTING.md` ni el Justfile en esta pasada documental |
+| TD-4 | Index obsolescence with external editors; no watcher | L | Decide opt-in `auto_refresh` in a new spec (breaks ADR-002) |
+| TD-5 | LEANN migration not executed (97 % less storage) | L | Review in 2027-04 with a bench under the ADR-005 contract |
+| TD-6 | MCP-first in an editable prompt; open plugin/tool tracker | L | Verify the rule in prompts and decide on a Phase 6+ plugin |
+| TD-11 | Symlink/hardlink TOCTOU with no fd re-check | L | Re-check on read if the connector exposes `O_NOFOLLOW` |
+| TD-22 | OfficeCLI as a supported converter/path: integrate the self-contained binary (release v1.0.164, 2026-12-07, Apache-2.0) and its native `officecli mcp opencode` MCP; official installation `curl -fsSL https://raw.githubusercontent.com/iOfficeAI/OfficeCLI/main/install.sh \| bash` (Windows `install.ps1`); sha256 digests per asset and `SHA256SUMS` **already ship in the release**; retirement of 6 skills and of the `excel` MCP entry | L | Implement Office CLI support as a Tepochcalli converter/path (not checksum "plumbing", already provided upstream): <https://github.com/iOfficeAI/OfficeCLI> · <https://api.github.com/repos/iOfficeAI/OfficeCLI/releases/latest> · <https://raw.githubusercontent.com/iOfficeAI/OfficeCLI/main/install.sh> |
+| TD-31 | D9 run of the 9 commands deferred to QA | L | Run the runbook with a transcript and final tree; amend if it fails |
+| TD-35 | English FTS over an ES corpus: 4/7 inflected pairs | L | Measure 3 options with `fts_probe.py` and write an ADR |
+| TD-36 | Criterion 6: Δ ratio 6,17× (15,7 s vs 2,5 s) | L | Decide an ADR on the walk; measure with `bench_scale_ratio.py` |
+| TD-37 | 1600-token ceiling is an estimate: 1789 real, 5 margin | L | Lower the ceiling to ~1500 or reformulate with an ADR over ADR-005 |
+| TD-43 | Deferred structural refactors (run_phases 10 params, matches) | L | Dedicated refactoring pass, unmixed with features |
+| TD-44 | Ten unfixed security suggestions (http, secrets, @latest) | L | Batch hardening; start with (a) http downgrade and (j) DNS |
+| TD-52 | TTY/uvx smoke on Windows never exercised | L | windows-latest runner with a real console, walk the 4 H5 scenarios |
+| TD-55 | Ctrl+C and rollback under `uvx` on Windows untested | L | Cancel midway through a download on Windows and verify the rollback |
+| TD-57 | F3 residue with no intent: indistinguishable copies | L | Per-file journal or F3 tree snapshot for deletion |
+| TD-65 | Real bar except H6: no byte feed for F3–F8 | L | Add a byte feed to the flow contract for F3–F8 |
+| TD-71 | Published channel incomplete: OIDC and binary decision | L | Migrate `publish.yml` to Trusted Publishing and decide on binaries |
+| D6-4 | API failures inside the cocoindex update come out as `INTERNAL` | L | Hook into cocoindex retries/batching or accept as a limit |
+| CR-6 | SDK responds with invalid types in free text | L | Adopt canonical validation/hook if MCP v2 publishes it |
+| TD-77 | Wheel path unverified on Windows: embedded-payload resolution (`TEPOCHCALLI_PAYLOAD_DIR` → `current_exe().canonicalize()/../..`) does not run on Windows; PyPI publishes `0.1.0b15` as `manylinux` only (beta.15, 2026-12-11). There is no specific macOS TD: Windows/macOS remain **build-from-source**, with no published wheels for those platforms | L | Verify on the TD-52 windows-latest runner (do not duplicate: TD-52/55 already cover console and Ctrl+C); macOS remains a declared risk, with no own TD |
+| F-T20 | Approved wizard spec untested against the §6.3 table | L | Run the §6.3 table; divergences ⇒ ADR or mapping note |
+| TD-14 | Citation rule and `/validate`/`/cite` with stale evidence | M | Re-verify the rule in prompts and refresh the evidence |
+| TD-17 | `E_API_AUTH` names only the env var, not the toml | M | Write a source-less message; sync docstring/spec/test |
+| TD-19 | Four copied CLI flag loops in `main.rs` | M | Extract a parser with a spec table and a new test |
+| TD-20 | `map_io`/`map_fs_err` blanket vs `http.rs` classification | M | Apply V-6 bands with a per-`ErrorKind` test |
+| TD-21 | Hand-rolled JSON mini-parsers with `serde_json` available | M | Migrate with a byte-by-byte fixture audit |
+| TD-23 | Dead `WizardError::ModelMismatch` variant | M | Decide on a real guard or document it as MCP-reserved |
+| TD-24 | F5 import-check: second python spawn outside `flow_cli.rs` | M | Adopt `run_flow_cli` with `extra_env=&[]` or document it |
+| TD-25 | `swap.rs` swallows `unwrap_or(("", ""))` in litellm with no NUL | M | `ok_or(Internal)?` + test `litellm with no NUL → Err` |
+| TD-32 | `installer.rs` 795 and `int_phase_f8_mcp_merge.rs` 854 lines | M | Extract to <500 and `RecordingProc` to `tests/common/` |
+| TD-38 | ML stack startup cost in the gates: `test-mcp-tools`/`test-engine` remain over the 600 s soft cap (beta.15: **821 s**/**854 s**); the stack import with 3 xdist workers costs ~250 s. F1 verdict (beta.15, no code change): the first `index_refresh` takes **251 s** vs **13 s** warm — in-process inherent cost (CocoIndex lifespan once per process, lazy torch/model import + CUDA warmup, first LMDB/table creation), amplified on NTFS/fuseblk; `bench_delta` measures p95 **warm by design**. It is not a bug: the owner ordered not to fix it in F1; evidence in `CHANGELOG.md` (`[Unreleased]`) | M | Optimize the ML stack import in the `test-embed` gate (a light start already exists in `embed-check`): re-baseline with the same procedure and decide whether to share the write/read process; the 600 s limit remains informative |
+| TD-39 | Second `os.walk` + per-file lstat in `walk_skips` | M | After reseating tests, iterate `scandir` `DirEntry`s |
+| TD-40 | `index_models()` materializes ~100-200k dicts per `search` (**measured 2026-12-03**: 36,5 ms of a 97 ms p95, 38 %; O(chunks), threatens the `<500 ms` and 10k-note scale criteria) | M | Cache by mtime/`table.version()` + `to_arrow().unique()` |
+| TD-41 | Two-phase extraction retains up to 2 GiB in RAM | M | Stream to the stage when the payload nears the cap |
+| TD-42 | Unreachable `{ok:false}` arm of `parse_refresh` on the wire | M | Reseat 4 tests to the real shape or document the defence |
+| TD-53 | Checkout `--payload` drags a 2,1 GB `venv/` | M | Exclude the runtime in `LocalPayload` or validate and abort |
+| TD-56 | Progress bar verified only on `TestBackend` | M | Smoke on a real TTY capturing 2 separate frames |
+| TD-58 | Byte-identical `db/`, `bin/`, `venv/` after re-execution | M | Compare derived trees or exclude from the contract |
+| TD-60 | Panel says "no network" although the host is unreachable | M | Distinguish unreachable host from no network + e2e |
+| TD-61 | `mirror_pending` with no probe after the console prompt consent (`dialoguer`; formerly "TUI consent" — ADR-019 Accepted 2026-12-01) | M | Post-consent probe with a simulated TTY |
+| TD-62 | Nondeterministic already-dead-child race in `run_inner` | M | Injectable port/clock for the watcher verdict |
+| TD-64 | Test #9 Linux-only: depends on `setsid` | M | Portable substitute or measure it on Windows (TD-55) |
+| TD-69 | `ureq` redirects with no scheme re-validation per hop | M | Decide the threat model; use `https_only` per request |
+| TD-70 | `update` with no consent panel and fixed `https_only` | M | Resolve a single payload between `install` and `update` |
+| D6-3 | `verify.py` ignores the provider and always embeds locally | M | Reuse the `tepochcalli_mcp.embedder` factory from `verify.py` |
+| CR-1 | `_scrub` only deletes the secret's exact string | M | Normalize known encodings (URL, JSON escapes) |
+| CR-7 | Multiuser `O_EXCL`/retry in `_write_atomic` | M | Only if a multiuser case appears (TD-11/R5) |
+| CR-8 | `db_size_bytes` still with recursive `rglob` of `db/` | M | 1-level `os.scandir` or per-session cache |
+| TD-75 | Vault permission GAP: global `read * allow` (`obsidian-workspace/opencode.json:1506`) makes `tepochcalli.toml` with a plaintext `api_key` readable by the 5 agents (`tests/unit/test_payload_permissions.py:51,208` document it as a GAP) | M | Global `deny` rule on the new path with exclusions (e.g. `tepochcalli.toml.example`) and allow-GAP-to-deny test — ADR-021 §Impact c; the owner writes the rule in spec-payload-permissions + payload |
+| TD-76 | Loading of `mistralai/Mistral-Multimodal-Embed-1B` (`custom_code`/`auto_map`) with the pinned `sentence-transformers` **unmeasured**: ADR-020 §Open questions 3 was **resolved by the owner on 2026-12-02** — Mistral/Qwen are only **prompt examples**, not promoted to `presets.toml`, **the ~2,48 GB are not downloaded** and the `test-embed` gate decides on the user's ID | M | **No measurement planned**: the limit stays declared in [ADR-020](adr/adr-020-catalogo-embedders-sin-default.md) §Resolved open questions; no example ID is promoted to the catalog |
+| TD-9 | `get_sentence_embedding_dimension` `FutureWarning` untriggered | S | Run the Phase 1 suite before accepting bumps |
+| TD-10 / TD-12 | **RAG/MCP pin review and duplicate elimination.** Direct lines of `obsidian-workspace/.tepochcalli/pyproject.toml:8-27`: `cocoindex[lancedb,sentence-transformers,litellm]==1.0.25`, `mcp==2.3.0`, `markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9`; `uv.lock` = **210 packages**. There are no duplicated direct dependencies: `lancedb`/`pyarrow`/`litellm`/`sentence-transformers` arrive via cocoindex extras and `beautifulsoup4`/`markdownify`/`requests`/`openpyxl`/`python-pptx`/`pdfminer-six` via markitdown extras. Upstream: cocoindex **1.4.0**, markitdown **0.1.10** (2026-12-03), mcp **2.3.0** (current). ADR-011 keeps cocoindex + markitdown as the only two libraries | S | Trim extras/constraints, **do not** delete the direct lines. The jump to cocoindex 1.4.0 is API-significant: verify code and benchmarks before acting; `uv.lock` oracle + delta suite at each bump. Sources: <https://pypi.org/pypi/cocoindex/json> · <https://pypi.org/pypi/markitdown/json> · <https://pypi.org/pypi/mcp/json> |
+| TD-34 | Payload skill/subagent refs unverified | S | `ls .opencode/skills` + load grep in QA (TD-31) |
+| TD-66 | Exhausted script and Ctrl+C both `UserAborted` | S | Add usage context if a diagnosis is needed |
+| TD-72 | `release.yml` run; guard evidence archiving missing | S | Archive release+asset+`sha256sum -c` of the guard |
+| TD-73 | `THIRD-PARTY.md` with no full license texts | S | Generate a notice with texts before a GA release |
+| R5 | Slug TOCTOU in `add_source`, accepted single-user | S | Evaluate `O_EXCL`/retry if multi-process arrives |
+| D6-6 | First litellm indexing: extra dims call | S | Watch that cocoindex does not add it per pass |
+| F-T7-4 | Spec asks for `took_ms` <500 asserts in CI (anti-flake) | S | Amend §Testing: local bench, not CI |
+| FIX_OFFLINE_NO_CACHE | `fix_hint` literal with no spec anchor | S | Pin the literal in a spec or test with an external source |
+| Q-2 | 4 margin points: `refresh_lock` 83 %, `verify` 94 % | S | Cover lock and `verify.py` branches |
+| Q-3 | `VALIDATION_ERROR > E_NO_EMBEDDER` precedence with no test | S | Pair test when touching `add_source` |
+| CR-2 | `INDEXED_FIELDS` with no `Final` | S | Add `Final` when touching `add_source` |
+| CR-3 | Pending `_meta_seam` rename in `rag_status` | S | Rename with the next `rag_status` wiring |
+| CR-4 | Shadowing of `effective_top_k` in `search.py` | S | Rename the variable in the next pass over `search` |
+| TD-78 | `parsers.py:225` (`model = "" if config is None else model_id(config)`) is the only branch that can stamp `model: ""`, and no test pins its downstream semantics: the read path compares against non-empty `model_id(config)` and would read those rows as `E_MODEL_MISMATCH`. Its sole production caller (`app.py:295`) always passes config | S | Delete the branch (require config) or cover it with a test declaring the expected semantics |
+| TD-79 | Three `io::Error → WizardError` mappers with disagreeing defaults: `payload.rs` (else→30), `maintenance.rs` (else→31) and `swap::map_fs_err`, which discards the whole kind. Unifying them with `From<std::io::Error>` **changes codes 30↔31** | M | Decide the canonical mapping, unify it and pin the code per case |
+| TD-80 | Flake in the two `#[cfg(test)]` tests of `TEPOCHCALLI_PAYLOAD_DIR`: they share the env var and `EnvGuard` restores the neighbour's value, so one can observe the other's `remove_var` (~1 in 40 runs) | S | Serialize both tests with a module `Mutex` |
+| TD-86 | The `models()` cache in `backend.py:31-46` (`_models_generation`) is only invalidated with `invalidate_models_cache()`, which the process's refresh handlers call; an external writer (flow/`index_refresh()` in another process) does not see it until the next refresh → `rag_status` may report a stale count/model | M | Decide a multi-writer contract: detect `table.version()`/mtime or document the single-writer invariant and the explicit `invalidate` |
+| TD-87 | `phase7.rs`, `phase8.rs` and `phase8_verify.rs` keep the F7/F8 names although they implement I5 (index-meta) and I1 (`mcp.servers` merge); the rename to `Stage` stopped at the enum and the runner | M | Rename modules and their `mod`/paths when a pass touches the Install flow (high cost: import/test churn) |
+| TD-88 | `embedder_pick.rs:29-33` packs the API key into `Phase6Report.model` with a `\0` separator (`format!("{}\u{0}{key}", preset.model)`), a single pre-existing path | S | Document the `model\0api_key` pair contract or migrate to a dedicated field when touching the picker |
+| TD-89 | `adapters/logging.rs` measures 667 lines with ~6 responsibilities (subscriber, writers, redactor, trail, rotated file, flush); it falls in the justified 501–700 stretch, but is a split candidate | M | Split by seam (redactor / writers / trail) in a dedicated refactor pass |
+| TD-90 | `map_fs` (`maintenance.rs:202-207`) maps `EXDEV` to `PhaseFailed` with the errno in `detail` instead of giving it its own error code | S | Add a dedicated variant/code if a third call-site needs to distinguish the filesystem crossing |
+| TD-91 | `logs-prune` (`Justfile:823-869`) has no automated test: 35 lines of destructive bash (`rm -f`) whose only endorsement is the manual self-check recorded in `CHANGELOG.md` | S | `tests/support/test_logs_prune.py` in `test-acceptance`: `tmp_path` as `XDG_STATE_HOME` (105 `.log` + decoys), runs the recipe with `just --justfile`, asserts 100 `.log`/correct deletions/silent second run; `skip` with no GNU `find -printf` |
+| TD-92 | CUDA `cu130`/`cu126` variants and ROCm/AMD runtime with no end-to-end smoke on real GPUs of their classes: `cu130` verified only at lock level (S3/ADR-026 `c3d16de`, `--device` gate with fakes); `cu126` (5.0 ≤ CC < 7.5, ADR-027 `f16aa7f`) likewise, with no real run — the first field one is the owner's GTX 1050 (sm_61), whose failure with `cu130` in beta.13 (rollback at ~24 min, snapshot kept) motivates both; no Install with `device=cuda*` has synced `--extra cu130`/`cu126` or run `SentenceTransformer(device=...)` on CUDA hardware. The CPU-retry orchestration after a gate failure (`558bcb3`: `E_DEVICE_UNSUPPORTED` precheck + `offer_cpu_retry` in Install) lacks e2e: only unit tests of the helper/prompt | M | Trigger: owner's field runs — full Install with `device=cuda` on the GTX 1050 (sync `cu126` + V-20 gate unskipped, times and errors) and, when there is a CC ≥ 7.5 GPU, the `cu130` equivalent; and a real AMD Linux run (sync `rocm714` + HIP gate unskipped) when AMD hardware is available; CPU-retry e2e seam (gate forced to fail ⇒ prompt ⇒ persists `device=cpu` with no re-download; abort ⇒ rollback); the ROCm variant (`rocm714`, ADR-028) adds the missing real install+HIP-gate run on AMD Linux (field pending; on Windows/macOS AMD rows are blocked by design, with no ROCm wheels); until then the three variants are declared verified only at lock/unit level |
+| TD-93 | `embedder_presence` (`crates/tepochcalli/src/application/installed.rs:41-54`) declares `LocalModel` as long as `.tepochcalli/models/` has a first entry, including `HF_HOME` junk (bookkeeping foreign to a pinned snapshot) that the Change C1 scan already filters with `list_snapshots` (`1133fbe`, `f464096`); the Home header may claim a local model with no valid snapshot | S | Reuse filtered `list_snapshots` (pinned name + directory) as soon as `installed.rs` is touched; test: models with junk only ⇒ `None` |
+| TD-94 | **Alpha publication — future proposal, NOT implemented.** Turn `just pypi-publish-beta` into `just pypi-publish-alpha` for `alpha` prereleases; betas and full releases go through the tag-driven protocol of `CONTRIBUTING.md` (tag == Cargo.toml == CHANGELOG guard and `release` environment). The `Justfile:570` regex already accepts `alpha`, so only the recipe name/default and the version carriers would change when implemented. **This order does not touch the Justfile** | S | With express authorization of the owner: rename the recipe + default and align version carriers in the same change; with no touch to `CONTRIBUTING.md` or the Justfile in this documentation pass |
 
-## Deuda no aceptada (evitada por diseño)
+## Unaccepted debt (avoided by design)
 
-* RAG desde cero (BACKLOG.md lo prohíbe explícitamente) → mitigado por ADR-001.
-* Daemon/puerto del índice o del MCP → evitado por ADR-002/005, verificable en bench.
-* Python en el host del usuario → evitado por ADR-004 (uv gestiona CPython).
-* Versiones de deps sin pinear → pyproject + uv.lock (TRD §4).
+* RAG from scratch (BACKLOG.md explicitly forbids it) → mitigated by ADR-001.
+* Index or MCP daemon/port → avoided by ADR-002/005, verifiable in bench.
+* Python on the user's host → avoided by ADR-004 (uv manages CPython).
+* Unpinned dep versions → pyproject + uv.lock (TRD §4).

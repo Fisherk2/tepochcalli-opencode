@@ -1,110 +1,110 @@
 # Product Requirements Document — Tepochcalli v1 (MVP)
 
-**Date:** 2026-10-21 | **Author:** Arquitecto (entrevista /spec) | **Status:** Approved (requisitos: docs/BACKLOG.md)
+**Date:** 2026-10-21 | **Author:** Architect (interview /spec) | **Status:** Approved (requirements: docs/BACKLOG.md)
 
 ## 0. General Description
 
-Tepochcalli es un **workspace de Obsidian para investigación y estudio, potenciado con
-OpenCode V2 y un motor RAG local**. Permite consultas semánticas sobre notas de investigación,
-PDFs académicos y documentación técnica, minimizando el consumo de tokens del LLM mediante
-indexación incremental y recuperación precisa de fragmentos. Se instala con un wizard CLI de
-consola en Rust (bloques secuenciales con `dialoguer`/`indicatif` — [ADR-019](adr/adr-019-asistente-cli-consola.md),
-Accepted 2026-12-01; antes TUI full-screen), que deja el vault listo-para-usar sin que el usuario
-instale Python, Node ni dependencias nativas.
+Tepochcalli is an **Obsidian workspace for research and study, powered with
+OpenCode V2 and a local RAG engine**. It allows semantic queries over research notes,
+academic PDFs and technical documentation, minimizing the LLM token consumption through
+incremental indexing and precise fragment retrieval. It is installed with a Rust console CLI wizard
+(sequential blocks with `dialoguer`/`indicatif` — [ADR-019](adr/adr-019-asistente-cli-consola.md),
+Accepted 2026-12-01; previously full-screen TUI), which leaves the vault ready-to-use without the user
+installing Python, Node or native dependencies.
 
-## 1. Usuario objetivo
+## 1. Target user
 
-* **Investigador/a o estudiante de posgrado** con vault de Obsidian propio (cientos–miles de
-  notas, PDFs en español e inglés), sin perfil DevOps, que ya usa (o adoptará) OpenCode como
-  harness de agente.
-* Contexto de uso: laptop con 8GB RAM, CPU sin GPU dedicada, disco razonablemente libre.
+* **Researcher or graduate student** with their own Obsidian vault (hundreds–thousands of
+  notes, PDFs in Spanish and English), with no DevOps profile, who already uses (or will adopt) OpenCode as
+  agent harness.
+* Usage context: laptop with 8GB RAM, CPU with no dedicated GPU, reasonably free disk.
 
-## 2. Problema
+## 2. Problem
 
-* Los RAG-as-a-service y los pipelines "hazlo tú mismo" obligan a (a) instalar/cuidar toolchains,
-  (b) pagar tokens en indexación/consulta, (c) exponer el material de investigación, o (d) aceptar
-  respuestas sin citas verificables.
-* Obsidian es una carpeta: cualquier sistema que meta demonios, puertos o archivos visibles
-  interfiere con la herramienta principal del usuario.
+* RAG-as-a-service and "do it yourself" pipelines force you to (a) install/maintain toolchains,
+  (b) pay tokens on indexing/querying, (c) expose the research material, or (d) accept
+  answers with no verifiable citations.
+* Obsidian is a folder: any system that puts daemons, ports or visible files
+  interferes with the user's main tool.
 
-## 3. Objetivos (éxito = criterios de §6)
+## 3. Objectives (success = criteria of §6)
 
-1. Búsqueda semántica **con citas precisas** al archivo/encabezado/offset original.
-2. Coste de tokens mínimo: indexación sin LLM; respuesta con contexto acotado (≤2000 tokens).
-3. Transparencia cero: el vault sigue siendo un vault de Obsidian normal.
-4. Instalación de un comando; actualización de índice en segundos cuando el agente lo pide.
-5. Metodología de investigación completa (9 comandos, 5 agentes) sobre la base RAG.
+1. Semantic search **with precise citations** to the original file/heading/offset.
+2. Minimal token cost: indexing with no LLM; answer with bounded context (≤2000 tokens).
+3. Zero transparency break: the vault remains a normal Obsidian vault.
+4. One-command installation; index update in seconds when the agent asks for it.
+5. Complete research methodology (9 commands, 5 agents) on top of the RAG base.
 
 ## 4. Features
 
-| # | Feature | Descripción | Spec |
+| # | Feature | Description | Spec |
 | --- | --- | --- | --- |
-| F1 | Vault plantillado | Carpetas numeradas `00-resources/` (indexable, anidamiento libre), `01-tasks/`, `02-drafts/`, `03-citations/`; `.opencode/` con agentes+comandos+skills; `AGENTS.md` con regla MCP-first; muestras md+PDF | spec-vault-structure, spec-agent-workflow |
-| F2 | Motor RAG incremental | CocoIndex flow: live-watch `00-resources/**`, chunking RecursiveSplitter, embeddings del modelo elegido por el usuario (sin default), LanceDB ANN+FTS; Δ-only | spec-rag-engine |
-| F3 | Herramientas MCP | `tepochcalli-rag`: `search` (chunks citables), `index_refresh()` (delta del conjunto declarado en `INDEXER_DIR` + reporte), `add_source` (ingesta convertida), `rag_status` (diagnóstico) | spec-mcp-server |
-| F4 | Conversor Markdown | markitdown **como librería en proceso** en el venv: `convert_document`/`convert_base64`/`list_formats` escriben a disco y devuelven solo el resumen (summary-only); URL/DOCX/PPTX/XLSX/XLS/PDF/HTML → Markdown indexable; fallback `anydoc` deshabilitado (criterio 7) | spec-markitdown, ADR-009, ADR-011 |
-| F5 | Wizard atomico | Wizard CLI Rust de consola (`dialoguer 0.12` + `indicatif` — [ADR-019](adr/adr-019-asistente-cli-consola.md) Accepted 2026-12-01; retiro de `ratatui`/`crossterm` completado en S7), etapas por operación I/U/C/D/R con rollback ([ADR-023](adr/adr-023-instalacion-por-etapas.md)), bootstrap uv→venv→modelo→índice→config MCP; flags `--offline`, `--skip-model`; menú secuencial V-01…V-04 con gating por texto visible (antes: botones H5 por estado) | spec-installer-wizard, ADR-014, ADR-019 |
-| F6 | Distribución versionada | Canal único `uvx tepochcalli` (rueda PyPI vía maturin, ADR-014); canal heredado `cargo binstall` + cargo-dist en retiro (TD-51); instalación en un comando; payload y wizard versionan juntos | ADR-014, ADR-013 |
-| F7 | Metodología de investigación | `/rubric /research /validate /synthesize /cite /draft /review /transform /update` con agentes Kukulkán/Nezahualcóyotl/Pochteca/Chilam/Tlacuilo | spec-agent-workflow |
+| F1 | Templated vault | Numbered folders `00-resources/` (indexable, free nesting), `01-tasks/`, `02-drafts/`, `03-citations/`; `.opencode/` with agents+commands+skills; `AGENTS.md` with MCP-first rule; md+PDF samples | spec-vault-structure, spec-agent-workflow |
+| F2 | Incremental RAG engine | CocoIndex flow: live-watch `00-resources/**`, RecursiveSplitter chunking, embeddings from the model chosen by the user (no default), LanceDB ANN+FTS; Δ-only | spec-rag-engine |
+| F3 | MCP tools | `tepochcalli-rag`: `search` (citable chunks), `index_refresh()` (delta of the set declared in `INDEXER_DIR` + report), `add_source` (converted ingestion), `rag_status` (diagnostics) | spec-mcp-server |
+| F4 | Markdown converter | markitdown **as an in-process library** in the venv: `convert_document`/`convert_base64`/`list_formats` write to disk and return only the summary (summary-only); URL/DOCX/PPTX/XLSX/XLS/PDF/HTML → indexable Markdown; `anydoc` fallback disabled (criterion 7) | spec-markitdown, ADR-009, ADR-011 |
+| F5 | Atomic wizard | Rust console CLI wizard (`dialoguer 0.12` + `indicatif` — [ADR-019](adr/adr-019-asistente-cli-consola.md) Accepted 2026-12-01; retirement of `ratatui`/`crossterm` completed in S7), per-operation stages I/U/C/D/R with rollback ([ADR-023](adr/adr-023-instalacion-por-etapas.md)), bootstrap uv→venv→model→index→MCP config; flags `--offline`, `--skip-model`; sequential menu V-01…V-04 with gating by visible text (previously: H5 buttons by state) | spec-installer-wizard, ADR-014, ADR-019 |
+| F6 | Versioned distribution | Single channel `uvx tepochcalli` (PyPI wheel via maturin, ADR-014); inherited `cargo binstall` + cargo-dist channel being retired (TD-51); one-command installation; payload and wizard version together | ADR-014, ADR-013 |
+| F7 | Research methodology | `/rubric /research /validate /synthesize /cite /draft /review /transform /update` with agents Kukulkán/Nezahualcóyotl/Pochteca/Chilam/Tlacuilo | spec-agent-workflow |
 
-### Nota destino 2026-11-18 (aprobada por FTR el 2026-11-19 — estado vigente)
+### Target note 2026-11-18 (approved by FTR on 2026-11-19 — current state)
 
-La evolución `/evolve` sobre [docs/BACKLOG.md §"Wizard de instalación: flujo destino"](BACKLOG.md) (H5-H11)
-fija el estado **vigente** de F5/F6, aprobado por el FTR del dueño el 2026-11-19:
+The `/evolve` evolution over [docs/BACKLOG.md §"Wizard de instalación: flujo destino"](BACKLOG.md) (H5-H11)
+fixes the **current** state of F5/F6, approved by the owner's FTR on 2026-11-19:
 
-* **Canal único `uvx tepochcalli`** (rueda de PyPI vía maturin `bindings = "bin"`; refresco
+* **Single channel `uvx tepochcalli`** (PyPI wheel via maturin `bindings = "bin"`; refresh
   `uvx --refresh tepochcalli`) — [ADR-014](adr/adr-014-distribucion-uvx-pypi.md), **Accepted
-  2026-11-19**: preparado y verificado en local (entonces PyPI 404); las betas `0.1.0b11`–`0.1.0b15` se publicaron después solo en PyPI, sin tag ni GitHub Release (CHANGELOG.md);
-  `cargo binstall` + cargo-dist quedan como canal heredado en retiro (TD-51).
-* **Interfaz (vigente 2026-11-19; en retiro desde 2026-12-01):** entonces TUI full-screen con
-  botones por estado (4 escenarios de versión, H5; bloqueo = botón deshabilitado con razón
-  visible) en lugar del `dialoguer` line-based (D23). [ADR-019](adr/adr-019-asistente-cli-consola.md)
-  (**Accepted 2026-12-01**) la sustituye por menú secuencial de consola con la misma gating: la
-  razón de una opción bloqueada se imprime como texto y `Esc` queda solo para navegación/salida.
-* **Update (H7) y Remove (H8)**: operaciones nuevas/ampliadas que sobrescriben o remueven
-  material del vault **con staging atómico y advertencia visible** ([ADR-022](adr/adr-022-instalacion-staging-atomico.md),
-  Accepted 2026-12-04; sustituye el backup obligatorio de la excepción del dueño 2026-11-18).
-* **Device de inferencia explícito** (`cpu`/`cuda`/`cuda:N`, H9) —
+  2026-11-19**: prepared and verified locally (then PyPI 404); betas `0.1.0b11`–`0.1.0b15` were published afterwards only on PyPI, with no tag or GitHub Release (CHANGELOG.md);
+  `cargo binstall` + cargo-dist remain as the inherited channel being retired (TD-51).
+* **Interface (current 2026-11-19; being retired since 2026-12-01):** then full-screen TUI with
+  buttons by state (4 version scenarios, H5; block = disabled button with visible
+  reason) instead of line-based `dialoguer` (D23). [ADR-019](adr/adr-019-asistente-cli-consola.md)
+  (**Accepted 2026-12-01**) replaces it with a sequential console menu with the same gating: the
+  reason for a blocked option is printed as text and `Esc` is left only for navigation/exit.
+* **Update (H7) and Remove (H8)**: new/extended operations that overwrite or remove
+  vault material **with atomic staging and visible warning** ([ADR-022](adr/adr-022-instalacion-staging-atomico.md),
+  Accepted 2026-12-04; it replaces the mandatory backup of the owner's 2026-11-18 exception).
+* **Explicit inference device** (`cpu`/`cuda`/`cuda:N`, H9) —
   [ADR-015](adr/adr-015-dispositivo-inferencia-wizard.md).
 
-Implementación y cierre: [docs/WORKFLOW.md](WORKFLOW.md) Phase 6.5 (**COMPLETADA 2026-11-19**), con las salvedades declaradas (Windows/TD-52, `uvx` desde PyPI, Change Embedder e2e, payload completo/TD-53).
+Implementation and closure: [docs/WORKFLOW.md](WORKFLOW.md) Phase 6.5 (**COMPLETED 2026-11-19**), with the declared caveats (Windows/TD-52, `uvx` from PyPI, Change Embedder e2e, full payload/TD-53).
 
-### Nota 2026-11-20 — resiliencia offline del wizard (F5, H6/H7/H9)
+### Note 2026-11-20 — offline resilience of the wizard (F5, H6/H7/H9)
 
-Orden del dueño ([BACKLOG.md §4 D-009](BACKLOG.md), ADR-016): en **Install, Update y Change Embedder**, el usuario ve que **sin red la operación se cancela**: el wizard comprueba la conexión antes de escribir nada, muestra un error tipado con la razón y qué hacer, y deja el vault **exactamente como estaba** — ni modo degradado ni instalación a medias en tiempo de instalación. Si la descarga del modelo ya empezó, el usuario puede **cancelar en cualquier momento con Ctrl+C** (SIGINT, único disparador desde [ADR-019](adr/adr-019-asistente-cli-consola.md) Accepted 2026-12-01; entonces también botón del TUI): se detiene la descarga, se borran los parciales y se deshace todo lo ya aplicado; no queda un modelo a medias en `.tepochcalli/models/`. El degradado de `rag_status` es solo de **runtime** y no cambia; un `sin dato` en la estimación de requisitos no autoriza una descarga sin red. Notas, PDFs y `.obsidian/` nunca se tocan.
+Owner's order ([BACKLOG.md §4 D-009](BACKLOG.md), ADR-016): in **Install, Update and Change Embedder**, the user sees that **with no network the operation is cancelled**: the wizard checks the connection before writing anything, shows a typed error with the reason and what to do, and leaves the vault **exactly as it was** — neither degraded mode nor half installation at installation time. If the model download has already started, the user can **cancel at any time with Ctrl+C** (SIGINT, sole trigger since [ADR-019](adr/adr-019-asistente-cli-consola.md) Accepted 2026-12-01; then also the TUI button): the download stops, the partials are deleted and everything already applied is undone; no half model remains in `.tepochcalli/models/`. The `rag_status` degraded mode is **runtime**-only and does not change; a `no data` in the requirements estimate does not authorize an offline download. Notes, PDFs and `.obsidian/` are never touched.
 
 ## 5. Out of scope (v1)
 
-* **Implementar un motor RAG propio** — se incorpora CocoIndex (decisión D1/ADR-001).
-* **Sincronización/cloud/multi-usuario del índice** — el índice es local al vault (ADR-002).
-* **UI propia** (app, web, plugin gráfico) — la UI del usuario es Obsidian + TUI de OpenCode.
-* Indexar `01/02/03` por defecto; OCR de imágenes; plugin OpenCode sustituto del AGENTS.md (futuro).
-* Gestión de referencias tipo Zotero completo (eso lo aporta el flujo `/cite` + skills).
+* **Implementing our own RAG engine** — CocoIndex is incorporated (decision D1/ADR-001).
+* **Sync/cloud/multi-user of the index** — the index is local to the vault (ADR-002).
+* **Own UI** (app, web, graphical plugin) — the user's UI is Obsidian + the OpenCode TUI.
+* Indexing `01/02/03` by default; image OCR; OpenCode plugin replacing AGENTS.md (future).
+* Full Zotero-style reference management (that is provided by the `/cite` flow + skills).
 
-## 6. Acceptance Criteria (textuales de docs/BACKLOG.md — contrato de v1)
+## 6. Acceptance Criteria (verbatim from docs/BACKLOG.md — v1 contract)
 
-1. El vault de Obsidian funciona normalmente sin interferencias
-2. Los archivos nuevos se indexan automáticamente en menos de 30 segundos cuando Opencode invoca la función del MCP correspondiente
-3. Las búsquedas semánticas devuelven resultados relevantes en menos de 500ms
-4. El consumo de tokens por consulta es inferior a 2000 tokens (incluyendo contexto)
-5. Las respuestas del agente incluyen citas precisas a las fuentes originales
-6. El sistema puede manejar vaults de hasta 10,000 notas y 1,000 PDFs sin degradación de rendimiento
-7. Pueda procesar distintos formatos de texto, si no, utilizar el convertidor Markdown para que pueda manipularse adecuadamente.
+1. The Obsidian vault works normally without interference
+2. New files are indexed automatically in under 30 seconds when Opencode invokes the corresponding MCP function
+3. Semantic searches return relevant results in under 500ms
+4. Token consumption per query is below 2000 tokens (including context)
+5. Agent responses include precise citations to the original sources
+6. The system can handle vaults of up to 10,000 notes and 1,000 PDFs without performance degradation
+7. It can process different text formats; otherwise, use the Markdown converter so that it can be manipulated appropriately.
 
-Verificación: metodología y fixtures en [docs/TRD.md](TRD.md); gate final en
-[docs/WORKFLOW.md](WORKFLOW.md) Phase 6 (E2E); enlaces de cobertura en [SPEC.md](../SPEC.md).
+Verification: methodology and fixtures in [docs/TRD.md](TRD.md); final gate in
+[docs/WORKFLOW.md](WORKFLOW.md) Phase 6 (E2E); coverage links in [SPEC.md](../SPEC.md).
 
-## 7. Métricas de producto
+## 7. Product metrics
 
-* Tiempo primera-instalación→primera-respuesta-citada < 15 min en HW mínimo.
-* % de respuestas sin cita estructural ≈ 0 (garantizado por contrato, no por prompt).
-* Re-index delta p95 < 30s; latencia `search` p95 < 500ms; tokens/consulta p95 < 2000.
+* Time first-installation→first-cited-answer < 15 min on minimum HW.
+* % of responses with no structural citation ≈ 0 (guaranteed by contract, not by prompt).
+* Delta re-index p95 < 30s; `search` latency p95 < 500ms; tokens/query p95 < 2000.
 
-## 8. Riesgos principales (con dueños)
+## 8. Main risks (with owners)
 
-| Riesgo | Mitigación | Dónde |
+| Risk | Mitigation | Where |
 | --- | --- | --- |
-| CocoIndex API inestable (early-stage) | pin de versión en pyproject; escape hatch documentado | ADR-001/004, spec-rag-engine |
-| Documentos binarios lentos de extraer | medidos aparte del criterio de 30s; el Δ de texto se publica separado del de documentos; TD-2 | TECH_DEBT |
-| Payload de skills inflado (208) | auditoría Anexo A → matriz de conflictos Phase 4 (blueprint) → aseo ejecutado en Phase 5 | spec-agent-workflow |
-| Usuario espera funcionamiento offline total | comunicación clara: primer arranque requiere internet; `--offline` solo con caché | TRD, wizard UX |
+| CocoIndex API unstable (early-stage) | version pin in pyproject; documented escape hatch | ADR-001/004, spec-rag-engine |
+| Binary documents slow to extract | measured separately from the 30s criterion; the text Δ is published separately from the documents Δ; TD-2 | TECH_DEBT |
+| Inflated skills payload (208) | Annex A audit → Phase 4 conflict matrix (blueprint) → cleanup executed in Phase 5 | spec-agent-workflow |
+| User expects full offline operation | clear communication: first start requires internet; `--offline` only with cache | TRD, wizard UX |
