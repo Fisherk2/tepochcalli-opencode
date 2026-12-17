@@ -18,6 +18,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Limpieza documental (2026-12-11, orden del dueño):** cuatro ADR superados movidos a `docs/adr/deprecated/` (003→014, 006→020, 013→014, 026→027/028) con **cuerpos congelados byte a byte** e índice en `deprecated/README.md`; eliminada la afirmación «MCP-first» de `AGENTS.md` (no era regla del vault); consolidación de deuda técnica; receta de publicación alpha **solo como propuesta futura de TD**, no implementada; `SPEC.md` 205→181, `AGENTS.md` 123→124 (la regla de autorización sustituye a la de §8), `docs/BACKLOG.md` 189→112 y supresión de su `## 8. Change log`, migrando la evidencia a este `## [Unreleased]`; `wizard-cli-vistas.md` 591→499 y `wizard-cli-flujo-consola.md` 507→494. Sin código, commit, tag, Release ni PyPI.
 
+## [0.1.0-beta.22] - 2026-12-17
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **V-19 muestra solo el delta de dependencias (`d862c2e`):** NEW/UPDATE/DELETE por nombre en vez de la lista completa; Update salta la pantalla y el sync si el delta es vacío con extra/venv verificados.
+- **Update migra el `tepochcalli.toml` real en U2 (`2021df6`, ADR-031):** rename `api_key_env`→`env_name_api_key` conservando el valor, bloque `[extraction]` comentado añadido, negativos conservadores, backup U1 + escritura `600`; C3/D3 preservan `[extraction]`.
+- **`rag_status` expone `config.extraction` efectivo (`95bf4d3`, ADR-030):** el techo sube de 220 a 250 medido.
+- **Justfile 880→520 líneas (`ae2a0cd`):** 14 recetas bash complejas extraídas a `scripts/*.sh` (mismos nombres, `just --list` idéntico) y corrección de `third-party` (escribía fuera del repo).
+- **Test del pin de maturin re-apuntado (`0a940c2`):** el pin se verifica ahora contra `scripts/rust-wheel.sh`.
+- **Poda conservadora de comentarios (`c80cbcb`):** −82 líneas netas; el grueso (por-qué/trazas) se conserva.
+
+**Estado:** la versión `0.1.0-beta.22` está PREPARADA EN LOCAL y NO publicada (decisión del dueño en este ciclo; sin entrada de evidencia PyPI): sin tag, sin GitHub Release, sin push y sin publicar a PyPI. El bump es el espejo one-version de `44aaa97` (beta.21), con los locks regenerados vía `just` (`rust-lock-refresh`, `payload-lock`, `third-party`).
+
 ## [0.1.0-beta.21] - 2026-12-16
 
 <!-- markdownlint-disable-next-line MD024 -->
