@@ -18,6 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Limpieza documental (2026-12-11, orden del dueño):** cuatro ADR superados movidos a `docs/adr/deprecated/` (003→014, 006→020, 013→014, 026→027/028) con **cuerpos congelados byte a byte** e índice en `deprecated/README.md`; eliminada la afirmación «MCP-first» de `AGENTS.md` (no era regla del vault); consolidación de deuda técnica; receta de publicación alpha **solo como propuesta futura de TD**, no implementada; `SPEC.md` 205→181, `AGENTS.md` 123→124 (la regla de autorización sustituye a la de §8), `docs/BACKLOG.md` 189→112 y supresión de su `## 8. Change log`, migrando la evidencia a este `## [Unreleased]`; `wizard-cli-vistas.md` 591→499 y `wizard-cli-flujo-consola.md` 507→494. Sin código, commit, tag, Release ni PyPI.
 
+## [0.1.0-beta.21] - 2026-12-16
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Hotfix de campo sobre `0.1.0-beta.20` (preparado en local el 2026-12-16; canal `just pypi-publish-beta`, sin tag, sin GitHub Release y sin push por orden del dueño):** regresión del pin `markitdown` 0.1.10 —`PdfLimits` con `max_total_chars=2_000_000` por defecto (≈1M de caracteres de salida en dos pasadas)— que dejó de indexar PDFs válidos de 952 y 1313 páginas indexables antes de beta.20, envueltos como «documento corrupto»; el bump es el espejo one-version habitual (15 ficheros más esta sección y los locks generados).
+- **Límites de extracción configurables y sanitizados (sobre el fix base `a1c74c2`):** nueva sección `[extraction]` en `tepochcalli.toml` con defaults 100 MiB de peso, 20M de glifos y 10M de caracteres de salida, aceptados solo dentro de rangos acotados (fuera de rango: warning + default en la carga) y un solo número para el corte por peso y `PdfLimits.max_input_bytes`; `[chunking]` queda acotado (tamaño 256–32768, overlap 0–32767 y pareja `overlap < size`, o ambos vuelven a defaults).
+- **Feedback honesto de límites efectivos:** `index_refresh` devuelve en `files[]` el límite que falló (`size_bytes`/`limit_bytes` si es peso; `limit_kind`/`limit_chars` si es el límite PDF, sin inventar un consumo que markitdown no expone) y el conversor responde `VALIDATION_ERROR` con `details` en vez del genérico de fichero inaccesible.
+- **Rename sin alias en `[embedding]`:** la clave `api_key_env` pasa a llamarse `env_name_api_key`, sin alias de compatibilidad (un toml con la clave vieja personalizada emite warning y usa el default; hay que renombrar a mano); el README documenta los límites por documento («Per-document extraction limits») con las equivalencias de campo de 952/1313 páginas.
+
 ## [0.1.0-beta.20] - 2026-12-16
 
 <!-- markdownlint-disable-next-line MD024 -->
