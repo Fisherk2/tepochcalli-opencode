@@ -13,6 +13,10 @@ fn tmp() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir")
 }
 
+/// Lock real mínimo idéntico en vault y payload (beta.22: el delta vacío
+/// con el venv verificado es lo que permite saltar U5 en estos fixtures).
+const LOCK: &str = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"huggingface-hub\"\nversion = \"2.6.9\"\n\n[[package]]\nname = \"torch\"\nversion = \"2.15.0+cpu\"\n";
+
 /// Vault instalado con material de usuario fuera de alcance.
 fn installed_vault() -> tempfile::TempDir {
     let vault = tmp();
@@ -26,12 +30,32 @@ fn installed_vault() -> tempfile::TempDir {
         ".tepochcalli/venv/bin/python",
         "fake-python\n",
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(
+            vault.path().join(".tepochcalli/venv/bin/python"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .expect("python ejecutable");
+    }
+    write_rel(
+        vault.path(),
+        ".tepochcalli/venv/lib/python3.12/site-packages/tepochcalli_mcp/.keep",
+        "",
+    );
+    write_rel(
+        vault.path(),
+        ".tepochcalli/venv/lib/python3.12/site-packages/torch-2.15.0+cpu.dist-info/METADATA",
+        "Name: torch\n",
+    );
+    write_rel(vault.path(), ".tepochcalli/.installed-extra", "cpu\n");
     write_rel(
         vault.path(),
         ".tepochcalli/tepochcalli.toml",
         "[embedding]\nprovider = \"none\"\n",
     );
-    write_rel(vault.path(), ".tepochcalli/uv.lock", "lock v1\n");
+    write_rel(vault.path(), ".tepochcalli/uv.lock", LOCK);
     write_rel(vault.path(), ".opencode/agents/kukulkan.md", "# viejo\n");
     write_rel(vault.path(), "opencode.json", "{\"viejo\": true}\n");
     write_rel(vault.path(), "AGENTS.md", "# AGENTS del usuario\n");
@@ -48,7 +72,7 @@ fn payload() -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.1.0\"\n",
     );
-    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v1\n");
+    write_rel(dir.path(), ".tepochcalli/uv.lock", LOCK);
     write_rel(dir.path(), ".gitignore", "*.bak\n");
     write_rel(dir.path(), "opencode.json", "{\"nuevo\": true}\n");
     write_rel(dir.path(), "AGENTS.md", "# AGENTS nuevo\n");

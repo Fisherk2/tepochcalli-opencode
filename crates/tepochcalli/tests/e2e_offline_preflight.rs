@@ -209,18 +209,34 @@ fn update_con_payload_local_y_red_muerta_lo_aplica() {
     )
     .expect("runtime fixture");
     // U4/U5 se saltan por artefacto (venv + TOML `none`): sin red ni venv real.
+    // beta.22: el no-op exige además el delta vacío con locks reales iguales,
+    // el `torch` cpu del venv, el paquete MCP y la verificación en verde.
     std::fs::create_dir_all(vault.join(".tepochcalli/venv/bin")).expect("venv");
     std::fs::write(vault.join(".tepochcalli/venv/bin/python"), b"python").expect("venv python");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(
+            vault.join(".tepochcalli/venv/bin/python"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .expect("python ejecutable");
+    }
+    let site = vault.join(".tepochcalli/venv/lib/python3.12/site-packages");
+    std::fs::create_dir_all(site.join("tepochcalli_mcp")).expect("paquete mcp");
+    std::fs::create_dir_all(site.join("torch-2.15.0+cpu.dist-info")).expect("torch cpu");
     std::fs::write(
         vault.join(".tepochcalli/tepochcalli.toml"),
         "[embedding]\nprovider = \"none\"\n",
     )
     .expect("runtime config");
-    std::fs::write(vault.join(".tepochcalli/uv.lock"), b"lock\n").expect("uv lock");
+    std::fs::write(vault.join(".tepochcalli/.installed-extra"), b"cpu\n").expect("marker extra");
+    let lock = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"huggingface-hub\"\nversion = \"2.6.9\"\n\n[[package]]\nname = \"torch\"\nversion = \"2.15.0+cpu\"\n";
+    std::fs::write(vault.join(".tepochcalli/uv.lock"), lock).expect("uv lock");
     std::fs::write(vault.join("AGENTS.md"), "# AGENTS viejo\n").expect("vault fixture");
     std::fs::write(payload.join("AGENTS.md"), "# AGENTS nuevo\n").expect("payload fixture");
     std::fs::create_dir_all(payload.join(".tepochcalli")).expect("payload runtime");
-    std::fs::write(payload.join(".tepochcalli/uv.lock"), b"lock\n").expect("payload lock");
+    std::fs::write(payload.join(".tepochcalli/uv.lock"), lock).expect("payload lock");
     std::fs::create_dir_all(payload.join(".opencode")).expect("payload scope");
     std::fs::write(payload.join(".opencode/nuevo.md"), "# nuevo\n").expect("payload fixture");
 

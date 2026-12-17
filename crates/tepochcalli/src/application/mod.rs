@@ -3,6 +3,7 @@
 //! Depends on `domain` + `ports` only — never on `adapters/` (hexagonal
 //! rule, same direction as `domain/`).
 
+pub(crate) mod deps_delta;
 mod embedder_config;
 mod embedder_delete;
 mod embedder_estimate;

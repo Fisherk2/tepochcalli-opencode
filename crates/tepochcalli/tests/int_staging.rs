@@ -91,6 +91,9 @@ fn update_deps_ui<'a>(proc: &'a FakeProc, http: &'a FakeHttp) -> (UpdateDeps<'a>
     )
 }
 
+/// Lock real mínimo idéntico en vault y payload (beta.22: delta vacío).
+const LOCK: &str = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"huggingface-hub\"\nversion = \"2.6.9\"\n\n[[package]]\nname = \"torch\"\nversion = \"2.15.0+cpu\"\n";
+
 fn update_payload() -> tempfile::TempDir {
     let dir = tmp();
     write_rel(dir.path(), "AGENTS.md", "# AGENTS new\n");
@@ -102,7 +105,7 @@ fn update_payload() -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.1.0\"\n",
     );
-    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v1\n");
+    write_rel(dir.path(), ".tepochcalli/uv.lock", LOCK);
     write_rel(
         dir.path(),
         ".tepochcalli/tepochcalli.toml.example",
@@ -141,7 +144,8 @@ fn update_vault() -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.0.9\"\n",
     );
-    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v1\n");
+    write_rel(dir.path(), ".tepochcalli/uv.lock", LOCK);
+    write_rel(dir.path(), ".tepochcalli/.installed-extra", "cpu\n");
     write_rel(
         dir.path(),
         ".tepochcalli/tepochcalli.toml",
@@ -171,6 +175,11 @@ fn update_vault() -> tempfile::TempDir {
         dir.path(),
         ".tepochcalli/venv/lib/python3.13/site-packages/tepochcalli_mcp/__init__.py",
         "",
+    );
+    write_rel(
+        dir.path(),
+        ".tepochcalli/venv/lib/python3.13/site-packages/torch-2.15.0+cpu.dist-info/METADATA",
+        "Name: torch\n",
     );
     write_rel(dir.path(), ".tepochcalli/db/chunks.lance", "index\n");
     write_rel(

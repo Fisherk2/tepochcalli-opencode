@@ -310,15 +310,15 @@ fn v18_named_restored_files_and_keeps_the_common_block() {
 #[test]
 fn v19_y_v20_llevan_el_bloque_comun_completo() {
     let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
-    let packages = vec![("torch".to_string(), "2.14.1+cpu".to_string())];
-    let v19 = v19_screen(&v, Some(&packages), "cpu", None).render();
+    let delta = vec!["torch 2.14.1+cpu -> 2.15.0+cpu".to_string()];
+    let v19 = v19_screen(&v, Some(&delta), "cpu", None).render();
     for expected in [
         "Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6",
         KEYS_MENU,
         "📂 /tmp/tepochcalli-vault",
         "⎡ 📦 Dependencies 📦 ⎦",
         "Dependencies that will be downloaded: (1)",
-        " - torch 2.14.1+cpu\n",
+        " - torch 2.14.1+cpu -> 2.15.0+cpu\n",
         "`uv sync --frozen --no-dev --extra cpu`",
         REPO_FOOTER,
         CONTACT_FOOTER,

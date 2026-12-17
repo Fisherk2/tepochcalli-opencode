@@ -196,12 +196,17 @@ fn install_non_interactive_with_vault_flag_terminates() {
 
 // --- T21: estados de progreso de los tres flujos --------------------------
 
+/// Lock real mínimo (beta.22): idéntico en vault y payload para que el
+/// delta sea vacío y U5 pueda saltarse con el venv verificado.
+const LOCK_TEXT: &str = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"huggingface-hub\"\nversion = \"2.6.9\"\n\n[[package]]\nname = \"torch\"\nversion = \"2.15.0+cpu\"\n";
+
 /// Payload de los 5 scopes gestionados, cada uno en su forma real.
 fn five_scope_payload() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("payload fixture");
     for (rel, body) in [
         (".opencode/agents/a.md", "a\n"),
         (".tepochcalli/pyproject.toml", "version = \"0.1.0\"\n"),
+        (".tepochcalli/uv.lock", LOCK_TEXT),
         (".gitignore", "*.bak\n"),
         ("opencode.json", "{}\n"),
         ("AGENTS.md", "# a\n"),
@@ -225,6 +230,23 @@ fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
     std::fs::create_dir_all(vault.path().join(".tepochcalli/venv/bin")).expect("venv dir");
     std::fs::write(vault.path().join(".tepochcalli/venv/bin/python"), b"python")
         .expect("venv python");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(
+            vault.path().join(".tepochcalli/venv/bin/python"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .expect("python ejecutable");
+    }
+    let site = vault
+        .path()
+        .join(".tepochcalli/venv/lib/python3.12/site-packages");
+    std::fs::create_dir_all(site.join("tepochcalli_mcp")).expect("paquete mcp");
+    std::fs::create_dir_all(site.join("torch-2.15.0+cpu.dist-info")).expect("torch cpu");
+    std::fs::write(vault.path().join(".tepochcalli/.installed-extra"), b"cpu\n")
+        .expect("marker extra");
+    std::fs::write(vault.path().join(".tepochcalli/uv.lock"), LOCK_TEXT).expect("lock fixture");
     std::fs::write(
         vault.path().join(".tepochcalli/tepochcalli.toml"),
         b"[embedding]\nprovider = \"none\"\n",

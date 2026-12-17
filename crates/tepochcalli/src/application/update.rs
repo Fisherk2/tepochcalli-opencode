@@ -63,6 +63,21 @@ pub const UPDATE_BACKUP_PREFIX: &str = ".tepochcalli-backup-";
 /// El `uv.lock` del payload frente al del vault decide si U5 sincroniza.
 const UV_LOCK_REL: &str = ".tepochcalli/uv.lock";
 
+/// Captura pre-publicación de U3 para el delta de V‑19/U5 (beta.22, Fix 1):
+/// el lock vivo y el extra efectivo ANTES de que el staging pise el runtime.
+struct PrePublish {
+    old_lock_text: Option<String>,
+    old_extra: Option<&'static str>,
+}
+
+/// Lo que U4 decide y U5 cobra (beta.22): el delta manda sobre el byte-diff.
+struct U4Outcome {
+    target: &'static str,
+    force_sync: bool,
+    delta_empty: bool,
+    venv_ok: bool,
+}
+
 /// Líneas P5 que U3 añade al `.gitignore` del vault solo si faltan.
 const GITIGNORE_MANAGED: [&str; 2] = [".tepochcalli-staging*/", ".tepochcalli-backup-*/"];
 
@@ -205,9 +220,9 @@ fn update_guarded(
     run_stage(progress, Stage::U2.ui_label(), || {
         refresh_managed_config(ui, vault)
     })?;
-    let (written, lock_changed) = run_u3(payload, vault, cancel, progress)?;
-    let (target, force_sync) = run_u4(ui, vault, deps, progress)?;
-    run_u5(vault, deps, lock_changed, progress, target, force_sync)?;
+    let (written, pre) = run_u3(payload, vault, cancel, progress)?;
+    let outcome = run_u4(ui, vault, deps, progress, &pre)?;
+    run_u5(vault, deps, progress, &outcome)?;
     run_stage(progress, "Done", || Ok(()))?;
     Ok(written)
 }
@@ -273,14 +288,14 @@ fn refresh_managed_config(ui: &dyn Ui, vault: &Path) -> Result<(), WizardError> 
 }
 
 /// U3: staging + validación + publicación por `rename` de las 2 entradas,
-/// más las líneas P5 del `.gitignore`. Devuelve lo publicado y si el
-/// `uv.lock` del payload difiere del vivo (U5 decide con eso).
+/// más las líneas P5 del `.gitignore`. Devuelve lo publicado y la captura
+/// pre-publicación del lock/extra vivos (U4/U5 deciden con el delta).
 fn run_u3(
     payload: &dyn PayloadSource,
     vault: &Path,
     cancel: &CancelToken,
     progress: &Progress,
-) -> Result<(usize, bool), WizardError> {
+) -> Result<(usize, PrePublish), WizardError> {
     let staging = staging::open(vault)?;
     let outcome = stage_publish_and_tidy(payload, vault, &staging, cancel, progress);
     let _ = staging::close(&staging);
@@ -293,16 +308,19 @@ fn stage_publish_and_tidy(
     staging: &Path,
     cancel: &CancelToken,
     progress: &Progress,
-) -> Result<(usize, bool), WizardError> {
+) -> Result<(usize, PrePublish), WizardError> {
     run_stage(progress, "Staging payload", || {
         payload.stage_scopes(staging, &UPDATE_SCOPES, &UPDATE_EXCLUDES, Some(cancel))
     })?;
     run_stage(progress, "Validating staging", || {
         staging::validate(staging)
     })?;
-    // El `uv.lock` staged frente al vivo, ANTES de publicar: U5 sincroniza
-    // solo cuando el payload trae uno distinto (o el vivo falta).
-    let lock_changed = uv_lock_changed(staging, vault);
+    // Lock vivo y extra efectivo, ANTES de publicar: tras el `rename` el
+    // lock del vault ya es el nuevo y el delta de V‑19/U5 lo necesita.
+    let pre = PrePublish {
+        old_lock_text: std::fs::read_to_string(vault.join(UV_LOCK_REL)).ok(),
+        old_extra: effective_extra(vault),
+    };
     let mut published = PublishReport::default();
     for (scope, is_dir) in staged_scopes(staging) {
         let label = format!("Publishing {scope}{}", if is_dir { "/" } else { "" });
@@ -313,19 +331,7 @@ fn stage_publish_and_tidy(
         published.skipped.extend(report.skipped);
     }
     run_stage(progress, "Tidying .gitignore", || ensure_gitignore(vault))?;
-    Ok((published.written.len(), lock_changed))
-}
-
-/// El `uv.lock` staged difiere del vivo (o el vivo falta y el staged existe):
-/// U5 debe sincronizar.
-fn uv_lock_changed(staging: &Path, vault: &Path) -> bool {
-    let staged = std::fs::read(staging.join(UV_LOCK_REL)).ok();
-    let live = std::fs::read(vault.join(UV_LOCK_REL)).ok();
-    match (staged, live) {
-        (Some(staged), Some(live)) => staged != live,
-        (Some(_), None) => true,
-        _ => false,
-    }
+    Ok((published.written.len(), pre))
 }
 
 /// U3 solo publica las 2 entradas de directorio/fichero; el `opencode.json`
@@ -374,16 +380,22 @@ pub(crate) fn ensure_gitignore(vault: &Path) -> Result<(), WizardError> {
 
 /// U4: puerta V-19 y reparación del venv. Con `--non-interactive` la puerta
 /// se acepta implícita con aviso (P3); con «No» o Esc ⇒ 41. Un venv sano se
-/// deja intacto (la puerta ya cubre el consentimiento de re-instalar).
+/// deja intacto (la puerta ya cubre el consentimiento de re-instalar). El
+/// no-op total (beta.22, Fix 1) exige TODO: delta vacío (lo decide la puerta
+/// con la bandera de aquí), `old_extra` explícito == destino, el `torch` del
+/// venv en el destino, I4+I5 hechos, `verify_installation` verde en FS puro
+/// (sin subprocess ni import-check) y ningún venv recreado en esta corrida
+/// (con I4 hecho no hay recreación). Ante cualquier duda, sync conservador.
 fn run_u4(
     ui: &dyn Ui,
     vault: &Path,
     deps: &UpdateDeps,
     progress: &Progress,
-) -> Result<(&'static str, bool), WizardError> {
+    pre: &PrePublish,
+) -> Result<U4Outcome, WizardError> {
     timed_stage(progress, "U4", Stage::U4.ui_label(), || {
-        // La lista de V‑19 sale del `uv.lock` ya publicado por U3, filtrada
-        // por el mismo extra que usará el sync de U5 (triple sintético).
+        // El delta de V‑19 sale del `uv.lock` ya publicado por U3 frente a la
+        // captura pre-publicación, filtrado por el extra del sync de U5.
         let (target, flip) = resolve_extra(vault, deps);
         if let Some((effective, desired)) = flip {
             emit_log(&format!(
@@ -392,7 +404,14 @@ fn run_u4(
         }
         let params = params_for_extra(target).ok_or(WizardError::Internal)?;
         let view = super::home_view(vault);
-        super::installer_venv::v19_gate(
+        let i4_done = super::is_phase_done(vault, Stage::I4);
+        let venv_recreated = !i4_done;
+        let cheap_ok = pre.old_extra == Some(target)
+            && derived_from_venv(vault) == Some(target)
+            && i4_done
+            && super::is_phase_done(vault, Stage::I5);
+        let venv_ok = cheap_ok && verify_installation(vault).is_ok();
+        let delta = super::installer_venv::v19_gate(
             ui,
             deps.non_interactive,
             "update",
@@ -403,42 +422,62 @@ fn run_u4(
             params.2,
             flip,
             &view,
+            pre.old_lock_text.as_deref(),
+            pre.old_extra,
+            venv_ok && !venv_recreated,
         )?;
         let force_sync = flip.is_some();
-        if super::is_phase_done(vault, Stage::I4) {
+        let delta_empty = delta.as_ref().is_some_and(Vec::is_empty);
+        if delta_empty && venv_ok && !venv_recreated {
+            emit_log("U4 dependencies unchanged: sync skipped");
+        }
+        if i4_done {
             // F7: aviso informativo como línea de log, sin pantalla titulada.
             emit_log("The venv is already present (U4): nothing to repair.");
-            return Ok((target, force_sync));
+            return Ok(U4Outcome {
+                target,
+                force_sync,
+                delta_empty,
+                venv_ok,
+            });
         }
         if !super::installer_venv::uv_binary_path(vault).is_file() {
             super::installer_venv::run_phase4(deps.http, deps.proc, vault)?;
         }
         super::installer_venv::run_venv_setup(deps.proc, vault)?;
-        Ok((target, force_sync))
+        Ok(U4Outcome {
+            target,
+            force_sync,
+            delta_empty,
+            venv_ok: false,
+        })
     })
 }
 
-/// U5: sincroniza deps cuando el `uv.lock` cambió (o I5 nunca quedó hecho) y
-/// verifica la instalación. El gate `test-embed` no se repite: ni el modelo
-/// ni el TOML cambian en un Update, así que su veredicto sigue valiendo.
+/// U5: sincroniza deps cuando hay delta, flip, I5 sin hacer o el venv no
+/// verifica (beta.22: sustituye al byte-diff del lock), y verifica la
+/// instalación. El gate `test-embed` no se repite: ni el modelo ni el TOML
+/// cambian en un Update, así que su veredicto sigue valiendo.
 fn run_u5(
     vault: &Path,
     deps: &UpdateDeps,
-    lock_changed: bool,
     progress: &Progress,
-    target: &'static str,
-    force_sync: bool,
+    outcome: &U4Outcome,
 ) -> Result<(), WizardError> {
     timed_stage(progress, "U5", Stage::U5.ui_label(), || {
-        if !lock_changed && !force_sync && super::is_phase_done(vault, Stage::I5) {
+        if outcome.delta_empty
+            && !outcome.force_sync
+            && super::is_phase_done(vault, Stage::I5)
+            && outcome.venv_ok
+        {
             return Ok(());
         }
         // ADR-026/027/028: U5 reutiliza el extra ya resuelto en U4 en vez de
         // re-derivarlo del TOML/sonda (misma variante que anunció V-19).
-        let (device, vendor, cc) = params_for_extra(target).ok_or(WizardError::Internal)?;
+        let (device, vendor, cc) = params_for_extra(outcome.target).ok_or(WizardError::Internal)?;
         super::installer_venv::run_deps_sync(deps.proc, vault, device, vendor, cc)?;
         verify_installation(vault)?;
-        record_sync(vault, target);
+        record_sync(vault, outcome.target);
         Ok(())
     })
 }

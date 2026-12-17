@@ -22,7 +22,61 @@ use tepochcalli::domain::{CancelToken, EmbedderChoice, WizardError};
 use tepochcalli::ports::{GpuInfo, GpuVendor};
 use tepochcalli::{run_update, UpdateDeps};
 
+/// Lock mínimo en formato real `[[package]]` (beta.22, Fix 1): raíz
+/// editable con bloque dev, un pin que varía (`__HUB__`), las variantes de
+/// torch y una raíz dev (`pytest` en el bloque y como paquete).
+const LOCK_TEMPLATE: &str = r#"version = 1
+
+[[package]]
+name = "tepochcalli-flow"
+version = "__ROOT__"
+source = { editable = "." }
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[[package]]
+name = "huggingface-hub"
+version = "__HUB__"
+
+[[package]]
+name = "torch"
+version = "2.15.0"
+
+[[package]]
+name = "torch"
+version = "2.15.0+cpu"
+
+[[package]]
+name = "torch"
+version = "2.14.1+cu126"
+
+[[package]]
+name = "torch"
+version = "2.14.1+cu130"
+
+[[package]]
+name = "tqdm"
+version = "4.67.1"
+
+[[package]]
+name = "pytest"
+version = "9.0.0"
+"#;
+
+fn lock_text(root: &str, hub: &str) -> String {
+    LOCK_TEMPLATE
+        .replace("__ROOT__", root)
+        .replace("__HUB__", hub)
+}
+
 fn payload_fixture() -> tempfile::TempDir {
+    payload_with_lock(&lock_text("0.1.0", "2.7.0"))
+}
+
+fn payload_with_lock(lock: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("payload fixture");
     write_rel(dir.path(), ".opencode/agents/a.md", "# agente\n");
     write_rel(
@@ -30,7 +84,7 @@ fn payload_fixture() -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.1.0\"\n",
     );
-    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v2\n");
+    write_rel(dir.path(), ".tepochcalli/uv.lock", lock);
     write_rel(dir.path(), "opencode.json", "{\"payload\": true}\n");
     dir
 }
@@ -47,7 +101,11 @@ fn vault_fixture(toml: &str, dist_infos: &[&str]) -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.0.9\"\n",
     );
-    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v1\n");
+    write_rel(
+        dir.path(),
+        ".tepochcalli/uv.lock",
+        &lock_text("0.0.9", "2.6.9"),
+    );
     write_rel(dir.path(), ".tepochcalli/tepochcalli.toml", toml);
     write_rel(dir.path(), ".tepochcalli/bin/uv", "fake-uv\n");
     write_rel(dir.path(), ".tepochcalli/venv/bin/python", "python\n");
@@ -353,7 +411,11 @@ fn decided_flip_forces_u5_sync_even_with_unchanged_lock_and_i5_done() {
         "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cuda\"\n",
         &["torch-2.14.1+cpu.dist-info"],
     );
-    write_rel(vault.path(), ".tepochcalli/uv.lock", "lock v2\n");
+    write_rel(
+        vault.path(),
+        ".tepochcalli/uv.lock",
+        &lock_text("0.1.0", "2.7.0"),
+    );
     write_rel(
         vault.path(),
         ".tepochcalli/db/index-meta.json",
@@ -611,4 +673,139 @@ fn u5_failure_logs_failed_elapsed_ms() {
         "log sin fallo de U5:\n{log}"
     );
     assert!(!log.contains("U5 done"), "no debe marcar done:\n{log}");
+}
+
+/// Vault listo para el no-op de beta.22: torch del extra destino en el venv,
+/// marker registrado e `index-meta` presente (I4+I5 por artefacto).
+fn skip_ready_vault() -> tempfile::TempDir {
+    let vault = vault_fixture(
+        "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cpu\"\n",
+        &["torch-2.15.0+cpu.dist-info"],
+    );
+    record_sync(vault.path(), "cpu");
+    write_rel(
+        vault.path(),
+        ".tepochcalli/db/index-meta.json",
+        "{\"model\":\"BAAI/bge-m3\",\"dims\":768}\n",
+    );
+    vault
+}
+
+/// beta.22 (regresión beta.20→beta.21): locks idénticos salvo la versión
+/// raíz + venv verificado ⇒ sin select en V‑19, sin sync y con el milestone.
+#[test]
+fn update_skips_gate_and_sync_when_delta_empty_and_venv_verified() {
+    let payload = payload_with_lock(&lock_text("0.1.0", "2.6.9"));
+    let vault = skip_ready_vault();
+    let proc = RecordingProc::scripted([]);
+    let http = FakeHttp::new(HashMap::new());
+    let host = host_16gb();
+    let ui = TapUi::new(vec![], vec![]);
+    let deps = UpdateDeps {
+        proc: &proc,
+        http: &http,
+        host: &host,
+        non_interactive: false,
+    };
+    let sink = LogSink::install();
+    run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+        .expect("update sin cambios de dependencias");
+    LogSink::uninstall();
+    assert!(proc.calls().is_empty(), "sin sync: {:?}", proc.calls());
+    assert!(
+        !ui.events()
+            .iter()
+            .any(|event| matches!(event, UiEvent::Select { .. })),
+        "V-19 no pregunta: {:?}",
+        ui.events()
+    );
+    let log = sink.text();
+    assert!(
+        log.contains("U4 dependencies unchanged: sync skipped"),
+        "milestone del skip:\n{log}"
+    );
+}
+
+/// beta.22: un pin distinto ⇒ V‑19 muestra solo esa línea y U5 sincroniza.
+#[test]
+fn update_shows_one_delta_line_and_syncs_when_a_pin_changes() {
+    let payload = payload_fixture();
+    let vault = skip_ready_vault();
+    let proc = RecordingProc::scripted([cmd_ok(""), cmd_ok("")]);
+    let http = FakeHttp::new(HashMap::new());
+    let host = host_16gb();
+    let ui = TapUi::new(vec![0], vec![]);
+    let deps = UpdateDeps {
+        proc: &proc,
+        http: &http,
+        host: &host,
+        non_interactive: false,
+    };
+    run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+        .expect("update con un pin cambiado");
+    let body = ui
+        .panels()
+        .iter()
+        .find_map(|(_, body)| body.contains("📦 Dependencies 📦").then(|| body.clone()))
+        .expect("pantalla V-19");
+    assert!(
+        body.contains("Dependencies that will be downloaded: (1)"),
+        "{body}"
+    );
+    assert!(
+        body.contains(" - huggingface-hub 2.6.9 -> 2.7.0\n"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("0.0.9"),
+        "la raíz propia no es delta:\n{body}"
+    );
+    assert_eq!(
+        proc.calls().len(),
+        2,
+        "sync + import-check: {:?}",
+        proc.calls()
+    );
+}
+
+/// beta.22: marker sin `torch` en el venv ⇒ no hay skip (sync conservador),
+/// aunque el delta sea vacío.
+#[test]
+fn update_syncs_when_only_the_marker_matches_without_torch_in_venv() {
+    let payload = payload_with_lock(&lock_text("0.1.0", "2.6.9"));
+    let vault = vault_fixture(
+        "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cpu\"\n",
+        &[],
+    );
+    record_sync(vault.path(), "cpu");
+    write_rel(
+        vault.path(),
+        ".tepochcalli/db/index-meta.json",
+        "{\"model\":\"BAAI/bge-m3\",\"dims\":768}\n",
+    );
+    let proc = RecordingProc::scripted([cmd_ok(""), cmd_ok("")]);
+    let http = FakeHttp::new(HashMap::new());
+    let host = host_16gb();
+    let ui = TapUi::new(vec![0], vec![]);
+    let deps = UpdateDeps {
+        proc: &proc,
+        http: &http,
+        host: &host,
+        non_interactive: false,
+    };
+    run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+        .expect("update conservador sin torch en el venv");
+    assert!(
+        ui.events()
+            .iter()
+            .any(|event| matches!(event, UiEvent::Select { .. })),
+        "sin skip hay pregunta V-19: {:?}",
+        ui.events()
+    );
+    assert_eq!(
+        proc.calls().len(),
+        2,
+        "sync + import-check: {:?}",
+        proc.calls()
+    );
 }

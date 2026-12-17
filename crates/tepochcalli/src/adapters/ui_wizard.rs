@@ -382,12 +382,13 @@ pub fn rollback_screen(view: &HomeView, restored: &[String]) -> Screen {
 }
 
 /// V-19: gestión de dependencias con el bloque común (F9). El cuerpo es el
-/// texto histórico de la puerta (`confirm_dependencies`): lista completa del
-/// lock si la hay, el comando de sync exacto y el aviso de venv local.
+/// texto histórico de la puerta (`confirm_dependencies`): solo el delta
+/// old→new ya formateado (beta.22, Fix 1), el comando de sync exacto y el
+/// aviso de venv local; sin locks legibles, el texto genérico.
 #[must_use]
 pub fn v19_screen(
     view: &HomeView,
-    packages: Option<&[(String, String)]>,
+    delta: Option<&[String]>,
     extra: &str,
     flip: Option<(&str, &str)>,
 ) -> Screen {
@@ -399,14 +400,11 @@ pub fn v19_screen(
              `.tepochcalli/venv/`).\n\n"
         )
     });
-    let body = match packages {
-        Some(packages) => {
-            let mut body = format!(
-                "Dependencies that will be downloaded: ({})\n",
-                packages.len()
-            );
-            for (name, version) in packages {
-                body.push_str(&format!(" - {name} {version}\n"));
+    let body = match delta {
+        Some(delta) => {
+            let mut body = format!("Dependencies that will be downloaded: ({})\n", delta.len());
+            for line in delta {
+                body.push_str(&format!(" - {line}\n"));
             }
             body.push_str(&format!(
                 "\nLocked project dependencies will be installed with {sync} \

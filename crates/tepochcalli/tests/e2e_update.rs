@@ -19,6 +19,9 @@ fn read(root: &Path, rel: &str) -> String {
     std::fs::read_to_string(root.join(rel)).expect("fixture read")
 }
 
+/// Lock real mínimo idéntico en vault y payload (beta.22: delta vacío).
+const LOCK: &str = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"huggingface-hub\"\nversion = \"2.6.9\"\n\n[[package]]\nname = \"torch\"\nversion = \"2.15.0+cpu\"\n";
+
 /// Payload fixture: managed trees plus out-of-scope content the update must
 /// never copy, plus runtime artifacts U3 must exclude.
 fn payload_fixture() -> tempfile::TempDir {
@@ -29,7 +32,7 @@ fn payload_fixture() -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.1.0\"\n",
     );
-    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v1\n");
+    write_rel(dir.path(), ".tepochcalli/uv.lock", LOCK);
     write_rel(
         dir.path(),
         ".tepochcalli/tepochcalli.toml.example",
@@ -58,7 +61,8 @@ fn payload_fixture() -> tempfile::TempDir {
 
 /// Vault fixture: old payload files + user material + runtime artifacts.
 /// Venv present (U4 skips repair), `uv.lock` equal to the payload's and a
-/// `none` TOML (U5 skips the sync): the binary stays hermetic.
+/// `none` TOML (U5 skips the sync): the binary stays hermetic. beta.22: the
+/// skip also needs the verified venv (torch cpu + MCP package + marker).
 fn vault_fixture() -> tempfile::TempDir {
     let dir = tmp();
     write_rel(dir.path(), ".opencode/agents/kukulkan.md", "viejo agente\n");
@@ -68,11 +72,22 @@ fn vault_fixture() -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.0.9\"\n",
     );
-    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v1\n");
+    write_rel(dir.path(), ".tepochcalli/uv.lock", LOCK);
     write_rel(
         dir.path(),
         ".tepochcalli/tepochcalli.toml",
         "[embedding]\nprovider = \"none\"\n",
+    );
+    write_rel(dir.path(), ".tepochcalli/.installed-extra", "cpu\n");
+    write_rel(
+        dir.path(),
+        ".tepochcalli/venv/lib/python3.12/site-packages/tepochcalli_mcp/.keep",
+        "",
+    );
+    write_rel(
+        dir.path(),
+        ".tepochcalli/venv/lib/python3.12/site-packages/torch-2.15.0+cpu.dist-info/METADATA",
+        "Name: torch\n",
     );
     write_rel(
         dir.path(),
@@ -80,6 +95,15 @@ fn vault_fixture() -> tempfile::TempDir {
         "old example\n",
     );
     write_rel(dir.path(), ".tepochcalli/venv/bin/python", "fake-python\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(
+            dir.path().join(".tepochcalli/venv/bin/python"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .expect("python ejecutable");
+    }
     write_rel(dir.path(), ".tepochcalli/db/chunks.lance", "indice\n");
     write_rel(
         dir.path(),

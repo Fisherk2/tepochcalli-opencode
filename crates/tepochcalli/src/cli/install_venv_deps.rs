@@ -52,6 +52,9 @@ pub(crate) fn run_i4(
         cc,
         None,
         &view,
+        None,
+        None,
+        false,
     ) {
         return Err(stage_failed(ui, path, Stage::I4, flags, err));
     }

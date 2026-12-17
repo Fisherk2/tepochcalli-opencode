@@ -167,7 +167,7 @@ pub(super) fn uv_binary_path(vault: &Path) -> PathBuf {
 /// `[[package]]`): por bloque, el primer `name =` y el primer `version =`.
 /// El paquete raíz del proyecto (`tepochcalli-flow`, editable) no es una
 /// descarga: se excluye. Pura para pinar con fixtures.
-fn parse_lock_packages(text: &str) -> Vec<(String, String)> {
+pub(crate) fn parse_lock_packages(text: &str) -> Vec<(String, String)> {
     fn field(segment: &str, key: &str) -> Option<String> {
         let prefix = format!("{key} = \"");
         segment
@@ -202,7 +202,10 @@ fn parse_lock_packages(text: &str) -> Vec<(String, String)> {
 /// descargas de la variante elegida (sin resolver markers por plataforma ni
 /// por SO). `triton` (3.8.0, una sola entrada que usan AMBAS ruedas CUDA) y
 /// `cuda-pathfinder` aparecen en las dos listas CUDA: aproximación declarada.
-fn filter_lock_packages(packages: &[(String, String)], extra: &str) -> Vec<(String, String)> {
+pub(crate) fn filter_lock_packages(
+    packages: &[(String, String)],
+    extra: &str,
+) -> Vec<(String, String)> {
     /// Fork dueño de la entrada; `None` = compartida por todos los extras,
     /// `Some("cuda")` = compartida solo por las dos ruedas CUDA.
     fn fork(name: &str, version: &str) -> Option<&'static str> {
@@ -246,20 +249,15 @@ fn filter_lock_packages(packages: &[(String, String)], extra: &str) -> Vec<(Stri
         .collect()
 }
 
-/// Paquetes a listar en V‑19 para este vault+device: lee el `uv.lock` ya
-/// publicado en el runtime y lo filtra por el extra del sync. `None` =
-/// lock ilegible o vacío ⇒ el panel cae al texto genérico histórico
-/// (nunca nombres inventados).
-fn locked_packages(
+/// Delta V‑19: lock publicado frente al viejo pre-publicación (Install: sin viejo ⇒ todo `NEW`); `None` = nuevo ilegible ⇒ genérico.
+fn locked_delta(
     vault: &Path,
-    device: Option<&str>,
-    vendor: Option<crate::ports::GpuVendor>,
-    cc: Option<(u8, u8)>,
-) -> Option<Vec<(String, String)>> {
+    extra: &str,
+    old_lock: Option<&str>,
+    old_extra: Option<&str>,
+) -> Option<Vec<String>> {
     let text = std::fs::read_to_string(runtime_dir(vault).join("uv.lock")).ok()?;
-    let packages =
-        filter_lock_packages(&parse_lock_packages(&text), sync_extra(device, vendor, cc));
-    (!packages.is_empty()).then_some(packages)
+    super::deps_delta::deps_delta(old_lock, old_extra, &text, extra)
 }
 
 /// Secuencia obligatoria de una gate dentro de la barra (F9): suspender
@@ -290,20 +288,17 @@ fn gate_select(
     picked
 }
 
-/// V‑19 (I4 y U4): la puerta de dependencias es un solo texto y un solo
-/// contrato. `Ok(true)` = aceptada; `Ok(false)` = rechazada (el caller decide
-/// su diagnóstico); `Err` = el prompt falló (Esc/IO). Una pantalla Screen
-/// con bloque común, una pregunta: I4 y U4 ya no pueden divergir. Con lista:
-/// TODAS las dependencias del lock (filtradas por variante) ANTES del
-/// consentimiento; sin lock legible, el texto genérico de siempre.
+/// V‑19 (I4 y U4): un solo texto y contrato (`Ok(true)` aceptada, `false`
+/// rechazada, `Err` prompt fallido). Con delta: solo los cambios old→new
+/// (beta.22, Fix 1) antes del consentimiento; sin lock legible, genérico.
 pub fn confirm_dependencies(
     ui: &dyn Ui,
     view: &HomeView,
-    packages: Option<&[(String, String)]>,
+    delta: Option<&[String]>,
     extra: &str,
     flip: Option<(&str, &str)>,
 ) -> Result<bool, WizardError> {
-    let screen = crate::adapters::ui_wizard::v19_screen(view, packages, extra, flip);
+    let screen = crate::adapters::ui_wizard::v19_screen(view, delta, extra, flip);
     let picked = gate_select(
         ui,
         &screen.render(),
@@ -314,12 +309,8 @@ pub fn confirm_dependencies(
     Ok(picked == 0)
 }
 
-/// V‑19 completa (I4 + U4): pregunta compartida, aceptación implícita sin TTY
-/// y rechazo tipado. `command` nombra el flujo («install»/«update») y `stage`
-/// el hito («I4»/«U4») del log. Aviso y rechazo salen por `ui.panel` en ambos
-/// caminos (en I4 el aviso era stderr): un solo canal y una sola decisión.
-/// La lista sale del `uv.lock` del vault, filtrada por el `device` persistido
-/// (el mismo que usará el sync); sin TTY se anuncia solo el conteo.
+/// V‑19 completa (I4 + U4): devuelve el delta para U5; `old_*` es la captura
+/// pre-publicación (`None` en Install ⇒ todo `NEW`). Con skip y delta vacío, sin pantalla ni pregunta.
 #[allow(clippy::too_many_arguments)] // I4/U4 comparten puerta; bundle nuevo por dos callers no compensa
 pub fn v19_gate(
     ui: &dyn Ui,
@@ -332,13 +323,19 @@ pub fn v19_gate(
     cc: Option<(u8, u8)>,
     flip: Option<(&str, &str)>,
     view: &HomeView,
-) -> Result<(), WizardError> {
+    old_lock: Option<&str>,
+    old_extra: Option<&str>,
+    skip_if_unchanged: bool,
+) -> Result<Option<Vec<String>>, WizardError> {
     let extra = sync_extra(device, vendor, cc);
-    let packages = locked_packages(vault, device, vendor, cc);
+    let delta = locked_delta(vault, extra, old_lock, old_extra);
+    if skip_if_unchanged && delta.as_ref().is_some_and(Vec::is_empty) {
+        return Ok(delta);
+    }
     if non_interactive {
-        let count = packages
+        let count = delta
             .as_ref()
-            .map(|packages| format!(" ({} locked packages)", packages.len()))
+            .map(|delta| format!(" ({} dependency changes)", delta.len()))
             .unwrap_or_default();
         let change = flip.map_or_else(String::new, |(from, to)| {
             format!(
@@ -356,11 +353,11 @@ pub fn v19_gate(
         super::failure::log_milestone(&format!(
             "{stage} V-19 accepted implicitly (--non-interactive){change}"
         ));
-        return Ok(());
+        return Ok(delta);
     }
-    if confirm_dependencies(ui, view, packages.as_deref(), extra, flip)? {
+    if confirm_dependencies(ui, view, delta.as_deref(), extra, flip)? {
         super::failure::log_milestone(&format!("{stage} V-19 accepted"));
-        Ok(())
+        Ok(delta)
     } else {
         ui.panel(
             "Dependencies",
@@ -1035,17 +1032,17 @@ mod tests {
         );
     }
 
-    /// V‑19 con lista: el panel enumera TODAS las dependencias (ya filtradas
-    /// por el caller) ANTES de la pregunta de consentimiento.
+    /// V‑19 con delta: el panel enumera solo los cambios ya formateados
+    /// (beta.22, Fix 1) ANTES de la pregunta de consentimiento.
     #[test]
-    fn v19_con_lista_enumera_dependencias_antes_del_si() {
-        let packages = vec![
-            ("torch".to_string(), "2.14.1+cpu".to_string()),
-            ("tqdm".to_string(), "4.67.1".to_string()),
+    fn v19_con_delta_enumera_cambios_antes_del_si() {
+        let delta = vec![
+            "torch 2.14.1+cpu -> 2.15.0+cpu".to_string(),
+            "tqdm -> NEW".to_string(),
         ];
         let accept = Capture::default();
         assert_eq!(
-            confirm_dependencies(&accept, &gate_view(), Some(&packages), "cpu", None),
+            confirm_dependencies(&accept, &gate_view(), Some(&delta), "cpu", None),
             Ok(true)
         );
         let (_, body) = accept.panel.borrow().clone().expect("panel V-19");
@@ -1053,8 +1050,11 @@ mod tests {
             body.contains("Dependencies that will be downloaded: (2)"),
             "{body}"
         );
-        assert!(body.contains(" - torch 2.14.1+cpu\n"), "{body}");
-        assert!(body.contains(" - tqdm 4.67.1\n"), "{body}");
+        assert!(
+            body.contains(" - torch 2.14.1+cpu -> 2.15.0+cpu\n"),
+            "{body}"
+        );
+        assert!(body.contains(" - tqdm -> NEW\n"), "{body}");
         assert!(
             body.contains("Nothing is installed on your host."),
             "{body}"
