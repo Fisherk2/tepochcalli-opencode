@@ -5,9 +5,11 @@
 //! U1 copia `.tepochcalli/tepochcalli.toml` + `opencode.json` a
 //! `.tepochcalli-backup-<UTC>/` (exactamente esos 2 ficheros, modo 600: el
 //! TOML lleva la `api_key`). U2 fusiona `opencode.json` con la costura de I1
-//! (`merge_mcp_config`, solo `mcp.servers.tepochcalli-rag`); el TOML real
-//! nunca se pisa —está en `UPDATE_EXCLUDES`— así que `[embedding]` y la
-//! `api_key` se conservan por construcción, y el `.example` viaja en U3.
+//! (`merge_mcp_config`, solo `mcp.servers.tepochcalli-rag`) y migra el TOML
+//! real de forma acotada (ADR-031: rename de clave muerta + bloque
+//! `[extraction]` comentado; valores y `api_key` intactos); U3 lo excluye
+//! (`UPDATE_EXCLUDES`) para no pisarlo con el payload, y el `.example`
+//! viaja en U3.
 //! U3 publica por staging + `rename` solo `.tepochcalli/` y `.opencode/` (el
 //! `opencode.json` ya quedó fusionado en U2) y añade las 2 líneas P5 al
 //! `.gitignore` solo si faltan. U4 abre la puerta V-19 y repara el venv;
@@ -279,12 +281,18 @@ fn timed_stage<T>(
     outcome
 }
 
-/// U2: merge de `opencode.json` con la costura de I1 (solo
-/// `mcp.servers.tepochcalli-rag`; el resto del fichero del usuario se
-/// preserva byte-a-valor). El TOML real no se toca: U3 lo excluye, así que
-/// `[embedding]` y la `api_key` sobreviven por construcción.
+/// U2 (ADR-024 + ADR-031): merge de `opencode.json` con la costura de I1
+/// (solo `mcp.servers.tepochcalli-rag`; el resto del fichero del usuario se
+/// preserva byte-a-valor) y migración acotada del TOML real
+/// (`config_migration::migrate_live_config`: rename `api_key_env` →
+/// `env_name_api_key` y bloque `[extraction]` comentado si falta; valores
+/// y `api_key` intactos, escritura 0600 atómica solo si cambió). U1 ya
+/// respaldó ambos configs: un error de escritura aquí cae al rollback a
+/// bytes U1, y un TOML irreconocible se deja intacto con aviso (Update
+/// continúa).
 fn refresh_managed_config(ui: &dyn Ui, vault: &Path) -> Result<(), WizardError> {
-    merge_mcp_config(vault, Some(ui)).map(|_| ())
+    merge_mcp_config(vault, Some(ui))?;
+    super::config_migration::migrate_live_config(vault).map(|_| ())
 }
 
 /// U3: staging + validación + publicación por `rename` de las 2 entradas,
@@ -456,8 +464,9 @@ fn run_u4(
 
 /// U5: sincroniza deps cuando hay delta, flip, I5 sin hacer o el venv no
 /// verifica (beta.22: sustituye al byte-diff del lock), y verifica la
-/// instalación. El gate `test-embed` no se repite: ni el modelo ni el TOML
-/// cambian en un Update, así que su veredicto sigue valiendo.
+/// instalación. El gate `test-embed` no se repite: ni el modelo ni los
+/// valores del TOML cambian en un Update (U2 solo renombra la clave muerta
+/// y anexa el bloque comentado, ADR-031), así que su veredicto sigue valiendo.
 fn run_u5(
     vault: &Path,
     deps: &UpdateDeps,

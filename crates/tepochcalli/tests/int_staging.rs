@@ -256,10 +256,17 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
         read(vault.path(), ".tepochcalli/tepochcalli.toml.example"),
         "new example\n"
     );
-    // El TOML real se conserva byte-a-byte (excluido de U3, P2 de ADR-024).
-    assert_eq!(
-        read(vault.path(), ".tepochcalli/tepochcalli.toml"),
-        "[embedding]\nprovider = \"none\"\n"
+    // El TOML real ya no se conserva byte-a-byte: U2 lo migra (ADR-031) —
+    // aquí la fixture solo gana el bloque `[extraction]` comentado; los
+    // bytes originales quedan en el backup U1 (abajo).
+    let live_toml = read(vault.path(), ".tepochcalli/tepochcalli.toml");
+    assert!(
+        live_toml.starts_with("[embedding]\nprovider = \"none\"\n"),
+        "el cuerpo vivo sobrevive a la migración:\n{live_toml}"
+    );
+    assert!(
+        live_toml.contains("# [extraction]\n"),
+        "U2 anexó el bloque comentado:\n{live_toml}"
     );
     // Excluidos del runtime: los bytes vivos sobreviven.
     assert_eq!(
@@ -327,9 +334,11 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
         .collect();
     names.sort();
     assert_eq!(names, ["opencode.json", "tepochcalli.toml"]);
+    // El backup U1 guarda los bytes ORIGINALES, no el vivo migrado (ADR-031).
     assert_eq!(
         std::fs::read(found[0].join("tepochcalli.toml")).expect("backup toml"),
-        std::fs::read(vault.path().join(".tepochcalli/tepochcalli.toml")).expect("live toml"),
+        b"[embedding]\nprovider = \"none\"\n".to_vec(),
+        "backup == original pre-migración"
     );
     no_staging_or_bak(vault.path());
     // F8: sin panel «Update complete» interno; el backup queda en disco
@@ -340,6 +349,96 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
             .any(|event| event.contains("Update complete")),
         "sin panel de cierre interno (F8): {:?}",
         ui.captured()
+    );
+}
+
+/// ADR-031: U2 migra el TOML vivo de beta.20 (renombra la clave muerta
+/// conservando valor y `api_key`, anexa `[extraction]` comentada) y el
+/// backup U1 conserva los bytes originales; el migrado queda 600 y ningún
+/// valor sale por la UI capturada.
+#[test]
+fn update_migrates_the_live_toml_and_the_backup_keeps_the_original() {
+    let vault = update_vault();
+    let payload = update_payload();
+    let original = "[embedding]\nprovider = \"litellm\"\nmodel = \"qwen3-embedding-8b\"\n\
+                    api_key = \"sk-test-no-real\"\napi_key_env = \"MI_CLAVE_1\"\n";
+    write_rel(vault.path(), ".tepochcalli/tepochcalli.toml", original);
+    // Vault ya indexado (I5 done): U5 salta también con proveedor externo.
+    write_rel(
+        vault.path(),
+        ".tepochcalli/db/index-meta.json",
+        "{\"model\": \"qwen3-embedding-8b\", \"dims\": 1}\n",
+    );
+    let proc = FakeProc::scripted([]);
+    let http = FakeHttp::new(HashMap::new());
+    let (deps, ui) = update_deps_ui(&proc, &http);
+
+    run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+        .expect("update must succeed");
+
+    let live = read(vault.path(), ".tepochcalli/tepochcalli.toml");
+    assert!(
+        live.contains("env_name_api_key = \"MI_CLAVE_1\"\n"),
+        "rename con el valor preservado:\n{live}"
+    );
+    assert!(
+        live.contains("api_key = \"sk-test-no-real\"\n"),
+        "api_key intacta:\n{live}"
+    );
+    assert!(
+        live.contains("# [extraction]\n# max_file_bytes = 104857600"),
+        "bloque comentado anexado:\n{live}"
+    );
+    let found = backup_dirs(vault.path());
+    assert_eq!(found.len(), 1, "un backup por Update: {found:?}");
+    assert_eq!(
+        std::fs::read(found[0].join("tepochcalli.toml")).expect("backup toml"),
+        original.as_bytes().to_vec(),
+        "el backup U1 es el original pre-migración"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(vault.path().join(".tepochcalli/tepochcalli.toml"))
+            .expect("live toml")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "el TOML migrado (con api_key) queda 600");
+    }
+    assert!(
+        !ui.captured()
+            .iter()
+            .any(|event| event.contains("sk-test-no-real") || event.contains("MI_CLAVE_1")),
+        "ningún valor sale por la UI: {:?}",
+        ui.captured()
+    );
+}
+
+/// ADR-031: un TOML vivo que la migración no entiende no aborta el Update
+/// — se deja intacto (aviso por log) y el resto de etapas sigue su curso.
+/// La línea `provider` se conserva para que el `verify_installation`
+/// preexistente de U5 (que no es de esta migración) siga en verde.
+#[test]
+fn update_with_an_unreadable_toml_leaves_it_intact_and_succeeds() {
+    let vault = update_vault();
+    let payload = update_payload();
+    write_rel(
+        vault.path(),
+        ".tepochcalli/tepochcalli.toml",
+        "[embedding]\nprovider = \"none\"\nesto no es toml\n",
+    );
+    let proc = FakeProc::scripted([]);
+    let http = FakeHttp::new(HashMap::new());
+    let (deps, ui) = update_deps_ui(&proc, &http);
+
+    run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+        .expect("update must succeed despite the garbage TOML");
+
+    assert_eq!(
+        read(vault.path(), ".tepochcalli/tepochcalli.toml"),
+        "[embedding]\nprovider = \"none\"\nesto no es toml\n",
+        "el TOML irreconocible queda byte a byte"
     );
 }
 

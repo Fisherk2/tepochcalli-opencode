@@ -37,6 +37,24 @@ const DEFAULT_CHUNKING: &str = concat!(
     "overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)\n",
 );
 
+/// Bloque `[extraction]` COMENTADO que la migración de U2 (ADR-031) anexa
+/// al TOML vivo cuando falta la sección: cabecera y las 3 claves comentadas
+/// con los defaults del loader y sus rangos admitidos — espejo de
+/// `tepochcalli.toml.example` (líneas 32-41). Todo comentado ⇒ cero cambio
+/// de comportamiento; solo descubribilidad.
+pub(super) const DEFAULT_EXTRACTION: &str = concat!(
+    "\n# Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:\n",
+    "# copiar el ejemplo no cambia defaults — descomenta para sobrescribir.\n",
+    "# Fuera de rango/tipo ⇒ warning + default del campo (hermanas intactas).\n",
+    "# Interacciones: (a) glifos >2× max_output_chars no sirve: liga la salida;\n",
+    "# (b) max_file_bytes también gobierna PdfLimits.max_input_bytes.\n",
+    "# max_chars_per_page=100000 es interno, no configurable.\n",
+    "# [extraction]\n",
+    "# max_file_bytes = 104857600   # bytes por fichero en el walk (F5); rango admitido [1048576, 1073741824]; default 104857600 (100 MiB)\n",
+    "# max_total_chars = 20000000   # glifos PDF contados en las dos pasadas (≈mitad de salida); rango admitido [1000000, 200000000]; default 20000000\n",
+    "# max_output_chars = 10000000  # chars de salida PDF/markdown; rango admitido [1000000, 100000000]; default 10000000\n",
+);
+
 /// `provider = "local"` con el modelo, su `revision` (SHA) cuando se conoce y
 /// el dispositivo ELEGIDO (H9/ADR-015 (b)): sin esa clave el read path cae al
 /// default del flow y puede no coincidir con el snapshot materializado (D59).
@@ -130,7 +148,7 @@ pub(super) fn with_trust_remote_code(body: &str) -> String {
 /// cuerpo nuevo queda intacto (aplica el default del builder).
 // shortcut: detección textual por línea de cabecera, endurecer si la config deja de ser plana del wizard o si un TOML editado a mano trae cabeceras entrecomilladas que la imiten.
 pub(super) fn preserve_chunking_section(new_body: &str, old_body: &str) -> String {
-    let Some(old_slice) = chunking_slice(old_body) else {
+    let Some(old_slice) = section_slice(old_body, "[chunking]") else {
         return new_body.to_string();
     };
     let Some(at) = new_body.find("\n[chunking]") else {
@@ -145,16 +163,79 @@ pub(super) fn preserve_chunking_section(new_body: &str, old_body: &str) -> Strin
     out
 }
 
-/// Slice `[chunking]` de `body`: desde su línea de cabecera hasta la
-/// siguiente cabecera de sección o el EOF (`None` si no hay sección).
-fn chunking_slice(body: &str) -> Option<&str> {
+/// Igual que [`preserve_chunking_section`] para `[extraction]`: si el cuerpo
+/// nuevo no trae la sección (los builders nunca la emiten) y el viejo sí —
+/// activa a mano o el bloque comentado que anexó la migración de U2
+/// (ADR-031)—, el slice viejo se anexa verbatim al EOF, para que C3/D3 no
+/// deshagan la migración. Sin sección previa, el cuerpo nuevo manda.
+pub(super) fn preserve_extraction_section(new_body: &str, old_body: &str) -> String {
+    if extraction_present(new_body) {
+        return new_body.to_string();
+    }
+    let Some(old_slice) = extraction_slice(old_body) else {
+        return new_body.to_string();
+    };
+    let mut out = String::with_capacity(new_body.len() + old_slice.len() + 2);
+    out.push_str(new_body);
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !out.is_empty() && !out.ends_with("\n\n") {
+        out.push('\n');
+    }
+    out.push_str(old_slice);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+/// Slice de la sección `header` (p. ej. `"[chunking]"`) de `body`: desde su
+/// línea de cabecera hasta la siguiente cabecera de sección o el EOF
+/// (`None` si no hay sección).
+fn section_slice<'a>(body: &'a str, header: &str) -> Option<&'a str> {
     let mut start: Option<usize> = None;
     let mut offset = 0;
     for line in body.split_inclusive('\n') {
         let trimmed = line.trim();
-        if start.is_none() && trimmed == "[chunking]" {
+        if start.is_none() && trimmed == header {
             start = Some(offset);
         } else if start.is_some() && trimmed.starts_with('[') {
+            return start.map(|from| &body[from..offset]);
+        }
+        offset += line.len();
+    }
+    start.map(|from| &body[from..])
+}
+
+/// `true` si `body` ya trae `[extraction]`: cabecera activa o el marcador
+/// comentado `# [extraction]` que anexa la migración de U2 (ADR-031) — sin
+/// este segundo brazo, un segundo Update anexaría el bloque otra vez.
+pub(super) fn extraction_present(body: &str) -> bool {
+    body.lines().any(|line| is_extraction_marker(line.trim()))
+}
+
+/// `true` si la línea (ya recortada) es la cabecera `[extraction]`, activa o
+/// comentada (`# [extraction]`), con su comentario final opcional.
+fn is_extraction_marker(trimmed: &str) -> bool {
+    let bare = trimmed.strip_prefix('#').map(str::trim).unwrap_or(trimmed);
+    bare.strip_prefix("[extraction]")
+        .is_some_and(|rest| rest.trim().is_empty() || rest.trim().starts_with('#'))
+}
+
+/// Slice `[extraction]` de `body`: como [`section_slice`] pero la cabecera
+/// puede venir comentada (`# [extraction]`, el bloque de la migración U2).
+/// Desde esa línea hasta la siguiente cabecera activa o el EOF.
+fn extraction_slice(body: &str) -> Option<&str> {
+    let mut start: Option<usize> = None;
+    let mut offset = 0;
+    for line in body.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if start.is_none() {
+            if is_extraction_marker(trimmed) {
+                start = Some(offset);
+            }
+        } else if trimmed.starts_with('[') {
             return start.map(|from| &body[from..offset]);
         }
         offset += line.len();
@@ -276,8 +357,8 @@ pub fn compensate_phase6(vault: &Path) -> Result<(), WizardError> {
 mod tests {
     use super::{
         config_path, external_config, local_config, none_config, preserve_chunking_section,
-        read_completed_report, with_trust_remote_code, write_config, write_private,
-        I3_EXTERNAL_HEADER, I3_LOCAL_HEADER, I3_NONE_HEADER,
+        preserve_extraction_section, read_completed_report, with_trust_remote_code, write_config,
+        write_private, I3_EXTERNAL_HEADER, I3_LOCAL_HEADER, I3_NONE_HEADER,
     };
     use crate::application::embedder_types::LastProbe;
 
@@ -507,6 +588,36 @@ mod tests {
         assert!(out.ends_with('\n'), "got:\n{out}");
         let untouched = preserve_chunking_section(&new_body, "[embedding]\nprovider = \"local\"\n");
         assert_eq!(untouched, new_body);
+    }
+
+    /// ADR-031: C3/D3 tampoco deshacen la migración de U2 — un `[extraction]`
+    /// a mano (activa) o el bloque comentado anexado se anexa verbatim al
+    /// cuerpo nuevo; sin sección previa, el builder manda.
+    #[test]
+    fn preserve_extraction_section_keeps_the_old_block_verbatim() {
+        let new_body = local_config(I3_LOCAL_HEADER, "m", None, "cpu");
+        let old_active = "[embedding]\nprovider = \"local\"\n\
+                          \n\
+                          [extraction]\n\
+                          max_file_bytes = 2097152  # nota del dueño\n";
+        let out = preserve_extraction_section(&new_body, old_active);
+        assert!(
+            out.ends_with("[extraction]\nmax_file_bytes = 2097152  # nota del dueño\n"),
+            "got:\n{out}"
+        );
+        let old_commented =
+            "[embedding]\nprovider = \"local\"\n\n# [extraction]\n# max_file_bytes = 104857600\n";
+        let out = preserve_extraction_section(&new_body, old_commented);
+        assert!(
+            out.ends_with("# [extraction]\n# max_file_bytes = 104857600\n"),
+            "got:\n{out}"
+        );
+        // Sin sección previa y con sección en el cuerpo nuevo: intacto.
+        assert_eq!(
+            preserve_extraction_section(&new_body, "[embedding]\nprovider = \"local\"\n"),
+            new_body
+        );
+        assert_eq!(preserve_extraction_section(&out, old_active), out);
     }
 
     /// H9/ADR-015 (b): el cuerpo escribe el device ELEGIDO, no un `cpu` fijo.

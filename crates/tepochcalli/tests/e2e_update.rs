@@ -164,10 +164,16 @@ fn update_publishes_the_three_managed_paths_and_backs_up_configs() {
         read(vault.path(), ".tepochcalli/tepochcalli.toml.example"),
         "new example\n"
     );
-    // 2. El TOML real se conserva (U3 lo excluye) y el venv/db del payload no entran.
-    assert_eq!(
-        read(vault.path(), ".tepochcalli/tepochcalli.toml"),
-        "[embedding]\nprovider = \"none\"\n"
+    // 2. El TOML real lo migra U2 (ADR-031: aquí gana el bloque `[extraction]`
+    // comentado; U3 lo sigue excluyendo del payload) y el venv/db no entran.
+    let live_toml = read(vault.path(), ".tepochcalli/tepochcalli.toml");
+    assert!(
+        live_toml.starts_with("[embedding]\nprovider = \"none\"\n"),
+        "el cuerpo vivo sobrevive a la migración:\n{live_toml}"
+    );
+    assert!(
+        live_toml.contains("# [extraction]\n"),
+        "U2 anexó el bloque comentado:\n{live_toml}"
     );
     assert_eq!(
         read(vault.path(), ".tepochcalli/venv/bin/python"),
@@ -285,13 +291,25 @@ fn two_updates_leave_two_backups_and_rewrite_nothing() {
         !vault.path().join(tepochcalli::STAGING_DIR).exists(),
         "sin staging pendiente"
     );
+    // ADR-031: con el TOML ya migrado, el segundo Update calla (sin aviso
+    // de migración) y no reanexa el bloque.
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !combined.contains("U2 config migration"),
+        "al día ⇒ silencio en el segundo Update:\n{combined}"
+    );
 }
 
-/// U2 conserva `[embedding]` y la `api_key` byte-a-byte (el TOML real nunca
-/// viaja en U3) y el `.example` sí se refresca. La clave nunca sale en la
-/// salida del comando.
+/// U2 migra el TOML vivo (ADR-031): la línea `api_key` queda byte-idéntica,
+/// el cuerpo es el original más el bloque `[extraction]` comentado, y el
+/// `.example` sí se refresca. La clave nunca sale en la salida del comando,
+/// y el aviso de migración va por log sin valores.
 #[test]
-fn u2_preserves_embedding_and_api_key_byte_identical() {
+fn u2_migrates_the_live_toml_preserving_the_api_key_line() {
     let vault = vault_fixture();
     let payload = payload_fixture();
     let config = "[embedding]\nprovider = \"litellm\"\nmodel = \"qwen3-embedding-8b\"\napi_key = \"sk-test-0123456789abcdef\"\n";
@@ -312,7 +330,15 @@ fn u2_preserves_embedding_and_api_key_byte_identical() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    assert_eq!(read(vault.path(), ".tepochcalli/tepochcalli.toml"), config);
+    let live = read(vault.path(), ".tepochcalli/tepochcalli.toml");
+    assert!(
+        live.contains("api_key = \"sk-test-0123456789abcdef\"\n"),
+        "línea api_key byte-idéntica:\n{live}"
+    );
+    assert!(
+        live.starts_with(config) && live.contains("# [extraction]\n# max_file_bytes = 104857600"),
+        "cuerpo migrado exacto (original + bloque comentado):\n{live}"
+    );
     assert_eq!(
         read(vault.path(), ".tepochcalli/tepochcalli.toml.example"),
         "new example\n"
@@ -325,6 +351,10 @@ fn u2_preserves_embedding_and_api_key_byte_identical() {
     assert!(
         !combined.contains("sk-test-0123456789abcdef"),
         "la api_key nunca sale en la salida:\n{combined}"
+    );
+    assert!(
+        combined.contains("U2 config migration: added commented [extraction] defaults"),
+        "el aviso de migración va por log, sin valores:\n{combined}"
     );
 }
 

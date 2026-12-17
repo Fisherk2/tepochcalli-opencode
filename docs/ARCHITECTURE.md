@@ -318,6 +318,7 @@ graph TB
 | [ADR-027](adr/adr-027-torch-por-compute-capability.md) | Variante de torch según el compute capability sonda: extras `cpu`/`cu126`/`cu130` en conflicto por pares en un único lock (180 paquetes); CUDA con 5.0 ≤ CC <7.5 → `cu126`, resto de CUDA → `cu130`; supersede solo el mapeo device→extra de ADR-026 | **Accepted** (FTR concedido 2026-12-11) | 2026-12-11 |
 | [ADR-028](adr/adr-028-rocm-amd.md) | Ejecución ROCm para GPU AMD: cuarto extra `rocm714` TheRock (`device-all`, 210 paquetes) en conflicto por pares; filas con badges `[NVIDIA]`/`[AMD]` y vendor equivocado bloqueado (nunca seleccionable); persiste `device = "cuda"` vía HIP; solo Linux | **Accepted** | 2026-12-11 |
 | [ADR-029](adr/adr-029-refresco-pins-beta20.md) | Refresco total de pins beta.20 (Python+Rust+maturin, torch divergente por extra); refina ADR-011/018/020/027/028 | **Accepted** (FTR concedido 2026-12-16) | 2026-12-16 |
+| [ADR-031](adr/adr-031-migracion-toml-en-update.md) | Migración del `tepochcalli.toml` real en U2: rename `api_key_env`→`env_name_api_key` + bloque `[extraction]` comentado, negativas conservadoras, escritura `600` atómica y rollback U1; sustituye solo la frase U2 de ADR-024 | **Accepted** (orden del dueño, ciclo beta.22) | 2026-12-17 |
 
 ## Key decisions summary
 
