@@ -1,6 +1,6 @@
-//! CLI surface tests (T3): `--help`/`--version` per subcommand,
-//! usage errors, and the T17 ownership of `reindex`/`uninstall`
-//! (the old T7+ stubs are gone: each explains its own usage now).
+//! CLI surface tests (T3): `--help`/`--version` per subcommand and
+//! usage errors. The removed `reindex`/`uninstall`/`desinstall` names are
+//! unknown subcommands (exit 2), never dispatched.
 
 mod common;
 
@@ -14,7 +14,7 @@ fn top_level_help_mentions_all_subcommands() {
     let out = bin().arg("--help").output().expect("spawn binary");
     assert_eq!(out.status.code(), Some(0));
     let text = stdout_text(&out);
-    for sub in ["install", "update", "config", "reindex", "remove"] {
+    for sub in ["install", "update", "config", "remove"] {
         assert!(text.contains(sub), "help must mention `{sub}`:\n{text}");
     }
 }
@@ -30,7 +30,7 @@ fn remove_is_the_canonical_help_and_dispatch_entry() {
     assert_eq!(out.status.code(), Some(0));
     let text = stdout_text(&out);
     assert!(
-        text.starts_with("Usage: tepochcalli remove"),
+        text.starts_with("Usage: uvx tepochcalli remove"),
         "remove --help debe ser la entrada canónica:\n{text}"
     );
     for flag in ["--confirm", "--vault", "--non-interactive"] {
@@ -40,7 +40,7 @@ fn remove_is_the_canonical_help_and_dispatch_entry() {
         );
     }
 
-    // Sin `--confirm` sigue siendo error de uso (mismo gate que reindex).
+    // Sin `--confirm` sigue siendo error de uso.
     let out = bin()
         .arg("remove")
         .stdin(Stdio::null())
@@ -54,42 +54,39 @@ fn remove_is_the_canonical_help_and_dispatch_entry() {
     );
 }
 
-/// Los alias `uninstall`/`desinstall` siguen despachando, pero avisan en
-/// stderr: nombran `remove` y la versión estable 0.1.0 en que expiran.
+/// `reindex`, `uninstall` y `desinstall` ya no existen como subcomandos:
+/// caen al camino `unknown subcommand` (exit 2), con o sin flags.
 #[test]
-fn deprecated_uninstall_and_desinstall_aliases_warn_and_still_work() {
-    for alias in ["uninstall", "desinstall"] {
-        let out = bin()
-            .args([alias, "--help"])
-            .output()
-            .expect("spawn binary");
-        assert_eq!(out.status.code(), Some(0), "{alias} --help must exit 0");
-        let warning = stderr_text(&out).to_lowercase();
-        assert!(
-            warning.contains("deprecat"),
-            "{alias} debe avisar de la deprecación: {warning}"
-        );
-        assert!(
-            warning.contains("remove"),
-            "{alias} debe nombrar `remove`: {warning}"
-        );
-        assert!(
-            warning.contains("0.1.0"),
-            "{alias} debe fechar el retiro en 0.1.0: {warning}"
-        );
-        assert!(
-            stdout_text(&out).starts_with("Usage: tepochcalli remove"),
-            "el alias debe enrutar al help canónico:\n{}",
-            stdout_text(&out)
-        );
-
-        // El alias todavía despacha: --confirm sin TTY da el abort tipado (41).
-        let out = bin()
-            .args([alias, "--confirm"])
-            .stdin(Stdio::null())
-            .output()
-            .expect("spawn binary");
-        assert_eq!(out.status.code(), Some(41), "{alias} ya no despacha");
+fn removed_reindex_and_aliases_are_unknown_exit_2() {
+    for sub in ["reindex", "uninstall", "desinstall"] {
+        for extra in [
+            vec![],
+            vec!["--help"],
+            vec!["--confirm", "--non-interactive"],
+        ] {
+            let out = bin()
+                .arg(sub)
+                .args(extra.iter().copied())
+                .stdin(Stdio::null())
+                .output()
+                .expect("spawn binary");
+            assert_eq!(
+                out.status.code(),
+                Some(2),
+                "`{sub}` {extra:?} must be unknown (exit 2), stderr:\n{}",
+                stderr_text(&out)
+            );
+            assert!(
+                stderr_text(&out).contains(&format!("unknown subcommand: {sub}")),
+                "`{sub}` must be named as unknown:\n{}",
+                stderr_text(&out)
+            );
+            assert!(
+                stdout_text(&out).is_empty(),
+                "`{sub}` must not print to stdout:\n{}",
+                stdout_text(&out)
+            );
+        }
     }
 }
 
@@ -110,13 +107,11 @@ fn each_subcommand_supports_help_and_version() {
         vec!["install", "--help"],
         vec!["update", "--help"],
         vec!["config", "--help"],
-        vec!["reindex", "--help"],
-        vec!["uninstall", "--help"],
+        vec!["remove", "--help"],
         vec!["install", "--version"],
         vec!["update", "--version"],
         vec!["config", "--version"],
-        vec!["reindex", "--version"],
-        vec!["uninstall", "--version"],
+        vec!["remove", "--version"],
     ] {
         let out = bin().args(&args).output().expect("spawn binary");
         assert_eq!(out.status.code(), Some(0), "args {args:?} must exit 0");
@@ -167,14 +162,13 @@ fn explicit_subcommands_never_open_the_menu() {
     for args in [
         vec!["install", "--help"],
         vec!["update", "--help"],
-        vec!["reindex", "--help"],
-        vec!["uninstall", "--help"],
+        vec!["remove", "--help"],
     ] {
         let out = bin().args(&args).output().expect("spawn binary");
         assert_eq!(out.status.code(), Some(0), "args {args:?} must exit 0");
         let text = stdout_text(&out);
         assert!(
-            text.starts_with("Usage: tepochcalli"),
+            text.starts_with("Usage: uvx tepochcalli"),
             "args {args:?} must print its own usage:\n{text}"
         );
         assert!(
@@ -199,31 +193,9 @@ fn config_without_subcommand_fails_with_usage() {
 }
 
 #[test]
-fn reindex_without_confirm_is_usage_error_not_stub() {
-    // T17: bare `reindex` is a usage error (exit 2), never the old stub.
-    // The `--confirm` gate runs before any TTY check, so no stdin setup is
-    // needed for a deterministic result.
-    let out = bin().arg("reindex").output().expect("spawn binary");
-    assert_eq!(
-        out.status.code(),
-        Some(2),
-        "bare `reindex` must exit 2 (needs --confirm)"
-    );
-    let err = stderr_text(&out);
-    assert!(
-        err.contains("--confirm"),
-        "bare `reindex` must explain the missing flag, got:\n{err}"
-    );
-    assert!(
-        !err.contains("not yet implemented"),
-        "the T7 stub is gone; T17 owns this subcommand"
-    );
-}
-
-#[test]
 fn remove_without_confirm_is_usage_error_not_stub() {
     // L4-3: bare `remove` es usage error (exit 2) — el gate `--confirm`
-    // corre antes del check TTY (patrón reindex) y `Stdio::null` mantiene
+    // corre antes del check TTY y `Stdio::null` mantiene
     // el resultado determinista.
     let out = bin()
         .arg("remove")

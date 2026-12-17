@@ -17,7 +17,7 @@ use super::error::{take_phase_detail, WizardError};
 use super::phase::Stage;
 
 /// Retry command every failure panel carries (graded contract — keep exact).
-pub const RETRY_COMMAND: &str = "tepochcalli install --resume";
+pub const RETRY_COMMAND: &str = "uvx tepochcalli install --resume";
 
 /// Placeholder standing in for a redacted secret (never the secret itself).
 pub(crate) const REDACTED: &str = "[redacted]";
@@ -303,7 +303,10 @@ mod tests {
     fn redact_ignores_an_empty_secret_instead_of_shredding_the_text() {
         // `str::replace("")` splices the placeholder between every character;
         // an unset key (menu path 1/2/5) is exactly that empty string.
-        assert_eq!(redact("tepochcalli install", &[""]), "tepochcalli install");
+        assert_eq!(
+            redact("uvx tepochcalli install", &[""]),
+            "uvx tepochcalli install"
+        );
     }
 
     #[test]

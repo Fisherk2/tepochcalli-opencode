@@ -68,7 +68,7 @@ pub fn run_phase6(deps: &Phase6Deps<'_>, vault: &Path) -> Result<Phase6Report, W
                         deps.ui.panel(
                             "E_MODEL_INVALID",
                             "The ID was rejected; returning to the menu without writing config. \
-                             Re-enter with: `tepochcalli config embedder`.",
+                             Re-enter with: `uvx tepochcalli config embedder`.",
                         );
                         continue;
                     }

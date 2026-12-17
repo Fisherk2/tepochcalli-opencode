@@ -140,12 +140,12 @@ El wizard usa una TUI line-based con `dialoguer` (`Select` con default preselecc
 
 ### Re-entrada y superficie CLI post-instalación (D7.4/ADR-007)
 
-* `tepochcalli config embedder` — reabre el menú "Embedding provider" (D7.1) sobre un vault ya instalado; escribe `[embedding]` en `.tepochcalli/tepochcalli.toml`, corre el gate test-embed para IDs libres, y si hay un embedder activo ejecuta el flujo completo de swap atómico D8.4 (§Swap de modelo atómico; flags `--confirm`, `--keep-previous`). *(Histórico 2026-12-09: el swap/auto-GC y `--keep-previous` los retira ADR-023; hoy `config` = Change C1–C3.)*
-* `tepochcalli reindex --confirm` — swap de modelo = re-index completo **destructivo** (vacía y regenera `chunks` en `.tepochcalli/db/`); requiere confirmación explícita; procedimiento alineado con specs/spec-embeddings.md §Procedimiento de swap de modelo.
-* `tepochcalli install [--resume]` — corrida atómica de 8 fases (arriba); `--resume` reusa artefactos válidos. *(Histórico 2026-12-09: hoy son las etapas Install I1–I5, §Enmienda 2026-12-07.)*
-* `tepochcalli remove --vault <ruta>` — canónico (`0.1.0-beta.7` **declarado**, no publicado); `uninstall`/`desinstall` son alias deprecados que nombran `remove` y caducan en `0.1.0` estable (ADR-019 §4.5); retiro de `ratatui`/`crossterm` completado en S7, quedan `dialoguer 0.12` + `indicatif` — ver §Rollback / Monitoring.
-* (P2, nice-to-have D8.4) `tepochcalli models list` / `tepochcalli models prune` — higiene de la cache `models/` tras swaps: inventario con procedencia (medido/declarado) y limpieza de modelos huérfanos.
-* Checklist de re-entrada (salida 5): `tepochcalli config embedder` → provider + descarga/API → `index_refresh()` (o re-ejecutar `install --resume`) → smoke-test `search`. El wizard lo imprime al terminar la instalación degraded.
+* `uvx tepochcalli config embedder` — reabre el menú "Embedding provider" (D7.1) sobre un vault ya instalado; escribe `[embedding]` en `.tepochcalli/tepochcalli.toml`, corre el gate test-embed para IDs libres, y si hay un embedder activo ejecuta el flujo completo de swap atómico D8.4 (§Swap de modelo atómico; flags `--confirm`, `--keep-previous`). *(Histórico 2026-12-09: el swap/auto-GC y `--keep-previous` los retira ADR-023; hoy `config` = Change C1–C3.)*
+* Sin subcomando de reindexación: tras un swap de modelo, la recuperación es la tool MCP `index_refresh()` desde el harness (reconstruye ante mismatch); el wizard solo se invoca como `uvx tepochcalli …`.
+* `uvx tepochcalli install [--resume]` — corrida atómica de 8 fases (arriba); `--resume` reusa artefactos válidos. *(Histórico 2026-12-09: hoy son las etapas Install I1–I5, §Enmienda 2026-12-07.)*
+* `uvx tepochcalli remove --vault <ruta>` — canónico (`0.1.0-beta.7` **declarado**, no publicado; sin alias `uninstall`/`desinstall`); retiro de `ratatui`/`crossterm` completado en S7, quedan `dialoguer 0.12` + `indicatif` — ver §Rollback / Monitoring.
+* (P2, nice-to-have D8.4) `uvx tepochcalli models list` / `uvx tepochcalli models prune` — higiene de la cache `models/` tras swaps: inventario con procedencia (medido/declarado) y limpieza de modelos huérfanos.
+* Checklist de re-entrada (salida 5): `uvx tepochcalli config embedder` → provider + descarga/API → `index_refresh()` (o re-ejecutar `uvx tepochcalli install --resume`) → smoke-test `search`. El wizard lo imprime al terminar la instalación degraded.
 
 ### Versionado y release (D5/ADR-003; canal superado por ADR-014)
 

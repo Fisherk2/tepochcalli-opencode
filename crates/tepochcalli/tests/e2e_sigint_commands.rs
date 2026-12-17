@@ -2,7 +2,7 @@
 //! debe traducir la señal a su PROPIO token (41 + staging descartado o dejado
 //! para la corrida siguiente), no morir con 130 a mitad de copia.
 //!
-//! `remove`, `update` y `reindex` se llevan a una ventana larga y observable
+//! `remove` y `update` se llevan a una ventana larga y observable
 //! (miles de entradas / un `python` que duerme) antes de la señal; así la
 //! prueba es determinista sin depender de tiempos de pared. `config embedder`
 //! no puede alcanzar una fase cancelable sin red/modelo (el id se teclea y el
@@ -242,61 +242,4 @@ fn count_baks(dir: &Path) -> usize {
             }
         })
         .sum()
-}
-
-/// Vault instalado con un `python` del venv que duerme: el refresh queda
-/// vivo el tiempo suficiente para la señal.
-fn reindex_fixture() -> tempfile::TempDir {
-    let vault = tmp();
-    write(
-        &vault.path().join(".tepochcalli/tepochcalli.toml"),
-        b"[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cpu\"\n",
-    );
-    write(
-        &vault.path().join(".tepochcalli/db/index-meta.json"),
-        b"{\"model\":\"BAAI/bge-m3\",\"dims\":1024}\n",
-    );
-    write(
-        &vault.path().join(".tepochcalli/pyproject.toml"),
-        b"[project]\nversion = \"0.1.0\"\n",
-    );
-    let marker = vault.path().join(".refresh-started");
-    let script = format!("#!/bin/sh\ntouch '{}'\nsleep 20\n", marker.display());
-    let python = vault.path().join(".tepochcalli/venv/bin/python");
-    write(&python, script.as_bytes());
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755))
-        .expect("python ejecutable");
-    vault
-}
-
-/// `reindex` con el refresh en curso: SIGINT mata al hijo, no reescribe el
-/// sidecar y sale 41.
-#[test]
-fn reindex_con_sigint_sale_41_sin_reescribir_el_sidecar() {
-    let vault = reindex_fixture();
-    let path = vault.path().to_str().expect("utf8");
-    let meta = std::fs::read(vault.path().join(".tepochcalli/db/index-meta.json")).expect("meta");
-    let child = spawn(&["reindex", "--vault", path, "--confirm", "--non-interactive"]);
-    assert!(
-        wait_until(|| vault.path().join(".refresh-started").exists()),
-        "el refresh arranca antes de la señal"
-    );
-
-    sigint(&child);
-    let (code, stderr) = finish(child);
-
-    assert_eq!(code, 41, "SIGINT en reindex sale 41, no 130\n{stderr}");
-    assert_eq!(
-        std::fs::read(vault.path().join(".tepochcalli/db/index-meta.json")).expect("meta"),
-        meta,
-        "un refresh cancelado no reescribe el sidecar"
-    );
-    assert!(
-        !vault
-            .path()
-            .join(".tepochcalli/db/index-meta.json.tmp")
-            .exists(),
-        "sin stage huérfano"
-    );
 }

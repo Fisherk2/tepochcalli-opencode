@@ -642,8 +642,8 @@ fn change_declares_three_milestones_and_orders_c1_before_c3() {
 
 /// Shortcut declarado en S5 (BACKLOG 2026-12-08): Change NO corre el gate
 /// `test-embed` — C2 descarga directa y un modelo corrupto lo detecta
-/// `index_refresh` en el harness. Aserción de ausencia al estilo de
-/// `e2e_maintenance::reindex_external_provider_writes_null_dims_without_gate`.
+/// `index_refresh` en el harness. Aserción de ausencia: ningún hijo
+/// del cambio es el gate `embed-check`.
 #[test]
 fn change_never_spawns_the_test_embed_gate() {
     let vault = old_vault();

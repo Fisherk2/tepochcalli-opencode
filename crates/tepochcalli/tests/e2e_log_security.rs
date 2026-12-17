@@ -1,14 +1,13 @@
 //! e2e de seguridad del log (auditoría 6.13, gaps 1 y 2) contra el binario
 //! real, no contra las funciones puras.
 //!
-//! Gap 1 — redacción: cada corrida lleva `HF_TOKEN=hf_…` en el env y provoca
+//! Gap 1 — redacción: la corrida lleva `HF_TOKEN=hf_…` en el env y provoca
 //! escritura de log con una fase que falla (`install` I4 contra un proxy
-//! muerto) y con un hijo que escribe un canario `hf_` por stderr (`reindex`).
-//! Ningún `.log` bajo el state dir puede contener el patrón literal: ni el
-//! token del env (que el wizard ni siquiera lee), ni los canarios que sí
-//! entran por otras costuras (config del vault, stderr del hijo). La evidencia
-//! de que el canario del hijo SÍ entró y salió redactado es su `[redacted]`
-//! en el log de la corrida — no el silencio.
+//! muerto). Ningún `.log` bajo el state dir puede contener el patrón
+//! literal: ni el token del env (que el wizard ni siquiera lee), ni los
+//! canarios que sí entran por otras costuras (config del vault). La
+//! evidencia de que un canario `hf_` que SÍ entra sale redactado la fijan
+//! el test del fallback sin subscriber (abajo) y los unitarios de redacción.
 //!
 //! Gap 2 — precedencia de nivel: `TEPOCHCALLI_LOG` > `RUST_LOG` > default,
 //! medido con líneas DEBUG de verdad: el puente `log`→`tracing`
@@ -40,10 +39,6 @@ const ENV_TOKEN: &str = "hf_9Qz4Tb7Rm1Xw5Kp2Ld8Vc3Nf6Hs0Gj";
 /// Clave `api_key` del config del vault (costura `secrets_from_vault` →
 /// `note_secrets`/`masked` en el informe de fallo).
 const CONFIG_KEY: &str = "hf_3Bm7Yq1Zx9Rt5Wp0Kd4Lc8Vn2Hf6Jg";
-
-/// Canario que el hijo de `reindex` escribe en su stderr: entra en el log de
-/// fallo como `detail:` de la fase y debe salir `[redacted]`.
-const CHILD_TOKEN: &str = "hf_6Kd0Vn4Mq8Zx2Rt7Yb1Wc5Hf9Lp3Jg";
 
 /// Todos los `.log` bajo el state dir de la corrida (recursivo).
 fn logs_under(dir: &Path) -> Vec<PathBuf> {
@@ -116,8 +111,7 @@ fn install_dead_proxy(
 }
 
 /// Gap 1: el token del env y los canarios `hf_` que sí entran por otras
-/// costuras no llegan a NINGÚN `.log` del state dir; el `[redacted]` del
-/// hijo prueba que la redacción corrió en proceso y no que nada se escribió.
+/// costuras no llegan a NINGÚN `.log` del state dir.
 #[cfg(unix)]
 #[test]
 fn el_token_del_env_y_los_canarios_hf_no_llegan_a_ningun_log_del_state_dir() {
@@ -151,52 +145,11 @@ fn el_token_del_env_y_los_canarios_hf_no_llegan_a_ningun_log_del_state_dir() {
         "el install estrena su run-<pid>.log"
     );
 
-    // --- Corrida 2: reindex cuyo hijo vomita un canario hf_ por stderr ----
-    let reindex_vault = reindex_vault_with_leaky_child();
-    let reindex = bin()
-        .args([
-            "reindex",
-            "--confirm",
-            "--non-interactive",
-            "--vault",
-            reindex_vault.path().to_str().expect("utf8 tmp"),
-        ])
-        .env("XDG_STATE_HOME", state.path())
-        .env("LOCALAPPDATA", state.path())
-        .env("HF_TOKEN", ENV_TOKEN)
-        .env_remove("TEPOCHCALLI_LOG")
-        .env_remove("RUST_LOG")
-        .stdin(Stdio::null())
-        .output()
-        .expect("spawn binary");
-    assert_eq!(
-        reindex.status.code(),
-        Some(42),
-        "el refresh del hijo cae con PhaseFailed:\n{}",
-        stderr_text(&reindex)
-    );
-    assert!(
-        stderr_text(&reindex).contains("reindex failed"),
-        "el panel debe nombrar el comando"
-    );
-
-    // Evidencia: el canario del hijo SÍ entró por la costura de fase y salió
-    // redactado en el log de esta corrida (no afirmamos ausencia por silencio).
     let logs = logs_under(state.path());
-    assert!(logs.len() >= 2, "un log por corrida: {logs:?}");
-    let body = read_all(&logs)
-        .into_iter()
-        .find(|(_, text)| text.contains("reindex failed"))
-        .map(|(_, text)| text)
-        .expect("el log de la corrida lleva el panel de fallo");
-    assert!(
-        body.contains("detail: fake-python: refresh exploded with [redacted]"),
-        "el canario entró y salió redactado:\n{body}"
-    );
 
     // Ningún .log del state dir contiene el patrón literal.
     for (path, text) in read_all(&logs) {
-        for needle in [ENV_TOKEN, CONFIG_KEY, CHILD_TOKEN] {
+        for needle in [ENV_TOKEN, CONFIG_KEY] {
             assert!(
                 !text.contains(needle),
                 "fuga de {needle} en {}:\n{text}",
@@ -421,43 +374,4 @@ fn precedencia_de_nivel_sin_variables_el_default_beta_es_cerrado() {
             path.display()
         );
     }
-}
-
-/// Vault instalado con el proveedor externo (path 4) y un `venv/bin/python`
-/// falso que falla escribiendo el canario por su stderr: el `refresh` muere
-/// sin red, sin Python real y sin descargar nada (determinista).
-#[cfg(unix)]
-fn reindex_vault_with_leaky_child() -> tempfile::TempDir {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let vault = tempfile::tempdir().expect("vault fixture");
-    let rt = vault.path().join(".tepochcalli");
-    for dir in ["db", "models", "venv/bin"] {
-        std::fs::create_dir_all(rt.join(dir)).expect("runtime dir fixture");
-    }
-    std::fs::write(
-        rt.join("tepochcalli.toml"),
-        format!(
-            "[embedding]\nprovider = \"litellm\"\nmodel = \"text-embedding-3-small\"\n\
-             api_key = \"{CONFIG_KEY}\"\n"
-        ),
-    )
-    .expect("config fixture");
-    std::fs::write(
-        rt.join("db").join("index-meta.json"),
-        "{\"model\":\"text-embedding-3-small\",\"dims\":1536}\n",
-    )
-    .expect("sidecar fixture");
-    std::fs::write(rt.join("db").join("chunks.lance"), b"live-index-bytes").expect("index fixture");
-    let python = rt.join("venv").join("bin").join("python");
-    std::fs::write(
-        &python,
-        format!(
-            "#!/bin/sh\necho \"fake-python: refresh exploded with {CHILD_TOKEN}\" >&2\nexit 1\n"
-        ),
-    )
-    .expect("fake python fixture");
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755))
-        .expect("fake python executable");
-    vault
 }

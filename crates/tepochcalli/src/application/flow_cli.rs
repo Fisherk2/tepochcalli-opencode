@@ -1,5 +1,5 @@
 //! Shared flow-CLI subprocess trunk: every stage that talks to
-//! `tepochcalli_flow` (I5 gate, the metadata probe and reindex refreshes)
+//! `tepochcalli_flow` (I5 gate and the metadata probe)
 //! convenes here (was: five hand-copied interpreter/env/status blocks — H1:
 //! only the retired swap and phase7 carried the interpreter guard). I1 no
 //! longer spawns Python at all.
@@ -21,8 +21,7 @@ use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 pub(super) const MODELS_DIR: &str = "models";
 
 /// Plazos de subprocess (L3-6): el gate mide RSS de un embed (generoso:
-/// descarga de modelo incluida); el refresh reconstruye el índice sobre
-/// vaults grandes (900 s); el probe de metadatos del repo (sin pesos) es
+/// descarga de modelo incluida); el probe de metadatos del repo (sin pesos) es
 /// una llamada corta (120 s). Un cuelgue de infarto se mata tipado, nunca
 /// cuelga el instalador.
 ///
@@ -36,7 +35,6 @@ pub(super) const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// entregado por un `CommandRunner` (el adaptador real entrega `Err(Timeout)`
 /// y el doble lo simula aquí): nunca es un código de salida del flow.
 pub(super) const TIMEOUT_STATUS: i32 = i32::MIN;
-pub(super) const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
 pub(super) const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Plazo efectivo del probe de metadatos (ADR-020 §4.4): el default de
@@ -200,7 +198,7 @@ mod tests {
             &[],
             Some("hf-secret"),
             None,
-            REFRESH_TIMEOUT,
+            PROBE_TIMEOUT,
         );
         let got = match got {
             Ok(out) => out,
@@ -261,7 +259,7 @@ mod tests {
                 &[],
                 None,
                 None,
-                REFRESH_TIMEOUT,
+                PROBE_TIMEOUT,
             ),
             Err(WizardError::Internal)
         );
@@ -390,7 +388,7 @@ mod tests {
                 &[],
                 None,
                 None,
-                REFRESH_TIMEOUT,
+                PROBE_TIMEOUT,
             ),
             Err(WizardError::PhaseFailed)
         );

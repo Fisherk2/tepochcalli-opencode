@@ -350,7 +350,7 @@ fn put_back_fallido_no_cierra_el_staging() {
         "el panel nombra el staging que conserva las entradas: {body}"
     );
     assert!(
-        body.contains("rerun `tepochcalli remove` to finish"),
+        body.contains("rerun `uvx tepochcalli remove` to finish"),
         "el panel dice cómo terminar: {body}"
     );
 

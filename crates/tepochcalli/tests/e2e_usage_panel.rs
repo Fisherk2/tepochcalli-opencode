@@ -120,40 +120,6 @@ fn remove_non_interactive_without_vault_uses_cwd_and_is_idempotent() {
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
-/// `reindex --non-interactive --confirm` sin `--vault`: el cwd es el vault y
-/// el reindex falla tipado porque allí no hay instalación.
-#[test]
-fn reindex_non_interactive_without_vault_uses_cwd_and_fails_typed() {
-    let state = state();
-    let cwd = tempfile::tempdir().expect("cwd fixture");
-    let out = bin()
-        .args(["reindex", "--non-interactive", "--confirm"])
-        .current_dir(cwd.path())
-        .env("XDG_STATE_HOME", state.path())
-        .env("LOCALAPPDATA", state.path())
-        .stdin(Stdio::null())
-        .output()
-        .expect("spawn binary");
-
-    assert_eq!(
-        out.status.code(),
-        Some(42),
-        "stderr:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("No installation"),
-        "the empty cwd must be reported as an uninstalled vault:\n{stderr}"
-    );
-    assert!(
-        !stderr.contains("missing: --vault"),
-        "no vault question was asked:\n{stderr}"
-    );
-    assert!(!stderr.contains("cancelled"), "{stderr}");
-    assert!(!stderr.contains("cancelled by user"), "{stderr}");
-}
-
 /// `install --non-interactive` con override `--payload-url` a un mirror
 /// `http` no-loopback (TEST-NET-2, sin red real): el gate L4-2 no puede pedir
 /// consentimiento sin TUI ⇒ uso
@@ -192,7 +158,7 @@ fn install_mirror_http_non_interactive_reports_usage() {
 }
 
 /// `config embedder --non-interactive` sin `--confirm`: el flag ausente es uso
-/// (2, como `reindex`/`uninstall`), no cancelación (41). El panel sigue
+/// (2, como `remove`), no cancelación (41). El panel sigue
 /// nombrando `--confirm` como correctivo.
 #[test]
 fn config_embedder_non_interactive_without_confirm_reports_usage() {
@@ -224,39 +190,12 @@ fn config_embedder_non_interactive_without_confirm_reports_usage() {
 
 // Precedencia 2 vs 41: con `--confirm` ausente Y sin TTY, gana el gate que
 // cada comando comprueba primero. El orden es contrato (no uniforme):
-//   reindex / remove ··· `--confirm` (2) → tty (41)
+//   remove ···················· `--confirm` (2) → tty (41)
 //   config embedder ···· tty (41) → `--confirm` (2)
 //   update ············· `--payload*` (2, no tiene `--confirm`) → tty (41)
 // Los cuatro casos se fijan aquí: sin TTY, stdin es `/dev/null` (no terminal).
 
-/// `reindex` sin `--confirm` y sin TTY: el flag ausente es uso (2) y precede al
-/// 41 de «no TTY» — el orden inverso al de `config embedder`.
-#[test]
-fn reindex_without_confirm_and_without_tty_exits_2_before_41() {
-    let state = state();
-    let cwd = tempfile::tempdir().expect("cwd fixture");
-    let out = bin()
-        .arg("reindex")
-        .current_dir(cwd.path())
-        .env("XDG_STATE_HOME", state.path())
-        .env("LOCALAPPDATA", state.path())
-        .stdin(Stdio::null())
-        .output()
-        .expect("spawn binary");
-
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
-    assert!(
-        stderr.contains("--confirm"),
-        "el gate de uso nombra el flag ausente:\n{stderr}"
-    );
-    assert!(
-        !stderr.contains("no TTY detected"),
-        "el gate de uso gana: el TTY ni se consulta:\n{stderr}"
-    );
-}
-
-/// `remove` sin `--confirm` y sin TTY: mismo contrato que `reindex` (2, no 41).
+/// `remove` sin `--confirm` y sin TTY: el gate de uso (2) precede al 41.
 #[test]
 fn remove_without_confirm_and_without_tty_exits_2_before_41() {
     let state = state();

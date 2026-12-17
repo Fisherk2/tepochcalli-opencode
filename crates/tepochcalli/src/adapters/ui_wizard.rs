@@ -495,7 +495,7 @@ pub fn summary_screen(
     if !venv_present {
         body.push_str(
             "\n⚠️ No .venv found in .tepochcalli/. Recreate it by re-running \
-             `tepochcalli update` (repairs the venv) or `tepochcalli install --resume`.\n",
+             `uvx tepochcalli update` (repairs the venv) or `uvx tepochcalli install --resume`.\n",
         );
     }
     let mut screen = base(

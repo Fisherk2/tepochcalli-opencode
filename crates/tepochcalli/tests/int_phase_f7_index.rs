@@ -2,7 +2,7 @@
 //!
 //! The harness builds the index on demand now (`index_refresh`), so the only
 //! observable job of this stage is the `{model, dims, revision}` sidecar that
-//! `resume`, rollback, `reindex` and `swap` read back. The proof that no
+//! `resume` and rollback read back. The proof that no
 //! Python runs is a real `venv/bin/python` fixture that fails if anybody
 //! executes it.
 

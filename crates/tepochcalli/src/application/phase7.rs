@@ -6,7 +6,7 @@
 //! (`index_refresh`), so this phase only writes
 //! `.tepochcalli/db/index-meta.json` (atomically, temp + rename) with the
 //! embedder `Phase6Report` already measured — `resume` (I5 done ⇔ sidecar
-//! exists), rollback and `reindex` keep reading it back.
+//! exists) and rollback keep reading it back.
 //!
 //! Path 5 (`provider == "none"`, degraded install) writes nothing: without an
 //! embedder no index will ever exist, so there is no metadata to name.
@@ -157,7 +157,7 @@ mod tests {
         assert!(report.build_deferred, "el índice lo construye el harness");
         assert_eq!(report.model.as_deref(), Some("org/model"));
         assert_eq!(report.dims, Some(384));
-        // El sidecar sigue existiendo: `resume`, rollback y reindex lo leen.
+        // El sidecar sigue existiendo: `resume` y rollback lo leen.
         let body = match std::fs::read_to_string(index_meta_path(vault.path())) {
             Ok(body) => body,
             Err(err) => panic!("leer el sidecar: {err}"),

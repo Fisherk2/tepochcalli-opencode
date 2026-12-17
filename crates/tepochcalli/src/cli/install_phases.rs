@@ -210,8 +210,8 @@ fn announce_degraded(stdout: &mut dyn std::io::Write, provider: &str) {
         stdout,
         "\n== RAG degraded: no embedder (route 5) ==\n\
          The index was not built. Re-enter:\n  \
-         1) tepochcalli config embedder --confirm\n  \
-         2) tepochcalli reindex --confirm\n"
+         1) uvx tepochcalli config embedder --confirm\n  \
+         2) run `index_refresh()` from the harness\n"
     );
 }
 

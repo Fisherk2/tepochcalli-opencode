@@ -14,9 +14,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tepochcalli::adapters::UreqHttpClient;
-use tepochcalli::application::flow_contract::spawn_refresh_with_cancel;
 use tepochcalli::domain::{CancelToken, WizardError};
-use tepochcalli::ports::{CommandOutput, CommandRunner, HttpClient};
+use tepochcalli::ports::HttpClient;
 
 fn src(rel: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel);
@@ -155,15 +154,10 @@ fn int_cancel_compartido_las_cuatro_fases_comparten_el_token() {
 }
 
 #[test]
-fn int_cancel_compartido_el_refresh_recibe_el_token() {
-    let contract = src("src/application/flow_contract.rs");
+fn int_cancel_compartido_el_cambio_pasa_su_token_a_la_descarga() {
     let stages = src("src/application/embedder_stages.rs");
     let venv_deps = src("src/cli/install_venv_deps.rs");
 
-    assert!(
-        contract.contains("Some(cancel)") && contract.contains("REFRESH_TIMEOUT"),
-        "el trunk del refresh reenvía el token a run_flow_cli"
-    );
     assert!(
         stages.contains("run_download(") && stages.contains("&deps.cancel"),
         "el cambio C2 pasa su token a la descarga del subprocess"
@@ -214,36 +208,6 @@ fn int_cancel_compartido_la_descarga_http_de_i1_y_el_uv_recibe_el_token() {
     assert!(
         http.contains("FetchError::Cancelled => WizardError::UserAborted"),
         "cancelar la descarga es la salida tipada 41"
-    );
-}
-
-/// Runner que falla el test si alguien intenta spawn con el token disparado.
-struct NeverSpawn;
-
-impl CommandRunner for NeverSpawn {
-    fn run(
-        &self,
-        _program: &str,
-        _args: &[&str],
-        _cwd: &Path,
-        _env: &[(&str, &str)],
-    ) -> Result<CommandOutput, WizardError> {
-        panic!("el refresh cancelado no debe llegar al spawn");
-    }
-}
-
-#[test]
-fn int_cancel_compartido_refresh_cancelado_no_llega_al_spawn() {
-    let vault = tempfile::tempdir().expect("tempdir del fixture");
-    let python = vault.path().join(".tepochcalli/venv/bin/python");
-    std::fs::create_dir_all(python.parent().expect("padre del intérprete")).expect("venv fixture");
-    std::fs::write(&python, b"fake-python").expect("intérprete fixture");
-    let cancel = CancelToken::new();
-    cancel.cancel();
-    assert_eq!(
-        spawn_refresh_with_cancel(&NeverSpawn, vault.path(), &cancel),
-        Err(WizardError::UserAborted),
-        "el refresh honra el mismo token antes de tocar el hijo"
     );
 }
 

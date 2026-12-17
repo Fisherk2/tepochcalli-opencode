@@ -1043,7 +1043,7 @@ fn v17_nombre_humano_y_notas_de_la_guia() {
         "nota configure-later:\n{done}"
     );
     assert!(
-        done.contains("No .venv found") && done.contains("tepochcalli update"),
+        done.contains("No .venv found") && done.contains("uvx tepochcalli update"),
         "nota de venv ausente:\n{done}"
     );
 

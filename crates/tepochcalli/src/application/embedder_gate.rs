@@ -18,8 +18,7 @@ use super::embedder_estimate::measured_mb;
 use super::embedder_types::Provenance;
 use super::flow_cli::MODELS_DIR;
 use super::flow_contract::{
-    parse_probe, spawn_gate, spawn_gate_with_trust, spawn_probe, stash_gate_cause, GateCause,
-    GateOk,
+    parse_probe, spawn_gate_with_trust, spawn_probe, stash_gate_cause, GateCause, GateOk,
 };
 use super::installer::RUNTIME_DIR;
 use super::model_download::{
@@ -27,7 +26,7 @@ use super::model_download::{
 };
 
 /// Guarda del borde del gate (ADR-020 §4.5): toda revisión declarada debe ser
-/// commit SHA de 40 hex. Se ejecuta ANTES de `spawn_gate` y antes incluso de
+/// commit SHA de 40 hex. Se ejecuta ANTES de `spawn_gate_with_trust` y antes incluso de
 /// mostrar la pantalla de descarga; nunca dentro del materializador.
 fn validate_revision(revision: Option<&str>) -> Result<(), WizardError> {
     if revision.is_some_and(|revision| !is_sha40_revision(revision)) {
@@ -37,25 +36,6 @@ fn validate_revision(revision: Option<&str>) -> Result<(), WizardError> {
     }
 }
 
-/// Runs `venv python -m tepochcalli_flow embed-check --model <id> [--revision
-/// <sha>]` (spawn trunk + parser del contrato compartido, T11/S5). `ok:false`
-/// ⇒ `ModelLoadFailed`, con la causa real en `flow_contract::take_gate_cause`;
-/// `ModelInvalid` queda reservado al pre-filtro HF de la ruta 3. Un gate roto o
-/// ilegible es `PhaseFailed`.
-pub(super) fn run_gate(
-    proc: &dyn CommandRunner,
-    vault: &Path,
-    model_id: &str,
-    revision: Option<&str>,
-    device: Option<&str>,
-    token: Option<&str>,
-    cancel: Option<&CancelToken>,
-) -> Result<GateOk, WizardError> {
-    validate_revision(revision)?;
-    let out = spawn_gate(proc, vault, model_id, revision, token, cancel, device)?;
-    parse_gate(&out.stdout)
-}
-
 /// Entorno offline del gate verificado (`GateRequest.verify`): el modelo ya
 /// lo descargó C2/I2 una sola vez vía CLI de HF; el gate lo valida EN LOCAL y
 /// jamás baja pesos. El probe de consentimiento (`spawn_probe`) no lo lleva:
@@ -63,10 +43,10 @@ pub(super) fn run_gate(
 const GATE_OFFLINE_ENV: [(&str, &str); 2] =
     [("HF_HUB_OFFLINE", "1"), ("TRANSFORMERS_OFFLINE", "1")];
 
-/// Igual que `run_gate`, con el flag de confianza ya concedido en interactivo.
-/// El booleano explícito conserva la firma de los callers que no conceden
-/// nada (mantenimiento, reindex). `offline` (de `GateRequest.verify`) fuerza
-/// el hijo del gate sin red de hub.
+/// Runs `venv python -m tepochcalli_flow embed-check --model <id> [--revision
+/// <sha>]` (spawn trunk + parser del contrato compartido, T11/S5), con el flag
+/// de confianza solo cuando el usuario ya lo concedió en interactivo.
+/// `offline` (de `GateRequest.verify`) fuerza el hijo del gate sin red de hub.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_gate_with_trust(
     proc: &dyn CommandRunner,
@@ -187,7 +167,7 @@ pub(super) fn gate_and_report(
     let announcement = format!(
         "Embedding OK: model {} · dims {} · RSS peak {}MB ({})\n\
          Changing the embedder later requires re-indexing your materials: run \
-         index_refresh from the harness (or tepochcalli reindex).",
+         index_refresh from the harness.",
         gate.model,
         gate.dims,
         measured_mb(gate.rss_peak_bytes),
@@ -267,13 +247,13 @@ fn consent_custom_code(
             "Model rejected in --non-interactive",
             "Without a TTY there is no possible confirmation: nothing is downloaded \
              or written. Re-run interactively and, if appropriate, use \
-             `tepochcalli config embedder`.",
+             `uvx tepochcalli config embedder`.",
         );
         stash_gate_cause(Some(GateCause {
             error: WizardError::ModelInvalid,
             error_code: None,
             detail: Some(format!(
-                "{} @ {} requires trust_remote_code; re-enter with: `tepochcalli config embedder`",
+                "{} @ {} requires trust_remote_code; re-enter with: `uvx tepochcalli config embedder`",
                 probe.repo, probe.revision
             )),
         }));

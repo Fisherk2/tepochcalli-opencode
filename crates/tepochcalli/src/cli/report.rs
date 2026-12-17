@@ -42,7 +42,7 @@ impl ReportInputs {
     }
 }
 
-/// T17 failure exit (reindex/uninstall): same shared `report()` shape
+/// T17 failure exit (remove): same shared `report()` shape
 /// (panel on stderr + redacted log outside the vault), but the title/body
 /// carry the real command — never the install retry line, which would point
 /// at the wrong fix.

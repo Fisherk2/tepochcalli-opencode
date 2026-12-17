@@ -579,7 +579,7 @@ fn skip_model_writes_path5_config_without_spawning() {
 // --- CLI surface: --resume / --offline flags exist ---
 
 /// L4-4 (4c-6): un install salida 5 (provider none) imprime en STDOUT el
-/// checklist de re-entrada (`config embedder` + `reindex`). Fixture con
+/// checklist de re-entrada (`config embedder` + `index_refresh()`). Fixture con
 /// I4/I3/I5 servidas por artefactos (uv/venv fakes + runtime ya verificado)
 /// para que el camino quede hermético.
 #[test]
@@ -644,8 +644,8 @@ fn degraded_install_prints_the_reentry_checklist_on_stdout() {
     );
     for expected in [
         "RAG degraded",
-        "tepochcalli config embedder --confirm",
-        "tepochcalli reindex --confirm",
+        "uvx tepochcalli config embedder --confirm",
+        "index_refresh()",
     ] {
         assert!(
             stdout.contains(expected),

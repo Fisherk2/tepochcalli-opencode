@@ -78,7 +78,7 @@ pub(crate) fn run_home_cmd(
         &*ui,
         vault.as_deref(),
         "tepochcalli",
-        "tepochcalli --vault <directory> --non-interactive <subcommand>",
+        "uvx tepochcalli --vault <directory> --non-interactive <subcommand>",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,
@@ -109,7 +109,7 @@ pub(crate) fn run_home_cmd(
                         phase: None,
                         context: "menu selection failed",
                         missing: "a subcommand",
-                        usage: "tepochcalli install|update|uninstall|config embedder …",
+                        usage: "uvx tepochcalli install|update|remove|config embedder …",
                     },
                     err,
                     Some(path),

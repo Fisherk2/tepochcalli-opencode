@@ -110,7 +110,7 @@ the standalone one no longer exists.
 | `VALIDATION_ERROR` | fixable argument or config: missing or out-of-vault path/root, wrong type, unsupported format, base64 without a hint, occupied destination with different content | fix with `details.suggestions`/`details.formats`; a bad `INDEXER_DIR` entry is the user's edit, not a retry |
 | `SOURCE_UNREACHABLE` | the document exists and is of the requested type but cannot be read (scanned, corrupt, encrypted) | inform and offer manual OCR or a hand-made `.md` |
 | `INDEX_EMPTY` | no index and the embedder is configured | `index_refresh()` and retry |
-| `E_MODEL_MISMATCH` (alias `INDEX_STALE_MODEL`) | the index model ≠ the configured one | warn: requires `tepochcalli reindex --confirm` |
+| `E_MODEL_MISMATCH` (alias `INDEX_STALE_MODEL`) | the index model ≠ the configured one | warn: call `index_refresh()` to rebuild |
 | `E_NO_EMBEDDER` | mode `none` (installed with "configure later") | `rag_status()` and its `fix_hint` |
 | `E_API_AUTH` / `E_MODEL_INVALID` / `E_OFFLINE_NO_CACHE` | rejected key, broken local weights, offline without cache | `rag_status()` and its `fix_hint`; never repeat the key |
 | `ENGINE_LOCKED` | `add_source` only: its internal refresh was locked out | the file was written; retry in seconds |

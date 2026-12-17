@@ -75,8 +75,7 @@ pub use installer::{
     UV_PROJECT_ENVIRONMENT, UV_STAGE_DIR, VENV_DIR_NAME,
 };
 pub use maintenance::{
-    run_reindex, run_reindex_with_cancel, run_uninstall, run_uninstall_with_cancel, ReindexReport,
-    UninstallReport, UNINSTALL_SCOPES,
+    run_uninstall, run_uninstall_with_cancel, UninstallReport, UNINSTALL_SCOPES,
 };
 pub use phase7::{compensate_phase7, index_meta_path, run_phase7, Phase7Report};
 pub use phase8::{

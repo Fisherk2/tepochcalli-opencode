@@ -115,7 +115,7 @@ pub(crate) fn json_escape(raw: &str) -> String {
 
 /// `true` cuando el cuerpo de config pide la ruta 5 degradada
 /// (`provider = "none"`). Fuente única del chequeo: `--resume` (artefacto
-/// I5), el branch del panel de `reindex` y `read_completed_report` (vuelve a
+/// I5) y `read_completed_report` (vuelve a
 /// armar el reporte de salida 5 desde la config escrita).
 pub(crate) fn provider_is_none(body: &str) -> bool {
     provider_of(body) == Some(Provider::None)
@@ -154,7 +154,7 @@ pub fn is_plausible_hf_id(raw: &str) -> bool {
 }
 
 /// Display of an optional measured figure: present ⇒ value, absent ⇒ the
-/// shared "(sin dato)" placeholder (change, reindex and the two CLI flags).
+/// shared "(sin dato)" placeholder (change and the two CLI flags).
 ///
 /// `pub` (not `pub(crate)`) because `main.rs` draws the same two summary
 /// lines; the rest of the module stays internal.

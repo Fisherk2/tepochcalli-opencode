@@ -261,7 +261,7 @@ fn announce_discard_interrupted(ui: &dyn Ui, staging: &Path) {
     ui.panel(
         "Remove interrupted",
         &format!(
-            "The managed entries moved so far are in {}; rerun `tepochcalli remove` \
+            "The managed entries moved so far are in {}; rerun `uvx tepochcalli remove` \
              to finish. There is no backup.",
             staging.display()
         ),
@@ -338,7 +338,7 @@ fn put_back(ui: &dyn Ui, staging: &Path, moved: &[&RemoveMove], failed: &RemoveM
             "Remove interrupted",
             &format!(
                 "Could not move `{}` into the staging directory, and some entries \
-                 could not be put back. They remain in {}; rerun `tepochcalli remove` \
+                 could not be put back. They remain in {}; rerun `uvx tepochcalli remove` \
                  to finish. There is no backup.",
                 failed.vault_path.display(),
                 staging.display()

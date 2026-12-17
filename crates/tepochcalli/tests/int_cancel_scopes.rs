@@ -779,12 +779,12 @@ fn command_body<'a>(src: &'a str, start: &str) -> &'a str {
     }
 }
 
-/// P1: los CUATRO comandos instalan su `SigintGuard` sobre un token propio y
+/// P1: los TRES comandos instalan su `SigintGuard` sobre un token propio y
 /// se lo pasan a su operación. El guard del menú (`home`) muere antes del
 /// despacho: si sobreviviera absorbería la señal en un token que nadie sondea.
 #[cfg(unix)]
 #[test]
-fn los_cuatro_comandos_instalan_su_propio_sigint_guard() {
+fn los_tres_comandos_instalan_su_propio_sigint_guard() {
     // (comando, operación que debe recibir el token, fragmento del cableado)
     let cases = [
         (
@@ -792,7 +792,6 @@ fn los_cuatro_comandos_instalan_su_propio_sigint_guard() {
             "run_embedder_change(",
             "cancel: cancel.clone()",
         ),
-        ("run_reindex_cmd", "run_reindex_with_cancel(", "&cancel)"),
         (
             "run_uninstall_cmd",
             "run_uninstall_with_cancel(",

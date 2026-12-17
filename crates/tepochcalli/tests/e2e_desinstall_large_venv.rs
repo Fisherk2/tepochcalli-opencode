@@ -180,13 +180,7 @@ fn e2e_desinstall_large_venv_through_binary_keeps_user_and_external_files() {
     let fixture = fixture();
     let vault = fixture.vault.path().to_str().expect("utf8 tmp");
     let out = bin()
-        .args([
-            "uninstall",
-            "--vault",
-            vault,
-            "--confirm",
-            "--non-interactive",
-        ])
+        .args(["remove", "--vault", vault, "--confirm", "--non-interactive"])
         .stdin(Stdio::null())
         .output()
         .expect("spawn del binario");

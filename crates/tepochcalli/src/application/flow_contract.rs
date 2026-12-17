@@ -1,12 +1,12 @@
-//! Contrato del CLI del flow compartido (T11/T12): `embed-check` y
-//! `refresh` consumidos por el gate I2/I5 y `reindex`.
+//! Contrato del CLI del flow compartido (T11/T12): `embed-check`
+//! consumido por el gate I2/I5.
 //!
 //! Los tres orquestadores repetían el mismo trunk de spawn y los mismos
 //! parsers casi byte-idénticos (S5); este módulo los define UNA vez: los
 //! literales del contrato (`FLOW_MODULE`, `GATE_SUBCOMMAND`,
-//! `REFRESH_SUBCOMMAND`), los payloads tipados y los parsers. Los callers
-//! componen `spawn_*` + su parser (`reindex` reutiliza la variante completa
-//! del refresh) — el trunk y la lógica de veredicto ya no se copian.
+//! los payloads tipados y los parsers. Los callers
+//! componen `spawn_*` + su parser — el trunk y la lógica de veredicto ya no
+//! se copian.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -15,15 +15,13 @@ use crate::domain::error::stash_phase_detail;
 use crate::domain::{CancelToken, WizardError};
 use crate::ports::{CommandOutput, CommandRunner};
 
-use super::flow_cli::{gate_timeout, probe_timeout, run_flow_cli, REFRESH_TIMEOUT};
+use super::flow_cli::{gate_timeout, probe_timeout, run_flow_cli};
 use super::text::{json_bool, json_string, json_u32, json_u64};
 
 /// Flow CLI module invoked through the venv interpreter (D24).
 pub(super) const FLOW_MODULE: &str = "tepochcalli_flow";
 /// `embed-check` measures the dims of a freshly configured model (T11 gate).
 pub(super) const GATE_SUBCOMMAND: &str = "embed-check";
-/// `refresh` indexes the vault and prints its `RefreshReport` as one JSON line.
-pub(super) const REFRESH_SUBCOMMAND: &str = "refresh";
 /// Metadata-only probe of a candidate repo: no weights, no model import.
 /// Contrato C6: `{ok,custom_code,py_files,repo,revision}` on one stdout line.
 pub const PROBE_SUBCOMMAND: &str = "probe-custom-code";
@@ -108,43 +106,10 @@ pub(super) fn stash_gate_cause(cause: Option<GateCause>) {
     });
 }
 
-/// Refresh success payload (T12 contract): the four counters of the pass.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Refreshed {
-    pub(super) scanned: u64,
-    pub(super) indexed: u64,
-    pub(super) skipped: u64,
-    pub(super) elapsed_ms: u64,
-}
-
 /// Spawn trunk del gate (T11): `venv python -m tepochcalli_flow embed-check
-/// --model <id> [--revision <sha>]`. La revisión y el token son parámetros
-/// explícitos: reindex no conoce ninguna de las dos, I2/I5 pueden.
-pub(super) fn spawn_gate(
-    proc: &dyn CommandRunner,
-    vault: &Path,
-    model_id: &str,
-    revision: Option<&str>,
-    token: Option<&str>,
-    cancel: Option<&CancelToken>,
-    device: Option<&str>,
-) -> Result<CommandOutput, WizardError> {
-    spawn_gate_with_trust(
-        proc,
-        vault,
-        model_id,
-        revision,
-        token,
-        cancel,
-        false,
-        device,
-        &[],
-    )
-}
-
-/// Igual que `spawn_gate`, pero añade el flag SOLO cuando el usuario ya
-/// confirmó en interactivo (ADR-020 §4.4). El booleano es explícito: los
-/// callers sin concesión conservan su firma y su argv anterior.
+/// --model <id> [--revision <sha>]`; el flag de confianza viaja SOLO cuando el
+/// usuario ya confirmó en interactivo (ADR-020 §4.4). El booleano es
+/// explícito: los callers sin concesión conservan su argv anterior.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_gate_with_trust(
     proc: &dyn CommandRunner,
@@ -202,34 +167,6 @@ pub(super) fn spawn_probe(
         token,
         Some(cancel),
         probe_timeout(),
-    )
-}
-
-/// Igual que el trunk del gate, pero con la cancelación compartida (T2): el
-/// watcher del runner mata al hijo cuando el usuario cancela; los plazos no
-/// cambian. Lo usa `reindex`; I5 ya no lanza Python (el harness construye el
-/// índice bajo demanda).
-pub fn spawn_refresh_with_cancel(
-    proc: &dyn CommandRunner,
-    vault: &Path,
-    cancel: &CancelToken,
-) -> Result<CommandOutput, WizardError> {
-    spawn_refresh_impl(proc, vault, Some(cancel))
-}
-
-fn spawn_refresh_impl(
-    proc: &dyn CommandRunner,
-    vault: &Path,
-    cancel: Option<&CancelToken>,
-) -> Result<CommandOutput, WizardError> {
-    run_flow_cli(
-        proc,
-        vault,
-        &["-m", FLOW_MODULE, REFRESH_SUBCOMMAND],
-        &[],
-        None,
-        cancel,
-        REFRESH_TIMEOUT,
     )
 }
 
@@ -313,32 +250,4 @@ fn json_string_array(body: &str, key: &str) -> Option<Vec<String>> {
             Some(raw.replace("\\\"", "\"").replace("\\\\", "\\"))
         })
         .collect()
-}
-
-/// Refresh (T12): `{ok:false}` se mapea a `ModelInvalid` (paridad del
-/// portero I5); cualquier otra cosa ilegible es `PhaseFailed`.
-pub(super) fn parse_refresh(body: &str) -> Result<Refreshed, WizardError> {
-    // unreachable: el flow CLI nunca emite {ok:false} (solo embed-check); los
-    // tests lo pinnean como contrato defensivo.
-    if json_bool(body, "ok") == Some(false) {
-        return Err(WizardError::ModelInvalid);
-    }
-    match (
-        json_u64(body, "scanned"),
-        json_u64(body, "indexed"),
-        json_u64(body, "skipped"),
-        json_u64(body, "elapsed_ms"),
-    ) {
-        (Some(scanned), Some(indexed), Some(skipped), Some(elapsed_ms)) => Ok(Refreshed {
-            scanned,
-            indexed,
-            skipped,
-            elapsed_ms,
-        }),
-        _ => {
-            // Un JSON refresh incompleto tampoco puede morir mudo (reindex).
-            stash_phase_detail("exit 0 (unparseable output)".to_string(), body);
-            Err(WizardError::PhaseFailed)
-        }
-    }
 }

@@ -129,7 +129,7 @@ fn non_interactive_custom_code_is_model_invalid_with_no_writes_and_names_reentry
     assert!(
         panel_text(&ui)
             .iter()
-            .any(|panel| panel.contains("tepochcalli config embedder")),
+            .any(|panel| panel.contains("uvx tepochcalli config embedder")),
         "el panel nombra la re-entrada: {:?}",
         panel_text(&ui)
     );
