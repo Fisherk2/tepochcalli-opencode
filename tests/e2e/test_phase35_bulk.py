@@ -547,22 +547,22 @@ def _check_citations(vault: Path, rows: list[dict[str, Any]]) -> list[str]:
         source_path = str(row.get("source_path") or "")
         kind = str(row.get("doc_kind") or "")
         if "heading" not in row:
-            problems.append(f"{source_path}: falta la clave `heading`")
+            problems.append(f"{source_path}: missing `heading` key")
         if (
             not source_path
             or Path(source_path).is_absolute()
             or ".." in Path(source_path).parts
             or not (vault / source_path).is_file()
         ):
-            problems.append(f"source_path no vault-relativo o inexistente: {source_path!r}")
+            problems.append(f"source_path not vault-relative or nonexistent: {source_path!r}")
             continue
         if Path(source_path).parts[0] not in {TEXT_ROOT, DOC_ROOT}:
-            problems.append(f"{source_path}: fuera de las raíces declaradas")
+            problems.append(f"{source_path}: outside the declared roots")
         if kind not in ALL_DOC_KINDS:
-            problems.append(f"{source_path}: doc_kind inválido {kind!r}")
+            problems.append(f"{source_path}: invalid doc_kind {kind!r}")
         start, end = row.get("char_start"), row.get("char_end")
         if start is None or end is None or int(end) <= int(start):
-            problems.append(f"{source_path}: offsets inválidos ({start}, {end})")
+            problems.append(f"{source_path}: invalid offsets ({start}, {end})")
             continue
         expected_ref = "source" if kind in SOURCE_KINDS else "extract"
         # `offsets_ref` is NOT a column: the contract DERIVES it from `doc_kind` on read
@@ -574,9 +574,9 @@ def _check_citations(vault: Path, rows: list[dict[str, Any]]) -> list[str]:
             if not citation.verify_slice_identity(
                 original, int(start), int(end), str(row.get("text") or "")
             ):
-                problems.append(f"{source_path}: identidad F1 rota")
+                problems.append(f"{source_path}: F1 identity broken")
         elif row.get("heading") is not None:
-            problems.append(f"{source_path}: binario con heading (D54)")
+            problems.append(f"{source_path}: binary with heading (D54)")
     return problems
 
 
@@ -606,7 +606,7 @@ def _driver(vault: Path) -> None:
         report = flow_app.refresh_blocking(active_roots or roots)
         wall_ms = round((time.monotonic() - started) * 1000, 1)
         if report.locked:
-            raise SystemExit(f"[{tag}] refresh inesperadamente locked=True")
+            raise SystemExit(f"[{tag}] refresh unexpectedly locked=True")
         if tag.startswith("run-") and report.indexed != modified:
             raise SystemExit(f"[{tag}] indexed={report.indexed} != {modified}")
         _emit(
@@ -690,7 +690,7 @@ def _measure_engine(vault: Path, cache: Path) -> dict[str, Any]:
     )
     if proc.returncode != 0:
         print(proc.stderr[-8000:], file=sys.stderr)
-        raise AssertionError(f"el driver del motor falló (rc={proc.returncode})")
+        raise AssertionError(f"the engine driver failed (rc={proc.returncode})")
 
     records = [
         json.loads(line) for line in proc.stdout.splitlines() if line.strip().startswith("{")
@@ -744,16 +744,16 @@ def _measure_venv() -> dict[str, Any]:
         "size_gib": round(size_bytes / 1024**3, 3),
         "du_sh": size_human,
         "dist_info_packages": packages,
-        "note": "venv canónico `venv/` (el `.venv/` paralelo de uv no se mide: artefacto local)",
+        "note": "canonical `venv/` venv (uv's parallel `.venv/` is not measured: local artifact)",
     }
 
 
 def _percentile_method() -> str:
     """Publish the method with the number (house rule: n + method always)."""
     return (
-        "nearest-rank: sorted[ceil(0.95*n)-1]; con n=20 es el 19.º valor ordenado "
-        "(segundo mayor) — un outlier aislado no lo determina, las 2 corridas más "
-        "lentas pesan"
+        "nearest-rank: sorted[ceil(0.95*n)-1]; with n=20 it is the 19th ordered value "
+        "(second largest) — an isolated outlier does not determine it, the 2 slowest "
+        "runs weigh in"
     )
 
 
@@ -763,7 +763,7 @@ def _report(vault: Path, conversion: dict[str, Any], engine: dict[str, Any]) -> 
     bulk = cases[-1]
     host = _host_block(vault)
     return {
-        "metric": "T13 Phase 3.5 — e2e bulk 1 000 páginas + re-medición del motor",
+        "metric": "T13 Phase 3.5 — 1 000-page e2e bulk + engine re-measurement",
         "host": host,
         "corpus": {
             "text_files": N_TEXT_FILES,
@@ -802,9 +802,9 @@ def _report(vault: Path, conversion: dict[str, Any], engine: dict[str, Any]) -> 
                 "document_delta": engine["document_delta"]["vm"].get("VmHWM"),
             },
             "rss_method": (
-                "VmHWM de /proc/self/status del proceso del flow; es un máximo histórico "
-                "⇒ cada cifra es una COTA SUPERIOR que arrastra los picos previos "
-                "(VmRSS por fase en los registros crudos)"
+                "VmHWM from /proc/self/status of the flow process; it is a historical maximum "
+                "⇒ each figure is an UPPER BOUND carrying over earlier peaks "
+                "(per-phase VmRSS in the raw records)"
             ),
             "citations": engine["citations"],
         },
@@ -859,48 +859,48 @@ def _print_report(report: dict[str, Any], out_path: Path) -> None:
     engine = report["engine"]
     conversion = report["conversion"]
     venv = report["venv"]
-    print("\n=== T13 Phase 3.5 — bulk 1 000 páginas + re-medición del motor ===")
+    print("\n=== T13 Phase 3.5 — 1 000-page bulk + engine re-measurement ===")
     print(
-        f"host: {host['cpu_model']} · {host['cpu_count_logical']} hilos · "
+        f"host: {host['cpu_model']} · {host['cpu_count_logical']} threads · "
         f"{host['mem_total_kb'] / 1024**2:.1f} GiB · {host['platform']} · "
         f"fs {host['vault_filesystem']}"
     )
     print(
         f"corpus: {report['corpus']['text_files']} md/txt + "
-        f"{report['corpus']['documents']} familias "
-        f"({report['corpus']['indexable_documents']} indexables) + bulk "
-        f"{report['corpus']['bulk_pages']} págs / {report['corpus']['bulk_bytes']} B"
+        f"{report['corpus']['documents']} families "
+        f"({report['corpus']['indexable_documents']} indexable) + bulk "
+        f"{report['corpus']['bulk_pages']} pages / {report['corpus']['bulk_bytes']} B"
     )
     print(
-        f"conversión: {conversion['calls']} llamadas · máx {conversion['per_response_max_chars']}"
-        f"/{summary.SUMMARY_CHAR_CEILING} chars · suma {conversion['sum_chars']} chars"
-        f" ({conversion['sum_tokens']} tokens) · cuerpos en disco"
+        f"conversion: {conversion['calls']} calls · max {conversion['per_response_max_chars']}"
+        f"/{summary.SUMMARY_CHAR_CEILING} chars · sum {conversion['sum_chars']} chars"
+        f" ({conversion['sum_tokens']} tokens) · bodies on disk"
         f" {conversion['sum_body_bytes']} chars"
     )
     print(
-        f"Δ texto: p95 {engine['p95_delta_text_ms']} ms (n={engine['n']}, nearest-rank)"
+        f"text Δ: p95 {engine['p95_delta_text_ms']} ms (n={engine['n']}, nearest-rank)"
         f" < {engine['budget_ms']} ms ⇒ {engine['verdict']}"
     )
-    print(f"  muestras (ms): {engine['samples_ms']}")
+    print(f"  samples (ms): {engine['samples_ms']}")
     print(
-        f"documentos: índice {engine['documents_index_ms']} ms "
-        f"({engine['documents_indexed']}) · Δ doc {engine['document_delta_ms']} ms — aparte (D51)"
+        f"documents: index {engine['documents_index_ms']} ms "
+        f"({engine['documents_indexed']}) · doc Δ {engine['document_delta_ms']} ms — apart (D51)"
     )
     print(f"RSS VmHWM (MiB): {engine['rss_vmhwm_mib']}")
     print(
-        f"citas: {engine['citations']['rows']} filas / "
-        f"{engine['citations']['sources_n']} fuentes · problemas "
+        f"citations: {engine['citations']['rows']} rows / "
+        f"{engine['citations']['sources_n']} sources · problems "
         f"{engine['citations']['problems_n']}"
     )
     print(
         f"venv: {venv['du_sh']} ({venv['size_gib']} GiB) · "
-        f"{venv['dist_info_packages']} paquetes · {venv['path']}"
+        f"{venv['dist_info_packages']} packages · {venv['path']}"
     )
-    print(f"reporte JSON: {out_path}\n")
+    print(f"JSON report: {out_path}\n")
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--driver":
         _driver(Path(sys.argv[2]))
     else:
-        raise SystemExit("uso: python test_phase35_bulk.py --driver <vault>")
+        raise SystemExit("usage: python test_phase35_bulk.py --driver <vault>")

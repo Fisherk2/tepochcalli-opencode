@@ -98,7 +98,7 @@ def _host_block() -> dict[str, Any]:
         "method": {
             "extractor": "markitdown==0.1.9 MarkItDown().convert(path).markdown",
             "chunker": "parsers.chunk_document (1536/192 bytes, D11)",
-            "heading_scanner": "citation.HeadingScanner (el del pipeline, no una regex)",
+            "heading_scanner": "citation.HeadingScanner (the pipeline's own, not a regex)",
         },
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
@@ -196,7 +196,7 @@ def _phase_corpus_sample(directory: Path, n: int, work: Path) -> int:
     """`corpus-sample`: n PDFs of the T1 corpus (first n in lexicographic order)."""
     pdfs = sorted(p for p in directory.glob("*.pdf"))[:n]
     if not pdfs:
-        raise SystemExit(f"sin PDFs en {directory}")
+        raise SystemExit(f"no PDFs in {directory}")
     records = [_analyse(path, path.name) for path in pdfs]
     totals = {
         "pdfs": len(records),
@@ -211,7 +211,7 @@ def _phase_corpus_sample(directory: Path, n: int, work: Path) -> int:
             **_host_block(),
             "phase": "corpus-sample",
             "directory": str(directory),
-            "selection": f"primeros {n} por orden lexicográfico",
+            "selection": f"first {n} in lexicographic order",
             "totals": totals,
             "per_file": records,
         },
@@ -253,7 +253,7 @@ def _phase_query(pdf: Path, query: str, work: Path) -> int:
 
     report = flow_app.refresh_blocking()
     if report.locked or report.indexed != 1:
-        raise SystemExit(f"refresh inesperado: {report}")
+        raise SystemExit(f"unexpected refresh: {report}")
 
     config = load_config(vault)
     config.apply_model_cache_env()
@@ -307,7 +307,7 @@ def _phase_report(work: Path) -> int:
     """`report`: joins the phases' JSON into a single archivable document."""
     files = [p for p in sorted(work.glob("*.json")) if p.name != "pdf-heading.json"]
     if not files:
-        raise SystemExit(f"sin JSON en {work}; corre las fases primero")
+        raise SystemExit(f"no JSON in {work}; run the phases first")
     merged = {"phases": [json.loads(path.read_text(encoding="utf-8")) for path in files]}
     target = work / "pdf-heading.json"
     target.write_text(json.dumps(merged, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -371,17 +371,21 @@ def _emit(record: dict[str, Any], slug: str, work: Path) -> None:
 
 def main() -> int:
     """CLI: one phase per call, in the foreground."""
-    parser = argparse.ArgumentParser(description="D54/TD-27: impacto de la cita PDF sin heading")
+    parser = argparse.ArgumentParser(
+        description="D54/TD-27: impact of the PDF citation without heading"
+    )
     parser.add_argument(
         "--phase", required=True, choices=["extract", "corpus-sample", "query", "report"]
     )
-    parser.add_argument("--pdf", action="append", default=[], help="PDF a analizar (repeatable)")
-    parser.add_argument("--dir", default=str(DEFAULT_DIR), help="work dir (btrfs, fuera del repo)")
+    parser.add_argument("--pdf", action="append", default=[], help="PDF to analyse (repeatable)")
+    parser.add_argument(
+        "--dir", default=str(DEFAULT_DIR), help="work dir (btrfs, outside the repo)"
+    )
     parser.add_argument("--corpus", default=str(DEFAULT_CORPUS_SAMPLE))
     parser.add_argument("--n", type=int, default=DEFAULT_N)
     parser.add_argument("--query", default="¿de qué trata el documento?")
     parser.add_argument(
-        "--docx", action="store_true", help="genera y analiza un .docx con Heading1/Heading2"
+        "--docx", action="store_true", help="generates and analyses a .docx with Heading1/Heading2"
     )
     args = parser.parse_args()
 
@@ -398,7 +402,7 @@ def main() -> int:
         return _phase_corpus_sample(Path(args.corpus), args.n, work)
     if args.phase == "query":
         if not args.pdf:
-            raise SystemExit("--phase query exige --pdf")
+            raise SystemExit("--phase query requires --pdf")
         return _phase_query(Path(args.pdf[0]), args.query, work)
     return _phase_report(work)
 

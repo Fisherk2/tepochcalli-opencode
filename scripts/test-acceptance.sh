@@ -13,5 +13,5 @@ status=0
 cd "${repo_root}/obsidian-workspace/.tepochcalli" && uv run --extra cpu python -m pytest -c pyproject.toml \
     ../../tests/support/test_corpus_manifest.py \
     ../../tests/e2e/test_methodology_evidence.py || status=$?
-echo "test-acceptance: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
+echo "test-acceptance: $(( $(date +%s) - start ))s (600s development limit)"
 exit "${status}"

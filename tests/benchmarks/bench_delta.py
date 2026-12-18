@@ -226,11 +226,11 @@ def _driver(vault: Path, smoke: bool) -> None:
             }
         )
         if report.locked:
-            raise SystemExit(f"[{tag}] refresh inesperadamente locked=True")
+            raise SystemExit(f"[{tag}] refresh unexpectedly locked=True")
         if report.scanned != N_FILES:
             raise SystemExit(f"[{tag}] scanned={report.scanned} != {N_FILES}")
         if tag != "initial" and report.indexed != modified:
-            raise SystemExit(f"[{tag}] indexed={report.indexed} != ficheros modificados={modified}")
+            raise SystemExit(f"[{tag}] indexed={report.indexed} != modified files={modified}")
 
     _emit({"kind": "start", "python": platform.python_version(), "pid": os.getpid()})
     _refresh("initial", N_FILES)
@@ -325,7 +325,7 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
         )
         if proc.returncode != 0:
             print(proc.stderr[-8000:], file=sys.stderr)
-            raise SystemExit(f"el driver del bench falló (rc={proc.returncode})")
+            raise SystemExit(f"the bench driver failed (rc={proc.returncode})")
 
         refreshes: list[dict[str, Any]] = []
         done: dict[str, Any] = {}
@@ -339,7 +339,7 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
             elif record["kind"] == "done":
                 done = record
         if len(refreshes) != runs + 1:
-            raise SystemExit(f"esperaba {runs + 1} refreshes, llegaron {len(refreshes)}")
+            raise SystemExit(f"expected {runs + 1} refreshes, got {len(refreshes)}")
 
         initial = refreshes[0]
         cycles = refreshes[1:]
@@ -362,13 +362,13 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
         # Payload-cleanliness check (T10 idempotency guarantee).
         payload_created = [str(p) for p in (PAYLOAD_DB, PAYLOAD_MODELS) if p.exists()]
         if payload_created:
-            raise SystemExit(f"el payload fue contaminado: {payload_created}")
+            raise SystemExit(f"the payload was contaminated: {payload_created}")
 
         result = {
             "metric": (
-                f"smoke Δ CI: 1 corrida vs umbral generoso {budget_ms} ms (sin percentil)"
+                f"smoke Δ CI: 1 run vs generous threshold {budget_ms} ms (no percentile)"
                 if smoke
-                else "M1 Δ indexación p95 (nearest-rank, n=20) vs 30000 ms"
+                else "M1 Δ indexing p95 (nearest-rank, n=20) vs 30000 ms"
             ),
             "verdict": verdict,
             "budget_ms": budget_ms,
@@ -378,8 +378,8 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
                 {
                     "p95_ms": p95,
                     "percentile_definition": (
-                        "nearest-rank: sorted[ceil(0.95*n)-1]; con n=20 es el 19º valor "
-                        "ordenado (segundo mayor) — un outlier aislado no lo determina"
+                        "nearest-rank: sorted[ceil(0.95*n)-1]; with n=20 it is the 19th "
+                        "ordered value (second largest) — an isolated outlier does not determine it"
                     ),
                 }
                 if not smoke
@@ -415,15 +415,15 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
             "n_files": N_FILES,
             "n_runs": runs,
             "pdf_policy": (
-                "PDFs EXCLUIDOS del presupuesto Δ y del bench mismo (sin Docling). "
-                "Coste aparte según medición T7 (no re-meditido aquí): PDF 30 págs "
-                "= 49-51 s en caliente (≈1,6-1,7 s/pág, RSS 2048-2189 MiB); carga "
-                "en frío Docling = 29-37 s."
+                "PDFs EXCLUDED from the Δ budget and from the bench itself (no Docling). "
+                "Cost apart per the T7 measurement (not re-measured here): 30-page PDF "
+                "= 49-51 s warm (≈1.6-1.7 s/page, RSS 2048-2189 MiB); cold "
+                "Docling load = 29-37 s."
             ),
             "deviation_from_trd_reference_host": (
-                "TRD §6 fija VM limpia 8GB SSD como referencia; esta medición es "
-                "sobre el host de desarrollo fase 1 (ver host block) — declarado "
-                "como desviación, no como VM de referencia."
+                "TRD §6 sets a clean 8GB SSD VM as reference; this measurement is "
+                "on the phase-1 development host (see host block) — declared "
+                "as a deviation, not as the reference VM."
             ),
         }
         out_path = out_path or BENCH_DIR / (
@@ -433,14 +433,14 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
         out_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
 
         if smoke:
-            print(f"=== smoke Δ (1 corrida, umbral generoso) — {verdict} ===")
+            print(f"=== smoke Δ (1 run, generous threshold) — {verdict} ===")
             print(
                 f"Δ: {samples[0]} ms < {budget_ms} ms "
-                "(sin percentil: el p95 M1 es medición local, nunca CI)"
+                "(no percentile: the M1 p95 is a local measurement, never CI)"
             )
         else:
             print(f"=== bench Δ M1 — {verdict} ===")
-            print(f"p95 (nearest-rank, n=20, 19º valor): {p95} ms < {BUDGET_MS} ms")
+            print(f"p95 (nearest-rank, n=20, 19th value): {p95} ms < {BUDGET_MS} ms")
         print(
             f"min/median/mean/max: {min(samples)}/"
             f"{sorted(samples)[len(samples) // 2]}/{result['stats_ms']['mean']}/{max(samples)} ms"
@@ -452,15 +452,15 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
             f"(scanned={initial['report']['scanned']}, indexed={initial['report']['indexed']})"
         )
         print(
-            f"swap min free durante run: {done.get('swap_free_kb_min')} KB "
+            f"swap min free during run: {done.get('swap_free_kb_min')} KB "
             f"(total {host['swap_total_kb']} KB; start {host['swap_free_kb_at_start']} KB, "
             f"end {result['swap_during_run_kb'].get('swap_free_kb_at_end')} KB)"
         )
-        print(f"reporte JSON: {out_path}")
+        print(f"JSON report: {out_path}")
         return 0 if verdict == "PASS" else 1
     finally:
         if keep_vault:
-            print(f"vault temporal conservado en: {vault}")
+            print(f"temporary vault kept at: {vault}")
         else:
             shutil.rmtree(vault, ignore_errors=True)
 
@@ -469,12 +469,12 @@ def main() -> int:
     """CLI: `--driver` runs the passes in the subprocess; default orchestrates and reports."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--driver", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--keep", action="store_true", help="conservar el vault temporal")
-    parser.add_argument("--out", type=Path, default=None, help="ruta del JSON de resultado")
+    parser.add_argument("--keep", action="store_true", help="keep the temporary vault")
+    parser.add_argument("--out", type=Path, default=None, help="path of the result JSON")
     parser.add_argument(
         "--smoke",
         action="store_true",
-        help="gate de CI: 1 corrida de Δ con umbral generoso (60 s); NO calcula p95",
+        help="CI gate: 1 Δ run with a generous threshold (60 s); does NOT compute p95",
     )
     args = parser.parse_args()
     if args.driver is not None:

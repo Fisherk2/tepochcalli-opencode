@@ -197,7 +197,7 @@ def load_tree(root: Path, report: Report) -> set[str]:
     """Read ``vault-tree.txt`` and returns the paths inside trays 01-05."""
     path = root / "vault-tree.txt"
     if not path.is_file():
-        report.check("(a)", False, "falta vault-tree.txt")
+        report.check("(a)", False, "missing vault-tree.txt")
         return set()
     tree: set[str] = set()
     text = path.read_text(encoding="utf-8", errors="replace")
@@ -206,10 +206,10 @@ def load_tree(root: Path, report: Report) -> set[str]:
             continue
         normalized = normalize_path(raw)
         if normalized is None:
-            report.check("(a)", False, f"ruta fuera de las bandejas 01-05: {raw.strip()}")
+            report.check("(a)", False, f"path outside trays 01-05: {raw.strip()}")
             continue
         tree.add(normalized)
-    report.check("(a)", bool(tree), f"vault-tree.txt con {len(tree)} ficheros en bandejas")
+    report.check("(a)", bool(tree), f"vault-tree.txt with {len(tree)} files in trays")
     return tree
 
 
@@ -219,14 +219,14 @@ def check_trays(tree: set[str], report: Report) -> None:
         tray, _, rest = path.partition("/")
         allowed = TRAY_ALLOWED.get(tray, ())
         if not any(pattern.match(rest) for pattern in allowed):
-            report.check("(a)", False, f"fichero no permitido en {tray}/: {path}")
+            report.check("(a)", False, f"file not allowed in {tray}/: {path}")
 
     for command in COMMANDS:
         for artifact in command.artifacts:
             report.check(
                 "(a)",
                 artifact in tree,
-                f"{command.name}: esperado {artifact} en vault-tree.txt",
+                f"{command.name}: expected {artifact} in vault-tree.txt",
             )
 
     for command in COMMANDS:
@@ -234,7 +234,7 @@ def check_trays(tree: set[str], report: Report) -> None:
             name = Path(artifact).name
             for path in sorted(tree - {artifact}):
                 if Path(path).name == name:
-                    report.check("(a)", False, f"artefacto {name} en bandeja ajena: {path}")
+                    report.check("(a)", False, f"artifact {name} in a foreign tray: {path}")
 
 
 def check_frontmatter(root: Path, report: Report) -> None:
@@ -242,35 +242,35 @@ def check_frontmatter(root: Path, report: Report) -> None:
     for command in COMMANDS:
         path = root / f"{command.n:02d}-{command.name}-artifact.md"
         if not path.is_file():
-            report.check("(b)", False, f"falta {path.name}")
+            report.check("(b)", False, f"missing {path.name}")
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         frontmatter = parse_frontmatter(text)
         if frontmatter is None:
-            report.check("(b)", False, f"{path.name}: sin frontmatter")
+            report.check("(b)", False, f"{path.name}: no frontmatter")
             continue
         missing = [field for field in command.fields if field not in frontmatter]
-        detail = f"; faltan {missing}" if missing else ""
-        report.check("(b)", not missing, f"{path.name}: campos vigentes{detail}")
-        report.check("(b)", bool(frontmatter_body(text)), f"{path.name}: cuerpo no vacío")
+        detail = f"; missing {missing}" if missing else ""
+        report.check("(b)", not missing, f"{path.name}: current fields{detail}")
+        report.check("(b)", bool(frontmatter_body(text)), f"{path.name}: non-empty body")
 
         if command.name != "research" and "command" in frontmatter:
             report.check(
                 "(b)",
                 frontmatter["command"] == command.name,
-                f"{path.name}: command={frontmatter['command']!r} (esperado {command.name!r})",
+                f"{path.name}: command={frontmatter['command']!r} (expected {command.name!r})",
             )
         if "agent" in frontmatter:
             report.check(
                 "(b)",
                 frontmatter["agent"] == command.agent,
-                f"{path.name}: agent={frontmatter['agent']!r} (esperado {command.agent!r})",
+                f"{path.name}: agent={frontmatter['agent']!r} (expected {command.agent!r})",
             )
         if command.name == "validate" and "verdict" in frontmatter:
             report.check(
                 "(b)",
                 frontmatter["verdict"] in VERDICTS,
-                f"{path.name}: verdict={frontmatter['verdict']!r} (válidos: {sorted(VERDICTS)})",
+                f"{path.name}: verdict={frontmatter['verdict']!r} (valid: {sorted(VERDICTS)})",
             )
         if command.name == "research" and "origin" in frontmatter:
             value = frontmatter["origin"]
@@ -280,7 +280,7 @@ def check_frontmatter(root: Path, report: Report) -> None:
             report.check(
                 "(b)",
                 serialized,
-                f"{path.name}: origin debe serializarse como lista (aunque sea [])",
+                f"{path.name}: origin must serialize as a list (even if [])",
             )
 
 
@@ -289,17 +289,17 @@ def check_transcripts(root: Path, report: Report) -> None:
     for command in COMMANDS:
         path = root / f"{command.n:02d}-{command.name}-transcript.txt"
         if not path.is_file():
-            report.check("(c)", False, f"falta transcript {path.name}")
+            report.check("(c)", False, f"missing transcript {path.name}")
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         ok = bool(text.strip()) and TOOL_MARKER_RE.search(text) is not None
-        report.check("(c)", ok, f"{path.name}: transcript no vacío con marcas de tool")
+        report.check("(c)", ok, f"{path.name}: non-empty transcript with tool markers")
 
     checklist = root / "checklist.md"
     ok = checklist.is_file() and bool(
         checklist.read_text(encoding="utf-8", errors="replace").strip()
     )
-    report.check("(c)", ok, "checklist.md presente y no vacío")
+    report.check("(c)", ok, "checklist.md present and non-empty")
 
 
 def _first_line(lines: Sequence[str], predicate: Callable[[str], bool]) -> int | None:
@@ -329,52 +329,52 @@ def check_mcp_first(root: Path, report: Report) -> None:
         raw = _first_line(lines, _is_raw_read)
         searched = searched or search is not None
         if raw is None:
-            report.check("(d)", True, f"{path.name}: sin lectura cruda bajo 00-resources/")
+            report.check("(d)", True, f"{path.name}: no raw read under 00-resources/")
         elif search is None:
             report.check(
                 "(d)",
                 False,
-                f"{path.name}: lectura cruda sin search de tepochcalli-rag: {lines[raw].strip()}",
+                f"{path.name}: raw read without tepochcalli-rag search: {lines[raw].strip()}",
             )
         elif search < raw:
             report.check(
                 "(d)",
                 True,
-                f"{path.name}: search (línea {search + 1}) antes de leer crudo (línea {raw + 1})",
+                f"{path.name}: search (line {search + 1}) before the raw read (line {raw + 1})",
             )
         else:
             report.check(
                 "(d)",
                 False,
-                f"{path.name}: lectura cruda (línea {raw + 1}) antes del search "
-                f"(línea {search + 1}): {lines[raw].strip()}",
+                f"{path.name}: raw read (line {raw + 1}) before the search "
+                f"(line {search + 1}): {lines[raw].strip()}",
             )
-    report.check("(d)", searched, "al menos un transcript llama search de tepochcalli-rag")
+    report.check("(d)", searched, "at least one transcript calls tepochcalli-rag search")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the four checks and returns the exit code."""
-    parser = argparse.ArgumentParser(description="Verifica la evidencia de la corrida D9.")
+    parser = argparse.ArgumentParser(description="Verifies the evidence of the D9 run.")
     parser.add_argument(
         "evidence_dir",
         nargs="?",
         default=str(DEFAULT_EVIDENCE_DIR),
-        help="directorio con transcripts, artefactos, vault-tree.txt y checklist.md",
+        help="directory with transcripts, artifacts, vault-tree.txt and checklist.md",
     )
     args = parser.parse_args(argv)
     root = Path(args.evidence_dir)
     if not root.is_dir():
-        print(f"ERROR: no existe el directorio de evidencia: {root}", file=sys.stderr)
+        print(f"ERROR: the evidence directory does not exist: {root}", file=sys.stderr)
         return 2
 
     report = Report()
-    print(f"Evidencia: {root}")
+    print(f"Evidence: {root}")
     tree = load_tree(root, report)
     check_trays(tree, report)
     check_frontmatter(root, report)
     check_transcripts(root, report)
     check_mcp_first(root, report)
-    print(f"RESUMEN: {report.checks} comprobaciones, {report.failures} fallos")
+    print(f"SUMMARY: {report.checks} checks, {report.failures} failures")
     return 1 if report.failures else 0
 
 

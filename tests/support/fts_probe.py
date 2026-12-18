@@ -93,7 +93,9 @@ def _docs() -> dict[str, str]:
         )
     for query, name, _ in PROBE_TARGETS:
         if query.lower() in {token.lower() for token in docs[name].split()}:
-            raise SystemExit(f"la sonda no discrimina: {query!r} ya es token de {name}")
+            raise SystemExit(
+                f"the probe does not discriminate: {query!r} is already a token of {name}"
+            )
     return docs
 
 
@@ -107,7 +109,7 @@ def _fts_index(vault: Path) -> dict[str, Any]:
     if len(fts) != 1:
         # Two FTS indexes over the SAME column are ambiguous when querying
         # (`fts_columns` does not distinguish them): the probe requires exactly one.
-        raise SystemExit(f"[probe] {len(fts)} índices FTS en 'text': medición ambigua")
+        raise SystemExit(f"[probe] {len(fts)} FTS indexes on 'text': ambiguous measurement")
     details = fts[0].index_details or {}
     return {
         "name": fts[0].name,

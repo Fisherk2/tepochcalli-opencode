@@ -15,5 +15,5 @@ cd "${repo_root}/obsidian-workspace/.tepochcalli" && uv run --extra cpu python -
     ../../tests/e2e/test_mcp_journey.py \
     ../../tests/e2e/test_mcp_transversal.py \
     ../../tests/e2e/test_format_matrix.py || status=$?
-echo "test-mcp-wire: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
+echo "test-mcp-wire: $(( $(date +%s) - start ))s (600s development limit)"
 exit "${status}"

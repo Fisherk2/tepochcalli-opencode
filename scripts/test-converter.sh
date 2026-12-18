@@ -15,5 +15,5 @@ cd "${repo_root}/obsidian-workspace/.tepochcalli" && uv run --extra cpu python -
     ../../tests/integration/test_mcp_convert_document.py \
     ../../tests/integration/test_mcp_list_formats.py \
     ../../tests/e2e/test_mcp_conversor_contract.py || status=$?
-echo "test-converter: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
+echo "test-converter: $(( $(date +%s) - start ))s (600s development limit)"
 exit "${status}"

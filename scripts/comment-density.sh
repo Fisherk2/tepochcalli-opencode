@@ -6,7 +6,7 @@
 set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
-declare -a names=("Rust src" "Rust tests" "Python flow" "Python mcp" "Python tests" "Otros")
+declare -a names=("Rust src" "Rust tests" "Python flow" "Python mcp" "Python tests" "Other")
 declare -a nf=(0 0 0 0 0 0) nl=(0 0 0 0 0 0) nc=(0 0 0 0 0 0)
 while IFS= read -r -d '' f; do
     [[ "$f" == */.opencode/* ]] && continue
@@ -36,5 +36,5 @@ tf=0; tl=0; tc=0
 for i in "${!names[@]}"; do tf=$((tf+${nf[$i]})); tl=$((tl+${nl[$i]})); tc=$((tc+${nc[$i]})); done
 d=$(awk -v c="$tc" -v l="$tl" 'BEGIN { if (l) printf "%.2f%%", 100*c/l; else printf "n/a" }')
 printf '%-12s %7d %9d %10d %9s\n' GLOBAL "$tf" "$tl" "$tc" "$d"
-awk -v c="${nc[0]}" -v l="${nl[0]}" 'BEGIN { if (l && 100*c/l > 15) printf "WATCH: Rust src >15%% (%.2f%%) — no compactar\n", 100*c/l }'
-printf 'Nota: no cuenta docstrings Python ni bloques /* */; recuento variable con ///, //! y #[…].\n'
+awk -v c="${nc[0]}" -v l="${nl[0]}" 'BEGIN { if (l && 100*c/l > 15) printf "WATCH: Rust src >15%% (%.2f%%) — do not compact\n", 100*c/l }'
+printf 'Note: does not count Python docstrings or /* */ blocks; variable count with ///, //! and #[…].\n'

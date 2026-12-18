@@ -561,7 +561,7 @@ mod tests {
 
     /// #10b / P0-2 — USAGE panel: a missing flag in `--non-interactive` is a
     /// usage failure, NOT a cancellation. It pins the full shape with and without
-    /// phase: `falta:` + `uso:` as the corrective action, never `estado:`,
+    /// phase: `missing:` + `usage:` as the corrective action, never `status:`,
     /// never `UserAborted`'s `cancelled by user` Display (nobody cancelled)
     /// and never `retry:` (--resume does not fix a missing flag).
     #[test]

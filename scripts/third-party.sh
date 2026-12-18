@@ -9,10 +9,10 @@ rows="$(cd "${repo_root}/crates/tepochcalli" && CARGO_TARGET_DIR="${target_dir}"
 {
     echo '# Third-party licenses — wizard `tepochcalli`'
     echo
-    echo 'El binario distribuido enlaza estáticamente las crates listadas abajo (generado'
-    echo 'con `just third-party` desde el grafo de `Cargo.lock`). Todas son permisivas'
-    echo '(MIT/Apache-2.0/BSD/ISC/Zlib/Unicode/MPL) y los textos completos de sus'
-    echo 'licencias viajan con cada crate en crates.io; el `LICENSE` de la raíz es MIT.'
+    echo 'The distributed binary statically links the crates listed below (generated'
+    echo 'with `just third-party` from the `Cargo.lock` graph). All are permissive'
+    echo '(MIT/Apache-2.0/BSD/ISC/Zlib/Unicode/MPL) and the full texts of their'
+    echo 'licenses ship with each crate on crates.io; the root `LICENSE` is MIT.'
     echo
     echo "${rows}"
 } > "${repo_root}/THIRD-PARTY.md"

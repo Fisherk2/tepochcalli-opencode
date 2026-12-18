@@ -203,16 +203,16 @@ def verify(root: Path, manifest: Manifest) -> list[str]:
     for entry in sorted(manifest.files, key=lambda item: item.path):
         path = root / entry.path
         if not path.is_file():
-            problems.append(f"falta {entry.path}")
+            problems.append(f"missing {entry.path}")
             continue
         payload = path.read_bytes()
         if len(payload) != entry.bytes:
-            problems.append(f"tamaño distinto en {entry.path}: {len(payload)} != {entry.bytes}")
+            problems.append(f"different size at {entry.path}: {len(payload)} != {entry.bytes}")
         if hashlib.sha256(payload).hexdigest() != entry.sha256:
-            problems.append(f"sha256 distinto en {entry.path}")
+            problems.append(f"different sha256 at {entry.path}")
     declared = {entry.path for entry in manifest.files}
     for extra in sorted(set(_tree_files(root)) - declared):
-        problems.append(f"fichero no declarado en el manifiesto: {extra}")
+        problems.append(f"file not declared in the manifest: {extra}")
     return problems
 
 
@@ -237,13 +237,14 @@ def materialize_or_verify(
         or counts != {"md": md_count, "pdf": pdf_count}
     ):
         raise RuntimeError(
-            f"el manifiesto de {root} no describe seed={seed}, {md_count} md y {pdf_count} pdf "
-            f"(seed={existing.seed}, v{existing.generator_version}, {counts}): usa otra raíz"
+            f"the manifest at {root} does not describe seed={seed}, {md_count} md and "
+            f"{pdf_count} pdf "
+            f"(seed={existing.seed}, v{existing.generator_version}, {counts}): use another root"
         )
     problems = verify(root, existing)
     if problems:
         sample = "; ".join(problems[:5]) + (" …" if len(problems) > 5 else "")
-        raise RuntimeError(f"corpus alterado en {root} ({len(problems)} discrepancias): {sample}")
+        raise RuntimeError(f"corpus altered at {root} ({len(problems)} discrepancies): {sample}")
     return existing, True
 
 
@@ -274,10 +275,10 @@ def _read_manifest(root: Path) -> Manifest | None:
 def main() -> int:
     """CLI: materializes (or reuses) the corpus and publishes its figures as JSON."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--root", type=Path, required=True, help="raíz del corpus (fuera del repo)")
-    parser.add_argument("--md", type=int, default=DEFAULT_MD_FILES, help="número de notas md")
-    parser.add_argument("--pdf", type=int, default=DEFAULT_PDF_FILES, help="número de PDFs")
-    parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="semilla del generador")
+    parser.add_argument("--root", type=Path, required=True, help="corpus root (outside the repo)")
+    parser.add_argument("--md", type=int, default=DEFAULT_MD_FILES, help="number of md notes")
+    parser.add_argument("--pdf", type=int, default=DEFAULT_PDF_FILES, help="number of PDFs")
+    parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="generator seed")
     args = parser.parse_args()
 
     started = time.monotonic()

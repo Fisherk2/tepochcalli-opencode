@@ -309,8 +309,8 @@ def _to_document_chunk(
     char_start, char_end = validate_offsets(text, chunk.start.char_offset, chunk.end.char_offset)
     if not verify_slice_identity(text, char_start, char_end, chunk.text):
         raise CitationError(
-            f"Offsets [{char_start}, {char_end}) no reproducen el chunk de {canonical_path} "
-            "— identidad F1 rota (ver spec-rag-engine §Chunking)"
+            f"Offsets [{char_start}, {char_end}) do not reproduce the chunk of {canonical_path} "
+            "— F1 identity broken (see spec-rag-engine §Chunking)"
         )
     # F3.1 (bounded D54): the scanner rules in all kinds — last previous ATX,
     # or the ATX that opens the chunk if `char_start` falls on its line

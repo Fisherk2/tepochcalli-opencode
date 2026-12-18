@@ -26,4 +26,4 @@ cargo run --locked --manifest-path crates/tepochcalli/Cargo.toml -- install \
 test -f "${vault}/00-resources/ejemplo.md"
 test -f "${vault}/00-resources/ejemplo.pdf"
 grep -q '"tepochcalli-rag"' "${vault}/opencode.json"
-echo "wizard-smoke OK: path-5 instalado y verificado (vault efímero ya borrado)"
+echo "wizard-smoke OK: path-5 installed and verified (ephemeral vault already removed)"

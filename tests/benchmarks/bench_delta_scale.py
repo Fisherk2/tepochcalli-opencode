@@ -192,7 +192,7 @@ def _parent(base_dir: Path, keep_vault: bool) -> int:
         )
         if proc.returncode != 0:
             print(proc.stderr[-4000:], file=sys.stderr)
-            raise SystemExit(f"el driver del bench-scale falló (rc={proc.returncode})")
+            raise SystemExit(f"the bench-scale driver failed (rc={proc.returncode})")
 
         refreshes: list[dict[str, Any]] = []
         walk_only: dict[str, Any] = {}
@@ -212,16 +212,16 @@ def _parent(base_dir: Path, keep_vault: bool) -> int:
 
         payload_created = [str(p) for p in (PAYLOAD_DB, PAYLOAD_MODELS) if p.exists()]
         if payload_created:
-            raise SystemExit(f"el payload fue contaminado: {payload_created}")
+            raise SystemExit(f"the payload was contaminated: {payload_created}")
 
         result = {
             "metric": (
-                f"criterio 6 (escala): Δ p95 (nearest-rank, n={N_RUNS}) "
-                f"con {N_MD_FILES} md + {N_PDF_FILES} pdf vs {BUDGET_MS} ms"
+                f"criterion 6 (scale): Δ p95 (nearest-rank, n={N_RUNS}) "
+                f"with {N_MD_FILES} md + {N_PDF_FILES} pdf vs {BUDGET_MS} ms"
             ),
             "verdict": verdict,
             "budget_ms": BUDGET_MS,
-            "percentile_definition": "nearest-rank: sorted[ceil(0.95*n)-1] (como M1)",
+            "percentile_definition": "nearest-rank: sorted[ceil(0.95*n)-1] (as in M1)",
             "stats_ms": {
                 "min": min(samples),
                 "median": sorted(samples)[len(samples) // 2],
@@ -243,10 +243,10 @@ def _parent(base_dir: Path, keep_vault: bool) -> int:
             "n_runs": N_RUNS,
             "modified_per_run": MODIFIED_PER_RUN,
             "deviations_from_m1_protocol": [
-                "sin rampa: 10 ficheros por corrida con rotación determinista",
-                "corpus md pequeño (~0.5-1.2 KB) y PDF 1 página real mínimo",
-                "sin sampler de swap (medición one-shot local de eje perf, no gate)",
-                "PDF generado in-process, sin dependencias nuevas (no dummy vacío)",
+                "no ramp: 10 files per run with deterministic rotation",
+                "small md corpus (~0.5-1.2 KB) and minimal real 1-page PDF",
+                "no swap sampler (one-shot local perf-axis measurement, not a gate)",
+                "PDF generated in-process, no new dependencies (not an empty dummy)",
             ],
             "bench_started_utc": datetime.now(UTC).isoformat(),
         }
@@ -258,13 +258,13 @@ def _parent(base_dir: Path, keep_vault: bool) -> int:
         print(f"=== bench-scale ({host['vault_filesystem']}) — {verdict} ===")
         print(f"p95 (nearest-rank, n={N_RUNS}): {p95} ms vs {BUDGET_MS} ms")
         print(f"min/median/mean/max: {result['stats_ms']} ms")
-        print(f"walk-only (scan_items, 11k entradas): {walk_only.get('walk_ms')} ms")
+        print(f"walk-only (scan_items, 11k entries): {walk_only.get('walk_ms')} ms")
         print(f"initial cold: {refreshes[0]['elapsed_ms']} ms")
-        print(f"reporte JSON: {out}")
+        print(f"JSON report: {out}")
         return 0 if verdict == "PASS" else 1
     finally:
         if keep_vault:
-            print(f"vault temporal conservado en: {vault}")
+            print(f"temporary vault kept at: {vault}")
         else:
             shutil.rmtree(vault, ignore_errors=True)
 
@@ -273,8 +273,10 @@ def main() -> int:
     """CLI: `--driver` runs the passes in the subprocess; default orchestrates and reports."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--driver", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--dir", type=Path, default=DEFAULT_DIR, help="base dir del vault temporal")
-    parser.add_argument("--keep", action="store_true", help="conservar el vault temporal")
+    parser.add_argument(
+        "--dir", type=Path, default=DEFAULT_DIR, help="base dir of the temporary vault"
+    )
+    parser.add_argument("--keep", action="store_true", help="keep the temporary vault")
     args = parser.parse_args()
     if args.driver is not None:
         _driver(args.driver)

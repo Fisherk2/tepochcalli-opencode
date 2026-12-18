@@ -17,7 +17,7 @@ listing="$(mktemp)" || exit 0
 trap 'rm -f -- "${listing}"' EXIT
 if ! find "${state_dir}" -maxdepth 1 -type f -name '*.log' \
     -printf '%T@\t%p\0' > "${listing}" 2>/dev/null; then
-    echo "tepochcalli logs: no se pudo listar ${state_dir}" >&2
+    echo "tepochcalli logs: could not list ${state_dir}" >&2
     exit 0
 fi
 keep=100
@@ -31,10 +31,10 @@ for (( i = keep; i < total; i++ )); do
     if rm -f -- "${path}"; then
         pruned=$(( pruned + 1 ))
     else
-        echo "tepochcalli logs: no se pudo borrar ${path}" >&2
+        echo "tepochcalli logs: could not delete ${path}" >&2
     fi
 done
 if (( pruned > 0 )); then
-    printf 'tepochcalli logs: %d podados, %d conservados en %s\n' "${pruned}" "${keep}" "${state_dir}"
+    printf 'tepochcalli logs: %d pruned, %d kept in %s\n' "${pruned}" "${keep}" "${state_dir}"
 fi
 exit 0

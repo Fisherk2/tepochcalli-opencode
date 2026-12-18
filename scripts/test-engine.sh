@@ -22,5 +22,5 @@ cd "${repo_root}/obsidian-workspace/.tepochcalli" && uv run --extra cpu python -
     ../../tests/integration/test_read_port.py \
     ../../tests/integration/test_search_relevance.py \
     ../../tests/integration/test_verify_spot_check.py || status=$?
-echo "test-engine: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
+echo "test-engine: $(( $(date +%s) - start ))s (600s development limit)"
 exit "${status}"

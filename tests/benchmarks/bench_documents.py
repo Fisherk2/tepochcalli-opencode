@@ -157,7 +157,7 @@ def _pdf_pages(pdf: Path) -> int:
     for line in out.splitlines():
         if line.startswith("Pages:"):
             return int(line.split()[1])
-    raise RuntimeError(f"pdfinfo no reportó páginas para {pdf}")
+    raise RuntimeError(f"pdfinfo did not report pages for {pdf}")
 
 
 def _nearest_rank_p(samples: list[float], p: float) -> float:
@@ -187,12 +187,12 @@ def _run_child_records(
     )
     if proc.returncode != 0:
         print(proc.stderr[-4000:], file=sys.stderr)
-        raise SystemExit(f"hijo {args[0]} falló (rc={proc.returncode})")
+        raise SystemExit(f"child {args[0]} failed (rc={proc.returncode})")
     records = [
         json.loads(line) for line in proc.stdout.splitlines() if line.strip().startswith("{")
     ]
     if not records:
-        raise SystemExit(f"hijo {args[0]} no emitió JSON")
+        raise SystemExit(f"child {args[0]} emitted no JSON")
     return records
 
 
@@ -203,7 +203,7 @@ def _measure_extract(pdf: Path, n: int) -> dict[str, Any]:
     pages = _pdf_pages(pdf)
     chars = samples[0]["chars"]
     print(
-        f"  {pdf.name}: {pages} págs, n={n}, p50={_nearest_rank_p(extract, 0.50):.0f} ms, "
+        f"  {pdf.name}: {pages} pages, n={n}, p50={_nearest_rank_p(extract, 0.50):.0f} ms, "
         f"p95={_nearest_rank_p(extract, 0.95):.0f} ms",
         file=sys.stderr,
         flush=True,
@@ -312,12 +312,12 @@ def _index_rows(pdfs: list[Path], n: int, base_dir: Path) -> dict[str, Any]:
         )
         refreshes = [r for r in records if r.get("kind") == "refresh"]
         if len(refreshes) != len(plan):
-            raise SystemExit(f"esperaba {len(plan)} refreshes, llegaron {len(refreshes)}")
+            raise SystemExit(f"expected {len(plan)} refreshes, got {len(refreshes)}")
         for record in refreshes:
             if record["locked"] or record["scanned"] != record["indexed"] + record["skipped"]:
-                raise SystemExit(f"refresh inconsistente ({record['file']}): {record}")
+                raise SystemExit(f"inconsistent refresh ({record['file']}): {record}")
         cold = refreshes[0]
-        print(f"  warm-up frío (excluido): {cold['elapsed_ms']} ms", file=sys.stderr, flush=True)
+        print(f"  cold warm-up (excluded): {cold['elapsed_ms']} ms", file=sys.stderr, flush=True)
         rows = []
         for index, pdf in enumerate(pdfs):
             samples = refreshes[1 + index * n : 1 + (index + 1) * n]
@@ -369,24 +369,24 @@ def _parent(args: argparse.Namespace) -> int:
 
     host = _host_block(args.dir)
     result: dict[str, Any] = {
-        "metric": "extracción markitdown + indexación de documentos binarios (D51, aparte del Δ)",
+        "metric": "markitdown extraction + indexing of binary documents (D51, apart from the Δ)",
         "n_default": args.n,
-        "percentile_definition": "nearest-rank: sorted[ceil(p*n)-1] (n declarado por fila)",
+        "percentile_definition": "nearest-rank: sorted[ceil(p*n)-1] (n stated per row)",
         "rss_method": (
-            "VmHWM de /proc/self/status leído por el proceso hijo al terminar "
-            "(high-water mark del kernel; no muestreo del padre)"
+            "VmHWM from /proc/self/status read by the child process on exit "
+            "(kernel high-water mark; not parent sampling)"
         ),
-        "time_method": "time.monotonic() dentro del hijo: construct + convert por muestra",
+        "time_method": "time.monotonic() inside the child: construct + convert per sample",
         "host": host,
         "started_utc": datetime.now(UTC).isoformat(),
         "extraction": [],
     }
 
-    print("== extracción ==", file=sys.stderr, flush=True)
+    print("== extraction ==", file=sys.stderr, flush=True)
     result["extraction"] = [_measure_extract(pdf, args.n) for pdf in docs]
 
     if args.corpus_sample is not None and args.corpus_sample.is_dir():
-        print("== corpus de 1 página (muestra) ==", file=sys.stderr, flush=True)
+        print("== 1-page corpus (sample) ==", file=sys.stderr, flush=True)
         result["corpus_sample"] = {
             "dir": str(args.corpus_sample),
             "count": args.sample_count,
@@ -396,7 +396,7 @@ def _parent(args: argparse.Namespace) -> int:
         result["corpus_sample"] = {"dir": str(args.corpus_sample), "rows": [], "skipped": True}
 
     if index_targets:
-        print("== indexación ==", file=sys.stderr, flush=True)
+        print("== indexing ==", file=sys.stderr, flush=True)
         result["indexation"] = _index_rows(index_targets, args.n, base_dir)
 
     out = args.json or base_dir / (
@@ -404,7 +404,7 @@ def _parent(args: argparse.Namespace) -> int:
     )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2), encoding="utf-8")
-    print(f"reporte JSON: {out}")
+    print(f"JSON report: {out}")
     return 0
 
 
@@ -414,38 +414,36 @@ def main() -> int:
     parser.add_argument("--driver-extract", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--driver-index", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--plan", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--pdf", action="append", default=[], help="PDF a extraer (repetible)")
-    parser.add_argument("--index", action="append", default=[], help="PDF a indexar (repetible)")
+    parser.add_argument("--pdf", action="append", default=[], help="PDF to extract (repeatable)")
+    parser.add_argument("--index", action="append", default=[], help="PDF to index (repeatable)")
+    parser.add_argument("--matrix", action="store_true", help="books + 30 pages + corpus sample")
     parser.add_argument(
-        "--matrix", action="store_true", help="libros + 30 págs + muestra del corpus"
+        "--doc-pages", type=int, default=0, help="generates and measures an N-page PDF on demand"
     )
-    parser.add_argument(
-        "--doc-pages", type=int, default=0, help="genera y mide un PDF de N páginas on-demand"
-    )
-    parser.add_argument("--n", type=int, default=DEFAULT_N, help=f"muestras (default {DEFAULT_N})")
-    parser.add_argument("--json", type=Path, default=None, help="ruta del JSON de resultado")
-    parser.add_argument("--dir", type=Path, default=DEFAULT_DIR, help="base temporal (btrfs)")
+    parser.add_argument("--n", type=int, default=DEFAULT_N, help=f"samples (default {DEFAULT_N})")
+    parser.add_argument("--json", type=Path, default=None, help="path of the result JSON")
+    parser.add_argument("--dir", type=Path, default=DEFAULT_DIR, help="temporary base (btrfs)")
     parser.add_argument(
         "--corpus-sample",
         type=Path,
         default=DEFAULT_CORPUS_SAMPLE,
-        help="dir con PDF de 1 página de T1 (muestra n>=3)",
+        help="dir with 1-page PDFs from T1 (sample n>=3)",
     )
     parser.add_argument(
-        "--sample-count", type=int, default=3, help="PDF de 1 página medidos en la muestra"
+        "--sample-count", type=int, default=3, help="1-page PDFs measured in the sample"
     )
-    parser.add_argument("--keep", action="store_true", help="conservar los temporales")
+    parser.add_argument("--keep", action="store_true", help="keep the temporary files")
     args = parser.parse_args()
     if args.driver_extract is not None:
         _driver_extract(args.driver_extract)
         return 0
     if args.driver_index is not None:
         if args.plan is None:
-            raise SystemExit("--driver-index requiere --plan")
+            raise SystemExit("--driver-index requires --plan")
         _driver_index(args.driver_index, args.plan)
         return 0
     if args.n < 1:
-        raise SystemExit("--n debe ser >= 1")
+        raise SystemExit("--n must be >= 1")
     try:
         return _parent(args)
     finally:

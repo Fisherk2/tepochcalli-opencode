@@ -109,7 +109,7 @@ def wizard_bin(explicit: str | None) -> Path:
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             return Path(candidate)
-    raise SystemExit(f"wizard no encontrado; compila con `just rust-build` (probado: {candidates})")
+    raise SystemExit(f"wizard not found; build with `just rust-build` (tried: {candidates})")
 
 
 def run(argv: list[str], timeout: int, cwd: Path | None = None) -> dict[str, object]:
@@ -157,7 +157,7 @@ def install_vault(work: Path, wizard: Path) -> tuple[Path, dict[str, object]]:
         timeout=1800,
     )
     if step["exit"] != 0:
-        raise SystemExit(f"install falló (exit {step['exit']}): {step['stderr_tail']}")
+        raise SystemExit(f"install failed (exit {step['exit']}): {step['stderr_tail']}")
     return vault, step
 
 
@@ -184,7 +184,7 @@ def enable_embedder(vault: Path, wizard: Path) -> dict[str, object]:
         timeout=1800,
     )
     if step["exit"] != 0:
-        raise SystemExit(f"config embedder falló (exit {step['exit']}): {step['stderr_tail']}")
+        raise SystemExit(f"config embedder failed (exit {step['exit']}): {step['stderr_tail']}")
     return step
 
 
@@ -298,7 +298,7 @@ def payload_of(result: object) -> dict[str, object]:
     """Wire payload: a single `TextContent` with JSON (never free text)."""
     content = result.content  # type: ignore[attr-defined]
     if len(content) != 1:
-        raise SystemExit(f"wire inesperado: {len(content)} content blocks")
+        raise SystemExit(f"unexpected wire: {len(content)} content blocks")
     return json.loads(content[0].text)  # type: ignore[union-attr]
 
 
@@ -319,17 +319,17 @@ async def drive_vault(vault: Path, query: str) -> dict[str, object]:
 
 def main() -> int:
     """Installs (or reuses) the vault, measures the four faces and decides PASS/FAIL."""
-    parser = argparse.ArgumentParser(description="Criterio 1: no-interferencia con Obsidian (T9)")
-    parser.add_argument("--vault", help="vault YA instalado (omite el install del wizard)")
-    parser.add_argument("--wizard", help="ruta al binario tepochcalli")
-    parser.add_argument("--evidence", help="escribe el JSON de evidencia en esta ruta")
+    parser = argparse.ArgumentParser(description="Criterion 1: non-interference with Obsidian (T9)")
+    parser.add_argument("--vault", help="already-installed vault (skips the wizard install)")
+    parser.add_argument("--wizard", help="path to the tepochcalli binary")
+    parser.add_argument("--evidence", help="writes the evidence JSON to this path")
     parser.add_argument(
         "--fault",
         choices=["none", "obsidian", "port"],
         default="none",
-        help="inyecta un fallo entre capturas (demuestra que la guarda falla)",
+        help="injects a fault between captures (proves the guard fails)",
     )
-    parser.add_argument("--keep", action="store_true", help="no borra el vault temporal")
+    parser.add_argument("--keep", action="store_true", help="does not delete the temporary vault")
     args = parser.parse_args()
 
     wizard = wizard_bin(args.wizard)
@@ -393,9 +393,9 @@ def main() -> int:
         observations = []
         if (vault / "00-resources").is_dir() and (vault / INDEX_ROOT).is_dir():
             observations.append(
-                "alias de raíz: el wizard crea `00-resources/` (D22) y el payload trae "
-                f"`{INDEX_ROOT}/`; `index_refresh` indexa roots={roots} — la nota medida vive "
-                "en la raíz efectiva, no en la del scaffold (Open Question de spec-vault-structure)"
+                "root alias: the wizard creates `00-resources/` (D22) and the payload brings "
+                f"`{INDEX_ROOT}/`; `index_refresh` indexes roots={roots} — the measured note lives "
+                "at the effective root, not the scaffold's (Open Question of spec-vault-structure)"
             )
         results = {
             "obsidian_identical": before["obsidian"]["hash"] == after["obsidian"]["hash"],
@@ -454,7 +454,7 @@ def publish(evidence: dict[str, object]) -> None:
     """Human report: both complete `ss` lists, hashes and verdict."""
     obsidian = evidence["obsidian"]
     ports = evidence["ports"]
-    print("== Criterio 1 — no-interferencia con Obsidian (T9) ==")
+    print("== Criterion 1 — non-interference with Obsidian (T9) ==")
     print(f"vault: {evidence['vault']}")
     print(
         f"(a) .obsidian/ hash={obsidian['after']['hash'][:16]}… "
@@ -465,21 +465,21 @@ def publish(evidence: dict[str, object]) -> None:
         print(f"(b) {ports['command']} {stage} ({len(ports[stage]['raw']) - 1} listeners):")
         for line in ports[stage]["raw"]:
             print(f"    {line}")
-    print(f"(b) puertos nuevos: {ports['new'] or 'ninguno'}")
+    print(f"(b) new ports: {ports['new'] or 'none'}")
     print(
-        f"(c) ocultas permitidas: raíz={evidence['hidden']['allowed_root']} "
-        f"ficheros={evidence['hidden']['allowed_files']}"
+        f"(c) allowed hidden entries: root={evidence['hidden']['allowed_root']} "
+        f"files={evidence['hidden']['allowed_files']}"
     )
-    print(f"(c) violaciones: {evidence['hidden']['violations'] or 'ninguna'}")
-    print(f"(d) vault válido: {json.dumps(evidence['vault_valid'], ensure_ascii=False)}")
-    print(f"motor: index_refresh={json.dumps(evidence['tools']['refresh'], ensure_ascii=False)}")
+    print(f"(c) violations: {evidence['hidden']['violations'] or 'none'}")
+    print(f"(d) valid vault: {json.dumps(evidence['vault_valid'], ensure_ascii=False)}")
+    print(f"engine: index_refresh={json.dumps(evidence['tools']['refresh'], ensure_ascii=False)}")
     print(
-        f"motor: search results={evidence['tools']['search_results']} "
+        f"engine: search results={evidence['tools']['search_results']} "
         f"sources={evidence['tools']['sources']}"
     )
     for observation in evidence["observations"]:
-        print(f"observación: {observation}")
-    print(f"resultados: {json.dumps(evidence['results'])}")
+        print(f"observation: {observation}")
+    print(f"results: {json.dumps(evidence['results'])}")
     print(f"VERDICT: {evidence['verdict']}")
 
 

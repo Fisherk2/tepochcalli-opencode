@@ -143,7 +143,7 @@ def _save(name: str, payload: dict[str, Any]) -> None:
 def _load(name: str) -> dict[str, Any]:
     path = _work(name)
     if not path.is_file():
-        raise SystemExit(f"falta {path}: corre antes `--phase {name}`")
+        raise SystemExit(f"missing {path}: run `--phase {name}` first")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -192,7 +192,7 @@ def _sample_queries(manifest: Manifest, n: int, seed: int, words: int) -> list[d
             }
         )
     if len(queries) != n:
-        raise SystemExit(f"el corpus solo dio {len(queries)} consultas usables de {n}")
+        raise SystemExit(f"the corpus only yielded {len(queries)} usable queries of {n}")
     return queries
 
 
@@ -214,12 +214,12 @@ def _phase_prepare() -> dict[str, Any]:
         copied = True
     problems = verify(VAULT, manifest)
     if problems:
-        raise SystemExit(f"el vault del bench no coincide con el corpus: {problems[:5]}")
+        raise SystemExit(f"the bench vault does not match the corpus: {problems[:5]}")
     models_link = VAULT / ".tepochcalli" / "models"
     if copied:
         link_model_cache(VAULT, resolve_model_cache())
     if not models_link.exists():
-        raise SystemExit(f"falta el cache de modelo en {models_link} (recrea el vault)")
+        raise SystemExit(f"missing model cache at {models_link} (recreate the vault)")
     queries = _sample_queries(manifest, N_QUERIES, QUERY_SEED, QUERY_WORDS)
     return {
         "phase": "prepare",
@@ -257,7 +257,7 @@ def _phase_index() -> dict[str, Any]:
     report = flow_app.refresh_blocking()
     wall_ms = round((time.perf_counter() - wall) * 1000)
     if report.locked:
-        raise SystemExit("[index] refresh inesperadamente locked=True")
+        raise SystemExit("[index] refresh unexpectedly locked=True")
     if report.scanned != expected:
         raise SystemExit(f"[index] scanned={report.scanned} != {expected}")
     if report.indexed != expected:
@@ -268,7 +268,7 @@ def _phase_index() -> dict[str, Any]:
         )
     rows = asyncio.run(LanceDBChunkReader(VAULT / DB_RELPATH, embed=lambda text: []).count_rows())
     if rows < expected:
-        raise SystemExit(f"[index] filas={rows} < {expected} ficheros: índice incompleto")
+        raise SystemExit(f"[index] rows={rows} < {expected} files: incomplete index")
     return {
         "phase": "index",
         "elapsed_ms": report.elapsed_ms,
@@ -396,7 +396,7 @@ def _phase_report() -> dict[str, Any]:
     legs = _load("legs")["queries"]
     probe = _load("probe")
     if len(calls) != len(queries) or len(legs) != len(queries):
-        raise SystemExit("n de consultas inconsistente entre fases")
+        raise SystemExit("query count inconsistent across phases")
 
     client = [float(record["client_ms"]) for record in calls]
     took = [float(record["took_ms"]) for record in calls]
@@ -424,8 +424,8 @@ def _phase_report() -> dict[str, Any]:
     index_state_p95 = round(_nearest_rank_p(index_state, 0.95), 1)
     stages_block["index_state"] = {
         "method": (
-            "DIRECTA: `_VaultSearchBackend.index_models` (lectura del estado del índice) "
-            "por llamada; NO está en la tabla de presupuesto de spec-mcp-server"
+            "DIRECT: `_VaultSearchBackend.index_models` (read of the index state) "
+            "per call; NOT in the spec-mcp-server budget table"
         ),
         "p95_ms": index_state_p95,
         "budget_ms": None,
@@ -444,7 +444,7 @@ def _phase_report() -> dict[str, Any]:
         ),
         "plus_index_state_p95_ms": round(index_state_p95, 1),
         "total_vs_p95_client_ms": p95_client,
-        "note": "las cuatro etapas de la spec + `index_state` reconstruyen el total cliente",
+        "note": "the spec's four stages + `index_state` rebuild the client total",
     }
 
     def arm(key: str, source: list[dict[str, Any]]) -> dict[str, Any]:
@@ -489,8 +489,8 @@ def _phase_report() -> dict[str, Any]:
             "relative_drop": None,
             "exceeds_threshold": False,
             "reason": (
-                "recall ANN-only = 0: la caída RELATIVA no está definida y la pierna FTS "
-                "solo puede sumar; se publica el recall absoluto de cada brazo"
+                "ANN-only recall = 0: the RELATIVE drop is undefined and the FTS leg "
+                "can only add; each arm's absolute recall is published"
             ),
         }
     else:
@@ -498,19 +498,19 @@ def _phase_report() -> dict[str, Any]:
         drift = {
             "relative_drop": round(relative_drop, 4),
             "exceeds_threshold": relative_drop > DRIFT_MAX_RELATIVE_DROP,
-            "reason": f"umbral T0/CP-0: caída relativa > {DRIFT_MAX_RELATIVE_DROP:.0%}",
+            "reason": f"T0/CP-0 threshold: relative drop > {DRIFT_MAX_RELATIVE_DROP:.0%}",
         }
 
     payload_created = [str(path) for path in (PAYLOAD_DB, PAYLOAD_MODELS) if path.exists()]
     if payload_created:
-        raise SystemExit(f"el payload fue contaminado: {payload_created}")
+        raise SystemExit(f"the payload was contaminated: {payload_created}")
     result = {
-        "metric": "criterio 3 a escala (10k md + 1k pdf) + deriva FTS ES/EN — Phase 6 T4",
+        "metric": "criterion 3 at scale (10k md + 1k pdf) + ES/EN FTS drift — Phase 6 T4",
         "verdict": "PASS" if latency_pass else "FAIL",
         "budget_ms": BUDGET_MS,
         "n": len(client),
         "percentile_definition": (
-            "nearest-rank: sorted[ceil(0.95*n)-1]; con n=100 es el 95º valor ordenado"
+            "nearest-rank: sorted[ceil(0.95*n)-1]; with n=100 it is the 95th ordered value"
         ),
         "p95_client_ms": p95_client,
         "p95_server_took_ms": p95_took,
@@ -520,8 +520,8 @@ def _phase_report() -> dict[str, Any]:
         "stages": stages_block,
         "stage_measurement": {
             "note": (
-                "embed e IPC ~directos; ANN+FTS y ensamblado son estimaciones por DIFERENCIA "
-                "(método y margen por etapa en cada bloque y en bench_search.py)"
+                "embed and IPC ~direct; ANN+FTS and assembly are estimates by DIFFERENCE "
+                "(method and margin per stage in each block and in bench_search.py)"
             ),
             "spec_table_ms": STAGE_BUDGETS_MS,
             "chunks_indexed": stage_payload["meta"]["chunks_indexed"],
@@ -542,7 +542,7 @@ def _phase_report() -> dict[str, Any]:
         "drift": {
             **drift,
             "threshold_relative_drop": DRIFT_MAX_RELATIVE_DROP,
-            "arms": "mismo corpus, mismas 100 consultas, MISMO índice (sin reindexar entre brazos)",
+            "arms": "same corpus, same 100 queries, SAME index (no re-indexing between arms)",
         },
         "probe": probe,
         "index": index,
@@ -596,7 +596,7 @@ def _run_all() -> int:
     _emit(payload)
     _measure_env()
     for name in ("index", "queries", "stages", "legs", "probe", "report"):
-        print(f"=== fase {name} ===", flush=True)
+        print(f"=== phase {name} ===", flush=True)
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "--phase", name], check=True)
     return 0
 
@@ -605,7 +605,7 @@ def main() -> int:
     """CLI: `--phase <phase>` runs one phase; `--phase all` chains them."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "--phase", required=True, choices=[*PHASES, "all"], help="fase del bench a correr"
+        "--phase", required=True, choices=[*PHASES, "all"], help="bench phase to run"
     )
     args = parser.parse_args()
     if args.phase == "all":

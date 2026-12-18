@@ -623,9 +623,9 @@ def test_published_matrix_matches_docs_trd(matrix: Measurement) -> None:
     _write_evidence(matrix, rendered, gaps)
     document = TRD.read_text(encoding="utf-8")
     assert rendered in document, (
-        "docs/TRD.md §6.3 no coincide con la salida del test; pega esta tabla:\n" + rendered
+        "docs/TRD.md §6.3 does not match the test output; paste this table:\n" + rendered
     )
-    assert gaps in document, "docs/TRD.md §6.3 no declara los GAP medidos:\n" + gaps
+    assert gaps in document, "docs/TRD.md §6.3 does not declare the measured GAPs:\n" + gaps
 
 
 def _write_evidence(matrix: Measurement, rendered: str, gaps: str) -> None:
@@ -637,7 +637,7 @@ def _write_evidence(matrix: Measurement, rendered: str, gaps: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "command": f'{EVIDENCE_ENV}="{path}" just python-test-file format_matrix',
-        "vault": "temporal: 7 fixtures indexables + escaneado + fuentes del conversor",
+        "vault": "temporary: 7 indexable fixtures + scan + converter sources",
         "indexed_sources": sorted(matrix.rows),
         "cells": {cell.format: _measured(matrix, cell.format) for cell in CELLS},
         "gaps": {
@@ -651,7 +651,7 @@ def _write_evidence(matrix: Measurement, rendered: str, gaps: str) -> None:
         "url_cell": {
             "result": "GAP",
             "executed": matrix.gaps["url"]["error"]["code"],
-            "reason": "sin egress (canario nonet) y el guard SSRF rechaza loopback por diseño",
+            "reason": "no egress (nonet canary) and the SSRF guard rejects loopback by design",
         },
         "table_markdown": rendered,
         "gaps_markdown": gaps,

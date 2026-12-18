@@ -555,7 +555,7 @@ def test_chunk_document_raises_instead_of_citing_a_chunk_whose_offsets_do_not_re
     """
     monkeypatch.setattr(parsers, "verify_slice_identity", lambda *args, **kwargs: False)
 
-    with pytest.raises(citation.CitationError, match="identidad F1 rota"):
+    with pytest.raises(citation.CitationError, match="F1 identity broken"):
         parsers.chunk_document("# Título\n\nprosa suficiente para un chunk.\n", "nota.md")
 
 

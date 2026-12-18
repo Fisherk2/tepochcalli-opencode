@@ -132,8 +132,8 @@ def missing_report(
     for label in queries:
         ranked = list(found[label.query])[:k]
         if label.source_path not in ranked:
-            lines.append(f"  ✗ {label.query!r} → esperaba {label.source_path}, top-{k}: {ranked}")
-    return "\n".join(lines) or "  (ninguna consulta fallida)"
+            lines.append(f"  ✗ {label.query!r} → expected {label.source_path}, top-{k}: {ranked}")
+    return "\n".join(lines) or "  (no failed query)"
 
 
 @pytest.fixture(scope="module")

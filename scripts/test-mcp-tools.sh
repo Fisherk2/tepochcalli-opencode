@@ -19,5 +19,5 @@ cd "${repo_root}/obsidian-workspace/.tepochcalli" && uv run --extra cpu python -
     ../../tests/integration/test_mcp_search.py \
     ../../tests/integration/test_mcp_server.py \
     ../../tests/integration/test_mcp_token_budget.py || status=$?
-echo "test-mcp-tools: $(( $(date +%s) - start ))s (límite de desarrollo 600s)"
+echo "test-mcp-tools: $(( $(date +%s) - start ))s (600s development limit)"
 exit "${status}"

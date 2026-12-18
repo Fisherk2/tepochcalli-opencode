@@ -621,13 +621,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--driver",
         action="store_true",
-        help="moda driver: corre el journey de 11 refreshes y emite un JSON por paso",
+        help="driver mode: runs the 11-refresh journey and emits one JSON per step",
     )
     args = parser.parse_args(argv)
     if args.driver:
         _journey_driver()
         return 0
-    parser.error("solo el modo --driver tiene soporte desde script")
+    parser.error("only --driver mode is supported as a script")
 
 
 if __name__ == "__main__":

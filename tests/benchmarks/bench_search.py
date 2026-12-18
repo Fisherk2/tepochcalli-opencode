@@ -227,10 +227,12 @@ def _stdio_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[
                 await session.initialize()
                 warm = await session.call_tool("search", {"query": queries[0], "top_k": TOP_K})
                 if warm.is_error:
-                    raise SystemExit(f"[warm] el server respondió error: {warm.content[0].text}")
+                    raise SystemExit(
+                        f"[warm] the server replied with an error: {warm.content[0].text}"
+                    )
                 warm_payload = json.loads(warm.content[0].text)
                 if "error" in warm_payload:
-                    raise SystemExit(f"[warm] search falló: {warm_payload}")
+                    raise SystemExit(f"[warm] search failed: {warm_payload}")
                 warm_record.update(
                     {
                         "client_ms": None,
@@ -244,7 +246,7 @@ def _stdio_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[
                     client_ms = round((time.perf_counter() - t0) * 1000)
                     payload = json.loads(result.content[0].text)
                     if result.is_error or "error" in payload:
-                        raise SystemExit(f"[call {index}] search falló: {payload}")
+                        raise SystemExit(f"[call {index}] search failed: {payload}")
                     calls.append(
                         {
                             "i": index,
@@ -340,7 +342,7 @@ def _stage_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[
         )
         handler_ms = (time.perf_counter() - t0) * 1000
         if "error" in payload:
-            raise SystemExit(f"[stage] search falló: {payload}")
+            raise SystemExit(f"[stage] search failed: {payload}")
         t0 = time.perf_counter()
         json_result(payload)
         json_ms = (time.perf_counter() - t0) * 1000
@@ -385,7 +387,7 @@ def _driver(vault: Path, smoke: bool) -> None:
     report = flow_app.refresh_blocking()
     index_wall_ms = round((time.perf_counter() - wall) * 1000)
     if report.locked:
-        raise SystemExit("[index] refresh inesperadamente locked=True")
+        raise SystemExit("[index] refresh unexpectedly locked=True")
     if report.scanned != N_FILES:
         raise SystemExit(f"[index] scanned={report.scanned} != {N_FILES}")
     if report.indexed != N_FILES:
@@ -465,7 +467,7 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
         )
         if proc.returncode != 0:
             print(proc.stderr[-8000:], file=sys.stderr)
-            raise SystemExit(f"el driver del bench falló (rc={proc.returncode})")
+            raise SystemExit(f"the bench driver failed (rc={proc.returncode})")
 
         index_record: dict[str, Any] = {}
         warm_record: dict[str, Any] = {}
@@ -492,17 +494,17 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
             elif kind == "done":
                 done = record
         if len(calls) != runs:
-            raise SystemExit(f"esperaba {runs} llamadas, llegaron {len(calls)}")
+            raise SystemExit(f"expected {runs} calls, got {len(calls)}")
         if not smoke and len(stages) != N_RUNS:
-            raise SystemExit(f"esperaba {N_RUNS} corridas de etapa, llegaron {len(stages)}")
+            raise SystemExit(f"expected {N_RUNS} stage runs, got {len(stages)}")
 
         client = [float(record["client_ms"]) for record in calls]
         took = [float(record["took_ms"]) for record in calls]
         ipc = [client_ms - took_ms for client_ms, took_ms in zip(client, took, strict=True)]
         percentile_definition = (
-            "nearest-rank: sorted[ceil(0.95*n)-1]; con n=20 es el 19º valor "
-            "ordenado (segundo mayor) — un outlier aislado no lo determina, "
-            "pero las 2 corridas más lentas pesan"
+            "nearest-rank: sorted[ceil(0.95*n)-1]; with n=20 it is the 19th "
+            "ordered value (second largest) — an isolated outlier does not determine it, "
+            "but the 2 slowest runs weigh in"
         )
 
         stages_block: dict[str, Any] = {}
@@ -522,27 +524,27 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
             ]
             methods = {
                 "embed": (
-                    "DIRECTA: perf_counter alrededor del callable build_embedder(config) "
-                    "dentro del worker thread (mismo contexto que producción); margen ~µs, "
-                    "el salto de hilo queda fuera de la ventana"
+                    "DIRECT: perf_counter around the build_embedder(config) callable "
+                    "inside the worker thread (same context as production); margin ~µs, "
+                    "the thread hop stays outside the window"
                 ),
                 "ann_fts": (
-                    "DIFERENCIA chunks_ms − embed_ms dentro de la MISMA reader.search(): "
-                    "incluye apertura de conexión, consulta híbrida, to_list, mapeo a "
-                    "CitedChunk y la espera de scheduling del thread del embed; margen "
-                    "relojes ~µs — NO descompone la consulta interna de LanceDB (exigiría "
-                    "instrumentar flow/, vedado en T7)"
+                    "DIFFERENCE chunks_ms − embed_ms within the SAME reader.search(): "
+                    "includes connection open, hybrid query, to_list, mapping to "
+                    "CitedChunk and the embed thread's scheduling wait; margin "
+                    "clocks ~µs — does NOT break down LanceDB's internal query (would require "
+                    "instrumenting flow/, forbidden in T7)"
                 ),
                 "assembly": (
-                    "DIFERENCIA handler_ms − chunks_ms − index_models_ms (validación, "
-                    "seams, apply_budget, dict) + json_ms MEDIDO DIRECTO sobre "
-                    "tools.json_result; incluye el overhead fijo del handler y el "
-                    "asyncio.run por iteración"
+                    "DIFFERENCE handler_ms − chunks_ms − index_models_ms (validation, "
+                    "seams, apply_budget, dict) + json_ms MEASURED DIRECTLY over "
+                    "tools.json_result; includes the handler's fixed overhead and the "
+                    "asyncio.run per iteration"
                 ),
                 "ipc": (
-                    "DIFERENCIA client_ms − took_ms por llamada stdio: despacho SDK, "
-                    "framing JSON-RPC, tuberías, serialización server-side y ±0,5 ms de "
-                    "cuantización de took_ms (entero)"
+                    "DIFFERENCE client_ms − took_ms per stdio call: SDK dispatch, "
+                    "JSON-RPC framing, pipes, server-side serialization and ±0.5 ms of "
+                    "took_ms quantization (integer)"
                 ),
             }
             samples = {
@@ -568,14 +570,14 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
 
         payload_created = [str(path) for path in (PAYLOAD_DB, PAYLOAD_MODELS) if path.exists()]
         if payload_created:
-            raise SystemExit(f"el payload fue contaminado: {payload_created}")
+            raise SystemExit(f"the payload was contaminated: {payload_created}")
 
         result: dict[str, Any] = {
             "metric": (
-                f"smoke search CI: 1 corrida vs umbral generoso {SMOKE_BUDGET_MS} ms "
-                "(sin percentil, sin etapas)"
+                f"smoke search CI: 1 run vs generous threshold {SMOKE_BUDGET_MS} ms "
+                "(no percentile, no stages)"
                 if smoke
-                else "criterio 3: p95 search client (nearest-rank, n=20) vs 500 ms + etapas"
+                else "criterion 3: p95 search client (nearest-rank, n=20) vs 500 ms + stages"
             ),
             "verdict": verdict,
             "budget_ms": SMOKE_BUDGET_MS if smoke else BUDGET_MS,
@@ -592,8 +594,8 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
                 if smoke
                 else {
                     "note": (
-                        "embed e IPC ~directos; ANN+FTS y ensamblado son estimaciones por "
-                        "DIFERENCIA — método y margen en cada bloque, ver docstring"
+                        "embed and IPC ~direct; ANN+FTS and assembly are estimates by "
+                        "DIFFERENCE — method and margin in each block, see docstring"
                     ),
                     "spec_table_ms": STAGE_BUDGETS_MS,
                 }
@@ -609,8 +611,8 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
             "top_k": TOP_K,
             "bench_started_utc": bench_start.isoformat(),
             "deviation_from_trd_reference_host": (
-                "TRD §6 fija VM limpia 8GB SSD como referencia; esta medición es sobre el "
-                "host de desarrollo (ver host block) — declarado como desviación"
+                "TRD §6 sets a clean 8GB SSD VM as reference; this measurement is on the "
+                "development host (see host block) — declared as a deviation"
             ),
         }
         out_path = out_path or BENCH_DIR / (
@@ -620,17 +622,17 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
         out_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
 
         if smoke:
-            print(f"=== smoke search (1 corrida, umbral generoso) — {verdict} ===")
+            print(f"=== smoke search (1 run, generous threshold) — {verdict} ===")
             print(
                 f"client: {client[0]} ms < {SMOKE_BUDGET_MS} ms "
-                "(sin percentil: el p95 es medición local, nunca CI)"
+                "(no percentile: the p95 is a local measurement, never CI)"
             )
         else:
-            print(f"=== bench search criterio 3 — {verdict} ===")
-            print(f"p95 client (nearest-rank, n=20, 19º valor): {p95_client} ms < {BUDGET_MS} ms")
-            print(f"p95 server took_ms (punto de medición de la spec): {p95_took} ms")
+            print(f"=== bench search criterion 3 — {verdict} ===")
+            print(f"p95 client (nearest-rank, n=20, 19th value): {p95_client} ms < {BUDGET_MS} ms")
+            print(f"p95 server took_ms (the spec's measurement point): {p95_took} ms")
             print(
-                "etapas (p95 / presupuesto): "
+                "stages (p95 / budget): "
                 + " · ".join(
                     f"{name} {block['p95_ms']}/{block['budget_ms']} ms"
                     + ("" if block["pass"] else " ❌")
@@ -640,20 +642,20 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
             print(f"20 samples client (ms): {[round(value) for value in client]}")
             print(f"20 samples ipc (ms): {result['samples_ipc_ms']}")
             print(
-                f"chunks indexados: {result['chunks_indexed']} · "
+                f"chunks indexed: {result['chunks_indexed']} · "
                 f"results_n min: {result['results_n_min']}"
             )
         print(
-            f"índice inicial: {index_record.get('elapsed_ms')} ms "
+            f"initial index: {index_record.get('elapsed_ms')} ms "
             f"(scanned={index_record.get('scanned')}, indexed={index_record.get('indexed')}, "
             f"skipped={index_record.get('skipped')})"
         )
         print(f"swap free: {done.get('swap_free_kb_start')} → {done.get('swap_free_kb_end')} kB")
-        print(f"reporte JSON: {out_path}")
+        print(f"JSON report: {out_path}")
         return 0 if verdict == "PASS" else 1
     finally:
         if keep_vault:
-            print(f"vault temporal conservado en: {vault}")
+            print(f"temporary vault kept at: {vault}")
         else:
             shutil.rmtree(vault, ignore_errors=True)
 
@@ -662,12 +664,13 @@ def main() -> int:
     """CLI: `--driver` runs the measurement in the subprocess; default orchestrates and reports."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--driver", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--keep", action="store_true", help="conservar el vault temporal")
-    parser.add_argument("--out", type=Path, default=None, help="ruta del JSON de resultado")
+    parser.add_argument("--keep", action="store_true", help="keep the temporary vault")
+    parser.add_argument("--out", type=Path, default=None, help="path of the result JSON")
     parser.add_argument(
         "--smoke",
         action="store_true",
-        help="gate de CI: 1 búsqueda con umbral generoso (5000 ms); NO calcula p95 ni etapas",
+        help="CI gate: 1 search with a generous threshold (5000 ms); "
+        "does NOT compute p95 or stages",
     )
     args = parser.parse_args()
     if args.driver is not None:
