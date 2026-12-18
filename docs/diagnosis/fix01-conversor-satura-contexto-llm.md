@@ -87,7 +87,7 @@ _Pattern 2/3: if the anydoc-fallback skill is integrated without summary return,
 ## References
 
 - Annex H1–H4 (converter + skill + summary-only): [docs/BACKLOG.md](../BACKLOG.md) §Historias de conversión
-- In-process conversion contract (D-b, the path that already complies with the rule): [specs/spec-markitdown.md](../../specs/spec-markitdown.md) §Conversión en proceso
+- In-process conversion contract (D-b, the path that already complies with the rule): [specs/spec-markitdown.md](../../specs/spec-markitdown.md) §Proposed Solution
 - Original removal of the standalone + payload config: [spec-markitdown.md:58](../../specs/spec-markitdown.md)
 - Payload entry enabled for testing (contradiction with the spec): `obsidian-workspace/opencode.json:111-116`, commit `31cfe34`
 - Token budget and wire disciplines: [specs/spec-mcp-server.md](../../specs/spec-mcp-server.md)

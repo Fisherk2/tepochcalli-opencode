@@ -36,7 +36,7 @@ a whole-module override.
   stage, memoized with `@coco.fn(memo=True)`); `mcp/` = handlers + schemas + config loader;
   no business logic in `__main__`.
 * Errors: internal typed exceptions → single mapping to public codes
-  (`VALIDATION_ERROR` etc., spec-mcp-server §Errors); never free text as a tool error.
+  (`VALIDATION_ERROR` etc., spec-mcp-server §Error handling); never free text as a tool error.
 * Names: `snake_case` functions/variables, `PascalCase` classes, `UPPER_SNAKE` constants;
   packages: `tepochcalli_flow`, `tepochcalli_mcp`.
 * Brief docstrings in Spanish with an example when the function affects an acceptance criterion
@@ -175,7 +175,7 @@ its own band's threshold**, not to <500:
   Remove deletes directly (renames into staging and deletes it) and its cancellation leaves the staging for
   deletion. The first Install and `config` re-entries keep conservative byte-for-byte merge
   except for the managed `mcp.servers.*`. References:
-  specs/spec-installer-wizard.md §Amendment 2026-12-04 and ADR-022 (Accepted 2026-12-04).
+  specs/spec-installer-historial.md §Amendment 2026-12-04 and ADR-022 (Accepted 2026-12-04).
   **Revised 2026-12-07 (Accepted 2026-12-07, [ADR-024](adr/adr-024-update-backup-merge.md) — the text above
   remains as history with this pointer):** **Update** = only the **3 managed entries**
   (`.opencode/`, `.tepochcalli/`, `opencode.json`; `AGENTS.md` and `.gitignore` leave the scope,

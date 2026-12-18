@@ -115,7 +115,7 @@ There is no runtime service to deploy: "deployment" = **merge to `main` + tag**,
 the publication of the PyPI wheel (`publish.yml`, wizard + payload) and, since 2026-12-01, the tar +
 sidecar of GitHub Releases (`release.yml`) only as a **compatibility** artifact with old
 releases. By default the wizard takes the payload embedded in the `uvx` wheel, without downloading it from
-Releases (§Amendment 2026-12-01 of `specs/spec-installer-wizard.md`).
+Releases (§Amendment 2026-12-01 of `specs/spec-installer-historial.md`).
 
 > **Two paths:** the **contractual** release protocol is the one below (tag `tepochcalli-v*` → `publish.yml`/`release.yml`).
 > Betas `b11`–`b15` went out **to PyPI only** by owner order, with no tag or GitHub Release, via `just pypi-publish-beta`.

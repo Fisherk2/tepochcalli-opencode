@@ -251,8 +251,8 @@ code, spec or pin change.
    mitigation: **re-probe if the marker is missing** or does not match the present
    `torch`.
 2. **Show the flip at the V-19 gate if it differs**: today `update.rs:328-329`
-   lists only the new `extra`; the gate must show «`cu126 → cpu`: se
-   reinstala el entorno» before charging it, not discover it at U5.
+   lists only the new `extra`; the gate must show «`cu126 → cpu`: the
+   environment is reinstalled» before charging it, not discover it at U5.
 3. **Decide in spec** whether `config embedder` re-synchronises the `venv` upon changing
    provider/`device` or only updates the marker/TOML and leaves the flip for
    the next explicit sync — in any case, the flip stops being a

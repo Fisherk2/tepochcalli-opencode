@@ -3,7 +3,7 @@
 * **Status:** Accepted — owner order, beta.23 cycle, 2026-12-17
 * **Date:** 2026-12-17
 * **Decision Makers:** Fisherk2 (owner; decision); subagent (drafting and implementation)
-* **Consulted:** [ADR-019](adr-019-asistente-cli-consola.md) §*Interfaz en inglés* (the
+* **Consulted:** [ADR-019](adr-019-asistente-cli-consola.md) §*English interface* (the
   language clause this ADR replaces) · [docs/CODE_STYLE.md](../CODE_STYLE.md) (language rules,
   docstrings, commits) · [AGENTS.md](../../AGENTS.md) pre-commit checklist
 * **Informed:** maintainers of every `docs/`, `specs/` and `tasks/` document; the

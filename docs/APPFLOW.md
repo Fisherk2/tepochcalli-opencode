@@ -129,7 +129,7 @@ reports `degraded` with the remedy; re-entry via `uvx tepochcalli config embedde
 > below, as was done with journey (d).
 
 Requirement: [docs/BACKLOG.md §"Wizard de instalación: flujo destino"](BACKLOG.md) (H5-H11); design:
-[../specs/spec-installer-wizard.md](../specs/spec-installer-wizard.md) §Amendment 2026-11-18 —
+[../specs/spec-installer-historial.md](../specs/spec-installer-historial.md) §Amendment 2026-11-18 —
 target flow (Accepted 2026-11-19) and [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
 [adr-015](adr/adr-015-dispositivo-inferencia-wizard.md) (**Accepted 2026-11-19**). This journey
 **remains** the current state of the wizard's **mechanics**; journey (d) describes the

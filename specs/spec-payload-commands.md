@@ -24,15 +24,15 @@ Per-body budget: **≤35 lines** (same ceiling as the blueprint's §Testing Stra
 
 | Command | `agent:` | Tray (D9.2) | Frontmatter | Body (lines) |
 | --- | --- | --- | --- | --- |
-| `/rubric` | nezahualcoyotl | `01-tasks/` | `{command, agent, date}` | 24 líneas |
-| `/research` | pochteca | `01-tasks/research/` | `{agent, timestamp, fuentes, método, procedencia}` | 30 líneas |
-| `/validate` | chilam | `04-review/` | `{command, agent, target_doc, verdict}` | 26 líneas |
-| `/synthesize` | nezahualcoyotl | `01-tasks/` | `{command, agent, phase, date}` | 24 líneas |
-| `/cite` | chilam | `03-citations/` | `{command, agent, style, date}` | 24 líneas |
-| `/draft` | tlacuilo | `02-drafts/` | `{command, agent, outline, date}` | 24 líneas |
-| `/review` | chilam | `04-review/` | `{command, agent, target_doc, verdict}` | 24 líneas |
-| `/transform` | tlacuilo | `05-outputs/` | `{command, agent, source_draft, formats, date}` | 25 líneas |
-| `/update` | tlacuilo | `02-drafts/` | `{command, agent, date, revision_note}` | 24 líneas |
+| `/rubric` | nezahualcoyotl | `01-tasks/` | `{command, agent, date}` | 24 lines |
+| `/research` | pochteca | `01-tasks/research/` | `{agent, timestamp, fuentes, método, procedencia}` | 30 lines |
+| `/validate` | chilam | `04-review/` | `{command, agent, target_doc, verdict}` | 26 lines |
+| `/synthesize` | nezahualcoyotl | `01-tasks/` | `{command, agent, phase, date}` | 24 lines |
+| `/cite` | chilam | `03-citations/` | `{command, agent, style, date}` | 24 lines |
+| `/draft` | tlacuilo | `02-drafts/` | `{command, agent, outline, date}` | 24 lines |
+| `/review` | chilam | `04-review/` | `{command, agent, target_doc, verdict}` | 24 lines |
+| `/transform` | tlacuilo | `05-outputs/` | `{command, agent, source_draft, formats, date}` | 25 lines |
+| `/update` | tlacuilo | `02-drafts/` | `{command, agent, date, revision_note}` | 24 lines |
 
 ## Frozen bodies (English)
 

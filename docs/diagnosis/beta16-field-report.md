@@ -69,7 +69,7 @@ Labels: **CONFIRMADO** (code/measurement/official doc proves it) ·
 | 249,2 s | CÓDIGO | Same as R1 (D51 + extraction + embed). |
 | 9 parallel searches → «Connection closed», process exit 1 (`anyio.BrokenResourceError`) | RUIDO-PICKLE (trigger) + CÓDIGO (cause) | The agent parallelised; the server does not serialise the read embed: each `search` enters `asyncio.to_thread` (`lancedb_reader.py:226`) and there `asyncio.run(op.embed(...))` with a new loop per call and thread (`embedder.py:190,224`). Nine concurrent first embeds on the same op (lazy model load is not under a lock: the `RLock` of `server.py:106-114` only covers backend/reader *construction*, `backend.py:224-235`). Full chain in §2. |
 | One query also failed sequentially | HIPÓTESIS | Compatible with a cold-dead/restarted server (model reload on the first search) or with `local_cut`'s retry-once (`embedder.py:197-204`). Without a persistent log it is unverifiable — that is precisely the observability front. |
-| TOC query to `16-pages.pdf`: `took_ms: 212286`, `truncated: true` | CÓDIGO | `took_ms` includes the embed **by construction** (`search.py:142-144`, spec §Presupuestos): it measures cold engine + concurrent contention, not the hot search criterion 3 (<500 ms p95) presupposes. |
+| TOC query to `16-pages.pdf`: `took_ms: 212286`, `truncated: true` | CÓDIGO | `took_ms` includes the embed **by construction** (`search.py:142-144`, spec §Latency budget): it measures cold engine + concurrent contention, not the hot search criterion 3 (<500 ms p95) presupposes. |
 
 ### R3 — Batch of 4 renamed PDFs (3.121.576 ms ≈ 52 min)
 

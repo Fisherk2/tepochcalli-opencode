@@ -274,7 +274,7 @@ Recommended path (D8.4/ADR-008): `uvx tepochcalli config embedder` executes the 
 
 ### In-progress cancellation and partial cleanup
 
-* **Cancel** and `Ctrl+C` share cooperative cancellation (spec-installer-wizard §Amendment 2026-11-20, today atomic staging ADR-022): they stop the stream, discard the file and the staging, cancel the complete installation. The snapshot is published only by **atomic rename** after the `test-embed` gate (T6/D59); cancelled ⇒ partial deleted, nothing half-done in `models/`. "No remnants" verification (neither partial, marker nor new `[embedding]`) for presets and free IDs alike.
+* **Cancel** and `Ctrl+C` share cooperative cancellation (spec-installer-historial §Amendment 2026-11-20, today atomic staging ADR-022): they stop the stream, discard the file and the staging, cancel the complete installation. The snapshot is published only by **atomic rename** after the `test-embed` gate (T6/D59); cancelled ⇒ partial deleted, nothing half-done in `models/`. "No remnants" verification (neither partial, marker nor new `[embedding]`) for presets and free IDs alike.
 
 ### Boundary with degraded mode and with `sin dato` (R-offline-4)
 

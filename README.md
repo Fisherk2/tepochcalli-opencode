@@ -360,7 +360,7 @@ The `[search]` section of the TOML is **retired**: an old TOML that still has it
 
 The wizard automates everything below; run this by hand only when you want a reproducible,
 scripted install or are debugging one. Model location is the `MODEL_DIR` key of the MCP
-`environment` in `opencode.json` (default `.tepochcalli/models`; Enmienda 2026-12-07,
+`environment` in `opencode.json` (default `.tepochcalli/models`; Amendment 2026-12-07,
 [ADR-023](docs/adr/adr-023-instalacion-por-etapas.md)): snapshots accumulate as
 `<MODEL_DIR>/<slug>@<sha>/` and nothing is auto-deleted. Which models are compatible is in
 §Recommended models; the wizard-managed path stays in §Configuration.
@@ -599,7 +599,7 @@ Field measurement on beta.22 (`text-embedding-3-small` via litellm/API, host `op
 - **Honest flag:** the dashboard's 31.0k reported input tokens do not match chars/4 (≈250k for ~1.05M extracted chars). They are published exactly as the provider reported them: cost is extrapolated over **reported** tokens and time over **measured** pages/chars. No cause for the mismatch is claimed.
 - **Beta.19 field note (not a benchmark):** persisted probe 461 ms; in-run latency-gate attempt 1 measured 1313 ms; per-file extraction on NTFS-3G took 19.7–520.9 s (concurrent across files — the table above is btrfs/NVMe and is not comparable). ≈1 request per chunk: embeddings were awaited one chunk at a time, so ~5k chunks became ~5k requests at ≈401 reported tokens/chunk; `0.1.0-beta.20` groups them in batches of 64 (150 chunks ⇒ 6 requests on the pinned batcher). See the [beta.19 diagnosis](docs/diagnosis/beta19-field-report.md).
 - **Local vs API:** local on this host is ≈9.9 s/16 pages, ≈159 s/335 pages, $0 marginal, and `search` under the <500 ms criterion; Go `search` was observed at 2820 / 6865 / 4715 ms (2.8–6.9 s). Same pipeline with another provider gives another time: latency is tied to the provider, cost was ≈0 in both measured cases, and the variable is time (plus free-tier limits).
-- **Beta.18 latency gate:** on API embedders, `index_refresh` makes 1 probe call first and aborts without indexing if it takes over 10 s ([spec-mcp-server](specs/spec-mcp-server.md) §Enmienda beta.18, D-GATE). (`0.1.0-beta.20`: single-shot on 429 with a hard `wait_for` bound per attempt and up to 3 slow attempts; see the [beta.19 diagnosis](docs/diagnosis/beta19-field-report.md).)
+- **Beta.18 latency gate:** on API embedders, `index_refresh` makes 1 probe call first and aborts without indexing if it takes over 10 s ([spec-mcp-server](specs/spec-mcp-server.md) §Amendment beta.19, D-GATE). (`0.1.0-beta.20`: single-shot on 429 with a hard `wait_for` bound per attempt and up to 3 slow attempts; see the [beta.19 diagnosis](docs/diagnosis/beta19-field-report.md).)
 
 <p align="right">(<a href="#tepochcalli-obsidian-workspace">back to top</a>)</p>
 

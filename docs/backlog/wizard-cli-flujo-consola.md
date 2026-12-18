@@ -283,7 +283,7 @@ Each screen also meets the cross-cutting rules (header, separator, help, `📂`,
   no journal or backup): R-offline-1..3
   (D-009) adapted to console — visible progress is sequential text, not a repaint.
 * It materializes the wheel's payload (embedded default, §Amendment 2026-12-01 of
-  `spec-installer-wizard`) including `.tepochcalli/pyproject.toml`, the source of the installed
+  `spec-installer-historial`) including `.tepochcalli/pyproject.toml`, the source of the installed
   version (D-007).
 * **Stages (Amendment 2026-12-07, Accepted 2026-12-07 — ADR-023):** V-15 paints
   `I1 Copy workspace → I2 Download model → I3 Write config → [V-19] → I4 Create venv →

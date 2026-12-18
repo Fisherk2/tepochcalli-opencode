@@ -303,8 +303,8 @@ or commit revert.
 
 #### T24 — S-update V-19 visible flip
 
-**Objective/Instructions.** If the effective extra ≠ desired, show «cu126 → cpu: se reinstala el
-entorno» + qualitative cost before U5 (`update.rs:328-329`, panel `installer_venv.rs:876-898`);
+**Objective/Instructions.** If the effective extra ≠ desired, show «cu126 → cpu: the environment is
+reinstalled» + qualitative cost before U5 (`update.rs:328-329`, panel `installer_venv.rs:876-898`);
 `config embedder` TOML/marker only (grep: sole callers of `run_deps_sync` = Install and U5);
 vendor/CC re-probe only on explicit change or invalid marker (`update.rs:332-334,376-378`).
 **Acceptance:** test with fake `Ui` capturing the panel (pattern `:729,847-898`). **Verification:**
