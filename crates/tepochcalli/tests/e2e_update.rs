@@ -312,7 +312,7 @@ fn two_updates_leave_two_backups_and_rewrite_nothing() {
 fn u2_migrates_the_live_toml_preserving_the_api_key_line() {
     let vault = vault_fixture();
     let payload = payload_fixture();
-    let config = "[embedding]\nprovider = \"litellm\"\nmodel = \"qwen3-embedding-8b\"\napi_key = \"sk-test-0123456789abcdef\"\n";
+    let config = "[embedding]\nprovider = \"litellm\"\nmodel = \"qwen3-embedding-8b\"\napi_key = \"sk-test-0123456789abcdef\"\n# Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:\n# comentario del usuario en español: no tocar\n";
     std::fs::write(vault.path().join(".tepochcalli/tepochcalli.toml"), config)
         .expect("toml with api_key");
     // Already-indexed vault (I5 done): U5 also skips with an external provider.
@@ -335,9 +335,19 @@ fn u2_migrates_the_live_toml_preserving_the_api_key_line() {
         live.contains("api_key = \"sk-test-0123456789abcdef\"\n"),
         "byte-identical api_key line:\n{live}"
     );
+    // ADR-033: only the exact ES wizard line is translated (whole-line);
+    // the rest of the original body — api_key and the user's own Spanish
+    // comment included — stays byte-identical, then the block is appended.
+    let expected_prefix = config.replace(
+        "# Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:",
+        "# Per-file limits (spec-embeddings.md §Structure). Keys shown commented out:",
+    );
     assert!(
-        live.starts_with(config) && live.contains("# [extraction]\n# max_file_bytes = 104857600"),
-        "cuerpo migrado exacto (original + bloque comentado):\n{live}"
+        live.starts_with(&expected_prefix)
+            && live.contains("# [extraction]\n# max_file_bytes = 104857600")
+            && live.contains("# comentario del usuario en español: no tocar\n")
+            && !live.contains("# Límites por fichero"),
+        "exact migrated body (original translated + commented block):\n{live}"
     );
     assert_eq!(
         read(vault.path(), ".tepochcalli/tepochcalli.toml.example"),

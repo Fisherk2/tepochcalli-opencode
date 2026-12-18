@@ -268,6 +268,10 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
         live_toml.contains("# [extraction]\n"),
         "U2 appended the commented block:\n{live_toml}"
     );
+    assert!(
+        live_toml.contains("# Per-file limits (spec-embeddings.md §Structure)."),
+        "the appended block is in English (ADR-033):\n{live_toml}"
+    );
     // Excluded from the runtime: the live bytes survive.
     assert_eq!(
         read(vault.path(), ".tepochcalli/venv/bin/python"),
@@ -364,7 +368,9 @@ fn update_migrates_the_live_toml_and_the_backup_keeps_the_original() {
     let vault = update_vault();
     let payload = update_payload();
     let original = "[embedding]\nprovider = \"litellm\"\nmodel = \"qwen3-embedding-8b\"\n\
-                    api_key = \"sk-test-no-real\"\napi_key_env = \"MI_CLAVE_1\"\n";
+                    api_key = \"sk-test-no-real\"\napi_key_env = \"MI_CLAVE_1\"\n\
+                    # Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:\n\
+                    # comentario del usuario en español: no tocar\n";
     write_rel(vault.path(), ".tepochcalli/tepochcalli.toml", original);
     // Already-indexed vault (I5 done): U5 also skips with an external provider.
     write_rel(
@@ -386,11 +392,27 @@ fn update_migrates_the_live_toml_and_the_backup_keeps_the_original() {
     );
     assert!(
         live.contains("api_key = \"sk-test-no-real\"\n"),
-        "api_key intacta:\n{live}"
+        "api_key intact:\n{live}"
     );
     assert!(
         live.contains("# [extraction]\n# max_file_bytes = 104857600"),
-        "bloque comentado anexado:\n{live}"
+        "commented block appended:\n{live}"
+    );
+    // ADR-033: the exact ES wizard line is translated; the user's own
+    // Spanish comment is preserved byte-for-byte.
+    assert!(
+        live.contains(
+            "# Per-file limits (spec-embeddings.md §Structure). Keys shown commented out:\n"
+        ),
+        "wizard comment translated to English:\n{live}"
+    );
+    assert!(
+        live.contains("# comentario del usuario en español: no tocar\n"),
+        "user comment preserved verbatim:\n{live}"
+    );
+    assert!(
+        !live.contains("# Límites por fichero"),
+        "no ES wizard line remains:\n{live}"
     );
     let found = backup_dirs(vault.path());
     assert_eq!(found.len(), 1, "one backup per Update: {found:?}");

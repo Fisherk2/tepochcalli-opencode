@@ -1,7 +1,8 @@
 //! Bounded migration of REAL `tepochcalli.toml` during Update (ADR-031):
-//! two textual transformations and nothing more — rename dead key
-//! `api_key_env` to `env_name_api_key` in `[embedding]` and append
-//! commented `[extraction]` block if missing. The payload never carries
+//! textual transformations only — rename dead key `api_key_env` to
+//! `env_name_api_key` in `[embedding]`, append the commented
+//! `[extraction]` block if missing, and translate exact allowlisted
+//! Spanish wizard comment lines to English (ADR-033). The payload never carries
 //! the real TOML (gitignored) and U3 excludes it: without this migration,
 //! a beta.20 vault reached beta.21 with the old key (warning + default in
 //! the loader) and without the new section, without any warning.
@@ -19,7 +20,9 @@ use std::path::Path;
 use crate::domain::WizardError;
 use crate::ports::emit_log;
 
-use super::embedder_config::{config_path, extraction_present, write_config, DEFAULT_EXTRACTION};
+use super::embedder_config::{
+    config_path, extraction_present, write_config, DEFAULT_EXTRACTION, WIZARD_COMMENT_ES_EN,
+};
 
 /// Dead key from beta.20 (the loader no longer recognizes it: warning +
 /// default).
@@ -36,6 +39,7 @@ pub(super) struct TomlMigration {
     pub body: String,
     pub renamed: bool,
     pub appended_extraction: bool,
+    pub translated_comments: bool,
     pub both_keys: bool,
     pub refused: Option<&'static str>,
 }
@@ -46,6 +50,7 @@ impl TomlMigration {
             body: body.to_string(),
             renamed: false,
             appended_extraction: false,
+            translated_comments: false,
             both_keys: false,
             refused: Some(reason),
         }
@@ -53,15 +58,17 @@ impl TomlMigration {
 
     #[must_use]
     pub(super) fn changed(&self) -> bool {
-        self.renamed || self.appended_extraction
+        self.renamed || self.appended_extraction || self.translated_comments
     }
 }
 
-/// Applies the two transformations of ADR-031 to `body` (pure, no I/O).
-/// It never steps on a present value, it never touches `api_key`, it
-/// never inserts the new key if the old one did not exist, and if in
-/// doubt it returns the verbatim body with `refused` (static reason,
-/// without values).
+/// Applies the transformations of ADR-031 (rename + extraction append)
+/// plus the ADR-033 exact-allowlist comment translation to `body`
+/// (pure, no I/O). It never steps on a present value, it never touches
+/// `api_key`, it never inserts the new key if the old one did not exist,
+/// translates only whole lines exactly equal to a known Spanish wizard
+/// line, and if in doubt it returns the verbatim body with `refused`
+/// (static reason, without values).
 pub(super) fn migrate_toml_body(body: &str) -> TomlMigration {
     if body.contains("\"\"\"") || body.contains("'''") {
         return TomlMigration::refused(body, "multiline string literal present");
@@ -74,9 +81,16 @@ pub(super) fn migrate_toml_body(body: &str) -> TomlMigration {
     // Byte-exact span of the token to be renamed (indentation included
     // outside).
     let mut rename_span: Option<(usize, usize)> = None;
+    // Whole-line allowlist spans (ADR-033): exact ES wizard lines only.
+    let mut comment_spans: Vec<(usize, usize, &'static str)> = Vec::new();
     let mut offset = 0usize;
     for chunk in body.split_inclusive('\n') {
         let line = chunk.strip_suffix('\n').unwrap_or(chunk);
+        for &(es, en) in WIZARD_COMMENT_ES_EN {
+            if line == es {
+                comment_spans.push((offset, offset + line.len(), en));
+            }
+        }
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             offset += chunk.len();
@@ -140,10 +154,17 @@ pub(super) fn migrate_toml_body(body: &str) -> TomlMigration {
 
     let both_keys = old_keys == 1 && new_keys == 1;
     let renamed = old_keys == 1 && new_keys == 0;
-    let mut out = body.to_string();
+    let translated_comments = !comment_spans.is_empty();
+    let mut replacements = comment_spans;
     if renamed {
         let (start, end) = rename_span.expect("old key counted ⇒ span recorded");
-        out.replace_range(start..end, NEW_KEY);
+        replacements.push((start, end, NEW_KEY));
+    }
+    let mut out = body.to_string();
+    // Descending by start: earlier offsets stay valid while splicing.
+    replacements.sort_by_key(|r| std::cmp::Reverse(r.0));
+    for (start, end, replacement) in replacements {
+        out.replace_range(start..end, replacement);
     }
     let appended_extraction = !extraction_present(body);
     if appended_extraction {
@@ -156,6 +177,7 @@ pub(super) fn migrate_toml_body(body: &str) -> TomlMigration {
         body: out,
         renamed,
         appended_extraction,
+        translated_comments,
         both_keys,
         refused: None,
     }
@@ -206,6 +228,7 @@ pub(super) fn migrate_live_config(vault: &Path) -> Result<TomlMigration, WizardE
         body: String::new(),
         renamed: false,
         appended_extraction: false,
+        translated_comments: false,
         both_keys: false,
         refused: None,
     };
@@ -263,6 +286,12 @@ pub(super) fn migrate_live_config(vault: &Path) -> Result<TomlMigration, WizardE
              .tepochcalli/tepochcalli.toml",
         );
     }
+    if migration.translated_comments {
+        emit_log(
+            "U2 config migration: translated wizard comment lines to English in \
+             .tepochcalli/tepochcalli.toml (values preserved)",
+        );
+    }
     Ok(migration)
 }
 
@@ -287,7 +316,7 @@ mod tests {
                           api_key_env = \"MI_CLAVE_1\"\n\
                           \n\
                           [chunking]\n\
-                          max_chunk_size = 1024  # nota del dueño\n\
+                          max_chunk_size = 1024  # owner's note\n\
                           overlap = 128\n";
 
     #[test]
@@ -315,8 +344,7 @@ mod tests {
         );
         // Hand-made chunking intact and the commented block closes the file.
         assert!(
-            out.body
-                .contains("max_chunk_size = 1024  # nota del dueño\n"),
+            out.body.contains("max_chunk_size = 1024  # owner's note\n"),
             "got:\n{}",
             out.body
         );
@@ -331,6 +359,128 @@ mod tests {
             "got:\n{}",
             out.body
         );
+    }
+
+    /// ADR-033: exact Spanish wizard lines become their English
+    /// equivalents; values, the `api_key` and an arbitrary user comment
+    /// in Spanish survive byte-for-byte (never translated).
+    #[test]
+    fn spanish_wizard_comment_lines_are_translated_user_comment_preserved() {
+        let body = "[embedding]\n\
+                    provider = \"litellm\"\n\
+                    model = \"qwen3-embedding-8b\"\n\
+                    api_key = \"sk-test-no-real\"\n\
+                    api_key_env = \"MI_CLAVE_1\"\n\
+                    \n\
+                    [chunking]\n\
+                    max_chunk_size = 1024  # comentario del usuario en español: no tocar\n\
+                    overlap = 128\n\
+                    \n\
+                    # Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:\n\
+                    # copiar el ejemplo no cambia defaults — descomenta para sobrescribir.\n\
+                    # [extraction]\n\
+                    # max_file_bytes = 104857600   # bytes por fichero en el walk (F5); rango admitido [1048576, 1073741824]; default 104857600 (100 MiB)\n";
+        let out = migrate_toml_body(body);
+        assert_eq!(out.refused, None);
+        assert!(out.renamed && out.translated_comments);
+        assert!(!out.appended_extraction, "commented marker already present");
+        assert!(
+            out.body.contains("env_name_api_key = \"MI_CLAVE_1\"\n"),
+            "got:\n{}",
+            out.body
+        );
+        assert!(
+            out.body.contains("api_key = \"sk-test-no-real\"\n"),
+            "got:\n{}",
+            out.body
+        );
+        assert!(
+            out.body
+                .contains("max_chunk_size = 1024  # comentario del usuario en español: no tocar\n"),
+            "user comment verbatim:\n{}",
+            out.body
+        );
+        assert!(
+            out.body.contains(
+                "# Per-file limits (spec-embeddings.md §Structure). Keys shown commented out:\n"
+            ),
+            "got:\n{}",
+            out.body
+        );
+        assert!(
+            out.body.contains(
+                "# copying the example does not change defaults — uncomment to override.\n"
+            ),
+            "got:\n{}",
+            out.body
+        );
+        assert!(
+            out.body.contains("# max_file_bytes = 104857600   # bytes per file in the walk (F5); allowed range [1048576, 1073741824]; default 104857600 (100 MiB)\n"),
+            "got:\n{}",
+            out.body
+        );
+        assert!(
+            !out.body.contains("# Límites por fichero"),
+            "got:\n{}",
+            out.body
+        );
+        assert!(
+            !out.body.contains("bytes por fichero"),
+            "got:\n{}",
+            out.body
+        );
+        assert!(
+            out.body
+                .contains("provider = \"litellm\"\nmodel = \"qwen3-embedding-8b\"\n"),
+            "custom values intact:\n{}",
+            out.body
+        );
+        assert!(out.body.contains("overlap = 128\n"), "got:\n{}", out.body);
+        // Idempotent: the EN lines are not in the ES allowlist.
+        let twice = migrate_toml_body(&out.body);
+        assert_eq!(twice.body, out.body);
+        assert!(!twice.changed());
+    }
+
+    /// ADR-033 allowlist is exact: the short wizard `[chunking]` lines
+    /// translate, a near-miss (extra space) does not, and a refused body
+    /// stays verbatim (no translation applied).
+    #[test]
+    fn comment_allowlist_is_exact_and_refused_bodies_stay_verbatim() {
+        let body = "[embedding]\nprovider = \"none\"\n\
+                    \n\
+                    [chunking]\n\
+                    max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking\n\
+                    overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)\n\
+                    #  Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:\n";
+        let out = migrate_toml_body(body);
+        assert_eq!(out.refused, None);
+        assert!(out.translated_comments);
+        assert!(
+            out.body.contains("max_chunk_size = 1536         # unit: BYTES, not chars (the splitter measures bytes) — see F4, spec-rag-engine.md §Chunking\n"),
+            "got:\n{}",
+            out.body
+        );
+        assert!(
+            out.body.contains("overlap = 192                 # 12.5% of max_chunk_size (same ratio as the original 128/1024 in chars)\n"),
+            "got:\n{}",
+            out.body
+        );
+        assert!(
+            out.body.contains(
+                "#  Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:\n"
+            ),
+            "near-miss preserved:\n{}",
+            out.body
+        );
+        let bad = "[embedding]\nprovider = \"x\"\n# Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:\nesto no es toml\n";
+        let refused = migrate_toml_body(bad);
+        assert_eq!(
+            refused.refused,
+            Some("unrecognized line (expected section header or key = value)")
+        );
+        assert_eq!(refused.body, bad, "refused ⇒ verbatim, no translation");
+        assert!(!refused.changed());
     }
 
     #[test]
@@ -396,12 +546,12 @@ mod tests {
 
     #[test]
     fn rename_preserves_indentation_spacing_and_trailing_comment() {
-        let body = "[embedding]\n  api_key_env   =   \"MI_CLAVE_1\"  # comentario final\n";
+        let body = "[embedding]\n  api_key_env   =   \"MI_CLAVE_1\"  # trailing comment\n";
         let out = migrate_toml_body(body);
         assert!(out.renamed);
         assert!(
             out.body
-                .contains("  env_name_api_key   =   \"MI_CLAVE_1\"  # comentario final\n"),
+                .contains("  env_name_api_key   =   \"MI_CLAVE_1\"  # trailing comment\n"),
             "indentation/spacing/comment byte by byte:\n{}",
             out.body
         );
@@ -457,7 +607,7 @@ mod tests {
         assert!(out.appended_extraction);
         assert!(
             out.body
-                .starts_with("[embedding]\nprovider = \"none\"\n\n# Límites"),
+                .starts_with("[embedding]\nprovider = \"none\"\n\n# Per-file limits"),
             "got:\n{}",
             out.body
         );

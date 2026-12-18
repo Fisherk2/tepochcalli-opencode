@@ -34,8 +34,8 @@ pub(super) const I3_NONE_HEADER: &str =
 /// mirrors `tepochcalli.toml.example` from the payload.
 const DEFAULT_CHUNKING: &str = concat!(
     "\n[chunking]\n",
-    "max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking\n",
-    "overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)\n",
+    "max_chunk_size = 1536         # unit: BYTES, not chars (the splitter measures bytes) — see F4, spec-rag-engine.md §Chunking\n",
+    "overlap = 192                 # 12.5% of max_chunk_size (same ratio as the original 128/1024 in chars)\n",
 );
 
 /// `[extraction]` block COMMENTED that the U2 migration (ADR-031) appends
@@ -44,17 +44,79 @@ const DEFAULT_CHUNKING: &str = concat!(
 /// `tepochcalli.toml.example` (lines 32-41). Everything commented ⇒ zero
 /// behavior change; only discoverability.
 pub(super) const DEFAULT_EXTRACTION: &str = concat!(
-    "\n# Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:\n",
-    "# copiar el ejemplo no cambia defaults — descomenta para sobrescribir.\n",
-    "# Fuera de rango/tipo ⇒ warning + default del campo (hermanas intactas).\n",
-    "# Interacciones: (a) glifos >2× max_output_chars no sirve: liga la salida;\n",
-    "# (b) max_file_bytes también gobierna PdfLimits.max_input_bytes.\n",
-    "# max_chars_per_page=100000 es interno, no configurable.\n",
+    "\n# Per-file limits (spec-embeddings.md §Structure). Keys shown commented out:\n",
+    "# copying the example does not change defaults — uncomment to override.\n",
+    "# Out of range/wrong type ⇒ warning + field default (sibling keys left intact).\n",
+    "# Interactions: (a) glyphs >2× max_output_chars does not help: the output binds;\n",
+    "# (b) max_file_bytes also governs PdfLimits.max_input_bytes.\n",
+    "# max_chars_per_page=100000 is internal, not configurable.\n",
     "# [extraction]\n",
-    "# max_file_bytes = 104857600   # bytes por fichero en el walk (F5); rango admitido [1048576, 1073741824]; default 104857600 (100 MiB)\n",
-    "# max_total_chars = 20000000   # glifos PDF contados en las dos pasadas (≈mitad de salida); rango admitido [1000000, 200000000]; default 20000000\n",
-    "# max_output_chars = 10000000  # chars de salida PDF/markdown; rango admitido [1000000, 100000000]; default 10000000\n",
+    "# max_file_bytes = 104857600   # bytes per file in the walk (F5); allowed range [1048576, 1073741824]; default 104857600 (100 MiB)\n",
+    "# max_total_chars = 20000000   # PDF glyphs counted in the two passes (≈half the output); allowed range [1000000, 200000000]; default 20000000\n",
+    "# max_output_chars = 10000000  # PDF/markdown output chars; allowed range [1000000, 100000000]; default 10000000\n",
 );
+
+/// Exact Spanish wizard/template comment lines and their English
+/// equivalents, for the U2 allowlist migration (ADR-033 §4.3): a whole
+/// TOML line equal to a left-hand entry is substituted by its right-hand
+/// entry; anything else is preserved byte-for-byte. Covers the emitted
+/// `[chunking]` lines (short wizard form and long template form) and the
+/// `[extraction]` header/range lines. Maintained surface: every future
+/// wizard-generated comment line joins here in both languages at birth.
+pub(super) const WIZARD_COMMENT_ES_EN: &[(&str, &str)] = &[
+    (
+        "max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking",
+        "max_chunk_size = 1536         # unit: BYTES, not chars (the splitter measures bytes) — see F4, spec-rag-engine.md §Chunking",
+    ),
+    (
+        "overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)",
+        "overlap = 192                 # 12.5% of max_chunk_size (same ratio as the original 128/1024 in chars)",
+    ),
+    (
+        "max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking. Rango admitido [256, 32768] bytes; default 1536. No-entero o fuera de rango (bool/float/str/cero/negativo/enorme) ⇒ warning en el log + default 1536 de ese campo (el loader nunca lanza; las hermanas válidas se respetan salvo la pareja, ver abajo)",
+        "max_chunk_size = 1536         # unit: BYTES, not chars (the splitter measures bytes) — see F4, spec-rag-engine.md §Chunking. Allowed range [256, 32768] bytes; default 1536. Non-integer or out of range (bool/float/str/zero/negative/huge) ⇒ warning in the log + default 1536 for that field (the loader never throws; valid siblings are respected except the pair, see below)",
+    ),
+    (
+        "overlap = 192                 # unidad: BYTES, no chars. Rango admitido [0, 32767] bytes; default 192 (12,5% de max_chunk_size, mismo ratio que el 128/1024 original en chars). No-entero o fuera de rango ⇒ warning + default 192. Interacción de pareja: overlap debe ser MENOR que max_chunk_size efectivos; si overlap >= max_chunk_size, warning + se restauran AMBOS defaults (1536/192), sin valores intermedios",
+        "overlap = 192                 # unit: BYTES, not chars. Allowed range [0, 32767] bytes; default 192 (12.5% of max_chunk_size, same ratio as the original 128/1024 in chars). Non-integer or out of range ⇒ warning + default 192. Pair interaction: overlap must be LESS than the effective max_chunk_size; if overlap >= max_chunk_size, warning + BOTH defaults are restored (1536/192), with no intermediate values",
+    ),
+    (
+        "# Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:",
+        "# Per-file limits (spec-embeddings.md §Structure). Keys shown commented out:",
+    ),
+    (
+        "# copiar el ejemplo no cambia defaults — descomenta para sobrescribir.",
+        "# copying the example does not change defaults — uncomment to override.",
+    ),
+    (
+        "# Fuera de rango/tipo ⇒ warning + default del campo (hermanas intactas).",
+        "# Out of range/wrong type ⇒ warning + field default (sibling keys left intact).",
+    ),
+    (
+        "# Interacciones: (a) glifos >2× max_output_chars no sirve: liga la salida;",
+        "# Interactions: (a) glyphs >2× max_output_chars does not help: the output binds;",
+    ),
+    (
+        "# (b) max_file_bytes también gobierna PdfLimits.max_input_bytes.",
+        "# (b) max_file_bytes also governs PdfLimits.max_input_bytes.",
+    ),
+    (
+        "# max_chars_per_page=100000 es interno, no configurable.",
+        "# max_chars_per_page=100000 is internal, not configurable.",
+    ),
+    (
+        "# max_file_bytes = 104857600   # bytes por fichero en el walk (F5); rango admitido [1048576, 1073741824]; default 104857600 (100 MiB)",
+        "# max_file_bytes = 104857600   # bytes per file in the walk (F5); allowed range [1048576, 1073741824]; default 104857600 (100 MiB)",
+    ),
+    (
+        "# max_total_chars = 20000000   # glifos PDF contados en las dos pasadas (≈mitad de salida); rango admitido [1000000, 200000000]; default 20000000",
+        "# max_total_chars = 20000000   # PDF glyphs counted in the two passes (≈half the output); allowed range [1000000, 200000000]; default 20000000",
+    ),
+    (
+        "# max_output_chars = 10000000  # chars de salida PDF/markdown; rango admitido [1000000, 100000000]; default 10000000",
+        "# max_output_chars = 10000000  # PDF/markdown output chars; allowed range [1000000, 100000000]; default 10000000",
+    ),
+];
 
 /// `provider = "local"` with the model, its `revision` (SHA) when known and
 /// the CHOSEN device (H9/ADR-015 (b)): without that key the read path falls
@@ -385,8 +447,8 @@ mod tests {
              device = \"cpu\"\n\
              \n\
              [chunking]\n\
-             max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking\n\
-             overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)\n"
+             max_chunk_size = 1536         # unit: BYTES, not chars (the splitter measures bytes) — see F4, spec-rag-engine.md §Chunking\n\
+             overlap = 192                 # 12.5% of max_chunk_size (same ratio as the original 128/1024 in chars)\n"
         );
         // With SHA, `revision` goes between `model` and `device` (D59).
         let pinned = local_config(I3_LOCAL_HEADER, "BAAI/bge-m3", Some("5617a9f"), "cpu");
@@ -400,8 +462,8 @@ mod tests {
              device = \"cpu\"\n\
              \n\
              [chunking]\n\
-             max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking\n\
-             overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)\n"
+             max_chunk_size = 1536         # unit: BYTES, not chars (the splitter measures bytes) — see F4, spec-rag-engine.md §Chunking\n\
+             overlap = 192                 # 12.5% of max_chunk_size (same ratio as the original 128/1024 in chars)\n"
         );
         assert_eq!(
             external_config(I3_EXTERNAL_HEADER, "m\"a\\b", "sk-1", None, None),
@@ -412,8 +474,8 @@ mod tests {
              api_key = \"sk-1\"\n\
              \n\
              [chunking]\n\
-             max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking\n\
-             overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)\n"
+             max_chunk_size = 1536         # unit: BYTES, not chars (the splitter measures bytes) — see F4, spec-rag-engine.md §Chunking\n\
+             overlap = 192                 # 12.5% of max_chunk_size (same ratio as the original 128/1024 in chars)\n"
         );
         assert_eq!(
             none_config(I3_NONE_HEADER),
@@ -422,8 +484,8 @@ mod tests {
              provider = \"none\"\n\
              \n\
              [chunking]\n\
-             max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking\n\
-             overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)\n"
+             max_chunk_size = 1536         # unit: BYTES, not chars (the splitter measures bytes) — see F4, spec-rag-engine.md §Chunking\n\
+             overlap = 192                 # 12.5% of max_chunk_size (same ratio as the original 128/1024 in chars)\n"
         );
     }
 
@@ -584,12 +646,12 @@ mod tests {
         let old_body = "[embedding]\nprovider = \"local\"\n\
                         \n\
                         [chunking]\n\
-                        max_chunk_size = 1024  # nota del dueño\n\
+                        max_chunk_size = 1024  # owner's note\n\
                         overlap = 128\n\
                         [otra]\nfoo = 1\n";
         let out = preserve_chunking_section(&new_body, old_body);
         assert!(
-            out.contains("max_chunk_size = 1024  # nota del dueño\noverlap = 128\n"),
+            out.contains("max_chunk_size = 1024  # owner's note\noverlap = 128\n"),
             "got:\n{out}"
         );
         assert!(!out.contains("1536"), "got:\n{out}");
@@ -608,10 +670,10 @@ mod tests {
         let old_active = "[embedding]\nprovider = \"local\"\n\
                           \n\
                           [extraction]\n\
-                          max_file_bytes = 2097152  # nota del dueño\n";
+                          max_file_bytes = 2097152  # owner's note\n";
         let out = preserve_extraction_section(&new_body, old_active);
         assert!(
-            out.ends_with("[extraction]\nmax_file_bytes = 2097152  # nota del dueño\n"),
+            out.ends_with("[extraction]\nmax_file_bytes = 2097152  # owner's note\n"),
             "got:\n{out}"
         );
         let old_commented =

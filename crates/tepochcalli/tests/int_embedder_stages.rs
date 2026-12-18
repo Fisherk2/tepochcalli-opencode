@@ -170,7 +170,7 @@ fn c3_preserves_a_handwritten_chunking_section_verbatim() {
     let vault = old_vault();
     let toml = vault.path().join(".tepochcalli/tepochcalli.toml");
     let mut before = std::fs::read_to_string(&toml).expect("toml fixture");
-    before.push_str("\n[chunking]\nmax_chunk_size = 1024  # nota del dueño\noverlap = 128\n");
+    before.push_str("\n[chunking]\nmax_chunk_size = 1024  # owner's note\noverlap = 128\n");
     std::fs::write(&toml, &before).expect("toml with a hand-made chunking");
 
     preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
@@ -187,7 +187,7 @@ fn c3_preserves_a_handwritten_chunking_section_verbatim() {
         "C3 apunta al modelo nuevo, got:\n{body}"
     );
     assert!(
-        body.contains("[chunking]\nmax_chunk_size = 1024  # nota del dueño\noverlap = 128\n"),
+        body.contains("[chunking]\nmax_chunk_size = 1024  # owner's note\noverlap = 128\n"),
         "the hand-made chunking survives verbatim, got:\n{body}"
     );
     assert!(
@@ -203,7 +203,7 @@ fn c3_preserves_a_handwritten_extraction_section_verbatim() {
     let vault = old_vault();
     let toml = vault.path().join(".tepochcalli/tepochcalli.toml");
     let mut before = std::fs::read_to_string(&toml).expect("toml fixture");
-    before.push_str("\n[extraction]\nmax_file_bytes = 2097152  # nota del dueño\n");
+    before.push_str("\n[extraction]\nmax_file_bytes = 2097152  # owner's note\n");
     std::fs::write(&toml, &before).expect("toml with a hand-made extraction");
 
     preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
@@ -220,7 +220,7 @@ fn c3_preserves_a_handwritten_extraction_section_verbatim() {
         "C3 apunta al modelo nuevo, got:\n{body}"
     );
     assert!(
-        body.contains("[extraction]\nmax_file_bytes = 2097152  # nota del dueño\n"),
+        body.contains("[extraction]\nmax_file_bytes = 2097152  # owner's note\n"),
         "the hand-made extraction survives verbatim, got:\n{body}"
     );
 }
