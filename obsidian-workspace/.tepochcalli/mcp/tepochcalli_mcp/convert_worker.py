@@ -1,22 +1,22 @@
-"""Worker de conversión en SUBPROCESO terminable (F2.3 beta.17) — hijo + runner.
+"""Conversion worker in a terminable SUBPROCESS (F2.3 beta.17) — child + runner.
 
-El parse de markitdown ya no corre en un hilo ininterrumpible del server
-(S4min): corre en un hijo con el MISMO intérprete/venv, invocable como
-`python -m tepochcalli_mcp.convert_worker`. Así, al vencer el bound o al
-cancelar el cliente, el padre puede `terminate()`/`kill()` el parse de verdad
-antes de retornar — ningún huérfano tras la respuesta.
+The markitdown parse no longer runs in an uninterruptible server thread
+(S4min): it runs in a child with the SAME interpreter/venv, invocable as
+`python -m tepochcalli_mcp.convert_worker`. Thus, on bound expiry or on
+client cancellation, the parent can really `terminate()`/`kill()` the parse
+before returning — no orphan after the response.
 
-Protocolo padre→hijo (sin secretos en argv): el spec viaja como UNA línea JSON
-por stdin (`{"mode": ..., "out": <fichero temporal>, ...}`); el hijo convierte
-con `tepochcalli_mcp.convert` (import perezoso: este módulo solo importa la
-stdlib en el tope, para que el runner del padre no pague markitdown) y escribe
-el Markdown SOLO al terminar, en `out`. Errores: el hijo deja UNA línea en
-stderr (`UNSUPPORTED:<msg>` / `VAULTPATH:<msg>` / `ERROR:<Tipo>`) y sale con
-código ≠ 0; el runner la traduce a `ConvertWorkerError(kind, message)` y las
-seams del composition root la vuelven al dialecto de dominio.
+Parent→child protocol (no secrets in argv): the spec travels as ONE JSON line
+on stdin (`{"mode": ..., "out": <temporary file>, ...}`); the child converts
+with `tepochcalli_mcp.convert` (lazy import: this module only imports
+the stdlib at the top, so the parent runner does not pay markitdown) and writes
+the Markdown ONLY at the end, into `out`. Errors: the child leaves ONE line on
+stderr (`UNSUPPORTED:<msg>` / `VAULTPATH:<msg>` / `ERROR:<Type>`) and exits with
+code ≠ 0; the runner translates it to `ConvertWorkerError(kind, message)` and the
+composition-root seams turn it back into the domain dialect.
 
-stdout del hijo va a DEVNULL (el wire es del padre); stderr a un fichero
-temporal (un PIPE podría bloquear al hijo si una librería loguea de más).
+Child stdout goes to DEVNULL (the wire belongs to the parent); stderr to a temporary
+file (a PIPE could block the child if a library logs too much).
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from typing import Any, Final
 logger = logging.getLogger(__name__)
 
 TERMINATE_GRACE_SECONDS: Final = 5.0
-"""Gracia entre `terminate()` y `kill()` al matar un worker colgado (F2.3)."""
+"""Grace between `terminate()` and `kill()` when killing a hung worker (F2.3)."""
 
 _ENV_ALLOWLIST: Final = (
     "PATH",
@@ -48,29 +48,29 @@ _ENV_ALLOWLIST: Final = (
     "TEPOCHCALLI_VAULT_ROOT",
     "TEPOCHCALLI_ROOT",
 )
-"""Env mínimo del hijo (L3 corrector): solo lo que el spawn legítimo necesita.
+"""Minimum child env (L3 corrector): only what the legitimate spawn needs.
 
-`PATH` (utilidades del SO), `PYTHONPATH` (descubrimiento del paquete si el
-venv no es editable), `TEMP`/`TMP`/`TMPDIR` (temporales de librerías),
-`SystemRoot`/`SYSTEMROOT` (Windows), y la raíz del vault
-(`TEPOCHCALLI_VAULT_ROOT`/`TEPOCHCALLI_ROOT`) para que el hijo pueda
-revalidar su frontera. Todo lo demás del padre —centinelas, claves, restos—
-no viaja al subproceso.
+`PATH` (OS utilities), `PYTHONPATH` (package discovery if the
+venv is not editable), `TEMP`/`TMP`/`TMPDIR` (library temporaries),
+`SystemRoot`/`SYSTEMROOT` (Windows), and the vault root
+(`TEPOCHCALLI_VAULT_ROOT`/`TEPOCHCALLI_ROOT`) so the child can
+revalidate its boundary. Everything else from the parent —sentinels, keys, leftovers—
+does not travel into the subprocess.
 """
 
 
 def _worker_env() -> dict[str, str]:
-    """Entorno allowlist para el hijo (ver `_ENV_ALLOWLIST`)."""
+    """Allowlist environment for the child (see `_ENV_ALLOWLIST`)."""
     return {name: os.environ[name] for name in _ENV_ALLOWLIST if name in os.environ}
 
 
 class ConvertWorkerError(RuntimeError):
-    """El worker salió mal: `kind` = tipo de error del hijo, `message` su detalle.
+    """The worker failed: `kind` = child error type, `message` its detail.
 
-    Lo traducen las seams de `server.py` al dialecto de dominio
-    (`UnsupportedFormatError`, `VaultPathError`) o lo consume la cola como
-    causa (`details.cause`) del `SOURCE_UNREACHABLE`. Un límite de extracción
-    viaja con `limit_kind`/`limit_chars` (protocolo `LIMIT:<kind>:<chars>`).
+    Translated by the `server.py` seams into the domain dialect
+    (`UnsupportedFormatError`, `VaultPathError`) or consumed by the tail as
+    cause (`details.cause`) of `SOURCE_UNREACHABLE`. An extraction limit
+    travels with `limit_kind`/`limit_chars` (`LIMIT:<kind>:<chars>` protocol).
     """
 
     def __init__(
@@ -81,7 +81,7 @@ class ConvertWorkerError(RuntimeError):
         limit_kind: str | None = None,
         limit_chars: int | None = None,
     ) -> None:
-        """`kind` estable (nombre de tipo); `message` recortado por el runner."""
+        """Stable `kind` (type name); `message` trimmed by the runner."""
         super().__init__(message or kind)
         self.kind = kind
         self.message = message or kind
@@ -90,7 +90,7 @@ class ConvertWorkerError(RuntimeError):
 
 
 def _worker_error(stderr_text: str, returncode: int | None) -> ConvertWorkerError:
-    """Primera línea de stderr del hijo ⇒ error tipado para el padre."""
+    """First stderr line of the child ⇒ typed error for the parent."""
     line = next((item.strip() for item in stderr_text.splitlines() if item.strip()), "")
     if line.startswith("UNSUPPORTED:"):
         return ConvertWorkerError("UnsupportedFormatError", line.partition(":")[2][:300])
@@ -115,11 +115,11 @@ def _worker_error(stderr_text: str, returncode: int | None) -> ConvertWorkerErro
 
 
 async def _await_shielded(task: asyncio.Task[Any]) -> None:
-    """Aguanta `task` hasta que limpia, aunque re-cancelen al caller.
+    """Hold `task` until it cleans up, even if the caller is re-cancelled.
 
-    La limpieza tras cancelar (matar al worker) no puede quedar a medias por
-    una segunda cancelación: se deshace la petición (`uncancel`) y se sigue
-    esperando al hijo ya condenado.
+    Cleanup after cancellation (killing the worker) cannot be left half-done by
+    a second cancellation: the request is undone (`uncancel`) and we keep
+    waiting for the already-doomed child.
     """
     current = asyncio.current_task()
     while not task.done():
@@ -128,17 +128,17 @@ async def _await_shielded(task: asyncio.Task[Any]) -> None:
         except asyncio.CancelledError:
             if current is not None and current.cancelling():
                 current.uncancel()
-        except Exception:  # el resultado del communicate ya no importa: se mata igual
+        except Exception:  # the communicate result no longer matters: it is killed anyway
             return
 
 
 async def _terminate_and_reap(proc: asyncio.subprocess.Process, comm: asyncio.Task[Any]) -> None:
-    """`terminate` → gracia → `kill` → reap ACOTADO: jamás cuelga al padre.
+    """`terminate` → grace → `kill` → BOUNDED reap: never hangs the parent.
 
-    Corrector: `terminate`/`kill` toleran la carrera con la salida natural
-    (`ProcessLookupError` suprimido) y la cosecha final tiene su propio bound
-    corto tras el kill; si aun así el hijo no termina (estado ininterrumpible
-    del SO), se avisa y se abandona el reap — preferible a colgar al server.
+    Corrector: `terminate`/`kill` tolerate the race with natural exit
+    (`ProcessLookupError` suppressed) and the final harvest has its own
+    short bound after the kill; if even then the child does not finish (uninterruptible OS
+    state), a warning is issued and the reap is abandoned — preferable to hanging the server.
     """
     if proc.returncode is None:
         with suppress(ProcessLookupError):
@@ -160,13 +160,13 @@ async def _terminate_and_reap(proc: asyncio.subprocess.Process, comm: asyncio.Ta
 
 
 async def run_conversion(spec: Mapping[str, object], *, command: list[str] | None = None) -> str:
-    """Corre el worker con `spec` por stdin y devuelve el Markdown producido.
+    """Run the worker with `spec` on stdin and returns the produced Markdown.
 
-    El bound NO vive aquí: lo impone el caller con `asyncio.wait_for` (la cola
-    compartida, F2.3); al cancelarse la espera —por bound o por el cliente—
-    este runner termina el hijo (terminate→gracia→kill, cosechado) ANTES de
-    propagar, y borra sus temporales. `command` es la costura de test (comando
-    falso colgado); por defecto, este mismo módulo con `sys.executable`.
+    The bound does NOT live here: the caller imposes it with `asyncio.wait_for` (the shared
+    tail, F2.3); on wait cancellation —by bound or by the client—
+    this runner terminates the child (terminate→grace→kill, reaped) BEFORE
+    propagating, and deletes its temporaries. `command` is the test seam (fake hung
+    command); by default, this same module with `sys.executable`.
     """
     out_fd, out_name = tempfile.mkstemp(prefix="tepochcalli-convert-", suffix=".md")
     os.close(out_fd)
@@ -185,9 +185,9 @@ async def run_conversion(spec: Mapping[str, object], *, command: list[str] | Non
             )
             comm = asyncio.ensure_future(proc.communicate(payload))
             try:
-                # `asyncio.wait` (no `await comm`): cancelar al caller —bound o
-                # cliente— no debe cancelar el `communicate`, o la limpieza no
-                # podría cosechar al hijo (quedaría vivo/fantasma tras retornar).
+                # `asyncio.wait` (not `await comm`): cancelling the caller —bound or
+                # client— must not cancel the `communicate`, or cleanup would not
+                # be able to reap the child (it would stay alive/ghost after returning).
                 await asyncio.wait({comm})
             except asyncio.CancelledError:
                 await _terminate_and_reap(proc, comm)
@@ -206,16 +206,16 @@ async def run_conversion(spec: Mapping[str, object], *, command: list[str] | Non
 
 
 def _spec_str(spec: Mapping[str, object], key: str) -> str:
-    """Campo string del spec JSON (ausente/inválido ⇒ cadena vacía)."""
+    """Return the string field of the JSON spec (absent/invalid ⇒ empty string)."""
     value = spec.get(key)
     return value if isinstance(value, str) else ""
 
 
 def main() -> int:
-    """Hijo: lee el spec JSON de stdin, convierte y escribe SOLO el `out` final.
+    """Child: reads the JSON spec from stdin, converts and writes ONLY the final `out`.
 
-    Import perezoso de `tepochcalli_mcp.convert`: el runner del padre importa
-    este módulo sin pagar markitdown; el hijo sí, al arrancar el parse.
+    Lazy import of `tepochcalli_mcp.convert`: the parent runner imports
+    this module without paying markitdown; the child does, at parse start.
     """
     from tepochcalli_flow.config import resolve_vault_root
 
@@ -232,9 +232,9 @@ def main() -> int:
         mode = _spec_str(spec, "mode")
         out = Path(_spec_str(spec, "out"))
         if mode == "local":
-            # L3 corrector: el hijo REVALIDA la raíz aunque el spec la salte —
-            # un spec forjado no convierte fuera del vault (defensa en profundidad
-            # sobre la frontera B′ que ya aplicó el handler en el padre).
+            # L3 corrector: the child REVALIDATES the root even if the spec skips it —
+            # a forged spec does not convert outside the vault (defense in depth
+            # over the B′ boundary the handler already applied in the parent).
             local_path = Path(_spec_str(spec, "path"))
             spec_root = _spec_str(spec, "vault_root")
             vault_root = Path(spec_root) if spec_root else resolve_vault_root()
@@ -256,7 +256,7 @@ def main() -> int:
                 vault_root=Path(_bytes_root) if _bytes_root else resolve_vault_root(),
             )
         elif mode == "source":
-            # L3: misma revalidación SSRF/D16 del borde, reusando el guard.
+            # L3: same SSRF/D16 revalidation of the edge, reusing the guard.
             uri = _spec_str(spec, "uri")
             spec_root = _spec_str(spec, "vault_root")
             try:
@@ -281,7 +281,7 @@ def main() -> int:
         first_line = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
         print(f"VAULTPATH:{first_line}", file=sys.stderr, flush=True)
         return 4
-    except Exception as exc:  # noqa: BLE001 — el padre solo necesita el tipo
+    except Exception as exc:  # noqa: BLE001 — the parent only needs the type
         print(f"ERROR:{type(exc).__name__}", file=sys.stderr, flush=True)
         return 1
     out.write_text(markdown, encoding="utf-8")

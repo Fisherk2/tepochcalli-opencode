@@ -1,38 +1,38 @@
-"""Hechos del embedder y estrategia de LECTURA inyectable — dialecto `E_*` (T6/D59).
+"""Embedder facts and injectable READ strategy — `E_*` dialect (T6/D59).
 
-Este módulo **no importa `cocoindex`, `litellm` ni `sentence_transformers`**
-(las factories de providers se inyectan desde el adaptador `backend.py`, como
-dobles/op objects: `cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`
-en `local` y una op directa single-shot de `litellm.aembedding` en `api` — forma
-3b, spec-mcp-server §Enmienda beta.20). El write path conserva la op de
-cocoindex (`LiteLLMEmbedder`); la lectura de API es la excepción consciente a
-D59. El paquete `tepochcalli_mcp` no importa el motor en dominio ni handlers.
+This module **does not import `cocoindex`, `litellm` nor `sentence_transformers`**
+(provider factories are injected from the `backend.py` adapter, as
+doubles/op objects: `cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`
+in `local` and a direct single-shot `litellm.aembedding` op in `api` — form
+3b, spec-mcp-server §beta.20 amendment). The write path keeps the cocoindex
+op (`LiteLLMEmbedder`); the API read is the conscious exception to
+D59. The `tepochcalli_mcp` package does not import the engine in domain nor handlers.
 
-**Una sola referencia de modelo:** ambos caminos resuelven
+**A single model reference:** both paths resolve
 `config.embedding_model_path` = `<vault>/.tepochcalli/models/<slug>@<sha>/`.
-El write path lo materializa (`tepochcalli_flow.model_store.ensure_local_model`);
-el read path lo **exige** con `require_local_model` y NUNCA descarga: si falta,
-`EmbedderModelError` → `E_MODEL_INVALID` con la guía de reconfiguración.
+The write path materializes it (`tepochcalli_flow.model_store.ensure_local_model`);
+the read path **requires** it with `require_local_model` and NEVER downloads: if missing,
+`EmbedderModelError` → `E_MODEL_INVALID` with the reconfiguration guide.
 
-**Excepciones de dominio** (las que los handlers traducen al dialecto `E_*`):
+**Domain exceptions** (the ones handlers translate to the `E_*` dialect):
 
-* `EmbedderAuthError` → `E_API_AUTH`: clave AUSENTE (chequeo local, sin red)
-  o rechazada (401/403). Transporta SOLO el nombre de `env_name_api_key`.
-* `EmbedderOfflineError` → `E_OFFLINE_NO_CACHE`: carga local que falla CON
-  modo offline (`HF_HUB_OFFLINE`/`TRANSFORMERS_OFFLINE`).
-* `EmbedderModelError` → `E_MODEL_INVALID`: snapshot ausente, carga local
-  que falla sin offline (modelo corrupto/no-embeddings) o proveedor
-  404/BadRequest (`details.cause` aditivo, F1.5).
-* `EmbedderMismatchError` → `E_MODEL_MISMATCH`: el rebuild tras un swap
-  falló y quedan nombrados el modelo del índice y el configurado.
-* `EmbedderUnavailableError` → `E_NO_EMBEDDER`: corte pedido con config
-  `none` (defensa tras la costura `embedder_available`).
-* `EmbedderApiError` → `INTERNAL` con `details.cause`: rate limit/timeout/red
-  — con la clave SCRUBEADA (`str.replace(valor, "***")`) y elevado `from None`.
+* `EmbedderAuthError` → `E_API_AUTH`: ABSENT key (local check, no network)
+  or rejected (401/403). Transports ONLY the `env_name_api_key` name.
+* `EmbedderOfflineError` → `E_OFFLINE_NO_CACHE`: local load failing WITH
+  offline mode (`HF_HUB_OFFLINE`/`TRANSFORMERS_OFFLINE`).
+* `EmbedderModelError` → `E_MODEL_INVALID`: absent snapshot, failing local load
+  without offline (corrupt/non-embedding model) or provider
+  404/BadRequest (additive `details.cause`, F1.5).
+* `EmbedderMismatchError` → `E_MODEL_MISMATCH`: the rebuild after a swap
+  failed and both the index model and the configured one are named.
+* `EmbedderUnavailableError` → `E_NO_EMBEDDER`: cut requested with config
+  `none` (defense behind the `embedder_available` seam).
+* `EmbedderApiError` → `INTERNAL` with `details.cause`: rate limit/timeout/network
+  — with the key SCRUBBED (`str.replace(value, "***")`) and raised `from None`.
 
-**Seguridad de la clave:** la precedencia env > fichero vive en
-`EmbeddingConfig.resolve_api_key` (compartida con el flow); aquí solo se
-consume para pasarla a la op y para el scrub. Jamás se concatena a mensajes.
+**Key security:** env > file precedence lives in
+`EmbeddingConfig.resolve_api_key` (shared with the flow); here it is only
+consumed to pass it to the op and for the scrub. It is never concatenated into messages.
 """
 
 from __future__ import annotations
@@ -57,30 +57,30 @@ from tepochcalli_flow.model_store import snapshot_defect
 logger = logging.getLogger(__name__)
 
 type EmbedderMode = Literal["local", "api", "none"]
-"""Vocabulario D7.3/ADR-007 de `rag_status.embedder.mode` (spec §rag_status)."""
+"""D7.3/ADR-007 vocabulary of `rag_status.embedder.mode` (spec §rag_status)."""
 
 _OFFLINE_ENV_VARS = ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")
-"""Flags de modo offline de la cadena HF/transformers (spec §`--offline`, D7/ADR-007)."""
+"""Offline-mode flags of the HF/transformers chain (spec §`--offline`, D7/ADR-007)."""
 
 
-# --- excepciones de dominio: los handlers las traducen al dialecto E_* -------------------
+# --- domain exceptions: handlers translate them to the E_* dialect -------------------
 
 
 class EmbedderAuthError(RuntimeError):
-    """Clave ausente o rechazada (401/403) — transporta SOLO el nombre de la env var.
+    """Missing or rejected key (401/403) — transports ONLY the env var name.
 
-    Hereda de `RuntimeError` —NUNCA de `ValueError`—: en los handlers el
-    `ValueError` de validación se captura primero y se respondería
-    `VALIDATION_ERROR` en vez del dialecto `E_API_AUTH` (lección del primer
-    GREEN de T6: el orden de los `except` importa tanto como las clases).
+    Inherits from `RuntimeError` —NEVER from `ValueError`—: in handlers the
+    validation `ValueError` is caught first and `VALIDATION_ERROR`
+    would be answered instead of the `E_API_AUTH` dialect (lesson of T6's first
+    GREEN: `except` order matters as much as the classes).
     """
 
     def __init__(self, env_name_api_key: str, cause: str | None = None) -> None:
-        """`env_name_api_key` es el nombre de la variable (nunca un valor de clave).
+        """`env_name_api_key` is the variable name (never a key value).
 
-        `cause` es el token corto de causa del proveedor (F1.5, p. ej. `"auth"`
-        ante un 401/403 real); `None` en el chequeo local sin clave. Viaja al
-        `details.cause` aditivo del payload, jamás el mensaje del proveedor.
+        `cause` is the short provider-cause token (F1.5, e.g. `"auth"`
+        on a real 401/403); `None` in the local no-key check. It travels to the
+        additive `details.cause` of the payload, never the provider message.
         """
         super().__init__(env_name_api_key)
         self.env_name_api_key = env_name_api_key
@@ -88,28 +88,28 @@ class EmbedderAuthError(RuntimeError):
 
 
 class EmbedderOfflineError(RuntimeError):
-    """Carga local fallida CON modo offline y sin cache — `E_OFFLINE_NO_CACHE`."""
+    """Local load failed WITH offline mode and no cache — `E_OFFLINE_NO_CACHE`."""
 
 
 class EmbedderModelError(RuntimeError):
-    """Snapshot ausente, carga local fallida o proveedor 404/BadRequest — `E_MODEL_INVALID`.
+    """Absent snapshot, failed local load or provider 404/BadRequest — `E_MODEL_INVALID`.
 
-    `cause` (F1.5): token corto de la causa del proveedor (`"not_found"` /
-    `"bad_request"`) cuando el fallo viene de la API; `None` en la vía local.
+    `cause` (F1.5): short provider-cause token (`"not_found"` /
+    `"bad_request"`) when the failure comes from the API; `None` on the local path.
     """
 
     def __init__(self, message: str, cause: str | None = None) -> None:
-        """`message` scrubeado por el caller; `cause` solo token estable o `None`."""
+        """`message` scrubbed by the caller; `cause` stable token only or `None`."""
         super().__init__(message)
         self.cause = cause
 
 
 class EmbedderLatencyError(RuntimeError):
-    """Gate abortado (D-GATE2 beta.19, cause dual beta.20) — `E_PROVIDER_LATENCY`.
+    """Gate aborted (D-GATE2 beta.19, dual cause beta.20) — `E_PROVIDER_LATENCY`.
 
-    Solo números (`latency_ms`/`threshold_ms`/`attempts_ms`), jamás texto del
-    proveedor. `cause` ∈ `{latency_gate, rate_limited}` viaja a `details.cause`.
-    `RuntimeError` (nunca `ValueError`): misma lección que `EmbedderAuthError`.
+    Numbers only (`latency_ms`/`threshold_ms`/`attempts_ms`), never provider
+    text. `cause` ∈ `{latency_gate, rate_limited}` travels to `details.cause`.
+    `RuntimeError` (never `ValueError`): same lesson as `EmbedderAuthError`.
     """
 
     def __init__(
@@ -119,7 +119,7 @@ class EmbedderLatencyError(RuntimeError):
         attempts_ms: tuple[int, ...] = (),
         cause: str = "latency_gate",
     ) -> None:
-        """Solo números medidos: jamás texto del proveedor ni la clave."""
+        """Measured numbers only: never provider text nor the key."""
         message = (
             f"latency gate: provider rate limited at {latency_ms}ms"
             if cause == "rate_limited"
@@ -133,70 +133,70 @@ class EmbedderLatencyError(RuntimeError):
 
 
 class EmbedderMismatchError(RuntimeError):
-    """Rebuild ante mismatch fallido (beta.23) — `E_MODEL_MISMATCH`.
+    """Failed rebuild on mismatch (beta.23) — `E_MODEL_MISMATCH`.
 
-    El índice es de OTRO modelo y el subproceso fresco de reconstrucción no
-    pudo completarse (snapshot ausente, device incompatible, dims): el
-    seam lleva AMBOS nombres (`index_models`/`expected_model`) y el handler
-    construye `errors.model_mismatch(...)` — jamás `INTERNAL` desnudo para
-    un swap que el usuario puede cerrar con `uvx tepochcalli config
-    embedder`. `RuntimeError` (nunca `ValueError`): misma lección que
+    The index belongs to ANOTHER model and the fresh rebuild subprocess could not
+    complete (absent snapshot, incompatible device, dims): the
+    seam carries BOTH names (`index_models`/`expected_model`) and the handler
+    builds `errors.model_mismatch(...)` — never bare `INTERNAL` for
+    a swap the user can close with `uvx tepochcalli config
+    embedder`. `RuntimeError` (never `ValueError`): same lesson as
     `EmbedderAuthError`.
     """
 
     def __init__(self, index_models: set[str], expected_model: str) -> None:
-        """Solo nombres de modelo: jamás texto del subproceso ni la clave."""
+        """Model names only: never subprocess text nor the key."""
         super().__init__(f"index models {sorted(index_models)} != configured {expected_model!r}")
         self.index_models = set(index_models)
         self.expected_model = expected_model
 
 
 class EmbedderUnavailableError(RuntimeError):
-    """Corte pedido con config `none` — `E_NO_EMBEDDER` (defensa tras el seam R1)."""
+    """Cut requested with config `none` — `E_NO_EMBEDDER` (defense behind the R1 seam)."""
 
 
 class EmbedderApiError(RuntimeError):
-    """Fallo de proveedor (429/timeout/red u otro) — `INTERNAL` con causa (F1.5).
+    """Provider failure (429/timeout/network or other) — `INTERNAL` with cause (F1.5).
 
-    El mensaje llega YA SCRUBEADO desde `api_cut` y se eleva `from None`: el
-    log no puede contener la clave. `cause` es el token estable
-    (`"rate_limited"`/`"timeout"`/`"network"`) o `None` si no clasifica.
+    The message arrives ALREADY SCRUBBED from `api_cut` and is raised `from None`: the
+    log cannot contain the key. `cause` is the stable token
+    (`"rate_limited"`/`"timeout"`/`"network"`) or `None` if it does not classify.
     """
 
     def __init__(self, message: str, cause: str | None = None) -> None:
-        """`message` scrubeado por el caller; `cause` solo token estable o `None`."""
+        """`message` scrubbed by the caller; `cause` stable token only or `None`."""
         super().__init__(message)
         self.cause = cause
 
 
 class AsyncEmbedder(Protocol):
-    """Superficie mínima de la op de lectura que este módulo consume (D59 / 3b)."""
+    """Minimal surface of the read op this module consumes (D59 / 3b)."""
 
     async def embed(self, text: str) -> object:
-        """Vector del texto (la op devuelve un `NDArray` o lista; aquí solo se itera)."""
+        """Vector of the text (the op returns an `NDArray` or list; here it is only iterated)."""
         ...
 
 
 type LocalOpFactory = Callable[[Path, str], AsyncEmbedder]
-"""`(path_estable, device) -> op` — el adaptador inyecta `SentenceTransformerEmbedder`."""
+"""`(stable_path, device) -> op` — the adapter injects `SentenceTransformerEmbedder`."""
 
 type ApiOpFactory = Callable[[str, str, dict[str, str]], AsyncEmbedder]
-"""`(modelo_efectivo, api_key, kwargs) -> op` — el adaptador inyecta la op 3b directa.
+"""`(effective_model, api_key, kwargs) -> op` — the adapter injects the direct 3b op.
 
-El modelo efectivo y los kwargs salen de `litellm_model_and_kwargs` (flow):
-esta fábrica solo construye la op, nunca normaliza endpoints (F1.2).
+The effective model and kwargs come from `litellm_model_and_kwargs` (flow):
+this factory only builds the op, it never normalizes endpoints (F1.2).
 """
 
 
 def _offline_mode() -> bool:
-    """¿Modo offline declarado por el entorno? (los dos flags de la cadena HF)."""
+    """Offline mode declared by the environment? (the two HF-chain flags)."""
     return any(os.environ.get(name) for name in _OFFLINE_ENV_VARS)
 
 
 def mode(config: Config) -> EmbedderMode:
-    """Hecho rico D7.3: el `mode` del embedder para `config` — de aquí deriva `is_available`.
+    """Rich D7.3 fact: the embedder `mode` for `config` — `is_available` derives from here.
 
-    Mapeo (spec §rag_status): `provider = "litellm"` ⇒ `"api"`;
+    Mapping (spec §rag_status): `provider = "litellm"` ⇒ `"api"`;
     `"local"` ⇒ `"local"`; `"none"` ⇒ `"none"`.
     """
     provider = config.embedding.provider
@@ -208,10 +208,10 @@ def mode(config: Config) -> EmbedderMode:
 
 
 def api_base_host(config: Config) -> str | None:
-    """Solo el host de `api_base` configurada (F4.3): sin esquema/puerto/path/query.
+    """Only the host of the configured `api_base` (F4.3): no scheme/port/path/query.
 
-    `None` sin base o si no hay host parseable — `rag_status` omite el campo;
-    jamás es un error nuevo (la validación dura vive en el loader, S3).
+    `None` with no base or no parseable host — `rag_status` omits the field;
+    it is never a new error (hard validation lives in the loader, S3).
     """
     raw = config.embedding.api_base
     if not raw:
@@ -220,23 +220,23 @@ def api_base_host(config: Config) -> str | None:
 
 
 def is_available(config: Config) -> bool:
-    """Indica si `config` tiene embedder utilizable — costura `E_NO_EMBEDDER`.
+    """Indicate whether `config` has a usable embedder — `E_NO_EMBEDDER` seam.
 
-    Derivada de `mode(config)`: `none` ⇒ False; `local`/`api` ⇒ True. Desde
-    D15 el loader acepta `none`, así que esta costura decide sobre configs
-    REALES — `search` e `index_refresh` responden `E_NO_EMBEDDER` antes de
-    tocar el índice (precedencia D7.3).
+    Derived from `mode(config)`: `none` ⇒ False; `local`/`api` ⇒ True. Since
+    D15 the loader accepts `none`, so this seam decides over REAL
+    configs — `search` and `index_refresh` answer `E_NO_EMBEDDER` before
+    touching the index (D7.3 precedence).
     """
     return mode(config) != "none"
 
 
 def require_local_model(config: Config) -> Path:
-    """Path estable exigido por el read path; inválido ⇒ `E_MODEL_INVALID` (cero red).
+    """Stable path required by the read path; invalid ⇒ `E_MODEL_INVALID` (zero network).
 
-    NO materializa ni importa torch: valida el snapshot `<models>/<slug>@<sha>/`
-    (manifiesto + pesos, y la revisión si el snapshot la declara) — el mismo que
-    escribe el write path. El mensaje dice qué falta e incluye la guía
-    `uvx tepochcalli config embedder` que el agente reporta.
+    It neither materializes nor imports torch: it validates the snapshot `<models>/<slug>@<sha>/`
+    (manifest + weights, and the revision if the snapshot declares it) — the same one
+    the write path writes. The message says what is missing and includes the
+    `uvx tepochcalli config embedder` guide the agent reports.
     """
     path = config.embedding_model_path
     defect = snapshot_defect(path, config.embedding.revision)
@@ -254,12 +254,12 @@ def build_read_cut(
     local_op_factory: LocalOpFactory,
     api_op_factory: ApiOpFactory,
 ) -> Callable[[str], list[float]]:
-    """Corte texto→vector del read path con las ops inyectadas desde el root (D59).
+    """Text→vector cut of the read path with ops injected from the root (D59).
 
-    `local`: exige el snapshot y construye la op con el **path estable**.
-    `api`: resuelve la clave ANTES de llamar a la factory (sin clave no se
-    toca el proveedor); conserva el mapeo `E_API_AUTH`/scrub de la casa.
-    `none`: error tipado defensivo (el seam `is_available` ya respondió antes).
+    `local`: requires the snapshot and builds the op with the **stable path**.
+    `api`: resolves the key BEFORE calling the factory (with no key the
+    provider is untouched); keeps the house `E_API_AUTH`/scrub mapping.
+    `none`: defensive typed error (the `is_available` seam already answered before).
     """
     provider_mode = mode(config)
     if provider_mode == "none":
@@ -271,7 +271,7 @@ def build_read_cut(
         api_key = config.embedding.resolve_api_key()
         if api_key is None:
             raise EmbedderAuthError(env_name_api_key)
-        # Construcción ÚNICA write/read (F1.2): mismo helper que `app.py`.
+        # SINGLE write/read construction (F1.2): same helper as `app.py`.
         effective_model, op_kwargs = litellm_model_and_kwargs(
             config.embedding.model, config.embedding.api_base, config.embedding.api_version
         )
@@ -281,44 +281,44 @@ def build_read_cut(
     return local_cut(local_op_factory(path, config.embedding.device))
 
 
-# --- runner serializado del read path (F2.2 + bound I3): un loop, un vuelo, timeout ---
+# --- serialized runner of the read path (F2.2 + bound I3): one loop, one flight, timeout ---
 
 EMBED_TIMEOUT: Final = EMBED_TIMEOUT_SECONDS
-"""Bound por llamada de embed en el caller (I3): 120 s compartidos con el probe.
+"""Bound per embed call in the caller (I3): 120 s shared with the probe.
 
-Inyectable en tests (`monkeypatch.setattr(embedder, "EMBED_TIMEOUT", …)`): se
-lee como global del módulo en cada llamada. Al vencer, el caller tipado
-recibe `TimeoutError` (los cortes lo traducen como hoy) PERO la corrutina en
-vuelo sigue reteniendo el lock del loop hasta terminar — nada se solapa.
+Injectable in tests (`monkeypatch.setattr(embedder, "EMBED_TIMEOUT", …)`): it is
+read as a module global on each call. On expiry, the typed caller
+receives `TimeoutError` (the cuts translate it as today) BUT the in-flight
+coroutine keeps holding the loop lock until it finishes — nothing overlaps.
 """
 
 _embed_loop: asyncio.AbstractEventLoop | None = None
-"""Loop persistente del hilo dedicado; `None` hasta el primer embed (perezoso)."""
+"""Persistent loop of the dedicated thread; `None` until the first embed (lazy)."""
 
 _embed_loop_lock = threading.Lock()
-"""Creación del loop dedicado, una sola vez (doble chequeo con `_embed_loop`)."""
+"""Creation of the dedicated loop, once only (double check with `_embed_loop`)."""
 
 _embed_async_lock: asyncio.Lock | None = None
-"""Lock de inferencia DENTRO del loop (creado por su hilo antes de `run_forever`).
+"""Inference lock INSIDE the loop (created by its thread before `run_forever`).
 
-Su titularidad vive en el loop: una llamada que vence por timeout deja de
-esperar, pero su corrutina sigue con el lock hasta acabar — el siguiente
-embed se encola en el loop sin solapar jamás (max 1 en vuelo).
+Its ownership lives in the loop: a call expiring by timeout stops
+waiting, but its coroutine keeps the lock until it finishes — the next
+embed queues in the loop without ever overlapping (max 1 in flight).
 """
 
 
 def _loop_main(loop: asyncio.AbstractEventLoop) -> None:
-    """Hilo del loop: crea el lock de inferencia ya dentro del loop y sirve siempre."""
+    """Loop thread: creates the inference lock already inside the loop and always serves."""
     global _embed_async_lock
     _embed_async_lock = asyncio.Lock()
     loop.run_forever()
 
 
 def _dedicated_loop() -> asyncio.AbstractEventLoop:
-    """Loop del hilo daemon `tepochcalli-read-embed`, creado una vez bajo candado.
+    """Loop of the daemon thread `tepochcalli-read-embed`, created once under lock.
 
-    Si la creación falla, la excepción propaga: jamás se traga (sin loop no hay
-    embed de lectura posible, y el caller debe ver el fallo real).
+    If creation fails, the exception propagates: never swallowed (without a loop there is no
+    possible read embed, and the caller must see the real failure).
     """
     global _embed_loop
     if _embed_loop is not None:
@@ -336,20 +336,20 @@ def _dedicated_loop() -> asyncio.AbstractEventLoop:
 async def _run_embedded[ResultT](
     make_coro: Callable[[], Coroutine[Any, Any, ResultT]],
 ) -> ResultT:
-    """El embed bajo el lock del loop: un vuelo a la vez, carga incluida (F2.2)."""
+    """Run the embed under the loop lock: one flight at a time, load included (F2.2)."""
     lock = _embed_async_lock
-    assert lock is not None  # creado en el hilo del loop antes de run_forever
+    assert lock is not None  # created in the loop thread before run_forever
     async with lock:
         return await make_coro()
 
 
 def _run_serialized[ResultT](make_coro: Callable[[], Coroutine[Any, Any, ResultT]]) -> ResultT:
-    """Envía el embed al loop dedicado (shield) y espera con bound `EMBED_TIMEOUT`.
+    """Send the embed to the dedicated loop (shield) and waits with bound `EMBED_TIMEOUT`.
 
-    I3: el timeout solo suelta al CALLER (tipado `TimeoutError`, que los cortes
-    ya traducen: api ⇒ cause `timeout`; local ⇒ su reintento/clasificación);
-    la corrutina en vuelo conserva el lock del loop hasta terminar y la
-    siguiente llamada se encola tras ella sin solapar.
+    I3: the timeout only releases the CALLER (typed `TimeoutError`, which the cuts
+    already translate: api ⇒ cause `timeout`; local ⇒ its retry/classification);
+    the in-flight coroutine keeps the loop lock until it finishes and the
+    next call queues behind it without overlapping.
     """
 
     async def _supervised() -> ResultT:
@@ -360,22 +360,22 @@ def _run_serialized[ResultT](make_coro: Callable[[], Coroutine[Any, Any, ResultT
 
 
 def local_cut(op: AsyncEmbedder) -> Callable[[str], list[float]]:
-    """Ejecuta la op local y clasifica sus fallos (offline vs inválido) — flag D7."""
+    """Run the local op and classifies its failures (offline vs invalid) — D7 flag."""
 
     def cut(text: str) -> list[float]:
         try:
-            # Runner serializado en el loop dedicado (F2.2): este callable es
-            # sync por contrato del puerto y el lector lo invoca vía hilo.
+            # Serialized runner on the dedicated loop (F2.2): this callable is
+            # sync by port contract and the reader invokes it via a thread.
             return _to_floats(_run_serialized(lambda: op.embed(text)))
-        except Exception as exc:  # noqa: BLE001 — frontera: se clasifica TODO
-            # Un fallo de la PRIMERA carga puede ser transitorio (carrera de
-            # construcción en frío, beta.14): se reintenta UNA vez y el detalle
-            # jamás se descarta en silencio — queda en el log del server.
+        except Exception as exc:  # noqa: BLE001 — boundary: EVERYTHING is classified
+            # A FIRST-load failure may be transient (cold-build race,
+            # beta.14): it is retried ONCE and the detail
+            # is never silently discarded — it stays in the server log.
             detail = f"{type(exc).__name__}: {exc}"
             logger.warning("local embed failed (first attempt, retrying once): %s", detail)
             try:
                 return _to_floats(_run_serialized(lambda: op.embed(text)))
-            except Exception as exc2:  # noqa: BLE001 — frontera: se clasifica TODO
+            except Exception as exc2:  # noqa: BLE001 — boundary: EVERYTHING is classified
                 detail = f"{type(exc2).__name__}: {exc2}"
                 logger.warning("local embed failed after retry: %s", detail)
                 if _offline_mode():
@@ -391,12 +391,12 @@ def api_cut(
     api_key: str,
     env_name_api_key: str,
 ) -> Callable[[str], list[float]]:
-    """Ejecuta la op de API y clasifica el fallo del proveedor (F1.5, sin códigos nuevos).
+    """Run the API op and classifies the provider failure (F1.5, no new codes).
 
-    401/403 ⇒ `EmbedderAuthError` (SOLO el nombre de la variable, causa
+    401/403 ⇒ `EmbedderAuthError` (ONLY the variable name, cause
     `"auth"`); 404/BadRequest ⇒ `EmbedderModelError` (`"not_found"` /
-    `"bad_request"`); 429/timeout/red ⇒ `EmbedderApiError` (→ `INTERNAL` con
-    `details.cause`). Todo mensaje viaja scrubeado (`***`) y `from None`.
+    `"bad_request"`); 429/timeout/network ⇒ `EmbedderApiError` (→ `INTERNAL` with
+    `details.cause`). Every message travels scrubbed (`***`) and `from None`.
     """
 
     def cut(text: str) -> list[float]:
@@ -404,7 +404,7 @@ def api_cut(
             return _to_floats(_run_serialized(lambda: op.embed(text)))
         except EmbedderAuthError:
             raise
-        except Exception as exc:  # noqa: BLE001 — frontera: se traduce TODO antes de elevar
+        except Exception as exc:  # noqa: BLE001 — boundary: EVERYTHING is translated before raising
             if _is_auth_error(exc):
                 raise EmbedderAuthError(env_name_api_key, cause="auth") from None
             cause = _provider_cause(exc)
@@ -416,27 +416,27 @@ def api_cut(
 
 
 def _to_floats(vector: object) -> list[float]:
-    """Normaliza el `NDArray` de la op a `list[float]` (contrato del puerto)."""
+    """Normalize the op's `NDArray` to `list[float]` (port contract)."""
     return [float(value) for value in cast(Iterable[float], vector)]
 
 
 def _is_auth_error(exc: BaseException) -> bool:
-    """401/403 por status o por nombre de clase (patrón de la fuente cocoindex)."""
+    """401/403 by status or by class name (cocoindex source pattern)."""
     if getattr(exc, "status_code", None) in (401, 403):
         return True
     return type(exc).__name__ in {"AuthenticationError", "PermissionDeniedError"}
 
 
 def _provider_cause(exc: BaseException) -> str | None:
-    """Token de causa del proveedor (F1.5) vía la tabla ÚNICA del flow (corrector).
+    """Return the provider cause token (F1.5) via the flow's SINGLE table (corrector).
 
-    `flow.config.provider_cause_token` es la única tabla status→token; aquí
-    solo se delega (el respaldo `network`/`None` lo decide cada lado: el probe
-    cae a `network`, los cortes a `INTERNAL` sin causa).
+    `flow.config.provider_cause_token` is the only status→token table; here
+    it is only delegated to (the `network`/`None` fallback is decided by each side: the probe
+    falls to `network`, the cuts to `INTERNAL` with no cause).
     """
     return provider_cause_token(exc)
 
 
 def _scrub(message: str, secret: str) -> str:
-    """Elimina el valor de la clave de cualquier texto de terceros (plan §9)."""
+    """Remove the key value from any third-party text (plan §9)."""
     return message.replace(secret, "***")

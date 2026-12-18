@@ -1,61 +1,61 @@
-"""Servidor MCP `tepochcalli-rag`: `MCPServer`, composition root y registro de las 7 tools (T1-T11).
+"""MCP server `tepochcalli-rag`: `MCPServer`, composition root and registry of the 7 tools (T1-T11).
 
-Spike de anclaje fail-fast (tasks/plan.md §3) contra `mcp==2.3.0`, verificado
-en la fuente INSTALADA (`venv/lib/python3.12/site-packages/mcp/`), no de
-memoria:
+Fail-fast anchoring spike (tasks/plan.md §3) against `mcp==2.3.0`, verified
+in the INSTALLED source (`venv/lib/python3.12/site-packages/mcp/`), not from
+memory:
 
-* `FastMCP` → `MCPServer`: `mcp.server.fastmcp` ya no tiene API; existe solo
-  como shim que lanza `ModuleNotFoundError` con mensaje de migración
-  (`mcp/server/fastmcp.py`). La forma real es
+* `FastMCP` → `MCPServer`: `mcp.server.fastmcp` no longer has an API; it exists only
+  as a shim raising `ModuleNotFoundError` with a migration message
+  (`mcp/server/fastmcp.py`). The real form is
   `from mcp.server.mcpserver import MCPServer`.
-* El transporte se configura en `run()`: `MCPServer(...)` no acepta puerto ni
-  transporte en el constructor; `server.run()` corre **stdio** por omisión
+* Transport is configured in `run()`: `MCPServer(...)` accepts no port nor
+  transport in the constructor; `server.run()` runs **stdio** by default
   (`def run(self, transport: Literal["stdio", "sse", "streamable-http"] = "stdio", ...)`).
-* `ToolError` NO sirve para nuestro contrato: mete texto libre en `content`
-  y ahora vive en `mcp.server.mcpserver.exceptions` (ya no en `mcp.types`).
-  El contrato congelado exige `content[0].text` = JSON canónico
-  `{error:{code,message,…}}` (spec-mcp-server §Manejo de errores), nunca
-  texto libre ⇒ los handlers NO lanzan `ToolError`: construyen
-  `CallToolResult` explícito (`mcp.types.CallToolResult`; en el wire el
-  campo es `isError`). El SDK lo confirma en su fuente:
-  `func_metadata.convert_result` devuelve intacto cualquier `CallToolResult`
-  devuelto por el handler —también un handler `async`—, y anotar el handler
-  `-> CallToolResult` anula el `outputSchema` estructurado (salida
-  unstructured) — lo que nuestro JSON canónico necesita.
-* **stdout es exclusivo del JSON-RPC.** El SDK v2 ya se protege: el
-  transporte stdio RECLAMA fd 1 durante el servicio y desvía cualquier
-  salida espuria (prints de bibliotecas) hacia stderr
-  (`mcp/server/stdio.py`, issue #1933); aun así, la regla de la casa se
-  mantiene: todo log propio va a stderr vía `logging`, jamás `print`.
-* Los tipos `CallToolResult`/`TextContent` se importan de `mcp.types`
-  (reexporta la distribución hermana `mcp_types==2.3.0`).
+* `ToolError` does NOT serve our contract: it puts free text in `content`
+  and now lives in `mcp.server.mcpserver.exceptions` (no longer in `mcp.types`).
+  The frozen contract demands `content[0].text` = canonical JSON
+  `{error:{code,message,…}}` (spec-mcp-server §Error handling), never
+  free text ⇒ handlers do NOT raise `ToolError`: they build an explicit
+  `CallToolResult` (`mcp.types.CallToolResult`; on the wire the
+  field is `isError`). The SDK confirms it in its source:
+  `func_metadata.convert_result` returns intact any `CallToolResult`
+  returned by the handler —also an `async` handler—, and annotating the handler
+  `-> CallToolResult` nullifies the structured `outputSchema` (unstructured output)
+  — what our canonical JSON needs.
+* **stdout is exclusive to JSON-RPC.** SDK v2 already protects itself: the
+  stdio transport CLAIMS fd 1 during service and diverts any
+  spurious output (library prints) to stderr
+  (`mcp/server/stdio.py`, issue #1933); even so, the house rule is
+  kept: all own logging goes to stderr via `logging`, never `print`.
+* The `CallToolResult`/`TextContent` types are imported from `mcp.types`
+  (reexported by the sibling distribution `mcp_types==2.3.0`).
 
-**Composition root (patrón T1, cerrado en T2/T3):** este es el ÚNICO módulo
-del paquete que conoce el SDK y la config del vault; el motor (`lancedb`,
-`cocoindex`) lo tocan solo él y `backend.py` — desde W2 el lector del vault
-(`_VaultSearchBackend`) vive en `tepochcalli_mcp.backend`, el SEGUNDO adaptador
-de la capa MCP (infraestructura, como `adapters/` en Phase 1; el test de
-arquitectura lo pinza con su caso propio). El wiring de `search` (T2/G1):
-`_vault_root` → `load_config` → `backend._VaultSearchBackend` (lector
-`LanceDBChunkReader` + embedder de
-`embedder.py`, perezosos para que `tools/list` y el arranque stdio no carguen
-torch ni el modelo) → inyectado al handler `tools/search.py` como FACTORY
-(`backend_factory`), para que el arranque quede BAJO `@errors.internal_guard`
-— si el backend se construye aquí, antes de llamar, un fallo escapa al SDK con
-texto libre (G1). El wiring de `index_refresh` (T3): tres seams perezosos —
-`_refresh_once` (`refresh_blocking()` + `dataclasses.asdict`, la única zona
-que serializa el `RefreshReport`), `_embedder_available` (costura `E_NO_EMBEDDER`
-de `embedder.is_available`) y `_index_exists` — que el handler invoca bajo la
-MISMA guarda (`rag_status`, T4, consume `_meta_seam`/`_vault_config`/
-`_config_valid` de este mismo módulo). El wiring de `add_source` (T5): tres
-seams — `_vault_root`, `_convert_seam` (markitdown en worker TERMINABLE vía
-`tepochcalli_mcp.convert_worker`, F2.3; el hijo importa la librería
-perezosamente para no pagar su coste en `tools/list`) y `_refresh_once`
-(el MISMO de T3). **Desviación del plan §5
-respecta a `convert.py`:** el diagrama dibuja `TOOLS → CONV`, pero la puerta
-de arquitectura (y la regla textual del mismo §5) impiden que `tools.*`
-importe `markitdown`; la costura se inyecta AQUÍ desde el composition root —
-el detalle y su rationale viven en el docstring de `tools/add_source.py`.
+**Composition root (T1 pattern, closed in T2/T3):** this is the ONLY module
+of the package that knows the SDK and the vault config; the engine (`lancedb`,
+`cocoindex`) is touched only by it and by `backend.py` — since W2 the vault reader
+(`_VaultSearchBackend`) lives in `tepochcalli_mcp.backend`, the SECOND adapter
+of the MCP layer (infrastructure, like `adapters/` in Phase 1; the architecture test
+pins it with its own case). The `search` wiring (T2/G1):
+`_vault_root` → `load_config` → `backend._VaultSearchBackend` (reader
+`LanceDBChunkReader` + embedder of
+`embedder.py`, lazy so that `tools/list` and stdio startup do not load
+torch nor the model) → injected into the `tools/search.py` handler as a FACTORY
+(`backend_factory`), so that startup stays UNDER `@errors.internal_guard`
+— if the backend were built here, before calling, a failure would escape to the SDK with
+free text (G1). The `index_refresh` wiring (T3): three lazy seams —
+`_refresh_once` (`refresh_blocking()` + `dataclasses.asdict`, the only place
+that serializes the `RefreshReport`), `_embedder_available` (`E_NO_EMBEDDER`
+seam of `embedder.is_available`) and `_index_exists` — which the handler invokes under the
+SAME guard (`rag_status`, T4, consumes `_meta_seam`/`_vault_config`/
+`_config_valid` of this same module). The `add_source` wiring (T5): three
+seams — `_vault_root`, `_convert_seam` (markitdown in a TERMINABLE worker via
+`tepochcalli_mcp.convert_worker`, F2.3; the child imports the library
+lazily so as not to pay its cost on `tools/list`) and `_refresh_once`
+from T3). **Deviation from plan §5
+regarding `convert.py`:** the diagram draws `TOOLS → CONV`, but the architecture
+gate (and the textual rule of the same §5) prevent `tools.*` from
+importing `markitdown`; the seam is injected HERE from the composition root —
+the detail and its rationale live in the docstring of `tools/add_source.py`.
 """
 
 from __future__ import annotations
@@ -114,59 +114,59 @@ logger = logging.getLogger("tepochcalli_mcp")
 server = MCPServer(name="tepochcalli-rag", version=__version__)
 
 CONTRACT_ROOT_ENV: Final = "TEPOCHCALLI_ROOT"
-"""Nombre de la raíz del vault en el contrato MCP (`opencode.json` → `environment`).
+"""Name of the vault root in the MCP contract (`opencode.json` → `environment`).
 
-Spec-mcp-server §Carga de configuración. El flow NO lo conoce: su nombre es
-`TEPOCHCALLI_VAULT_ROOT` (Phase 1) y la traducción ocurre en `_vault_root`,
-el composition root — un solo nombre para el vault en todo el sistema.
+Spec-mcp-server §Config loading. The flow does NOT know it: its name is
+`TEPOCHCALLI_VAULT_ROOT` (Phase 1) and translation happens in `_vault_root`,
+the composition root — a single name for the vault in the whole system.
 """
 
 
 _state_lock = threading.RLock()
-"""Candado ÚNICO del estado de proceso (`_config_cache` + `_backend_instance`).
+"""SINGLE process-state lock (`_config_cache` + `_backend_instance`).
 
-`_backend()` llama a `_config_snapshot()` en su cuerpo (anidado), así que es
-`RLock` y compartido: sin inversión de orden posible. El dispatcher MCP corre
-cada request en su tarea y `search` entra vía `asyncio.to_thread`: sin este
-candado, dos primeras búsquedas en paralelo construían dos backends (y dos
-ops/modelos) en carrera — el `E_MODEL_INVALID` transitorio de beta.14.
+`_backend()` calls `_config_snapshot()` in its body (nested), so it is
+`RLock` and shared: no possible order inversion. The MCP dispatcher runs
+each request on its own task and `search` enters via `asyncio.to_thread`: without this
+lock, two parallel first searches built two backends (and two
+ops/models) in a race — the transient `E_MODEL_INVALID` of beta.14.
 """
 
 _backend_instance: _VaultSearchBackend | None = None
 
 _config_cache: tuple[tuple[object, ...], Config, bool] | None = None
-"""Config memoizada + validez del toml por `(vault, INDEXER_DIR, MODEL_DIR, mtime, size)`.
+"""Memoized config + toml validity by `(vault, INDEXER_DIR, MODEL_DIR, mtime, size)`.
 
-`rag_status` invoca cuatro seams que ANTES parseaban el TOML por separado
-(spec §rag_status); la memoización lo deja en UNA lectura en frío y cero
-mientras el fichero y las DOS env que `load_config` consulta (`INDEXER_DIR`,
-`MODEL_DIR`) no cambien — incluirlas en la clave conserva la semántica
-«cambiar el entorno no exige reiniciar el server» de `_indexer_roots_seam` y
+`rag_status` invokes four seams that BEFORE parsed the TOML separately
+(spec §rag_status); memoization leaves it at ONE cold read and zero
+while the file and the TWO envs `load_config` consults (`INDEXER_DIR`,
+`MODEL_DIR`) do not change — including them in the key preserves the semantics
+“changing the environment does not demand restarting the server” of `_indexer_roots_seam` and
 `_embedder_available`.
 """
 
 
 def _vault_root() -> Path:
-    """Raíz del vault con la MISMA regla que el flow (`resolve_vault_root`).
+    """Vault root with the SAME rule as the flow (`resolve_vault_root`).
 
-    **Traducción T9 (aquí, en el composition root):** el contrato MCP nombra
-    la raíz `TEPOCHCALLI_ROOT` (spec-mcp-server §Carga de configuración; la
-    inyecta `obsidian-workspace/opencode.json`) y el flow resuelve con
-    `TEPOCHCALLI_VAULT_ROOT` — un solo nombre para el vault, traducido en el
-    ÚNICO módulo que conoce ambos lados (ADR-005). La env queda traducida en
-    el proceso, de modo que `refresh_blocking()` (que llama
-    `resolve_vault_root()` directo) ve el mismo vault sin conocer el nombre
-    del contrato. `setdefault`: si el nombre del flow ya está (tests,
-    `verify.py`), no se pisa.
+    **T9 translation (here, in the composition root):** the MCP contract names
+    the root `TEPOCHCALLI_ROOT` (spec-mcp-server §Config loading; it is injected by
+    `obsidian-workspace/opencode.json`) and the flow resolves with
+    `TEPOCHCALLI_VAULT_ROOT` — a single name for the vault, translated in the
+    ONLY module that knows both sides (ADR-005). The env stays translated in
+    the process, so that `refresh_blocking()` (which calls
+    `resolve_vault_root()` directly) sees the same vault without knowing the contract's name.
+    name. `setdefault`: if the flow name is already there (tests,
+    `verify.py`), it is not overwritten.
 
-    Revisión Phase 2 (eje 7, 2026-10-27): el retorno va `.resolve()` — la env
-    (p. ej. `TEPOCHCALLI_ROOT: "."` de `opencode.json`) es RELATIVA al cwd del
-    harness, y el cwd del proceso stdio NO tiene por qué ser el vault;
-    resuelto, todo path/walk/written_to depende solo del filesystem, no del
-    directorio de lanzamiento.
+    Phase 2 review (axis 7, 2026-10-27): the return goes `.resolve()` — the env
+    (e.g. `TEPOCHCALLI_ROOT: "."` of `opencode.json`) is RELATIVE to the harness cwd,
+    and the stdio process cwd does NOT have to be the vault;
+    resolved, every path/walk/written_to depends only on the filesystem, not on the
+    launch directory.
 
-    Import perezoso de `tepochcalli_flow.app` — arrastra `cocoindex` y no
-    debe frenar el arranque stdio ni `tools/list`.
+    Lazy import of `tepochcalli_flow.app` — it drags `cocoindex` and must not
+    slow stdio startup nor `tools/list`.
     """
     from tepochcalli_flow.app import VAULT_ROOT_ENV, resolve_vault_root
 
@@ -176,7 +176,7 @@ def _vault_root() -> Path:
 
 
 def _config_stamp(vault_root: Path) -> tuple[object, ...]:
-    """Clave de caché de la config: vault, env que la modulan y sello del toml."""
+    """Cache key of the config: vault, envs modulating it and toml stamp."""
     stamp: tuple[object, ...] = (
         str(vault_root),
         os.environ.get(INDEXER_DIR_ENV, ""),
@@ -185,12 +185,12 @@ def _config_stamp(vault_root: Path) -> tuple[object, ...]:
     try:
         stat = (vault_root / CONFIG_RELPATH).stat()
     except OSError:
-        return (*stamp, -1, -1)  # ausente/ilegible: los defaults son estables
+        return (*stamp, -1, -1)  # absent/unreadable: defaults are stable
     return (*stamp, stat.st_mtime_ns, stat.st_size)
 
 
 def _toml_parses(vault_root: Path) -> bool:
-    """`tepochcalli.toml` existe y parsea como TOML (ausente ⇒ `True`, opcional)."""
+    """`tepochcalli.toml` exists and parses as TOML (absent ⇒ `True`, optional)."""
     try:
         tomllib.loads((vault_root / CONFIG_RELPATH).read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -201,70 +201,70 @@ def _toml_parses(vault_root: Path) -> bool:
 
 
 def _config_snapshot(vault_root: Path) -> tuple[Config, bool]:
-    """`(Config, toml_parsea)` memoizado — `ModelDirError` (B′) NO se cachea (sube)."""
+    """Memoized `(Config, toml_parses)` — `ModelDirError` (B′) is NOT cached (it rises)."""
     global _config_cache
     stamp = _config_stamp(vault_root)
-    cached = _config_cache  # fast path: lectura atómica bajo el GIL, sin candado
+    cached = _config_cache  # fast path: atomic read under the GIL, no lock
     if cached is not None and cached[0] == stamp:
         return cached[1], cached[2]
     with _state_lock:
-        cached = _config_cache  # re-chequeo: otro hilo pudo poblarla ya
+        cached = _config_cache  # re-check: another thread may have populated it already
         if cached is not None and cached[0] == stamp:
             return cached[1], cached[2]
-        config = load_config(vault_root)  # puede lanzar ModelDirError: no se cachea
+        config = load_config(vault_root)  # may raise ModelDirError: not cached
         valid = _toml_parses(vault_root)
         _config_cache = (stamp, config, valid)
         return config, valid
 
 
 def _backend() -> _VaultSearchBackend:
-    """Backend del vault — cache CON invalidación por cambio de config (riesgo R2, CP-B).
+    """Vault backend — cache WITH invalidation on config change (risk R2, CP-B).
 
-    **Decisión R2 (documentada aquí, en `tests/unit/test_mcp_server_backend.py`
-    y en el reporte T6):** la config se relee por CADA invocación —memoizada por
-    `_config_snapshot`, así que una lectura barata, no `load_config` entero— y si
-    la config CAMBIÓ — swap de modelo en la misma sesión (ADR-008: `tepochcalli
-    config embedder` + reindex sin reiniciar el server)— el backend se
-    RECONSTRUYE con la config NUEVA. Así `search` y `rag_status` nombran
-    siempre la MISMA config viva en una sesión, y el lector con el modelo del
-    swap se construye en la primera búsqueda posterior. `Config.__eq__`
-    compara las secciones parseadas, no `models_dir` (firma del dataclass): un
-    cambio de raíz de vault no dispara rebuild. Como T2, la factory se invoca
-    DENTRO del handler bajo `@errors.internal_guard` (G1).
+    **R2 decision (documented here, in `tests/unit/test_mcp_server_backend.py`
+    and in the T6 report):** config is re-read on EACH invocation —memoized by
+    `_config_snapshot`, so a cheap read, not a full `load_config`— and if
+    the config CHANGED — model swap in the same session (ADR-008: `tepochcalli
+    config embedder` + reindex without restarting the server)— the backend is
+    REBUILT with the NEW config. Thus `search` and `rag_status` always name
+    the SAME live config in a session, and the reader with the swap's model
+    is built on the first posterior search. `Config.__eq__`
+    compares the parsed sections, not `models_dir` (dataclass signature): a
+    vault-root change does not trigger a rebuild. As in T2, the factory is invoked
+    INSIDE the handler under `@errors.internal_guard` (G1).
     """
     global _backend_instance
     vault_root = _vault_root()
     config = _config_snapshot(vault_root)[0]
-    instance = _backend_instance  # fast path sin candado (lectura atómica)
+    instance = _backend_instance  # lock-free fast path (atomic read)
     if instance is not None and instance.config == config:
         return instance
     with _state_lock:
-        # Re-chequeo bajo el candado: otro hilo pudo construir ya con esta
-        # config; `_config_snapshot` está fuera para no anidar sobre la marcha
-        # (el `RLock` compartido lo haría seguro igualmente).
+        # Re-check under the lock: another thread may have already built with this
+        # config; `_config_snapshot` is outside so as not to nest on the fly
+        # (the shared `RLock` would make it safe anyway).
         if _backend_instance is None or _backend_instance.config != config:
             _backend_instance = _VaultSearchBackend(vault_root, config)
         return _backend_instance
 
 
 _last_refresh_roots_state: tuple[str, ...] = ()
-"""Raíces de la última indexación EFECTIVA de la sesión (T8/D42) — estado en memoria.
+"""Roots of the last EFFECTIVE indexing of the session (T8/D42) — in-memory state.
 
-`rag_status.index.last_refresh_roots` lo publica y NO se persiste: las raíces
-viven solo en la invocación (ADR-010 §4.1), y el arranque del proceso las
-deja vacías. Lo escribe `_refresh_once` al cerrar un refresh no bloqueado.
+`rag_status.index.last_refresh_roots` publishes it and it is NOT persisted: roots
+live only in the invocation (ADR-010 §4.1), and process startup leaves
+them empty. `_refresh_once` writes it when closing an unblocked refresh.
 """
 
 
 _FRESH_REFRESH_TIMEOUT_SECONDS: Final = 900
-"""Bound del subproceso fresco de rebuild — paridad con el wizard (`REFRESH_TIMEOUT`)."""
+"""Bound of the fresh rebuild subprocess — parity with the wizard (`REFRESH_TIMEOUT`)."""
 
 
 def _is_device_unsupported(exc: BaseException) -> bool:
-    """Cadena de causas con un `DeviceUnsupportedError` del flow (por nombre).
+    """Cause chain with a flow `DeviceUnsupportedError` (by name).
 
-    Por NOMBRE de clase (nunca `isinstance`): el lifespan puede envolver el
-    fallo y el gate corre como `__main__` (clase distinta, mismo nombre).
+    By class NAME (never `isinstance`): the lifespan may wrap the
+    failure and the gate runs as `__main__` (different class, same name).
     """
     seen: set[int] = set()
     current: BaseException | None = exc
@@ -277,12 +277,12 @@ def _is_device_unsupported(exc: BaseException) -> bool:
 
 
 def _guard_device(config: Config) -> None:
-    """Device `cuda*` sin build CUDA ⇒ `EmbedderModelError` tipado, sin escrituras.
+    """`cuda*` device with no CUDA build ⇒ typed `EmbedderModelError`, no writes.
 
-    Corre en el seam ANTES de tocar el índice: el lifespan de un proceso MCP
-    caliente no se re-provee tras un swap de device, así que fiarlo solo a
-    `_build_embedder` dejaría el caso en silencio en este proceso. El
-    precheck es el mismo del gate (`flow/__main__._precheck_cuda_device`).
+    Runs at the seam BEFORE touching the index: the lifespan of a hot MCP
+    process is not re-provided after a device swap, so trusting it only to
+    `_build_embedder` would leave the case silent in this process. The
+    precheck is the same as the gate's (`flow/__main__._precheck_cuda_device`).
     """
     if config.embedding.provider != "local" or not config.embedding.device.startswith("cuda"):
         return
@@ -295,12 +295,12 @@ def _guard_device(config: Config) -> None:
 
 
 def _index_mismatch() -> tuple[set[str], str] | None:
-    """`(modelos_del_índice, esperado)` si hay filas de OTRO modelo; si no `None`.
+    """`(index_models, expected)` if there are rows of ANOTHER model; else `None`.
 
-    Mismo patrón que `search` (`index_models != {expected_model}`), vía el
-    backend cacheado por generación: una lectura de estado por refresh, no
-    por búsqueda. Sin modelo configurado (`none`/vacío) no hay cruce que
-    juzgar — el corte `E_NO_EMBEDDER` del handler ya respondió antes.
+    Same pattern as `search` (`index_models != {expected_model}`), via the
+    generation-cached backend: one state read per refresh, not per
+    search. With no configured model (`none`/empty) there is no crossing to
+    judge — the handler's `E_NO_EMBEDDER` cut already answered before.
     """
     config = _config_snapshot(_vault_root())[0]
     if config.embedding.provider == "none":
@@ -315,14 +315,14 @@ def _index_mismatch() -> tuple[set[str], str] | None:
 
 
 def _run_fresh_refresh_subprocess(vault_root: Path) -> dict[str, object]:
-    """Rebuild en SUBPROCESO FRESCO: `sys.executable -m tepochcalli_flow refresh`.
+    """Rebuild in a FRESH SUBPROCESS: `sys.executable -m tepochcalli_flow refresh`.
 
-    El mismo mecanismo que el wizard (`flow_contract::spawn_refresh`): un
-    proceso nuevo re-provee el lifespan del flow con la config vigente
-    (modelo/device nuevos), cosa que un proceso MCP caliente no hace.
-    stdout = UNA línea JSON de contadores (+ `locked` aditivo); cualquier
-    fallo (spawn, rc≠0, JSON ilegible) es `RuntimeError` SIN texto del hijo
-    — su stderr puede ecoar detalle del proveedor; el caller lo traduce.
+    The same mechanism as the wizard (`flow_contract::spawn_refresh`): a
+    new process re-provides the flow lifespan with the current config
+    (new model/device), which a hot MCP process does not do.
+    stdout = ONE JSON line of counters (+ additive `locked`); any
+    failure (spawn, rc≠0, unreadable JSON) is `RuntimeError` WITHOUT child text
+    — its stderr may echo provider detail; the caller translates it.
     """
     env = {**os.environ, VAULT_ROOT_ENV: str(vault_root)}
     try:
@@ -348,22 +348,22 @@ def _run_fresh_refresh_subprocess(vault_root: Path) -> dict[str, object]:
         locked = payload.get("locked", False)
         if not isinstance(locked, bool):
             raise ValueError("locked no es bool")
-    except Exception as exc:  # noqa: BLE001 — stdout ilegible = rebuild no probado
+    except Exception as exc:  # noqa: BLE001 — unreadable stdout = unproven rebuild
         raise RuntimeError(f"fresh refresh output unparseable: {type(exc).__name__}") from None
     return {**counters, "locked": locked}
 
 
 def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> None:
-    """Sidecar `db/index-meta.json` al modelo reconstruido (solo si existe).
+    """Sidecar `db/index-meta.json` to the rebuilt model (only if it exists).
 
-    El wizard lee el sidecar para detectar drift (`maintenance::run_reindex`):
-    tras un rebuild MCP exitoso quedaría nombrando el modelo viejo. Se
-    reescribe atómico (tmp + `os.replace`, `600`) con `dims: null` — los
-    contadores del refresh no llevan dims y mentir con las viejas sería
-    peor; el wizard las mide con su gate si las necesita. Si el sidecar no
-    existe (vault degraded sin embedder nunca escrito por el wizard) NO se
-    inventa: `resume` del wizard usa su existencia como marca I5. Un fallo
-    de escritura se loguea y se traga: el índice ya es la verdad para MCP.
+    The wizard reads the sidecar to detect drift (`maintenance::run_reindex`):
+    after a successful MCP rebuild it would keep naming the old model. It is
+    rewritten atomically (tmp + `os.replace`, `600`) with `dims: null` — the
+    refresh counters carry no dims and lying with the old ones would be
+    worse; the wizard measures them with its gate if it needs them. If the sidecar
+    does not exist (degraded vault with no embedder never written by the wizard) it is NOT
+    invented: wizard `resume` uses its existence as the I5 mark. A write
+    failure is logged and swallowed: the index is already the truth for MCP.
     """
     sidecar = vault_root / DB_RELPATH.parent / "index-meta.json"
     if not sidecar.is_file():
@@ -395,38 +395,38 @@ def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> None:
 def _refresh_once(
     directories: tuple[str, ...] | None = None, *, latency_gate: bool = True
 ) -> dict[str, object]:
-    """Seam T3 + raíces T8 + traducción T6: ciclo Δ + `asdict` — único punto que serializa.
+    """T3 seam + T8 roots + T6 translation: Δ cycle + `asdict` — single serialization point.
 
-    `refresh_blocking(directories)` es síncrono y bloqueante: el handler lo
-    corre con `asyncio.to_thread`; el candado vive DENTRO (un refresh
-    bloqueado devuelve tres ceros con `locked: true` sin ejecutar update).
-    `asdict` copia los campos EN SU ORDEN — el handler devuelve ese dict tal
-    cual, sin recalcular.
+    `refresh_blocking(directories)` is synchronous and blocking: the handler
+    runs it with `asyncio.to_thread`; the lock lives INSIDE (a held refresh
+    returns three zeros with `locked: true` without running an update).
+    `asdict` copies the fields IN THEIR ORDER — the handler returns that dict
+    as-is, without recomputing.
 
-    **Raíces (T8):** `None` ⇒ `Config.indexer_roots` (`INDEXER_DIR`, por omisión
-    `00-resources/`, D42); una tupla indexa esas raíces y el reporte las
-    declara. Solo un refresh que EFECTIVAMENTE indexó anota
-    `_last_refresh_roots_state` — un candado retenido no es una indexación.
+    **Roots (T8):** `None` ⇒ `Config.indexer_roots` (`INDEXER_DIR`, default
+    `00-resources/`, D42); a tuple indexes those roots and the report declares them.
+    Only a refresh that EFFECTIVELY indexed notes
+    `_last_refresh_roots_state` — a held lock is not an indexing.
 
-    **Traducción T6 (aquí, en el composition root — dirección correcta flow→mcp):**
-    `EmbeddingApiKeyMissingError` del flow (litellm sin `env_name_api_key`) ⇒
-    `embedder.EmbedderAuthError` de dominio, que `index_refresh`/`add_source`
-    responden como `E_API_AUTH`. `from None` corta la cadena: el log del guard
-    nunca hereda texto del flow. Los rechazos de API que ocurren DENTRO del
-    update (401 real, rate limit) escapan como excepciones de litellm ⇒
-    `INTERNAL` con la política de redacción del flow — documentado en el
-    reporte T6 como límite del camino de escritura.
+    **T6 translation (here, in the composition root — correct flow→mcp direction):**
+    flow `EmbeddingApiKeyMissingError` (litellm with no `env_name_api_key`) ⇒
+    domain `embedder.EmbedderAuthError`, which `index_refresh`/`add_source`
+    answer as `E_API_AUTH`. `from None` cuts the chain: the guard log
+    never inherits flow text. API rejections occurring INSIDE the
+    update (real 401, rate limit) escape as litellm exceptions ⇒
+    `INTERNAL` with the flow redaction policy — documented in the
+    T6 report as a write-path limit.
 
-    **Invalidación (eje perf):** tras un refresh exitoso se bumpea la generación
-    del índice (`invalidate_models_cache`) — es el ÚNICO escritor, así que la
-    siguiente `search`/`rag_status` re-lee los modelos en vez de servir la caché.
+    **Invalidation (perf axis):** after a successful refresh the index generation is bumped
+    (`invalidate_models_cache`) — it is the ONLY writer, so the
+    next `search`/`rag_status` re-reads the models instead of serving the cache.
 
-    **Rebuild ante mismatch (beta.23):** si las filas son de OTRO modelo que
-    el configurado, el Δ en este proceso escribiría con el embedder del
-    lifespan caliente (viejo) — se reconstruye en subproceso fresco
-    (`_run_fresh_refresh_subprocess`) y se sintetiza el reporte de 6 claves
-    (`files[]` omitido es válido). Sin mismatch: el Δ normal, sin subproceso.
-    El device `cuda*` sin build CUDA se juzga ANTES de tocar el índice.
+    **Rebuild on mismatch (beta.23):** if the rows belong to ANOTHER model than
+    the configured one, the Δ in this process would write with the hot lifespan's embedder
+    (old) — it rebuilds in a fresh subprocess
+    (`_run_fresh_refresh_subprocess`) and synthesizes the 6-key report
+    (`files[]` omitted is valid). With no mismatch: the normal Δ, no subprocess.
+    The `cuda*` device with no CUDA build is judged BEFORE touching the index.
     """
     global _last_refresh_roots_state
     from tepochcalli_flow.app import (
@@ -445,8 +445,8 @@ def _refresh_once(
             fresh = _run_fresh_refresh_subprocess(vault_root)
         except Exception:
             raise embedder.EmbedderMismatchError(index_models, expected_model) from None
-        # El CLI fresco indexa las raíces CONFIGURADAS (sin argumento): el
-        # reporte las declara tal cual, aunque `directories` pidiera otras.
+        # The fresh CLI indexes the CONFIGURED roots (with no argument): the
+        # report declares them as such, even if `directories` asked for others.
         fresh_roots = tuple(str(root) for root in config.indexer_roots)
         fresh_report: dict[str, object] = {
             "scanned": fresh["scanned"],
@@ -465,8 +465,8 @@ def _refresh_once(
     try:
         report = asdict(refresh_blocking(directories, latency_gate=latency_gate))
     except ProviderLatencyGateError as exc:
-        # beta.19/beta.20: gate abortado (lentitud o 429). `getattr`: fakes
-        # antiguos sin los campos aditivos siguen traduciendo.
+        # beta.19/beta.20: aborted gate (slowness or 429). `getattr`: old
+        # fakes without the additive fields keep translating.
         raise embedder.EmbedderLatencyError(
             exc.latency_ms,
             exc.threshold_ms,
@@ -477,34 +477,34 @@ def _refresh_once(
         raise embedder.EmbedderAuthError(exc.env_name_api_key) from None
     except Exception as exc:
         if _is_device_unsupported(exc):
-            # beta.23: el lifespan lo elevó envuelto — tipado, jamás INTERNAL
-            # desnudo ni el `AssertionError` crudo del log de campo.
+            # beta.23: the lifespan raised it wrapped — typed, never bare INTERNAL
+            # nor the raw field-log `AssertionError`.
             raise embedder.EmbedderModelError(
                 "device CUDA no disponible en este build de torch; "
                 "ejecuta `uvx tepochcalli config embedder`"
             ) from None
-        # Fallo del probe/índice YA clasificado por el proveedor (401/404/red):
-        # manda su causa vigente (F1.5), jamás latencia ni INTERNAL desnudo.
-        # Sin token de causa ⇒ propaga tal cual (el guard responde INTERNAL).
+        # Provider-classified probe/index failure (401/404/network):
+        # its current cause rules (F1.5), never latency nor bare INTERNAL.
+        # With no cause token ⇒ it propagates as-is (the guard answers INTERNAL).
         cause = provider_cause_token(exc)
         if cause is None:
             raise
         cfg = _config_snapshot(_vault_root())[0]
         if cause == "auth":
             raise embedder.EmbedderAuthError(cfg.embedding.env_name_api_key, cause=cause) from None
-        # Low beta.18: NO se transporta `str(exc)` — un scrub por replace de la
-        # clave exacta no cubre ecos escapados del proveedor, y el mensaje
-        # scrubeado llegaría al log local vía `internal_guard` (ruta
-        # `add_source`). Texto fijo vacío; solo viaja el token `cause`.
+        # Low beta.18: `str(exc)` is NOT transported — a replace-scrub of the
+        # exact key does not cover provider-escaped echoes, and the scrubbed
+        # message would reach the local log via `internal_guard` (the
+        # `add_source` route). Fixed empty text; only the `cause` token travels.
         if cause in ("not_found", "bad_request"):
             raise embedder.EmbedderModelError("", cause=cause) from None
         raise embedder.EmbedderApiError("", cause=cause) from None
-    # F4.2 (beta.17) + D-FILE2 (beta.19): `files` es ADITIVO y opcional — sin
-    # detalle relevante la clave se omite (forma histórica exacta); `reason`
-    # solo viaja si aplica y `cause` SOLO en entradas `error` (presente con
-    # `null` si no clasifica; ausente en no-error). Los campos de límites
-    # (`size_bytes`/`limit_bytes`/`limit_kind`/`limit_chars`) solo viajan
-    # cuando aplican (valor no `None`): sin ruido en indexados/sin cambios.
+    # F4.2 (beta.17) + D-FILE2 (beta.19): `files` is ADDITIVE and optional — with no
+    # relevant detail the key is omitted (exact historical shape); `reason`
+    # only travels if applicable and `cause` ONLY in `error` entries (present with
+    # `null` if it does not classify; absent in non-error). Limit fields
+    # (`size_bytes`/`limit_bytes`/`limit_kind`/`limit_chars`) only travel
+    # when applicable (non-`None` value): no noise in indexed/unchanged.
     _limit_keys = ("size_bytes", "limit_bytes", "limit_kind", "limit_chars")
     raw_files = report.get("files")
     if isinstance(raw_files, (list, tuple)) and raw_files:
@@ -522,33 +522,33 @@ def _refresh_once(
         ]
     elif not raw_files:
         report.pop("files", None)
-    invalidate_models_cache()  # el índice pudo cambiar: la próxima lectura no reusa
+    invalidate_models_cache()  # the index may have changed: the next read does not reuse
     if not report["locked"]:
         _last_refresh_roots_state = tuple(str(root) for root in report["roots"])
     return report
 
 
 def _refresh_configured() -> dict[str, object]:
-    """Seam de refresh de `add_source`: EXACTAMENTE las raíces configuradas.
+    """`add_source` refresh seam: EXACTLY the configured roots.
 
-    Ya no se une `00-resources/`: si no está declarada en `INDEXER_DIR`,
-    `add_source` se rechaza en el borde ANTES de escribir, así que el conjunto
-    configurado es el que el target del flow debe reconciliar.
+    It no longer joins `00-resources/`: if not declared in `INDEXER_DIR`,
+    `add_source` is rejected at the edge BEFORE writing, so the configured
+    set is the one the flow target must reconcile.
     """
-    # D-GATE beta.18: la ruta interna de `add_source` NO lleva gate — su
-    # fichero recién escrito se indexa siempre (la tool `index_refresh` sí).
+    # D-GATE beta.18: the internal `add_source` route carries NO gate — its
+    # freshly written file is always indexed (the `index_refresh` tool does).
     return _refresh_once(_config_snapshot(_vault_root())[0].indexer_roots, latency_gate=False)
 
 
 async def _convert_seam(uri: str) -> str:
-    """Seam T5/F2.3: fetch+convert en worker TERMINABLE — markdown con frontmatter.
+    """T5/F2.3 seam: fetch+convert in a TERMINABLE worker — markdown with frontmatter.
 
-    El composition root es el ÚNICO punto que puede conocer el conversor
-    (`convert_worker` → `convert.py` → `markitdown`, raíz prohibida en
-    `tools.*`): el handler recibe ESTA costura, no el módulo — desviación
-    `TOOLS → CONV` documentada en `tools/add_source.py`. El hijo importa
-    markitdown perezosamente, así que `tools/list` no paga ese coste.
-    `VaultPathError` del hijo (redirect SSRF) se restaura como tal.
+    The composition root is the ONLY point that can know the converter
+    (`convert_worker` → `convert.py` → `markitdown`, a forbidden root in
+    `tools.*`): the handler receives THIS seam, not the module — `TOOLS → CONV`
+    deviation documented in `tools/add_source.py`. The child imports
+    markitdown lazily, so `tools/list` does not pay that cost.
+    Child `VaultPathError` (SSRF redirect) is restored as such.
     """
     try:
         return await convert_worker.run_conversion(
@@ -561,10 +561,10 @@ async def _convert_seam(uri: str) -> str:
 
 
 async def _convert_local_seam(path: Path, *, source_uri: str, extension_hint: str | None) -> str:
-    """Seam T9/F2.3: worker sobre un documento del vault, sin frontmatter.
+    """T9/F2.3 seam: worker over a vault document, no frontmatter.
 
-    W-06: la costura transporta el `format` del handler como `extension_hint`
-    (pista de conversión del dueño); `None` sin pista (comportamiento previo).
+    W-06: the seam transports the handler's `format` as `extension_hint`
+    (owner conversion hint); `None` with no hint (previous behavior).
     """
     try:
         return await convert_worker.run_conversion(
@@ -585,7 +585,7 @@ async def _convert_local_seam(path: Path, *, source_uri: str, extension_hint: st
 async def _convert_bytes_seam(
     data: bytes, *, filename: str | None, extension: str, source_uri: str
 ) -> str:
-    """Seam T10/F2.3: worker sobre bytes en contexto (fichero temporal de entrada)."""
+    """T10/F2.3 seam: worker over contextual bytes (temporary input file)."""
     fd, name = tempfile.mkstemp(prefix="tepochcalli-convert-bytes-", suffix=".bin")
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -610,89 +610,89 @@ async def _convert_bytes_seam(
 
 
 def _embedder_available() -> bool:
-    """Seam T3: costura `E_NO_EMBEDDER` vía `embedder.is_available` (torch perezoso; D15)."""
+    """T3 seam: `E_NO_EMBEDDER` seam via `embedder.is_available` (lazy torch; D15)."""
     from tepochcalli_mcp.embedder import is_available
 
     return is_available(_config_snapshot(_vault_root())[0])
 
 
 def _last_refresh_roots_seam() -> tuple[str, ...]:
-    """Seam T8: raíces de la última indexación de la sesión (en memoria, no persistidas)."""
+    """T8 seam: roots of the session's last indexing (in memory, not persisted)."""
     return _last_refresh_roots_state
 
 
 def _indexer_roots_seam() -> tuple[str, ...]:
-    """Seam de raíces del índice: `Config.indexer_roots` (`INDEXER_DIR` de `opencode.json`).
+    """Index-roots seam: `Config.indexer_roots` (`INDEXER_DIR` of `opencode.json`).
 
-    Las consume `index_refresh` (el conjunto a indexar) y `add_source` (las
-    únicas raíces admitidas: la escritura va a `00-resources/`, que debe estar
-    declarada). Se lee del entorno en CADA llamada (mismo criterio que
-    `_embedder_available`): cambiar `INDEXER_DIR` no exige reiniciar el server.
-    `load_config` solo lanza `ModelDirError` (`MODEL_DIR` que escapa, B′) — que
-    la guarda traduce a `VALIDATION_ERROR` —; la validación de cada raíz sigue
-    en el borde del handler. La memoización incluye `INDEXER_DIR` en la clave,
-    así que un cambio de entorno se sigue viendo sin reiniciar.
+    Consumed by `index_refresh` (the set to index) and by `add_source` (the
+    only admitted roots: writing goes to `00-resources/`, which must be
+    declared). It is read from the environment on EACH call (same criterion as
+    `_embedder_available`): changing `INDEXER_DIR` does not demand restarting the server.
+    `load_config` only raises `ModelDirError` (`MODEL_DIR` escaping, B′), which
+    the guard translates to `VALIDATION_ERROR` —; per-root validation stays
+    at the handler edge. Memoization includes `INDEXER_DIR` in the key,
+    so an environment change is still seen without restarting.
     """
     return _config_snapshot(_vault_root())[0].indexer_roots
 
 
 def _available_roots_seam() -> tuple[str, ...]:
-    """Seam T8/D67: directorios indexables de primer nivel del vault (fuera los de punto)."""
+    """T8/D67 seam: first-level indexable vault directories (dot ones out)."""
     return paths.vault_dirs(_vault_root())
 
 
 def _index_exists() -> bool:
-    """Seam T3: ¿existe la DB tras el refresh? Solo el path, sin conexión."""
+    """T3 seam: does the DB exist after the refresh? Only the path, no connection."""
     return (_vault_root() / DB_RELPATH).exists()
 
 
 def _vault_config() -> Config:
-    """Seam T4: `load_config` del vault — invoked DENTRO del handler bajo la guarda (G1).
+    """T4 seam: vault `load_config` — invoked INSIDE the handler under the guard (G1).
 
-    `load_config` no falla por TOML (archivo ausente o malformado = defaults
-    canónicos); la única excepción es `ModelDirError` (`MODEL_DIR` que escapa,
-    B′), que la guarda traduce a `VALIDATION_ERROR`. Memoizada por
-    `_config_snapshot` (una lectura de TOML por `rag_status`, no cuatro).
+    `load_config` does not fail for TOML (missing or malformed file = canonical
+    defaults); the only exception is `ModelDirError` (`MODEL_DIR` escaping,
+    B′), which the guard translates to `VALIDATION_ERROR`. Memoized by
+    `_config_snapshot` (one TOML read per `rag_status`, not four).
     """
     return _config_snapshot(_vault_root())[0]
 
 
 def _meta_seam() -> Awaitable[rag_status_handler.IndexMeta]:
-    """Seam T4: `IndexMeta` derivado — construye el backend perezoso BAJO la guarda."""
+    """T4 seam: derived `IndexMeta` — builds the lazy backend UNDER the guard."""
     return _backend().index_meta()
 
 
 def _config_valid() -> bool:
-    """Seam T4: validez del toml — SEMÁNTICA DECIDIDA y declarada en la tool (T4).
+    """T4 seam: toml validity — DECIDED SEMANTICS declared in the tool (T4).
 
-    `false` SOLO si `tepochcalli.toml` existe y no se pudo leer/parsear
-    (malformado TOML o ilegible); AUSENTE ⇒ `true` — el fichero es opcional y
-    los defaults canónicos son una config válida. «Existe» por sí solo no
-    significa nada: el campo mide PARSEO, no existencia (`load_config` degrada
-    el parseo a defaults y no expone la señal; el único error que lanza es
-    `ModelDirError`, ya cubierto por la guarda). La señal sale de `_toml_parses`
-    sin tocar el loader vedado de `flow/config.py`, memoizada junto a la config
+    `false` ONLY if `tepochcalli.toml` exists and could not be read/parsed
+    (malformed TOML or unreadable); ABSENT ⇒ `true` — the file is optional and
+    canonical defaults are a valid config. “Exists” alone means
+    nothing: the field measures PARSING, not existence (`load_config` degrades
+    parsing to defaults and does not expose the signal; the only error it raises is
+    `ModelDirError`, already covered by the guard). The signal comes from `_toml_parses`
+    without touching the forbidden loader of `flow/config.py`, memoized together with the config
     (`_config_snapshot`).
 
-    `rag_status` combina esta señal con `_config_problems_seam`: `valid` es
-    `parseo OK y sin problemas bloqueantes` (un `INDEXER_DIR` malo ⇒ `false`;
-    el aviso de `MODEL_DIR` aceptado no invalida, spec §Enmienda 2026-12-07).
+    `rag_status` combines this signal with `_config_problems_seam`: `valid` is
+    `parsing OK and no blocking problems` (a bad `INDEXER_DIR` ⇒ `false`;
+    the accepted `MODEL_DIR` warning does not invalidate, spec §2026-12-07 amendment).
     """
     return _config_snapshot(_vault_root())[1]
 
 
 def _config_problems_seam() -> tuple[diagnostics.Problem, ...]:
-    """Seam de diagnóstico: problemas de entorno/raíces visibles en la 1.ª llamada.
+    """Diagnosis seam: environment/root problems visible on the 1st call.
 
-    Se recalcula por llamada (mismo criterio que `_indexer_roots_seam`):
-    cambiar `INDEXER_DIR` no exige reiniciar el server.
+    Recomputed per call (same criterion as `_indexer_roots_seam`):
+    changing `INDEXER_DIR` does not demand restarting the server.
     """
     vault_root = _vault_root()
     return diagnostics.config_problems(_config_snapshot(vault_root)[0], vault_root)
 
 
 def _unknown_env_seam() -> tuple[str, ...]:
-    """Seam de diagnóstico: variables de entorno que parecen nuestras y no lo son."""
+    """Diagnosis seam: environment variables that look like ours and are not."""
     return diagnostics.unknown_env(os.environ)
 
 
@@ -826,13 +826,13 @@ async def convert_base64(
 
 
 def _converter_result(payload: dict[str, object]) -> CallToolResult:
-    """Empaqueta el payload del conversor (W-10): `serialize_budget` SOLO en éxito.
+    """Package the converter payload (W-10): `serialize_budget` ONLY on success.
 
-    El shape congelado de ADR-009 (5 claves + `truncated`) es la forma de un
-    RESUMEN; un payload de error no es un resumen — `serialize_budget` le
-    añadiría un `preview: ""` y `truncated: true` fantasma (error largo >
-    1400 chars). Los errores van por `json_result` (`is_error` sale del
-    payload, patrón de `tools/__init__.py`).
+    The frozen ADR-009 shape (5 keys + `truncated`) is the shape of a
+    SUMMARY; an error payload is not a summary — `serialize_budget` would
+    add a phantom `preview: ""` and `truncated: true` to it (long error >
+    1400 chars). Errors go via `json_result` (`is_error` comes from the
+    payload, pattern of `tools/__init__.py`).
     """
     if "error" in payload:
         return tepochcalli_mcp.tools.json_result(payload)

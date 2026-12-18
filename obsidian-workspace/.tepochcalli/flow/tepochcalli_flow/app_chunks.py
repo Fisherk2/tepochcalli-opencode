@@ -1,11 +1,11 @@
-"""Núcleo por contenido + sellado por fichero del flow (F5.3, extraído en I6).
+"""Content core + per-file sealing of the flow (F5.3, extracted in I6).
 
-Extracción mecánica desde `app.py` (corrector beta.17): este módulo NO importa
-`app` — la dependencia corre en una dirección (`app` → `app_chunks`), como el
-resto del paquete. Aquí viven el registro de outcomes de la pasada, el hash
-streaming de contenido, el núcleo memoizado por contenido (extraer+trocear+
-embeber, sin ruta), la capa fina de sellado por fichero (memoizada por
-ruta+hash+digest) y el consumo incremental de núcleos con concurrencia acotada.
+Mechanical extraction from `app.py` (beta.17 corrector): this module does NOT import
+`app` — the dependency runs in one direction (`app` → `app_chunks`), like the
+rest of the package. Here live the pass-outcome registry, the streaming content
+hash, the content-memoized core (extract+chunk+
+embed, no path), the thin per-file sealing layer (memoized by
+path+hash+digest) and the incremental core consumption with bounded concurrency.
 """
 
 from __future__ import annotations
@@ -34,50 +34,50 @@ from .models import EMBEDDER, ROOT_KEY, ChunkRow, FileDetail
 from .parsers import ExtractionError, chunk_document, extract_text
 
 _pass_lock = threading.Lock()
-"""Candado del registro de outcomes de la pasada (componentes en hilos del engine)."""
+"""Lock of the pass-outcome registry (components in engine threads)."""
 
 _pass_outcomes: dict[str, FileDetail] = {}
-"""Resultado por fichero de la pasada en curso (F4.2): éxito en `index_file`,
-error vía `_observe_component_failure`. Se limpia en cada `refresh_blocking`
-(bajo el lock de refresh, que serializa las pasadas) y `build_flow` lo cosecha
-al tally al terminar el `mount_each`. Un binario SIN outcome fue omitido por
-el memo: el merge lo lee como `skipped`/`unchanged`."""
+"""Result per file of the current pass (F4.2): success in `index_file`,
+error via `_observe_component_failure`. Cleared on each `refresh_blocking`
+(under the refresh lock, which serializes passes) and `build_flow` harvests it
+at the tally when the `mount_each` finishes. A binary WITHOUT outcome was skipped by
+the memo: the merge reads it as `skipped`/`unchanged`."""
 
 _pass_starts: dict[str, float] = {}
-"""`monotonic` de entrada a `index_file` por ruta, para medir `ms` también en error."""
+"""Entry `monotonic` into `index_file` per path, to measure `ms` also on error."""
 
 
 def _record_pass_start(path: str) -> None:
-    """Anota la entrada de un fichero a procesar (para su `ms`, también si falla)."""
+    """Note a file's entry to process (for its `ms`, also if it fails)."""
     with _pass_lock:
         _pass_starts[path] = time.monotonic()
 
 
 def _record_pass_outcome(detail: FileDetail) -> None:
-    """Publica el resultado final de un fichero en la pasada en curso."""
+    """Publish the final result of a file in the current pass."""
     with _pass_lock:
         _pass_outcomes[detail.path] = detail
         _pass_starts.pop(detail.path, None)
 
 
 def _clear_pass_outcomes() -> None:
-    """Vacía el registro al abrir una pasada (lo llama `refresh_blocking` con lock)."""
+    """Empty the registry when opening a pass (called by `refresh_blocking` under lock)."""
     with _pass_lock:
         _pass_outcomes.clear()
         _pass_starts.clear()
 
 
 def _pass_outcomes_snapshot() -> tuple[FileDetail, ...]:
-    """Foto de los outcomes al cerrar el `mount_each` de la pasada."""
+    """Snapshot of the outcomes when the pass `mount_each` closes."""
     with _pass_lock:
         return tuple(_pass_outcomes.values())
 
 
 def _sha256_file(file_path: Path) -> str:
-    """sha256 del fichero en streaming (trozos de 1 MiB, sin cargarlo entero).
+    """Streaming sha256 of the file (1 MiB chunks, without loading it whole).
 
-    F5.3: es la mitad barata de la clave del núcleo memoizado — leer el
-    fichero una vez por pasada cuesta órdenes menos que extraerlo y embeberlo.
+    F5.3: it is the cheap half of the memoized core key — reading the
+    file once per pass costs orders of magnitude less than extracting and embedding it.
     """
     digest = hashlib.sha256()
     with file_path.open("rb") as handle:
@@ -87,13 +87,13 @@ def _sha256_file(file_path: Path) -> str:
 
 
 def _verify_content_hash(file_path: Path, expected: str) -> None:
-    """I1 corrector: re-hashea lo leído y exige igualdad con el hash del walk.
+    """I1 corrector: re-hashes what was read and demands equality with the walk hash.
 
-    Si el fichero cambió entre el hash del walk y la lectura del núcleo, el
-    payload extraído no corresponde a la clave memoizada: se falla el
-    componente con `ExtractionError` (sin memoizar nada) en vez de envenenar
-    el memo con el contenido equivocado. Sin hash esperado (`""`, fichero
-    desaparecido en el walk) no hay nada que contrastar.
+    If the file changed between the walk hash and the core read, the
+    extracted payload does not correspond to the memoized key: the
+    component fails with `ExtractionError` (memoizing nothing) instead of poisoning
+    the memo with the wrong content. With no expected hash (`""`, file
+    gone in the walk) there is nothing to contrast against.
     """
     if expected and _sha256_file(file_path) != expected:
         raise ExtractionError(
@@ -102,10 +102,10 @@ def _verify_content_hash(file_path: Path, expected: str) -> None:
 
 
 def _sha256_file_or_empty(file_path: Path) -> str:
-    """Como `_sha256_file`, pero un fichero desaparecido en el walk da `""`.
+    """Like `_sha256_file`, but a file gone in the walk yields `""`.
 
-    El fallo TOCTOU walk→read lo aisla el componente `index_file` (su `stat`
-    falla por fichero, como hoy), no el pase entero en el walk.
+    The walk→read TOCTOU failure is isolated by the `index_file` component (its `stat`
+    fails per file, as today), not the whole pass in the walk.
     """
     try:
         return _sha256_file(file_path)
@@ -115,27 +115,27 @@ def _sha256_file_or_empty(file_path: Path) -> str:
 
 @dataclass(frozen=True)
 class _FileWork:
-    """Trabajo por fichero para el componente fino: cita actual + hash de contenido."""
+    """Work per file for the thin component: current citation + content hash."""
 
     relative_path: str
-    """Ruta vault-relativa POSIX (la clave de componente y el re-sellado, D62/F5.3)."""
+    """Vault-relative POSIX path (the component key and the re-sealing, D62/F5.3)."""
 
     content_hash: str
-    """sha256 hex del contenido en el walk (F5.3); `""` si desapareció al hashear."""
+    """Hex sha256 of the content in the walk (F5.3); `""` if it vanished when hashing."""
 
     absolute_path: str = ""
-    """Ruta absoluta para leer/stat (fuera de toda clave: no memoiza ni cita)."""
+    """Absolute path to read/stat (outside every key: it neither memoizes nor cites)."""
 
     size_bytes: int | None = None
-    """Tamaño del walk (`SourceEntry.size_bytes`); feedback en `extraction_failed`."""
+    """Walk size (`SourceEntry.size_bytes`); feedback in `extraction_failed`."""
 
 
 @dataclass(frozen=True)
 class _ChunkPayload:
-    """Chunk ya extraído y embebido, SIN ruta: la salida del núcleo memoizado (F5.3).
+    """Chunk already extracted and embedded, WITHOUT path: the memoized core output (F5.3).
 
-    Nada de `source_path` aquí — un hit tras renombrar re-sella la ruta actual
-    en `_seal_chunk`; si el payload la trajera, la cita sería la vieja.
+    No `source_path` here — a hit after renaming re-seals the current path
+    in `_seal_chunk`; if the payload carried it, the citation would be the old one.
     """
 
     text: str
@@ -149,37 +149,37 @@ class _ChunkPayload:
 
 
 class _EmbedPhaseError(RuntimeError):
-    """Fallo del segmento embed del núcleo (D-FILE2 beta.19): fase propia.
+    """Failure of the embed segment of the core (D-FILE2 beta.19): its own phase.
 
-    Envuelve SOLO las excepciones de embed/conversión de vectores de
-    `_extract_and_embed`, preservando la causa en `__cause__`: un rate-limit
-    del proveedor jamás se disfraza de error de extracción. Interno: jamás
-    cruza al wire (su clasificación sale como `embed_failed` + token cerrado).
+    Wraps ONLY the embed/vector-conversion exceptions of
+    `_extract_and_embed`, preserving the cause in `__cause__`: a provider rate-limit
+    is never disguised as an extraction error. Internal: it never
+    crosses to the wire (its classification comes out as `embed_failed` + closed token).
 
-    `cause_token` (adenda D-ATTEMPTS): token cerrado ya resuelto —lo fija el
-    breaker al cortar sin llamar al proveedor—; `_load_core` lo prefiere
-    sobre `provider_cause_token(causa)` cuando existe.
+    `cause_token` (D-ATTEMPTS addendum): already-resolved closed token —set by the
+    breaker when cutting without calling the provider—; `_load_core` prefers it
+    over `provider_cause_token(cause)` when present.
     """
 
     def __init__(self, message: str, *, cause_token: str | None = None) -> None:
-        """`cause_token` solo si la causa ya viene clasificada (breaker)."""
+        """`cause_token` only if the cause already comes classified (breaker)."""
         super().__init__(message)
         self.cause_token = cause_token
 
 
 _BREAKER_MAX_CONSECUTIVE_FAILURES: Final = 3
-"""Fallos embed consecutivos que disparan el breaker de la pasada (D-ATTEMPTS N3)."""
+"""Consecutive embed failures that trip the pass breaker (D-ATTEMPTS N3)."""
 
 
 class _EmbedBreaker:
-    """Breaker W=3 por pasada (adenda D-ATTEMPTS): corta pendientes, no en vuelo.
+    """W=3 breaker per pass (D-ATTEMPTS addendum): cuts pending, not in-flight.
 
-    Estado en memoria, creado por `refresh_blocking` en cada pasada: contador
-    de fallos embed consecutivos, latcheo `tripped` y última cause observada.
-    `observe_success` resetea los consecutivos pero NUNCA deslatchea: un
-    núcleo en vuelo que acierta tras el disparo queda indexado sin rearmar.
-    Sin lock propio: el conteo ocurre en `_load_core` y el chequeo en el
-    cuerpo del núcleo, ambos sobre el loop del environment (un solo hilo).
+    In-memory state, created by `refresh_blocking` on each pass: counter
+    of consecutive embed failures, `tripped` latch and last observed cause.
+    `observe_success` resets the consecutive count but NEVER unlatches: a
+    core in flight succeeding after the trip stays indexed without re-arming.
+    No own lock: counting happens in `_load_core` and checking in the
+    core body, both over the environment loop (a single thread).
     """
 
     def __init__(self) -> None:
@@ -188,41 +188,41 @@ class _EmbedBreaker:
         self._last_cause: str | None = None
 
     def observe_failure(self, cause: str | None) -> None:
-        """Registra un `embed_failed`: incrementa, guarda la cause y dispara a los 3."""
+        """Record an `embed_failed`: increments, stores the cause and trips at 3."""
         self._consecutive_failures += 1
         self._last_cause = cause
         if self._consecutive_failures >= _BREAKER_MAX_CONSECUTIVE_FAILURES:
             self.tripped = True
 
     def observe_success(self) -> None:
-        """Registra un núcleo con éxito (incluido un hit de memo): resetea consecutivos."""
+        """Record a successful core (memo hit included): resets consecutive."""
         self._consecutive_failures = 0
 
     def check(self) -> None:
-        """Si está disparado, aborta el núcleo con la última cause como token prefijado."""
+        """If tripped, aborts the core with the last cause as prefixed token."""
         if self.tripped:
             raise _EmbedPhaseError("embed breaker tripped", cause_token=self._last_cause)
 
 
 _active_breaker: _EmbedBreaker | None = None
-"""Breaker de la pasada en curso (holder de módulo, como `_pass_outcomes`).
+"""Breaker of the current pass (module holder, like `_pass_outcomes`).
 
-Transporte por módulo y no por `ContextVar`: verificado por test de engine
-en la adenda D-ATTEMPTS —las tareas de componente del core Rust no heredan
-el contexto del hilo que llama a `refresh_blocking` (corrían con `None` y
-los 8 documentos llegaron al embedder)—. El lock de refresh serializa las
-pasadas, así que un solo holder activo es seguro; `refresh_blocking` lo fija
-tras el gate y lo restaura en `finally`, pase lo que pase.
+Transport by module and not by `ContextVar`: verified by an engine test
+in the D-ATTEMPTS addendum —the Rust core's component tasks do not inherit
+the context of the thread calling `refresh_blocking` (they ran with `None` and
+the 8 documents reached the embedder)—. The refresh lock serializes passes,
+so a single active holder is safe; `refresh_blocking` sets it
+after the gate and restores it in `finally`, whatever happens.
 """
 
 
 def _pass_breaker() -> _EmbedBreaker | None:
-    """Breaker de la pasada en curso; `None` fuera de un refresh (chequeo no-op)."""
+    """Breaker of the current pass; `None` outside a refresh (no-op check)."""
     return _active_breaker
 
 
 def _set_pass_breaker(breaker: _EmbedBreaker) -> _EmbedBreaker | None:
-    """Fija el breaker de la pasada y devuelve el anterior (para restaurarlo)."""
+    """Set the pass breaker and returns the previous one (to restore it)."""
     global _active_breaker
     previous = _active_breaker
     _active_breaker = breaker
@@ -230,7 +230,7 @@ def _set_pass_breaker(breaker: _EmbedBreaker) -> _EmbedBreaker | None:
 
 
 def _reset_pass_breaker(previous: _EmbedBreaker | None) -> None:
-    """Restaura el breaker anterior (lo llama `refresh_blocking` en `finally`)."""
+    """Restores the previous breaker (called by `refresh_blocking` in `finally`)."""
     global _active_breaker
     _active_breaker = previous
 
@@ -239,19 +239,19 @@ def _reset_pass_breaker(previous: _EmbedBreaker | None) -> None:
 async def _extract_and_embed(
     content_hash: str, file_path: Path, config: flow_config.Config
 ) -> _CoreResult:
-    """Núcleo CARO memoizado por CONTENIDO (F5.3): extraer + trocear + embeber.
+    """EXPENSIVE core memoized by CONTENT (F5.3): extract + chunk + embed.
 
-    La clave es `(content_hash, config)` — `file_path` queda EXCLUIDO vía
-    `memo_key` (API pineada 1.0.25: `None` excluye el parámetro de la huella):
-    mismos bytes con otro nombre = hit, sin re-parsear ni re-embeder. Devuelve
-    payload SIN ruta; el sellado con la ruta vigente es de `_seal_chunk`.
-    Embeddings en ventanas de 64 (un lote en vuelo por documento; entre
-    ficheros sigue `max_inflight=4` en el `mount_each`).
+    The key is `(content_hash, config)` — `file_path` stays EXCLUDED via
+    `memo_key` (pinned 1.0.25 API: `None` excludes the parameter from the fingerprint):
+    same bytes under another name = hit, without re-parsing nor re-embedding. Returns a
+    payload WITHOUT path; sealing with the current path belongs to `_seal_chunk`.
+    Embeddings in 64-windows (one batch in flight per document; across
+    files `max_inflight=4` in the `mount_each` still applies).
 
-    Adenda D-ATTEMPTS (N3): primera sentencia útil = chequeo del breaker de
-    la pasada ANTES de extraer —un núcleo pendiente disparado aborta sin
-    extracción con la última cause—. Los hits de memo no ejecutan este cuerpo
-    ⇒ inmunes por construcción (resellan igual, sin chequeo).
+    D-ATTEMPTS addendum (N3): first useful statement = check of the pass breaker
+    BEFORE extracting —a tripped pending core aborts without
+    extraction with the last cause—. Memo hits do not run this body
+    ⇒ immune by construction (they seal the same, with no check).
     """
     breaker = _pass_breaker()
     if breaker is not None:
@@ -262,25 +262,25 @@ async def _extract_and_embed(
         display = file_path.name
     progress.extraction_started(display)
     extraction_start = time.monotonic()
-    # `extract_text` está decorado con @coco.fn (D58): `as_async` lo ejecuta en
-    # un hilo sin bloquear el loop del environment (D60). Es el ÚNICO
-    # decodificador: md/txt UTF-8 estricto; binarios vía markitdown (D50).
+    # `extract_text` is decorated with @coco.fn (D58): `as_async` runs it in a
+    # thread without blocking the environment loop (D60). It is the ONLY
+    # decoder: strict UTF-8 md/txt; binaries via markitdown (D50).
     text = await extract_text.as_async(file_path, extraction=config.extraction)
     progress.extraction_finished(display, int((time.monotonic() - extraction_start) * 1000))
-    _verify_content_hash(file_path, content_hash)  # I1: TOCTOU hash↔lectura
-    # La ruta sintética solo aporta el sufijo (`doc_kind`): la cita real la
-    # pone el sellado; el chunker no necesita el nombre verdadero.
+    _verify_content_hash(file_path, content_hash)  # I1: TOCTOU hash↔read
+    # The synthetic path only supplies the suffix (`doc_kind`): the real citation is
+    # put by sealing; the chunker does not need the true name.
     chunks = chunk_document(text, f"contenido{file_path.suffix}", config=config)
     payloads: list[_ChunkPayload] = []
     digest = hashlib.sha256()
-    # Segmento embed (D-FILE2 beta.19): todo fallo de aquí —embedder o vector—
-    # sale como `_EmbedPhaseError` con su causa; la extracción queda intacta.
+    # Embed segment (D-FILE2 beta.19): every failure from here —embedder or vector—
+    # comes out as `_EmbedPhaseError` with its cause; extraction stays intact.
     try:
         embedder = coco.use_context(EMBEDDER)
         vectors = await embed_texts([chunk.text for chunk in chunks], embedder.embed)
         for chunk, vector in zip(chunks, vectors, strict=True):
-            # Digest incremental del miss (D58): viaja memoizado y la capa fina lo
-            # usa como clave — un payload distinto (lógica nueva) ⇒ digest nuevo.
+            # Incremental digest of the miss (D58): travels memoized and the thin layer
+            # uses it as key — a different payload (new logic) ⇒ new digest.
             digest.update(chunk.text.encode("utf-8"))
             digest.update(str(chunk.char_start).encode())
             digest.update(str(chunk.char_end).encode())
@@ -298,7 +298,7 @@ async def _extract_and_embed(
                     vector_dtype=str(vector.dtype),
                 )
             )
-    except Exception as exc:  # noqa: BLE001 — frontera de fase: se envuelve TODO el segmento
+    except Exception as exc:  # noqa: BLE001 — phase boundary: EVERYTHING in the segment is wrapped
         raise _EmbedPhaseError("embed phase failed") from exc
     return _CoreResult(payloads=tuple(payloads), digest=digest.hexdigest())
 
@@ -310,10 +310,10 @@ async def _seal_chunk(
     id_gen: IdGenerator,
     table: lancedb.TableTarget[ChunkRow],
 ) -> None:
-    """Declara la fila LanceDB re-sellando la ruta ACTUAL (F5.3, F1/F2).
+    """Declare the LanceDB row re-sealing the CURRENT path (F5.3, F1/F2).
 
-    El id sale de `IdGenerator.next_id(text)` —condición 3/3 de la purga F2,
-    igual que antes del split— y el vector viene del núcleo (sin re-embeder).
+    The id comes from `IdGenerator.next_id(text)` —condition 3/3 of the F2 purge,
+    just as before the split— and the vector comes from the core (no re-embedding).
     """
     table.declare_row(
         row=ChunkRow(
@@ -333,87 +333,87 @@ async def _seal_chunk(
 
 @dataclass(frozen=True)
 class _CoreResult:
-    """Salida del núcleo: payload sin ruta + digest que lo identifica (F5.3/D58).
+    """Core output: pathless payload + digest identifying it (F5.3/D58).
 
-    El digest se calcula UNA vez en el miss (sobre textos y vectores) y viaja
-    en el valor memoizado: la clave de la capa fina lo incluye, así un cambio
-    de lógica del parser —que invalida el núcleo y produce payload distinto—
-    también invalida el sellado, sin hashear vectores en cada pasada.
+    The digest is computed ONCE on the miss (over texts and vectors) and travels
+    in the memoized value: the thin-layer key includes it, so a logic
+    change of the parser —which invalidates the core and produces a different payload—
+    also invalidates sealing, without hashing vectors on every pass.
     """
 
     payloads: tuple[_ChunkPayload, ...]
-    """Chunks extraídos y embebidos, sin ruta (el sellado pone la actual)."""
+    """Chunks extracted and embedded, with no path (sealing puts the current one)."""
 
     digest: str
-    """sha256 de (textos, offsets, vectores) del payload en este miss."""
+    """sha256 of (texts, offsets, vectors) of the payload on this miss."""
 
     core_ms: int = 0
-    """Wall time del núcleo medido en `_load_core` (D-FILE2 beta.19): viaja al
-    sellado para que `FileDetail.ms` sea núcleo + sellado. Lo fija la capa de
-    orquestación con `dataclasses.replace`; el núcleo memoizado lo deja a 0."""
+    """Core wall time measured in `_load_core` (D-FILE2 beta.19): travels to
+    sealing so that `FileDetail.ms` is core + sealing. The orchestration layer
+    sets it with `dataclasses.replace`; the memoized core leaves it at 0."""
 
 
 @dataclass(frozen=True)
 class _CoreFailure:
-    """Fallo del núcleo ya clasificado por fase (D-FILE2 beta.19).
+    """Core failure already classified by phase (D-FILE2 beta.19).
 
-    Viaja de `_load_core` al sellado en vez de la excepción cruda: el engine
-    memoiza resultados, no excepciones, y el token de causa cerrado debe
-    sobrevivir al componente sin depender de cómo envuelva el engine.
+    Travels from `_load_core` to sealing instead of the raw exception: the engine
+    memoizes results, not exceptions, and the closed cause token must
+    survive the component regardless of how the engine wraps it.
     """
 
     reason: str
-    """Token estable: `embed_failed` | `extraction_failed`."""
+    """Stable token: `embed_failed` | `extraction_failed`."""
 
     cause: str | None
-    """Token cerrado `provider_cause_token` de la causa; `None` si no clasifica."""
+    """Closed `provider_cause_token` of the cause; `None` if it does not classify."""
 
     core_ms: int
-    """Tiempo del núcleo hasta el fallo, ms monótonos (suma al sellado)."""
+    """Core time until the failure, monotonic ms (adds to sealing)."""
 
     limit_kind: str | None = None
-    """Cupo PDF que ligó (`ExtractionError.limit_kind`); solo límite de extracción."""
+    """PDF quota that bound (`ExtractionError.limit_kind`); extraction limit only."""
 
     limit_chars: int | None = None
-    """Valor efectivo del cupo que ligó; solo junto a `limit_kind`."""
+    """Effective value of the quota that bound; only together with `limit_kind`."""
 
 
 @dataclass(frozen=True)
 class _SealWork:
-    """Entrada de la capa fina: fichero + payload del núcleo (o su fallo)."""
+    """Thin-layer input: file + core payload (or its failure)."""
 
     file: _FileWork
-    """Ruta actual + hash (la identidad del componente de sellado)."""
+    """Current path + hash (the identity of the sealing component)."""
 
     payloads: tuple[_ChunkPayload, ...] | None
-    """Chunks del núcleo por contenido; `None` si el núcleo falló para este hash."""
+    """Chunks of the content core; `None` if the core failed for this hash."""
 
     failure_reason: str | None
-    """Tipo de la excepción del núcleo (`ExtractionError`…); `None` en éxito."""
+    """Type of the core exception (`ExtractionError`…); `None` on success."""
 
     payload_digest: str = ""
-    """Digest del payload (del núcleo memoizado); vacío si el núcleo falló."""
+    """Payload digest (from the memoized core); empty if the core failed."""
 
     cause: str | None = None
-    """Token cerrado de causa del proveedor (D-FILE2); solo si el núcleo falló."""
+    """Closed provider-cause token (D-FILE2); only if the core failed."""
 
     core_ms: int = 0
-    """Wall time del núcleo (D-FILE2): `FileDetail.ms` = core_ms + sellado."""
+    """Core wall time (D-FILE2): `FileDetail.ms` = core_ms + sealing."""
 
     limit_kind: str | None = None
-    """Cupo PDF que ligó; viaja del `_CoreFailure` al `FileDetail` del sellado."""
+    """PDF quota that bound; travels from `_CoreFailure` to the sealing `FileDetail`."""
 
     limit_chars: int | None = None
-    """Valor efectivo del cupo que ligó; solo junto a `limit_kind`."""
+    """Effective value of the quota that bound; only together with `limit_kind`."""
 
 
 def _seal_memo_key(work: _SealWork) -> tuple[str, str, str | None, str]:
-    """Clave de la capa fina: ruta + hash + fallo + digest del payload.
+    """Thin-layer key: path + hash + failure + payload digest.
 
-    El digest (ya calculado en el miss del núcleo) es lo que propaga la
-    invalidación D58: misma ruta y mismo contenido con lógica nueva ⇒
-    payload nuevo ⇒ digest nuevo ⇒ la capa fina re-sella, sin hashear
-    vectores en cada pasada.
+    The digest (already computed on the core miss) is what propagates
+    D58 invalidation: same path and same content with new logic ⇒
+    new payload ⇒ new digest ⇒ the thin layer re-seals, without hashing
+    vectors on every pass.
     """
     return (
         work.file.relative_path,
@@ -429,23 +429,23 @@ async def index_file(
     table: lancedb.TableTarget[ChunkRow],
     config: flow_config.Config,
 ) -> None:
-    """Capa fina por fichero (F5.3): re-sella las filas del núcleo con la ruta ACTUAL.
+    """Thin per-file layer (F5.3): re-seals the core rows with the CURRENT path.
 
-    Memoizada por `(ruta, hash, config)`: sin cambios ni entra; renombrada con
-    los mismos bytes entra como componente nuevo y declara las filas del
-    payload YA calculado (el núcleo hitó por contenido: sin re-parsear ni
-    re-embeder) bajo la ruta nueva. Si el núcleo falló para este contenido,
-    registra el outcome `error` con su tipo y falla ESTE componente (aislado,
-    contado en `skipped`, sin fila vacía — la semántica de stats no cambia).
+    Memoized by `(path, hash, config)`: with no changes it does not even enter; renamed with
+    the same bytes it enters as a new component and declares the rows of the
+    ALREADY computed payload (the core hit by content: no re-parsing nor
+    re-embedding) under the new path. If the core failed for this content,
+    it records the `error` outcome with its type and fails THIS component (isolated,
+    counted in `skipped`, with no empty row — stats semantics unchanged).
     """
     file_path = (
         Path(work.file.absolute_path)
         if work.file.absolute_path
         else coco.use_context(ROOT_KEY) / work.file.relative_path
     )
-    # Re-chequeo TOCTOU classify→read (como hasta hoy): crecer tras el walk
-    # falla ESTE componente en vez de indexar por encima del cap efectivo.
-    # Sin config (tests históricos con `config=None`) manda la constante del motor.
+    # classify→read TOCTOU re-check (as until today): growing after the walk
+    # fails THIS component instead of indexing over the effective cap.
+    # With no config (historical tests with `config=None`) the engine constant rules.
     _byte_limit = (
         config.extraction.max_file_bytes if config is not None else source.DEFAULT_MAX_FILE_BYTES
     )
@@ -458,8 +458,8 @@ async def index_file(
     started = time.monotonic()
     if work.failure_reason is not None or work.payloads is None:
         reason = work.failure_reason or "ExtractionError"
-        # Feedback de límites: solo `extraction_failed` lleva size/limit_*;
-        # `limit_bytes` queda `None` (no es un descarte por tamaño).
+        # Limit feedback: only `extraction_failed` carries size/limit_*;
+        # `limit_bytes` stays `None` (it is not a size discard).
         _is_limit = reason == "extraction_failed" and work.limit_kind is not None
         _record_pass_outcome(
             FileDetail(
@@ -482,7 +482,7 @@ async def index_file(
         id_gen,
         table,
     )
-    # F4.2: outcome de éxito (el merge decide si el fichero es relevante).
+    # F4.2: success outcome (the merge decides whether the file is relevant).
     _record_pass_outcome(
         FileDetail(
             path=work.file.relative_path,
@@ -499,14 +499,14 @@ async def _seal_consuming_cores[WorkT, ResultT](
     *,
     max_inflight: int = 4,
 ) -> None:
-    """Consume núcleos en orden de FINALIZACIÓN, sellando cada lote al llegar (I4).
+    """Consumes cores in COMPLETION order, sealing each batch as it arrives (I4).
 
-    La concurrencia de cargas queda acotada por `max_inflight` y cada resultado
-    se suelta tras su sellado: ningún payload espera a que terminen los demás
-    para empezar a declarar filas. Límite restante honesto: el payload sellado
-    lo retienen los args del componente hasta que el engine lo ejecuta — la
-    estructura de `mount_each` impone materializar los componentes, así que la
-    cota real de RAM es `max_inflight` núcleos + componentes en vuelo del engine.
+    Load concurrency is bounded by `max_inflight` and each result is
+    released after its sealing: no payload waits for the others to finish
+    before starting to declare rows. Honest remaining limit: the sealed payload is
+    held by the component args until the engine runs it — the
+    `mount_each` structure imposes materializing components, so the
+    real RAM bound is `max_inflight` cores + engine in-flight components.
     """
     semaphore = asyncio.Semaphore(max_inflight)
 

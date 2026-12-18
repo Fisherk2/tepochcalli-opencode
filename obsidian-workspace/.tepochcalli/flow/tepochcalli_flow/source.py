@@ -1,54 +1,54 @@
-"""Capa de fuentes: walk filtrado de N raíces del vault con skips tipados (T2).
+"""Source layer: filtered walk of N vault roots with typed skips (T2).
 
-Sirve specs/spec-rag-engine.md §Fuentes (ADR-010):
+Serves specs/spec-rag-engine.md §Sources (ADR-010):
 
-* **N raíces por llamada**, relativas al vault (`walk_sources(vault_root,
-  roots)`); `00-resources/` es el valor por omisión. `roots.normalize_roots`
-  valida y deduplica antes de tocar el disco; una raíz puede ser un **fichero
-  suelto** (se emite como entrada única, nunca se pasa a `walk_dir`).
-* Whitelist `.md/.markdown/.txt/.pdf` y exclusiones de segmentos-punto y
-  `.git/` vía `PatternFilePathMatcher` de cocoindex — **F3**: los include
-  patterns por sí solos NO excluyen directorios-punto (el globset de Rust hace
-  casar `*` a segmentos con punto inicial), así que `excluded_patterns` es
-  obligatorio y explícito. El conector **poda** el subárbol excluido
-  (`is_dir_included` antes de encolar), así que indexar el vault entero no
-  recorre `.tepochcalli/venv/` ni `.obsidian/` (ADR-010 §4.9).
-* **F5**: `localfs.walk_dir` no ofrece límite de tamaño ni hook de errores — el
-  conector se traga en silencio los symlinks rotos y solo loguea un error ante
-  un archivo chmod-000. La regla «>100MB / symlink roto / ilegible →
-  `skipped` con motivo, sin abortar el delta» es NUESTRA: el chequeo por archivo
-  vive aquí, delante del candado `stat()` (la opción que la propia spec F5
-  sanciona: *custom matcher con `stat()` o chequeo sobre `FileLike`*). Elegimos
-  el chequeo sobre la ruta ya resuelta —y no un `FilePathMatcher`— porque el
-  matcher solo ve paths que el conector decide entregar: un symlink roto ni
-  siquiera llega al matcher (verificado empíricamente), por lo que tampoco
-  podría reportarse con motivo.
-* Para poder emitir `broken_symlink` con motivo, este módulo combina el walk
-  real del conector (que aporta los candidatos según el globset) con un
-  barrido ligero de symlinks que solo lee dirents, nunca contenidos.
-* **T8 (hallazgo #5 de CP-B):** `unvisited_skips` amplía ese barrido con los
-  **directorios ilegibles** que `localfs` descarta con `except
-  PermissionError: continue` —motivo nuevo `SkipReason.UNREADABLE_DIR`— para
-  que la métrica `scanned` del refresh no los subestime (spec-mcp-server
+* **N roots per call**, vault-relative (`walk_sources(vault_root,
+  roots)`); `00-resources/` is the default value. `roots.normalize_roots`
+  validates and deduplicates before touching the disk; a root can be a **loose
+  file** (emitted as a single entry, never passed to `walk_dir`).
+* Whitelist `.md/.markdown/.txt/.pdf` and dot-segment and `.git/`
+  exclusions via cocoindex `PatternFilePathMatcher` — **F3**: include
+  patterns alone do NOT exclude dot-directories (Rust's globset matches
+  `*` to dot-leading segments), so `excluded_patterns` is
+  mandatory and explicit. The connector **prunes** the excluded subtree
+  (`is_dir_included` before enqueuing), so indexing the whole vault does not
+  traverse `.tepochcalli/venv/` nor `.obsidian/` (ADR-010 §4.9).
+* **F5**: `localfs.walk_dir` offers no size limit nor error hook — the
+  connector silently swallows broken symlinks and only logs an error on
+  a chmod-000 file. The rule “>100MB / broken symlink / unreadable →
+  `skipped` with reason, without aborting the delta” is OURS: the per-file check
+  lives here, in front of the `stat()` lock (the option the spec F5 itself
+  sanctions: *custom matcher with `stat()` or check over `FileLike`*). We chose
+  the check over the already-resolved path —and not a `FilePathMatcher`— because the
+  matcher only sees paths the connector decides to deliver: a broken symlink does
+  not even reach the matcher (verified empirically), so it could not
+  be reported with a reason either.
+* To be able to emit `broken_symlink` with a reason, this module combines the
+  connector's real walk (which supplies the candidates per the globset) with a
+  lightweight symlink sweep that only reads dirents, never contents.
+* **T8 (finding #5 of CP-B):** `unvisited_skips` extends that sweep with the
+  **unreadable directories** `localfs` discards with `except
+  PermissionError: continue` —new reason `SkipReason.UNREADABLE_DIR`— so
+  that the refresh `scanned` metric does not underestimate them (spec-mcp-server
   §`index_refresh`).
-* **Frontera de confianza = el VAULT (D16/D47):** el conector sigue los
-  symlinks que funcionan (archivo y directorio), así que un vault sincronizado
-  o manipulado podría contener `secreto.md -> ~/.ssh/id_rsa`. `classify_file`
-  rechaza cualquier symlink cuyo target RESUELTO (cadena completa) salga del
-  vault con motivo `symlink_escape`; un link de una raíz a otra es legítimo
-  (ambas dentro del vault) y se indexa con normalidad (docs/SECURITY.md).
-* **`source_path` es relativo al VAULT (D41):** con N raíces, el relativo a la
-  raíz colisionaría (`materiales/a.pdf` y `documentos/a.pdf` ⇒ `a.pdf`).
+* **Trust boundary = the VAULT (D16/D47):** the connector follows working
+  symlinks (file and directory), so a synced or manipulated vault could contain
+  `secret.md -> ~/.ssh/id_rsa`. `classify_file`
+  rejects any symlink whose RESOLVED target (full chain) leaves the
+  vault with reason `symlink_escape`; a link from one root to another is legitimate
+  (both inside the vault) and is indexed normally (docs/SECURITY.md).
+* **`source_path` is VAULT-relative (D41):** with N roots, the root-relative
+  would collide (`materials/a.pdf` and `documents/a.pdf` ⇒ `a.pdf`).
 
-Decisión T3 (reemplaza la de T7): los documentos binarios (`pdf/docx/pptx/xlsx/
-xls`) se extraen con markitdown en `parsers.extract_text`; el walk los entrega
-como cualquier archivo de la whitelist y un fallo del extractor se reporta como
-`SkipReason.EXTRACTION_FAILED` (con `probe_extraction=True`) sin abortar el
-pase. Los `.md/.markdown/.txt` conservan la lectura UTF-8 estricta.
+T3 decision (replaces T7's): binary documents (`pdf/docx/pptx/xlsx/
+xls`) are extracted with markitdown in `parsers.extract_text`; the walk delivers them
+like any whitelist file and an extractor failure is reported as
+`SkipReason.EXTRACTION_FAILED` (with `probe_extraction=True`) without aborting the
+pass. `.md/.markdown/.txt` keep strict UTF-8 reading.
 
-Esta capa ES infraestructura (a diferencia de `citation`/`config`, dominio con
-frontera prohibida para el motor): importa `cocoindex` deliberadamente — el
-matchear y el walk son los del conector real, no una reimplementación.
+This layer IS infrastructure (unlike `citation`/`config`, domain with
+a forbidden boundary for the engine): it imports `cocoindex` deliberately — matching
+and the walk are the real connector's, not a reimplementation.
 """
 
 from __future__ import annotations
@@ -71,9 +71,9 @@ from .config import ExtractionConfig
 from .roots import IndexRoot, normalize_roots
 from .walk_skips import unvisited_skips
 
-# Umbral `>100MB → skipped` (§Fuentes F5), inyectable en tests. La constante
-# vive en `config` (default del motor de `[extraction]`) y se reexporta aquí
-# para los consumidores históricos (`source.DEFAULT_MAX_FILE_BYTES`).
+# Threshold `>100MB → skipped` (§Sources F5), injectable in tests. The constant
+# lives in `config` (default of the `[extraction]` engine) and is re-exported here
+# for historical consumers (`source.DEFAULT_MAX_FILE_BYTES`).
 
 WHITELIST_PATTERNS: Final[tuple[str, ...]] = (
     "**/*.md",
@@ -85,110 +85,110 @@ WHITELIST_PATTERNS: Final[tuple[str, ...]] = (
     "**/*.xlsx",
     "**/*.xls",
 )
-"""Whitelist de las 8 extensiones soportadas (§Fuentes, D43). Un solo lugar."""
+"""Whitelist of the 8 supported extensions (§Sources, D43). A single place."""
 
 EXCLUDED_PATTERNS: Final[tuple[str, ...]] = ("**/.*", "**/.git/**")
-"""Exclusiones obligatorias: segmentos-punto y `.git/` (F3).
+"""Mandatory exclusions: dot-segments and `.git/` (F3).
 
-Sin ellas el globset real incluye rutas ocultas — verificado con el conector.
+Without them the real globset includes hidden paths — verified with the connector.
 """
 
 
 class SkipReason(StrEnum):
-    """Motivo tipado de descarte por archivo (§Fuentes: «skipped, no falla el delta», F5)."""
+    """Typed per-file discard reason (§Sources: “skipped, does not fail the delta”, F5)."""
 
     OVERSIZED = "oversized"
-    """Archivo sobre `max_file_bytes` (100MB por defecto)."""
+    """File over `max_file_bytes` (100MB by default)."""
 
     BROKEN_SYMLINK = "broken_symlink"
-    """Symlink cuyo objetivo no existe — el conector lo omite en silencio (F5)."""
+    """Symlink whose target does not exist — the connector silently omits it (F5)."""
 
     UNREADABLE = "unreadable"
-    """Sin permiso de lectura u otro error de E/S al acceder al archivo (F5)."""
+    """No read permission or other I/O error accessing the file (F5)."""
 
     SYMLINK_ESCAPE = "symlink_escape"
-    """Symlink (de archivo o directorio) cuyo target resuelto sale del VAULT.
+    """Symlink (file or directory) whose resolved target leaves the VAULT.
 
-    Frontera de confianza (D16/D47): el conector sigue los symlinks que
-    funcionan, así que el contenido de fuera del vault jamás debe llegar al
-    índice ni a las respuestas de `search`. Un link de una raíz a otra es
-    legítimo: ambas viven dentro del vault.
+    Trust boundary (D16/D47): the connector follows working symlinks,
+    so content from outside the vault must never reach the
+    index nor `search` answers. A link from one root to another is
+    legitimate: both live inside the vault.
     """
 
     UNREADABLE_DIR = "unreadable_dir"
-    """Directorio que el conector se traga en silencio (`except PermissionError: continue`).
+    """Directory the connector silently swallows (`except PermissionError: continue`).
 
-    T8/hallazgo #5 de CP-B: `localfs.walk_dir` omite el directorio SIN entregar
-    ni sus archivos ni un motivo, lo que subestimaba `scanned`. Lo contamos como
-    UNA entrada de la pasada —sus archivos internos son inenumerables y no se
-    inventan— para que `{scanned, indexed, skipped}` no mienta (spec-mcp-server).
+    T8/CP-B finding #5: `localfs.walk_dir` omits the directory WITHOUT delivering
+    either its files or a reason, which underestimated `scanned`. It is counted as
+    ONE pass entry —its inner files are unenumerable and are not
+    invented— so that `{scanned, indexed, skipped}` does not lie (spec-mcp-server).
     """
 
     EXTRACTION_FAILED = "extraction_failed"
-    """markitdown no pudo extraer texto (corrupto, cifrado, o sin capa de texto).
+    """markitdown could not extract text (corrupt, encrypted, or no text layer).
 
-    T3/D48: un documento binario cuyo extractor falla no aborta el pase; se
-    emite con este motivo y `detail` distingue «corrupto/cifrado» de «sin capa
-    de texto (posible escaneado, OCR manual)». Un documento sin texto JAMÁS se
-    indexa como fila vacía (OM-11).
+    T3/D48: a binary document whose extractor fails does not abort the pass; it is
+    emitted with this reason and `detail` distinguishes “corrupt/encrypted” from “no
+    text layer (possible scan, manual OCR)”. A textless document is NEVER
+    indexed as an empty row (OM-11).
     """
 
 
 @dataclass(frozen=True)
 class SourceEntry:
-    """Archivo indexable de una raíz del vault, listo para `extract_text`."""
+    """Indexable file of a vault root, ready for `extract_text`."""
 
     path: Path
-    """Ruta absoluta en disco."""
+    """Absolute path on disk."""
 
     source_path: str
-    """Cita POSIX relativa al VAULT vía `citation.normalize_source_path` (D41)."""
+    """Vault-relative POSIX citation via `citation.normalize_source_path` (D41)."""
 
     doc_kind: DocKind
-    """Tipo derivado de la extensión vía `citation.doc_kind_for` (§Chunking)."""
+    """Type derived from the extension via `citation.doc_kind_for` (§Chunking)."""
 
     size_bytes: int
-    """Tamaño observado en el `stat()` del pase (auditoría y métricas de refresh)."""
+    """Size observed in the pass `stat()` (audit and refresh metrics)."""
 
 
 @dataclass(frozen=True)
 class SkippedSource:
-    """Archivo descartado con motivo explícito: el pase NUNCA aborta por un solo archivo (F5)."""
+    """File discarded with an explicit reason: the pass NEVER aborts on a single file (F5)."""
 
     path: Path
-    """Ruta absoluta en disco (aunque el archivo no sea legible)."""
+    """Absolute path on disk (even if the file is not readable)."""
 
     source_path: str
-    """Cita POSIX relativa al vault para localizar el descarte (D41)."""
+    """Vault-relative POSIX citation to locate the discard (D41)."""
 
     reason: SkipReason
-    """Motivo tipado — contrato para las métricas `scanned/indexed/skipped` (spec-mcp-server)."""
+    """Typed reason — contract for the `scanned/indexed/skipped` metrics (spec-mcp-server)."""
 
     detail: str
-    """Explicación humana del motivo, para el log del refresh (§Rollback / Monitoring)."""
+    """Human explanation of the reason, for the refresh log (§Rollback / Monitoring)."""
 
     size_bytes: int | None = None
-    """Tamaño observado cuando el `stat()` del pase lo conoce (feedback `files[]`)."""
+    """Observed size when the pass `stat()` knows it (`files[]` feedback)."""
 
     limit_kind: str | None = None
-    """Cupo PDF que ligó en un probe de extracción; `None` si no aplicó."""
+    """PDF quota that bound in an extraction probe; `None` if not applicable."""
 
     limit_chars: int | None = None
-    """Valor efectivo del cupo que ligó; solo junto a `limit_kind`."""
+    """Effective value of the quota that bound; only together with `limit_kind`."""
 
 
 type WalkItem = SourceEntry | SkippedSource
-"""Elemento de un pase de walk: entrada indexable o descarte con motivo (§Fuentes)."""
+"""Element of a walk pass: indexable entry or discard with reason (§Sources)."""
 
 
 def build_path_matcher() -> PatternFilePathMatcher:
-    """Construye el matcher de rutas del recurso: whitelist + exclusiones (§Fuentes, F3).
+    """Build the resource path matcher: whitelist + exclusions (§Sources, F3).
 
-    Ejemplo (contrato F3 verificado con el globset real):
+    Example (F3 contract verified with the real globset):
 
         matcher = build_path_matcher()
-        matcher.is_file_included(Path(".oculto/ignorar.md"))  # False
-        matcher.is_file_included(Path("sub/carpeta/a.md"))    # True
+        matcher.is_file_included(Path(".hidden/ignore.md"))  # False
+        matcher.is_file_included(Path("sub/folder/a.md"))    # True
     """
     return PatternFilePathMatcher(
         included_patterns=list(WHITELIST_PATTERNS),
@@ -205,29 +205,29 @@ def walk_sources(
     probe_extraction: bool = True,
     extraction: ExtractionConfig | None = None,
 ) -> list[WalkItem]:
-    """Recorre las `roots` del vault (recursivo) y clasifica cada archivo (§Fuentes).
+    """Walk the vault `roots` (recursive) and classifies each file (§Sources).
 
-    Wrapper fino sobre `scan_items` —el MISMO ensamblado (conector + classify +
-    silenciosas) que consume el componente por fichero del engine—, para que
-    verificador y engine no diverjan en qué archivos existen (P7, P26).
+    Thin wrapper over `scan_items` —the SAME assembly (connector + classify +
+    silent ones) the engine's per-file component consumes—, so that
+    verifier and engine do not diverge on which files exist (P7, P26).
 
-    `roots` es una secuencia de rutas **relativas al vault**; `None` indexa
-    `00-resources/` (ADR-010 §4.1). Cada raíz se valida antes de tocar el disco
-    (dentro del vault, sin `..`, existente) y una raíz puede ser un fichero
-    suelto. Devuelve UNA lista con ambas caras del pase —entradas indexables y
-    descartes con `SkipReason`— ordenada por `source_path` (pase determinista).
-    Un archivo problemático jamás aborta el pase: se emite como `SkippedSource`.
+    `roots` is a sequence of **vault-relative** paths; `None` indexes
+    `00-resources/` (ADR-010 §4.1). Each root is validated before touching the disk
+    (inside the vault, with no `..`, existing) and a root can be a loose
+    file. Returns ONE list with both faces of the pass —indexable entries and
+    discards with `SkipReason`— sorted by `source_path` (deterministic pass).
+    A problematic file never aborts the pass: it is emitted as `SkippedSource`.
 
-    `probe_extraction` (default True, T3): prueba a extraer los documentos
-    binarios para reportar `EXTRACTION_FAILED` en el walk de diagnóstico. El
-    engine lo deja en False — la extracción vive DENTRO de `index_file` y el
-    memo por fichero evita re-parsear: un probe en el walk duplicaría el coste.
+    `probe_extraction` (default True, T3): tries extracting binary
+    documents to report `EXTRACTION_FAILED` in the diagnostic walk. The
+    engine leaves it at False — extraction lives INSIDE `index_file` and the
+    per-file memo avoids re-parsing: a probe in the walk would duplicate the cost.
 
-    `max_file_bytes` hace inyectable el umbral de 100MB de la spec para poder
-    probar «oversized» con ficheros diminutos (F5); `path_matcher` permite
-    reproducir el control F3 con un matcher de solo-inclusión. Una raíz
-    ausente lanza `FileNotFoundError` y una que escapa del vault `ValueError`:
-    un vault roto debe fallar ruidosamente.
+    `max_file_bytes` makes the spec's 100MB threshold injectable to be able to
+    test “oversized” with tiny files (F5); `path_matcher` allows
+    reproducing the F3 check with an inclusion-only matcher. A missing root
+    raises `FileNotFoundError` and one escaping the vault `ValueError`:
+    a broken vault must fail loudly.
     """
     items, _scanned = asyncio.run(
         scan_items(
@@ -251,17 +251,17 @@ async def scan_items(
     probe_extraction: bool = False,
     extraction: ExtractionConfig | None = None,
 ) -> tuple[list[WalkItem], int]:
-    """Core del pase multi-raíz: candidatos + clasificación + entradas silenciosas.
+    """Core of the multi-root pass: candidates + classification + silent entries.
 
-    Valida y deduplica `roots` ANTES de caminar (fail-fast atómico, D65) y
-    devuelve `(items, scanned)`: entradas indexables y descartes con motivo
-    (incluidas las que el conector TRAGA EN SILENCIO — symlink roto, directorio
-    ilegible—), más el total visitado para la identidad
-    `scanned == indexed + skipped` del RefreshReport (hallazgo #5 de CP-B).
-    Una raíz-fichero se emite como entrada única y NUNCA se pasa a `walk_dir`.
+    Validates and deduplicates `roots` BEFORE walking (atomic fail-fast, D65) and
+    returns `(items, scanned)`: indexable entries and discards with reason
+    (including those the connector SILENTLY SWALLOWS — broken symlink, unreadable
+    directory—), plus the visited total for the RefreshReport identity
+    `scanned == indexed + skipped` (CP-B finding #5).
+    A file-root is emitted as a single entry and is NEVER passed to `walk_dir`.
 
-    `probe_extraction` desactivado por defecto: el engine extrae dentro de
-    `index_file` (memoizado); el walk no duplica el parseo de documentos.
+    `probe_extraction` off by default: the engine extracts inside
+    `index_file` (memoized); the walk does not duplicate document parsing.
     """
     matcher = build_path_matcher() if path_matcher is None else path_matcher
     items: list[WalkItem] = []
@@ -294,16 +294,16 @@ async def _scan_directory(
     probe_extraction: bool,
     extraction: ExtractionConfig | None = None,
 ) -> int:
-    """Camina UNA raíz-directorio: candidatos + clasificación + silenciosas."""
+    """Walk ONE directory-root: candidates + classification + silent ones."""
     candidates = await _connector_candidates(root.path, matcher)
     resolved_parents: dict[Path, Path] = {}
     for candidate in candidates:
         parent = candidate.parent
         resolved = resolved_parents.get(parent)
         if resolved is None:
-            # Resolve del padre UNA vez por directorio único (W4/P-01): los
-            # ficheros del mismo directorio lo comparten; el chequeo D47 de
-            # cada fichero cae a UN `islink` en el camino común.
+            # Parent resolve ONCE per unique directory (W4/P-01): files in the
+            # same directory share it; each file's D47 check
+            # falls to ONE `islink` on the common path.
             resolved = resolved_parents[parent] = parent.resolve()
         items.append(
             classify_file(
@@ -322,12 +322,12 @@ async def _scan_directory(
 
 @cache
 def _resolve_vault(vault_root: Path) -> Path:
-    """Raíz del VAULT resuelta UNA vez por ruta y proceso (W4/P-01).
+    """VAULT root resolved ONCE per path and process (W4/P-01).
 
-    `Path.resolve()` recorre los ancestros con `lstat` — por fichero eran
-    ~descenso syscalls repetidos sobre la MISMA raíz en cada `classify_file`.
-    El vault no se mueve durante una pasada; las llamadas directas de
-    test/verify usan raíces tmp únicas, así que la clave-ruta no se cruza.
+    `Path.resolve()` walks ancestors with `lstat` — per file they were
+    repeated ~descent syscalls over the SAME root in each `classify_file`.
+    The vault does not move during a pass; direct test/verify calls
+    use unique tmp roots, so the path key never crosses.
     """
     return vault_root.resolve()
 
@@ -342,22 +342,22 @@ def classify_file(
     resolved_parent: Path | None = None,
     extraction: ExtractionConfig | None = None,
 ) -> WalkItem:
-    """Aplica la regla F5 a un archivo y devuelve su entrada o su skip con motivo.
+    """Apply the F5 rule to a file and returns its entry or its skip with reason.
 
-    `source_path` se cita relativo al VAULT (D41) y la frontera de symlinks es
-    el vault (D47). Orden de motivos: objetivo fuera del vault → ilegible →
-    oversized → extracción fallida (solo con `probe_extraction=True`). Cualquier
-    error de `stat()`/lectura se traduce en un `SkipReason` en vez de propagarse
-    (§Fuentes: «se registran como `skipped`, no fallan el delta»). `size_bytes`
-    permite reutilizar un tamaño ya conocido (p. ej. `FileLike.size()` en T6)
-    sin volver a hacer `stat()`. `resolved_parent` (W4/P-01): el padre del
-    fichero ya resuelto — `_scan_directory` lo computa UNA vez por directorio
-    único y el chequeo D47 evita re-resolver el fichero (ver
-    `_symlink_escape_target`); `None` cae al resolve completo de siempre.
+    `source_path` is cited VAULT-relative (D41) and the symlink boundary is
+    the vault (D47). Reason order: target outside the vault → unreadable →
+    oversized → failed extraction (only with `probe_extraction=True`). Any
+    `stat()`/read error translates into a `SkipReason` instead of propagating
+    (§Sources: “recorded as `skipped`, they do not fail the delta”). `size_bytes`
+    allows reusing an already-known size (e.g. `FileLike.size()` in T6)
+    without re-doing `stat()`. `resolved_parent` (W4/P-01): the file's already-
+    resolved parent — `_scan_directory` computes it ONCE per unique
+    directory and the D47 check avoids re-resolving the file (see
+    `_symlink_escape_target`); `None` falls back to the full resolve as always.
 
-    `probe_extraction` (T3): para los binarios, ejecuta el extractor y convierte
-    un fallo en `EXTRACTION_FAILED`. El engine lo deja en False — la extracción
-    real ocurre una sola vez, dentro de `index_file` memoizado.
+    `probe_extraction` (T3): for binaries, runs the extractor and turns a
+    failure into `EXTRACTION_FAILED`. The engine leaves it at False — real
+    extraction happens once, inside memoized `index_file`.
     """
     escaped = _symlink_escape_target(file_path, _resolve_vault(vault_root), resolved_parent)
     if escaped is not None:
@@ -372,7 +372,7 @@ def classify_file(
         source_path = normalize_source_path(file_path.relative_to(vault_root))
         kind = doc_kind_for(file_path)
     except (OSError, ValueError) as exc:
-        # Carrera walk→classify: el archivo desapareció o mutó entre el walk y aquí.
+        # walk→classify race: the file disappeared or mutated between the walk and here.
         return SkippedSource(
             file_path,
             str(file_path.name),
@@ -422,19 +422,19 @@ def _symlink_escape_target(
     resolved_vault: Path,
     resolved_parent: Path | None = None,
 ) -> Path | None:
-    """Target resuelto si escapa del VAULT, o `None` si vive dentro (frontera D47).
+    """Return the resolved target if it escapes the VAULT, or `None` inside (D47 boundary).
 
-    `resolved_parent` (W4/P-01): el DIRECTORIO PADRE ya resuelto — UNA vez por
-    directorio único (`_scan_directory` lo cachea), no por fichero. Para un
-    fichero que NO es symlink (I `lstat` por fichero, el camino común), el
-    target es exactamente `resolved_parent/name`: toda la cadena de symlinks
-    relevante vive en la del padre, ya resuelta. Si el padre no llega (llamadas
-    directas de test/verify) o el fichero ES symlink, se resuelve la cadena
-    COMPLETA como antes — semántica D47 intacta para el caso que la necesita.
+    `resolved_parent` (W4/P-01): the already-resolved PARENT DIRECTORY — ONCE per
+    unique directory (`_scan_directory` caches it), not per file. For a file
+    that is NOT a symlink (one `lstat` per file, the common path), the
+    target is exactly `resolved_parent/name`: the whole relevant symlink chain
+    lives in the parent's, already resolved. If the parent does not arrive (direct
+    test/verify calls) or the file IS a symlink, the FULL chain
+    is resolved as before — D47 semantics intact for the case that needs it.
 
-    shortcut: SIN early-return is_symlink — el conector emite candidatos YA
-    RESUELTOS (links fuera del vault llegan como rutas regulares externas) y
-    el `vault_root` sí está pre-resuelto (un resolve menos por fichero).
+    shortcut: NO is_symlink early-return — the connector emits candidates ALREADY
+    RESOLVED (links outside the vault arrive as regular external paths) and
+    `vault_root` is pre-resolved (one resolve less per file).
     """
     if resolved_parent is not None and not os.path.islink(file_path):
         target = resolved_parent / file_path.name
@@ -444,12 +444,12 @@ def _symlink_escape_target(
 
 
 def _escape_reference(file_path: Path, vault_root: Path) -> str:
-    """Referencia localizable de un symlink que escapa: la cita del LINK si cabe, si no el target.
+    """Locatable reference of an escaping symlink: the LINK citation if it fits, else the target.
 
-    El conector emite candidatos ya resueltos (`FilePath.__fspath__` resuelve
-    los symlinks), en cuyo caso no hay cita posible y el target absoluto es lo
-    único que localiza el descarte; una ruta-del-link pasada directamente a
-    `classify_file` sí produce su cita relativa al vault.
+    The connector emits already-resolved candidates (`FilePath.__fspath__` resolves
+    symlinks), in which case no citation is possible and the absolute target is the
+    only thing locating the discard; a link-path passed directly to
+    `classify_file` does produce its vault-relative citation.
     """
     try:
         return normalize_source_path(file_path.relative_to(vault_root))
@@ -458,15 +458,15 @@ def _escape_reference(file_path: Path, vault_root: Path) -> str:
 
 
 def _stat_or_skip(file_path: Path, source_path: str) -> os.stat_result | SkippedSource:
-    """`stat()` defensivo: desaparecido → `broken_symlink` o `unreadable`; E/S → `unreadable` (F5).
+    """Defensive `stat()`: gone → `broken_symlink` or `unreadable`; I/O → `unreadable` (F5).
 
-    Distingue las dos causas de `FileNotFoundError`, que el log NO debe mezclar:
-    un **symlink** cuyo objetivo no existe es `BROKEN_SYMLINK` (el conector lo
-    traga en silencio, F5), mientras que un archivo **regular** que desapareció
-    entre el walk y el classify —carrera walk→classify— es `UNREADABLE` con un
-    detalle que dice que el archivo se fue. `UNREADABLE` cubre «sin permiso de
-    lectura u otro error de E/S», así que no hace falta un motivo nuevo; el
-    recuento `scanned == indexed + skipped` es idéntico en ambos casos.
+    Distinguishes the two causes of `FileNotFoundError`, which the log must NOT mix:
+    a **symlink** whose target does not exist is `BROKEN_SYMLINK` (the connector
+    silently swallows it, F5), while a **regular** file that disappeared
+    between walk and classify —walk→classify race— is `UNREADABLE` with a
+    detail saying the file went away. `UNREADABLE` covers “no read permission
+    or other I/O error”, so no new reason is needed; the
+    `scanned == indexed + skipped` count is identical in both cases.
     """
     try:
         return file_path.stat()
@@ -495,6 +495,6 @@ def _stat_or_skip(file_path: Path, source_path: str) -> os.stat_result | Skipped
 
 
 async def _connector_candidates(resources_dir: Path, matcher: FilePathMatcher) -> list[Path]:
-    """Candidatos del walk REAL de cocoindex: `localfs.walk_dir` recursivo (§Fuentes)."""
+    """Candidates of cocoindex's REAL walk: recursive `localfs.walk_dir` (§Sources)."""
     walker = localfs.walk_dir(resources_dir, recursive=True, path_matcher=matcher)
     return [Path(os.fspath(entry.file_path)) async for entry in walker]

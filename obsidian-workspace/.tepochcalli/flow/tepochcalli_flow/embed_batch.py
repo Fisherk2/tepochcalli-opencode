@@ -1,10 +1,10 @@
-"""Embeddings por lotes en la escritura (FZ-2 beta.20): ventanas sobre el batcher de la op.
+"""Batched embeddings on write (FZ-2 beta.20): windows over the op's batcher.
 
-El batcher interno de `cocoindex 1.4.0` agrupa las llamadas concurrentes de
-`embed()` (`@coco.fn.as_async(batching=True, max_batch_size=64)` en
-`ops/litellm.py:530` y `ops/sentence_transformers.py:122`); el constructor
-público no expone ese tamaño. Lanzar en ventanas de ese tamaño mantiene un
-solo lote en vuelo por documento y conserva el orden de chunks.
+The internal batcher of `cocoindex 1.4.0` groups concurrent `embed()` calls
+(`@coco.fn.as_async(batching=True, max_batch_size=64)` in
+`ops/litellm.py:530` and `ops/sentence_transformers.py:122`); the public
+constructor does not expose that size. Launching in windows of that size keeps one
+single in-flight batch per document and preserves chunk order.
 """
 
 from __future__ import annotations
@@ -17,19 +17,19 @@ import numpy as np
 from numpy.typing import NDArray
 
 EMBED_BATCH_SIZE: Final = 64
-"""Tamaño de lote efectivo del batcher interno de la op (`ops/litellm.py:530`)."""
+"""Effective batch size of the op's internal batcher (`ops/litellm.py:530`)."""
 
 Embed = Callable[[str], Awaitable[NDArray[np.float32]]]
 
 
 async def embed_texts(texts: Sequence[str], embed: Embed) -> list[NDArray[np.float32]]:
-    """Embebe `texts` en ventanas de `EMBED_BATCH_SIZE` y cosecha en orden.
+    """Embeds `texts` in `EMBED_BATCH_SIZE` windows and harvests in order.
 
-    Cada ventana se lanza con `asyncio.gather(..., return_exceptions=True)` y se
-    espera entera antes de la siguiente: un lote de la op en vuelo por
-    documento. Si alguna llamada de la ventana falló, se esperan todas y se
-    lanza la primera en el orden de la ventana — sin tareas colgadas ni
-    ventanas posteriores.
+    Each window is launched with `asyncio.gather(..., return_exceptions=True)` and
+    awaited entirely before the next: one in-flight op batch per
+    document. If any call in the window failed, all are awaited and the
+    first in window order is raised — no hanging tasks and no
+    later windows.
     """
     vectors: list[NDArray[np.float32]] = []
     for start in range(0, len(texts), EMBED_BATCH_SIZE):

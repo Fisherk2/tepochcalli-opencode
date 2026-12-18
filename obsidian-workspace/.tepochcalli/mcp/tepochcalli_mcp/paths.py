@@ -1,43 +1,42 @@
-"""Validación de rutas en el borde MCP: glob de `search`, `subdir`/slug/`file:` de `add_source`.
+"""Path validation at the MCP edge: `search` glob, `add_source` `subdir`/slug/`file:`.
 
-Dominio puro del server (SPEC.md §Boundaries: «validar entradas en el borde
-MCP»). Fuentes de verdad:
+Pure server domain (SPEC.md §Boundaries: “validate inputs at the
+MCP edge”). Sources of truth:
 
-* tasks/plan.md §5 — `path_filter` absoluto o con `..` → `VALIDATION_ERROR`;
-  `subdir` normalizado, sin `..`, sin absolutos, destino siempre dentro de
-  `00-resources/`, por omisión `_inbox`; nombre slug + `.md` con sufijo
-  numérico ante colisión (plan §T5).
+* tasks/plan.md §5 — `path_filter` absolute or with `..` → `VALIDATION_ERROR`;
+  `subdir` normalized, with no `..`, no absolutes, destination always inside
+  `00-resources/`, `_inbox` by default; slug name + `.md` with numeric suffix
+  on collision (plan §T5).
 * specs/spec-mcp-server.md §Security — path traversal → `VALIDATION_ERROR`.
-* D16 (ratificado 2026-10-26, docs/WORKFLOW.md §8) — `file:` FUERA del vault
-  ⇒ RECHAZADO con `VALIDATION_ERROR`: la versión estricta del conflicto
-  spec-mcp-server §Security vs spec-markitdown §Testing. markitdown puede
-  leer cualquier archivo accesible al proceso (spec-markitdown §Seguridad
-  del canal), así que este borde es la ÚNICA puerta que decide qué `file:`
-  llega al conversor.
+* D16 (ratified 2026-10-26, docs/WORKFLOW.md §8) — `file:` OUTSIDE the vault
+  ⇒ REJECTED with `VALIDATION_ERROR`: the strict version of the
+  spec-mcp-server §Security vs spec-markitdown §Testing conflict. markitdown can
+  read any file accessible to the process (spec-markitdown
+  §Channel security), so this edge is the ONLY gate deciding which `file:`
+  reaches the converter.
 
-Decisión documentada: ESTE módulo valida la FORMA de las rutas, pero NO traduce
-el glob a SQL — la traducción `*`→`%` vive y se congela en
-`tepochcalli_flow.adapters.lancedb_reader.path_filter_to_like_predicate` y el
-adaptador la aplica (importarla aquí arrastraría `lancedb` al paquete del
-server; test de arquitectura). El adaptador además re-valida en su propio
-borde: defensa en profundidad SIN duplicar la traducción.
+Documented decision: THIS module validates the SHAPE of paths, but does NOT translate
+the glob to SQL — the `*`→`%` translation lives and is frozen in
+`tepochcalli_flow.adapters.lancedb_reader.path_filter_to_like_predicate` and the
+adapter applies it (importing it here would drag `lancedb` into the server
+package; architecture test). The adapter also re-validates at its own
+edge: defense in depth WITHOUT duplicating the translation.
 
-**Frontera B′ (T7, D31/D64/D65).** `validate_input_path`/`validate_destination`
-cubren entrada y salida de las 3 tools del conversor (`validate_vault_path`
-queda como dispatcher para los tests del borde): dentro del vault ⇒ ruta
-absoluta; absoluta
-externa, `..` o symlink que escapa ⇒ `VaultPathError` (el borde lo mapea a
-`VALIDATION_ERROR`). Existencia y tipo se deciden AQUÍ, antes de tocar el
-disco, porque el `ValueError` de `walk_dir` del motor saldría como `INTERNAL`
-por una ruta mal escrita (D64). `validate_roots` aplica las mismas reglas a N
-raíces con fail-fast atómico (D65) y `vault_dirs` publica lo que sí existe
-(D67, reutilizado por `rag_status` en T8).
+**B′ boundary (T7, D31/D64/D65).** `validate_input_path`/`validate_destination`
+cover input and output of the converter's 3 tools (`validate_vault_path`
+stays as a dispatcher for the edge tests): inside the vault ⇒ absolute
+path; external absolute, `..` or escaping symlink ⇒ `VaultPathError` (the edge maps it to
+`VALIDATION_ERROR`). Existence and type are decided HERE, before touching the
+disk, because the engine `walk_dir` `ValueError` would come out as `INTERNAL`
+for a mistyped path (D64). `validate_roots` applies the same rules to N
+roots with atomic fail-fast (D65) and `vault_dirs` publishes what does exist
+(D67, reused by `rag_status` in T8).
 
-Umbral (docs/CODE_STYLE.md): 553 líneas, tramo 501-700 justificable — el split
-de `validate` por entrada/destino (2026-11-17) añadió ~40 líneas de API por
-claridad; el corte natural a <500 (SSRF/`redact_uri` a `uri_guard.py`) está
-bloqueado: `test_mcp_convert_source_fetch.py` monkeypachea
-`paths._deny_internal_host` y moverlo rompería el fixture W-02.
+Threshold (docs/CODE_STYLE.md): 553 lines, 501-700 justified band — the split
+of `validate` by input/destination (2026-11-17) added ~40 API lines for
+clarity; the natural cut to <500 (SSRF/`redact_uri` to `uri_guard.py`) is
+blocked: `test_mcp_convert_source_fetch.py` monkeypatches
+`paths._deny_internal_host` and moving it would break the W-02 fixture.
 """
 
 from __future__ import annotations
@@ -56,31 +55,31 @@ from tepochcalli_flow.config import DEFAULT_INDEXER_ROOTS
 from tepochcalli_mcp.suggestions import suggest_names
 
 DEFAULT_SUBDIR: Final = "_inbox"
-"""Subdirectorio canónico de destino de `add_source` cuando no se nombra uno (plan §T5)."""
+"""Canonical destination subdirectory of `add_source` when none is named (plan §T5)."""
 
 MAX_SLUG_LENGTH: Final = 80
-"""Tope del slug derivado del URI: nombres de archivo Observables, no muros de texto."""
+"""Cap of the URI-derived slug: observable file names, not walls of text."""
 
 MAX_SLUG_SUFFIX: Final = 1000
-"""Sufijo numérico máximo ante colisiones: un directorio saturado es INTERNAL, no un bucle."""
+"""Maximum numeric suffix on collisions: a saturated directory is INTERNAL, not a loop."""
 
 MAX_PATH_FILTER_LENGTH: Final = 1024
-"""Tope del glob `path_filter` (W-08): un patrón de KBs es DoS de traducción, no una cita."""
+"""Cap of the `path_filter` glob (W-08): a KB-sized pattern is translation DoS, not a citation."""
 
 
 def validate_path_filter(path_filter: str | None) -> str | None:
-    """Valida la forma del glob `path_filter` y lo devuelve tal cual (sin traducir).
+    """Validate the shape of the `path_filter` glob and returns it as-is (untranslated).
 
-    Relativo al vault, no vacío y sin `..`: un filtro que escape del vault es
-    una frontera de confianza (spec-mcp-server §Security). `None` busca en todo
-    el índice. `ValueError` → el handler responde `VALIDATION_ERROR`.
+    Vault-relative, non-empty and with no `..`: a filter escaping the vault is
+    a trust boundary (spec-mcp-server §Security). `None` searches the whole
+    index. `ValueError` → the handler answers `VALIDATION_ERROR`.
     """
     if path_filter is None:
         return None
     normalized = path_filter.replace("\\", "/")
     if not normalized:
         raise ValueError("path_filter vacío: usa None para buscar en todo el índice")
-    if len(normalized) > MAX_PATH_FILTER_LENGTH:  # W-08: el adaptador lo revalida igual
+    if len(normalized) > MAX_PATH_FILTER_LENGTH:  # W-08: the adapter revalidates it the same
         raise ValueError(
             f"path_filter demasiado largo: {len(normalized)} chars superan el tope "
             f"{MAX_PATH_FILTER_LENGTH}"
@@ -97,12 +96,12 @@ def validate_path_filter(path_filter: str | None) -> str | None:
 
 
 def validate_subdir(subdir: str | None) -> str:
-    r"""Normaliza `subdir` (borde de `add_source`) a un path POSIX relativo al recurso.
+    r"""Normalize `subdir` (`add_source` edge) to a resource-relative POSIX path.
 
-    `None`/vacío/`.`/`00-resources` → `_inbox` (DEFAULT_SUBDIR); `\` → `/`;
-    un subdir que YA empieza por `00-resources` pierde ese prefijo (el destino
-    se compone con `resources_destination`). Absoluto o con `..` → `ValueError`:
-    jamás se escribe fuera de `00-resources/` (D9.1, plan §T5).
+    `None`/empty/`.`/`00-resources` → `_inbox` (DEFAULT_SUBDIR); `\` → `/`;
+    a subdir already starting with `00-resources` loses that prefix (the destination
+    is composed with `resources_destination`). Absolute or with `..` → `ValueError`:
+    it is never written outside `00-resources/` (D9.1, plan §T5).
     """
     normalized = (subdir or "").strip().replace("\\", "/")
     if normalized.startswith("/"):
@@ -116,24 +115,24 @@ def validate_subdir(subdir: str | None) -> str:
 
 
 def resources_destination(subdir: str | None) -> Path:
-    """Destino canónico de `add_source`: `00-resources/<subdir|_inbox>`, relativo al vault."""
+    """Canonical destination of `add_source`: `00-resources/<subdir|_inbox>`, vault-relative."""
     return Path(RESOURCES_DIR) / validate_subdir(subdir)
 
 
 def _slugify_text(text: str) -> str:
-    """Normaliza texto libre a slug: alnum se conservan (unicode incluido), resto → `-`."""
+    """Normalize free text to a slug: alnum are kept (unicode included), the rest → `-`."""
     collapsed = "".join(char if char.isalnum() else "-" for char in text)
     dedashed = "-".join(part for part in collapsed.split("-") if part)
     return dedashed.lower()[:MAX_SLUG_LENGTH].rstrip("-")
 
 
 def slugify_uri(uri: str) -> str:
-    """Slug del nombre de archivo candidato derivado del URI (plan §T5: slug + `.md`).
+    """Slug of the candidate file name derived from the URI (plan §T5: slug + `.md`).
 
-    El nombre sale del ÚLTIMO segmento del path SIN extensión (percent-decode
-    incluido: `ruiz%20final.pdf` → `ruiz-final`); sin segmento útil se cae al
-    hostname y, en último término, a `source`. Puro: no toca el filesystem —
-    la colisión la resuelve `available_name`.
+    The name comes from the LAST path segment WITHOUT extension (percent-decode
+    included: `ruiz%20final.pdf` → `ruiz-final`); with no useful segment it falls back to the
+    hostname and, ultimately, to `source`. Pure: it does not touch the filesystem —
+    collision is resolved by `available_name`.
     """
     parsed = urlsplit(uri)
     stem = PurePosixPath(unquote(parsed.path)).stem
@@ -145,12 +144,12 @@ def slugify_uri(uri: str) -> str:
 
 
 def available_name(slug: str, taken: Callable[[str], bool]) -> str:
-    """Primer nombre libre: `<slug>.md` o `<slug>-N.md` con N creciente (plan §T5).
+    """First free name: `<slug>.md` or `<slug>-N.md` with growing N (plan §T5).
 
-    `taken` es la costura del filesystem (¿existe ya ese nombre en el
-    destino?): la lógica de colisión queda PURA y testeable sin directorios.
-    Un destino saturado más allá de `MAX_SLUG_SUFFIX` lanza `RuntimeError` —
-    el `internal_guard` lo convierte en `INTERNAL`, nunca en un bucle infinito.
+    `taken` is the filesystem seam (does that name already exist in the
+    destination?): collision logic stays PURE and testable without directories.
+    A destination saturated beyond `MAX_SLUG_SUFFIX` raises `RuntimeError` —
+    the `internal_guard` turns it into `INTERNAL`, never an infinite loop.
     """
     candidate = f"{slug}.md"
     suffix = 2
@@ -163,26 +162,26 @@ def available_name(slug: str, taken: Callable[[str], bool]) -> str:
 
 
 def validate_source_uri(uri: str, vault_root: Path) -> None:
-    """Valida el `uri` de `add_source` en el borde: `http(s):` o `file:` DENTRO del vault.
+    """Validate the `add_source` `uri` at the edge: `http(s):` or `file:` INSIDE the vault.
 
-    Esquema desconocido, `http(s)` sin host o `file:` fuera del vault (D16,
-    vía `resolve_file_uri`) ⇒ `ValueError` → el handler responde
-    `VALIDATION_ERROR` ANTES de que el conversor vea nada — markitdown con
-    `file:` leería cualquier archivo accesible al proceso (spec-markitdown
-    §Seguridad del canal).
+    Unknown scheme, host-less `http(s)` or `file:` outside the vault (D16,
+    via `resolve_file_uri`) ⇒ `ValueError` → the handler answers
+    `VALIDATION_ERROR` BEFORE the converter sees anything — markitdown with
+    `file:` would read any file accessible to the process (spec-markitdown
+    §Channel security).
 
-    Revisión Phase 2 (2026-10-27, SSRF): para `http(s)` se RECHAZA además —
-    antes de cualquier fetch — userinfo en el URI (`user@host`), hosts de red
-    interna (`localhost`, `*.local`) y direcciones loopback/privadas/link-
-    local/reservadas, sea literal IP o por resolución DNS (`getaddrinfo`):
-    el conversor fetch-ea desde el proceso del vault y un URI apuntando a la
-    red interna (p. ej. `169.254.169.254` cloud metadata) es exfiltración,
-    no una fuente. La DNS que no resuelve NO se rechaza: fallará en el fetch
-    (`SOURCE_UNREACHABLE`), sin superficie SSRF por recorrer.
+    Phase 2 review (2026-10-27, SSRF): for `http(s)` it additionally REJECTS —
+    before any fetch — userinfo in the URI (`user@host`), internal-network
+    hosts (`localhost`, `*.local`) and loopback/private/link-
+    local/reserved addresses, whether literal IP or by DNS resolution (`getaddrinfo`):
+    the converter fetches from the vault process and a URI pointing into the
+    internal network (e.g. `169.254.169.254` cloud metadata) is exfiltration,
+    not a source. DNS that does not resolve is NOT rejected: it will fail at fetch
+    (`SOURCE_UNREACHABLE`), with no SSRF surface to traverse.
     """
     parsed = urlsplit(uri)
     if parsed.scheme == "file":
-        resolve_file_uri(uri, vault_root)  # D16: lanza si queda fuera del vault
+        resolve_file_uri(uri, vault_root)  # D16: raises if it stays outside the vault
     elif parsed.scheme in ("http", "https"):
         if not parsed.netloc:
             raise ValueError(f"{parsed.scheme}: debe incluir host: {uri!r}")
@@ -197,20 +196,20 @@ def validate_source_uri(uri: str, vault_root: Path) -> None:
 
 
 def redact_uri(uri: str) -> str:
-    """URI con credenciales REDACTADAS — para frontmatter, log y payload (review 2026-10-27).
+    """URI with REDACTED credentials — for frontmatter, log and payload (2026-10-27 review).
 
-    Configuración de exportación de credenciales de `add_source` (eje 4): el
-    URI original queda SOLO para el fetch; toda persistencia/observabilidad
-    usa ESTA versión:
+    Credential-export configuration of `add_source` (axis 4): the
+    original URI stays ONLY for the fetch; all persistence/observability
+    uses THIS version:
 
-    * userinfo (`//usuario:clave@`) → `//***@`;
-    * query params cuyo nombre contiene `key`/`token`/`password`/`secret`
-      (y de la review 5-ejes: `pwd`/`cred`/`auth`/`sess`/`sig`/`passphrase`)
-      → valor `***` (orden y parámetros no secretos intactos);
-    * el fragmento (post `#`) ES credencial frecuente (`#access_token=…`) y
-      se sustituye completo por `***`;
-    * un URI sin credenciales se devuelve BYTE A BYTE (Hyrum: los asserts de
-      frontmatter existentes sin credenciales no notan el paso).
+    * userinfo (`//user:pass@`) → `//***@`;
+    * query params whose name contains `key`/`token`/`password`/`secret`
+      (and from the 5-axis review: `pwd`/`cred`/`auth`/`sess`/`sig`/`passphrase`)
+      → value `***` (order and non-secret parameters intact);
+    * the fragment (post `#`) IS frequent credential (`#access_token=…`) and
+      is entirely replaced by `***`;
+    * a credential-free URI is returned BYTE BY BYTE (Hyrum: existing frontmatter
+      asserts without credentials do not notice the pass-through).
     """
     if urlsplit(uri).scheme not in ("http", "https"):
         return uri
@@ -243,21 +242,21 @@ QUERY_SECRET_WORDS: Final = (
     "sig",
     "passphrase",
 )
-"""Ítems query-parameter que delatan credencial para `redact_uri` (review SSRF; W-04)."""
+"""Query-parameter items betraying credential for `redact_uri` (SSRF review; W-04)."""
 
 
 def _deny_internal_host(uri: str) -> None:
-    """Rechaza hosts de red interna en un `uri` http(s) — denylist SSRF (review 2026-10-27).
+    """Rejects internal-network hosts in an http(s) `uri` — SSRF denylist (2026-10-27 review).
 
-    Cubre (aprobado en la review): `localhost` y `*.local`; `127.0.0.0/8`,
-    `::1`, `0.0.0.0`, `169.254.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12` y
-    `192.168.0.0/16`. El literal IP se resuelve con `ipaddress`; un hostname
-    DNS que RESUELVE a alguna IP sensible también cae (`socket.getaddrinfo`)
-    — el fetch del conversor resolvería por el mismo canal y alcanzaría el
-    servicio interno. `is_private`/`is_link_local`/`is_reserved` son el
-    superseto conservador de esos rangos exactos (más sobres, no menos).
+    Covers (approved in review): `localhost` and `*.local`; `127.0.0.0/8`,
+    `::1`, `0.0.0.0`, `169.254.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12` and
+    `192.168.0.0/16`. The literal IP resolves with `ipaddress`; a DNS hostname
+    that RESOLVES to any sensitive IP also falls (`socket.getaddrinfo`)
+    — the converter's fetch would resolve through the same channel and reach the
+    internal service. `is_private`/`is_link_local`/`is_reserved` are the
+    conservative superset of those exact ranges (more envelopes, not fewer).
     """
-    host = urlsplit(uri).hostname or ""  # hostname ya minúsculas y sin corchetes (urlsplit)
+    host = urlsplit(uri).hostname or ""  # hostname already lowercase and bracketless (urlsplit)
     try:
         literal = ipaddress.ip_address(host) if host else None
     except ValueError:
@@ -274,20 +273,20 @@ def _deny_internal_host(uri: str) -> None:
 
 
 def _is_internal_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """¿Es una dirección del espacio de red interna? (review SSRF 2026-10-27)."""
+    """Is it an address of the internal-network space? (2026-10-27 SSRF review)."""
     return (
         address.is_private
         or address.is_loopback
         or address.is_link_local
         or address.is_reserved
         or address.is_unspecified
-        or address.is_multicast  # 224.0.0.0/4 y ff00::/8 (CGNAT/Tailscale abajo)
+        or address.is_multicast  # 224.0.0.0/4 and ff00::/8 (CGNAT/Tailscale below)
         or address in ipaddress.ip_network("100.64.0.0/10")  # CGNAT / Tailscale MagicDNS
     )
 
 
 def _resolve_addresses(hostname: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
-    """Resuelve DNS el hostname (`getaddrinfo`); sin resolver ⇒ [] (el fetch fallará)."""
+    """Resolve the hostname by DNS (`getaddrinfo`); unresolved ⇒ [] (the fetch will fail)."""
     addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
     try:
         infos = socket.getaddrinfo(hostname, None)
@@ -309,16 +308,16 @@ _SSRF_MESSAGE: Final = (
 
 
 def resolve_file_uri(uri: str, vault_root: Path) -> Path:
-    """Resuelve un `file:` a una ruta absoluta DENTRO del vault, o `ValueError` (D16).
+    """Resolve a `file:` to an absolute path INSIDE the vault, or `ValueError` (D16).
 
-    Frontera de confianza de `add_source`: markitdown con `file:` puede leer
-    cualquier archivo accesible al proceso (spec-markitdown §Seguridad del
-    canal), así que este borde aplica la versión estricta ratificada en D16 —
-    TODO lo que quede fuera del vault se RECHAZA aquí, antes de convertir.
-    `resolve()` (no-strict) colapsa `..` y symlinks: un enlace DENTRO del
-    vault que apunta FUERA también cae rechazado. Inexistente o no-fichero ⇒
-    `ValueError`: una ruta mal escrita es `VALIDATION_ERROR` (D64), nunca un
-    documento ilegible (`SOURCE_UNREACHABLE`).
+    Trust boundary of `add_source`: markitdown with `file:` can read
+    any file accessible to the process (spec-markitdown §Channel
+    security), so this edge applies the strict version ratified in D16 —
+    EVERYTHING staying outside the vault is REJECTED here, before converting.
+    `resolve()` (non-strict) collapses `..` and symlinks: a link INSIDE the
+    vault pointing OUTSIDE is also rejected. Nonexistent or non-file ⇒
+    `ValueError`: a mistyped path is `VALIDATION_ERROR` (D64), never an
+    unreadable document (`SOURCE_UNREACHABLE`).
     """
     parsed = urlsplit(uri)
     if parsed.scheme != "file":
@@ -330,7 +329,7 @@ def resolve_file_uri(uri: str, vault_root: Path) -> Path:
         raise ValueError(f"`file:` debe ser una ruta absoluta: {uri!r}")
     try:
         resolved = local.resolve()
-    except ValueError as exc:  # W-03: null byte (`%00`) del OS — input mal escrito, no bug
+    except ValueError as exc:  # W-03: OS null byte (`%00`) — mistyped input, not a bug
         raise VaultPathError(f"ruta invalida: {uri!r} ({exc})") from None
     if not resolved.is_relative_to(vault_root.resolve()):
         raise ValueError(f"D16: `file:` fuera del vault rechazado: {uri!r}")
@@ -340,17 +339,17 @@ def resolve_file_uri(uri: str, vault_root: Path) -> Path:
 
 
 def ensure_within(base: Path, target: Path) -> Path:
-    """Defensa en profundidad (T5): `target` resuelto debe caer dentro de `base`.
+    """Defense in depth (T5): resolved `target` must fall inside `base`.
 
-    Último chequeo ANTES de escribir, tras componer el destino final — si una
-    refactor futura de slug/colisión dejara componer una ruta que escapa,
-    aquí se corta con `ValueError`. **Ese `ValueError` NO es de validación de
-    usuario:** en `add_source` la validación real (`validate_source_uri`/
-    `validate_subdir`) ya corrió ANTES con su `VALIDATION_ERROR`; si ESTE
-    chequeo dispara, la cadena anterior falló — un bug nuestro, y el handler
-    deja que `@errors.internal_guard` lo convierta en `INTERNAL` ruidoso
-    (corrección T6 al docstring, riesgo R3 de CP-B): la defensa en
-    profundidad debe SONAR, no disfrazarse de error de argumento.
+    Last check BEFORE writing, after composing the final destination — if a future
+    slug/collision refactor composed an escaping path,
+    it cuts here with `ValueError`. **That `ValueError` is NOT user
+    validation:** in `add_source` real validation (`validate_source_uri`/
+    `validate_subdir`) already ran BEFORE with its `VALIDATION_ERROR`; if THIS
+    check fires, the previous chain failed — a bug of ours, and the handler
+    lets `@errors.internal_guard` turn it into a loud `INTERNAL`
+    (T6 correction to the docstring, CP-B risk R3): defense in depth
+    must SOUND, not disguise itself as an argument error.
     """
     resolved = target.resolve()
     if not resolved.is_relative_to(base.resolve()):
@@ -358,29 +357,29 @@ def ensure_within(base: Path, target: Path) -> Path:
     return resolved
 
 
-# --- Frontera B′: entrada y salida dentro del vault (T7, D31/D64/D65) --------------
+# --- B′ boundary: input and output inside the vault (T7, D31/D64/D65) --------------
 
 
 class VaultPathError(ValueError):
-    """Ruta rechazada en el borde B′: el handler la mapea a `VALIDATION_ERROR`.
+    """Path rejected at the B′ edge: the handler maps it to `VALIDATION_ERROR`.
 
-    Subclase de `ValueError` para que los bordes existentes que ya capturan
-    `ValueError` sigan funcionando; `details` es el `details` del payload
-    (forma de spec-mcp-server §Manejo de errores).
+    Subclass of `ValueError` so existing edges already capturing
+    `ValueError` keep working; `details` is the payload's `details`
+    (spec-mcp-server §Error handling shape).
     """
 
     def __init__(self, message: str, details: dict[str, object] | None = None) -> None:
-        """Fija el mensaje accionable y el `details` estructurado (opcional)."""
+        """Fix the actionable message and the structured `details` (optional)."""
         super().__init__(message)
         self.details = details
 
 
 def vault_dirs(vault_root: Path) -> tuple[str, ...]:
-    """Directorios de PRIMER nivel del vault, ordenados y sin los de punto (D67).
+    """FIRST-level vault directories, sorted and without dot ones (D67).
 
-    `.tepochcalli/`, `.obsidian/` y `.trash/` no son raíces indexables; el resto
-    es lo que `rag_status.index.available_roots` publica y lo que el agente usa
-    para corregir una raíz mal escrita.
+    `.tepochcalli/`, `.obsidian/` and `.trash/` are not indexable roots; the rest
+    is what `rag_status.index.available_roots` publishes and what the agent uses
+    to correct a mistyped root.
     """
     if not vault_root.is_dir():
         return ()
@@ -394,18 +393,18 @@ def vault_dirs(vault_root: Path) -> tuple[str, ...]:
 
 
 def _kind(path: Path) -> str:
-    """Tipo de una ruta en los términos del contrato: `file`, `directory` u `other`."""
+    """Type of a path in contract terms: `file`, `directory` or `other`."""
     if path.is_dir():
         return "directory"
     return "file" if path.is_file() else "other"
 
 
 def _first_missing(resolved: Path, root: Path) -> str:
-    """Segmento que falta, el primero que no existe desde la raíz del vault (D64).
+    """Missing segment, the first one that does not exist from the vault root (D64).
 
-    Es el nombre con el que se compara para sugerir: en `Documentos/x.docx` el
-    typo está en `Documentos`, no en el fichero — `informe.docx` no se parece a
-    ninguna carpeta y no habría sugerencia útil.
+    It is the name compared against to suggest: in `Documents/report.docx` the
+    typo is in `Documents`, not in the file — `report.docx` resembles
+    no folder and there would be no useful suggestion.
     """
     current = root
     for part in resolved.relative_to(root).parts:
@@ -416,7 +415,7 @@ def _first_missing(resolved: Path, root: Path) -> str:
 
 
 def _missing_details(requested: str, resolved: Path, vault_root: Path) -> dict[str, object]:
-    """`details` del cubo «no existe»: qué se pidió, qué se parece y qué hay (D64)."""
+    """`details` of the “does not exist” bucket: requested, resembling, existing (D64)."""
     dirs = vault_dirs(vault_root)
     return {
         "requested": requested,
@@ -427,7 +426,7 @@ def _missing_details(requested: str, resolved: Path, vault_root: Path) -> dict[s
 
 
 def _wrong_type_details(requested: str, expected: str, found: Path) -> dict[str, object]:
-    """`details` del cubo «existe pero no es del tipo pedido» (D64)."""
+    """`details` of the “exists but is not of the requested type” bucket (D64)."""
     return {
         "requested": requested,
         "exists": True,
@@ -437,12 +436,12 @@ def _wrong_type_details(requested: str, expected: str, found: Path) -> dict[str,
 
 
 def _resolve_within_vault(raw: str | Path, root: Path) -> tuple[Path, str]:
-    """Resuelve `raw` dentro del vault (B′) o lanza `VaultPathError`.
+    """Resolve `raw` inside the vault (B′) or raises `VaultPathError`.
 
-    `root` debe venir ya resuelto (`vault_root.resolve()`). Cubre los rechazos
-    comunes de entrada y destino: vacía, `..`, null byte (W-03) y ruta que no
-    resuelve dentro del vault. Devuelve la forma ABSOLUTA resuelta y el texto
-    pedido (los cubos posteriores lo nombran en su mensaje).
+    `root` must already come resolved (`vault_root.resolve()`). Covers the common
+    input and destination rejections: empty, `..`, null byte (W-03) and a path that does not
+    resolve inside the vault. Returns the resolved ABSOLUTE shape and the requested
+    text (later buckets name it in their message).
     """
     text = str(raw).strip()
     if not text:
@@ -452,7 +451,7 @@ def _resolve_within_vault(raw: str | Path, root: Path) -> tuple[Path, str]:
         raise VaultPathError(f"ruta con segmentos '..' (escape del vault): {text!r}")
     try:
         resolved = (candidate if candidate.is_absolute() else root / candidate).resolve()
-    except ValueError as exc:  # W-03: null byte (`output_path="a\x00.md"`) — no bug nuestro
+    except ValueError as exc:  # W-03: null byte (`output_path="a\x00.md"`) — not our bug
         raise VaultPathError(f"ruta invalida: {text!r} ({exc})") from None
     if not resolved.is_relative_to(root):
         raise VaultPathError(f"fuera del vault (B′): {text!r} no resuelve dentro de {root}")
@@ -465,12 +464,12 @@ def validate_input_path(
     *,
     expect: Literal["file", "directory"] | None = None,
 ) -> Path:
-    """Valida una ENTRADA (debe existir) y devuelve su forma ABSOLUTA resuelta.
+    """Validate an INPUT (must exist) and returns its resolved ABSOLUTE shape.
 
-    Inexistente ⇒ `VaultPathError` con `details.suggestions`; `expect` exige
-    además el tipo (el conversor pide `file`, una raíz no exige nada). Absoluta
-    externa, `..` o symlink que escapa ⇒ `VaultPathError` sin `details` (el
-    mensaje lleva la ruta y el motivo).
+    Nonexistent ⇒ `VaultPathError` with `details.suggestions`; `expect` additionally requires
+    the type (the converter asks for `file`, a root requires nothing). External absolute,
+    `..` or escaping symlink ⇒ `VaultPathError` with no `details` (the
+    message carries the path and the reason).
     """
     root = vault_root.resolve()
     resolved, text = _resolve_within_vault(raw, root)
@@ -485,11 +484,11 @@ def validate_input_path(
 
 
 def validate_destination(raw: str | Path, vault_root: Path) -> Path:
-    """Valida un DESTINO (aún no existe) y devuelve su forma ABSOLUTA resuelta.
+    """Validate a DESTINATION (does not exist yet) and returns its resolved ABSOLUTE shape.
 
-    Se valida el **padre**, que debe existir y ser directorio — el fichero
-    todavía no existe. Absoluta externa, `..` o symlink que escapa ⇒
-    `VaultPathError` sin `details` (el mensaje lleva la ruta y el motivo).
+    The **parent** is validated, must exist and be a directory — the file
+    does not exist yet. External absolute, `..` or escaping symlink ⇒
+    `VaultPathError` with no `details` (the message carries the path and the reason).
     """
     root = vault_root.resolve()
     resolved, text = _resolve_within_vault(raw, root)
@@ -514,14 +513,14 @@ def validate_vault_path(
     must_exist: bool,
     expect: Literal["file", "directory"] | None = None,
 ) -> Path:
-    """Dispatcher del borde B′: entrada (`must_exist=True`) o destino (`False`).
+    """B′ edge dispatcher: input (`must_exist=True`) or destination (`False`).
 
-    La lógica ya NO vive en el flag: `validate_input_path` cubre la entrada
-    (debe existir, con `expect` opcional) y `validate_destination` el destino
-    (se valida el padre). La puerta única se conserva porque los tests del
-    borde la llaman directamente (test_paths_frontier.py); los handlers de
-    producción ya usan la función específica. Con `must_exist=False`,
-    `expect` se ignora — igual que en la versión monolítica.
+    Logic no longer lives in the flag: `validate_input_path` covers the input
+    (must exist, with optional `expect`) and `validate_destination` the destination
+    (the parent is validated). The single gate is kept because edge tests
+    call it directly (test_paths_frontier.py); production handlers
+    already use the specific function. With `must_exist=False`,
+    `expect` is ignored — just like in the monolithic version.
     """
     if must_exist:
         return validate_input_path(raw, vault_root, expect=expect)
@@ -529,15 +528,15 @@ def validate_vault_path(
 
 
 def validate_roots(directories: Sequence[str] | None, vault_root: Path) -> tuple[str, ...]:
-    """Valida N raíces indexables y devuelve sus rutas RELATIVAS al vault (D32/D44/D65).
+    """Validate N indexable roots and returns their vault-RELATIVE paths (D32/D44/D65).
 
-    `None` o lista vacía ⇒ `("00-resources",)` (el default del producto, D42 —
-    `config.DEFAULT_INDEXER_ROOTS`). Cada raíz pasa las mismas reglas que una
-    entrada (`validate_input_path`) y
-    además debe existir: una raíz puede ser un **fichero suelto** (D46). El
-    fallo es **atómico**: se lanzan `VaultPathError` —que nombra la raíz mala,
-    sus `suggestions` y `vault_dirs`— antes de devolver ninguna, así una raíz
-    mal escrita no deja media indexación hecha (D65).
+    `None` or empty list ⇒ `("00-resources",)` (the product default, D42 —
+    `config.DEFAULT_INDEXER_ROOTS`). Each root passes the same rules as an
+    input (`validate_input_path`) and
+    must additionally exist: a root can be a **loose file** (D46). The
+    failure is **atomic**: `VaultPathError`s —naming the bad root,
+    its `suggestions` and `vault_dirs`— are raised before returning any, so a
+    mistyped root leaves no half indexing done (D65).
     """
     entries = [str(item).strip() for item in (directories or ())]
     roots: list[str] = []

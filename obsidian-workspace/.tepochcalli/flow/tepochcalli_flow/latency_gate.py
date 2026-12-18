@@ -1,22 +1,22 @@
-"""Gate de latencia single-shot de `index_refresh` (spec-mcp-server §Enmienda beta.20).
+"""Single-shot latency gate of `index_refresh` (spec-mcp-server §beta.20 amendment).
 
-Solo provider `litellm`, tras el lock y antes del walk. Cada intento es UNA
-llamada directa a `litellm.aembedding` (forma 3b, sin la op `LiteLLMEmbedder`
-de cocoindex: SP3 falsó `num_retries=0`/`max_retries=0` sobre la op, cuyos
-reintentos internos tragan el 429 hasta el deadline) acotada con
-`asyncio.wait_for(threshold)` duro (SP2: la cancelación llega al transporte).
+Only provider `litellm`, after the lock and before the walk. Each attempt is ONE
+direct call to `litellm.aembedding` (form 3b, without the `LiteLLMEmbedder` op
+of cocoindex: SP3 falsified `num_retries=0`/`max_retries=0` on the op, whose
+internal retries swallow the 429 up to the deadline) bounded with
+hard `asyncio.wait_for(threshold)` (SP2: cancellation reaches the transport).
 
-* 429 del proveedor (cause `rate_limited`) ⇒ aborto en ese intento con
-  `E_PROVIDER_LATENCY` y `details.cause = "rate_limited"`.
-* Otros errores clasificables (401/404/400/timeout/red) se propagan crudos:
-  la capa MCP conserva su clasificación vigente, nunca latencia.
-* Solo la lentitud (vencimiento de `wait_for`, sin error de proveedor) consume
-  los 3 intentos; 3 lentos ⇒ `E_PROVIDER_LATENCY` con `details.cause =
-  "latency_gate"`. Cota prometida: suma ≤ 30 s + overhead declarado de
-  cancelación (event-loop + teardown de `wait_for`).
+* Provider 429 (cause `rate_limited`) ⇒ abort on that attempt with
+  `E_PROVIDER_LATENCY` and `details.cause = "rate_limited"`.
+* Other classifiable errors (401/404/400/timeout/network) propagate raw:
+  the MCP layer keeps its current classification, never latency.
+* Only slowness (expiry of `wait_for`, with no provider error) consumes
+  the 3 attempts; 3 slow ones ⇒ `E_PROVIDER_LATENCY` with `details.cause =
+  "latency_gate"`. Promised bound: sum ≤ 30 s + declared cancellation
+  overhead (event-loop + `wait_for` teardown).
 
-Solo números viajan en las excepciones (`latency_ms`/`threshold_ms`/
-`attempts_ms`): jamás texto del proveedor ni la clave.
+Only numbers travel in the exceptions (`latency_ms`/`threshold_ms`/
+`attempts_ms`): never provider text or the key.
 """
 
 from __future__ import annotations
@@ -30,18 +30,18 @@ from . import progress
 
 
 class EmbeddingApiKeyMissingError(ValueError):
-    """`provider = "litellm"` sin clave en NINGUNA de las dos fuentes (T6).
+    """`provider = "litellm"` with no key in EITHER of the two sources (T6).
 
-    Se detecta ANTES de cualquier llamada a la API (chequeo local, cero red:
-    `EmbeddingConfig.resolve_api_key()`). El mensaje nombra SOLO el nombre de la
-    variable y el campo del toml — nunca un valor de clave (plan §9 riesgo
-    crítico: «el traceback de litellm filtra la clave»; docs/SECURITY.md) — y el
-    nombre viaja además en el atributo `env_name_api_key`, que el composition root
-    del MCP (`server._refresh_once`) traduce a `E_API_AUTH` sin parsear mensajes.
+    Detected BEFORE any API call (local check, zero network:
+    `EmbeddingConfig.resolve_api_key()`). The message names ONLY the name of the
+    variable and the toml field — never a key value (plan §9 critical risk:
+    “the litellm traceback leaks the key”; docs/SECURITY.md) — and the
+    name also travels in the `env_name_api_key` attribute, which the MCP composition root
+    (`server._refresh_once`) translates to `E_API_AUTH` without parsing messages.
     """
 
     def __init__(self, env_name_api_key: str) -> None:
-        """`env_name_api_key` es SOLO el nombre de la variable (jamás un valor)."""
+        """`env_name_api_key` is ONLY the variable name (never a value)."""
         super().__init__(
             f"falta la clave del embedder: ni la variable de entorno {env_name_api_key!r} "
             "ni `api_key` en [embedding] de tepochcalli.toml la definen — "
@@ -51,11 +51,11 @@ class EmbeddingApiKeyMissingError(ValueError):
 
 
 class ProviderLatencyGateError(RuntimeError):
-    """El gate abortó antes del walk (D-GATE2 beta.19, cause dual beta.20).
+    """The gate aborted before the walk (D-GATE2 beta.19, dual cause beta.20).
 
-    Solo números (`latency_ms`/`threshold_ms`/`attempts_ms`): jamás texto del
-    proveedor ni la clave. `cause` ∈ `{latency_gate, rate_limited}`. El MCP lo
-    traduce a `E_PROVIDER_LATENCY` con ese mismo `details.cause`.
+    Numbers only (`latency_ms`/`threshold_ms`/`attempts_ms`): never provider
+    text or the key. `cause` ∈ `{latency_gate, rate_limited}`. The MCP translates it
+    to `E_PROVIDER_LATENCY` with that same `details.cause`.
     """
 
     def __init__(
@@ -65,7 +65,7 @@ class ProviderLatencyGateError(RuntimeError):
         attempts_ms: tuple[int, ...] = (),
         cause: str = "latency_gate",
     ) -> None:
-        """Solo números medidos: jamás texto del proveedor ni la clave."""
+        """Numbers measured only: never provider text or the key."""
         if cause == "rate_limited":
             message = (
                 f"latency gate: provider rate limited at {latency_ms}ms — aborted before indexing"
@@ -82,27 +82,27 @@ class ProviderLatencyGateError(RuntimeError):
 
 
 _LATENCY_GATE_MAX_ATTEMPTS: Final = 3
-"""Intentos de lentitud (3 lentos ⇒ aborto); un 429 aborta en el intento en que emerge."""
+"""Slowness attempts (3 slow ⇒ abort); a 429 aborts on the attempt where it emerges."""
 
 _PROVIDER_TIMEOUT_HEADROOM_SECONDS: Final = 1.0
-"""Margen del timeout interno del proveedor sobre el bound duro del intento.
+"""Margin of the provider internal timeout over the hard attempt bound.
 
-El `wait_for(threshold)` debe ser SIEMPRE el que decide un intento lento; si el
-timeout del proveedor coincidiera con el bound, una carrera de doble timeout
-podría hacer emerger un `APITimeoutError` antes y clasificar `timeout` en vez
-de lentitud. Con 1 s de margen, un timeout del proveedor que aún emerja antes
-del `wait_for` es un fallo clasificable que propaga crudo (spec beta.20).
+`wait_for(threshold)` must ALWAYS be the one that decides a slow attempt; if the
+provider timeout coincided with the bound, a double-timeout race
+could surface an `APITimeoutError` earlier and classify `timeout` instead of
+slowness. With 1 s of margin, a provider timeout that still emerges before the
+`wait_for` is a classifiable failure that propagates raw (spec beta.20).
 """
 
 
 async def _single_shot_embed(config: flow_config.Config, timeout_seconds: float) -> None:
-    """UNA llamada directa a `litellm.aembedding` — sin reintentos de cocoindex.
+    """ONE direct call to `litellm.aembedding` — no cocoindex retries.
 
-    Seam monkeypateable en tests. Mismo patrón que `__main__.cmd_embed_probe`
-    (resolución de clave y normalización de modelo compartidas con el write
-    path); `max_retries=0` desactiva también los reintentos del SDK OpenAI.
-    `litellm` se importa perezoso aquí (tests inyectan `sys.modules["litellm"]`);
-    el probe lo precalienta una vez fuera del cronómetro del intento 1.
+    Monkeypatchable seam in tests. Same pattern as `__main__.cmd_embed_probe`
+    (key resolution and model normalization shared with the write
+    path); `max_retries=0` also disables the OpenAI SDK retries.
+    `litellm` is imported lazily here (tests inject `sys.modules["litellm"]`);
+    the probe pre-warms it once outside attempt 1's stopwatch.
     """
     api_key = config.embedding.resolve_api_key()
     if api_key is None:
@@ -125,44 +125,44 @@ async def _single_shot_embed(config: flow_config.Config, timeout_seconds: float)
 async def _attempt(
     config: flow_config.Config, provider_timeout_seconds: float
 ) -> BaseException | None:
-    """Corre una llamada directa y devuelve la excepción del proveedor, o `None`.
+    """Run a direct call and returns the provider exception, or `None`.
 
-    Captura `Exception` para que el `TimeoutError` de `asyncio.wait_for` sea
-    solo el suyo (vencimiento del bound) y no un timeout clasificable del
-    proveedor; `CancelledError` (BaseException) sigue propagándose.
+    Captures `Exception` so that `asyncio.wait_for`'s `TimeoutError` is
+    only its own (bound expiry) and not a classifiable provider timeout;
+    `CancelledError` (BaseException) keeps propagating.
     """
     try:
         await _single_shot_embed(config, provider_timeout_seconds)
-    except Exception as exc:  # noqa: BLE001 — se re-lanza o clasifica en el probe
+    except Exception as exc:  # noqa: BLE001 — re-raised or classified in the probe
         return exc
     return None
 
 
 def _latency_gate_probe(threshold_ms: int) -> None:
-    """Gate beta.20: single-shot por intento con `wait_for(threshold)` duro.
+    """Gate beta.20: single-shot per attempt with hard `wait_for(threshold)`.
 
-    `local`/`none` ⇒ cero llamadas extra, comportamiento vigente bit a bit.
-    Un 429 (cause `rate_limited`) aborta en ese intento; los demás errores
-    clasificables se propagan crudos con su clasificación vigente. Solo la
-    lentitud (vencimiento de `wait_for`) consume los 3 intentos.
+    `local`/`none` ⇒ zero extra calls, current behavior bit by bit.
+    A 429 (cause `rate_limited`) aborts on that attempt; other classifiable
+    errors propagate raw with their current classification. Only
+    slowness (expiry of `wait_for`) consumes the 3 attempts.
 
-    `wait_for` lleva el bound desnudo (`threshold_ms` acotado a ≥1 ms) y el
-    timeout del proveedor lleva además `_PROVIDER_TIMEOUT_HEADROOM_SECONDS`:
-    `wait_for` decide siempre el intento lento y un timeout del proveedor que
-    emerja antes es un fallo clasificable (`timeout`) que propaga crudo. El
-    import de `litellm` se precalienta UNA vez aquí, fuera del cronómetro del
-    primer intento; sigue perezoso para `local`/`none`.
+    `wait_for` carries the bare bound (`threshold_ms` bounded to ≥1 ms) and the
+    provider timeout additionally carries `_PROVIDER_TIMEOUT_HEADROOM_SECONDS`:
+    `wait_for` always decides the slow attempt and a provider timeout that
+    emerges earlier is a classifiable failure (`timeout`) that propagates raw. The
+    import of `litellm` is pre-warmed ONCE here, outside the stopwatch of the
+    first attempt; it stays lazy for `local`/`none`.
     """
     config = flow_config.load_config(flow_config.resolve_vault_root())
     if config.embedding.provider != "litellm":
         return
-    # Precalienta el import de litellm fuera de los timers del intento 1 (el
-    # coste de carga no se suma al probe). `_single_shot_embed` conserva su
-    # import perezoso para tests que inyectan `sys.modules["litellm"]`.
+    # Pre-warms the import of litellm outside attempt 1's timers (the
+    # load cost is not added to the probe). `_single_shot_embed` keeps its
+    # lazy import for tests that inject `sys.modules["litellm"]`.
     import litellm  # noqa: F401
 
-    # El pin exige timeout positivo; un umbral inyectado <=0 (seam de tests)
-    # se acota a 1 ms: todo intento real lo supera.
+    # The pin requires a positive timeout; an injected threshold <=0 (test seam)
+    # is bounded to 1 ms: every real attempt exceeds it.
     timeout_seconds = max(threshold_ms, 1) / 1000.0
     provider_timeout_seconds = timeout_seconds + _PROVIDER_TIMEOUT_HEADROOM_SECONDS
 
@@ -175,8 +175,8 @@ def _latency_gate_probe(threshold_ms: int) -> None:
                     _attempt(config, provider_timeout_seconds), timeout=timeout_seconds
                 )
             except TimeoutError:
-                # Vencimiento del bound duro = intento lento, jamás un fallo
-                # clasificado: se anota su elapsed y se sigue al siguiente.
+                # Hard bound expiry = slow attempt, never a classified
+                # failure: its elapsed is noted and we move to the next one.
                 latency_ms = int((time.perf_counter() - started) * 1000)
                 attempts.append(latency_ms)
                 progress.refresh_latency_gate_attempt(attempt, latency_ms)

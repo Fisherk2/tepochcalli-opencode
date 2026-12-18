@@ -1,14 +1,14 @@
-"""Escritura atómica e idempotente del conversor (D31/D66) — compartida con `add_source`.
+"""Atomic and idempotent write of the converter (D31/D66) — shared with `add_source`.
 
-Una sola implementación (T7 AC (f)): el temporal vive en el MISMO directorio de
-destino — un temporal en `/tmp` cruzaría dispositivos y el rename dejaría de
-ser atómico — y cierra con `os.replace`.
+A single implementation (T7 AC (f)): the temporary lives in the SAME destination
+directory — a temporary in `/tmp` would cross devices and the rename would stop
+being atomic — and closes with `os.replace`.
 
-Idempotencia (D66): si el destino existe con los MISMOS bytes no se escribe y
-se devuelve el mismo path (reintentar la misma conversión no falla); con bytes
-distintos se lanza `paths.VaultPathError` — que el borde mapea a
-`VALIDATION_ERROR` — con un nombre alternativo propuesto. **Nunca** se
-sobrescribe material del usuario.
+Idempotence (D66): if the destination exists with the SAME bytes nothing is written and
+the same path is returned (retrying the same conversion does not fail); with
+different bytes `paths.VaultPathError` is raised — which the edge maps to
+`VALIDATION_ERROR` — with a proposed alternative name. User material is **never**
+overwritten.
 """
 
 from __future__ import annotations
@@ -21,10 +21,10 @@ from tepochcalli_mcp import paths
 
 
 def write_atomic(target: Path, content: str) -> Path:
-    """Escribe `content` en `target`, o devuelve el destino si ya tiene esos bytes.
+    """Write `content` to `target`, or returns the destination if it already has those bytes.
 
-    `target` debe venir ya validado contra el vault (frontera B′, `paths`): aquí
-    solo se decide si hay algo que escribir.
+    `target` must already come validated against the vault (B′ boundary, `paths`): here
+    only whether there is anything to write is decided.
     """
     data = content.encode("utf-8")
     if target.exists():
@@ -51,11 +51,11 @@ def write_atomic(target: Path, content: str) -> Path:
 
 
 def _alternative(target: Path) -> str:
-    """Primer nombre libre del mismo directorio, reutilizando `paths.available_name` (D37).
+    """First free name in the same directory, reusing `paths.available_name` (D37).
 
-    W-11: la costura `taken` comprueba la colisión con el SUFIJO FINAL
-    (`target.suffix`), no con el `.md` interno de `available_name` — un
-    alternativo propuesto que ya existe no le sirve al agente.
+    W-11: the `taken` seam checks the collision with the FINAL SUFFIX
+    (`target.suffix`), not with the internal `.md` of `available_name` — a
+    proposed alternative that already exists is useless to the agent.
     """
     candidate = paths.available_name(
         target.stem,
@@ -65,11 +65,11 @@ def _alternative(target: Path) -> str:
 
 
 def _write_temporary(target: Path, data: bytes) -> None:
-    """Temporal junto al destino + `os.replace`; ante cualquier fallo lo limpia y re-lanza.
+    """Temporary next to the destination + `os.replace`; any failure cleans up and re-raises.
 
-    `shortcut: la comprobación `exists()` y el rename no son una transacción — dos
-    escritores simultáneos podrían pisarse (TD CR-7); el caso multiusuario real
-    pediría `O_EXCL` sobre el destino, no un parámetro `overwrite`.
+    `shortcut: the `exists()` check and the rename are not a transaction — two
+    simultaneous writers could step on each other (TD CR-7); the real multi-user case
+    would require `O_EXCL` on the destination, not an `overwrite` parameter.
     """
     fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     tmp_path = Path(tmp_name)
@@ -77,6 +77,8 @@ def _write_temporary(target: Path, data: bytes) -> None:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
         os.replace(tmp_path, target)
-    except BaseException:  # limpiar el temporal y re-lanzar (Ctrl-C incluido; el guard no lo toca)
+    except (
+        BaseException
+    ):  # clean the temporary and re-raise (Ctrl-C included; the guard does not touch it)
         tmp_path.unlink(missing_ok=True)
         raise

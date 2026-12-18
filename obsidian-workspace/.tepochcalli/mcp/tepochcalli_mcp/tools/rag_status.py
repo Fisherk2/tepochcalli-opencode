@@ -1,91 +1,91 @@
-"""Handler de `rag_status`: diagnóstico barato de los 4 bloques (T4, plan §6).
+"""`rag_status` handler: cheap diagnosis of the 4 blocks (T4, plan §6).
 
-La tool que D7.3/ADR-007 hacen obligatoria ante cualquier `E_*`: el agente la
-llama SIN penalizar la conversación (§Presupuesto: <250 tokens por
-construcción, ADR-030) y reporta el `fix_hint` exacto — nunca el error crudo.
+The tool D7.3/ADR-007 make mandatory before any `E_*`: the agent calls it
+WITHOUT penalizing the conversation (§Budget: <250 tokens by
+construction, ADR-030) and reports the exact `fix_hint` — never the raw error.
 
-El handler depende de seams/DTO (test de arquitectura T2): NO importa
-`tepochcalli_flow.app`, `lancedb` ni `cocoindex`. El composition root entrega
-`Config` (pereza bajo la guarda), el `IndexMeta` derivado en solo lectura y la
-validez del toml. **Las decisiones de contrato, documentadas aquí y en la
-descripción de la tool (lo que el agente lee):**
+The handler depends on seams/DTO (T2 architecture test): it does NOT import
+`tepochcalli_flow.app`, `lancedb` nor `cocoindex`. The composition root delivers
+`Config` (lazily under the guard), the derived read-only `IndexMeta` and the
+toml validity. **Contract decisions, documented here and in the
+tool description (what the agent reads):**
 
-* **`mode`** — fuente única `embedder.mode(config)`: `litellm` ⇒ `api`,
-  `local` ⇒ `local`, `none` ⇒ `none` (alcanzable vía loader desde T6/D15 —
-  el valor del 3.er provider del contrato).
-* **`provider`** — `null` en `local` y `none` (ejemplos LITERALES de la spec
-  §rag_status); en `api` = `config.embedding.provider`, hoy solo `litellm`
-  (lo único que la config D11 puede nombrar; si nombra el upstream en el
-  futuro, este campo lo seguirá — T8 fija el shape, solo aditivo).
-* **`trust_remote_code`** (C6 W1) — constancia del consentimiento informado
-  registrado en la config; `false` por defecto. No autoriza ejecutar código
-  remoto ni descargar en modo no-interactivo: solo lo reporta.
-* **`dims`** — `null`: sin modelo default (ADR-020/C5.5) la tool no conoce
-  las dims de ningún embedder sin cargarlo o preguntar a la red. El shape del
-  campo se conserva; una futura fuente de dims lo enriquecerá sin cambiarlo.
-* **`model_matches_config`** — `models ⊆ {config.model}`: índice VACÍO ⇒
-  `true` (ejemplo literal de la spec: `rows: 0` con `matches: true`; sin
-  filas no hay evidencia de desajuste), con filas ⇒ todas del modelo esperado
-  (equivale al `==` del AC en el único caso no vacío).
-* **`config.valid`** — `true` si el toml está AUSENTE (opcional: los defaults
-  son canónicos) o se parseó limpio **y** no hay problemas BLOQUEANTES en
-  `problems` (un aviso de ruta aceptada —`MODEL_DIR` fuera de `.tepochcalli/`—
-  se publica igual pero no invalida, spec §Enmienda 2026-12-07); `false` si
-  existe y no se pudo leer/parsear o si hay problemas de entorno. **No es un
-  chequeo de existencia** — el loader no lanza por TOML, el campo mide PARSEO +
-  coherencia de la config, y `load_config` no da señal: la checa el
-  composition root (`_config_valid` + `_config_problems_seam`). Excepción:
-  `MODEL_DIR` que escapa del vault ⇒ `ModelDirError` (B′, ADR-023 §4.3), que la
-  guarda compartida traduce a `VALIDATION_ERROR`.
-* **`config.model_dir`** — destino canónico de modelos resuelto (ADR-023 §4.3)
-  en forma relativa corta (decisión del dueño): `.tepochcalli/models` por
-  omisión; absoluta solo si cuelga fuera del runtime.
-* **`config.problems`** — mensajes cortos de `diagnostics.config_problems`
-  (raíz contractual, `MODEL_DIR`, cada raíz de `INDEXER_DIR`,
-  `TEPOCHCALLI_TOP_K`), tope 3.
-  Hace visible en la PRIMERA llamada lo que antes solo estallaba al indexar.
-* **`config.unknown_env`** — nombres que parecen nuestros y no lo son
-  (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…): una clave mal escrita no se ignora en
-  silencio. Tope 3. Ninguno de los dos degrada `health` (un `INDEXER_DIR` malo
-  no rompe `search`: el índice existente sigue sirviendo, D39).
-* **`config.extraction`** (aditivo, beta.22; ADR-030) — límites EFECTIVOS de
-  `[extraction]` post-sanitización del loader (`Config.extraction`,
-  `max_file_bytes`/`max_total_chars`/`max_output_chars`, los nombres del TOML),
-  siempre presente como ÚLTIMA clave de `config` (defaults del motor si la
-  sección falta). Los warnings del loader ante un valor inválido NO se
-  superficializan en `problems` (limitación vigente: solo viven en el log).
-  Sin `[chunking]` en el wire (no pedido).
-* **`health`** — precedencia `E_NO_EMBEDDER` > `E_MODEL_MISMATCH` > `ok`.
-  `reason` solo admite `E_*` (spec §Códigos): un índice vacío con embedder
-  sano es `ok` (ningún `E_*` aplica) y `config.valid=false` NO degrada la
-  salud — es informativo (ningún `E_*` cubre un toml roto; T6 no cambia esto).
-* **`last_refresh`** — `max(indexed_at)` DERIVADO en el composition root con su
-  propia proyección (sin estado nuevo); `null` si el índice está vacío. Semántica
-  declarada en la descripción de la tool: «última indexación efectiva».
-* **`last_refresh_roots`** (T8/D42) — raíces de la última indexación **de la
-  sesión**, en memoria: `[]` si aún no hubo refresh. NO se persiste (las
-  raíces viven solo en la invocación, ADR-010 §4.1); el composition root las
-  anota al cerrar un refresh no bloqueado y las entrega por costura.
-* **`available_roots`** (T8/D67) — directorios de primer nivel del vault que
-  son indexables (`paths.vault_dirs`: fuera los de punto). El agente pregunta
-  qué hay en vez de adivinar qué carpeta indexar. **No es el conjunto
-  configurado**: es el inventario del vault. Con tres raíces el payload
-  sigue bajo el techo de 250 tokens (lo pina el test de presupuesto; ADR-030).
-* **`configured_roots`** (aditivo, beta.15) — raíces declaradas en
-  `INDEXER_DIR` tal cual las parsee `Config.indexer_roots` (las que
-  `index_refresh` indexa de verdad). Se publica al final del bloque `index`;
-  una lista patológica de raíces podría tensar el techo de 250 tokens — el
-  presupuesto se pina con las listas canónicas de los tests (ADR-030).
-* **`api_base_host`** (aditivo, F4.3 beta.17) — solo el host de
-  `embedder.api_base` configurada (`embedder.api_base_host`); omitido sin base
-  o sin host parseable. Nunca esquema/puerto/path/query (superficie mínima).
-* **`last_probe`** (aditivo, F4.3) — resumen del último probe manual
-  persistido en config (`last_probe_dims`/`last_probe_latency_ms` en éxito,
-  `last_probe_cause` en fallo); omitido si nunca se probó o el wizard aún no
-  lo persiste (slice de cierre: hoy ningún camino lo escribe).
-* **`index.conversion_in_progress`** (aditivo, F4.3) — presente en `true` SOLO
-  mientras una conversión bloqueante corre en este proceso (contador de la
-  cola `_convert_tail`, vía costura); ausente en cualquier otro momento.
+* **`mode`** — single source `embedder.mode(config)`: `litellm` ⇒ `api`,
+  `local` ⇒ `local`, `none` ⇒ `none` (reachable via loader since T6/D15 —
+  the value of the contract's 3rd provider).
+* **`provider`** — `null` in `local` and `none` (LITERAL examples of the spec
+  §rag_status); in `api` = `config.embedding.provider`, today only `litellm`
+  (the only thing D11 config can name; if it names the upstream in the
+  future, this field will follow — T8 fixes the shape, additive only).
+* **`trust_remote_code`** (C6 W1) — attestation of the informed consent
+  recorded in the config; `false` by default. It does not authorize executing remote
+  code nor downloading in non-interactive mode: it only reports it.
+* **`dims`** — `null`: with no default model (ADR-020/C5.5) the tool does not know
+  the dims of any embedder without loading it or asking the network. The field
+  shape is preserved; a future dims source will enrich it without changing it.
+* **`model_matches_config`** — `models ⊆ {config.model}`: EMPTY index ⇒
+  `true` (literal spec example: `rows: 0` with `matches: true`; with no
+  rows there is no evidence of mismatch), with rows ⇒ all of the expected model
+  (equivalent to the AC's `==` in the only non-empty case).
+* **`config.valid`** — `true` if the toml is ABSENT (optional: defaults
+  are canonical) or parsed clean **and** there are no BLOCKING problems in
+  `problems` (an accepted-path warning —`MODEL_DIR` outside `.tepochcalli/`—
+  is published anyway but does not invalidate, spec §2026-12-07 amendment); `false` if
+  it exists and could not be read/parsed or if there are environment problems. **It is not an
+  existence check** — the loader does not raise for TOML, the field measures PARSING +
+  config coherence, and `load_config` gives no signal: the composition root checks it
+  (`_config_valid` + `_config_problems_seam`). Exception:
+  `MODEL_DIR` escaping the vault ⇒ `ModelDirError` (B′, ADR-023 §4.3), which the
+  shared guard translates to `VALIDATION_ERROR`.
+* **`config.model_dir`** — resolved canonical model destination (ADR-023 §4.3)
+  in short relative form (owner decision): `.tepochcalli/models` by
+  default; absolute only if it hangs outside the runtime.
+* **`config.problems`** — short messages of `diagnostics.config_problems`
+  (contract root, `MODEL_DIR`, each root of `INDEXER_DIR`,
+  `TEPOCHCALLI_TOP_K`), cap 3.
+  It makes visible on the FIRST call what before only blew up when indexing.
+* **`config.unknown_env`** — names that look like ours and are not
+  (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…): a mistyped key is not silently ignored
+  Cap 3. Neither degrades `health` (a bad `INDEXER_DIR`
+  does not break `search`: the existing index keeps serving, D39).
+* **`config.extraction`** (additive, beta.22; ADR-030) — EFFECTIVE limits of
+  `[extraction]` post-loader-sanitization (`Config.extraction`,
+  `max_file_bytes`/`max_total_chars`/`max_output_chars`, the TOML names),
+  always present as the LAST key of `config` (engine defaults if the
+  section is missing). Loader warnings on an invalid value are NOT
+  surfaced in `problems` (current limitation: they live only in the log).
+  No `[chunking]` on the wire (not requested).
+* **`health`** — precedence `E_NO_EMBEDDER` > `E_MODEL_MISMATCH` > `ok`.
+  `reason` only admits `E_*` (spec §Codes): an empty index with a healthy embedder
+  is `ok` (no `E_*` applies) and `config.valid=false` does NOT degrade
+  health — it is informative (no `E_*` covers a broken toml; T6 does not change this).
+* **`last_refresh`** — `max(indexed_at)` DERIVED in the composition root with its
+  own projection (no new state); `null` if the index is empty. Semantics
+  declared in the tool description: “last effective indexing”.
+* **`last_refresh_roots`** (T8/D42) — roots of the last indexing **of the
+  session**, in memory: `[]` if there was no refresh yet. NOT persisted (roots
+  live only in the invocation, ADR-010 §4.1); the composition root notes them
+  when closing an unblocked refresh and delivers them by seam.
+* **`available_roots`** (T8/D67) — first-level vault directories that
+  are indexable (`paths.vault_dirs`: dot ones out). The agent asks
+  what exists instead of guessing which folder to index. **It is not the
+  configured set**: it is the vault inventory. With three roots the payload
+  stays under the 250-token ceiling (the budget test pins it; ADR-030).
+* **`configured_roots`** (additive, beta.15) — roots declared in
+  `INDEXER_DIR` exactly as `Config.indexer_roots` parses them (those
+  `index_refresh` really indexes). Published at the end of the `index` block;
+  a pathological list of roots could strain the 250-token ceiling — the
+  budget is pinned with the tests' canonical lists (ADR-030).
+* **`api_base_host`** (additive, F4.3 beta.17) — only the host of the
+  configured `embedder.api_base` (`embedder.api_base_host`); omitted with no base
+  or no parseable host. Never scheme/port/path/query (minimal surface).
+* **`last_probe`** (additive, F4.3) — summary of the last persisted manual probe
+  in config (`last_probe_dims`/`last_probe_latency_ms` on success,
+  `last_probe_cause` on failure); omitted if never probed or the wizard does not yet
+  persist it (closing slice: today no path writes it).
+* **`index.conversion_in_progress`** (additive, F4.3) — present at `true` ONLY
+  while a blocking conversion runs in this process (counter of the
+  `_convert_tail` tail, via seam); absent at any other time.
 """
 
 from __future__ import annotations
@@ -102,45 +102,45 @@ from tepochcalli_mcp.diagnostics import Problem, display_model_dir
 
 
 class IndexMeta(TypedDict):
-    """DTO de solo lectura del índice que el composition root construye (T4).
+    """Read-only DTO of the index the composition root builds (T4).
 
-    `models` vive DENTRO del DTO (no es JSON: se convierte en
-    `model_matches_config` bool antes del payload). `rows`/`models` salen de la
-    MISMA lectura cacheada que alimenta `search` (`backend._VaultSearchBackend.
-    _index_state`) — no se reimplementan; `last_refresh` tiene su propia
-    proyección, fuera del camino de búsqueda.
+    `models` lives INSIDE the DTO (it is not JSON: it becomes
+    `model_matches_config` bool before the payload). `rows`/`models` come from the
+    SAME cached read that feeds `search` (`backend._VaultSearchBackend.
+    _index_state`) — they are not reimplemented; `last_refresh` has its own
+    projection, outside the search path.
     """
 
     rows: int
-    """Filas de la tabla `chunks` (proyección, no `stats.total`)."""
+    """Rows of the `chunks` table (projection, not `stats.total`)."""
 
     models: set[str]
-    """Conjunto de `model` de las filas — ∅ si el índice no existe."""
+    """Set of `model` of the rows — ∅ if the index does not exist."""
 
     last_refresh: str | None
-    """`max(indexed_at)` ISO-8601 UTC derivado; `null` si no hay filas.
+    """Derived `max(indexed_at)` ISO-8601 UTC; `null` if there are no rows.
 
-    Se lee con su propia proyección (`backend._VaultSearchBackend._last_refresh`),
-    NO del estado cacheado de `search`: el camino de búsqueda no exige
-    `indexed_at` (una tabla legacy sin la columna sigue sirviendo `search`).
+    It is read with its own projection (`backend._VaultSearchBackend._last_refresh`),
+    NOT from `search`'s cached state: the search path does not require
+    `indexed_at` (a legacy table without the column keeps serving `search`).
     """
 
     db_size_bytes: int
-    """Tamaño recursivo de TODO `.tepochcalli/db/` (spec §rag_status: `db/`)."""
+    """Recursive size of ALL of `.tepochcalli/db/` (spec §rag_status: `db/`)."""
 
 
 def _provider_of(mode: embedder.EmbedderMode, config: Config) -> str | None:
-    """`null` en local/none (ejemplos literales de la spec); en api, la clave de config."""
+    """`null` in local/none (literal spec examples); in api, the config key."""
     return config.embedding.provider if mode == "api" else None
 
 
 def _last_probe_of(config: Config) -> dict[str, object] | None:
-    """Resumen del último probe persistido, o `None` si nunca se probó (F4.3).
+    """Summary of the last persisted probe, or `None` if never probed (F4.3).
 
-    Éxito ⇒ `{dims, latency_ms}` (solo los presentes); fallo ⇒ `{cause}`.
-    Los campos viven en `[embedding]` (`last_probe_*`, aditivos de S7): hoy
-    ningún camino los escribe todavía — los rellena el wizard en el slice de
-    cierre — así que en la práctica el campo se omite hasta entonces.
+    Success ⇒ `{dims, latency_ms}` (only those present); failure ⇒ `{cause}`.
+    The fields live in `[embedding]` (`last_probe_*`, S7 additives): today
+    no path writes them yet — the wizard fills them in the closing slice — so
+    in practice the field is omitted until then.
     """
     probe: dict[str, object] = {}
     if config.embedding.last_probe_dims:
@@ -166,17 +166,17 @@ async def rag_status(
     unknown_env: Callable[[], tuple[str, ...]],
     conversion_in_progress: Callable[[], bool] | None = None,
 ) -> dict[str, object]:
-    """`{embedder, index, config, health}` — los 4 bloques congelados de §rag_status.
+    """`{embedder, index, config, health}` — the 4 frozen blocks of §rag_status.
 
-    Los seams se invocan DENTRO del handler, bajo `@errors.internal_guard`
-    (G1): cualquier fallo de arranque/lectura ⇒ `INTERNAL` canónico, nunca
-    texto libre al cliente. Excepción única: `ModelDirError` del seam de config
-    (`MODEL_DIR` que escapa, B′) ⇒ `VALIDATION_ERROR`, que la guarda compartida
-    traduce antes del `except Exception` genérico. Ver decisiones de contrato en
-    el docstring del módulo; las de `mode`/`last_refresh`/`config.valid` se
-    repiten en la descripción de la tool porque el agente las interpreta.
+    The seams are invoked INSIDE the handler, under `@errors.internal_guard`
+    (G1): any startup/read failure ⇒ canonical `INTERNAL`, never
+    free text to the client. Single exception: `ModelDirError` from the config seam
+    (`MODEL_DIR` escaping, B′) ⇒ `VALIDATION_ERROR`, which the shared guard
+    translates before the generic `except Exception`. See contract decisions in the
+    module docstring; those of `mode`/`last_refresh`/`config.valid` are
+    repeated in the tool description because the agent interprets them.
     """
-    config = config_factory()  # `ModelDirError` (B′) lo traduce la guarda G1
+    config = config_factory()  # `ModelDirError` (B′) is translated by the G1 guard
     mode = embedder.mode(config)
     model = None if mode == "none" else citation.model_id(config)
     meta = await index_meta()
@@ -198,13 +198,13 @@ async def rag_status(
     embedder_block: dict[str, object] = {
         "mode": mode,
         "model": model,
-        # `dims` null: sin modelo default (ADR-020/C5.5) no hay dims sin
-        # cargar el embedder; el shape se conserva para una fuente futura.
+        # `dims` null: with no default model (ADR-020/C5.5) there are no dims without
+        # loading the embedder; the shape is kept for a future source.
         "dims": None,
         "provider": _provider_of(mode, config),
         "trust_remote_code": config.embedding.trust_remote_code,
     }
-    # F4.3 aditivos, omitidos si ausentes (la forma histórica no cambia sin ellos).
+    # F4.3 additives, omitted if absent (the historical shape does not change without them).
     if (host := embedder.api_base_host(config)) is not None:
         embedder_block["api_base_host"] = host
     if (probe := _last_probe_of(config)) is not None:
@@ -223,24 +223,24 @@ async def rag_status(
     return {
         "embedder": embedder_block,
         "index": index_block,
-        # `CONFIG_RELPATH.as_posix()`: relativo POR CONSTRUCCIÓN y siempre con
-        # `/` — jamás filtra el home ni cambia de forma con el SO (spec literal).
-        # `model_dir` es el destino CANÓNICO resuelto (ADR-023 §4.3) en forma
-        # relativa corta (decisión del dueño): `.tepochcalli/models` por
-        # omisión; absoluta solo si cuelga fuera del runtime.
+        # `CONFIG_RELPATH.as_posix()`: relative BY CONSTRUCTION and always with
+        # `/` — never leaks the home nor changes shape with the OS (literal spec).
+        # `model_dir` is the resolved CANONICAL destination (ADR-023 §4.3) in
+        # short relative form (owner decision): `.tepochcalli/models` by
+        # default; absolute only if it hangs outside the runtime.
         "config": {
             "path": CONFIG_RELPATH.as_posix(),
             "model_dir": display_model_dir(config.models_dir, vault_root()),
-            # `valid` = toml parseado y sin problemas BLOQUEANTES. La severidad
-            # la declara el origen (`Problem.blocking`), no el texto: un aviso
-            # de ruta aceptada (`MODEL_DIR` fuera de `.tepochcalli/`) queda en
-            # `problems` con `valid: true` (spec §Enmienda 2026-12-07).
+            # `valid` = parsed toml with no BLOCKING problems. Severity is
+            # declared by the origin (`Problem.blocking`), not by the text: an accepted-path
+            # warning (`MODEL_DIR` outside `.tepochcalli/`) stays in
+            # `problems` with `valid: true` (spec §2026-12-07 amendment).
             "valid": config_valid() and not any(p.blocking for p in config_problems),
             "problems": [p.message for p in config_problems],
             "unknown_env": list(config_unknown),
-            # Límites EFECTIVOS post-sanitización (`Config.extraction` ya viene
-            # acotado por el loader; jamás se re-parsea el TOML aquí). Última
-            # clave de `config`, siempre presente (ADR-030).
+            # EFFECTIVE limits post-sanitization (`Config.extraction` already comes
+            # bounded by the loader; the TOML is never re-parsed here). Last
+            # key of `config`, always present (ADR-030).
             "extraction": {
                 "max_file_bytes": config.extraction.max_file_bytes,
                 "max_total_chars": config.extraction.max_total_chars,

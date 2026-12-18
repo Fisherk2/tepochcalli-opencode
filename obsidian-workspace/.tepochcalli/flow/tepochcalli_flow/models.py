@@ -1,37 +1,37 @@
-r"""Contratos tipados del flow: fila LanceDB `chunks` y reporte de refresh Δ (Phase 1, T6/T8).
+r"""Typed contracts of the flow: LanceDB `chunks` row and Δ refresh report (Phase 1, T6/T8).
 
-Sirve specs/spec-rag-engine.md §Target LanceDB + índices: la fila
+Serves specs/spec-rag-engine.md §Target LanceDB + indexes: the row
 `{id, source_path, doc_kind, heading, char_start, char_end, text, embedding,
-model, indexed_at}` que T9 (puerto de lectura) y Phase 2 (contrato `search`)
-congelan como lectura. Y §Embeddings: las dims del vector se resuelven desde el
-embedder vía `Annotated[NDArray[Any], EMBEDDER]` — nunca desde un literal `384` —
-de modo que si cambia el modelo, el esquema sigue al embedder (ADR-006).
+model, indexed_at}` that T9 (read port) and Phase 2 (`search` contract)
+freeze as a read. And §Embeddings: the vector dims are resolved from the
+embedder via `Annotated[NDArray[Any], EMBEDDER]` — never from a `384` literal —
+so that if the model changes, the schema follows the embedder (ADR-006).
 
-T8 añade el segundo contrato del módulo: `RefreshReport`, el retorno tipado de
-`app.refresh_blocking()` que Phase 2 serializa **tal cual** en la tool
-`index_refresh` (spec-mcp-server §Tool `index_refresh`) — su contabilidad de
-`{scanned, indexed, skipped}` está documentada en la clase y NO puede mentir
-(hallazgo #5 de CP-B).
+T8 adds the module's second contract: `RefreshReport`, the typed return of
+`app.refresh_blocking()` that Phase 2 serializes **as-is** in the
+`index_refresh` tool (spec-mcp-server §Tool `index_refresh`) — its accounting of
+`{scanned, indexed, skipped}` is documented in the class and CANNOT lie
+(finding #5 of CP-B).
 
-**D13:** `heading` es nullable — su valor es `None` cuando el documento no
-tiene heading padre— mientras `source_path`, `char_start`, `char_end` y
-`doc_kind` son no nulos; `TableSchema.from_class` traduce esa anotación a la
-nulabilidad por columna de LanceDB (la cita es estructural, ADR-005).
+**D13:** `heading` is nullable — its value is `None` when the document has no
+parent heading— while `source_path`, `char_start`, `char_end` and
+`doc_kind` are non-null; `TableSchema.from_class` translates that annotation to the
+per-column nullability of LanceDB (citation is structural, ADR-005).
 
-Código de infraestructura (adaptador del target, hexagonal: la dependencia
-apunta hacia el motor): importa `cocoindex` deliberadamente — la fila ES el
-contrato con LanceDB; `citation.py`/`config.py`/`parsers.py` siguen sin tocarlo.
-Las claves `ContextKey` viven AQUÍ —y no en `app.py`— porque la anotación del
-vector debe resolver en este módulo sin imports circulares: `app.py` las
-importa de aquí.
+Infrastructure code (target adapter, hexagonal: the dependency
+points toward the engine): imports `cocoindex` deliberately — the row IS the
+contract with LanceDB; `citation.py`/`config.py`/`parsers.py` keep not touching it.
+The `ContextKey` keys live HERE —and not in `app.py`— because the vector
+annotation must resolve in this module with no circular imports: `app.py` imports
+imports them from here.
 
-Notas de mapeo (fuente instalada `cocoindex==1.0.25`, `connectors/lancedb/_target.py`):
+Mapping notes (installed source `cocoindex==1.0.25`, `connectors/lancedb/_target.py`):
 
-* `doc_kind` se anota `str`, no `DocKind`: un `Literal` caería en el mapeo
-  JSON-encoder y almacenaría `"\"md\""`. El valor en ejecución sigue
-  restringido al conjunto `citation.DocKind` por `parsers.chunk_document`.
-* `indexed_at` es ISO-8601 UTC (`str`) por el mismo mapeo limpio: un `datetime`
-  también pasaría por el encoder JSON.
+* `doc_kind` is annotated `str`, not `DocKind`: a `Literal` would fall into the
+  JSON-encoder mapping and store `"\"md\""`. The runtime value stays
+  restricted to the `citation.DocKind` set by `parsers.chunk_document`.
+* `indexed_at` is ISO-8601 UTC (`str`) for the same clean mapping: a `datetime`
+  would also go through the JSON encoder.
 """
 
 from __future__ import annotations
@@ -46,175 +46,175 @@ from cocoindex.ops.sentence_transformers import SentenceTransformerEmbedder
 from numpy.typing import NDArray
 
 LANCE_DB = coco.ContextKey[LanceAsyncConnection]("tepochcalli_db")
-"""Conexión asíncrona a la base LanceDB del vault (spec-rag-engine §Target)."""
+"""Async connection to the vault LanceDB base (spec-rag-engine §Target)."""
 
 EMBEDDER = coco.ContextKey[SentenceTransformerEmbedder]("embedder", detect_change=True)
-"""Embedder del flow con detección de cambio: otro modelo ⇒ re-embedding (ADR-006)."""
+"""Flow embedder with change detection: another model ⇒ re-embedding (ADR-006)."""
 
 ROOT_KEY: coco.ContextKey[Path] = coco.ContextKey[Path]("tepochcalli_root")
-"""Base ESTABLE de cada `FilePath` del walk (D62, ADR-010 §4.7).
+"""STABLE base of each walk `FilePath` (D62, ADR-010 §4.7).
 
-Verificado en `cocoindex==1.0.25` (`connectors/localfs/_common.py`): un `Path`
-pelado resuelve contra el **CWD** del proceso, así que la clave de memo
-dependería de dónde se lanzó el server. Con `base_dir=ROOT_KEY` explícito, el
-`__coco_memo_key__()` de `FilePath` es `(clave, ruta relativa al vault)` y
-mover el árbol no invalida el índice. El valor lo provee el lifespan con la
-raíz del vault de hoy; la identidad no cambia con esa ruta.
+Verified in `cocoindex==1.0.25` (`connectors/localfs/_common.py`): a bare
+`Path` resolves against the process **CWD**, so the memo key
+would depend on where the server was launched. With explicit `base_dir=ROOT_KEY`, the
+`__coco_memo_key__()` of `FilePath` is `(key, vault-relative path)` and
+moving the tree does not invalidate the index. The value is provided by the lifespan with
+today's vault root; the identity does not change with that path.
 """
 
 
 @dataclass(frozen=True)
 class ChunkRow:
-    """Una fila de la tabla `chunks` por chunk citado (spec-rag-engine §Target)."""
+    """One row of the `chunks` table per cited chunk (spec-rag-engine §Target)."""
 
     id: int
-    """Id estable derivado del texto del chunk — `IdGenerator.next_id` (F2 3/3)."""
+    """Stable id derived from the chunk text — `IdGenerator.next_id` (F2 3/3)."""
 
     source_path: str
-    """Cita POSIX relativa al VAULT con anidamiento intacto (no nulo; D41/D13)."""
+    """Vault-relative POSIX citation with nesting intact (non-null; D41/D13)."""
 
     doc_kind: str
-    """`md|markdown|txt|pdf|docx|pptx|xlsx|xls` (no nulo, dominio `citation.DocKind`; D13/D43)."""
+    """`md|markdown|txt|pdf|docx|pptx|xlsx|xls` (non-null, `citation.DocKind` domain; D13/D43)."""
 
     heading: str | None
-    """Último heading ATX previo; `None` sin padre (nullable presente; D13)."""
+    """Last previous ATX heading; `None` with no parent (present nullable; D13)."""
 
     char_start: int
-    """Offset de carácter inicio dentro del texto extraído (no nulo; identidad F1)."""
+    """Start character offset within the extracted text (non-null; F1 identity)."""
 
     char_end: int
-    """Offset de carácter fin exclusivo (no nulo): el slice reproduce `text` (F1)."""
+    """Exclusive end character offset (non-null): the slice reproduces `text` (F1)."""
 
     text: str
-    """Contenido exacto del chunk, idéntico al rango que citan sus offsets (F1)."""
+    """Exact chunk content, identical to the range its offsets cite (F1)."""
 
     embedding: Annotated[NDArray[Any], EMBEDDER]
-    """Vector 384-d normalizado (F6); dims y modelo resueltos desde el embedder.
+    """Normalized 384-d vector (F6); dims and model resolved from the embedder.
 
-    El dtype se deja como `Any` a propósito: lo resuelve el `VectorSchema` del
-    embedder del contexto (`EMBEDDER`), que es quien fija dims y precisión
-    (ADR-006). Un literal aquí (p. ej. `np.float32`) no aporta nada al schema y
-    mentiría si cambia el embedder; `NDArray[Any]` sí es lo único que mypy
-    acepta — el alias de numpy exige argumento de tipo.
+    The dtype is left as `Any` on purpose: it is resolved by the context embedder's
+    `VectorSchema` (`EMBEDDER`), which is who fixes dims and precision
+    (ADR-006). A literal here (e.g. `np.float32`) adds nothing to the schema and
+    would lie if the embedder changes; `NDArray[Any]` is the only thing mypy
+    accepts — the numpy alias requires a type argument.
     """
 
     model: str
-    """Embedder que vectorizó el chunk — detección de índice mixto (ADR-006)."""
+    """Embedder that vectorized the chunk — mixed-index detection (ADR-006)."""
 
     indexed_at: str
-    """Instante ISO-8601 UTC en que la fila se escribió (§Rollback / Monitoring)."""
+    """ISO-8601 UTC instant the row was written (§Rollback / Monitoring)."""
 
 
 @dataclass(frozen=True)
 class FileDetail:
-    """Detalle por fichero RELEVANTE de una pasada (F4.2 beta.17, aditivo ×2).
+    """Detail per RELEVANT file of a pass (F4.2 beta.17, additive ×2).
 
-    Solo binarios extraídos vía markitdown y ficheros con problema (decisión
-    del dueño 2026-12-14): el texto normal indexado o sin cambios jamás llega
-    aquí. `path` es la cita vault-relativa POSIX; `status` el resultado en la
-    pasada; `ms` su duración medida (0 en descartes de clasificación y en el
-    memo: extracción + chunking + embed del núcleo y sellado, o hasta el
-    fallo en error — D-FILE2 beta.19); `reason` el token estable del motivo
-    (vacío de OS/archivo: jamás texto libre) solo en `skipped`/`error`;
-    `cause` el token cerrado del proveedor, solo presente en `error` al
-    serializar (aquí `None` si no clasifica).
+    Only binaries extracted via markitdown and files with a problem (owner
+    decision 2026-12-14): normally indexed or unchanged text never arrives
+    here. `path` is the vault-relative POSIX citation; `status` the result in the
+    pass; `ms` its measured duration (0 in classification discards and in the
+    memo: core extraction + chunking + embed and sealing, or up to the
+    failure in error — D-FILE2 beta.19); `reason` the stable token of the reason
+    (never free text of OS/file) only in `skipped`/`error`;
+    `cause` the closed provider token, only present in `error` when
+    serializing (here `None` if it does not classify).
     """
 
     path: str
-    """Cita POSIX relativa al vault (D41)."""
+    """Vault-relative POSIX citation (D41)."""
 
     status: Literal["indexed", "skipped", "error"]
-    """Resultado del fichero en esta pasada."""
+    """Result of the file in this pass."""
 
     ms: int
-    """Duración núcleo + sellado en ms monótonos (0 si no se procesó)."""
+    """Core + sealing duration in monotonic ms (0 if not processed)."""
 
     reason: str | None = None
-    """Token estable del motivo (`oversized`, `extraction_failed`…); `None` si indexó."""
+    """Stable reason token (`oversized`, `extraction_failed`…); `None` if indexed."""
 
     cause: str | None = None
-    """Token cerrado del proveedor (`auth|not_found|bad_request|rate_limited|
-    timeout|network`); `None` si no clasifica. Solo viaja en entradas `error`."""
+    """Closed provider token (`auth|not_found|bad_request|rate_limited|
+    timeout|network`); `None` if it does not classify. Only travels in `error` entries."""
 
     size_bytes: int | None = None
-    """Tamaño real del fichero cuando aplica (aditivo): en `oversized` y en
-    `extraction_failed` por límite PDF; `None` en el resto."""
+    """Real file size when applicable (additive): in `oversized` and in
+    `extraction_failed` by PDF limit; `None` otherwise."""
 
     limit_bytes: int | None = None
-    """`max_file_bytes` efectivo solo en `oversized`; en un límite PDF de
-    extracción es `None` (no es un descarte por tamaño de fichero)."""
+    """Effective `max_file_bytes` only in `oversized`; in a PDF extraction
+    limit it is `None` (it is not a file-size discard)."""
 
     limit_kind: str | None = None
-    """Cupo PDF que ligó (`pdf_total_chars|pdf_output_chars|
-    pdf_per_page_chars|pdf_input_bytes`); solo en `extraction_failed` por límite."""
+    """PDF quota that bound (`pdf_total_chars|pdf_output_chars|
+    pdf_per_page_chars|pdf_input_bytes`); only in `extraction_failed` by limit."""
 
     limit_chars: int | None = None
-    """Valor efectivo del límite que ligó (en `pdf_input_bytes`, ese valor es
-    en bytes); solo junto a `limit_kind`."""
+    """Effective value of the limit that bound (in `pdf_input_bytes`, that value is
+    in bytes); only together with `limit_kind`."""
 
 
 @dataclass(frozen=True)
 class RefreshReport:
-    """Reporte de un ciclo Δ de `index_refresh` (spec-mcp-server §Tool `index_refresh`).
+    """Report of a Δ cycle of `index_refresh` (spec-mcp-server §Tool `index_refresh`).
 
-    Es el contrato que Phase 2 serializa tal cual (`dataclasses.asdict`), así
-    que su contabilidad no puede mentir — el hallazgo #5 de CP-B demostró que
-    dos casos se caían fuera de `skipped`. La identidad se sostiene POR
-    CONSTRUCCIÓN en cada pasada:
+    It is the contract Phase 2 serializes as-is (`dataclasses.asdict`), so
+    its accounting cannot lie — finding #5 of CP-B proved that
+    two cases fell outside `skipped`. The identity holds BY
+    CONSTRUCTION in every pass:
 
         scanned == indexed + skipped
 
-    * `scanned`: entradas de ruta VISITADAS por la pasada: los candidatos que
-      el walk del conector entrega (indexables y los que `classify_file`
-      descarta con `SkipReason`) más las que el conector traga en silencio y
-      `source.unvisited_skips` recupera — symlink roto y directorio ilegible
-      (este último contado como UNA entrada: sus archivos internos son
-      inenumerables y no se inventan).
-    * `indexed`: archivos cuyos chunks se (re)escribieron en esta pasada —
-      data plane del componente `index_file` (`num_adds + num_reprocesses`),
-      nunca el total de la pasada: la traversa `build_flow` reporta
-      `reprocess=1` por diseño (E2), leerla mintiría sobre la idempotencia.
-      Los borrados NO cuentan: un archivo borrado no es una visita; su purga
-      se observa en las filas de LanceDB (F2).
-    * `skipped`: `scanned - indexed` — toda entrada visitada que no reescribió
-      el índice: excluida por clasificación, memoizada (`unchanged`), FALLIDA
-      (no-UTF-8 o TOCTOU classify→read, aisladas por el exception handler del
-      lifespan) o directorio ilegible. Los fallos quedan así CONTADOS en el
-      contrato en vez de perderse en un log.
-    * `elapsed_ms`: duración de la pasada medida con `time.monotonic()` —
-      inmune a ajustes del reloj de sistema (puede ser 0 en un refresh
-      bloqueado por candado, que no ejecuta update alguno).
-    * `locked`: `True` ⇔ otro proceso retenía el candado: NO se ejecutó
-      `update` y el reporte es cero en las tres cuentas (sin escrituras).
-    * `roots`: las raíces de la pasada, tal como se pidieron (aditivo, ADR-010
-      §4.1). Sin argumento es `("00-resources",)`; las raíces viven solo en la
-      invocación y no sobreviven al proceso (D32).
-    * `files`: detalle aditivo (F4.2 beta.17) — solo binarios y ficheros con
-      problema, nunca el texto normal ni el texto sin cambios (decisión del
-      dueño 2026-12-14); vacío si la pasada no tuvo ninguno.
+    * `scanned`: path entries VISITED by the pass: the candidates the
+      connector walk delivers (indexable ones and those `classify_file`
+      discards with `SkipReason`) plus those the connector silently swallows and
+      `source.unvisited_skips` recovers — broken symlink and unreadable directory
+      (the latter counted as ONE entry: its inner files are
+      unenumerable and are not invented).
+    * `indexed`: files whose chunks were (re)written in this pass —
+      data plane of the `index_file` component (`num_adds + num_reprocesses`),
+      never the pass total: `build_flow`'s traversal reports
+      `reprocess=1` by design (E2), reading it would lie about idempotence.
+      Deletions do NOT count: a deleted file is not a visit; its purge
+      is observed in the LanceDB rows (F2).
+    * `skipped`: `scanned - indexed` — every visited entry that did not rewrite
+      the index: excluded by classification, memoized (`unchanged`), FAILED
+      (non-UTF-8 or classify→read TOCTOU, isolated by the lifespan exception
+      handler) or unreadable directory. Failures are thus COUNTED in the
+      contract instead of being lost in a log.
+    * `elapsed_ms`: pass duration measured with `time.monotonic()` —
+      immune to system clock adjustments (may be 0 in a refresh
+      blocked by a lock, which runs no update at all).
+    * `locked`: `True` ⇔ another process held the lock: NO
+      `update` ran and the report is zero in the three counts (no writes).
+    * `roots`: the roots of the pass, as requested (additive, ADR-010
+      §4.1). With no argument it is `("00-resources",)`; roots live only in the
+      invocation and do not survive the process (D32).
+    * `files`: additive detail (F4.2 beta.17) — only binaries and files with
+      a problem, never normal text nor unchanged text (owner
+      decision 2026-12-14); empty if the pass had none.
     """
 
     scanned: int
-    """Entradas de ruta visitadas por la pasada (indexables + descartes + silenciosas)."""
+    """Path entries visited by the pass (indexable + discards + silent ones)."""
 
     indexed: int
-    """Archivos cuyos chunks se (re)escribieron — data plane de `index_file`."""
+    """Files whose chunks were (re)written — `index_file` data plane."""
 
     skipped: int
-    """`scanned - indexed`: visitadas sin reescritura — excluidas, memoizadas o fallidas."""
+    """`scanned - indexed`: visited without rewrite — excluded, memoized or failed."""
 
     elapsed_ms: int
-    """Duración de la pasada en milisegundos con reloj MONOTÓNICO (`time.monotonic`)."""
+    """Pass duration in milliseconds with a MONOTONIC clock (`time.monotonic`)."""
 
     locked: bool
-    """`True` si otro proceso retenía el candado y la invocación NO ejecutó update."""
+    """`True` if another process held the lock and the invocation ran NO update."""
 
     roots: tuple[str, ...]
-    """Raíces pedidas en esta pasada, relativas al vault (ADR-010 §4.1; aditivo)."""
+    """Roots requested in this pass, vault-relative (ADR-010 §4.1; additive)."""
 
     files: tuple[FileDetail, ...] = ()
-    """Detalle relevante de la pasada (F4.2 beta.17): solo binarios y problemas.
+    """Relevant detail of the pass (F4.2 beta.17): only binaries and problems.
 
-    Aditivo y opcional por construcción (`()` por defecto): las 6 cuentas
-    congeladas no cambian y la serialización MCP omite la clave si está vacío.
+    Additive and optional by construction (`()` by default): the 6 frozen
+    counts do not change and the MCP serialization omits the key if empty.
     """

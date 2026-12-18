@@ -1,15 +1,15 @@
-"""Cola compartida de los handlers del conversor (T9/T10, ADR-009).
+"""Shared tail of the converter handlers (T9/T10, ADR-009).
 
-`convert_document` y `convert_base64` terminaban igual byte-a-byte: fallos de
-conversión tipados (`VALIDATION_ERROR` con el catálogo, `SOURCE_UNREACHABLE`
-para cualquier otro), markdown vacío ⇒ `GUIDE_OCR` sin escribir parciales,
-`writer.write_atomic` ⇒ `VaultPathError` ⇒ `VALIDATION_ERROR`, y el resumen de
-5 claves de `summary.py`. Aquí vive UNA vez — la precedencia de ADR-009 se
-edita en un solo sitio; la ÚNICA diferencia real entre los dos handlers es la
-costura de conversión, que entra como callable.
+`convert_document` and `convert_base64` ended byte-for-byte the same: typed
+conversion failures (`VALIDATION_ERROR` with the catalog, `SOURCE_UNREACHABLE`
+for anything else), empty markdown ⇒ `GUIDE_OCR` without writing partials,
+`writer.write_atomic` ⇒ `VaultPathError` ⇒ `VALIDATION_ERROR`, and the 5-key
+summary of `summary.py`. It lives HERE once — the ADR-009 precedence is
+edited in a single place; the ONLY real difference between the two handlers is the
+conversion seam, which arrives as a callable.
 
-`tools/` NUNCA importa `convert.py` (markitdown) — la costura la inyecta el
-composition root; este módulo es dominio puro del server igual que sus vecinos.
+`tools/` NEVER imports `convert.py` (markitdown) — the seam is injected by the
+composition root; this module is pure server domain just like its neighbors.
 """
 
 from __future__ import annotations
@@ -27,34 +27,34 @@ from tepochcalli_flow.citation import RESOURCES_DIR
 from tepochcalli_mcp import errors, formats, paths, summary, writer
 
 CONVERT_BOUND_SECONDS: Final = 3590.0
-"""Bound interno de la conversión (F2.3): `timeout.execution` (3600 s) menos
-10 s de margen para terminar el worker y responder antes del corte del host.
+"""Internal bound of the conversion (F2.3): `timeout.execution` (3600 s) minus
+10 s of margin to terminate the worker and answer before the host cut.
 
-Al vencer, `wait_for` cancela la costura; la costura corre en subproceso
-(`convert_worker`) y su limpieza lo mata (terminate→gracia→kill) ANTES de que
-el timeout vuelva aquí como `TimeoutError`: nada sigue vivo tras retornar.
-Revierte el abandono de 120 s de S4min (hilo huérfano ininterrumpible)."""
+On expiry, `wait_for` cancels the seam; the seam runs in a subprocess
+(`convert_worker`) and its cleanup kills it (terminate→grace→kill) BEFORE the
+timeout returns here as `TimeoutError`: nothing stays alive after returning.
+It reverts the 120 s abandonment of S4min (uninterruptible orphan thread)."""
 
 _conversion_lock = threading.Lock()
-"""Candado del contador de conversiones en curso (hilos de handlers/tests)."""
+"""Lock of the in-flight conversions counter (handler/test threads)."""
 
 _conversions_active = 0
-"""Conversiones en vuelo AHORA (las tres tools pasan por `conversion_tracker`)."""
+"""Conversions in flight NOW (the three tools go through `conversion_tracker`)."""
 
 
 def conversion_in_progress() -> bool:
-    """¿Hay una conversión en curso en este proceso? (F4.3: solo lectura)."""
+    """Is there a conversion running in this process? (F4.3: read-only)."""
     with _conversion_lock:
         return _conversions_active > 0
 
 
 @contextmanager
 def conversion_tracker() -> Iterator[None]:
-    """Marca una conversión en curso durante el `await` del parse (F4.3).
+    """Mark a conversion running during the parse `await` (F4.3).
 
-    Lo usan la cola (`write_converted`) y `add_source` (su propio await fuera
-    de la cola): `rag_status` lo lee por `conversion_in_progress` y solo
-    publica `index.conversion_in_progress=true` mientras dura.
+    Used by the tail (`write_converted`) and by `add_source` (its own await outside
+    the tail): `rag_status` reads it via `conversion_in_progress` and only
+    publishes `index.conversion_in_progress=true` while it lasts.
     """
     global _conversions_active
     with _conversion_lock:
@@ -67,42 +67,42 @@ def conversion_tracker() -> Iterator[None]:
 
 
 class LocalConvert(Protocol):
-    """Costura del composition root para `convert_document` (T9): `convert_local`.
+    """Composition-root seam for `convert_document` (T9): `convert_local`.
 
-    Un Protocol (patrón `SearchBackend` de `tools/search.py`) pina la firma
-    REAL que `_convert_local_seam` construye en `server.py`: mypy strict
-    rechaza un wiring que deje de coincidir. Es ASYNC (F2.3): la implementación
-    corre el parse en subproceso terminable y cancela de verdad al bound.
+    A Protocol (`SearchBackend` pattern of `tools/search.py`) pins the REAL
+    signature `_convert_local_seam` builds in `server.py`: mypy strict
+    rejects wiring that stops matching. It is ASYNC (F2.3): the implementation
+    runs the parse in a terminable subprocess and really cancels at the bound.
     """
 
     def __call__(
         self, path: Path, *, source_uri: str, extension_hint: str | None
     ) -> Awaitable[str]:
-        """Markdown del documento del vault, con la pista como `extension_hint`."""
+        """Markdown of the vault document, with the hint as `extension_hint`."""
         ...
 
 
 class BytesConvert(Protocol):
-    """Costura del composition root para `convert_base64` (T10): `convert_bytes`.
+    """Composition-root seam for `convert_base64` (T10): `convert_bytes`.
 
-    Firma REAL de `_convert_bytes_seam` (server.py) — idéntico patrón a
-    `LocalConvert`, async por F2.3.
+    REAL signature of `_convert_bytes_seam` (server.py) — identical pattern to
+    `LocalConvert`, async by F2.3.
     """
 
     def __call__(
         self, data: bytes, *, filename: str | None, extension: str, source_uri: str
     ) -> Awaitable[str]:
-        """Markdown de los bytes en contexto (`BytesIO` + `StreamInfo`)."""
+        """Markdown of the in-context bytes (`BytesIO` + `StreamInfo`)."""
         ...
 
 
 def destination_path(output_path: str | None, slug: str, suffix: str) -> str:
-    """Destino pedido o `00-resources/<slug><suffix>`; sin auto-renombrado (D37/D66).
+    """Return the requested destination or `00-resources/<slug><suffix>`; no auto-rename (D37/D66).
 
-    El alternativo ante colisión solo se **propone** en el error de
-    `writer.write_atomic`: renombrar solo rompería la idempotencia. El slug y
-    el sufijo los calcula cada handler — la identidad de la fuente difiere
-    por tool (`path` pedido vs `filename`/`base64-<digest>`).
+    The collision alternative is only **proposed** in the
+    `writer.write_atomic` error: renaming would break idempotence. The slug and
+    the suffix are computed by each handler — the source identity differs
+    per tool (`path` requested vs `filename`/`base64-<digest>`).
     """
     candidate = (
         Path(output_path) if output_path is not None else Path(RESOURCES_DIR) / (slug + suffix)
@@ -110,8 +110,8 @@ def destination_path(output_path: str | None, slug: str, suffix: str) -> str:
     try:
         suffixed = candidate.with_suffix(suffix)
     except ValueError as exc:
-        # `.` / `/` no tienen nombre ⇒ `ValueError`: destino malformado es una
-        # entrada mal escrita (VALIDATION_ERROR, D64), no INTERNAL.
+        # `.` / `/` have no name ⇒ `ValueError`: a malformed destination is a
+        # mistyped input (VALIDATION_ERROR, D64), not INTERNAL.
         raise paths.VaultPathError(
             f"output_path malformado: {output_path!r} no acepta el sufijo {suffix!r}",
             {"requested": output_path, "suffix": suffix},
@@ -128,11 +128,11 @@ async def write_converted(
     tool: str,
     logger: logging.Logger,
 ) -> dict[str, object]:
-    """Del `content` convertido al resumen escrito — la cola común de ADR-009.
+    """From the converted `content` to the written summary — the common tail of ADR-009.
 
-    `run_convert` devuelve el markdown (el cuerpo no cruza el wire, D36);
-    `source_uri` es la identidad del input (nombra fallos y `written_to` vía
-    `build_summary`); `tool` es solo el prefijo del log stderr.
+    `run_convert` returns the markdown (the body does not cross the wire, D36);
+    `source_uri` is the identity of the input (it names failures and `written_to` via
+    `build_summary`); `tool` is only the stderr log prefix.
     """
     with conversion_tracker():
         try:
@@ -140,8 +140,8 @@ async def write_converted(
         except formats.UnsupportedFormatError as exc:
             return errors.validation_error(str(exc), {"formats": list(formats.SUPPORTED_FORMATS)})
         except TimeoutError:
-            # F2.3: el bound venció y `wait_for` ya esperó a que la costura matara
-            # el worker (subproceso) antes de volver como timeout: nada corriendo.
+            # F2.3: the bound expired and `wait_for` already waited for the seam to kill
+            # the worker (subprocess) before returning as a timeout: nothing running.
             logger.error(
                 "%s: conversión terminada cause=timeout_execution origen=%s bound_s=%s",
                 tool,
@@ -152,9 +152,9 @@ async def write_converted(
                 source_uri, "timeout_execution", guide=errors.GUIDE_CONVERT_TIMEOUT
             )
         except asyncio.CancelledError:
-            # El cliente abandonó a mitad: el worker ya quedó terminado en la
-            # limpieza de la costura; se loguea el motivo y se propaga (nada que
-            # responder a un cliente muerto).
+            # The client abandoned mid-way: the worker was already terminated in the
+            # seam's cleanup; the reason is logged and it propagates (nothing to
+            # answer to a dead client).
             logger.error(
                 "%s: conversión cancelada cause=cancelled origen=%s bound_s=%s",
                 tool,
@@ -162,12 +162,12 @@ async def write_converted(
                 CONVERT_BOUND_SECONDS,
             )
             raise
-        except Exception as exc:  # corrupto, cifrado: no es una entrada mal escrita (D39)
-            # W-05: el URI fuga tal cual entraba; en log va REDACTADO (review eje 4)
-            # y TRUNCADO (log-forge: un URI kilométrico no infla el stderr).
+        except Exception as exc:  # corrupt, encrypted: not a mistyped input (D39)
+            # W-05: the URI leaked as it came in; in the log it goes REDACTED (review axis 4)
+            # and TRUNCATED (log-forge: a kilometre-long URI does not inflate stderr).
             redacted = paths.redact_uri(source_uri)[:300]
             logger.exception("%s: fallo de conversión para %s", tool, redacted)
-            # Límite de extracción: honesto con kind/valor, jamás «inaccesible».
+            # Extraction limit: honest with kind/value, never “unreachable”.
             limit_payload = errors.extraction_limit_from(exc)
             if limit_payload is not None:
                 return limit_payload

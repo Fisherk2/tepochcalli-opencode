@@ -1,14 +1,14 @@
-"""Validación y dedup de las raíces del vault (ADR-010 §4.4/§4.8, T2).
+"""Validation and dedup of vault roots (ADR-010 §4.4/§4.8, T2).
 
-`walk_sources` y `build_flow` reciben N raíces **relativas al vault**. Este
-módulo las valida ANTES de tocar el disco —dentro del vault, sin `..` que
-escape, sin symlink que salga y con existencia comprobada— y las deduplica:
-raíces solapadas (una dentro de otra o repetida) producen una sola pasada, o
-`scanned == indexed + skipped` mentiría (D46).
+`walk_sources` and `build_flow` receive N **vault-relative** roots. This
+module validates them BEFORE touching the disk —inside the vault, with no `..` that
+escapes, no symlink that leaves and with existence checked— and deduplicates them:
+overlapping roots (one inside another or repeated) produce a single pass, or
+`scanned == indexed + skipped` would lie (D46).
 
-Es infraestructura: no importa el motor de indexación, solo el dominio de cita.
-La validación de existencia/tipo "de borde" (con `details.suggestions`) vive en
-el MCP (T7); aquí el fallo es ruidoso y tipado.
+It is infrastructure: it does not import the indexing engine, only the citation domain.
+The “edge” existence/type validation (with `details.suggestions`) lives in
+the MCP (T7); here the failure is noisy and typed.
 """
 
 from __future__ import annotations
@@ -23,19 +23,19 @@ from .citation import RESOURCES_DIR, normalize_source_path
 from .config import DEFAULT_INDEXER_ROOTS
 
 DEFAULT_ROOTS: Final[tuple[str, ...]] = DEFAULT_INDEXER_ROOTS
-"""Sin argumento, el índice declara `00-resources/` (ADR-010 §4.1).
+"""With no argument, the index declares `00-resources/` (ADR-010 §4.1).
 
-Es el MISMO default del producto que `Config.indexer_roots`
-(`config.DEFAULT_INDEXER_ROOTS`): una sola copia del dato (liquidación del
-escaneo de calidad)."""
+It is the SAME product default as `Config.indexer_roots`
+(`config.DEFAULT_INDEXER_ROOTS`): a single copy of the datum (settlement of the
+quality scan)."""
 
 
 @dataclass(frozen=True)
 class IndexRoot:
-    """Una raíz validada y lista para caminar.
+    """A validated root ready to walk.
 
-    `relative` es la cita POSIX normalizada (`.` para el vault entero), `path`
-    la ruta que se recorre y `resolved` la ruta real usada solo para el dedup.
+    `relative` is the normalized POSIX citation (`.` for the whole vault), `path`
+    the path walked and `resolved` the real path used only for dedup.
     """
 
     relative: str
@@ -44,19 +44,19 @@ class IndexRoot:
 
     @property
     def is_file(self) -> bool:
-        """True ⇔ la raíz es un fichero suelto (nunca se pasa a `walk_dir`)."""
+        """True ⇔ the root is a loose file (never passed to `walk_dir`)."""
         return self.resolved.is_file()
 
 
 def normalize_roots(
     vault_root: Path, roots: Sequence[str | Path] | None = None
 ) -> tuple[IndexRoot, ...]:
-    """Valida, normaliza y deduplica las raíces de una pasada (D44/D46/D47).
+    """Validate, normalizes and deduplicates the roots of a pass (D44/D46/D47).
 
-    Lanza `ValueError` si una raíz es absoluta, escapa del vault por `..` o por
-    symlink, y `FileNotFoundError` si no existe. Todas las raíces se validan
-    ANTES de que el llamador toque el disco: una raíz mala no indexa ninguna
-    (fail-fast atómico, D65). La raíz `.` representa el vault entero.
+    Raises `ValueError` if a root is absolute, escapes the vault via `..` or via
+    symlink, and `FileNotFoundError` if it does not exist. All roots are validated
+    BEFORE the caller touches the disk: a bad root indexes none
+    (atomic fail-fast, D65). The `.` root represents the whole vault.
     """
     resolved_vault = vault_root.resolve()
     candidates: list[IndexRoot] = []
@@ -79,7 +79,7 @@ def normalize_roots(
 
 
 def _normalized_relative(root: str | Path) -> str:
-    """Normaliza una raíz a POSIX relativo al vault; `.` es el vault entero."""
+    """Normalize a root to vault-relative POSIX; `.` is the whole vault."""
     raw = os.fspath(root).replace("\\", "/")
     if raw.startswith("/"):
         raise ValueError(f"la raíz debe ser relativa al vault, no absoluta: {raw!r}")
@@ -89,7 +89,7 @@ def _normalized_relative(root: str | Path) -> str:
 
 
 def _deduplicated(candidates: list[IndexRoot]) -> tuple[IndexRoot, ...]:
-    """Elimina repetidas y raíces anidadas dentro de otra más amplia (D46)."""
+    """Remove repeated roots and roots nested inside a wider one (D46)."""
     kept: list[IndexRoot] = []
     for candidate in candidates:
         if any(candidate.resolved == root.resolved for root in kept):

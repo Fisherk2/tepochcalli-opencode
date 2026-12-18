@@ -1,49 +1,49 @@
-"""Entrada del flow CocoIndex: N raíces del vault → chunks citados con embedding en LanceDB.
+"""CocoIndex flow entrypoint: N vault roots → cited chunks with embedding in LanceDB.
 
-Sirve specs/spec-rag-engine.md §Proposed Solution (esqueleto v1 corregido en D11)
-y tasks/todo.md → T6 AC:
+Serves specs/spec-rag-engine.md §Proposed Solution (v1 skeleton corrected in D11)
+and tasks/todo.md → T6 AC:
 
-* **Lifespan** que inyecta la conexión LanceDB
-  (`.tepochcalli/db/tepochcalli.lance`, §Target) y el `SentenceTransformerEmbedder`
-  con `model`/`device` de `tepochcalli.toml` (E1, default `"cpu"`); ANTES de
-  construir el embedder llama a `config.apply_model_cache_env()` (T3/E1).
-* **Trío F2 de la purga automática** (condiciones 3/3, ninguna opcional):
-  target gestionado (`lancedb.mount_table_target`), fan-out `coco.mount_each`
-  (un componente por archivo ⇒ ruta estable) e ids `IdGenerator.next_id(chunk.text)`.
-* **Índices ANN + FTS** declarados sobre la tabla: `declare_vector_index(column="embedding")`
-  y `declare_fts_index(column="text")` (§Target LanceDB + índices).
-* **Sin `cocoindex setup`** (no existe en la CLI v1): el entrypoint es
-  `app.update_blocking()` en proceso o la CLI `cocoindex update <este archivo>`.
-* **Δ con lock de un solo proceso y métricas (T8):** `refresh_blocking()` es el
-  entrypoint que Phase 2 invocará en `index_refresh` —adquiere
-  `.tepochcalli/db/refresh.lock` (candado del SO; ver constante), corre el
-  update sobre el loop de fondo de cocoindex y devuelve el `RefreshReport`
-  tipado de `models` (`{scanned, indexed, skipped, elapsed_ms, locked}`).
-  Los fallos por fichero (no-UTF-8, TOCTOU classify→read) quedan AISLADOS y
-  CONTADOS: el exception handler del lifespan los localiza en el log y la
-  cuenta `scanned == indexed + skipped` los absorbe en `skipped`
+* **Lifespan** injecting the LanceDB connection
+  (`.tepochcalli/db/tepochcalli.lance`, §Target) and the `SentenceTransformerEmbedder`
+  with `model`/`device` from `tepochcalli.toml` (E1, default `"cpu"`); BEFORE
+  building the embedder it calls `config.apply_model_cache_env()` (T3/E1).
+* **F2 trio of the automatic purge** (3/3 conditions, none optional):
+  managed target (`lancedb.mount_table_target`), `coco.mount_each` fan-out
+  (one component per file ⇒ stable path) and `IdGenerator.next_id(chunk.text)` ids.
+* **ANN + FTS indexes** declared on the table: `declare_vector_index(column="embedding")`
+  and `declare_fts_index(column="text")` (§Target LanceDB + indexes).
+* **No `cocoindex setup`** (it does not exist in the v1 CLI): the entrypoint is
+  `app.update_blocking()` in-process or the CLI `cocoindex update <this file>`.
+* **Δ with single-process lock and metrics (T8):** `refresh_blocking()` is the
+  entrypoint Phase 2 will invoke on `index_refresh` —it acquires
+  `.tepochcalli/db/refresh.lock` (OS lock; see constant), runs the
+  update on cocoindex's background loop and returns the typed `RefreshReport`
+  of `models` (`{scanned, indexed, skipped, elapsed_ms, locked}`).
+  Per-file failures (non-UTF-8, TOCTOU classify→read) stay ISOLATED and
+  COUNTED: the lifespan exception handler locates them in the log and the
+  `scanned == indexed + skipped` count absorbs them into `skipped`
   (https://cocoindex.io/docs/advanced_topics/exception_handlers/).
 
-Sin reimplementación: el walk y los skips F5 salen de `source.build_path_matcher`
-+ `source.classify_file`, el particionado y la cita derivada de
-`parsers.chunk_document` y la forma canónica de la ruta de `citation` (T4/T5).
+No reimplementation: the walk and F5 skips come from `source.build_path_matcher`
++ `source.classify_file`, partitioning and derived citation from
+`parsers.chunk_document` and the canonical path shape from `citation` (T4/T5).
 
-**Alcance de provider (spec-embeddings §Embeddings + D15/T6):** Strategy en el
-lifespan vía `_build_embedder` — `local` ⇒ `SentenceTransformerEmbedder`
-pineado; `litellm` ⇒ `LiteLLMEmbedder(model, api_key=…)` con la clave leída de
-`env_name_api_key` (sin clave ⇒ error tipado ANTES de cualquier llamada, con un
-mensaje que nombra solo la variable); `none` (D15) ⇒ `EmbedderNotConfiguredError` — el MCP
-responde `E_NO_EMBEDDER` ANTES de llegar aquí con sus costuras `is_available`.
-«No se construye a medias» sigue siendo la regla: cada provider o se cablea
-completo o lanza su error tipado.
+**Provider scope (spec-embeddings §Embeddings + D15/T6):** Strategy in the
+lifespan via `_build_embedder` — `local` ⇒ pinned
+`SentenceTransformerEmbedder`; `litellm` ⇒ `LiteLLMEmbedder(model, api_key=…)` with the key
+read from `env_name_api_key` (no key ⇒ typed error BEFORE any call, with a
+message naming only the variable); `none` (D15) ⇒ `EmbedderNotConfiguredError` — the MCP
+answers `E_NO_EMBEDDER` BEFORE arriving here with its `is_available` seams.
+“Nothing built halfway” remains the rule: each provider is either wired
+complete or raises its typed error.
 
-**Raíz del vault:** `TEPOCHCALLI_VAULT_ROOT` si está definida (pruebas y vaults
-alternativos); en caso contrario la derivada de este archivo
-(`<vault>/.tepochcalli/flow/tepochcalli_flow/app.py` ⇒ el vault). El estado
-del engine se fija en `<vault>/.tepochcalli/db/cocoindex/` — artefacto
-derivado, gitignored y junto a LanceDB para que un solo `rm -r .tepochcalli/db/`
-reconstruya todo (D14; spec-rag-engine §Rollback)— salvo que `COCOINDEX_DB`
-esté definida, que manda (precedencia documentada en
+**Vault root:** `TEPOCHCALLI_VAULT_ROOT` if defined (tests and alternative
+vaults); otherwise the one derived from this file
+(`<vault>/.tepochcalli/flow/tepochcalli_flow/app.py` ⇒ the vault). Engine
+state is fixed at `<vault>/.tepochcalli/db/cocoindex/` — derived artifact,
+gitignored and next to LanceDB so a single `rm -r .tepochcalli/db/`
+rebuilds everything (D14; spec-rag-engine §Rollback)— unless `COCOINDEX_DB`
+is defined, which rules (documented precedence at
 https://cocoindex.io/docs/programming_guide/app/#lifespan-optional).
 """
 
@@ -86,15 +86,15 @@ from .app_chunks import (
     _sha256_file_or_empty,
     index_file,
 )
-from .app_chunks import _sha256_file as _sha256_file  # noqa: F401  # re-export para tests (I6: vive en app_chunks)
-from .app_chunks import _verify_content_hash as _verify_content_hash  # noqa: F401  # re-export para tests
+from .app_chunks import _sha256_file as _sha256_file  # noqa: F401  # re-export for tests (I6: lives in app_chunks)
+from .app_chunks import _verify_content_hash as _verify_content_hash  # noqa: F401  # re-export for tests
 from .citation import SOURCE_OFFSETS_DOC_KINDS
-from .config import VAULT_ROOT_ENV as VAULT_ROOT_ENV  # noqa: F401  # re-export explícito (mypy): tests y wiring consumen los nombres vía app (S2: la definición vive en config, sin motor)
+from .config import VAULT_ROOT_ENV as VAULT_ROOT_ENV  # noqa: F401  # explicit re-export (mypy): tests and wiring consume the names via app (S2: the definition lives in config, no engine)
 from .config import resolve_vault_root as resolve_vault_root
-from .latency_gate import EmbeddingApiKeyMissingError as EmbeddingApiKeyMissingError  # noqa: F401  # re-export: server/tests lo importan vía app
-from .latency_gate import ProviderLatencyGateError as ProviderLatencyGateError  # noqa: F401  # re-export: server/tests lo importan vía app
+from .latency_gate import EmbeddingApiKeyMissingError as EmbeddingApiKeyMissingError  # noqa: F401  # re-export: server/tests import it via app
+from .latency_gate import ProviderLatencyGateError as ProviderLatencyGateError  # noqa: F401  # re-export: server/tests import it via app
 from .latency_gate import _latency_gate_probe
-from .layout import DB_RELPATH, ENGINE_STATE_RELPATH, LOCK_RELPATH, TABLE_NAME  # noqa: F401  # re-export: tests y wiring del flow consumen los nombres vía app
+from .layout import DB_RELPATH, ENGINE_STATE_RELPATH, LOCK_RELPATH, TABLE_NAME  # noqa: F401  # re-export: flow tests and wiring consume the names via app
 from .model_store import ensure_local_model
 from .models import EMBEDDER, LANCE_DB, ROOT_KEY, ChunkRow, FileDetail, RefreshReport
 from .parsers import ExtractionError
@@ -105,56 +105,56 @@ from .roots import DEFAULT_ROOTS
 logger = logging.getLogger(__name__)
 
 FILE_PROCESSOR: Final = "index_file"
-"""Nombre del componente por fichero: de SUS stats sale `indexed` (data plane).
+"""Name of the per-file component: `indexed` comes from ITS stats (data plane).
 
-Nunca `stats.total`: la traversa `build_flow` reporta `reprocess=1` por diseño
-(E2) y contaminaría la idempotencia (hallazgo del T8; spec-rag-engine §Semántica
-incremental).
+Never `stats.total`: the `build_flow` traversal reports `reprocess=1` by design
+(E2) and would contaminate idempotence (T8 finding; spec-rag-engine §Incremental
+semantics).
 """
 
 _active_roots: tuple[str, ...] = DEFAULT_ROOTS
-"""Raíces de la pasada en curso (T2, ADR-010 §4.1).
+"""Roots of the current pass (T2, ADR-010 §4.1).
 
-Las raíces son un ARGUMENTO de `refresh_blocking`, pero el `coco.App` de
-`cocoindex==1.0.25` fija los argumentos de su main function al construirse.
-El lock del refresh serializa las pasadas y `build_flow` se re-ejecuta en cada
-update (E2), así que el valor se fija antes del update y se restaura después:
-sin estado que sobreviva a la llamada.
+Roots are an ARGUMENT of `refresh_blocking`, but the `cocoindex==1.0.25` `coco.App`
+fixes its main-function arguments when built.
+The refresh lock serializes passes and `build_flow` re-runs on each
+update (E2), so the value is set before the update and restored afterwards:
+no state surviving the call.
 """
 
 
 class EmbedderNotConfiguredError(NotImplementedError):
-    """`provider = "none"` (D15/T6): sin embedder que construir — estado VÁLIDO de config.
+    """`provider = "none"` (D15/T6): no embedder to build — VALID config state.
 
-    El MCP nunca debe llegar aquí con un config sano: sus costuras
-    (`embedder.is_available` en `search`/`index_refresh`) responden
-    `E_NO_EMBEDDER` ANTES de invocar el flow (precedencia D7.3). Este error
-    es la defensa para llamadas DIRECTAS al flow (verify/CLI/tests): nada se
-    construye a medias.
+    The MCP must never arrive here with a healthy config: its seams
+    (`embedder.is_available` in `search`/`index_refresh`) answer
+    `E_NO_EMBEDDER` BEFORE invoking the flow (D7.3 precedence). This error
+    is the defense for DIRECT calls to the flow (verify/CLI/tests): nothing is
+    built halfway.
     """
 
 
 def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None = None) -> object:
-    """Strategy/Factory de provider (T6, plan §6): la ÚNICA puerta de construcción.
+    """Build the embedder per provider (T6 Strategy, plan §6): the ONLY construction gate.
 
-    * `local` ⇒ materializa el snapshot `<models>/<slug>@<sha>/` (idempotente;
-      descarga con `revision` SOLO si falta) y construye
-      `SentenceTransformerEmbedder(<path>, device)` — la op acepta «name or
-      path» (firma instalada `ops/sentence_transformers.py:59-65`). Ambos
-      caminos (write y read) usan el MISMO path ⇒ mismo binario (D59).
-    * `litellm` ⇒ `LiteLLMEmbedder(model, api_key=…)` con la clave de
-      `EmbeddingConfig.resolve_api_key()` (env var `env_name_api_key` si existe;
-      si no, la `api_key` literal del toml gitignored que escribe el wizard —
-      misma precedencia que el reader del MCP, una sola implementación). Fuente
-      instalada `cocoindex==1.0.25/ops/litellm.py`: los kwargs pasan «to every
-      ``litellm.aembedding`` call (e.g., ``api_key``…)» y el constructor es
-      INERTE — sin clave ⇒ error tipado local, jamás una llamada con la pata
-      caída; la dim se descubre con un embed real dentro de
-      `__coco_vector_schema__`, durante el update.
-    * `none` (D15) ⇒ `EmbedderNotConfiguredError`: nada a medias.
+    * `local` ⇒ materializes the snapshot `<models>/<slug>@<sha>/` (idempotent;
+      downloads with `revision` ONLY if missing) and builds
+      `SentenceTransformerEmbedder(<path>, device)` — the op accepts “name or
+      path” (installed signature `ops/sentence_transformers.py:59-65`). Both
+      paths (write and read) use the SAME path ⇒ same binary (D59).
+    * `litellm` ⇒ `LiteLLMEmbedder(model, api_key=…)` with the key from
+      `EmbeddingConfig.resolve_api_key()` (env var `env_name_api_key` if present;
+      otherwise the literal `api_key` of the gitignored toml the wizard writes —
+      same precedence as the MCP reader, a single implementation). Installed
+      source `cocoindex==1.0.25/ops/litellm.py`: kwargs pass “to every
+      ``litellm.aembedding`` call (e.g., ``api_key``…)” and the constructor is
+      INERT — no key ⇒ local typed error, never a call with a lame leg;
+      the dim is discovered with a real embed inside
+      `__coco_vector_schema__`, during the update.
+    * `none` (D15) ⇒ `EmbedderNotConfiguredError`: nothing halfway.
 
-    `LiteLLMEmbedder` se importa perezosamente: `litellm` pesa y solo lo paga
-    quien configura el proveedor de API.
+    `LiteLLMEmbedder` is imported lazily: `litellm` is heavy and only paid by
+    whoever configures the API provider.
     """
     provider = config.embedding.provider
     if provider == "litellm":
@@ -164,16 +164,16 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
         if api_key is None:
             raise EmbeddingApiKeyMissingError(config.embedding.env_name_api_key)
         _remember_write_api_key(api_key)
-        # Construcción ÚNICA write/read (F1.2): prefijo OpenAI/Azure y kwargs
-        # de endpoint salen de `litellm_model_and_kwargs`, nunca de aquí.
+        # SINGLE write/read construction (F1.2): OpenAI/Azure prefix and endpoint
+        # kwargs come from `litellm_model_and_kwargs`, never from here.
         effective_model, op_kwargs = flow_config.litellm_model_and_kwargs(
             config.embedding.model, config.embedding.api_base, config.embedding.api_version
         )
-        # La firma instalada tipa `**kwargs` como passthrough sin anotar a
-        # `litellm.aembedding` (api_base/api_version): borde acotado, no global.
-        # `timeout_seconds` acota los reintentos internos de la op del write
-        # path (adenda D-ATTEMPTS, 120 s); el gate ya NO usa la op (single-shot
-        # directo en `latency_gate.py`). Parámetro `timeout` real del pin
+        # The installed signature types `**kwargs` as an unannotated passthrough to
+        # `litellm.aembedding` (api_base/api_version): bounded edge, not global.
+        # `timeout_seconds` bounds the write-path op's internal retries
+        # (D-ATTEMPTS addendum, 120 s); the gate no longer uses the op (direct
+        # single-shot in `latency_gate.py`). Real `timeout` parameter of the pin
         # (`timedelta | float | None`).
         call_kwargs: dict[str, object] = {**op_kwargs, "api_key": api_key}
         if timeout_seconds is not None:
@@ -184,19 +184,19 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
             "provider='none' (D15): sin embedder configurado — el MCP lo reporta "
             "como E_NO_EMBEDDER ANTES de llegar aquí"
         )
-    # Device tipado ANTES de materializar nada (beta.23): un `cuda*` sin
-    # build CUDA utilizable fallaba como `AssertionError` opaco aguas abajo
-    # (log de campo) — el mismo precheck del gate lo nombra aquí, sin
-    # escrituras previas. Import perezoso: `__main__` solo importa `config`
-    # a nivel módulo, sin ciclo con este.
+    # Typed device BEFORE materializing anything (beta.23): a `cuda*` with no
+    # usable CUDA build failed as an opaque downstream `AssertionError`
+    # (field log) — the same gate precheck names it here, with no
+    # prior writes. Lazy import: `__main__` only imports `config`
+    # at module level, with no cycle to this one.
     from .__main__ import _precheck_cuda_device
 
     _precheck_cuda_device(config.embedding.device)
-    # La DESCARGA de aquí nunca honra el TOML (`trust_remote_code`): sin
-    # consentimiento por corrida, un repo que exija código remoto falla y el
-    # usuario debe pasar por el wizard (`config embedder`), que sí lo pide —
-    # ADR-020 §4.4. La CARGA de un snapshot ya materializado sí lo honra: ese
-    # código está en disco porque alguien consintió al descargarlo.
+    # The DOWNLOAD here never honors the TOML (`trust_remote_code`): without
+    # per-run consent, a repo requiring remote code fails and the
+    # user must go through the wizard (`config embedder`), which does ask —
+    # ADR-020 §4.4. LOADING an already-materialized snapshot does honor it: that
+    # code is on disk because someone consented when downloading it.
     model_path = ensure_local_model(config)
     return SentenceTransformerEmbedder(
         str(model_path),
@@ -206,11 +206,11 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
 
 
 def _extraction_error_from(exc: BaseException) -> ExtractionError | None:
-    """Busca el `ExtractionError` en la cadena de causas (feedback de límites).
+    """Search the `ExtractionError` in the cause chain (limit feedback).
 
-    Igual que `_embed_phase_error_from`: el componente puede emerger envuelto
-    por el engine; `limit_kind`/`limit_chars` se leen del error tipado, nunca
-    de texto libre.
+    Like `_embed_phase_error_from`: the component can emerge wrapped by
+    the engine; `limit_kind`/`limit_chars` are read from the typed error, never
+    from free text.
     """
     seen: set[int] = set()
     current: BaseException | None = exc
@@ -223,11 +223,11 @@ def _extraction_error_from(exc: BaseException) -> ExtractionError | None:
 
 
 def _embed_phase_error_from(exc: BaseException) -> _EmbedPhaseError | None:
-    """Busca el `_EmbedPhaseError` en la cadena de causas (D-FILE2 beta.19).
+    """Search the `_EmbedPhaseError` in the cause chain (D-FILE2 beta.19).
 
-    El componente memoizado puede emerger envuelto por el engine: la fase se
-    detecta en la cadena (`__cause__`/`__context__`), no solo en el tipo
-    superficial — evidencia por el test de engine de beta.19.
+    The memoized component can emerge wrapped by the engine: the phase is
+    detected in the chain (`__cause__`/`__context__`), not only in the surface
+    type — evidence from the beta.19 engine test.
     """
     seen: set[int] = set()
     current: BaseException | None = exc
@@ -240,31 +240,31 @@ def _embed_phase_error_from(exc: BaseException) -> _EmbedPhaseError | None:
 
 
 _WRITE_API_KEY: str | None = None
-"""Clave API resuelta por `_build_embedder` (M1): solo para scrubar logs.
+"""API key resolved by `_build_embedder` (M1): for log scrubbing only.
 
-Se fija UNA vez por construcción del embedder de escritura; sin provider
-`litellm` queda `None` y el scrub es no-op. Jamás se loguea el valor.
+Set ONCE per write-embedder construction; with no `litellm` provider
+it stays `None` and scrubbing is a no-op. The value is never logged.
 """
 
 
 def _remember_write_api_key(api_key: str) -> None:
-    """Fija la clave resuelta para el scrub de logs del write path (M1)."""
+    """Fix the resolved key for write-path log scrubbing (M1)."""
     global _WRITE_API_KEY
     _WRITE_API_KEY = api_key
 
 
 def _scrub_secret(text: str) -> str:
-    """Sustituye la clave resuelta por `***` (no-op sin clave configurada)."""
+    """Replace the resolved key with `***` (no-op with no configured key)."""
     if not _WRITE_API_KEY:
         return text
     return text.replace(_WRITE_API_KEY, "***")
 
 
 def _scrub_exception_chain(exc: BaseException) -> None:
-    """Scrubea los `args` (lo que `str()` y el traceback imprimen) de la cadena.
+    """Scrubs the `args` (what `str()` and the traceback print) of the chain.
 
-    M1: el traceback con `exc_info` conserva líneas y tipos, pero ningún
-    mensaje de la cadena puede llevar la clave que el proveedor ecoara.
+    M1: the traceback with `exc_info` keeps lines and types, but no message
+    in the chain can carry the key the provider might echo.
     """
     seen: set[int] = set()
     current: BaseException | None = exc
@@ -278,32 +278,32 @@ def _scrub_exception_chain(exc: BaseException) -> None:
 
 
 def _observe_component_failure(exc: BaseException, ctx: coco.ExceptionContext) -> None:
-    """Exception handler global: el fallo de UN fichero no aborta el delta (F5/T8).
+    """Global exception handler: ONE file's failure does not abort the delta (F5/T8).
 
-    Registrado en el lifespan; sustituye el log por defecto del engine con la
-    misma severidad (ERROR) y añade `stable_path` para localizar el fichero —
-    es lo que hace visibles el no-UTF-8 y el TOCTOU classify→read que solo
-    aparecían en un log (hallazgo #5 de CP-B).
+    Registered in the lifespan; replaces the engine default log with the
+    same severity (ERROR) and adds `stable_path` to locate the file —
+    it is what makes the non-UTF-8 and classify→read TOCTOU visible that only
+    appeared in a log (CP-B finding #5).
 
-    Devuelve SIEMPRE `None`: si una excepción escapara de aquí, se propagaría
-    por `handle.ready()` y rompería el aislamiento por fichero que el engine
-    aplica a los `mount_each` en segundo plano
+    ALWAYS returns `None`: if an exception escaped from here, it would propagate
+    through `handle.ready()` and break the per-file isolation the engine
+    applies to background-`mount_each` components
     (https://cocoindex.io/docs/advanced_topics/exception_handlers/).
     """
-    _scrub_exception_chain(exc)  # M1: ni el mensaje ni el traceback llevan la clave
+    _scrub_exception_chain(exc)  # M1: neither the message nor the traceback carries the key
     logger.error("component build failed: %s (%s)", exc, ctx.stable_path, exc_info=exc)
-    # F4.2: el fallo queda también como outcome `error` de la pasada (la clave
-    # del mount es la ruta vault-relativa); `reason` = SOLO el tipo (sin texto
-    # libre del engine, que podría traer rutas absolutas o contenido).
-    # El `stable_path` del engine cita el componente: `/@index_file/"<ruta>"` —
-    # la cita del detalle es la ruta vault-relativa entrecomillada.
+    # F4.2: the failure also stays as an `error` outcome of the pass (the mount
+    # key is the vault-relative path); `reason` = ONLY the type (no free
+    # engine text, which could bring absolute paths or content).
+    # The engine `stable_path` cites the component: `/@index_file/"<path>"` —
+    # the detail citation is the quoted vault-relative path.
     raw_path = str(ctx.stable_path)
     quoted = raw_path.split('"')
     outcome_path = quoted[1] if raw_path.startswith("/@") and len(quoted) > 2 else raw_path
     with _pass_lock:
         started = _pass_starts.pop(outcome_path, None)
-        # La capa fina ya pudo registrar el error con el tipo del núcleo (F5.3):
-        # su outcome manda; este es el respaldo para fallos sin pre-registro.
+        # The thin layer may already have recorded the error with the core type (F5.3):
+        # its outcome rules; this is the fallback for failures with no pre-registration.
         _pass_outcomes.setdefault(
             outcome_path,
             FileDetail(
@@ -317,15 +317,15 @@ def _observe_component_failure(exc: BaseException, ctx: coco.ExceptionContext) -
 
 @coco.lifespan
 async def provide_resources(builder: coco.EnvironmentBuilder) -> AsyncIterator[None]:
-    """Provee conexión LanceDB y embedder al Environment (§Proposed Solution; E1/T6).
+    """Provide the LanceDB connection and embedder to the Environment (§Proposed Solution; E1/T6).
 
-    Orden obligatorio: resolver config → `apply_model_cache_env()` →
-    construir el embedder POR PROVIDER con `_build_embedder` (Strategy T6:
-    `local` | `litellm`; `none` ⇒ error tipado D15). El cache de modelo se
-    fija ANTES de instanciar embedder alguno (T3/E1 — irrelevante para
-    litellm e inocuo, pero la regla no se relaja). El exception handler
-    global (T8) asegura que un fallo por fichero quede aislado y localizado en
-    el log sin abortar nunca el delta (F5).
+    Mandatory order: resolve config → `apply_model_cache_env()` →
+    build the embedder PER PROVIDER with `_build_embedder` (T6 Strategy:
+    `local` | `litellm`; `none` ⇒ D15 typed error). The model cache is
+    fixed BEFORE instantiating any embedder (T3/E1 — irrelevant for
+    litellm and harmless, but the rule is not relaxed). The global
+    exception handler (T8) ensures a per-file failure stays isolated and located in
+    the log without ever aborting the delta (F5).
     """
     vault_root = resolve_vault_root()
     config = flow_config.load_config(vault_root)
@@ -334,8 +334,8 @@ async def provide_resources(builder: coco.EnvironmentBuilder) -> AsyncIterator[N
         builder.settings.db_path = vault_root / ENGINE_STATE_RELPATH
     builder.provide(LANCE_DB, await lancedb.connect_async(str(vault_root / DB_RELPATH)))
     builder.provide(ROOT_KEY, vault_root)
-    # Adenda D-ATTEMPTS (N1): la op de escritura litellm nace acotada a 120 s
-    # (= máx. 8 intentos de capa del pin); la rama local ignora el parámetro.
+    # D-ATTEMPTS addendum (N1): the litellm write op is born bounded at 120 s
+    # (= max. 8 pin-layer attempts); the local branch ignores the parameter.
     builder.provide(
         EMBEDDER, _build_embedder(config, timeout_seconds=flow_config.EMBED_TIMEOUT_SECONDS)
     )
@@ -345,40 +345,40 @@ async def provide_resources(builder: coco.EnvironmentBuilder) -> AsyncIterator[N
 
 @dataclass(frozen=True)
 class _ScanTally:
-    """Tally del pase de clasificación: lo que `build_flow` devuelve a `refresh_blocking`.
+    """Classification-pass tally: what `build_flow` returns to `refresh_blocking`.
 
-    Cruza la frontera del engine como resultado de la main function (serde
-    msgspec de dataclass, mismo camino que `DocumentChunk`); `refresh_blocking`
-    lo combina con `UpdateStats` para armar el `RefreshReport`.
+    Crosses the engine boundary as the main function's result (msgspec
+    dataclass serde, same path as `DocumentChunk`); `refresh_blocking`
+    combines it with `UpdateStats` to assemble the `RefreshReport`.
     """
 
     scanned: int
-    """Entradas de ruta visitadas: candidatos entregados + descartes + silenciosas."""
+    """Visited path entries: delivered candidates + discards + silent ones."""
 
     candidates: tuple[tuple[str, bool], ...] = ()
-    """Indexables como `(cita, es_binario)`: el merge de F4.2 solo lista binarios."""
+    """Indexable ones as `(citation, is_binary)`: the F4.2 merge only lists binaries."""
 
     skips: tuple[FileDetail, ...] = ()
-    """Descartes de clasificación ya como detalle `skipped` con su `SkipReason`."""
+    """Classification discards already as a `skipped` detail with their `SkipReason`."""
 
 
 @coco.fn
 async def build_flow() -> _ScanTally:
-    """Monta target gestionado, walk multi-raíz, fan-out por archivo e índices (T2/T6).
+    """Mounts managed target, multi-root walk, per-file fan-out and indexes (T2/T6).
 
-    El trío F2 queda completo aquí: `mount_table_target` (gestionado),
-    `coco.mount_each` (ruta de componente por archivo) y —en el sellado—
+    The F2 trio is complete here: `mount_table_target` (managed),
+    `coco.mount_each` (per-file component path) and —at sealing—
     `IdGenerator.next_id(chunk.text)`.
 
-    Las raíces de la pasada viven en `_active_roots` (argumento de
-    `refresh_blocking`); cada archivo se monta con una clave vault-relativa
-    (`file.file_path.as_posix()`), así que dos raíces con el mismo nombre de
-    fichero no colisionan en `mount_each`.
+    Pass roots live in `_active_roots` (argument of
+    `refresh_blocking`); each file mounts with a vault-relative key
+    (`file.file_path.as_posix()`), so two roots with the same file name
+    do not collide in `mount_each`.
 
-    Devuelve el `_ScanTally` del pase (T8): `refresh_blocking` lo lee del
-    resultado de la main function para armar `RefreshReport.scanned`. La
-    traversa se re-ejecuta SIEMPRE (reprocess=1 por diseño, E2), así que el
-    tally refleja el pase actual aunque nada haya cambiado.
+    Returns the pass `_ScanTally` (T8): `refresh_blocking` reads it from the
+    main function's result to assemble `RefreshReport.scanned`. The
+    traversal ALWAYS re-runs (reprocess=1 by design, E2), so the
+    tally reflects the current pass even if nothing changed.
     """
     vault_root = resolve_vault_root()
     config = flow_config.load_config(vault_root)
@@ -391,15 +391,15 @@ async def build_flow() -> _ScanTally:
         vault_root, _active_roots, extraction=config.extraction
     )
 
-    # F5.3: el núcleo caro se monta UNA vez por contenido único como componente
-    # propio (`use_mount` con subpath = hash): su identidad estable entre
-    # pasadas es lo que hace hit tras renombrar — un memo llamado desde otro
-    # componente no cruza (sonda: el memo de CocoIndex es por componente padre).
-    # Un contenido que falla no aborta el pase: su causa viaja a la capa fina,
-    # que la registra como outcome `error` de cada fichero afectado.
+    # F5.3: the expensive core mounts ONCE per unique content as its own
+    # component (`use_mount` with subpath = hash): its stable identity across
+    # passes is what hits after renaming — a memo called from another
+    # component does not cross (probe: CocoIndex memo is per parent component).
+    # Content that fails does not abort the pass: its cause travels to the thin layer,
+    # which records it as an `error` outcome of each affected file.
     def _core_key(work: _FileWork) -> str:
-        # I2 corrector: el SUFIJO forma parte de la identidad del núcleo —
-        # mismos bytes `.pdf`→`.md` NO comparten payload (doc_kind distinto).
+        # I2 corrector: the SUFFIX is part of the core identity —
+        # same `.pdf`→`.md` bytes do NOT share payload (different doc_kind).
         if not work.content_hash:
             return f"missing:{work.relative_path}"
         return f"{work.content_hash}:{Path(work.relative_path).suffix.lower()}"
@@ -424,15 +424,15 @@ async def build_flow() -> _ScanTally:
             )
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 — frontera por contenido (ver arriba)
-            # Clasificación por fases (D-FILE2 beta.19): embed ⇒ `embed_failed`
-            # + token cerrado de la causa; el resto del núcleo sigue
-            # `extraction_failed` como hasta ahora. El tipo y el detalle
-            # viven solo en este log (sin texto del proveedor en el wire).
+        except Exception as exc:  # noqa: BLE001 — per-content boundary (see above)
+            # Phase classification (D-FILE2 beta.19): embed ⇒ `embed_failed`
+            # + closed cause token; the rest of the core keeps
+            # `extraction_failed` as until now. The type and detail
+            # live only in this log (no provider text on the wire).
             core_ms = int((time.monotonic() - started) * 1000)
             embed_exc = _embed_phase_error_from(exc)
             if embed_exc is not None:
-                # D-ATTEMPTS: el token prefijado del breaker manda sobre la tabla.
+                # D-ATTEMPTS: the breaker's prefixed token rules over the table.
                 cause = embed_exc.cause_token or flow_config.provider_cause_token(
                     embed_exc.__cause__ or embed_exc
                 )
@@ -460,9 +460,9 @@ async def build_flow() -> _ScanTally:
                 limit_kind=extract_exc.limit_kind if extract_exc is not None else None,
                 limit_chars=extract_exc.limit_chars if extract_exc is not None else None,
             )
-        # D-ATTEMPTS: éxito observado (incluido hit de memo: el cuerpo no corrió,
-        # pero `_load_core` sí ve el resultado) resetea los consecutivos; el
-        # latcheo, si lo hay, manda (nunca se desarma desde aquí).
+        # D-ATTEMPTS: observed success (memo hit included: the body did not run,
+        # but `_load_core` does see the result) resets the consecutive count; the
+        # latch, if any, rules (never disarmed from here).
         breaker = _pass_breaker()
         if breaker is not None:
             breaker.observe_success()
@@ -503,14 +503,14 @@ async def build_flow() -> _ScanTally:
             for work in works_by_key[key]
         ]
         await coco.mount_each(index_file, seal_items, table, config)
-        # I4: `result` deja de retenerse aquí (salvo los args ya montados).
+        # I4: `result` stops being held here (except the already-mounted args).
 
     await _seal_consuming_cores(list(exemplars.values()), _load_core, _seal_batch)
     table.declare_vector_index(column="embedding")
     table.declare_fts_index(column="text")
-    # Los outcomes de componente se cosechan en `refresh_blocking` tras cerrar
-    # el update: el `mount_each` puede retornar antes de que el engine termine
-    # los componentes montados, y un snapshot aquí los perdería.
+    # Component outcomes are harvested in `refresh_blocking` after closing
+    # the update: `mount_each` can return before the engine finishes the
+    # mounted components, and a snapshot here would lose them.
     return _ScanTally(scanned=scanned, candidates=candidates, skips=skips)
 
 
@@ -520,25 +520,25 @@ async def _indexable_items(
     *,
     extraction: flow_config.ExtractionConfig | None = None,
 ) -> tuple[list[tuple[str, _FileWork]], int, tuple[tuple[str, bool], ...], tuple[FileDetail, ...]]:
-    """Walk multi-raíz + clasificación F5; SOLO indexables + total visitado (T2).
+    """Multi-root walk + F5 classification; ONLY indexable ones + visited total (T2).
 
-    `source.scan_items` valida y deduplica las raíces (D44/D46/D47) y decide qué
-    archivo entra: symlinks que escapan del vault (frontera de confianza),
-    ilegibles, oversized y rutas fuera de la whitelist nunca montan componente
-    — se loguean como descarte sin abortar el delta (§Fuentes).
+    `source.scan_items` validates and deduplicates roots (D44/D46/D47) and decides which
+    file enters: symlinks escaping the vault (trust boundary),
+    unreadable, oversized and off-whitelist paths never mount a component
+    — they are logged as discards without aborting the delta (§Sources).
 
-    Cada item lleva `(ruta relativa, sha256 del contenido)` (F5.3): la clave de
-    `mount_each` es la ruta relativa al vault —estable aunque el vault se mueva
-    (D62) y el CWD jamás entra— y el hash alimenta las dos claves de memo
-    (capa fina por ruta+hash; núcleo solo por hash). El hash se calcula aquí,
-    en hilos, porque la capa fina memoizada lo necesita como ARGUMENTO.
+    Each item carries `(relative path, content sha256)` (F5.3): the `mount_each`
+    key is the vault-relative path —stable even if the vault moves
+    (D62) and the CWD never enters— and the hash feeds both memo keys
+    (thin layer by path+hash; core by hash alone). The hash is computed here,
+    in threads, because the memoized thin layer needs it as an ARGUMENT.
 
-    Devuelve `(items, scanned, candidatos, skips)`: además de los candidatos
-    entregados (indexables y descartes con motivo), `scanned` cuenta las
-    entradas que el conector traga en silencio y `source.unvisited_skips`
-    recupera — symlink roto y directorio ilegible—, de modo que la identidad
-    `scanned == indexed + skipped` del `RefreshReport` no mienta (hallazgo #5
-    de CP-B; spec-mcp-server §`index_refresh`).
+    Returns `(items, scanned, candidates, skips)`: besides the delivered
+    candidates (indexable ones and discards with reason), `scanned` counts the
+    entries the connector silently swallows and `source.unvisited_skips`
+    recovers — broken symlink and unreadable directory—, so that the
+    `RefreshReport` identity `scanned == indexed + skipped` does not lie (CP-B
+    finding #5; spec-mcp-server §`index_refresh`).
     """
     effective = flow_config.ExtractionConfig() if extraction is None else extraction
     walked, scanned = await source.scan_items(
@@ -550,8 +550,8 @@ async def _indexable_items(
     entries = [entry for entry in walked if isinstance(entry, source.SourceEntry)]
 
     async def _hash_bounded(entry: source.SourceEntry) -> str:
-        # I4 corrector: el hashing también va acotado (semáforo), no un hilo
-        # desbocado por fichero del vault.
+        # I4 corrector: hashing is also bounded (semaphore), not an unbounded
+        # thread per vault file.
         async with _hash_semaphore:
             return await asyncio.to_thread(_sha256_file_or_empty, entry.path)
 
@@ -577,12 +577,12 @@ async def _indexable_items(
                     ),
                 )
             )
-            # F4.2: binario = extraído vía markitdown (fuera de los kinds de texto).
+            # F4.2: binary = extracted via markitdown (outside the text kinds).
             candidates.append((relative.as_posix(), entry.doc_kind not in SOURCE_OFFSETS_DOC_KINDS))
         else:
             logger.warning("Descartado %s: %s — %s", entry.source_path, entry.reason, entry.detail)
-            # Feedback de límites (solo donde aplica): `oversized` lleva
-            # size/limit_bytes efectivos; un probe con cupo PDF, limit_*.
+            # Limit feedback (only where it applies): `oversized` carries
+            # effective size/limit_bytes; a probe with a PDF quota, limit_*.
             _oversized = entry.reason is source.SkipReason.OVERSIZED
             skips.append(
                 FileDetail(
@@ -606,14 +606,14 @@ def _relevant_file_details(
     skips: tuple[FileDetail, ...],
     outcomes: tuple[FileDetail, ...],
 ) -> tuple[FileDetail, ...]:
-    """Merge F4.2 (puro): solo binarios y problemas, ordenado por cita.
+    """F4.2 merge (pure): only binaries and problems, sorted by citation.
 
-    * Descartes de clasificación: siempre (son el problema).
-    * Candidato CON outcome: entra si es binario o si no indexó (error); el
-      texto indexado normal queda fuera.
-    * Candidato SIN outcome: fue omitido por el memo — entra solo si es
-      binario (`skipped`/`unchanged`); el texto sin cambios queda fuera.
-    * Outcome `error` sin candidato (fichero caído del walk): entra igual.
+    * Classification discards: always (they are the problem).
+    * Candidate WITH outcome: enters if binary or did not index (error); normal
+      indexed text stays out.
+    * Candidate WITHOUT outcome: was skipped by the memo — enters only if
+      binary (`skipped`/`unchanged`); unchanged text stays out.
+    * `error` outcome with no candidate (file dropped from the walk): enters anyway.
     """
     by_path = {outcome.path: outcome for outcome in outcomes}
     candidate_paths: set[str] = set()
@@ -635,31 +635,31 @@ def _relevant_file_details(
 
 
 app = coco.App(coco.AppConfig(name="tepochcalli"), build_flow)
-"""Entrypoint v1: `app.update_blocking()` o `cocoindex update <archivo>` (sin `setup`)."""
+"""v1 entrypoint: `app.update_blocking()` or `cocoindex update <file>` (no `setup`)."""
 
 
 def _update_blocking_with_stats() -> tuple[_ScanTally, coco.UpdateStats]:
-    """Corre el update bloqueantemente y devuelve (tally del pase, stats finales).
+    """Run the blocking update and returns (pass tally, final stats).
 
-    `app.update_blocking()` no expone stats y `app.update()` exige `await` en
-    el MISMO loop del environment de cocoindex. Se programa la consumición en
-    el loop de FONDO compartido (`default_env_loop`, el mismo que usan las
-    rutas síncronas como `update_blocking` — pin interno `cocoindex==1.0.25`
-    de pyproject) porque allí vive el environment y porque pasadas sucesivas en
-    el mismo proceso así funcionan: un `asyncio.run` por pasada cierra su loop
-    y la segunda falla con «Event loop is closed» (sonda T8).
+    `app.update_blocking()` does not expose stats and `app.update()` demands `await` on
+    cocoindex's environment SAME loop. Consumption is scheduled on the
+    SHARED background loop (`default_env_loop`, the same the synchronous
+    routes like `update_blocking` use — pyproject internal pin `cocoindex==1.0.25`)
+    because the environment lives there and successive passes in the
+    same process thus work: one `asyncio.run` per pass closes its loop
+    and the second fails with “Event loop is closed” (T8 probe).
 
-    `handle.stats()` tras `handle.result()` devuelve el snapshot FINAL, con
-    `by_component["index_file"]` en el data plane
+    `handle.stats()` after `handle.result()` returns the FINAL snapshot, with
+    `by_component["index_file"]` on the data plane
     (https://cocoindex.io/docs/advanced_topics/progress_monitoring/).
     """
     handle = app.update()
 
     async def _consume() -> tuple[_ScanTally, coco.UpdateStats]:
-        await coco.default_env()  # asegura el env en ESTE loop antes del await del handle
+        await coco.default_env()  # ensure the env on THIS loop before awaiting the handle
         result = await handle.result()
         stats = handle.stats()
-        if stats is None:  # inalcanzable: stats() post-result siempre snapshota
+        if stats is None:  # unreachable: post-result stats() always snapshots
             raise RuntimeError("el update terminó sin stats del engine")
         return result, stats
 
@@ -667,11 +667,11 @@ def _update_blocking_with_stats() -> tuple[_ScanTally, coco.UpdateStats]:
 
 
 def _roots_for(directories: Sequence[str] | None) -> tuple[str, ...]:
-    """Raíces de la pasada: `None` ⇒ `Config.indexer_roots` (ADR-010 §4.1, D32).
+    """Pass roots: `None` ⇒ `Config.indexer_roots` (ADR-010 §4.1, D32).
 
-    El default sale de `INDEXER_DIR` (`opencode.json` → entorno del proceso),
-    por omisión `("00-resources",)`. Se relee en cada pasada: cambiar la
-    variable no exige reiniciar el proceso.
+    The default comes from `INDEXER_DIR` (`opencode.json` → process environment),
+    `("00-resources",)` by default. It is re-read on each pass: changing the
+    variable does not require restarting the process.
     """
     if directories is None:
         return flow_config.load_config(resolve_vault_root()).indexer_roots
@@ -684,43 +684,43 @@ def refresh_blocking(
     latency_gate: bool = True,
     latency_gate_threshold_ms: int = flow_config.LATENCY_GATE_THRESHOLD_MS,
 ) -> RefreshReport:
-    """Ejecuta un ciclo Δ del flow con lock de un solo proceso y devuelve su reporte (T2/T8).
+    """Run one Δ flow cycle with a single-process lock and returns its report (T2/T8).
 
-    Entrypoint del criterio 2 (spec-rag-engine §Semántica incremental) y de la
-    tool `index_refresh` de Phase 2, que lo invoca y serializa este retorno
-    TAL CUAL (spec-mcp-server §Tool `index_refresh`).
+    Entrypoint of criterion 2 (spec-rag-engine §Incremental semantics) and of the
+    Phase 2 `index_refresh` tool, which invokes and serializes this return
+    AS-IS (spec-mcp-server §Tool `index_refresh`).
 
-    * **Raíces (ADR-010 §4.1):** `directories=None` indexa `Config.indexer_roots`
-      (`INDEXER_DIR`, por omisión `00-resources/`); una
-      secuencia indexa esas raíces **recursivamente** y el reporte las declara
-      en `roots`. Viven solo en la llamada (D32): no se escriben en
-      `tepochcalli.toml` ni sobreviven al proceso. La validación de borde
-      (existencia, tipo, `suggestions`) es de T7; aquí `source.normalize_roots`
-      falla ruidosamente antes de caminar (D65).
-    * **Lock:** si OTRO proceso retiene `.tepochcalli/db/refresh.lock` NO se
-      arranca update alguno y el reporte es cero con `locked=True` — ni una
-      escritura (doble-write que ADR-002 §6 acepta como riesgo, cerrado aquí).
-      Un lock file residual de un crash no retiene: ver `LOCK_RELPATH`.
-    * **Cuenta honesta:** `indexed` sale del data plane (`index_file`
-      `num_adds + num_reprocesses`, nunca el total) y `skipped = scanned -
-      indexed`; la identidad `scanned == indexed + skipped` es por construcción
-      y absorbe en `skipped` los fallos por fichero (no-UTF-8, TOCTOU) y los
-      silencios del conector (symlink roto, directorio ilegible) — ver
+    * **Roots (ADR-010 §4.1):** `directories=None` indexes `Config.indexer_roots`
+      (`INDEXER_DIR`, `00-resources/` by default); a
+      sequence indexes those roots **recursively** and the report declares them
+      in `roots`. They live only in the call (D32): they are not written to
+      `tepochcalli.toml` nor survive the process. Edge validation
+      (existence, type, `suggestions`) is T7's; here `source.normalize_roots`
+      fails loudly before walking (D65).
+    * **Lock:** if ANOTHER process holds `.tepochcalli/db/refresh.lock` NO
+      update starts at all and the report is zero with `locked=True` — not one
+      write (double-write that ADR-002 §6 accepts as a risk, closed here).
+      A residual crash lock file holds nothing: see `LOCK_RELPATH`.
+    * **Honest count:** `indexed` comes from the data plane (`index_file`
+      `num_adds + num_reprocesses`, never the total) and `skipped = scanned -
+      indexed`; the identity `scanned == indexed + skipped` holds by construction
+      and absorbs into `skipped` per-file failures (non-UTF-8, TOCTOU) and connector
+      silences (broken symlink, unreadable directory) — see
       `models.RefreshReport`.
-    * **Fallo por fichero:** aislado (engine + exception handler del lifespan);
-      solo una raíz rota —ausente o no-listable— propaga excepción: eso SÍ es
-      una instalación rota y debe ser ruidoso (F5).
-    * `elapsed_ms` mide adquisición del candado + update con `time.monotonic()`.
-    * **Gate de latencia (beta.20 single-shot):** con el candado ya adquirido y
-      ANTES de caminar ningún fichero, si `latency_gate` y el provider es
-      `litellm` se hace una llamada directa `litellm.aembedding` por intento
-      (sin la op de cocoindex), acotada con `wait_for(threshold)` duro. Un 429
-      del proveedor aborta en ese intento con `ProviderLatencyGateError`
-      (`cause="rate_limited"`); los demás errores clasificables se propagan
-      crudos con su clasificación vigente; solo la lentitud consume hasta 3
-      intentos, y 3 lentos ⇒ `ProviderLatencyGateError`
-      (`cause="latency_gate"`) con `attempts_ms` sin escrituras.
-      `add_source` pasa `latency_gate=False` (su fichero se indexa siempre).
+    * **Per-file failure:** isolated (engine + lifespan exception handler);
+      only a broken root —absent or unlistable— propagates an exception: that IS a
+      broken installation and must be loud (F5).
+    * `elapsed_ms` measures lock acquisition + update with `time.monotonic()`.
+    * **Latency gate (beta.20 single-shot):** with the lock already acquired and
+      BEFORE walking any file, if `latency_gate` and the provider is
+      `litellm` a direct `litellm.aembedding` call is made per attempt
+      (without the cocoindex op), bounded with hard `wait_for(threshold)`. A provider
+      429 aborts on that attempt with `ProviderLatencyGateError`
+      (`cause="rate_limited"`); other classifiable errors propagate
+      raw with their current classification; only slowness consumes up to 3
+      attempts, and 3 slow ones ⇒ `ProviderLatencyGateError`
+      (`cause="latency_gate"`) with `attempts_ms` and no writes.
+      `add_source` passes `latency_gate=False` (its file is always indexed).
     """
     roots = _roots_for(directories)
     start = time.monotonic()
@@ -739,16 +739,16 @@ def refresh_blocking(
     global _active_roots
     previous_roots = _active_roots
     _active_roots = roots
-    _clear_pass_outcomes()  # F4.2: el registro es de ESTA pasada (lock ya adquirido)
+    _clear_pass_outcomes()  # F4.2: the registry belongs to THIS pass (lock already acquired)
     previous_breaker: _EmbedBreaker | None = None
     breaker_armed = False
     try:
         if latency_gate:
             _latency_gate_probe(latency_gate_threshold_ms)
-        # D-ATTEMPTS: breaker nuevo por pasada, armado tras el gate (sin red al
-        # inicio el gate aborta antes y el breaker ni se arma). El camino
-        # `locked` ya retornó sin crear estado. Se restaura siempre
-        # (finally), incluido aborto del gate y cancelación.
+        # D-ATTEMPTS: fresh breaker per pass, armed after the gate (with no network at
+        # start the gate aborts before and the breaker is not even armed). The `locked`
+        # path already returned without creating state. Always restored
+        # (finally), including gate abort and cancellation.
         previous_breaker = _set_pass_breaker(_EmbedBreaker())
         breaker_armed = True
         tally, stats = _update_blocking_with_stats()

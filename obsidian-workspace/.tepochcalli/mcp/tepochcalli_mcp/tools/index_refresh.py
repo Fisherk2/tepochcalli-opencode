@@ -1,42 +1,42 @@
-"""Handler de `index_refresh`: el ciclo Δ de Phase 1 como tool (T3 + T8, plan §6).
+"""`index_refresh` handler: the Phase 1 Δ cycle as a tool (T3 + T8, plan §6).
 
-Exponer el delta SIN reinterpretarlo: el reporte sale `tal cual` de
-`RefreshReport` (identidad `scanned == indexed + skipped` POR CONSTRUCCIÓN en
-`models.py`; `elapsed_ms` monótono; `locked` ⇒ tres ceros sin update) y el
-handler no hace aritmética alguna sobre las cuentas. El campo aditivo `roots`
-(ADR-010 §4.1) viaja en el mismo DTO: el handler no lo fabrica.
+Exposing the delta WITHOUT reinterpreting it: the report comes out `as-is` from
+`RefreshReport` (identity `scanned == indexed + skipped` BY CONSTRUCTION in
+`models.py`; monotonic `elapsed_ms`; `locked` ⇒ three zeros with no update) and the
+handler does no arithmetic at all on the counts. The additive `roots` field
+(ADR-010 §4.1) travels in the same DTO: the handler does not fabricate it.
 
-El handler NO importa `tepochcalli_flow.app` ni `.models` — ambos alcanzan
-`cocoindex`, prohibido en `tepochcalli_mcp.tools.*` (test de arquitectura T2).
-El composition root (`server.py`, exento) inyecta cuatro seams:
+The handler does NOT import `tepochcalli_flow.app` nor `.models` — both reach
+`cocoindex`, forbidden in `tepochcalli_mcp.tools.*` (T2 architecture test).
+The composition root (`server.py`, exempt) injects four seams:
 
-* `vault_root`: raíz del vault para el borde de raíces (`paths.validate_roots`).
-* `refresh`: ciclo bloqueante YA serializado con `dataclasses.asdict`, que
-  recibe las raíces **normalizadas** (tupla relativa al vault) → el handler lo
-  corre con `asyncio.to_thread` (AC: no satura el event loop).
-* `embedder_available`: costura de la precedencia `E_NO_EMBEDDER >
-  INDEX_EMPTY` — se demuestra con FAKE en el unit test.
-* `index_exists`: ¿queda la tabla `chunks` tras el refresh? False ⇒
-  `INDEX_EMPTY` (vault sin indexables: la tool lo dice en vez de mentir).
+* `vault_root`: vault root for the roots edge (`paths.validate_roots`).
+* `refresh`: blocking cycle ALREADY serialized with `dataclasses.asdict`, which
+  receives the **normalized** roots (vault-relative tuple) → the handler runs it
+  with `asyncio.to_thread` (AC: does not saturate the event loop).
+* `embedder_available`: seam of the `E_NO_EMBEDDER >
+  INDEX_EMPTY` precedence — demonstrated with a FAKE in the unit test.
+* `index_exists`: is the `chunks` table still there after the refresh? False ⇒
+  `INDEX_EMPTY` (vault with nothing indexable: the tool says so instead of lying).
 
-**Las raíces son propiedad del USUARIO** (`Config.indexer_roots`, que sale de
-`INDEXER_DIR` en `opencode.json`): la tool no tiene argumento de raíces — el MCP
-no añade ni quita raíces del índice. Se validan en el BORDE, ANTES de la costura
-(T8/D44/D64/D65): `paths.validate_roots` es puro y comprueba existencia, tipo,
-`..` y escape del vault; su `VaultPathError` se mapea a `VALIDATION_ERROR` con
-`details.suggestions`. Dejarlo al motor convertiría una carpeta mal escrita en
-`INTERNAL` por el `ValueError` de `walk_dir` (OM-15). El fallo es atómico: una
-raíz mala ⇒ no se indexa ninguna. `VALIDATION_ERROR` precede a `E_NO_EMBEDDER` —
-la configuración se juzga antes de mirar el provider.
+**Roots are the USER's property** (`Config.indexer_roots`, which comes from
+`INDEXER_DIR` in `opencode.json`): the tool has no roots argument — the MCP
+neither adds nor removes index roots. They are validated at the EDGE, BEFORE the seam
+(T8/D44/D64/D65): `paths.validate_roots` is pure and checks existence, type,
+`..` and vault escape; its `VaultPathError` maps to `VALIDATION_ERROR` with
+`details.suggestions`. Leaving it to the engine would turn a mistyped folder into
+`INTERNAL` via `walk_dir`'s `ValueError` (OM-15). The failure is atomic: one
+bad root ⇒ none is indexed. `VALIDATION_ERROR` precedes `E_NO_EMBEDDER` —
+configuration is judged before looking at the provider.
 
-**La validación corre SIEMPRE**, también cuando el conjunto es el fallback
-`00-resources`: el handler no repite el literal, lo recibe de la costura
-`default_roots` y lo pasa por el mismo borde.
+**Validation ALWAYS runs**, also when the set is the `00-resources` fallback
+: the handler does not repeat the literal, it receives it from the `default_roots`
+seam and passes it through the same edge.
 
-La guarda compartida `@errors.internal_guard` (G1) envuelve el handler
-completo: cualquier fallo inesperado (refresh, seams) → `INTERNAL` canónico
-con traceback en el log stderr, nunca texto libre al cliente (T4/T5 reusan
-esta misma guarda).
+The shared guard `@errors.internal_guard` (G1) wraps the complete handler:
+any unexpected failure (refresh, seams) → canonical `INTERNAL`
+with a traceback in the stderr log, never free text to the client (T4/T5 reuse
+this same guard).
 """
 
 from __future__ import annotations
@@ -57,49 +57,49 @@ async def index_refresh(
     embedder_available: Callable[[], bool],
     index_exists: Callable[[], bool],
 ) -> dict[str, object]:
-    """Devuelve `{scanned, indexed, skipped, elapsed_ms, locked, roots}`.
+    """Return `{scanned, indexed, skipped, elapsed_ms, locked, roots}`.
 
-    Precedencia: `VALIDATION_ERROR` (raíces configuradas mal escritas, antes de
-    tocar el motor) → `E_NO_EMBEDDER` (sin embedder ni se refresca) → reporte del
-    refresh (con candado ⇒ tres ceros, sin mirar el índice) → `INDEX_EMPTY` si
-    la tabla sigue ausente → si no, el reporte DEVUELTO TAL CUAL. Un
-    directorio vacío no es error: sale `scanned: 0` y el agente no lo lee como
-    fallo. Las raíces salen SIEMPRE de `default_roots`
-    (`Config.indexer_roots`, declaradas en `INDEXER_DIR`): la tool no acepta
-    raíces, el conjunto lo posee el usuario.
+    Precedence: `VALIDATION_ERROR` (misspelled configured roots, before
+    touching the engine) → `E_NO_EMBEDDER` (no embedder, not even a refresh) → refresh
+    report (with lock ⇒ three zeros, without looking at the index) → `INDEX_EMPTY` if
+    the table is still absent → otherwise, the report RETURNED AS-IS. An
+    empty directory is not an error: it yields `scanned: 0` and the agent does not read it as
+    failure. Roots ALWAYS come from `default_roots`
+    (`Config.indexer_roots`, declared in `INDEXER_DIR`): the tool accepts no
+    roots, the user owns the set.
     """
     try:
         roots = paths.validate_roots(default_roots(), vault_root())
     except paths.VaultPathError as exc:
         return errors.validation_error(str(exc), exc.details)
     if not embedder_available():
-        return errors.no_embedder()  # precede a todo: sin embedder no hay ciclo Δ
+        return errors.no_embedder()  # precedes everything: no embedder, no Δ cycle
     try:
-        report = await asyncio.to_thread(refresh, roots)  # bloqueante ⇒ FUERA del event loop
+        report = await asyncio.to_thread(refresh, roots)  # blocking ⇒ OUTSIDE the event loop
     except embedder.EmbedderLatencyError as exc:
-        # beta.19/beta.20: gate abortado (lentitud o 429) — el flow abortó
-        # antes del walk (`last_refresh` intacto).
+        # beta.19/beta.20: gate aborted (slowness or 429) — the flow aborted
+        # before the walk (`last_refresh` intact).
         return errors.provider_latency(
             exc.latency_ms, exc.threshold_ms, exc.attempts_ms, cause=exc.cause
         )
     except embedder.EmbedderAuthError as exc:
-        # T6: el composition root tradujo la clave ausente del flow (litellm
-        # sin env_name_api_key) — el dialecto E_API_AUTH en vez de INTERNAL.
+        # T6: the composition root translated the flow's missing key (litellm
+        # without env_name_api_key) — the E_API_AUTH dialect instead of INTERNAL.
         return errors.api_auth(str(exc), cause=exc.cause)
     except embedder.EmbedderMismatchError as exc:
-        # beta.23: el índice es de otro modelo y el rebuild del seam no pudo
-        # completarse (snapshot/device/dims) — tipado con ambos nombres.
+        # beta.23: the index belongs to another model and the seam's rebuild could not
+        # complete (snapshot/device/dims) — typed with both names.
         return errors.model_mismatch(exc.index_models, exc.expected_model)
     except embedder.EmbedderModelError as exc:
-        # F1.5: 404/BadRequest del proveedor (probe fallido) — nunca latencia.
-        # beta.23: también el device `cuda*` sin build CUDA que el seam
-        # tradujo antes de tocar el índice.
+        # F1.5: provider 404/BadRequest (failed probe) — never latency.
+        # beta.23: also the `cuda*` device with no CUDA build that the seam
+        # translated before touching the index.
         return errors.model_invalid(cause=exc.cause)
     except embedder.EmbedderApiError as exc:
-        # F1.5: timeout/red del proveedor ⇒ INTERNAL con `details.cause`.
+        # F1.5: provider timeout/network ⇒ INTERNAL with `details.cause`.
         return errors.internal(cause=exc.cause)
     if report.get("locked"):
-        return report  # candado retenido: Phase 1 ya garantiza los ceros y el no-update
+        return report  # held lock: Phase 1 already guarantees the zeros and the no-update
     if not index_exists():
         return errors.index_empty()
     return report

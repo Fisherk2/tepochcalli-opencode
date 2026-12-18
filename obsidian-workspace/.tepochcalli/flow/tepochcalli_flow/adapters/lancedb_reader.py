@@ -1,55 +1,55 @@
-"""Adaptador LanceDB del puerto `ChunkReader` — híbrido ANN+FTS con cita congelada (T9).
+"""LanceDB adapter of the `ChunkReader` port — hybrid ANN+FTS with frozen citation (T9).
 
-Implementa `tepochcalli_flow.ports.ChunkReader` sobre la tabla `chunks` que T6
-escribe en `.tepochcalli/db/tepochcalli.lance` (spec-rag-engine §Target
-LanceDB + índices: ANN sobre `embedding` + FTS sobre `text`, ambos declarados
-por el flow). ES código de infraestructura: importa `lancedb` deliberadamente
-— la frontera hexagonal corre contra `ports.py`, que sigue sin motor
-(test de arquitectura de CP-B, extendido en T9).
+Implements `tepochcalli_flow.ports.ChunkReader` over the `chunks` table that T6
+writes to `.tepochcalli/db/tepochcalli.lance` (spec-rag-engine §Target
+LanceDB + indexes: ANN over `embedding` + FTS over `text`, both declared
+by the flow). It IS infrastructure code: it imports `lancedb` deliberately
+— the hexagonal boundary runs against `ports.py`, which stays engine-free
+(CP-B architecture test, extended in T9).
 
-**Búsqueda híbrida (ambos índices, sin tuning — Phase 6 afinará).** Una sola
-llamada a `table.query().nearest_to(vector).nearest_to_text(texto)` ejecuta
-dos piernas —ANN (vecinos más cercanos sobre `embedding`) y FTS (BM25 sobre
-`text`)— y las fusiona con `RRFReranker(K=60)`, el reranker por defecto de
-LanceDB para `query_type="hybrid"` (https://docs.lancedb.com/search/hybrid-search;
-el default y la fórmula están en la fuente instalada
-`lancedb==0.40.0/rerankers/rrf.py`). No se expone ningún peso vector/FTS:
-RRF fusiona por RANGO y no necesita que las escalas sean comparables.
+**Hybrid search (both indexes, no tuning — Phase 6 will fine-tune).** A single
+call to `table.query().nearest_to(vector).nearest_to_text(text)` runs
+two legs —ANN (nearest neighbors over `embedding`) and FTS (BM25 over
+`text`)— and merges them with `RRFReranker(K=60)`, LanceDB's default reranker
+for `query_type="hybrid"` (https://docs.lancedb.com/search/hybrid-search;
+the default and the formula are in the installed source
+`lancedb==0.40.0/rerankers/rrf.py`). No vector/FTS weight is exposed:
+RRF merges by RANK and needs no comparable scales.
 
-**`score` ∈ [0,1]: mapeo y su significado honesto.** RRF puntúa cada chunk con
+**`score` ∈ [0,1]: mapping and its honest meaning.** RRF scores each chunk with
 
-    rrf(chunk) = Σ_{piernas donde aparece} 1 / (rango_en_pierna + K),  K = 60
+    rrf(chunk) = Σ_{legs where it appears} 1 / (rank_in_leg + K),  K = 60
 
-(fórmula de Cormack et al., SIGIR 2009 —
-https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf, la misma que cita
-el docstring de `RRFReranker` en la fuente instalada). El máximo teórico es
-`2/(K+1)` (rango 1 en LAS DOS piernas), así que el `score` devuelto es
+(Cormack et al. formula, SIGIR 2009 —
+https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf, the same cited by
+the `RRFReranker` docstring in the installed source). The theoretical maximum is
+`2/(K+1)` (rank 1 in BOTH legs), so the returned `score` is
 
-    score = rrf(chunk) * (K + 1) / 2,   recortado a [0, 1]
+    score = rrf(chunk) * (K + 1) / 2,   clipped to [0, 1]
 
-y NO es una probabilidad ni una similitud calibrada: es la fuerza de fusión
-por rango RELATIVA al máximo teórico. Léase: 1.0 = primer rank en ANN y en
-FTS a la vez; ~0.5 = primer rank en una sola pierna; monótono en los rangos;
-comparable dentro del resultado de UNA consulta, no entre consultas (la
-distancia nativa `_distance` de la pierna ANN —coseno, `1 - x·y/(‖x‖‖y‖)`
-según https://docs.lancedb.com/search/vector-search— nunca se expone: en
-modo híbrido las dos piernas tienen escalas inconmensurables —distancia
-coseno vs BM25— y RRF existe precisamente para evitar compararlas).
+and it is NOT a probability nor a calibrated similarity: it is the rank-merge strength
+RELATIVE to the theoretical maximum. Read as: 1.0 = first rank in ANN and in
+FTS at once; ~0.5 = first rank in a single leg; monotonic in the ranks;
+comparable within the result of ONE query, not across queries (the native ANN-leg
+distance `_distance` —cosine, `1 - x·y/(‖x‖‖y‖)`
+per https://docs.lancedb.com/search/vector-search— is never exposed: in
+hybrid mode the two legs have incommensurable scales —cosine distance
+vs BM25— and RRF exists precisely to avoid comparing them).
 
-**`path_filter`: glob relativo al vault ≡ `LIKE` de Phase 2.** El glob se
-traduce a SQL con `path_filter_to_like_predicate` — `*` → `%`, `?` → `_`,
-comodines `*`/`?` que SÍ cruzan `/` (semántica `LIKE`, la misma que
-spec-mcp-server §search documenta como `*`→`%`; `**` ≡ `*`, como en el
-ejemplo `00-resources/lit-pediatría/**/*.pdf` de la spec)— y se aplica como
-PREFILTRO `.where(...)` sobre ambas piernas (por defecto en el API asíncrona
-de LanceDB; https://docs.lancedb.com/search/hybrid-search §prefilter).
+**`path_filter`: vault-relative glob ≡ Phase 2 `LIKE`.** The glob is
+translated to SQL with `path_filter_to_like_predicate` — `*` → `%`, `?` → `_`,
+`*`/`?` wildcards that DO cross `/` (LIKE semantics, the same one
+spec-mcp-server §search documents as `*`→`%`; `**` ≡ `*`, as in the
+spec example `00-resources/lit-pediatrics/**/*.pdf`)— and applied as a
+`.where(...)` PREFILTER over both legs (by default in LanceDB's async API;
+https://docs.lancedb.com/search/hybrid-search §prefilter).
 
-**Ciclo de vida:** la conexión se abre y cierra POR LLAMADA. Es una decisión,
-no un descuido: es barata (abrir un dataset embebido no arranca proceso
-alguno — ADR-002), evita que un handle asíncrono vivo atrape el loop de
-`asyncio.run` de un calling (los tests crean un loop por test) y deja que
-Phase 2 agregue pooling en SU loop si el bench lo exige. Solo LEE: ni el
-constructor ni `search` escriben disco alguno (verificador T9 lo snapshot-ea).
+**Lifecycle:** the connection is opened and closed PER CALL. It is a decision,
+not an oversight: it is cheap (opening an embedded dataset starts no
+process at all — ADR-002), it avoids a live async handle trapping the caller's
+`asyncio.run` loop (tests create one loop per test) and lets
+Phase 2 add pooling in ITS loop if the bench demands it. Read-only: neither the
+constructor nor `search` writes any disk (the T9 verifier snapshots it).
 """
 
 from __future__ import annotations
@@ -71,50 +71,50 @@ from ..model_store import is_materialized
 from ..ports import CitedChunk
 
 VECTOR_COLUMN: Final = "embedding"
-"""Columna vectorial ANN (ChunkRow.embedding; dims resueltas por el embedder)."""
+"""ANN vector column (ChunkRow.embedding; dims resolved by the embedder)."""
 
 FTS_COLUMN: Final = "text"
-"""Columna con índice FTS nativo (ChunkRow.text; T6 la declara con declare_fts_index)."""
+"""Column with native FTS index (ChunkRow.text; T6 declares it with declare_fts_index)."""
 
 RRF_K: Final = RRFReranker().K
-"""Constante K del RRF — el default de `RRFReranker` (leído de lancedb==0.40.0).
+"""RRF constant K — the `RRFReranker` default (read from lancedb==0.40.0).
 
-Se lee del reranker en vez de hardcodearla: la búsqueda híbrida usa el
-`RRFReranker()` por defecto de `query_type="hybrid"`, y si un upgrade de
-LanceDB cambiara el default, esta constante —y con ella la normalización— lo
-seguirían sin reescribir la fórmula.
+It is read from the reranker instead of hardcoded: hybrid search uses the
+default `RRFReranker()` of `query_type="hybrid"`, and if a LanceDB
+upgrade changed the default, this constant —and with it the normalization— would
+follow it without rewriting the formula.
 """
 
 RRF_MAX_SCORE: Final[float] = 2.0 / (RRF_K + 1)
-"""Máximo teórico de RRF con dos piernas: rango 1 en ANN y en FTS (ver módulo)."""
+"""Theoretical RRF maximum with two legs: rank 1 in ANN and in FTS (see module)."""
 
 _EscapeChars: Final = {"%": "\\%", "_": "\\_"}
-r"""Literales LIKE que deben escaparse en el patrón (`\` ya se normalizó a `/`)."""
+r"""LIKE literals that must be escaped in the pattern (`\` was already normalized to `/`)."""
 
 QUERY_MAX_CHARS: Final = 10_000
-"""Tope de caracteres de `query` (frontera del contrato; presupuesto §search)."""
+"""Cap of `query` characters (contract boundary; §search budget)."""
 
 
 def _close_connection(db: lancedb.AsyncConnection) -> None:
-    """Cierra la conexión del lector — punto ÚNICO donde se cruza esa frontera sin tipos.
+    """Close the reader connection — SINGLE point where that typeless boundary is crossed.
 
-    `lancedb==0.40.0` publica `py.typed`, pero `AsyncConnection.close` no declara
-    ni parámetros ni retorno, así que `--strict` la ve como llamada sin tipar
-    (`no-untyped-call`). El `type: ignore` está acotado a ese código de error y a
-    esta línea; centralizarlo evita repetirlo en cada `finally` del adaptador.
+    `lancedb==0.40.0` publishes `py.typed`, but `AsyncConnection.close` declares
+    neither parameters nor return, so `--strict` sees it as an untyped call
+    (`no-untyped-call`). The `type: ignore` is bounded to that error code and to
+    this line; centralizing it avoids repeating it in every adapter `finally`.
     """
-    db.close()  # type: ignore[no-untyped-call]  # close() sin anotar en lancedb 0.40.0
+    db.close()  # type: ignore[no-untyped-call]  # unannotated close() in lancedb 0.40.0
 
 
 def build_reader(vault_root: Path) -> LanceDBChunkReader:
-    """Composition root del lector: config + snapshot estable + MISMA op que el write (T6/D59).
+    """Reader composition root: config + stable snapshot + SAME op as the write (T6/D59).
 
-    Resuelve `config.embedding_model_path` (`<models>/<slug>@<sha>/`), exige que
-    el snapshot exista (sin descargar: el read path no materializa) y construye
-    `SentenceTransformerEmbedder(<path>)` — la MISMA op que el write path, no
-    una `SentenceTransformer` aparte. El corte es sync por contrato del puerto
-    (`embed: Callable[[str], list[float]]`) y `LanceDBChunkReader` lo ejecuta en
-    un hilo; dentro, `asyncio.run` da a la op su propio loop.
+    Resolves `config.embedding_model_path` (`<models>/<slug>@<sha>/`), requires the
+    snapshot to exist (without downloading: the read path does not materialize) and builds
+    `SentenceTransformerEmbedder(<path>)` — the SAME op as the write path, not
+    a separate `SentenceTransformer`. The cut is sync by port contract
+    (`embed: Callable[[str], list[float]]`) and `LanceDBChunkReader` runs it in
+    a thread; inside, `asyncio.run` gives the op its own loop.
     """
     config = load_config(vault_root)
     config.apply_model_cache_env()
@@ -132,7 +132,7 @@ def build_reader(vault_root: Path) -> LanceDBChunkReader:
 
 
 def _validated_args(query: str, top_k: int, path_filter: str | None) -> tuple[str, str | None]:
-    """Valida el borde común de `search`/`explain_plan`: texto y glob a predicado."""
+    """Validate the common edge of `search`/`explain_plan`: text and glob to predicate."""
     text = query.strip()
     if not text:
         raise ValueError("query vacía: se exige una consulta no vacía (§search)")
@@ -154,7 +154,7 @@ def _prepared_search(
     top_k: int,
     predicate: str | None,
 ) -> lancedb.query.AsyncHybridQuery:
-    """Construye la búsqueda híbrida ANN+FTS con el prefiltro `.where()` condicional."""
+    """Build the hybrid ANN+FTS search with the conditional `.where()` prefilter."""
     search = (
         table.query()
         .nearest_to(query_vector)
@@ -168,12 +168,12 @@ def _prepared_search(
 
 
 class LanceDBChunkReader:
-    """`ChunkReader` sobre la tabla `chunks` de una base LanceDB embebida.
+    """`ChunkReader` over the `chunks` table of an embedded LanceDB base.
 
-    El query vector lo inyecta el llamador (`embed`: texto → vector) — este
-    adaptador no construye embedders (Phase 2 los gestiona y sus errores
-    `E_*`; spec-mcp-server §Errors) — y el resto es solo lectura sobre el
-    dataset que el flow de T6 mantiene.
+    The query vector is injected by the caller (`embed`: text → vector) — this
+    adapter builds no embedders (Phase 2 manages them and their `E_*` errors;
+    spec-mcp-server §Errors) — and the rest is read-only over the
+    dataset the T6 flow maintains.
     """
 
     def __init__(
@@ -183,11 +183,11 @@ class LanceDBChunkReader:
         *,
         table_name: str = TABLE_NAME,
     ) -> None:
-        """Prepara el lector sobre `db_uri` (el directorio `*.lance` del vault).
+        """Prepare the reader over `db_uri` (the vault `*.lance` directory).
 
-        `embed` es un callable síncrono texto→vector (p. ej. la captura de
-        `SentenceTransformer.encode`); la conexión a la tabla NO se abre aquí
-        sino en cada `search` (ver docstring del módulo).
+        `embed` is a synchronous text→vector callable (e.g. the capture of
+        `SentenceTransformer.encode`); the connection to the table is NOT opened here
+        but in each `search` (see module docstring).
         """
         self._db_uri = str(db_uri)
         self._embed = embed
@@ -195,7 +195,7 @@ class LanceDBChunkReader:
 
     @asynccontextmanager
     async def _open_table(self) -> AsyncIterator[lancedb.table.AsyncTable]:
-        """Abre la conexión, entrega la tabla `chunks` y la cierra SIEMPRE (ver módulo)."""
+        """Open the connection, yields the `chunks` table and ALWAYS closes it (see module)."""
         db = await lancedb.connect_async(self._db_uri)
         try:
             yield await db.open_table(self._table_name)
@@ -208,21 +208,21 @@ class LanceDBChunkReader:
         top_k: int = DEFAULT_TOP_K,
         path_filter: str | None = None,
     ) -> list[CitedChunk]:
-        """Los `top_k` chunks más relevantes para `query`, orden descendente (§search).
+        """Return the `top_k` most relevant chunks for `query`, in descending order (§search).
 
-        Ejecuta la búsqueda híbrida ANN+FTS con prefiltro `path_filter` (glob
-        relativo al vault) y devuelve la forma congelada `CitedChunk` — los
-        siete campos SIEMPRE presentes, `heading` nullable (D13), `offsets_ref`
-        citando si los offsets son del archivo fuente o del markdown extraído
-        (T7). `ValueError` en el borde para consulta vacía, `top_k < 1`,
-        query sobredimensionada o glob inválido; un esquema roto (tabla sin
-        índices) propaga la excepción de LanceDB sin envolver: es un error de
-        indexación, no de contrato.
+        Runs the hybrid ANN+FTS search with the `path_filter` prefilter (glob
+        relative to the vault) and returns the frozen `CitedChunk` shape — the
+        seven fields ALWAYS present, `heading` nullable (D13), `offsets_ref`
+        citing whether the offsets are of the source file or of the extracted markdown
+        (T7). `ValueError` at the edge for an empty query, `top_k < 1`,
+        oversized query or invalid glob; a broken schema (table without
+        indexes) propagates the LanceDB exception unwrapped: it is an indexing
+        error, not a contract one.
         """
         text, predicate = _validated_args(query, top_k, path_filter)
 
-        # `self._embed` es CPU pesado: fuera del loop, a un thread (saturar el
-        # event loop detendría el engine embebido de la misma corrida).
+        # `self._embed` is CPU-heavy: out of the loop, on a thread (saturating the
+        # event loop would stop the embedded engine of the same run).
         query_vector = await asyncio.to_thread(self._embed, text)
         async with self._open_table() as table:
             search = _prepared_search(table, query_vector, text, top_k, predicate)
@@ -230,20 +230,20 @@ class LanceDBChunkReader:
         return _to_cited_chunks(rows)
 
     async def count_rows(self) -> int:
-        """Filas de la tabla `chunks` — diagnóstico para el verificador (M4)."""
+        """Rows of the `chunks` table — diagnostic for the verifier (M4)."""
         async with self._open_table() as table:
             return await table.count_rows()
 
     async def sample_rows(self, n: int) -> list[CitedChunk]:
-        """Las primeras `n` filas con su cita — muestreo del `--spot-check` (TD-13).
+        """Return the first `n` rows with their citation — sampling of `--spot-check` (TD-13).
 
-        `head` conserva el orden de almacenamiento y no vectoriza ninguna
-        consulta: el spot-check mide IDENTIDAD de la cita, no relevancia, así
-        que un muestreo determinista vale más que uno aleatorio (la misma
-        corrida reproduce el mismo informe). `score` queda en 0.0 — campo sin
-        significado fuera de una consulta y que el verificador no lee. La
-        cita se mapea con el MISMO `_to_cited_chunks` de `search`, de modo que
-        el spot-check afirma exactamente lo que el wire vería.
+        `head` preserves storage order and vectorizes no
+        query: the spot-check measures citation IDENTITY, not relevance, so
+        a deterministic sampling is worth more than a random one (the same
+        run reproduces the same report). `score` stays at 0.0 — a field with no
+        meaning outside a query and which the verifier does not read. The
+        citation is mapped with the SAME `_to_cited_chunks` of `search`, so that
+        the spot-check asserts exactly what the wire would see.
         """
         async with self._open_table() as table:
             rows = (await table.head(n)).to_pylist()
@@ -255,50 +255,50 @@ class LanceDBChunkReader:
         top_k: int = DEFAULT_TOP_K,
         path_filter: str | None = None,
     ) -> str:
-        """Plan de la búsqueda híbrida SIN ejecutarla (diagnóstico T9: ambas piernas).
+        """Plan of the hybrid search WITHOUT running it (T9 diagnostic: both legs).
 
-        Útil para afirmar —sin depender del corpus— que la consulta usa el
-        índice ANN (`KNNVectorDistance`), el índice FTS (`_score`) y la fusión
-        RRF (`RRFReranker`).
+        Useful to assert —without depending on the corpus— that the query uses the
+        ANN index (`KNNVectorDistance`), the FTS index (`_score`) and the
+        RRF fusion (`RRFReranker`).
         """
         text, predicate = _validated_args(query, top_k, path_filter)
 
         query_vector = await asyncio.to_thread(self._embed, text)
         async with self._open_table() as table:
             search = _prepared_search(table, query_vector, text, top_k, predicate)
-            # `AsyncQuery.explain_plan` no declara retorno en lancedb 0.40.0 (py.typed
-            # pero sin anotación) ⇒ Any; el contrato del puerto lo fija en `str`.
+            # `AsyncQuery.explain_plan` declares no return in lancedb 0.40.0 (py.typed
+            # but unannotated) ⇒ Any; the port contract fixes it at `str`.
             return cast(str, await search.explain_plan())
 
 
 MAX_PATH_FILTER_LENGTH: Final = 1024
-# MISMO tope que el borde MCP (`tepochcalli_mcp.paths`, W-08): duplicado a propósito —
-# el adaptador revalida su propia frontera y nunca importa el server (test de arquitectura).
+# SAME cap as the MCP edge (`tepochcalli_mcp.paths`, W-08): duplicated on purpose —
+# the adapter revalidates its own boundary and never imports the server (architecture test).
 
 
 def path_filter_to_like_predicate(path_filter: str) -> str:
-    r"""Traduce el glob `path_filter` al predicado SQL `LIKE` de Phase 2 (§search).
+    r"""Translate the `path_filter` glob to the Phase 2 SQL `LIKE` predicate (§search).
 
-    Equivalencia CONGELADA — la que spec-mcp-server §search anticipa como
-    `*`→`%`—, generando `source_path LIKE '<patrón>' ESCAPE '\'`:
+    FROZEN equivalence — the one spec-mcp-server §search anticipates as
+    `*`→`%`—, generating `source_path LIKE '<pattern>' ESCAPE '\'`:
 
-    * `*` → `%` (cualquier secuencia, INCLUYENDO `/`: semántica LIKE, no de
-      shell; por eso `**` ≡ `*`, como en el ejemplo de la spec
-      `00-resources/lit-pediatría/**/*.pdf`);
-    * `?` → `_` (un solo carácter, también cruza `/`);
-    * los literales `%` y `_` del glob se escapan con `\` (un `_` de nombre
-      propio —p. ej. `con_guion_bajo.md`— no debe casar cualquier carácter);
-    * `\` del glob se normaliza a `/` ANTES de traducir, UNA vez al inicio —
-      los checks (`..`, absoluto) corren sobre la versión NORMALIZADA:
-      `sub\..\x` es `sub/../x` y se rechaza igual (igual que
-      `citation.normalize_source_path`, rutas POSIX, D9.1);
-    * `'` se duplica (`''`): el predicado es una cadena SQL, nunca inyección.
+    * `*` → `%` (any sequence, INCLUDING `/`: LIKE semantics, not
+      shell; that is why `**` ≡ `*`, as in the spec example
+      `00-resources/lit-pediatrics/**/*.pdf`);
+    * `?` → `_` (a single character, also crossing `/`);
+    * the glob's `%` and `_` literals are escaped with `\` (a `_` in a proper
+      name —e.g. `with_underscore.md`— must not match any character);
+    * the glob's `\` is normalized to `/` BEFORE translating, ONCE at the start —
+      the checks (`..`, absolute) run over the NORMALIZED version:
+      `sub\..\x` is `sub/../x` and is rejected the same (just like
+      `citation.normalize_source_path`, POSIX paths, D9.1);
+    * `'` is doubled (`''`): the predicate is an SQL string, never injection.
 
-    El glob es RELATIVO a la raíz del vault —igual que el `source_path`
-    almacenado, que es vault-relativo (D41) y por eso puede empezar por
-    `00-resources/` o por `materiales/`—: un path absoluto o con `..` LANZA
-    `ValueError` (frontera de confianza; el calling Phase 2 no puede colar un
-    filtro que escape del vault).
+    The glob is RELATIVE to the vault root —just like the stored
+    `source_path`, which is vault-relative (D41) and can therefore start with
+    `00-resources/` or with `materials/`—: an absolute path or one with `..` RAISES
+    `ValueError` (trust boundary; the Phase 2 caller cannot smuggle in a
+    filter that escapes the vault).
     """
     normalized = path_filter.replace("\\", "/")
     if normalized.startswith("/"):
@@ -322,25 +322,25 @@ def path_filter_to_like_predicate(path_filter: str) -> str:
 
 
 def _to_cited_chunks(rows: list[dict[str, object]]) -> list[CitedChunk]:
-    """Mapea filas LanceDB (con `_relevance_score` RRF) a `CitedChunk` normalizado.
+    """Map LanceDB rows (with RRF `_relevance_score`) to normalized `CitedChunk`.
 
-    El score RRF se reescala al máximo teórico `2/(K+1)` y se recorta a
-    [0,1] (ver docstring del módulo); el orden de llegada ya es descendente
-    —RRF ordena por `_relevance_score`— pero se re-ordena aquí para GARANTIZAR
-    el contrato aunque el almacén cambiara (estable: los empates conservan el
-    orden del fusor).
+    The RRF score is rescaled to the theoretical maximum `2/(K+1)` and clipped to
+    [0,1] (see module docstring); arrival order is already descending
+    —RRF orders by `_relevance_score`— but it is re-sorted here to GUARANTEE
+    the contract even if the store changed (stable: ties keep the
+    fuser's order).
     """
     chunks = [
         CitedChunk(
             text=str(row["text"]),
             source_path=str(row["source_path"]),
-            # W-09: el heading cruza el wire en cada resultado; se recorta al
-            # tope de `citation` (una fila mal indexada no infla el payload).
+            # W-09: the heading crosses the wire in every result; it is trimmed to the
+            # `citation` cap (a badly indexed row does not inflate the payload).
             heading=None if row["heading"] is None else str(row["heading"])[:MAX_HEADING_LENGTH],
-            # `row` es `dict[str, object]` (fila Arrow ya deserializada): los cast
-            # son aserciones del esquema —BIGINT las dos primeras, DOUBLE la
-            # última—, no conversiones; el `int()`/`float()` de runtime sigue
-            # intacto (normaliza p. ej. `numpy.int64` a `int`).
+            # `row` is `dict[str, object]` (already-deserialized Arrow row): the casts
+            # are schema assertions —BIGINT the first two, DOUBLE the last—,
+            # not conversions; the runtime `int()`/`float()` stays
+            # intact (it normalizes e.g. `numpy.int64` to `int`).
             char_start=int(cast(int, row["char_start"])),
             char_end=int(cast(int, row["char_end"])),
             score=min(

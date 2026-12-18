@@ -1,8 +1,8 @@
-"""Arranque stdio del server `tepochcalli-rag` (`python -m tepochcalli_mcp`, D17).
+"""Stdio startup of the `tepochcalli-rag` server (`python -m tepochcalli_mcp`, D17).
 
-La invocación real del harness es `python -m tepochcalli_mcp`: el bit de
-ejecución se pierde en NTFS/fuseblk (lección (f) de Phase 1), así que el
-console script `tepochcalli-mcp` existe pero no es la forma canónica.
+The harness's real invocation is `python -m tepochcalli_mcp`: the
+execution bit is lost on NTFS/fuseblk (Phase 1 lesson (f)), so the
+`tepochcalli-mcp` console script exists but is not the canonical form.
 """
 
 from __future__ import annotations
@@ -23,15 +23,15 @@ from tepochcalli_mcp.server import CONTRACT_ROOT_ENV, server
 logger = logging.getLogger(__name__)
 
 LOG_RELPATH: Final = Path(".tepochcalli/logs/tepochcalli-rag.log")
-"""Log persistente del MCP (spec-vault-structure §Enmienda beta.17): 5 MB × 3."""
+"""Persistent MCP log (spec-vault-structure §beta.17 amendment): 5 MB × 3."""
 
 
 def _log_path() -> Path:
-    """Ruta del log bajo el runtime, con la raíz del vault que ya usa el server.
+    """Log path under the runtime, with the vault root the server already uses.
 
-    Misma traducción `TEPOCHCALLI_ROOT` → `TEPOCHCALLI_VAULT_ROOT` que
-    `server._vault_root`, pero vía `tepochcalli_flow.config` (ligero): importar
-    `app` aquí pagaría `cocoindex` antes del primer frame stdio.
+    Same `TEPOCHCALLI_ROOT` → `TEPOCHCALLI_VAULT_ROOT` translation as
+    `server._vault_root`, but via `tepochcalli_flow.config` (lightweight): importing
+    `app` here would pay `cocoindex` before the first stdio frame.
     """
     if (contract_root := os.environ.get(CONTRACT_ROOT_ENV)) is not None:
         os.environ.setdefault(VAULT_ROOT_ENV, contract_root)
@@ -39,19 +39,19 @@ def _log_path() -> Path:
 
 
 def _configure_logging() -> None:
-    """Configura el log a stderr como hasta hoy + fichero rotado; stdout intacto.
+    """Configure the log to stderr as until today + rotated file; stdout untouched.
 
-    Si el directorio/fichero no puede abrirse, aviso a stderr y se sigue solo
-    con stderr: el arranque nunca crashea por el log (F4.1). Cubre también
-    `ValueError` (netlocs/rutas hostiles al abrir): degradado, jamás crash.
+    If the directory/file cannot be opened, a warning goes to stderr and we continue with stderr
+    only: startup never crashes because of the log (F4.1). Also covers
+    `ValueError` (hostile netlocs/paths on open): degraded, never a crash.
 
-    L1 (corrector): el directorio se crea 0700 (y se aprieta si existía más
-    abierto, best-effort: en Windows el chmod es cosmético) y el fichero se
-    pre-crea 0600 antes del handler rotativo — el log puede contener trazas
-    de trabajo; nadie más en la máquina debe leerlo por defecto.
+    L1 (corrector): the directory is created 0700 (and tightened if it existed more
+    open, best-effort: on Windows the chmod is cosmetic) and the file is
+    pre-created 0600 before the rotating handler — the log may contain traces
+    of work; nobody else on the machine should read it by default.
     """
-    # basicConfig escribe a stderr; se declara explícito porque stdout es el
-    # canal del protocolo y nunca debe recibir logs (plan §3).
+    # basicConfig writes to stderr; stated explicitly because stdout is the
+    # protocol channel and must never receive logs (plan §3).
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     log_path = _log_path()
     root = logging.getLogger()
@@ -67,7 +67,7 @@ def _configure_logging() -> None:
             if stat.S_IMODE(log_path.parent.stat().st_mode) != 0o700:
                 log_path.parent.chmod(0o700)
         except OSError:
-            pass  # Windows/fuseblk: best-effort, nunca rompe el arranque (L1)
+            pass  # Windows/fuseblk: best-effort, never breaks startup (L1)
         fd = os.open(log_path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
         os.close(fd)
         try:
@@ -85,13 +85,13 @@ def _configure_logging() -> None:
 
 
 def main() -> None:
-    """Sirve el server MCP por stdio; stdout queda reservado al JSON-RPC."""
+    """Serve the MCP server over stdio; stdout stays reserved for JSON-RPC."""
     _configure_logging()
     try:
-        server.run()  # transport="stdio" por omisión (mcp 2.3.0)
+        server.run()  # transport="stdio" by default (mcp 2.3.0)
     except (BrokenResourceError, ClosedResourceError):
-        # El cliente abandonó el pipe stdio (F2.1): salida limpia, sin traceback.
-        # KeyboardInterrupt/SystemExit y el resto de errores siguen su curso.
+        # The client abandoned the stdio pipe (F2.1): clean exit, no traceback.
+        # KeyboardInterrupt/SystemExit and the rest of errors follow their course.
         logger.info("stdio cerrado por el cliente; salida limpia")
 
 
