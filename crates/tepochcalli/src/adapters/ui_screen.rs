@@ -1,20 +1,21 @@
-//! Re-exports de las pantallas V-* (la implementación vive en el puerto).
+//! Re-exports of V-* screens (implementation lives in port).
 //!
-//! `Screen` y su bloque común son dato puro sin I/O: desde el corrector
-//! 2026-12-10 viven en `crate::ports` para que `application` construya
-//! cabeceras de operación y pantallas de rollback sin importar
-//! `adapters/`. Aquí solo se re-exportan para no romper las rutas
-//! existentes (`adapters::ui_screen::…`) y queda `frame()` —el marco
-//! `== … ==` de los paneles **no**-Screen (fallos, avisos)— en su sitio.
+//! `Screen` and its common block are pure data without I/O: since the
+//! 2026-12-10 fixer they live in `crate::ports` so that `application`
+//! builds operation headers and rollback screens without importing
+//! `adapters/`. Here they are only re-exported so as not to break the
+//! existing paths (`adapters::ui_screen::…`) and `frame()` – the `== …
+//! ==` frame of the **non**-Screen panels (faults, warnings) – remains
+//! in place.
 
 pub use crate::ports::{
     clear_screen, hardware_block, hardware_lines, header_line, menu_screen, menu_status,
     Decoration, Screen, CONTACT_FOOTER, KEYS_MENU, KEYS_OPERATION, REPO_FOOTER, SEPARATOR,
 };
 
-/// Marco `== {title} ==` de los paneles NO-Screen (errores, avisos): una
-/// sola composición para que ambas capas no deriven. Las pantallas con
-/// `Screen` NO llevan esta envoltura (van por `Ui::screen_panel`).
+/// Framework `== {title} ==` of NO-Screen panels (errors, warnings): a
+/// single composition so that both layers do not drift. Screens with
+/// `Screen` DO NOT have this wrapper (they go by `Ui::screen_panel`).
 #[must_use]
 pub fn frame(title: &str) -> String {
     format!("== {title} ==")

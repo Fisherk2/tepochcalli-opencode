@@ -102,11 +102,12 @@ pub(super) fn allocate_dir(base: &Path) -> Result<PathBuf, WizardError> {
 
 /// Clean staging dir in the vault, after discarding stale ones; `-N` covers a concurrent run.
 ///
-/// Invariante: UNA corrida por vault (no hay lock de proceso, y el cut no lo
-/// añade). `clear_stale` borra todo `.tepochcalli-staging[-N]` del vault —
-/// incluido el de otra corrida —, así que dos corridas simultáneas sobre el
-/// mismo vault se pisan: el sufijo `-N` solo cubre un `.tepochcalli-staging`
-/// que reaparezca entre `clear_stale` y `allocate_dir`, no la concurrencia.
+/// Invariant: ONE run per vault (there is no process lock, and the cut does
+/// not add it). `clear_stale` clears all `.tepochcalli-staging[-N]` from the
+/// vault — including that of another run — so two simultaneous runs on the
+/// same vault are stepped on: the `-N` suffix only covers a
+/// `.tepochcalli-staging` that reappears between `clear_stale` and
+/// `allocate_dir`, not concurrency.
 pub fn open(vault: &Path) -> Result<PathBuf, WizardError> {
     clear_stale(vault)?;
     allocate_dir(&vault.join(STAGING_DIR))
@@ -123,8 +124,9 @@ pub fn close(staging: &Path) -> Result<(), WizardError> {
 /// Validate that the staged tree is a real directory with no symlink entry.
 /// The payload walker already skips symlinks; this is a last gate for the
 /// callers that publish scope by scope (Update: all scopes before the first
-/// `rename`). [`publish`] no necesita llamarla: su `collect_files` hace esta
-/// misma pasada y rechaza lo mismo ANTES de publicar nada.
+/// `rename`). [`publish`] does not need to be called: your `collect_files`
+/// does this same pass and rejects the same thing BEFORE publishing
+/// anything.
 pub fn validate(staging: &Path) -> Result<(), WizardError> {
     let meta = fs::symlink_metadata(staging).map_err(|_| WizardError::PayloadCorrupt)?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
@@ -265,9 +267,9 @@ fn collect_files(
     Ok(())
 }
 
-/// Entradas gestionadas por el payload (ADR-024 §3): `.tepochcalli/**` y
-/// `.opencode/**`. Solo aquí un re-install pisa lo existente; `opencode.json`
-/// queda fuera porque I1 lo fusiona por clave (`merge_mcp_config`), no en crudo.
+/// Entries managed by the payload (ADR-024 §3): `.tepochcalli/**` and
+/// `.opencode/**`. Only here a re-install steps on the existing; `opencode.json`
+/// is left out because I1 merges it by key (`merge_mcp_config`), not raw.
 fn is_managed_entry(rel: &Path) -> bool {
     matches!(rel.components().next(), Some(Component::Normal(name))
         if name == OsStr::new(".tepochcalli") || name == OsStr::new(".opencode"))
@@ -302,13 +304,13 @@ fn reject_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), WizardError> 
     Ok(())
 }
 
-/// Verifica (y crea) un directorio destino UNA vez por corrida: con el padre
-/// ya verificado basta el último componente; si no, la cadena completa.
-/// Antes: 1 `stat` por componente y por fichero (~7k para 836 ficheros, en
-/// NTFS-3G son segundos) y un `create_dir_all` por fichero.
-// shortcut: TOCTOU entre esta verificación y el `rename` del fichero (antes
-// se repetía por entrada) — una corrida por vault; revisar si el vault pasa a
-// multi-usuario o multi-corrida.
+/// Verifies (and creates) a destination directory ONCE per run: with the
+/// parent already verified, the last component is enough; if not, the complete
+/// chain. Before: 1 `stat` per component and per file (~7k for 836 files, in
+/// NTFS-3G it is seconds) and one `create_dir_all` per file. shortcut: TOCTOU
+/// between this check and the file's `rename` (previously it was repeated per
+/// entry) — one run per vault; Check if the vault goes multi-user or
+/// multi-run.
 fn ensure_dir(root: &Path, rel: &Path, verified: &mut HashSet<PathBuf>) -> Result<(), WizardError> {
     let target = join_checked(root, rel)?;
     if verified.contains(&target) {
@@ -329,7 +331,7 @@ fn ensure_dir(root: &Path, rel: &Path, verified: &mut HashSet<PathBuf>) -> Resul
     Ok(())
 }
 
-/// `true` si `path` existe como enlace; un `Err` de lectura es corrupción.
+/// `true` if `path` exists as a link; a reading `Err` is corruption.
 fn is_symlink(path: &Path) -> Result<bool, WizardError> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(meta.file_type().is_symlink()),
@@ -338,8 +340,8 @@ fn is_symlink(path: &Path) -> Result<bool, WizardError> {
     }
 }
 
-/// El destino del fichero tampoco puede ser un enlace ya existente: en Unix
-/// `rename` sustituiría el enlace, pero un colgante lo escribiría fuera.
+/// The destination of the file cannot be an existing link either: on Unix
+/// `rename` would replace the link, but a dangling would write it out.
 fn reject_symlink_target(target: &Path) -> Result<(), WizardError> {
     if is_symlink(target)? {
         return Err(WizardError::PayloadCorrupt);

@@ -91,8 +91,8 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Timestamped log path under `base`: `run-<pid>.log` (S7: un solo log por
-/// corrida para el log por niveles + trail, también para mantenimiento).
+/// Timestamped log path under `base`: `run-<pid>.log` (S7: a single log
+/// per run for the leveled + trail log, also for maintenance).
 #[must_use]
 pub fn run_log_path_in(base: &Path, pid: u32) -> PathBuf {
     base.join(format!("run-{pid}.log"))
@@ -109,14 +109,14 @@ pub fn now_secs() -> u64 {
 
 /// Best-effort append of one failure entry; never fails the install further.
 ///
-/// Única costura de append a disco de los hitos y los informes: el contenido
-/// pasa por el MISMO redactor que el escritor del trail
-/// ([`crate::domain::failure::scrub_line`]) ANTES del `writeln`, porque el
-/// gate S7 exige cero `hf_`/`sk-` en el archivo y `log_milestone` mete rutas
-/// de vault en crudo (`preamble: target <ruta>`). Redacta además con los
-/// secretos anotados (`note_secrets`): el `report` tapa los suyos, pero un
-/// secreto sin prefijo que llega por el stderr del hijo solo lo anotado lo
-/// borra.
+/// Unique append-to-disk seam of milestones and reports: the content goes
+/// through the SAME editor as the trail writer
+/// ([`crate::domain::failure::scrub_line`]) BEFORE the `writeln`, because
+/// the S7 gate requires zero `hf_`/`sk-` in the file and `log_milestone`
+/// puts raw vault paths (`preamble: target <path>`). It also writes with the
+/// annotated secrets (`note_secrets`): the `report` covers its own, but a
+/// secret without a prefix that arrives through the child's stderr only
+/// deletes the annotated ones.
 pub fn write_failure_log(path: &Path, entry: &str) {
     if let Some(parent) = path.parent() {
         let _ = ensure_private_dir(parent);
@@ -135,21 +135,22 @@ pub fn write_failure_log(path: &Path, entry: &str) {
 }
 
 thread_local! {
-    /// Log de la corrida abierto al arrancar: `(ruta, instante de apertura)`.
-    /// Es el MISMO fichero que el panel de fallo publica, así que los hitos
-    /// medidos sobreviven al fallo en vez de nacer con él.
+    /// Run log opened at startup: `(path, opening time)`. It is the SAME file
+    /// that the bug panel publishes, so the measured milestones survive the
+    /// bug instead of being born with it.
     static RUN_LOG: RefCell<Option<(PathBuf, std::time::Instant)>> = const { RefCell::new(None) };
 }
 
-/// Abre (una sola vez por corrida) el log bajo el state dir:
+/// Opens (only once per run) the log under the state dir:
 /// `run-<pid>.log`.
 #[must_use]
 pub fn begin_run_log() -> PathBuf {
     begin_run_log_in(&state_dir(), std::process::id())
 }
 
-/// Igual que [`begin_run_log`] con base e id explícitos (tests sin tocar el
-/// state dir real). Abrir dos veces devuelve la misma ruta y no trunca.
+/// Same as [`begin_run_log`] with explicit base and id (tests without
+/// touching the current state dir). Opening twice returns the same path and
+/// does not truncate.
 pub fn begin_run_log_in(base: &Path, pid: u32) -> PathBuf {
     RUN_LOG.with(|cell| {
         let mut slot = cell.borrow_mut();
@@ -160,9 +161,10 @@ pub fn begin_run_log_in(base: &Path, pid: u32) -> PathBuf {
         if let Some(parent) = path.parent() {
             let _ = ensure_private_dir(parent);
         }
-        // El fichero existe desde el arranque: el panel no anuncia un log que
-        // todavía no se escribió. Append (nunca truncar): el mismo
-        // `run-<pid>.log` que `init_logging` ya abrió conserva sus líneas.
+        // The file exists since startup: the panel does not announce a log
+        // that has not yet been written. Append (never truncate): The same
+        // `run-<pid>.log` that `init_logging` already opened retains its
+        // lines.
         let _ = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -172,9 +174,9 @@ pub fn begin_run_log_in(base: &Path, pid: u32) -> PathBuf {
     })
 }
 
-/// `[{HH:MM:SS.mmm} +{elapsed}ms] {line}` en el log de la corrida: el
-/// reloj del trail (UTC propio de `domain::clock`, S2) más el elapsed
-/// acumulado. Sin log abierto es un no-op (comandos sin `install`).
+/// `[{HH:MM:SS.mmm} +{elapsed}ms] {line}` in the run log: the trail
+/// clock (UTC of `domain::clock`, S2) plus the accumulated elapsed.
+/// Without log open it is a no-op (commands without `install`).
 pub fn log_milestone(line: &str) {
     RUN_LOG.with(|cell| {
         if let Some((path, started)) = cell.borrow().as_ref() {
@@ -191,13 +193,13 @@ pub fn log_milestone(line: &str) {
     });
 }
 
-/// Ruta del log de esta corrida; el panel de fallo publica exactamente esta.
+/// Log path for this run; The bug panel publishes exactly this.
 #[must_use]
 pub fn current_run_log() -> Option<PathBuf> {
     RUN_LOG.with(|cell| cell.borrow().as_ref().map(|(path, _)| path.clone()))
 }
 
-/// Cierra el log de la corrida (solo tests: producción vive hasta el exit).
+/// Closes the run log (tests only: production lives until exit).
 pub fn end_run_log() {
     RUN_LOG.with(|cell| {
         *cell.borrow_mut() = None;

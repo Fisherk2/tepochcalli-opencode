@@ -1,42 +1,45 @@
-//! Etapas por operación (ADR-023 §4.1): Install I1–I5, Update U1–U5,
-//! Change C1–C3, Delete D1–D3, Remove R1–R4. El preámbulo
-//! (preflight de red, prereqs, destino) no se numera: corre siempre,
-//! antes de la primera etapa, y no deja marcador.
+//! Steps by operation (ADR-023 §4.1): Install I1–I5, Update U1–U5,
+//! Change C1–C3, Delete D1–D3, Remove R1–R4. The preamble (network
+//! preflight, prereqs, destination) is not numbered: it always runs,
+//! before the first stage, and leaves no marker.
 
-/// Etapa de una operación del wizard, en orden de ejecución global.
+/// Stage of a wizard operation, in global execution order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
-    /// I1: unión de árboles del payload + merge `mcp.servers` (define `MODEL_DIR`).
+    /// I1: union of payload trees + merge `mcp.servers` (define `MODEL_DIR`).
     I1,
-    /// I2: descarga del modelo vía CLI de HF a `<MODEL_DIR>/<slug>@<sha>/`.
+    /// I2: Download model via HF CLI to `<MODEL_DIR>/<slug>@<sha>/`.
     I2,
     /// I3: escribe solo `.tepochcalli/tepochcalli.toml`.
     I3,
-    /// I4: puerta V-19, bootstrap del `uv` pineado y creación del venv.
+    /// I4: V-19 gate, bootstrap of the pinned `uv` and creation of the
+    /// venv.
     I4,
-    /// I5: deps en el venv + gate `test-embed` + `index-meta.json` + verificación.
+    /// I5: deps in the venv + gate `test-embed` + `index-meta.json` + check.
     I5,
-    /// U1: backup de los 2 configs.
+    /// U1: backup of the 2 configs.
     U1,
-    /// U2: actualización de la configuración.
+    /// U2: configuration update.
     U2,
-    /// U3: copia de las 3 entradas gestionadas.
+    /// U3: copy of the 3 managed entries.
     U3,
-    /// U4: actualización del venv.
+    /// U4: venv update.
     U4,
-    /// U5: actualización de las dependencias.
+    /// U5: updating dependencies.
     U5,
     /// C1: lista `MODEL_DIR` (cambiar modelo).
     C1,
-    /// C2: descarga del modelo nuevo (acumula, sin auto-GC).
+    /// C2: new model download (accumulates, without
+    /// auto-GC).
     C2,
     /// C3: actualiza `[embedding]` del TOML.
     C3,
     /// D1: lista `MODEL_DIR` (borrar modelo).
     D1,
-    /// D2: borra el snapshot del modelo activo.
+    /// D2: deletes the snapshot of the active
+    /// model.
     D2,
-    /// D3: vacía las variables del TOML afectadas.
+    /// D3: empty the affected TOML variables.
     D3,
     /// R1: lista los modelos instalados.
     R1,
@@ -49,13 +52,13 @@ pub enum Stage {
 }
 
 impl Stage {
-    /// Posición en el orden global (0 para I1 .. 19 para R4).
+    /// Position in the global order (0 for I1 .. 19 for R4).
     #[must_use]
     pub fn order_index(self) -> u8 {
         self as u8
     }
 
-    /// Nombre corto de la etapa (`"I1"` .. `"R4"`).
+    /// Short name of the stage (`"I1"` .. `"R4"`).
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -82,7 +85,7 @@ impl Stage {
         }
     }
 
-    /// Literal visible en inglés (ADR-023 §4.1, spinner de la vista).
+    /// English visible literal (ADR-023 §4.1, sight spinner).
     #[must_use]
     pub fn ui_label(self) -> &'static str {
         match self {
@@ -104,7 +107,7 @@ impl Stage {
         }
     }
 
-    /// Todas las etapas en orden de ejecución global.
+    /// All stages in global execution order.
     #[must_use]
     pub fn all() -> [Self; 20] {
         [
@@ -131,7 +134,8 @@ impl Stage {
         ]
     }
 
-    /// Solo Install, en orden: lo que `--resume` y el rollback del install recorren.
+    /// Solo Install, in order: what `--resume` and the install rollback cycle
+    /// through.
     #[must_use]
     pub fn install_all() -> [Self; 5] {
         [Self::I1, Self::I2, Self::I3, Self::I4, Self::I5]

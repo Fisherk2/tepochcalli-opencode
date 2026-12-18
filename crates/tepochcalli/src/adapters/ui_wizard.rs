@@ -1,15 +1,17 @@
-//! Pantallas V-05…V-17 y grafo de transiciones del wizard de consola.
+//! Screens V-05…V-17 and transition graph of the console wizard.
 //!
-//! El grafo es dato puro ([`graph`]): el `cli/home.rs` lo recorre y cada paso
-//! pinta una pantalla con el bloque común de `adapters/ui_screen`. Las rutas
-//! son las del pegado del dueño y se comprueban aquí sin Terminal.
+//! The graph is pure data ([`graph`]): the `cli/home.rs` runs through it and
+//! each step paints a screen with the common `adapters/ui_screen` block. The
+//! paths are those from the owner's paste and are checked here without
+//! Terminal.
 //!
-//! Umbral 701-1000 justificado con advertencia (CODE_STYLE): un solo módulo
-//! tiene las pantallas V-05…V-18 salvo V-12 (extraída a `embedder_v12` en el
-//! corrector beta.17, I6: 1213 → 981 líneas), el grafo y las preguntas que
-//! las recorren; partirlo más duplicaría el bloque común y rompería la
-//! comparación con la instantánea del dueño. Bajar de 700 exige extraer el
-//! resto de pantallas a módulos propios (plan restante, sin prisa).
+//! Threshold 701-1000 justified with warning (CODE_STYLE): a single module
+//! has the screens V-05…V-18 except V-12 (extracted to `embedder_v12` in the
+//! beta.17 checker, I6: 1213 → 981 lines), the graph and the questions that
+//! run through them; splitting it further would duplicate the common block
+//! and break the comparison with the owner's snapshot. Going below 700
+//! requires extracting the rest of the screens into their own modules
+//! (remaining plan, no rush).
 
 use std::path::Path;
 
@@ -23,19 +25,20 @@ use crate::application::embedder_menu::{
 use crate::application::{embedder_rows, EmbedderPresence, HomeView};
 use crate::domain::{EmbedderChoice, MenuAction, WizardError};
 
-/// V-12 vive en su módulo (I6): se re-exporta para no romper las rutas
-/// existentes (`adapters::ui_wizard::api_screen` en tests y callers).
+/// V-12 lives in its module (I6): it is re-exported so as not to break
+/// existing paths (`adapters::ui_wizard::api_screen` in tests and
+/// callers).
 pub use crate::adapters::embedder_v12::api_screen;
 use crate::ports::{GpuVendor, HostFacts, HostProbe, HttpClient, Ui, NO_DEFAULT};
 
-/// Pantallas que el grafo puede recorrer después del menú. `EmbedderInput`
-/// se resuelve en V-11 (ID de HF) o V-12 (base+ID+clave de API) según la fila.
+/// Screens that the network can go through after the menu. `EmbedderInput`
+/// resolves to V-11 (HF ID) or V-12 (base+ID+API key) depending on the row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VStep {
     Confirm,
     ChangeEmbedderMenu,
     ChangeExecution,
-    /// V-10: elegir CPU/CUDA/API (el install usa V-14 en su lugar).
+    /// V-10: choose CPU/CUDA/API (install uses V-14 instead).
     ChangeMode,
     DeleteModel,
     EmbedderInput,
@@ -47,7 +50,7 @@ pub enum VStep {
     Summary,
 }
 
-/// Submenú de V-07.
+/// Submenu of V-07.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmbedderSub {
     ChangeModel,
@@ -55,7 +58,8 @@ pub enum EmbedderSub {
     DeleteModel,
 }
 
-/// Grafo exacto del dueño (docs/backlog/wizard-cli-flujo-consola.md §Grafo).
+/// Exact graph of the owner (docs/backlog/wizard-cli-flow-consola.md
+/// §Graph).
 #[must_use]
 pub fn graph(action: MenuAction, sub: Option<EmbedderSub>) -> Vec<VStep> {
     use VStep::*;
@@ -78,13 +82,14 @@ pub fn graph(action: MenuAction, sub: Option<EmbedderSub>) -> Vec<VStep> {
         }
         (MenuAction::Update, _) => vec![Confirm, UpdateProgress, Summary],
         (MenuAction::Desinstall, _) => vec![Confirm, RemoveProgress, Summary],
-        // V-07 se pinta antes de conocer el submenú; el resto es el menú.
+        // V-07 is painted before knowing the submenu; the rest is the
+        // menu.
         (MenuAction::ChangeEmbedder, None) => vec![ChangeEmbedderMenu, Summary],
         (MenuAction::Exit, _) => Vec::new(),
     }
 }
 
-/// Ruta absoluta del vault para la línea `📂` (la imagen, no un guess).
+/// Absolute vault path for line `📂` (the image, not a guess).
 #[must_use]
 pub fn absolute_vault(path: &Path) -> String {
     std::path::absolute(path)
@@ -116,8 +121,8 @@ pub(crate) fn base(
     }
 }
 
-/// Líneas de scopes (`  - {scope}`) sin heading: el heading va en el
-/// campo `intro` de la Screen (`📂 {vault} -> {intro}`).
+/// Scope lines (` - {scope}`) without heading: the heading goes in
+/// the `intro` field of the Screen (`📂 {vault} -> {intro}`).
 pub(crate) fn scopes_lines(scopes: &[&str]) -> String {
     let mut out = String::new();
     for scope in scopes {
@@ -126,11 +131,11 @@ pub(crate) fn scopes_lines(scopes: &[&str]) -> String {
     out
 }
 
-/// V-05: resumen, rutas y selector Si/No visible; el pie y la cabecera
-/// comunes salen de `base`. La pregunta vive solo en el prompt del
-/// `Select` (nunca duplicada en el cuerpo) y el aviso de backup cierra
-/// el cuerpo, como la plantilla. `download_line` (sondeada en V-11) va
-/// como ítem de la lista de cambios, en esta misma pantalla.
+/// V-05: summary, paths and Yes/No selector visible; common footer and
+/// header come from `base`. The question lives only in the `Select`
+/// prompt (never duplicated in the body) and the backup prompt closes
+/// the body, like the template. `download_line` (polled in V-11) goes
+/// as a change list item, on this same screen.
 #[must_use]
 pub fn v05_screen(action: MenuAction, view: &HomeView, download_line: Option<&str>) -> Screen {
     let (summary, scopes) = action.summary_scopes();
@@ -152,9 +157,10 @@ pub fn v05_screen(action: MenuAction, view: &HomeView, download_line: Option<&st
     screen
 }
 
-/// Ejecución del modelo activo para los campos V-07/V-08/V-10:
-/// `API` (provider externo), `CUDA`/`CPU` (device local) o
-/// `not configured`. Lee el TOML real; sin modelo no inventa modo.
+/// Active model execution for fields V-07/V-08/V-10: `API`
+/// (external provider), `CUDA`/`CPU` (local device) or `not
+/// configured`. Read the current TOML; Without a model he does not
+/// invent a way.
 fn active_execution(view: &HomeView) -> String {
     let vault = Path::new(&view.vault);
     let body = std::fs::read_to_string(crate::application::config_path(vault)).unwrap_or_default();
@@ -175,12 +181,12 @@ fn active_execution(view: &HomeView) -> String {
     }
 }
 
-/// Bloque de campos del modelo activo (guía V-07/V-08/V-10, en inglés):
-/// lista de instalados en MODEL_DIR, modelo/peso/ID/ejecución, hardware
-/// medido. La línea `Recommended` se omite a propósito: no hay estimación
-/// pineada para el modelo YA instalado (`badge_for_estimate` clasifica
-/// candidatas sondeadas, no snapshots) y el corrector prohibe inventar
-/// umbrales — hueco declarado en el informe del slice.
+/// Active Model Field Block (Guide V-07/V-08/V-10, English): list of
+/// installed in MODEL_DIR, model/weight/ID/execution, measured hardware.
+/// The `Recommended` line is omitted on purpose: there is no estimate
+/// pinned for the model ALREADY installed (`badge_for_estimate`
+/// classifies polled candidates, not snapshots) and the checker prohibits
+/// inventing thresholds — gap declared in the slice report.
 fn model_fields_block(view: &HomeView, facts: &HostFacts) -> String {
     let vault = Path::new(&view.vault);
     let models_base = crate::application::model_dir::resolve(vault)
@@ -228,8 +234,8 @@ fn model_fields_block(view: &HomeView, facts: &HostFacts) -> String {
     out
 }
 
-/// V-14 (install) y V-10 (cambiar modelo): ficheros, hardware (y, solo en
-/// V-10, el bloque de campos del modelo activo) y pregunta.
+/// V-14 (install) and V-10 (change model): files, hardware (and, only in
+/// V-10, the field block of the active model) and question.
 #[must_use]
 pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen {
     let (scopes, heading, title) = if install {
@@ -253,8 +259,8 @@ pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen 
         body.push('\n');
         body.push_str(&model_fields_block(view, facts));
     }
-    // ADR-028: el vendor equivocado se anuncia bloqueado en el cuerpo y
-    // nunca entra al Select (precedente V-07 / menú principal).
+    // ADR-028: the wrong vendor is announced blocked in the body and
+    // never enters the Select (previous V-07 / main menu).
     for line in blocked_vendor_lines(facts) {
         body.push_str(&line);
         body.push('\n');
@@ -265,8 +271,8 @@ pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen 
     screen
 }
 
-/// V-11: ID de HuggingFace, con los ficheros a tocar al frente; el modelo
-/// recomendado es SOLO texto del prompt y el aviso enlaza las etiquetas HF.
+/// V-11: HuggingFace ID, with the files to touch in front; The recommended
+/// model is ONLY prompt text and the prompt links the HF tags.
 #[must_use]
 pub fn hf_id_screen(view: &HomeView, scopes: &[&str]) -> Screen {
     let mut body = scopes_lines(scopes);
@@ -294,9 +300,9 @@ pub fn hf_id_screen(view: &HomeView, scopes: &[&str]) -> Screen {
     screen
 }
 
-/// V-07: estado del embedder (lista + campos) y las salidas del submenú.
-/// Sin modelo local, ejecución/eliminar se anuncian bloqueadas en el
-/// cuerpo y **no** se presentan al `Select` (patrón del menú principal).
+/// V-07: embedder status (list + fields) and submenu outputs. Without a
+/// local model, execute/delete are announced blocked in the body and are
+/// **not** presented to the `Select` (main menu pattern).
 #[must_use]
 pub fn change_embedder_screen(view: &HomeView, facts: &HostFacts) -> Screen {
     let local = view.embedder == EmbedderPresence::LocalModel;
@@ -326,7 +332,7 @@ pub fn change_embedder_screen(view: &HomeView, facts: &HostFacts) -> Screen {
     screen
 }
 
-/// V-08: cambiar modo de ejecución, sin descarga ni re-index.
+/// V-08: change execution mode, without download or re-index.
 #[must_use]
 pub fn execution_screen(view: &HomeView, facts: &HostFacts) -> Screen {
     let mut body = model_fields_block(view, facts);
@@ -350,10 +356,10 @@ pub fn execution_screen(view: &HomeView, facts: &HostFacts) -> Screen {
     screen
 }
 
-/// V-06/V-09/V-13/V-15/V-16: vista de operación. La barra la dibuja la UI
-/// después de este bloque; la pantalla entra limpia con el bloque común.
-/// Delega en el builder del puerto (las operaciones de `application`
-/// componen la suya igual, sin importar `adapters/`).
+/// V-06/V-09/V-13/V-15/V-16: operation view. The bar is drawn by the UI
+/// after this block; The screen comes in clean with the common block. It
+/// delegates to the port builder (`application` operations make up its
+/// own, regardless of `adapters/`).
 #[must_use]
 pub fn progress_screen(view: &HomeView, title: &str, scopes: &[&str]) -> Screen {
     crate::ports::operation_screen(
@@ -368,8 +374,9 @@ pub fn progress_screen(view: &HomeView, title: &str, scopes: &[&str]) -> Screen 
     )
 }
 
-/// V-18: rollback con aviso, ficheros restaurados y bloque común (sin
-/// teclas ni pie, como la guía). Delega en el builder del puerto.
+/// V-18: rollback with warning, restored files and common block
+/// (without keys or foot, like the guide). Delegate to the port
+/// builder.
 #[must_use]
 pub fn rollback_screen(view: &HomeView, restored: &[String]) -> Screen {
     crate::ports::rollback_screen(
@@ -381,10 +388,10 @@ pub fn rollback_screen(view: &HomeView, restored: &[String]) -> Screen {
     )
 }
 
-/// V-19: gestión de dependencias con el bloque común (F9). El cuerpo es el
-/// texto histórico de la puerta (`confirm_dependencies`): solo el delta
-/// old→new ya formateado (beta.22, Fix 1), el comando de sync exacto y el
-/// aviso de venv local; sin locks legibles, el texto genérico.
+/// V-19: dependency management with the common block (F9). The body is the
+/// gate's history text (`confirm_dependencies`): just the already
+/// formatted old→new delta (beta.22, Fix 1), the exact sync command and
+/// the local venv prompt; without readable locks, the generic text.
 #[must_use]
 pub fn v19_screen(
     view: &HomeView,
@@ -430,8 +437,9 @@ pub fn v19_screen(
     )
 }
 
-/// V-20: puerta opt-in del gate `embed-check` con el bloque común (F9).
-/// `minutes` sale del presupuesto real del gate (nunca un literal).
+/// V-20: opt-in gate of the `embed-check` gate with the common block
+/// (F9). `minutes` comes out of the gate's current budget (never a
+/// literal).
 #[must_use]
 pub fn v20_screen(view: &HomeView, model: &str, minutes: u64) -> Screen {
     let body = format!(
@@ -450,8 +458,8 @@ pub fn v20_screen(view: &HomeView, model: &str, minutes: u64) -> Screen {
     )
 }
 
-/// Nombre humano de la acción para la frase de V-17 (nunca el Debug del
-/// enum: `ChangeEmbedder`/`Desinstall` no son texto de usuario).
+/// Human action name for V-17 phrase (never enum Debug:
+/// `ChangeEmbedder`/`Desinstall` are not user text).
 fn action_display_name(action: MenuAction) -> &'static str {
     match action {
         MenuAction::Install => "Install",
@@ -462,12 +470,12 @@ fn action_display_name(action: MenuAction) -> &'static str {
     }
 }
 
-/// V-17: resumen final con `-> Salir` / `Ir al menú` (sin espera de tecla).
-/// `succeeded` es el resultado REAL de la operación: el resumen nunca afirma
-/// un éxito que no ocurrió (tras una compensación el panel de fallo ya se
-/// emitió y esta pantalla no se pinta). La nota de la guía se compone aquí:
-/// aviso si esta corrida eligió «Configure later» en V-14 y sugerencia de
-/// recreación del venv si no se detecta `.tepochcalli/venv`.
+/// V-17: Final summary with `-> Exit` / `Go to menu` (no key wait).
+/// `succeeded` is the ACTUAL result of the operation: the summary never
+/// claims a success that did not occur (after a clear the failure panel has
+/// already been output and this screen is not painted). The guide note is
+/// composed here: warning if this run chose "Configure later" in V-14 and
+/// suggestion to recreate the venv if `.tepochcalli/venv` is not detected.
 #[must_use]
 pub fn summary_screen(
     action: MenuAction,
@@ -510,7 +518,8 @@ pub fn summary_screen(
     screen
 }
 
-/// Pinta la pantalla y pide una fila: único punto donde V-* pasa a `Ui`.
+/// Paint the screen and ask for a row: single point where V-* goes to
+/// `Ui`.
 pub fn select_on(
     ui: &dyn Ui,
     screen: &Screen,
@@ -521,10 +530,10 @@ pub fn select_on(
     ui.select(prompt, options, NO_DEFAULT)
 }
 
-/// V-07: submenú del change embedder. Solo se presentan al `Select` las
-/// opciones habilitadas (cambiar modelo y cancelar siempre; ejecución y
-/// eliminar solo con modelo local) — las bloqueadas quedan visibles en
-/// el cuerpo con `[Blocked option]`, como en el menú principal.
+/// V-07: change embedder submenu. Only enabled options are presented to
+/// the `Select` (change model and always cancel; execute and delete
+/// only with local model) — the blocked ones are visible in the body
+/// with `[Blocked option]`, as in the main menu.
 pub fn ask_submenu(ui: &dyn Ui, view: &HomeView) -> Result<Option<EmbedderSub>, WizardError> {
     let facts = SysHostProbe.snapshot();
     let screen = change_embedder_screen(view, &facts);
@@ -542,9 +551,9 @@ pub fn ask_submenu(ui: &dyn Ui, view: &HomeView) -> Result<Option<EmbedderSub>, 
     Ok(actions.get(picked).copied())
 }
 
-/// V-14 (install) o V-10 (cambiar modelo): pinta la pantalla y devuelve la
-/// fila elegida con su device explícito (`Some("cuda:N")` solo en la fila
-/// cuda:N — S7); «Cancelar» es `None` y no escribe nada.
+/// V-14 (install) or V-10 (change model): paints the screen and returns
+/// the chosen row with its explicit device (`Some("cuda:N")` only on the
+/// row cuda:N — S7); "Cancel" is `None` and does not write anything.
 pub fn ask_mode(
     ui: &dyn Ui,
     view: &HomeView,
@@ -579,10 +588,10 @@ pub fn ask_mode(
     Ok(Some((choice, device)))
 }
 
-/// V-11 (ID de HF) o V-12 (base + ID + clave): todo viaja al buzón en
-/// memoria, así que un «No» en V-05 no ha escrito ni un byte.
-/// `false` = «Cancelar» ⇒ menú.
-/// S7: el device explícito de la fila cuda:N gana a la fila.
+/// V-11 (HF ID) or V-12 (base + ID + key): Everything travels to the
+/// in-memory mailbox, so a “No” at V-05 hasn't written a single byte.
+/// `false` = "Cancel" ⇒ menu. S7: the explicit device of the cuda:N
+/// row wins the row.
 pub fn plan_input(
     ui: &dyn Ui,
     view: &HomeView,
@@ -600,10 +609,10 @@ pub fn plan_input(
         )) => {
             let mut screen = hf_id_screen(view, scopes);
             ui.screen_panel(&screen.render());
-            // Sanitización en la propia pantalla: un id no plausible
-            // repinta la misma pantalla con la línea de error y vuelve a
-            // pedir el input (Esc sigue cancelando vía el puerto). El
-            // gate de etiquetas test-embed aguas abajo no cambia.
+            // Sanitization on the screen itself: an implausible id
+            // repaints the same screen with the error line and requests
+            // the input again (Esc continues canceling via the port).
+            // The downstream test-embed tag gate does not change.
             let id = loop {
                 let raw = ui.input("HuggingFace embedder model ID", None)?;
                 let id = raw.trim();
@@ -618,16 +627,16 @@ pub fn plan_input(
                 ui.screen_panel(&retry.render());
             };
             let id = id.as_str();
-            // El peso de la descarga (filtrado, del modelo elegido) se muestra
-            // ANTES de confirmar V-05, integrado en esta misma pantalla
-            // (repintada con la línea añadida; sin panel aparte que la
-            // borre). La sonda usa el presupuesto corto del puerto y su
-            // resultado se guarda para la confirmación.
+            // The weight of the download (filtered, of the chosen model) is
+            // shown BEFORE confirming V-05, integrated into this same screen
+            // (repainted with the line added; without a separate panel to
+            // erase it). The probe uses the port's short budget and its result
+            // is saved for confirmation.
             let line = probe_download_line(http, id);
             remember_download_preview(line.clone());
             screen.body.push_str(&format!("\n{line}\n"));
             ui.screen_panel(&screen.render());
-            // S7: el override válido (cuda:N) gana; si no, la fila decide (H9).
+            // S7: valid override (cuda:N) wins; if not, the row decides (H9).
             let device = device_override
                 .as_deref()
                 .filter(|device| crate::domain::is_valid_device(device))
@@ -635,8 +644,9 @@ pub fn plan_input(
                 .unwrap_or("cpu");
             preselect_local_model(id, device, choice, &host);
         }
-        // V-12 vive en `embedder_v12` (I6); aquí solo se delega y el
-        // Accept/Cancel final de abajo sigue siendo de `plan_input`.
+        // V-12 lives in `embedder_v12` (I6); here it is only
+        // delegated and the final Accept/Cancel below is still from
+        // `plan_input`.
         Some((EmbedderChoice::ExternalApi, _)) => {
             crate::adapters::embedder_v12::plan_v12_input(ui, view, scopes, http, &host)?
         }
@@ -645,14 +655,16 @@ pub fn plan_input(
         }
         None => return Err(WizardError::UserAborted),
     }
-    // V-11/V-12 ofrecen «Yes» y «Cancel»; Cancel vuelve al menú sin haber
-    // escrito nada (el buzón ya está lleno, pero nadie lo consume).
+    // V-11/V-12 offer “Yes” and “Cancel”; Cancel returns to the menu
+    // without having written anything (the mailbox is already full, but
+    // no one consumes it).
     Ok(ui.select("Accept?", &["Accept", "Cancel"], 0)? == 0)
 }
 
-/// Opciones de V-08 por vendor detectado (ADR-028), puras para pinar la
-/// matriz sin sonda real: CPU siempre; bloque NVIDIA y/o bloque AMD según
-/// la sonda; Cancel al cierre. Los kinds paralelos despachan el pick.
+/// V-08 options by vendor detected (ADR-028), pure to pin the matrix
+/// without real probe: CPU always; NVIDIA block and/or AMD block
+/// depending on the probe; Cancel at closing. The parallel classes
+/// dispatch the pick.
 fn v08_options(facts: &HostFacts) -> (Vec<String>, Vec<&'static str>) {
     let mut options = vec!["CPU - Use the processor".to_string()];
     let mut kinds: Vec<&'static str> = vec!["cpu"];
@@ -666,7 +678,7 @@ fn v08_options(facts: &HostFacts) -> (Vec<String>, Vec<&'static str>) {
     if let Some(gpu) = facts.gpu_for(GpuVendor::Amd) {
         let suffix = rocm_gfx_suffix(gpu.gfx_arch.as_deref());
         options.push(format!("ROCm [AMD] - Use the GPU{suffix}"));
-        kinds.push("cuda"); // HIP: la fila ROCm persiste device "cuda"
+        kinds.push("cuda"); // HIP: ROCm row persists device "cuda"
         options.push("rocm:N [AMD] - Use a specific GPU".to_string());
         kinds.push("rocm:N");
     }
@@ -675,10 +687,10 @@ fn v08_options(facts: &HostFacts) -> (Vec<String>, Vec<&'static str>) {
     (options, kinds)
 }
 
-/// V-08: CPU y, por vendor detectado, su fila GPU + fila `:N` (S7/ADR-028),
-/// nunca autoselección (ADR-015). El vendor equivocado queda bloqueado en
-/// el cuerpo de la pantalla, jamás en estas opciones. Ambas filas `:N`
-/// persisten `cuda:N` (en ROCm es el ordinal HIP, no un device ROCm).
+/// V-08: CPU and, per vendor detected, its GPU row + `:N` row (S7/ADR-028),
+/// never auto-selected (ADR-015). The wrong vendor is blocked in the body
+/// of the screen, never in these options. Both `:N` rows persist `cuda:N`
+/// (in ROCm it is the HIP ordinal, not a ROCm device).
 pub fn ask_device(ui: &dyn Ui, view: &HomeView) -> Result<Option<String>, WizardError> {
     let facts = SysHostProbe.snapshot();
     let screen = execution_screen(view, &facts);
@@ -694,8 +706,8 @@ pub fn ask_device(ui: &dyn Ui, view: &HomeView) -> Result<Option<String>, Wizard
     })
 }
 
-/// El `install` directo (sin menú) ejecuta V-14 → V-11/V-12 en el alcance
-/// prompt, antes de I1 y de la barra.
+/// Direct `install` (without menu) runs V-14 → V-11/V-12 in the prompt
+/// scope, before I1 and the slash.
 pub fn plan_embedder_interactively(ui: &dyn Ui, path: &Path) -> Result<bool, WizardError> {
     let view = crate::application::home_view(path);
     let mode = ask_mode(ui, &view, true)?;

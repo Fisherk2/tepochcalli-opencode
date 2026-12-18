@@ -20,21 +20,21 @@ pub use super::remove_stages::UninstallReport;
 /// are the harness root and its registration file.
 pub const UNINSTALL_SCOPES: [&str; 3] = [".opencode", RUNTIME_DIR, OPENCODE_JSON];
 
-/// H8 scope: remove `.opencode/`, `opencode.json`, `MODEL_DIR` and the rest
-/// of `.tepochcalli/` in R order (R1 lista, R2 harness, R3 modelos, R4
-/// runtime) — and NOTHING else (`AGENTS.md`, the notes, the trays, `10-templates/` and
-/// `.obsidian/` survive by construction: they are never enumerated). Each
-/// managed entry is renamed into `<vault>/.tepochcalli-staging/` (O(1), no
-/// copy) and the staging is deleted. Absent scopes ⇒ no-op `Ok`
-/// (idempotencia). There is no backup: V-18 never promises a restore.
+/// H8 scope: remove `.opencode/`, `opencode.json`, `MODEL_DIR` and the rest of
+/// `.tepochcalli/` in R order (R1 list, R2 harness, R3 models, R4 runtime) — and
+/// NOTHING else (`AGENTS.md`, the notes, the trays, `10-templates/` and `.obsidian/`
+/// survive by construction: they are never enumerated). Each managed entry is renamed
+/// into `<vault>/.tepochcalli-staging/` (O(1), no copy) and the staging is deleted.
+/// Absent scopes ⇒ no-op `Ok` (idempotence). There is no backup: V-18 never promises a
+/// restore.
 pub fn run_uninstall(ui: &dyn Ui, vault: &Path) -> Result<UninstallReport, WizardError> {
     run_uninstall_with_cancel(ui, vault, &CancelToken::new())
 }
 
-/// Igual que [`run_uninstall`], con el token del composition root (SIGINT):
-/// cancelar antes de renombrar no toca nada; a mitad del borrado el staging
-/// queda para la corrida siguiente (ADR-022 §2), que lo termina con
-/// «Finish removal» (R3–R4).
+/// Same as [`run_uninstall`], with root composition token (SIGINT): cancel
+/// before rename doesn't touch anything; In the middle of the erase, the
+/// staging is left for the next run (ADR-022 §2), which ends it with
+/// "Finish removal" (R3–R4).
 pub fn run_uninstall_with_cancel(
     ui: &dyn Ui,
     vault: &Path,
@@ -43,11 +43,11 @@ pub fn run_uninstall_with_cancel(
     run_remove_stages(ui, vault, cancel)
 }
 
-/// ENOSPC es `DiskFull` (30), no `PermissionDenied` (31): la convención T7
-/// mapeaba todo io error a permiso y mentía sobre un disco lleno. El helper de
-/// borrado de T19 reutiliza este mismo mapeo. Un `EXDEV` (p. ej. `MODEL_DIR`
-/// en otro device) tampoco es permiso: viaja como `PhaseFailed` con el detalle
-/// «otro sistema de ficheros».
+/// ENOSPC is `DiskFull` (30), not `PermissionDenied` (31): the T7 convention
+/// mapped all error to permission and lied about a full disk. The T19 delete
+/// helper reuses this same mapping. An `EXDEV` (e.g. `MODEL_DIR` on another
+/// device) is also not a permit: it travels as `PhaseFailed` with the detail
+/// “other filesystem”.
 pub(crate) fn map_fs(err: std::io::Error) -> WizardError {
     match err.kind() {
         std::io::ErrorKind::StorageFull => WizardError::DiskFull,

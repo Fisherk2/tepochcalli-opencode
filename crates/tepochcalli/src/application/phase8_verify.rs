@@ -106,8 +106,9 @@ fn check_interpreter(vault: &Path) -> Result<(), WizardError> {
 /// installs the payload project EDITABLE (`uv sync --frozen` without
 /// `--no-editable`): there is no physical package dir, only the editable
 /// dist-info (`top_level.txt`) and the `__editable__.*` finder whose
-/// `MAPPING` points at the `mcp/` source tree. Either layout proves the
-/// package; absence in both is a hard failure with the searched paths.
+/// `MAPPING` points at the `mcp/` source tree. Either layout provides
+/// the package; absence in both is a hard failure with the searched
+/// paths.
 fn check_package(vault: &Path) -> Result<(), WizardError> {
     const PACKAGE: &str = "tepochcalli_mcp";
     let venv = vault

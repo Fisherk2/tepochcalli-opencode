@@ -1,12 +1,12 @@
-//! T19: borrado bottom-up de un scope de H8 con paralelismo acotado y `std`
-//! exclusivamente. Módulo profundo: una única entrada pública ([`remove_scope`])
-//! esconde el recorrido, la verificación de frontera, la cola de workers y los
-//! contadores. Nunca sigue symlinks: canonicaliza el directorio padre y usa
-//! `DirEntry::file_type()`; el destino de un enlace jamás se canoniza.
+//! T19: bottom-up deletion of an H8 scope with bounded parallelism and `std`
+//! only. Deep module: A single public entry ([`remove_scope`]) hides traversal,
+//! border checking, worker queue, and counters. Never follow symlinks:
+//! canonicalize the parent directory and use `DirEntry::file_type()`; the fate
+//! of a link is never canonized.
 //!
-//! `std::fs::canonicalize` + `starts_with(vault)` acotan cada directorio que se
-//! va a vaciar. Los hijos se construyen como `directorio_canónico.join(nombre)`
-//! (un solo componente), así que ninguna entrada puede escapar del vault.
+//! `std::fs::canonicalize` + `starts_with(vault)` delimit each directory to be
+//! emptied. Children are constructed as `canonical_directory.join(name)` (a
+//! single component), so no entry can escape the vault.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -19,23 +19,25 @@ use crate::domain::{CancelToken, WizardError};
 use super::maintenance::map_fs;
 use super::remove_stages::Removal;
 
-/// Techo de workers por fase (decisión T19; sin dependencias).
+/// Ceiling of workers per phase (decision T19; without
+/// dependencies).
 const WORKERS: usize = 8;
 
-/// Tope de rutas por lote: el llamador ve avance real entre lotes sin que el
-/// coste de lanzar workers por lote pese.
+/// Route cap per batch: the caller sees real progress between batches
+/// without the cost of launching workers per batch being weighed.
 const BATCH: usize = 512;
 
-/// Cadencia máxima de los informes de avance (≈4 por segundo).
+/// Maximum cadence of progress reports (≈4 per second).
 const REPORT_EVERY: Duration = Duration::from_millis(250);
 
-/// Avance del borrado: entradas desvinculadas y total conocido del scope
-/// (`files + dirs + raíz`, calculado en el recorrido previo).
+/// Deletion progress: unlinked entries and total known scope (`files +
+/// dirs + root`, calculated in the previous run).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RemovalProgress {
-    /// Entradas desvinculadas hasta este informe.
+    /// Entries unlinked until this report.
     pub done: u64,
-    /// Total que este scope tenía al empezar; `0` solo si aún no se contó.
+    /// Total that this scope had at the beginning; `0` only if not already
+    /// counted.
     pub total: u64,
 }
 
@@ -45,9 +47,9 @@ enum Op {
     Dir,
 }
 
-/// Borra `scope` (directorio bajo `vault`) sin seguir symlinks. `NotFound` es
-/// no-op; un fichero corrupted en lugar de directorio falla tipado. Cualquier
-/// error de worker se propaga: nunca se informa éxito parcial.
+/// Delete `scope` (directory under `vault`) without following symlinks.
+/// `NotFound` is no-op; a corrupted file instead of directory fails typing.
+/// Any worker errors are propagated: partial success is never reported.
 pub fn remove_scope(
     vault: &Path,
     scope: &Path,
@@ -56,8 +58,8 @@ pub fn remove_scope(
     remove_scope_with_progress(vault, scope, cancel, &mut |_| {})
 }
 
-/// Igual que [`remove_scope`] y, además, informa del avance por lotes REALES
-/// (entradas desvinculadas y total del scope) como mucho ~4 veces/s.
+/// Same as [`remove_scope`] and also reports ACTUAL batch progress (unlinked
+/// entries and scope total) at most ~4 times/s.
 pub fn remove_scope_with_progress(
     vault: &Path,
     scope: &Path,
@@ -100,8 +102,8 @@ pub fn remove_scope_with_progress(
             .iter()
             .position(|(entry_depth, _)| *entry_depth != depth)
             .map_or(dirs.len(), |offset| start + offset);
-        // Los niveles más profundos se vacían primero: ningún `remove_dir`
-        // ve un hijo vivo, aunque los workers corran en paralelo en el nivel.
+        // The deepest levels are flushed first: no `remove_dir` sees a live
+        // child, even if workers run in parallel on the level.
         let level: Vec<PathBuf> = dirs[start..end]
             .iter()
             .map(|(_, path)| path.clone())
@@ -121,9 +123,9 @@ pub fn remove_scope_with_progress(
     Ok(total)
 }
 
-/// `Deleting .tepochcalli/ (12,340/45,001 entries · 27%)`: entradas reales y,
-/// con total conocido del recorrido previo, porcentaje real. Sin total, solo
-/// el conteo — nunca un porcentaje inventado.
+/// `Deleting .tepochcalli/ (12,340/45,001 entries · 27%)`: real entries and,
+/// with a known total of the previous run, real percentage. No total, just
+/// the count — never a made-up percentage.
 #[must_use]
 pub fn deleting_line(label: &str, advance: &RemovalProgress) -> String {
     let done = thousands(advance.done);
@@ -150,7 +152,8 @@ fn thousands(value: u64) -> String {
     out
 }
 
-/// Informes de avance acotados en frecuencia; el último siempre se emite.
+/// Progress reports limited in frequency; the last one is always
+/// broadcast.
 struct Reporter<'a> {
     on_progress: &'a mut dyn FnMut(&RemovalProgress),
     last: Option<Instant>,
@@ -174,8 +177,8 @@ impl Reporter<'_> {
     }
 }
 
-/// Recorrido previo (un solo hilo): clasifica rutas Canónicas y comprueba la
-/// frontera antes de que cualquier worker desvincule algo.
+/// Pre-walk (single thread): classifies canonical paths and checks the
+/// boundary before any worker unlinks anything.
 fn collect(
     dir: &Path,
     vault_root: &Path,
@@ -206,8 +209,9 @@ fn collect(
         if !path.starts_with(vault_root) {
             return Err(WizardError::PermissionDenied);
         }
-        // `file_type`, NUNCA `metadata`: un symlink a directorio se desvincula
-        // como fichero y su destino (puede estar fuera del vault) no se toca.
+        // `file_type`, NEVER `metadata`: a symlink to a directory is unlinked
+        // as a file and its destination (it may be outside the vault) is not
+        // touched.
         if entry.file_type().map_err(map_fs)?.is_dir() {
             dirs.push((depth + 1, path.clone()));
             collect(&path, vault_root, depth + 1, cancel, files, dirs)?;
@@ -218,9 +222,9 @@ fn collect(
     Ok(())
 }
 
-/// Una cola compartida por `min(8, paths.len())` workers scoped. La barrera
-/// implícita al cerrar el `thread::scope` garantiza que la siguiente fase no
-/// empiece hasta que todas las entradas de ésta estén resueltas.
+/// A queue shared by `min(8, paths.len())` workers scoped. The barrier
+/// implicit in closing the `thread::scope` ensures that the next phase does
+/// not begin until all entries in it are resolved.
 fn run_batch(paths: &[PathBuf], op: Op, cancel: &CancelToken) -> Result<Removal, WizardError> {
     if paths.is_empty() {
         return Ok(Removal::default());

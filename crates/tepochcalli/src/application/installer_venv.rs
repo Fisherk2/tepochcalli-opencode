@@ -1,7 +1,8 @@
-//! I4 (split de `installer.rs`, S3): bootstrap del `uv` pineado + venv + deps.
-//! El `uv` real vive en el state dir y el vault solo recibe un symlink Unix
-//! (ADR-011); este módulo no toca `models/`, `db/` ni `tepochcalli.toml`.
-//! shortcut: toda falla de `std::fs` se mapea a `PermissionDenied` (T7).
+//! I4 (split of `installer.rs`, S3): pinned `uv` bootstrap + venv + deps. The
+//! current `uv` lives in the state dir and the vault only receives a Unix
+//! symlink (ADR-011); this module does not touch `models/`, `db/` or
+//! `tepochcalli.toml`. shortcut: Any failure of `std::fs` is mapped to
+//! `PermissionDenied` (T7).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,7 +45,7 @@ pub fn run_venv_setup(proc: &dyn CommandRunner, vault: &Path) -> Result<Phase5Re
             &env,
             INSTALL_SYNC_TIMEOUT,
         )?;
-        // El venv es estado derivado: `--clear` hace la reinstalación idempotente.
+        // The venv is derived state: `--clear` makes reinstallation idempotent.
         run_checked(
             proc,
             program,
@@ -56,7 +57,8 @@ pub fn run_venv_setup(proc: &dyn CommandRunner, vault: &Path) -> Result<Phase5Re
         Ok(())
     })();
     if outcome.is_err() {
-        // La causa original manda: un fallo al compensar no la sustituye.
+        // The original cause rules: a failure to compensate does not
+        // replace it.
         let _ = compensate_phase5(vault);
     }
     outcome?;
@@ -65,15 +67,14 @@ pub fn run_venv_setup(proc: &dyn CommandRunner, vault: &Path) -> Result<Phase5Re
     })
 }
 
-/// Extra de torch por device persistido + vendor/CC sonda (ADR-026/027/028):
-/// `cuda`/`cuda:N` con vendor AMD → `rocm714` (la fila ROCm persiste el
-/// mismo device `cuda` vía el shim HIP; solo cambia la rueda); con
-/// vendor NVIDIA o desconocido, CC en [5.0, 7.5) → `cu126`, el resto de
-/// CUDA (CC ≥ 7.5, desconocido o < 5.0) → `cu130`; todo lo demás (`cpu`,
-/// `mps`, `auto` y los providers sin device —api/none—) → `cpu`. Forma de
-/// venv uniforme: el import-check y los imports del flow asumen torch
-/// presente siempre; el coste en disco de una rueda CPU donde no se usa es
-/// el precio aceptado.
+/// Extra torch per persisted device + vendor/CC probe (ADR-026/027/028):
+/// `cuda`/`cuda:N` with vendor AMD → `rocm714` (the ROCm row persists the
+/// same device `cuda` via the HIP shim; only the wheel changes); with vendor
+/// NVIDIA or unknown, CC in [5.0, 7.5) → `cu126`, the rest of CUDA (CC ≥
+/// 7.5, unknown or < 5.0) → `cu130`; everything else (`cpu`, `mps`, `auto`
+/// and the providers without device —api/none—) → `cpu`. Uniform venv form:
+/// import-check and flow imports assume torch is always present; The disk
+/// cost of a CPU wheel where it is not used is the accepted price.
 pub(crate) fn sync_extra(
     device: Option<&str>,
     vendor: Option<crate::ports::GpuVendor>,
@@ -95,8 +96,9 @@ pub(crate) fn sync_extra(
     }
 }
 
-/// Argv puro del sync de usuario (ADR-026): lock congelado, SIN el grupo dev
-/// (dev es del repo, no de quien recibe el vault) y con exactamente un extra.
+/// Pure argv from user sync (ADR-026): frozen lock, WITHOUT the dev group
+/// (dev is from the repo, not from whoever receives the vault) and with
+/// exactly one extra.
 fn sync_args(
     device: Option<&str>,
     vendor: Option<crate::ports::GpuVendor>,
@@ -114,7 +116,7 @@ fn sync_args(
     .collect()
 }
 
-/// Entorno del sync: venv del proyecto + copia explícita (N0/NTFS).
+/// Sync environment: project venv + explicit copy (N0/NTFS).
 fn sync_env() -> [(&'static str, &'static str); 2] {
     [UV_PROJECT_ENVIRONMENT, UV_LINK_MODE]
 }
@@ -153,7 +155,8 @@ pub fn run_deps_sync(
         Ok(())
     })();
     if outcome.is_err() {
-        // La causa original manda: un fallo al compensar no la sustituye.
+        // The original cause rules: a failure to compensate does not
+        // replace it.
         let _ = compensate_phase5(vault);
     }
     outcome
@@ -163,10 +166,10 @@ pub(super) fn uv_binary_path(vault: &Path) -> PathBuf {
     runtime_dir(vault).join(UV_BIN_DIR).join(uv_binary_name())
 }
 
-/// Escanea los paquetes del `uv.lock` SIN parser TOML nuevo (spec: scan de
-/// `[[package]]`): por bloque, el primer `name =` y el primer `version =`.
-/// El paquete raíz del proyecto (`tepochcalli-flow`, editable) no es una
-/// descarga: se excluye. Pura para pinar con fixtures.
+/// Scans `uv.lock` packages WITHOUT new TOML parser (spec: scan of
+/// `[[package]]`): per block, the first `name =` and the first `version
+/// =`. The project root package (`tepochcalli-flow`, editable) is not a
+/// download: it is excluded. Pure for pinning with fixtures.
 pub(crate) fn parse_lock_packages(text: &str) -> Vec<(String, String)> {
     fn field(segment: &str, key: &str) -> Option<String> {
         let prefix = format!("{key} = \"");
@@ -186,28 +189,29 @@ pub(crate) fn parse_lock_packages(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Filtra el lock universal (210 entradas con las cuatro variantes de
-/// torch, ADR-028) a la del extra elegido, reusando el mapeo `sync_extra`
-/// del sync real. Discriminación derivada del lock regenerado (2026-12-11):
-/// - torch por sufijo de versión (`+cpu`/`+cu126`/`+cu130`/`+rocm7.14`; el
-///   `2.14.1` pelón es la entrada darwin del extra cpu);
-/// - `nvidia-*-cu12` → cu126; `nvidia-*-cu13` y los `nvidia-*` pelones
-///   (ruedas cu13 sin sufijo en este lock) → cu130;
-/// - `cuda-toolkit`/`cuda-bindings` comparten nombre entre forks: manda la
-///   versión (`12.*` → cu126, `13.*` → cu130);
-/// - `rocm`, `rocm-sdk-*` (core/libraries + 25× device-gfx) y
-///   `triton-rocm` → rocm714.
+/// Filters the universal lock (210 entries with the four torch variants,
+/// ADR-028) to that of the chosen extra, reusing the `sync_extra` mapping
+/// of the current sync. Discrimination derived from the regenerated lock
+/// (2026-12-11):
+/// - torch by version suffix (`+cpu`/`+cu126`/`+cu130`/`+rocm7.14`; the
+///   bare `2.14.1` is the darwin entry of the extra cpu);
+/// - `nvidia-*-cu12` → cu126; `nvidia-*-cu13` and the `nvidia-*`
+///   bareheads (cu13 wheels without suffix in this lock) → cu130;
+/// - `cuda-toolkit`/`cuda-bindings` share name between forks: send version
+///   (`12.*` → cu126, `13.*` → cu130);
+/// - `rocm`, `rocm-sdk-*` (core/libraries + 25× device-gfx)
+///   and `triton-rocm` → rocm714.
 ///
-/// shortcut: el lock es universal/multiplataforma; la lista APROXIMA las
-/// descargas de la variante elegida (sin resolver markers por plataforma ni
-/// por SO). `triton` (3.8.0, una sola entrada que usan AMBAS ruedas CUDA) y
-/// `cuda-pathfinder` aparecen en las dos listas CUDA: aproximación declarada.
+/// shortcut: the lock is universal/cross-platform; the list APPROXIMATES the
+/// downloads of the chosen variant (without resolving markers by platform or
+/// by OS). `triton` (3.8.0, single entry used by BOTH CUDA wheels) and
+/// `cuda-pathfinder` appear in both CUDA: declared approximation lists.
 pub(crate) fn filter_lock_packages(
     packages: &[(String, String)],
     extra: &str,
 ) -> Vec<(String, String)> {
-    /// Fork dueño de la entrada; `None` = compartida por todos los extras,
-    /// `Some("cuda")` = compartida solo por las dos ruedas CUDA.
+    /// Fork entry owner; `None` = shared by all extras, `Some("cuda")` =
+    /// shared only by the two CUDA wheels.
     fn fork(name: &str, version: &str) -> Option<&'static str> {
         if name == "torch" {
             return Some(match version.rsplit_once('+').map(|(_, s)| s) {
@@ -249,7 +253,8 @@ pub(crate) fn filter_lock_packages(
         .collect()
 }
 
-/// Delta V‑19: lock publicado frente al viejo pre-publicación (Install: sin viejo ⇒ todo `NEW`); `None` = nuevo ilegible ⇒ genérico.
+/// Delta V‑19: released lock vs. old pre-release (Install: no old ⇒ all `NEW`); `None` = new
+/// unreadable ⇒ generic.
 fn locked_delta(
     vault: &Path,
     extra: &str,
@@ -260,12 +265,12 @@ fn locked_delta(
     super::deps_delta::deps_delta(old_lock, old_extra, &text, extra)
 }
 
-/// Secuencia obligatoria de una gate dentro de la barra (F9): suspender
-/// sostenido (target oculto + watcher en pausa) → clear → panel Screen →
-/// select → al salir, clear de nuevo y repintado de la cabecera de la
-/// operación → reanudar. Durante la gate no se dibuja barra ni logs; al
-/// volver, la pantalla es cabecera + barra, sin restos de la gate. Sin
-/// salida viva (sin barra) todo se degrada a panel+select directos.
+/// Mandatory sequence of a gate inside the bar (F9): sustained suspend
+/// (target hidden + watcher paused) → clear → Screen panel → select → on
+/// exit, clear again and repaint of the operation header → resume.
+/// During the gate, no bar or logs are drawn; When you return, the
+/// screen is header + bar, without remains of the gate. Without live
+/// output (no bar) everything degrades to direct panel+select.
 fn gate_select(
     ui: &dyn Ui,
     text: &str,
@@ -288,9 +293,10 @@ fn gate_select(
     picked
 }
 
-/// V‑19 (I4 y U4): un solo texto y contrato (`Ok(true)` aceptada, `false`
-/// rechazada, `Err` prompt fallido). Con delta: solo los cambios old→new
-/// (beta.22, Fix 1) antes del consentimiento; sin lock legible, genérico.
+/// V‑19 (I4 and U4): single text and contract (`Ok(true)` accepted,
+/// `false` rejected, `Err` prompt failed). With delta: only old→new
+/// changes (beta.22, Fix 1) before consent; without lock readable,
+/// generic.
 pub fn confirm_dependencies(
     ui: &dyn Ui,
     view: &HomeView,
@@ -309,9 +315,10 @@ pub fn confirm_dependencies(
     Ok(picked == 0)
 }
 
-/// V‑19 completa (I4 + U4): devuelve el delta para U5; `old_*` es la captura
-/// pre-publicación (`None` en Install ⇒ todo `NEW`). Con skip y delta vacío, sin pantalla ni pregunta.
-#[allow(clippy::too_many_arguments)] // I4/U4 comparten puerta; bundle nuevo por dos callers no compensa
+/// V‑19 full (I4 + U4): returns the delta for U5; `old_*` is the pre-publish capture (`None` in
+/// Install ⇒ all `NEW`). With skip and empty delta, without screen or question.
+#[allow(clippy::too_many_arguments)] // I4/U4 share door; new bundle for two callers does not
+                                     // compensate
 pub fn v19_gate(
     ui: &dyn Ui,
     non_interactive: bool,
@@ -367,14 +374,15 @@ pub fn v19_gate(
     }
 }
 
-/// V‑20: puerta OPT-IN del gate `embed-check` (Install I5 y Change C2-post).
-/// Default = `Saltar` (índice 0): omitir el gate NO es un fallo — el caller
-/// sigue con el reporte sin evidencia (dims `None`). `Ok(true)` = el usuario
-/// pidió ejecutar las pruebas. Sin TTY: omitido siempre, con el hito exacto
-/// `gate omitted: non-interactive` en el log. Esc ⇒ `Err(UserAborted)`: el
-/// lifecycle de la operación lo convierte en rollback (nunca en skip).
-/// La duración anunciada sale del presupuesto real del gate
-/// (`gate_timeout()`, 1800 s por defecto = 30 min), nunca de un literal.
+/// V‑20: OPT-IN gate of the `embed-check` gate (Install I5 and Change
+/// C2-post). Default = `Skip` (index 0): skipping the gate is NOT a failure
+/// — the caller continues with the report without evidence (dims `None`).
+/// `Ok(true)` = the user requested to run the tests. No TTY: always omitted,
+/// with the exact milestone `gate omitted: non-interactive` in the log. Esc
+/// ⇒ `Err(UserAborted)`: the lifecycle of the operation turns it into a
+/// rollback (never a skip). The announced duration comes from the current
+/// budget of the gate (`gate_timeout()`, 1800 s by default = 30 min), never
+/// from a literal.
 pub fn v20_gate(
     ui: &dyn Ui,
     non_interactive: bool,
@@ -402,18 +410,19 @@ pub fn v20_gate(
     Ok(run)
 }
 
-/// ¿El device persistido admite el reintento CPU del gate (ADR-027 §6)?
-/// Solo `cuda`/`cuda:N`: con `cpu` un segundo intento idéntico no cambia
-/// nada, y api/none ni llegan al gate. Decisión pura, sin UI.
+/// Does the persisted device support gate CPU retry (ADR-027 §6)? Only
+/// `cuda`/`cuda:N`: with `cpu` a second identical attempt does not
+/// change anything, and api/none does not even reach the gate. Pure
+/// decision, no UI.
 #[must_use]
 pub fn should_offer_cpu_retry(device: Option<&str>) -> bool {
     matches!(device, Some(d) if d == "cuda" || d.starts_with("cuda:"))
 }
 
-/// Reintento del gate en CPU tras un fallo en GPU (Install, ADR-027 §6):
-/// pregunta explícita con la causa del gate; default = reintentar (0).
-/// `Ok(true)` = reintentar; `Ok(false)` u `Err` (Esc) = abortar — el caller
-/// restaura el error ORIGINAL del gate en ambos casos (nunca el aborto).
+/// Retry of the gate on the CPU after a failure on the GPU (Install,
+/// ADR-027 §6): explicit question with the cause of the gate; default =
+/// retry (0). `Ok(true)` = retry; `Ok(false)` or `Err` (Esc) = abort — the
+/// caller restores the ORIGINAL gate error in both cases (never the abort).
 pub fn offer_cpu_retry(ui: &dyn Ui, cause: &str) -> Result<bool, WizardError> {
     let text = format!(
         "The embedder gate failed on the GPU.\nCause: {cause}\n\n\
@@ -502,9 +511,9 @@ fn set_executable(_path: &Path) -> Result<(), WizardError> {
 
 /// Run `program` with explicit argv + cwd + env; any non-zero status is a
 /// compensated phase failure (exit codes, never text, cross the boundary).
-/// Plazo de los spawns de I4 (L3-6): `uv python install` / `venv` /
-/// `sync --frozen` son red + despaquete; 600 s los guarda de colgados
-/// (kill typed `PhaseFailed`, un instalación que no deja de colgar).
+/// I4 spawns term (L3-6): `uv python install` / `venv` / `sync --frozen`
+/// are network + unpack; 600 s saves them from hanging (kill typed
+/// `PhaseFailed`, an installation that does not stop hanging).
 const INSTALL_SYNC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 fn run_checked(
@@ -684,12 +693,12 @@ pub fn compensate_phase4(vault: &Path) {
     let _ = std::fs::remove_dir_all(runtime_dir(vault).join(UV_BIN_DIR));
 }
 
-/// I4 compensation (ex-I4): remove `venv/` only. `bin/` stays; `models/`,
-/// `db/` and `tepochcalli.toml` are never touched; missing dirs are a no-op. The failure is
-/// returned so the caller never reports a half-removed venv as success.
+/// I4 compensation (ex-I4): remove `venv/` only. `bin/` stays; `models/`, `db/` and
+/// `tepochcalli.toml` are never touched; missing dirs are a no-op. The failure is returned
+/// so the caller never reports a half-removed venv as success.
 pub fn compensate_phase5(vault: &Path) -> Result<(), WizardError> {
     let venv = runtime_dir(vault).join(VENV_DIR_NAME);
-    // Token fresco: la compensación corre tras el disparo de cancelación.
+    // Fresh token: compensation runs after the cancellation trigger.
     #[cfg(unix)]
     let cancel = CancelToken::new();
     #[cfg(unix)]

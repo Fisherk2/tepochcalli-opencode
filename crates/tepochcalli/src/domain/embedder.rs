@@ -1,25 +1,25 @@
-//! Embedder V-10 (ADR-020, enmienda 2026-12-03): modos de ejecución y el
-//! dispositivo que cada uno fija. Ni catálogo de modelos ni badges: el menú no
-//! ofrece modelos, y el ID de HuggingFace se teclea siempre (V-11/V-12).
+//! Embedder V-10 (ADR-020, amendment 2026-12-03): execution modes and the
+//! device that each one fixes. Neither model catalog nor badges: the menu does
+//! not offer models, and the HuggingFace ID is always typed (V-11/V-12).
 
-/// ADR-020 §4.5: `revision` es commit SHA de 40 hex — nunca branch ni tag.
-/// Compartido por catálogo, gate y re-entrada; una sola regla pura, sin I/O.
+/// ADR-020 §4.5: `revision` is 40 hex SHA commit — never branch or tag.
+/// Shared by catalog, gate and re-entry; a single pure rule, without I/O.
 #[must_use]
 pub fn is_sha40_revision(revision: &str) -> bool {
     revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// `[embedding].provider` (ADR-021): los bytes exactos del TOML, sin
-/// duplicar literales. `as_str` es la fuente única; un valor desconocido en
-/// una config ajena no se inventa (`TryFrom` falla y el caller conserva su
-/// fallback).
+/// `[embedding].provider` (ADR-021): The exact bytes of the TOML, without
+/// duplicate literals. `as_str` is the single source; an unknown value in a
+/// foreign config is not invented (`TryFrom` fails and the caller retains
+/// its fallback).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
-    /// `provider = "local"` (snapshot HF materializado en el vault).
+    /// `provider = "local"` (HF snapshot materialized in the vault).
     Local,
-    /// `provider = "litellm"` (API externa; el modo público es `api`).
+    /// `provider = "litellm"` (external API; public mode is `api`).
     Api,
-    /// `provider = "none"` (instalación degradada, ruta 5).
+    /// `provider = "none"` (degraded installation, path 5).
     None,
 }
 
@@ -35,7 +35,7 @@ impl Provider {
     }
 }
 
-/// Un `provider` que no es ninguno de los tres bytes canónicos.
+/// A `provider` that is not any of the three canonical bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnknownProvider;
 
@@ -60,9 +60,9 @@ impl std::str::FromStr for Provider {
     }
 }
 
-/// Dispositivo válido para `[embedding].device` (ADR-015, S7): `cpu`,
-/// `cuda` o `cuda:N` con N numérico. Una sola regla pura para el flag
-/// `--device`, V-08 y la re-entrada.
+/// Valid device for `[embedding].device` (ADR-015, S7): `cpu`, `cuda`
+/// or `cuda:N` with numeric N. A single pure rule for the `--device`
+/// flag, V-08 and re-entry.
 #[must_use]
 pub fn is_valid_device(device: &str) -> bool {
     if device == "cpu" || device == "cuda" {
@@ -72,39 +72,40 @@ pub fn is_valid_device(device: &str) -> bool {
         .strip_prefix("cuda:")
         .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
 }
-/// Las salidas de decisión de V-10, en el orden en que se ofrecen.
+/// The decision outputs of V-10, in the order in which they are
+/// offered.
 ///
-/// «Cancelar» no es una variante: es [`crate::domain::WizardError::UserAborted`]
-/// y no hay elección que escribir.
+/// "Abort" is not a variant: it is [`crate::domain::WizardError::UserAborted`]
+/// and there is no choice to write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmbedderChoice {
-    /// `CPU — use the processor`: embedder local en `device = "cpu"`.
+    /// `CPU — use the processor`: local embedder in `device = "cpu"`.
     LocalCpu,
-    /// `CUDA [NVIDIA] — use the GPU`: embedder local en GPU NVIDIA (la fila
-    /// no se ofrece sin GPU NVIDIA detectada, ADR-028).
+    /// `CUDA [NVIDIA] — use the GPU`: local embedder on NVIDIA GPU (row not
+    /// offered without NVIDIA GPU detected, ADR-028).
     LocalCuda,
-    /// `ROCm [AMD] — use the GPU`: embedder local en GPU AMD vía HIP
-    /// (ADR-028). Persiste `device = "cuda"` igual que CUDA: en torch el
-    /// device HIP se pide como `cuda` y `rocm`/`hip` no son device strings
-    /// válidos — solo cambia la rueda instalada.
+    /// `ROCm [AMD] — use the GPU`: local embedder on AMD GPU via HIP
+    /// (ADR-028). `device = "cuda"` persists the same as CUDA: in torch
+    /// the device HIP is requested as `cuda` and `rocm`/`hip` are not
+    /// valid device strings — it only changes the installed wheel.
     LocalRocm,
     /// `API Key — use OpenAI's Embeddings API` (clave en config gitignored).
     ExternalApi,
-    /// `Configure later`: instalación degradada, sin índice.
+    /// `Configure later`: degraded installation, no index.
     ConfigureLater,
 }
 
 impl EmbedderChoice {
-    /// Dispositivo que fija la fila elegida (H9/ADR-015), o `None` en las filas
-    /// que no llevan embedder local. Al elegir GPU se conserva el sufijo ya
-    /// configurado (`cuda:0` sigue siendo `cuda:0`): la re-entrada no pisa una
-    /// elección manual ni degrada un índice a otro device.
+    /// Device that fixes the chosen row (H9/ADR-015), or `None` in the rows
+    /// that do not have a local embedder. Choosing GPU preserves the already
+    /// configured suffix (`cuda:0` is still `cuda:0`): re-entry does not step
+    /// on a manual choice or downgrade an index to another device.
     #[must_use]
     pub fn device(self, existing: Option<&str>) -> Option<&str> {
         match self {
             Self::LocalCpu => Some("cpu"),
-            // ADR-028: ROCm persiste "cuda" (shim HIP de torch); el sufijo
-            // cuda:N vivo se conserva igual que en la fila CUDA.
+            // ADR-028: ROCm persist "cuda" (torch HIP shim); the live
+            // cuda:N suffix is preserved the same as in the CUDA row.
             Self::LocalCuda | Self::LocalRocm => Some(
                 existing
                     .filter(|device| device.starts_with("cuda"))
@@ -115,8 +116,8 @@ impl EmbedderChoice {
     }
 }
 
-/// Clasificación del modelo elegido contra el hardware del host (D8.2). Es el
-/// badge que el usuario ve en la confirmación previa a la descarga.
+/// Classification of the chosen model against the host hardware (D8.2). It is
+/// the badge that the user sees in the confirmation prior to downloading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Badge {
     /// Comfortable margin (≥50 % over the estimated resident weight).
@@ -125,12 +126,14 @@ pub enum Badge {
     Viable,
     /// Exceeds RAM or needs a missing GPU — still selectable (D8.3).
     NotRecommended,
-    /// No RAM/weight figure: se declara sin datos, nunca se inventa una cifra.
+    /// No RAM/weight figure: declared without data, a figure is never
+    /// invented.
     Unknown,
 }
 
-/// Cifras del modelo que acompañan al badge (D8.1). `None` cuando la API de HF
-/// no las dio: la procedencia viaja siempre, y un `None` se pinta `unknown`.
+/// Model figures that accompany the badge (D8.1). `None` when the HF API did
+/// not give them: the provenance always travels, and a `None` is painted as
+/// `unknown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ResourceFacts {
     /// Estimated disk footprint in MB (suma de `siblings[].size`).

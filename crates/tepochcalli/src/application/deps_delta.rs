@@ -1,14 +1,14 @@
-//! Delta de dependencias entre el `uv.lock` instalado y el nuevo (beta.22,
-//! Fix 1): función pura que alimenta la puerta V‑19 de Update/Install sin
-//! pintar el lock entero. Reutiliza el scan `[[package]]` y el filtro por
-//! extra de `installer_venv` (sin parser TOML nuevo).
+//! Delta of dependencies between the installed and new `uv.lock` (beta.22,
+//! Fix 1): pure function that feeds the Update/Install V‑19 gate without
+//! painting the entire lock. Reuse the `[[package]]` scan and the extra
+//! filter from `installer_venv` (without a new TOML parser).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::installed_extra::params_for_extra;
 use super::installer_venv::{filter_lock_packages, parse_lock_packages};
 
-/// Normaliza un nombre PEP 503: minúsculas y corridas de `-_.` a un `-`.
+/// Normalizes a PEP name 503: lowercase and run from `-_.` to a `-`.
 fn normalize(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut separator = false;
@@ -26,11 +26,11 @@ fn normalize(name: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-/// Nombres (normalizados) del bloque `[package.dev-dependencies]` del
-/// paquete raíz en el lock. Esas raíces son de desarrollo (el sync de
-/// usuario es `--no-dev`): nunca son delta. Sin bloque ⇒ conjunto vacío.
-/// shortcut: las transitivas solo-dev (p. ej. lo que solo entra por pytest)
-/// no se excluyen; quedan en el delta si cambian.
+/// Names (normalized) of the `[package.dev-dependencies]` block of the root
+/// package in the lock. Those roots are development (user sync is
+/// `--no-dev`): they are never delta. No block ⇒ empty set. shortcut:
+/// dev-only transitives (e.g. what only enters through pytest) are not
+/// excluded; they remain in the delta if they change.
 fn dev_root_names(text: &str) -> HashSet<String> {
     let Some(start) = text.find("[package.dev-dependencies]") else {
         return HashSet::new();
@@ -49,10 +49,10 @@ fn dev_root_names(text: &str) -> HashSet<String> {
     names
 }
 
-/// Colapsa el lock filtrado por `extra` a `nombre normalizado -> versión`.
-/// Duplicado en la misma lista (torch pelón + `+cpu` en cpu): gana la
-/// versión con sufijo `+`. `None` = lock ilegible para este extra (sin
-/// paquetes tras el filtro).
+/// Collapses the lock filtered by `extra` to `normalized name -> version`.
+/// Duplicate in the same list (bare torch + `+cpu` in cpu): the version
+/// with a `+` suffix wins. `None` = unreadable lock for this extra (no
+/// packages after the filter).
 fn collapsed(
     text: &str,
     extra: &str,
@@ -78,11 +78,11 @@ fn collapsed(
     Some(map)
 }
 
-/// Cambios old→new ya formateados y ordenados por nombre normalizado:
-/// `nombre old -> new`, `nombre -> NEW`, `nombre old -> DELETE`.
-/// `old_lock`/`old_extra` ausentes, ilegibles o sin extra fiable ⇒ todo es
-/// `NEW`. `None` = el lock nuevo no es legible (el caller cae al texto
-/// genérico de V‑19). Comparación de versiones: strings exactas.
+/// Old→new changes already formatted and sorted by normalized name: `name
+/// old -> new`, `name -> NEW`, `name old -> DELETE`.
+/// `old_lock`/`old_extra` absent, illegible or without reliable extra ⇒
+/// everything is `NEW`. `None` = the new lock is not readable (caller
+/// falls to generic V‑19 text). Version comparison: exact strings.
 #[must_use]
 pub(crate) fn deps_delta(
     old_lock: Option<&str>,

@@ -1,8 +1,9 @@
-//! Extra efectivo de torch del venv (enmienda beta.20, FZ-4): el `torch`
-//! presente en el venv (`torch-*.dist-info`) es la evidencia; el marker
-//! `.tepochcalli/.installed-extra` guarda el último extra registrado (sync
-//! verificado o `config embedder`) como respaldo. `installer_venv.rs` no
-//! crece: un extra ya resuelto viaja a `sync_extra` como triple sintético.
+//! Extra effective venv torch (amendment beta.20, FZ-4): the `torch`
+//! present in the venv (`torch-*.dist-info`) is the evidence; the
+//! `.tepochcalli/.installed-extra` marker saves the last registered extra
+//! (verified sync or `config embedder`) as a backup. `installer_venv.rs`
+//! does not grow: an already resolved extra travels to `sync_extra` as a
+//! synthetic triple.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -11,23 +12,25 @@ use crate::ports::GpuVendor;
 
 use super::installer::{runtime_dir, VENV_DIR_NAME};
 
-/// Marker del último extra registrado (sync o `config embedder`; trimmed;
-/// desconocido se ignora). El venv manda vía [`derived_from_venv`].
+/// Marker of the last registered extra (sync or `config embedder`;
+/// trimmed; unknown is ignored). The venv sends via
+/// [`derived_from_venv`].
 pub const INSTALLED_EXTRA_PATH: &str = ".tepochcalli/.installed-extra";
 
-/// Extras conocidos: los mismos literales que `sync_extra` puede devolver.
+/// Known Extras: The same literals that `sync_extra` can return.
 const KNOWN_EXTRAS: [&str; 4] = ["cpu", "cu126", "cu130", "rocm714"];
 
-/// Valida un extra (trimmed) contra los conocidos.
+/// Validates an extra (trimmed) against known
+/// ones.
 fn known(raw: &str) -> Option<&'static str> {
     let trimmed = raw.trim();
     KNOWN_EXTRAS.iter().copied().find(|extra| *extra == trimmed)
 }
 
-/// Parámetros sintéticos de sync `(device, vendor, cc)`.
+/// Synthetic parameters for sync `(device, vendor, cc)`.
 pub(crate) type SyncParams = (Option<&'static str>, Option<GpuVendor>, Option<(u8, u8)>);
 
-/// Extra que el sync de `device`/vendor/CC instalará (`sync_extra` del venv).
+/// Extra that `device`/vendor/CC sync will install (venv `sync_extra`).
 #[must_use]
 pub fn extra_for_sync(
     device: Option<&str>,
@@ -37,9 +40,9 @@ pub fn extra_for_sync(
     super::installer_venv::sync_extra(device, vendor, cc)
 }
 
-/// Triple sintético que `sync_extra` mapea exactamente a `extra`: U4/U5 y
-/// V-19 reutilizan un extra ya resuelto sin re-sondear el host ni tocar
-/// `installer_venv.rs`. `None` = extra desconocido.
+/// Synthetic triple that `sync_extra` maps exactly to `extra`: U4/U5 and
+/// V-19 reuse an already resolved extra without re-polling the host or
+/// touching `installer_venv.rs`. `None` = unknown extra.
 #[must_use]
 pub(crate) fn params_for_extra(extra: &str) -> Option<SyncParams> {
     match extra {
@@ -51,11 +54,12 @@ pub(crate) fn params_for_extra(extra: &str) -> Option<SyncParams> {
     }
 }
 
-/// Graba `extra` como el último extra registrado (tras un sync verificado o
-/// tras escribir el TOML de `config embedder`). El venv manda vía
-/// [`derived_from_venv`]; el marker es el respaldo. Best-effort: un fallo de
-/// IO no rompe la operación. Rechaza `.tepochcalli` symlink/no-dir y usa un
-/// tmp único (`create_new`) + `rename` para no seguir enlaces al escribir.
+/// Record `extra` as the last extra registered (after a verified sync or
+/// after writing the `config embedder` TOML). venv sends via
+/// [`derived_from_venv`]; the marker is the endorsement. Best-effort: An IO
+/// failure does not break the operation. Reject `.tepochcalli`
+/// symlink/no-dir and use a single tmp (`create_new`) + `rename` to not
+/// follow links when writing.
 pub fn record_sync(vault: &Path, extra: &str) {
     let Some(extra) = known(extra) else {
         return;
@@ -90,17 +94,18 @@ pub fn record_sync(vault: &Path, extra: &str) {
     }
 }
 
-/// Lee el marker validado (`None` si falta, ilegible o desconocido).
+/// Reads the validated marker (`None` if missing, unreadable or
+/// unknown).
 #[must_use]
 pub fn read_marker(vault: &Path) -> Option<&'static str> {
     let body = std::fs::read_to_string(vault.join(INSTALLED_EXTRA_PATH)).ok()?;
     known(&body)
 }
 
-/// Deriva el extra del `torch-*.dist-info` del venv (`lib/python*/site-packages`
-/// en Unix, `Lib/site-packages` en Windows). Sin sufijo reconocible ⇒ `None`;
-/// dos sufijos reconocidos que no coinciden son evidencia ambigua ⇒ `None`
-/// (decide el marker).
+/// Derives the extra from venv's `torch-*.dist-info`
+/// (`lib/python*/site-packages` on Unix, `Lib/site-packages` on Windows). No
+/// recognizable suffix ⇒ `None`; two recognized suffixes that do not match are
+/// ambiguous evidence ⇒ `None` (marker decides).
 #[must_use]
 pub fn derived_from_venv(vault: &Path) -> Option<&'static str> {
     let venv = runtime_dir(vault).join(VENV_DIR_NAME);
@@ -149,8 +154,8 @@ fn torch_extra_from_dist_info(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Extra realmente instalado: el `torch` del venv manda (hecho); el marker es
-/// el respaldo si el venv no da evidencia legible.
+/// Extra actually installed: venv `torch` commands (done); the marker is the
+/// fallback if the venv does not give readable evidence.
 #[must_use]
 pub fn effective_extra(vault: &Path) -> Option<&'static str> {
     derived_from_venv(vault).or_else(|| read_marker(vault))

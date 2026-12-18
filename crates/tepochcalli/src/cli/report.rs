@@ -13,8 +13,8 @@ use tepochcalli::domain::failure::{
 use tepochcalli::domain::{Stage, WizardError};
 use tepochcalli::ports::Ui;
 
-/// Lo que los tres informes de fallo piden por igual: los secretos a redactar
-/// del vault (si se conoce) y el log bajo el state dir de esta corrida.
+/// What the three bug reports ask for equally: the secrets to write from the
+/// vault (if known) and the log under the state dir of this run.
 struct ReportInputs {
     secrets: Vec<String>,
     log: PathBuf,
@@ -23,15 +23,16 @@ struct ReportInputs {
 impl ReportInputs {
     fn capture(vault: Option<&Path>) -> Self {
         let secrets: Vec<String> = vault.map(secrets_from_vault).unwrap_or_default();
-        // S7 M-1: punto común de los tres informes de fallo (install, mantenimiento, uso): anota la clave viva para el escritor del log.
+        // S7 M-1: common point of the three failure reports (install, maintenance, use): notes the
+        // live key for the log writer.
         tepochcalli::adapters::logging::note_secrets(
             &secrets.iter().map(String::as_str).collect::<Vec<_>>(),
         );
         Self {
             secrets,
-            // El log abierto al arrancar (install) manda: es el que ya lleva
-            // los hitos. Los comandos de mantenimiento no lo abren y estrenan
-            // el `run-<pid>.log` de la corrida (S7).
+            // The log opened at startup (install) is in charge: it is the one
+            // that already has the milestones. The maintenance commands do
+            // not open it and release the `run-<pid>.log` of the run (S7).
             log: current_run_log()
                 .unwrap_or_else(|| run_log_path_in(&state_dir(), std::process::id())),
         }
@@ -55,9 +56,10 @@ pub(crate) fn report_maintenance_failure(
 ) -> u8 {
     let inputs = ReportInputs::capture(vault);
     let title = format!("{command} failed");
-    // Deliberadamente NO usa `failure_body`: ése añade `retry: tepochcalli
-    // install --resume`, y `e2e_failure_panel` fija que un fallo de
-    // mantenimiento no ofrece el reintento de install (la acción es otra).
+    // Deliberately does NOT use `failure_body`: it adds `retry:
+    // tepochcalli install --resume`, and `e2e_failure_panel` fixes that a
+    // maintenance failure does not offer a retry of install (the action is
+    // different).
     let mut body = format!("cause: {context}: {err}\n");
     append_phase_detail(&mut body);
     if let Some(code) = err.e_star() {
@@ -89,11 +91,12 @@ pub(crate) fn report(
     log_path: &Path,
     code: u8,
 ) -> u8 {
-    // Una sola pasada de redacción explícita: el cuerpo redactado alimenta
-    // el log (con el título delante) y el panel. `redact` es idempotente y
-    // el título es texto fijo sin secretos, así los bytes no cambian. El log
-    // pasa además — solo él — por el gate S7 del writer (`scrub_line` dentro
-    // de `write_failure_log`), que tapa patrones cortos que el panel conserva.
+    // A single pass of explicit redaction: the redacted body feeds the log
+    // (with the title in front) and the panel. `redact` is idempotent and the
+    // title is fixed text without secrets, so the bytes do not change. The log
+    // also passes - only it - through the S7 gate of the writer (`scrub_line`
+    // inside `write_failure_log`), which covers short patterns that the panel
+    // preserves.
     let body = redact(&body, secrets);
     write_failure_log(log_path, &format!("{title}\n{body}"));
     ui.panel(title, &body);
@@ -115,8 +118,8 @@ pub(crate) fn report_failure(
     report(ui, &title, body, &masked, &inputs.log, err.exit_code())
 }
 
-/// Lo que un fallo de uso necesita contar: el comando, la fase (si se
-/// conoce) y el correctivo (flag ausente + ejemplo de uso).
+/// What a usage error needs to count: the command, the phase (if
+/// known) and the corrective (absent flag + usage example).
 pub(crate) struct Usage<'a> {
     pub command: &'a str,
     pub phase: Option<Stage>,
@@ -125,13 +128,13 @@ pub(crate) struct Usage<'a> {
     pub usage: &'a str,
 }
 
-/// Usage-failure exit (#10b, P0-2): mismo esqueleto compartido que
-/// [`report_failure`] (log redactado bajo el state dir + panel vía el puerto
-/// `Ui`), pero con [`failure_body_usage`] — un flag ausente en
-/// `--non-interactive` es un fallo de USO, no una cancelación: sin línea
-/// `estado:`, sin el Display de `UserAborted` y con el flag ausente como
-/// correctivo (nunca `--resume`). El código de salida tipado del err se
-/// conserva y el título lleva la fase entre paréntesis cuando se conoce.
+/// Usage-failure exit (#10b, P0-2): same shared skeleton as
+/// [`report_failure`] (log written under state dir + panel via port `Ui`),
+/// but with [`failure_body_usage`] — a missing flag in `--non-interactive`
+/// is a USAGE failure, not a cancel: no `status:` line, no Display
+/// `UserAborted` and with the absent flag as a corrective (never
+/// `--resume`). The typed exit code of err is preserved and the title
+/// carries the phase in parentheses when known.
 pub(crate) fn report_usage_failure(
     ui: &dyn Ui,
     usage: &Usage<'_>,
@@ -163,9 +166,8 @@ pub(crate) fn report_usage_failure(
     report(ui, &title, body, &masked, &inputs.log, err.exit_code())
 }
 
-/// Cancelación genuina (Esc / Ctrl-C en interactivo): nadie falló, así que el
-/// panel no dice «failed» ni inventa un log. Devuelve el código de
-/// `UserAborted`.
+/// Genuine Cancel (Esc / Ctrl-C in interactive): no one failed, so the panel
+/// does not say "failed" or create a log. Returns the code for `UserAborted`.
 pub(crate) fn report_cancel(ui: &dyn Ui, command: &str) -> u8 {
     ui.panel(
         "Cancelled",

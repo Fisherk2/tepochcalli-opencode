@@ -1,10 +1,11 @@
-//! Descarga de modelos vía CLI de HuggingFace (S2, ADR-023 §4.4): fachada.
+//! Downloading models via HuggingFace CLI (S2, ADR-023 §4.4): facade.
 //!
-//! El código vive en dos módulos hermanos por umbral de líneas
-//! (`docs/CODE_STYLE.md`, que ya no admite 704): `hf_cli` (pin, argv de los
-//! tres subprocesos y sus parsers) y `snapshots` (layout `<slug>@<sha>`,
-//! materialización y purga). Este fichero solo conserva las rutas públicas
-//! `model_download::…` que ya usaban los llamadores; no añade comportamiento.
+//! The code lives in two sibling modules per line threshold
+//! (`docs/CODE_STYLE.md`, which no longer supports 704): `hf_cli` (pin, argv
+//! of the three subprocesses and their parsers) and `snapshots` (layout
+//! `<slug>@<sha>`, materialization and purge). This file only preserves the
+//! public `model_download::…` paths that were already used by the callers;
+//! does not add behavior.
 
 pub use super::hf_cli::{
     download_argv, dry_run_argv, dry_run_total_bytes, models_info_argv, resolve_head_sha,

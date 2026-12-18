@@ -1,32 +1,33 @@
-//! Log por niveles con archivo y trail en pantalla (S7, D-018).
+//! Log by levels with file and trail on screen (S7, D-018).
 //!
-//! Seam cohesivo (timer + formato + init) con sus tests Tier-1 del gate de
-//! secretos; el redactor en sí vive en `domain::failure::scrub_line` (puro,
-//! compartido con el `append` de `write_failure_log`) y se importa aquí para
-//! que los escritores y sus tests no cambien de nombre.
+//! Cohesive Seam (timer + format + init) with its Tier-1 secrets gate tests;
+//! the writer itself lives in `domain::failure::scrub_line` (pure, shared
+//! with the `write_failure_log` `append`) and is imported here so that the
+//! writers and their tests are not renamed.
 //!
-//! Dos capas sobre el mismo filtro: el archivo `run-<pid>.log` en el
-//! `state_dir()` (ADR-017) y el trail `[HH:MM:SS.mmm LEVEL etapa]` que se
-//! pinta en las pantallas de progreso (V-06/V-09/V-13/V-15/V-16/V-18).
-//! El `trail` lo emite el progreso (`adapters/ui_progress`) y lo pinta la
-//! capa de pantalla; el archivo lo escribe la capa de fichero. Ambas capas
-//! redactan con el MISMO escritor: [`crate::domain::failure::scrub_line`].
+//! Two layers on the same filter: the `run-<pid>.log` file in the
+//! `state_dir()` (ADR-017) and the `[HH:MM:SS.mmm LEVEL stage]` trail that
+//! is painted in the progress screens (V-06/V-09/V-13/V-15/V-16/V-18). The
+//! `trail` is emitted by the progress (`adapters/ui_progress`) and painted
+//! by the screen layer; the file is written by the file layer. Both layers
+//! write with the SAME writer: [`crate::domain::failure::scrub_line`].
 //!
-//! Dónde se hace el scrub (para `security-auditor`): aquí, en el
-//! `MakeWriter` de cada capa — antes de tocar disco o pantalla — llamando al
-//! redactor único [`crate::domain::failure::scrub_line`] (el MISMO
-//! que usa el `append` de `application::failure::write_failure_log`).
-//! Es más estricto que [`crate::domain::failure::redact`]: además de los
-//! secretos explícitos tapa TODA ocurrencia de `hf_` y `sk-` (el gate de la
-//! tajada exige `grep -E 'hf_[A-Za-z]|sk-' <log>` = 0, y un `hf_xet`
-//! diagnóstico o un `flask-3.1` en el stderr del hijo romperían ese gate).
-//! Los paneles conservan su redactor propio y sus diagnósticos cortos.
+//! Where the scrub is done (for `security-auditor`): here, in the
+//! `MakeWriter` of each layer — before touching disk or screen — by calling
+//! the single writer [`crate::domain::failure::scrub_line`] (the SAME one
+//! used by the `application::failure::write_failure_log` `append`). It is
+//! stricter than [`crate::domain::failure::redact`]: in addition to explicit
+//! secrets it covers ALL occurrences of `hf_` and `sk-` (the chop gate
+//! requires `grep -E 'hf_[A-Za-z]|sk-' <log>` = 0, and a `hf_xet` diagnostic
+//! or a `flask-3.1` on the child's stderr would break that gate). The panels
+//! retain their own editor and short diagnoses.
 //!
-//! Timer UTC propio: `SystemTime` → hora del día, sin `LocalTime` (evita el
-//! `unsound_local_offset` del crate `time`) y sin dependencias de fecha.
+//! Own UTC timer: `SystemTime` → time of day, without `LocalTime` (avoids
+//! the `unsound_local_offset` from the `time` crate) and without date
+//! dependencies.
 //!
-//! Umbral 501-700 justificado (CODE_STYLE): un solo tema — timer UTC, formato
-//! del trail, redacción de las dos capas y el wiring del subscriber.
+//! Threshold 501-700 justified (CODE_STYLE): a single topic — UTC timer,
+//! trail format, writing of the two layers and the wiring of the subscriber.
 
 use std::cell::Cell;
 use std::io::{self};
@@ -43,9 +44,10 @@ use tracing_subscriber::{fmt, prelude::*};
 pub use crate::domain::failure::note_secrets;
 use crate::domain::failure::scrub_now;
 
-/// Nivel por defecto según la versión, con scope de crate (`tepochcalli=…`):
-/// `*beta*` ⇒ `debug`, estable ⇒ `warn`. Sin scope, el `debug` beta
-/// inundaría el archivo y el trail con los eventos internos de `ureq`.
+/// Default level depending on the version, with crate scope
+/// (`tepochcalli=…`): `*beta*` ⇒ `debug`, stable ⇒ `warn`. Without scope,
+/// the `debug` beta would flood the file and trail with the internal `ureq`
+/// events.
 #[must_use]
 pub fn default_level_name(version: &str) -> &'static str {
     if version.contains("beta") {
@@ -55,9 +57,9 @@ pub fn default_level_name(version: &str) -> &'static str {
     }
 }
 
-/// Directiva efectiva: `TEPOCHCALLI_LOG` gana a `RUST_LOG`, y sin ninguna
-/// manda el default de la versión. Vacías cuentan como ausentes. Pura para
-/// testear la precedencia sin tocar el entorno.
+/// Effective directive: `TEPOCHCALLI_LOG` beats `RUST_LOG`, and without
+/// any commands the default version. Empty ones count as absent. Pure to
+/// test precedence without touching the environment.
 #[must_use]
 pub fn effective_directive(
     tepochcalli_log: Option<&str>,
@@ -74,16 +76,16 @@ pub fn effective_directive(
         .unwrap_or_else(|| default_level_name(version).to_string())
 }
 
-/// Filtro del subscriber: una directiva mal escrita cae al default CON scope,
-/// nunca a un `warn` de todas las crates (que abriría `ureq`/`tokio` en el
-/// log). `EnvFilter` conserva la directiva tal cual, así que el fallback es
-/// observable con `.to_string()` antes del `try_init`.
+/// Subscriber filter: a poorly written directive falls to the default WITH
+/// scope, never to a `warn` of all crates (which would open `ureq`/`tokio` in
+/// the log). `EnvFilter` preserves the directive as is, so the fallback is
+/// observable with `.to_string()` before `try_init`.
 fn env_filter(directive: &str) -> EnvFilter {
     EnvFilter::try_new(directive)
         .unwrap_or_else(|_| EnvFilter::new(default_level_name(env!("CARGO_PKG_VERSION"))))
 }
 
-/// `HH:MM:SS.mmm` en UTC (el timer propio de las dos capas).
+/// `HH:MM:SS.mmm` in UTC (the timer of the two layers).
 #[must_use]
 pub fn format_utc_hms_millis(unix_secs: u64, subsec_millis: u32) -> String {
     let (hours, minutes, seconds, millis) =
@@ -91,21 +93,22 @@ pub fn format_utc_hms_millis(unix_secs: u64, subsec_millis: u32) -> String {
     format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}")
 }
 
-/// Etapa en curso (`I`/`U`/`C`/`D`/`R`): la fija `run_stages` desde el
-/// `ProgressSpec` y la lee el formateador del trail. Sin etapa, `—`.
-/// Es estado compartido de proceso, no por hebra: los readers del hijo
-/// emiten el trail desde sus propios hilos y con `thread_local` salían
-/// como `[INFO —]` aunque la operación tuviera etapa fijada (beta.12).
+/// Running stage (`I`/`U`/`C`/`D`/`R`): Set by `run_stages` from the
+/// `ProgressSpec` and read by the trail formatter. No stage, `—`. It
+/// is shared process state, not per thread: the child readers emit the
+/// trail from their own threads and with `thread_local` they came out
+/// as `[INFO —]` even though the operation had a fixed stage
+/// (beta.12).
 static TRAIL_STAGE: Mutex<Option<String>> = Mutex::new(None);
 
-/// Fija la etapa del trail para todo el proceso.
+/// Sets the trail stage for the entire process.
 pub fn set_stage(stage: Option<&str>) {
     if let Ok(mut cell) = TRAIL_STAGE.lock() {
         *cell = stage.map(str::to_string);
     }
 }
 
-/// Etiqueta de etapa actual para el trail (`—` sin etapa).
+/// Current stage label for the trail (`—` without stage).
 #[must_use]
 pub fn stage_tag() -> String {
     TRAIL_STAGE
@@ -115,11 +118,12 @@ pub fn stage_tag() -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
-/// Guarda que restaura la etapa anterior al salir (etapas no anidadas hoy,
-/// pero el guard deja el restore por construction).
+/// Save that restores the previous stage upon exit (stages not nested
+/// today, but the save leaves the restore by construction).
 pub struct StageGuard(Option<String>);
 
-/// Fija la etapa y devuelve el guard que restaura la anterior.
+/// Sets the stage and returns the guard that restores the
+/// previous one.
 #[must_use]
 pub fn stage_guard(stage: Option<&str>) -> StageGuard {
     let previous = TRAIL_STAGE.lock().ok().and_then(|cell| cell.clone());
@@ -133,10 +137,10 @@ impl Drop for StageGuard {
     }
 }
 
-/// Formato del trail: `[HH:MM:SS.mmm LEVEL etapa] mensaje` (un solo campo
-/// `message`, que `DefaultFields` ya pinta sin prefijo). Lo usan las DOS
-/// capas (archivo y pantalla): el archivo también queda etiquetado por
-/// etapa y con timer UTC propio, sin `LocalTime`.
+/// Trail format: `[HH:MM:SS.mmm LEVEL stage] message` (a single `message`
+/// field, which `DefaultFields` already paints without a prefix). It is
+/// used by BOTH layers (file and screen): the file is also labeled by
+/// stage and with its own UTC timer, without `LocalTime`.
 #[derive(Debug)]
 pub struct TrailFormat;
 
@@ -164,24 +168,24 @@ where
     }
 }
 
-/// `true` cuando esta corrida inicializó el subscriber (aunque el global
-/// ya estuviera fijado por otra llamada): los emisores deciden así si el
-/// evento llegará al archivo+trail o deben pintar directo.
+/// `true` when this run initialized the subscriber (even though the
+/// global was already set by another call): the senders thus decide if
+/// the event will reach the file+trail or should paint directly.
 static LOGGING_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-/// `true` si `init_logging` corrió en este proceso con éxito.
+/// `true` if `init_logging` ran this process successfully.
 #[must_use]
 pub fn logging_active() -> bool {
     LOGGING_ACTIVE.load(Ordering::SeqCst)
 }
 
 thread_local! {
-    /// Dentro del dispatch del trail (la capa de pantalla ya está pintando
-    /// esta línea): los emisores pintan directo en vez de re-emitir.
+    /// Within the trail dispatch (the screen layer is already painting
+    /// this line): the senders paint directly instead of re-transmitting.
     static IN_DISPATCH: Cell<bool> = const { Cell::new(false) };
 }
 
-/// `true` dentro del `Write` de la capa de pantalla.
+/// `true` inside the `Write` of the screen layer.
 #[must_use]
 pub fn in_trail_dispatch() -> bool {
     IN_DISPATCH.with(Cell::get)
@@ -200,16 +204,17 @@ impl Drop for DispatchGuard {
     }
 }
 
-/// Única frontera de seguridad del trail y del archivo: redacta la línea con
-/// los secretos anotados en este instante. El snapshot lo cachea
-/// `domain::failure` por hebra (generación): sin lock ni clon por línea.
+/// Unique security frontier of the trail and the file: write the line with
+/// the secrets written down at this moment. The snapshot is cached by
+/// `domain::failure` per thread (generation): no lock or clone per line.
 fn redact_line(text: &str) -> String {
     scrub_now(text)
 }
 
-/// Drena de `buf` cada línea COMPLETA y la entrega redactada sin el `\n`
-/// final (cada emisor decide su terminador). Lo usan las dos capas (archivo y
-/// pantalla): el bucle de drenaje y la redacción viven en un solo sitio.
+/// Drains `buf` from every COMPLETE line and the redacted delivery without
+/// the trailing `\n` (each sender decides their terminator). It is used by
+/// both layers (file and screen): the drain loop and the compose live in one
+/// place.
 fn drain_lines<F>(buf: &mut Vec<u8>, mut emit: F) -> io::Result<()>
 where
     F: FnMut(&str) -> io::Result<()>,
@@ -222,7 +227,8 @@ where
     Ok(())
 }
 
-/// `Write` que redacta cada línea antes de entregarla al interior.
+/// `Write` that composes each line before delivering it to the
+/// inside.
 pub struct ScrubWriter<W> {
     inner: W,
     buf: Vec<u8>,
@@ -260,14 +266,14 @@ impl<W: io::Write> io::Write for ScrubWriter<W> {
     }
 }
 
-/// `MakeWriter` que envuelve otro escritor con redacción.
+/// `MakeWriter` that wraps another writer with makeup.
 #[derive(Clone, Debug)]
 pub struct ScrubMakeWriter<M> {
     inner: M,
 }
 
 impl<M> ScrubMakeWriter<M> {
-    /// Envuelve el escritor interior con el redactor.
+    /// Envelop the inner writer with the editor.
     #[must_use]
     pub fn new(inner: M) -> Self {
         Self { inner }
@@ -288,9 +294,9 @@ where
     }
 }
 
-/// Destino del trail en pantalla: salida viva si hay barra activa, stderr
-/// si no. No emite eventos (lo llama la capa, que ya viene de un evento):
-/// sin recursión posible.
+/// Trail destination on screen: live output if there is an active bar,
+/// stderr if not. It does not emit events (called the layer, which
+/// already comes from an event): no recursion possible.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TrailMakeWriter;
 
@@ -303,8 +309,8 @@ impl io::Write for TrailWriter {
         self.buf.extend_from_slice(buf);
         drain_lines(&mut self.buf, |line| {
             let _dispatch = dispatch_guard();
-            // S2: la capa de archivo ya guardó la línea completa; la
-            // pantalla del trail la ve truncada a MAX_LOG_COLS.
+            // S2: The file layer already saved the entire line; The
+            // trail screen sees it truncated to MAX_LOG_COLS.
             let line = crate::ports::ui::screen_line(line);
             match crate::ports::ui::current_live_output() {
                 Some(live) => live.log(&line),
@@ -339,32 +345,33 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TrailMakeWriter {
     }
 }
 
-/// Emite un evento de trail (nivel INFO): la capa de archivo lo guarda y la
-/// de pantalla lo pinta como `[HH:MM:SS.mmm INFO etapa] mensaje`. Sin
-/// subscriber inicializado es un no-op.
+/// Emits a trail event (INFO level): the file layer saves it and the screen
+/// layer paints it as `[HH:MM:SS.mmm INFO stage] message`. Without
+/// subscriber initialized it is a no-op.
 pub fn trail_event(message: &str) {
     tracing::info!("{message}");
 }
 
-/// Guarda del log: retenerla mantiene el `WorkerGuard` (flush al salir).
-/// `None` solo si el state dir no se pudo abrir; si el global ya estaba
-/// fijado se reutiliza (el guard nuevo retiene su propio flush).
+/// Log save: retaining it maintains the `WorkerGuard` (flush on exit).
+/// `None` only if the state dir could not be opened; if the global was
+/// already set it is reused (the new guard retains its own flush).
 pub struct LoggingGuard {
     _guard: tracing_appender::non_blocking::WorkerGuard,
 }
 
-/// Inicializa el log por niveles: archivo `run-<pid>.log` en el `state_dir`
-/// y trail en pantalla, con `TEPOCHCALLI_LOG` > `RUST_LOG` > default de
-/// versión.
+/// Initialize the log by levels: `run-<pid>.log` file in the `state_dir`
+/// and trail on the screen, with `TEPOCHCALLI_LOG` > `RUST_LOG` > version
+/// default.
 ///
-/// Idempotente a medias: el segundo `try_init` no pisa el global.
+/// Half-way idempotent: the second `try_init` does not step on
+/// the global.
 #[must_use]
 pub fn init_logging() -> Option<LoggingGuard> {
     init_logging_in(&crate::application::failure::state_dir())
 }
 
-/// Igual que [`init_logging`] con base explícita (tests: no toca el state
-/// dir real). El nombre sigue siendo `run-<pid>.log` (S7).
+/// Same as [`init_logging`] based explicitly (tests: does not touch the
+/// current state dir). The name is still `run-<pid>.log` (S7).
 #[must_use]
 pub fn init_logging_in(base: &std::path::Path) -> Option<LoggingGuard> {
     let dir = base.to_path_buf();

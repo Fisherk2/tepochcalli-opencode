@@ -1,9 +1,10 @@
-//! `HostProbe`: RAM / disk / GPU facts del host (preámbulo y filas GPU de V-10).
+//! `HostProbe`: RAM/disk/GPU facts of the host (preamble and GPU rows from
+//! V-10).
 
 use std::path::Path;
 
-/// Vendor de una GPU sonda (ADR-028): decide qué filas de ejecución se
-/// ofrecen y qué rueda de torch baja el sync.
+/// Vendor of a probe GPU (ADR-028): decides which execution rows are
+/// offered and which torch wheel lowers the sync.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuVendor {
     /// NVIDIA (`nvidia-smi`): filas CUDA, ruedas cu126/cu130.
@@ -17,26 +18,27 @@ pub enum GpuVendor {
 pub struct GpuInfo {
     /// Human-readable GPU name.
     pub name: String,
-    /// Vendor que la sonda identificó (la herramienta que respondió manda).
+    /// Vendor that the probe identified (the tool that responded rules).
     pub vendor: GpuVendor,
     /// Compute capability `(major, minor)` when the probe knows it
     /// (`nvidia-smi --query-gpu=compute_cap`, ADR-027); `None` on the
     /// rocm path or a parse failure. Drives the cu126/cu130 wheel choice.
     pub compute_capability: Option<(u8, u8)>,
-    /// Arquitectura gfx (`gfx1100`) solo en la vía AMD (ADR-028); tal cual
-    /// la sonda la reportó, en minúsculas. `None` si no se pudo leer.
+    /// gfx architecture (`gfx1100`) only on AMD path (ADR-028); just as
+    /// the probe reported it, in lowercase letters. `None` if it could not
+    /// be read.
     pub gfx_arch: Option<String>,
 }
 
-/// Snapshot de los facts RAM/GPU capturados UNA VEZ por corrida (L5-1):
-/// `System::new_all()` + la sonda GPU son la parte cara del arranque; el
-/// snapshot deja de re-probar por pregunta — las filas de V-10 lo consumen y
-/// el probe se toca una vez (el disco se sonda aparte, es por-ruta).
+/// Snapshot of RAM/GPU facts captured ONCE per run (L5-1):
+/// `System::new_all()` + GPU probe are the expensive part of the boot; the
+/// snapshot stops reprobing per query — the V-10 rows consume it and the
+/// probe is touched once (the disk is probed separately, it is per-path).
 ///
-/// ADR-028: la sonda prueba AMBAS herramientas (sin retorno temprano) y el
-/// snapshot guarda una entrada por vendor detectado, como máximo una por
-/// vendor (la primera GPU de cada herramienta manda). Vacío = sin GPU o
-/// sonda fallida — nunca un error (AC-d).
+/// ADR-028: the probe tests BOTH tools (without early return) and the
+/// snapshot saves one entry per detected vendor, at most one per vendor
+/// (the first GPU of each tool is in charge). Empty = no GPU or probe
+/// failed — never an error (AC-d).
 #[derive(Debug, Clone, PartialEq)]
 pub struct HostFacts {
     /// Total RAM in GiB (`None` = probe failed).
@@ -48,22 +50,23 @@ pub struct HostFacts {
 }
 
 impl HostFacts {
-    /// ¿La sonda vio alguna GPU? (presencia para badges y filas; el vendor
-    /// concreto se pregunta con [`HostFacts::gpu_for`]).
+    /// Did the probe see any GPUs? (presence for badges and rows; the
+    /// specific vendor is asked with [`HostFacts::gpu_for`]).
     #[must_use]
     pub fn has_gpu(&self) -> bool {
         !self.gpus.is_empty()
     }
 
-    /// Primera GPU sonda de un vendor (`None` si ese vendor no está).
+    /// First GPU probe of a vendor (`None` if that vendor is not
+    /// there).
     #[must_use]
     pub fn gpu_for(&self, vendor: GpuVendor) -> Option<&GpuInfo> {
         self.gpus.iter().find(|gpu| gpu.vendor == vendor)
     }
 
-    /// Vendor primario con precedencia NVIDIA (atajo declarado ADR-028
-    /// para Update/resume, donde no hay elección en memoria: con ambas
-    /// GPU el sync sigue a NVIDIA; la elección de fila manda en Install).
+    /// Primary vendor with NVIDIA precedence (declared shortcut ADR-028
+    /// for Update/resume, where there is no choice in memory: with both
+    /// GPUs the sync follows NVIDIA; the row choice rules Install).
     #[must_use]
     pub fn primary_vendor(&self) -> Option<GpuVendor> {
         if self.gpu_for(GpuVendor::Nvidia).is_some() {
@@ -75,8 +78,9 @@ impl HostFacts {
         }
     }
 
-    /// CC de la GPU NVIDIA sonda (`None` sin NVIDIA o sin CC conocido,
-    /// ADR-027): la única puerta al mapeo cu126/cu130 de `sync_extra`.
+    /// NVIDIA GPU CC probe (`None` without NVIDIA or no known CC,
+    /// ADR-027): The only door to the cu126/cu130 mapping of
+    /// `sync_extra`.
     #[must_use]
     pub fn compute_capability(&self) -> Option<(u8, u8)> {
         self.gpu_for(GpuVendor::Nvidia)
@@ -98,9 +102,9 @@ pub trait HostProbe {
     /// **or** the probe failed.
     fn gpus(&self) -> Vec<GpuInfo>;
 
-    /// Snapshot RAM/GPU de una vez (L5-1). Default: llama a los métodos
-    /// — una implementación puede memoizar internamente (el adapter real),
-    /// los fakes cuentan probes aquí.
+    /// Snapshot RAM/GPU at once (L5-1). Default: call methods — an
+    /// implementation can memorize internally (the real adapter), fakes
+    /// count probes here.
     fn snapshot(&self) -> HostFacts {
         HostFacts {
             ram_total_gb: self.ram_total_gb(),

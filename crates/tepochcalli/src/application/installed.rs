@@ -11,29 +11,33 @@ use super::installer::RUNTIME_DIR;
 use super::text::{config_value, provider_of};
 use crate::domain::Provider;
 
-/// Versión canónica instalada: `version` de `[project]` en
-/// `.tepochcalli/pyproject.toml`. Fichero ausente o ilegible ⇒ `None`
-/// (único caso que la spec llama «no hay pyproject en el destino»).
+/// Installed canonical version: `version` of `[project]` in
+/// `.tepochcalli/pyproject.toml`. Missing or illegible file ⇒ `None`
+/// (the only case that the spec calls "there is no pyproject in the
+/// destination").
 #[must_use]
 pub fn installed_version(vault: &Path) -> Option<String> {
     let body = std::fs::read_to_string(vault.join(RUNTIME_DIR).join("pyproject.toml")).ok()?;
     config_value(&body, "version")
 }
 
-/// Versión que gestiona el wizard (la del paquete/release, D-007).
+/// Version that manages the wizard (that of the package/release,
+/// D-007).
 #[must_use]
 pub fn wizard_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Cómo está instalado el embedder (H5).
+/// How the embedder (H5) is installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmbedderPresence {
-    /// `provider = "litellm"` en `tepochcalli.toml` (API externa).
+    /// `provider = "litellm"` in `tepochcalli.toml` (external
+    /// API).
     ExternalApi,
-    /// `.tepochcalli/models/` con al menos una entrada.
+    /// `.tepochcalli/models/` with at least one entry.
     LocalModel,
-    /// Ni API externa ni modelos locales (instalación degradada o ajena).
+    /// Neither external API nor local models (degraded or foreign
+    /// installation).
     None,
 }
 
@@ -74,9 +78,10 @@ pub fn embedder_header(vault: &Path) -> String {
     format!("{model} ({device})")
 }
 
-/// Cabecera de operación completa (Screen del puerto renderizada) para
-/// `ProgressSpec.header`: versiones reales del vault + aviso ESC con la
-/// versión instalada (o la del wizard si aún no hay instalación).
+/// Complete operation header (rendered port screen) for
+/// `ProgressSpec.header`: real vault versions + ESC warning with the
+/// installed version (or the wizard version if there is no installation
+/// yet).
 pub(crate) fn operation_header(vault: &Path, title: &str, intro: &str, scopes: &[&str]) -> String {
     let installed = installed_version(vault);
     let wizard = wizard_version();

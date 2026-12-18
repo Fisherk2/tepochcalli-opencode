@@ -1,5 +1,5 @@
 //! Preamble (prereqs + vault dir). No compensation: neither step touches
-//! user data, so there is nothing to roll back (todo T7).
+//! user data, so there is nothing to roll back (all T7).
 //!
 //! Re-exported through `application::installer` — the historical public
 //! paths (`application::installer::check_prereqs_on`, …) do not change.
@@ -45,16 +45,17 @@ pub fn is_supported_os(os: &str) -> bool {
 }
 
 /// `true` when `name` (or `name.exe`) is an executable file under `dirs`.
-/// Delega en la única lookup del crate (adapters::host) para no duplicar la
-/// regla `.exe`; el caller mantiene la firma histórica (prereqs + tests).
+/// Delegate to the only crate lookup (adapters::host) to avoid duplicating
+/// the `.exe` rule; the caller maintains the historical signature (prereqs
+/// and tests).
 #[must_use]
 pub fn tool_present_in(name: &str, dirs: &[PathBuf]) -> bool {
     crate::adapters::find_tool_in(name, dirs).is_some()
 }
 
-/// `Some(path)` cuando `name` (o `name.exe`) es ejecutable bajo `dirs`
-/// (misma lookup única que `tool_present_in`). S2 resuelve así el `uvx` del
-/// host; el caller decide el diagnóstico cuando es `None`.
+/// `Some(path)` when `name` (or `name.exe`) is executable under `dirs`
+/// (same unique lookup as `tool_present_in`). S2 thus resolves the host's
+/// `uvx`; the caller decides the diagnosis when it is `None`.
 #[must_use]
 pub fn find_tool_path_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     crate::adapters::find_tool_in(name, dirs)
@@ -78,10 +79,10 @@ fn check_disk(host: &dyn HostProbe, at: &Path) -> Result<Option<f64>, WizardErro
 }
 
 /// Preamble with explicit seams (OS value + disk probe path + PATH dirs) for
-/// `FakeHost` tests (S-4/L4-5): los dirs vienen del caller (`main` pasa la
-/// lectura real de `PATH` vía `adapters::host::path_dirs`) — la misma lista
-/// alimenta el chequeo de obsidian/opencode y, en el adapter, la sonda GPU
-/// cross-OS (una única fuente del `PATH`).
+/// `FakeHost` tests (S-4/L4-5): the dirs come from the caller (`main` passes
+/// the current reading of `PATH` via `adapters::host::path_dirs`) — the same
+/// list feeds the obsidian/opencode check and, in the adapter, the cross-OS
+/// GPU probe (a single source of the `PATH`).
 pub fn check_prereqs_on(
     host: &dyn HostProbe,
     os: &str,
@@ -119,8 +120,8 @@ pub fn resolve_vault_dir(_ui: &dyn Ui, flag: Option<&str>) -> Result<String, Wiz
 // shortcut: every `create_dir_all` failure maps to `PermissionDenied`; T15 refines the panel.
 pub fn ensure_vault_dir(path: &Path) -> Result<VaultPath, WizardError> {
     std::fs::create_dir_all(path).map_err(|_| WizardError::PermissionDenied)?;
-    // `--vault` como enlace (x -> /) escribiría el probe fuera del vault: se
-    // rechaza. Un ancestro enlazado (p. ej. /tmp) sí es legítimo.
+    // `--vault` as link (x -> /) would write the probe outside the vault: it
+    // is rejected. A linked ancestor (e.g. /tmp) is legitimate.
     if path.exists() && std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(WizardError::PermissionDenied);
     }

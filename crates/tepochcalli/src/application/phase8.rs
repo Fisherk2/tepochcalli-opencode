@@ -6,22 +6,23 @@
 //!    `environment` keeps every key the user added, imposing only
 //!    `TEPOCHCALLI_ROOT` and the `MODEL_DIR` default), and a stale
 //!    `markitdown` entry is removed (D19). The merged doc keeps key order
-//!    (`preserve_order`) and the payload's 2-space form, and lands atomically
-//!    (temp + rename in the same dir). A byte-identical entry is left
-//!    untouched (`changed: false`). BEFORE any write, values that look like
-//!    plaintext secrets require explicit TUI consent (I11a). The bytes
-//!    captured at entry are restored in memory if the phase fails (ADR-022:
-//!    no backup copy).
-//! 2. **Verify (no process):** vive en `phase8_verify.rs` — los artefactos
-//!    que el harness necesita para arrancar `tepochcalli-rag` se comprueban
-//!    en Rust: la entrada gestionada de `opencode.json`, el intérprete del
-//!    venv, `tepochcalli_mcp` bajo `site-packages`, la config del runtime y
-//!    un `index-meta.json` legible opcional. El viejo sondeo `rag_status`
-//!    lanzaba un Python nuevo que importaba lancedb (antes de comprobar que
-//!    la DB existe) desde fuseblk: 300+ s medidos contra un timeout de 120 s,
-//!    así que un install sano podía fallar I5 tras escribirlo todo. El sync
-//!    de deps ya prueba el import real (`import markitdown, tepochcalli_mcp…`),
-//!    y `rag_status` sigue siendo la tool del harness en runtime.
+//!    (`preserve_order`) and the payload's 2-space form, and lands
+//!    atomically (temp + rename in the same dir). A byte-identical entry
+//!    is left untouched (`changed: false`). BEFORE any write, values
+//!    that look like plaintext secrets require explicit TUI consent
+//!    (I11a). The bytes captured at entry are restored in memory if the
+//!    phase fails (ADR-022: no backup copy).
+//! 2. **Verify (no process):** lives in `phase8_verify.rs` — the artifacts
+//!    that the harness needs to start `tepochcalli-rag` are verified in
+//!    Rust: the managed `opencode.json` entry, the venv interpreter,
+//!    `tepochcalli_mcp` under `site-packages`, the runtime config, and an
+//!    optional readable `index-meta.json`. The old `rag_status` probe
+//!    launched a new Python that imported lancedb (before checking that the
+//!    DB exists) from fuseblk: 300+ s measured against a timeout of 120 s,
+//!    so a healthy install could fail I5 after writing everything. The deps
+//!    sync now tests the actual import (`import markitdown,
+//!    tepochcalli_mcp...`), and `rag_status` is still the harness tool at
+//!    runtime.
 
 use std::path::Path;
 
@@ -37,7 +38,7 @@ pub const MANAGED_RAG: &str = "tepochcalli-rag";
 pub const STALE_MARKITDOWN: &str = "markitdown";
 /// Vault-top config file I1 merges.
 pub const OPENCODE_JSON: &str = "opencode.json";
-/// Contract env var (spec-mcp-server §Carga de configuración).
+/// Contract env var (spec-mcp-server §Configuration load).
 pub(super) const CONTRACT_ROOT_ENV: &str = "TEPOCHCALLI_ROOT";
 /// Canonical models destination (ADR-023 §4.3): I1 defines it before I2;
 /// the flow and the MCP fall back to the same default.
@@ -46,7 +47,7 @@ pub const MODEL_DIR_ENV: &str = "MODEL_DIR";
 const MODELS_DEFAULT_DIR: &str = ".tepochcalli/models";
 /// Execution bound of the managed entry (beta.17: `timeout.execution` =
 /// 3600000 ms = 1 h caps a long-running tool call — spec-mcp-server
-/// §Enmienda beta.17). Imposed on the managed entry only; other servers'
+/// §Amendment beta.17). Imposed on the managed entry only; other servers'
 /// `timeout` values are never touched.
 pub const EXECUTION_TIMEOUT_MS: u64 = 3_600_000;
 /// Temp file for the atomic rename (same dir ⇒ same filesystem).
@@ -80,7 +81,7 @@ pub fn mcp_python_command() -> &'static str {
 /// the payload's
 /// (`type/command/cwd/protocol/environment/timeout/disabled`), preserved by
 /// the `preserve_order` serializer on both write and comparison. `protocol`
-/// is pinned to `legacy` (spec-mcp-server §Enmienda 2026-12-10: skip OpenCode's
+/// is pinned to `legacy` (spec-mcp-server §Amendment 2026-12-10: skip OpenCode's
 /// auto `server/discover` probe; the server stays dual-era). `timeout` carries
 /// the imposed `execution` bound (beta.17) plus whatever sibling subkeys the
 /// existing entry already had (built by the caller in `merge_servers`).
@@ -175,9 +176,9 @@ fn merge_servers(doc: &mut serde_json::Value) -> Result<bool, WizardError> {
     if servers.shift_remove(STALE_MARKITDOWN).is_some() {
         changed = true;
     }
-    // beta.17: `timeout.execution` = 1 h se impone solo en la entrada
-    // gestionada; las subclaves hermanas ya presentes (`startup`…) se
-    // conservan y un `timeout` no-objeto se sustituye por el objeto impuesto.
+    // beta.17: `timeout.execution` = 1 h is enforced only on managed entry;
+    // sibling subkeys already present (`startup`...) are preserved and a
+    // `timeout` non-object is replaced by the imposed object.
     let mut timeout = match servers.get(MANAGED_RAG).and_then(|e| e.get("timeout")) {
         Some(value @ serde_json::Value::Object(_)) => value.clone(),
         _ => serde_json::json!({}),

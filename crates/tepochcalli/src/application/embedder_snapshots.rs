@@ -1,8 +1,8 @@
-//! Listado de snapshots de `MODEL_DIR` (C1/D1/R1, ADR-023 §4.1).
+//! List of snapshots of `MODEL_DIR` (C1/D1/R1, ADR-023 §4.1).
 //!
-//! Solo metadata (nombres, directorios, pesos): sin hash ni red, lo que la
-//! etapa de listado tiene que mostrar en <3 s. Lo comparten el cambio C1–C3,
-//! el borrado D1–D3 y (en S6) el remove R1–R4.
+//! Only metadata (names, directories, weights): no hash or network, what the
+//! listing stage has to display in <3 s. It is shared by change C1–C3,
+//! deletion D1–D3, and (in S6) remove R1–R4.
 
 use std::path::{Path, PathBuf};
 
@@ -19,12 +19,13 @@ pub struct SnapshotEntry {
     pub name: String,
     /// Directorio del snapshot bajo `MODEL_DIR`.
     pub dir: PathBuf,
-    /// Peso en bytes (suma de ficheros, sin seguir enlaces).
+    /// Weight in bytes (sum of files, without following
+    /// links).
     pub bytes: u64,
 }
 
-/// Peso de un directorio (solo metadata, sin hash ni red): lo que C1/D1/R1
-/// tienen que mostrar en <3 s.
+/// Weight of a directory (metadata only, no hash or network): what
+/// C1/D1/R1 have to display in <3 s.
 fn dir_bytes(dir: &Path) -> u64 {
     let mut bytes = 0u64;
     let mut stack = vec![dir.to_path_buf()];
@@ -33,8 +34,9 @@ fn dir_bytes(dir: &Path) -> u64 {
             continue;
         };
         for entry in entries.flatten() {
-            // shortcut: metadato propio sin seguir enlaces (un `MODEL_DIR`
-            // con escape por symlink lo rechaza la frontera B′ del MCP).
+            // shortcut: own metadata without following links (a
+            // `MODEL_DIR` escaped by symlink is rejected by the MCP border
+            // B′).
             let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
                 continue;
             };
@@ -48,12 +50,12 @@ fn dir_bytes(dir: &Path) -> u64 {
     bytes
 }
 
-/// Snapshots de `MODEL_DIR` ordenados por nombre (ya lo ordena
-/// `snapshot_names`, que excluye el workspace `.cache/`). Solo metadata.
-/// El inventario SOLO lista directorios pineados (`<slug>@<sha40>`): la raíz
-/// de `MODEL_DIR` es también `HF_HOME`, y el hub deja allí su bookkeeping
-/// (`.check_for_update_done`, `.agent_harnesses.json`, `xet/`…), que no es
-/// un snapshot. `snapshot_names` sigue amplio a propósito para la purga.
+/// Snapshots of `MODEL_DIR` sorted by name (already sorted by
+/// `snapshot_names`, which excludes the `.cache/` workspace). Metadata only.
+/// The inventory ONLY lists pinned directories (`<slug>@<sha40>`): the root
+/// of `MODEL_DIR` is also `HF_HOME`, and the hub leaves its bookkeeping
+/// there (`.check_for_update_done`, `.agent_harnesses.json`, `xet/`…), which
+/// is not a snapshot. `snapshot_names` remains broad on purpose for purging.
 #[must_use]
 pub fn list_snapshots(models_base: &Path) -> Vec<SnapshotEntry> {
     snapshot_names(models_base)
@@ -70,13 +72,15 @@ pub fn list_snapshots(models_base: &Path) -> Vec<SnapshotEntry> {
         .collect()
 }
 
-/// Peso en GB con 2 decimales (la cifra de C1/D1/R1).
+/// Weight in GB with 2 decimal places (the figure of
+/// C1/D1/R1).
 #[must_use]
 pub fn format_gb(bytes: u64) -> String {
     format!("{:.2} GB", bytes as f64 / 1_000_000_000.0)
 }
 
-/// Embedder activo del TOML (`None` si no hay config o no la escribió el wizard).
+/// Active TOML Embedder (`None` if there is no config or the wizard did not write
+/// it).
 pub(crate) struct ActiveModel {
     pub(crate) provider: Provider,
     pub(crate) model: Option<String>,
@@ -92,8 +96,8 @@ pub(crate) fn active_model(vault: &Path) -> Option<ActiveModel> {
     })
 }
 
-/// `true` cuando el snapshot pertenece al modelo activo (compara por slug,
-/// la MISMA fórmula de `snapshot_dir`/D59).
+/// `true` when the snapshot belongs to the active model (compare by slug,
+/// SAME formula as `snapshot_dir`/D59).
 fn is_active_snapshot(name: &str, active: Option<&ActiveModel>) -> bool {
     let Some(active) = active else {
         return false;
@@ -105,8 +109,9 @@ fn is_active_snapshot(name: &str, active: Option<&ActiveModel>) -> bool {
         .is_some_and(|(slug, _)| slug == model_slug(model))
 }
 
-/// C1/D1: nombre, directorio y peso en GB con su badge (`update` si existe —
-/// re-elegirlo re-descarga al SHA HEAD — o `install` si no; `delete` en D1).
+/// C1/D1: name, directory and weight in GB with its badge (`update` if it
+/// exists — re-select it and re-download to the SHA HEAD — or `install` if
+/// not; `delete` in D1).
 pub(crate) fn scan_panel(
     entries: &[SnapshotEntry],
     active: Option<&ActiveModel>,

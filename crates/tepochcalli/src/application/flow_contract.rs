@@ -1,12 +1,11 @@
-//! Contrato del CLI del flow compartido (T11/T12): `embed-check`
-//! consumido por el gate I2/I5.
+//! Shared flow CLI contract (T11/T12): `embed-check` consumed by
+//! gate I2/I5.
 //!
-//! Los tres orquestadores repetían el mismo trunk de spawn y los mismos
-//! parsers casi byte-idénticos (S5); este módulo los define UNA vez: los
-//! literales del contrato (`FLOW_MODULE`, `GATE_SUBCOMMAND`,
-//! los payloads tipados y los parsers. Los callers
-//! componen `spawn_*` + su parser — el trunk y la lógica de veredicto ya no
-//! se copian.
+//! The three orchestrators repeated the same spawn trunk and the same
+//! almost byte-identical parsers (S5); This module defines them ONCE: the
+//! contract literals (`FLOW_MODULE`, `GATE_SUBCOMMAND`, the typed payloads
+//! and the parsers. The callers make up `spawn_*` + its parser — the trunk
+//! and verdict logic are no longer copied.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -22,8 +21,8 @@ use super::text::{json_bool, json_string, json_u32, json_u64};
 pub(super) const FLOW_MODULE: &str = "tepochcalli_flow";
 /// `embed-check` measures the dims of a freshly configured model (T11 gate).
 pub(super) const GATE_SUBCOMMAND: &str = "embed-check";
-/// Metadata-only probe of a candidate repo: no weights, no model import.
-/// Contrato C6: `{ok,custom_code,py_files,repo,revision}` on one stdout line.
+/// Metadata-only probe of a candidate repo: no weights, no model import. C6
+/// contract: `{ok,custom_code,py_files,repo,revision}` on one stdout line.
 pub const PROBE_SUBCOMMAND: &str = "probe-custom-code";
 /// Optional gate flag, only after explicit interactive consent (ADR-020 §4.4).
 const TRUST_REMOTE_CODE_ARG: &str = "--trust-remote-code";
@@ -36,9 +35,9 @@ pub struct GateOk {
     pub(super) rss_peak_bytes: u64,
 }
 
-/// Causa real de un gate rechazado (T18). `WizardError` es `Copy` y no puede
-/// llevar `String`: el `error_code`/`detail` del JSON viajan aquí, sin truncar,
-/// hasta el panel del install degradado.
+/// Real cause of a rejected gate (T18). `WizardError` is `Copy` and cannot
+/// carry `String`: the `error_code`/`detail` JSON travels here, untruncated, to
+/// the downgraded install panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateCause {
     pub error: WizardError,
@@ -47,8 +46,8 @@ pub struct GateCause {
 }
 
 impl From<WizardError> for GateCause {
-    /// Errores sin veredicto del gate (spawn, fs, cancelación): la causa es
-    /// el propio error tipado, sin código ni detalle inventados.
+    /// Errors without gate verdict (spawn, fs, cancellation): the cause is
+    /// the typed error itself, without invented code or detail.
     fn from(error: WizardError) -> Self {
         Self {
             error,
@@ -58,8 +57,8 @@ impl From<WizardError> for GateCause {
     }
 }
 
-/// Resultado del probe de metadatos (ADR-020 §4.4): determina si el repo
-/// declara código de terceros ANTES de que el gate descargue o importe nada.
+/// Metadata probe result (ADR-020 §4.4): Determines if the repo declares
+/// third-party code BEFORE the gate downloads or imports anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeOk {
     pub custom_code: bool,
@@ -69,7 +68,8 @@ pub struct ProbeOk {
 }
 
 impl GateCause {
-    /// Causa para el panel y el log: código y detalle del flow, sin recortes.
+    /// Cause for the panel and the log: code and detail of the flow, without
+    /// cuts.
     #[must_use]
     pub fn context(&self) -> String {
         let mut out = String::new();
@@ -88,13 +88,14 @@ impl GateCause {
 }
 
 thread_local! {
-    /// Buzón de una sola lectura para el veredicto del gate: las capas
-    /// intermedias están tipadas a `WizardError` (`Copy`) y no pueden portar
-    /// el `detail`; `install_phases` lo toma justo después de I5.
+    /// Read-only mailbox for gate verdict: middle layers are typed to
+    /// `WizardError` (`Copy`) and cannot carry `detail`; `install_phases`
+    /// takes it right after I5.
     static LAST_GATE_CAUSE: RefCell<Option<GateCause>> = const { RefCell::new(None) };
 }
 
-/// Toma y vacía la causa del último `embed-check` de esta hebra.
+/// Takes and empties the cause of the last `embed-check` of this
+/// thread.
 #[must_use]
 pub fn take_gate_cause() -> Option<GateCause> {
     LAST_GATE_CAUSE.with(|cell| cell.borrow_mut().take())
@@ -106,10 +107,10 @@ pub(super) fn stash_gate_cause(cause: Option<GateCause>) {
     });
 }
 
-/// Spawn trunk del gate (T11): `venv python -m tepochcalli_flow embed-check
-/// --model <id> [--revision <sha>]`; el flag de confianza viaja SOLO cuando el
-/// usuario ya confirmó en interactivo (ADR-020 §4.4). El booleano es
-/// explícito: los callers sin concesión conservan su argv anterior.
+/// Spawn trunk of gate (T11): `venv python -m tepochcalli_flow embed-check
+/// --model <id> [--revision <sha>]`; The trust flag travels ONLY when the user
+/// has already confirmed interactively (ADR-020 §4.4). The boolean is
+/// explicit: non-grant callers retain their previous argv.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_gate_with_trust(
     proc: &dyn CommandRunner,
@@ -127,8 +128,8 @@ pub(super) fn spawn_gate_with_trust(
         args.push("--revision");
         args.push(sha);
     }
-    // ADR-026: el gate carga el modelo EN el device persistido; sin device
-    // (callers sin provider local) no se inventa ninguno.
+    // ADR-026: the gate loads the model ON the persisted device; Without
+    // device (callers without local provider) none are invented.
     if let Some(device) = device {
         args.push("--device");
         args.push(device);
@@ -139,10 +140,10 @@ pub(super) fn spawn_gate_with_trust(
     run_flow_cli(proc, vault, &args, extra_env, token, cancel, gate_timeout())
 }
 
-/// Probe de metadatos del repo (C6): `venv python -m tepochcalli_flow
-/// probe-custom-code --model <id> --revision <sha40>`. Requiere SHA pineado;
-/// no descarga pesos ni importa el modelo, así que puede correr ANTES de
-/// cualquier consentimiento.
+/// Repo metadata probe (C6): `venv python -m tepochcalli_flow
+/// probe-custom-code --model <id> --revision <sha40>`. Requires pinned SHA;
+/// It doesn't download weights or care about the model, so it can run BEFORE
+/// any consent.
 pub(super) fn spawn_probe(
     proc: &dyn CommandRunner,
     vault: &Path,
@@ -170,9 +171,10 @@ pub(super) fn spawn_probe(
     )
 }
 
-/// Gate completo (T12/T18): `ok:false` es un fallo de carga del modelo
-/// (`ModelLoadFailed`, con su causa real en [`take_gate_cause`]); un gate roto
-/// o ilegible es `PhaseFailed`; un campo ausente no se inventa (`Internal`).
+/// Full gate (T12/T18): `ok:false` is a model loading failure
+/// (`ModelLoadFailed`, with its current cause in [`take_gate_cause`]); a
+/// broken or unreadable gate is `PhaseFailed`; an absent field is not invented
+/// (`Internal`).
 pub fn parse_gate(body: &str) -> Result<GateOk, WizardError> {
     verdict(body, WizardError::ModelLoadFailed, "error_code")?;
     Ok(GateOk {
@@ -182,10 +184,10 @@ pub fn parse_gate(body: &str) -> Result<GateOk, WizardError> {
     })
 }
 
-/// Veredicto común de `ok` (T18): `Some(true)` limpia el portador y cede el
-/// turno al parser; `Some(false)` guarda la causa con `err` y la clave de
-/// código que usa cada shape (`error_code` en el gate, `error` en el probe);
-/// sin `ok` la fase está rota.
+/// Common `ok` verdict (T18): `Some(true)` clears the bearer and gives the
+/// turn to the parser; `Some(false)` saves the cause with `err` and the code
+/// key used by each shape (`error_code` in the gate, `error` in the probe);
+/// without `ok` the phase is broken.
 fn verdict(body: &str, err: WizardError, code_key: &str) -> Result<(), WizardError> {
     match json_bool(body, "ok") {
         Some(true) => {
@@ -202,18 +204,19 @@ fn verdict(body: &str, err: WizardError, code_key: &str) -> Result<(), WizardErr
         }
         None => {
             stash_gate_cause(None);
-            // stdout ilegible: el snippet es la única pista de qué dijo el flow.
+            // unreadable stdout: the snippet is the only clue as to what the
+            // flow said.
             stash_phase_detail("exit 0 (unparseable output)".to_string(), body);
             Err(WizardError::PhaseFailed)
         }
     }
 }
 
-/// Probe C6: parser estricto del metadata-only contract. `ok:false` ⇒
-/// `ModelInvalid` (no se puede attest si el repo ejecuta código de terceros);
-/// falta de `ok` ⇒ `PhaseFailed`; campo ausente o de tipo incorrecto ⇒
-/// `Internal` — nunca un default inventado (`custom_code: false` por omisión
-/// sería una concesión silenciosa, ADR-020 §4.4).
+/// Probe C6: strict metadata-only contract parser. `ok:false` ⇒
+/// `ModelInvalid` (cannot attest if the repo runs third-party code); lack of
+/// `ok` ⇒ `PhaseFailed`; field missing or incorrect type ⇒ `Internal` — never
+/// a made-up default (`custom_code: false` by default would be a silent
+/// grant, ADR-020 §4.4).
 pub fn parse_probe(body: &str) -> Result<ProbeOk, WizardError> {
     verdict(body, WizardError::ModelInvalid, "error")?;
     Ok(ProbeOk {
@@ -228,9 +231,9 @@ fn non_empty_string(body: &str, key: &str) -> Option<String> {
     json_string(body, key).filter(|value| !value.is_empty())
 }
 
-/// Lector mínimo de `["a.py", "b.py"]` en la línea plana del contrato. Rechaza
-/// un array vacío de texto, un elemento que no sea string y un corchete sin
-/// cerrar; los paths con comillas escapadas se desescapen como `json_string`.
+/// Minimum reader of `["a.py", "b.py"]` in the contract flatline. Rejects an
+/// empty array of text, a non-string element, and an unclosed square bracket;
+/// paths with escaped quotes are unescaped as `json_string`.
 fn json_string_array(body: &str, key: &str) -> Option<Vec<String>> {
     let marker = format!("\"{key}\"");
     let after_key = body.find(&marker).map(|i| &body[i + marker.len()..])?;

@@ -1,7 +1,7 @@
-//! Pantalla V-12 y su bucle de captura/probe (extraído de `ui_wizard` en el
-//! corrector beta.17, I6: extracción mecánica sin cambio de comportamiento).
-//! `plan_input` delega aquí la rama ExternalApi; el `Select` final
-//! Accept/Cancel sigue siendo de `plan_input`, como el de V-11.
+//! V-12 screen and its capture/probe loop (extracted from `ui_wizard` in
+//! beta.17 checker, I6: mechanical extraction without behavior change).
+//! `plan_input` delegates the ExternalApi branch here; the final `Select`
+//! Accept/Cancel is still from `plan_input`, like the one in V-11.
 
 use std::path::Path;
 
@@ -14,10 +14,10 @@ use crate::domain::failure::note_secrets;
 use crate::domain::{CancelToken, WizardError};
 use crate::ports::{emit_log, HostProbe, HttpClient, ProgressSpec, Ui};
 
-/// V-12 (beta.18, D-UI1): cuerpo = ficheros a tocar + aviso de la clave
-/// únicamente. Sin etiquetas de campo ni líneas falsas «▶️ Type…»: cada
-/// campo llega UNA vez, en orden base→ID→clave, con el prompt de `dialoguer`
-/// llevando etiqueta+ejemplo+ayuda (ver `plan_v12_input`).
+/// V-12 (beta.18, D-UI1): body = files to touch + password prompt only. No
+/// field labels or fake "▶️ Type..." lines: each field arrives ONE time, in
+/// base→ID→key order, with the `dialoguer` prompt carrying
+/// label+example+help (see `plan_v12_input`).
 #[must_use]
 pub fn api_screen(view: &HomeView, scopes: &[&str]) -> Screen {
     let mut body = scopes_lines(scopes);
@@ -38,15 +38,16 @@ pub fn api_screen(view: &HomeView, scopes: &[&str]) -> Screen {
     screen
 }
 
-/// Valida la base de V-12 (beta.17, spec-installer-wizard §Enmienda beta.17):
-/// vacío ⇒ `Ok(None)`; si no, `https` obligatoria (salvo `http` en loopback
-/// `localhost`/`127.0.0.1`/`::1`), sin userinfo, query ni fragment y sin el
-/// sufijo `/embeddings`. Devuelve la URL recortada (espacios y `/` final
-/// fuera, esquema en minúsculas) o la línea de error que se repinta antes de
-/// re-pedir. Corrector de seguridad L1: ASCII total (espejo del loader
-/// Python); host por etiquetas `[A-Za-z0-9-]` no vacías (IPv6 con corchetes
-/// exento); path sin `" \ < > { } | ^ \`` ni `%` (`_`/`~`/`.`/`-` quedan).
-/// Parser manual mínimo: el crate no depende de un parser de URLs.
+/// Validate V-12 base (beta.17, spec-installer-wizard §Amendment beta.17):
+/// empty ⇒ `Ok(None)`; otherwise, `https` mandatory (except `http` in
+/// loopback `localhost`/`127.0.0.1`/`::1`), without userinfo, query or
+/// fragment and without the `/embeddings` suffix. Returns the trimmed URL
+/// (spaces and trailing `/` out, lowercase scheme) or the error line that is
+/// repainted before re-requesting. L1 Security Checker: Full ASCII (Python
+/// loader mirror); host by non-empty `[A-Za-z0-9-]` labels (IPv6 with
+/// brackets exempt); path without `" \ < > { } | ^ \`` nor `%`
+/// (`_`/`~`/`.`/`-` remain). Minimal manual parser: the crate does not depend
+/// on a URL parser.
 fn validated_api_base(raw: &str) -> Result<Option<String>, &'static str> {
     const INVALID: &str = "Invalid provider base URL: https is required \
                            (http only on loopback), with no userinfo, query or fragment. \
@@ -97,8 +98,8 @@ fn validated_api_base(raw: &str) -> Result<Option<String>, &'static str> {
     if host.is_empty() || port.is_some_and(|port| !matches!(port.parse::<u32>(), Ok(1..=65535))) {
         return Err(INVALID);
     }
-    // L1(b): etiquetas de host no vacías de `[A-Za-z0-9-]` (el IPv6 entre
-    // corchetes conserva su validez; `127.0.0.1` pasa: etiquetas numéricas).
+    // L1(b): non-empty host tags of `[A-Za-z0-9-]` (IPv6 in square brackets
+    // remains valid; `127.0.0.1` passes: numeric tags).
     let bracketed = authority.starts_with('[');
     if !bracketed
         && !host.split('.').all(|label| {
@@ -107,8 +108,8 @@ fn validated_api_base(raw: &str) -> Result<Option<String>, &'static str> {
     {
         return Err(INVALID);
     }
-    // L1(c): charset del path tras la autoridad (sin `%`: nada de escapes
-    // que el loader Python no vería igual).
+    // L1(c): charset of the path after the authority (without `%`: no
+    // escapes that the Python loader would not see the same).
     let path = rest.split_once('/').map_or("", |(_, path)| path);
     if path.chars().any(|c| {
         matches!(
@@ -119,20 +120,20 @@ fn validated_api_base(raw: &str) -> Result<Option<String>, &'static str> {
         return Err(INVALID);
     }
     let loopback = host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1";
-    // Espejo del loader Python (`urlparse`): el esquema es case-insensitive.
+    // Python loader mirror (`urlparse`): the scheme is case-insensitive.
     let https = scheme.eq_ignore_ascii_case("https");
     let http_loopback = scheme.eq_ignore_ascii_case("http") && loopback;
     if !https && !http_loopback {
         return Err(INVALID);
     }
-    // Info: esquema normalizado a minúsculas al guardar; el resto verbatim.
+    // Info: outline normalized to lowercase when saving; the rest verbatim.
     Ok(Some(format!("{}://{rest}", scheme.to_ascii_lowercase())))
 }
 
-/// Sanitiza el ID de modelo de V-12 (beta.18, D-UI2; corrector L3): trim; no
-/// vacío; sin whitespace/control ni formato Cf (bidi/ZWSP) interior; sin
-/// `://`, `"`, `\` ni backtick; sin `-` inicial; ≤512 BYTES (denylist
-/// deliberada, ADR-020). Error estático, sin eco.
+/// Sanitize V-12 model ID (beta.18, D-UI2; checker L3): trim; not empty; no
+/// whitespace/control or Cf format (bidi/ZWSP) inside; no `://`, `"`, `\` or
+/// backtick; no leading `-`; ≤512 BYTES (deliberate denylist, ADR-020).
+/// Static error, no echo.
 fn validated_model_id(raw: &str) -> Result<String, &'static str> {
     const INVALID: &str = "Invalid model ID: no spaces, control characters, \
                            quotes, backslash or backtick, and no leading '-' \
@@ -162,15 +163,15 @@ fn validated_model_id(raw: &str) -> Result<String, &'static str> {
     Ok(id.to_string())
 }
 
-/// ¿La clave capturada es utilizable (beta.18, D-UI2)? Booleano a propósito:
-/// trim, no vacía, sin control ni whitespace interior — jamás devuelve la clave.
+/// Is the captured key usable (beta.18, D-UI2)? Boolean on purpose: trim, not
+/// empty, no control or inner whitespace — never returns the key.
 fn is_valid_api_key(raw: &str) -> bool {
     let key = raw.trim();
     !key.is_empty() && !key.chars().any(|ch| ch.is_whitespace() || ch.is_control())
 }
 
-/// Línea SOLO-HOST del probe (beta.18, D-PROBE): autoridad pelada de la base
-/// ya validada (sin esquema/path/userinfo/clave); sin base, texto fijo del venv.
+/// Probe SOLO-HOST line (beta.18, D-PROBE): authority stripped from base already
+/// validated (no schema/path/userinfo/key); no base, fixed venv text.
 fn probe_host_line(api_base: Option<&str>) -> String {
     match api_base {
         Some(base) => {
@@ -183,8 +184,9 @@ fn probe_host_line(api_base: Option<&str>) -> String {
     }
 }
 
-/// A11y-I2: cláusula accionable por causa cerrada del probe (F1.5); el token
-/// viaja entre paréntesis y la frase dice qué corregir, sin genéricos.
+/// A11y-I2: actionable clause due to closed cause of the probe (F1.5); the
+/// token travels between parentheses and the phrase says what to correct,
+/// without generics.
 fn probe_failure_clause(cause: &str) -> &'static str {
     match cause {
         "auth" => "check the API key",
@@ -194,12 +196,12 @@ fn probe_failure_clause(cause: &str) -> &'static str {
     }
 }
 
-/// Rama ExternalApi de `plan_input` (V-12): captura base→ID→clave con
-/// repintado ante inválidos, selección manual del probe (espejo de la puerta
-/// V-20: default Skip, Esc aborta vía el puerto) y preselección en el buzón
-/// al salir por éxito, skip o no-disponible. Un probe ejecutado y fallido
-/// nunca preselecciona: el bucle vuelve a capturar con el error retenido en
-/// la pantalla base (A11y-I1). El Accept/Cancel final lo hace `plan_input`.
+/// ExternalApi branch of `plan_input` (V-12): capture base→ID→key with
+/// invalid repaint, manual selection of the probe (V-20 door mirror: default
+/// Skip, Esc aborts via the port) and preselection in the mailbox when
+/// exiting by success, skip or not-available. A probe run and failed never
+/// preselects: the loop recaptures with the error retained on the base
+/// screen (A11y-I1). The final Accept/Cancel is done by `plan_input`.
 pub(crate) fn plan_v12_input(
     ui: &dyn Ui,
     view: &HomeView,
@@ -207,26 +209,27 @@ pub(crate) fn plan_v12_input(
     http: &dyn HttpClient,
     host: &dyn HostProbe,
 ) -> Result<(), WizardError> {
-    // F1.3: tras capturar y validar los campos, el usuario elige
-    // «Test embedded model?» (espejo de la puerta V-20: default
-    // Skip, Esc aborta vía el puerto, nunca se salta a escondidas).
-    // Solo si elige Test hay exactamente UNA llamada; si falla, se
-    // vuelve a V-12 a corregir SIN preseleccionar nada (cero config
-    // escrita desde esta rama). Skip o no-disponible guardan con el
-    // aviso «configuration untested» en esta misma pantalla.
+    // F1.3: after capturing and validating the fields, the user
+    // chooses "Test embedded model?" (V-20 door mirror: default
+    // Skip, Esc aborts via port, never skips secretly). Only if you
+    // choose Test is there exactly ONE call; if it fails, it goes
+    // back to V-12 to fix WITHOUT preselecting anything (zero
+    // config written from this branch). Skip or not-available saved
+    // with the “configuration untested” notice on this same screen.
     let proc = StdCommandRunner;
     let vault_path = Path::new(&view.vault);
-    // A11y-I1: la pantalla vive FUERA del bucle — tras un probe
-    // fallido se reutiliza como base (con su línea de error) en vez
-    // de recrearla limpia, que `clear_screen` borraría al instante.
+    // A11y-I1: the screen lives OUTSIDE the loop — after a failed
+    // probe it is reused as a base (with its error line) instead of
+    // recreated clean, which `clear_screen` would instantly clear.
     let mut screen = api_screen(view, scopes);
     let (api_base, id, key, last_probe) = loop {
         ui.screen_panel(&screen.render());
-        // V-12 beta.18 (D-UI1/D-UI2): base opcional → ID → clave, UN prompt
-        // por campo con etiqueta+ejemplo+ayuda. Inválido o vacío repinta la
-        // MISMA pantalla base con línea ⚠️ estática (sin eco de lo tecleado,
-        // jamás de la clave) y re-pide el mismo prompt; Esc sigue cancelando
-        // vía el puerto. El vacío ya no aborta en silencio.
+        // V-12 beta.18 (D-UI1/D-UI2): optional base → ID → key, ONE prompt
+        // per field with label+example+help. Invalid or empty, it repaints
+        // the SAME base screen with a static ⚠️ line (without echo of what
+        // was typed, never of the password) and re-requests the same prompt;
+        // Esc continues to cancel via the port. An empty field no longer
+        // aborts in silence.
         let api_base = loop {
             let raw = ui.input(
                 "Provider base URL (optional; e.g. https://openrouter.ai/api/v1/ — leave empty for the provider default, without /embeddings)",
@@ -267,17 +270,18 @@ pub(crate) fn plan_v12_input(
             );
             ui.screen_panel(&retry.render());
         };
-        // L2: la clave recién capturada entra en el registro del
-        // scrubber ANTES del probe, para que log y paneles la tapen
-        // aunque un stderr ajeno la repita.
+        // L2: the newly captured key enters the scrubber log BEFORE
+        // the probe, so that log and panels cover it even if a
+        // foreign stderr repeats it.
         note_secrets(&[key.trim()]);
         let want_test = ui.select(
             "Test embedded model? (Enter = Skip, Esc = exit)",
             &["Skip", "Test embedded model"],
             0,
         )? == 1;
-        // S8: solo el éxito ejecutado deja evidencia; skip, no
-        // disponible o fallo (que re-pide) viajan con `None`.
+        // S8: only executed success leaves evidence; skip,
+        // unavailable or failure (re-ordering) travel with
+        // `None`.
         let mut last_probe: Option<LastProbe> = None;
         if !want_test {
             screen
@@ -285,11 +289,11 @@ pub(crate) fn plan_v12_input(
                 .push_str("\n⚠️ Configuration untested (probe skipped by you).\n");
             break (api_base, id, key, last_probe);
         }
-        // D-PROBE (beta.18): la única llamada corre dentro de una pantalla
-        // de operación estilo V-13 (spinner+barra, banner/stage, 1 hito) —
-        // espejo del spec de `run_change_stages` (application/embedder_stages.rs,
-        // donde la gate V-20 corre anidada). La línea de log inicial es
-        // SOLO-HOST, sin clave ni userinfo.
+        // D-PROBE (beta.18): the only call runs inside a V-13 style operation
+        // screen (spinner+bar, banner/stage, 1 milestone) — mirror of the
+        // `run_change_stages` spec (application/embedder_stages.rs, where the
+        // V-20 gate runs nested). The initial log line is HOST-ONLY, without
+        // password or userinfo.
         let spec = ProgressSpec {
             title: "Testing embedded model".to_string(),
             steps: 1,
@@ -298,9 +302,9 @@ pub(crate) fn plan_v12_input(
             header: Some(progress_screen(view, "🟣 Change Embedder 🟣", scopes).render()),
             banner: "Testing embedded model",
         };
-        // shortcut: los llamadores de `plan_input` no enhebran un CancelToken
-        // real (el de cli/home es local y no llega aquí); el probe está
-        // acotado por PROBE_HTTP_TIMEOUT (30 s) / timeout del subproceso.
+        // shortcut: `plan_input` callers don't thread an actual CancelToken
+        // (the one in cli/home is local and doesn't get here); the probe is
+        // bounded by PROBE_HTTP_TIMEOUT (30 s) / thread timeout.
         let cancel = CancelToken::new();
         let probe_line = probe_host_line(api_base.as_deref());
         let mut outcome: Option<ApiProbeOutcome> = None;
@@ -333,9 +337,9 @@ pub(crate) fn plan_v12_input(
                 break (api_base, id, key, last_probe);
             }
             ApiProbeOutcome::Failed { cause } => {
-                // A11y-I1/I2: la línea de error queda EN la pantalla
-                // base del bucle (la siguiente iteración la repinta
-                // retenida, no limpia) y nombra la acción por causa.
+                // A11y-I1/I2: the error line remains ON the base
+                // screen of the loop (the next iteration repaints it
+                // held, not clean) and names the action by cause.
                 screen.body.push_str(&format!(
                     "\n⚠️ Probe failed ({cause}): {}.\n",
                     probe_failure_clause(cause)
@@ -344,8 +348,9 @@ pub(crate) fn plan_v12_input(
             }
         }
     };
-    // Un proveedor API no descarga pesos locales: la línea va
-    // integrada en esta misma pantalla repintada (sin panel aparte).
+    // An API provider does not download local weights: the line is
+    // integrated into this same repainted screen (without a separate
+    // panel).
     screen.body.push_str("\nDownload: none (API model)\n");
     ui.screen_panel(&screen.render());
     preselect_external_model(id.trim(), api_base.as_deref(), key.trim(), last_probe, host);

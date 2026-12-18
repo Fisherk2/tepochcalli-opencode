@@ -1,6 +1,6 @@
-//! I4/I5 (split de `install_phases.rs`, S3): puerta V-19 + venv (I4) y deps
-//! en el venv + gate `test-embed` + `index-meta.json` + verificación (I5).
-//! Orquestadas por `run_phases_stages`.
+//! I4/I5 (split of `install_phases.rs`, S3): gate V-19 + venv (I4) and deps
+//! in the venv + gate `test-embed` + `index-meta.json` + verification (I5).
+//! Orchestrated by `run_phases_stages`.
 
 use tepochcalli::adapters::SysHostProbe;
 use tepochcalli::application::failure::log_milestone;
@@ -19,8 +19,8 @@ use super::install_phases::{
     finish_step, resume_skip, run_phase_step, stage_failed, RunFlags, StageCtx,
 };
 
-/// I4: puerta V-19 primero; luego bootstrap del `uv` pineado como
-/// sub-paso (uv reubicado a I4) y creación del venv.
+/// I4: V-19 door first; then bootstrap the pinned `uv` as a
+/// sub-step (uv relocated to I4) and create the venv.
 pub(crate) fn run_i4(
     path: &VaultPath,
     flags: &RunFlags,
@@ -30,13 +30,14 @@ pub(crate) fn run_i4(
     aware_http: &CancelAwareHttp,
     aware: &CancelAwareProc,
 ) -> Result<(), u8> {
-    // La lista de V‑19 sale del `uv.lock` ya publicado por I1, filtrada por
-    // el device que I3 dejó persistido (el mismo extra del sync de I5).
+    // The V‑19 list comes from the `uv.lock` already published by I1,
+    // filtered by the device that I3 left persisted (the same extra from
+    // I5's sync).
     let device = read_completed_report(path.as_path()).and_then(|report| report.device);
-    // ADR-027/028: vendor+CC de la sonda (snapshot memoizado del proceso)
-    // eligen la rueda del mismo sync que V-19 anuncia. En I4 la lista es
-    // preview: el vendor es por precedencia de sonda (la elección de fila
-    // en memoria manda en el sync real de I5; ver ADR-028 §6).
+    // ADR-027/028: probe vendor+CC (memoized process snapshot) choose the
+    // same sync wheel as V-19 advertises. In I4 the list is preview: the
+    // vendor is by probe precedence (the choice of row in memory governs
+    // the current sync of I5; see ADR-028 §6).
     let facts = SysHostProbe.snapshot();
     let cc = facts.compute_capability();
     let vendor = facts.primary_vendor();
@@ -60,8 +61,8 @@ pub(crate) fn run_i4(
     }
     let skip_i4 = flags.resume && resume_skip(stderr, path, Stage::I4, " (venv cached)");
     if !skip_i4 {
-        // El bootstrap del `uv` es idempotente: con el binario ya en su sitio
-        // (resume tras borrar el venv) solo se recrea el venv.
+        // The `uv` bootstrap is idempotent: with the binary already in place
+        // (it resumes after deleting the venv) only the venv is recreated.
         let uv = path
             .as_path()
             .join(".tepochcalli")
@@ -94,10 +95,10 @@ pub(crate) fn run_i4(
     Ok(())
 }
 
-/// I5: deps en el venv; al final: gate `test-embed` + `index-meta.json`
-/// (con `revision`) + verificación estructural (gate/sidecar/verificación de I5).
-/// Devuelve el reporte que I5 dejó (`Some`) para el anuncio final; con
-/// `--resume` reenvía el de I3 tal cual sin re-ejecutar nada.
+/// I5: deps in venv; at the end: gate `test-embed` + `index-meta.json` (with
+/// `revision`) + structural check (gate/sidecar/I5 check). Returns the report
+/// that I5 left (`Some`) for the final announcement; with `--resume` resume I3 as
+/// is without re-executing anything.
 pub(crate) fn run_i5(
     ctx: &StageCtx<'_>,
     stderr: &mut dyn std::io::Write,
@@ -110,15 +111,16 @@ pub(crate) fn run_i5(
     if skip_i5 {
         return Ok(carried);
     }
-    // ADR-026: el extra de torch del sync sale del device ya persistido en
-    // I3 (reporte arrastrado) o, en resume, del TOML vivo vía el lector
-    // compartido — nunca de una relectura ad hoc.
+    // ADR-026: the sync torch extra comes out of the device already
+    // persisted in I3 (report dragged) or, in short, from the live TOML
+    // via the shared reader — never from an ad hoc reread.
     let device = carried
         .as_ref()
         .and_then(|report| report.device.clone())
         .or_else(|| read_completed_report(ctx.path.as_path()).and_then(|report| report.device));
-    // ADR-028: el vendor elegido en la fila (reporte en memoria) manda en
-    // el sync real; sin él (resume), la precedencia de sonda NVIDIA>AMD.
+    // ADR-028: the vendor chosen in the queue (in-memory report) commands
+    // the current sync; without it (resume), the NVIDIA>AMD probe
+    // precedence.
     let facts = SysHostProbe.snapshot();
     let cc = facts.compute_capability();
     let vendor = carried
@@ -133,8 +135,9 @@ pub(crate) fn run_i5(
         |_| record_sync(ctx.path.as_path(), extra),
         |err| stage_failed(ctx.ui, ctx.path, Stage::I5, ctx.flags, err),
     )?;
-    // El gate exige el venv de I4 (única reinterpretación legal del
-    // orden): con `--skip-model` se omite con aviso en V-17.
+    // The gate requires the venv of I4 (only legal reinterpretation
+    // of the order): with `--skip-model` it is omitted with notice
+    // in V-17.
     let base = match carried.or_else(|| read_completed_report(ctx.path.as_path())) {
         Some(base) => base,
         None => {
@@ -157,9 +160,9 @@ pub(crate) fn run_i5(
     Ok(Some(picked))
 }
 
-/// Gate `test-embed` + trust consent + `phase7` + verificación estructural de
-/// I5. Devuelve el reporte ya gated para el anuncio final (mismo orden de
-/// hitos: gate → trust → phase7 → verify → marcador).
+/// Gate `test-embed` + trust consent + `phase7` + I5 structural verification.
+/// Returns the report already gated for the final announcement (same order of
+/// milestones: gate → trust → phase7 → verify → marker).
 fn gate_and_verify(
     ctx: &StageCtx<'_>,
     stderr: &mut dyn std::io::Write,
@@ -169,8 +172,9 @@ fn gate_and_verify(
     base: Phase6Report,
 ) -> Result<Phase6Report, u8> {
     let (path, flags, ui) = (ctx.path, ctx.flags, ctx.ui);
-    // El gate exige el venv de I4 (única reinterpretación legal del
-    // orden): con `--skip-model` se omite con aviso en V-17.
+    // The gate requires the venv of I4 (only legal reinterpretation
+    // of the order): with `--skip-model` it is omitted with notice
+    // in V-17.
     let picked = if base.provider == "local" && base.model.is_some() {
         let gate_deps = Phase6Deps {
             ui,
@@ -181,10 +185,10 @@ fn gate_and_verify(
             non_interactive: flags.non_interactive,
         };
         let model = base.model.clone().unwrap_or_default();
-        // V‑20: el gate es OPT-IN (default Saltar). Saltar no es fallo: sigue
-        // el reporte `base` sin evidencia (dims `None` → phase7 `dims: null`,
-        // verify corre igual). Esc ⇒ `UserAborted` tipado ⇒ rollback V‑18
-        // del lifecycle, nunca skip.
+        // V‑20: the gate is OPT-IN (default Skip). Skipping is not a failure:
+        // it follows the `base` report without evidence (dims `None` → phase7
+        // `dims: null`, verify runs the same). Esc ⇒ `UserAborted` typed ⇒
+        // rollback V‑18 of the lifecycle, never skip.
         let view = home_view(path.as_path());
         match tepochcalli::application::v20_gate(ui, flags.non_interactive, "I5", &view, &model) {
             Ok(true) => {
@@ -196,12 +200,12 @@ fn gate_and_verify(
                     base.device.as_deref().unwrap_or("cpu"),
                     None,
                 );
-                // ADR-027 §6: con device CUDA el fallo del gate pregunta si
-                // reintentar en CPU (nunca silencioso). Aceptar persiste
-                // `device = "cpu"` con el escritor de I3 (provider/modelo
-                // intactos) y re-corre SOLO el gate — la rueda ya instalada
-                // corre `device=cpu` sin re-sync. Declinar/Esc o un segundo
-                // fallo conservan la semántica fatal (V-18, exit 45).
+                // ADR-027 §6: with CUDA device the gate failure asks
+                // whether to retry on the CPU (never silent). OK persist
+                // `device = "cpu"` with the I3 writer (provider/model
+                // intact) and re-run ONLY the gate — the already installed
+                // wheel runs `device=cpu` without re-sync. Decline/Esc or a
+                // second failure retains fatal semantics (V-18, exit 45).
                 let outcome = match outcome {
                     Err(err)
                         if !flags.non_interactive

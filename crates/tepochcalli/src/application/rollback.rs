@@ -1,17 +1,17 @@
-//! R-offline-3: deshacer una instalación fallida o cancelada.
+//! R-offline-3: Undo a failed or canceled installation.
 //!
-//! Orden inverso al de ejecución: primero lo que vive FUERA del runtime
-//! (`opencode.json` de I1, payload y placeholders de I1) y después el
-//! runtime. Dentro de él solo se compensan las etapas que ESTA corrida
-//! añadió más allá del snapshot; lo ya hecho antes se respeta. I3 se
-//! restaura con los bytes del snapshot: reescribir `provider = "none"`
-//! (instalación degradada) está prohibido por R-offline-4.
-//! Tras compensar, el rollback MIDE el resultado contra el snapshot y lo
-//! declara en un [`RollbackReport`]: quien lo llama ya no afirma «el vault
-//! quedó como estaba» sin haberlo comprobado.
+//! Inverse order of execution: first what lives OUTSIDE the runtime
+//! (`opencode.json` of I1, payload and placeholders of I1) and then the
+//! runtime. Within it, only the stages that THIS run added beyond the
+//! snapshot are compensated; What has been done before is respected. I3 is
+//! restored with the snapshot bytes: rewriting `provider = "none"`
+//! (degraded installation) is prohibited by R-offline-4. After
+//! compensating, the rollback MEASURES the result against the snapshot and
+//! declares it in a [`RollbackReport`]: the caller no longer states "the
+//! vault was left as it was" without having verified it.
 //!
-//! Excepción P2 (ADR-023 §4.6): los snapshots de modelo MATERIALIZADOS se
-//! conservan (acumulación D-015); solo se purgan los parciales.
+//! Exception P2 (ADR-023 §4.6): MATERIALIZED model snapshots are
+//! preserved (rollup D-015); only partials are purged.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -36,13 +36,14 @@ use super::phase8::OPENCODE_JSON;
 use super::rollback_verify::{bytes_match, prune_empty_ancestors_of, relative, verify};
 use super::staging;
 
-/// Estado del vault justo ANTES del primer write de una corrida de install.
+/// State of the vault just BEFORE the first write of an install run.
 #[derive(Debug)]
 pub struct InstallSnapshot {
     pub(super) vault_existed: bool,
     pub(super) runtime_existed: bool,
     pub(super) resources_existed: bool,
-    /// Raíces que I1 escribe FUERA del runtime, con su existencia previa.
+    /// Roots that I1 writes OUTSIDE the runtime, with its previous
+    /// existence.
     pub(super) scopes: Vec<(&'static str, bool)>,
     pub(super) config: Option<Vec<u8>>,
     pub(super) opencode_json: Option<Vec<u8>>,
@@ -53,12 +54,13 @@ pub struct InstallSnapshot {
 }
 
 impl InstallSnapshot {
-    /// Captura read-only (nunca crea nada). Se llama ANTES de
-    /// `ensure_vault_dir`: un vault inexistente es un estado válido.
+    /// Captures read-only (never creates anything). Called BEFORE
+    /// `ensure_vault_dir`: a non-existent vault is a valid state.
     ///
-    /// Un fichero que existe y no se puede leer (EACCES, EISDIR, EMFILE, EIO)
-    /// es un error tipado, nunca «no existía»: registrarlo como ausente haría
-    /// que el rollback lo borrase, con el modelo/device/API key dentro.
+    /// A file that exists and cannot be read (EACCES, EISDIR, EMFILE, EIO) is
+    /// a typed error, it never "did not exist": registering it as absent
+    /// would cause the rollback to delete it, with the model/device/API key
+    /// inside.
     pub fn capture(vault: &Path) -> Result<Self, WizardError> {
         Ok(Self {
             vault_existed: vault.is_dir(),
@@ -77,10 +79,9 @@ impl InstallSnapshot {
         })
     }
 
-    /// Evidencia de escritura de ESTA corrida: una etapa (el preámbulo no
-    /// marca) que el snapshot no tenía. Decide si un 41 compensa: un Esc
-    /// en un prompt previo a I1 no deja nada que deshacer; un Esc tras I1
-    /// sí.
+    /// Evidence of writing THIS run: a stage (the preamble does not mark)
+    /// that the snapshot did not have. Decide if a 41 pays off: an Esc at
+    /// a prompt before I1 leaves nothing to undo; an Esc after I1 yes.
     #[must_use]
     pub fn wrote_phases(&self, vault: &Path) -> bool {
         completed_phases(vault)
@@ -88,11 +89,11 @@ impl InstallSnapshot {
             .any(|stage| !self.completed.contains(&stage))
     }
 
-    /// Plan PREDICHO de restauración para cabecera V‑18 (se muestra ANTES de
-    /// compensar): las mismas etapas que `compensate()` deshace (las que esta
-    /// corrida añadió sobre el snapshot), en su orden inverso de ejecución.
-    /// Es predicción honesta para la cabecera; la verdad medida llega en el
-    /// `RollbackReport` y se anuncia al terminar.
+    /// PREDICTED restore plan for V‑18 header (shown BEFORE compensating):
+    /// the same stages that `compensate()` undoes (the ones this run added on
+    /// top of the snapshot), in their reverse order of execution. It is
+    /// honest prediction for the header; the measured truth arrives in the
+    /// `RollbackReport` and is announced upon completion.
     #[must_use]
     pub fn restore_plan(&self, vault: &Path) -> Vec<String> {
         use super::model_download::snapshot_is_materialized;
@@ -126,7 +127,8 @@ impl InstallSnapshot {
         if !self.runtime_existed {
             if let Ok(entries) = std::fs::read_dir(vault.join(RUNTIME_DIR)) {
                 for entry in entries.flatten() {
-                    // `models/` ya quedó anunciado arriba (conservado P2).
+                    // `models/` was already announced above (preserved
+                    // P2).
                     if entry.path() == models {
                         continue;
                     }
@@ -145,9 +147,9 @@ impl InstallSnapshot {
     }
 }
 
-/// Lee un fichero vivo para el snapshot: `Ok(None)` SOLO si no existe. Un
-/// fichero ilegible es un error tipado (nunca «ausente»), y `NotFound` es el
-/// único kind que puede significar «no existía». Compartido con el rollback del Update.
+/// Read a live file for the snapshot: `Ok(None)` ONLY if it does not exist. An
+/// unreadable file is a type error (never "absent"), and `NotFound` is the only type
+/// that can mean "did not exist." Shared with the Update rollback.
 pub(super) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, WizardError> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -159,9 +161,9 @@ pub(super) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, WizardError>
 /// Restores the snapshotted bytes or removes the file the run created; shared
 /// with the Update rollback (`update_backup`).
 pub(super) fn restore_or_remove(target: &Path, before: Option<&[u8]>) {
-    // Un target que es un enlace no se toca: escribir a través de él
-    // contaminaría su destino fuera del vault (L2-8). Se deja el enlace y la
-    // verificación `bytes_match` lo reportará como resto.
+    // A target that is a link is not touched: writing through it would
+    // contaminate its destination outside the vault (L2-8). The link is left
+    // and the `bytes_match` check will report it as remainder.
     if std::fs::symlink_metadata(target).is_ok_and(|m| m.file_type().is_symlink()) {
         return;
     }
@@ -175,7 +177,7 @@ pub(super) fn restore_or_remove(target: &Path, before: Option<&[u8]>) {
     }
 }
 
-/// Restaura un fichero rastreado: la etiqueta entra solo si los bytes cambian.
+/// Restores a tracked file: the tag enters only if the bytes change.
 fn restore_tracked(path: &Path, before: Option<&[u8]>, label: &str, compensated: &mut Vec<String>) {
     if !bytes_match(path, before) {
         compensated.push(label.to_string());
@@ -183,44 +185,47 @@ fn restore_tracked(path: &Path, before: Option<&[u8]>, label: &str, compensated:
     restore_or_remove(path, before);
 }
 
-/// Resultado MEDIDO del rollback contra el snapshot: qué se deshizo, qué
-/// sobrevivió sin ser del instalador y qué quedó sin poder compensar.
+/// MEASURED result of the rollback against the snapshot: what was
+/// undone, what survived without being from the installer and what was
+/// left without being able to compensate.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct RollbackReport {
-    /// Rótulos de lo que esta corrida deshizo (vacío = no había nada).
+    /// Labels of what this bullfight undid (emptiness = there was
+    /// nothing).
     pub compensated: Vec<String>,
-    /// Rutas relativas que siguen presentes y no deberían.
+    /// Relative paths that are still present and should
+    /// not be.
     pub leftovers: Vec<String>,
-    /// Contenido del usuario que se conservó a propósito (no es un resto).
+    /// User content that was purposefully preserved (not a remainder).
     pub preserved: Vec<String>,
-    /// Milisegundos que tardó el cierre; se publica para explicar la espera.
+    /// Milliseconds it took to close; is published to explain the wait.
     pub elapsed_ms: u128,
-    /// Error de borrado durante la compensación, en su propia clave: no es
-    /// una fase deshecha ni un resto medido.
+    /// Erase error during compensation, in its own key: it is not an
+    /// undone phase or a measured remainder.
     pub error: Option<String>,
 }
 
 impl RollbackReport {
-    /// `true` cuando no quedó ningún resto del instalador.
+    /// `true` when no remnants of the installer remained.
     #[must_use]
     pub fn is_complete(&self) -> bool {
         self.leftovers.is_empty()
     }
 }
 
-/// R-offline-3: deshace una instalación fallida o cancelada y MIDE el
-/// resultado. En orden inverso: primero lo que escribe fuera del runtime
-/// (I1: merge + payload), después el runtime. Un `--resume` NO revierte lo que ya estaba:
-/// solo las fases que esta corrida añadió más allá de `snapshot.completed`.
+/// R-offline-3: Undo a failed or canceled installation and MEASURE the result. In reverse
+/// order: first what you write outside of runtime (I1: merge + payload), then runtime. A
+/// `--resume` does NOT revert what was already there: only the phases this run added
+/// beyond `snapshot.completed`.
 ///
-/// Publica su avance por `emit_progress`: borrar el runtime entero (51k
-/// entradas medidas) tarda minutos y una compensación muda parece un cuelgue.
+/// Post your progress by `emit_progress`: clearing the entire runtime (51k
+/// measured entries) takes minutes and a dumb offset looks like a crash.
 pub fn rollback_install(vault: &Path, snapshot: &InstallSnapshot) -> RollbackReport {
     rollback_install_with_progress(vault, snapshot, &mut crate::ports::emit_progress)
 }
 
-/// Igual que [`rollback_install`] con un sumidero de avance explícito (los
-/// tests capturan las líneas; producción usa el stderr del puerto).
+/// Same as [`rollback_install`] with an explicit rollback sink (tests
+/// capture the lines; production uses the port's stderr).
 pub fn rollback_install_with_progress(
     vault: &Path,
     snapshot: &InstallSnapshot,
@@ -229,8 +234,8 @@ pub fn rollback_install_with_progress(
     let started = Instant::now();
     let mut compensated = Vec::new();
     let error = compensate(vault, snapshot, &mut compensated, on_progress).err();
-    // Un error de borrado NO puede callar la medición: `verify` corre igual y
-    // declara los restos; el error viaja en su propia clave del informe.
+    // A deletion error CANNOT silence the measurement: `verify` runs the same
+    // and declares the remainders; the error travels in its own report key.
     let (leftovers, preserved) = verify(vault, snapshot);
     RollbackReport {
         compensated,
@@ -241,11 +246,11 @@ pub fn rollback_install_with_progress(
     }
 }
 
-/// Deshace lo que esta corrida añadió más allá del snapshot y acumula los
-/// rótulos de lo que efectivamente se deshizo. Los fallos de borrado se
-/// propagan con la ruta y el motivo (`<ruta>: <causa>`): el informe medido los
-/// publica tal cual. `Err` es un `String`: el `WizardError` es `Copy` y no
-/// puede nombrar qué ruta falló.
+/// Undoes what this run added beyond the snapshot and accumulates the labels
+/// of what was actually undone. Delete failures are propagated with path and
+/// reason (`<path>: <cause>`): the measured report publishes them as is. `Err`
+/// is a `String`: the `WizardError` is `Copy` and cannot name which path
+/// failed.
 fn compensate(
     vault: &Path,
     snapshot: &InstallSnapshot,
@@ -256,19 +261,20 @@ fn compensate(
         .into_iter()
         .filter(|stage| !snapshot.completed.contains(stage))
         .collect();
-    // Un fallo no corta las compensaciones posteriores (el orden inverso y
-    // los restos medidos se conservan): se guarda y se propaga al final.
+    // A fault does not cut off subsequent offsets (the reverse order and
+    // measured remainders are preserved): it is saved and propagated to
+    // the end.
     let mut failure: Option<String> = None;
-    // ADR-022: un staging nunca es contenido del usuario; una instalación
-    // cancelada puede dejar uno y el rollback lo borra y lo reporta.
+    // ADR-022: a staging is never user content; a canceled installation
+    // can leave one and the rollback deletes it and reports it.
     match staging::clear_stale(vault) {
         Ok(true) => compensated.push("staging".to_string()),
         Ok(false) => {}
         Err(err) => failure = Some(format!("{}: {err}", staging::STAGING_DIR)),
     }
     crate::ports::advance_active_stage();
-    // I1 deja rastro fuera (y antes) del runtime: compensa primero. I5 deja
-    // el sidecar del índice.
+    // I1 leaves trace outside (and before) runtime: compensate first. I5
+    // leaves the index sidecar.
     if executed.contains(&Stage::I1) {
         // The snapshot holds the pre-merge bytes.
         restore_or_remove(
@@ -292,21 +298,21 @@ fn compensate(
         compensated.push("I4".to_string());
         crate::ports::advance_active_stage();
     }
-    // P2 (ADR-023 §4.6): se conservan los snapshots materializados; solo se
-    // purgan los parciales. `true` = algo se purgó.
+    // P2 (ADR-023 §4.6): materialized snapshots are preserved; only
+    // partials are purged. `true` = something was purged.
     let models = model_dir::resolve_silent(vault).unwrap_or_else(|_| model_dir::default_dir(vault));
     if retain_complete_purge_new(&models, &snapshot.models) {
         compensated.push("models (partials purged)".to_string());
         crate::ports::advance_active_stage();
     }
     if !snapshot.runtime_existed {
-        // Todo el runtime (`bin/`, `venv/`, `db/`, `tepochcalli.toml`,
-        // markers) lo creó esta corrida: se va entero MENOS los modelos
-        // conservados de arriba.
+        // The entire runtime (`bin/`, `venv/`, `db/`,
+        // `tepochcalli.toml`, markers) was created by this run: it goes
+        // in its entirety MINUS the preserved models from above.
         let runtime = vault.join(RUNTIME_DIR);
         if runtime.exists() && !runtime.is_dir() {
-            // `.tepochcalli` como fichero: `remove_scope` lo rechaza sin
-            // tocar permisos (determinista también como root).
+            // `.tepochcalli` as file: `remove_scope` rejects it without
+            // touching permissions (deterministic also as root).
             let rel = relative(vault, &runtime);
             failure = Some(format!("{rel}: {}", WizardError::PermissionDenied));
         }
@@ -317,9 +323,9 @@ fn compensate(
         }
         crate::ports::advance_active_stage();
     } else {
-        // Config/meta/state van SIEMPRE a los bytes del snapshot: escribirlos
-        // iguales no es un cambio (`completed_phases` no distingue una etapa
-        // re-ejecutada de una que ya estaba).
+        // Config/meta/state ALWAYS go to the snapshot bytes: writing them the
+        // same is not a change (`completed_phases` does not distinguish a
+        // re-executed stage from one that was already there).
         let config = config_path(vault);
         let index_meta = index_meta_path(vault);
         let state = vault.join(INSTALL_STATE_PATH);
@@ -330,7 +336,7 @@ fn compensate(
         crate::ports::advance_active_stage();
     }
     if !snapshot.resources_existed {
-        // `remove_dir` se niega si hay algo: el contenido del usuario manda.
+        // `remove_dir` is denied if anything: user content rules.
         let resources = vault.join(RESOURCES_DIR);
         if resources.is_dir() && std::fs::remove_dir(&resources).is_ok() {
             compensated.push("resources".to_string());
@@ -339,7 +345,8 @@ fn compensate(
     failure.map_or(Ok(()), Err)
 }
 
-/// Borra el runtime de esta corrida MENOS `models/`; un fallo no corta el resto.
+/// Clear the runtime of this run LESS `models/`; one mistake does not cut the
+/// rest.
 fn remove_runtime_except_models(
     runtime: &Path,
     models: &Path,
@@ -350,7 +357,7 @@ fn remove_runtime_except_models(
     let mut failure = None;
     if let Ok(entries) = std::fs::read_dir(runtime) {
         for entry in entries.flatten() {
-            // shortcut: `models/` ya quedó conservado/purgado arriba.
+            // shortcut: `models/` was already preserved/purged above.
             let path = entry.path();
             if path == models {
                 continue;
@@ -365,15 +372,16 @@ fn remove_runtime_except_models(
     failure
 }
 
-/// Una entrada del runtime; el token FRESCO evita reabortar el borrado.
+/// A runtime entry; the FRESH token avoids reaborting the delete.
 #[cfg(unix)]
 fn remove_runtime_entry(
     vault: &Path,
     path: &Path,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), WizardError> {
-    // Los enlaces se desvinculan sin seguirlos; los dirs van por el cierre con
-    // avance (la barra ya se cerró: un borrado mudo de minutos parece cuelgue).
+    // Links are unlinked without following them; the dirs go for closing with
+    // advance (the bar has already closed: a silent deletion of minutes seems
+    // to hang).
     let is_dir = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir());
     if !is_dir {
         return std::fs::remove_file(path).map_err(super::maintenance::map_fs);

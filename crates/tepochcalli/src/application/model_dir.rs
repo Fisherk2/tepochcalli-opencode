@@ -1,18 +1,18 @@
-//! Destino de modelos del wizard (`MODEL_DIR`, ADR-023 §4.3).
+//! Destination of wizard models (`MODEL_DIR`, ADR-023 §4.3).
 //!
-//! La fuente es `<vault>/opencode.json → mcp.servers["tepochcalli-rag"]
-//! .environment.MODEL_DIR`, la misma que leen el MCP y el flow. Ausente,
-//! ilegible o con JSON roto ⇒ default canónico con `tracing::debug!` (nunca
-//! un fallo de arranque). Un valor que escapa del vault por `..` o por ruta
-//! absoluta es error tipado ANTES de tocar disco.
+//! The source is `<vault>/opencode.json → mcp.servers["tepochcalli-rag"]
+//! .environment.MODEL_DIR`, the same one read by MCP and flow. Absent,
+//! garbled, or broken JSON ⇒ canonical default with `tracing::debug!`
+//! (never a boot failure). A value that escapes the vault by `..` or by
+//! absolute path is typed error BEFORE touching disk.
 //!
-//! Excepción del symlink: si el valor resuelve EXACTAMENTE al default canónico
-//! (`<vault>/.tepochcalli/models`), se acepta y se devuelve SIN resolver, para
-//! que `HF_HOME` conserve el enlace al otro disco (mismo criterio que
+//! Symlink exception: if the value resolves EXACTLY to the canonical default
+//! (`<vault>/.tepochcalli/models`), it is accepted and returned UNresolved, so
+//! that `HF_HOME` preserves the link to the other disk (same criteria as
 //! `tepochcalli_flow.config.resolve_models_dir`).
 //!
-//! Error: [`WizardError::PhaseFailed`] (42) es la variante existente para una
-//! config del vault inválida; no se añade código de salida.
+//! Error: [`WizardError::PhaseFailed`] (42) is the existing variant for an
+//! invalid vault config; no exit code is added.
 
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -25,23 +25,23 @@ use super::flow_cli::MODELS_DIR;
 use super::installer::RUNTIME_DIR;
 use super::phase8::{MANAGED_RAG, MODEL_DIR_ENV, OPENCODE_JSON};
 
-/// Default canónico SIN resolver (`<vault>/.tepochcalli/models`): el symlink
-/// es legítimo y lo publica `HF_HOME`.
+/// UNresolved canonical default (`<vault>/.tepochcalli/models`): The symlink
+/// is legitimate and published by `HF_HOME`.
 #[must_use]
 pub fn default_dir(vault: &Path) -> PathBuf {
     vault.join(RUNTIME_DIR).join(MODELS_DIR)
 }
 
-/// Destino efectivo de modelos: el `MODEL_DIR` del `opencode.json` o el
-/// default. Frontera B′: `..`, ruta inválida o escape del vault es
-/// `PhaseFailed`; el default symlinkeado se acepta sin resolver.
+/// Effective destination of models: the `MODEL_DIR` of `opencode.json`
+/// or the default. Border B′: `..`, invalid path or vault escape is
+/// `PhaseFailed`; the symlinked default is accepted unresolved.
 pub fn resolve(vault: &Path) -> Result<PathBuf, WizardError> {
     resolve_with(vault, true)
 }
 
-/// Igual que [`resolve`] sin el `DEBUG` del fallback: lo usan la captura y la
-/// medición del rollback, que no deben añadir líneas DEBUG al trail de una
-/// instalación (contrato S7 de `e2e_log_security`).
+/// Same as [`resolve`] without fallback `DEBUG`: used by rollback capture and
+/// measurement, which should not add DEBUG lines to an installation trail
+/// (`e2e_log_security` S7 contract).
 pub(crate) fn resolve_silent(vault: &Path) -> Result<PathBuf, WizardError> {
     resolve_with(vault, false)
 }
@@ -80,8 +80,9 @@ fn resolve_with(vault: &Path, log_fallback: bool) -> Result<PathBuf, WizardError
     let Some(resolved) = resolve_lenient(&anchored) else {
         return Err(WizardError::PhaseFailed);
     };
-    // El valor canónico se acepta aunque `models` sea un symlink fuera del
-    // vault: es el contrato del default (benchmarks/modelos en otro disco).
+    // The canonical value is accepted even if `models` is a symlink outside
+    // the vault: it is the default contract (benchmarks/models on another
+    // disk).
     if resolve_lenient(&default).is_some_and(|canonical| canonical == resolved) {
         if log_fallback {
             debug!("MODEL_DIR canónico: {raw}");
@@ -97,8 +98,8 @@ fn resolve_with(vault: &Path, log_fallback: bool) -> Result<PathBuf, WizardError
     Ok(resolved)
 }
 
-/// `environment.MODEL_DIR` del servidor gestionado; `None` cubre ausente,
-/// JSON roto y cualquier forma que no sea un string (fallback al default).
+/// `environment.MODEL_DIR` from managed server; `None` covers missing,
+/// broken JSON and any form that is not a string (fallback to default).
 fn configured(vault: &Path) -> Option<String> {
     let bytes = std::fs::read(vault.join(OPENCODE_JSON)).ok()?;
     let doc: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
@@ -111,9 +112,9 @@ fn configured(vault: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `canonicalize` del prefijo existente (sigue symlinks de directorio) + el
-/// resto tal cual; un enlace colgante se sigue a mano porque `canonicalize`
-/// falla y un escape por symlink no puede pasar la frontera B′.
+/// `canonicalize` the existing prefix (follows directory symlinks) + the
+/// rest as is; a dangling link is followed by hand because `canonicalize`
+/// fails and a symlink escape cannot pass the B′ border.
 fn resolve_lenient(path: &Path) -> Option<PathBuf> {
     resolve_bounded(path, 40)
 }

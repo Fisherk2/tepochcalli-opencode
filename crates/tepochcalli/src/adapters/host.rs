@@ -25,17 +25,18 @@ const NVIDIA_SMI_ARGS: &[&str] = &["--query-gpu=name,compute_cap", "--format=csv
 const ROCM_SMI_PRODUCT_ARGS: &[&str] = &["--showproduct"];
 const ROCM_SMI_NAME_ARGS: &[&str] = &["--showproductname"];
 
-/// Parsea el CC de una línea `name, 6.1` de nvidia-smi: split en la ÚLTIMA
-/// coma (el nombre no lleva comas, pero el split manda), trim, y `maj.min`
-/// → `(u8, u8)`; cualquier fallo ⇒ `None` (la GPU existe, el CC no se sabe).
+/// Parse the CC of a line `name, 6.1` from nvidia-smi: split in the LAST
+/// comma (name does not have commas, but split rules), trim, and `maj.min` →
+/// `(u8, u8)`; any failure ⇒ `None` (GPU exists, CC unknown).
 fn parse_compute_capability(line: &str) -> Option<(u8, u8)> {
     let (_, cc) = line.rsplit_once(',')?;
     let (major, minor) = cc.trim().split_once('.')?;
     Some((major.trim().parse().ok()?, minor.trim().parse().ok()?))
 }
 
-/// Nombre de la primera línea de la sonda: en nvidia-smi va antes de la
-/// última coma (`name, 6.1`); en rocm-smi la línea entera es el nombre.
+/// Name of the first line of the probe: in nvidia-smi it goes before
+/// the last comma (`name, 6.1`); in rocm-smi the entire line is the
+/// name.
 fn gpu_name(line: &str, has_cc: bool) -> String {
     if has_cc {
         if let Some((name, _)) = line.rsplit_once(',') {
@@ -55,8 +56,8 @@ fn nonzero_gib(bytes: u64) -> Option<f64> {
 }
 
 /// First `name` (or `name.exe`, for Windows layouts browsed from anywhere)
-/// found under `dirs`, else `None`. Una sola lookup con una sola regla .exe:
-/// `tool_present_in` y la sonda de GPU comparten esta función.
+/// found under `dirs`, else `None`. A single lookup with a single .exe rule:
+/// `tool_present_in` and the GPU probe share this function.
 #[must_use]
 pub fn find_tool_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     dirs.iter().find_map(|dir| {
@@ -72,9 +73,9 @@ pub fn find_tool_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     })
 }
 
-/// Los dirs reales del `PATH` del proceso (S-4/L4-5): única fuente para el
-/// chequeo de prereqs (obsidian/opencode desde `main`) y para la sonda GPU
-/// cross-OS (`gpu()` del probe).
+/// The current `PATH` dirs of the process (S-4/L4-5): sole source for the
+/// prereqs check (obsidian/opencode from `main`) and for the GPU cross-OS
+/// probe (`gpu()` from the probe).
 #[must_use]
 pub fn path_dirs() -> Vec<PathBuf> {
     std::env::var_os("PATH")
@@ -110,11 +111,11 @@ fn run_first_line(program: &Path, args: &[&str], timeout: Duration) -> Option<St
     })
 }
 
-/// Parsea la salida de `rocm-smi --showproduct` (ADR-028): nombre de la
-/// primera línea `Product Name`/`Marketing Name` y gfx de la primera línea
-/// `GFX Version: gfxNNNN` (minúsculas, tal cual). Multi-GPU: mandan las
-/// primeras ocurrencias (la primera GPU de la herramienta, como en NVIDIA).
-/// Sin identificador legible en una línea ⇒ ese dato `None`.
+/// Parse the output of `rocm-smi --showproduct` (ADR-028): name from the
+/// first line `Product Name`/`Marketing Name` and gfx from the first line
+/// `GFX Version: gfxNNNN` (lowercase, as is). Multi-GPU: they rule the
+/// first occurrences (the first GPU in the tool, as in NVIDIA). No readable
+/// identifier on a line ⇒ that data `None`.
 fn parse_rocm_showproduct(text: &str) -> (Option<String>, Option<String>) {
     fn after_last_colon(line: &str) -> Option<String> {
         let value = line.rsplit(':').next()?.trim();
@@ -163,15 +164,16 @@ impl HostProbe for SysHostProbe {
         Self::cached_facts().gpus
     }
 
-    /// Una sola `System::new_all()` por corrida (L5-1): el snapshot cachea
-    /// RAM y GPU — la sonda GPU cross-OS viaja dentro del mismo snapshot.
+    /// A single `System::new_all()` per run (L5-1): the snapshot caches
+    /// RAM and GPU — the cross-OS GPU probe travels within the same
+    /// snapshot.
     fn snapshot(&self) -> HostFacts {
         Self::cached_facts()
     }
 }
 
 impl SysHostProbe {
-    /// Snapshot memoizado del proceso (los menús llaman 4+ veces).
+    /// Memorized snapshot of the process (menus calls 4+ times).
     fn cached_facts() -> HostFacts {
         let cached = CACHE.lock().ok().and_then(|guard| guard.clone());
         match cached {
@@ -194,12 +196,11 @@ impl SysHostProbe {
 
 static CACHE: std::sync::Mutex<Option<HostFacts>> = std::sync::Mutex::new(None);
 
-/// Sonda GPU cross-OS via `find_tool_in` (misma fuente de `PATH`, L4-5);
-/// nunca crashea la instalación: fallo/ausencia de una herramienta se salta
-/// en silencio. ADR-028: se prueban AMBAS herramientas (sin retorno
-/// temprano) y el resultado lleva una entrada por vendor detectado; en
-/// cada una manda su primera GPU (heterogéneos intra-vendor: atajo
-/// declarado, ADR-027 §consecuencias).
+/// Cross-OS GPU probe via `find_tool_in` (same source as `PATH`, L4-5); The
+/// installation never crashes: failure/absence of a tool skips silently.
+/// ADR-028: BOTH tools are tested (no early return) and the result has one
+/// entry per vendor detected; In each one, its first GPU controls
+/// (intra-vendor heterogeneous: declared shortcut, ADR-027 §consequences).
 fn gpu_probe() -> Vec<GpuInfo> {
     let dirs = path_dirs();
     let mut gpus = Vec::new();

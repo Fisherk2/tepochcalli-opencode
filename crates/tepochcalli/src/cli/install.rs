@@ -1,10 +1,11 @@
-//! `install` flag parsing (T6) + preámbulo (gates, vault dir selection) +
-//! hand-off a `run_phases` (I1–I5), `--model`/`--revision` validation y
-//! mapeo offline. Ciclo de vida posterior (primer write, compensación V-18,
-//! reporte del rollback): `install_lifecycle.rs`.
+//! `install` flag parsing (T6) + preamble (gates, vault dir selection) +
+//! hand-off to `run_phases` (I1–I5), `--model`/`--revision` validation and
+//! offline mapping. Postlifecycle (first write, V-18 offset, rollback
+//! report): `install_lifecycle.rs`.
 //!
-//! Umbral 501-700 justificado (CODE_STYLE): un solo tema — el borde CLI de
-//! `install` (flags, gates pre-write, destino y hand-off a las fases).
+//! Threshold 501-700 justified (CODE_STYLE): a single issue — the
+//! `install` CLI edge (flags, pre-write gates, target and hand-off to
+//! phases).
 
 use std::path::Path;
 
@@ -43,11 +44,12 @@ const INSTALL_SPEC: FlagSpec = FlagSpec {
     boolean: &["--non-interactive", "--skip-model", "--resume", "--offline"],
 };
 
-/// Composition root · alcance PROMPT = preparación (flags, gates y destino).
-/// V-05 es la confirmación de `cli/home.rs`, ANTES de despachar; la selección
-/// de embedder (V-14/V-11) sí vive en `run_stages`, pero antes de I1. El guard
-/// traduce SIGINT a un token propio que NO se comparte con las fases: un
-/// Ctrl+C aquí sale 41 de inmediato, sin entrar en compensación.
+/// Composition root · PROMPT scope = preparation (flags, gates and
+/// destination). V-05 is the confirmation of `cli/home.rs`, BEFORE
+/// dispatching; the embedder selection (V-14/V-11) does live in `run_stages`,
+/// but before I1. The guard translates SIGINT into its own token that is NOT
+/// shared with the phases: a Ctrl+C here outputs 41 immediately, without
+/// entering offset.
 pub(crate) fn run_install(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -66,8 +68,8 @@ pub(crate) fn run_install(
     }
 }
 
-/// Estado que la preparación entrega a las fases. El token de fase se crea
-/// dentro de `run_phases_and_rollback`: ningún alcance ajeno lo observa.
+/// State that the preparation delivers to the phases. The phase token is
+/// created inside `run_phases_and_rollback`: no outside scope observes it.
 pub(crate) struct PreparedInstall {
     pub(crate) vault: VaultPath,
     pub(crate) payload: PayloadArgs,
@@ -76,9 +78,9 @@ pub(crate) struct PreparedInstall {
     pub(crate) snapshot: tepochcalli::application::InstallSnapshot,
 }
 
-/// V-14 → V-11/V-12: pregunta el embedder ANTES del primer write (solo
-/// interactivo, sin `--model` y con el buzón vacío). `--skip-model` elige
-/// «Configurar después» directamente.
+/// V-14 → V-11/V-12: asks the embedder BEFORE the first write
+/// (interactive only, without `--model` and with the mailbox empty).
+/// `--skip-model` choose “Configure later” directly.
 fn plan_embedder(
     ui: &dyn Ui,
     raw: &str,
@@ -105,9 +107,10 @@ fn plan_embedder(
     }
 }
 
-/// Flag parsing, gates y destino (`--non-interactive`/`--skip-model`/`--vault`/
-/// `--payload` eligen [`HeadlessUi`] frente a [`TtyUi`]); todo ANTES del primer
-/// hito de etapa y del primer write en `capture_and_ensure`.
+/// Flag parsing, gates and destination
+/// (`--non-interactive`/`--skip-model`/`--vault`/ `--payload` choose
+/// [`HeadlessUi`] vs [`TtyUi`]); everything BEFORE the first stage milestone
+/// and the first write in `capture_and_ensure`.
 fn prepare_install(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -141,13 +144,14 @@ fn prepare_install(
             None,
         )
     })?;
-    // Log incremental desde el arranque: el panel de fallo reutiliza esta
-    // misma ruta, así el fichero lleva los hitos y no solo el diagnóstico.
+    // Incremental log from startup: the fault panel reuses this same path,
+    // so the file contains the milestones and not just the diagnosis.
     let log = tepochcalli::application::failure::begin_run_log();
     log_milestone(&format!("install start — log {}", log.display()));
     let (raw, run_flags) = preamble(&*ui, &flags, stderr)?;
     plan_embedder(&*ui, &raw, non_interactive, skip_model, &run_flags)?;
-    // R-offline-3 (T15): huella read-only del vault ANTES del primer write.
+    // R-offline-3 (T15): read-only fingerprint of the vault BEFORE the
+    // first write.
     let (vault_path, snapshot) = capture_and_ensure(&*ui, &raw, stderr, prompt, prompt_guard)?;
     note_run_secrets(&raw);
     Ok(PreparedInstall {
@@ -159,7 +163,8 @@ fn prepare_install(
     })
 }
 
-/// Validación de uso de `install` (exit 2, sin red): payload y modelo.
+/// Validation of use of `install` (exit 2, without network): payload
+/// and model.
 fn validate_flags(
     flags: &ParsedFlags,
     payload: &PayloadArgs,
@@ -183,8 +188,8 @@ fn validate_flags(
     )
 }
 
-/// S7: la clave viva del vault se anota para el escritor del log (el archivo
-/// y el trail la redactan aunque viaje en el stderr del hijo).
+/// S7: the live key of the vault is written down for the log writer (the
+/// file and the trail write it even if it travels in the child's stderr).
 fn note_run_secrets(raw: &str) {
     let noted = tepochcalli::application::failure::secrets_from_vault(Path::new(raw));
     tepochcalli::adapters::logging::note_secrets(
@@ -192,9 +197,9 @@ fn note_run_secrets(raw: &str) {
     );
 }
 
-/// Gates pre-write (prerrequisitos → destino → offline → preflight); devuelve
-/// el vault crudo y los flags de etapa. El menú V-14 y el snapshot siguen en
-/// `prepare_install` (su orden es contrato).
+/// Gates pre-write (prerequisites → destination → offline → preflight);
+/// returns the raw vault and stage flags. The V-14 menu and the snapshot are
+/// still in `prepare_install` (their order is contract).
 fn preamble(
     ui: &dyn Ui,
     flags: &ParsedFlags,
@@ -211,7 +216,8 @@ fn preamble(
     };
     prereqs_gate(ui, stderr)?;
     log_milestone("preamble: prerequisites ok");
-    // Destino: `--vault` gana; si no, el cwd del proceso.
+    // Destination: `--vault` wins; if not, the cwd of the
+    // process.
     let raw = resolve_vault_for_install(ui, flags.value("--vault"))?;
     // One line naming the absolute target before the first write (destino).
     let target =
@@ -229,21 +235,23 @@ fn preamble(
     Ok((raw, run_flags))
 }
 
-/// El `Ui` del instalador: [`HeadlessUi`] con las filas reales de V-10 en
-/// `--non-interactive`, [`TtyUi`] en interactivo. Sin «Configurar después»
-/// `--skip-model` falla tipado, nunca cae en LocalCpu (~470 MB sin avisar).
+/// The installer `Ui`: [`HeadlessUi`] with current V-10 rows in
+/// `--non-interactive`, [`TtyUi`] in interactive. Without "Configure After"
+/// `--skip-model` fails typing, never drops to LocalCpu (~470 MB without
+/// warning).
 fn install_ui(non_interactive: bool, skip_model: bool) -> Result<Box<dyn Ui>, WizardError> {
     if non_interactive {
-        // Las filas de V-10 dependen de la GPU: la misma lista que ve el menú
-        // se resuelve aquí (el snapshot del probe está memoizado por corrida),
-        // así `--skip-model` apunta a la fila «Configurar después» de verdad y
-        // reordenar el menú rompe esta búsqueda en vez de remapear el flag.
+        // The V-10 rows are GPU dependent: the same list that the menu sees is
+        // resolved here (the probe snapshot is memoized per run), so
+        // `--skip-model` points to the "Configure later" row for real and
+        // reordering the menu breaks this search instead of remapping the
+        // flag.
         let rows = embedder_rows(&SysHostProbe.snapshot());
         let skip_row = rows
             .iter()
             .position(|(choice, _)| *choice == EmbedderChoice::ConfigureLater)
             .ok_or(WizardError::Internal)?;
-        let default_row = 0; // V-10[0] == LocalCpu (sin preselección, ADR-020)
+        let default_row = 0; // V-10[0] == LocalCpu (no preset, ADR-020)
         Ok(Box::new(HeadlessUi::for_install(
             skip_row,
             default_row,
@@ -257,8 +265,8 @@ fn install_ui(non_interactive: bool, skip_model: bool) -> Result<Box<dyn Ui>, Wi
 /// Prerrequisitos (RAM/disco/plataforma) — missing tools only warn.
 /// `Err(code)` is the panel already emitted, on both failures.
 fn prereqs_gate(ui: &dyn Ui, stderr: &mut dyn std::io::Write) -> Result<(), u8> {
-    // L4-5 (S-4): las path_dirs reales llegan del adapter — main es el caller
-    // del composition-edge; la sonda GPU comparte la misma fuente de `PATH`.
+    // L4-5 (S-4): the current path_dirs arrive from the adapter — main is the
+    // composition-edge caller; the GPU probe shares the same `PATH` source.
     let disk_cwd = match std::env::current_dir() {
         Ok(cwd) => cwd,
         Err(_) => {
@@ -326,7 +334,8 @@ fn resolve_vault_for_install(ui: &dyn Ui, vault: Option<&str>) -> Result<String,
 }
 
 /// T14: offline pre-check BEFORE the vault is touched (exit 21, no writes).
-/// Válido: payload local + cache (o litellm), o un resume con I1 por artefacto.
+/// Valid: local payload + cache (or litellm), or a summary with I1 per
+/// artifact.
 fn offline_guard(
     ui: &dyn Ui,
     raw: &str,
@@ -340,8 +349,8 @@ fn offline_guard(
     let local_model_cached = embedder_presence(vault) == EmbedderPresence::LocalModel;
     let cache_ready = flags.skip_model || local_model_cached || litellm_config_present(vault);
     let resume_payload_local = flags.resume && is_phase_done(vault, Stage::I1);
-    // El payload embebido en la rueda es local: `--offline` funciona sin
-    // `--payload` siempre que esté completo (validado por `embedded_payload_dir`).
+    // The payload embedded in the wheel is local: `--offline` works without
+    // `--payload` as long as it is complete (validated by `embedded_payload_dir`).
     let payload_ready = payload_local_ready(payload_dir) || embedded_payload_dir().is_ok();
     guard_offline_before_touch(true, payload_ready, cache_ready, resume_payload_local).map_err(
         |err| {
@@ -356,8 +365,9 @@ fn offline_guard(
     )
 }
 
-/// R-offline-1 (T13): sin red no se toca el vault — cero ficheros. Solo el
-/// override `--payload-url` sondea: el payload por defecto viaja en la rueda.
+/// R-offline-1 (T13): without network the vault is not touched — zero files.
+/// Only the `--payload-url` override polls: the default payload travels in
+/// the wheel.
 fn network_preflight(
     ui: &dyn Ui,
     offline: bool,
@@ -366,12 +376,14 @@ fn network_preflight(
 ) -> Result<(), u8> {
     if !offline {
         if let Some(url) = payload_endpoint(payload_dir, url_override) {
-            // Con un mirror http sin TLS el sondeo espera al consentimiento de
-            // `run_phases` (probar http antes de consentir saltaría el gate).
+            // With an http mirror without TLS the probe waits for the consent
+            // of `run_phases` (trying http before consenting would skip the
+            // gate).
             if mirror_http_non_loopback(&url) {
                 return Ok(());
             }
-            // HEAD status-aware: un 404 se dice en ~ms en vez de agotar el GET.
+            // HEAD status-aware: a 404 is said in ~ms instead of exhausting the
+            // GET.
             match UreqHttpClient::new().probe_asset(&url) {
                 Ok(true) => {}
                 Ok(false) => {
@@ -441,9 +453,9 @@ pub(crate) fn validate_payload_flags(
 }
 
 /// `--model`/`--revision`/`--device` usage validation (install + `config
-/// embedder`, exit 2, no network touched): mismas reglas del wizard
-/// (`is_plausible_hf_id`, `is_sha40_revision`, `is_valid_device`), y
-/// `--device` exige `--model` y choca con `--skip-model`.
+/// embedder`, exit 2, no network touched): same wizard rules
+/// (`is_plausible_hf_id`, `is_sha40_revision`, `is_valid_device`), and
+/// `--device` requires `--model` and clashes with `--skip-model`.
 pub(crate) fn validate_model_flags(
     command: &str,
     model: Option<&str>,

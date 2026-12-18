@@ -1,10 +1,10 @@
-//! Probe manual del embedder API (beta.17, F1.3): UNA llamada al endpoint
-//! elegido, solo cuando el usuario la pide en V-12. Con base URL el wizard
-//! habla HTTP directo por el puerto [`HttpClient`]; sin base delega en el
-//! subcomando `embed-probe` del flow vía el python del venv (si existe en
-//! este momento). La clave nunca viaja por argv: cabecera Bearer en memoria
-//! o env del hijo. El veredicto es un token de causa cerrado (F1.5), sin
-//! cuerpos del proveedor ni mensajes con la clave.
+//! Probe manual embedder API (beta.17, F1.3): ONE call to the chosen
+//! endpoint, only when the user requests it in V-12. Based on URL the
+//! wizard speaks direct HTTP through the port [`HttpClient`]; baseless
+//! delegates to the `embed-probe` subcommand of flow via venv's python (if
+//! it exists at this time). The key never travels via argv:Bearer header in
+//! memory or child env. The verdict is a closed cause token (F1.5), with no
+//! provider bodies or key messages.
 
 use std::path::Path;
 use std::time::Instant;
@@ -17,35 +17,39 @@ use super::flow_contract::FLOW_MODULE;
 use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 use super::text::{json_bool, json_escape, json_string, json_u32, json_u64};
 
-/// Veredicto del probe: éxito medido, fallo clasificado o no disponible
-/// (sin base y sin venv en este momento ⇒ equivale a saltar con aviso).
+/// Prob verdict: measured success, classified failure or not available
+/// (no base and no venv at this time ⇒ equivalent to jump with
+/// warning).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiProbeOutcome {
-    /// Dimensiones del primer vector y latencia medida de la llamada.
+    /// Dimensions of the first vector and measured latency of the
+    /// call.
     Ok { dims: u32, latency_ms: u64 },
     /// Causa cerrada F1.5: `auth` | `not_found` | `bad_request` |
     /// `rate_limited` | `timeout` | `network`.
     Failed { cause: &'static str },
-    /// Sin endpoint conocido ni venv disponible: no se hizo llamada alguna.
+    /// No known endpoint or venv available: no call was made.
     Unavailable,
 }
 
-/// Presupuesto del POST directo con base (F1.3: llamada corta y acotada).
+/// Direct POST budget with base (F1.3: short and bounded call).
 pub const PROBE_HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Subcomando del flow para la ruta sin base (el wizard no conoce endpoints
-/// nativos de proveedores: `mistral/…` lo resuelve LiteLLM en el venv).
+/// Subcommand of the flow for the path without base (the wizard does not
+/// know native endpoints of providers: `mistral/…` is resolved by LiteLLM
+/// in the venv).
 const EMBED_PROBE_SUBCOMMAND: &str = "embed-probe";
-/// Entradas del probe por env del hijo: la clave jamás en argv (F1.3).
+/// Probe entries by child env: key never in argv (F1.3).
 const PROBE_MODEL_ENV: &str = "TEPOCHCALLI_PROBE_MODEL";
 const PROBE_API_KEY_ENV: &str = "TEPOCHCALLI_PROBE_API_KEY";
 const PROBE_API_VERSION_ENV: &str = "TEPOCHCALLI_PROBE_API_VERSION";
 
-/// UNA llamada al endpoint elegido por el usuario (nunca automática):
-/// con base, POST directo `{base}/embeddings`; sin base, el subcomando
-/// `embed-probe` en el venv del vault si el intérprete ya existe en este
-/// momento (en un install fresco aún no: `Unavailable`, que el llamador
-/// trata como Skip con aviso — nunca bloquea ni reordena stages).
+/// ONE call to the endpoint chosen by the user (never automatic): based,
+/// direct POST `{base}/embeddings`; baseless, the `embed-probe`
+/// subcommand in the vault venv if the interpreter already exists at
+/// this time (in a fresh install not yet: `Unavailable`, which the
+/// caller treats as Skip with warning — it never blocks or reorders
+/// stages).
 pub fn probe_api_model(
     http: &dyn HttpClient,
     proc: &dyn CommandRunner,
@@ -76,8 +80,8 @@ fn probe_http(http: &dyn HttpClient, base: &str, model: &str, api_key: &str) -> 
                     dims,
                     latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 },
-                // Éxito HTTP con cuerpo inutilizable: vocabulario cerrado,
-                // sin el cuerpo crudo (decisión de hueco F1.3/F1.5).
+                // HTTP success with unusable body: closed vocabulary,
+                // without raw body (gap decision F1.3/F1.5).
                 None => ApiProbeOutcome::Failed {
                     cause: "bad_request",
                 },
@@ -89,9 +93,9 @@ fn probe_http(http: &dyn HttpClient, base: &str, model: &str, api_key: &str) -> 
     }
 }
 
-/// Causas F1.5 por status: 401/403 auth; 404 not_found; 429 rate_limited;
-/// resto de 4xx bad_request; 3xx/5xx ⇒ network (proveedor caído o mal
-/// dirigido, sin cuerpo nunca).
+/// Causes F1.5 by status: 401/403 auth; 404 not_found; 429 rate_limited;
+/// rest of 4xx bad_request; 3xx/5xx ⇒ network (provider down or
+/// misdirected, no body ever).
 fn cause_for_status(status: u16) -> &'static str {
     match status {
         401 | 403 => "auth",
@@ -102,7 +106,7 @@ fn cause_for_status(status: u16) -> &'static str {
     }
 }
 
-/// Dims = longitud de `data[0].embedding` en el cuerpo OpenAI-style.
+/// Dims = length of `data[0].embedding` in OpenAI-style body.
 fn dims_from_body(bytes: &[u8]) -> Option<u32> {
     let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     let embedding = value.get("data")?.get(0)?.get("embedding")?.as_array()?;
@@ -140,13 +144,13 @@ fn probe_subprocess(
             None => ApiProbeOutcome::Unavailable,
         },
         Err(WizardError::Timeout) => ApiProbeOutcome::Failed { cause: "timeout" },
-        // Spawn/status roto del hijo: infraestructura, no veredicto — el
-        // llamador lo muestra como no disponible y guarda con aviso.
+        // Spawn/broken status of child: infrastructure, no verdict —
+        // caller shows it as unavailable and saves with warning.
         Err(_) => ApiProbeOutcome::Unavailable,
     }
 }
 
-/// Vocabulario cerrado F1.5: cualquier otra cosa del hijo cae a `network`.
+/// Closed vocabulary F1.5: anything else in the child falls to `network`.
 fn closed_cause(raw: Option<&str>) -> &'static str {
     match raw {
         Some("auth") => "auth",

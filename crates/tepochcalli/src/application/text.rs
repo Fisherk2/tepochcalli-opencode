@@ -3,7 +3,7 @@
 //! one-line flow CLI contracts (`embed-check`, `refresh`, `rag_status`).
 //!
 //! One copy each — shared by the I3 menu, the change/delete stages, maintenance, I5 and I1
-//! (antes: cinco copias idénticas del mismo lector). Hand-rolled on purpose:
+//! (before: five identical copies of the same reader). Hand-rolled on purpose:
 //! the contracts are flat one-line JSON — smaller than invoking a serde
 //! dependency in the spawn path — and every reader/escaper here is covered
 //! by the round-trip tests below (`reader ↔ writer`, pinned in dd12cef).
@@ -16,10 +16,10 @@ use crate::domain::Provider;
 /// and returns `Some("")` for an empty value (the consumer decides whether
 /// blank means "absent"; see [`super::failure`] for the filtering example).
 ///
-/// Nota: `strip_prefix` casa por prefijo (un `mode` entra en las líneas
-/// `model…`); hoy el cheque de `=` las rechaza, así que la herencia del
-/// matching es inofensiva — una clave futura con prefijo de otra requeriría
-/// el límite de palabra explícito.
+/// Note: `strip_prefix` matches by prefix (a `mode` goes into the lines
+/// `model…`); today the `=` check rejects them, so inheritance matching is
+/// harmless — a future key prefixed by another would require the explicit
+/// word boundary.
 pub(crate) fn config_value(body: &str, key: &str) -> Option<String> {
     body.lines().find_map(|line| {
         let rest = line
@@ -32,9 +32,9 @@ pub(crate) fn config_value(body: &str, key: &str) -> Option<String> {
     })
 }
 
-/// Writer-side escape for basic strings (TOML y JSON comparten esta forma):
-/// backslash y comilla escapados, controles C0 y DEL/C1 como `\n`/`\r`/`\t`
-/// cortos y el resto como `\\u00XX` — jamás un control crudo rompiendo la línea.
+/// Writer-side escape for basic strings (TOML and JSON share this form): escaped
+/// backslash and quotes, C0 and DEL/C1 controls as short `\n`/`\r`/`\t` and the
+/// rest as `\\u00XX` — never a raw control breaking the line.
 fn escape_basic_string(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
@@ -113,29 +113,30 @@ pub(crate) fn json_escape(raw: &str) -> String {
     escape_basic_string(raw)
 }
 
-/// `true` cuando el cuerpo de config pide la ruta 5 degradada
-/// (`provider = "none"`). Fuente única del chequeo: `--resume` (artefacto
-/// I5) y `read_completed_report` (vuelve a
-/// armar el reporte de salida 5 desde la config escrita).
+/// `true` when the config body asks for degraded path 5 (`provider =
+/// "none"`). Single source of the check: `--resume` (artifact I5) and
+/// `read_completed_report` (reassembles output report 5 from the written
+/// config).
 pub(crate) fn provider_is_none(body: &str) -> bool {
     provider_of(body) == Some(Provider::None)
 }
 
-/// `provider` de la config cuando es uno de los bytes canónicos (ADR-021); un
-/// valor desconocido queda `None` y el caller conserva su comportamiento.
+/// `provider` from the config when it is one of the canonical bytes
+/// (ADR-021); an unknown value becomes `None` and the caller retains its
+/// behavior.
 pub(crate) fn provider_of(body: &str) -> Option<Provider> {
     config_value(body, "provider")
         .as_deref()
         .and_then(|value| Provider::try_from(value).ok())
 }
 
-/// `true` cuando `raw` es plausible como id de modelo de HuggingFace
-/// (`org/model`, o modelo escueto): segmentos no vacíos de [A-Za-z0-9._-],
-/// sin empezar por `-`, sin `?`/`#`/control, longitud ≤ 96. Puerta de borde
-/// ANTES de la API/gate: un id hostil (`../evilo`, `x\ny`) ni consulta.
+/// `true` when `raw` is plausible as HuggingFace model id (`org/model`, or
+/// bare model): non-empty segments of [A-Za-z0-9._-], without starting with
+/// `-`, without `?`/`#`/control, length ≤ 96. Edge gate BEFORE API/gate: a
+/// hostile id (`../evilo`, `x\ny`) or query.
 ///
-/// No es validación de HF: el gate sigue siendo ground truth; esto solo
-/// cierra el margen del transporte (URLs → `HF_API_BASE{id}`).
+/// It is not HF validation: the gate is still ground truth; this only
+/// closes the transport margin (URLs → `HF_API_BASE{id}`).
 pub fn is_plausible_hf_id(raw: &str) -> bool {
     let plausible_segment = |segment: &str| {
         !segment.is_empty()
@@ -154,7 +155,7 @@ pub fn is_plausible_hf_id(raw: &str) -> bool {
 }
 
 /// Display of an optional measured figure: present ⇒ value, absent ⇒ the
-/// shared "(sin dato)" placeholder (change and the two CLI flags).
+/// shared "(without data)" placeholder (change and the two CLI flags).
 ///
 /// `pub` (not `pub(crate)`) because `main.rs` draws the same two summary
 /// lines; the rest of the module stays internal.

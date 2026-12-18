@@ -1,18 +1,20 @@
-//! Descarga de modelos vía CLI de HuggingFace (S2, ADR-023 §4.4).
+//! Downloading models via HuggingFace CLI (S2, ADR-023 §4.4).
 //!
-//! Sustituye la descarga en proceso (dentro del venv, vía librería) por
-//! el subprocess `uvx --from "huggingface_hub==2.7.0" hf download …` con cwd
-//! en `state_dir()` (ADR-017) y el `uvx` del host (nunca el pineado del venv,
-//! que nace en I4). El gate `test-embed` (`embedder_gate`) no cambia de
-//! semántica: tras la descarga verifica el snapshot materializado.
+//! Replaces the download in process (within the venv, via the library) with
+//! the subprocess `uvx --from "huggingface_hub==2.7.0" hf download …` with
+//! cwd in `state_dir()` (ADR-017) and the `uvx` of the host (never the
+//! pinning of the venv, which is born in I4). The `test-embed` gate
+//! (`embedder_gate`) does not change its semantics: after downloading it
+//! verifies the materialized snapshot.
 //!
-//! La barra `%` consume el `tqdm` del stderr del hijo (patrón b9, ya en
-//! `adapters::std_proc`); el total sale de `hf download … --dry-run` y sin
-//! red no hay `%` (nunca un porcentaje inventado, R-offline-1).
+//! The `%` bar consumes the `tqdm` of the child stderr (pattern b9,
+//! already in `adapters::std_proc`); the total comes out of `hf download …
+//! --dry-run` and without network there is no `%` (never a made-up
+//! percentage, R-offline-1).
 //!
-//! Este módulo es solo el CLI: pin, argv de los tres subprocesos (`models
-//! info`, dry-run y descarga), sus parsers y el runner. El layout de los
-//! snapshots vive en `application::snapshots`.
+//! This module is just the CLI: pin, argv of the three threads (`models
+//! info`, dry-run and download), their parsers and the runner. The
+//! snapshot layout lives in `application::snapshots`.
 
 use std::path::{Path, PathBuf};
 
@@ -25,22 +27,23 @@ use super::prereqs::find_tool_path_in;
 use super::snapshots::{purge_new_snapshots, snapshot_dir, snapshot_names};
 use super::text::is_plausible_hf_id;
 
-/// Pin del CLI de HuggingFace (ADR-023 §4.4; `click` es dependencia núcleo,
-// errata documentada: el extra `huggingface_hub[cli]` no existe en v2.7.0).
+/// HuggingFace CLI Pin (ADR-023 §4.4; `click` is core dependency, documented
+/// errata: `huggingface_hub[cli]` extra does not exist in v2.7.0).
 pub const HF_PIN: &str = "huggingface_hub==2.7.0";
-/// Globs de exclusión del snapshot (un solo `--exclude`, ADR-023 §4.4).
+/// Snapshot exclusion globs (a single `--exclude`, ADR-023 §4.4).
 pub const EXCLUDE_GLOBS: &str = "onnx/*,openvino/*,openvino_model.*,*.h5,*.onnx,*.msgpack";
-/// Programa lanzado: el `uvx` del host (prerequisito del canal `uvx tepochcalli`).
+/// Program launched: the host's `uvx` (channel prerequisite `uvx tepochcalli`).
 const UVX_PROGRAM: &str = "uvx";
 
-/// Prefijo `uvx --from <pin> hf` compartido por los tres subprocesos.
+/// `uvx --from <pin> hf` prefix shared by all three threads.
 fn uvx_prefix() -> Vec<String> {
     vec!["--from".to_string(), HF_PIN.to_string(), "hf".to_string()]
 }
 
-/// Puerta común de los tres builders: un id hostil (`--local-dir=/tmp`) o
-/// una revisión no-SHA-40 (`../x`) se rechazan ANTES de spawnear, aunque el
-/// llamador ya las hubiera validado (V-11 no pasa por `validate_model_flags`).
+/// Common gate of all three builders: a hostile id (`--local-dir=/tmp`) or a
+/// non-SHA-40 revision (`../x`) are rejected BEFORE spawning, even if the
+/// caller has already validated them (V-11 does not go through
+/// `validate_model_flags`).
 fn check_model_and_revision(model_id: &str, revision: &str) -> Result<(), WizardError> {
     if !is_plausible_hf_id(model_id) {
         return Err(WizardError::ModelInvalid);
@@ -51,8 +54,9 @@ fn check_model_and_revision(model_id: &str, revision: &str) -> Result<(), Wizard
     Ok(())
 }
 
-/// `--` delante del posicional: un id que empiece por `-` nunca se interpreta
-/// como flag (la puerta ya lo rechaza; el `--` es la segunda barrera).
+/// `--` in front of the positional: an id starting with `-` is never
+/// interpreted as a flag (the gate already rejects it; the `--` is the second
+/// barrier).
 fn download_argv_parts(model_id: &str, revision: &str, dest: &Path, dry_run: bool) -> Vec<String> {
     let mut argv = uvx_prefix();
     argv.extend(
@@ -74,7 +78,7 @@ fn download_argv_parts(model_id: &str, revision: &str, dest: &Path, dry_run: boo
     argv
 }
 
-/// Comando exacto de descarga (ADR-023 §4.4): `uvx --from
+/// Exact download command (ADR-023 §4.4): `uvx --from
 /// "huggingface_hub==2.7.0" hf download --revision <sha-40> --exclude
 /// <globs> --local-dir <MODEL_DIR>/<slug>@<sha> -- <id>`.
 pub fn download_argv(
@@ -86,9 +90,9 @@ pub fn download_argv(
     Ok(download_argv_parts(model_id, revision, dest, false))
 }
 
-/// `hf models info --format json -- <id>`: el SHA del HEAD (no existen `hf
-/// repo info` ni `hf rev-parse` en v2.7.0; el `--format` global lo consume
-/// el grupo en cualquier posición, `_cli_utils._consume_format_flags_for_leaf`).
+/// `hf models info --format json -- <id>`: The SHA of the HEAD (there is no `hf
+/// repo info` or `hf rev-parse` in v2.7.0; the global `--format` is consumed by
+/// the group at any position, `_cli_utils._consume_format_flags_for_leaf`).
 pub fn models_info_argv(model_id: &str) -> Result<Vec<String>, WizardError> {
     if !is_plausible_hf_id(model_id) {
         return Err(WizardError::ModelInvalid);
@@ -98,9 +102,9 @@ pub fn models_info_argv(model_id: &str) -> Result<Vec<String>, WizardError> {
     Ok(argv)
 }
 
-/// El total de la barra sale del dry-run con salida JSON (misma descarga +
-/// `--dry-run --format json` ANTES del `--`); sin red el hijo falla y NO hay
-/// total.
+/// Bar total exits dry-run with JSON output (same download + `--dry-run
+/// --format json` BEFORE `--`); without network the child fails and there is
+/// NO total.
 pub fn dry_run_argv(
     model_id: &str,
     revision: &str,
@@ -110,57 +114,62 @@ pub fn dry_run_argv(
     Ok(download_argv_parts(model_id, revision, dest, true))
 }
 
-/// `uvx` del host resuelto en los dirs del `PATH` (nunca el pineado del
-/// venv). `None` = prerequisito ausente (lo diagnostica quien llama, S3).
+/// host `uvx` resolved to `PATH` dirs (never venv pinning). `None` =
+/// absent prerequisite (diagnosed by the caller, S3).
 #[must_use]
 pub fn resolve_uvx(path_dirs: &[PathBuf]) -> Option<PathBuf> {
     find_tool_path_in(UVX_PROGRAM, path_dirs)
 }
 
-/// Parámetros de la descarga que viajan juntos: `uvx` ya resuelto, base de
-/// modelos, id pineado, revisión SHA-40 y token opcional (solo al env del
-/// hijo). Evita la firma de 8 argumentos y el error de intercambiar
-/// `model_id` por `revision` (mismo patrón que `GateRequest`).
+/// Download parameters that travel together: `uvx` already resolved, model
+/// base, pinned id, SHA-40 revision and optional token (only to child
+/// env). Avoids signing 8 arguments and the error of exchanging `model_id`
+/// for `revision` (same pattern as `GateRequest`).
 #[derive(Debug, Clone, Copy)]
 pub struct DownloadSpec<'a> {
-    /// `uvx` del host ya resuelto (`resolve_uvx`).
+    /// Host `uvx` already resolved
+    /// (`resolve_uvx`).
     pub uvx: &'a Path,
-    /// Directorio base de modelos (`MODEL_DIR` del vault, lo resuelve S3).
+    /// Model base directory (vault's MODEL_DIR, resolved by S3).
     pub models_base: &'a Path,
-    /// Id del modelo en el Hub (`BAAI/bge-m3`).
+    /// Id of the model in the Hub
+    /// (`BAAI/bge-m3`).
     pub model_id: &'a str,
-    /// Revisión pineada (SHA de 40 hex, sale de `resolve_head_sha`).
+    /// Pinned revision (40 hex SHA, comes out of
+    /// `resolve_head_sha`).
     pub revision: &'a str,
-    /// Token para repos `gated` (solo al env del hijo, nunca al argv).
+    /// Token for `gated` repos (only to child env, never to argv).
     pub token: Option<&'a str>,
 }
 
-/// El token viaja SOLO en el env del hijo (patrón de `flow_cli`). `HF_HOME`
-/// apunta a `models` (ADR-023 §4.4) para que el cache de HF no caiga en el
-/// home del usuario; el runner hace `env_clear`, así que nada más se hereda.
+/// The token travels ONLY in the child env (`flow_cli` pattern). `HF_HOME`
+/// points to `models` (ADR-023 §4.4) so that the HF cache does not fall on
+/// the user's home; the runner does `env_clear`, so nothing else is
+/// inherited.
 fn child_env(models: Option<&Path>, token: Option<&str>) -> Vec<(&'static str, String)> {
     let mut env = Vec::with_capacity(2);
     if let Some(models) = models {
         env.push(("HF_HOME", models.to_string_lossy().into_owned()));
     }
     if let Some(secret) = token {
-        // shortcut: sin token no hay par que scrubear (T11g).
+        // shortcut: without token there is no pair to scrub
+        // (T11g).
         env.push(("HF_TOKEN", secret.to_string()));
     }
     env
 }
 
-/// Pares prestados para el puerto (el `Vec` dueño vive en el caller).
+/// Pairs loaned to the port (the owner 'Vec' lives in the caller).
 fn env_refs<'a>(env: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
     env.iter()
         .map(|(key, value)| (*key, value.as_str()))
         .collect()
 }
 
-/// SHA del HEAD vía `hf models info <id> --format json`. Un status distinto
-/// de cero o un `sha` ausente/no-hex es `PhaseFailed` con el detalle del hijo
-/// en el portador (nunca un SHA inventado); `UserAborted`/`Timeout` se
-/// propagan tal cual.
+/// SHA of the HEAD via `hf models info <id> --format json`. A non-zero status
+/// or absent/non-hex `sha` is `PhaseFailed` with the child detail in the
+/// bearer (never a made-up SHA); `UserAborted`/`Timeout` are propagated as
+/// is.
 pub fn resolve_head_sha(
     proc: &dyn CommandRunner,
     model_id: &str,
@@ -195,16 +204,17 @@ pub fn resolve_head_sha(
     parse_head_sha(&out.stdout)
 }
 
-/// Recorta el primer bloque `open`..=`close` de `body` (los subcomandos del
-/// CLI anteponen prosa al JSON); `None` si falta alguno de los delimitadores.
+/// Trim the first `open`..=`close` block from `body` (CLI subcommands prepend
+/// prose to JSON); `None` if any of the delimiters are missing.
 fn slice_delimited(body: &str, open: char, close: char) -> Option<&str> {
     let start = body.find(open)?;
     let end = body.rfind(close)?;
     Some(&body[start..=end])
 }
 
-/// Extrae el `sha` del `models info` (siempre JSON en stdout, `out.dict`).
-/// Sin objeto JSON o sin SHA de 40 hex: `PhaseFailed`, nunca un default.
+/// Extracts the `sha` from the `models info` (always JSON in stdout,
+/// `out.dict`). No JSON object or no 40 hex SHA: `PhaseFailed`, never a
+/// default.
 fn parse_head_sha(body: &str) -> Result<String, WizardError> {
     let Some(json) = slice_delimited(body, '{', '}') else {
         stash_phase_detail("exit 0 (unparseable output)".to_string(), body);
@@ -222,9 +232,9 @@ fn parse_head_sha(body: &str) -> Result<String, WizardError> {
     }
 }
 
-/// Total en bytes del dry-run para la barra, o `None` sin red / sin tamaños
-/// reales (nunca un porcentaje inventado). Un dry-run fallido NO es un error:
-/// la descarga real es quien dictamina.
+/// Total in bytes of the dry-run for the bar, or `None` without network /
+/// without real sizes (never a made-up percentage). A failed dry-run is NOT
+/// an error: the current download is the judge.
 pub fn dry_run_total_bytes(
     proc: &dyn CommandRunner,
     model_id: &str,
@@ -255,14 +265,15 @@ pub fn dry_run_total_bytes(
         ),
     }?;
     if out.status != 0 {
-        // Sin red (`DryRunError`) u otro fallo del hijo: estado sin `%`.
+        // No network (`DryRunError`) or other child failure: status
+        // without `%`.
         return Ok(None);
     }
     Ok(parse_dry_run_total(&out.stdout))
 }
 
-/// Suma los `size` del array JSON del dry-run; un `size` nulo o no numérico
-/// (o salida no JSON) ⇒ `None`: el total es real o no existe.
+/// Adds the `size` of the dry-run JSON array; a null or non-numeric `size`
+/// (or non-JSON output) ⇒ `None`: the total is real or does not exist.
 fn parse_dry_run_total(body: &str) -> Option<u64> {
     let json = slice_delimited(body, '[', ']')?;
     let items = serde_json::from_str::<Vec<serde_json::Value>>(json).ok()?;
@@ -273,14 +284,14 @@ fn parse_dry_run_total(body: &str) -> Option<u64> {
     Some(total)
 }
 
-/// Descarga el snapshot con el comando exacto, cwd en `state_dir()` y el
-/// `uvx` YA resuelto (`resolve_uvx`). El `tqdm` del stderr alimenta la barra
-/// viva que instaló el caller (patrón b9 en el adaptador).
+/// Download the snapshot with the exact command, cwd in `state_dir()` and
+/// the `uvx` ALREADY resolved (`resolve_uvx`). The stderr `tqdm` feeds the
+/// live bar that the caller installed (pattern b9 in the adapter).
 ///
-/// Cancelación (R-offline-2/P2): purga SOLO el parcial y conserva el snapshot
-/// completo previo; el hijo muerto o un status no-cero es `PhaseFailed` con
-/// su stderr en el portador. Excepción escrita a R-offline-3: «documentos a
-/// su estado original» no cubre modelos acumulados.
+/// Cancellation (R-offline-2/P2): purges ONLY the partial and keeps the
+/// previous full snapshot; the dead child or non-zero status is `PhaseFailed`
+/// with its stderr in the bearer. Written exception to R-offline-3:
+/// “documents in their original state” does not cover accumulated models.
 pub fn run_download(
     proc: &dyn CommandRunner,
     spec: &DownloadSpec<'_>,
@@ -289,8 +300,9 @@ pub fn run_download(
     run_download_in(proc, spec, cancel, &super::failure::state_dir())
 }
 
-/// Igual que [`run_download`] con cwd explícito (tests sin tocar el state
-/// dir real: el cwd solo se REGISTRA en el fake, nunca se escribe).
+/// Same as [`run_download`] with explicit cwd (tests without touching the
+/// real state dir: the cwd is only REGISTERED in the fake, it is never
+/// written).
 fn run_download_in(
     proc: &dyn CommandRunner,
     spec: &DownloadSpec<'_>,

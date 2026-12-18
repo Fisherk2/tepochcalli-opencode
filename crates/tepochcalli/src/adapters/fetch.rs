@@ -23,10 +23,10 @@ pub enum FetchError {
     #[error("bad sha256 hex (want 64 hex chars)")]
     BadChecksumFormat,
     /// Transfer over the defensive cap (`MAX_TRANSFER_BYTES`): a hostile
-    /// server cannot dictate allocation (payload real tens de MB).
+    /// server cannot dictate allocation (real payload tens of MB).
     #[error("transfer of {url} exceeds the {max_bytes}-byte cap")]
     TooLarge { url: String, max_bytes: u64 },
-    /// Cancelación del usuario (mismo significado que en `CommandRunner`).
+    /// User cancellation (same meaning as in `CommandRunner`).
     #[error("download cancelled")]
     Cancelled,
     #[error(transparent)]
@@ -112,26 +112,26 @@ fn decode_sha256(hex: &str) -> Result<[u8; 32], FetchError> {
     Ok(out)
 }
 
-/// Cap de la transferencia verificada (payload/`uv`): los assets reales
-/// suman decenas de MB; 2 GiB deja margen x10 por cannon. Guarda de bomba:
-/// un servidor hostil no dicta la asignación (L2-2).
+/// Cap of the verified transfer (payload/`uv`): the actual assets add up
+/// to tens of MB; 2 GiB leaves x10 margin per cannon. Bomb Guard: A
+/// hostile server does not dictate the assignment (L2-2).
 pub const MAX_TRANSFER_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
-/// Budget para recibir las cabeceras de respuesta (ureq
-/// `timeout_recv_response`, verificado en ureq-3.5.0 `src/config.rs`). Deja de
-/// aplicarse en cuanto llegan las cabeceras: el body ya no lo acota, así que
-/// enlaces lentos no abortan a mitad de la descarga de decenas de MB.
+/// Budget to receive response headers (ureq `timeout_recv_response`, checked
+/// in ureq-3.5.0 `src/config.rs`). It stops applying as soon as the headers
+/// arrive: the body no longer limits it, so slow links do not abort in the
+/// middle of downloading tens of MB.
 const TIMEOUT_RECV_RESPONSE: Duration = Duration::from_secs(60);
 
-/// Watchdog de inactividad por lectura (ureq `timeout_per_read`, verificado en
-/// ureq-3.5.0 `src/config.rs`): se reinicia en cada transporte-read, de modo
-/// que solo corta un stream estancado/infinito (la protección que motivaba el
-/// `timeout_global`), no un cuerpo grande que baja lento pero avanza.
+/// Read-idle watchdog (ureq `timeout_per_read`, checked in ureq-3.5.0
+/// `src/config.rs`): Restarts on every transport-read, so it only kills a
+/// stagnant/infinite stream (the protection that motivated `timeout_global`),
+/// not a large slow-moving but moving body.
 const TIMEOUT_PER_READ: Duration = Duration::from_secs(120);
 
-/// Budget para establecer la conexión (ureq `timeout_connect`, verificado en
-/// ureq-3.5.0 `src/config.rs`): ni `recv_response` ni `per_read` cubren DNS ni
-/// TCP-connect, y el `timeout_global` retirado sí lo cubría.
+/// Budget for establishing the connection (ureq `timeout_connect`, checked in
+/// ureq-3.5.0 `src/config.rs`): Neither `recv_response` nor `per_read` covers
+/// DNS or TCP-connect, and the retired `timeout_global` did cover it.
 const TIMEOUT_CONNECT: Duration = Duration::from_secs(60);
 
 /// GET `url`, verify SHA-256, then write `dest`. The file is written ONLY
@@ -147,10 +147,11 @@ pub fn fetch_verified(
         return Err(FetchError::Cancelled);
     }
     let expected = decode_sha256(expected_sha256_hex)?;
-    // Sin `timeout_global`: ese budget cubría TODO incluido leer el body,
-    // así que un enlace <17 MB/s abortaba a mitad del payload (cap 2 GiB /
-    // 120 s). Los tres budgets de arriba acotan cabeceras, conexión y
-    // estancamiento, no la duración total del cuerpo.
+    // Without `timeout_global`: that budget covered EVERYTHING including
+    // reading the body, so a link <17 MB/s aborted halfway through the
+    // payload (cap 2 GiB / 120 s). The three budgets above delimit
+    // headers, connection and stagnation, not the total duration of the
+    // body.
     let config = ureq::Agent::config_builder()
         .timeout_recv_response(Some(TIMEOUT_RECV_RESPONSE))
         .timeout_per_read(Some(TIMEOUT_PER_READ))
@@ -158,16 +159,16 @@ pub fn fetch_verified(
         .build();
     let agent = ureq::Agent::new_with_config(config);
     let mut response = agent.get(url).call()?;
-    // Lectura por chunks con abort al vencer el cap: un cuerpo que miente
-    // (o traita stream infinito) aborta sin componer una asignación del cap.
+    // Reading by chunks with abort when the cap expires: a body that lies
+    // (or infinite stream traita) aborts without composing a cap assignment.
     let mut bytes = Vec::new();
     let mut chunk = [0u8; 1 << 16];
     let mut body = response.body_mut().as_reader();
     loop {
         let n = body.read(&mut chunk)?;
-        // shortcut: se sondea por chunk leído; una conexión que no entrega
-        // ningún byte aguanta el timeout de cabeceras/lectura. Para abortar
-        // ese caso haría falta un watcher de socket.
+        // shortcut: polled by chunk read; a connection that does not
+        // deliver any bytes endures the headers/read timeout. To abort that
+        // case you would need a socket watcher.
         if cancel.is_some_and(CancelToken::is_cancelled) {
             return Err(FetchError::Cancelled);
         }

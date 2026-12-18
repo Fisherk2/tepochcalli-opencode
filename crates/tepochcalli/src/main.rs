@@ -70,11 +70,11 @@ fn run(args: &[String], stdout: &mut dyn std::io::Write, stderr: &mut dyn std::i
 }
 
 fn main() -> ExitCode {
-    // S7: log por niveles desde el arranque (archivo + trail). El guard se
-    // suelta explícitamente antes de devolver el código: el `WorkerGuard`
-    // vuelca su buffer también en salidas ≠ 0 (flush documentado en
-    // `adapters::logging::LoggingGuard`). Devolver `ExitCode` —sin
-    // `process::exit`— deja UNA sola ruta de salida y ejecuta destructores.
+    // S7: log by levels since startup (file + trail). The guard is
+    // explicitly flushed before returning the code: `WorkerGuard` flushes
+    // its buffer also on outputs ≠ 0 (flush documented in
+    // `adapters::logging::LoggingGuard`). Returning `ExitCode`—without
+    // `process::exit`—leaves ONE exit path and executes destructors.
     let logging = tepochcalli::adapters::logging::init_logging();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = run(&args, &mut std::io::stdout(), &mut std::io::stderr());

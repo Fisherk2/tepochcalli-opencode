@@ -4,9 +4,9 @@
 //! terminal/filesystem effects. Every constructor takes the secrets to scrub,
 //! so a path-4 key can never leak into a panel, log, or artifact.
 //!
-//! Supera las 500 líneas (tramo 501-700 de `docs/CODE_STYLE.md`): el grueso
-//! son tests de seguridad de la redacción, pinneados a propósito. `scrub_now`
-//! cachea el snapshot por hebra (generación): sin lock ni clon por línea.
+//! Exceeds 500 lines (section 501-700 of `docs/CODE_STYLE.md`): the bulk are
+//! editorial security tests, pinned on purpose. `scrub_now` caches the
+//! snapshot per thread (generation): no lock or clone per line.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -22,25 +22,25 @@ pub const RETRY_COMMAND: &str = "uvx tepochcalli install --resume";
 /// Placeholder standing in for a redacted secret (never the secret itself).
 pub(crate) const REDACTED: &str = "[redacted]";
 
-/// Secretos explícitos anotados en esta corrida (p.ej. la clave path-4 del
-/// vault, que al arrancar el log aún no se conoce). Los leen las DOS capas del
-/// log — el escritor del trail (`adapters::logging`) y el `append` de
-/// `application::failure::write_failure_log` — y vive aquí porque la
-/// aplicación no puede importar adapters. Solo nombres sin prefijo; los
-/// patrones `hf_`/`sk-` los tapa [`scrub_line`] sin anotar nada.
+/// Explicit secrets noted in this run (e.g. the path-4 key of the vault, which
+/// is not yet known when the log is started). They are read by BOTH log layers
+/// — the trail writer (`adapters::logging`) and the
+/// `application::failure::write_failure_log` `append` – and live here because
+/// the application cannot import adapters. Only names without prefix; the
+/// `hf_`/`sk-` patterns are covered by [`scrub_line`] without noting anything.
 static NOTED_SECRETS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 
-/// Generación de [`NOTED_SECRETS`]: sube con cada secreto NUEVO, para que las
-/// cachés por hebra sepan cuándo re-tomar el snapshot sin un lock por línea.
+/// Generation of [`NOTED_SECRETS`]: upload with each NEW secret, so that the
+/// per-thread caches know when to re-snapshot without a per-line lock.
 static SECRETS_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
-    /// Último `(generación, snapshot)` de esta hebra: solo se re-toma el
-    /// snapshot cuando `note_secrets` añade algo.
+    /// Last `(generation, snapshot)` of this thread: the snapshot is
+    /// only re-taken when `note_secrets` adds something.
     static SECRET_CACHE: RefCell<(u64, Vec<String>)> = const { RefCell::new((0, Vec::new())) };
 }
 
-/// Anota secretos explícitos para el escritor (idempotente, solo añade).
+/// Write down explicit secrets for the writer (idempotent, just add).
 pub fn note_secrets(secrets: &[&str]) {
     let slot = NOTED_SECRETS.get_or_init(|| Mutex::new(Vec::new()));
     let mut added = false;
@@ -57,7 +57,8 @@ pub fn note_secrets(secrets: &[&str]) {
     }
 }
 
-/// Copia de los secretos anotados hasta ahora (vacía antes de anotar nada).
+/// Copy of the secrets written down so far (empty before writing anything
+/// down).
 #[must_use]
 pub fn snapshot_secrets() -> Vec<String> {
     NOTED_SECRETS
@@ -73,7 +74,7 @@ pub fn redact(text: &str, secrets: &[&str]) -> String {
     replace_secrets(text, secrets.iter().copied())
 }
 
-/// Cuerpo de [`redact`] sobre cualquier iterador de secretos (mismo orden y reglas).
+/// Body of [`redact`] over any secret iterator (same order and rules).
 fn replace_secrets<'a>(text: &str, secrets: impl Iterator<Item = &'a str>) -> String {
     let mut out = text.to_string();
     for secret in secrets {
@@ -85,11 +86,12 @@ fn replace_secrets<'a>(text: &str, secrets: impl Iterator<Item = &'a str>) -> St
     redact_hf_tokens(&out)
 }
 
-/// Los tokens HF que el gate devuelve en su stderr no están en el vault (el
-/// wizard solo los inyecta en el env del hijo), así que `secrets` no los
-/// conoce: se tapan por patrón para que no lleguen a panel ni a log (M-1).
-/// `hf_xet` y otros nombres cortos de biblioteca no son secretos: el mínimo
-/// distingue el token real (~34 caracteres) del prefijo informativo.
+/// The HF tokens that the gate returns in its stderr are not in the vault
+/// (the wizard only injects them in the child env), so `secrets` does not
+/// know about them: they are covered by pattern so that they do not reach
+/// the panel or the log (M-1). `hf_xet` and other short library names are
+/// not secret: the minimum distinguishes the current token (~34 characters)
+/// from the informational prefix.
 const HF_TOKEN_MIN_LEN: usize = 16;
 
 fn redact_hf_tokens(text: &str) -> String {
@@ -110,25 +112,26 @@ fn redact_hf_tokens(text: &str) -> String {
     out
 }
 
-/// Redactor COMPARTIDO de los escritores (disco y pantalla): [`redact`] y
-/// después el pase agresivo de patrones, que tapa TODA ocurrencia de `hf_`
-/// y `sk-` con su cola de token — el gate S7
-/// (`grep -E 'hf_[A-Za-z]|sk-'` sobre el log = 0) no admite ni una
-/// ocurrencia, y un `hf_xet` diagnóstico o un `disk-space` en el stderr del
-/// hijo romperían ese gate aunque no sean secretos. Los paneles conservan
-/// [`redact`] solo: sus diagnósticos cortos son intencionales. Llamar aquí
-/// ANTES de tocar disco o pantalla es lo que hace que el `MakeWriter` del
-/// trail y el `append` de `write_failure_log` redacten con la MISMA lógica.
+/// SHARED writer for writers (disk and screen): [`redact`] and then the
+/// aggressive pattern pass, which covers EVERY occurrence of `hf_` and
+/// `sk-` with its token queue — the S7 gate (`grep -E 'hf_[A-Za-z]|sk-'`
+/// over log = 0) does not allow even one occurrence, and a diagnostic
+/// `hf_xet` or a `disk-space` on the child's stderr would break that gate
+/// even if they are not secrets. Panels keep [`redact`] only: their short
+/// diagnostics are intentional. Calling here BEFORE touching disk or screen
+/// is what makes the trail's `MakeWriter` and the `write_failure_log`
+/// `append` write with the SAME logic.
 #[must_use]
 pub fn scrub_line(text: &str, secrets: &[&str]) -> String {
     scrub_token_patterns(&redact(text, secrets))
 }
 
-/// Redacta con los secretos anotados en este instante. Única puerta del
-/// fallback de pantalla (sin subscriber) además del trail y el archivo.
+/// Write with the secrets written down right now. Only screen fallback
+/// door (without subscriber) in addition to the trail and the file.
 ///
-/// El snapshot se cachea por hebra con generación: el `Mutex` y el `clone()`
-/// de [`NOTED_SECRETS`] solo ocurren cuando `note_secrets` añade algo.
+/// The snapshot is cached per thread with generation: the `Mutex` and
+/// `clone()` of [`NOTED_SECRETS`] only occur when `note_secrets` adds
+/// something.
 #[must_use]
 pub fn scrub_now(text: &str) -> String {
     SECRET_CACHE.with(|cache| {
@@ -142,9 +145,9 @@ pub fn scrub_now(text: &str) -> String {
     })
 }
 
-/// Tapa cada `hf_` / `sk-` con su cola de token (`[A-Za-z0-9._-]*`).
-/// Sin cola (prefijo suelto) se tapa el prefijo igual: el gate no admite
-/// ni una ocurrencia.
+/// Caps each `hf_` / `sk-` with its token tail (`[A-Za-z0-9._-]*`).
+/// Without a tail (loose prefix) the equal prefix is covered: the gate
+/// does not admit a single occurrence.
 fn scrub_token_patterns(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -201,8 +204,8 @@ pub fn failure_body(
         body.push_str(code);
         body.push('\n');
     }
-    // R-offline-3: tras una cancelación deliberada la acción correctiva no es
-    // reintentar, sino confirmar que el workspace quedó intacto.
+    // R-offline-3: after a deliberate cancellation the corrective action is
+    // not to retry, but to confirm that the workspace was left intact.
     if err == WizardError::UserAborted {
         body.push_str("status: cancelled by the user — undoing the applied changes\n");
     } else {
@@ -214,13 +217,14 @@ pub fn failure_body(
     redact(&body, secrets)
 }
 
-/// Panel de un fallo de USO (`--non-interactive` sin el flag requerido):
-/// nadie canceló nada, así que la causa no es el Display de `UserAborted`
-/// («cancelled by user» sería mentira), no hay línea `estado:` ni `retry:` y
-/// la acción correctiva es pasar el flag que falta.
+/// Panel of a USO failure (`--non-interactive` without the required flag):
+/// no one canceled anything, so the cause is not the `UserAborted` Display
+/// ("cancelled by user" would be a lie), there is no `status:` or `retry:`
+/// line and the corrective action is to pass the missing flag.
 ///
-/// La causa es `{command}: {context}` (el `context` llega SIN prefijo de
-/// comando): el caller ya lleva el err tipado para el código de salida.
+/// The cause is `{command}: {context}` (the `context` arrives WITHOUT a
+/// command prefix): the caller already carries the typed err for the
+/// exit code.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn failure_body_usage(
@@ -258,9 +262,9 @@ fn push_phase(out: &mut String, phase: Option<Stage>) {
     }
 }
 
-/// `status:` + `detail:` con el veredicto REAL del subproceso que falló
-/// (una sola lectura del portador). Sin portador no se inventa ninguna línea:
-/// el panel solo publica lo que el hijo o el parser dejaron.
+/// `status:` + `detail:` with the REAL verdict of the thread that failed (a
+/// single bearer read). Without a carrier, no line is invented: the panel
+/// only publishes what the child or the parser left behind.
 pub fn append_phase_detail(out: &mut String) {
     let Some(detail) = take_phase_detail() else {
         return;

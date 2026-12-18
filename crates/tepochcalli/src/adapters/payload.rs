@@ -7,12 +7,12 @@
 //! itself is join-checked against the canonical vault, and payload symlinks
 //! are never followed — only regular files are copied as plain files.
 //!
-//! Umbral de líneas (tramo 501-700, justificado): dominio único — adapters
-//! de payload, walker único merge/overwrite y sus pruebas Tier 1.
+//! Line threshold (range 501-700, justified): single domain — payload
+//! adapters, single merge/overwrite walker and its Tier 1 tests.
 //!
-//! El walker comprueba los ancestros UNA vez por directorio (`verified`):
-//! antes eran `symlink_metadata` por componente y por entrada (~7k `stat`
-//! para un payload de 836 ficheros; en NTFS-3G son segundos).
+//! The walker checks ancestors ONCE per directory (`verified`): before it
+//! was `symlink_metadata` per component and per entry (~7k `stat` for a
+//! payload of 836 files; in NTFS-3G are seconds).
 
 use std::collections::HashSet;
 use std::fs;
@@ -32,11 +32,11 @@ const OBSIDIAN_DIR: &str = ".obsidian";
 /// move is needed; removed after the merge (best-effort).
 const STAGE_DIR: &str = ".tepochcalli/.payload-stage";
 
-/// Directorio del payload dentro de la rueda (`<venv>/obsidian-workspace/`).
+/// Payload directory inside the wheel (`<venv>/obsidian-workspace/`).
 const PAYLOAD_DIR_NAME: &str = "obsidian-workspace";
-/// Override de depuración/e2e: apunta el payload embebido a otro directorio.
+/// Debug/e2e override: Point the embedded payload to another directory.
 pub const ENV_PAYLOAD_DIR: &str = "TEPOCHCALLI_PAYLOAD_DIR";
-/// Ficheros/dirs que deben existir para que el payload sea utilizable en I1.
+/// Files/dirs that must exist for the payload to be usable on I1.
 const PAYLOAD_REQUIRED: &[&str] = &[
     "AGENTS.md",
     "opencode.json",
@@ -45,11 +45,11 @@ const PAYLOAD_REQUIRED: &[&str] = &[
     ".tepochcalli/mcp",
 ];
 
-/// Resuelve el payload que viaja en la rueda, sin red en ningún caso:
-/// `TEPOCHCALLI_PAYLOAD_DIR` → `<venv>/obsidian-workspace/` (dos padres del
-/// binario) → `CARGO_MANIFEST_DIR/../../obsidian-workspace/` (`cargo run` y
-/// tests). Un override explícito inválido es `PayloadCorrupt`, nunca un
-/// fallback silencioso ni una descarga.
+/// Resolves the payload that travels on the wheel, without a network in any
+/// case: `TEPOCHCALLI_PAYLOAD_DIR` → `<venv>/obsidian-workspace/` (two
+/// parents of the binary) → `CARGO_MANIFEST_DIR/../../obsidian-workspace/`
+/// (`cargo run` and tests). An invalid explicit override is
+/// `PayloadCorrupt`, never a silent fallback or download.
 pub fn embedded_payload_dir() -> Result<PathBuf, WizardError> {
     if let Some(raw) = std::env::var_os(ENV_PAYLOAD_DIR) {
         return validate_payload_dir(&PathBuf::from(raw));
@@ -78,20 +78,22 @@ fn validate_payload_dir(dir: &Path) -> Result<PathBuf, WizardError> {
     Ok(dir.to_path_buf())
 }
 
-/// Host de una URL form: `scheme://host[:port]/path`. Devuelve `""` cuando
-/// no lo sabe parsear (los callers tratan lo desconocido como NO loopback).
+/// Host of a URL form: `scheme://host[:port]/path`. Returns `""` when it
+/// does not know how to parse it (callers treat the unknown as NOT
+/// loopback).
 fn host_of(url: &str) -> String {
     let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    // IPv6 entre corchetes antes del split de port; bare host, port fuera.
+    // IPv6 in square brackets before port split; bare host, port out.
     if let Some(stripped) = authority.strip_prefix('[') {
         return stripped.split(']').next().unwrap_or_default().to_string();
     }
     authority.split(':').next().unwrap_or_default().to_string()
 }
 
-/// Redacta el userinfo de una URL (`user:pass@` ⇒ `***@`) conservando
-/// esquema, host, puerto y ruta. Sin userinfo devuelve la URL intacta.
+/// Writes the userinfo of a URL (`user:pass@` ⇒ `***@`) preserving
+/// scheme, host, port and path. Without userinfo it returns the URL
+/// intact.
 #[must_use]
 pub fn redact_url(url: &str) -> String {
     let (prefix, rest) = match url.split_once("://") {
@@ -106,17 +108,17 @@ pub fn redact_url(url: &str) -> String {
     format!("{prefix}***@{host}{}", &rest[end..])
 }
 
-/// `true` cuando el host de `url` es loopback (127.x/::1/localhost):
-/// la única familia http PermitSpool sin confirmación (dev/tests — el
-/// operador es el propio mirror).
+/// `true` when `url` host is loopback (127.x/::1/localhost): the only
+/// http PermitSpool family without confirmation (dev/tests — the
+/// operator is the mirror itself).
 #[must_use]
 pub fn is_loopback_base(url: &str) -> bool {
     matches!(host_of(url).as_str(), "127.0.0.1" | "::1" | "localhost")
         || host_of(url).ends_with(".localhost")
 }
 
-/// `true` cuando la base pide http sin ser loopback: exigirá sesame
-/// TUI antes del transporte (L4-2).
+/// `true` when base requests http without being loopback: will
+/// require sesame TUI before transport (L4-2).
 #[must_use]
 pub fn mirror_http_non_loopback(url: &str) -> bool {
     url.split_once("://")
@@ -125,7 +127,7 @@ pub fn mirror_http_non_loopback(url: &str) -> bool {
         && !is_loopback_base(url)
 }
 
-/// Copies a local dir tree — `--payload <ruta>`, for dev and tests.
+/// Copies a local dir tree — `--payload <path>`, for dev and tests.
 #[derive(Debug, Clone)]
 pub struct LocalPayload {
     src: PathBuf,
@@ -163,7 +165,7 @@ impl PayloadSource for LocalPayload {
 pub struct ReleasePayload {
     url: String,
     expected_sha256: String,
-    /// Token de la corrida (I1/H7): la descarga verificada lo sondea por chunk.
+    /// Run token (I1/H7): verified download polls it by chunk.
     cancel: Option<CancelToken>,
 }
 
@@ -178,17 +180,19 @@ impl ReleasePayload {
         }
     }
 
-    /// Asocia el token compartido sin cambiar la firma de `PayloadSource`
-    /// (ni la de `run_phase3`): solo afecta a la descarga de este asset.
+    /// Associates the shared token without changing the signature of
+    /// `PayloadSource` (nor that of `run_phase3`): it only affects the
+    /// download of this asset.
     #[must_use]
     pub fn with_cancel(mut self, cancel: &CancelToken) -> Self {
         self.cancel = Some(cancel.clone());
         self
     }
 
-    /// Descarga verificada (SHA-gated) → extrae en `stage`; el asset no se
-    /// queda en el stage (no debe llegar nunca al vault). En I1 el watcher
-    /// debe poder abortar la descarga sin esperar el timeout de red (T2).
+    /// Download verified (SHA-gated) → extract to `stage`; The asset does
+    /// not stay in the stage (it should never reach the vault). In I1 the
+    /// watcher must be able to abort the download without waiting for the
+    /// network timeout (T2).
     fn stage(&self, stage: &Path, cancel: Option<&CancelToken>) -> Result<(), WizardError> {
         let asset = stage.join("asset.tar.gz");
         let http = UreqHttpClient::new();
@@ -205,9 +209,9 @@ impl ReleasePayload {
         outcome
     }
 
-    /// Ciclo de dos fases compartido: stage limpio → descarga+extracción →
-    /// `run` (merge u overwrite) → stage borrado. Un fallo deja el vault como
-    /// estaba y borra el stage (y el runtime dir si quedó vacío).
+    /// Shared two-phase cycle: clean stage → download+extract → `run` (merge
+    /// or overwrite) → deleted stage. A failure leaves the vault as it was
+    /// and deletes the stage (and the runtime will tell if it was empty).
     fn with_stage<T>(
         &self,
         dest: &Path,
@@ -284,9 +288,9 @@ fn join_checked(root: &Path, rel: &Path) -> Result<PathBuf, WizardError> {
     }
 }
 
-/// Rechaza cualquier componente de `rel` que ya exista como symlink bajo
-/// `root`: `join_checked` es léxico y `fs::copy`/`create_dir_all` siguen
-/// enlaces, así que un destino enlazado escribiría fuera del vault (L2-8).
+/// Reject any `rel` component that already exists as a symlink under
+/// `root`: `join_checked` is lexical and `fs::copy`/`create_dir_all`
+/// follow links, so a linked target would write outside the vault (L2-8).
 fn reject_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), WizardError> {
     let mut current = root.to_path_buf();
     for component in rel.components() {
@@ -304,10 +308,10 @@ fn reject_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), WizardError> 
     Ok(())
 }
 
-/// Política del walker compartido (excluyentes): `Merge` (I1) no pisa nada y
-/// acumula el [`MergeReport`]; `Stage` (H7) copia solo `scopes` a un staging
-/// vacío, sin `.obsidian/`, sin artefactos de runtime (`excludes`) y sin
-/// seguir symlinks.
+/// Shared walker policy (excludes): `Merge` (I1) does not step on anything
+/// and accumulates the [`MergeReport`]; `Stage` (H7) copies only `scopes` to
+/// an empty staging, without `.obsidian/`, without runtime artifacts
+/// (`excludes`) and without following symlinks.
 enum EntryPolicy<'a> {
     Merge(&'a mut MergeReport),
     Stage {
@@ -316,11 +320,11 @@ enum EntryPolicy<'a> {
     },
 }
 
-/// Walker único de I1/H7: canonicaliza la raíz, filtra `.obsidian/` (y
-/// `scopes`/`excludes` en H7), ignora symlinks y solo copia ficheros
-/// regulares. Cada directorio destino se comprueba y crea una sola vez
-/// (`verified`); cada fichero añade la comprobación de su propio destino.
-/// `cancel` se chequea por entrada.
+/// I1/H7 single walker: canonicalize root, filter out `.obsidian/` (and
+/// `scopes`/`excludes` on H7), ignore symlinks and only copy regular
+/// files. Each destination directory is verified and created only once
+/// (`verified`); each file adds verification of its own destination.
+/// `cancel` is checked by input.
 fn walk_tree(
     src: &Path,
     dest: &Path,
@@ -328,7 +332,8 @@ fn walk_tree(
     cancel: Option<&CancelToken>,
 ) -> Result<(), WizardError> {
     fs::create_dir_all(dest).map_err(map_io)?;
-    // La raíz del vault no puede ser un enlace: escribiría el payload fuera.
+    // The root of the vault cannot be a link: it would write the payload
+    // outside.
     if fs::symlink_metadata(dest).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(WizardError::PayloadCorrupt);
     }
@@ -352,7 +357,7 @@ fn walk_tree(
                 .strip_prefix(src)
                 .map_err(|_| WizardError::PayloadCorrupt)?
                 .to_path_buf();
-            // Primer componente entero: `.opencode-evil/` no es `.opencode/`.
+            // First integer component: `.opencode-evil/` is not `.opencode/`.
             let admitted = rel.components().next().is_some_and(|first| {
                 let first = first.as_os_str();
                 first != std::ffi::OsStr::new(OBSIDIAN_DIR)
@@ -371,8 +376,9 @@ fn walk_tree(
             if !admitted {
                 continue;
             }
-            // Lectura SIN seguir enlaces: un symlink real o colgante cae en la
-            // rama de skip — nunca como fichero que `fs::copy` materialice (L2-8).
+            // Reading WITHOUT following links: a real or dangling symlink falls
+            // into the skip branch — never as a file that `fs::copy` materializes
+            // (L2-8).
             let kind = fs::symlink_metadata(entry.path())
                 .map_err(|_| WizardError::PayloadCorrupt)?
                 .file_type();
@@ -404,15 +410,16 @@ fn walk_tree(
     Ok(())
 }
 
-/// Comprueba (y crea) un directorio destino UNA sola vez por corrida: con el
-/// padre ya verificado basta el último componente; si no, la cadena completa.
+/// Verifies (and creates) a destination directory ONLY once per run: with the
+/// parent already verified, the last component is enough; if not, the
+/// complete chain.
 ///
-/// `verified` es la prueba de que no se repite `create_dir_all` ni
-/// `symlink_metadata` por fichero (antes: 1 `stat` por componente y entrada);
-/// el recorrido visita el padre siempre antes que sus hijos.
-// shortcut: TOCTOU entre esta comprobación y el `copy` del fichero (antes se
-// repetía por entrada) — una corrida por vault; revisar si el vault pasa a
-// multi-usuario o multi-corrida.
+/// `verified` is the proof that `create_dir_all` and `symlink_metadata` are
+/// not repeated per file (previously: 1 `stat` per component and entry); The
+/// tour always visits the father before his children. shortcut: TOCTOU
+/// between this check and the `copy` of the file (previously it was repeated
+/// per entry) — one run per vault; Check if the vault goes multi-user or
+/// multi-run.
 fn ensure_dir(root: &Path, rel: &Path, verified: &mut HashSet<PathBuf>) -> Result<(), WizardError> {
     let target = join_checked(root, rel)?;
     if verified.contains(&target) {
@@ -433,7 +440,7 @@ fn ensure_dir(root: &Path, rel: &Path, verified: &mut HashSet<PathBuf>) -> Resul
     Ok(())
 }
 
-/// `true` si `path` existe como enlace; un `Err` de lectura es corrupción.
+/// `true` if `path` exists as link; a reading `Err` is corruption.
 fn is_symlink(path: &Path) -> Result<bool, WizardError> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(meta.file_type().is_symlink()),
@@ -442,8 +449,9 @@ fn is_symlink(path: &Path) -> Result<bool, WizardError> {
     }
 }
 
-/// El destino del fichero tampoco puede ser un enlace ya existente: `fs::copy`
-/// lo seguiría y un colgante crearía el fichero FUERA del vault (L2-8).
+/// The destination of the file cannot be an existing link either: `fs::copy`
+/// would follow it and a hanging would create the file OUTSIDE the vault
+/// (L2-8).
 fn reject_symlink_target(target: &Path) -> Result<(), WizardError> {
     if is_symlink(target)? {
         return Err(WizardError::PayloadCorrupt);
@@ -451,17 +459,18 @@ fn reject_symlink_target(target: &Path) -> Result<(), WizardError> {
     Ok(())
 }
 
-/// Política `Merge` para un fichero regular: un destino existente queda
-/// byte-intacto en `skipped`; si no existe, se copia y entra en `written`.
-/// El padre ya existe: lo creó `ensure_dir` una vez por directorio.
+/// `Merge` policy for a regular file: an existing destination is left
+/// byte-intact in `skipped`; if it does not exist, it is copied and
+/// entered into `written`. The parent already exists: it was created by
+/// `ensure_dir` once per directory.
 fn merge_file(entry: &Path, target: &Path, report: &mut MergeReport) -> Result<(), WizardError> {
     if target.exists() {
         report.skipped.push(target.to_path_buf());
         return Ok(());
     }
     fs::copy(entry, target).map_err(map_io)?;
-    // Si el walk muere después, este report se pierde: un parcial de I1 lo
-    // detecta la verificación de `rollback_install` contra el snapshot.
+    // If the walk dies afterwards, this report is lost: a partial of I1 is
+    // detected by the `rollback_install` check against the snapshot.
     report.written.push(target.to_path_buf());
     Ok(())
 }

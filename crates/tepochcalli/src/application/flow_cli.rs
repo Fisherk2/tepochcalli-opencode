@@ -1,8 +1,8 @@
 //! Shared flow-CLI subprocess trunk: every stage that talks to
-//! `tepochcalli_flow` (I5 gate and the metadata probe)
-//! convenes here (was: five hand-copied interpreter/env/status blocks — H1:
-//! only the retired swap and phase7 carried the interpreter guard). I1 no
-//! longer spawns Python at all.
+//! `tepochcalli_flow` (I5 gate and the metadata probe) agrees here (was:
+//! five hand-copied interpreter/env/status blocks — H1: only the retired
+//! swap and phase7 carried the interpreter guard). I1 no longer spawns
+//! Python at all.
 //!
 //! The caller keeps its parser and its locals; only the spawn trunk is
 //! shared. `HF_TOKEN` travels only in the child env, never logged.
@@ -17,31 +17,30 @@ use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 
 /// Model cache dir, sandboxed under the vault via `HF_HOME` (shared by the
 /// I2 download, I5 gate and C2 download: fetched once, reused every pass).
-/// `pub(super)`: I2 deriva de aquí el path estable del snapshot.
+/// `pub(super)`: I2 derives the stable path of the snapshot from here.
 pub(super) const MODELS_DIR: &str = "models";
 
-/// Plazos de subprocess (L3-6): el gate mide RSS de un embed (generoso:
-/// descarga de modelo incluida); el probe de metadatos del repo (sin pesos) es
-/// una llamada corta (120 s). Un cuelgue de infarto se mata tipado, nunca
-/// cuelga el instalador.
+/// Thread deadlines (L3-6): the gate measures RSS from an embed (generous:
+/// model download included); repo metadata probe (without weights) is a short
+/// call (120 s). A crash crash kills typing, the installer never hangs.
 ///
-/// Gate default 1800 s (S2, evidencia beta.11 en NTFS/fuseblk): una corrida
-/// en frío murió a los 900 s sin una sola línea de progreso del hijo; la
-/// fase de imports ML sola midió 269,4 s en caliente y el import-check
-/// 175,3 s en frío / 60,4 s en caliente — 900 s no cubre el arranque frío.
+/// Gate default 1800 s (S2, beta.11 evidence on NTFS/fuseblk): A cold run
+/// died at 900 s without a single line of child progress; the imports ML
+/// phase alone measured 269.4 s hot and the import-check 175.3 s cold /
+/// 60.4 s hot — 900 s does not cover the cold start.
 pub(super) const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1800);
 
-/// Status reservado en `CommandOutput` para un veredicto de plazo vencido
-/// entregado por un `CommandRunner` (el adaptador real entrega `Err(Timeout)`
-/// y el doble lo simula aquí): nunca es un código de salida del flow.
+/// Reserved status in `CommandOutput` for a timeout verdict delivered by a
+/// `CommandRunner` (the actual adapter delivers `Err(Timeout)` and the double
+/// simulates it here): it is never a flow exit code.
 pub(super) const TIMEOUT_STATUS: i32 = i32::MIN;
 pub(super) const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Plazo efectivo del probe de metadatos (ADR-020 §4.4): el default de
-/// producción, salvo que `TEPOCHCALLI_PROBE_TIMEOUT_SECS` lo suba — en
-/// fuseblk la suite completa estira los imports en frío por encima de 120 s y
-/// el gate quedaba rojo por latencia, no por cableado. Valores inválidos o 0
-/// caen al default.
+/// Effective time of the metadata probe (ADR-020 §4.4): the production
+/// default, unless `TEPOCHCALLI_PROBE_TIMEOUT_SECS` raises it — in fuseblk
+/// the complete suite stretched the cold imports above 120 s and the gate was
+/// red due to latency, not due to wiring. Invalid values or 0 fall to the
+/// default.
 pub(super) fn probe_timeout() -> std::time::Duration {
     std::env::var("TEPOCHCALLI_PROBE_TIMEOUT_SECS")
         .ok()
@@ -50,9 +49,10 @@ pub(super) fn probe_timeout() -> std::time::Duration {
         .map_or(PROBE_TIMEOUT, std::time::Duration::from_secs)
 }
 
-/// Plazo efectivo del gate `embed-check` (S2): el default de producción
-/// ([`GATE_TIMEOUT`], 1800 s), salvo que `TEPOCHCALLI_GATE_TIMEOUT_SECS`
-/// lo suba/baje — mismo patrón que el probe. Inválidos o 0 ⇒ default.
+/// Effective time of the `embed-check` gate (S2): the production default
+/// ([`GATE_TIMEOUT`], 1800 s), unless raised/lowered by
+/// `TEPOCHCALLI_GATE_TIMEOUT_SECS` — same pattern as the probe. Invalid
+/// or 0 ⇒ default.
 pub(super) fn gate_timeout() -> std::time::Duration {
     std::env::var("TEPOCHCALLI_GATE_TIMEOUT_SECS")
         .ok()
@@ -102,18 +102,20 @@ pub(super) fn run_flow_cli(
     };
     let out = match result {
         Ok(out) => out,
-        // El adaptador ya tipó el plazo vencido: nunca lo aplanes a PhaseFailed.
+        // The adapter has already typed the expired deadline: never set it to
+        // PhaseFailed.
         Err(WizardError::Timeout) => return Err(WizardError::Timeout),
         Err(err) => return Err(err),
     };
     if out.status == TIMEOUT_STATUS {
-        // El stderr vivo del gate cruza el puerto en `CommandOutput`.
+        // The gate's live stderr crosses the port at `CommandOutput`.
         stash_timeout_stderr(out.stderr);
         return Err(WizardError::Timeout);
     }
     if out.status != 0 {
-        // El status real y la cola del stderr viajan al panel (T15): sin
-        // ellos, un traceback de Python o un OOM se veían como un 42 mudo.
+        // The current status and queue of the stderr travel to the panel
+        // (T15): without them, a Python traceback or an OOM looked like a
+        // silent 42.
         stash_phase_detail(status_label(out.status), &out.stderr);
         return Err(WizardError::PhaseFailed);
     }

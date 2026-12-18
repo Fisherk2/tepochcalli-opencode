@@ -1,16 +1,18 @@
-//! Migración acotada del `tepochcalli.toml` REAL durante Update (ADR-031):
-//! dos transformaciones textuales y nada más — renombrar la clave muerta
-//! `api_key_env` a `env_name_api_key` en `[embedding]` y anexar el bloque
-//! `[extraction]` comentado si falta. El payload nunca porta el TOML real
-//! (gitignored) y U3 lo excluye: sin esta migración, un vault de beta.20
-//! llegaba a beta.21 con la clave vieja (warning + default en el loader) y
-//! sin la sección nueva, sin ningún aviso.
+//! Bounded migration of REAL `tepochcalli.toml` during Update (ADR-031):
+//! two textual transformations and nothing more — rename dead key
+//! `api_key_env` to `env_name_api_key` in `[embedding]` and append
+//! commented `[extraction]` block if missing. The payload never carries
+//! the real TOML (gitignored) and U3 excludes it: without this migration,
+//! a beta.20 vault reached beta.21 with the old key (warning + default in
+//! the loader) and without the new section, without any warning.
 //!
-//! Conservador por construcción: cualquier forma que el escaneo textual no
-//! entiende ⇒ cuerpo verbatim + `refused`, y el caller no escribe. Los
-//! valores jamás se loguean (solo nombres de clave/sección): el fichero
-//! puede llevar la `api_key` en claro.
-// shortcut: escaneo textual línea a línea del patrón de la casa (`text.rs`), sin parser TOML nuevo; endurecer si el TOML real deja de ser plano (arrays multilínea, claves entrecomilladas con espacios o strings multilínea ya caen en `refused`).
+//! Conservative by construction: any form that the textual scan does not
+//! understand ⇒ body verbatim + `refused`, and the caller does not write.
+//! Values are never logged (only key/section names): the file can have the
+//! `api_key` in clear. shortcut: line-by-line textual scan of the house
+//! pattern (`text.rs`), without new TOML parser; harden if the current TOML
+//! is no longer flat (multiline arrays, keys enclosed in quotes with spaces,
+//! or multiline strings already fall into `refused`).
 
 use std::path::Path;
 
@@ -19,14 +21,16 @@ use crate::ports::emit_log;
 
 use super::embedder_config::{config_path, extraction_present, write_config, DEFAULT_EXTRACTION};
 
-/// Clave muerta de beta.20 (el loader ya no la reconoce: warning + default).
+/// Dead key from beta.20 (the loader no longer recognizes it: warning +
+/// default).
 const OLD_KEY: &str = "api_key_env";
-/// Nombre vigente de la misma clave en el loader y el `.example`.
+/// Current name of the same key in the loader and the `.example`.
 const NEW_KEY: &str = "env_name_api_key";
 
-/// Resultado de [`migrate_toml_body`]: el cuerpo (verbatim si `refused`)
-/// y qué transformaciones se aplicaron. `both_keys` avisa sin renombrar:
-/// con ambas claves activas no se toca ninguna, pero la extracción sigue.
+/// Result of [`migrate_toml_body`]: the body (verbatim if `refused`) and
+/// what transformations were applied. `both_keys` warns without renaming:
+/// with both keys active, neither is touched, but the extraction
+/// continues.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TomlMigration {
     pub body: String,
@@ -53,10 +57,11 @@ impl TomlMigration {
     }
 }
 
-/// Aplica las dos transformaciones de ADR-031 a `body` (puro, sin I/O).
-/// Nunca pisa un valor presente, nunca toca `api_key`, nunca inserta la
-/// clave nueva si no existía la vieja, y ante cualquier duda devuelve el
-/// cuerpo verbatim con `refused` (motivo estático, sin valores).
+/// Applies the two transformations of ADR-031 to `body` (pure, no I/O).
+/// It never steps on a present value, it never touches `api_key`, it
+/// never inserts the new key if the old one did not exist, and if in
+/// doubt it returns the verbatim body with `refused` (static reason,
+/// without values).
 pub(super) fn migrate_toml_body(body: &str) -> TomlMigration {
     if body.contains("\"\"\"") || body.contains("'''") {
         return TomlMigration::refused(body, "multiline string literal present");
@@ -66,7 +71,8 @@ pub(super) fn migrate_toml_body(body: &str) -> TomlMigration {
     let mut extraction_headers = 0usize;
     let mut old_keys = 0usize;
     let mut new_keys = 0usize;
-    // Span byte-exacto del token a renombrar (indentación incluida fuera).
+    // Byte-exact span of the token to be renamed (indentation included
+    // outside).
     let mut rename_span: Option<(usize, usize)> = None;
     let mut offset = 0usize;
     for chunk in body.split_inclusive('\n') {
@@ -155,8 +161,8 @@ pub(super) fn migrate_toml_body(body: &str) -> TomlMigration {
     }
 }
 
-/// Nombre de sección si `trimmed` es una cabecera `[seccion]` bien formada
-/// (comentario final permitido); `None` en cualquier otro caso.
+/// Section name if `trimmed` is a well-formed `[section]` header (end
+/// comment allowed); `None` otherwise.
 fn header_name(trimmed: &str) -> Option<&str> {
     let inner = trimmed.strip_prefix('[')?;
     let close = inner.find(']')?;
@@ -168,10 +174,10 @@ fn header_name(trimmed: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Span del token de clave al inicio de `line` (tras la indentación): el
-/// run de `[A-Za-z0-9_-]` debe terminar justo antes del `=` de la línea —
-/// el límite de palabra explícito que la trampa de prefijo de `text.rs`
-/// (`api_key` ⊂ línea de `api_key_env`) exige aquí.
+/// Span of key token at start of `line` (after indentation):
+/// `[A-Za-z0-9_-]` run must end just before the `=` of the line — the
+/// explicit word boundary that the `text.rs` prefix trap (`api_key` ⊂
+/// `api_key_env` line) requires here.
 fn key_token_span(line: &str, eq: usize) -> Option<(usize, usize)> {
     let indent_end = line.find(|c: char| !c.is_whitespace())?;
     let mut end = indent_end;
@@ -188,12 +194,12 @@ fn key_token_span(line: &str, eq: usize) -> Option<(usize, usize)> {
     Some((indent_end, end))
 }
 
-/// Migración del TOML vivo del vault (U2): lee, migra y escribe SOLO si el
-/// cuerpo cambió, vía `write_config` (tmp 0600 + rename atómico — jamás un
-/// `fs::write` directo sobre el fichero con la `api_key`). Sin fichero ⇒
-/// nada (no se crea). Rechazada ⇒ aviso por log y `Ok` (Update continúa);
-/// error de escritura ⇒ `Err` tipado de U2 ⇒ rollback a los bytes de U1.
-/// Los avisos nunca interpolan valores: solo nombres de clave/sección.
+/// Migration of the live TOML from the vault (U2): read, migrate and write
+/// ONLY if the body changed, via `write_config` (tmp 0600 + atomic rename
+/// — never a direct `fs::write` on the file with the `api_key`). No file ⇒
+/// nothing (not created). Rejected ⇒ notice by log and `Ok` (Update
+/// continues); write error ⇒ U2 typed `Err` ⇒ rollback to U1 bytes.
+/// Notices never interpolate values: only key/section names.
 pub(super) fn migrate_live_config(vault: &Path) -> Result<TomlMigration, WizardError> {
     let path = config_path(vault);
     let absent = TomlMigration {
