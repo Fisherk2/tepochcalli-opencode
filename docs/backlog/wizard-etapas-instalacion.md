@@ -1,313 +1,312 @@
-# Wizard — orden de etapas por operación (solicitud del dueño 2026-12-07)
+# Wizard — per-operation stage order (owner request 2026-12-07)
 
-> Índice y fuentes: [docs/BACKLOG.md](../BACKLOG.md) · vistas normativas:
-> [wizard-cli-vistas.md](wizard-cli-vistas.md) · flujo consola:
+> Index and sources: [docs/BACKLOG.md](../BACKLOG.md) · normative views:
+> [wizard-cli-vistas.md](wizard-cli-vistas.md) · console flow:
 > [wizard-cli-flujo-consola.md](wizard-cli-flujo-consola.md) ·
 > [spec-installer-wizard.md](../../specs/spec-installer-wizard.md) · ADR-019/020/021/022.
-> Estado del registro: **en curso** — preguntas abiertas hasta que el dueño responda el
-> cuestionario (§5). La UI/UX (V-01…V-19) NO cambia; cambia la **mecánica interna** de las
-> pantallas de operación V-06/V-09/V-13/V-15/V-16 y el contrato de instalación.
+> Status of the record: **in progress** — open questions until the owner answers the
+> questionnaire (§5). The UI/UX (V-01…V-19) does NOT change; what changes is the **internal mechanics** of the
+> operation screens V-06/V-09/V-13/V-15/V-16 and the installation contract.
 
-## 1. Solicitud del dueño (2026-12-07)
+## 1. Owner request (2026-12-07)
 
 ```text
-Cambiaremos de nuevo la dinamica de instalación, esta vez, quiero establecer el orden de
-instalación, actualización o desinstalación (No cambiaremos lo que establecimos en la UI/UX,
-el APPFLOW seguira siendo el mismo), osea, en la parte en V-15, V-13, V-09, V-06 y V-16 que son
-las parte mas criticas del wizard CLI y que requieren rollback cuando sale error o se cancela.
+We will change the installation dynamics again, this time, I want to establish the order of
+installation, update or uninstallation (We will not change what we established in the UI/UX,
+the APPFLOW will remain the same), that is, in the part in V-15, V-13, V-09, V-06 and V-16 which are
+the most critical parts of the CLI wizard and which require rollback when an error occurs or it is cancelled.
 
-Quiero dividirlo en etapas, y seguiran en este orden dependiendo de la instruccion seleccionada
-en el menu principal:
+I want to divide it into stages, and they will remain in this order depending on the instruction selected
+in the main menu:
 
 🔵 Install (V-15 -> V-19 -> V-15)
-1. Copiar todo el contenido del obsidian-workspace/ (El payload) al directorio objetivo. En caso
-   de haber contenido en el directorio objetivo, solo sobrescribir el los archivos de
-   .tepochcalli/, .opencode/ y opencode.json, si existen directorios o ficheros ya existentes que
-   coinciden con el payload, solo debes hacer merge, no sobrescribir o modificar los materiales
-   originales del directorio objetivo, esto con el fin de que la instalación sea limpia y atomica
-   (https://github.com/Fisherk2/codice-opencode/blob/main/docs/adr/adr-003-atomic-staging.md) y
-   solo se realicen los cambios importantes. Duracion, menos de 1 minuto
-2. Descarga el modelo en el directorio destino establecido en la variable de entorno MODEL_DIR de
-   opencode.json (Por default, lo estableceremos en .tepochcalli/model), debes usar el CLI de
-   hugginface para descargarlo en dicho directorio. Duracion variable dependiendo del peso del
-   modelo, si pesa 1 gb, debe durar menos de 10 minutos
-3. Crear y configurar .tepochcalli/tepochcalli.toml (ver tepochcalli.toml.example) con el modelo
-   y tipo de ejecucion selecionadas por el usuario. Duracion, menos de 10 segundos
-4. Pasar la pantalla V-19, si el usuario confirma, debes generar el .venv. Duracion, menos de 30
-   segundos
-5. Instalar las dependencias (V-15) en el .venv, la etapa 4 y 5 es en pocas palabras el setup de
-   tepochcalli. Duracion, menos de 6 minutos.
-Finalizar con un resumen (V-17) de todos los cambios y decisiones realizadas.
+1. Copy all the content of obsidian-workspace/ (The payload) to the target directory. In case
+   of there being content in the target directory, only overwrite the files of
+   .tepochcalli/, .opencode/ and opencode.json, if there are existing directories or files that
+   coincide with the payload, you should only merge, do not overwrite or modify the original materials
+   of the target directory, this in order for the installation to be clean and atomic
+   (https://github.com/Fisherk2/codice-opencode/blob/main/docs/adr/adr-003-atomic-staging.md) and
+   only the important changes are made. Duration, less than 1 minute
+2. Download the model in the destination directory established in the MODEL_DIR environment variable of
+   opencode.json (By default, we will establish it in .tepochcalli/model), you must use the
+   huggingface CLI to download it in that directory. Variable duration depending on the weight of the
+   model, if it weighs 1 gb, it must last less than 10 minutes
+3. Create and configure .tepochcalli/tepochcalli.toml (see tepochcalli.toml.example) with the model
+   and execution type selected by the user. Duration, less than 10 seconds
+4. Go through screen V-19, if the user confirms, you must generate the .venv. Duration, less than 30
+   seconds
+5. Install the dependencies (V-15) in the .venv, stages 4 and 5 is in short the setup of
+   tepochcalli. Duration, less than 6 minutes.
+Finish with a summary (V-17) of all the changes and decisions made.
 
-🟣 Change Embedder - cambiar modelo (V-13)
-1. Lista todo los modelos instalados, si el modelo existe en MODEL_DIR de opencode.json, añadir
-   un badge en la UI que diga (update), en caso de que no exista, debera ser (install).
-   Duracion, menos de 3 segundos
-2. Descarga (o actualiza) el modelo en el directorio destino establecido en la variable de entorno
-   MODEL_DIR de opencode.json, si el modelo que ingreso el usuario ya esta instalado en MODEL_DIR,
-   simplemente actualizarlo al commit mas reciente, debes usar el CLI de hugginface.
-3. Modificar .tepochcalli/tepochcalli.toml con el modelo y tipo de ejecucion seleccionados.
-   Duracion, menos de 10 segundos
-Finalizar con resumen (V-17) listando todos los modelos instalados en MODEL_DIR (nombre, directorio
-y peso en GB). Es preferible acumular los modelos en vez de eliminar el anterior: para volver a un
-modelo bastaría modificar tepochcalli.toml o volver a seleccionar Change Embedder.
+🟣 Change Embedder - change model (V-13)
+1. List all the installed models, if the model exists in MODEL_DIR of opencode.json, add
+   a badge in the UI that says (update), in case it does not exist, it must be (install).
+   Duration, less than 3 seconds
+2. Download (or update) the model in the destination directory established in the MODEL_DIR environment variable
+   of opencode.json, if the model the user entered is already installed in MODEL_DIR,
+   simply update it to the most recent commit, you must use the huggingface CLI.
+3. Modify .tepochcalli/tepochcalli.toml with the selected model and execution type.
+   Duration, less than 10 seconds
+Finish with summary (V-17) listing all the models installed in MODEL_DIR (name, directory
+and weight in GB). It is preferable to accumulate models instead of deleting the previous one: to return to a
+model it would suffice to modify tepochcalli.toml or select Change Embedder again.
 
-🟣 Change Embedder - borrar modelo (V-09)
-1. Lista todo los modelos instalados, el modelo objetivo lleva badge (delete). Duracion < 3 s
-2. Eliminar el modelo activo establecido en tepochcalli.toml y almacenado en MODEL_DIR.
-3. Modificar .tepochcalli/tepochcalli.toml dejando vacías las variables afectadas (si el modelo
-   activo era API: borrar api_key e ID del modelo/proveedor).
-Finalizar con resumen (V-17): nombrar el modelo eliminado y su ubicación, listar los modelos que
-quedan en MODEL_DIR, y sugerir volver a Change Embedder o instalar manualmente (no hay modelo
-activo).
+🟣 Change Embedder - delete model (V-09)
+1. List all the installed models, the target model carries badge (delete). Duration < 3 s
+2. Delete the active model established in tepochcalli.toml and stored in MODEL_DIR.
+3. Modify .tepochcalli/tepochcalli.toml leaving the affected variables empty (if the active
+   model was API: delete api_key and model/provider ID).
+Finish with summary (V-17): name the deleted model and its location, list the models that
+remain in MODEL_DIR, and suggest returning to Change Embedder or installing manually (there is no active
+model).
 
 🟢 Update (V-06 -> V-19 -> V-06)
-1. Hacer copia de seguridad de tepochcalli.toml y opencode.json en la raiz del vault. < 10 s
-2. Si tepochcalli.toml y/o opencode.json tuvieron cambios respecto a la version anterior,
-   sobrescribirlos; reflejarlo en el resumen. < 30 s
-3. Copiar y sobrescribir solamente los archivos de .tepochcalli/, .opencode/ y opencode.json; el
-   resto del directorio objetivo queda intacto. NO borrar ni sobrescribir el MODEL_DIR original
-   (conservar los modelos del usuario). < 1 min
-4. Pasar la pantalla V-19; si confirma, actualizar el .venv. < 30 s
-5. Actualizar las dependencias del .venv (setup). < 5 min
-Finalizar con resumen (V-17) avisando que las configuraciones anteriores fueron sobrescritas y
-respaldadas en [directorio backup]/.
+1. Back up tepochcalli.toml and opencode.json at the root of the vault. < 10 s
+2. If tepochcalli.toml and/or opencode.json had changes with respect to the previous version,
+   overwrite them; reflect it in the summary. < 30 s
+3. Copy and overwrite only the files of .tepochcalli/, .opencode/ and opencode.json; the
+   rest of the target directory remains intact. Do NOT delete or overwrite the original MODEL_DIR
+   (keep the user's models). < 1 min
+4. Go through screen V-19; if confirmed, update the .venv. < 30 s
+5. Update the dependencies of the .venv (setup). < 5 min
+Finish with summary (V-17) warning that the previous configurations were overwritten and
+backed up in [backup directory]/.
 
 🔴 Remove (V-16)
-1. Lista todo los modelos instalados, los de MODEL_DIR con badge (delete). < 3 s
-2. Eliminar .opencode/ y opencode.json. < 10 s
-3. Eliminar MODEL_DIR y su contenido (1 GB < 2 min).
-4. Eliminar .tepochcalli/ y todo su contenido. < 5 min
-Finalizar con resumen (V-17).
+1. List all the installed models, those of MODEL_DIR with badge (delete). < 3 s
+2. Delete .opencode/ and opencode.json. < 10 s
+3. Delete MODEL_DIR and its content (1 GB < 2 min).
+4. Delete .tepochcalli/ and all its content. < 5 min
+Finish with summary (V-17).
 
-Notas adicionales:
-- Sigue las vistas establecidas en docs/backlog/wizard-cli-vistas.md, no inventes o elimines
-  elementos, ese es el flujo definitivo del wizard CLI.
-- Complementando el punto anterior, corrige todas las vistas para respetar dichas decisiones
-  UI/UX.
-- Añadir CUDA en la eleccion de ejecucion del modelo, porque solamente tenemos CPU.
-- Logs verbosos para depuracion, tanto del .log como en el instalador: mensajes exactos de qué se
-  está realizando, unicamente para versiones beta (las betas seran modo debug; release logs más
-  limpios). Propone algo similar a Log4J (https://en.wikipedia.org/wiki/Log4j) pero en Rust: un
-  debug trail como syslog implementado en el CLI para saber qué hace el instalador en cada fase.
-- Eliminar eso de F1, F2, etc.; usar nomenclaturas más estandarizadas para instalación, las
-  etapas propuestas.
-- En opencode.json (configuración del MCP) establecer el directorio donde se alojarán los modelos
-  embebidos; añadir una sección en README.md con tutorial manual del RAG (descargar e instalar el
-  modelo en el directorio establecido usando el CLI oficial de huggingface, rellenar
-  tepochcalli.toml, recomendaciones, paso por paso).
+Additional notes:
+- Follow the views established in docs/backlog/wizard-cli-vistas.md, do not invent or delete
+  elements, that is the definitive flow of the CLI wizard.
+- Complementing the previous point, correct all the views to respect those
+  UI/UX decisions.
+- Add CUDA in the choice of model execution, because we only have CPU.
+- Verbose logs for debugging, both of the .log and in the installer: exact messages of what is
+  being done, only for beta versions (the betas will be debug mode; release logs
+  cleaner). Propose something similar to Log4J (https://en.wikipedia.org/wiki/Log4j) but in Rust: a
+  debug trail like syslog implemented in the CLI to know what the installer does in each phase.
+- Delete that F1, F2, etc.; use more standardized naming for installation, the
+  proposed stages.
+- In opencode.json (MCP configuration) establish the directory where the embedded models
+  will be hosted; add a section in README.md with a manual RAG tutorial (download and install the
+  model in the established directory using the official huggingface CLI, fill in
+  tepochcalli.toml, recommendations, step by step).
 ```
 
-## 2. Contexto normativo vigente al recibir la solicitud
+## 2. Normative context in force upon receiving the request
 
-- Fases actuales del install: **F1–F8** (spec-installer-wizard §Fases; orden F3 payload → F4 uv →
-  F5 venv → F6 embedder/descarga → F7 `index-meta.json` → F8 merge MCP + verificación).
-- [ADR-020](../adr/adr-020-catalogo-embedders-sin-default.md) §4.6: descarga con
-  `huggingface_hub` 1.33.0 **en proceso** (sin subproceso `hf`), sin reanudación entre procesos,
-  `%` desde `dry_run=True`. La solicitud (usar el **CLI de HuggingFace**) **revierte** ese
-  mecanismo: la descarga pasa a ser hijo `hf download` y ocurre **antes** de existir el venv
-  (nueva etapa 2), cuando hoy `snapshot_download` corre con el Python del flow.
-- [ADR-022](../adr/adr-022-instalacion-staging-atomico.md): staging atómico **sin journal ni
-  backup**. La solicitud **reintroduce un backup explícito** en Update (etapa 1: copia de
-  `tepochcalli.toml` y `opencode.json` a la raíz del vault). Requiere enmienda/ADR que lo
-  deprecie parcialmente.
-- Update vigente (H7/§Enmienda 2026-12-04): sobrescribe `.opencode/`, `.tepochcalli/`, `.gitignore`,
-  `opencode.json` y `AGENTS.md`; la solicitud limita Update a los tres gestionados y deja el resto
-  intacto — **retira AGENTS.md y .gitignore del alcance de Update**.
-- Swap D8.4/ADR-008: al cambiar de modelo, el modelo viejo se **auto-GC** tras el éxito
-  (`--keep-previous` lo desactiva) y el re-index es parte del swap. La solicitud **acumula
-  modelos** (sin GC) y termina el cambio de modelo en la escritura del TOML (V-17).
-- Location del modelo: código y ADRs usan `.tepochcalli/models/` (plural: `embedder_gate.rs:335`,
-  `update.rs:36`, `home.rs`, `menu.rs`); **opencode.json sin commitear** del dueño fijó
-  `"MODEL_DIR": ".tepochcalli/model"` (singular) y ni `mcp/` ni `flow/` **leen** `MODEL_DIR` hoy
-  (grep = 0 hits). La solicitud convierte `MODEL_DIR` en fuente de verdad leída por wizard, MCP y
+- Current installation phases: **F1–F8** (spec-installer-wizard §Phases; order F3 payload → F4 uv →
+  F5 venv → F6 embedder/download → F7 `index-meta.json` → F8 MCP merge + verification).
+- [ADR-020](../adr/adr-020-catalogo-embedders-sin-default.md) §4.6: download with
+  `huggingface_hub` 1.33.0 **in-process** (no `hf` subprocess), no cross-process resume,
+  `%` from `dry_run=True`. The request (use the **HuggingFace CLI**) **reverses** that
+  mechanism: the download becomes an `hf download` child and occurs **before** the venv exists
+  (new stage 2), when today `snapshot_download` runs with the flow's Python.
+- [ADR-022](../adr/adr-022-instalacion-staging-atomico.md): atomic staging **with no journal or
+  backup**. The request **reintroduces an explicit backup** in Update (stage 1: copy of
+  `tepochcalli.toml` and `opencode.json` to the vault root). It requires an amendment/ADR that partially deprecates it.
+- Current Update (H7/§Amendment 2026-12-04): overwrites `.opencode/`, `.tepochcalli/`, `.gitignore`,
+  `opencode.json` and `AGENTS.md`; the request limits Update to the three managed entries and leaves the rest
+  intact — **retires AGENTS.md and .gitignore from the scope of Update**.
+- D8.4/ADR-008 swap: when changing model, the old model is **auto-GC'd** after success
+  (`--keep-previous` disables it) and re-index is part of the swap. The request **accumulates
+  models** (no GC) and ends the model change at the TOML write (V-17).
+- Model location: code and ADRs use `.tepochcalli/models/` (plural: `embedder_gate.rs:335`,
+  `update.rs:36`, `home.rs`, `menu.rs`); the owner's uncommitted **opencode.json** fixed
+  `"MODEL_DIR": ".tepochcalli/model"` (singular) and neither `mcp/` nor `flow/` **read** `MODEL_DIR` today
+  (grep = 0 hits). The request makes `MODEL_DIR` the source of truth read by wizard, MCP and
   flow.
-- `wizard-cli-vistas.md` (2026-12-07, sin commitear) ya fija V-19 «Gestión de dependencias» y el
-  grafo Install `V-14 → V-11/12 → V-05 → V-15 → V-19 → V-15 → V-17` y Update
-  `V-05 → V-06 → V-19 → V-06 → V-17` — coincide con la solicitud.
-- CUDA: los ADR-015/019/020 y las vistas ya contemplan CPU/CUDA (`cuda:N`); el gap que reporta el
-  dueño («solamente tenemos CPU») es de implementación/verificación, no de contrato escrito.
-- Logging hoy: `state_dir()/install-<pid>.log` incremental (b10, commit `7a98d14`) + hitos por
-  subfase; sin niveles tipo syslog y sin crate de logging (tracing/env_logger ausentes en
+- `wizard-cli-vistas.md` (2026-12-07, uncommitted) already fixes V-19 “Dependency management” and the
+  Install graph `V-14 → V-11/12 → V-05 → V-15 → V-19 → V-15 → V-17` and Update
+  `V-05 → V-06 → V-19 → V-06 → V-17` — it matches the request.
+- CUDA: ADR-015/019/020 and the views already contemplate CPU/CUDA (`cuda:N`); the gap the owner reports
+  (“we only have CPU”) is one of implementation/verification, not of written contract.
+- Logging today: incremental `state_dir()/install-<pid>.log` (b10, commit `7a98d14`) + milestones per
+  subphase; no syslog-style levels and no logging crate (tracing/env_logger absent from
   `Cargo.toml`).
-- Nomenclatura F1–F8 / H5–H11 vive en APPFLOW (tabla V con columna F), spec-installer-wizard,
-  PRD/TRD/TECH_DEBT/WORKFLOW y README; los históricos congelados (instantánea, columnas
-  «Antes») **no se reescriben** (regla del repo).
+- The F1–F8 / H5–H11 nomenclature lives in APPFLOW (V table with F column), spec-installer-wizard,
+  PRD/TRD/TECH_DEBT/WORKFLOW and README; frozen historical items (snapshot, “Before”
+  columns) are **not rewritten** (repo rule).
 
-## 3. Opciones y recursos investigados
+## 3. Options and researched resources
 
-- **Atomicidad**: [Códice ADR-003 — atomic staging](https://github.com/Fisherk2/codice-opencode/blob/main/docs/adr/adr-003-atomic-staging.md)
-  (citado por el dueño; ya materializado localmente como ADR-022).
-- **HF CLI**: `huggingface_hub` **v1.33.0** (versión pineada) —
+- **Atomicity**: [Codice ADR-003 — atomic staging](https://github.com/Fisherk2/codice-opencode/blob/main/docs/adr/adr-003-atomic-staging.md)
+  (cited by the owner; already materialized locally as ADR-022).
+- **HF CLI**: `huggingface_hub` **v1.33.0** (pinned version) —
   <https://raw.githubusercontent.com/huggingface/huggingface_hub/v1.33.0/src/huggingface_hub/cli/download.py>
-  (leído 2026-12-07): `hf download <repo_id> [--revision <sha>] [--include/--exclude <glob>]
-  [--local-dir <dir>] [--dry-run] [--force-download]`; el modo snapshot usa `snapshot_download`
-  por dentro, `--dry-run` imprime ficheros y tamaño total (compatible con R-018/R-020) y
-  `--local-dir` permite el layout `<MODEL_DIR>/<slug>@<sha>/`. Vía de invocación propuesta:
-  `uvx --from "huggingface_hub[cli]==1.33.0" hf download …` ejecutado desde `state_dir()`
-  (ADR-017) — `uv/uvx` es prerequisito del host por el propio canal `uvx tepochcalli` (ADR-004/014),
-  así que funciona **antes** de crear el venv del vault.
-- **Log4j→Rust**: el patrón pedido (niveles TRACE/DEBUG/INFO/WARN/ERROR, appenders consola+archivo,
-  filtrado por entorno) es el que cubre en Rust el stack `tracing` + `tracing-subscriber`
-  (`EnvFilter`, capas de stderr y archivo). **Dependencias nuevas → requieren visto bueno del
-  dueño** (SPEC.md §Boundaries). Cita conceptual: <https://en.wikipedia.org/wiki/Log4j> (pegado del
-  dueño). Las APIs exactas se verificarán con Context7/docs antes de la spec Accepted.
-- **Alternativa descartada (ponytail)**: reordenar la descarga del modelo después del venv para
-  seguir usando `snapshot_download` en proceso: contradice la instrucción explícita «usar el CLI de
-  HuggingFace» y mezclaría dos mecanismos de descarga.
+  (read 2026-12-07): `hf download <repo_id> [--revision <sha>] [--include/--exclude <glob>]
+  [--local-dir <dir>] [--dry-run] [--force-download]`; snapshot mode uses `snapshot_download`
+  internally, `--dry-run` prints files and total size (compatible with R-018/R-020) and
+  `--local-dir` allows the `<MODEL_DIR>/<slug>@<sha>/` layout. Proposed invocation path:
+  `uvx --from "huggingface_hub[cli]==1.33.0" hf download …` executed from `state_dir()`
+  (ADR-017) — `uv/uvx` is a host prerequisite through the `uvx tepochcalli` channel itself (ADR-004/014),
+  so it works **before** creating the vault venv.
+- **Log4j→Rust**: the requested pattern (TRACE/DEBUG/INFO/WARN/ERROR levels, console+file appenders,
+  filtering by environment) is what the `tracing` + `tracing-subscriber` stack covers in Rust
+  (`EnvFilter`, stderr and file layers). **New dependencies → require the owner's approval**
+  (SPEC.md §Boundaries). Conceptual citation: <https://en.wikipedia.org/wiki/Log4j> (owner's paste).
+  The exact APIs will be verified with Context7/docs before the Accepted spec.
+- **Discarded alternative (ponytail)**: reorder the model download after the venv to
+  keep using in-process `snapshot_download`: it contradicts the explicit instruction “use the
+  HuggingFace CLI” and would mix two download mechanisms.
 
-## 4. Cambios propuestos sobre los artefactos (confirmados por el dueño; FTR Accepted 2026-12-07)
+## 4. Proposed changes to the artifacts (confirmed by the owner; FTR Accepted 2026-12-07)
 
-1. `docs/backlog/wizard-cli-flujo-consola.md` — reglas transversales + US-V19 nueva + grafo con
-   V-19 (allineado a vistas) + **etapas por operación** (nomenclatura estándar en inglés, sin
+1. `docs/backlog/wizard-cli-flujo-consola.md` — cross-cutting rules + new US-V19 + graph with
+   V-19 (aligned to views) + **per-operation stages** (standard English nomenclature, no
    F1–F8).
-2. `docs/APPFLOW.md` — journey destino: reemplazar la columna/anclajes F1–F8 por etapas por
-   operación; tablas V-06/V-15/V-13/V-09/V-16 con sus etapas, duraciones objetivo y rollback.
-3. `specs/spec-installer-wizard.md` — **Enmienda 2026-12-07**: etapas I1–I5 (Install),
-   C1–C3 (Change), U1–U5 (Update), R1–R4 (Remove) en lugar del orden F1–F8 para el flujo CLI;
-   merge vs overwrite; V-19 como puerta del venv; backup de Update; log por niveles beta/release.
+2. `docs/APPFLOW.md` — target journey: replace the F1–F8 column/anchors with per-operation stages;
+   V-06/V-15/V-13/V-09/V-16 tables with their stages, target durations and rollback.
+3. `specs/spec-installer-wizard.md` — **Amendment 2026-12-07**: stages I1–I5 (Install),
+   C1–C3 (Change), U1–U5 (Update), R1–R4 (Remove) instead of the F1–F8 order for the CLI flow;
+   merge vs overwrite; V-19 as the venv gate; Update backup; beta/release leveled log.
 4. `specs/spec-mcp-server.md` + `specs/spec-vault-structure.md` + `specs/spec-embeddings.md` —
-   `MODEL_DIR` como variable canónica del contrato (wizard + MCP + flow la leen; default único);
-   acumulación de modelos en `MODEL_DIR`; layout `<MODEL_DIR>/<slug>@<sha>/`.
-5. `docs/adr/` — ADR-023 (etapas y `MODEL_DIR`: reemplaza la descarga en proceso de ADR-020 §4.6 y
-   fija el orden), ADR-024 o enmienda (log verboso beta/release — si el dueño autoriza deps);
-   enmienda de ADR-022 (backup de Update explícito sin reintroducir journal).
-6. `README.md` — sección «Manual RAG setup»: tutorial paso a paso con `hf download` CLI +
-   `tepochcalli.toml` + `MODEL_DIR` en `opencode.json` (autorizada por el dueño en la solicitud).
-7. [CHANGELOG.md](../../CHANGELOG.md) — registro de esta solicitud y de las decisiones al confirmar.
+   `MODEL_DIR` as the canonical variable of the contract (read by wizard + MCP + flow; single default);
+   model accumulation in `MODEL_DIR`; layout `<MODEL_DIR>/<slug>@<sha>/`.
+5. `docs/adr/` — ADR-023 (stages and `MODEL_DIR`: replaces the in-process download of ADR-020 §4.6 and
+   fixes the order), ADR-024 or amendment (verbose beta/release log — if the owner authorizes deps);
+   amendment to ADR-022 (explicit Update backup with no journal reintroduced).
+6. `README.md` — “Manual RAG setup” section: step-by-step tutorial with the `hf download` CLI +
+   `tepochcalli.toml` + `MODEL_DIR` in `opencode.json` (authorized by the owner in the request).
+7. [CHANGELOG.md](../../CHANGELOG.md) — record of this request and of the decisions upon confirmation.
 
-## 5. Preguntas al dueño y respuestas
+## 5. Questions to the owner and answers
 
-| # | Pregunta | Respuesta (dueño, 2026-12-07) |
+| # | Question | Answer (owner, 2026-12-07) |
 | --- | --- | --- |
-| Q1 | Default de `MODEL_DIR`: ¿`.tepochcalli/models` (plural, el que usa todo el código y los ADR hoy) o `.tepochcalli/model` (singular, como lo escribiste en `opencode.json` sin commitear)? | **plural `.tepochcalli/models`**; el `opencode.json` del payload (singular, sin commitear) se corrige como tarea de implementación, no documental |
-| Q2 | ¿Se retira formalmente la descarga «en proceso» de ADR-020 §4.6 a favor del CLI `hf download` como subprocess (`uvx --from huggingface_hub[cli]==1.33.0` desde `state_dir()`), conservando SHA-pinned, exclusiones de formatos pesados y `%` del dry-run? | **Sí, CLI vía `uvx`**; se conservan SHA-pinned, globs de exclusión (`onnx`/`tf`/`pytorch`/`openvino`), total desde `--dry-run` y cero reanudación entre procesos |
-| Q3 | Regla de merge Install: ¿`.tepochcalli/` y `.opencode/` se sobrescriben por entrada atómica, `opencode.json` se **fusiona** conservando las claves del usuario fuera de `mcp.servers.tepochcalli-rag`, y nada más se toca? | **Los 3 con merge conservador**; `AGENTS.md`, `LICENSE`, `.gitignore`, `00-resources/` y `.obsidian/` nunca se sobrescriben (se crean solo si ausentes) |
-| Q4 | Backup de Update: ¿nombre y ubicación concretos (propuesta `.tepochcalli-backup-<UTC>/` en la raíz del vault, ya cubierta por las reglas deny del payload) y confirmas que Update **deja de tocar** `AGENTS.md` y `.gitignore`? | **Sí**: `.tepochcalli-backup-<UTC>/` con `tepochcalli.toml` + `opencode.json`; alcance de Update = solo los 3 gestionados; enmienda de reemplazo de ADR-022 solo para esta ruta (Install/Remove siguen sin backup) |
-| Q5 | Change Embedder (cambiar modelo): ¿el wizard solo **advierte** en V-17 que el índice queda obsoleto hasta `index_refresh` (alineado con b10 «indexar es del MCP»), sin re-indexar dentro del wizard? | **Solo aviso en V-17**; se retira el auto-GC del swap D8.4 §5: los modelos se acumulan; borrar solo vía Delete/Remove |
-| Q6 | ¿Autorizas las dependencias Rust nuevas de logging (`tracing` + `tracing-subscriber`) con niveles TRACE…ERROR, archivo en `state_dir()` + trail en pantalla, beta⇒debug automático / release⇒limpio, override por variable de entorno? | **Autorizadas** (visto bueno explícito del dueño 2026-12-07) |
-| Q7 | ¿Confirmas que `wizard-cli-vistas.md` (con V-19) es la norma visual, que borramos la instantánea del dueño 2026-12-01 (hoy borrada sin commitear) y que `wizard-cli-flujo-consola.md` + APPFLOW se corrigen para reflejar las vistas sin inventar ni eliminar elementos? | **Sí**: vistas = norma definitiva (se commitean); la instantánea muere y su referencia se retira del índice del BACKLOG; flujo-consola y APPFLOW se alinean |
+| Q1 | Default of `MODEL_DIR`: `.tepochcalli/models` (plural, the one used by all the code and the ADRs today) or `.tepochcalli/model` (singular, as you wrote it in the uncommitted `opencode.json`)? | **plural `.tepochcalli/models`**; the payload's `opencode.json` (singular, uncommitted) is corrected as an implementation task, not a documentation one |
+| Q2 | Is the “in-process” download of ADR-020 §4.6 formally retired in favor of the `hf download` CLI as a subprocess (`uvx --from huggingface_hub[cli]==1.33.0` from `state_dir()`), keeping SHA-pinned, heavy-format exclusions and `%` from the dry-run? | **Yes, CLI via `uvx`**; SHA-pinned, exclusion globs (`onnx`/`tf`/`pytorch`/`openvino`), total from `--dry-run` and zero cross-process resume are kept |
+| Q3 | Install merge rule: are `.tepochcalli/` and `.opencode/` overwritten by atomic entry, is `opencode.json` **merged** keeping the user's keys outside `mcp.servers.tepochcalli-rag`, and is nothing else touched? | **The 3 with conservative merge**; `AGENTS.md`, `LICENSE`, `.gitignore`, `00-resources/` and `.obsidian/` are never overwritten (created only if absent) |
+| Q4 | Update backup: concrete name and location (proposal `.tepochcalli-backup-<UTC>/` at the vault root, already covered by the payload's deny rules) and do you confirm that Update **stops touching** `AGENTS.md` and `.gitignore`? | **Yes**: `.tepochcalli-backup-<UTC>/` with `tepochcalli.toml` + `opencode.json`; Update scope = only the 3 managed entries; replacement amendment to ADR-022 only for this path (Install/Remove remain with no backup) |
+| Q5 | Change Embedder (change model): does the wizard only **warn** in V-17 that the index remains stale until `index_refresh` (aligned with b10 “indexing is the MCP's job”), with no re-index inside the wizard? | **Warning in V-17 only**; the D8.4 §5 swap auto-GC is retired: models accumulate; deletion only via Delete/Remove |
+| Q6 | Do you authorize the new Rust logging dependencies (`tracing` + `tracing-subscriber`) with TRACE…ERROR levels, file in `state_dir()` + on-screen trail, beta⇒automatic debug / release⇒clean, override by environment variable? | **Authorized** (explicit owner approval 2026-12-07) |
+| Q7 | Do you confirm that `wizard-cli-vistas.md` (with V-19) is the visual norm, that we delete the owner's 2026-12-01 snapshot (today deleted uncommitted) and that `wizard-cli-flujo-consola.md` + APPFLOW are corrected to reflect the views without inventing or deleting elements? | **Yes**: views = definitive norm (committed); the snapshot dies and its reference is retired from the BACKLOG index; console flow and APPFLOW are aligned |
 
-## 6. Decisiones registradas (aceptadas por el dueño el 2026-12-07)
+## 6. Recorded decisions (accepted by the owner on 2026-12-07)
 
-- **D-014 (via ADR-023) — Etapas por operación:** el contrato vivo pasa a etapas con nomenclatura
-  estándar en inglés por operación — Install: `Stage 1 · Copy workspace` → `Stage 2 · Download
+- **D-014 (via ADR-023) — Per-operation stages:** the live contract moves to stages with standard
+  English nomenclature per operation — Install: `Stage 1 · Copy workspace` → `Stage 2 · Download
   model` → `Stage 3 · Write config` → `Stage 4 · Create venv` (V-19) → `Stage 5 · Install
   dependencies`; Change Embedder: `Stage 1 · List models` (badge `update`/`install`) → `Stage 2 ·
   Download model` → `Stage 3 · Write config`; Delete model: `Stage 1 · List models` (badge
   `delete`) → `Stage 2 · Delete model` → `Stage 3 · Clear config`; Update: `Stage 1 · Backup
   configs` → `Stage 2 · Refresh managed config` → `Stage 3 · Copy payload` → `Stage 4 · Update
   venv` (V-19) → `Stage 5 · Update dependencies`; Remove: `Stage 1 · List models` → `Stage 2 ·
-  Remove harness` → `Stage 3 · Remove models` → `Stage 4 · Remove runtime`. Retiro de F1–F8 /
-  H5–H11 en docs vivos (históricos congelados intactos). Reubicación fijada por el análisis de
-  Fase 1 (P1–P6): preflight/prereqs = preámbulo sin numerar; merge `mcp.servers` = I1 (define
-  `MODEL_DIR` antes de I2); `uv` pineado = sub-paso de I4; gate `test-embed` + `index-meta.json`
-  (ganando campo `revision`) + verificación estructural = final de I5; I3 escribe solo
-  `tepochcalli.toml`. Cancelación en I4/I5 o «No» de V-19 **conserva el snapshot completo** del
-  modelo (excepción expresa a R-offline-3); `--non-interactive` acepta V-19 implícitamente con
+  Remove harness` → `Stage 3 · Remove models` → `Stage 4 · Remove runtime`. Retirement of F1–F8 /
+  H5–H11 in live docs (frozen historical items intact). Relocation fixed by the Phase 1
+  analysis (P1–P6): preflight/prereqs = unnumbered preamble; `mcp.servers` merge = I1 (defines
+  `MODEL_DIR` before I2); pinned `uv` = sub-step of I4; `test-embed` gate + `index-meta.json`
+  (gaining a `revision` field) + structural verification = end of I5; I3 writes only
+  `tepochcalli.toml`. Cancellation in I4/I5 or “No” at V-19 **keeps the complete snapshot** of the
+  model (express exception to R-offline-3); `--non-interactive` accepts V-19 implicitly with
   WARN.
-- **D-015 (via ADR-023) — `MODEL_DIR` canónico:** variable del bloque
-  `mcp.servers["tepochcalli-rag"].environment` de `opencode.json`; default `.tepochcalli/models`
-  (plural); la leen wizard, MCP y flow; layout de snapshot `<MODEL_DIR>/<slug>@<sha>/`; modelos
-  **acumulativos** (sin auto-GC al cambiar; `Delete model` y Remove son las únicas rutas de
-  borrado); Update **nunca** toca `MODEL_DIR`.
-- **D-016 (via ADR-023; reemplaza ADR-020 §4.6) — Descarga por CLI de HF:** subprocess
+- **D-015 (via ADR-023) — Canonical `MODEL_DIR`:** variable of the
+  `mcp.servers["tepochcalli-rag"].environment` block of `opencode.json`; default `.tepochcalli/models`
+  (plural); read by wizard, MCP and flow; snapshot layout `<MODEL_DIR>/<slug>@<sha>/`; models
+  **accumulative** (no auto-GC on change; `Delete model` and Remove are the only deletion
+  paths); Update **never** touches `MODEL_DIR`.
+- **D-016 (via ADR-023; replaces ADR-020 §4.6) — Download via the HF CLI:** subprocess
   `uvx --from "huggingface_hub==1.33.0" hf download <id> --revision <sha> --exclude <globs>
-  --local-dir <MODEL_DIR>/<slug>@<sha>` ejecutado desde `state_dir()` (ADR-017); tqdm del stderr
-  del hijo alimenta la barra (patrón b9); `%` con total del `--dry-run` (R-018/R-020 intactos; el
-  `--dry-run` lanza `DryRunError` sin red ⇒ sin red no hay %, coherente con R-offline-1); sin
-  reanudación entre procesos; gate `test-embed` y `trust_remote_code` sin cambio semántico.
-  *(Errata 2026-12-07, fuente v1.33.0: no existe el extra `[cli]` — la forma con extra era
-  inválida; `click>=8.4.2` es dependencia núcleo. Corregido también en §3.)*
-- **D-017 (via ADR-024; reemplazo parcial de ADR-022) — Backup de Update + merge Install:** Update
-  crea `.tepochcalli-backup-<UTC>/` (raíz del vault) con `tepochcalli.toml` + `opencode.json` antes
-  de pisarlos; alcance 3 gestionados; `MODEL_DIR` preservado; Install = overwrite por entrada de
-  `.tepochcalli/`/`.opencode/` + merge de `opencode.json` + no-touch del resto; Install/Remove sin
-  backup propio (staging atómico intacto).
-- **D-018 (spec, deps autorizadas; sin ADR — observabilidad interna) — Log por niveles estilo
-  syslog:** `tracing` + `tracing-subscriber` (EnvFilter) con dos capas: archivo en
-  `state_dir()/tepochcalli/` (reemplaza/amplía el `install-<pid>.log` de b10) y trail visible
-  `[HH:MM:SS.mmm LEVEL etapa] mensaje` en las vistas de operación (V-06/V-09/V-13/V-15/V-16 +
-  V-18); default según versión: `*beta*` ⇒ DEBUG, estable ⇒ WARN/INFO; override `RUST_LOG` o
-  `TEPOCHCALLI_LOG`; redacción obligatoria de secretos (`hf_…`, `sk-…`) del archivo y del trail.
-- **D-019 (docs) — Re-index sigue siendo del harness:** el cambio de modelo termina en el TOML;
-  V-17 avisa «índice obsoleto hasta `index_refresh`»; `--keep-previous` del swap D8.4 deja de
-  necesitarce (la acumulación es el default).
-- **D-020 (docs) — Vistas normativas:** `docs/backlog/wizard-cli-vistas.md` (V-01…V-19) manda sobre
-  la UI; `wizard-cli-flujo-consola.md` (US-V + grafo + reglas transversales) y `docs/APPFLOW.md`
-  (journey destino v2, tablas V) se corrigen a ella; la instantánea 2026-12-01 queda eliminada.
-- **CUDA:** sin decisión nueva — ADR-015/019/020 ya lo contrataban; gap de implementación reportado
-  por el dueño (hoy solo CPU visible): la ola de implementación asegura CPU/CUDA/`cuda:N` en
-  V-08/V-10/V-14 y en `device` del TOML.
-- **Duraciones objetivo (NFR `declarado`, no SLA):** payload <1 min; modelo <10 min por GB; config
-  <10 s; venv <30 s; deps <6 min (install) / <5 min (update); listados <3 s; remove de modelos 1 GB
-  <2 min y runtime <5 min.
+  --local-dir <MODEL_DIR>/<slug>@<sha>` executed from `state_dir()` (ADR-017); the child's stderr
+  tqdm feeds the bar (b9 pattern); `%` with total from `--dry-run` (R-018/R-020 intact; the
+  `--dry-run` throws `DryRunError` with no network ⇒ no network, no %, consistent with R-offline-1); no
+  cross-process resume; `test-embed` gate and `trust_remote_code` with no semantic change.
+  *(Erratum 2026-12-07, source v1.33.0: the `[cli]` extra does not exist — the form with the extra was
+  invalid; `click>=8.4.2` is a core dependency. Also corrected in §3.)*
+- **D-017 (via ADR-024; partial replacement of ADR-022) — Update backup + Install merge:** Update
+  creates `.tepochcalli-backup-<UTC>/` (vault root) with `tepochcalli.toml` + `opencode.json` before
+  overwriting them; scope of 3 managed entries; `MODEL_DIR` preserved; Install = per-entry overwrite of
+  `.tepochcalli/`/`.opencode/` + `opencode.json` merge + no-touch of the rest; Install/Remove with no
+  own backup (atomic staging intact).
+- **D-018 (spec, authorized deps; no ADR — internal observability) — Syslog-style leveled
+  log:** `tracing` + `tracing-subscriber` (EnvFilter) with two layers: file in
+  `state_dir()/tepochcalli/` (replaces/extends b10's `install-<pid>.log`) and visible trail
+  `[HH:MM:SS.mmm LEVEL stage] message` in the operation views (V-06/V-09/V-13/V-15/V-16 +
+  V-18); default by version: `*beta*` ⇒ DEBUG, stable ⇒ WARN/INFO; `RUST_LOG` or
+  `TEPOCHCALLI_LOG` override; mandatory redaction of secrets (`hf_…`, `sk-…`) from the file and the trail.
+- **D-019 (docs) — Re-index remains the harness's job:** the model change ends at the TOML;
+  V-17 warns “stale index until `index_refresh`”; the D8.4 swap's `--keep-previous` stops being
+  needed (accumulation is the default).
+- **D-020 (docs) — Normative views:** `docs/backlog/wizard-cli-vistas.md` (V-01…V-19) governs the
+  UI; `wizard-cli-flujo-consola.md` (US-V + graph + cross-cutting rules) and `docs/APPFLOW.md`
+  (target journey v2, V tables) are corrected to it; the 2026-12-01 snapshot is deleted.
+- **CUDA:** no new decision — ADR-015/019/020 already contracted it; implementation gap reported
+  by the owner (today only CPU visible): the implementation wave ensures CPU/CUDA/`cuda:N` in
+  V-08/V-10/V-14 and in the TOML `device`.
+- **Target durations (NFR `declarado`, not SLA):** payload <1 min; model <10 min per GB; config
+  <10 s; venv <30 s; deps <6 min (install) / <5 min (update); listings <3 s; model removal 1 GB
+  <2 min and runtime <5 min.
 
-> **Errata 2026-12-07 (post-análisis, fuente `huggingface_hub` v1.33.0 leída):** el extra
-> `huggingface_hub[cli]` no existe en esa versión (`setup.py: extras = {}` sin `cli`; `click` es
-> dependencia núcleo). La forma canónica de la descarga es
-> `uvx --from "huggingface_hub==1.33.0" hf download …` — corrige Q2 y §3 arriba. Verificado además:
-> con `--local-dir` nada toca la caché global y queda un bookkeeping `.cache/huggingface/` **dentro**
-> de cada snapshot (conservar: habilita el re-download no-op offline,
-> `file_download.py:1342-1360`); `--dry-run` falla sin red (`DryRunError`), así que el `%` exige
-> conectividad (coherente con R-offline-1); el SHA del HEAD se consulta con
-> `hf models info <id> --format json` (no existen `hf repo info`/`hf rev-parse`).
+> **Erratum 2026-12-07 (post-analysis, source `huggingface_hub` v1.33.0 read):** the
+> `huggingface_hub[cli]` extra does not exist in that version (`setup.py: extras = {}` with no `cli`; `click` is a
+> core dependency). The canonical form of the download is
+> `uvx --from "huggingface_hub==1.33.0" hf download …` — it corrects Q2 and §3 above. Also verified:
+> with `--local-dir` nothing touches the global cache and a `.cache/huggingface/` bookkeeping remains **inside**
+> each snapshot (keep: it enables the offline no-op re-download,
+> `file_download.py:1342-1360`); `--dry-run` fails with no network (`DryRunError`), so the `%` requires
+> connectivity (consistent with R-offline-1); the HEAD SHA is queried with
+> `hf models info <id> --format json` (there are no `hf repo info`/`hf rev-parse`).
 
-## 7. Fase 1 — hallazgos de los analistas y puntos en tensión
+## 7. Phase 1 — analysts' findings and points of tension
 
-Análisis fan-out 2026-12-07: `software-architect` (reubicación F1–F8→etapas, riesgos, mapa ADR),
-`cli-developer` (nomenclatura UI, V-19, arquitectura `tracing` verificada: `tracing 0.1.44`,
-`tracing-subscriber 0.3.23`, `tracing-appender 0.2.5`; descartado `LocalTime` por
-`unsound_local_offset` — timer UTC propio), `python-pro` (contrato `MODEL_DIR` + `hf download
---local-dir` + tutorial README — pendiente de volcar).
+Fan-out analysis 2026-12-07: `software-architect` (F1–F8→stages relocation, risks, ADR map),
+`cli-developer` (UI nomenclature, V-19, verified `tracing` architecture: `tracing 0.1.44`,
+`tracing-subscriber 0.3.23`, `tracing-appender 0.2.5`; discarded `LocalTime` because of
+`unsound_local_offset` — own UTC timer), `python-pro` (`MODEL_DIR` contract + `hf download
+--local-dir` + README tutorial — pending dump).
 
-**Reubicación canónica adoptada del arquitecto** (refina D-014): preflight/prereqs y destino quedan
-como **preámbulo sin numerar** antes de V-05; F8-merge `mcp.servers` vive dentro de **I1** (para que
-`MODEL_DIR` exista antes de I2); F4 bootstrap `uv` = sub-paso de **I4**; gate `test-embed` +
-`index-meta.json` + verificación estructural = **final de I5** (el gate exige `sentence-transformers`
-del venv: es la única reinterpretación legal del orden del dueño); I2 usa el **`uvx` del host**
-(prerequisito del canal), no el `uv` pineado; Update U2 = refresh de claves gestionadas del TOML
-(el payload no porta el TOML real, solo `.example`).
+**Canonical relocation adopted from the architect** (refines D-014): preflight/prereqs and destination remain
+as an **unnumbered preamble** before V-05; the F8 `mcp.servers` merge lives inside **I1** (so that
+`MODEL_DIR` exists before I2); the F4 `uv` bootstrap = sub-step of **I4**; `test-embed` gate +
+`index-meta.json` + structural verification = **end of I5** (the gate requires `sentence-transformers`
+from the venv: it is the only legal reinterpretation of the owner's order); I2 uses the **host's `uvx`**
+(channel prerequisite), not the pinned `uv`; Update U2 = refresh of managed TOML keys
+(the payload does not carry the real TOML, only `.example`).
 
-Puntos que exigen confirmación del dueño (fusionados de ambos análisis):
+Points requiring owner confirmation (merged from both analyses):
 
-| # | Tensión | Opciones |
+| # | Tension | Options |
 | --- | --- | --- |
-| P1 | Install sobre ficheros existentes en `.tepochcalli/`/`.opencode/`: ¿gana el payload (overwrite por entrada, unión de árboles) o el usuario (skip)? Q3 («merge conservador») vs D-017 («overwrite por entrada») | A) Unión de árboles: ficheros del payload sobrescriben; extra del usuario (skills propias, `models/`, `db/`) sobrevive; `opencode.json` merge por clave. B) Skip-if-exists en los 3 |
-| P2 | Cancelación/error en I4–I5 (o «No» en V-19): ¿V-18 **conserva** el snapshot de modelo completo de esta corrida («Kept: reused on next install», coherente con acumulación D-015 y ahorro de red) o lo **borra** (R-offline-3 literal: workspace byte-idéntico, «sin restos»)? | A) Conservar snapshot completo, purgar solo parciales, y declararlo excepción escrita en ADR-023. B) Borrarlo todo (estRICTo) |
-| P3 | `--non-interactive` vs V-19: ¿`--confirm` obligatorio para aceptar la puerta (sin él, usage failure tipado antes del primer escrito — patrón existente) o Yes implícito con `--non-interactive`? | A) `--confirm` requerido (gemelo en update). B) Sí implícito |
-| P4 | U2 semántica: confirmar refresh gestionado del TOML conservando `[embedding]`/`api_key` + `.example` nuevo si cambió, con backup U1 | A) Sí. B) Otra (describir) |
-| P5 | `.gitignore` huérfano: U3 ya no lo toca y el template del payload no ignora `.tepochcalli-staging/` ni `.tepochcalli-backup-*` — los vaults viejos acumularían basura en git | A) Corregir template + excepción única de merge de 2 líneas en Update. B) Corregir solo el template (vaults viejos viven con ello). C) V-17 informa al usuario |
-| P6 | Remove R2→R3→R4 confirmado defendible (evita config-rota); la promesa V-18 en Remove debe reescribirse: no hay restore, cancelación deja staging y el menú ofrece «terminar Remove» | A) Sí, fijarlo en la spec. B) Ajustar orden |
+| P1 | Install over existing files in `.tepochcalli/`/`.opencode/`: does the payload win (per-entry overwrite, tree union) or the user (skip)? Q3 (“conservative merge”) vs D-017 (“per-entry overwrite”) | A) Tree union: payload files overwrite; user extras (own skills, `models/`, `db/`) survive; `opencode.json` key-by-key merge. B) Skip-if-exists on the 3 |
+| P2 | Cancellation/error in I4–I5 (or “No” at V-19): does V-18 **keep** the complete model snapshot of this run (“Kept: reused on next install”, consistent with D-015 accumulation and network saving) or **delete** it (literal R-offline-3: byte-identical workspace, “no remnants”)? | A) Keep the complete snapshot, purge only partials, and declare it a written exception in ADR-023. B) Delete everything (strict) |
+| P3 | `--non-interactive` vs V-19: is `--confirm` mandatory to accept the gate (without it, typed usage failure before the first write — existing pattern) or is Yes implicit with `--non-interactive`? | A) `--confirm` required (twin in update). B) Implicit Yes |
+| P4 | U2 semantics: confirm managed TOML refresh keeping `[embedding]`/`api_key` + new `.example` if it changed, with U1 backup | A) Yes. B) Other (describe) |
+| P5 | Orphan `.gitignore`: U3 no longer touches it and the payload template does not ignore `.tepochcalli-staging/` or `.tepochcalli-backup-*` — old vaults would accumulate git junk | A) Fix template + single 2-line merge exception in Update. B) Fix only the template (old vaults live with it). C) V-17 informs the user |
+| P6 | Confirmed defensible Remove R2→R3→R4 order (avoids broken config); the V-18 promise in Remove must be rewritten: there is no restore, cancellation leaves staging and the menu offers “finish Remove” | A) Yes, fix it in the spec. B) Adjust order |
 
-**Respuestas del dueño (2026-12-07, tool de preguntas):** P1=**unión con payload ganando en conflicto** (los extras del usuario en `.tepochcalli/`/`.opencode/` sobreviven; `opencode.json` merge por clave; nada más se toca). P2=**conservar el snapshot completo** del modelo en cancelación de I4/I5 o «No» de V-19 (solo se purgan parciales; excepción expresa a R-offline-3 queda escrita en ADR-023). P3=**sí implícito + WARN** bajo `--non-interactive` (no rompe CI; `--skip-model` solo salta la rama del embedder). P4=**refresh gestionado**: U2 conserva `[embedding]`/`api_key` del TOML del usuario y actualiza `tepochcalli.toml.example` si cambió, todo respaldado antes en `.tepochcalli-backup-<UTC>/`. P5=**template + excepción de 2 líneas** (Update añade `.tepochcalli-staging*/` y `.tepochcalli-backup-*/` al `.gitignore` solo si faltan; payload gana además la regla `edit` deny `*.tepochcalli-staging*` como tarea de implementación). P6=**orden I1…R4 del dueño con semántica honesta de V-18 en Remove** (sin restore; menú detecta estado parcial y ofrece «Finish removal»). Aceptado tácito con el informe fusionado: **`index-meta.json` registrará `revision`** (mismatch por nombre+SHA, no solo nombre).
+**Owner answers (2026-12-07, question tool):** P1=**union with the payload winning on conflict** (user extras in `.tepochcalli/`/`.opencode/` survive; `opencode.json` key-by-key merge; nothing else is touched). P2=**keep the complete model snapshot** on cancellation of I4/I5 or “No” at V-19 (only partials are purged; express exception to R-offline-3 written in ADR-023). P3=**implicit yes + WARN** under `--non-interactive` (does not break CI; `--skip-model` only skips the embedder branch). P4=**managed refresh**: U2 keeps the user's TOML `[embedding]`/`api_key` and updates `tepochcalli.toml.example` if it changed, all backed up beforehand in `.tepochcalli-backup-<UTC>/`. P5=**template + 2-line exception** (Update adds `.tepochcalli-staging*/` and `.tepochcalli-backup-*/` to `.gitignore` only if missing; the payload also gains the `edit` deny rule `*.tepochcalli-staging*` as an implementation task). P6=**owner's I1…R4 order with honest V-18 semantics in Remove** (no restore; the menu detects partial state and offers “Finish removal”). Tacitly accepted with the merged report: **`index-meta.json` will record `revision`** (mismatch by name+SHA, not only by name).
 
-## 8. Mapa de redacción (borrador Fase 2, tras confirmar §7)
+## 8. Writing map (Phase 2 draft, after confirming §7)
 
-- `docs/adr/adr-023-instalacion-por-etapas.md` (nuevo): etapas I/U/C/D/R + `MODEL_DIR` canónico +
-  descarga `uvx hf download` (reemplaza ADR-020 §4.6) + acumulación sin GC (reemplaza ADR-008 D8.4
-  §5) + puerta V-19 + resolución de P1–P3; enmiendas-puntero a ADR-008/016/019/020.
-- `docs/adr/adr-024-update-backup-alcance.md` (nuevo): backup `.tepochcalli-backup-<UTC>/` en
-  Update + alcance 3 gestionados + merge Install (reemplazo parcial de ADR-022; reescribe su grep
-  de verificación); enmienda-puntero a ADR-022.
-- `specs/spec-installer-wizard.md`: Enmienda 2026-12-07 + **división exigida por umbral** (589
-  líneas >500): mover §Enmiendas antiguas a `specs/spec-installer-historial.md` o crear
-  `specs/spec-installer-etapas.md` con el contrato nuevo; re-indexar enlaces.
+- `docs/adr/adr-023-instalacion-por-etapas.md` (new): I/U/C/D/R stages + canonical `MODEL_DIR` +
+  `uvx hf download` download (replaces ADR-020 §4.6) + accumulation with no GC (replaces ADR-008 D8.4
+  §5) + V-19 gate + resolution of P1–P3; pointer amendments to ADR-008/016/019/020.
+- `docs/adr/adr-024-update-backup-alcance.md` (new): `.tepochcalli-backup-<UTC>/` backup in
+  Update + scope of 3 managed entries + Install merge (partial replacement of ADR-022; rewrites its
+  verification grep); pointer amendment to ADR-022.
+- `specs/spec-installer-wizard.md`: Amendment 2026-12-07 + **split required by threshold** (589
+  lines >500): move old §Amendments to `specs/spec-installer-historial.md` or create
+  `specs/spec-installer-etapas.md` with the new contract; re-index links.
 - `specs/spec-mcp-server.md` + `specs/spec-embeddings.md` + `specs/spec-vault-structure.md`:
-  enmiendas `MODEL_DIR`, layout `<slug>@<sha>`, acumulación, gitignore (P5).
-- `docs/backlog/wizard-cli-flujo-consola.md`: US-V19, reglas transversales (descarga CLI,
-  etapas-por-operación), grafo = vistas normativo; `docs/APPFLOW.md`: journey destino v2 +
-  journey (f) reescritos con etapas y sin F1–F8.
-- Registro en [CHANGELOG.md](../../CHANGELOG.md) + `docs/backlog/decisiones.md` filas D-014…D-020.
-- `README.md`: nueva sección «Manual RAG setup» (tutorial `hf download` + TOML + `MODEL_DIR`) —
-  autorización del dueño en la solicitud.
-- Log por niveles (D-018): contracto en `spec-installer-wizard` §Enmienda (no lleva ADR); crates y
-  formato de línea según análisis `cli-developer`.
+  `MODEL_DIR` amendments, `<slug>@<sha>` layout, accumulation, gitignore (P5).
+- `docs/backlog/wizard-cli-flujo-consola.md`: US-V19, cross-cutting rules (CLI download,
+  per-operation stages), graph = normative views; `docs/APPFLOW.md`: target journey v2 +
+  journey (f) rewritten with stages and no F1–F8.
+- Record in [CHANGELOG.md](../../CHANGELOG.md) + `docs/backlog/decisiones.md` rows D-014…D-020.
+- `README.md`: new “Manual RAG setup” section (`hf download` + TOML + `MODEL_DIR` tutorial) —
+  owner authorization in the request.
+- Leveled log (D-018): contract in `spec-installer-wizard` §Amendment (no ADR); crates and
+  line format per the `cli-developer` analysis.
 
 ## 9. FTR (2026-12-07)
 
-- El dueño concedió el gate: [ADR-023](../adr/adr-023-instalacion-por-etapas.md) y
-  [ADR-024](../adr/adr-024-update-backup-merge.md) **Accepted 2026-12-07**, junto con las 5
-  enmiendas de spec (installer, mcp, embeddings, vault, rag) y los punteros de
-  ADR-008/016/019/020/022. D-014…D-020 refrendadas (`docs/backlog/decisiones.md`). WORKFLOW §Phase 6.13 queda **habilitada** (7 tajadas S1–S7,
-  target `0.1.0-beta.11`); cero código en este ciclo — TD-83/84/85 siguen pendientes de ejecución.
+- The owner granted the gate: [ADR-023](../adr/adr-023-instalacion-por-etapas.md) and
+  [ADR-024](../adr/adr-024-update-backup-merge.md) **Accepted 2026-12-07**, together with the 5
+  spec amendments (installer, mcp, embeddings, vault, rag) and the pointers of
+  ADR-008/016/019/020/022. D-014…D-020 ratified (`docs/backlog/decisiones.md`). WORKFLOW §Phase 6.13 is **enabled** (7 slices S1–S7,
+  target `0.1.0-beta.11`); zero code in this cycle — TD-83/84/85 remain pending execution.
