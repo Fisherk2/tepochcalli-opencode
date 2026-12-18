@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Suite mcp-wire: los 4 e2e que ejercen el contrato por stdio (contract,
-# journey, transversal, matriz de formatos). Corre SOLO estos tests e INFORMA
-# su tiempo (límite de desarrollo 600 s, sin gate que falle).
-# Uso: `just test-mcp-wire`.
+# mcp-wire suite: the 4 e2e that exercise the contract over stdio (contract,
+# journey, transversal, format matrix). Runs ONLY these tests and REPORTS
+# their time (600 s development limit, no failing gate).
+# Usage: `just test-mcp-wire`.
 set -uo pipefail
 export UV_PROJECT_ENVIRONMENT="${UV_PROJECT_ENVIRONMENT:-venv}"
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

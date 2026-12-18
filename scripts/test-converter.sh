@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Suite converter: markitdown en proceso — las 3 tools del conversor + su
-# contract e2e. Corre SOLO estos tests e INFORMA su tiempo (límite de
-# desarrollo 600 s, sin gate que falle).
-# Uso: `just test-converter`.
+# Converter suite: in-process markitdown — the 3 converter tools + its
+# contract e2e. Runs ONLY these tests and REPORTS their time (600 s
+# development limit, no failing gate).
+# Usage: `just test-converter`.
 set -uo pipefail
 export UV_PROJECT_ENVIRONMENT="${UV_PROJECT_ENVIRONMENT:-venv}"
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

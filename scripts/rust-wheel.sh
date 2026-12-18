@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Construye la rueda PyPI del wizard (maturin, `bindings = "bin"`). NO publica.
-# El payload se stagea en `wheel-data/data/` (exclusiones idénticas a las de
-# `release.yml`): maturin lo coloca en `<rueda>.data/data/` y `uvx` lo deja en
-# `<venv>/obsidian-workspace/`, de donde lo lee el wizard por defecto.
-# Uso: `just rust-wheel [target_dir]`.
+# Builds the wizard's PyPI wheel (maturin, `bindings = "bin"`). Does NOT publish.
+# The payload is staged in `wheel-data/data/` (exclusions identical to those in
+# `release.yml`): maturin places it in `<wheel>.data/data/` and `uvx` leaves it in
+# `<venv>/obsidian-workspace/`, where the wizard reads it by default.
+# Usage: `just rust-wheel [target_dir]`.
 set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
@@ -12,9 +12,9 @@ target_dir="${1:-/tmp/opencode/cargo-target}"
 stage="${crate_dir}/wheel-data/data/obsidian-workspace"
 rm -rf "${crate_dir}/wheel-data"
 mkdir -p "${stage}"
-# Git-aware: SOLO ficheros rastreados entran, aunque estén en disco los
-# ~4,4 GB de runtime/cachés gitignored. Las exclusiones siguen como
-# cinturón y tirantes (un tracked bajo `.obsidian/` tampoco debe viajar).
+# Git-aware: ONLY tracked files enter, even though the ~4,4 GB of
+# gitignored runtime/caches are on disk. The exclusions remain as
+# belt and braces (a tracked file under `.obsidian/` must not travel either).
 git ls-files -z -- obsidian-workspace \
   | tar \
     --exclude='obsidian-workspace/.obsidian' \
@@ -38,9 +38,9 @@ git ls-files -z -- obsidian-workspace \
     --null --files-from=- -cf - \
   | tar -C "${stage}" -xf -
 cd "${crate_dir}"
-# shortcut: maturin parchea ese ELF in-place (hardlink dentro del target) y
-# una 2ª corrida no sabe reparar una rueda ya parcheada; borrar sus dos
-# copias staged hace la receta idempotente (maturin 1.16). Quitar al subir
-# de versión si el fallo «Cannot repair wheel» ya no aparece.
+# shortcut: maturin patches that ELF in place (hardlink inside the target) and
+# a 2nd run cannot repair an already-patched wheel; deleting its two
+# staged copies makes the recipe idempotent (maturin 1.16). Remove when bumping
+# the version if the "Cannot repair wheel" failure no longer appears.
 rm -f "${target_dir}/maturin/tepochcalli" "${target_dir}"/release/build/tepochcalli/*/out/tepochcalli
 CARGO_TARGET_DIR="${target_dir}" uvx --from 'maturin[patchelf]==1.16.0' maturin build --release --out dist

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Chequeo estático de bloques Mermaid, sin CLI ni dependencias nuevas:
-# cercas balanceadas y etiquetas de flowchart con paréntesis/<br/> sin comillas.
+# Static check of Mermaid blocks, with no new CLI or dependencies:
+# balanced fences and flowchart labels with parentheses/<br/> without quotes.
 set -euo pipefail
 
 if (( $# == 0 )); then
-    # Sin argumentos: el conjunto por defecto del repo (docs/*.md, specs/*.md
-    # y los tres .md de la raíz), anclado en la raíz del repo.
+    # With no arguments: the repo default set (docs/*.md, specs/*.md
+    # and the three root .md files), anchored at the repo root.
     repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
     cd "${repo_root}"
     shopt -s nullglob
@@ -24,7 +24,7 @@ for file in "$@"; do
             if (line ~ /^[[:space:]]*%%/) return
             clean = line
             gsub(/"[^"]*"/, "", clean)
-            # Las formas [(", ")] y ([, ]) son formas del nodo, no texto.
+            # The [(", ")] and ([, ]) shapes are node shapes, not text.
             gsub(/\[\(/, "[", clean); gsub(/\)\]/, "]", clean)
             gsub(/\(\[/, "[", clean); gsub(/\]\)/, "]", clean)
             if (clean ~ /\[[^]]*[()][^]]*\]/ ||

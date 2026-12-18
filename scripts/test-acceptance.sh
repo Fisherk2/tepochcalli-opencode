@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Suite de aceptación: los tests que no pertenecen a ningún módulo (guarda
-# del criterio 6 y verificador T14). Corre SOLO estos tests e INFORMA su
-# tiempo (límite de desarrollo 600 s, sin gate que falle).
-# Uso: `just test-acceptance`.
+# Acceptance suite: the tests that belong to no module (criterion 6
+# guard and T14 verifier). Runs ONLY these tests and REPORTS their
+# time (600 s development limit, no failing gate).
+# Usage: `just test-acceptance`.
 set -uo pipefail
 export UV_PROJECT_ENVIRONMENT="${UV_PROJECT_ENVIRONMENT:-venv}"
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Sincroniza las etiquetas que necesita el flujo de CI en el repo.
-# Uso: `just labels-sync`. Idempotente (`gh label create --force`): re-correr
-# es seguro. Muta el REMOTO, así que nunca corre en un gate — solo bajo demanda.
+# Syncs the labels the CI flow needs in the repo.
+# Usage: `just labels-sync`. Idempotent (`gh label create --force`): re-running
+# is safe. It mutates the REMOTE, so it never runs in a gate — only on demand.
 set -euo pipefail
 
 readonly REPO="Fisherk2/tepochcalli-opencode"
@@ -12,7 +12,7 @@ die() { printf '[labels] ERROR: %s\n' "$*" >&2; exit 1; }
 command -v gh >/dev/null 2>&1 || die "gh (GitHub CLI) no está instalado"
 gh auth status >/dev/null 2>&1 || die "gh no está autenticado (ejecuta: gh auth login)"
 
-# nombre|color|descripcion (descripciones en español; color sin '#').
+# name|color|description (descriptions in Spanish; color without '#').
 readonly LABELS=(
   "hotfix|d73a4a|Corrección urgente para producción"
   "release|0e8a16|Preparación y publicación de una release"

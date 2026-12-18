@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Suite engine: el motor RAG (walk, indexación, Δ, lectura, verify y
-# relevancia). Corre SOLO estos tests e INFORMA su tiempo (límite de
-# desarrollo 600 s, sin gate que falle).
-# Uso: `just test-engine`.
+# Engine suite: the RAG engine (walk, indexing, Δ, reading, verify and
+# relevance). Runs ONLY these tests and REPORTS their time (600 s
+# development limit, no failing gate).
+# Usage: `just test-engine`.
 set -uo pipefail
 export UV_PROJECT_ENVIRONMENT="${UV_PROJECT_ENVIRONMENT:-venv}"
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

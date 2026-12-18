@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Verifica la rueda construida por `rust-wheel`: nombre con la versión de
-# Cargo.toml, techo de 20 MiB, binario presente y payload embebido idéntico a
-# `git ls-files -- obsidian-workspace` (ni extra ni ausente).
-# Uso: `just rust-wheel-verify`.
+# Verifies the wheel built by `rust-wheel`: name with the Cargo.toml
+# version, 20 MiB ceiling, binary present and embedded payload identical to
+# `git ls-files -- obsidian-workspace` (nothing extra, nothing missing).
+# Usage: `just rust-wheel-verify`.
 set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
@@ -15,10 +15,10 @@ case "$(basename "${wheel}")" in
     *"tepochcalli-${core}"*) ;;
     *) echo "FALLO: el nombre de la rueda no lleva la versión ${core}" >&2; exit 1 ;;
 esac
-# Techo de 20 MiB: beta.10 midió 6,6 MB y beta.11 (con la skill LaTeX) mide
-# 13,3 MiB de rueda. Un salto por encima del techo significa que el staging
-# se fue sin exclusiones y arrastra venv/models/cachés (~4,4 GB en disco).
-# NUNCA publicar con esa rueda.
+# 20 MiB ceiling: beta.10 measured 6,6 MB and beta.11 (with the LaTeX skill) measures
+# 13,3 MiB of wheel. A jump above the ceiling means staging
+# went without exclusions and drags in venv/models/caches (~4,4 GB on disk).
+# NEVER publish with such a wheel.
 max_wheel_bytes=20971520
 wheel_bytes="$(stat -c %s "${wheel}")"
 if [ "${wheel_bytes}" -gt "${max_wheel_bytes}" ]; then
@@ -33,8 +33,8 @@ if printf '%s\n' "${names}" | grep -qE '(\.data/scripts|\.scripts)/tepochcalli$'
 else
     echo "FALLO: la rueda no contiene el binario tepochcalli" >&2; exit 1
 fi
-# El payload va en `.data/data/obsidian-workspace/`: sin AGENTS.md no hay
-# prefijo del que partir y el wizard no tendría nada que fusionar en F3.
+# The payload goes in `.data/data/obsidian-workspace/`: without AGENTS.md there is no
+# prefix to start from and the wizard would have nothing to merge in F3.
 prefix="$(printf '%s\n' "${names}" \
     | grep -E '\.data/data/obsidian-workspace/AGENTS\.md$' | head -1 \
     | sed 's#/AGENTS\.md$##')"
@@ -44,13 +44,13 @@ for required in AGENTS.md opencode.json .tepochcalli/uv.lock \
     printf '%s\n' "${names}" | grep -qF "${prefix}/${required}" \
         || { echo "FALLO: falta ${required} en el payload de la rueda" >&2; exit 1; }
 done
-# Ningún artefacto de runtime ni ajustes de Obsidian pueden viajar: el
-# merge de F3 nunca debe pisar `.obsidian/` del usuario ni arrastrar venv.
+# No runtime artifact or Obsidian settings may travel: the
+# F3 merge must never overwrite the user's `.obsidian/` nor drag in the venv.
 for forbidden in .obsidian/ .tepochcalli/venv/ .tepochcalli/db/ \
                  .tepochcalli/models/ .tepochcalli/bin/ \
                  .tepochcalli/tepochcalli.toml; do
-    # El config es un fichero exacto: `-Fx` evita que `.toml.example` case
-    # como substring del nombre en la lista de la rueda.
+    # The config is an exact file: `-Fx` prevents `.toml.example` from matching
+    # as a substring of the name in the wheel listing.
     if [ "${forbidden}" = ".tepochcalli/tepochcalli.toml" ]; then
         if printf '%s\n' "${names}" | grep -qFx "${prefix}/${forbidden}"; then
             echo "FALLO: ${forbidden} no debe estar en el payload de la rueda" >&2; exit 1
@@ -59,17 +59,17 @@ for forbidden in .obsidian/ .tepochcalli/venv/ .tepochcalli/db/ \
         echo "FALLO: ${forbidden} no debe estar en el payload de la rueda" >&2; exit 1
     fi
 done
-# Igualdad de conjuntos contra `git ls-files`: ni un fichero no rastreado
-# (p.ej. `*.egg-info`, cachés) ni un tracked que el staging haya perdido.
+# Set equality against `git ls-files`: neither an untracked file
+# (e.g. `*.egg-info`, caches) nor a tracked file lost by staging.
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 printf '%s\n' "${names}" \
     | sed -n "s#^${prefix}/##p" \
     | grep -v '/$' \
     | LC_ALL=C sort -u > "${tmp}/wheel.txt"
-# Verificación bidireccional también sobre el staging: ni un fichero copiado
-# sin tracking ni un tracked descartado por `tar`. Se reutiliza tracked.txt;
-# los dos `comm` de abajo hacen la comparación en ambos sentidos.
+# Bidirectional check over staging as well: neither a copied untracked
+# file nor a tracked file discarded by `tar`. tracked.txt is reused;
+# the two `comm` calls below compare in both directions.
 find "${crate_dir}/wheel-data/data/obsidian-workspace" -type f -printf '%P\n' \
     >> "${tmp}/wheel.txt"
 LC_ALL=C sort -u -o "${tmp}/wheel.txt" "${tmp}/wheel.txt"

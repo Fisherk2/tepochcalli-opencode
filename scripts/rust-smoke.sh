@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Smoke local del instalador en un vault efímero (path 5: `--skip-model`, sin
-# descargar modelos; la red solo se usa para `uv` y `uv sync`).
-# Uso: `just rust-smoke [target_dir]`.
+# Local smoke of the installer in an ephemeral vault (path 5: `--skip-model`, without
+# downloading models; the network is only used for `uv` and `uv sync`).
+# Usage: `just rust-smoke [target_dir]`.
 set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"

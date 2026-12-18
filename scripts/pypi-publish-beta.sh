@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Publica la beta en PyPI (NO es un gate, jamás en ci/quality). SOLO con
-# autorización explícita del autor. IRREVERSIBLE: PyPI no reutiliza filenames.
-# El token sale de `.env` (gitignorado), nunca de argv (`--token` se ve en ps).
-# Uso: `just pypi-publish-beta [version]` (la versión viaja por argv: $1).
+# Publishes the beta to PyPI (NOT a gate, never in ci/quality). ONLY with
+# explicit authorization from the author. IRREVERSIBLE: PyPI does not reuse filenames.
+# The token comes from `.env` (gitignored), never from argv (`--token` shows in ps).
+# Usage: `just pypi-publish-beta [version]` (the version travels via argv: $1).
 set -euo pipefail; set +x
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
@@ -30,7 +30,7 @@ printf 'Escribe exactamente %s para publicar: ' "$version" >&2
 read -r answer || { echo "ABORTADO: sin entrada (exit 2)" >&2; exit 2; }
 [[ "$answer" == "$version" ]] || { echo "ABORTADO: confirmación distinta (exit 2)" >&2; exit 2; }
 UV_PUBLISH_TOKEN="${UV_PUBLISH_TOKEN}" uv publish --no-attestations "${wheels[@]}"
-# info.version solo informa: prefiere estable; el criterio de éxito es .urls.
+# info.version only reports: prefer the stable one; the success criterion is .urls.
 probe() {
     local latest urls
     latest="$(curl -fsS https://pypi.org/pypi/tepochcalli/json | jq -r '.info.version' 2>/dev/null || true)"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Mide la densidad de comentarios de TODO el codebase versionado (.rs/.py),
-# sin compactar. Excluye por construcción los gitignored y el payload
-# congelado `.opencode/`; no cuenta docstrings Python ni bloques /* */.
-# Uso: `just comment-density`.
+# Measures the comment density of the WHOLE versioned codebase (.rs/.py),
+# uncompacted. Excludes by construction the gitignored and the frozen
+# `.opencode/` payload; it does not count Python docstrings or /* */ blocks.
+# Usage: `just comment-density`.
 set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"

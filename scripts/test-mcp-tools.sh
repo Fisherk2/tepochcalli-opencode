@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Suite mcp-tools: las 8 suites de integración de tools/handlers. Corre SOLO
-# estos tests e INFORMA su tiempo (límite de desarrollo 600 s, sin gate que
-# falle: el exit code se propaga aunque la suite salga en rojo).
-# Uso: `just test-mcp-tools`.
+# mcp-tools suite: the 8 tools/handlers integration suites. Runs ONLY
+# these tests and REPORTS their time (600 s development limit, no failing
+# gate: the exit code propagates even if the suite goes red).
+# Usage: `just test-mcp-tools`.
 set -uo pipefail
 export UV_PROJECT_ENVIRONMENT="${UV_PROJECT_ENVIRONMENT:-venv}"
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

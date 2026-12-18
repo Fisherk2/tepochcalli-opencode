@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Genera THIRD-PARTY.md desde el grafo del binario (licencias del Cargo.lock).
-# Se regenera al subir de versión; el fichero va commiteado.
-# Uso: `just third-party [target_dir]`.
+# Generates THIRD-PARTY.md from the binary graph (licenses in Cargo.lock).
+# Regenerated on version bump; the file is committed.
+# Usage: `just third-party [target_dir]`.
 set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 target_dir="${1:-/tmp/opencode/cargo-target}"

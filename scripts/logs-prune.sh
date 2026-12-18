@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Poda best-effort de logs del state dir del wizard (GNU/Linux, bash 4+):
-# conserva los 100 ficheros `.log` regulares de primer nivel más recientes por
-# mtime y borra el resto con `rm -f`. Sin directorio, no-op; si no se puede
-# listar, aviso en stderr y exit 0 igualmente: la poda nunca rompe una receta.
-# Uso: `just logs-prune`.
+# Best-effort pruning of wizard state-dir logs (GNU/Linux, bash 4+):
+# keeps the 100 most recent top-level regular `.log` files by
+# mtime and deletes the rest with `rm -f`. With no directory, no-op; if it cannot be
+# listed, warning on stderr and exit 0 anyway: pruning never breaks a recipe.
+# Usage: `just logs-prune`.
 set -uo pipefail
 if [[ -n "${XDG_STATE_HOME:-}" ]]; then
     state_dir="${XDG_STATE_HOME}/tepochcalli"
