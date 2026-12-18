@@ -7,9 +7,9 @@ use std::path::Path;
 /// offered and which torch wheel lowers the sync.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuVendor {
-    /// NVIDIA (`nvidia-smi`): filas CUDA, ruedas cu126/cu130.
+    /// NVIDIA (`nvidia-smi`): CUDA rows, cu126/cu130 wheels.
     Nvidia,
-    /// AMD (`rocm-smi`): filas ROCm, rueda rocm714 (solo Linux, ADR-028).
+    /// AMD (`rocm-smi`): ROCm rows, rocm714 wheel (Linux only, ADR-028).
     Amd,
 }
 

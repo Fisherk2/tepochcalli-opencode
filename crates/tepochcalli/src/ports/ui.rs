@@ -22,7 +22,7 @@ pub struct MenuView<'a> {
     pub wizard: &'a str,
     /// Canonical installed version (`None` = no runtime yet).
     pub installed: Option<&'a str>,
-    /// Embedder state, already worded (`externo (API key)`/…).
+    /// Embedder state, already worded (`external (API key)`/…).
     pub embedder: &'a str,
     /// Resolved vault path, already rendered as text by the caller.
     pub vault: &'a str,
@@ -34,9 +34,9 @@ pub const SEPARATOR: &str = "─────────────────
 pub const KEYS_MENU: &str = "↑/↓/Tab = move · Enter = select · Esc = exit";
 /// Operation Views Help: There are no rows to choose from.
 pub const KEYS_OPERATION: &str = "↑/↓/Tab = move · Esc = exit";
-/// Pie: enlace del repositorio (R-017).
+/// Footer: repository link (R-017).
 pub const REPO_FOOTER: &str = "⭐ https://github.com/Fisherk2/tepochcalli-opencode";
-/// Pie: correo de contacto (R-017).
+/// Footer: contact email (R-017).
 pub const CONTACT_FOOTER: &str = "✉️ dev@fisherk2.com";
 
 /// Owner's decorative pasting frame. The main menu does not have it.
@@ -44,9 +44,9 @@ pub const CONTACT_FOOTER: &str = "✉️ dev@fisherk2.com";
 pub enum Decoration {
     /// Main menu: ASCII separator only.
     None,
-    /// `⎡ … ⎦ ◢◤…` de V-05…V-16 y V-18.
+    /// `⎡ … ⎦ ◢◤…` of V-05…V-16 and V-18.
     Angles,
-    /// `🮙🮘 … 📋 Resumen 📋 …` de V-17.
+    /// `🮙🮘 … 📋 Summary 📋 …` of V-17.
     Summary,
 }
 

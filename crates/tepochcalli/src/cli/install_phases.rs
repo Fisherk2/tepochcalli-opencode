@@ -339,7 +339,7 @@ fn run_phases_stages(
     // override was allowed (⇒ `https_only = false` in the following).
     begin_stage(Stage::I1);
     let (mirror_http, skipped) = run_i1(path, payload, flags, ui, stderr, cancel)?;
-    // hito 1/5: I1 payload + merge
+    // milestone 1/5: I1 payload + merge
     milestone(ui, path, Stage::I1, cancel)?;
     // V-5 contraction: in pipe a single line (count + sample), in tty the detail.
     announce_skipped(&mut *stderr, &skipped);
@@ -369,18 +369,18 @@ fn run_phases_stages(
     };
     begin_stage(Stage::I2);
     let plan: Option<InstallPlan> = run_i2(path, flags, ui, stderr, cancel, &aware)?;
-    // hito 2/5: I2 modelo
+    // milestone 2/5: I2 model
     milestone(ui, path, Stage::I2, cancel)?;
-    // I3: escribe SOLO `tepochcalli.toml` (modelo + `device`).
+    // I3: writes ONLY `tepochcalli.toml` (model + `device`).
     begin_stage(Stage::I3);
     let carried: Option<Phase6Report> = run_i3(path, flags, ui, stderr, plan)?;
-    // hito 3/5: I3 config
+    // milestone 3/5: I3 config
     milestone(ui, path, Stage::I3, cancel)?;
     // I4: V-19 door first; then bootstrap the pinned `uv` as a
     // sub-step (uv relocated to I4) and create the venv.
     begin_stage(Stage::I4);
     run_i4(path, flags, ui, stderr, cancel, &aware_http, &aware)?;
-    // hito 4/5: I4 venv
+    // milestone 4/5: I4 venv
     milestone(ui, path, Stage::I4, cancel)?;
     // I5: deps in venv; at the end: gate `test-embed` + `index-meta.json` (with
     // `revision`) + structural check (gate/sidecar/I5 check).

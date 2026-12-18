@@ -355,7 +355,7 @@ pub fn read_completed_report(vault: &Path) -> Option<Phase6Report> {
     })
 }
 
-/// Degraded-install compensation (T14): fall back to salida 5 — a COMPLETE degraded
+/// Degraded-install compensation (T14): fall back to exit 5 — a COMPLETE degraded
 /// install (`provider = "none"`), never a failed one. Only the config is
 /// written; `models/`, `db/` and user files are untouched.
 pub fn compensate_phase6(vault: &Path) -> Result<(), WizardError> {

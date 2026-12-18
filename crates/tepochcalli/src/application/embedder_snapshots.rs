@@ -12,12 +12,12 @@ use super::snapshots::snapshot_name_is_pinned;
 use super::text::{config_value, provider_of};
 use crate::domain::Provider;
 
-/// Entrada de `MODEL_DIR`: nombre `<slug>@<sha>`, directorio y peso.
+/// Entry of `MODEL_DIR`: name `<slug>@<sha>`, directory and weight.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotEntry {
-    /// Nombre del directorio (`<slug>@<sha-40>`).
+    /// Name of the directory (`<slug>@<sha-40>`).
     pub name: String,
-    /// Directorio del snapshot bajo `MODEL_DIR`.
+    /// Snapshot directory under `MODEL_DIR`.
     pub dir: PathBuf,
     /// Weight in bytes (sum of files, without following
     /// links).

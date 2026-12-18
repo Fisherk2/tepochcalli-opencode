@@ -115,7 +115,7 @@ fn visit_snapshot(dir: &Path, found: &mut (bool, bool)) {
     }
 }
 
-/// Peso real del snapshot: formato seguro (safetensors) o pickle (`*.bin`).
+/// Real snapshot weight: safe format (safetensors) or pickle (`*.bin`).
 fn is_weight_name(name: &str) -> bool {
     name.ends_with(".safetensors") || name.ends_with(".bin")
 }

@@ -544,14 +544,17 @@ fn install_pregunta_el_embedder_antes_de_i1_y_deja_el_gate_en_i5() {
             .unwrap_or_else(|| panic!("{stage} must run in run_phases_stages"));
         cursor += at + stage.len();
     }
-    for hito in [
-        "hito 1/5",
-        "hito 2/5",
-        "hito 3/5",
-        "hito 4/5",
+    for milestone in [
+        "milestone 1/5",
+        "milestone 2/5",
+        "milestone 3/5",
+        "milestone 4/5",
         "milestone 5/5",
     ] {
-        assert!(stages.contains(hito), "the {hito} marks its stage finished");
+        assert!(
+            stages.contains(milestone),
+            "the {milestone} marks its stage finished"
+        );
     }
     assert!(
         venv_deps.contains("run_install_gate("),

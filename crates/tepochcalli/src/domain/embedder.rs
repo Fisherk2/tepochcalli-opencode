@@ -89,7 +89,7 @@ pub enum EmbedderChoice {
     /// the device HIP is requested as `cuda` and `rocm`/`hip` are not
     /// valid device strings — it only changes the installed wheel.
     LocalRocm,
-    /// `API Key — use OpenAI's Embeddings API` (clave en config gitignored).
+    /// `API Key — use OpenAI's Embeddings API` (key in the gitignored config).
     ExternalApi,
     /// `Configure later`: degraded installation, no index.
     ConfigureLater,

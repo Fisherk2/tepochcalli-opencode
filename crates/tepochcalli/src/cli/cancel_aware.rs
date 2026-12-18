@@ -86,7 +86,7 @@ enum Milestone {
     /// A `✔ label` upon successful completion of
     /// the command.
     Label(&'static str),
-    /// Gate `embed-check`: import → descarga → carga → escritura.
+    /// Gate `embed-check`: import → download → load → write.
     Gate,
     /// Without its own sub-milestone (`uv --version`, metadata
     /// probe, ...).

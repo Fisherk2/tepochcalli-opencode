@@ -10,7 +10,7 @@ pub enum Stage {
     I1,
     /// I2: Download model via HF CLI to `<MODEL_DIR>/<slug>@<sha>/`.
     I2,
-    /// I3: escribe solo `.tepochcalli/tepochcalli.toml`.
+    /// I3: writes only `.tepochcalli/tepochcalli.toml`.
     I3,
     /// I4: V-19 gate, bootstrap of the pinned `uv` and creation of the
     /// venv.
@@ -27,27 +27,27 @@ pub enum Stage {
     U4,
     /// U5: updating dependencies.
     U5,
-    /// C1: lista `MODEL_DIR` (cambiar modelo).
+    /// C1: lists `MODEL_DIR` (change model).
     C1,
     /// C2: new model download (accumulates, without
     /// auto-GC).
     C2,
-    /// C3: actualiza `[embedding]` del TOML.
+    /// C3: updates the TOML's `[embedding]`.
     C3,
-    /// D1: lista `MODEL_DIR` (borrar modelo).
+    /// D1: lists `MODEL_DIR` (delete model).
     D1,
     /// D2: deletes the snapshot of the active
     /// model.
     D2,
     /// D3: empty the affected TOML variables.
     D3,
-    /// R1: lista los modelos instalados.
+    /// R1: lists the installed models.
     R1,
-    /// R2: elimina `.opencode/` + `opencode.json`.
+    /// R2: removes `.opencode/` + `opencode.json`.
     R2,
-    /// R3: elimina `MODEL_DIR`.
+    /// R3: removes `MODEL_DIR`.
     R3,
-    /// R4: elimina `.tepochcalli/`.
+    /// R4: removes `.tepochcalli/`.
     R4,
 }
 
