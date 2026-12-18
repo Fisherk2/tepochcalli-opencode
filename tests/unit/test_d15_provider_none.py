@@ -35,14 +35,14 @@ def _write_config(vault: Path, content: str) -> None:
 def test_loader_accepts_none_without_silent_fallback(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`provider = "none"` is accepted: value kept AND with no «provider inválido» warning."""
+    """`provider = "none"` is accepted: value kept AND with no «invalid provider» warning."""
     _write_config(tmp_path, NONE_TOML)
 
     with caplog.at_level(logging.WARNING):
         config = flow_config.load_config(tmp_path)
 
     assert config.embedding.provider == "none", "D15: none is the 3rd value, not a default"
-    assert "provider inválido" not in caplog.text, "the silent local fallback is what D15 removes"
+    assert "invalid provider" not in caplog.text, "the silent local fallback is what D15 removes"
 
 
 def test_absent_config_degrades_to_none_with_warning(
@@ -70,7 +70,7 @@ def test_unknown_provider_still_warns_and_falls_back_to_none(
         config = flow_config.load_config(tmp_path)
 
     assert config.embedding.provider == flow_config.DEFAULT_EMBEDDING_PROVIDER
-    assert "provider inválido" in caplog.text
+    assert "invalid provider" in caplog.text
 
 
 def test_none_config_keeps_the_other_embedding_defaults(tmp_path: Path) -> None:
@@ -97,7 +97,7 @@ def test_non_sha_revision_degrades_to_none_without_invented_sha(
     assert config.embedding.revision == "main"
     assert config.embedding.model == "modelo-de-prueba"
     assert config.embedding.provider == "none"
-    assert any("revision no-SHA" in message for message in caplog.messages)
+    assert any("non-SHA revision" in message for message in caplog.messages)
 
 
 def test_real_none_config_drives_the_e_no_embedder_seam() -> None:

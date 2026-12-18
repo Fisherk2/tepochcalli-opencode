@@ -2,7 +2,7 @@
 
 Contract: `config_problems` collects ALL bad roots (no fail-fast), the
 contractual root and an invalid `TEPOCHCALLI_TOP_K`; `unknown_env` hunts names
-that look like ours. Both cap at 3 elements with `… y N más`.
+that look like ours. Both cap at 3 elements with `… and N more`.
 """
 
 from __future__ import annotations
@@ -37,14 +37,16 @@ def test_missing_root_suggests_the_closest_existing_dir(tmp_path: Path) -> None:
 
     problems = diagnostics.config_problems(_config("Documentos"), tmp_path)
 
-    assert _messages(problems) == ("INDEXER_DIR: 'Documentos' no existe (¿'documentos'?)",)
+    assert _messages(problems) == (
+        "INDEXER_DIR: 'Documentos' does not exist (did you mean 'documentos'?)",
+    )
 
 
 def test_root_outside_the_vault_is_named_as_such(tmp_path: Path) -> None:
     """A root escaping the vault ⇒ B′ boundary message (with no suggestion)."""
     problems = diagnostics.config_problems(_config("/etc"), tmp_path)
 
-    assert _messages(problems) == ("INDEXER_DIR: fuera del vault: '/etc'",)
+    assert _messages(problems) == ("INDEXER_DIR: outside the vault: '/etc'",)
 
 
 def test_root_that_is_a_file_is_valid(tmp_path: Path) -> None:
@@ -60,9 +62,9 @@ def test_every_bad_root_is_reported_and_capped_at_three(tmp_path: Path) -> None:
 
     messages = _messages(problems)
     assert len(messages) == 3
-    assert messages[0] == "INDEXER_DIR: 'a' no existe"
-    assert messages[1] == "INDEXER_DIR: 'b' no existe"
-    assert messages[2] == "… y 2 más"
+    assert messages[0] == "INDEXER_DIR: 'a' does not exist"
+    assert messages[1] == "INDEXER_DIR: 'b' does not exist"
+    assert messages[2] == "… and 2 more"
     assert problems[2].blocking is True
 
 
@@ -74,7 +76,7 @@ def test_missing_contract_root_is_reported(tmp_path: Path, monkeypatch: pytest.M
     problems = diagnostics.config_problems(_config(), tmp_path)
 
     assert _messages(problems) == (
-        "TEPOCHCALLI_ROOT: 'no-existe-xyz' no existe o no es un directorio",
+        "TEPOCHCALLI_ROOT: 'no-existe-xyz' does not exist or is not a directory",
     )
 
 
@@ -90,7 +92,7 @@ def test_contract_root_that_is_a_file_is_reported(
     problems = diagnostics.config_problems(_config(), tmp_path)
 
     assert _messages(problems) == (
-        f"TEPOCHCALLI_ROOT: {str(file_root)!r} no existe o no es un directorio",
+        f"TEPOCHCALLI_ROOT: {str(file_root)!r} does not exist or is not a directory",
     )
 
 
@@ -104,7 +106,7 @@ def test_invalid_top_k_is_reported(
 
     problems = diagnostics.config_problems(_config(), tmp_path)
 
-    assert _messages(problems) == (f"TEPOCHCALLI_TOP_K: {raw!r} fuera de [1,20] (se usa 5)",)
+    assert _messages(problems) == (f"TEPOCHCALLI_TOP_K: {raw!r} outside [1,20] (5 is used)",)
 
 
 def test_valid_top_k_is_not_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -129,7 +131,7 @@ def test_top_k_above_the_contract_range_is_reported(
 
     problems = diagnostics.config_problems(_config(), tmp_path)
 
-    assert _messages(problems) == ("TEPOCHCALLI_TOP_K: '21' fuera de [1,20] (se usa 5)",)
+    assert _messages(problems) == ("TEPOCHCALLI_TOP_K: '21' outside [1,20] (5 is used)",)
 
 
 def test_unknown_env_catches_lookalikes_and_spares_known_names() -> None:
@@ -163,4 +165,4 @@ def test_unknown_env_is_ordered_and_capped_at_three() -> None:
         "my_indexer_dir": "1",
     }
 
-    assert diagnostics.unknown_env(environ) == ("INDEXER_X", "TEPOCHALLI_A", "… y 2 más")
+    assert diagnostics.unknown_env(environ) == ("INDEXER_X", "TEPOCHALLI_A", "… and 2 more")

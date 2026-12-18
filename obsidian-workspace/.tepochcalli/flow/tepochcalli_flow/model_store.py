@@ -147,10 +147,10 @@ def _progress_class(total: int | None) -> type[hub_tqdm]:
 def _download_status(repo_id: str, revision: str, total: int | None) -> str:
     """Status text of the download start, with NO invented percentages."""
     if total is None:
-        return f"descargando {repo_id}@{revision}: tamaño desconocido, sin porcentaje"
+        return f"downloading {repo_id}@{revision}: unknown size, no percentage"
     if total == 0:
-        return f"descargando {repo_id}@{revision}: sin descargas pendientes"
-    return f"descargando {repo_id}@{revision}: {total} bytes pendientes"
+        return f"downloading {repo_id}@{revision}: no pending downloads"
+    return f"downloading {repo_id}@{revision}: {total} bytes pending"
 
 
 def _pending_download_bytes(entries: Sequence[_DryRunInfo]) -> int | None:
@@ -249,14 +249,14 @@ def snapshot_defect(path: Path, revision: str) -> str | None:
     directory with entries and no weights: looking only for “non-empty” passed it as good (TD-29).
     """
     if not path.is_dir():
-        return "no existe"
+        return "does not exist"
     if not (path / "config.json").is_file():
-        return "falta el manifiesto config.json"
+        return "missing config.json manifest"
     if not any((path / weight).is_file() for weight in _WEIGHT_FILES):
-        return f"faltan los pesos ({' o '.join(_WEIGHT_FILES)})"
+        return f"missing weights ({' or '.join(_WEIGHT_FILES)})"
     resolved = path.resolve()
     if resolved.parent.name == _HUB_SNAPSHOTS_DIR and resolved.name != revision:
-        return f"la revisión del snapshot es {resolved.name}, no la configurada {revision}"
+        return f"the snapshot revision is {resolved.name}, not the configured {revision}"
     return None
 
 
@@ -346,8 +346,8 @@ def ensure_local_model(
 
         defect = snapshot_defect(stable, config.embedding.revision)
         raise LocalEntryNotFoundError(
-            f"snapshot local incompleto en modo offline ({stable}): {defect}; "
-            "vuelve a descargarlo con `uvx tepochcalli config embedder`"
+            f"incomplete local snapshot in offline mode ({stable}): {defect}; "
+            "download it again with `uvx tepochcalli config embedder`"
         )
     if stable.is_symlink():
         stable.unlink()

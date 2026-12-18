@@ -185,7 +185,7 @@ def test_resolve_file_uri_rejects_a_missing_file(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     (vault / "staging").mkdir(parents=True)
 
-    with pytest.raises(ValueError, match="inexistente"):
+    with pytest.raises(ValueError, match="nonexistent"):
         paths.resolve_file_uri((vault / "staging" / "fantasma.md").as_uri(), vault)
 
 
@@ -229,7 +229,7 @@ def test_resolve_file_uri_rejects_non_file_schemes(tmp_path: Path) -> None:
     ("uri", "reason"),
     [
         ("file://otrohost/vault/nota.md", "host"),
-        ("file:nota-relativa.md", "absoluta"),
+        ("file:nota-relativa.md", "absolute"),
     ],
 )
 def test_resolve_file_uri_rejects_remote_hosts_and_relative_paths(
@@ -336,7 +336,7 @@ def test_validate_source_uri_rejects_ssrf_internal_hosts(uri: str) -> None:
     hosts above are literals or `.local`/`localhost`, verified WITHOUT
     resolving DNS (and with no network: the unit does not touch the socket).
     """
-    with pytest.raises(ValueError, match="red interna|userinfo"):
+    with pytest.raises(ValueError, match="internal-network|userinfo"):
         paths.validate_source_uri(uri, Path("/vault"))
 
 
@@ -350,7 +350,7 @@ def test_validate_source_uri_rejects_hostname_resolving_to_internal(
         lambda *_: [(2, 0, 6, "", ("10.9.8.7", 0))],
     )
 
-    with pytest.raises(ValueError, match="red interna"):
+    with pytest.raises(ValueError, match="internal-network"):
         paths.validate_source_uri("http://intranet.corp/articulo.html", Path("/vault"))
 
 
@@ -391,13 +391,13 @@ def test_validate_vault_path_rejects_null_byte_as_vault_path_error(tmp_path: Pat
     `internal_guard` converted to `INTERNAL`; the agent must be able to correct
     `output_path` on a retry.
     """
-    with pytest.raises(paths.VaultPathError, match="invalida"):
+    with pytest.raises(paths.VaultPathError, match="invalid path"):
         paths.validate_vault_path(f"{tmp_path}/a\x00.md", tmp_path, must_exist=True)
 
 
 def test_resolve_file_uri_rejects_percent_encoded_null_byte(tmp_path: Path) -> None:
     """`filename="x%00.md"` decodes to a null byte ⇒ `VaultPathError` (≠ INTERNAL)."""
-    with pytest.raises(paths.VaultPathError, match="invalida"):
+    with pytest.raises(paths.VaultPathError, match="invalid path"):
         paths.resolve_file_uri(f"file://{tmp_path.as_posix()}/x%00.md", tmp_path)
 
 

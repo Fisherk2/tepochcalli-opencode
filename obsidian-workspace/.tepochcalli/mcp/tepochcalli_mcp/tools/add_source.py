@@ -117,14 +117,14 @@ async def add_source(
     allowed = allowed_roots()
     if _normalized_root(RESOURCES_DIR) not in {_normalized_root(root) for root in allowed}:
         return errors.validation_error(
-            f"add_source escribe en {RESOURCES_DIR}/, pero esa raíz no está declarada "
-            f"en INDEXER_DIR; el MCP no añade raíces al índice: {list(allowed)}",
+            f"add_source writes to {RESOURCES_DIR}/, but that root is not declared "
+            f"in INDEXER_DIR; the MCP does not add roots to the index: {list(allowed)}",
             {
                 "requested": RESOURCES_DIR,
                 "allowed": list(allowed),
                 "hint": (
-                    f"Declara {RESOURCES_DIR} en INDEXER_DIR (opencode.json) para usar "
-                    "add_source; el conjunto de raíces lo define el usuario."
+                    f"Declare {RESOURCES_DIR} in INDEXER_DIR (opencode.json) to use "
+                    "add_source; the user defines the root set."
                 ),
             },
         )
@@ -143,7 +143,7 @@ async def add_source(
         except TimeoutError:
             # F2.3: the worker was terminated before this return (see tail).
             logger.error(
-                "add_source: conversión terminada cause=timeout_execution origen=%s bound_s=%s",
+                "add_source: conversion finished cause=timeout_execution origin=%s bound_s=%s",
                 paths.redact_uri(uri)[:300],
                 CONVERT_BOUND_SECONDS,
             )
@@ -152,7 +152,7 @@ async def add_source(
             )
         except asyncio.CancelledError:
             logger.error(
-                "add_source: conversión cancelada cause=cancelled origen=%s bound_s=%s",
+                "add_source: conversion cancelled cause=cancelled origin=%s bound_s=%s",
                 paths.redact_uri(uri)[:300],
                 CONVERT_BOUND_SECONDS,
             )
@@ -161,7 +161,7 @@ async def add_source(
             # Phase 2 review (axis 4): log and payload REDACT the URI (userinfo/secret
             # query); the original stays only within this call (fetch already ran).
             redacted = paths.redact_uri(uri)
-            logger.exception("add_source: fallo de fetch/convert para %s", redacted)
+            logger.exception("add_source: fetch/convert failed for %s", redacted)
             # Extraction limit: honest with kind/value, never “unreachable”.
             limit_payload = errors.extraction_limit_from(exc)
             if limit_payload is not None:

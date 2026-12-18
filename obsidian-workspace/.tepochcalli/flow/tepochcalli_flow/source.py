@@ -365,8 +365,8 @@ def classify_file(
             file_path,
             _escape_reference(file_path, vault_root),
             SkipReason.SYMLINK_ESCAPE,
-            f"resuelve fuera del vault ({escaped}) — frontera de confianza: "
-            "el vault no ingiere material de fuera",
+            f"resolves outside the vault ({escaped}) — trust boundary: "
+            "the vault does not ingest material from outside",
         )
     try:
         source_path = normalize_source_path(file_path.relative_to(vault_root))
@@ -377,7 +377,7 @@ def classify_file(
             file_path,
             str(file_path.name),
             SkipReason.UNREADABLE,
-            f"cambió durante el pase: {exc}",
+            f"changed during the pass: {exc}",
         )
     stat_result = _stat_or_skip(file_path, source_path)
     if isinstance(stat_result, SkippedSource):
@@ -388,7 +388,7 @@ def classify_file(
             file_path,
             source_path,
             SkipReason.UNREADABLE,
-            "sin permiso de lectura (chmod/propiedad) — el pase continúa sin él (F5)",
+            "no read permission (chmod/ownership) — the pass continues without it (F5)",
             size_bytes=observed_size,
         )
     if observed_size > max_file_bytes:
@@ -396,7 +396,7 @@ def classify_file(
             file_path,
             source_path,
             SkipReason.OVERSIZED,
-            f"{observed_size} bytes superan el umbral de {max_file_bytes} bytes (F5)",
+            f"{observed_size} bytes exceed the {max_file_bytes} bytes threshold (F5)",
             size_bytes=observed_size,
         )
     if probe_extraction and kind not in SOURCE_OFFSETS_DOC_KINDS:
@@ -476,21 +476,21 @@ def _stat_or_skip(file_path: Path, source_path: str) -> os.stat_result | Skipped
                 file_path,
                 source_path,
                 SkipReason.BROKEN_SYMLINK,
-                "symlink roto: el objetivo no existe — el conector lo omite en silencio (F5)",
+                "broken symlink: the target does not exist — the connector silently omits it (F5)",
             )
         return SkippedSource(
             file_path,
             source_path,
             SkipReason.UNREADABLE,
-            "desapareció durante el pase: ya no existe al hacer stat (el conector "
-            "lo entregó; carrera walk→classify, F5)",
+            "disappeared during the pass: it no longer exists when stat runs (the connector "
+            "delivered it; walk→classify race, F5)",
         )
     except OSError as exc:
         return SkippedSource(
             file_path,
             source_path,
             SkipReason.UNREADABLE,
-            f"stat() falló ({exc.strerror or exc}) — el pase continúa sin él (F5)",
+            f"stat() failed ({exc.strerror or exc}) — the pass continues without it (F5)",
         )
 
 

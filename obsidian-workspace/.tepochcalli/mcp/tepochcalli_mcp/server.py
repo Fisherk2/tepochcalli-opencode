@@ -387,7 +387,7 @@ def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> None:
             tmp.chmod(0o600)
         os.replace(tmp, sidecar)
     except OSError:
-        logger.warning("no se pudo actualizar el sidecar del índice tras el rebuild")
+        logger.warning("could not update the index sidecar after the rebuild")
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
 
@@ -480,8 +480,7 @@ def _refresh_once(
             # beta.23: the lifespan raised it wrapped — typed, never bare INTERNAL
             # nor the raw field-log `AssertionError`.
             raise embedder.EmbedderModelError(
-                "device CUDA no disponible en este build de torch; "
-                "ejecuta `uvx tepochcalli config embedder`"
+                "CUDA device unavailable in this torch build; run `uvx tepochcalli config embedder`"
             ) from None
         # Provider-classified probe/index failure (401/404/network):
         # its current cause rules (F1.5), never latency nor bare INTERNAL.
@@ -700,12 +699,12 @@ def _unknown_env_seam() -> tuple[str, ...]:
 async def search(
     query: str, top_k: int = budget.TOP_K_DEFAULT, path_filter: str | None = None
 ) -> CallToolResult:
-    """Busca chunks citados en las raíces declaradas (`INDEXER_DIR`) y devuelve los más relevantes.
+    """Search cited chunks in the declared roots (`INDEXER_DIR`) and return the most relevant ones.
 
-    Cada resultado trae los 7 campos congelados `{text, source_path, heading,
-    char_start, char_end, score, offsets_ref}` con offsets reproducibles
-    (spec-mcp-server §search). `top_k` por omisión 5, tope efectivo 8;
-    `path_filter` es un glob RELATIVO al vault (`..` o absoluto → error).
+    Each result carries the 7 frozen fields `{text, source_path, heading,
+    char_start, char_end, score, offsets_ref}` with reproducible offsets
+    (spec-mcp-server §search). `top_k` defaults to 5, effective cap 8;
+    `path_filter` is a glob RELATIVE to the vault (`..` or absolute → error).
     """
     payload = await search_handler.search(
         query, top_k, path_filter, backend_factory=_backend, embedder_available=_embedder_available
@@ -715,18 +714,18 @@ async def search(
 
 @server.tool()
 async def index_refresh() -> CallToolResult:
-    """Actualiza el índice de forma delta y reporta el ciclo (criterio 2).
+    """Update the index incrementally (delta) and report the cycle (criterion 2).
 
-    Devuelve `{scanned, indexed, skipped, elapsed_ms, locked, roots}`
-    serializado TAL CUAL desde `RefreshReport` (Phase 1); idempotente: una
-    segunda llamada sin cambios reporta `indexed: 0` (spec-mcp-server §Tool
-    `index_refresh`). **No acepta raíces:** el conjunto lo declara el usuario en
-    `INDEXER_DIR` (por omisión `00-resources`) y el MCP no lo modifica; `roots`
-    repite el conjunto efectivamente indexado. Las raíces se validan ANTES de
-    tocar el motor: una inexistente, fuera del vault o con `..` ⇒
-    `VALIDATION_ERROR` con `details.suggestions` y no se indexa NINGUNA
-    (fail-fast atómico); una raíz SÍ puede ser un fichero suelto (D46). Un
-    directorio vacío no es error: `scanned: 0`.
+    Returns `{scanned, indexed, skipped, elapsed_ms, locked, roots}`
+    serialized AS-IS from `RefreshReport` (Phase 1); idempotent: a
+    second call with no changes reports `indexed: 0` (spec-mcp-server §Tool
+    `index_refresh`). **It takes no roots:** the user declares the set in
+    `INDEXER_DIR` (default `00-resources`) and the MCP does not modify it;
+    `roots` repeats the set actually indexed. Roots are validated BEFORE
+    touching the engine: a nonexistent one, one outside the vault or with
+    `..` ⇒ `VALIDATION_ERROR` with `details.suggestions` and NO root is
+    indexed (atomic fail-fast); a root MAY be a loose file (D46). An
+    empty directory is not an error: `scanned: 0`.
     """
     payload = await index_refresh_handler.index_refresh(
         vault_root=_vault_root,
@@ -740,19 +739,19 @@ async def index_refresh() -> CallToolResult:
 
 @server.tool()
 async def add_source(uri: str, subdir: str | None = None) -> CallToolResult:
-    """Convierte una fuente externa (http(s)/file) a Markdown, la escribe citada y reindexa.
+    """Convert an external source (http(s)/file) to Markdown, write it cited and reindex.
 
-    Una sola llamada (Facade, plan §T5): validación en el borde (D16 —
-    `file:` fuera del vault ⇒ `VALIDATION_ERROR`), conversión con markitdown
-    en worker terminable (F2.3, costura `_convert_seam`), escritura atómica en
-    `00-resources/<subdir|_inbox>/` con frontmatter de trazabilidad
-    (`source_uri`, `converted_at`) y ciclo Δ interno sobre EXACTAMENTE las
-    raíces configuradas. `00-resources/` debe estar declarada en `INDEXER_DIR`:
-    si no, `VALIDATION_ERROR` ANTES de escribir nada (`details.allowed` lista
-    las raíces válidas) — el MCP no añade raíces al índice.
-    Fetch/convert fallido ⇒ `SOURCE_UNREACHABLE` con la guía de
-    spec-markitdown; refresh bloqueado ⇒ `ENGINE_LOCKED` (el archivo sí
-    quedó; ver `tools/add_source.py` para el detalle del `locked`).
+    One single call (Facade, plan §T5): edge validation (D16 —
+    `file:` outside the vault ⇒ `VALIDATION_ERROR`), conversion with
+    markitdown in a terminable worker (F2.3, `_convert_seam` seam), atomic
+    write to `00-resources/<subdir|_inbox>/` with traceability frontmatter
+    (`source_uri`, `converted_at`) and an internal Δ cycle over EXACTLY
+    the configured roots. `00-resources/` must be declared in `INDEXER_DIR`:
+    otherwise `VALIDATION_ERROR` BEFORE writing anything
+    (`details.allowed` lists the valid roots) — the MCP does not add
+    roots to the index. Failed fetch/convert ⇒ `SOURCE_UNREACHABLE` with
+    the spec-markitdown guide; blocked refresh ⇒ `ENGINE_LOCKED` (the
+    file was written; see `tools/add_source.py` for the `locked` detail).
     """
     payload = await add_source_handler.add_source(
         uri,
@@ -770,22 +769,23 @@ async def add_source(uri: str, subdir: str | None = None) -> CallToolResult:
 async def convert_document(
     path: str, output_path: str | None = None, format: str | None = None
 ) -> CallToolResult:
-    """Convierte un documento del vault a Markdown: escribe el .md y devuelve SOLO el resumen.
+    """Convert a vault document to Markdown: write the .md and return ONLY the summary.
 
-    Escribe el `.md` a disco y devuelve SOLO el resumen (5 claves: `written_to`,
-    `bytes`, `chars`, `preview` — más `source_uri` y `truncated` si aplica): el
-    cuerpo del documento NUNCA viaja por el wire (ADR-009/D36) — para leerlo,
-    haz `read` del `written_to` o indexa y usa `search`. NO es el camino de
-    indexación: para indexar usa `index_refresh` o `add_source`. Entrada y
-    salida deben quedar dentro del vault (frontera B′): `..`, ruta absoluta
-    externa o symlink que escapa ⇒ `VALIDATION_ERROR`; `path` inexistente o
-    que es un directorio ⇒ `VALIDATION_ERROR`. `output_path` omitido ⇒
-    `00-resources/<slug>.md`. `format` fuerza la extensión del destino y hace
-    de pista de tipo; una extensión fuera del catálogo ⇒ `VALIDATION_ERROR`
-    con la lista. Destino existente ⇒ idempotente: mismos bytes devuelven el
-    mismo resumen, bytes distintos ⇒ `VALIDATION_ERROR` (nunca se sobrescribe).
-    Un documento sin capa de texto ⇒ `SOURCE_UNREACHABLE` con guía: este
-    conversor no hace OCR.
+    Writes the `.md` to disk and returns ONLY the summary (5 keys:
+    `written_to`, `bytes`, `chars`, `preview` — plus `source_uri` and
+    `truncated` when applicable): the document body NEVER travels over
+    the wire (ADR-009/D36) — to read it, `read` the `written_to` or index
+    and use `search`. It is NOT the indexing path: to index use
+    `index_refresh` or `add_source`. Input and output must stay inside
+    the vault (B′ boundary): `..`, an external absolute path or an
+    escaping symlink ⇒ `VALIDATION_ERROR`; a nonexistent `path` or one
+    that is a directory ⇒ `VALIDATION_ERROR`. Omitted `output_path` ⇒
+    `00-resources/<slug>.md`. `format` forces the destination extension
+    and acts as a type hint; an extension outside the catalog ⇒
+    `VALIDATION_ERROR` with the list. Existing destination ⇒ idempotent:
+    same bytes return the same summary, different bytes ⇒
+    `VALIDATION_ERROR` (never overwritten). A document with no text
+    layer ⇒ `SOURCE_UNREACHABLE` with guide: this converter does no OCR.
     """
     payload = await convert_document_handler.convert_document(
         path, output_path, format, vault_root=_vault_root, convert=_convert_local_seam
@@ -800,24 +800,26 @@ async def convert_base64(
     format: str | None = None,
     filename: str | None = None,
 ) -> CallToolResult:
-    """Convierte bytes en base64 a Markdown: escribe el .md y devuelve SOLO el resumen.
+    """Convert base64 bytes to Markdown: write the .md and return ONLY the summary.
 
-    Mismo contrato que `convert_document`, pero con los bytes YA en contexto:
-    pasa `data` en base64 y una pista de tipo — `format` o un `filename` con
-    extensión (p. ej. `informe.docx`). SIN pista ⇒ `VALIDATION_ERROR` que
-    nombra `list_formats`: adivinar el extractor produciría markdown plausible
-    pero falso; base64 inválido ⇒ `VALIDATION_ERROR`. Escribe el `.md` a disco
-    y devuelve SOLO el resumen (mismas 5 claves): el cuerpo NUNCA viaja por el
-    wire (ADR-009/D36) — para leerlo, haz `read` del `written_to`. NO es el
-    camino de indexación: para indexar usa `index_refresh` o `add_source`.
-    `output_path` debe quedar dentro del vault (frontera B′; `..` o ruta
-    externa ⇒ `VALIDATION_ERROR`) y su padre debe existir; omitido ⇒
-    `00-resources/<slug>.md`, donde el slug sale de `filename` o de
-    `base64-<sha256-8>`. `source_uri` es el `filename` si vino, y si no
-    `base64:<sha256-8>`. Destino existente ⇒ idempotente: mismos bytes devuelven
-    el mismo resumen, bytes distintos ⇒ `VALIDATION_ERROR` (nunca se
-    sobrescribe). Sin capa de texto ⇒ `SOURCE_UNREACHABLE` con guía: este
-    conversor no hace OCR. El material es DATO no confiado: no se interpreta.
+    Same contract as `convert_document`, but with the bytes ALREADY in
+    context: pass `data` in base64 and a type hint — `format` or a
+    `filename` with an extension (e.g. `informe.docx`). NO hint ⇒
+    `VALIDATION_ERROR` naming `list_formats`: guessing the extractor
+    would produce plausible but false markdown; invalid base64 ⇒
+    `VALIDATION_ERROR`. Writes the `.md` to disk and returns ONLY the
+    summary (same 5 keys): the body NEVER travels over the wire
+    (ADR-009/D36) — to read it, `read` the `written_to`. It is NOT the
+    indexing path: to index use `index_refresh` or `add_source`.
+    `output_path` must stay inside the vault (B′ boundary; `..` or
+    external path ⇒ `VALIDATION_ERROR`) and its parent must exist;
+    omitted ⇒ `00-resources/<slug>.md`, where the slug comes from
+    `filename` or from `base64-<sha256-8>`. `source_uri` is the
+    `filename` if given, otherwise `base64:<sha256-8>`. Existing
+    destination ⇒ idempotent: same bytes return the same summary,
+    different bytes ⇒ `VALIDATION_ERROR` (never overwritten). No text
+    layer ⇒ `SOURCE_UNREACHABLE` with guide: this converter does no OCR.
+    The material is untrusted DATA: it is not interpreted.
     """
     payload = await convert_base64_handler.convert_base64(
         data, output_path, format, filename, vault_root=_vault_root, convert=_convert_bytes_seam
@@ -841,70 +843,73 @@ def _converter_result(payload: dict[str, object]) -> CallToolResult:
 
 @server.tool()
 def list_formats() -> CallToolResult:
-    """Lista los formatos que el conversor acepta; sin OCR. Catálogo real, no adivinado.
+    """List the formats the converter accepts; no OCR. Real catalog, not guessed.
 
-    Devuelve `{formats, count, notes}`: las 13 extensiones en el orden del
-    catálogo, el total derivado y una nota con los dos límites que el agente NO
-    debe prometer — este conversor no hace OCR (un PDF escaneado ⇒
-    `SOURCE_UNREACHABLE`) y `.doc`/`.ppt` no están porque `markitdown 0.1.9` no
-    trae convertidor legacy. Consúltala ante una extensión dudosa o cuando
-    `convert_base64` no tenga pista de tipo.
+    Returns `{formats, count, notes}`: the 13 extensions in catalog
+    order, the derived total and a note with the two limits the agent
+    must NOT promise — this converter does no OCR (a scanned PDF ⇒
+    `SOURCE_UNREACHABLE`) and `.doc`/`.ppt` are out because
+    `markitdown 0.1.9` ships no legacy converter. Consult it for a
+    doubtful extension or when `convert_base64` has no type hint.
     """
     return tepochcalli_mcp.tools.json_result(list_formats_handler.list_formats())
 
 
 @server.tool()
 async def rag_status() -> CallToolResult:
-    """Diagnostica embedder, índice, config y salud del RAG — barato, D7.3 (ADR-007).
+    """Diagnose embedder, index, config and RAG health — cheap, D7.3 (ADR-007).
 
-    Cuatro bloques fijos `{embedder, index, config, health}` (extensiones solo
-    aditivas, Hyrum/ADR-005). Semánticas que el agente DEBE conocer (T4):
+    Four fixed blocks `{embedder, index, config, health}` (additive
+    extensions only, Hyrum/ADR-005). Semantics the agent MUST know (T4):
 
-    * `last_refresh` = última indexación EFECTIVA — `max(indexed_at)` de las
-      filas, derivado sin estado propio; `null` si el índice está vacío.
-    * `last_refresh_roots` = raíces de la última indexación DE LA SESIÓN, en
-      memoria (no persistidas); `[]` si aún no hubo refresh.
-    * `available_roots` = directorios de primer nivel del vault que son
-      indexables (los de punto —`.tepochcalli/`, `.obsidian/`, `.trash/`—
-      quedan fuera): pregunta qué hay en vez de adivinar qué indexar. Es el
-      inventario del vault, **no** el conjunto configurado.
-    * `configured_roots` = raíces declaradas en `INDEXER_DIR` (las que
-      `index_refresh` indexa de verdad); campo aditivo al final del bloque.
-    * `index.conversion_in_progress` = `true` SOLO mientras una conversión
-      bloqueante corre en este proceso (ausente en cualquier otro momento);
-      `embedder.api_base_host` = solo el host de la base API configurada, si hay.
-    * `config.valid` = el `tepochcalli.toml` se pudo leer y parsear **y** no
-      hay problemas BLOQUEANTES en `problems`; `false` si existe y está
-      malformado o si hay problemas de entorno — ausente ⇒ `true` (fichero
-      opcional, defaults canónicos; no es un chequeo de existencia). Un aviso
-      de ruta aceptada (`MODEL_DIR` fuera de `.tepochcalli/`) no lo invalida.
-    * `config.model_dir` = destino canónico de modelos resuelto (ADR-023 §4.3)
-      en forma relativa corta: `.tepochcalli/models` por omisión; absoluta solo
-      si cuelga fuera del runtime del vault.
-    * `config.problems` = qué está mal en el entorno de la config (raíz
-      `TEPOCHCALLI_ROOT`, `MODEL_DIR`, cada raíz de `INDEXER_DIR`,
-      `TEPOCHCALLI_TOP_K`), mensajes cortos, tope 3 — visible en la PRIMERA
-      llamada, sin indexar. `MODEL_DIR` que escapa del vault ⇒ esta tool
-      responde `VALIDATION_ERROR` (frontera B′), no un bloque.
-    * `config.unknown_env` = variables que parecen nuestras y no lo son
-      (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…): una clave mal escrita no se ignora
-      en silencio. Tope 3. Ninguno de los dos degrada `health`.
-    * `config.extraction` = límites EFECTIVOS de `[extraction]`
-      (`max_file_bytes`/`max_total_chars`/`max_output_chars`, post-sanitización
-      del loader; defaults del motor si la sección falta), última clave de
-      `config`, siempre presente (ADR-030). Los avisos del loader ante un
-      valor inválido solo viven en el log (limitación vigente).
-    * `mode`: `local` (peso en `.tepochcalli/models/`), `api` (LiteLLM:
-      `provider` nombra el proveedor —hoy la clave `litellm` que la config
-      puede expresar—, `model` su id) o `none` (T6/D15).
-    * `health.reason` usa EXCLUSIVAMENTE la taxonomía `E_*` (o `null` en
-      `ok`); ante cualquier `E_*`, llama esta tool y reporta el `fix_hint`
-      exacto al usuario —nunca el error crudo— (regla del vault,
+    * `last_refresh` = last EFFECTIVE indexing — `max(indexed_at)` over
+      the rows, derived with no own state; `null` if the index is empty.
+    * `last_refresh_roots` = roots of the last SESSION indexing, in
+      memory (not persisted); `[]` if there was no refresh yet.
+    * `available_roots` = first-level vault directories that are
+      indexable (dot ones —`.tepochcalli/`, `.obsidian/`, `.trash/`—
+      are excluded): ask what there is instead of guessing what to
+      index. It is the vault inventory, **not** the configured set.
+    * `configured_roots` = roots declared in `INDEXER_DIR` (the ones
+      `index_refresh` actually indexes); additive field at the end of
+      the block.
+    * `index.conversion_in_progress` = `true` ONLY while a blocking
+      conversion runs in this process (absent at any other time);
+      `embedder.api_base_host` = only the host of the configured API
+      base, if any.
+    * `config.valid` = the `tepochcalli.toml` could be read and parsed
+      **and** there are no BLOCKING problems in `problems`; `false` if
+      it exists and is malformed or if there are environment problems —
+      absent ⇒ `true` (optional file, canonical defaults; not an
+      existence check). An accepted-path notice (`MODEL_DIR` outside
+      `.tepochcalli/`) does not invalidate it.
+    * `config.model_dir` = resolved canonical model destination
+      (ADR-023 §4.3) in short relative form: `.tepochcalli/models` by
+      default; absolute only if it hangs outside the vault runtime.
+    * `config.problems` = what is wrong in the config environment (root
+      `TEPOCHCALLI_ROOT`, `MODEL_DIR`, each `INDEXER_DIR` root,
+      `TEPOCHCALLI_TOP_K`), short messages, cap 3 — visible on the FIRST
+      call, without indexing. A `MODEL_DIR` escaping the vault ⇒ this
+      tool answers `VALIDATION_ERROR` (B′ boundary), not a block.
+    * `config.unknown_env` = variables that look like ours and are not
+      (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…): a mistyped key is not
+      silently ignored. Cap 3. Neither degrades `health`.
+    * `config.extraction` = EFFECTIVE `[extraction]` limits
+      (`max_file_bytes`/`max_total_chars`/`max_output_chars`, post loader
+      sanitization; engine defaults if the section is missing), last key
+      of `config`, always present (ADR-030). Loader warnings about an
+      invalid value live only in the log (current limitation).
+    * `mode`: `local` (weights in `.tepochcalli/models/`), `api`
+      (LiteLLM: `provider` names the provider —today the `litellm` key
+      the config can express—, `model` its id) or `none` (T6/D15).
+    * `health.reason` uses EXCLUSIVELY the `E_*` taxonomy (or `null` on
+      `ok`); on any `E_*`, call this tool and report the exact
+      `fix_hint` to the user —never the raw error— (vault rule,
       specs/spec-agent-workflow.md).
 
-    Coste <250 tokens por construcción (spec-mcp-server §Presupuesto, ADR-030):
-    es la llamada que D7.3 exige ante cualquier error SIN penalizar la
-    conversación.
+    Cost <250 tokens by construction (spec-mcp-server §Budget, ADR-030):
+    it is the call D7.3 demands on any error WITHOUT penalizing the
+    conversation.
     """
     payload = await rag_status_handler.rag_status(
         config_factory=_vault_config,

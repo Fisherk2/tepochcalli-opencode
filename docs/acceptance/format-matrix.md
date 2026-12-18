@@ -95,16 +95,16 @@ process) is covered by the `html` cell.
 
 | format | result | executed message | Action for the user |
 | --- | --- | --- | --- |
-| `.doc` | GAP | `VALIDATION_ERROR` — "formato no soportado: '.doc'" + catalog in `details.formats` | save as `.docx` (or paste the text into an `.md`) |
-| `.ppt` | GAP | `VALIDATION_ERROR` — "formato no soportado: '.ppt'" + catalog in `details.formats` | save as `.pptx` (or paste the text into an `.md`) |
-| scanned pdf | GAP | `SOURCE_UNREACHABLE` — "Sin OCR: el documento no tiene capa de texto; guárdalo como `.md` a mano o pásalo por un OCR y reintenta la conversión" | manual OCR and retry |
+| `.doc` | GAP | `VALIDATION_ERROR` — "unsupported format: '.doc'" + catalog in `details.formats` | save as `.docx` (or paste the text into an `.md`) |
+| `.ppt` | GAP | `VALIDATION_ERROR` — "unsupported format: '.ppt'" + catalog in `details.formats` | save as `.pptx` (or paste the text into an `.md`) |
+| scanned pdf | GAP | `SOURCE_UNREACHABLE` — "No OCR: the document has no text layer; save it as `.md` by hand or run it through OCR and retry the conversion" | manual OCR and retry |
 
 The three are **executed**: `.doc`/`.ppt` never reach markitdown (the catalog cuts them at the edge) and
 the scanned one is closed with `GUIDE_OCR` **without writing a partial**. When indexing, the scanned one stays
 `skipped` and **never** produces an empty row (OM-11) — asserted in the same test. The "scanned"
-detector is the extractor itself: markitdown returns empty markdown ⇒ `ExtractionError` "sin capa
-de texto" when indexing and `SOURCE_UNREACHABLE` when converting; `list_formats` declares it beforehand
-(`notes`: "Sin OCR…").
+detector is the extractor itself: markitdown returns empty markdown ⇒ `ExtractionError` "no text
+layer" when indexing and `SOURCE_UNREACHABLE` when converting; `list_formats` declares it beforehand
+(`notes`: "No OCR…").
 
 ## 7. Archived RED
 

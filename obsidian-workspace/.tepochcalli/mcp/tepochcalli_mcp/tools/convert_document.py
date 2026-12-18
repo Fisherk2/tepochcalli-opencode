@@ -95,7 +95,7 @@ def _destination_suffix(hint: str | None, source: Path) -> str:
     effective = hint or formats.normalize_suffix(source.suffix)
     if not formats.is_supported(effective):
         raise paths.VaultPathError(
-            f"formato no soportado: {effective or '(sin extensión)'!r}",
+            f"unsupported format: {effective or '(no extension)'!r}",
             {"formats": list(formats.SUPPORTED_FORMATS)},
         )
     return hint or ".md"

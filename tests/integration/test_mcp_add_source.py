@@ -180,7 +180,8 @@ def test_ssrf_denylist_rejects_internal_hosts_by_stdio(
     assert is_error
     assert payload["error"]["code"] == "VALIDATION_ERROR"
     assert (
-        "red interna" in payload["error"]["message"] or "userinfo" in payload["error"]["message"]
+        "internal-network" in payload["error"]["message"]
+        or "userinfo" in payload["error"]["message"]
     ), payload
     assert _tree_snapshot(vault / citation.RESOURCES_DIR) == before, (
         "a rejected internal URI cannot write a single byte"

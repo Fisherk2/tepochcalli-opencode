@@ -34,9 +34,9 @@ SUPPORTED_FORMATS: Final[tuple[str, ...]] = (
 """The 13 extensions of contract §5.5, in the order `list_formats` publishes them."""
 
 NOTES: Final = (
-    "Sin OCR: un PDF escaneado no tiene capa de texto y no se convierte. "
-    "Fuera del catálogo: `.doc`/`.ppt`, porque markitdown 0.1.9 no trae "
-    "convertidor legacy para esos binarios."
+    "No OCR: a scanned PDF has no text layer and is not converted. "
+    "Outside the catalog: `.doc`/`.ppt`, because markitdown 0.1.9 ships no "
+    "legacy converter for those binaries."
 )
 """The wire note (H1): the catalog is honest about what the installation does NOT do."""
 

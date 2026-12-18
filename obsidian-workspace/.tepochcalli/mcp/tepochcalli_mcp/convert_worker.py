@@ -152,9 +152,7 @@ async def _terminate_and_reap(proc: asyncio.subprocess.Process, comm: asyncio.Ta
         waiter = asyncio.ensure_future(asyncio.wait({comm}, timeout=1.0))
         await _await_shielded(waiter)
     if not comm.done():
-        logger.warning(
-            "worker sigue vivo tras kill+gracia; se abandona la cosecha (pid=%s)", proc.pid
-        )
+        logger.warning("worker still alive after kill+grace; harvest abandoned (pid=%s)", proc.pid)
         return
     await _await_shielded(comm)
 
@@ -239,7 +237,7 @@ def main() -> int:
             spec_root = _spec_str(spec, "vault_root")
             vault_root = Path(spec_root) if spec_root else resolve_vault_root()
             if not local_path.resolve().is_relative_to(vault_root.resolve()):
-                raise paths.VaultPathError("ruta fuera de la raíz del vault")
+                raise paths.VaultPathError("path outside the vault root")
             markdown = convert_local(
                 local_path,
                 source_uri=_spec_str(spec, "source_uri"),

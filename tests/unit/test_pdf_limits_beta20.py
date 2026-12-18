@@ -72,12 +72,12 @@ def test_parsers_extract_text_passes_raised_pdf_limits(tmp_path: Path) -> None:
 
 
 def test_parsers_resource_limit_is_reported_honestly_not_as_corrupt(tmp_path: Path) -> None:
-    """`ResourceLimitExceeded` ⇒ «límite de extracción PDF superado», not «corrupto»."""
+    """`ResourceLimitExceeded` ⇒ «PDF extraction limit exceeded», not «corrupt»."""
     _FakeMarkItDown.fail_with = ResourceLimitExceeded("PDF total character limit exceeded")
     pdf = tmp_path / "libro.pdf"
     pdf.write_bytes(b"%PDF-1.4 contenido irrelevante para el fake")
 
-    with pytest.raises(parsers.ExtractionError, match="límite de extracción PDF superado"):
+    with pytest.raises(parsers.ExtractionError, match="PDF extraction limit exceeded"):
         parsers.extract_text(pdf)
 
 
@@ -268,7 +268,7 @@ def test_convert_handler_answers_honestly_on_limit(tmp_path: Path) -> None:
     error = result["error"]  # type: ignore[assignment]
     assert error["code"] == "VALIDATION_ERROR"  # type: ignore[index]
     assert error["code"] != "SOURCE_UNREACHABLE"  # type: ignore[index]
-    assert "límite de procesamiento" in error["message"]  # type: ignore[index]
+    assert "extraction processing limit" in error["message"]  # type: ignore[index]
     assert error["details"] == {  # type: ignore[index]
         "limit_kind": "pdf_total_chars",
         "limit_chars": 20_000_000,

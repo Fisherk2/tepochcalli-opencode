@@ -238,5 +238,5 @@ def test_the_vault_itself_is_not_a_root(tmp_path: Path) -> None:
     """`.` is not a root: the index reasons by folders, not by the whole vault (D67)."""
     vault = _vault(tmp_path)
 
-    with pytest.raises(paths.VaultPathError, match="vault entero"):
+    with pytest.raises(paths.VaultPathError, match="whole vault"):
         paths.validate_roots(["."], vault)

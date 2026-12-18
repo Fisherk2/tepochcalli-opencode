@@ -59,7 +59,7 @@ def test_classify_file_reports_a_vanished_regular_file_as_unreadable_not_a_broke
 
     assert isinstance(item, source.SkippedSource)
     assert item.reason is source.SkipReason.UNREADABLE
-    assert "desapareci" in item.detail
+    assert "disappeared" in item.detail
     assert item.detail != ""
     assert item.source_path == "00-resources/nota.md"
     assert item.path == desaparecido
@@ -78,7 +78,7 @@ def test_classify_file_skips_unreadable_when_doc_kind_raises(
     nota.write_text("# Nota\n\nprosa.\n", encoding="utf-8")
 
     def _race(file_path: Path) -> citation.DocKind:
-        raise ValueError("cambió durante el pase")
+        raise ValueError("changed during the pass")
 
     monkeypatch.setattr(source, "doc_kind_for", _race)
 
@@ -86,7 +86,7 @@ def test_classify_file_skips_unreadable_when_doc_kind_raises(
 
     assert isinstance(item, source.SkippedSource)
     assert item.reason is source.SkipReason.UNREADABLE
-    assert "cambió durante el pase" in item.detail
+    assert "changed during the pass" in item.detail
 
 
 # --- T8: the acceptance rule of os.walk's `onerror` -----------------------

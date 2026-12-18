@@ -259,13 +259,13 @@ def _first_vector(response: object) -> list[float]:
     """First vector of `response.data` (LiteLLM dict or object, like the probe)."""
     data = response.get("data") if isinstance(response, dict) else getattr(response, "data", None)
     if not isinstance(data, (list, tuple)) or not data:
-        raise _MissingVectorError("respuesta del proveedor sin `data`")
+        raise _MissingVectorError("provider response with no `data`")
     first = data[0]
     embedding = (
         first.get("embedding") if isinstance(first, dict) else getattr(first, "embedding", None)
     )
     if embedding is None:
-        raise _MissingVectorError("respuesta del proveedor sin `embedding`")
+        raise _MissingVectorError("provider response with no `embedding`")
     return [float(value) for value in embedding]
 
 

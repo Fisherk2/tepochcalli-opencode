@@ -73,8 +73,8 @@ def unvisited_skips(
                 dirpath,
                 normalize_source_path(dirpath.relative_to(vault_root)),
                 SkipReason.UNREADABLE_DIR,
-                f"directorio ilegible ({exc.strerror or exc}) — el conector lo omite en "
-                "silencio; sus archivos no enumerables se representan con esta entrada (T8)",
+                f"unreadable directory ({exc.strerror or exc}) — the connector silently "
+                "omits it; its non-enumerable files are represented by this entry (T8)",
             )
         )
 
@@ -93,7 +93,8 @@ def unvisited_skips(
                     path,
                     normalize_source_path(path.relative_to(vault_root)),
                     SkipReason.BROKEN_SYMLINK,
-                    "symlink roto: el objetivo no existe — el conector lo omite en silencio (F5)",
+                    "broken symlink: the target does not exist — the connector silently "
+                    "omits it (F5)",
                 )
             )
     return skips

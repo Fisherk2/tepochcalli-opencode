@@ -679,7 +679,7 @@ def test_unknown_total_emits_status_text_without_a_percentage(
     with caplog.at_level(logging.INFO):
         model_store.ensure_local_model(config, loader=lambda _m, **_k: _FakeModel())
 
-    assert "tamaño desconocido" in caplog.text
+    assert "unknown size" in caplog.text
     assert "%" not in caplog.text
     seen: dict[str, object] = {}
     real_init = model_store.hub_tqdm.__init__
@@ -696,7 +696,7 @@ def test_unknown_total_emits_status_text_without_a_percentage(
 
 @pytest.mark.parametrize(
     ("total", "expected"),
-    [(None, "tamaño desconocido"), (0, "sin descargas pendientes")],
+    [(None, "unknown size"), (0, "no pending downloads")],
 )
 def test_status_is_text_only_without_a_known_positive_total(
     total: int | None, expected: str

@@ -79,7 +79,7 @@ def _configure_logging() -> None:
             log_path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"
         )
     except (OSError, ValueError) as exc:
-        logger.warning("log persistente no disponible (%s); solo stderr", type(exc).__name__)
+        logger.warning("persistent log unavailable (%s); stderr only", type(exc).__name__)
         return
     root.addHandler(handler)
 
@@ -92,7 +92,7 @@ def main() -> None:
     except (BrokenResourceError, ClosedResourceError):
         # The client abandoned the stdio pipe (F2.1): clean exit, no traceback.
         # KeyboardInterrupt/SystemExit and the rest of errors follow their course.
-        logger.info("stdio cerrado por el cliente; salida limpia")
+        logger.info("stdio closed by the client; clean exit")
 
 
 if __name__ == "__main__":

@@ -328,7 +328,7 @@ def test_missing_index_answers_index_empty_as_json_error(tmp_path: Path) -> None
     error = payload["error"]
     assert list(error) == ["code", "message", "details"]
     assert error["code"] == "INDEX_EMPTY"
-    assert error["message"] == "El índice no existe; ejecute index_refresh()."
+    assert error["message"] == "The index does not exist; run index_refresh()."
     assert error["details"] is None
 
 
@@ -469,7 +469,7 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
         # Literal of the “install with Configure later” example of
         # spec-mcp-server §rag_status — the vault rule forces reporting
         # THIS text (anchored in the spec, not in `errors.FIX_NO_EMBEDDER`).
-        "fix_hint": "Ejecuta `uvx tepochcalli config embedder` y luego `index_refresh()`",
+        "fix_hint": "Run `uvx tepochcalli config embedder` and then `index_refresh()`",
     }
     assert (
         budget.estimate_tokens(json.dumps(status, ensure_ascii=False))

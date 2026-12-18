@@ -46,23 +46,23 @@ def is_binary(document: str) -> bool:
 def extraction_started(document: str) -> None:
     """Announces the binary whose extraction starts: the line that breaks the silence."""
     if is_binary(document):
-        logger.info("documento %s: extrayendo", document)
+        logger.info("document %s: extracting", document)
 
 
 def extraction_finished(document: str, elapsed_ms: int) -> None:
     """Close the binary trace with the REAL extraction time, not an estimate."""
     if is_binary(document):
-        logger.info("documento %s: extraído en %d ms", document, elapsed_ms)
+        logger.info("document %s: extracted in %d ms", document, elapsed_ms)
 
 
 def refresh_started(roots: Sequence[str]) -> None:
     """Open the Δ cycle trace naming the roots about to be walked."""
-    logger.info("refresh: inicio (raíces: %s)", ", ".join(roots))
+    logger.info("refresh: started (roots: %s)", ", ".join(roots))
 
 
 def refresh_latency_gate_attempt(attempt: int, latency_ms: int) -> None:
     """Gate beta.19 (D-GATE2): line per probe attempt, numbers only."""
-    logger.info("[refresh] latency gate: probe intento %d: %d ms", attempt, latency_ms)
+    logger.info("[refresh] latency gate: probe attempt %d: %d ms", attempt, latency_ms)
 
 
 def refresh_latency_gate_aborted(
@@ -75,7 +75,7 @@ def refresh_latency_gate_aborted(
     handlers.
     """
     logger.info(
-        "[refresh] latency gate: probe %dms > %dms en %d intentos (%s) — aborted before indexing",
+        "[refresh] latency gate: probe %dms > %dms in %d attempts (%s) — aborted before indexing",
         latency_ms,
         threshold_ms,
         len(attempts_ms),
@@ -85,7 +85,7 @@ def refresh_latency_gate_aborted(
 
 def refresh_locked() -> None:
     """Lock held by another process: there is no update, and the trace does not feign progress."""
-    logger.info("refresh: candado retenido por otro proceso — sin update")
+    logger.info("refresh: lock held by another process — no update")
 
 
 def refresh_finished(report: RefreshReport) -> None:

@@ -224,18 +224,18 @@ def _extract_markdown(file_path: Path, extraction: ExtractionConfig) -> str:
     except ResourceLimitExceeded as exc:
         limit_kind, limit_chars = _limit_for_message(str(exc), extraction)
         raise ExtractionError(
-            f"límite de extracción PDF superado: {exc}",
+            f"PDF extraction limit exceeded: {exc}",
             limit_kind=limit_kind,
             limit_chars=limit_chars,
         ) from exc
     except MarkItDownException as exc:
-        raise ExtractionError(f"documento corrupto, cifrado o no soportado: {exc}") from exc
+        raise ExtractionError(f"corrupt, encrypted or unsupported document: {exc}") from exc
     except OSError as exc:
-        raise ExtractionError(f"no se pudo leer el documento: {exc}") from exc
+        raise ExtractionError(f"could not read the document: {exc}") from exc
     if not markdown.strip():
         raise ExtractionError(
-            "sin capa de texto (posible documento escaneado; OCR no soportado) — "
-            "no se indexa un documento vacío"
+            "no text layer (possible scanned document; OCR not supported) — "
+            "an empty document is not indexed"
         )
     return markdown
 

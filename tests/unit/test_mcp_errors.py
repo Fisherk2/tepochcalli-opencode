@@ -47,7 +47,7 @@ def test_index_empty_uses_the_spec_message_and_legacy_shape() -> None:
     error = payload["error"]
     assert list(error) == ["code", "message", "details"]
     assert error["code"] == "INDEX_EMPTY"
-    assert error["message"] == "El índice no existe; ejecute index_refresh()."
+    assert error["message"] == "The index does not exist; run index_refresh()."
     assert error["details"] is None
 
 
@@ -95,9 +95,7 @@ def test_no_embedder_uses_the_e_dialect_shape_with_exact_fix_hint() -> None:
     assert list(error) == ["code", "message", "fix_hint"]
     assert error["code"] == "E_NO_EMBEDDER"
     assert isinstance(error["message"], str) and error["message"]
-    assert error["fix_hint"] == (
-        "Ejecuta `uvx tepochcalli config embedder` y luego `index_refresh()`"
-    )
+    assert error["fix_hint"] == ("Run `uvx tepochcalli config embedder` and then `index_refresh()`")
 
 
 def test_payloads_are_json_serializable_without_ascii_escaping() -> None:
@@ -152,13 +150,13 @@ def test_source_unreachable_redacts_credentialed_uri() -> None:
 
 
 def test_engine_locked_is_legacy_shape_with_retry_guide() -> None:
-    """`ENGINE_LOCKED` (T5) → legacy with `details` and the guide “reintentar en segundos”."""
+    """`ENGINE_LOCKED` (T5) → legacy with `details` and the guide “retry in seconds”."""
     payload = errors.engine_locked(details={"written_to": "00-resources/_inbox/x.md"})
 
     error = payload["error"]
     assert list(error) == ["code", "message", "details"]
     assert error["code"] == "ENGINE_LOCKED"
-    assert "segundos" in error["message"]
+    assert "seconds" in error["message"]
     assert "index_refresh" in error["message"]
     assert error["details"] == {"written_to": "00-resources/_inbox/x.md"}
 
@@ -185,8 +183,7 @@ def test_api_auth_uses_the_e_dialect_and_names_only_the_env_variable() -> None:
 def test_api_auth_fix_hint_is_the_spec_literal() -> None:
     """`FIX_API_AUTH` is the literal text of spec-mcp-server §Codes (`E_API_AUTH`)."""
     assert errors.FIX_API_AUTH == (
-        "Ejecuta `uvx tepochcalli config embedder` y re-ingresa la clave; "
-        "la clave nunca se registra en logs"
+        "Run `uvx tepochcalli config embedder` and re-enter the key; the key is never logged"
     )
 
 

@@ -113,16 +113,15 @@ def normalize_source_path(path: str | Path) -> str:
         if segment == "..":
             if not resolved:
                 raise CitationError(
-                    f"source_path escapa del vault: {raw!r} — se exige una ruta "
-                    "relativa al vault sin `..` que salga de su raíz"
+                    f"source_path escapes the vault: {raw!r} — a path relative to the vault "
+                    "without a `..` leaving its root is required"
                 )
             resolved.pop()
             continue
         resolved.append(segment)
     if not resolved:
         raise CitationError(
-            f"source_path apunta a la raíz del vault: {raw!r} — se exige un archivo "
-            "dentro del vault"
+            f"source_path points to the vault root: {raw!r} — a file inside the vault is required"
         )
     return "/".join(resolved)
 
@@ -273,8 +272,8 @@ def validate_offsets(text: str, char_start: int, char_end: int) -> tuple[int, in
     """
     if not 0 <= char_start < char_end <= len(text):
         raise CitationError(
-            f"Offsets inválidos [{char_start}, {char_end}) sobre texto de {len(text)} "
-            "caracteres (exigido: 0 <= char_start < char_end <= len(text))"
+            f"Invalid offsets [{char_start}, {char_end}) over text of {len(text)} "
+            "characters (required: 0 <= char_start < char_end <= len(text))"
         )
     return char_start, char_end
 
@@ -301,7 +300,7 @@ def doc_kind_for(path: str | Path) -> DocKind:
     kind = _DOC_KIND_BY_SUFFIX.get(suffix)
     if kind is None:
         raise UnsupportedDocKindError(
-            f"Extensión desconocida {suffix!r} en {os.fspath(path)!r}; "
+            f"Unknown extension {suffix!r} in {os.fspath(path)!r}; "
             "doc_kind ∈ {md, markdown, txt, pdf, docx, pptx, xlsx, xls}"
         )
     return kind

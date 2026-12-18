@@ -126,7 +126,7 @@ def effective_top_k(top_k: int) -> int:
     Example: `search(query, top_k=20)` ⇒ the reader receives 8 (plan §5).
     """
     if not TOP_K_MIN <= top_k <= TOP_K_MAX:
-        raise ValueError(f"top_k debe estar en [{TOP_K_MIN},{TOP_K_MAX}]; recibido: {top_k}")
+        raise ValueError(f"top_k must be in [{TOP_K_MIN},{TOP_K_MAX}]; got: {top_k}")
     return min(top_k, TOP_K_CAP)
 
 

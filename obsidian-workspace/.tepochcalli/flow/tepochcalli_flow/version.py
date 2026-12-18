@@ -15,5 +15,5 @@ def payload_version() -> str:
         with _PYPROJECT.open("rb") as fh:
             version = tomllib.load(fh)["project"]["version"]
     except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as exc:
-        raise RuntimeError(f"No se pudo leer [project].version de {_PYPROJECT}: {exc}") from exc
+        raise RuntimeError(f"Could not read [project].version from {_PYPROJECT}: {exc}") from exc
     return cast(str, version)

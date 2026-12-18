@@ -58,7 +58,7 @@ def test_default_without_env_uses_canonical_models_dir(
     cfg = load_config(tmp_path)
 
     assert cfg.models_dir == tmp_path / ".tepochcalli" / "models"
-    assert any("MODEL_DIR ausente" in message for message in _debug_messages(caplog))
+    assert any("MODEL_DIR absent" in message for message in _debug_messages(caplog))
 
 
 def test_canonical_relative_value_with_symlinked_models_is_accepted(
@@ -201,7 +201,7 @@ def test_outside_tepochcalli_inside_vault_warns_and_continues(
     cfg = load_config(tmp_path)
 
     assert cfg.models_dir == (tmp_path / "mis-modelos").resolve()
-    assert any("fuera de .tepochcalli/" in message for message in _warning_messages(caplog))
+    assert any("outside .tepochcalli/" in message for message in _warning_messages(caplog))
 
 
 # --- S1.2/S1.3: diagnostics in the MCP --------------------------------------------
@@ -271,7 +271,7 @@ def test_outside_tepochcalli_is_a_warning_that_keeps_going(
     problems = diagnostics.config_problems(_config(), tmp_path)
 
     assert len(problems) == 1
-    assert "fuera de .tepochcalli/" in problems[0].message
+    assert "outside .tepochcalli/" in problems[0].message
     assert problems[0].blocking is False
 
     # The WARNING does not invalidate: `rag_status` answers `valid: true` and publishes it

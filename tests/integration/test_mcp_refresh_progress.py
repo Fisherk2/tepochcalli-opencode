@@ -103,7 +103,7 @@ def test_index_refresh_traces_the_pdf_in_stderr_and_keeps_the_json_shape(
 
     flat = " ".join(trace.split())  # the child's handler adjusts lines: content is compared
     assert "ejemplo.pdf" in flat, f"the binary document must be named on stderr:\n{trace}"
-    assert re.search(r"documento .*ejemplo\.pdf.*extraído en \d+ ms", flat), (
+    assert re.search(r"document .*ejemplo\.pdf.*extracted in \d+ ms", flat), (
         # the gap between name and time is the handler's `progress.py:NN` column
         f"the document trace carries its extraction time:\n{trace}"
     )
@@ -157,5 +157,5 @@ def test_locked_refresh_traces_the_lock_and_announces_no_documents(
     # Blocked: with no detail (F4.2 omits empty `files`) ⇒ the 6 historical keys.
     assert list(report) == REPORT_FIELDS[:-1]
     assert report["locked"] is True
-    assert "candado" in trace.lower(), f"the trace must declare the block:\n{trace}"
+    assert "lock held" in trace.lower(), f"the trace must declare the block:\n{trace}"
     assert "ejemplo.pdf" not in trace, f"with no update there is no document to announce:\n{trace}"

@@ -181,8 +181,8 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
         return LiteLLMEmbedder(effective_model, **call_kwargs)  # type: ignore[arg-type]
     if provider == "none":
         raise EmbedderNotConfiguredError(
-            "provider='none' (D15): sin embedder configurado — el MCP lo reporta "
-            "como E_NO_EMBEDDER ANTES de llegar aquí"
+            "provider='none' (D15): no embedder configured — the MCP reports it "
+            "as E_NO_EMBEDDER BEFORE reaching here"
         )
     # Typed device BEFORE materializing anything (beta.23): a `cuda*` with no
     # usable CUDA build failed as an opaque downstream `AssertionError`
@@ -440,14 +440,14 @@ async def build_flow() -> _ScanTally:
                 if breaker is not None:
                     breaker.observe_failure(cause)
                 logger.warning(
-                    "Descartado %s: embed_failed — %s: %s",
+                    "Discarded %s: embed_failed — %s: %s",
                     work.relative_path,
                     type(exc).__name__,
                     _scrub_secret(str(exc))[:300],
                 )
                 return key, _CoreFailure(reason="embed_failed", cause=cause, core_ms=core_ms)
             logger.warning(
-                "Descartado %s: extraction_failed — %s: %s",
+                "Discarded %s: extraction_failed — %s: %s",
                 work.relative_path,
                 type(exc).__name__,
                 _scrub_secret(str(exc))[:300],
@@ -580,7 +580,7 @@ async def _indexable_items(
             # F4.2: binary = extracted via markitdown (outside the text kinds).
             candidates.append((relative.as_posix(), entry.doc_kind not in SOURCE_OFFSETS_DOC_KINDS))
         else:
-            logger.warning("Descartado %s: %s — %s", entry.source_path, entry.reason, entry.detail)
+            logger.warning("Discarded %s: %s — %s", entry.source_path, entry.reason, entry.detail)
             # Limit feedback (only where it applies): `oversized` carries
             # effective size/limit_bytes; a probe with a PDF quota, limit_*.
             _oversized = entry.reason is source.SkipReason.OVERSIZED
@@ -660,7 +660,7 @@ def _update_blocking_with_stats() -> tuple[_ScanTally, coco.UpdateStats]:
         result = await handle.result()
         stats = handle.stats()
         if stats is None:  # unreachable: post-result stats() always snapshots
-            raise RuntimeError("el update terminó sin stats del engine")
+            raise RuntimeError("the update finished with no engine stats")
         return result, stats
 
     return asyncio.run_coroutine_threadsafe(_consume(), default_env_loop()).result()

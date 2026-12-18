@@ -30,7 +30,7 @@ def write_atomic(target: Path, content: str) -> Path:
     if target.exists():
         if target.is_dir():
             raise paths.VaultPathError(
-                f"el destino es un directorio: {target.name}",
+                f"the destination is a directory: {target.name}",
                 {
                     "requested": target.name,
                     "exists": True,
@@ -42,8 +42,8 @@ def write_atomic(target: Path, content: str) -> Path:
             return target
         alternative = _alternative(target)
         raise paths.VaultPathError(
-            f"el destino existe con contenido distinto: elige otro output_path "
-            f"(p. ej. {alternative!r}); nada se sobrescribe",
+            f"the destination exists with different content: choose another output_path "
+            f"(e.g. {alternative!r}); nothing is overwritten",
             {"requested": target.name, "exists": True, "suggested": alternative},
         )
     _write_temporary(target, data)

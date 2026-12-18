@@ -117,7 +117,7 @@ def test_convert_bound_beta17_tail_timeout_is_typed_logged_and_writes_nothing(
     assert error["code"] == "SOURCE_UNREACHABLE"  # type: ignore[index]
     assert error["details"] == {"cause": "timeout_execution"}  # type: ignore[index]
     assert "1 h" in error["message"]  # type: ignore[index]
-    assert "no queda nada corriendo" in error["message"]  # type: ignore[index]
+    assert "nothing is left" in error["message"]  # type: ignore[index]
     assert not target.exists(), "no .md when parsing did not finish within the bound"
     assert "timeout_execution" in caplog.text, "mandatory line with the reason"
     assert "documentos/lento.docx" in caplog.text, "the line names the origin"

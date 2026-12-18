@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 INDEX_STALE_MODEL_ALIAS: Final = "INDEX_STALE_MODEL"
 """Legacy alias of `E_MODEL_MISMATCH`, travels in `details.legacy_code` (spec §Codes)."""
 
-FIX_NO_EMBEDDER: Final = "Ejecuta `uvx tepochcalli config embedder` y luego `index_refresh()`"
+FIX_NO_EMBEDDER: Final = "Run `uvx tepochcalli config embedder` and then `index_refresh()`"
 """Exact solution of spec §rag_status for `E_NO_EMBEDDER` — single source of truth.
 
 Used by the `errors.no_embedder()` payload AND by `health.fix_hint` of the
@@ -47,9 +47,9 @@ the agent to report this text, not a raw error).
 """
 
 FIX_MODEL_MISMATCH: Final = (
-    "Ejecuta `index_refresh()` para reconstruir el índice con el modelo configurado; "
-    "si el modelo local no está materializado o el device es incompatible, "
-    "ejecuta `uvx tepochcalli config embedder` y reintenta"
+    "Run `index_refresh()` to rebuild the index with the configured model; "
+    "if the local model is not materialized or the device is incompatible, "
+    "run `uvx tepochcalli config embedder` and retry"
 )
 """Solution of `E_MODEL_MISMATCH` (beta.23): the primary remedy is the MCP tool.
 
@@ -62,15 +62,14 @@ Same duality as `FIX_NO_EMBEDDER`: error payload AND `health.fix_hint` of
 """
 
 FIX_API_AUTH: Final = (
-    "Ejecuta `uvx tepochcalli config embedder` y re-ingresa la clave; "
-    "la clave nunca se registra en logs"
+    "Run `uvx tepochcalli config embedder` and re-enter the key; the key is never logged"
 )
 """LITERAL text of spec-mcp-server §Codes for `E_API_AUTH` (T6) — single source."""
 
 FIX_MODEL_INVALID: Final = (
-    "Verifica `[embedding].model` y materializa el snapshot con "
-    "`uvx tepochcalli config embedder`; si el índice era de otro modelo, "
-    "ejecuta `index_refresh()` para reconstruirlo."
+    "Check `[embedding].model` and materialize the snapshot with "
+    "`uvx tepochcalli config embedder`; if the index was built with another model, "
+    "run `index_refresh()` to rebuild it."
 )
 """Guide of `E_MODEL_INVALID` (T6).
 
@@ -80,8 +79,8 @@ actionable and direct; T8 fixes it in the contract tests.
 """
 
 FIX_OFFLINE_NO_CACHE: Final = (
-    "Sin red no puedo descargar el modelo: quita el modo offline o precarga "
-    "`.tepochcalli/models/` con `uvx tepochcalli config embedder`."
+    "No network: I cannot download the model — drop offline mode or preload "
+    "`.tepochcalli/models/` with `uvx tepochcalli config embedder`."
 )
 """Guide of `E_OFFLINE_NO_CACHE` (T6) — derived from spec-embeddings §Edge-case matrix.
 
@@ -91,8 +90,7 @@ config embedder`” — the matrix gives the action; this text makes it reportab
 
 
 FIX_PROVIDER_LATENCY: Final = (
-    "Reintenta más tarde o cambia de proveedor/modelo en Change Embedder "
-    "(`uvx tepochcalli config embedder`)."
+    "Retry later or change provider/model in Change Embedder (`uvx tepochcalli config embedder`)."
 )
 """Guide of `E_PROVIDER_LATENCY` (D-GATE beta.18, spec §beta.18 amendment) — single source."""
 
@@ -111,9 +109,9 @@ def extraction_limit(limit_kind: str, limit_chars: int) -> dict[str, object]:
     """
     unit = "bytes" if limit_kind == "pdf_input_bytes" else "chars"
     return validation_error(
-        f"El documento supera el límite de procesamiento de extracción "
-        f"({limit_kind}: {limit_chars} {unit}); divídelo o ajusta "
-        f"`[extraction]` en tepochcalli.toml y reintenta.",
+        f"The document exceeds the extraction processing limit "
+        f"({limit_kind}: {limit_chars} {unit}); split it or adjust "
+        f"`[extraction]` in tepochcalli.toml and retry.",
         {"limit_kind": limit_kind, "limit_chars": limit_chars},
     )
 
@@ -142,7 +140,7 @@ def index_empty() -> dict[str, object]:
     return {
         "error": {
             "code": "INDEX_EMPTY",
-            "message": "El índice no existe; ejecute index_refresh().",
+            "message": "The index does not exist; run index_refresh().",
             "details": None,
         }
     }
@@ -159,8 +157,8 @@ def model_mismatch(index_models: set[str], expected: str) -> dict[str, object]:
         "error": {
             "code": "E_MODEL_MISMATCH",
             "message": (
-                f"El índice fue construido con [{listed}] y la config actual usa "
-                f"{expected!r}; no se cruzan dims de modelos distintos."
+                f"The index was built with [{listed}] and the current config uses "
+                f"{expected!r}; dimensions from different models are not crossed."
             ),
             "fix_hint": FIX_MODEL_MISMATCH,
             "details": {"legacy_code": INDEX_STALE_MODEL_ALIAS},
@@ -178,22 +176,22 @@ def internal(cause: str | None = None) -> dict[str, object]:
     return {
         "error": {
             "code": "INTERNAL",
-            "message": "Error interno del server; revisa el log local (stderr) del proceso.",
+            "message": "Internal server error; check the process local log (stderr).",
             "details": {"cause": cause} if cause else None,
         }
     }
 
 
 GUIDE_MANUAL_SAVE: Final = (
-    "Guárdalo manualmente en una raíz declarada en `INDEXER_DIR` (p. ej. 00-resources/) "
-    "y ejecuta `index_refresh`."
+    "Save it manually in a root declared in `INDEXER_DIR` (e.g. 00-resources/) "
+    "and run `index_refresh`."
 )
 """Guide of `SOURCE_UNREACHABLE` step 3 for the fallback (ADR-010: only what is indexed is
 declared in `INDEXER_DIR` — saving outside ⇒ silently indexing 0)."""
 
 GUIDE_OCR: Final = (
-    "Sin OCR: el documento no tiene capa de texto; guárdalo como `.md` a mano o "
-    "pásalo por un OCR y reintenta la conversión."
+    "No OCR: the document has no text layer; save it as `.md` by hand or "
+    "run it through OCR and retry the conversion."
 )
 """Guide of `SOURCE_UNREACHABLE` when the cause is a scan (T7, OM-11/D39).
 
@@ -201,12 +199,12 @@ The converter passes it via `guide=` without changing the payload shape: the use
 and offered the manual path, never an empty conversion.
 """
 
-GUIDE_RETRY_SECONDS: Final = "Reintenta en segundos o ejecuta `index_refresh` después."
+GUIDE_RETRY_SECONDS: Final = "Retry in seconds or run `index_refresh` afterwards."
 """Guide of spec-mcp-server §Error handling for `ENGINE_LOCKED` (“retry in seconds”)."""
 
 GUIDE_CONVERT_TIMEOUT: Final = (
-    "La conversión se canceló al agotar el bound de 1 h y no queda nada corriendo; "
-    "divide el documento en partes o reinténtala con una fuente más pequeña."
+    "The conversion was cancelled after exhausting the 1 h bound and nothing is left "
+    "running; split the document into parts or retry it with a smaller source."
 )
 """Guide of `SOURCE_UNREACHABLE` for the conversion bound (F2.3 beta.17).
 
@@ -234,7 +232,7 @@ def source_unreachable(
         "error": {
             "code": "SOURCE_UNREACHABLE",
             "message": (
-                f"No se pudo convertir {redact_uri(uri)} a Markdown. {guide or GUIDE_MANUAL_SAVE}"
+                f"Could not convert {redact_uri(uri)} to Markdown. {guide or GUIDE_MANUAL_SAVE}"
             ),
             "details": {"cause": cause} if cause else None,
         }
@@ -252,7 +250,7 @@ def engine_locked(details: object = None) -> dict[str, object]:
     return {
         "error": {
             "code": "ENGINE_LOCKED",
-            "message": f"El refresh quedó bloqueado por otro proceso. {GUIDE_RETRY_SECONDS}",
+            "message": f"The refresh was blocked by another process. {GUIDE_RETRY_SECONDS}",
             "details": details,
         }
     }
@@ -269,7 +267,7 @@ def no_embedder() -> dict[str, object]:
     return {
         "error": {
             "code": "E_NO_EMBEDDER",
-            "message": "No hay embedder configurado (modo `none`): no puedo incrustar ni indexar.",
+            "message": "No embedder configured (mode `none`): I cannot embed or index.",
             "fix_hint": FIX_NO_EMBEDDER,
         }
     }
@@ -287,8 +285,8 @@ def api_auth(env_name_api_key: str, cause: str | None = None) -> dict[str, objec
     payload: dict[str, object] = {
         "code": "E_API_AUTH",
         "message": (
-            f"La clave de API declarada en `{env_name_api_key}` falta o fue rechazada "
-            "al incrustar la query."
+            f"The API key declared in `{env_name_api_key}` is missing or was rejected "
+            "when embedding the query."
         ),
         "fix_hint": FIX_API_AUTH,
     }
@@ -308,8 +306,7 @@ def model_invalid(cause: str | None = None) -> dict[str, object]:
     payload: dict[str, object] = {
         "code": "E_MODEL_INVALID",
         "message": (
-            "El modelo de embeddings no es materializable (descarga fallida "
-            "o no es un modelo de embeddings)."
+            "The embedding model is not materializable (failed download or not an embedding model)."
         ),
         "fix_hint": FIX_MODEL_INVALID,
     }
@@ -328,8 +325,8 @@ def offline_no_cache() -> dict[str, object]:
         "error": {
             "code": "E_OFFLINE_NO_CACHE",
             "message": (
-                "Modo offline sin el modelo en `.tepochcalli/models/` "
-                "(ni config de API disponible)."
+                "Offline mode with no model in `.tepochcalli/models/` "
+                "(and no API config available)."
             ),
             "fix_hint": FIX_OFFLINE_NO_CACHE,
         }
@@ -352,12 +349,13 @@ def provider_latency(
     """
     if cause == "rate_limited":
         message = (
-            f"El proveedor limitó la tasa (429) a los {latency_ms} ms: se aborta sin indexar nada."
+            f"The provider rate-limited (429) at {latency_ms} ms: aborting without "
+            "indexing anything."
         )
     else:
         message = (
-            f"La llamada probe del proveedor tardó {latency_ms} ms "
-            f"(umbral {threshold_ms} ms): se aborta sin indexar nada."
+            f"The provider probe call took {latency_ms} ms "
+            f"(threshold {threshold_ms} ms): aborting without indexing anything."
         )
     return {
         "error": {
@@ -409,7 +407,7 @@ def internal_guard[**P](
         except ModelDirError as exc:
             return validation_error(str(exc))
         except Exception:
-            logger.exception("internal_guard: fallo inesperado en %s", handler.__qualname__)
+            logger.exception("internal_guard: unexpected failure in %s", handler.__qualname__)
             return internal()
 
     return guarded

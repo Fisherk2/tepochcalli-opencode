@@ -43,9 +43,9 @@ class EmbeddingApiKeyMissingError(ValueError):
     def __init__(self, env_name_api_key: str) -> None:
         """`env_name_api_key` is ONLY the variable name (never a value)."""
         super().__init__(
-            f"falta la clave del embedder: ni la variable de entorno {env_name_api_key!r} "
-            "ni `api_key` en [embedding] de tepochcalli.toml la definen — "
-            "define la clave para provider='litellm'"
+            f"missing embedder key: neither the {env_name_api_key!r} environment "
+            "variable nor `api_key` in [embedding] of tepochcalli.toml defines it — "
+            "define the key for provider='litellm'"
         )
         self.env_name_api_key = env_name_api_key
 

@@ -78,19 +78,18 @@ def validate_path_filter(path_filter: str | None) -> str | None:
         return None
     normalized = path_filter.replace("\\", "/")
     if not normalized:
-        raise ValueError("path_filter vacío: usa None para buscar en todo el índice")
+        raise ValueError("path_filter is empty: use None to search the whole index")
     if len(normalized) > MAX_PATH_FILTER_LENGTH:  # W-08: the adapter revalidates it the same
         raise ValueError(
-            f"path_filter demasiado largo: {len(normalized)} chars superan el tope "
-            f"{MAX_PATH_FILTER_LENGTH}"
+            f"path_filter too long: {len(normalized)} chars exceed the cap {MAX_PATH_FILTER_LENGTH}"
         )
     if normalized.startswith("/"):
         raise ValueError(
-            f"path_filter debe ser un glob relativo al vault, no absoluto: {path_filter!r}"
+            f"path_filter must be a glob relative to the vault, not absolute: {path_filter!r}"
         )
     if ".." in PurePosixPath(normalized).parts:
         raise ValueError(
-            f"path_filter no puede contener segmentos '..' (escape del vault): {path_filter!r}"
+            f"path_filter cannot contain '..' segments (vault escape): {path_filter!r}"
         )
     return path_filter
 
@@ -105,10 +104,10 @@ def validate_subdir(subdir: str | None) -> str:
     """
     normalized = (subdir or "").strip().replace("\\", "/")
     if normalized.startswith("/"):
-        raise ValueError(f"subdir debe ser relativo a {RESOURCES_DIR}/, no absoluto: {subdir!r}")
+        raise ValueError(f"subdir must be relative to {RESOURCES_DIR}/, not absolute: {subdir!r}")
     parts = [part for part in PurePosixPath(normalized).parts if part not in ("", ".")]
     if ".." in parts:
-        raise ValueError(f"subdir no puede contener segmentos '..': {subdir!r}")
+        raise ValueError(f"subdir cannot contain '..' segments: {subdir!r}")
     if parts and parts[0] == RESOURCES_DIR:
         parts = parts[1:]
     return "/".join(parts) if parts else DEFAULT_SUBDIR
@@ -155,7 +154,7 @@ def available_name(slug: str, taken: Callable[[str], bool]) -> str:
     suffix = 2
     while taken(candidate):
         if suffix > MAX_SLUG_SUFFIX:
-            raise RuntimeError(f"sin nombres libres para el slug {slug!r} tras {MAX_SLUG_SUFFIX}")
+            raise RuntimeError(f"no free names for slug {slug!r} after {MAX_SLUG_SUFFIX} attempts")
         candidate = f"{slug}-{suffix}.md"
         suffix += 1
     return candidate
@@ -184,15 +183,15 @@ def validate_source_uri(uri: str, vault_root: Path) -> None:
         resolve_file_uri(uri, vault_root)  # D16: raises if it stays outside the vault
     elif parsed.scheme in ("http", "https"):
         if not parsed.netloc:
-            raise ValueError(f"{parsed.scheme}: debe incluir host: {uri!r}")
+            raise ValueError(f"{parsed.scheme}: must include a host: {uri!r}")
         if parsed.username is not None:
             raise ValueError(
-                f"http(s) con userinfo (usuario@host) rechazado (SSRF/filtración "
-                f"de credenciales); sin credenciales inline: {uri!r}"
+                f"http(s) with userinfo (user@host) rejected (SSRF/credential leak); "
+                f"no inline credentials: {uri!r}"
             )
         _deny_internal_host(uri)
     else:
-        raise ValueError(f"uri debe empezar por http://, https:// o file:: {uri!r}")
+        raise ValueError(f"uri must start with http://, https:// or file:: {uri!r}")
 
 
 def redact_uri(uri: str) -> str:
@@ -301,9 +300,9 @@ def _resolve_addresses(hostname: str) -> list[ipaddress.IPv4Address | ipaddress.
 
 
 _SSRF_MESSAGE: Final = (
-    "URI no aceptable: add_source no alcanza hosts de red interna (localhost, "
-    "*.local, loopback o rangos privados/reservados) — usa la URL pública "
-    "de la fuente: {uri!r}"
+    "URI not acceptable: add_source does not reach internal-network hosts (localhost, "
+    "*.local, loopback or private/reserved ranges) — use the public URL "
+    "of the source: {uri!r}"
 )
 
 
@@ -321,20 +320,20 @@ def resolve_file_uri(uri: str, vault_root: Path) -> Path:
     """
     parsed = urlsplit(uri)
     if parsed.scheme != "file":
-        raise ValueError(f"solo `file:` se resuelve como ruta local: {uri!r}")
+        raise ValueError(f"only `file:` resolves as a local path: {uri!r}")
     if parsed.netloc:
-        raise ValueError(f"`file:` sin host (usa file:///ruta/absoluta): {uri!r}")
+        raise ValueError(f"`file:` with no host (use file:///absolute/path): {uri!r}")
     local = Path(unquote(parsed.path))
     if not local.is_absolute():
-        raise ValueError(f"`file:` debe ser una ruta absoluta: {uri!r}")
+        raise ValueError(f"`file:` must be an absolute path: {uri!r}")
     try:
         resolved = local.resolve()
     except ValueError as exc:  # W-03: OS null byte (`%00`) — mistyped input, not a bug
-        raise VaultPathError(f"ruta invalida: {uri!r} ({exc})") from None
+        raise VaultPathError(f"invalid path: {uri!r} ({exc})") from None
     if not resolved.is_relative_to(vault_root.resolve()):
-        raise ValueError(f"D16: `file:` fuera del vault rechazado: {uri!r}")
+        raise ValueError(f"D16: `file:` outside the vault rejected: {uri!r}")
     if not resolved.is_file():
-        raise ValueError(f"`file:` inexistente o no es un fichero (ruta mal escrita): {uri!r}")
+        raise ValueError(f"`file:` nonexistent or not a file (mistyped path): {uri!r}")
     return resolved
 
 
@@ -353,7 +352,7 @@ def ensure_within(base: Path, target: Path) -> Path:
     """
     resolved = target.resolve()
     if not resolved.is_relative_to(base.resolve()):
-        raise ValueError(f"destino fuera de {base}: {target}")
+        raise ValueError(f"destination outside {base}: {target}")
     return resolved
 
 
@@ -445,16 +444,16 @@ def _resolve_within_vault(raw: str | Path, root: Path) -> tuple[Path, str]:
     """
     text = str(raw).strip()
     if not text:
-        raise VaultPathError("ruta vacía: indica un path dentro del vault")
+        raise VaultPathError("empty path: give a path inside the vault")
     candidate = Path(text.replace("\\", "/"))
     if ".." in candidate.parts:
-        raise VaultPathError(f"ruta con segmentos '..' (escape del vault): {text!r}")
+        raise VaultPathError(f"path with '..' segments (vault escape): {text!r}")
     try:
         resolved = (candidate if candidate.is_absolute() else root / candidate).resolve()
     except ValueError as exc:  # W-03: null byte (`output_path="a\x00.md"`) — not our bug
-        raise VaultPathError(f"ruta invalida: {text!r} ({exc})") from None
+        raise VaultPathError(f"invalid path: {text!r} ({exc})") from None
     if not resolved.is_relative_to(root):
-        raise VaultPathError(f"fuera del vault (B′): {text!r} no resuelve dentro de {root}")
+        raise VaultPathError(f"outside the vault (B′): {text!r} does not resolve inside {root}")
     return resolved, text
 
 
@@ -474,10 +473,12 @@ def validate_input_path(
     root = vault_root.resolve()
     resolved, text = _resolve_within_vault(raw, root)
     if not resolved.exists():
-        raise VaultPathError(f"la ruta no existe: {text!r}", _missing_details(text, resolved, root))
+        raise VaultPathError(
+            f"the path does not exist: {text!r}", _missing_details(text, resolved, root)
+        )
     if expect is not None and _kind(resolved) != expect:
         raise VaultPathError(
-            f"se esperaba un {expect} y es un {_kind(resolved)}: {text!r}",
+            f"expected a {expect} and found a {_kind(resolved)}: {text!r}",
             _wrong_type_details(text, expect, resolved),
         )
     return resolved
@@ -496,11 +497,11 @@ def validate_destination(raw: str | Path, vault_root: Path) -> Path:
     if not parent.is_dir():
         if parent.exists():
             raise VaultPathError(
-                f"el padre de {text!r} no es un directorio",
+                f"the parent of {text!r} is not a directory",
                 _wrong_type_details(text, "directory", parent),
             )
         raise VaultPathError(
-            f"el directorio padre de {text!r} no existe",
+            f"the parent directory of {text!r} does not exist",
             _missing_details(text, parent, root),
         )
     return resolved
@@ -546,7 +547,7 @@ def validate_roots(directories: Sequence[str] | None, vault_root: Path) -> tuple
         )
         if relative == ".":
             raise VaultPathError(
-                f"la raíz debe ser una subruta del vault, no el vault entero: {entry!r}"
+                f"the root must be a subdirectory of the vault, not the whole vault: {entry!r}"
             )
         roots.append(relative)
     return tuple(roots)

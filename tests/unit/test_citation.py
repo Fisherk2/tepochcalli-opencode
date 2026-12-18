@@ -46,7 +46,7 @@ def test_source_path_drops_dot_segments_and_resolves_internal_parents() -> None:
 def test_source_path_rejects_a_parent_segment_that_escapes_the_vault() -> None:
     """`..` with no previous segment to resolve escapes the vault ⇒ `CitationError` (D41)."""
     for escaping in ("../a.md", "../../a.md", "lit/../../a.md"):
-        with pytest.raises(citation.CitationError, match="escapa"):
+        with pytest.raises(citation.CitationError, match="escapes the vault"):
             citation.normalize_source_path(escaping)
 
 
@@ -266,7 +266,7 @@ def test_validate_offsets_rejects_end_beyond_text_length() -> None:
     """`char_end > len(text)` is rejected: the citation never overshoots the text (F1)."""
     text = "hola mundo"
 
-    with pytest.raises(citation.CitationError, match="Offsets inválidos"):
+    with pytest.raises(citation.CitationError, match="Invalid offsets"):
         citation.validate_offsets(text, 0, len(text) + 1)
 
 

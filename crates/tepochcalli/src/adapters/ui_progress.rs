@@ -384,8 +384,7 @@ impl Watcher {
             // Literal template validated below; `default_bar` would
             // bring in `{percent}`/`{eta}`, prohibited by the C3
             // contract.
-            let style =
-                ProgressStyle::with_template(TEMPLATE).expect("plantilla de progreso válida");
+            let style = ProgressStyle::with_template(TEMPLATE).expect("valid progress template");
             bar.set_style(style);
             bar.enable_steady_tick(TICK_INTERVAL);
             bar

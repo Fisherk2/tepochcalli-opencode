@@ -190,7 +190,7 @@ def test_extraction_failures_are_skipped_without_rows_and_do_not_abort_the_pass(
     rows = _read_rows(vault)
     assert {str(row["source_path"]) for row in rows} == {"00-resources/sana.md"}
     assert "extraction_failed" in proc.stderr
-    assert "escaneado.pdf" in proc.stderr and "sin capa de texto" in proc.stderr
+    assert "escaneado.pdf" in proc.stderr and "no text layer" in proc.stderr
     assert "corrupto.pdf" in proc.stderr and "corrupto" in proc.stderr
 
 

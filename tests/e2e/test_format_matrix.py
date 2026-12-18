@@ -94,14 +94,14 @@ BLANK_PDF: Final = (
 """Synthetic one-page PDF WITHOUT a text layer: the “scanned without OCR” case."""
 
 HEADER: Final = (
-    "formato",
-    "entrada",
-    "resultado",
+    "format",
+    "entry",
+    "result",
     "doc_kind",
     "offsets_ref",
     "indexable",
     "source_path",
-    "nota",
+    "note",
 )
 
 
@@ -121,78 +121,78 @@ class Cell:
 
 
 CELLS: Final[tuple[Cell, ...]] = (
-    Cell("md", "índice", "PASS", "md", "source", "sí", "00-resources/nota.md", "—"),
-    Cell("txt", "índice", "PASS", "txt", "source", "sí", "00-resources/prosa.txt", "—"),
+    Cell("md", "index", "PASS", "md", "source", "yes", "00-resources/nota.md", "—"),
+    Cell("txt", "index", "PASS", "txt", "source", "yes", "00-resources/prosa.txt", "—"),
     Cell(
         "pdf",
-        "índice",
+        "index",
         "PASS",
         "pdf",
         "extract",
-        "sí",
+        "yes",
         "00-resources/articulo.pdf",
-        "heading nulo (D54)",
+        "null heading (D54)",
     ),
     Cell(
         "docx",
-        "índice",
+        "index",
         "PASS",
         "docx",
         "extract",
-        "sí",
+        "yes",
         "00-resources/informe.docx",
-        "heading nulo pese al `#` del original (D54)",
+        "null heading despite the original's `#` (D54)",
     ),
     Cell(
         "pptx",
-        "índice",
+        "index",
         "PASS",
         "pptx",
         "extract",
-        "sí",
+        "yes",
         "00-resources/diapositivas.pptx",
-        "heading nulo (D54)",
+        "null heading (D54)",
     ),
     Cell(
         "xlsx",
-        "índice",
+        "index",
         "PASS",
         "xlsx",
         "extract",
-        "sí",
+        "yes",
         "00-resources/hoja.xlsx",
-        "heading nulo (D54)",
+        "null heading (D54)",
     ),
     Cell(
         "xls",
-        "índice",
+        "index",
         "PASS",
         "xls",
         "extract",
-        "sí",
+        "yes",
         "00-resources/legado.xls",
-        "BIFF2 mínimo generado con `struct` (sin `xlwt`)",
+        "minimal BIFF2 generated with `struct` (no `xlwt`)",
     ),
     Cell(
         "html",
-        "conversor",
+        "converter",
         "PASS",
         "md",
         "source",
-        "sí, tras index_refresh",
+        "yes, after index_refresh",
         "00-resources/pagina.md",
-        "el `.html` original no está en la whitelist: nunca es citable",
+        "the original `.html` is not on the whitelist: never citable",
     ),
     Cell(
         "url",
-        "conversor",
+        "converter",
         "GAP",
         "—",
         "—",
-        "no verificado",
+        "not verified",
         "—",
-        "sin egress (`nonet`) y el guard SSRF rechaza loopback; exige host con red "
-        "o allowlist (ADR)",
+        "no egress (`nonet`) and the SSRF guard rejects loopback; requires a networked "
+        "host or allowlist (ADR)",
     ),
 )
 """The 9 AC cells, with the value the spec promises and the test checks."""
@@ -200,36 +200,36 @@ CELLS: Final[tuple[Cell, ...]] = (
 GAPS: Final[tuple[Cell, ...]] = (
     Cell(
         ".doc",
-        "índice/conversor",
+        "index/converter",
         "GAP",
         "—",
         "—",
         "no",
         "—",
-        "sin convertidor legacy en markitdown 0.1.9: `VALIDATION_ERROR` + catálogo; "
-        "guarda como `.docx` o pasa el texto a `.md`",
+        "no legacy converter in markitdown 0.1.9: `VALIDATION_ERROR` + catalog; "
+        "save as `.docx` or pass the text to `.md`",
     ),
     Cell(
         ".ppt",
-        "índice/conversor",
+        "index/converter",
         "GAP",
         "—",
         "—",
         "no",
         "—",
-        "sin convertidor legacy en markitdown 0.1.9: `VALIDATION_ERROR` + catálogo; "
-        "guarda como `.pptx` o pasa el texto a `.md`",
+        "no legacy converter in markitdown 0.1.9: `VALIDATION_ERROR` + catalog; "
+        "save as `.pptx` or pass the text to `.md`",
     ),
     Cell(
-        "pdf escaneado",
-        "índice/conversor",
+        "scanned pdf",
+        "index/converter",
         "GAP",
         "—",
         "—",
         "no",
         "—",
-        "sin capa de texto y sin OCR: `skipped` al indexar y `SOURCE_UNREACHABLE` + "
-        "`GUIDE_OCR` al convertir (OCR manual y reintenta)",
+        "no text layer and no OCR: `skipped` when indexing and `SOURCE_UNREACHABLE` + "
+        "`GUIDE_OCR` when converting (manual OCR and retry)",
     ),
 )
 """What the system CANNOT process, with the message the wire really gives."""
@@ -441,7 +441,7 @@ def _measure(vault: Path, models: Path) -> Measurement:
             gaps = {
                 ".doc": await _convert(session, "staging/legado.doc"),
                 ".ppt": await _convert(session, "staging/anticuado.ppt"),
-                "pdf escaneado": await _convert(session, "00-resources/escaneado.pdf"),
+                "scanned pdf": await _convert(session, "00-resources/escaneado.pdf"),
                 "url": wire_payload(
                     await session.call_tool("add_source", {"uri": "http://127.0.0.1:9/pag.html"})
                 ),
@@ -475,7 +475,7 @@ def _measured(measured: Measurement, name: str) -> dict[str, str]:
             "resultado": "GAP",
             "doc_kind": "—",
             "offsets_ref": "—",
-            "indexable": "no verificado",
+            "indexable": "not verified",
             "source_path": "—",
         }
     if name == "html":
@@ -484,7 +484,7 @@ def _measured(measured: Measurement, name: str) -> dict[str, str]:
             "resultado": "PASS",
             "doc_kind": str(measured.rows[HTML_ARTIFACT][0]["doc_kind"]),
             "offsets_ref": str(cited["offsets_ref"]),
-            "indexable": "sí, tras index_refresh",
+            "indexable": "yes, after index_refresh",
             "source_path": str(cited["source_path"]),
         }
     rows = measured.rows.get(SOURCES[name], [])
@@ -501,7 +501,7 @@ def _measured(measured: Measurement, name: str) -> dict[str, str]:
         "resultado": "PASS",
         "doc_kind": str(rows[0]["doc_kind"]),
         "offsets_ref": str(cited["offsets_ref"]),
-        "indexable": "sí",
+        "indexable": "yes",
         "source_path": str(cited["source_path"]),
     }
 
@@ -563,7 +563,7 @@ def test_unsupported_inputs_are_declared_gaps_with_the_real_message(
     assert "error" in payload, f"{cell.format} must not be converted: {payload}"
     error = payload["error"]
     assert isinstance(error, dict)
-    if cell.format == "pdf escaneado":
+    if cell.format == "scanned pdf":
         assert error["code"] == "SOURCE_UNREACHABLE"
         assert "OCR" in str(error["message"]), error
         assert not matrix.rows.get("00-resources/escaneado.pdf"), (
@@ -582,7 +582,7 @@ def test_url_is_a_declared_gap_rejected_before_any_fetch(matrix: Measurement) ->
     error = matrix.gaps["url"]["error"]
     assert isinstance(error, dict)
     assert error["code"] == "VALIDATION_ERROR"
-    assert "red interna" in str(error["message"]) or "userinfo" in str(error["message"])
+    assert "internal-network" in str(error["message"]) or "userinfo" in str(error["message"])
     assert not any("pag.html" in path for path in matrix.rows), (
         f"the SSRF guard rejects before converting and writing: {sorted(matrix.rows)}"
     )

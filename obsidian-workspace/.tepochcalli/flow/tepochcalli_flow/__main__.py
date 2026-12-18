@@ -381,7 +381,7 @@ def rss_peak_bytes() -> int:
         import resource
     except ImportError as exc:
         raise EmbedCheckError(
-            "medición de RSS no disponible en esta plataforma (se exige POSIX)"
+            "RSS measurement unavailable on this platform (POSIX required)"
         ) from exc
     peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     if sys.platform == "darwin":
@@ -550,35 +550,35 @@ def main(argv: list[str] | None = None) -> int:
     """Entrypoint: parses the subcommand, prints its JSON to stdout, returns the exit."""
     parser = argparse.ArgumentParser(
         prog="python -m tepochcalli_flow",
-        description="CLI mínimo del flow: refresh + embed-check + probe-custom-code + embed-probe.",
+        description="Minimal flow CLI: refresh + embed-check + probe-custom-code + embed-probe.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("refresh", help="indexa el vault e imprime el RefreshReport en JSON")
-    embed = sub.add_parser("embed-check", help="gate test-embed: frase de control + RSS pico")
-    embed.add_argument("--model", required=True, help="id del modelo de HuggingFace")
+    sub.add_parser("refresh", help="indexes the vault and prints the RefreshReport as JSON")
+    embed = sub.add_parser("embed-check", help="test-embed gate: control phrase + peak RSS")
+    embed.add_argument("--model", required=True, help="HuggingFace model id")
     embed.add_argument(
         "--revision",
         default=None,
-        help="SHA de la revisión HF (40 hex; debe venir de tepochcalli.toml)",
+        help="HF revision SHA (40 hex; must come from tepochcalli.toml)",
     )
     embed.add_argument(
         "--trust-remote-code",
         action="store_true",
-        help="solo tras consentimiento informado explícito del usuario en el wizard",
+        help="only after explicit informed consent from the user in the wizard",
     )
     embed.add_argument(
         "--device",
         default=None,
-        help="device persistido a cargar (ADR-026); sin él, detección de la librería",
+        help="persisted device to load (ADR-026); without it, library detection",
     )
     probe = sub.add_parser(
-        "probe-custom-code", help="consulta tag/auto_map/.py del repo sin descargar pesos"
+        "probe-custom-code", help="queries tag/auto_map/.py of the repo without downloading weights"
     )
-    probe.add_argument("--model", required=True, help="id del modelo de HuggingFace")
-    probe.add_argument("--revision", required=True, help="SHA de 40 hex del commit")
+    probe.add_argument("--model", required=True, help="HuggingFace model id")
+    probe.add_argument("--revision", required=True, help="40-hex SHA of the commit")
     sub.add_parser(
         "embed-probe",
-        help="probe manual F1.3: modelo/clave por env (TEPOCHCALLI_PROBE_*), nunca argv",
+        help="manual F1.3 probe: model/key via env (TEPOCHCALLI_PROBE_*), never argv",
     )
     args = parser.parse_args(argv)
     payload: object

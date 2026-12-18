@@ -97,7 +97,7 @@ def _verify_content_hash(file_path: Path, expected: str) -> None:
     """
     if expected and _sha256_file(file_path) != expected:
         raise ExtractionError(
-            f"contenido cambió durante la lectura (hash ≠ esperado): {file_path.name}"
+            f"content changed during the read (hash ≠ expected): {file_path.name}"
         )
 
 
@@ -451,8 +451,8 @@ async def index_file(
     )
     if (size := os.stat(file_path).st_size) > _byte_limit:
         raise ValueError(
-            f"{file_path}: creció a {size} bytes tras el classify "
-            f"(> {_byte_limit}); cambió durante el pase"
+            f"{file_path}: grew to {size} bytes after classify "
+            f"(> {_byte_limit}); changed during the pass"
         )
     _record_pass_start(work.file.relative_path)
     started = time.monotonic()

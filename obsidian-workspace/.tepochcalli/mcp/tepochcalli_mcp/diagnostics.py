@@ -84,7 +84,7 @@ def config_problems(config: Config, vault_root: Path) -> tuple[Problem, ...]:
     contract_root = os.environ.get(_CONTRACT_ROOT_ENV)
     if contract_root is not None and not Path(contract_root).is_dir():
         problems.append(
-            Problem(f"TEPOCHCALLI_ROOT: {contract_root!r} no existe o no es un directorio")
+            Problem(f"TEPOCHCALLI_ROOT: {contract_root!r} does not exist or is not a directory")
         )
     problems.extend(model_dir_problems(vault_root))
     for root in config.indexer_roots:
@@ -101,8 +101,8 @@ def config_problems(config: Config, vault_root: Path) -> tuple[Problem, ...]:
         if value is None or not (budget.TOP_K_MIN <= value <= budget.TOP_K_MAX):
             problems.append(
                 Problem(
-                    f"TEPOCHCALLI_TOP_K: {top_k!r} fuera de "
-                    f"[{budget.TOP_K_MIN},{budget.TOP_K_MAX}] (se usa 5)"
+                    f"TEPOCHCALLI_TOP_K: {top_k!r} outside "
+                    f"[{budget.TOP_K_MIN},{budget.TOP_K_MAX}] (5 is used)"
                 )
             )
     return _cap_problems(problems)
@@ -123,11 +123,11 @@ def model_dir_problems(vault_root: Path) -> tuple[Problem, ...]:
     try:
         resolved = resolve_models_dir(vault_root)
     except ModelDirError:
-        return (Problem(f"MODEL_DIR: fuera del vault: {raw.strip()!r} (VALIDATION_ERROR)"),)
+        return (Problem(f"MODEL_DIR: outside the vault: {raw.strip()!r} (VALIDATION_ERROR)"),)
     if not is_under_runtime(resolved, vault_root):
         return (
             Problem(
-                f"MODEL_DIR: {raw.strip()!r} fuera de .tepochcalli/ (se usa igual)", blocking=False
+                f"MODEL_DIR: {raw.strip()!r} is outside .tepochcalli/ (used anyway)", blocking=False
             ),
         )
     return ()
@@ -170,9 +170,9 @@ def _root_problem(root: str, exc: paths.VaultPathError) -> str:
     if details.get("exists") is False:
         suggestions = details.get("suggestions")
         first = suggestions[0] if isinstance(suggestions, list) and suggestions else None
-        hint = f" (¿{first!r}?)" if first is not None else ""
-        return f"INDEXER_DIR: {root!r} no existe{hint}"
-    return f"INDEXER_DIR: fuera del vault: {root!r}"
+        hint = f" (did you mean {first!r}?)" if first is not None else ""
+        return f"INDEXER_DIR: {root!r} does not exist{hint}"
+    return f"INDEXER_DIR: outside the vault: {root!r}"
 
 
 def _cap_problems(problems: list[Problem]) -> tuple[Problem, ...]:
@@ -187,11 +187,11 @@ def _cap_problems(problems: list[Problem]) -> tuple[Problem, ...]:
     if len(problems) <= PROBLEM_LIMIT:
         return tuple(problems)
     more = len(problems) - (PROBLEM_LIMIT - 1)
-    return (*problems[: PROBLEM_LIMIT - 1], Problem(f"… y {more} más"))
+    return (*problems[: PROBLEM_LIMIT - 1], Problem(f"… and {more} more"))
 
 
 def _capped(messages: list[str]) -> tuple[str, ...]:
     """Trims to `PROBLEM_LIMIT`; with more, the last element counts the rest."""
     if len(messages) <= PROBLEM_LIMIT:
         return tuple(messages)
-    return (*messages[: PROBLEM_LIMIT - 1], f"… y {len(messages) - (PROBLEM_LIMIT - 1)} más")
+    return (*messages[: PROBLEM_LIMIT - 1], f"… and {len(messages) - (PROBLEM_LIMIT - 1)} more")

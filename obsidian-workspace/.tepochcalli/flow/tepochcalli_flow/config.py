@@ -142,11 +142,11 @@ def resolve_models_dir(vault_root: Path) -> Path:
     raw = (os.environ.get(MODEL_DIR_ENV) or "").strip()
     default = vault_root / MODELS_RELPATH
     if not raw:
-        logger.debug("MODEL_DIR ausente: default %s", default)
+        logger.debug("MODEL_DIR absent: default %s", default)
         return default
     candidate = Path(raw)
     if ".." in candidate.parts:
-        raise ModelDirError(f"MODEL_DIR con segmentos '..' (escape del vault): {raw!r}")
+        raise ModelDirError(f"MODEL_DIR with '..' segments (vault escape): {raw!r}")
     root = vault_root.resolve()
     try:
         resolved = (candidate if candidate.is_absolute() else root / candidate).resolve()
@@ -155,19 +155,19 @@ def resolve_models_dir(vault_root: Path) -> Path:
         # null byte / symlink loop / FS error when resolving: the path is
         # unusable, just like an escape — user validation, not INTERNAL.
         # Exception type only: `Path.resolve` text may carry absolute paths.
-        raise ModelDirError(f"MODEL_DIR inválido: {raw!r} ({type(exc).__name__})") from None
+        raise ModelDirError(f"invalid MODEL_DIR: {raw!r} ({type(exc).__name__})") from None
     if resolved == canonical:
         # The payload declares the canonical default: accepted even though
         # `.tepochcalli/models` is a symlink to another disk (benchmarks and moved
         # models), and returned UNRESOLVED — `HF_HOME` publishes this path.
-        logger.debug("MODEL_DIR canónico: %s", raw)
+        logger.debug("canonical MODEL_DIR: %s", raw)
         return default
     if not resolved.is_relative_to(root):
         # The message travels to the client (`validation_error(str(exc))`): only the
         # raw value, never the resolved root — `rag_status` promises not to leak the home.
-        raise ModelDirError(f"MODEL_DIR fuera del vault (B′): {raw!r}")
+        raise ModelDirError(f"MODEL_DIR outside the vault (B′): {raw!r}")
     if not is_under_runtime(resolved, root):
-        logger.warning("MODEL_DIR %r fuera de .tepochcalli/ (se usa igual)", raw)
+        logger.warning("MODEL_DIR %r outside .tepochcalli/ (used anyway)", raw)
     return resolved
 
 
@@ -533,8 +533,8 @@ def load_config(vault_root: Path) -> Config:
         indexer_roots=_indexer_roots_from_env(),
     )
     logger.debug(
-        "Config de %s: provider=%s model=%s device=%s env_name_api_key=%s "
-        "(solo se propaga el nombre de la variable, jamás su valor)",
+        "Config from %s: provider=%s model=%s device=%s env_name_api_key=%s "
+        "(only the variable name is propagated, never its value)",
         config_path,
         resolved.embedding.provider,
         resolved.embedding.model,
@@ -566,13 +566,13 @@ def _read_toml(config_path: Path) -> dict[str, object]:
         return {}
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         logger.warning(
-            "TOML malformado en %s (%s); se descartan las overrides y se usan los defaults",
+            "Malformed TOML in %s (%s); overrides discarded, defaults used",
             config_path,
             exc,
         )
         return {}
     except OSError as exc:
-        logger.warning("No se pudo leer %s (%s); se usan los defaults", config_path, exc)
+        logger.warning("Could not read %s (%s); defaults used", config_path, exc)
         return {}
     return raw
 
@@ -582,7 +582,7 @@ def _warn_unknown_sections(raw: dict[str, object], config_path: Path) -> None:
     for name in raw:
         if name not in _KNOWN_SECTIONS:
             logger.warning(
-                "Sección desconocida [%s] en %s; ignorada (contrato: spec-embeddings.md)",
+                "Unknown section [%s] in %s; ignored (contract: spec-embeddings.md)",
                 name,
                 config_path,
             )
@@ -594,7 +594,7 @@ def _section(raw: dict[str, object], name: str, config_path: Path) -> dict[str, 
     if value is None:
         return {}
     if not isinstance(value, dict):
-        logger.warning("La sección [%s] de %s no es una tabla TOML; ignorada", name, config_path)
+        logger.warning("Section [%s] of %s is not a TOML table; ignored", name, config_path)
         return {}
     return value
 
@@ -621,7 +621,7 @@ def _merge_section[SectionT: _DataclassSection](
     for key, value in values.items():
         if key not in known_fields:
             logger.warning(
-                "Clave desconocida '%s' en [%s] de %s; ignorada", key, section_name, config_path
+                "Unknown key '%s' in [%s] of %s; ignored", key, section_name, config_path
             )
             continue
         expected = type(getattr(defaults, key))
@@ -629,7 +629,7 @@ def _merge_section[SectionT: _DataclassSection](
             expected = str  # `str | None` field (default None): text only accepted
         if not _matches_type(value, expected):
             logger.warning(
-                "Valor de '%s' en [%s] de %s: se esperaba %s y llegó %s; se usa el default",
+                "Value of '%s' in [%s] of %s: expected %s, got %s; default used",
                 key,
                 section_name,
                 config_path,
@@ -672,8 +672,7 @@ def _resolve_chunking(values: dict[str, object], config_path: Path) -> ChunkingC
         value = getattr(merged, name)
         if not low <= value <= high:
             logger.warning(
-                "Valor de '%s' en [chunking] de %s: %s fuera de rango [%s, %s]; "
-                "se usa el default %s",
+                "Value of '%s' in [chunking] of %s: %s out of range [%s, %s]; default %s used",
                 name,
                 config_path,
                 value,
@@ -685,8 +684,8 @@ def _resolve_chunking(values: dict[str, object], config_path: Path) -> ChunkingC
     effective = replace(merged, **updates) if updates else merged
     if effective.overlap >= effective.max_chunk_size:
         logger.warning(
-            "Pareja [chunking] inválida en %s: overlap=%s debe ser menor que "
-            "max_chunk_size=%s; se restauran ambos defaults (%s/%s)",
+            "Invalid [chunking] pair in %s: overlap=%s must be less than "
+            "max_chunk_size=%s; both defaults restored (%s/%s)",
             config_path,
             effective.overlap,
             effective.max_chunk_size,
@@ -720,8 +719,7 @@ def _resolve_extraction(values: dict[str, object], config_path: Path) -> Extract
         value = getattr(merged, name)
         if not low <= value <= high:
             logger.warning(
-                "Valor de '%s' en [extraction] de %s: %s fuera de rango [%s, %s]; "
-                "se usa el default %s",
+                "Value of '%s' in [extraction] of %s: %s out of range [%s, %s]; default %s used",
                 name,
                 config_path,
                 value,
@@ -748,8 +746,8 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
     embedding = _merge_section("embedding", EmbeddingConfig(), values, config_path)
     if not _is_valid_device(embedding.device):
         logger.warning(
-            "device inválido %r en [embedding] de %s; se usa el default '%s' "
-            "(valores: cpu, cuda, cuda:N, mps, auto)",
+            "invalid device %r in [embedding] of %s; default '%s' used "
+            "(values: cpu, cuda, cuda:N, mps, auto)",
             embedding.device,
             config_path,
             DEFAULT_EMBEDDING_DEVICE,
@@ -757,7 +755,7 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
         embedding = replace(embedding, device=DEFAULT_EMBEDDING_DEVICE)
     if not _is_valid_env_name_api_key(embedding.env_name_api_key):
         logger.warning(
-            "env_name_api_key inválido %r en [embedding] de %s; se usa el default '%s'",
+            "invalid env_name_api_key %r in [embedding] of %s; default '%s' used",
             embedding.env_name_api_key,
             config_path,
             DEFAULT_ENV_NAME_API_KEY,
@@ -765,13 +763,13 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
         embedding = replace(embedding, env_name_api_key=DEFAULT_ENV_NAME_API_KEY)
     if not embedding.model:
         logger.warning(
-            "model vacío en [embedding] de %s; sin modelo por defecto, proveedor 'none'",
+            "empty model in [embedding] of %s; no default model, provider 'none'",
             config_path,
         )
         return replace(embedding, provider="none")
     if embedding.provider not in EMBEDDING_PROVIDERS:
         logger.warning(
-            "provider inválido '%s' en [embedding] de %s; se usa el default '%s' (valores: %s)",
+            "invalid provider '%s' in [embedding] of %s; default '%s' used (values: %s)",
             embedding.provider,
             config_path,
             DEFAULT_EMBEDDING_PROVIDER,
@@ -785,8 +783,8 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
         # user's text toward THAT URL — exfiltration by config; the value is
         # discarded and degraded, replaced by no other model.
         logger.warning(
-            "model con componente de endpoint (://, http o @) en [embedding] de %s con "
-            "provider='litellm'; proveedor 'none', modelo descartado",
+            "model with an endpoint component (://, http or @) in [embedding] of %s with "
+            "provider='litellm'; provider 'none', model discarded",
             config_path,
         )
         return replace(embedding, model="", provider="none")
@@ -800,7 +798,7 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
         # F1.1: malformed base ⇒ warning and `none` degradation; an op with
         # that base is never built (loader policy: never raise).
         logger.warning(
-            "api_base inválido en [embedding] de %s; proveedor 'none' (base descartada)",
+            "invalid api_base in [embedding] of %s; provider 'none' (base discarded)",
             config_path,
         )
         return replace(embedding, provider="none")
@@ -810,26 +808,26 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
         and not _is_valid_api_version(embedding.api_version)
     ):
         logger.warning(
-            "api_version inválido en [embedding] de %s; proveedor 'none' (versión descartada)",
+            "invalid api_version in [embedding] of %s; provider 'none' (version discarded)",
             config_path,
         )
         return replace(embedding, provider="none")
     if embedding.provider != "litellm":
         if embedding.api_base is not None and not _is_valid_api_base(embedding.api_base):
             logger.warning(
-                "api_base inválido en [embedding] de %s ignorado (provider != 'litellm')",
+                "invalid api_base in [embedding] of %s ignored (provider != 'litellm')",
                 config_path,
             )
         if embedding.api_version is not None and not _is_valid_api_version(embedding.api_version):
             logger.warning(
-                "api_version inválido en [embedding] de %s ignorado (provider != 'litellm')",
+                "invalid api_version in [embedding] of %s ignored (provider != 'litellm')",
                 config_path,
             )
     if embedding.provider != "litellm" and not is_sha40(embedding.revision):
         # Empty `revision` or branch/tag ⇒ the read path would never resolve a
         # mutable repo (ADR-020 §4.5). The declared value is kept, no invented SHA.
         logger.warning(
-            "revision no-SHA en [embedding] de %s; proveedor 'none' (sin SHA por defecto)",
+            "non-SHA revision in [embedding] of %s; provider 'none' (no default SHA)",
             config_path,
         )
         return replace(embedding, provider="none")

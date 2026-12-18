@@ -65,4 +65,4 @@ def test_suffix_matching_is_case_insensitive_and_tolerates_a_missing_dot() -> No
 def test_notes_state_that_there_is_no_ocr() -> None:
     """The wire note explicitly states a scanned file is not converted (H1)."""
     assert "OCR" in formats.NOTES
-    assert "escaneado" in formats.NOTES
+    assert "scanned" in formats.NOTES

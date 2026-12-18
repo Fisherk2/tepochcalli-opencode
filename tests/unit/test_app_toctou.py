@@ -24,7 +24,7 @@ def test_index_file_raises_when_file_grows_after_classify(
         failure_reason=None,
     )
 
-    with pytest.raises(ValueError, match="cambió durante el pase"):
+    with pytest.raises(ValueError, match="changed during the pass"):
         asyncio.run(
             app.index_file(
                 work,

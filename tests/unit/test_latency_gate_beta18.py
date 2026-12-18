@@ -176,7 +176,7 @@ def test_gate_slow_then_fast_probe_continues_with_two_calls(
     assert isinstance(report, RefreshReport) and not report.locked
     assert seen["walks"] == [["test", "test"]], "2 real probes before the walk"
     assert fake.calls == ["test", "test", "contenido real"]
-    assert "probe intento 1:" in caplog.text and "probe intento 2:" in caplog.text
+    assert "probe attempt 1:" in caplog.text and "probe attempt 2:" in caplog.text
 
 
 def test_gate_rate_limit_aborts_without_provider_text(
@@ -206,7 +206,7 @@ def test_gate_rate_limit_aborts_without_provider_text(
     assert "PROVIDER-BODY-MARKER" not in str(
         (caught.value.latency_ms, caught.value.threshold_ms, caught.value.attempts_ms)
     )
-    assert "probe intento 1:" in caplog.text
+    assert "probe attempt 1:" in caplog.text
     assert "aborted before indexing" in caplog.text
     assert "PROVIDER-BODY-MARKER" not in caplog.text
 

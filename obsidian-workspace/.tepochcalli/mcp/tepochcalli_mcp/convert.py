@@ -96,7 +96,7 @@ class ExtractionLimitError(Exception):
 
     def __init__(self, limit_kind: str | None, limit_chars: int | None) -> None:
         """Fix the closed `limit_kind` of the quota; `limit_chars` its effective value."""
-        super().__init__(f"límite de extracción superado: {limit_kind} ({limit_chars})")
+        super().__init__(f"extraction limit exceeded: {limit_kind} ({limit_chars})")
         self.limit_kind = limit_kind
         self.limit_chars = limit_chars
 
@@ -161,7 +161,7 @@ def _pin_resolved_ip(url: str) -> tuple[str, str, dict[str, str]] | None:
     for address in addresses:
         if paths._is_internal_address(address):
             raise ValueError(
-                f"URI no aceptable: {redact_uri(url)!r} resuelve a una dirección de red interna"
+                f"URI not acceptable: {redact_uri(url)!r} resolves to an internal-network address"
             )
     if not addresses:
         return None  # unresolvable: requests will fail on its own, as today
@@ -254,10 +254,10 @@ def _fetch_http(uri: str) -> requests.Response:
         target = urljoin(url, location)
         if urlsplit(target).scheme not in ("http", "https"):
             raise ValueError(
-                f"redirect a esquema no aceptado (solo http/https): {target!r} desde {url!r}"
+                f"redirect to an unaccepted scheme (http/https only): {target!r} from {url!r}"
             )
         url = target
-    raise ValueError(f"demasiados redirects (> {_MAX_REDIRECT_HOPS}) desde {uri!r}")
+    raise ValueError(f"too many redirects (> {_MAX_REDIRECT_HOPS}) from {uri!r}")
 
 
 def _drain_body(response: requests.Response) -> None:
@@ -273,8 +273,8 @@ def _drain_body(response: requests.Response) -> None:
         if len(buffer) > _MAX_RESPONSE_BYTES:
             response.close()
             raise ValueError(
-                f"La respuesta de {response.url!r} supera el tope de {_MAX_RESPONSE_BYTES} "
-                "bytes (~100 MB); documentos mayores: guardarlos en el vault y usar "
+                f"The response from {response.url!r} exceeds the {_MAX_RESPONSE_BYTES} bytes "
+                "cap (~100 MB); for larger documents: save them in the vault and use "
                 "`convert_document`."
             )
     response.close()
@@ -374,6 +374,5 @@ def _unsupported(source_uri: str) -> formats.UnsupportedFormatError:
     `VALIDATION_ERROR` with the catalog.
     """
     return formats.UnsupportedFormatError(
-        f"formato no soportado para {source_uri!r}; "
-        f"usa uno de {', '.join(formats.SUPPORTED_FORMATS)}"
+        f"unsupported format for {source_uri!r}; use one of {', '.join(formats.SUPPORTED_FORMATS)}"
     )

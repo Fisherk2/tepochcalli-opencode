@@ -121,7 +121,7 @@ def build_reader(vault_root: Path) -> LanceDBChunkReader:
     path = config.embedding_model_path
     if not is_materialized(config):
         raise FileNotFoundError(
-            f"snapshot local ausente en {path}; ejecuta `uvx tepochcalli config embedder`"
+            f"local snapshot missing at {path}; run `uvx tepochcalli config embedder`"
         )
     op = SentenceTransformerEmbedder(str(path), device=config.embedding.device)
 
@@ -135,14 +135,14 @@ def _validated_args(query: str, top_k: int, path_filter: str | None) -> tuple[st
     """Validate the common edge of `search`/`explain_plan`: text and glob to predicate."""
     text = query.strip()
     if not text:
-        raise ValueError("query vacía: se exige una consulta no vacía (§search)")
+        raise ValueError("query is empty: a non-empty query is required (§search)")
     if len(text) > QUERY_MAX_CHARS:
         raise ValueError(
-            f"query de {len(text)} caracteres supera el presupuesto de "
-            f"{QUERY_MAX_CHARS} (§search); recórtala a lo esencial de la cita"
+            f"query of {len(text)} characters exceeds the "
+            f"{QUERY_MAX_CHARS} budget (§search); trim it to the essentials of the citation"
         )
     if top_k < 1:
-        raise ValueError(f"top_k debe ser >= 1, recibido: {top_k}")
+        raise ValueError(f"top_k must be >= 1, got: {top_k}")
     predicate = path_filter_to_like_predicate(path_filter) if path_filter else None
     return text, predicate
 
@@ -303,16 +303,15 @@ def path_filter_to_like_predicate(path_filter: str) -> str:
     normalized = path_filter.replace("\\", "/")
     if normalized.startswith("/"):
         raise ValueError(
-            f"path_filter debe ser un glob relativo al vault, no absoluto: {path_filter!r}"
+            f"path_filter must be a glob relative to the vault, not absolute: {path_filter!r}"
         )
     if len(normalized) > MAX_PATH_FILTER_LENGTH:
         raise ValueError(
-            f"path_filter demasiado largo: {len(normalized)} chars superan el tope "
-            f"{MAX_PATH_FILTER_LENGTH}"
+            f"path_filter too long: {len(normalized)} chars exceed the cap {MAX_PATH_FILTER_LENGTH}"
         )
     if ".." in PurePosixPath(normalized).parts:
         raise ValueError(
-            f"path_filter no puede contener segmentos '..' (escape del vault): {path_filter!r}"
+            f"path_filter cannot contain '..' segments (vault escape): {path_filter!r}"
         )
     pattern = "".join(
         "%" if char == "*" else "_" if char == "?" else _EscapeChars.get(char, char)

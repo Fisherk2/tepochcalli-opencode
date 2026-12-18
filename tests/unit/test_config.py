@@ -132,7 +132,7 @@ def test_malformed_toml_warns_and_falls_back_to_defaults(
 
     assert cfg == flow_config.load_config(tmp_path / "sin-archivo")
     messages = _module_messages(caplog)
-    assert any("malformado" in message for message in messages)
+    assert any("Malformed" in message for message in messages)
 
 
 def test_non_utf8_toml_warns_and_falls_back_to_defaults(
@@ -147,7 +147,7 @@ def test_non_utf8_toml_warns_and_falls_back_to_defaults(
     cfg = flow_config.load_config(tmp_path)
 
     assert cfg == flow_config.load_config(tmp_path / "sin-archivo")
-    assert any("malformado" in message for message in _module_messages(caplog))
+    assert any("Malformed" in message for message in _module_messages(caplog))
 
 
 def test_empty_model_string_degrades_to_none(
@@ -180,7 +180,7 @@ def test_revision_no_sha_from_toml_degrades_without_invented_sha(
     assert cfg.embedding.revision == "main"  # the loader does NOT invent a SHA
     assert cfg.embedding.model == "modelo-de-prueba"
     assert cfg.embedding.provider == "none"
-    assert any("revision no-SHA" in message for message in _module_messages(caplog))
+    assert any("non-SHA revision" in message for message in _module_messages(caplog))
 
 
 def test_removed_model_default_symbols_are_not_imported_from_config() -> None:
@@ -199,7 +199,7 @@ def test_unknown_key_warns_and_is_ignored(tmp_path: Path, caplog: pytest.LogCapt
     cfg = flow_config.load_config(tmp_path)
 
     assert cfg.chunking.max_chunk_size == 1536
-    assert any("desconocida" in message for message in _module_messages(caplog))
+    assert any("Unknown key" in message for message in _module_messages(caplog))
 
 
 def test_unknown_section_warns_and_is_ignored(
@@ -212,7 +212,7 @@ def test_unknown_section_warns_and_is_ignored(
     cfg = flow_config.load_config(tmp_path)
 
     assert cfg.embedding.model == ""
-    assert any("Sección desconocida" in message for message in _module_messages(caplog))
+    assert any("Unknown section" in message for message in _module_messages(caplog))
 
 
 def test_legacy_search_section_warns_and_the_loader_still_loads(
@@ -229,7 +229,7 @@ def test_legacy_search_section_warns_and_the_loader_still_loads(
     cfg = flow_config.load_config(tmp_path)
 
     assert cfg == flow_config.load_config(tmp_path / "sin-archivo")
-    assert any("Sección desconocida" in message for message in _module_messages(caplog))
+    assert any("Unknown section" in message for message in _module_messages(caplog))
 
 
 def test_invalid_provider_falls_back_to_none_but_keeps_sibling_keys(
@@ -393,7 +393,7 @@ def test_model_cache_env_resolves_under_vault(tmp_path: Path) -> None:
 def test_unreadable_config_file_warns_and_falls_back_to_defaults(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Loader contract (never raises): unreadable config → defaults + «No se pudo leer» warning.
+    """Loader contract (never raises): unreadable config → defaults + «Could not read» warning.
 
     A `tepochcalli.toml` that exists but cannot be read produces an `OSError`
     different from `FileNotFoundError` (here a directory with the file's name
@@ -406,7 +406,7 @@ def test_unreadable_config_file_warns_and_falls_back_to_defaults(
     cfg = flow_config.load_config(tmp_path)
 
     assert cfg == flow_config.load_config(tmp_path / "sin-archivo")
-    assert any("No se pudo leer" in message for message in _module_messages(caplog))
+    assert any("Could not read" in message for message in _module_messages(caplog))
 
 
 def test_section_that_is_not_a_table_warns_and_is_ignored(
@@ -425,7 +425,7 @@ def test_section_that_is_not_a_table_warns_and_is_ignored(
     cfg = flow_config.load_config(tmp_path)
 
     assert cfg.embedding == flow_config.EmbeddingConfig()
-    assert any("no es una tabla TOML" in message for message in _module_messages(caplog))
+    assert any("is not a TOML table" in message for message in _module_messages(caplog))
 
 
 def test_example_file_matches_canonical_template() -> None:
@@ -514,7 +514,7 @@ def test_litellm_model_with_endpoint_component_degrades_to_none(
     assert cfg.embedding.provider == "none"
     assert malicious_model not in repr(cfg)  # the malicious value survives nowhere
     messages = _module_messages(caplog)
-    assert any("componente de endpoint" in message for message in messages)
+    assert any("endpoint component" in message for message in messages)
 
 
 def test_litellm_legit_model_is_preserved(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -531,7 +531,7 @@ def test_litellm_legit_model_is_preserved(tmp_path: Path, caplog: pytest.LogCapt
     cfg = flow_config.load_config(tmp_path)
 
     assert cfg.embedding.model == "openai/text-embedding-3-small"
-    assert not any("componente de endpoint" in message for message in _module_messages(caplog))
+    assert not any("endpoint component" in message for message in _module_messages(caplog))
 
 
 def test_endpoint_guard_only_applies_to_litellm_provider(
@@ -548,7 +548,7 @@ def test_endpoint_guard_only_applies_to_litellm_provider(
     cfg = flow_config.load_config(tmp_path)
 
     assert cfg.embedding.model == "user@host/model"
-    assert not any("componente de endpoint" in message for message in _module_messages(caplog))
+    assert not any("endpoint component" in message for message in _module_messages(caplog))
 
 
 # --- [extraction]: configurable limits with sanitization (warning + default) ----------
@@ -676,7 +676,7 @@ def test_chunking_overlap_not_smaller_than_size_restores_both_defaults(
 
     assert cfg.chunking.max_chunk_size == 1536
     assert cfg.chunking.overlap == 192
-    assert any("Pareja [chunking] inválida" in message for message in _module_messages(caplog))
+    assert any("Invalid [chunking] pair" in message for message in _module_messages(caplog))
 
 
 # --- [embedding].device / env_name_api_key: sanitization with no degradation ------
@@ -707,7 +707,7 @@ def test_invalid_device_defaults_to_cpu_keeping_provider_and_model(
     assert cfg.embedding.device == "cpu"
     assert cfg.embedding.provider == "local"
     assert cfg.embedding.model == "org/modelo"
-    assert any("device inválido" in m or "device" in m for m in _module_messages(caplog))
+    assert any("invalid device" in m or "device" in m for m in _module_messages(caplog))
 
 
 def test_valid_env_name_api_key_is_respected(tmp_path: Path) -> None:
@@ -734,4 +734,4 @@ def test_invalid_env_name_api_key_defaults_and_keeps_api_key(
     assert cfg.embedding.api_key == LEAK_SECRET
     assert LEAK_SECRET not in caplog.text
     assert LEAK_SECRET not in repr(cfg.embedding)
-    assert any("env_name_api_key inválido" in m for m in _module_messages(caplog))
+    assert any("invalid env_name_api_key" in m for m in _module_messages(caplog))

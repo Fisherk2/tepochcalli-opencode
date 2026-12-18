@@ -67,27 +67,27 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m tepochcalli_flow.verify",
         description=(
-            "Verificador de lectura (T9/M4): cuenta filas de `chunks` en el vault "
-            "y ejecuta una búsqueda híbrida ANN+FTS imprimiendo los chunks citados. "
-            "SOLO LEE — nunca escribe en el vault ni en el índice."
+            "Read verifier (T9/M4): counts rows of `chunks` in the vault "
+            "and runs a hybrid ANN+FTS search printing the cited chunks. "
+            "READ-ONLY — never writes to the vault or the index."
         ),
     )
-    parser.add_argument("vault_root", type=Path, help="Raíz del vault (contiene .tepochcalli/)")
+    parser.add_argument("vault_root", type=Path, help="Vault root (contains .tepochcalli/)")
     parser.add_argument(
         "--query",
-        default="citas y offsets de carácter",
-        help="Consulta de ejemplo (default: 'citas y offsets de carácter')",
+        default="citations and character offsets",
+        help="Example query (default: 'citations and character offsets')",
     )
     parser.add_argument(
         "--top-k",
         type=int,
         default=5,
-        help="Número de chunks citados a devolver (default: 5)",
+        help="Number of cited chunks to return (default: 5)",
     )
     parser.add_argument(
         "--path-filter",
         default=None,
-        help="Glob relativo al vault, p. ej. '00-resources/sub/**/*.md' (opcional)",
+        help="Glob relative to the vault, e.g. '00-resources/sub/**/*.md' (optional)",
     )
     parser.add_argument(
         "--spot-check",
@@ -95,22 +95,22 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         metavar="N",
         help=(
-            "Re-verifica la identidad F1 de hasta N filas muestreadas contra el "
-            "archivo vivo (TD-13); exit 1 si alguna cita ya no reproduce su texto"
+            "Re-verifies the F1 identity of up to N sampled rows against the "
+            "live file (TD-13); exit 1 if any citation no longer reproduces its text"
         ),
     )
     args = parser.parse_args(argv)
     if args.top_k < 1:
-        parser.error(f"--top-k debe ser >= 1, recibido: {args.top_k}")
+        parser.error(f"--top-k must be >= 1, got: {args.top_k}")
     if args.spot_check is not None and args.spot_check < 1:
-        parser.error(f"--spot-check debe ser >= 1, recibido: {args.spot_check}")
+        parser.error(f"--spot-check must be >= 1, got: {args.spot_check}")
 
     vault_root: Path = args.vault_root.resolve()
     db_uri = vault_root / DB_RELPATH
     if not db_uri.exists():
         print(
-            f"ERROR: la base LanceDB no existe en {db_uri} — el vault aún no indexó "
-            "(corre `app.update_blocking()` o `cocoindex update` sobre el flow primero)",
+            f"ERROR: the LanceDB database does not exist at {db_uri} — the vault has not "
+            "indexed yet (run `app.update_blocking()` or `cocoindex update` on the flow first)",
             file=sys.stderr,
         )
         return EXIT_NO_DB
@@ -126,27 +126,27 @@ def main(argv: list[str] | None = None) -> int:
         rows = asyncio.run(reader.count_rows())
     except Exception as exc:  # noqa: BLE001  # CLI boundary: lance/schema/IO count the same
         print(
-            f"ERROR: la DB existe ({db_uri}) pero la tabla 'chunks' no se pudo leer — "
-            f"el índice está a medio indexar o el esquema cambió: {exc}\n"
-            "(borra .tepochcalli/db/ y reconstruye el índice con `app.update_blocking()`)",
+            f"ERROR: the DB exists ({db_uri}) but the 'chunks' table could not be read — "
+            f"the index is half-indexed or the schema changed: {exc}\n"
+            "(delete .tepochcalli/db/ and rebuild the index with `app.update_blocking()`)",
             file=sys.stderr,
         )
         return EXIT_DB_BROKEN
     print(f"Vault:  {vault_root}")
-    print(f"DB:     {db_uri} (solo lectura)")
-    print(f"Modelo: {config.embedding.model} @ {config.embedding.device}")
-    print(f"Filas en `chunks`: {rows}")
+    print(f"DB:     {db_uri} (read-only)")
+    print(f"Model:  {config.embedding.model} @ {config.embedding.device}")
+    print(f"Rows in `chunks`: {rows}")
 
     try:
         results = asyncio.run(reader.search(args.query, args.top_k, args.path_filter))
     except Exception as exc:  # noqa: BLE001  # CLI boundary, same policy as count_rows
         print(
-            f"ERROR: la búsqueda sobre 'chunks' falló (índice roto o esquema inesperado): {exc}",
+            f"ERROR: the search over 'chunks' failed (broken index or unexpected schema): {exc}",
             file=sys.stderr,
         )
         return EXIT_DB_BROKEN
-    print(f"\nConsulta: {args.query!r} (top_k={args.top_k}, path_filter={args.path_filter!r})")
-    print(f"Chunks citados: {len(results)}")
+    print(f"\nQuery: {args.query!r} (top_k={args.top_k}, path_filter={args.path_filter!r})")
+    print(f"Cited chunks: {len(results)}")
     for position, chunk in enumerate(results, start=1):
         _print_chunk(position, vault_root, chunk)
     if args.spot_check is not None:
@@ -196,7 +196,7 @@ def _source_identity(vault_root: Path, chunk: CitedChunk) -> bool:
 def _run_spot_check(vault_root: Path, reader: LanceDBChunkReader, requested: int) -> int:
     """Sample up to `requested` rows and publishes the reproducible-citation rate (TD-13)."""
     rows = asyncio.run(reader.sample_rows(requested))
-    print(f"\nSpot-check (TD-13): {len(rows)} filas muestreadas (pide {requested})")
+    print(f"\nSpot-check (TD-13): {len(rows)} sampled rows (requested {requested})")
     broken = 0
     for chunk in rows:
         severity = _live_identity(vault_root, chunk)
@@ -208,7 +208,7 @@ def _run_spot_check(vault_root: Path, reader: LanceDBChunkReader, requested: int
         )
     reproducible = len(rows) - broken
     rate = 100.0 * reproducible / len(rows) if rows else 100.0
-    print(f"Tasa de citas reproducibles: {reproducible}/{len(rows)} ({rate:.1f}%) — {broken} rotas")
+    print(f"Reproducible citation rate: {reproducible}/{len(rows)} ({rate:.1f}%) — {broken} broken")
     return EXIT_SPOT_BROKEN if broken else EXIT_OK
 
 

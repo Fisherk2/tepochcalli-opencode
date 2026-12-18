@@ -108,13 +108,13 @@ def _effective_extension(format: str | None, filename: str | None) -> str:
     hint = formats.normalize_suffix(format or (Path(filename).suffix if filename else ""))
     if not hint:
         raise paths.VaultPathError(
-            "sin pista de tipo: pasa `format` o un `filename` con extensión "
-            "(consulta `list_formats` para el catálogo)",
+            "no type hint: pass `format` or a `filename` with an extension "
+            "(see `list_formats` for the catalog)",
             {"formats": list(formats.SUPPORTED_FORMATS)},
         )
     if not formats.is_supported(hint):
         raise paths.VaultPathError(
-            f"formato no soportado: {hint!r}", {"formats": list(formats.SUPPORTED_FORMATS)}
+            f"unsupported format: {hint!r}", {"formats": list(formats.SUPPORTED_FORMATS)}
         )
     return hint
 
@@ -128,12 +128,12 @@ def _decode(data: str) -> bytes:
     """
     if len(data) > MAX_BASE64_CHARS:
         raise paths.VaultPathError(
-            f"base64 demasiado grande en `data`: {len(data)} chars superan el tope "
-            f"{MAX_BASE64_CHARS} (~100 MB decodificados); guarda el documento en el "
-            "vault (una raíz de `INDEXER_DIR`) y usa `convert_document`.",
+            f"base64 too large in `data`: {len(data)} chars exceed the "
+            f"{MAX_BASE64_CHARS} cap (~100 MB decoded); save the document in the "
+            "vault (an `INDEXER_DIR` root) and use `convert_document`.",
             {"field": "data", "chars": len(data), "limit_chars": MAX_BASE64_CHARS},
         )
     try:
         return base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise paths.VaultPathError(f"base64 inválido en `data`: {exc}", {"field": "data"}) from None
+        raise paths.VaultPathError(f"invalid base64 in `data`: {exc}", {"field": "data"}) from None

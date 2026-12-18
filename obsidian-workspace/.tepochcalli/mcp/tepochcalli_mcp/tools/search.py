@@ -137,7 +137,7 @@ async def search(
     except embedder.EmbedderApiError as exc:
         # F1.5: provider down ⇒ INTERNAL with `details.cause`; the already-scrubbed
         # detail stays in the log (stderr), never the raw body nor the key.
-        logger.error("embed de proveedor falló (cause=%s): %s", exc.cause, exc)
+        logger.error("provider embed failed (cause=%s): %s", exc.cause, exc)
         return errors.internal(cause=exc.cause)
     except embedder.EmbedderUnavailableError:
         return errors.no_embedder()

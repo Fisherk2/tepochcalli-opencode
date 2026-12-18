@@ -242,8 +242,7 @@ def require_local_model(config: Config) -> Path:
     defect = snapshot_defect(path, config.embedding.revision)
     if defect is not None:
         raise EmbedderModelError(
-            f"snapshot local inválido en {path}: {defect}; "
-            "ejecuta `uvx tepochcalli config embedder`"
+            f"invalid local snapshot at {path}: {defect}; run `uvx tepochcalli config embedder`"
         )
     return path
 
@@ -263,9 +262,7 @@ def build_read_cut(
     """
     provider_mode = mode(config)
     if provider_mode == "none":
-        raise EmbedderUnavailableError(
-            "provider='none' (D15): no hay corte de embeddings que construir"
-        )
+        raise EmbedderUnavailableError("provider='none' (D15): no embedding cut to build")
     if provider_mode == "api":
         env_name_api_key = config.embedding.env_name_api_key
         api_key = config.embedding.resolve_api_key()

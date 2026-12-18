@@ -113,7 +113,7 @@ def destination_path(output_path: str | None, slug: str, suffix: str) -> str:
         # `.` / `/` have no name ⇒ `ValueError`: a malformed destination is a
         # mistyped input (VALIDATION_ERROR, D64), not INTERNAL.
         raise paths.VaultPathError(
-            f"output_path malformado: {output_path!r} no acepta el sufijo {suffix!r}",
+            f"malformed output_path: {output_path!r} does not accept the {suffix!r} suffix",
             {"requested": output_path, "suffix": suffix},
         ) from exc
     return str(suffixed)
@@ -143,7 +143,7 @@ async def write_converted(
             # F2.3: the bound expired and `wait_for` already waited for the seam to kill
             # the worker (subprocess) before returning as a timeout: nothing running.
             logger.error(
-                "%s: conversión terminada cause=timeout_execution origen=%s bound_s=%s",
+                "%s: conversion finished cause=timeout_execution origin=%s bound_s=%s",
                 tool,
                 paths.redact_uri(source_uri)[:300],
                 CONVERT_BOUND_SECONDS,
@@ -156,7 +156,7 @@ async def write_converted(
             # seam's cleanup; the reason is logged and it propagates (nothing to
             # answer to a dead client).
             logger.error(
-                "%s: conversión cancelada cause=cancelled origen=%s bound_s=%s",
+                "%s: conversion cancelled cause=cancelled origin=%s bound_s=%s",
                 tool,
                 paths.redact_uri(source_uri)[:300],
                 CONVERT_BOUND_SECONDS,
@@ -166,7 +166,7 @@ async def write_converted(
             # W-05: the URI leaked as it came in; in the log it goes REDACTED (review axis 4)
             # and TRUNCATED (log-forge: a kilometre-long URI does not inflate stderr).
             redacted = paths.redact_uri(source_uri)[:300]
-            logger.exception("%s: fallo de conversión para %s", tool, redacted)
+            logger.exception("%s: conversion failed for %s", tool, redacted)
             # Extraction limit: honest with kind/value, never “unreachable”.
             limit_payload = errors.extraction_limit_from(exc)
             if limit_payload is not None:

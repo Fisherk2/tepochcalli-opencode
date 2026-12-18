@@ -515,7 +515,7 @@ def test_verify_cli_exits_nonzero_on_missing_vault(tmp_path: Path) -> None:
         check=False,
     )
     assert proc.returncode == 2
-    assert "no existe" in proc.stderr.lower()
+    assert "does not exist" in proc.stderr.lower()
 
 
 def test_verify_cli_exits_3_on_broken_db(tmp_path: Path) -> None:

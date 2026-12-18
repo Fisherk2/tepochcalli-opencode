@@ -66,13 +66,13 @@ def normalize_roots(
         resolved = path.resolve()
         if not path.exists():
             raise FileNotFoundError(
-                f"No existe la raíz indexable {path} — se exigía una ruta dentro de "
-                f"{vault_root} (por omisión {RESOURCES_DIR}/)"
+                f"The indexable root {path} does not exist — a path inside "
+                f"{vault_root} was required (by default {RESOURCES_DIR}/)"
             )
         if not resolved.is_relative_to(resolved_vault):
             raise ValueError(
-                f"La raíz {os.fspath(root)!r} resuelve fuera del vault ({resolved}) — "
-                "el índice no ingiere material de fuera"
+                f"The root {os.fspath(root)!r} resolves outside the vault ({resolved}) — "
+                "the index does not ingest material from outside"
             )
         candidates.append(IndexRoot(relative=relative, path=path, resolved=resolved))
     return _deduplicated(candidates)
@@ -82,7 +82,7 @@ def _normalized_relative(root: str | Path) -> str:
     """Normalize a root to vault-relative POSIX; `.` is the whole vault."""
     raw = os.fspath(root).replace("\\", "/")
     if raw.startswith("/"):
-        raise ValueError(f"la raíz debe ser relativa al vault, no absoluta: {raw!r}")
+        raise ValueError(f"the root must be relative to the vault, not absolute: {raw!r}")
     if raw.rstrip("/") in ("", "."):
         return "."
     return normalize_source_path(raw)

@@ -360,7 +360,7 @@ def test_no_embedder_state_is_degraded_with_the_exact_fix_hint() -> None:
     assert payload["health"] == {
         "state": "degraded",
         "reason": "E_NO_EMBEDDER",
-        "fix_hint": "Ejecuta `uvx tepochcalli config embedder` y luego `index_refresh()`",
+        "fix_hint": "Run `uvx tepochcalli config embedder` and then `index_refresh()`",
     }
 
 

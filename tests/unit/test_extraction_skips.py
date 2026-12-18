@@ -53,7 +53,7 @@ def test_extract_text_rejects_a_document_without_text_layer(tmp_path: Path) -> N
     blank = tmp_path / "escaneado.pdf"
     blank.write_bytes(BLANK_PDF)
 
-    with pytest.raises(parsers.ExtractionError, match="sin capa de texto"):
+    with pytest.raises(parsers.ExtractionError, match="no text layer"):
         parsers.extract_text(blank)
 
 
@@ -62,7 +62,7 @@ def test_extract_text_reports_a_corrupt_document_as_extraction_error(tmp_path: P
     corrupto = tmp_path / "corrupto.pdf"
     corrupto.write_bytes(CORRUPT_BYTES)
 
-    with pytest.raises(parsers.ExtractionError, match="corrupto"):
+    with pytest.raises(parsers.ExtractionError, match="corrupt"):
         parsers.extract_text(corrupto)
 
 
@@ -81,8 +81,8 @@ def test_walk_sources_skips_extraction_failures_with_the_typed_reason(tmp_path: 
     skips = {skip.source_path: skip for skip in _skips(items)}
     assert set(skips) == {"00-resources/corrupto.pdf", "00-resources/escaneado.pdf"}
     assert all(skip.reason is source.SkipReason.EXTRACTION_FAILED for skip in skips.values())
-    assert "sin capa de texto" in skips["00-resources/escaneado.pdf"].detail
-    assert "corrupto" in skips["00-resources/corrupto.pdf"].detail
+    assert "no text layer" in skips["00-resources/escaneado.pdf"].detail
+    assert "corrupt" in skips["00-resources/corrupto.pdf"].detail
 
 
 def test_scan_items_does_not_extract_unless_probing_is_requested(tmp_path: Path) -> None:

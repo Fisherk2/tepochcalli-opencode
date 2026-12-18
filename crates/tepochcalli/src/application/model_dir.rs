@@ -51,7 +51,7 @@ fn resolve_with(vault: &Path, log_fallback: bool) -> Result<PathBuf, WizardError
     let Some(raw) = configured(vault) else {
         if log_fallback {
             debug!(
-                "MODEL_DIR ausente o opencode.json ilegible: default {}",
+                "MODEL_DIR absent or opencode.json unreadable: default {}",
                 default.display()
             );
         }
@@ -60,7 +60,7 @@ fn resolve_with(vault: &Path, log_fallback: bool) -> Result<PathBuf, WizardError
     let raw = raw.trim();
     if raw.is_empty() {
         if log_fallback {
-            debug!("MODEL_DIR vacío: default {}", default.display());
+            debug!("MODEL_DIR empty: default {}", default.display());
         }
         return Ok(default);
     }
@@ -85,7 +85,7 @@ fn resolve_with(vault: &Path, log_fallback: bool) -> Result<PathBuf, WizardError
     // disk).
     if resolve_lenient(&default).is_some_and(|canonical| canonical == resolved) {
         if log_fallback {
-            debug!("MODEL_DIR canónico: {raw}");
+            debug!("canonical MODEL_DIR: {raw}");
         }
         return Ok(default);
     }
