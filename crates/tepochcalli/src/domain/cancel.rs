@@ -42,16 +42,16 @@ impl CancelToken {
 mod tests {
     use super::CancelToken;
 
-    /// `Default` = vivo; `cancel()` es idempotente y el clon comparte el
-    /// disparo (la UI cancela, el runner sondea otra copia del mismo token).
+    /// `Default` = live; `cancel()` is idempotent and the clone shares the
+    /// firing (the UI cancels, the runner polls another copy of the same token).
     #[test]
     fn token_is_born_alive_and_cancels_through_clones() {
         let token = CancelToken::new();
         let arm = token.clone();
-        assert!(!token.is_cancelled(), "un token nuevo está vivo");
+        assert!(!token.is_cancelled(), "a new token is live");
         arm.cancel();
-        assert!(token.is_cancelled(), "el clon comparte el disparo");
+        assert!(token.is_cancelled(), "the clone shares the firing");
         token.cancel();
-        assert!(arm.is_cancelled(), "cancelar dos veces es el mismo disparo");
+        assert!(arm.is_cancelled(), "cancelling twice is the same firing");
     }
 }

@@ -1,5 +1,5 @@
-//! R-offline-1 (T13) e2e: sin red el wizard sale tipado ANTES de tocar el
-//! vault — cero ficheros, ni `.tepochcalli/`.
+//! R-offline-1 (T13) e2e: with no network the wizard exits in a typed way BEFORE touching the
+//! vault — zero files, nor `.tepochcalli/`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use tepochcalli::WizardError;
 
-/// Un puerto loopback cerrado como base de releases: sin red real, sin DNS.
+/// A closed loopback port as releases base: no real network, no DNS.
 fn dead_base_url() -> String {
     let port = TcpListener::bind("127.0.0.1:0")
         .expect("bind a port to close")
@@ -18,9 +18,9 @@ fn dead_base_url() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-/// Los proxies del entorno no deben interceptar el loopback de los tests
-/// (misma regla que los tests hermanos de este fichero, en forma de helper):
-/// `NO_PROXY` cubre todo y el resto de `*PROXY` se retira del hijo.
+/// The environment's proxies must not intercept the tests' loopback
+/// (same rule as this file's sibling tests, as a helper):
+/// `NO_PROXY` covers everything and the rest of `*PROXY` is removed from the child.
 fn scrub_proxies(cmd: &mut Command) {
     cmd.env("NO_PROXY", "*");
     for var in [
@@ -39,9 +39,9 @@ fn scrub_proxies(cmd: &mut Command) {
 fn install_sin_red_no_escribe_nada() {
     let dir = tempfile::tempdir().expect("tempdir");
     let vault = dir.path().join("vault");
-    std::fs::create_dir_all(&vault).expect("vault vacío");
-    // El default ya no toca red (payload embebido): el caso de red muerta se
-    // ejerce con el override `--payload-url`, única rama que sondea.
+    std::fs::create_dir_all(&vault).expect("empty vault");
+    // The default no longer touches the network (embedded payload): the dead-network case is
+    // exercised with the `--payload-url` override, the only probing branch.
     let base = dead_base_url();
     let url = format!("{base}/p.tar.gz");
     let sha = "0".repeat(64);
@@ -58,7 +58,7 @@ fn install_sin_red_no_escribe_nada() {
         &sha,
     ])
     .env("TEPOCHCALLI_RELEASE_BASE_URL", &base);
-    // Los proxies del entorno no deben interceptar el loopback muerto.
+    // The environment's proxies must not intercept the dead loopback.
     scrub_proxies(&mut cmd);
     let out = cmd.output().expect("spawn install");
 
@@ -70,23 +70,23 @@ fn install_sin_red_no_escribe_nada() {
     );
     assert!(
         stderr.contains("preflight") && stderr.contains("download failed"),
-        "el fallo debe nombrar el preflight y la causa de red, got:\n{stderr}"
+        "the failure must name the preflight and the network cause, got:\n{stderr}"
     );
     let entries = std::fs::read_dir(&vault).expect("vault readable").count();
     assert_eq!(
         entries, 0,
-        "sin red no se escribe nada: ni .tepochcalli/ ni marcas, got {entries} entradas"
+        "with no network nothing is written: neither .tepochcalli/ nor markers, got {entries} entries"
     );
 }
 
-/// R-offline-1 (T13) en H7: el override `--payload-url` es la única rama del
-/// update sin preflight de facto, así que su sonda corta antes del write.
+/// R-offline-1 (T13) in H7: the `--payload-url` override is the only branch of
+/// update with no de facto preflight, so its probe cuts before the write.
 #[test]
 fn update_sin_red_no_escribe_nada() {
     let dir = tempfile::tempdir().expect("tempdir");
     let vault = dir.path().join("vault");
-    std::fs::create_dir_all(&vault).expect("vault vacío");
-    // H7 solo actualiza un workspace instalado: el runtime es el gate de uso.
+    std::fs::create_dir_all(&vault).expect("empty vault");
+    // H7 only updates an installed workspace: the runtime is the usage gate.
     std::fs::create_dir_all(vault.join(".tepochcalli")).expect("runtime");
     std::fs::write(
         vault.join(".tepochcalli/pyproject.toml"),
@@ -118,35 +118,35 @@ fn update_sin_red_no_escribe_nada() {
     );
     assert!(
         stderr.contains("preflight") && stderr.contains("download failed"),
-        "el fallo debe nombrar el preflight y la causa de red, got:\n{stderr}"
+        "the failure must name the preflight and the network cause, got:\n{stderr}"
     );
     let entries = std::fs::read_dir(&vault).expect("vault readable").count();
     assert_eq!(
         entries, 1,
-        "sin red el update no escribe nada: ni staging, ni .opencode/, ni opencode.json; \
-         got {entries} entradas"
+        "with no network the update writes nothing: neither staging, nor .opencode/, nor opencode.json; \
+         got {entries} entries"
     );
     assert!(
         !vault.join(tepochcalli::STAGING_DIR).exists(),
-        "el preflight corta antes de crear el staging"
+        "the preflight cuts before creating the staging"
     );
     assert!(!vault.join(".gitignore").exists());
 }
 
-/// Hueco #2 — R-offline-1 (T13) en H6: el override `--payload-url` es la
-/// rama de `install` que alcanzaría su primer write sin red por otro lado,
-/// así que su sonda corta en el preflight ANTES de tocar el vault.
+/// Gap #2 — R-offline-1 (T13) in H6: the `--payload-url` override is the
+/// `install` branch that would reach its first write with no network the other way,
+/// so its probe cuts in the preflight BEFORE touching the vault.
 ///
-/// Regresión que detecta: si el wiring del preflight de H6 desapareciera
-/// (o `payload_endpoint` dejara de devolver el override), el fallo llegaría
-/// en I1 con contexto `stage I1` — no `preflight` — tras haber entrado en
-/// la etapa que escribe. El exit 20 por sí solo no basta: I1 moriría con el
-/// mismo código.
+/// Regression it detects: if H6's preflight wiring disappeared
+/// (or `payload_endpoint` stopped returning the override), the failure would arrive
+/// in I1 with `stage I1` context — not `preflight` — after having entered
+/// the writing stage. Exit 20 alone is not enough: I1 would die with the
+/// same code.
 #[test]
 fn install_con_payload_url_muerto_corta_en_preflight_sin_tocar_el_vault() {
     let dir = tempfile::tempdir().expect("tempdir");
     let vault = dir.path().join("vault");
-    std::fs::create_dir_all(&vault).expect("vault vacío");
+    std::fs::create_dir_all(&vault).expect("empty vault");
     let url = format!("{}/p.tar.gz", dead_base_url());
     let sha = "0".repeat(64);
 
@@ -172,28 +172,28 @@ fn install_con_payload_url_muerto_corta_en_preflight_sin_tocar_el_vault() {
     );
     assert!(
         stderr.contains("preflight") && stderr.contains("download failed"),
-        "el fallo debe nombrar el preflight y la causa de red, got:\n{stderr}"
+        "the failure must name the preflight and the network cause, got:\n{stderr}"
     );
     let entries = std::fs::read_dir(&vault).expect("vault readable").count();
     assert_eq!(
         entries, 0,
-        "sin red el install no escribe nada: ni .tepochcalli/ ni marcas, got {entries} entradas"
+        "with no network the install writes nothing: neither .tepochcalli/ nor markers, got {entries} entries"
     );
 }
 
-/// Hueco #11(a) — R-offline-1 (T13) en H7: `--payload` local NO sondea —
-/// el update aplica el payload con la red totalmente caída (base de
+/// Gap #11(a) — R-offline-1 (T13) in H7: a local `--payload` does NOT probe —
+/// update applies the payload with the network fully down (dead releases
 /// releases apuntando a un puerto muerto + proxies muertos).
 ///
-/// Regresión que detecta: si la rama local de `update` empezara a resolver
-/// el payload de release (o a sondear con la release URL), moriría en el
-/// preflight (contexto `preflight`, exit 20) en vez de aplicar el payload;
-/// la base de releases muerta hace determinista que cualquier intento de
-/// red falle en lugar de pasar por accidente en una máquina con red.
+/// Regression it detects: if the local branch of `update` started resolving
+/// the release payload (or probing with the release URL), it would die in the
+/// preflight (`preflight` context, exit 20) instead of applying the payload;
+/// the dead releases base makes any network attempt deterministic
+/// failing instead of passing by accident on a networked machine.
 ///
-/// Contrato S4 (ADR-024 §4.1): `AGENTS.md` ya no viaja en el Update — el
-/// payload local se aplica en las 3 entradas gestionadas (aquí
-/// `.opencode/`) y el backup U1 se crea sin red.
+/// Contract S4 (ADR-024 §4.1): `AGENTS.md` no longer travels in Update — the
+/// local payload is applied in the 3 managed entries (here
+/// `.opencode/`) and the U1 backup is created with no network.
 #[test]
 fn update_con_payload_local_y_red_muerta_lo_aplica() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -201,16 +201,16 @@ fn update_con_payload_local_y_red_muerta_lo_aplica() {
     let payload = dir.path().join("payload");
     std::fs::create_dir_all(&vault).expect("vault");
     std::fs::create_dir_all(&payload).expect("payload");
-    // H7 solo actualiza un workspace instalado: el runtime es el gate de uso.
+    // H7 only updates an installed workspace: the runtime is the usage gate.
     std::fs::create_dir_all(vault.join(".tepochcalli")).expect("runtime");
     std::fs::write(
         vault.join(".tepochcalli/pyproject.toml"),
         "version = \"0.0.9\"\n",
     )
     .expect("runtime fixture");
-    // U4/U5 se saltan por artefacto (venv + TOML `none`): sin red ni venv real.
-    // beta.22: el no-op exige además el delta vacío con locks reales iguales,
-    // el `torch` cpu del venv, el paquete MCP y la verificación en verde.
+    // U4/U5 skip by artifact (venv + `none` TOML): no network nor real venv.
+    // beta.22: the no-op also requires the empty delta with equal real locks,
+    // the venv's cpu `torch`, the MCP package and the green verification.
     std::fs::create_dir_all(vault.join(".tepochcalli/venv/bin")).expect("venv");
     std::fs::write(vault.join(".tepochcalli/venv/bin/python"), b"python").expect("venv python");
     #[cfg(unix)]
@@ -257,29 +257,29 @@ fn update_con_payload_local_y_red_muerta_lo_aplica() {
     assert_eq!(
         out.status.code(),
         Some(0),
-        "un payload local no necesita red, stderr:\n{stderr}"
+        "a local payload needs no network, stderr:\n{stderr}"
     );
     assert!(
         !stderr.contains("preflight"),
-        "la rama local no puede sondear, got:\n{stderr}"
+        "the local branch must not probe, got:\n{stderr}"
     );
     assert_eq!(
         std::fs::read_to_string(vault.join(".opencode/nuevo.md")).expect("alcance aplicado"),
         "# nuevo\n",
-        "el payload local se aplica aunque la red esté caída"
+        "the local payload is applied even with the network down"
     );
     assert_eq!(
         std::fs::read_to_string(vault.join("AGENTS.md")).expect("AGENTS intacto"),
         "# AGENTS viejo\n",
-        "AGENTS.md quedó fuera del alcance S4"
+        "AGENTS.md stayed out of the S4 scope"
     );
     assert!(
         !vault.join("AGENTS.md.bak").exists(),
-        "el update no crea .bak (staging + rename)"
+        "update creates no .bak (staging + rename)"
     );
     assert!(
         !vault.join(tepochcalli::STAGING_DIR).exists(),
-        "el staging se borra tras publicar"
+        "the staging is deleted after publishing"
     );
     assert_eq!(
         std::fs::read_dir(&vault)
@@ -291,23 +291,23 @@ fn update_con_payload_local_y_red_muerta_lo_aplica() {
                 .starts_with(".tepochcalli-backup-"))
             .count(),
         1,
-        "el backup U1 se crea sin red"
+        "the U1 backup is created with no network"
     );
 }
 
-/// Hueco #1 — R-offline-1 (T13): `--offline` OMITE la sonda. La ventana
-/// con endpoint `Some` es un `--offline --resume` con override `--payload-url`
-/// cuya I1 está resuelta por artefacto: el endpoint es la URL muerta, el
-/// guard pasa por el brazo resume y el install completa en 0.
+/// Gap #1 — R-offline-1 (T13): `--offline` SKIPS the probe. The window
+/// with an `Some` endpoint is an `--offline --resume` with a `--payload-url`
+/// override whose I1 is artifact-resolved: the endpoint is the dead URL, the
+/// guard passes via the resume arm and the install completes at 0.
 ///
-/// Regresión que detecta: si el término `!offline` desapareciera de la
-/// condición del preflight (`cli/install.rs`), la sonda mataría el install
-/// con contexto `preflight` y exit 20 en vez de terminar en 0 — con la
-/// URL muerta el fallo sería determinista.
+/// Regression it detects: if the `!offline` term disappeared from the
+/// preflight condition (`cli/install.rs`), the probe would kill the install
+/// with `preflight` context and exit 20 instead of ending at 0 — with the
+/// dead URL the failure would be deterministic.
 ///
-/// Fixture: el de `offline_resume_with_litellm_config_does_not_veto`
+/// Fixture: that of `offline_resume_with_litellm_config_does_not_veto`
 /// (`e2e_install_atomicity.rs`) — litellm + artefactos I1–I5 ⇒ guard en
-/// verde y todas las fases saltan.
+/// green and all phases skip.
 #[test]
 fn install_offline_con_override_de_url_no_sondea() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -339,7 +339,10 @@ fn install_offline_con_override_de_url_no_sondea() {
         b"{\"mcp\": {\"servers\": {\"tepochcalli-rag\": {}}}}\n",
     )
     .expect("I1 artifact");
-    assert!(!rt.join("models").exists(), "el pin exige models/ ausente");
+    assert!(
+        !rt.join("models").exists(),
+        "the pin requires models/ absent"
+    );
 
     let dead = dead_base_url();
     let url = format!("{dead}/p.tar.gz");
@@ -356,7 +359,7 @@ fn install_offline_con_override_de_url_no_sondea() {
         "--payload-sha256",
         &"0".repeat(64),
     ])
-    // Endpoint = URL del override: si la sonda corriera, moriría aquí.
+    // Endpoint = override URL: if the probe ran, it would die here.
     .env("TEPOCHCALLI_RELEASE_BASE_URL", &dead);
     scrub_proxies(&mut cmd);
     let out = cmd.output().expect("spawn install --offline --resume");
@@ -365,22 +368,22 @@ fn install_offline_con_override_de_url_no_sondea() {
     assert_eq!(
         out.status.code(),
         Some(0),
-        "--offline con el guard en verde no puede fallar, stderr:\n{stderr}"
+        "--offline with the green guard cannot fail, stderr:\n{stderr}"
     );
     assert!(
         !stderr.contains("preflight"),
-        "`--offline` debe omitir la sonda, got:\n{stderr}"
+        "`--offline` must skip the probe, got:\n{stderr}"
     );
     assert!(
         stderr.contains("resume: I1 already done"),
-        "I1 por artefacto ⇒ override con URL pero sin sonda, got:\n{stderr}"
+        "I1 by artifact ⇒ override with URL but no probe, got:\n{stderr}"
     );
 }
 
-/// B1 (ahora solo para `--payload-url`): un 404 del asset del override es
-/// «no existe el asset», no un problema de transporte. El preflight
-/// status-aware corta en ~ms (HEAD con presupuesto de 8 s), antes del primer
-/// write; I1 nunca entra en escena. El default embebido no tiene sidecar.
+/// B1 (now only for `--payload-url`): a 404 of the override asset is
+/// "the asset does not exist", not a transport problem. The status-aware
+/// preflight cuts in ~ms (HEAD with an 8 s budget), before the first
+/// write; I1 never enters the scene. The embedded default has no sidecar.
 #[test]
 fn install_con_asset_404_falla_rapido_y_sin_escribir() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
@@ -406,7 +409,7 @@ fn install_con_asset_404_falla_rapido_y_sin_escribir() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     let vault = dir.path().join("vault");
-    std::fs::create_dir_all(&vault).expect("vault vacío");
+    std::fs::create_dir_all(&vault).expect("empty vault");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tepochcalli"));
     cmd.args([
         "install",
@@ -434,19 +437,19 @@ fn install_con_asset_404_falla_rapido_y_sin_escribir() {
     );
     assert!(
         stderr.contains("no asset exists for this version"),
-        "el fallo debe nombrar la causa, no solo `download failed`: {stderr}"
+        "the failure must name the cause, not only `download failed`: {stderr}"
     );
     assert!(
         stderr.contains(&url),
-        "el panel debe mostrar la URL del asset ausente: {stderr}"
+        "the panel must show the absent asset URL: {stderr}"
     );
     assert!(
         elapsed <= Duration::from_secs(8),
-        "el preflight status-aware debe fallar dentro del presupuesto de 8 s, tardó {elapsed:?}"
+        "the status-aware preflight must fail within the 8 s budget, took {elapsed:?}"
     );
     assert_eq!(
         std::fs::read_dir(&vault).expect("vault readable").count(),
         0,
-        "sin asset no se escribe nada: ni .tepochcalli/ ni marcas"
+        "with no asset nothing is written: neither .tepochcalli/ nor markers"
     );
 }

@@ -1,9 +1,9 @@
-//! C6: guarda de `custom_code`/`auto_map` (ADR-020 §4.4) — denegar por omisión.
+//! C6: `custom_code`/`auto_map` guard (ADR-020 §4.4) — deny by default.
 //!
-//! Sin hijo y sin red: `tempfile` real, los fakes compartidos de `common`
-//! (`TapUi`, `RecordingProc`) y el CLI del flow simulado en el script. Cubre
-//! las dos ramas de consentimiento, la no-herencia bajo `--non-interactive`,
-//! el flag `--trust-remote-code` y el parser estricto del probe.
+//! No child and no network: real `tempfile`, the shared `common` fakes
+//! (`TapUi`, `RecordingProc`) and the simulated flow CLI in the script. Covers
+//! both consent branches, non-inheritance under `--non-interactive`,
+//! the `--trust-remote-code` flag and the strict probe parser.
 
 mod common;
 
@@ -19,7 +19,7 @@ use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{CommandRunner, Ui};
 
 fn tmp() -> tempfile::TempDir {
-    tempfile::tempdir().expect("tempdir de la guarda de código personalizado")
+    tempfile::tempdir().expect("tempdir of the custom-code guard")
 }
 
 fn create_venv_python(vault: &Path) {
@@ -31,16 +31,16 @@ fn create_venv_python(vault: &Path) {
         } else {
             "bin/python"
         });
-    std::fs::create_dir_all(python.parent().expect("padre del intérprete")).expect("venv fixture");
-    std::fs::write(python, b"fake-python").expect("intérprete fixture");
+    std::fs::create_dir_all(python.parent().expect("interpreter's parent")).expect("venv fixture");
+    std::fs::write(python, b"fake-python").expect("fixture interpreter");
 }
 
 fn config_path(vault: &Path) -> PathBuf {
     vault.join(".tepochcalli").join("tepochcalli.toml")
 }
 
-/// Id que el test teclea en V-11 y su SHA-40: el catálogo ya no existe, así
-/// que la elección local es siempre un id + la revisión que sirve la API.
+/// Id typed by the test in V-11 and its SHA-40: the catalog no longer exists, so
+/// the local choice is always an id + the revision the API serves.
 const MODEL: &str = "org/test-embed";
 const SHA: &str = "1111111111111111111111111111111111111111";
 
@@ -48,7 +48,7 @@ fn typed_id() -> (String, String) {
     (MODEL.to_string(), SHA.to_string())
 }
 
-/// Snapshot que el gate dice haber materializado (misma fórmula que el flow).
+/// Snapshot the gate says it materialized (same formula as the flow).
 fn materialize(vault: &Path, model: &str, sha: &str) {
     let dir = vault
         .join(".tepochcalli")
@@ -80,7 +80,7 @@ fn meta_http() -> FakeHttp {
     http_serving(MODEL, &hf_meta(SHA))
 }
 
-/// Paneles emitidos con el formato `título :: cuerpo` del test.
+/// Emitted panels with the test's `title :: body` format.
 fn panel_text(ui: &TapUi) -> Vec<String> {
     ui.panels()
         .into_iter()
@@ -88,8 +88,8 @@ fn panel_text(ui: &TapUi) -> Vec<String> {
         .collect()
 }
 
-/// `--non-interactive` + `custom_code` ⇒ `ModelInvalid` (43), sin gate, sin
-/// model writes y con la re-entrada en el panel (ADR-020 §4.4).
+/// `--non-interactive` + `custom_code` ⇒ `ModelInvalid` (43), no gate, no
+/// model writes and with the re-entry in the panel (ADR-020 §4.4).
 #[test]
 fn non_interactive_custom_code_is_model_invalid_with_no_writes_and_names_reentry() {
     let _ = tepochcalli::application::take_gate_cause();
@@ -108,14 +108,11 @@ fn non_interactive_custom_code_is_model_invalid_with_no_writes_and_names_reentry
     );
 
     let err = run_phase6(&deps(&ui, &host, &proc, &http, true), vault.path())
-        .expect_err("sin TTY no hay consentimiento: rechazo tipado");
+        .expect_err("with no TTY there is no consent: typed rejection");
 
     assert_eq!(err, WizardError::ModelInvalid);
-    assert!(
-        (43..=45).contains(&err.exit_code()),
-        "banda sin código nuevo"
-    );
-    assert!(proc.calls().is_empty(), "no se spawnea embed-check");
+    assert!((43..=45).contains(&err.exit_code()), "no new code band");
+    assert!(proc.calls().is_empty(), "no embed-check is spawned");
     assert_eq!(
         std::fs::read(models.join("sentinel")).expect("sentinel intacto"),
         b"keep",
@@ -124,26 +121,26 @@ fn non_interactive_custom_code_is_model_invalid_with_no_writes_and_names_reentry
     assert_eq!(
         std::fs::read_dir(&models).expect("models legible").count(),
         1,
-        "ni un snapshot nuevo"
+        "not even a new snapshot"
     );
     assert!(
         panel_text(&ui)
             .iter()
             .any(|panel| panel.contains("uvx tepochcalli config embedder")),
-        "el panel nombra la re-entrada: {:?}",
+        "the panel names the re-entry: {:?}",
         panel_text(&ui)
     );
     let probe = proc.probe_calls();
-    assert_eq!(probe.len(), 1, "un solo probe de metadatos");
+    assert_eq!(probe.len(), 1, "a single metadata probe");
     assert!(probe[0].args.iter().any(|arg| arg == PROBE_SUBCOMMAND));
     assert!(
         probe[0].args.iter().any(|arg| arg == "--revision"),
-        "el probe exige SHA pineado"
+        "the probe requires a pinned SHA"
     );
 }
 
-/// Una concesión grabada en una corrida anterior NO autoriza una descarga
-/// nueva en modo headless (ADR-020 §4.4: sin herencia silenciosa).
+/// A concession recorded in a previous run does NOT authorize a new
+/// download in headless mode (ADR-020 §4.4: no silent inheritance).
 #[test]
 fn non_interactive_does_not_inherit_recorded_trust_remote_code() {
     let _ = tepochcalli::application::take_gate_cause();
@@ -155,7 +152,7 @@ fn non_interactive_does_not_inherit_recorded_trust_remote_code() {
         &dir,
         "[embedding]\nprovider = \"local\"\nmodel = \"acme/embed\"\ntrust_remote_code = true\n",
     )
-    .expect("config con concesión previa");
+    .expect("config with a previous concession");
 
     let (model, sha) = typed_id();
     let ui = TapUi::new(vec![0], vec![MODEL.to_string()]);
@@ -165,12 +162,12 @@ fn non_interactive_does_not_inherit_recorded_trust_remote_code() {
         .with_probe(recording_probe_custom(&model, &sha, &["modeling_embed.py"]));
 
     let err = run_phase6(&deps(&ui, &host, &proc, &http, true), vault.path())
-        .expect_err("la constancia no autoriza una descarga nueva");
+        .expect_err("the record does not authorize a new download");
     assert_eq!(err, WizardError::ModelInvalid);
-    assert!(proc.calls().is_empty(), "sigue sin embed-check");
+    assert!(proc.calls().is_empty(), "still no embed-check");
 }
 
-/// Denegar (fila 0, la preseleccionada) no escribe config ni completa F6.
+/// Denying (row 0, the preselected one) writes no config nor completes F6.
 #[test]
 fn interactive_denial_writes_nothing_and_never_spawns_the_gate() {
     let (model, sha) = typed_id();
@@ -184,10 +181,10 @@ fn interactive_denial_writes_nothing_and_never_spawns_the_gate() {
     );
 
     let err = run_phase6(&deps(&ui, &host, &proc, &http, false), vault.path())
-        .expect_err("denegar por omisión cancela sin completar la fase");
+        .expect_err("denying by default cancels without completing the phase");
     assert_eq!(err, WizardError::UserAborted);
-    assert!(proc.calls().is_empty(), "sin gate tras denegar");
-    assert!(!config_path(vault.path()).exists(), "sin config");
+    assert!(proc.calls().is_empty(), "no gate after denying");
+    assert!(!config_path(vault.path()).exists(), "with no config");
     let select = ui
         .events()
         .into_iter()
@@ -199,13 +196,13 @@ fn interactive_denial_writes_nothing_and_never_spawns_the_gate() {
             } if prompt.contains("third-party code") => Some((options, default)),
             _ => None,
         })
-        .expect("se preguntó por el código de terceros");
-    assert_eq!(select.1, 0, "denegar es la opción por defecto");
-    assert!(select.0[0].contains("No"), "la primera fila es No");
+        .expect("was asked about third-party code");
+    assert_eq!(select.1, 0, "denying is the default option");
+    assert!(select.0[0].contains("No"), "the first row is No");
 }
 
-/// Un «Sí» explícito pasa `--trust-remote-code` al gate y deja constancia en
-/// `[embedding]`, con la advertencia completa en el panel.
+/// An explicit "Yes" passes `--trust-remote-code` to the gate and records it in
+/// `[embedding]`, with the full warning in the panel.
 #[test]
 fn interactive_consent_forwards_flag_and_records_constancia() {
     let (model, sha) = typed_id();
@@ -219,42 +216,42 @@ fn interactive_consent_forwards_flag_and_records_constancia() {
     let proc = RecordingProc::scripted([gate_ok(&model, 384, 650_000_000)])
         .with_probe(recording_probe_custom(&model, &sha, &files));
 
-    let report = run_phase6(&deps(&ui, &host, &proc, &http, false), vault.path())
-        .expect("con consentimiento");
+    let report =
+        run_phase6(&deps(&ui, &host, &proc, &http, false), vault.path()).expect("with consent");
     assert_eq!(report.provider, "local");
 
     let calls = proc.calls();
     let gate = calls
         .iter()
         .find(|call| call.args.iter().any(|arg| arg == "embed-check"))
-        .expect("el gate corre tras el Sí");
+        .expect("the gate runs after the Yes");
     assert!(
         gate.args.iter().any(|arg| arg == "--trust-remote-code"),
-        "el flag solo se pasa con consentimiento: {:?}",
+        "the flag is only passed with consent: {:?}",
         gate.args
     );
     let body = std::fs::read_to_string(config_path(vault.path())).expect("config escrita");
     assert!(
         body.contains("trust_remote_code = true"),
-        "constancia en [embedding]: {body}"
+        "record in [embedding]: {body}"
     );
     let text = panel_text(&ui).join("\n");
     for file in files {
         assert!(
             text.contains(file),
-            "falta el fichero .py en la advertencia: {text}"
+            "the .py file is missing from the warning: {text}"
         );
     }
     for phrase in ["00-resources/", ".tepochcalli/db/", "API key", &model, &sha] {
         assert!(
             text.contains(phrase),
-            "falta {phrase} en la advertencia: {text}"
+            "{phrase} is missing from the warning: {text}"
         );
     }
 }
 
-/// Un repo sin código personalizado sigue el camino de siempre: ni prompt
-/// extra ni constancia (el script de la UI solo trae menú + dispositivo).
+/// A repo with no custom code follows the usual path: no extra prompt
+/// nor record (the UI script only brings menu + device).
 #[test]
 fn probe_without_custom_code_proceeds_without_prompt_or_constancia() {
     let (model, sha) = typed_id();
@@ -268,17 +265,17 @@ fn probe_without_custom_code_proceeds_without_prompt_or_constancia() {
     let report =
         run_phase6(&deps(&ui, &host, &proc, &http, false), vault.path()).expect("gate normal");
     assert_eq!(report.provider, "local");
-    assert_eq!(proc.probe_calls().len(), 1, "el probe corre igual");
+    assert_eq!(proc.probe_calls().len(), 1, "the probe runs the same");
     assert!(!ui.events().into_iter().any(|event| matches!(
         event,
         UiEvent::Select { ref prompt, .. } if prompt.contains("third-party code")
     )));
     let body = std::fs::read_to_string(config_path(vault.path())).expect("config escrita");
-    assert!(!body.contains("trust_remote_code"), "sin concesión: {body}");
+    assert!(!body.contains("trust_remote_code"), "no concession: {body}");
 }
 
-/// Parser estricto del contrato C6: sin defaults inventados; `ok:false` es un
-/// rechazo tipado con causa, y un JSON roto falla la fase.
+/// Strict parser of the C6 contract: no invented defaults; `ok:false` is a
+/// typed rejection with a cause, and broken JSON fails the phase.
 #[test]
 fn parse_probe_is_strict_and_preserves_the_probe_cause() {
     let _ = tepochcalli::application::take_gate_cause();
@@ -286,7 +283,7 @@ fn parse_probe_is_strict_and_preserves_the_probe_cause() {
         "{{\"ok\":true,\"custom_code\":false,\"py_files\":[\"a.py\",\"b.py\"],\"repo\":\"acme/e\",\"revision\":\"{}\"}}",
         "1".repeat(40)
     );
-    let parsed = parse_probe(&good).expect("probe bien formado");
+    let parsed = parse_probe(&good).expect("well-formed probe");
     assert!(!parsed.custom_code);
     assert_eq!(parsed.py_files, ["a.py", "b.py"]);
     assert_eq!(parsed.repo, "acme/e");
@@ -300,13 +297,13 @@ fn parse_probe_is_strict_and_preserves_the_probe_cause() {
     ] {
         assert!(
             parse_probe(malformed).is_err(),
-            "sin defaults inventados: {malformed}"
+            "no invented defaults: {malformed}"
         );
     }
     let err = parse_probe("{\"ok\":false,\"error\":\"E_CUSTOM\",\"detail\":\"auto_map\"}")
         .expect_err("probe fallido");
     assert_eq!(err, WizardError::ModelInvalid);
-    let cause = tepochcalli::application::take_gate_cause().expect("causa del probe");
+    let cause = tepochcalli::application::take_gate_cause().expect("probe cause");
     assert!(cause.context().contains("E_CUSTOM"));
     assert!(cause.context().contains("auto_map"));
     assert_eq!(
@@ -315,8 +312,8 @@ fn parse_probe_is_strict_and_preserves_the_probe_cause() {
     );
 }
 
-/// El viejo relato de la caché HF reanudable no puede volver al código:
-/// huggingface_hub 1.33.0 limpia los blobs interrumpidos en `finally`.
+/// The old story of the resumable HF cache cannot return to the code:
+/// huggingface_hub 1.33.0 cleans interrupted blobs in `finally`.
 #[test]
 fn embedder_gate_has_no_false_resume_wording() {
     let src = std::fs::read_to_string(
@@ -334,11 +331,8 @@ fn embedder_gate_has_no_false_resume_wording() {
     ] {
         assert!(
             !src.contains(phrase),
-            "afirmación falsa sobre `.cache/`: {phrase}"
+            "false claim about `.cache/`: {phrase}"
         );
     }
-    assert!(
-        src.contains("finally"),
-        "documenta la limpieza real de hf_hub"
-    );
+    assert!(src.contains("finally"), "documents the real hf_hub cleanup");
 }

@@ -1,6 +1,6 @@
-//! Enmienda beta.20 (FZ-4): el extra efectivo del venv sobrevive a Update y
-//! `config embedder`; sin device (API/none) U5 reutiliza el instalado sin
-//! re-sondear ni cobrar un flip diferido en silencio.
+//! Amendment beta.20 (FZ-4): the venv's effective extra survives Update and
+//! `config embedder`; with no device (API/none) U5 reuses the installed one with no
+//! re-probing nor charging a deferred flip in silence.
 
 mod common;
 
@@ -22,9 +22,9 @@ use tepochcalli::domain::{CancelToken, EmbedderChoice, WizardError};
 use tepochcalli::ports::{GpuInfo, GpuVendor};
 use tepochcalli::{run_update, UpdateDeps};
 
-/// Lock mínimo en formato real `[[package]]` (beta.22, Fix 1): raíz
-/// editable con bloque dev, un pin que varía (`__HUB__`), las variantes de
-/// torch y una raíz dev (`pytest` en el bloque y como paquete).
+/// Minimal lock in real `[[package]]` format (beta.22, Fix 1): editable root
+/// with a dev block, a varying pin (`__HUB__`), the torch variants
+/// and a dev root (`pytest` in the block and as a package).
 const LOCK_TEMPLATE: &str = r#"version = 1
 
 [[package]]
@@ -134,8 +134,8 @@ fn marker(vault: &Path) -> String {
     std::fs::read_to_string(vault.join(INSTALLED_EXTRA_PATH)).unwrap_or_default()
 }
 
-/// Campo beta.19 §A: embedder API sin `device` + venv cu126 ⇒ Update sincroniza
-/// con `--extra cu126` (no cpu), no anuncia flip y no re-sondea el host.
+/// Field beta.19 §A: API embedder with no `device` + cu126 venv ⇒ Update syncs
+/// with `--extra cu126` (not cpu), announces no flip and does not re-probe the host.
 #[test]
 fn update_with_api_without_device_preserves_the_installed_cu126() {
     let payload = payload_fixture();
@@ -155,7 +155,7 @@ fn update_with_api_without_device_preserves_the_installed_cu126() {
     };
 
     run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
-        .expect("update con API y venv cu126");
+        .expect("update with API and cu126 venv");
 
     let calls = proc.calls();
     assert_eq!(calls.len(), 2, "sync + import-check: {calls:?}");
@@ -164,12 +164,12 @@ fn update_with_api_without_device_preserves_the_installed_cu126() {
             .args
             .windows(2)
             .any(|pair| pair == ["--extra", "cu126"]),
-        "conserva la rueda instalada: {:?}",
+        "preserves the installed wheel: {:?}",
         calls[0].args
     );
     assert!(
         !calls[0].args.iter().any(|arg| arg == "cpu"),
-        "nunca baja cu126 → cpu en silencio: {:?}",
+        "never drops cu126 → cpu in silence: {:?}",
         calls[0].args
     );
     assert_eq!(read_marker(vault.path()), Some("cu126"));
@@ -178,14 +178,14 @@ fn update_with_api_without_device_preserves_the_installed_cu126() {
     assert_eq!(
         host.snapshot_count(),
         0,
-        "API sin device no re-sondea hardware"
+        "API with no device does not re-probe hardware"
     );
     let panels = ui.panels();
     assert!(
         !panels
             .iter()
             .any(|(_, body)| body.contains('→') || body.contains("reinstalled")),
-        "sin flip que anunciar: {panels:?}"
+        "no flip to announce: {panels:?}"
     );
 }
 
@@ -204,8 +204,8 @@ fn host_nvidia_cc(major: u8, minor: u8) -> FakeHost {
 }
 
 /// Flip decidido: venv cpu + device local cuda + host NVIDIA CC 6.0 (deseado
-/// cu126) ⇒ V-19 lo anuncia (`cpu → cu126`) ANTES de la pregunta, U5 sincroniza
-/// el destino y graba el marker; el segundo Update ya no re-sondea ni anuncia.
+/// cu126) ⇒ V-19 announces it (`cpu → cu126`) BEFORE the question, U5 syncs
+/// the destination and records the marker; the second Update no longer re-probes nor announces.
 #[test]
 fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
     let payload = payload_fixture();
@@ -226,10 +226,10 @@ fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
 
     let sink = LogSink::install();
     run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
-        .expect("update con flip anunciado");
+        .expect("update with announced flip");
     LogSink::uninstall();
 
-    assert_eq!(host.snapshot_count(), 1, "una sola re-sonda en U4");
+    assert_eq!(host.snapshot_count(), 1, "a single re-probe in U4");
     let events = ui.events();
     let gate_pos = events
         .iter()
@@ -240,14 +240,14 @@ fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
                     if body.contains("📦 Dependencies 📦") && body.contains("cpu → cu126")
             )
         })
-        .unwrap_or_else(|| panic!("V-19 sin el flip en su Screen: {events:?}"));
+        .unwrap_or_else(|| panic!("V-19 without the flip in its Screen: {events:?}"));
     let select_pos = events
         .iter()
         .position(|event| matches!(event, UiEvent::Select { .. }))
-        .unwrap_or_else(|| panic!("sin pregunta V-19: {events:?}"));
+        .unwrap_or_else(|| panic!("no V-19 question: {events:?}"));
     assert!(
         gate_pos < select_pos,
-        "el flip va dentro de la Screen de V-19, antes de la pregunta: {events:?}"
+        "the flip goes inside V-19's Screen, before the question: {events:?}"
     );
     let gate_body = events
         .iter()
@@ -258,11 +258,11 @@ fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
         .expect("cuerpo V-19");
     assert!(
         gate_body.contains("`uv sync --frozen --no-dev --extra cu126`"),
-        "V-19 lista la variante destino: {gate_body}"
+        "V-19 lists the destination variant: {gate_body}"
     );
     assert!(
         gate_body.contains("reinstalled") && gate_body.contains("large download"),
-        "V-19 anuncia el coste cualitativo: {gate_body}"
+        "V-19 announces the qualitative cost: {gate_body}"
     );
     let calls = proc.calls();
     assert_eq!(calls.len(), 2, "sync + import-check: {calls:?}");
@@ -271,7 +271,7 @@ fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
             .args
             .windows(2)
             .any(|pair| pair == ["--extra", "cu126"]),
-        "U5 sincroniza el destino anunciado: {:?}",
+        "U5 syncs the announced destination: {:?}",
         calls[0].args
     );
     assert_eq!(marker(vault.path()), "cu126\n");
@@ -282,11 +282,11 @@ fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
         "U5 start",
         "U5 done elapsed_ms=",
     ] {
-        assert!(log.contains(expected), "log sin `{expected}`:\n{log}");
+        assert!(log.contains(expected), "log without `{expected}`:\n{log}");
     }
 
-    // El sync real dejaría torch cu126 y el índice (I5 done): segundo Update
-    // sin flip, sin re-sonda y sin sync nuevo.
+    // The real sync would leave cu126 torch and the index (I5 done): second Update
+    // with no flip, no re-probe and no new sync.
     let site = vault
         .path()
         .join(".tepochcalli/venv/lib/python3.12/site-packages");
@@ -311,21 +311,25 @@ fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
         vault.path(),
         &deps2,
     )
-    .expect("segundo update sin flip");
-    assert_eq!(host.snapshot_count(), 1, "Update ordinario no re-sondea");
-    assert!(proc2.calls().is_empty(), "lock igual e I5 done ⇒ sin sync");
+    .expect("second update with no flip");
+    assert_eq!(
+        host.snapshot_count(),
+        1,
+        "ordinary Update does not re-probe"
+    );
+    assert!(proc2.calls().is_empty(), "equal lock and I5 done ⇒ no sync");
     assert!(
         !ui2.panels()
             .iter()
             .any(|(_, body)| body.contains('→') || body.contains("reinstalled")),
-        "segundo Update sin flip: {:?}",
+        "second Update with no flip: {:?}",
         ui2.panels()
     );
     assert_eq!(marker(vault.path()), "cu126\n");
 }
 
-/// `config embedder` solo escribe TOML + marker: nunca llama a `run_deps_sync`
-/// (ni un `uv sync`) y el marker apunta al extra del nuevo config.
+/// `config embedder` only writes TOML + marker: it never calls `run_deps_sync`
+/// (not even a `uv sync`) and the marker points to the new config's extra.
 #[test]
 fn config_embedder_writes_marker_without_syncing_the_venv() {
     const NEW_MODEL: &str = "BAAI/bge-m3";
@@ -343,7 +347,7 @@ fn config_embedder_writes_marker_without_syncing_the_venv() {
     }
     let confirmed = ChangeOptions { confirm: true };
 
-    // Local cpu: el cambio explícito re-sonda y graba cpu; solo la descarga.
+    // Local cpu: the explicit change re-probes and records cpu; only the download.
     let local =
         change_vault("[embedding]\nprovider = \"local\"\nmodel = \"old\"\ndevice = \"cpu\"\n");
     preselect_model(local.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
@@ -363,17 +367,17 @@ fn config_embedder_writes_marker_without_syncing_the_venv() {
     let outcome = run_embedder_change(&deps, local.path(), &confirmed).expect("cambio local");
     assert!(matches!(outcome, ChangeOutcome::Changed(_)), "{outcome:?}");
     let calls = proc.calls();
-    assert_eq!(calls.len(), 1, "solo la descarga de C2: {calls:?}");
+    assert_eq!(calls.len(), 1, "only C2's download: {calls:?}");
     assert_eq!(calls[0].program, "uvx");
     assert!(
         !calls
             .iter()
             .any(|call| call.args.iter().any(|arg| arg == "sync")),
-        "config embedder nunca sincroniza el venv: {calls:?}"
+        "config embedder never syncs the venv: {calls:?}"
     );
     assert_eq!(marker(local.path()), "cpu\n");
 
-    // External/API: conserva el efectivo ya instalado (venv cu126), sin spawn.
+    // External/API: preserves the already-installed effective one (cu126 venv), no spawn.
     let api =
         change_vault("[embedding]\nprovider = \"local\"\nmodel = \"old\"\ndevice = \"cuda\"\n");
     preselect_external_model(
@@ -397,13 +401,13 @@ fn config_embedder_writes_marker_without_syncing_the_venv() {
     };
     let outcome = run_embedder_change(&deps, api.path(), &confirmed).expect("cambio api");
     assert!(matches!(outcome, ChangeOutcome::Changed(_)), "{outcome:?}");
-    assert!(proc.calls().is_empty(), "API no spawnea ni sincroniza");
+    assert!(proc.calls().is_empty(), "API does not spawn nor sync");
     assert_eq!(marker(api.path()), "cu126\n");
 }
 
-/// F-1: flip decidido por `config embedder` (marker cu126, torch viejo cpu) con
-/// `uv.lock` igual e I5 done ⇒ V-19 lo anuncia y U5 ejecuta el sync aunque la
-/// guarda normal lo saltaría; el segundo Update no re-sonda ni sincroniza.
+/// F-1: flip decided by `config embedder` (cu126 marker, old cpu torch) with
+/// equal `uv.lock` and I5 done ⇒ V-19 announces it and U5 runs the sync even though the
+/// normal guard would skip it; the second Update neither re-probes nor syncs.
 #[test]
 fn decided_flip_forces_u5_sync_even_with_unchanged_lock_and_i5_done() {
     let payload = payload_fixture();
@@ -434,7 +438,7 @@ fn decided_flip_forces_u5_sync_even_with_unchanged_lock_and_i5_done() {
     };
 
     run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
-        .expect("flip con lock igual e I5 done");
+        .expect("flip with equal lock and I5 done");
 
     let events = ui.events();
     let flip_pos = events
@@ -446,15 +450,12 @@ fn decided_flip_forces_u5_sync_even_with_unchanged_lock_and_i5_done() {
                     if body.contains("📦 Dependencies 📦") && body.contains("cpu → cu126")
             )
         })
-        .unwrap_or_else(|| panic!("V-19 sin flip: {events:?}"));
+        .unwrap_or_else(|| panic!("V-19 without flip: {events:?}"));
     let select_pos = events
         .iter()
         .position(|event| matches!(event, UiEvent::Select { .. }))
         .expect("pregunta V-19");
-    assert!(
-        flip_pos < select_pos,
-        "flip dentro de V-19 antes de preguntar"
-    );
+    assert!(flip_pos < select_pos, "flip inside V-19 before asking");
     let calls = proc.calls();
     assert_eq!(calls.len(), 2, "sync forzado + import-check: {calls:?}");
     assert!(
@@ -462,13 +463,13 @@ fn decided_flip_forces_u5_sync_even_with_unchanged_lock_and_i5_done() {
             .args
             .windows(2)
             .any(|pair| pair == ["--extra", "cu126"]),
-        "U5 cobra el extra anunciado: {:?}",
+        "U5 charges the announced extra: {:?}",
         calls[0].args
     );
     assert_eq!(marker(vault.path()), "cu126\n");
     assert_eq!(host.snapshot_count(), 1);
 
-    // El sync real deja torch cu126: segundo Update sin flip ni sync.
+    // The real sync leaves cu126 torch: second Update with no flip nor sync.
     let site = vault
         .path()
         .join(".tepochcalli/venv/lib/python3.12/site-packages");
@@ -488,21 +489,21 @@ fn decided_flip_forces_u5_sync_even_with_unchanged_lock_and_i5_done() {
         vault.path(),
         &deps2,
     )
-    .expect("segundo update sin flip");
+    .expect("second update with no flip");
     assert!(
         proc2.calls().is_empty(),
-        "sin flip, lock igual e I5 done ⇒ salta U5"
+        "no flip, equal lock and I5 done ⇒ U5 skips"
     );
     assert!(
         !ui2.panels().iter().any(|(_, body)| body.contains('→')),
-        "sin flip en el segundo Update: {:?}",
+        "no flip in the second Update: {:?}",
         ui2.panels()
     );
-    assert_eq!(host.snapshot_count(), 1, "sin re-sonda");
+    assert_eq!(host.snapshot_count(), 1, "no re-probe");
     assert_eq!(marker(vault.path()), "cu126\n");
 }
 
-/// G7: subcasos de `resolve_extra`/flip a través del flujo real de Update.
+/// G7: subcases of `resolve_extra`/flip through Update's real flow.
 #[test]
 fn update_flip_cases_cover_marker_ambiguity_and_missing_evidence() {
     const TOML_CUDA: &str =
@@ -533,7 +534,7 @@ fn update_flip_cases_cover_marker_ambiguity_and_missing_evidence() {
             "cu130",
         ),
         (
-            "sin marker ni torch + CC 6.0",
+            "no marker nor torch + CC 6.0",
             None,
             &[],
             (6, 0),
@@ -541,7 +542,7 @@ fn update_flip_cases_cover_marker_ambiguity_and_missing_evidence() {
             "cu126",
         ),
         (
-            "sin marker + torch cu126 + CC 6.0",
+            "no marker + cu126 torch + CC 6.0",
             None,
             &["torch-2.14.1+cu126.dist-info"],
             (6, 0),
@@ -567,7 +568,7 @@ fn update_flip_cases_cover_marker_ambiguity_and_missing_evidence() {
         };
         run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
             .unwrap_or_else(|err| panic!("{name}: {err:?}"));
-        assert_eq!(host.snapshot_count(), 1, "{name}: una re-sonda");
+        assert_eq!(host.snapshot_count(), 1, "{name}: one re-probe");
         let panels = ui.panels();
         match expected_flip {
             Some((from, to)) => {
@@ -575,16 +576,16 @@ fn update_flip_cases_cover_marker_ambiguity_and_missing_evidence() {
                 let panel = panels
                     .iter()
                     .find(|(_, body)| body.contains(&needle))
-                    .unwrap_or_else(|| panic!("{name}: sin flip `{needle}`: {panels:?}"));
+                    .unwrap_or_else(|| panic!("{name}: no flip `{needle}`: {panels:?}"));
                 assert!(
                     panel.1.contains("reinstalled") && panel.1.contains("large download"),
-                    "{name}: coste cualitativo en V-19: {:?}",
+                    "{name}: qualitative cost in V-19: {:?}",
                     panel.1
                 );
             }
             None => assert!(
                 !panels.iter().any(|(_, body)| body.contains('→')),
-                "{name}: sin flip esperado: {panels:?}"
+                "{name}: no expected flip: {panels:?}"
             ),
         }
         let calls = proc.calls();
@@ -593,14 +594,14 @@ fn update_flip_cases_cover_marker_ambiguity_and_missing_evidence() {
                 .args
                 .windows(2)
                 .any(|pair| pair == ["--extra", expected_extra]),
-            "{name}: sync con --extra {expected_extra}: {:?}",
+            "{name}: sync with --extra {expected_extra}: {:?}",
             calls[0].args
         );
         assert_eq!(read_marker(vault.path()), Some(expected_extra), "{name}");
     }
 }
 
-/// G11: Delete D3 vacía el TOML pero preserva marker y venv, sin sync.
+/// G11: Delete D3 empties the TOML but preserves marker and venv, with no sync.
 #[test]
 fn delete_preserves_marker_and_venv_without_spawning() {
     let vault = vault_fixture(
@@ -638,13 +639,13 @@ fn delete_preserves_marker_and_venv_without_spawning() {
             .is_dir(),
         "venv intacto"
     );
-    assert!(proc.calls().is_empty(), "delete no sincroniza ni spawnea");
+    assert!(proc.calls().is_empty(), "delete neither syncs nor spawns");
     let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
         .expect("toml tras D3");
     assert!(body.contains("provider = \"none\""), "{body}");
 }
 
-/// G15: el fallo de U5 deja `U5 failed elapsed_ms=` en el trail (sin `done`).
+/// G15: U5's failure leaves `U5 failed elapsed_ms=` in the trail (no `done`).
 #[test]
 fn u5_failure_logs_failed_elapsed_ms() {
     let payload = payload_fixture();
@@ -670,13 +671,13 @@ fn u5_failure_logs_failed_elapsed_ms() {
     let log = sink.text();
     assert!(
         log.contains("U5 failed elapsed_ms="),
-        "log sin fallo de U5:\n{log}"
+        "log without U5 failure:\n{log}"
     );
-    assert!(!log.contains("U5 done"), "no debe marcar done:\n{log}");
+    assert!(!log.contains("U5 done"), "must not mark done:\n{log}");
 }
 
-/// Vault listo para el no-op de beta.22: torch del extra destino en el venv,
-/// marker registrado e `index-meta` presente (I4+I5 por artefacto).
+/// Vault ready for beta.22's no-op: the destination extra's torch in the venv,
+/// registered marker and `index-meta` present (I4+I5 by artifact).
 fn skip_ready_vault() -> tempfile::TempDir {
     let vault = vault_fixture(
         "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cpu\"\n",
@@ -691,8 +692,8 @@ fn skip_ready_vault() -> tempfile::TempDir {
     vault
 }
 
-/// beta.22 (regresión beta.20→beta.21): locks idénticos salvo la versión
-/// raíz + venv verificado ⇒ sin select en V‑19, sin sync y con el milestone.
+/// beta.22 (beta.20→beta.21 regression): identical locks except the root
+/// version + verified venv ⇒ no select in V‑19, no sync and with the milestone.
 #[test]
 fn update_skips_gate_and_sync_when_delta_empty_and_venv_verified() {
     let payload = payload_with_lock(&lock_text("0.1.0", "2.6.9"));
@@ -709,24 +710,24 @@ fn update_skips_gate_and_sync_when_delta_empty_and_venv_verified() {
     };
     let sink = LogSink::install();
     run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
-        .expect("update sin cambios de dependencias");
+        .expect("update with no dependency changes");
     LogSink::uninstall();
-    assert!(proc.calls().is_empty(), "sin sync: {:?}", proc.calls());
+    assert!(proc.calls().is_empty(), "no sync: {:?}", proc.calls());
     assert!(
         !ui.events()
             .iter()
             .any(|event| matches!(event, UiEvent::Select { .. })),
-        "V-19 no pregunta: {:?}",
+        "V-19 does not ask: {:?}",
         ui.events()
     );
     let log = sink.text();
     assert!(
         log.contains("U4 dependencies unchanged: sync skipped"),
-        "milestone del skip:\n{log}"
+        "skip milestone:\n{log}"
     );
 }
 
-/// beta.22: un pin distinto ⇒ V‑19 muestra solo esa línea y U5 sincroniza.
+/// beta.22: a different pin ⇒ V‑19 shows only that line and U5 syncs.
 #[test]
 fn update_shows_one_delta_line_and_syncs_when_a_pin_changes() {
     let payload = payload_fixture();
@@ -742,7 +743,7 @@ fn update_shows_one_delta_line_and_syncs_when_a_pin_changes() {
         non_interactive: false,
     };
     run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
-        .expect("update con un pin cambiado");
+        .expect("update with a changed pin");
     let body = ui
         .panels()
         .iter()
@@ -758,7 +759,7 @@ fn update_shows_one_delta_line_and_syncs_when_a_pin_changes() {
     );
     assert!(
         !body.contains("0.0.9"),
-        "la raíz propia no es delta:\n{body}"
+        "the own root is not a delta:\n{body}"
     );
     assert_eq!(
         proc.calls().len(),
@@ -768,8 +769,8 @@ fn update_shows_one_delta_line_and_syncs_when_a_pin_changes() {
     );
 }
 
-/// beta.22: marker sin `torch` en el venv ⇒ no hay skip (sync conservador),
-/// aunque el delta sea vacío.
+/// beta.22: marker with no `torch` in the venv ⇒ there is no skip (conservative sync),
+/// even if the delta is empty.
 #[test]
 fn update_syncs_when_only_the_marker_matches_without_torch_in_venv() {
     let payload = payload_with_lock(&lock_text("0.1.0", "2.6.9"));
@@ -794,12 +795,12 @@ fn update_syncs_when_only_the_marker_matches_without_torch_in_venv() {
         non_interactive: false,
     };
     run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
-        .expect("update conservador sin torch en el venv");
+        .expect("conservative update with no torch in the venv");
     assert!(
         ui.events()
             .iter()
             .any(|event| matches!(event, UiEvent::Select { .. })),
-        "sin skip hay pregunta V-19: {:?}",
+        "with no skip there is a V-19 question: {:?}",
         ui.events()
     );
     assert_eq!(

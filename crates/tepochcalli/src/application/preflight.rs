@@ -40,11 +40,11 @@ mod tests {
         assert_eq!(
             payload_endpoint(None, None),
             None,
-            "el payload viaja en la rueda: ni sidecar ni asset por red"
+            "the payload travels in the wheel: neither sidecar nor asset over the network"
         );
     }
 
-    /// `validate_payload_flags` ya lo rechaza como uso; defensivo ⇒ sin sonda.
+    /// `validate_payload_flags` already rejects it as usage; defensive ⇒ no probe.
     #[test]
     fn conflicting_flags_probe_nothing() {
         assert_eq!(

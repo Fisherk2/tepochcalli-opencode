@@ -449,8 +449,8 @@ mod tests {
         let spec = menu_spec(InstalledState::Outdated);
         let plan = line_menu_plan(&view(&spec)).expect("Exit keeps the menu alive");
 
-        // Corrector 2026-12-10: sufijos de info de la guía en las filas
-        // habilitadas y cursor sobre Remove (tercera fila presentada).
+        // Correction 2026-12-10: guide info suffixes on the rows
+        // enabled and cursor over Remove (third row presented).
         assert_eq!(
             plan.labels,
             vec![
@@ -461,7 +461,7 @@ mod tests {
             ],
             "the Select must not offer the disabled Install row"
         );
-        assert_eq!(plan.default, 2, "cursor inicial sobre Remove (V-02)");
+        assert_eq!(plan.default, 2, "initial cursor over Remove (V-02)");
         for (index, label) in plan.enabled.iter().zip(&plan.labels) {
             let button = &spec.buttons[*index];
             assert!(button.enabled, "only enabled rows are offered");
@@ -471,14 +471,14 @@ mod tests {
                     button.action.icon(),
                     button.action.label()
                 )),
-                "label sin sufijo inválido: {label}"
+                "label with no invalid suffix: {label}"
             );
         }
 
         // V-03 (UpToDate): habilitadas Change/Remove/Exit, cursor en Remove.
         let up_to_date = menu_spec(InstalledState::UpToDate);
         let plan = line_menu_plan(&view(&up_to_date)).expect("Exit keeps the menu alive");
-        assert_eq!(plan.default, 1, "cursor sobre Remove también en V-03");
+        assert_eq!(plan.default, 1, "cursor over Remove also in V-03");
     }
 
     #[test]
@@ -488,7 +488,7 @@ mod tests {
         let plan = line_menu_plan(&view(&spec)).expect("Install keeps the menu alive");
         assert_eq!(
             plan.default, 0,
-            "V-01: cursor sobre Install (única habilitada útil)"
+            "V-01: cursor over Install (only useful enabled one)"
         );
 
         for button in spec.buttons.iter().filter(|button| !button.enabled) {

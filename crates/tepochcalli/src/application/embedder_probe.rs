@@ -170,7 +170,7 @@ mod tests {
     use std::cell::RefCell;
     use std::time::Duration;
 
-    /// Http fake del probe: outcome guionizado y registro de la llamada.
+    /// Fake Http of the probe: scripted outcome and call record.
     struct StubHttp {
         outcome: Result<(u16, Vec<u8>), HttpPostError>,
         seen: RefCell<Vec<(String, String, String)>>,
@@ -209,10 +209,10 @@ mod tests {
         }
     }
 
-    /// Registro de un spawn: `(programa, argv, env)`.
+    /// Record of a spawn: `(program, argv, env)`.
     type SeenCall = (String, Vec<String>, Vec<(String, String)>);
 
-    /// Proc fake: salida guionizada y registro de argv+env (sin spawn).
+    /// Fake proc: scripted output and argv+env record (no spawn).
     struct StubProc {
         output: Result<CommandOutput, WizardError>,
         seen: RefCell<Vec<SeenCall>>,
@@ -280,12 +280,12 @@ mod tests {
         );
         assert!(
             matches!(outcome, ApiProbeOutcome::Ok { dims: 4, .. }),
-            "dims del primer vector: {outcome:?}"
+            "dims of the first vector: {outcome:?}"
         );
         let seen = http.seen.borrow();
-        assert_eq!(seen.len(), 1, "exactamente una llamada");
+        assert_eq!(seen.len(), 1, "exactly one call");
         assert_eq!(seen[0].0, "https://api.example.com/v1/embeddings");
-        assert_eq!(seen[0].1, "sk-secret", "bearer solo en memoria");
+        assert_eq!(seen[0].1, "sk-secret", "bearer only in memory");
         assert!(
             seen[0].2.contains("\"model\": \"embed-x\""),
             "{}",
@@ -322,7 +322,7 @@ mod tests {
             );
             assert!(
                 !format!("{outcome:?}").contains("sk-secret"),
-                "la clave no viaja ni en el veredicto"
+                "the key travels neither in the verdict"
             );
         }
     }
@@ -393,18 +393,18 @@ mod tests {
             }
         );
         let seen = proc.seen.borrow();
-        assert_eq!(seen.len(), 1, "un solo spawn");
+        assert_eq!(seen.len(), 1, "a single spawn");
         assert_eq!(
             seen[0].1,
             ["-m", "tepochcalli_flow", "embed-probe"],
-            "argv fijo sin secretos"
+            "fixed argv with no secrets"
         );
         assert!(
             seen[0].2.contains(&(
                 "TEPOCHCALLI_PROBE_MODEL".to_string(),
                 "mistral/embed-1".to_string()
             )),
-            "modelo por env: {:?}",
+            "model via env: {:?}",
             seen[0].2
         );
         assert!(
@@ -412,13 +412,13 @@ mod tests {
                 "TEPOCHCALLI_PROBE_API_KEY".to_string(),
                 "sk-secret".to_string()
             )),
-            "clave por env del hijo"
+            "key via the child's env"
         );
         assert!(
             seen[0]
                 .2
                 .contains(&("TEPOCHCALLI_PROBE_API_VERSION".to_string(), String::new())),
-            "api_version vacía en esta ruta"
+            "empty api_version on this path"
         );
     }
 
@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn subprocess_probe_without_venv_is_unavailable_without_spawning() {
-        let vault = tempfile::tempdir().expect("tempdir sin venv");
+        let vault = tempfile::tempdir().expect("tempdir with no venv");
         let proc = dead_proc();
         assert_eq!(
             probe_api_model(
@@ -458,7 +458,10 @@ mod tests {
             ),
             ApiProbeOutcome::Unavailable
         );
-        assert!(proc.seen.borrow().is_empty(), "sin venv no hay spawn");
+        assert!(
+            proc.seen.borrow().is_empty(),
+            "with no venv there is no spawn"
+        );
     }
 
     #[test]

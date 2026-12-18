@@ -358,14 +358,14 @@ fn i1_entry_without_environment_gains_roots_and_model_dir() {
     );
 }
 
-/// beta.17: la entrada gestionada lleva `timeout.execution = 3600000` al
-/// crearse y al fusionar sobre una previa distinta (conservando el resto de
-/// subclaves de `timeout`); el `timeout` de otros servers ajenos no se toca.
+/// beta.17: the managed entry carries `timeout.execution = 3600000` when
+/// created and when merging over a different previous one (preserving the rest of the
+/// `timeout` subkeys); other servers' `timeout` is not touched.
 #[test]
 fn i1_imposes_execution_timeout_on_the_managed_entry_only() {
-    // Vault nuevo (sin opencode.json): la entrada nace con el timeout.
+    // New vault (no opencode.json): the entry is born with the timeout.
     let fresh = installed_vault();
-    let created = merge_mcp_config(fresh.path(), None).expect("I1 crea la entrada");
+    let created = merge_mcp_config(fresh.path(), None).expect("I1 creates the entry");
     assert!(created.changed, "entrada nueva ⇒ changed");
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(fresh.path().join(OPENCODE_JSON)).expect("merge"),
@@ -373,11 +373,11 @@ fn i1_imposes_execution_timeout_on_the_managed_entry_only() {
     .expect("merged parses");
     assert_eq!(
         doc["mcp"]["servers"][MANAGED_RAG]["timeout"]["execution"], 3600000,
-        "timeout de ejecución de 1 h al crear"
+        "1 h execution timeout when creating"
     );
 
-    // Vault con timeout previo distinto en la gestionada y otro server con
-    // el suyo: se impone 3600000 solo en la gestionada.
+    // Vault with a different previous timeout in the managed one and another server with
+    // its own: 3600000 is imposed only in the managed one.
     let vault = installed_vault();
     write_config(
         vault.path(),
@@ -403,7 +403,7 @@ fn i1_imposes_execution_timeout_on_the_managed_entry_only() {
     let report = merge_mcp_config(vault.path(), None).expect("I1 fusiona");
     assert!(
         report.changed,
-        "timeout distinto ⇒ se reescribe la gestionada"
+        "different timeout ⇒ the managed entry is rewritten"
     );
     let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged");
     let doc: serde_json::Value = serde_json::from_str(&merged).expect("merged parses");
@@ -411,14 +411,14 @@ fn i1_imposes_execution_timeout_on_the_managed_entry_only() {
     assert_eq!(timeout["execution"], 3600000, "execution impuesto");
     assert_eq!(
         timeout["startup"], 12345,
-        "el resto de subclaves se conserva"
+        "the rest of the subkeys is preserved"
     );
     assert_eq!(
         doc["mcp"]["servers"]["excel"]["timeout"]["execution"], 777,
-        "el timeout del server ajeno no se toca"
+        "the foreign server's timeout is not touched"
     );
     let second = merge_mcp_config(vault.path(), None).expect("segunda pasada");
-    assert!(!second.changed, "ya impuesto ⇒ no-op idempotente");
+    assert!(!second.changed, "already imposed ⇒ idempotent no-op");
 }
 
 #[test]
@@ -496,7 +496,7 @@ fn i1_merges_and_i5_verifies_in_milliseconds_without_python() {
     eprintln!("I5 verification (no process): {elapsed:?}");
     assert!(
         elapsed < std::time::Duration::from_secs(1),
-        "la verificación es en Rust, sin importar el venv: {elapsed:?}"
+        "verification is in Rust, without importing the venv: {elapsed:?}"
     );
     // The venv interpreter is only *checked*, never executed: a fixture that
     // fails if run would have broken the phase.
@@ -548,7 +548,7 @@ fn i5_missing_artifacts_fail_typed_with_a_legible_reason() {
 
         let err = verify_installation(vault.path()).expect_err(case.name);
         assert_eq!(err, WizardError::PhaseFailed, "case: {}", case.name);
-        let detail = take_phase_detail().expect("el motivo llega al panel");
+        let detail = take_phase_detail().expect("the reason reaches the panel");
         assert!(
             detail.tail.contains(case.expected),
             "case {}: got {:?}",

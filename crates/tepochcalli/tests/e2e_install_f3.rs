@@ -425,9 +425,9 @@ fn release_payload_rejects_traversal_member() {
     );
 }
 
-/// L3-2: una I1 que falla (payload ilegible) corre su compensador ANTES del
+/// L3-2: an I1 that fails (unreadable payload) runs its compensator BEFORE the
 /// panel — cero residuo: ni `.install-intent`, ni `00-resources/`, ni
-/// placeholders. La I1 fallada no se marca done.
+/// placeholders. The failed I1 is not marked done.
 #[test]
 fn install_i1_failure_compensates_before_the_panel() {
     let dir = tmp();
@@ -440,7 +440,7 @@ fn install_i1_failure_compensates_before_the_panel() {
 ",
     )
     .expect("fixture");
-    // chmod 000: fs::copy no puede leer el origen (EACCES, determinista).
+    // chmod 000: fs::copy cannot read the source (EACCES, deterministic).
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o000))
         .expect("chmod 000 fixture");
@@ -465,22 +465,22 @@ fn install_i1_failure_compensates_before_the_panel() {
     );
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("install: stage I1 failed"),
-        "el panel debe nombrar la etapa, got:\n{}",
+        "the panel must name the stage, got:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
         !vault.join(".tepochcalli").join(".install-intent").exists(),
-        "la compensación de I1 no deja intent suelto"
+        "I1 compensation leaves no loose intent"
     );
     assert!(
         !vault.join("00-resources").exists(),
-        "cero residuo de placeholders tras el fallo compensado"
+        "zero placeholder residue after the compensated failure"
     );
     let state = std::fs::read_to_string(vault.join(".tepochcalli").join(".install-state"))
         .unwrap_or_default();
     assert!(
         !state.lines().any(|line| line.trim() == "I1"),
-        "una I1 fallada no se marca done: {state}"
+        "a failed I1 is not marked done: {state}"
     );
 }
 
@@ -500,10 +500,10 @@ fn install_help_mentions_payload_flag() {
 
 #[test]
 fn install_without_payload_offline_fails_clean_before_touch() {
-    // El payload por defecto es local (embebido en la rueda), así que para
-    // ejercitar el guard `E_OFFLINE_NO_CACHE` se fuerza un override de
-    // directorio INVÁLIDO: sin payload utilizable ni caché, falla en el
-    // preámbulo antes de crear el vault — nunca un half-write ni una descarga.
+    // The default payload is local (embedded in the wheel), so to
+    // exercise the `E_OFFLINE_NO_CACHE` guard an INVALID directory
+    // override is forced: with no usable payload nor cache, it fails in the
+    // preamble before creating the vault — never a half-write nor a download.
     let dir = tmp();
     let target = dir.path().join("vault-no-payload");
     let missing = dir.path().join("payload-inexistente");
@@ -589,9 +589,9 @@ fn install_half_url_override_is_usage_error() {
     }
 }
 
-/// L4-2: un override `--payload-url` http NO-loopback en `--non-interactive`
-/// es fallo tipado ANTES de cualquier transporte (no hay confirmación posible).
-/// El dominio ficticio nunca se contacta: el veto va antes del HTTP client.
+/// L4-2: an http `--payload-url` override that is NOT loopback in `--non-interactive`
+/// is a typed failure BEFORE any transport (no confirmation is possible).
+/// The fictitious domain is never contacted: the veto goes before the HTTP client.
 #[test]
 fn install_non_interactive_rejects_http_mirror_without_confirmation() {
     let dir = tmp();
@@ -612,18 +612,18 @@ fn install_non_interactive_rejects_http_mirror_without_confirmation() {
     assert_eq!(
         out.status.code(),
         Some(41),
-        "no-conseguir confirmación es UserAborted, stderr:\n{stderr}"
+        "failing to get confirmation is UserAborted, stderr:\n{stderr}"
     );
     assert!(
         stderr.contains("mirror"),
-        "el fallo debe nombrar el mirror, got:\n{stderr}"
+        "the failure must name the mirror, got:\n{stderr}"
     );
-    // Y no hay descarga: el sandbox del transporte detiene la URL ajena.
+    // And there is no download: the transport sandbox stops the foreign URL.
 }
 
-/// L5-2: los avisos de skip llegan CONTRAÍDOS en un pipe (no-tty): una sola
-/// línea con el count (y los primeros 5 caminos) — una payload con 100
-/// symlinks no genera 100 líneas de ruido.
+/// L5-2: skip notices arrive CONTRACTED in a pipe (no-tty): a single
+/// line with the count (and the first 5 paths) — a payload with 100
+/// symlinks does not generate 100 lines of noise.
 #[test]
 #[cfg(unix)]
 fn install_reports_skips_as_one_contracted_line_without_tty() {
@@ -657,7 +657,7 @@ fn install_reports_skips_as_one_contracted_line_without_tty() {
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(
         stderr.contains("100 files were already present"),
-        "el aviso contraído debe aparecer, got:\n{stderr}"
+        "the contracted notice must appear, got:\n{stderr}"
     );
     assert_eq!(
         stderr
@@ -665,6 +665,6 @@ fn install_reports_skips_as_one_contracted_line_without_tty() {
             .filter(|line| line.contains("already present"))
             .count(),
         1,
-        "una SOLA línea de skip en pipe, got:\n{stderr}"
+        "a SINGLE skip line in pipe, got:\n{stderr}"
     );
 }

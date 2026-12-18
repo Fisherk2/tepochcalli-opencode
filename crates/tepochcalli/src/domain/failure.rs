@@ -327,22 +327,22 @@ mod tests {
         assert_eq!(redact("nothing to hide", &[SECRET]), "nothing to hide");
     }
 
-    /// La caché por hebra no congela los secretos: uno anotado DESPUÉS de la
-    /// primera línea se redacta desde la siguiente (la clave path-4 se conoce
-    /// cuando el log ya lleva rato escribiendo).
+    /// The per-thread cache does not freeze secrets: one noted AFTER the
+    /// first line is redacted from the next one (the path-4 key is known
+    /// when the log has been writing for a while).
     #[test]
     fn scrub_now_redacts_a_secret_noted_after_the_first_line() {
         use super::{note_secrets, scrub_now};
 
         const LATE: &str = "clave-path4-tardia-4f8a";
         let line = format!("api_key={LATE}");
-        assert_eq!(scrub_now(&line), line, "aún no anotada: no se inventa");
+        assert_eq!(scrub_now(&line), line, "not yet noted: nothing is invented");
         note_secrets(&[LATE]);
         assert_eq!(scrub_now(&line), "api_key=[redacted]");
         assert_eq!(
             scrub_now("hf_xet"),
             "[redacted]",
-            "el pase de patrones sigue"
+            "the pattern pass continues"
         );
     }
 
@@ -371,8 +371,8 @@ mod tests {
         assert_eq!(out, "/tmp/state/[redacted]/install.log");
     }
 
-    /// M-1: el `HF_TOKEN` se inyecta en el hijo del gate, no se lee del vault:
-    /// `redact` debe cubrirlo por patrón aunque `secrets` esté vacío.
+    /// M-1: the `HF_TOKEN` is injected into the gate's child, it is not read from the vault:
+    /// `redact` must cover it by pattern even if `secrets` is empty.
     #[test]
     fn redact_scrubs_an_unknown_hf_token_from_a_gate_stderr() {
         let token = "hf_aBcDeF1234567890XyZ";
@@ -383,12 +383,12 @@ mod tests {
             Path::new("/tmp/state/install.log"),
             &[],
         );
-        assert!(!body.contains(token), "token del gate filtrado: {body}");
+        assert!(!body.contains(token), "gate token leaked: {body}");
         assert!(body.contains("[redacted]"), "{body}");
         assert!(body.contains("gate timeout after 900 s"), "{body}");
         assert!(
             body.contains("hf_xet: auth failed"),
-            "un prefijo corto es diagnóstico, no un secreto: {body}"
+            "a short prefix is diagnostic, not a secret: {body}"
         );
     }
 
@@ -437,14 +437,14 @@ mod tests {
         );
         assert!(
             !body.contains("as it was"),
-            "el panel no puede afirmar un resultado que no midió: {body}"
+            "the panel cannot claim a result it did not measure: {body}"
         );
         assert!(!body.contains("retry:"), "{body}");
         assert!(body.contains("log: /tmp/state/install-4.log"), "{body}");
     }
 
-    /// P0-1: la línea de cancelación es progresiva — dice lo que se está
-    /// haciendo, no lo que (quizá) se logró.
+    /// P0-1: the cancellation line is progressive — it says what is happening,
+    /// not what (maybe) was achieved.
     #[test]
     fn cancel_panel_never_claims_the_workspace_was_restored() {
         let body = failure_body(
@@ -456,24 +456,23 @@ mod tests {
         );
         assert!(
             !body.contains("as it was"),
-            "afirmación no medida en el panel: {body}"
+            "unmeasured claim in the panel: {body}"
         );
         assert!(body.contains("undoing the applied changes"), "{body}");
     }
 
-    /// Hueco #10a(a) — panel con fase AUSENTE (`phase: None`) y cancelación:
-    /// la única combinación que ningún test cubría (los existentes llevan
-    /// `Some(I2)` o `Some(I5)`).
+    /// Gap #10a(a) — panel with ABSENT phase (`phase: None`) and cancellation:
+    /// the only combination no test covered (the existing ones carry
+    /// `Some(I2)` or `Some(I5)`).
     ///
-    /// El contexto es de una cancelación GENUINA (I2): el `vault selection
-    /// failed` headless ya no pasa por `failure_body` (es un fallo de uso —
-    /// `failure_body_usage`, #10b), y fijarlo aquí acoplaba el shape de
-    /// cancelación a un caso que ya no lo es.
+    /// The context is a GENUINE cancellation (I2): the headless `vault selection
+    /// failed` no longer goes through `failure_body` (it is a usage failure —
+    /// `failure_body_usage`, #10b), and pinning it here coupled the cancellation
+    /// shape to a case that is no longer one.
     ///
-    /// Regresión que detecta: si el bloque `if let Some(phase)` emitiera la
-    /// línea `phase:` igualmente (o la rama `UserAborted` exigiera una fase
-    /// conocida para mostrar el `estado:`/ocultar el `retry:`), el test sale
-    /// en rojo. `log:` debe seguir: el panel siempre nombra su fichero.
+    /// Regression it detects: if the `if let Some(phase)` block emitted the
+    /// `phase:` line all the same (or the `UserAborted` branch required a known
+    /// phase to show `estado:`/hide `retry:`), the test goes red. `log:` must stay: the panel always names its file.
     #[test]
     fn body_without_phase_and_user_aborted_states_the_cancel_without_retry() {
         let body = failure_body(
@@ -485,7 +484,7 @@ mod tests {
         );
         assert!(
             !body.contains("phase:"),
-            "sin fase conocida no hay línea phase: {body}"
+            "with no known phase there is no phase: line: {body}"
         );
         assert!(
             body.contains("status: cancelled by the user — undoing the applied changes"),
@@ -495,12 +494,12 @@ mod tests {
         assert!(body.contains("log: /tmp/state/install-0.log"), "{body}");
     }
 
-    /// Hueco #10a(b) — panel con fase AUSENTE y un fallo REAL: el contrato
-    /// de reintento no depende de conocer la fase.
+    /// Gap #10a(b) — panel with ABSENT phase and a REAL failure: the retry
+    /// contract does not depend on knowing the phase.
     ///
-    /// Regresión que detecta: si el `retry:` se condicionara a
-    /// `phase.is_some()` (o desapareciera al omitir la línea `phase:`), el
-    /// test sale en rojo. `NetDownload` no lleva `E_*`, así que solo caben
+    /// Regression it detects: if `retry:` were conditioned on
+    /// `phase.is_some()` (or disappeared when omitting the `phase:` line), the
+    /// test goes red. `NetDownload` carries no `E_*`, so only fit
     /// `cause:` + `retry:` + `log:`.
     #[test]
     fn body_without_phase_keeps_the_retry_command_for_a_real_failure() {
@@ -513,12 +512,12 @@ mod tests {
         );
         assert!(
             !body.contains("phase:"),
-            "sin fase conocida no hay línea phase: {body}"
+            "with no known phase there is no phase: line: {body}"
         );
         let expected_retry = format!("retry: {RETRY_COMMAND}");
         assert!(
             body.contains(expected_retry.as_str()),
-            "un fallo real reintenta aunque no se sepa la fase: {body}"
+            "a real failure retries even with no phase known: {body}"
         );
         assert!(!body.contains("status: cancelled"), "{body}");
         assert!(body.contains("log: /tmp/state/install-0.log"), "{body}");
@@ -560,11 +559,11 @@ mod tests {
         assert!(body.contains("code: E_API_AUTH"), "{body}");
     }
 
-    /// #10b / P0-2 — panel de USO: un flag ausente en `--non-interactive` es
-    /// un fallo de uso, NO una cancelación. Fija el shape completo con y sin
-    /// fase: `falta:` + `uso:` como acción correctiva, nunca `estado:`,
-    /// nunca el Display `cancelled by user` de `UserAborted` (nadie canceló)
-    /// y nunca `retry:` (--resume no arregla un flag ausente).
+    /// #10b / P0-2 — USAGE panel: a missing flag in `--non-interactive` is a
+    /// usage failure, NOT a cancellation. It pins the full shape with and without
+    /// phase: `falta:` + `uso:` as the corrective action, never `estado:`,
+    /// never `UserAborted`'s `cancelled by user` Display (nobody cancelled)
+    /// and never `retry:` (--resume does not fix a missing flag).
     #[test]
     fn body_usage_names_the_missing_flag_and_never_claims_a_cancel() {
         let log = Path::new("/tmp/state/install-9.log");
@@ -581,11 +580,11 @@ mod tests {
             assert_eq!(
                 body.contains("phase:"),
                 has_phase,
-                "la línea phase: solo con fase conocida: {body}"
+                "the phase: line only with a known phase: {body}"
             );
             assert!(
                 body.contains("cause: tepochcalli: vault selection failed"),
-                "cause = command: context (sin el Display del err): {body}"
+                "cause = command: context (without the err Display): {body}"
             );
             assert!(body.contains("missing: --vault <directory>"), "{body}");
             assert!(
@@ -602,8 +601,8 @@ mod tests {
         }
     }
 
-    /// El contexto de USO también se redacta: la clave path-4 puede viajar
-    /// en cualquier string del panel, esté o no en un fallo de uso.
+    /// The USAGE context is also redacted: the path-4 key may travel in
+    /// any panel string, be it in a usage failure or not.
     #[test]
     fn body_usage_redacts_the_context() {
         let context = format!("vault selection failed {SECRET}");
@@ -620,8 +619,8 @@ mod tests {
         assert!(body.contains("[redacted]"), "{body}");
     }
 
-    /// El portador de fase: el panel publica el status crudo y la cola real
-    /// del stderr (traceback incluido) y lo hace UNA sola vez.
+    /// The phase carrier: the panel publishes the raw status and the real
+    /// stderr tail (traceback included) and does so ONCE only.
     #[test]
     fn body_publishes_the_real_status_and_the_stderr_tail_once() {
         let _ = take_phase_detail();
@@ -643,11 +642,11 @@ mod tests {
         );
         assert!(
             body.contains("  File \"app.py\", line 342"),
-            "las líneas siguientes se indentan: {body}"
+            "the following lines are indented: {body}"
         );
         assert!(body.contains("RuntimeError: boom"), "{body}");
 
-        // Una sola lectura del portador: el panel siguiente no lo repite.
+        // A single read of the carrier: the next panel does not repeat it.
         let second = failure_body(
             "install: phase I5 failed",
             Some(Stage::I5),
@@ -659,8 +658,8 @@ mod tests {
         assert!(!second.contains("status:"), "{second}");
     }
 
-    /// Sin portador no se inventa ninguna línea: el panel solo publica lo que
-    /// el hijo o el parser dejaron.
+    /// With no carrier no line is invented: the panel only publishes what
+    /// the child or the parser left.
     #[test]
     fn body_without_a_carrier_invents_no_status_line() {
         let _ = take_phase_detail();
@@ -675,8 +674,8 @@ mod tests {
         assert!(!body.contains("detail:"), "{body}");
     }
 
-    /// El detalle se redacta como el resto del cuerpo: un token HF dentro del
-    /// stderr del hijo no puede llegar al panel ni al log.
+    /// The detail is redacted like the rest of the body: an HF token inside the
+    /// child's stderr cannot reach the panel nor the log.
     #[test]
     fn the_stderr_tail_is_redacted_too() {
         let token = "hf_aBcDeF1234567890XyZ";

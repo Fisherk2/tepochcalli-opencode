@@ -144,9 +144,9 @@ fn http_refused_connection_is_net_error() {
     assert_eq!(err, WizardError::NetDownload);
 }
 
-/// L2-2: un servidor de loopback que vert >1 MiB pierde el cap del `get` —
-/// error tipado `NetDownload`, abortando la lectura (nunca OOM: solo casos
-/// reales arman el buffer).
+/// L2-2: a loopback server pouring >1 MiB loses the `get` cap —
+/// typed `NetDownload` error, aborting the read (never OOM: only real
+/// cases arm the buffer).
 #[test]
 fn http_get_aborts_beyond_the_1mib_cap() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -155,23 +155,23 @@ fn http_get_aborts_beyond_the_1mib_cap() {
         let (mut stream, _) = listener.accept().expect("accept");
         let mut req = vec![0u8; 4096];
         let _ = stream.read(&mut req);
-        // Sin Content-Length (HTTP/1.0): EOF manda; el server vete más Millas
-        // del cap para forzar el abort, no para paginar al cliente.
+        // No Content-Length (HTTP/1.0): EOF rules; the server pours miles
+        // over the cap to force the abort, not to paginate to the client.
         stream
             .write_all(b"HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n")
             .expect("head");
         let chunk = [0u8; 4096];
         for _ in 0..1024 {
-            // 4 MiB de zeros: 4x el cap, todo por loopback.
+            // 4 MiB of zeros: 4x the cap, all over loopback.
             if stream.write_all(&chunk).is_err() {
-                break; // el cliente abortó al vencer el cap: es lo esperado
+                break; // the client aborted upon hitting the cap: as expected
             }
         }
     });
     let http = UreqHttpClient::new();
     let err = http
         .get(&format!("http://{addr}/big"))
-        .expect_err("un cuerpo >1 MiB debe perder el cap");
+        .expect_err("a body >1 MiB must lose the cap");
     assert_eq!(err, WizardError::NetDownload);
 }
 
@@ -223,10 +223,10 @@ fn host_tool_search_finds_present_and_misses_absent() {
     assert_eq!(find_tool_in("sh", &empty), None);
 }
 
-/// L2-8: symlinks del payload (reales y colgantes) NUNCA cruzan el merge —
-/// skipped tampoco nada escrito fuera del vault. symlink_metadata lee la
-/// entrada sin seguir el enlace, así que el colgante no muere en el
-/// branch file/copy por error.
+/// L2-8: payload symlinks (real and dangling) NEVER cross the merge —
+/// skipped, also nothing written outside the vault. `symlink_metadata` reads the
+/// entry without following the link, so the dangling one does not die in the
+/// file/copy branch by error.
 #[cfg(unix)]
 #[test]
 fn merge_tree_skips_symlinks_real_and_dangling() {
@@ -237,11 +237,11 @@ fn merge_tree_skips_symlinks_real_and_dangling() {
     let src = tempfile::tempdir().expect("src tempdir");
     let dest = tempfile::tempdir().expect("dest tempdir");
     std::fs::write(src.path().join("note.md"), "# real file").expect("fixture file");
-    // Real: apunta FUERA del vault.
+    // Real: points OUTSIDE the vault.
     let outside = dest.path().join("outside-target.txt");
     std::fs::write(&outside, b"outside bytes").expect("outside fixture");
     symlink(&outside, src.path().join("real-link")).expect("real symlink");
-    // Colgante: el destino no existe en ningún lado.
+    // Dangling: the target exists nowhere.
     symlink(
         src.path().join("does-not-exist.md"),
         src.path().join("dangling-link"),
@@ -250,7 +250,7 @@ fn merge_tree_skips_symlinks_real_and_dangling() {
 
     let report = LocalPayload::new(src.path())
         .materialize_report(dest.path())
-        .expect("el merge no puede fallar por un symlink");
+        .expect("the merge cannot fail because of a symlink");
 
     let written_names: Vec<String> = report
         .written
@@ -272,23 +272,23 @@ fn merge_tree_skips_symlinks_real_and_dangling() {
         .collect();
     assert!(
         !written_names.iter().any(|n| n.contains("link")),
-        "ningún symlink cruza el merge, escritos: {written_names:?}"
+        "no symlink crosses the merge, written: {written_names:?}"
     );
     assert!(written_names.iter().any(|n| n == "note.md"));
     assert!(
         skipped_names.iter().any(|n| n == "real-link")
             && skipped_names.iter().any(|n| n == "dangling-link"),
-        "ambos enlaces quedan en skip, skipped: {skipped_names:?}"
+        "both links stay skipped, skipped: {skipped_names:?}"
     );
-    // El outside-target sigue con sus bytes originales (nada lo tocó).
+    // The outside-target keeps its original bytes (nothing touched it).
     assert_eq!(
         std::fs::read(&outside).expect("outside intact"),
         b"outside bytes"
     );
 }
 
-/// L3-6: plazo de subprocess con kill — un hijo colgado muere tipado
-/// (`Timeout`, salida 46) dentro del plazo, y sus pipes se apagan con él.
+/// L3-6: subprocess deadline with kill — a hung child dies in a typed way
+/// (`Timeout`, exit 46) within the deadline, and its pipes shut down with it.
 #[test]
 fn run_with_timeout_kills_a_hanging_child_in_deadline() {
     let runner = StdCommandRunner;
@@ -302,16 +302,16 @@ fn run_with_timeout_kills_a_hanging_child_in_deadline() {
             &[],
             std::time::Duration::from_millis(500),
         )
-        .expect_err("un hijo colgado debe perder el plazo");
+        .expect_err("a hung child must lose the deadline");
     assert_eq!(err, WizardError::Timeout);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(10),
-        "kill dentro de plazo (pasados {:?})",
+        "kill within deadline (elapsed {:?})",
         started.elapsed()
     );
 }
 
-/// L3-6: la vía feliz conserva el output — el plazo no roba lo capturado.
+/// L3-6: the happy path preserves the output — the deadline does not steal what was captured.
 #[test]
 fn run_with_timeout_returns_output_of_prompt_children() {
     let runner = StdCommandRunner;
@@ -324,13 +324,13 @@ fn run_with_timeout_returns_output_of_prompt_children() {
             &[],
             std::time::Duration::from_secs(10),
         )
-        .expect("hijo ágil dentro del plazo");
+        .expect("nimble child within the deadline");
     assert_eq!(out.status, 0);
     assert_eq!(out.stdout, "hola-plazo\n");
 }
 
-/// Restaura al soltar las variables que el test mutó en el proceso padre
-/// (`set_var` es global a los tests del binario, así que no puede quedar pegado).
+/// Restores upon drop the variables the test mutated in the parent process
+/// (`set_var` is global to the binary's tests, so it cannot stay stuck).
 struct EnvRestore {
     previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
 }
@@ -359,12 +359,12 @@ impl Drop for EnvRestore {
     }
 }
 
-/// L3-7 (4b-B): el env del hijo es allowlist — un PYTHONPATH hostil y un
-/// HF_TOKEN fantasma del padre no viajan al hijo; lo benigno sí (PATH).
+/// L3-7 (4b-B): the child's env is an allowlist — a hostile PYTHONPATH and a
+/// phantom parent HF_TOKEN do not travel to the child; the benign does (PATH).
 #[test]
 fn child_env_is_allowlisted_hostile_vars_do_not_travel() {
-    // Rellenado brutal de env hostil del proceso test (no hay fixtures —
-    // set_var muta literalmente el padre; el hijo no puede heredarlo).
+    // Brutal filling of the test process's hostile env (no fixtures —
+    // `set_var` literally mutates the parent; the child cannot inherit it).
     let _env = EnvRestore::set(&[
         ("PYTHONPATH", "/tmp/tepochcalli-injection-4bb"),
         ("HF_TOKEN", "not-a-real-token-4bb"),
@@ -387,12 +387,12 @@ fn child_env_is_allowlisted_hostile_vars_do_not_travel() {
     assert_eq!(
         out.stdout.trim(),
         "0 0",
-        "ni PYTHONPATH ni HF_TOKEN pueden heredar"
+        "neither PYTHONPATH nor HF_TOKEN can be inherited"
     );
 }
 
-/// L3-7: los pares explícitos del caller viven en el hijo (el allowlist no
-/// se los come).
+/// L3-7: the caller's explicit pairs live in the child (the allowlist does not
+/// eat them).
 #[test]
 fn child_env_keeps_explicit_pairs_beyond_the_allowlist() {
     let runner = StdCommandRunner;
@@ -406,7 +406,7 @@ fn child_env_keeps_explicit_pairs_beyond_the_allowlist() {
         )
         .expect("sh run");
     assert_eq!(out.stdout.trim(), ".");
-    // Y PATH sigue: el toolchain necesita lookup de binarios.
+    // And PATH follows: the toolchain needs binary lookup.
     let out = runner
         .run(
             "sh",
@@ -415,20 +415,20 @@ fn child_env_keeps_explicit_pairs_beyond_the_allowlist() {
             &[],
         )
         .expect("sh run");
-    assert_eq!(out.status, 0, "PATH debe seguir heredado: {}", out.stderr);
+    assert_eq!(out.status, 0, "PATH must remain inherited: {}", out.stderr);
 }
 
-/// L5-1 bench pin: el fail-path de F1 evaluado sobre el snapshot memoizado
-/// es rápido — sin `System::new_all()` por fila, el gate completo corre en
-/// < 400 ms. El presupuesto depende del host (fuseblk/NTFS-3G penaliza el
-/// I/O): lo pineado es que no se re-proba, no la latencia exacta.
+/// L5-1 bench pin: F1's fail-path evaluated over the memoized snapshot
+/// is fast — with no `System::new_all()` per row, the full gate runs in
+/// < 400 ms. The budget depends on the host (fuseblk/NTFS-3G penalizes
+/// I/O): what is pinned is that it does not re-probe, not the exact latency.
 #[test]
 fn real_f1_gate_is_fast_over_the_cached_snapshot() {
     use std::time::{Duration, Instant};
 
     let probe = SysHostProbe;
-    // Warm-up: un snapshot servido (la corrida real lo hace en F1... y solo
-    // una vez; aquí pinamos que repetir el gate NO paga de nuevo).
+    // Warm-up: a served snapshot (the real run does it in F1... and only
+    // once; here we pin that repeating the gate does NOT pay again).
     let _ = probe.snapshot();
     let dir = tempfile::tempdir().expect("tempdir");
     let started = Instant::now();
@@ -441,7 +441,7 @@ fn real_f1_gate_is_fast_over_the_cached_snapshot() {
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_millis(400),
-        "F1 sobre el snapshot cacheado debe correr < 400 ms (host-dependent: fuseblk/NTFS-3G), tomó {elapsed:?}"
+        "F1 over the cached snapshot must run < 400 ms (host-dependent: fuseblk/NTFS-3G), took {elapsed:?}"
     );
 }
 
@@ -453,18 +453,18 @@ fn host_tool_search_accepts_the_windows_exe_twin() {
     assert_eq!(
         find_tool_in("notepad-plus-tool-t6", &[dir.path().to_path_buf()]),
         Some(exe.clone()),
-        "busca name.exe cuando el bare no existe"
+        "looks up name.exe when the bare one does not exist"
     );
-    // existing_bare wins; existing_exe.gone: solo .exe cuenta, no .bare.
+    // existing_bare wins; existing_exe.gone: only .exe counts, not .bare.
     assert_eq!(
         find_tool_in("notepad-plus-tool-t6.exe", &[dir.path().to_path_buf()]),
         Some(exe),
-        "el id con sufijo también se encuentra"
+        "the suffixed id is also found"
     );
 }
 
-/// L2-8 (ancestro): un directorio del vault ya enlazado fuera no recibe el
-/// payload — `create_dir_all`/`fs::copy` seguirían el enlace.
+/// L2-8 (ancestor): a vault directory already linked outside receives no
+/// payload — `create_dir_all`/`fs::copy` would follow the link.
 #[cfg(unix)]
 #[test]
 fn merge_tree_rejects_a_symlinked_parent_in_the_vault() {
@@ -485,16 +485,16 @@ fn merge_tree_rejects_a_symlinked_parent_in_the_vault() {
     assert_eq!(
         got,
         Err(WizardError::PayloadCorrupt),
-        "un ancestro enlazado se rechaza"
+        "a linked ancestor is rejected"
     );
     assert!(
         !outside.path().join("inside.md").exists(),
-        "nada cruza el enlace"
+        "nothing crosses the link"
     );
 }
 
-/// L2-8 (destino): un enlace COLGANTE en la ruta destino haría que `fs::copy`
-/// creara el fichero del otro lado; el merge lo rechaza.
+/// L2-8 (destination): a DANGLING link at the destination path would make `fs::copy`
+/// create the file on the other side; the merge rejects it.
 #[cfg(unix)]
 #[test]
 fn merge_tree_rejects_a_symlink_at_the_target_file() {
@@ -514,7 +514,7 @@ fn merge_tree_rejects_a_symlink_at_the_target_file() {
     assert_eq!(
         got,
         Err(WizardError::PayloadCorrupt),
-        "el enlace se rechaza"
+        "the link is rejected"
     );
-    assert!(!trap.exists(), "el destino enlazado no se materializa");
+    assert!(!trap.exists(), "the linked destination is not materialized");
 }

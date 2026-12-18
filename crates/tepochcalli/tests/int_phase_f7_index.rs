@@ -92,9 +92,9 @@ fn i5_never_executes_the_venv_interpreter_and_persists_the_metadata() {
         !marker_path.exists(),
         "I5 must not spawn the flow CLI (the interpreter would have failed)"
     );
-    assert!(report.build_deferred, "el índice lo construye el harness");
+    assert!(report.build_deferred, "the harness builds the index");
     assert_eq!((report.scanned, report.indexed), (0, 0));
-    assert_eq!(report.elapsed_ms, 0, "sin tiempo de indexación inventado");
+    assert_eq!(report.elapsed_ms, 0, "no invented indexing time");
     assert_eq!(
         report.model.as_deref(),
         Some("paraphrase-multilingual-MiniLM-L12-v2")

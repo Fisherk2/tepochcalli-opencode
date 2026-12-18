@@ -56,28 +56,28 @@ mod tests {
         ] {
             assert!(
                 rendered.contains(expected),
-                "falta `{expected}` en:\n{rendered}"
+                "`{expected}` is missing in:\n{rendered}"
             );
         }
-        // Con marco no hay separador (orden de la guía: marco tras cabecera).
+        // With a frame there is no separator (guide order: frame after header).
         assert!(
             !rendered.contains(SEPARATOR),
-            "vista con marco, sin separador:\n{rendered}"
+            "framed view, no separator:\n{rendered}"
         );
         assert!(
             rendered.find("⎡ ❔ Confirmation ❔ ⎦").expect("marco")
                 < rendered.find(KEYS_MENU).expect("ayuda"),
-            "el marco va tras la cabecera y antes de la ayuda:\n{rendered}"
+            "the frame goes after the header and before the help:\n{rendered}"
         );
     }
 
     #[test]
     fn decorative_frame_comes_from_the_guide_and_v17_has_its_own() {
         let plain = screen(" menu ", Decoration::None).render();
-        assert!(!plain.contains("◢◤"), "el menú no lleva marco: {plain}");
+        assert!(!plain.contains("◢◤"), "the menu carries no frame: {plain}");
         assert!(
             plain.contains(SEPARATOR),
-            "sin marco sí va el separador:\n{plain}"
+            "with no frame the separator does go:\n{plain}"
         );
         let angles = screen("❔ Confirmation ❔", Decoration::Angles).render();
         assert!(angles.contains("⎡ ❔ Confirmation ❔ ⎦"));
@@ -93,17 +93,17 @@ mod tests {
         assert!(
             view.render()
                 .starts_with("Tepochcalli 0.1.0-beta.7 · not installed · embedder:"),
-            "sin `.tepochcalli/pyproject.toml` no se inventa versión"
+            "with no `.tepochcalli/pyproject.toml` no version is invented"
         );
     }
 
     #[test]
     fn clear_sequence_never_uses_an_alternate_screen() {
-        // El bloque es texto: la única secuencia de control es `clear_screen`,
-        // que se comprueba aquí como literal (sin alternate-screen 1049).
+        // The block is text: the only control sequence is `clear_screen`,
+        // checked here as a literal (no alternate-screen 1049).
         let mut view = screen("t", Decoration::None);
         view.body = "\x1b[H\x1b[2J\x1b[3J".to_string();
         let rendered = view.render();
-        assert!(!rendered.contains("\x1b[?1049"), "sin alternate screen");
+        assert!(!rendered.contains("\x1b[?1049"), "no alternate screen");
     }
 }

@@ -416,14 +416,14 @@ mod tests {
     use super::*;
     use crate::domain::failure::{scrub_line, REDACTED};
 
-    /// La etapa del trail es estado de proceso (F4): los tests que la fijan
-    /// se serializan entre sí para no pisarse en paralelo.
+    /// The trail stage is process state (F4): tests pinning it
+    /// are serialized among themselves so as not to step on each other in parallel.
     static STAGE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-    /// El gate exige cero ocurrencias en el archivo: el escritor tapa TODO
-    /// `hf_`/`sk-`, incluidos diagnósticos cortos (`hf_xet`) y palabras con
-    /// el infijo (`disk-space`, `flask-3.1`) que el redactor de paneles deja
-    /// pasar a propósito.
+    /// The gate requires zero occurrences in the file: the writer covers EVERYTHING
+    /// `hf_`/`sk-`, including short diagnostics (`hf_xet`) and words with
+    /// the infix (`disk-space`, `flask-3.1`) the panel redactor lets
+    /// through on purpose.
     #[test]
     fn el_escritor_tapa_todo_hf_y_sk_para_el_gate_del_grep() {
         let dirty = "hf_xet: auth failed with hf_aBcDeF1234567890XyZ and sk-live-key plus disk-space flask-3.1";
@@ -440,16 +440,16 @@ mod tests {
         let clean = scrub_line(&format!("key={secret} ok"), &[secret]);
         assert!(!clean.contains(secret), "{clean}");
         assert_eq!(clean, "key=[redacted] ok");
-        assert_eq!(scrub_line("hf_", &[]), REDACTED, "prefijo suelto también");
+        assert_eq!(scrub_line("hf_", &[]), REDACTED, "bare prefix too");
         assert_eq!(
             scrub_line("nada que tapar", &[]),
             "nada que tapar",
-            "texto limpio intacto"
+            "clean text intact"
         );
     }
 
-    /// S7 M-1: una clave sin prefijo anotada con `note_secrets` no llega
-    /// al destino ni siquiera en una línea parcial (sin `\n`, vía `flush`).
+    /// S7 M-1: a prefix-less key noted with `note_secrets` never reaches
+    /// the destination even in a partial line (no `\n`, via `flush`).
     #[test]
     fn la_clave_anotada_sin_prefijo_no_llega_al_destino_ni_en_parcial() {
         use tracing_subscriber::fmt::MakeWriter as _;
@@ -460,15 +460,15 @@ mod tests {
         use io::Write as _;
         writer
             .write_all(format!("api {secret} fin").as_bytes())
-            .expect("parcial sin salto");
-        writer.flush().expect("flush vuelca la parcial");
-        let text = writer.inner.text.lock().expect("texto").clone();
-        assert!(!text.contains(secret), "clave filtrada: {text}");
+            .expect("partial with no newline");
+        writer.flush().expect("flush dumps the partial");
+        let text = writer.inner.text.lock().expect("text").clone();
+        assert!(!text.contains(secret), "leaked key: {text}");
         assert!(text.contains(REDACTED), "{text}");
     }
 
-    /// S7 M-2: `TrailWriter::flush` vuelca la parcial redactada en vez de
-    /// descartarla (réplica de `ScrubWriter::flush_line`).
+    /// S7 M-2: `TrailWriter::flush` dumps the redacted partial instead of
+    /// discarding it (replica of `ScrubWriter::flush_line`).
     #[test]
     fn el_flush_del_trail_vuelca_la_parcial_redactada() {
         use std::sync::Arc;
@@ -483,7 +483,7 @@ mod tests {
 
         impl LiveOutput for Capture {
             fn log(&self, line: &str) {
-                self.lines.lock().expect("líneas").push(line.to_string());
+                self.lines.lock().expect("lines").push(line.to_string());
             }
             fn progress(&self, _line: &str) {}
             fn stage(&self, _label: Option<&str>) {}
@@ -498,18 +498,18 @@ mod tests {
         use io::Write as _;
         writer
             .write_all(format!("corte {secret}").as_bytes())
-            .expect("parcial sin salto");
+            .expect("partial with no newline");
         writer.flush().expect("flush");
         crate::ports::ui::set_live_output(None);
-        assert!(writer.buf.is_empty(), "nada pendiente tras el flush");
-        let lines = sink.lines.lock().expect("líneas").clone();
-        assert_eq!(lines.len(), 1, "una sola línea volcada: {lines:?}");
+        assert!(writer.buf.is_empty(), "nothing pending after the flush");
+        let lines = sink.lines.lock().expect("lines").clone();
+        assert_eq!(lines.len(), 1, "a single dumped line: {lines:?}");
         assert!(!lines[0].contains(secret), "clave filtrada: {lines:?}");
         assert!(lines[0].contains(REDACTED), "{lines:?}");
     }
 
     /// Beta ⇒ `tepochcalli=debug`, estable ⇒ `tepochcalli=warn` (criterio S7,
-    /// con scope para no inundar con `ureq`).
+    /// with scope so as not to flood with `ureq`).
     #[test]
     fn el_default_de_nivel_sale_de_la_version() {
         assert_eq!(default_level_name("0.1.0-beta.10"), "tepochcalli=debug");
@@ -518,7 +518,7 @@ mod tests {
         assert_eq!(default_level_name("1.0.0"), "tepochcalli=warn");
     }
 
-    /// `TEPOCHCALLI_LOG` > `RUST_LOG` > default; vacías = ausentes.
+    /// `TEPOCHCALLI_LOG` > `RUST_LOG` > default; empty = absent.
     #[test]
     fn la_precedencia_es_tepochcalli_sobre_rust_sobre_default() {
         assert_eq!(
@@ -537,7 +537,7 @@ mod tests {
         assert_eq!(
             effective_directive(Some("  "), Some("debug"), "0.1.0"),
             "debug",
-            "vacía cuenta como ausente"
+            "empty counts as absent"
         );
         assert_eq!(
             effective_directive(Some(" warn "), None, "0.1.0-beta.1"),
@@ -546,26 +546,26 @@ mod tests {
         );
     }
 
-    /// Una directiva inválida (p. ej. un nivel inexistente) no puede abrir
-    /// `warn` de todas las crates: el fallback es el default CON scope, el
-    /// mismo que sin variables.
+    /// An invalid directive (e.g. a nonexistent level) cannot open
+    /// `warn` of all crates: the fallback is the default WITH scope, the
+    /// same as with no variables.
     #[test]
     fn una_directiva_invalida_cae_al_default_con_scope() {
         let invalid = "tepochcalli=no-es-un-nivel";
         assert!(
             EnvFilter::try_new(invalid).is_err(),
-            "la directiva del test debe ser inválida"
+            "the test's directive must be invalid"
         );
         let default = EnvFilter::new(default_level_name(env!("CARGO_PKG_VERSION")));
         assert_eq!(env_filter(invalid).to_string(), default.to_string());
         assert_ne!(
             default.to_string(),
             EnvFilter::new("warn").to_string(),
-            "el fallback conserva el scope `tepochcalli=…`"
+            "the fallback preserves the `tepochcalli=…` scope"
         );
     }
 
-    /// Medianoche UTC, una hora con milis y vuelta del día (pura).
+    /// UTC midnight, an hour with millis and day wrap-around (pure).
     #[test]
     fn el_timer_utc_formatea_hh_mm_ss_mmm_sin_zona() {
         assert_eq!(format_utc_hms_millis(0, 0), "00:00:00.000");
@@ -573,7 +573,7 @@ mod tests {
         assert_eq!(format_utc_hms_millis(86_400 + 1, 7), "00:00:01.007");
     }
 
-    /// Sin etapa fijada el trail etiqueta `—`; el guard restaura.
+    /// With no pinned stage the trail labels `—`; the guard restores.
     #[test]
     fn la_etapa_del_trail_es_compartida_y_se_restaura() {
         let _lock = STAGE_TEST_LOCK.lock().expect("serializar etapa");
@@ -584,58 +584,58 @@ mod tests {
             let _guard = stage_guard(Some("C"));
             assert_eq!(stage_tag(), "C");
         }
-        assert_eq!(stage_tag(), "U", "el guard restaura la anterior");
+        assert_eq!(stage_tag(), "U", "the guard restores the previous one");
         set_stage(None);
         assert_eq!(stage_tag(), "—");
     }
 
-    /// F4 (beta.13): los readers del hijo emiten el trail desde sus hilos;
-    /// con la etapa compartida leen la misma etiqueta que fijó `run_stages`
-    /// en el hilo principal (antes: `[INFO —]` siempre).
+    /// F4 (beta.13): the child's readers emit the trail from their threads;
+    /// with the shared stage they read the same label `run_stages` pinned
+    /// on the main thread (before: `[INFO —]` always).
     #[test]
     fn la_etapa_fijada_en_main_se_lee_desde_otro_hilo() {
         let _lock = STAGE_TEST_LOCK.lock().expect("serializar etapa");
         set_stage(Some("C"));
         let seen = std::thread::spawn(stage_tag).join().expect("hilo lector");
         set_stage(None);
-        assert_eq!(seen, "C", "el hilo lector ve la etapa de la operación");
+        assert_eq!(seen, "C", "the reader thread sees the operation's stage");
     }
 
-    /// El `MakeWriter` redactor tapa en el `Write` (vía archivo).
+    /// The `MakeWriter` redactor covers in the `Write` (via file).
     #[test]
     fn el_make_writer_redactor_tapa_en_cada_linea() {
         use tracing_subscriber::fmt::MakeWriter as _;
         let maker = ScrubMakeWriter::new(TestSink::default);
         let mut writer = maker.make_writer();
         use io::Write as _;
-        writeln!(writer, "ok hf_secreto123").expect("línea con token");
-        writeln!(writer, "limpia").expect("línea limpia");
+        writeln!(writer, "ok hf_secreto123").expect("line with a token");
+        writeln!(writer, "limpia").expect("clean line");
         writer.flush().expect("flush");
-        let text = writer.inner.text.lock().expect("texto").clone();
+        let text = writer.inner.text.lock().expect("text").clone();
         assert!(!text.contains("hf_"), "{text}");
         assert!(text.contains("limpia"), "{text}");
     }
 
-    /// S7 de punta a punta en proceso: `run_stages` fija la etapa del spec,
-    /// el arranque viaja al archivo con `[HH:MM:SS.mmm INFO I]` y el guard
-    /// la restaura al salir.
+    /// S7 end-to-end in process: `run_stages` pins the spec's stage,
+    /// startup travels to the file with `[HH:MM:SS.mmm INFO I]` and the guard
+    /// restores it upon exit.
     #[test]
     fn run_stages_etiqueta_el_trail_con_la_etapa_del_spec() {
         let _lock = STAGE_TEST_LOCK.lock().expect("serializar etapa");
         use crate::ports::{Progress, ProgressSpec};
         use std::time::Duration;
 
-        // El filtro sale del entorno: aislarlo para que el evento arranque
-        // (INFO) no dependa de un `RUST_LOG` heredado del runner.
+        // The filter comes from the environment: isolate it so the startup event
+        // (INFO) does not depend on an inherited `RUST_LOG` from the runner.
         let saved_tepochcalli = std::env::var("TEPOCHCALLI_LOG").ok();
         let saved_rust = std::env::var("RUST_LOG").ok();
         std::env::remove_var("TEPOCHCALLI_LOG");
         std::env::remove_var("RUST_LOG");
 
-        let dir = tempfile::tempdir().expect("base del log");
-        let _guard = init_logging_in(dir.path()).expect("init en tempdir");
-        // Otros tests del proceso no crean `ActiveOutput`: el global no les
-        // cambia el comportamiento (pintan directo o usan fakes).
+        let dir = tempfile::tempdir().expect("log base");
+        let _guard = init_logging_in(dir.path()).expect("init in tempdir");
+        // Other tests of the process do not create `ActiveOutput`: the global does not
+        // change their behaviour (they paint directly or use fakes).
         let spec = ProgressSpec {
             title: "etapa I".to_string(),
             steps: 1,
@@ -648,10 +648,10 @@ mod tests {
         crate::adapters::ui_progress::run_stages(&spec, &cancel, &mut |progress: &Progress| {
             progress.advance();
         });
-        assert_eq!(stage_tag(), "—", "al salir no queda etapa");
+        assert_eq!(stage_tag(), "—", "no stage remains upon exit");
 
-        // El `WorkerGuard` hace flush al soltarlo: sin `drop` la lectura
-        // del hilo de fondo sería una carrera.
+        // The `WorkerGuard` flushes when dropped: without `drop` reading from
+        // the background thread would be a race.
         drop(_guard);
 
         if let Some(value) = saved_tepochcalli {
@@ -665,23 +665,23 @@ mod tests {
             .expect("leer base")
             .flatten()
             .collect();
-        assert_eq!(entries.len(), 1, "un solo run-<pid>.log: {entries:?}");
+        assert_eq!(entries.len(), 1, "a single run-<pid>.log: {entries:?}");
         let name = entries[0].file_name().to_string_lossy().into_owned();
         assert!(
             name.starts_with("run-") && name.ends_with(".log"),
-            "nombre run-<pid>.log, got: {name}"
+            "run-<pid>.log name, got: {name}"
         );
-        // Path único: `init_logging_in` abre exactamente `run_log_path_in`.
+        // Single path: `init_logging_in` opens exactly `run_log_path_in`.
         let expected = crate::application::failure::run_log_path_in(dir.path(), std::process::id());
         assert_eq!(
             entries[0].path(),
             expected,
-            "init_logging_in debe abrir run_log_path_in"
+            "init_logging_in must open run_log_path_in"
         );
         let body = std::fs::read_to_string(entries[0].path()).expect("log legible");
         assert!(
             body.contains("INFO I] started: etapa I"),
-            "arranque etiquetado con la etapa: {body}"
+            "startup labelled with the stage: {body}"
         );
     }
 
@@ -694,7 +694,7 @@ mod tests {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
             self.text
                 .lock()
-                .expect("texto")
+                .expect("text")
                 .push_str(&String::from_utf8_lossy(buf));
             Ok(buf.len())
         }

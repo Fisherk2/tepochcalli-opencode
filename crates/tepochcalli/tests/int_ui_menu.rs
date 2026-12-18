@@ -1,6 +1,6 @@
-//! V-01…V-05 en consola: sin alternate screen, lo que el usuario ve es el
-//! panel de texto que construye `line_menu_plan` y las filas que ofrece el
-//! `Select` de `dialoguer`. Sin proceso hijo, sin pantalla full-screen.
+//! V-01…V-05 on console: with no alternate screen, what the user sees is the
+//! text panel `line_menu_plan` builds and the rows dialoguer's `Select` offers.
+//! No child process, no full-screen screen.
 
 use tepochcalli::adapters::ui::{line_menu_plan, LineMenuPlan};
 use tepochcalli::adapters::ui_screen::menu_screen;
@@ -22,7 +22,7 @@ fn view<'a>(spec: &'a MenuSpec, installed: Option<&'a str>, embedder: &'a str) -
 
 fn plan(state: InstalledState, installed: Option<&str>, embedder: &str) -> LineMenuPlan {
     let spec = menu_spec(state);
-    line_menu_plan(&view(&spec, installed, embedder)).expect("siempre queda una fila habilitada")
+    line_menu_plan(&view(&spec, installed, embedder)).expect("a row always remains enabled")
 }
 
 fn spec(state: InstalledState) -> MenuSpec {
@@ -31,7 +31,7 @@ fn spec(state: InstalledState) -> MenuSpec {
 
 #[test]
 fn menu_header_carries_the_resolved_versions_and_embedder_never_a_placeholder() {
-    // El caller resuelve los hechos (`home_view`); el panel solo los imprime.
+    // The caller resolves the facts (`home_view`); the panel only prints them.
     let spec_up = spec(InstalledState::UpToDate);
     let v = view(&spec_up, Some(WIZARD), "BAAI/bge-m3 (cpu)");
     let ready = menu_screen(
@@ -43,11 +43,11 @@ fn menu_header_carries_the_resolved_versions_and_embedder_never_a_placeholder() 
         ready.starts_with(&format!(
             "Tepochcalli {WIZARD} · Installed version {WIZARD} · embedder: BAAI/bge-m3 (cpu)"
         )),
-        "el header debe traer los tres hechos:\n{ready}"
+        "the header must bring the three facts:\n{ready}"
     );
     assert!(
         !ready.contains("directory ready to install"),
-        "con versión instalada no se anuncia el aviso de directorio listo:\n{ready}"
+        "with an installed version the ready-directory notice is not announced:\n{ready}"
     );
 
     let spec_none = spec(InstalledState::NotInstalled);
@@ -62,17 +62,17 @@ fn menu_header_carries_the_resolved_versions_and_embedder_never_a_placeholder() 
             "Tepochcalli 0.1.0 · not installed · embedder: \
              ⚠️ Not configured, select Change Embedder to set up a model for RAG embeddings"
         ),
-        "sin instalación se dice `not installed` y el aviso largo de embedder:\n{absent}"
+        "with no installation it says `not installed` and the long embedder notice:\n{absent}"
     );
     assert!(
         !absent.contains("instalada: —"),
-        "el guion no aparece en el panel:\n{absent}"
+        "the script does not appear in the panel:\n{absent}"
     );
 }
 
 #[test]
 fn menu_select_offers_only_enabled_rows_in_spec_order() {
-    // Outdated: Update/Change Embedder/Desinstall/Exit sí; Install no.
+    // Outdated: Update/Change Embedder/Desinstall/Exit yes; Install no.
     let spec = spec(InstalledState::Outdated);
     let panel = plan(InstalledState::Outdated, Some("0.0.9"), "not configured");
     assert_eq!(
@@ -83,27 +83,27 @@ fn menu_select_offers_only_enabled_rows_in_spec_order() {
             "🔴 Remove - 0.0.9",
             "🟠 Exit"
         ],
-        "el Select no debe ofrecer la fila deshabilitada; sufijos de la guía"
+        "the Select must not offer the disabled row; guide suffixes"
     );
     for (index, label) in panel.enabled.iter().zip(&panel.labels) {
         let button = &spec.buttons[*index];
-        assert!(button.enabled, "solo se ofrecen filas habilitadas");
+        assert!(button.enabled, "only enabled rows are offered");
         assert!(
             label.starts_with(&format!(
                 "{} {}",
                 button.action.icon(),
                 button.action.label()
             )),
-            "label sin sufijo inválido: {label}"
+            "label with no invalid suffix: {label}"
         );
     }
 }
 
 #[test]
 fn menu_cursor_starts_on_the_guide_row_per_state() {
-    // Corrector 2026-12-10: cursor inicial según la guía — Install sin
-    // instalar, Remove con instalación (antigua o actual), Exit en futura
-    // (la única habilitada). Sin cursor persistido entre ejecuciones.
+    // Correction 2026-12-10: initial cursor per the guide — Install with no
+    // installation, Remove with an installation (old or new), Exit in future
+    // (the only enabled one). No cursor persisted between runs.
     for (state, cursor) in [
         (InstalledState::NotInstalled, MenuAction::Install),
         (InstalledState::UpToDate, MenuAction::Desinstall),
@@ -114,7 +114,7 @@ fn menu_cursor_starts_on_the_guide_row_per_state() {
         let panel = plan(state, Some("0.1.0"), "not configured");
         assert_eq!(
             spec.buttons[panel.enabled[panel.default]].action, cursor,
-            "el cursor en {state:?} debe abrir sobre {cursor:?}"
+            "the cursor in {state:?} must open over {cursor:?}"
         );
         assert_eq!(panel.labels.len(), panel.enabled.len(), "{state:?}");
     }
@@ -122,13 +122,13 @@ fn menu_cursor_starts_on_the_guide_row_per_state() {
 
 #[test]
 fn menu_each_disabled_row_prints_its_reason_in_plain_text() {
-    // NotInstalled: tres filas bloqueadas, cada una con su razón visible.
+    // NotInstalled: three blocked rows, each with its visible reason.
     let spec = spec(InstalledState::NotInstalled);
     let panel = plan(InstalledState::NotInstalled, None, "not configured");
     for button in spec.buttons.iter().filter(|button| !button.enabled) {
         let reason = button
             .reason
-            .expect("una fila deshabilitada siempre lleva razón");
+            .expect("a disabled row always carries a reason");
         let line = format!(
             "{} {}: {reason} [Blocked option]",
             button.action.icon(),
@@ -136,27 +136,27 @@ fn menu_each_disabled_row_prints_its_reason_in_plain_text() {
         );
         assert!(
             panel.body.contains(&line),
-            "el panel debe imprimir `{line}` antes de preguntar:\n{}",
+            "the panel must print `{line}` before asking:\n{}",
             panel.body
         );
     }
     assert_eq!(
         panel.body.matches("nothing installed yet").count(),
         3,
-        "Update/Change Embedder/Desinstall explican cada uno su bloqueo:\n{}",
+        "Update/Change Embedder/Desinstall each explain their block:\n{}",
         panel.body
     );
 }
 
 #[test]
 fn menu_ahead_prints_the_exact_uvx_refresh_command_from_the_notice() {
-    // El bloqueo de V-05 llega en texto: la razón y el comando de refresco.
+    // V-05's block arrives in text: the reason and the refresh command.
     let panel = plan(InstalledState::Ahead, Some("9.9.9"), "not configured");
     assert!(
         panel
             .body
             .contains("installed version is newer than the wizard"),
-        "toda fila bloqueada comparte la razón:\n{}",
+        "every blocked row shares the reason:\n{}",
         panel.body
     );
     let spec = spec(InstalledState::Ahead);
@@ -164,7 +164,7 @@ fn menu_ahead_prints_the_exact_uvx_refresh_command_from_the_notice() {
     let rendered = menu_screen(&v, panel.body).render();
     assert!(
         rendered.contains("uvx --refresh tepochcalli"),
-        "el aviso debe dar el comando exacto:\n{rendered}"
+        "the notice must give the exact command:\n{rendered}"
     );
 }
 
@@ -176,12 +176,12 @@ fn menu_not_installed_prints_the_ready_notice_and_offers_only_install_and_exit()
     let rendered = menu_screen(&v, panel.body).render();
     assert!(
         rendered.contains("✅ Directory ready to install"),
-        "el aviso de estado llega al panel:\n{rendered}"
+        "the state notice reaches the panel:\n{rendered}"
     );
     assert_eq!(
         panel.labels,
         vec!["🔵 Install", "🟠 Exit"],
-        "solo Install y Exit son accionables"
+        "only Install and Exit are actionable"
     );
 }
 
@@ -191,14 +191,14 @@ fn menu_up_to_date_blocks_update_and_install_with_the_same_reason() {
     assert_eq!(
         panel.body.matches("version up to date").count(),
         2,
-        "Update e Install comparten razón:\n{}",
+        "Update and Install share the reason:\n{}",
         panel.body
     );
 }
 
 #[test]
 fn menu_a_menu_with_nothing_enabled_has_no_plan() {
-    // Aborto tipado detrás de un `Select` vacío: ni panel ni pregunta.
+    // Typed abort behind an empty `Select`: neither panel nor question.
     let spec = MenuSpec {
         buttons: vec![MenuButton {
             action: MenuAction::Exit,
@@ -209,6 +209,6 @@ fn menu_a_menu_with_nothing_enabled_has_no_plan() {
     };
     assert!(
         line_menu_plan(&view(&spec, Some(WIZARD), "not configured")).is_none(),
-        "sin filas habilitadas no se dibuja nada"
+        "with no enabled rows nothing is drawn"
     );
 }

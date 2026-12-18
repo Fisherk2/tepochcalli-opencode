@@ -1,8 +1,8 @@
-//! S2: descarga de modelos por CLI de HuggingFace (ADR-023 §4.4).
+//! S2: model downloads via the HuggingFace CLI (ADR-023 §4.4).
 //!
-//! Tier `int_`: FS real (`tempfile`) y fakes del puerto (`RecordingProc`);
-//! ningún test spawnea el binario. La cancelación a mitad (purga del parcial
-//! + kill del grupo) vive en `int_download_cancel.rs`.
+//! Tier `int_`: real FS (`tempfile`) and port fakes (`RecordingProc`);
+//! no test spawns the binary. Mid-download cancellation (partial purge
+//! + group kill) lives in `int_download_cancel.rs`.
 
 mod common;
 
@@ -21,11 +21,11 @@ const MODEL: &str = "BAAI/bge-m3";
 const SHA: &str = "abcdef1234567890abcdef1234567890abcdef12";
 
 fn tmp() -> tempfile::TempDir {
-    tempfile::tempdir().expect("tempdir para fixtures de S2")
+    tempfile::tempdir().expect("tempdir for S2 fixtures")
 }
 
-/// El comando ejecutado es el exacto de ADR-023 §4.4, con cwd en
-/// `state_dir()` (ADR-017) y el `uvx` YA resuelto por el caller.
+/// The executed command is exactly ADR-023 §4.4's, with cwd in
+/// `state_dir()` (ADR-017) and the `uvx` ALREADY resolved by the caller.
 #[test]
 fn download_argv_exactodel_adr_con_cwd_en_state_dir() {
     let models = tmp();
@@ -46,12 +46,12 @@ fn download_argv_exactodel_adr_con_cwd_en_state_dir() {
         &cancel,
     )
     .expect("descarga fake");
-    assert_eq!(got, dest, "devuelve el snapshot `<slug>@<sha>`");
+    assert_eq!(got, dest, "returns the `<slug>@<sha>` snapshot");
 
     let calls = proc.calls();
-    assert_eq!(calls.len(), 1, "una sola llamada al hijo");
+    assert_eq!(calls.len(), 1, "a single call to the child");
     let call = &calls[0];
-    assert_eq!(call.program, "uvx", "el `uvx` del host, nunca el del venv");
+    assert_eq!(call.program, "uvx", "the host's `uvx`, never the venv's");
     let expected = [
         "--from".to_string(),
         HF_PIN.to_string(),
@@ -66,11 +66,11 @@ fn download_argv_exactodel_adr_con_cwd_en_state_dir() {
         "--".to_string(),
         MODEL.to_string(),
     ];
-    assert_eq!(call.args, expected, "comando exacto de ADR-023 §4.4");
+    assert_eq!(call.args, expected, "exact command of ADR-023 §4.4");
     assert_eq!(call.cwd, state_dir(), "cwd = state_dir() (ADR-017)");
     assert!(
         call.env.iter().all(|(key, _)| key != "HF_TOKEN"),
-        "sin token no hay secreto en el env: {:?}",
+        "with no token there is no secret in the env: {:?}",
         call.env
     );
     let hf_home = call
@@ -83,15 +83,15 @@ fn download_argv_exactodel_adr_con_cwd_en_state_dir() {
         Some(models_home.as_str()),
         "HF_HOME = MODEL_DIR (ADR-023 §4.4)"
     );
-    // El argv del módulo y el del hijo coinciden (una sola fuente).
+    // The module argv and the child's coincide (a single source).
     assert_eq!(
-        download_argv(MODEL, SHA, &dest).expect("argv válido"),
+        download_argv(MODEL, SHA, &dest).expect("valid argv"),
         expected,
-        "download_argv es la fuente del argv"
+        "download_argv is the argv source"
     );
 }
 
-/// El token viaja SOLO en el env del hijo, nunca en argv ni en programa.
+/// The token travels ONLY in the child's env, never in argv nor program.
 #[test]
 fn download_token_solo_en_env_del_hijo() {
     let models = tmp();
@@ -109,7 +109,7 @@ fn download_token_solo_en_env_del_hijo() {
         },
         &cancel,
     )
-    .expect("descarga fake con token");
+    .expect("fake download with token");
 
     let calls = proc.calls();
     assert_eq!(calls.len(), 1);
@@ -123,14 +123,14 @@ fn download_token_solo_en_env_del_hijo() {
     assert!(!call.args.iter().any(|arg| arg.contains("hf-secret")));
 }
 
-/// El SHA del HEAD sale de `hf models info <id> --format json` (no existen
-/// `hf repo info` ni `hf rev-parse` en v1.33.0, verificado en source).
+/// The HEAD SHA comes from `hf models info <id> --format json` (there are no
+/// `hf repo info` nor `hf rev-parse` in v1.33.0, verified in source).
 #[test]
 fn download_sha_del_head_sale_de_models_info() {
     let body = format!("{{\"id\":\"{MODEL}\",\"sha\":\"{SHA}\",\"siblings\":[]}}");
     let proc = RecordingProc::scripted([cmd_ok(&body)]);
 
-    let sha = resolve_head_sha(&proc, MODEL, None, None).expect("sha del head");
+    let sha = resolve_head_sha(&proc, MODEL, None, None).expect("head sha");
 
     assert_eq!(sha, SHA);
     let calls = proc.calls();
@@ -144,8 +144,8 @@ fn download_sha_del_head_sale_de_models_info() {
     assert_eq!(calls[0].cwd, state_dir());
 }
 
-/// Sin SHA de 40 hex (o hijo con status no-cero) no hay revisión: fallo de
-/// fase con detalle, nunca un SHA inventado.
+/// With no 40-hex SHA (or a child with non-zero status) there is no revision: stage
+/// failure with detail, never an invented SHA.
 #[test]
 fn download_sha_ausente_es_fallo_de_fase() {
     for body in ["not json at all", "{\"id\":\"m\"}", "{\"sha\":\"abc123\"}"] {
@@ -153,7 +153,7 @@ fn download_sha_ausente_es_fallo_de_fase() {
         assert_eq!(
             resolve_head_sha(&proc, MODEL, None, None),
             Err(WizardError::PhaseFailed),
-            "sin SHA de 40 hex no hay revisión: {body}"
+            "with no 40-hex SHA there is no revision: {body}"
         );
         let _ = tepochcalli::domain::error::take_phase_detail();
     }
@@ -166,14 +166,14 @@ fn download_sha_ausente_es_fallo_de_fase() {
         resolve_head_sha(&proc, MODEL, None, None),
         Err(WizardError::PhaseFailed)
     );
-    let detail = tepochcalli::domain::error::take_phase_detail().expect("detalle del hijo fallido");
+    let detail = tepochcalli::domain::error::take_phase_detail().expect("failed child's detail");
     assert!(
         detail.tail.contains("not found"),
-        "el panel recibe la causa real: {detail:?}"
+        "the panel receives the real cause: {detail:?}"
     );
 }
 
-/// El total de la barra es la suma de `size` del dry-run JSON.
+/// The bar total is the sum of the dry-run JSON's `size`.
 #[test]
 fn download_dry_run_suma_sizes() {
     let models = tmp();
@@ -187,8 +187,8 @@ fn download_dry_run_suma_sizes() {
     assert_eq!(total, Some(3072));
     let calls = proc.calls();
     assert_eq!(calls.len(), 1);
-    // El dry-run es la descarga + `--dry-run --format json` (parseable) antes
-    // del `--` que protege el id posicional.
+    // The dry-run is the download + `--dry-run --format json` (parseable) before
+    // the `--` protecting the positional id.
     let expected = [
         "--from".to_string(),
         HF_PIN.to_string(),
@@ -209,7 +209,7 @@ fn download_dry_run_suma_sizes() {
     assert_eq!(calls[0].args, expected);
 }
 
-/// Sin red (`DryRunError` ⇒ status no-cero) no hay total: estado sin `%`.
+/// With no network (`DryRunError` ⇒ non-zero status) there is no total: state with no `%`.
 #[test]
 fn download_dry_run_sin_red_sin_porcentaje() {
     let models = tmp();
@@ -220,13 +220,13 @@ fn download_dry_run_sin_red_sin_porcentaje() {
         stderr: "DryRunError: offline".to_string(),
     })]);
 
-    let total =
-        dry_run_total_bytes(&proc, MODEL, SHA, &dest, None, None).expect("sin red no es error");
+    let total = dry_run_total_bytes(&proc, MODEL, SHA, &dest, None, None)
+        .expect("no network is not an error");
 
-    assert_eq!(total, None, "sin red no hay % (R-offline-1)");
+    assert_eq!(total, None, "with no network there is no % (R-offline-1)");
 }
 
-/// Un `size` nulo ⇒ sin total: el porcentaje es real o no existe.
+/// A null `size` ⇒ no total: the percentage is real or it does not exist.
 #[test]
 fn download_dry_run_sin_total_inventado() {
     let models = tmp();
@@ -237,11 +237,11 @@ fn download_dry_run_sin_total_inventado() {
 
     let total = dry_run_total_bytes(&proc, MODEL, SHA, &dest, None, None).expect("dry-run fake");
 
-    assert_eq!(total, None, "un tamaño desconocido invalida el total");
+    assert_eq!(total, None, "an unknown size invalidates the total");
 }
 
-/// `resolve_uvx`: el `uvx` del host sale de los dirs del `PATH` (nunca del
-/// venv, que en I2 todavía no existe).
+/// `resolve_uvx`: the host's `uvx` comes from the `PATH` dirs (never from the
+/// venv, which in I2 does not exist yet).
 #[test]
 fn download_resolve_uvx_en_path() {
     let dir = tmp();
@@ -251,37 +251,40 @@ fn download_resolve_uvx_en_path() {
     std::fs::write(&fake, b"fake-uvx").expect("uvx fixture");
     let dirs = vec![PathBuf::from("/no-existe"), dir.path().to_path_buf()];
 
-    assert_eq!(resolve_uvx(&dirs), Some(fake), "el uvx del host");
+    assert_eq!(resolve_uvx(&dirs), Some(fake), "the host's uvx");
     assert_eq!(
         resolve_uvx(&[PathBuf::from("/no-existe")]),
         None,
-        "sin uvx no hay descarga (lo diagnostica S3)"
+        "with no uvx there is no download (S3 diagnoses it)"
     );
 }
 
-/// P0-1: un snapshot parcial (solo `config.json`, SIGKILL) no está
-/// materializado; hace falta `config.json` + un peso con bytes.
+/// P0-1: a partial snapshot (only `config.json`, SIGKILL) is not
+/// materialized; `config.json` + a weight with bytes are needed.
 #[test]
 fn snapshot_requires_config_and_a_non_empty_weight() {
     let base = tmp();
     let snap = base.path().join("m@sha");
     std::fs::create_dir_all(&snap).expect("snapshot fixture");
-    assert!(!snapshot_is_materialized(&snap), "vacío no materializa");
+    assert!(
+        !snapshot_is_materialized(&snap),
+        "empty does not materialize"
+    );
     std::fs::write(snap.join("config.json"), b"{}").expect("config");
     assert!(
         !snapshot_is_materialized(&snap),
-        "solo config.json no materializa (descarga muerta)"
+        "only config.json does not materialize (dead download)"
     );
     std::fs::create_dir_all(snap.join(".cache")).expect("cache");
     std::fs::write(snap.join(".cache").join("partial.incomplete"), b"x").expect("cache marker");
     assert!(
         !snapshot_is_materialized(&snap),
-        "el bookkeeping `.cache/` no es un peso"
+        "the `.cache/` bookkeeping is not a weight"
     );
-    std::fs::write(snap.join("model.safetensors"), b"").expect("peso vacío");
+    std::fs::write(snap.join("model.safetensors"), b"").expect("empty weight");
     assert!(
         !snapshot_is_materialized(&snap),
-        "un peso de 0 bytes no materializa"
+        "a 0-byte weight does not materialize"
     );
     std::fs::write(snap.join("model.safetensors"), b"x").expect("peso");
     assert!(
@@ -290,8 +293,8 @@ fn snapshot_requires_config_and_a_non_empty_weight() {
     );
 }
 
-/// Los snapshots de HF enlazan a `../../blobs/`: el tamaño se mide sobre el
-/// destino del enlace, no sobre el enlace.
+/// HF snapshots link to `../../blobs/`: size is measured over the
+/// link's target, not over the link.
 #[cfg(unix)]
 #[test]
 fn snapshot_symlink_weight_uses_the_target_size() {
@@ -302,20 +305,20 @@ fn snapshot_symlink_weight_uses_the_target_size() {
     std::fs::create_dir_all(&blobs).expect("blobs fixture");
     std::fs::write(snap.join("config.json"), b"{}").expect("config");
     let blob = blobs.join("weight");
-    std::fs::write(&blob, b"").expect("blob vacío");
+    std::fs::write(&blob, b"").expect("empty blob");
     std::os::unix::fs::symlink(&blob, snap.join("model.safetensors")).expect("symlink");
     assert!(
         !snapshot_is_materialized(&snap),
-        "el destino de 0 bytes no materializa"
+        "the 0-byte target does not materialize"
     );
-    std::fs::write(&blob, b"x").expect("blob con bytes");
+    std::fs::write(&blob, b"x").expect("blob with bytes");
     assert!(
         snapshot_is_materialized(&snap),
-        "el tamaño es el del destino del enlace"
+        "size is that of the link's target"
     );
 }
 
-/// `BAAI/bge-m3` → UN nivel (`BAAI__bge-m3`), misma fórmula del flow.
+/// `BAAI/bge-m3` → ONE level (`BAAI__bge-m3`), same formula as the flow.
 #[test]
 fn download_slug_no_anida() {
     assert_eq!(model_slug(MODEL), "BAAI__bge-m3");
@@ -325,8 +328,8 @@ fn download_slug_no_anida() {
     );
 }
 
-/// Un hijo con status no-cero es `PhaseFailed` con su stderr en el portador
-/// (mapeo de hijo muerto/stderr no parseable a códigos tipados).
+/// A child with non-zero status is `PhaseFailed` with its stderr in the carrier
+/// (dead-child/unparseable-stderr mapping to typed codes).
 #[test]
 fn download_hijo_muerto_es_fallo_de_fase() {
     let models = tmp();
@@ -348,12 +351,12 @@ fn download_hijo_muerto_es_fallo_de_fase() {
         run_download(&proc, &spec, &cancel),
         Err(WizardError::PhaseFailed)
     );
-    let detail = tepochcalli::domain::error::take_phase_detail().expect("detalle del hijo");
+    let detail = tepochcalli::domain::error::take_phase_detail().expect("child's detail");
     assert!(detail.tail.contains("network unreachable"), "{detail:?}");
 }
 
-/// La puerta del chokepoint rechaza id/revisión hostiles ANTES de spawnear,
-/// aunque V-11 no pase por `validate_model_flags`.
+/// The chokepoint gate rejects hostile id/revision BEFORE spawning,
+/// even if V-11 does not go through `validate_model_flags`.
 #[test]
 fn download_rejects_a_hostile_id_or_revision_before_spawn() {
     let models = tmp();
@@ -367,21 +370,21 @@ fn download_rejects_a_hostile_id_or_revision_before_spawn() {
             revision,
             token: None,
         };
-        let err = run_download(&proc, &spec, &cancel).expect_err("id/revisión hostil");
+        let err = run_download(&proc, &spec, &cancel).expect_err("hostile id/revision");
         assert!(
             matches!(err, WizardError::ModelInvalid | WizardError::Internal),
-            "error tipado para ({model_id}, {revision}): {err:?}"
+            "typed error for ({model_id}, {revision}): {err:?}"
         );
     }
     assert!(
         proc.calls().is_empty(),
-        "nada se spawnea con un id/revisión hostil: {:?}",
+        "nothing is spawned with a hostile id/revision: {:?}",
         proc.calls()
     );
 }
 
-/// `run_cancellable` propaga el timeout sin inventar veredicto: el guion
-/// devuelve el error tipado del adaptador real.
+/// `run_cancellable` propagates the timeout without inventing a verdict: the script
+/// returns the real adapter's typed error.
 #[test]
 fn download_timeout_se_propaga() {
     let models = tmp();
@@ -402,13 +405,13 @@ fn download_timeout_se_propaga() {
 }
 
 /// shortcut (S2, `docs/BACKLOG.md` §8 2026-12-08): `--exclude` viaja al hijo
-/// como UN flag con los 6 globs concatenados por comas LITERALES. Click
-/// `multiple=True` en `hf download` no hace split, así que el CLI puede
-/// tratar el payload como un solo glob y bajar `*.onnx` con red real — riesgo
-/// declarado, aún sin orden de arreglo. Este test fija el argv ACTUAL del
-/// hijo (un solo `--exclude`, payload exacto, ningún glob como flag propio);
-/// si se decide partir `download_argv` en N flags, hay que cambiar aquí el
-/// assert junto con el src.
+/// as ONE flag with the 6 globs concatenated by LITERAL commas. Click's
+/// `multiple=True` in `hf download` does not split, so the CLI may
+/// treat the payload as a single glob and download `*.onnx` with real network — declared
+/// risk, still with no fix order. This test pins the child's CURRENT argv
+/// (a single `--exclude`, exact payload, no glob as its own flag);
+/// if it is decided to split `download_argv` into N flags, the assert here must change
+/// along with the src.
 #[test]
 fn download_exclude_viaja_como_un_flag_con_comas_sin_split() {
     let models = tmp();
@@ -439,22 +442,22 @@ fn download_exclude_viaja_como_un_flag_con_comas_sin_split() {
     assert_eq!(
         flags.len(),
         1,
-        "un solo flag --exclude en el argv: {args:?}"
+        "a single --exclude flag in the argv: {args:?}"
     );
     let payload = &args[flags[0] + 1];
     assert_eq!(
         payload.as_str(),
         EXCLUDE_GLOBS,
-        "payload de comas exacto del contrato"
+        "exact comma payload of the contract"
     );
     assert!(
         payload.contains(','),
-        "los globs viajan concatenados, sin split: {payload}"
+        "the globs travel concatenated, no split: {payload}"
     );
     for glob in EXCLUDE_GLOBS.split(',') {
         assert!(
             !args.iter().any(|arg| arg == glob),
-            "el glob {glob} NO viaja como flag propio (sin N flags): {args:?}"
+            "the {glob} glob does NOT travel as its own flag (no N flags): {args:?}"
         );
     }
 }

@@ -495,7 +495,7 @@ mod tests {
             let text = String::from_utf8(out).expect("utf8 farewell");
             assert!(
                 text.trim_end() == "Thank you for using Tepochcalli.",
-                "{action:?} farewell debe agradecer sin pedir tecla, got: {text:?}"
+                "{action:?} farewell must thank without asking for a key, got: {text:?}"
             );
         }
     }
@@ -507,17 +507,21 @@ mod tests {
         assert!(out.is_empty(), "Exit must write nothing, got: {out:?}");
     }
 
-    /// D‑B: tras compensar, el menú vuelve pero el código espera a Exit;
-    /// un éxito posterior lo salda y salir vuelve a ser 0.
+    /// D‑B: after compensating, the menu returns but the code waits for Exit;
+    /// a later success settles it and exiting returns to 0.
     #[test]
     fn un_fallo_compensado_espera_en_pending_hasta_salir() {
         let after_failure = next_pending(None, WizardError::PhaseFailed.exit_code());
         assert_eq!(after_failure, Some(42));
-        assert_eq!(after_failure.unwrap_or(0), 42, "Exit entrega el pendiente");
+        assert_eq!(
+            after_failure.unwrap_or(0),
+            42,
+            "Exit delivers the pending one"
+        );
         assert_eq!(
             next_pending(after_failure, 0),
             None,
-            "el éxito posterior salda la deuda"
+            "the later success settles the debt"
         );
         assert_eq!(next_pending(None, 0), None);
     }

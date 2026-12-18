@@ -289,9 +289,9 @@ mod tests {
             (WizardError::PhaseFailed, None),
             (WizardError::ModelInvalid, Some("E_MODEL_INVALID")),
             (WizardError::ModelMismatch, Some("E_MODEL_MISMATCH")),
-            // El gate informa su código en el portador, no en el enum `Copy`.
+            // The gate reports its code in the carrier, not in the `Copy` enum.
             (WizardError::ModelLoadFailed, None),
-            // El timeout informa su stderr en `take_timeout_stderr`.
+            // The timeout reports its stderr in `take_timeout_stderr`.
             (WizardError::Timeout, None),
         ];
         for (error, code) in expected {

@@ -372,9 +372,9 @@ mod tests {
         assert!(!is_staging_name(OsStr::new(".tepochcalli")));
     }
 
-    /// ADR-024 §3: dentro de las entradas gestionadas (`.tepochcalli/`,
-    /// `.opencode/`) gana el payload en conflicto de ruta exacta; todo lo demás
-    /// se crea solo si falta, y los extras del usuario nunca se enumeran.
+    /// ADR-024 §3: inside the managed entries (`.tepochcalli/`,
+    /// `.opencode/`) the payload wins on exact-path conflict; everything else
+    /// is only created if missing, and user extras are never enumerated.
     #[test]
     fn merge_publish_repairs_managed_entries_and_skips_the_rest() {
         let vault = tempfile::tempdir().expect("vault");
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(
             std::fs::read(user.join(".opencode/mi-skill/SKILL.md")).expect("extra"),
             b"extra",
-            "un extra del usuario sin contrafigura en el payload sobrevive"
+            "a user extra with no payload counterpart survives"
         );
         assert_eq!(
             std::fs::read(user.join("AGENTS.md")).expect("agents"),
@@ -416,8 +416,8 @@ mod tests {
         assert_eq!(report.skipped.len(), 2);
     }
 
-    /// `opencode.json` no se publica en crudo: I1 lo fusiona por clave después
-    /// (`merge_mcp_config`), así que un conflicto aquí se salta.
+    /// `opencode.json` is not published raw: I1 merges it by key afterwards
+    /// (`merge_mcp_config`), so a conflict here is skipped.
     #[test]
     fn merge_publish_leaves_opencode_json_to_the_key_merge() {
         let vault = tempfile::tempdir().expect("vault");

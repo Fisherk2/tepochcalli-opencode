@@ -19,8 +19,8 @@ fn top_level_help_mentions_all_subcommands() {
     }
 }
 
-/// `remove` es la entrada canónica: el help de primer nivel la anuncia y
-/// `remove --help` documenta sus flags bajo ese nombre.
+/// `remove` is the canonical entry: the top-level help announces it and
+/// `remove --help` documents its flags under that name.
 #[test]
 fn remove_is_the_canonical_help_and_dispatch_entry() {
     let out = bin()
@@ -31,16 +31,16 @@ fn remove_is_the_canonical_help_and_dispatch_entry() {
     let text = stdout_text(&out);
     assert!(
         text.starts_with("Usage: uvx tepochcalli remove"),
-        "remove --help debe ser la entrada canónica:\n{text}"
+        "remove --help must be the canonical entry:\n{text}"
     );
     for flag in ["--confirm", "--vault", "--non-interactive"] {
         assert!(
             text.contains(flag),
-            "remove --help debe documentar `{flag}`:\n{text}"
+            "remove --help must document `{flag}`:\n{text}"
         );
     }
 
-    // Sin `--confirm` sigue siendo error de uso.
+    // Without `--confirm` it is still a usage error.
     let out = bin()
         .arg("remove")
         .stdin(Stdio::null())
@@ -49,13 +49,13 @@ fn remove_is_the_canonical_help_and_dispatch_entry() {
     assert_eq!(out.status.code(), Some(2));
     assert!(
         stderr_text(&out).contains("--confirm"),
-        "bare `remove` debe explicar el flag: {}",
+        "bare `remove` must explain the flag: {}",
         stderr_text(&out)
     );
 }
 
-/// `reindex`, `uninstall` y `desinstall` ya no existen como subcomandos:
-/// caen al camino `unknown subcommand` (exit 2), con o sin flags.
+/// `reindex`, `uninstall` and `desinstall` no longer exist as subcommands:
+/// they fall to the `unknown subcommand` path (exit 2), with or without flags.
 #[test]
 fn removed_reindex_and_aliases_are_unknown_exit_2() {
     for sub in ["reindex", "uninstall", "desinstall"] {
@@ -138,8 +138,8 @@ fn bare_invocation_opens_the_menu_and_never_dumps_usage() {
 
 #[test]
 fn non_interactive_menu_without_a_script_aborts_typed() {
-    // Checklist T9: `--non-interactive` sin guion ⇒ `UserAborted` tipado,
-    // nunca un cuelgue. El cwd resuelve el vault; lo que falta es el botón.
+    // Checklist T9: `--non-interactive` with no script ⇒ typed `UserAborted`,
+    // never a hang. The cwd resolves the vault; what is missing is the button.
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let out = bin()
@@ -194,9 +194,9 @@ fn config_without_subcommand_fails_with_usage() {
 
 #[test]
 fn remove_without_confirm_is_usage_error_not_stub() {
-    // L4-3: bare `remove` es usage error (exit 2) — el gate `--confirm`
-    // corre antes del check TTY y `Stdio::null` mantiene
-    // el resultado determinista.
+    // L4-3: bare `remove` is a usage error (exit 2) — the `--confirm` gate
+    // runs before the TTY check and `Stdio::null` keeps
+    // the result deterministic.
     let out = bin()
         .arg("remove")
         .stdin(Stdio::null())
@@ -205,7 +205,7 @@ fn remove_without_confirm_is_usage_error_not_stub() {
     assert_eq!(out.status.code(), Some(2));
     assert!(
         stderr_text(&out).contains("--confirm"),
-        "bare `remove` debe explicar el flag, got:\n{}",
+        "bare `remove` must explain the flag, got:\n{}",
         stderr_text(&out)
     );
     assert!(
@@ -213,7 +213,7 @@ fn remove_without_confirm_is_usage_error_not_stub() {
         "the T7 stub is gone; T17 owns this subcommand"
     );
 
-    // Con `--confirm` y sin TTY vuelve el abort tipado de siempre (41).
+    // With `--confirm` and no TTY, the usual typed abort (41) returns.
     let out = bin()
         .args(["remove", "--confirm"])
         .stdin(Stdio::null())
@@ -281,7 +281,7 @@ fn config_embedder_is_implemented_not_a_stub() {
     }
     assert!(
         !text.contains("--keep-previous"),
-        "el auto-GC murió con el swap: no hay flag que herede:\n{text}"
+        "the auto-GC died with the swap: there is no flag to inherit:\n{text}"
     );
     // No TTY + no `--non-interactive` ⇒ typed abort (41), never a hang and
     // never the old stub. `Stdio::null` keeps this deterministic with or

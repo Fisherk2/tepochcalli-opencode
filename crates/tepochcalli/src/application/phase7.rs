@@ -147,20 +147,17 @@ mod tests {
         };
         let report = match run_phase7(vault.path(), &phase6) {
             Ok(report) => report,
-            Err(err) => panic!("I5 sin índice no puede fallar: {err:?}"),
+            Err(err) => panic!("I5 with no index cannot fail: {err:?}"),
         };
         assert_eq!((report.scanned, report.indexed, report.skipped), (0, 0, 0));
-        assert_eq!(
-            report.elapsed_ms, 0,
-            "no se inventa un tiempo de indexación"
-        );
-        assert!(report.build_deferred, "el índice lo construye el harness");
+        assert_eq!(report.elapsed_ms, 0, "no indexing time is invented");
+        assert!(report.build_deferred, "the harness builds the index");
         assert_eq!(report.model.as_deref(), Some("org/model"));
         assert_eq!(report.dims, Some(384));
-        // El sidecar sigue existiendo: `resume` y rollback lo leen.
+        // The sidecar keeps existing: `resume` and rollback read it.
         let body = match std::fs::read_to_string(index_meta_path(vault.path())) {
             Ok(body) => body,
-            Err(err) => panic!("leer el sidecar: {err}"),
+            Err(err) => panic!("reading the sidecar: {err}"),
         };
         let revision = "a".repeat(40);
         assert_eq!(
@@ -187,13 +184,13 @@ mod tests {
         };
         let report = match run_phase7(vault.path(), &phase6) {
             Ok(report) => report,
-            Err(err) => panic!("la ruta 5 no puede fallar: {err:?}"),
+            Err(err) => panic!("route 5 cannot fail: {err:?}"),
         };
         assert!(report.build_deferred);
-        assert!(!index_meta_path(vault.path()).exists(), "sin sidecar");
+        assert!(!index_meta_path(vault.path()).exists(), "no sidecar");
         assert!(
             !vault.path().join(RUNTIME_DIR).join(DB_DIR).exists(),
-            "sin embedder no se crea el directorio del índice"
+            "with no embedder the index directory is not created"
         );
     }
 
@@ -213,7 +210,7 @@ mod tests {
         }
         let body = match std::fs::read_to_string(index_meta_path(vault.path())) {
             Ok(body) => body,
-            Err(err) => panic!("leer el sidecar: {err}"),
+            Err(err) => panic!("reading the sidecar: {err}"),
         };
         let revision = "b".repeat(40);
         assert_eq!(
@@ -245,10 +242,10 @@ mod tests {
             panic!("run_phase7: {err:?}");
         }
         let db = vault.path().join(RUNTIME_DIR).join(DB_DIR);
-        assert!(db.is_dir(), "run_phase7 creó db/");
+        assert!(db.is_dir(), "run_phase7 created db/");
         compensate_phase7(vault.path());
-        assert!(!index_meta_path(vault.path()).exists(), "sin sidecar");
-        assert!(!db.exists(), "el db/ creado por esta corrida desaparece");
+        assert!(!index_meta_path(vault.path()).exists(), "no sidecar");
+        assert!(!db.exists(), "the db/ created by this run disappears");
     }
 
     #[test]
@@ -263,17 +260,17 @@ mod tests {
         compensate_phase7(vault.path());
         assert!(
             !index_meta_path(vault.path()).exists(),
-            "el sidecar se retira"
+            "the sidecar is removed"
         );
         assert_eq!(
             std::fs::read(db.join("sentinel.txt")).expect("sentinel"),
             "índice previo\n".as_bytes(),
-            "un db/ preexistente con contenido no se toca"
+            "a pre-existing db/ with content is not touched"
         );
     }
 
-    /// El sidecar lleva el model id en claro: usuario-privado aunque la
-    /// umask del proceso sea abierta (L2-1).
+    /// The sidecar carries the model id in plaintext: user-private even if the
+    /// process umask is open (L2-1).
     #[cfg(unix)]
     #[test]
     fn write_index_meta_leaves_the_sidecar_user_private() {
@@ -285,9 +282,9 @@ mod tests {
             panic!("write_index_meta: {err:?}");
         }
         let Ok(meta) = std::fs::metadata(index_meta_path(vault.path())) else {
-            panic!("el sidecar debe existir tras write_index_meta");
+            panic!("the sidecar must exist after write_index_meta");
         };
         let mode = meta.permissions().mode();
-        assert_eq!(mode & 0o077, 0, "sin rwx para grupo/otros, mode {mode:o}");
+        assert_eq!(mode & 0o077, 0, "no rwx for group/others, mode {mode:o}");
     }
 }

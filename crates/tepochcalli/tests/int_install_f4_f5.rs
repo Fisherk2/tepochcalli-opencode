@@ -1,4 +1,4 @@
-//! I4 `uv` bootstrap + venv, I5 `uv sync` + R6 (etapas por operación).
+//! I4 `uv` bootstrap + venv, I5 `uv sync` + R6 (per-operation stages).
 //!
 //! RED-first: every behavior here failed before `installer::run_venv_setup`
 //! and `run_deps_sync` existed. Real `tempfile` vaults (D26: no FS port);
@@ -379,7 +379,7 @@ fn i5_ok_runs_sync_frozen_with_project_env() {
         "missing project env in {:?}",
         calls[0].env
     );
-    // ADR-026: sin device persistido ⇒ extra cpu; el grupo dev no viaja.
+    // ADR-026: with no persisted device ⇒ cpu extra; the dev group does not travel.
     assert_eq!(
         calls[0].args,
         ["sync", "--frozen", "--no-dev", "--extra", "cpu"]
@@ -389,7 +389,7 @@ fn i5_ok_runs_sync_frozen_with_project_env() {
             .env
             .iter()
             .any(|(k, v)| k == "UV_LINK_MODE" && v == "copy"),
-        "N0: UV_LINK_MODE=copy en {:?}",
+        "N0: UV_LINK_MODE=copy in {:?}",
         calls[0].env
     );
     // The import check runs the venv interpreter (R6/T4: the tools subpackage
@@ -447,7 +447,7 @@ fn compensate_fns_are_idempotent_and_never_touch_runtime_data() {
 
     // Missing dirs: compensation is a no-op, never an error.
     compensate_phase4(vault.path());
-    compensate_phase5(vault.path()).expect("compensación F5");
+    compensate_phase5(vault.path()).expect("F5 compensation");
 
     let bin = vault.path().join(".tepochcalli").join("bin");
     let venv = vault.path().join(".tepochcalli").join("venv");
@@ -458,7 +458,7 @@ fn compensate_fns_are_idempotent_and_never_touch_runtime_data() {
     let keep = state_bin.join("keep");
     std::fs::write(&keep, "shared").expect("state bin sentinel");
     compensate_phase4(vault.path());
-    compensate_phase5(vault.path()).expect("compensación F5");
+    compensate_phase5(vault.path()).expect("F5 compensation");
     assert!(!bin.exists());
     assert!(!venv.exists());
     assert!(
@@ -493,10 +493,10 @@ fn real_uv_asset_downloads_and_reports_version() {
     let _ = asset;
 }
 
-/// Guard de orden del install (Solution 4). El `cli` es privado al binario: la
-/// secuencia se fija aquí como guard textual, igual que `int_architecture.rs`
-/// fija las fronteras de capas. La selección va dentro de `run_stages`, antes
-/// de I1; el gate corre dentro de I5, después del venv de I4.
+/// Install order guard (Solution 4). The `cli` is binary-private to the
+/// sequence is pinned here as a textual guard, like `int_architecture.rs`
+/// pins the layer boundaries. The selection goes inside `run_stages`, before
+/// I1; the gate runs inside I5, after I4's venv.
 fn cli_source(rel: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
@@ -505,11 +505,11 @@ fn cli_source(rel: &str) -> String {
 fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
     let from = text
         .find(start)
-        .unwrap_or_else(|| panic!("sin inicio {start:?}"));
+        .unwrap_or_else(|| panic!("no start {start:?}"));
     let tail = &text[from..];
     let to = tail[start.len()..]
         .find(end)
-        .unwrap_or_else(|| panic!("sin fin {end:?}"));
+        .unwrap_or_else(|| panic!("no end {end:?}"));
     &tail[..start.len() + to + end.len()]
 }
 
@@ -518,20 +518,20 @@ fn install_pregunta_el_embedder_antes_de_i1_y_deja_el_gate_en_i5() {
     let phases = cli_source("src/cli/install_phases.rs");
     let tree = cli_source("src/cli/install_tree.rs");
     let venv_deps = cli_source("src/cli/install_venv_deps.rs");
-    // El preámbulo elige el embedder antes de entrar en las etapas.
+    // The preamble chooses the embedder before entering the stages.
     let select_at = phases
         .find("preselect_embedder(ui")
-        .expect("la selección debe ser la primera interacción del install");
+        .expect("the selection must be the install's first interaction");
     let stages_at = phases
         .find("run_phases_stages(")
-        .expect("el preámbulo entrega a las etapas");
+        .expect("the preamble hands over to the stages");
     assert!(
         select_at < stages_at,
-        "el embedder se elige antes de I1, no durante I5: {select_at} vs {stages_at}"
+        "the embedder is chosen before I1, not during I5: {select_at} vs {stages_at}"
     );
-    // I1 sigue abriendo el install con su skip por artefacto.
-    assert!(tree.contains("let skip_i1 ="), "I1 sigue en install_tree");
-    // El orquestador corre I1–I5 en orden con sus cinco hitos.
+    // I1 still opens the install with its per-artifact skip.
+    assert!(tree.contains("let skip_i1 ="), "I1 stays in install_tree");
+    // The orchestrator runs I1–I5 in order with its five milestones.
     let stages = between(
         &phases,
         "fn run_phases_stages(",
@@ -541,15 +541,21 @@ fn install_pregunta_el_embedder_antes_de_i1_y_deja_el_gate_en_i5() {
     for stage in ["run_i1(", "run_i2(", "run_i3(", "run_i4(", "run_i5("] {
         let at = stages[cursor..]
             .find(stage)
-            .unwrap_or_else(|| panic!("{stage} debe correrse en run_phases_stages"));
+            .unwrap_or_else(|| panic!("{stage} must run in run_phases_stages"));
         cursor += at + stage.len();
     }
-    for hito in ["hito 1/5", "hito 2/5", "hito 3/5", "hito 4/5", "hito 5/5"] {
-        assert!(stages.contains(hito), "el {hito} marca su etapa terminada");
+    for hito in [
+        "hito 1/5",
+        "hito 2/5",
+        "hito 3/5",
+        "hito 4/5",
+        "milestone 5/5",
+    ] {
+        assert!(stages.contains(hito), "the {hito} marks its stage finished");
     }
     assert!(
         venv_deps.contains("run_install_gate("),
-        "el gate se invoca desde I5 (install_venv_deps), tras el venv de I4"
+        "the gate is invoked from I5 (install_venv_deps), after I4's venv"
     );
 }
 
@@ -558,18 +564,18 @@ fn el_buzon_ya_respondido_no_se_vuelve_a_preguntar_bajo_la_barra() {
     let src = cli_source("src/cli/install_phases.rs");
     let guard_at = src
         .find("!has_preselected()")
-        .expect("la guarda del buzón precede a la selección");
+        .expect("the mailbox guard precedes the selection");
     let select_at = src
         .find("preselect_embedder(ui")
-        .expect("la selección debe estar en install_phases");
+        .expect("the selection must be in install_phases");
     assert!(
         guard_at < select_at,
-        "con respuesta ya dada no se pregunta bajo la barra: {guard_at} vs {select_at}"
+        "with an answer already given it is not asked under the bar: {guard_at} vs {select_at}"
     );
     assert!(
         src.find("V-14/V-11/V-12")
-            .expect("comentario del orden new")
+            .expect("comment of the new order")
             < src.find("preselect_embedder(ui").expect("headless"),
-        "las pantallas del menú van fuera de la barra"
+        "the menu screens go outside the bar"
     );
 }

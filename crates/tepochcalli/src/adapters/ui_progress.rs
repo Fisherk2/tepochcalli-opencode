@@ -539,14 +539,14 @@ mod tests {
 
     #[test]
     fn progress_la_plantilla_parsea_y_no_tiene_percent_ni_eta() {
-        let _style = ProgressStyle::with_template(TEMPLATE).expect("plantilla de progreso válida");
+        let _style = ProgressStyle::with_template(TEMPLATE).expect("valid progress template");
         assert!(
             !TEMPLATE.contains("{percent"),
-            "sin porcentaje inventado: {TEMPLATE}"
+            "no invented percentage: {TEMPLATE}"
         );
         assert!(
             !TEMPLATE.contains("{eta"),
-            "sin ETA calculada por la librería: {TEMPLATE}"
+            "no library-computed ETA: {TEMPLATE}"
         );
     }
 
@@ -568,9 +568,9 @@ mod tests {
         )
     }
 
-    /// Sin TTY `progress` cae en `set_live` (cruda, redactada); el dibujante
-    /// la ANEXA como sufijo al mensaje compuesto — nunca la pone en su lugar:
-    /// etapa, contador y reloj sobreviven a la línea tqdm del hijo.
+    /// With no TTY `progress` falls to `set_live` (raw, redacted); the drawer
+    /// APPENDS it as a suffix to the composed message — it never puts it in its place:
+    /// stage, counter and clock survive the child's tqdm line.
     #[test]
     fn progress_redacta_el_hf_del_hijo_antes_de_mostrarlo() {
         const TOKEN: &str = "hf_aBcDeF1234567890XyZ";
@@ -580,11 +580,13 @@ mod tests {
 
         output.progress(&format!("downloading {TOKEN} 43%"));
 
-        let live = progress.live().expect("sin barra la línea va a `set_live`");
-        assert_eq!(live, "downloading [redacted] 43%", "cruda y redactada");
+        let live = progress
+            .live()
+            .expect("with no bar the line goes to `set_live`");
+        assert_eq!(live, "downloading [redacted] 43%", "raw and redacted");
         assert!(
             !live.contains(TOKEN) && !live.contains("hf_"),
-            "el `hf_` no llega a la barra: {live}"
+            "the `hf_` never reaches the bar: {live}"
         );
         let spec = ProgressSpec {
             title: "t".to_string(),
@@ -597,13 +599,13 @@ mod tests {
         let line = display_line(&spec, &progress, 1, Duration::from_secs(65));
         assert_eq!(
             line, "D · 1/2 · elapsed 01:05 · ETA — · downloading [redacted] 43%",
-            "el tqdm es sufijo: la etapa no desaparece"
+            "tqdm is a suffix: the stage does not disappear"
         );
     }
 
-    /// F1/F3 (beta.13): al avanzar el hito de la descarga, su línea tqdm
-    /// no se anexa más a la barra compuesta (antes quedaba congelada
-    /// durante la etapa siguiente).
+    /// F1/F3 (beta.13): upon advancing the download milestone, its tqdm line
+    /// is no longer appended to the composed bar (before it froze
+    /// during the next stage).
     #[test]
     fn la_linea_compuesta_tras_avanzar_ya_no_lleva_el_tqdm_anterior() {
         let progress = Progress::new(3);
@@ -611,7 +613,7 @@ mod tests {
         output.progress("Fetching 20 files: 100% 20/20");
         assert!(
             progress.live().is_some(),
-            "con salida viva el tqdm llega a la barra"
+            "with live output tqdm reaches the bar"
         );
         progress.advance();
         let spec = ProgressSpec {
@@ -623,13 +625,16 @@ mod tests {
             banner: "",
         };
         let line = display_line(&spec, &progress, progress.done(), Duration::from_secs(65));
-        assert!(!line.contains("Fetching"), "sin sufijo congelado: {line}");
-        assert!(line.contains("1/3"), "el hito avanzado sí se lee: {line}");
+        assert!(!line.contains("Fetching"), "no frozen suffix: {line}");
+        assert!(
+            line.contains("1/3"),
+            "the advanced milestone is indeed read: {line}"
+        );
     }
 
-    /// La cabecera de operación es una Screen completa del puerto: marco,
-    /// teclas de operación, intro con scopes, aviso ESC con versión y
-    /// zona de logs — y el banner de verbo va en su propia línea.
+    /// The operation header is a complete Screen of the port: frame,
+    /// operation keys, intro with scopes, ESC notice with version and
+    /// logs zone — and the verb banner goes on its own line.
     #[test]
     fn operation_screen_lleva_marco_scopes_aviso_y_logs() {
         let warning = crate::ports::esc_rollback_warning("0.1.0-beta.12");
@@ -656,10 +661,10 @@ mod tests {
         assert!(text.contains(&warning), "{text}");
         assert!(text.contains("version 0.1.0-beta.12"), "{text}");
         assert!(!text.contains("Logs del instalador"), "{text}");
-        assert!(!text.contains("== 🟢"), "sin envoltura de panel: {text}");
+        assert!(!text.contains("== 🟢"), "no panel wrapper: {text}");
         assert!(
             banner_line("Updating").starts_with("▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Updating ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏"),
-            "banner literal de la guía"
+            "guide's literal banner"
         );
     }
 
@@ -688,7 +693,7 @@ mod tests {
         let mut watcher = Watcher::start_with(&spec, &progress, false, checkpoint);
         paused_rx
             .recv_timeout(Duration::from_secs(2))
-            .expect("el observador leyó 0/2 y se detuvo antes de mirar `stop`");
+            .expect("the observer read 0/2 and stopped before looking at `stop`");
         progress.advance();
         progress.advance();
         watcher.stop.store(true, Ordering::Release);
@@ -697,7 +702,7 @@ mod tests {
         let line = watcher.finish();
         assert!(
             line.starts_with("2/2 "),
-            "la línea final debe reflejar el trabajo, no la lectura vieja: {line}"
+            "the final line must reflect the work, not the old reading: {line}"
         );
     }
 

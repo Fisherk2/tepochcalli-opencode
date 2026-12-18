@@ -116,6 +116,6 @@ mod tests {
         let stamp = utc_stamp();
         assert_eq!(stamp.len(), 16, "YYYYMMDDTHHMMSSZ: {stamp}");
         assert!(stamp.ends_with('Z'), "{stamp}");
-        assert!(!stamp.contains(':'), "sin dos puntos (Windows): {stamp}");
+        assert!(!stamp.contains(':'), "no colons (Windows): {stamp}");
     }
 }

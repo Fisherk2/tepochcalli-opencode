@@ -58,22 +58,22 @@ fn headless_out_of_range_select_is_a_typed_error() {
 
 #[test]
 fn for_install_answers_the_v10_row_indices_from_main() {
-    // L3-4: el constructor no hardcodea índices — main pasa la fila real de
-    // `embedder_rows`. skip-model ⇒ la fila «Configurar después» (2 sin GPU).
+    // L3-4: the constructor does not hardcode indices — main passes the real row of
+    // `embedder_rows`. skip-model ⇒ the "Configure later" row (2 with no GPU).
     let ui = HeadlessUi::for_install(2, 0, true);
     assert_eq!(
         ui.select("embedder?", &["cpu", "api", "later", "cancel"], 0)
             .unwrap(),
         2
     );
-    // El param vault era muerto: `--vault`/cwd resuelven el directorio,
-    // así que la cola de `input` no se gasta en preguntarlo.
+    // The vault param was dead: `--vault`/cwd resolve the directory,
+    // so the `input` queue is not spent asking for it.
     assert_eq!(
         ui.input("vault?", None).unwrap_err(),
         WizardError::UserAborted
     );
-    // Sin skip-model la respuesta es la fila 0 (`LocalCpu`) y no hay segundo
-    // prompt de device: la fila de V-10 ya lo decide (H9/ADR-015).
+    // With no skip-model the answer is row 0 (`LocalCpu`) and there is no second
+    // device prompt: the V-10 row already decides it (H9/ADR-015).
     let ui = HeadlessUi::for_install(2, 0, false);
     assert_eq!(
         ui.select("embedder?", &["cpu", "api", "later", "cancel"], 0)
@@ -84,7 +84,7 @@ fn for_install_answers_the_v10_row_indices_from_main() {
         ui.select("Dispositivo de inferencia", &["cpu"], 0)
             .unwrap_err(),
         WizardError::UserAborted,
-        "el device no se vuelve a preguntar"
+        "the device is not asked again"
     );
 }
 
@@ -194,13 +194,13 @@ fn install_non_interactive_with_vault_flag_terminates() {
     );
 }
 
-// --- T21: estados de progreso de los tres flujos --------------------------
+// --- T21: progress states of the three flows --------------------------
 
-/// Lock real mínimo (beta.22): idéntico en vault y payload para que el
-/// delta sea vacío y U5 pueda saltarse con el venv verificado.
+/// Minimal real lock (beta.22): identical in vault and payload so the
+/// delta is empty and U5 can skip with the verified venv.
 const LOCK_TEXT: &str = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"huggingface-hub\"\nversion = \"2.6.9\"\n\n[[package]]\nname = \"torch\"\nversion = \"2.15.0+cpu\"\n";
 
-/// Payload de los 5 scopes gestionados, cada uno en su forma real.
+/// Payload of the 5 managed scopes, each in its real form.
 fn five_scope_payload() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("payload fixture");
     for (rel, body) in [
@@ -218,15 +218,15 @@ fn five_scope_payload() -> tempfile::TempDir {
     dir
 }
 
-/// Update declara U1, U2, staging, validación, un hito por entrada publicada
-/// (las 2 del payload, no el `opencode.json` que fusiona U2), U4, U5 y el
-/// cierre: 9 sub-hitos, todos marcados al terminar.
+/// Update declares U1, U2, staging, validation, one milestone per published entry
+/// (the payload's 2, not the `opencode.json` U2 merges), U4, U5 and the
+/// closing: 9 sub-milestones, all marked upon finishing.
 #[test]
 fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
     let vault = tempfile::tempdir().expect("vault fixture");
     let payload = five_scope_payload();
-    // U4/U5 se saltan por artefacto (venv + TOML `none`): los runners nunca
-    // se usan y el test sigue sin red ni venv real.
+    // U4/U5 skip by artifact (venv + `none` TOML): the runners are never
+    // used and the test stays with no network nor real venv.
     std::fs::create_dir_all(vault.path().join(".tepochcalli/venv/bin")).expect("venv dir");
     std::fs::write(vault.path().join(".tepochcalli/venv/bin/python"), b"python")
         .expect("venv python");
@@ -265,22 +265,22 @@ fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
     let report =
         tepochcalli::run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps);
 
-    assert!(report.is_ok(), "update debe terminar: {report:?}");
+    assert!(report.is_ok(), "update must finish: {report:?}");
     assert_eq!(
         ui.specs().len(),
         1,
-        "update debe declarar una sola pantalla de progreso"
+        "update must declare a single progress screen"
     );
     assert_eq!(
         ui.specs()[0].steps,
         9,
-        "U1 + U2 + staging + validación + 2 publishes + U4 + U5 + Done"
+        "U1 + U2 + staging + validation + 2 publishes + U4 + U5 + Done"
     );
-    assert_eq!(ui.done()[0], 9, "todos los sub-hitos se marcan");
+    assert_eq!(ui.done()[0], 9, "all sub-milestones are marked");
 }
 
-/// Con un solo scope presente, remove declara R1 (lista) + ese scope (R2) +
-/// el cierre del staging (3): nunca anuncia lo que no existe.
+/// With a single scope present, remove declares R1 (list) + that scope (R2) +
+/// the staging closing (3): it never announces what does not exist.
 #[test]
 fn uninstall_progress_declara_r1_mas_solo_los_scopes_presentes() {
     let vault = tempfile::tempdir().expect("vault fixture");
@@ -289,18 +289,18 @@ fn uninstall_progress_declara_r1_mas_solo_los_scopes_presentes() {
 
     let report = tepochcalli::run_uninstall(&ui, vault.path());
 
-    assert!(report.is_ok(), "desinstall debe terminar: {report:?}");
+    assert!(report.is_ok(), "uninstall must finish: {report:?}");
     assert_eq!(ui.specs().len(), 1);
     assert_eq!(
         ui.specs()[0].steps,
         3,
-        "R1 + 1 scope presente (R2) + cierre; los scopes ausentes no se anuncian"
+        "R1 + 1 present scope (R2) + closing; absent scopes are not announced"
     );
-    assert_eq!(ui.done()[0], 3, "R1, scope y cierre se marcan");
+    assert_eq!(ui.done()[0], 3, "R1, scope and closing are marked");
 }
 
-/// Sin TTY la barra es un no-op: el trabajo corre en línea y stderr sigue
-/// siendo parseable (criterio de `--non-interactive`, sin regresión T21).
+/// With no TTY the bar is a no-op: work runs inline and stderr stays
+/// parseable (`--non-interactive` criterion, no T21 regression).
 #[test]
 fn install_non_interactive_no_escribe_estados_de_progreso() {
     let cwd = tempfile::tempdir().expect("cwd fixture");
@@ -329,12 +329,12 @@ fn install_non_interactive_no_escribe_estados_de_progreso() {
     });
     let out = rx
         .recv_timeout(Duration::from_secs(60))
-        .expect("install --non-interactive debe terminar sin TTY");
+        .expect("install --non-interactive must finish with no TTY");
     let stderr = String::from_utf8_lossy(&out.stderr);
     for marker in [" elapsed ", "ETA ", "█", "Cancelar — Esc"] {
         assert!(
             !stderr.contains(marker),
-            "sin TTY no se dibuja progreso; encontrado `{marker}`:\n{stderr}"
+            "no progress drawn with no TTY; found `{marker}`:\n{stderr}"
         );
     }
 }

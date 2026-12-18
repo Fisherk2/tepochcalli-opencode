@@ -169,7 +169,7 @@ mod tests {
         std::fs::write(vault.join("opencode.json"), body).expect("opencode.json");
     }
 
-    /// Sin `opencode.json` (o con JSON roto) rige el default, sin fallar.
+    /// With no `opencode.json` (or with broken JSON) the default rules, with no failure.
     #[test]
     fn absent_or_broken_config_falls_back_to_the_default() {
         let vault = tmp();
@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(resolve(vault.path()), Ok(default_dir(vault.path())));
     }
 
-    /// Relativa al vault y existe ⇒ se devuelve resuelta (absoluta) dentro.
+    /// Relative to the vault and existing ⇒ returned resolved (absolute) inside.
     #[test]
     fn relative_override_inside_the_vault_is_used() {
         let vault = tmp();
@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(resolve(vault.path()), Ok(root.join("custom-models")));
     }
 
-    /// `..` es escape declarado: error tipado antes de tocar disco.
+    /// `..` is a declared escape: typed error before touching disk.
     #[test]
     fn parent_dir_segments_are_rejected() {
         let vault = tmp();
@@ -195,7 +195,7 @@ mod tests {
         assert_eq!(resolve(vault.path()), Err(WizardError::PhaseFailed));
     }
 
-    /// Una absoluta fuera del vault también es B′: error tipado.
+    /// An absolute path outside the vault is also B′: typed error.
     #[test]
     fn absolute_override_outside_the_vault_is_rejected() {
         let vault = tmp();
@@ -204,8 +204,8 @@ mod tests {
         assert_eq!(resolve(vault.path()), Err(WizardError::PhaseFailed));
     }
 
-    /// Default symlinkeado a otro disco: se acepta y se devuelve el default
-    /// SIN resolver, que es la ruta que `HF_HOME` debe conservar.
+    /// Default symlinked to another disk: accepted and the default is returned
+    /// UNRESOLVED, which is the path `HF_HOME` must preserve.
     #[cfg(unix)]
     #[test]
     fn symlinked_default_is_accepted_unresolved() {
@@ -221,11 +221,11 @@ mod tests {
         assert_eq!(
             resolve(vault.path()).expect("default"),
             vault.path().join(".tepochcalli/models"),
-            "la ruta del enlace no se resuelve"
+            "the link's path is not resolved"
         );
     }
 
-    /// Valor no-string o ausente en la entrada gestionada ⇒ default.
+    /// Non-string or absent value in the managed entry ⇒ default.
     #[test]
     fn non_string_model_dir_falls_back_to_the_default() {
         let vault = tmp();

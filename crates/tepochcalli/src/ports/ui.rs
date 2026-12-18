@@ -795,11 +795,11 @@ mod tests {
 
     #[test]
     fn normaliza_separa_ansi_y_descarta_vacias() {
-        assert_eq!(normalize_line("  \r"), None, "una vacía no se muestra");
+        assert_eq!(normalize_line("  \r"), None, "an empty one is not shown");
         assert_eq!(
             normalize_line("\u{1b}[32mok\u{1b}[0m"),
             Some("ok".to_string()),
-            "sin ANSI y sin espacios de borde"
+            "no ANSI and no edge spaces"
         );
         assert_eq!(
             normalize_line("  descargando 43% 1/2  "),
@@ -810,23 +810,23 @@ mod tests {
     #[test]
     fn normaliza_trunca_a_cien_columnas_con_elipsis() {
         let long = "x".repeat(150);
-        let line = normalize_line(&long).expect("una línea larga no es vacía");
+        let line = normalize_line(&long).expect("a long line is not empty");
         assert_eq!(line.chars().count(), MAX_LOG_COLS);
-        assert!(line.ends_with('…'), "el corte se ve: {line}");
+        assert!(line.ends_with('…'), "the cut is visible: {line}");
         let exact = "y".repeat(MAX_LOG_COLS);
         assert_eq!(normalize_line(&exact), Some(exact), "cien caben enteras");
     }
 
-    /// S2: la línea completa (archivo) no se corta; la de pantalla sí.
+    /// S2: the full line (file) is not cut; the screen one is.
     #[test]
     fn la_linea_completa_no_se_corta_y_la_de_pantalla_si() {
         let long = "x".repeat(150);
-        let full = full_line(&long).expect("no vacía");
-        assert_eq!(full.chars().count(), 150, "el archivo guarda entera");
-        let screen = normalize_line(&long).expect("no vacía");
+        let full = full_line(&long).expect("non-empty");
+        assert_eq!(full.chars().count(), 150, "the file keeps it whole");
+        let screen = normalize_line(&long).expect("non-empty");
         assert_eq!(screen.chars().count(), MAX_LOG_COLS);
         assert!(screen.ends_with('…'));
-        // screen_line conserva el prefijo del trail y corta solo el mensaje.
+        // screen_line keeps the trail prefix and only cuts the message.
         let formatted = format!("[12:34:56.789 INFO I] {long}");
         let shown = screen_line(&formatted);
         assert!(shown.starts_with("[12:34:56.789 INFO I] "), "{shown}");
@@ -839,7 +839,7 @@ mod tests {
         );
     }
 
-    /// El default de `log_full` entrega a `log` la copia truncada.
+    /// `log_full`'s default delivers the truncated copy to `log`.
     #[test]
     fn log_full_por_defecto_entrega_la_copia_de_pantalla() {
         #[derive(Default)]
@@ -848,7 +848,7 @@ mod tests {
         }
         impl LiveOutput for Capture {
             fn log(&self, line: &str) {
-                self.lines.lock().expect("líneas").push(line.to_string());
+                self.lines.lock().expect("lines").push(line.to_string());
             }
             fn progress(&self, _line: &str) {}
             fn stage(&self, _label: Option<&str>) {}
@@ -856,7 +856,7 @@ mod tests {
         }
         let capture = Capture::default();
         capture.log_full(&"x".repeat(150));
-        let lines = capture.lines.lock().expect("líneas");
+        let lines = capture.lines.lock().expect("lines");
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].chars().count(), MAX_LOG_COLS, "pantalla cortada");
     }
@@ -884,19 +884,19 @@ mod tests {
         assert!(current_live_output().is_none());
     }
 
-    /// F1 (beta.13): avanzar un hito o fijar una etapa nueva cierra la
-    /// línea tqdm del anterior — sin esto «Fetching 100%» sobrevivía a C2
-    /// y se anexaba congelada durante el gate (síntoma del dueño).
+    /// F1 (beta.13): advancing a milestone or setting a new stage closes the
+    /// previous one's tqdm line — without this "Fetching 100%" survived C2
+    /// and appended frozen during the gate (owner's symptom).
     #[test]
     fn avanzar_o_cambiar_etapa_limpia_la_linea_viva() {
         let progress = Progress::new(3);
         progress.set_live(Some("Fetching 20 files: 100% 20/20".to_string()));
         progress.advance();
-        assert_eq!(progress.live(), None, "advance cierra el hito");
+        assert_eq!(progress.live(), None, "advance closes the milestone");
 
         progress.set_live(Some("Fetching 20 files: 100% 20/20".to_string()));
         progress.set_stage(Some("C3 Writing configuration…"));
-        assert_eq!(progress.live(), None, "set_stage manda sobre el tqdm");
+        assert_eq!(progress.live(), None, "set_stage rules over the tqdm");
         assert_eq!(
             progress.stage().as_deref(),
             Some("C3 Writing configuration…")
@@ -904,19 +904,25 @@ mod tests {
 
         progress.set_live(Some("Fetching 20 files: 100% 20/20".to_string()));
         progress.set_stage(None);
-        assert_eq!(progress.live(), None, "limpiar la etapa también la limpia");
+        assert_eq!(progress.live(), None, "clearing the stage also clears it");
     }
 
-    /// F5 (beta.13): con `NO_COLOR` presente, una sesión TTY sí limpia —
-    /// el predicado puro no lee el entorno y el color se gatea aparte.
+    /// F5 (beta.13): with `NO_COLOR` present, a TTY session does clear —
+    /// the pure predicate does not read the environment and colour is gated separately.
     #[test]
     fn el_clear_no_depende_de_no_color() {
         std::env::set_var("NO_COLOR", "1");
         let allowed = clears_on(true, true);
         std::env::remove_var("NO_COLOR");
-        assert!(allowed, "TTY+TTY limpia aunque NO_COLOR exista");
-        assert!(!clears_on(true, false), "sin stderr TTY no hay sesión");
-        assert!(!clears_on(false, true), "sin stdout TTY no hay sesión");
-        assert!(!clears_on(false, false), "en pipe no se limpia");
+        assert!(allowed, "TTY+TTY clears even if NO_COLOR exists");
+        assert!(
+            !clears_on(true, false),
+            "with no TTY stderr there is no session"
+        );
+        assert!(
+            !clears_on(false, true),
+            "with no TTY stdout there is no session"
+        );
+        assert!(!clears_on(false, false), "in a pipe it does not clear");
     }
 }

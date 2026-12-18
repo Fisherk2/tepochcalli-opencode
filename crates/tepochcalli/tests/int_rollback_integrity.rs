@@ -1,9 +1,9 @@
-//! R-offline-3 (T15): el rollback restaura los bytes del snapshot y borra lo
-//! que la corrida añadió — notas, PDFs y `.obsidian/` nunca se tocan.
+//! R-offline-3 (T15): rollback restores the snapshot's bytes and deletes what
+//! the run added — notes, PDFs and `.obsidian/` are never touched.
 //!
-//! Vaults `tempfile` reales (D26: sin puerto FS) y sin procesos hijo.
+//! Real `tempfile` vaults (D26: no FS port) and no child processes.
 
-// `common` es módulo compartido: este target no toca la mayoría de fakes.
+// `common` is a shared module: this target does not touch most fakes.
 mod common;
 
 use std::collections::BTreeMap;
@@ -17,8 +17,8 @@ use tepochcalli::domain::CancelToken;
 use tepochcalli::OPENCODE_JSON;
 use tepochcalli::{run_update, run_update_with_cancel, UpdateDeps};
 
-/// Fixture mínimo de Update: TOML degradado (I5 done por `none`), venv
-/// presente (I4 done) y `uv.lock` igual al del payload (U5 salta).
+/// Minimal Update fixture: degraded TOML (I5 done by `none`), venv
+/// present (I4 done) and `uv.lock` equal to the payload's (U5 skips).
 fn update_vault(dir: &std::path::Path) {
     write(
         &dir.join(".tepochcalli/tepochcalli.toml"),
@@ -37,7 +37,7 @@ fn update_vault(dir: &std::path::Path) {
     write(&dir.join("00-resources/nota.md"), b"# nota del usuario\n");
 }
 
-/// Payload mínimo: cambia el lock solo cuando el test lo pide.
+/// Minimal payload: it only changes the lock when the test requests it.
 fn update_payload(dir: &std::path::Path, lock: &[u8]) {
     write(&dir.join(".opencode/agents/a.md"), b"# agente\n");
     write(
@@ -57,15 +57,15 @@ fn update_deps<'a>(proc: &'a FakeProc, http: &'a FakeHttp) -> UpdateDeps<'a> {
     }
 }
 
-/// U3 a mitad: el rename falla tipado, el rollback restaura los 2 configs
-/// byte-a-byte, el staging se purga y el backup U1 queda (ADR-024 §4.1).
+/// Mid-way U3: the rename fails in a typed way, rollback restores the 2 configs
+/// byte-by-byte, the staging is purged and the U1 backup stays (ADR-024 §4.1).
 #[test]
 fn update_fallido_en_u3_restaura_los_2_configs() {
     let dir = tmp();
     let vault = dir.path().join("vault");
     update_vault(&vault);
-    // Trampa: el payload trae `.tepochcalli/trap` como fichero y el vault lo
-    // tiene como directorio con contenido (el rename falla, sin fallback).
+    // Trap: the payload brings `.tepochcalli/trap` as a file and the vault has it
+    // as a directory with content (the rename fails, with no fallback).
     std::fs::create_dir_all(vault.join(".tepochcalli/trap")).expect("trap dir");
     write(&vault.join(".tepochcalli/trap/hijo.md"), b"trampa\n");
     let payload = dir.path().join("payload");
@@ -84,38 +84,38 @@ fn update_fallido_en_u3_restaura_los_2_configs() {
         &vault,
         &update_deps(&proc, &http),
     )
-    .expect_err("el Update con trampa no puede salir 0");
+    .expect_err("the Update with a trap cannot exit 0");
 
     assert!(
         matches!(
             err,
             tepochcalli::WizardError::DiskFull | tepochcalli::WizardError::PermissionDenied
         ),
-        "fallo tipado de publicación, got: {err:?}"
+        "typed publication failure, got: {err:?}"
     );
     assert_eq!(
         std::fs::read(vault.join(".tepochcalli/tepochcalli.toml")).expect("toml"),
         before_toml,
-        "el TOML vuelve byte-a-byte"
+        "the TOML returns byte-by-byte"
     );
     assert_eq!(
         std::fs::read(vault.join("opencode.json")).expect("json"),
         before_json,
-        "el opencode.json vuelve byte-a-byte (deshace el merge U2)"
+        "the opencode.json returns byte-by-byte (undoes U2's merge)"
     );
     assert_eq!(
         std::fs::read(vault.join("00-resources/nota.md")).expect("nota"),
         b"# nota del usuario\n"
     );
-    assert_eq!(backup_dirs(&vault).len(), 1, "el backup U1 sobrevive");
+    assert_eq!(backup_dirs(&vault).len(), 1, "the U1 backup survives");
     assert!(
         !vault.join(tepochcalli::STAGING_DIR).exists(),
-        "el staging se purga"
+        "the staging is purged"
     );
 }
 
-/// SIGINT en U3 (token cancelado de entrada): U1/U2 ya corrieron, así que
-/// los 2 configs quedan idénticos y el staging purgado.
+/// SIGINT in U3 (token cancelled on entry): U1/U2 already ran, so
+/// the 2 configs stay identical and the staging purged.
 #[test]
 fn update_cancelado_en_u3_restaura_los_2_configs() {
     let dir = tmp();
@@ -137,14 +137,14 @@ fn update_cancelado_en_u3_restaura_los_2_configs() {
         &update_deps(&proc, &http),
         &cancel,
     )
-    .expect_err("un token cancelado aborta tipado");
+    .expect_err("a cancelled token aborts in a typed way");
 
     assert!(
         matches!(err, tepochcalli::WizardError::UserAborted),
         "got: {err:?}"
     );
-    // El árbol gana el backup U1 y las 2 líneas P5 del `.gitignore` (se
-    // aseguran antes de copiar la `api_key`); los 2 configs quedan idénticos.
+    // The tree gains the U1 backup and the 2 P5 `.gitignore` lines (ensured
+    // before copying the `api_key`); the 2 configs stay identical.
     let mut after = tree(&vault);
     after.retain(|rel, _| !rel.starts_with(".tepochcalli-backup-"));
     let ignore = after.remove(".gitignore").expect("U1 siembra .gitignore");
@@ -156,18 +156,18 @@ fn update_cancelado_en_u3_restaura_los_2_configs() {
     for line in [".tepochcalli-staging*/", ".tepochcalli-backup-*/"] {
         assert!(
             ignore.lines().any(|owned| owned.trim() == line),
-            "`{line}` queda antes del backup, got:\n{ignore}"
+            "`{line}` stays before the backup, got:\n{ignore}"
         );
     }
-    assert_eq!(backup_dirs(&vault).len(), 1, "U1 ya había respaldado");
+    assert_eq!(backup_dirs(&vault).len(), 1, "U1 had already backed up");
     assert!(
         !vault.join(tepochcalli::STAGING_DIR).exists(),
-        "el staging se purga"
+        "the staging is purged"
     );
 }
 
-/// Alcance del rollback de Update: SOLO los 2 configs vuelven; lo ya
-/// publicado por U3 se queda (el staging no es un commit global).
+/// Update rollback scope: ONLY the 2 configs return; what U3 already
+/// published stays (the staging is not a global commit).
 #[test]
 fn rollback_update_solo_restaura_los_2_configs() {
     use tepochcalli::application::{backup_configs, rollback_update};
@@ -177,9 +177,9 @@ fn rollback_update_solo_restaura_los_2_configs() {
     update_vault(&vault);
     let saved = backup_configs(&vault)
         .expect("backup U1")
-        .expect("hay configs");
+        .expect("there are configs");
 
-    // U2/U3 pisan: merge del json, fichero publicado y staging pendiente.
+    // U2/U3 overwrite: json merge, published file and pending staging.
     write(
         &vault.join("opencode.json"),
         b"{\"mcp\": {\"servers\": {}}}\n",
@@ -193,7 +193,7 @@ fn rollback_update_solo_restaura_los_2_configs() {
     assert_eq!(
         std::fs::read(vault.join("opencode.json")).expect("json"),
         b"{\"mcp\": {\"servers\": {}}}\n".as_slice(),
-        "el json vuelve a sus bytes previos"
+        "the json returns to its previous bytes"
     );
     assert_eq!(
         std::fs::read(vault.join(".tepochcalli/tepochcalli.toml")).expect("toml"),
@@ -201,13 +201,13 @@ fn rollback_update_solo_restaura_los_2_configs() {
     );
     assert!(
         vault.join(".opencode/nuevo.md").is_file(),
-        "lo publicado por U3 no se deshace"
+        "what U3 published is not undone"
     );
-    assert!(!staging.exists(), "el staging se purga");
+    assert!(!staging.exists(), "the staging is purged");
 }
 
-/// Ruta relativa → bytes, recursivo. Los directorios vacíos no aparecen en el
-/// mapa: la igualdad es de FICHEROS, no de estructura vacía.
+/// Relative path → bytes, recursive. Empty directories do not appear in the
+/// map: equality is of FILES, not of empty structure.
 fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut out = BTreeMap::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -240,14 +240,14 @@ fn tmp() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir")
 }
 
-/// Payload local de 2 `.md` (uno dentro de `00-resources/`).
+/// Local payload of 2 `.md` (one inside `00-resources/`).
 fn payload(dir: &Path) -> PathBuf {
     write(&dir.join("00-resources").join("nuevo.md"), b"# nuevo\n");
     write(&dir.join("AGENTS.md"), b"# agents\n");
     dir.to_path_buf()
 }
 
-/// Vault con runtime previo: config, markers y los artefactos de I4.
+/// Vault with a previous runtime: config, markers and I4 artifacts.
 fn prior_vault(marker: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tmp();
     let vault = dir.path().join("vault");
@@ -268,7 +268,7 @@ fn install_fresco_fallido_no_deja_ni_el_directorio() {
     let dir = tmp();
     let vault = dir.path().join("vault");
     let payload_dir = payload(&dir.path().join("payload"));
-    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    let snapshot = InstallSnapshot::capture(&vault).expect("vault fixture snapshot");
 
     ensure_vault_dir(&vault).expect("vault nuevo");
     run_phase3(&LocalPayload::new(&payload_dir), &vault).expect("I1 payload");
@@ -285,24 +285,24 @@ fn install_fresco_fallido_no_deja_ni_el_directorio() {
 
     assert!(
         report.is_complete(),
-        "el rollback no deja restos del install fresco: {report:?}"
+        "rollback leaves no fresh-install residue: {report:?}"
     );
     assert!(
         !vault.exists(),
-        "un install fresco fallido no deja ni el directorio"
+        "a failed fresh install leaves not even the directory"
     );
 }
 
-/// Marker legacy a propósito (b10: `F1`/`F2` se ignoran, el preámbulo no
-/// marca): los artefactos corroboran I3/I4, e I1 queda como etapa de ESTA
-/// corrida — su journal (`.install-intent`) solo lista lo que escribe ahora.
-/// Con un intent previo borrarlo destruiría el payload anterior: ese caso
-/// queda fuera de la promesa (límite declarado).
+/// Legacy marker on purpose (b10: `F1`/`F2` are ignored, the preamble does not
+/// mark): artifacts corroborate I3/I4, and I1 remains as a stage of THIS
+/// run — its journal (`.install-intent`) only lists what it writes now.
+/// With a previous intent deleting it would destroy the previous payload: that case
+/// stays outside the promise (declared limit).
 #[test]
 fn reinstalacion_no_toca_lo_del_usuario_y_restaura_los_bytes() {
     let (dir, vault) = prior_vault("F1\nF2\n");
     let before = tree(&vault);
-    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    let snapshot = InstallSnapshot::capture(&vault).expect("vault fixture snapshot");
 
     let payload_dir = payload(&dir.path().join("payload"));
     run_phase3(&LocalPayload::new(&payload_dir), &vault).expect("I1 payload");
@@ -318,10 +318,10 @@ fn reinstalacion_no_toca_lo_del_usuario_y_restaura_los_bytes() {
 
     rollback_install(&vault, &snapshot);
 
-    assert_eq!(tree(&vault), before, "el árbol vuelve byte a byte");
+    assert_eq!(tree(&vault), before, "the tree returns byte by byte");
     assert!(
         !vault.join(".tepochcalli/.install-intent").exists(),
-        "el journal de I1 no sobrevive al rollback"
+        "I1's journal does not survive the rollback"
     );
 }
 
@@ -330,28 +330,28 @@ fn modelo_previo_sobrevive_y_el_parcial_nuevo_se_purga() {
     let (dir, vault) = prior_vault("I3\nI4\n");
     let old = vault.join(".tepochcalli/models/old@sha");
     write(&old.join("config.json"), b"{}");
-    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    let snapshot = InstallSnapshot::capture(&vault).expect("vault fixture snapshot");
 
     let payload_dir = payload(&dir.path().join("payload"));
     run_phase3(&LocalPayload::new(&payload_dir), &vault).expect("I1 payload");
-    // Parcial de esta corrida: directorio vacío (sin pesos) ⇒ se purga.
-    // Un snapshot completo nuevo se conservaría (P2, cubierto en el frame B
-    // de `int_failure_frame_contract`).
+    // Partial of this run: empty directory (no weights) ⇒ purged.
+    // A complete new snapshot would be preserved (P2, covered in frame B
+    // of `int_failure_frame_contract`).
     let new = vault.join(".tepochcalli/models/new@sha");
     std::fs::create_dir_all(&new).expect("snapshot parcial fixture");
 
     rollback_install(&vault, &snapshot);
 
-    assert!(old.is_dir(), "un modelo previo legítimo nunca se toca");
-    assert!(!new.exists(), "el parcial nacido en la corrida se purga");
+    assert!(old.is_dir(), "a legitimate previous model is never touched");
+    assert!(!new.exists(), "this run's born partial is purged");
 }
 
 #[test]
 fn resume_no_revierte_lo_que_ya_estaba() {
     let (_dir, vault) = prior_vault("I1\nI2\nI3\nI4\n");
-    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    let snapshot = InstallSnapshot::capture(&vault).expect("vault fixture snapshot");
 
-    // Solo I5 se escribe en esta corrida.
+    // Only I5 is written in this run.
     write(&vault.join(".tepochcalli/tepochcalli.toml"), b"nuevo");
     write(
         &vault.join(".tepochcalli/db/index-meta.json"),
@@ -366,90 +366,90 @@ fn resume_no_revierte_lo_que_ya_estaba() {
 
     assert!(
         vault.join(".tepochcalli/bin/uv").is_file(),
-        "lo ya instalado (I4) sobrevive a un resume"
+        "what is already installed (I4) survives a resume"
     );
     assert!(
         vault.join(".tepochcalli/venv/bin/python").is_file(),
-        "lo ya instalado (I4) sobrevive a un resume"
+        "what is already installed (I4) survives a resume"
     );
     assert_eq!(
         std::fs::read(vault.join("00-resources/nota.md")).expect("nota"),
         b"# nota del usuario\n",
-        "el payload previo y los datos del usuario quedan intactos"
+        "the previous payload and user data stay intact"
     );
     assert_eq!(
         std::fs::read(vault.join(".tepochcalli/tepochcalli.toml")).expect("config"),
         b"viejo",
-        "la config vuelve a sus bytes previos"
+        "the config returns to its previous bytes"
     );
     assert!(
         !vault.join(".tepochcalli/db/index-meta.json").exists(),
-        "el sidecar de esta corrida se revierte (ausente antes ⇒ ausente ahora)"
+        "this run's sidecar is rolled back (absent before ⇒ absent now)"
     );
     assert_eq!(
         std::fs::read(vault.join(".tepochcalli/.install-state")).expect("marker"),
         b"I1\nI2\nI3\nI4\n",
-        "el marker vuelve a las etapas que ya estaban"
+        "the marker returns to the stages that were already there"
     );
 }
 
-/// Hueco #7(a) — `rollback_install` con `executed` VACÍO: el snapshot y el
-/// estado actual coinciden ⇒ no se compensa nada, no hay pánico y no se
-/// crea ningún temporal.
+/// Gap #7(a) — `rollback_install` with EMPTY `executed`: snapshot and current
+/// state coincide ⇒ nothing is compensated, no panic and no
+/// temporary is created.
 ///
-/// Regresión que detecta: si `executed` se calculara mal (p. ej. metiendo
-/// etapas que YA estaban en `snapshot.completed`, o compensando por
-/// defecto), el rollback tocaría I4 sobre un vault que nunca cambió —
-/// `compensate_phase4`/`compensate_phase5` se llevarían `bin/uv` o
-/// `venv/`— y `tree()` dejaría de ser byte-idéntico. Un temporal huérfano
-/// también aparecería en el mapa.
+/// Regression it detects: if `executed` were computed wrongly (e.g. including
+/// stages that were ALREADY in `snapshot.completed`, or compensating by
+/// default), rollback would touch I4 over a vault that never changed —
+/// `compensate_phase4`/`compensate_phase5` would take `bin/uv` or
+/// `venv/`— and `tree()` would stop being byte-identical. An orphan temporary
+/// would also appear in the map.
 #[test]
 fn rollback_sin_etapas_ejecutadas_es_un_no_op_byte_identico() {
     let (_dir, vault) = prior_vault("I3\nI4\n");
     let before = tree(&vault);
-    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    let snapshot = InstallSnapshot::capture(&vault).expect("vault fixture snapshot");
 
     let report = rollback_install(&vault, &snapshot);
 
     assert!(
         report.compensated.is_empty(),
-        "sin etapas ejecutadas no se deshizo nada: {report:?}"
+        "with no executed stages nothing was undone: {report:?}"
     );
     assert_eq!(
         tree(&vault),
         before,
-        "sin etapas nuevas el árbol vuelve byte a byte, sin temporales"
+        "with no new stages the tree returns byte by byte, with no temporaries"
     );
     assert!(
         vault.join(".tepochcalli/bin/uv").is_file(),
-        "lo ya instalado (I4) no se compensa en una corrida que no lo tocó"
+        "what is already installed (I4) is not compensated in a run that did not touch it"
     );
     assert!(
         vault.join(".tepochcalli/venv/bin/python").is_file(),
-        "lo ya instalado (I4) no se compensa en una corrida que no lo tocó"
+        "what is already installed (I4) is not compensated in a run that did not touch it"
     );
 }
 
-/// Hueco #7(b) — PRIMER brazo del orden inverso: I1 en `executed` (jamás
-/// ejercitado antes). Runtime preexistente para no disparar el borrado del
-/// runtime; el snapshot se captura SIN I1 completado y después I1 «corre»:
-/// `opencode.json` con la key gestionada más el marcador.
+/// Gap #7(b) — FIRST branch of the reverse order: I1 in `executed` (never
+/// exercised before). Pre-existing runtime so as not to fire the runtime deletion;
+/// the snapshot is captured WITHOUT I1 completed and afterwards I1 "runs":
+/// `opencode.json` with the managed key plus the marker.
 ///
-/// Regresión que detecta: si `rollback_install` no restaurara `opencode.json`
-/// desde el snapshot, el merge sobreviviría y `tree()` dejaría de ser
-/// byte-idéntico. Sin `.bak`: la restauración usa los bytes del snapshot
+/// Regression it detects: if `rollback_install` did not restore `opencode.json`
+/// from the snapshot, the merge would survive and `tree()` would stop being
+/// byte-identical. With no `.bak`: restoration uses the snapshot's bytes
 /// (ADR-022).
 #[test]
 fn rollback_compensa_i1_y_restaura_opencode_json_desde_el_snapshot() {
     let (_dir, vault) = prior_vault("I3\nI4\n");
-    // El fichero del USUARIO, SIN la key gestionada: I1 no está completado
-    // en el momento del snapshot.
+    // The USER's file, WITHOUT the managed key: I1 is not completed at snapshot time.
+    // at the moment of the snapshot.
     let original: &[u8] = b"{\"mcp\":{\"servers\":{\"otro-server\":{}}}}\n";
     write(&vault.join(OPENCODE_JSON), original);
-    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    let snapshot = InstallSnapshot::capture(&vault).expect("vault fixture snapshot");
     let before = tree(&vault);
 
-    // I1 «corrió»: merge con la key, sin `.bak`, más su marcador.
+    // I1 "ran": merge with the key, no `.bak`, plus its marker.
     write(
         &vault.join(OPENCODE_JSON),
         b"{\"mcp\":{\"servers\":{\"otro-server\":{},\"tepochcalli-rag\":{\"type\":\"local\"}}}}\n",
@@ -457,7 +457,7 @@ fn rollback_compensa_i1_y_restaura_opencode_json_desde_el_snapshot() {
     tepochcalli::mark_phase_done(&vault, tepochcalli::Stage::I1);
     assert!(
         tepochcalli::completed_phases(&vault).contains(&tepochcalli::Stage::I1),
-        "el fixture debe dejar I1 completado"
+        "the fixture must leave I1 completed"
     );
 
     rollback_install(&vault, &snapshot);
@@ -465,88 +465,88 @@ fn rollback_compensa_i1_y_restaura_opencode_json_desde_el_snapshot() {
     assert_eq!(
         std::fs::read(vault.join(OPENCODE_JSON)).expect("opencode.json"),
         original,
-        "el snapshot restaura los bytes previos de opencode.json"
+        "the snapshot restores opencode.json's previous bytes"
     );
     assert!(
         !vault.join("opencode.json.bak").exists(),
-        "no hay .bak que retirar"
+        "there is no .bak to remove"
     );
     assert_eq!(
         tree(&vault),
         before,
-        "el resto del árbol queda byte-idéntico"
+        "the rest of the tree stays byte-identical"
     );
 }
 
-/// P0-1 (P1-2): un fichero del usuario creado DESPUÉS del snapshot (mientras
-/// la instalación corría) sobrevive al rollback. Antes se hacía
-/// `remove_dir_all(vault)` y se lo llevaba por delante.
+/// P0-1 (P1-2): a user file created AFTER the snapshot (while the
+/// installation ran) survives the rollback. Before, `remove_dir_all(vault)` was done
+/// and it took it along.
 #[test]
 fn rollback_no_borra_el_contenido_del_usuario_creado_tras_el_snapshot() {
     let dir = tmp();
     let vault = dir.path().join("vault");
-    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture"); // no existía
+    let snapshot = InstallSnapshot::capture(&vault).expect("vault fixture snapshot"); // did not exist
 
     ensure_vault_dir(&vault).expect("vault nuevo");
     write(&vault.join(".tepochcalli/bin/uv"), b"uv");
-    // El usuario guarda una nota mientras la instalación corre.
+    // The user saves a note while the installation runs.
     write(&vault.join("nota-usuario.md"), "# mía\n".as_bytes());
 
     let report = rollback_install(&vault, &snapshot);
 
     assert_eq!(
-        std::fs::read(vault.join("nota-usuario.md")).expect("la nota sobrevive"),
+        std::fs::read(vault.join("nota-usuario.md")).expect("the note survives"),
         "# mía\n".as_bytes(),
-        "un fichero del usuario creado durante el install no se borra"
+        "a user file created during the install is not deleted"
     );
     assert!(
         !report.preserved.is_empty(),
-        "el informe debe declarar el contenido conservado: {report:?}"
+        "the report must declare the preserved content: {report:?}"
     );
     assert!(
         !report.leftovers.iter().any(|p| p.contains("nota-usuario")),
-        "lo conservado no es un resto: {report:?}"
+        "what is preserved is not a residue: {report:?}"
     );
 }
 
-/// Hueco verificado: I1 escribe fuera del runtime (`.opencode/`,
-/// `10-templates/`, `AGENTS.md`, `.gitignore`) ANTES de que exista
-/// `.install-intent` (se escribe tras el ÉXITO de I1). Si I1 falla a mitad, la
-/// compensación por intent no tiene qué borrar: la verificación debe declarar
-/// esas raíces como resto, no afirmar «el vault quedó como estaba».
+/// Verified gap: I1 writes outside the runtime (`.opencode/`,
+/// `10-templates/`, `AGENTS.md`, `.gitignore`) BEFORE `.install-intent` exists
+/// (written after I1's SUCCESS). If I1 fails half-way, intent-based
+/// compensation has nothing to delete: verification must declare
+/// those roots as residue, not claim "the vault stayed as it was".
 #[test]
 fn rollback_declara_resto_cuando_i1_dejo_ficheros_sin_intent() {
     let dir = tmp();
     let vault = dir.path().join("vault");
-    std::fs::create_dir_all(&vault).expect("vault preexistente vacío");
-    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    std::fs::create_dir_all(&vault).expect("empty pre-existing vault");
+    let snapshot = InstallSnapshot::capture(&vault).expect("vault fixture snapshot");
 
-    // I1 a medias: mergeó parte del payload y murió antes de write_intent.
+    // Half-way I1: merged part of the payload and died before write_intent.
     write(&vault.join(".opencode/agents/x.md"), b"# agente\n");
 
     let report = rollback_install(&vault, &snapshot);
 
     assert!(
         !report.is_complete(),
-        "un residuo sin intent no puede darse por limpio: {report:?}"
+        "residue with no intent cannot be deemed clean: {report:?}"
     );
     assert!(
         report.leftovers.iter().any(|p| p == ".opencode"),
-        "la raíz gestionada que sobrevivió se declara como resto: {report:?}"
+        "the managed root that survived is declared as residue: {report:?}"
     );
 }
 
-/// I1 escribe `opencode.json` FUERA del runtime; si la corrida lo pisó sin
-/// dejar `.bak` (fallo antes del backup), el rollback debe medir los bytes
-/// contra el snapshot y declarar el fichero como resto.
+/// I1 writes `opencode.json` OUTSIDE the runtime; if the run overwrote it with no
+/// `.bak` (failure before the backup), rollback must measure the bytes
+/// against the snapshot and declare the file as residue.
 #[test]
 fn rollback_detecta_opencode_json_modificado() {
     let dir = tmp();
     let vault = dir.path().join("vault");
     write(&vault.join(OPENCODE_JSON), b"{\"mcp\":{\"servers\":{}}}\n");
-    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    let snapshot = InstallSnapshot::capture(&vault).expect("vault fixture snapshot");
 
-    // Pisado tras el snapshot sin marcar I1 ni dejar .bak.
+    // Overwritten after the snapshot without marking I1 nor leaving a .bak.
     write(
         &vault.join(OPENCODE_JSON),
         b"{\"mcp\":{\"servers\":{\"otro\":{}}}}\n",
@@ -557,12 +557,12 @@ fn rollback_detecta_opencode_json_modificado() {
     assert!(!report.is_complete(), "{report:?}");
     assert!(
         report.leftovers.iter().any(|p| p == OPENCODE_JSON),
-        "el opencode.json alterado se declara como resto: {report:?}"
+        "the altered opencode.json is declared as residue: {report:?}"
     );
 }
 
-/// P0-1: el informe es honesto — si el runtime no se puede borrar, lo declara
-/// incompleto en vez de afirmar que el vault quedó como estaba.
+/// P0-1: the report is honest — if the runtime cannot be deleted, it declares it
+/// incomplete instead of claiming the vault stayed as it was.
 #[cfg(unix)]
 #[test]
 fn rollback_incompleto_cuando_el_runtime_no_se_puede_borrar() {
@@ -575,38 +575,38 @@ fn rollback_incompleto_cuando_el_runtime_no_se_puede_borrar() {
 
     let dir = tmp();
     let vault = dir.path().join("vault");
-    let snapshot = InstallSnapshot::capture(&vault).expect("snapshot del vault fixture");
+    let snapshot = InstallSnapshot::capture(&vault).expect("vault fixture snapshot");
     ensure_vault_dir(&vault).expect("vault nuevo");
     let runtime = vault.join(".tepochcalli");
     write(&runtime.join("bin/uv"), b"uv");
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o555))
-        .expect("runtime de solo lectura");
+        .expect("read-only runtime");
 
     let report = rollback_install(&vault, &snapshot);
 
-    // Restaurar permisos para que `tempfile` pueda limpiar su directorio.
+    // Restore permissions so `tempfile` can clean its directory.
     let _ = std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755));
 
     assert!(
         runtime.is_dir(),
-        "fixture: el runtime no se pudo borrar (0o555), así que sigue ahí"
+        "fixture: the runtime could not be deleted (0o555), so it is still there"
     );
     assert!(
         !report.is_complete(),
-        "un runtime que no se pudo borrar deja resto: {report:?}"
+        "a runtime that could not be deleted leaves residue: {report:?}"
     );
     assert!(!report.leftovers.is_empty(), "{report:?}");
 }
 
-/// Mapa legacy b10: un `.install-state` con ids F1–F8 no aborta la
-/// re-entrada — se traduce a etapas (`F3`→I1, `F4`/`F5`→I4, `F6`→I2+I3,
-/// `F7`→I5, `F8`→I1+I5; `F1`/`F2` eran preámbulo). Sin artefactos que lo
-/// corroboren, el marker solo no salta etapas con probe `Missing`.
+/// Legacy b10 map: an `.install-state` with F1–F8 ids does not abort the
+/// re-entry — it is translated to stages (`F3`→I1, `F4`/`F5`→I4, `F6`→I2+I3,
+/// `F7`→I5, `F8`→I1+I5; `F1`/`F2` were preamble). With no artifacts corroborating it,
+/// the marker alone does not skip stages with a `Missing` probe.
 #[test]
 fn el_install_state_legacy_se_mapea_a_etapas_sin_abortar() {
     use tepochcalli::{completed_phases, is_phase_done, Stage};
 
-    // Solo marker, sin artefactos: el mapa traduce, el probe manda.
+    // Only marker, no artifacts: the map translates, the probe rules.
     let dir = tmp();
     let vault = dir.path().join("vault");
     write(&vault.join(".tepochcalli/.install-state"), b"F6\n");
@@ -615,13 +615,13 @@ fn el_install_state_legacy_se_mapea_a_etapas_sin_abortar() {
     assert!(done.contains(&Stage::I3), "F6 mapea a I3: {done:?}");
     assert!(
         !is_phase_done(&vault, Stage::I2),
-        "sin snapshot no hay skip de I2 aunque el marker lo diga"
+        "with no snapshot there is no I2 skip even if the marker says so"
     );
 
-    // Fichero legacy completo + artefactos: todo resuelto, sin abortar.
+    // Full legacy file + artifacts: everything resolved, no abort.
     let dir = tmp();
     let vault = dir.path().join("vault");
-    // Artefactos que corroboran el mapa: intent (I1), config (I3), venv (I4).
+    // Artifacts corroborating the map: intent (I1), config (I3), venv (I4).
     write(&vault.join(".tepochcalli/.install-intent"), b"done\n");
     write(
         &vault.join(".tepochcalli/tepochcalli.toml"),
@@ -637,15 +637,15 @@ fn el_install_state_legacy_se_mapea_a_etapas_sin_abortar() {
     for stage in [Stage::I1, Stage::I2, Stage::I3, Stage::I4, Stage::I5] {
         assert!(
             done.contains(&stage),
-            "{stage:?} debe venir del mapa legacy: {done:?}"
+            "{stage:?} must come from the legacy map: {done:?}"
         );
         assert!(is_phase_done(&vault, stage));
     }
 }
-/// P0 (pérdida de datos): un `tepochcalli.toml` que EXISTE y no se puede leer
-/// (`EISDIR`, sin permisos ni root) aborta el snapshot con error tipado. Sin
-/// snapshot no hay compensación posible — y por tanto el fichero ilegible
-/// nunca se borra «porque no existía».
+/// P0 (data loss): a `tepochcalli.toml` that EXISTS and cannot be read
+/// (`EISDIR`, no permissions nor root) aborts the snapshot with a typed error. With no
+/// snapshot no compensation is possible — and therefore the unreadable file
+/// is never deleted "because it did not exist".
 #[cfg(unix)]
 #[test]
 fn capture_aborta_con_un_config_ilegible_y_no_lo_borra() {
@@ -653,17 +653,17 @@ fn capture_aborta_con_un_config_ilegible_y_no_lo_borra() {
     let vault = dir.path().join("vault");
     let config = vault.join(".tepochcalli/tepochcalli.toml");
     std::fs::create_dir_all(&config).expect("config ilegible (EISDIR)");
-    std::fs::write(config.join("api-key"), b"secreto").expect("marca del fixture");
+    std::fs::write(config.join("api-key"), b"secreto").expect("fixture mark");
 
     let got = InstallSnapshot::capture(&vault);
 
     assert_eq!(
         got.err(),
         Some(tepochcalli::WizardError::PermissionDenied),
-        "un fichero ilegible es un error tipado, no «ausente»"
+        "an unreadable file is a typed error, not 'absent'"
     );
     assert!(
         config.join("api-key").is_file(),
-        "el snapshot abortado no borra el config ilegible"
+        "the aborted snapshot does not delete the unreadable config"
     );
 }

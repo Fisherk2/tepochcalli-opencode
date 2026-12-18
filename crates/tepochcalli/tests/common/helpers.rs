@@ -1,14 +1,14 @@
-//! Helpers de fixtures y del binario compartidos por los targets (T19).
+//! Fixture helpers and for the shared binary, used by the targets (T19).
 //!
-//! `common/` no es un target de Cargo: el guard `int_architecture` no lo ve.
+//! `common/` is not a Cargo target: the `int_architecture` guard does not see it.
 
 use std::path::Path;
 use std::process::{Command, Output};
 
 use sha2::Digest as _;
 
-/// `true` bajo root en Linux (`/proc/self/status`): los tests que dependen de
-/// que `0o555` impida borrar deben saltarse. Sin dependencias nuevas.
+/// `true` when running as root on Linux (`/proc/self/status`): tests that depend on
+/// `0o555` preventing deletion must be skipped. No new dependencies.
 pub fn running_as_root() -> bool {
     std::fs::read_to_string("/proc/self/status")
         .ok()
@@ -17,7 +17,7 @@ pub fn running_as_root() -> bool {
         .is_some_and(|uid| uid == "0")
 }
 
-/// Hash hex SHA-256 de `bytes` (fixtures de payload/checksum).
+/// Hex SHA-256 hash of `bytes` (payload/checksum fixtures).
 pub fn sha256_hex(bytes: &[u8]) -> String {
     sha2::Sha256::digest(bytes)
         .iter()
@@ -25,7 +25,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Binario real del wizard para los e2e.
+/// The wizard's real binary for the e2e tests.
 pub fn bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_tepochcalli"))
 }
@@ -38,7 +38,7 @@ pub fn stderr_text(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// Escribe `body` en `root/rel`, creando los padres.
+/// Writes `body` to `root/rel`, creating parent directories.
 pub fn write_rel(root: &Path, rel: &str, body: &str) {
     let path = root.join(rel);
     if let Some(parent) = path.parent() {
@@ -47,7 +47,7 @@ pub fn write_rel(root: &Path, rel: &str, body: &str) {
     std::fs::write(path, body).expect("fixture write");
 }
 
-/// Escribe `body` en `path`, creando los padres.
+/// Writes `body` to `path`, creating parent directories.
 pub fn write_path(path: &Path, body: &str) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).expect("fixture parents");

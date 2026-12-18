@@ -426,7 +426,7 @@ mod tests {
 
     use tepochcalli::ports::milestone_line;
 
-    /// Runner silencioso: los sub-hitos no dependen de un hijo real.
+    /// Silent runner: sub-milestones do not depend on a real child.
     struct SilentRunner;
 
     impl CommandRunner for SilentRunner {
@@ -445,7 +445,7 @@ mod tests {
         }
     }
 
-    /// Salida viva de test: guarda sub-hitos y líneas en vivo.
+    /// Test live output: stores sub-milestones and live lines.
     #[derive(Default)]
     struct Collector {
         milestones: Mutex<Vec<String>>,
@@ -455,7 +455,7 @@ mod tests {
 
     impl LiveOutput for Collector {
         fn log(&self, line: &str) {
-            self.logs.lock().expect("líneas").push(line.to_string());
+            self.logs.lock().expect("lines").push(line.to_string());
         }
         fn progress(&self, line: &str) {
             self.progress
@@ -477,7 +477,7 @@ mod tests {
     }
 
     fn stage_of(stages: &GateStages) -> Option<&'static str> {
-        stages.state.lock().expect("estado del gate").label
+        stages.state.lock().expect("gate state").label
     }
 
     #[test]
@@ -530,16 +530,16 @@ mod tests {
         set_live_output(None);
         assert!(out.is_ok());
         let milestones = sink.milestones.lock().expect("sub-hitos");
-        assert_eq!(milestones.len(), 1, "un ✔ por comando: {milestones:?}");
+        assert_eq!(milestones.len(), 1, "one ✔ per command: {milestones:?}");
         assert!(
             milestones[0].starts_with("✔ Creating Python environment ("),
-            "nombre y tiempo reales: {milestones:?}"
+            "real name and time: {milestones:?}"
         );
     }
 
     #[test]
     fn el_gate_avanza_import_descarga_carga_escritura_con_senales_reales() {
-        let models = tempfile::tempdir().expect("tempdir de modelos");
+        let models = tempfile::tempdir().expect("models tempdir");
         let sink = collector();
         let stages = GateStages::new(
             Arc::clone(&sink) as Arc<dyn LiveOutput>,
@@ -551,12 +551,12 @@ mod tests {
         assert_eq!(
             stage_of(&stages),
             Some(DOWNLOADING_MODEL),
-            "la primera línea tqdm cierra el import"
+            "the first tqdm line closes the import"
         );
 
         stages.state.lock().expect("estado").progress_at = Instant::now() - Duration::from_secs(4);
         stages.tick();
-        assert_eq!(stage_of(&stages), Some(LOADING_MODEL), "sin tqdm ⇒ carga");
+        assert_eq!(stage_of(&stages), Some(LOADING_MODEL), "no tqdm ⇒ loading");
 
         let staging = models.path().join(".model-staging-test");
         std::fs::create_dir_all(&staging).expect("staging");
@@ -565,12 +565,12 @@ mod tests {
         assert_eq!(
             stage_of(&stages),
             Some(WRITING_MODEL_FILES),
-            "el staging con ficheros es la escritura"
+            "the staging with files is the write"
         );
 
         std::fs::remove_dir_all(&staging).expect("rename simulado");
         stages.tick();
-        assert_eq!(stage_of(&stages), None, "publicado: la escritura cierra");
+        assert_eq!(stage_of(&stages), None, "published: the write closes");
 
         let milestones = sink.milestones.lock().expect("sub-hitos");
         let labels: Vec<&str> = milestones
@@ -585,21 +585,21 @@ mod tests {
                 "✔ Loading model",
                 "✔ Writing model files"
             ],
-            "cada sub-hito una vez y en orden"
+            "each sub-milestone once and in order"
         );
     }
 
-    /// S2: cada sub-hito deja su línea de arranque en el log (no solo el ✔).
+    /// S2: each sub-milestone leaves its startup line in the log (not only the ✔).
     #[test]
     fn el_gate_deja_linea_de_arranque_por_sub_hito() {
-        let models = tempfile::tempdir().expect("tempdir de modelos");
+        let models = tempfile::tempdir().expect("models tempdir");
         let sink = collector();
         let stages = GateStages::new(
             Arc::clone(&sink) as Arc<dyn LiveOutput>,
             models.path().to_path_buf(),
         );
         stages.progress("model.safetensors:  10%|█ | 1/10 [00:01<00:09]");
-        let logs = sink.logs.lock().expect("líneas");
+        let logs = sink.logs.lock().expect("lines");
         assert!(
             logs.contains(&format!("gate substep started: {IMPORTING_STACK}")),
             "{logs:?}"
@@ -610,7 +610,7 @@ mod tests {
         );
     }
 
-    /// S2: el heartbeat solo vence tras >60 s en el mismo sub-hito.
+    /// S2: the heartbeat only expires after >60 s on the same sub-milestone.
     #[test]
     fn el_heartbeat_vence_tras_60s_sin_cambio_de_sub_hito() {
         let now = Instant::now();
@@ -636,10 +636,10 @@ mod tests {
         assert!(!heartbeat_due(None, minute_ago, minute_ago, now));
     }
 
-    /// S2: al morir el gate, el log dice en qué sub-hito y desde cuándo.
+    /// S2: upon the gate dying, the log says on which sub-milestone and since when.
     #[test]
     fn el_gate_abandonado_deja_el_tiempo_en_el_sub_hito() {
-        let models = tempfile::tempdir().expect("tempdir de modelos");
+        let models = tempfile::tempdir().expect("models tempdir");
         let sink = collector();
         let stages = GateStages::new(
             Arc::clone(&sink) as Arc<dyn LiveOutput>,
@@ -647,8 +647,8 @@ mod tests {
         );
         stages.state.lock().expect("estado").since = Instant::now() - Duration::from_secs(125);
         stages.log_abandoned();
-        let logs = sink.logs.lock().expect("líneas");
-        let last = logs.last().expect("línea de abandono");
+        let logs = sink.logs.lock().expect("lines");
+        let last = logs.last().expect("abandonment line");
         assert!(last.contains(IMPORTING_STACK), "{last}");
         assert!(last.contains("125s elapsed"), "{last}");
     }

@@ -1,16 +1,16 @@
-//! S2 / R-offline-2: cancelación de la descarga por CLI de HuggingFace.
+//! S2 / R-offline-2: cancellation of the HuggingFace CLI download.
 //!
-//! La unidad cancelable es el HIJO (`uvx hf download` vía
-//! `CommandRunner::run_cancellable`, que mata al grupo en el adaptador real).
-//! Estos tests pinnean el contrato del módulo `model_download` con fakes
-//! deterministas (sin red ni binario): token disparado ⇒ sin spawn, SIGINT a
-//! mitad ⇒ se purga SOLO el parcial y el snapshot completo se conserva (P2,
-//! excepción escrita a R-offline-3). El kill real del grupo vive en el
-//! adaptador y se ejercita con `sleep` en el último test: lanza el hijo por
-//! `StdCommandRunner`, que no contiene los marcadores textuales del guard de
-//! tiers (`Command::new`/`bin()`), así que el guard NO lo detecta — el fichero
-//! sigue siendo `int_` como excepción no capturada, no como excepción admitida
-//! por la guarda.
+//! The cancellable unit is the CHILD (`uvx hf download` via
+//! `CommandRunner::run_cancellable`, which kills the group in the real adapter).
+//! These tests pin the `model_download` module contract with deterministic
+//! fakes (no network nor binary): fired token ⇒ no spawn, SIGINT half-way
+//! ⇒ only the partial is purged and the complete snapshot is preserved (P2,
+//! written exception to R-offline-3). The real group kill lives in the
+//! adapter and is exercised with `sleep` in the last test: it launches the child via
+//! `StdCommandRunner`, which contains none of the textual tier-guard markers
+//! (`Command::new`/`bin()`), so the guard does NOT detect it — the file
+//! stays `int_` as an uncaptured exception, not an admitted exception
+//! by the guard.
 
 mod common;
 
@@ -26,9 +26,9 @@ use tepochcalli::ports::{CommandOutput, CommandRunner};
 const MODEL: &str = "BAAI/bge-m3";
 const SHA: &str = "abcdef1234567890abcdef1234567890abcdef12";
 
-/// Fake que simula la cancelación a mitad: materializa el parcial (como haría
-/// el hijo antes del SIGINT) y devuelve el `UserAborted` que el watcher del
-/// adaptador real produce tras el kill del grupo.
+/// Fake simulating mid-way cancellation: materializes the partial (as the
+/// child would before the SIGINT) and returns the `UserAborted` the real
+/// adapter's watcher produces after the group kill.
 struct AbortingProc {
     models: PathBuf,
     partial: String,
@@ -59,7 +59,7 @@ impl CommandRunner for AbortingProc {
     }
 }
 
-/// Token ya disparado ⇒ `UserAborted` sin spawn (default del port).
+/// Already-fired token ⇒ `UserAborted` with no spawn (port default).
 #[test]
 fn download_cancel_sin_spawn_con_token_disparado() {
     let models = tempfile::tempdir().expect("tempdir");
@@ -84,14 +84,11 @@ fn download_cancel_sin_spawn_con_token_disparado() {
     );
 
     assert_eq!(got, Err(WizardError::UserAborted));
-    assert!(
-        proc.calls().is_empty(),
-        "un token disparado no llega a spawnear"
-    );
+    assert!(proc.calls().is_empty(), "a fired token never spawns");
 }
 
-/// RED (TDD): SIGINT a mitad ⇒ se purga SOLO el parcial; el snapshot
-/// completo previo y `.cache/` sobreviven (P2).
+/// RED (TDD): SIGINT half-way ⇒ only the partial is purged; the previous complete
+/// snapshot and `.cache/` survive (P2).
 #[test]
 fn download_cancel_purga_parcial_y_conserva_completo() {
     let models = tempfile::tempdir().expect("tempdir");
@@ -121,18 +118,21 @@ fn download_cancel_purga_parcial_y_conserva_completo() {
     assert_eq!(got, Err(WizardError::UserAborted));
     assert!(
         !models.path().join(format!("BAAI__bge-m3@{SHA}")).exists(),
-        "el parcial de la descarga cancelada se purga"
+        "the partial of the cancelled download is purged"
     );
-    assert!(old.is_dir(), "el snapshot completo previo se conserva (P2)");
+    assert!(
+        old.is_dir(),
+        "the previous complete snapshot is preserved (P2)"
+    );
     assert!(
         cache.join("bookkeeping.json").is_file(),
-        "el bookkeeping `.cache/huggingface/` queda dentro del snapshot"
+        "the `.cache/huggingface/` bookkeeping stays inside the snapshot"
     );
 }
 
-/// El kill del grupo corta la espera: `UserAborted` rápido, no el plazo.
-/// Único test con proceso real (`sleep`, no el binario): ejercita el seam
-/// `process_group`/`kill_group` del adaptador (b9).
+/// The group kill cuts the wait: fast `UserAborted`, not the deadline.
+/// Only test with a real process (`sleep`, not the binary): exercises the seam
+/// `process_group`/`kill_group` of the adapter (b9).
 #[cfg(unix)]
 #[test]
 fn download_cancel_kill_corta_la_espera() {
@@ -156,6 +156,6 @@ fn download_cancel_kill_corta_la_espera() {
     assert_eq!(got, Err(WizardError::UserAborted));
     assert!(
         elapsed < Duration::from_secs(5),
-        "el kill corta la espera, no el plazo de 30 s: {elapsed:?}"
+        "the kill cuts the wait, not the 30 s deadline: {elapsed:?}"
     );
 }

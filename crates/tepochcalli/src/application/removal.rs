@@ -303,26 +303,26 @@ mod tests {
         })
         .expect("remove");
 
-        assert!(!scope.exists(), "el scope desaparece");
+        assert!(!scope.exists(), "the scope disappears");
         let total = removal.entries_removed;
-        assert!(total >= 602, "600 ficheros + sub/ + raíz: {total}");
-        let first = reports.first().copied().expect("hay informes");
+        assert!(total >= 602, "600 files + sub/ + root: {total}");
+        let first = reports.first().copied().expect("there are reports");
         assert_eq!(
             first.total, total,
-            "el total se conoce desde el primer informe"
+            "the total is known from the first report"
         );
         assert!(
             first.done > 0 && first.done < total,
-            "el primer informe es un lote real, no el final: {first:?}"
+            "the first report is a real batch, not the end: {first:?}"
         );
         assert_eq!(
             reports.last().map(|advance| advance.done),
             Some(total),
-            "el último informe cierra en el total: {reports:?}"
+            "the last report closes at the total: {reports:?}"
         );
         assert!(
             reports.windows(2).all(|pair| pair[0].done <= pair[1].done),
-            "los conteos nunca retroceden: {reports:?}"
+            "counts never go backwards: {reports:?}"
         );
     }
 
@@ -343,7 +343,7 @@ mod tests {
         assert_eq!(without_total, "Deleting x/ (7 entries)");
         assert!(
             !without_total.contains('%'),
-            "sin total no se inventa porcentaje: {without_total}"
+            "with no total no percentage is invented: {without_total}"
         );
     }
 
@@ -360,8 +360,8 @@ mod tests {
                 reports += 1;
             },
         )
-        .expect("un scope ausente no es un error");
+        .expect("an absent scope is not an error");
         assert_eq!(removal.entries_removed, 0);
-        assert_eq!(reports, 0, "sin trabajo no se informa avance");
+        assert_eq!(reports, 0, "with no work no progress is reported");
     }
 }

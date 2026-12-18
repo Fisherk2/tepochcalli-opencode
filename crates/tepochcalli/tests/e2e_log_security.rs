@@ -1,22 +1,22 @@
-//! e2e de seguridad del log (auditoría 6.13, gaps 1 y 2) contra el binario
-//! real, no contra las funciones puras.
+//! e2e log-security check (audit 6.13, gaps 1 and 2) against the real
+//! binary, not against the pure functions.
 //!
-//! Gap 1 — redacción: la corrida lleva `HF_TOKEN=hf_…` en el env y provoca
-//! escritura de log con una fase que falla (`install` I4 contra un proxy
-//! muerto). Ningún `.log` bajo el state dir puede contener el patrón
-//! literal: ni el token del env (que el wizard ni siquiera lee), ni los
-//! canarios que sí entran por otras costuras (config del vault). La
-//! evidencia de que un canario `hf_` que SÍ entra sale redactado la fijan
-//! el test del fallback sin subscriber (abajo) y los unitarios de redacción.
+//! Gap 1 — redaction: the run carries `HF_TOKEN=hf_…` in the env and provokes
+//! a log write with a failing phase (`install` I4 against a dead
+//! proxy). No `.log` under the state dir may contain the literal
+//! pattern: neither the env token (which the wizard does not even read), nor the
+//! canaries that do enter through other seams (vault config). The
+//! evidence that a `hf_` canary that DOES enter comes out redacted is pinned by
+//! the no-subscriber fallback test (below) and the redaction unit tests.
 //!
 //! Gap 2 — precedencia de nivel: `TEPOCHCALLI_LOG` > `RUST_LOG` > default,
-//! medido con líneas DEBUG de verdad: el puente `log`→`tracing`
-//! (`tracing_log`, inicializado por `try_init`) convierte los `debug!` de
-//! ureq —uno por intento HTTP— en eventos del subscriber, así que con `debug`
-//! el trail (stderr del binario) las muestra y con `error` (o con el default
-//! beta con scope `tepochcalli=debug`) no las deja pasar.
+//! measured with real DEBUG lines: the `log`→`tracing` bridge
+//! (`tracing_log`, initialized by `try_init`) converts ureq's `debug!` calls
+//! — one per HTTP attempt — into subscriber events, so with `debug`
+//! the trail (binary stderr) shows them and with `error` (or the beta default
+//! with scope `tepochcalli=debug`) it does not let them through.
 //!
-//! Tier: `e2e_*` — todo test lanza el binario (`bin()`), como exige
+//! Tier: `e2e_*` — every test launches the binary (`bin()`), as required by
 //! `int_architecture::e2e_tests_spawn_a_process`.
 
 mod common;
@@ -27,20 +27,20 @@ use std::time::Duration;
 
 use common::helpers::{bin, stderr_text};
 
-/// Marcador de una línea DEBUG en el formato del trail
-/// (`[HH:MM:SS.mmm DEBUG etapa] mensaje`).
+/// Marker of a DEBUG line in the trail format
+/// (`[HH:MM:SS.mmm DEBUG stage] message`).
 const DEBUG_LINE: &str = " DEBUG ";
 
-/// `HF_TOKEN` de la corrida: el wizard no lo lee ni se lo pasa a ningún hijo
-/// (allowlist de `build_command`), así que no puede aparecer en ningún log —
-/// regresión del gate `grep -E 'hf_[A-Za-z]|sk-'` sobre el archivo.
+/// `HF_TOKEN` of the run: the wizard neither reads it nor passes it to any child
+/// (allowlist of `build_command`), so it cannot appear in any log —
+/// regression of the `grep -E 'hf_[A-Za-z]|sk-'` gate over the file.
 const ENV_TOKEN: &str = "hf_9Qz4Tb7Rm1Xw5Kp2Ld8Vc3Nf6Hs0Gj";
 
-/// Clave `api_key` del config del vault (costura `secrets_from_vault` →
-/// `note_secrets`/`masked` en el informe de fallo).
+/// `api_key` key of the vault config (seam `secrets_from_vault` →
+/// `note_secrets`/`masked` in the failure report).
 const CONFIG_KEY: &str = "hf_3Bm7Yq1Zx9Rt5Wp0Kd4Lc8Vn2Hf6Jg";
 
-/// Todos los `.log` bajo el state dir de la corrida (recursivo).
+/// All `.log` files under the run's state dir (recursive).
 fn logs_under(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -58,7 +58,7 @@ fn logs_under(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Contenido de cada log, para las aserciones de ausencia.
+/// Content of each log, for the absence assertions.
 fn read_all(logs: &[PathBuf]) -> Vec<(PathBuf, String)> {
     logs.iter()
         .map(|path| {
@@ -69,10 +69,10 @@ fn read_all(logs: &[PathBuf]) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// `install --skip-model` con payload local y un proxy muerto: I1–I3 escriben
-/// y I4 revive al intentar descargar el `uv` (exit 20, sin red real). El env
-/// siempre lleva `HF_TOKEN`; las dos directivas de log se limpian y luego se
-/// fijan las que pida el test.
+/// `install --skip-model` with a local payload and a dead proxy: I1–I3 write
+/// and I4 dies trying to download `uv` (exit 20, no real network). The env
+/// always carries `HF_TOKEN`; the two log directives are cleared and then
+/// the ones requested by the test are set.
 fn install_dead_proxy(
     state: &Path,
     payload: &Path,
@@ -110,74 +110,74 @@ fn install_dead_proxy(
     cmd.output().expect("spawn binary")
 }
 
-/// Gap 1: el token del env y los canarios `hf_` que sí entran por otras
-/// costuras no llegan a NINGÚN `.log` del state dir.
+/// Gap 1: the env token and the `hf_` canaries that do enter through other
+/// seams reach NO `.log` in the state dir.
 #[cfg(unix)]
 #[test]
 fn el_token_del_env_y_los_canarios_hf_no_llegan_a_ningun_log_del_state_dir() {
     let state = tempfile::tempdir().expect("state fixture");
 
-    // --- Corrida 1: install con `HF_TOKEN` en el env (I4 cae) -------------
-    // Nota: en `--non-interactive` el `Ui` es `HeadlessUi`, cuyo
-    // `run_stages` por defecto del puerto NO emite trail (la pantalla de
-    // hitos es solo TTY); el `run-<pid>.log` de S7 nace igual al arrancar
-    // y aquí se le asiente la aserción de ausencia sobre el fallo real.
+    // --- Run 1: install with `HF_TOKEN` in the env (I4 fails) -------------
+    // Note: in `--non-interactive` the `Ui` is `HeadlessUi`, whose
+    // port-default `run_stages` does NOT emit a trail (the milestone
+    // screen is TTY-only); the S7 `run-<pid>.log` is born anyway at startup
+    // and here the absence assertion is laid upon the real failure.
     let vault = tempfile::tempdir().expect("vault fixture");
     let payload = tempfile::tempdir().expect("payload fixture");
     let install = install_dead_proxy(state.path(), payload.path(), vault.path(), None, None);
     assert_eq!(
         install.status.code(),
         Some(20),
-        "I4 debe fallar contra el proxy muerto:\n{}",
+        "I4 must fail against the dead proxy:\n{}",
         stderr_text(&install)
     );
     let panel = stderr_text(&install);
     assert!(
         panel.contains("install failed (I4)"),
-        "el panel de fallo sale en stderr:\n{panel}"
+        "the failure panel goes to stderr:\n{panel}"
     );
     assert!(
         !panel.contains(ENV_TOKEN),
-        "el token del env ni siquiera se lee:\n{panel}"
+        "the env token is not even read:\n{panel}"
     );
     assert!(
         !logs_under(state.path()).is_empty(),
-        "el install estrena su run-<pid>.log"
+        "the install debuts its run-<pid>.log"
     );
 
     let logs = logs_under(state.path());
 
-    // Ningún .log del state dir contiene el patrón literal.
+    // No .log in the state dir contains the literal pattern.
     for (path, text) in read_all(&logs) {
         for needle in [ENV_TOKEN, CONFIG_KEY] {
             assert!(
                 !text.contains(needle),
-                "fuga de {needle} en {}:\n{text}",
+                "leak of {needle} in {}:\n{text}",
                 path.display()
             );
         }
         assert!(
             !text.contains("hf_"),
-            "gate `hf_` roto en {}:\n{text}",
+            "`hf_` gate broken in {}:\n{text}",
             path.display()
         );
         assert!(
             !text.contains("sk-"),
-            "gate `sk-` roto en {}:\n{text}",
+            "`sk-` gate broken in {}:\n{text}",
             path.display()
         );
     }
 }
 
-/// Canario del fallback sin subscriber.
+/// Canary of the no-subscriber fallback.
 const FALLBACK_TOKEN: &str = "hf_fallbackLeak9Qz4Tb7Rm1Xw5Kp2";
 const FALLBACK_CHILD: &str = "TEPOCHCALLI_LOG_FALLBACK_CHILD";
 const FALLBACK_FILTER: &str = "fallback_sin_subscriber_redacta_el_hf_del_hijo";
 
-/// P1: con `init_logging` fallido (`XDG_STATE_HOME` apunta a un fichero, así
-/// que `<base>/tepochcalli` no se puede crear) el fallback de pantalla pinta
-/// la línea por `scrub_now`: el `hf_` sale `[redacted]`. El hijo es el propio
-/// binario de tests (sin TTY, `ActiveOutput` sin barra).
+/// P1: with `init_logging` failed (`XDG_STATE_HOME` points to a file, so
+/// `<base>/tepochcalli` cannot be created) the screen fallback paints
+/// the line through `scrub_now`: the `hf_` comes out `[redacted]`. The child is the test
+/// binary itself (no TTY, `ActiveOutput` with no bar).
 #[test]
 fn fallback_sin_subscriber_redacta_el_hf_del_hijo() {
     if std::env::var_os(FALLBACK_CHILD).is_some() {
@@ -186,10 +186,13 @@ fn fallback_sin_subscriber_redacta_el_hf_del_hijo() {
         };
 
         let guard = tepochcalli::adapters::logging::init_logging();
-        assert!(guard.is_none(), "el state dir no escribible no inicializa");
+        assert!(
+            guard.is_none(),
+            "the unwritable state dir does not initialize"
+        );
         assert!(
             !tepochcalli::adapters::logging::logging_active(),
-            "sin subscriber activo"
+            "no active subscriber"
         );
         let spec = ProgressSpec {
             title: "fallback".to_string(),
@@ -206,8 +209,8 @@ fn fallback_sin_subscriber_redacta_el_hf_del_hijo() {
                 let live = current_live_output().expect("run_stages publica salida viva");
                 live.log(&format!("child log {FALLBACK_TOKEN}"));
                 live.milestone(&format!("child milestone {FALLBACK_TOKEN}"), Duration::ZERO);
-                // Después del hito: `milestone` limpia la línea viva y el
-                // observador solo la pinta si queda puesta al cerrar.
+                // After the milestone: `milestone` clears the live line and the
+                // observer only paints it if it is still set at close.
                 live.progress(&format!("child tqdm {FALLBACK_TOKEN} 43%"));
             },
         );
@@ -231,19 +234,19 @@ fn fallback_sin_subscriber_redacta_el_hf_del_hijo() {
         .expect("spawn child test");
 
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "el hijo de tests falló:\n{stderr}");
+    assert!(out.status.success(), "the test child failed:\n{stderr}");
     assert!(
         stderr.contains("[redacted]"),
-        "el fallback pasó por el redactor:\n{stderr}"
+        "the fallback went through the redactor:\n{stderr}"
     );
     assert!(
         !stderr.contains(FALLBACK_TOKEN) && !stderr.contains("hf_"),
-        "el `hf_` no sale literal:\n{stderr}"
+        "the `hf_` does not come out literal:\n{stderr}"
     );
 }
 
-/// (a) `TEPOCHCALLI_LOG=debug` gana a `RUST_LOG=error`: el trail real del
-/// binario sí lleva líneas DEBUG (los intentos HTTP de ureq vía el puente
+/// (a) `TEPOCHCALLI_LOG=debug` beats `RUST_LOG=error`: the real trail of the
+/// binary does carry DEBUG lines (ureq's HTTP attempts via the bridge
 /// `log`→`tracing`).
 #[test]
 fn precedencia_de_nivel_tepochcalli_log_debug_vence_a_rust_log() {
@@ -260,19 +263,19 @@ fn precedencia_de_nivel_tepochcalli_log_debug_vence_a_rust_log() {
     assert_eq!(
         out.status.code(),
         Some(20),
-        "I4 debe fallar contra el proxy muerto:\n{}",
+        "I4 must fail against the dead proxy:\n{}",
         stderr_text(&out)
     );
     let trail = stderr_text(&out);
     assert!(
         trail.contains(DEBUG_LINE),
-        "TEPOCHCALLI_LOG=debug abre el nivel en el trail:\n{trail}"
+        "TEPOCHCALLI_LOG=debug opens the level in the trail:\n{trail}"
     );
     assert!(!logs_under(state.path()).is_empty(), "run-<pid>.log");
 }
 
-/// (b) `TEPOCHCALLI_LOG=error` gana a `RUST_LOG=debug`: ni el trail ni el
-/// archivo llevan líneas DEBUG (el archivo sí se escribió — hitos directos).
+/// (b) `TEPOCHCALLI_LOG=error` beats `RUST_LOG=debug`: neither the trail nor the
+/// file carry DEBUG lines (the file was written — direct milestones).
 #[test]
 fn precedencia_de_nivel_tepochcalli_log_error_vence_a_rust_log() {
     let state = tempfile::tempdir().expect("state fixture");
@@ -288,32 +291,32 @@ fn precedencia_de_nivel_tepochcalli_log_error_vence_a_rust_log() {
     assert_eq!(
         out.status.code(),
         Some(20),
-        "I4 debe fallar contra el proxy muerto:\n{}",
+        "I4 must fail against the dead proxy:\n{}",
         stderr_text(&out)
     );
     let trail = stderr_text(&out);
     assert!(
         !trail.contains(DEBUG_LINE),
-        "TEPOCHCALLI_LOG=error gana a RUST_LOG=debug en el trail:\n{trail}"
+        "TEPOCHCALLI_LOG=error wins over RUST_LOG=debug in the trail:\n{trail}"
     );
     let logs = logs_under(state.path());
-    assert!(!logs.is_empty(), "el install estrena su run-<pid>.log");
+    assert!(!logs.is_empty(), "the install debuts its run-<pid>.log");
     for (path, text) in read_all(&logs) {
         assert!(
             text.contains("install start"),
-            "el archivo sí se escribió: {}\n{text}",
+            "the file was written: {}\n{text}",
             path.display()
         );
         assert!(
             !text.contains(DEBUG_LINE),
-            "TEPOCHCALLI_LOG=error gana en el archivo {}: {text}",
+            "TEPOCHCALLI_LOG=error wins in the file {}: {text}",
             path.display()
         );
     }
 }
 
-/// (c) Sin `TEPOCHCALLI_LOG`, `RUST_LOG=debug` sí manda: la segunda regla de
-/// la precedencia se ve en el trail real, no solo en la función pura.
+/// (c) With no `TEPOCHCALLI_LOG`, `RUST_LOG=debug` does rule: the second rule of
+/// the precedence is seen in the real trail, not only in the pure function.
 #[test]
 fn precedencia_de_nivel_rust_log_abre_el_nivel_sin_tepochcalli_log() {
     let state = tempfile::tempdir().expect("state fixture");
@@ -329,20 +332,20 @@ fn precedencia_de_nivel_rust_log_abre_el_nivel_sin_tepochcalli_log() {
     assert_eq!(
         out.status.code(),
         Some(20),
-        "I4 debe fallar contra el proxy muerto:\n{}",
+        "I4 must fail against the dead proxy:\n{}",
         stderr_text(&out)
     );
     let trail = stderr_text(&out);
     assert!(
         trail.contains(DEBUG_LINE),
-        "RUST_LOG=debug abre el nivel cuando no hay TEPochcalli:\n{trail}"
+        "RUST_LOG=debug opens the level when there is no TEPOCHCALLI:\n{trail}"
     );
     assert!(!logs_under(state.path()).is_empty(), "run-<pid>.log");
 }
 
-/// (d) Sin ninguna variable el default beta (`tepochcalli=debug`) está
-/// SCOPED: el trail y el archivo llevan los hitos, pero nada DEBUG ajeno al
-/// crate — el comentario de `default_level_name` medido en un proceso real.
+/// (d) With no variable the beta default (`tepochcalli=debug`) is
+/// SCOPED: trail and file carry the milestones, but no DEBUG foreign to the
+/// crate — the `default_level_name` comment measured in a real process.
 #[test]
 fn precedencia_de_nivel_sin_variables_el_default_beta_es_cerrado() {
     let state = tempfile::tempdir().expect("state fixture");
@@ -352,25 +355,25 @@ fn precedencia_de_nivel_sin_variables_el_default_beta_es_cerrado() {
     assert_eq!(
         out.status.code(),
         Some(20),
-        "I4 debe fallar contra el proxy muerto:\n{}",
+        "I4 must fail against the dead proxy:\n{}",
         stderr_text(&out)
     );
     let trail = stderr_text(&out);
     assert!(
         !trail.contains(DEBUG_LINE),
-        "el default beta con scope no deja pasar DEBUG ajeno:\n{trail}"
+        "the scoped beta default lets no foreign DEBUG through:\n{trail}"
     );
     let logs = logs_under(state.path());
-    assert!(!logs.is_empty(), "el install estrena su run-<pid>.log");
+    assert!(!logs.is_empty(), "the install debuts its run-<pid>.log");
     for (path, text) in read_all(&logs) {
         assert!(
             text.contains("install start"),
-            "el archivo sí se escribió: {}\n{text}",
+            "the file was written: {}\n{text}",
             path.display()
         );
         assert!(
             !text.contains(DEBUG_LINE),
-            "el archivo tampoco lleva DEBUG ajeno {}: {text}",
+            "the file also carries no foreign DEBUG {}: {text}",
             path.display()
         );
     }

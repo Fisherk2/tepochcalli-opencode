@@ -350,8 +350,8 @@ mod tests {
         );
     }
 
-    /// L4-2 guard: https siempre; http loopback siempre; http no-loopback
-    /// solo con el mirror autorizado.
+    /// L4-2 guard: https always; loopback http always; non-loopback http
+    /// only with the authorized mirror.
     #[test]
     fn transport_guard_allows_https_and_loopback_http_only() {
         assert_eq!(

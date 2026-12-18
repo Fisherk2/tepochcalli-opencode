@@ -58,7 +58,7 @@ mod tests {
 
     #[test]
     fn la_fecha_civil_sigue_el_calendario_gregoriano() {
-        // 1970-01-01 y 2024-02-29 (bisiesto) medidos desde el epoch.
+        // 1970-01-01 and 2024-02-29 (leap) measured from the epoch.
         assert_eq!(civil_date(0), (1970, 1, 1));
         assert_eq!(civil_date(1_709_164_800), (2024, 2, 29));
     }
@@ -66,7 +66,7 @@ mod tests {
     #[test]
     fn el_reloj_nunca_paniquea() {
         let (secs, millis) = unix_now();
-        assert!(millis < 1000, "milisegundos fuera de rango: {millis}");
+        assert!(millis < 1000, "milliseconds out of range: {millis}");
         assert!(secs > 1_600_000_000, "epoch anterior a 2020: {secs}");
     }
 }

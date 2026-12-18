@@ -373,8 +373,8 @@ mod tests {
 
     #[test]
     fn config_bodies_combine_the_caller_header_byte_identically() {
-        // Trazabilidad del artefacto: la cabecera es del caller, el cuerpo lo
-        // ponen los generadores. Comillas/barras van en medio del escape.
+        // Artifact traceability: the header is the caller's, the body is set by
+        // the generators. Quotes/backslashes go mid-escape.
         let body = local_config(I3_LOCAL_HEADER, "BAAI/bge-m3", None, "cpu");
         assert_eq!(
             body,
@@ -388,7 +388,7 @@ mod tests {
              max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking\n\
              overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)\n"
         );
-        // Con SHA, `revision` va entre `model` y `device` (D59).
+        // With SHA, `revision` goes between `model` and `device` (D59).
         let pinned = local_config(I3_LOCAL_HEADER, "BAAI/bge-m3", Some("5617a9f"), "cpu");
         assert_eq!(
             pinned,
@@ -427,9 +427,9 @@ mod tests {
         );
     }
 
-    /// beta.17 (F1.1): con base, `api_base` va en `[embedding]` (con el escape
-    /// TOML de siempre) y el `model` queda pelado; sin base, cero clave —
-    /// byte a byte como beta.16.
+    /// beta.17 (F1.1): with a base, `api_base` goes in `[embedding]` (with the usual
+    /// TOML escape) and `model` stays bare; with no base, zero key —
+    /// byte by byte as in beta.16.
     #[test]
     fn external_config_writes_api_base_only_when_present() {
         let with_base = external_config(
@@ -445,26 +445,26 @@ mod tests {
                  api_base = \"https://opencode.ai/inference/go/openai/v1\"\n\
                  api_key = \"sk-1\"\n"
             ),
-            "api_base tras model y antes de api_key:\n{with_base}"
+            "api_base after model and before api_key:\n{with_base}"
         );
         assert!(
             !with_base.contains("api_version"),
-            "el wizard no escribe api_version:\n{with_base}"
+            "the wizard does not write api_version:\n{with_base}"
         );
         for absent in [None, Some(""), Some("  ")] {
             let body = external_config(I3_EXTERNAL_HEADER, "m", "sk-1", absent, None);
             assert!(
                 !body.contains("api_base"),
-                "sin base no se escribe la clave: {absent:?}\n{body}"
+                "with no base the key is not written: {absent:?}\n{body}"
             );
         }
     }
 
-    /// S8 (cierre F1.3/F4.3): el probe manual con éxito deja
-    /// `last_probe_dims`/`last_probe_latency_ms` tras `api_base` (o tras
-    /// `model` sin base) y antes de `api_key`; sin probe, cero claves
-    /// `last_probe_*` — TOML byte a byte como hoy. El wizard jamás escribe
-    /// `last_probe_cause` en este slice.
+    /// S8 (F1.3/F4.3 closure): the successful manual probe leaves
+    /// `last_probe_dims`/`last_probe_latency_ms` after `api_base` (or after
+    /// `model` with no base) and before `api_key`; with no probe, zero `last_probe_*` keys
+    /// `last_probe_*` — TOML byte by byte as today. The wizard never writes
+    /// `last_probe_cause` in this slice.
     #[test]
     fn external_config_writes_last_probe_only_when_present() {
         let probe = LastProbe {
@@ -485,7 +485,7 @@ mod tests {
                  last_probe_latency_ms = 42\n\
                  api_key = \"sk-1\"\n"
             ),
-            "evidencia tras api_base y antes de la clave:\n{with_both}"
+            "evidence after api_base and before the key:\n{with_both}"
         );
         let probe_no_base = external_config(
             I3_EXTERNAL_HEADER,
@@ -501,7 +501,7 @@ mod tests {
                  last_probe_latency_ms = 42\n\
                  api_key = \"sk-1\"\n"
             ),
-            "sin base, la evidencia sigue a model:\n{probe_no_base}"
+            "with no base, evidence follows model:\n{probe_no_base}"
         );
         let without = external_config(
             I3_EXTERNAL_HEADER,
@@ -512,11 +512,11 @@ mod tests {
         );
         assert!(
             !without.contains("last_probe"),
-            "sin probe no hay rastro last_probe_*:\n{without}"
+            "with no probe there is no last_probe_* trace:\n{without}"
         );
     }
 
-    /// ADR-020 §4.5: un branch/tag leído del TOML no se ofrece al gate.
+    /// ADR-020 §4.5: a branch/tag read from the TOML is not offered to the gate.
     #[test]
     fn read_completed_report_discards_a_non_sha_revision() {
         let Ok(vault) = tempfile::tempdir() else {
@@ -527,17 +527,17 @@ mod tests {
             panic!("write_config: {err:?}");
         }
         let report = read_completed_report(vault.path()).expect("config local ⇒ reporte");
-        assert_eq!(report.revision, None, "«main» no es SHA de 40 hex");
+        assert_eq!(report.revision, None, "'main' is not a 40-hex SHA");
     }
 
-    /// ADR-020 §4.4: la constancia es una clave más de `[embedding]`, escrita
-    /// por el mismo `write_config`; el cuerpo previo queda byte-idéntico.
+    /// ADR-020 §4.4: the record is one more `[embedding]` key, written by
+    /// the same `write_config`; the previous body stays byte-identical.
     #[test]
     fn trust_remote_code_is_appended_inside_the_embedding_section() {
         let body = local_config(I3_LOCAL_HEADER, "acme/embed", None, "cpu");
         let with_consent = with_trust_remote_code(&body);
-        // Sigue en `[embedding]`: tras las claves del embedder y antes de
-        // `[chunking]`; quitar la línea reproduce el cuerpo byte a byte.
+        // It stays in `[embedding]`: after the embedder keys and before
+        // `[chunking]`; removing the line reproduces the body byte by byte.
         let trust_at = with_consent
             .find("trust_remote_code = true")
             .expect("constancia presente");
@@ -545,9 +545,9 @@ mod tests {
         assert!(trust_at < with_consent.find("\n[chunking]").expect("[chunking]"));
         assert_eq!(with_consent.replace("trust_remote_code = true\n", ""), body);
         assert_eq!(with_consent.matches("trust_remote_code").count(), 1);
-        // Idempotente: la segunda llamada no duplica la clave.
+        // Idempotent: the second call does not duplicate the key.
         assert_eq!(with_trust_remote_code(&with_consent), with_consent);
-        // Sin `[chunking]` (cuerpos legados) se añade al final, como antes.
+        // With no `[chunking]` (legacy bodies) it is appended at the end, as before.
         let plain = "[embedding]\nprovider = \"local\"\n";
         assert_eq!(
             with_trust_remote_code(plain),
@@ -555,8 +555,8 @@ mod tests {
         );
     }
 
-    /// Beta.15: todo builder materializa el `[chunking]` documentado
-    /// (1536/192 BYTES) — el install limpio ya no obliga a copiarlo del
+    /// Beta.15: every builder materializes the documented `[chunking]`
+    /// (1536/192 BYTES) — a clean install no longer forces copying it from the
     /// `.example` a mano.
     #[test]
     fn all_builders_emit_the_default_chunking_block() {
@@ -575,9 +575,9 @@ mod tests {
         }
     }
 
-    /// Change/Delete no pisan un `[chunking]` a mano: el bloque viejo se
-    /// conserva verbatim (valores y comentarios); sin bloque previo manda
-    /// el default del builder.
+    /// Change/Delete do not overwrite a hand-made `[chunking]`: the old block is
+    /// preserved verbatim (values and comments); with no previous block the builder's
+    /// default rules.
     #[test]
     fn preserve_chunking_section_keeps_a_custom_block_verbatim() {
         let new_body = local_config(I3_LOCAL_HEADER, "m", None, "cpu");
@@ -599,9 +599,9 @@ mod tests {
         assert_eq!(untouched, new_body);
     }
 
-    /// ADR-031: C3/D3 tampoco deshacen la migración de U2 — un `[extraction]`
-    /// a mano (activa) o el bloque comentado anexado se anexa verbatim al
-    /// cuerpo nuevo; sin sección previa, el builder manda.
+    /// ADR-031: C3/D3 do not undo U2's migration either — a hand-made `[extraction]`
+    /// (active) or the appended commented block is appended verbatim to the
+    /// new body; with no previous section, the builder rules.
     #[test]
     fn preserve_extraction_section_keeps_the_old_block_verbatim() {
         let new_body = local_config(I3_LOCAL_HEADER, "m", None, "cpu");
@@ -621,7 +621,7 @@ mod tests {
             out.ends_with("# [extraction]\n# max_file_bytes = 104857600\n"),
             "got:\n{out}"
         );
-        // Sin sección previa y con sección en el cuerpo nuevo: intacto.
+        // With no previous section and with a section in the new body: intact.
         assert_eq!(
             preserve_extraction_section(&new_body, "[embedding]\nprovider = \"local\"\n"),
             new_body
@@ -629,7 +629,7 @@ mod tests {
         assert_eq!(preserve_extraction_section(&out, old_active), out);
     }
 
-    /// H9/ADR-015 (b): el cuerpo escribe el device ELEGIDO, no un `cpu` fijo.
+    /// H9/ADR-015 (b): the body writes the CHOSEN device, not a fixed `cpu`.
     #[test]
     fn local_config_writes_the_chosen_device() {
         let body = local_config(I3_LOCAL_HEADER, "m", None, "cuda");
@@ -637,8 +637,8 @@ mod tests {
         assert!(!body.contains("device = \"cpu\""), "got:\n{body}");
     }
 
-    /// `--resume` reconstruye el reporte CON su device: el artefacto y el
-    /// reporte no divergen (H9).
+    /// `--resume` rebuilds the report WITH its device: artifact and
+    /// report do not diverge (H9).
     #[test]
     fn read_completed_report_keeps_the_device() {
         let Ok(vault) = tempfile::tempdir() else {
@@ -652,8 +652,8 @@ mod tests {
         assert_eq!(report.device.as_deref(), Some("cuda:0"));
     }
 
-    /// ADR-021: el config vive en la raíz de `.tepochcalli/` (sin `config/`),
-    /// y la clave en claro sigue siendo usuario-privada (0600).
+    /// ADR-021: the config lives at the `.tepochcalli/` root (no `config/`),
+    /// and the plaintext key stays user-private (0600).
     #[cfg(unix)]
     #[test]
     fn config_is_written_at_the_runtime_root_with_mode_600() {
@@ -667,25 +667,22 @@ mod tests {
         .expect("write_config");
 
         let live = vault.path().join(".tepochcalli/tepochcalli.toml");
-        assert_eq!(config_path(vault.path()), live, "ruta canónica del config");
-        let body = std::fs::read_to_string(&live).expect("config en la raíz del runtime");
-        assert!(
-            body.contains("sk-ficticia"),
-            "config escrito y leído de vuelta"
-        );
+        assert_eq!(config_path(vault.path()), live, "canonical config path");
+        let body = std::fs::read_to_string(&live).expect("config at the runtime root");
+        assert!(body.contains("sk-ficticia"), "config written and read back");
         let mode = std::fs::metadata(&live)
-            .expect("metadata del config")
+            .expect("config metadata")
             .permissions()
             .mode();
-        assert_eq!(mode & 0o777, 0o600, "clave en claro ⇒ 600, mode {mode:o}");
+        assert_eq!(mode & 0o777, 0o600, "plaintext key ⇒ 600, mode {mode:o}");
         assert!(
             !vault.path().join(".tepochcalli/config").exists(),
-            "no se recrea el antiguo config/"
+            "the old config/ is not recreated"
         );
     }
 
-    /// L2-5: un rename que falla (destino ocupado por un dir) limpia el
-    /// `.tmp` best-effort — la raíz del runtime no queda con residuo.
+    /// L2-5: a failing rename (destination occupied by a dir) cleans the
+    /// `.tmp` best-effort — the runtime root keeps no residue.
     #[test]
     fn failed_rename_cleans_the_config_tmp() {
         let Ok(vault) = tempfile::tempdir() else {
@@ -693,7 +690,7 @@ mod tests {
         };
         let live = config_path(vault.path());
         if let Err(err) = std::fs::create_dir_all(&live) {
-            panic!("sabotage: live config como dir: {err}");
+            panic!("sabotage: live config as dir: {err}");
         }
         assert_eq!(
             write_config(vault.path(), "[embedding]\nprovider = \"local\"\n"),
@@ -702,12 +699,12 @@ mod tests {
         let tmp = live.with_extension("toml.tmp");
         assert!(
             !tmp.exists(),
-            "el .tmp debe quedarse limpio tras el fallo, no como residuo"
+            "the .tmp must stay clean after the failure, not as residue"
         );
     }
 
-    /// La config lleva la clave de la ruta 4 en claro: usuario-privado
-    /// aunque la umask del proceso sea abierta (L2-1).
+    /// The config carries route 4's key in plaintext: user-private even if
+    /// the process umask is open (L2-1).
     #[cfg(unix)]
     #[test]
     fn write_config_leaves_the_config_user_private() {
@@ -719,14 +716,14 @@ mod tests {
             panic!("write_config: {err:?}");
         }
         let Ok(meta) = std::fs::metadata(config_path(vault.path())) else {
-            panic!("config debe existir tras write_config");
+            panic!("config must exist after write_config");
         };
         let mode = meta.permissions().mode();
-        assert_eq!(mode & 0o077, 0, "sin rwx para grupo/otros, mode {mode:o}");
+        assert_eq!(mode & 0o077, 0, "no rwx for group/others, mode {mode:o}");
     }
 
-    /// El `.tmp` lleva la API key: debe nacer 0600, no 0666 & ~umask con un
-    /// `chmod` posterior (esa ventana era legible por grupo/otros).
+    /// The `.tmp` carries the API key: it must be born 0600, not 0666 & ~umask with a
+    /// later `chmod` (that window was readable by group/others).
     #[cfg(unix)]
     #[test]
     fn config_tmp_is_created_user_private() {
@@ -736,9 +733,9 @@ mod tests {
         let tmp = vault.path().join("tepochcalli.toml.tmp");
         write_private(&tmp, "api_key = \"sk-ficticia\"\n").expect("write_private");
         let mode = std::fs::metadata(&tmp)
-            .expect("metadata del .tmp")
+            .expect("metadata of the .tmp")
             .permissions()
             .mode();
-        assert_eq!(mode & 0o777, 0o600, "el .tmp nace 0600, mode {mode:o}");
+        assert_eq!(mode & 0o777, 0o600, "the .tmp is born 0600, mode {mode:o}");
     }
 }

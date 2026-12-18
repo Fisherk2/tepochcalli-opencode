@@ -1,12 +1,12 @@
-//! T19: desinstall sobre un venv sintético grande (muchas entradas anidadas y
-//! un symlink que sale del vault). RED-first: los contadores deterministas
-//! `entries_removed`/`workers_used` no existen todavía en `UninstallReport`.
+//! T19: uninstall over a large synthetic venv (many nested entries and
+//! an outgoing symlink). RED-first: the deterministic counters
+//! `entries_removed`/`workers_used` do not exist yet in `UninstallReport`.
 //!
-//! Dos pruebas complementarias: el binario real completa R1–R4 sin tocar el
-//! material del usuario ni el destino externo, y la llamada de biblioteca
-//! expone la evidencia numérica del borrado acotado. La tercera cubre la ruta
-//! finish-removal: un SIGINT en R3 deja el staging pendiente y la siguiente
-//! corrida lo completa (R3–R4) en vez de descartarlo.
+//! Two complementary checks: the real binary completes R1–R4 without touching
+//! user material or the external destination, and the library call
+//! exposes the numeric evidence of the bounded deletion. The third covers the
+//! finish-removal path: a SIGINT in R3 leaves the staging pending and the next
+//! run finishes it (R3–R4) instead of discarding it.
 
 mod common;
 
@@ -19,8 +19,8 @@ use common::UiEvent;
 use common::{LogSink, TapUi};
 use tepochcalli::application::maintenance::run_uninstall;
 
-/// Vault con tres scopes, un venv sintético de cientos de entradas y un
-/// symlink saliente; devuelve también el material que debe quedar intacto.
+/// Vault with three scopes, a synthetic venv of hundreds of entries and an
+/// outgoing symlink; also returns the material that must stay intact.
 struct Fixture {
     vault: tempfile::TempDir,
     outside: tempfile::TempDir,
@@ -29,22 +29,22 @@ struct Fixture {
     scope_entries: u64,
 }
 
-/// Cuenta entradas reales sin seguir symlinks (un enlace cuenta como una).
+/// Counts real entries without following symlinks (a link counts as one).
 fn count_entries(path: &Path) -> u64 {
     let kind = std::fs::symlink_metadata(path)
-        .expect("entrada del fixture")
+        .expect("fixture entry")
         .file_type();
     if !kind.is_dir() {
         return 1;
     }
     std::fs::read_dir(path)
-        .expect("lectura del fixture")
+        .expect("fixture reading")
         .map(|entry| count_entries(&entry.expect("dir entry").path()))
         .sum::<u64>()
         + 1
 }
 
-/// Instantánea ordenada de los ficheros del usuario (nada de scopes ni backup).
+/// Ordered snapshot of the user's files (no scopes nor backup).
 fn user_snapshot(vault: &Path) -> Vec<(String, Vec<u8>)> {
     let watched = [
         "AGENTS.md",
@@ -57,10 +57,7 @@ fn user_snapshot(vault: &Path) -> Vec<(String, Vec<u8>)> {
         .iter()
         .map(|rel| {
             let path = vault.join(rel);
-            (
-                rel.to_string(),
-                std::fs::read(&path).expect("fichero de usuario"),
-            )
+            (rel.to_string(), std::fs::read(&path).expect("user file"))
         })
         .collect()
 }
@@ -68,17 +65,17 @@ fn user_snapshot(vault: &Path) -> Vec<(String, Vec<u8>)> {
 fn assert_aftermath(fixture: &Fixture) {
     let vault = fixture.vault.path();
     for scope in [".opencode", ".tepochcalli", "opencode.json"] {
-        assert!(!vault.join(scope).exists(), "{scope} debe desaparecer");
+        assert!(!vault.join(scope).exists(), "{scope} must disappear");
     }
     assert_eq!(
         user_snapshot(vault),
         fixture.user_files,
-        "notas, PDF, .obsidian/ y AGENTS.md byte-idénticos"
+        "notes, PDF, .obsidian/ and AGENTS.md byte-identical"
     );
     assert_eq!(
         std::fs::read(fixture.outside.path().join("secreto.txt")).expect("destino externo intacto"),
         fixture.outside_bytes,
-        "el symlink saliente nunca se sigue"
+        "the outgoing symlink is never followed"
     );
     let names: Vec<String> = std::fs::read_dir(vault)
         .expect("vault legible")
@@ -89,30 +86,30 @@ fn assert_aftermath(fixture: &Fixture) {
         !names
             .iter()
             .any(|name| name.starts_with(".tepochcalli-backup-")),
-        "el remove no crea backups con nombre: {names:?}"
+        "remove creates no named backups: {names:?}"
     );
     assert!(
         !names
             .iter()
             .any(|name| name.starts_with(tepochcalli::STAGING_DIR)),
-        "el staging se borra tras el remove: {names:?}"
+        "the staging is deleted after remove: {names:?}"
     );
 }
 
 fn fixture() -> Fixture {
     let vault = tempfile::tempdir().expect("vault temporal");
-    let outside = tempfile::tempdir().expect("destino externo al vault");
+    let outside = tempfile::tempdir().expect("destination outside the vault");
     let outside_bytes = b"material externo: no se toca\n".to_vec();
     std::fs::write(outside.path().join("secreto.txt"), &outside_bytes).expect("destino externo");
 
-    // .opencode/ con anidamiento.
+    // .opencode/ with nesting.
     let agents = vault.path().join(".opencode/agents");
     std::fs::create_dir_all(&agents).expect("fixture .opencode");
     for name in ["kukulkan.md", "tlacuilo.md"] {
         std::fs::write(agents.join(name), "# agente\n").expect("agente");
     }
 
-    // .tepochcalli/ con venv sintético: 4 paquetes × 8 módulos × 8 ficheros.
+    // .tepochcalli/ with a synthetic venv: 4 packages × 8 modules × 8 files.
     let runtime = vault.path().join(".tepochcalli");
     std::fs::create_dir_all(&runtime).expect("fixture runtime");
     std::fs::write(
@@ -128,13 +125,12 @@ fn fixture() -> Fixture {
             let dir = packages.join(format!("pkg{package}/mod{module}"));
             std::fs::create_dir_all(&dir).expect("fixture venv");
             for file in 0..8 {
-                std::fs::write(dir.join(format!("f{file}.py")), b"# modulo\n")
-                    .expect("fichero venv");
+                std::fs::write(dir.join(format!("f{file}.py")), b"# modulo\n").expect("venv file");
             }
         }
     }
-    // `MODEL_DIR` con un snapshot materializado: R1 lo lista con badge
-    // `delete` y R3 lo borra (la partición R2→R4 conserva el contador total).
+    // `MODEL_DIR` with a materialized snapshot: R1 lists it with the `delete` badge
+    // and R3 deletes it (the R2→R4 partition keeps the total counter).
     let models = runtime.join(
         "models/paraphrase-multilingual-MiniLM-L12-v2@abc123abc123abc123abc123abc123abc123abcd",
     );
@@ -149,7 +145,7 @@ fn fixture() -> Fixture {
 
     std::fs::write(vault.path().join("opencode.json"), "{}\n").expect("opencode.json");
 
-    // Material del usuario: jamás entra en el alcance de H8.
+    // User material: never enters the scope of H8.
     std::fs::create_dir_all(vault.path().join("00-resources")).expect("resources");
     std::fs::write(vault.path().join("00-resources/nota.md"), "# nota\n").expect("nota");
     std::fs::write(
@@ -183,7 +179,7 @@ fn e2e_desinstall_large_venv_through_binary_keeps_user_and_external_files() {
         .args(["remove", "--vault", vault, "--confirm", "--non-interactive"])
         .stdin(Stdio::null())
         .output()
-        .expect("spawn del binario");
+        .expect("binary spawn");
     assert_eq!(out.status.code(), Some(0), "{}", stderr_text(&out));
     assert_aftermath(&fixture);
 }
@@ -198,16 +194,16 @@ fn e2e_desinstall_large_venv_reports_deterministic_removal_counters() {
     assert_eq!(
         report.entries_removed,
         fixture.scope_entries + 2,
-        "contador determinista: los dos scopes directorio + opencode.json + el staging"
+        "deterministic counter: the two directory scopes + opencode.json + the staging"
     );
     assert_eq!(
         report.workers_used, 8,
-        "paralelismo acotado a 8 workers con trabajo de sobra"
+        "parallelism bounded to 8 workers with plenty of work"
     );
 }
 
-/// Paneles de la corrida, en orden: títulos y cuerpos para afirmar el orden
-/// R1→V-17 y la honestidad de V-18 sin acoplarse al `Ui` real.
+/// Panels of the run, in order: titles and bodies to assert the R1→V-17 order
+/// and the honesty of V-18 without coupling to the real `Ui`.
 fn panel_titles(ui: &TapUi) -> Vec<String> {
     ui.events()
         .iter()
@@ -229,8 +225,8 @@ fn panel_text(ui: &TapUi) -> String {
         .join("\n")
 }
 
-/// R1 lista `MODEL_DIR` con badge `delete` en <3 s: el listado es solo
-/// metadata (nombres, directorios, pesos), sin hash ni red.
+/// R1 lists `MODEL_DIR` with the `delete` badge in <3 s: the listing is only
+/// metadata (names, directories, weights), no hashing nor network.
 #[test]
 fn r1_lista_modelos_con_badge_delete_en_menos_de_3s() {
     let fixture = fixture();
@@ -241,31 +237,31 @@ fn r1_lista_modelos_con_badge_delete_en_menos_de_3s() {
     LogSink::uninstall();
     assert!(
         started.elapsed() < Duration::from_secs(3),
-        "R1–R4 sobre el fixture pequeño: {:?}",
+        "R1–R4 over the small fixture: {:?}",
         started.elapsed()
     );
-    // F7/F8: el scan R1 va por log y no hay panel de cierre interno.
+    // F7/F8: the R1 scan goes via log and there is no internal closing panel.
     let text = sink.text();
     assert!(
         text.contains("[delete]"),
-        "R1 lleva badge `delete` en el log, got:\n{text}"
+        "R1 carries the `delete` badge in the log, got:\n{text}"
     );
     assert!(
         text.contains("paraphrase-multilingual-MiniLM-L12-v2@"),
-        "R1 nombra el snapshot, got:\n{text}"
+        "R1 names the snapshot, got:\n{text}"
     );
     let titles = panel_titles(&ui);
     assert!(
         !titles.contains(&"Scanning installed models…".to_string())
             && !titles.contains(&"Remove complete".to_string()),
-        "sin paneles titulados de scan/cierre (F7/F8): {titles:?}"
+        "without scan/closing titled panels (F7/F8): {titles:?}"
     );
 }
 
-/// SIGINT en R3 ⇒ la siguiente corrida ofrece «Finish removal» y completa
-/// R3–R4: el staging pendiente se termina, nunca se descarta a medias. El
-/// estado parcial se construye moviendo (R2 ya sacó el harness del vault y
-/// R3 dejó `models/` en el staging, con el resto del runtime aún en su sitio).
+/// SIGINT in R3 ⇒ the next run offers "Finish removal" and finishes
+/// R3–R4: the pending staging is finished, never discarded half-way. The
+/// partial state is built by moving (R2 already took the harness out of the vault and
+/// R3 left `models/` in the staging, with the rest of the runtime still in place).
 #[test]
 fn remove_interrumpido_en_r3_se_completa_con_finish_removal() {
     let fixture = fixture();
@@ -281,24 +277,24 @@ fn remove_interrumpido_en_r3_se_completa_con_finish_removal() {
     let sink = LogSink::install();
     let report = run_uninstall(&ui, vault).expect("finish removal completa R3–R4");
     LogSink::uninstall();
-    assert!(report.removed, "había borrado pendiente que terminar");
+    assert!(report.removed, "had deleted pending work to finish");
     assert_aftermath(&fixture);
 
-    // F7/F8: la reanudación se anuncia por log; sin paneles titulados.
+    // F7/F8: resumption is announced via log; no titled panels.
     let log = sink.text();
     assert!(
         log.contains("Completing the pending deletion"),
-        "la corrida reanudada avisa por log que termina, no que empieza: {log}"
+        "the resumed run warns via log that it finishes, not that it starts: {log}"
     );
     let titles = panel_titles(&ui);
     assert!(
         !titles.contains(&"Finish removal".to_string())
             && !titles.contains(&"Remove complete".to_string()),
-        "sin paneles titulados de reanudación/cierre (F7/F8): {titles:?}"
+        "without resumption/closing titled panels (F7/F8): {titles:?}"
     );
     let text = format!("{}\n{log}", panel_text(&ui));
     assert!(
         !text.to_lowercase().contains("restor"),
-        "V-18 no promete restore en ninguna forma (no existe backup), got:\n{text}"
+        "V-18 promises no restore in any form (there is no backup), got:\n{text}"
     );
 }

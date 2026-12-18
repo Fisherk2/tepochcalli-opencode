@@ -120,7 +120,7 @@ pub(crate) fn deps_delta(
 mod tests {
     use super::deps_delta;
 
-    /// Lock sintético mínimo: raíz editable (versión propia) + bloque dev.
+    /// Minimal synthetic lock: editable root (own version) + dev block.
     pub(super) fn lock(root: &str, packages: &[(&str, &str)], dev: &[&str]) -> String {
         let mut text = format!(
             "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"{root}\"\nsource = {{ editable = \".\" }}\n"
@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(
             deps_delta(Some(&old), Some("cpu"), &new, "cpu"),
             Some(vec![]),
-            "solo la versión raíz propia cambió: sin delta"
+            "only the own root version changed: no delta"
         );
     }
 
@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(
             deps_delta(Some(&old), Some("cpu"), &same, "cpu"),
             Some(vec![]),
-            "pelón y +cpu colapsan a +cpu en ambos lados"
+            "bare and +cpu collapse to +cpu on both sides"
         );
         let bumped = lock(
             "0.1.0b21",
@@ -271,7 +271,7 @@ mod tests {
             (Some(old.as_str()), Some("bogus")),
         ] {
             let delta = deps_delta(old_lock, old_extra, &new, "cpu").expect("nuevo legible");
-            assert_eq!(delta.len(), 2, "todo NEW: {delta:?}");
+            assert_eq!(delta.len(), 2, "everything NEW: {delta:?}");
             assert!(
                 delta.iter().all(|line| line.ends_with("-> NEW")),
                 "{delta:?}"
@@ -298,7 +298,7 @@ mod gate_tests {
 
     use super::tests::lock;
 
-    /// Ui mínima de la puerta: graba paneles y cuenta selects.
+    /// Minimal Ui of the gate: records panels and counts selects.
     #[derive(Default)]
     struct GateCapture {
         panel: RefCell<Option<(String, String)>>,
@@ -373,10 +373,14 @@ mod gate_tests {
             Some("cpu"),
             true,
         )
-        .expect("puerta sin delta");
+        .expect("gate with no delta");
         assert_eq!(delta, Some(vec![]));
-        assert_eq!(*ui.selects.borrow(), 0, "sin select con delta vacío y skip");
-        assert!(ui.panel.borrow().is_none(), "sin pantalla");
+        assert_eq!(
+            *ui.selects.borrow(),
+            0,
+            "no select with an empty delta and skip"
+        );
+        assert!(ui.panel.borrow().is_none(), "no screen");
     }
 
     #[test]
@@ -416,9 +420,9 @@ mod gate_tests {
             Some("cpu"),
             true,
         )
-        .expect("puerta con delta");
+        .expect("gate with a delta");
         assert_eq!(delta.expect("legible").len(), 3);
-        assert_eq!(*ui.selects.borrow(), 1, "con delta sí pregunta");
+        assert_eq!(*ui.selects.borrow(), 1, "with a delta it does ask");
         let (_, body) = ui.panel.borrow().clone().expect("pantalla V-19");
         for expected in [
             "Dependencies that will be downloaded: (3)",
@@ -451,7 +455,7 @@ mod gate_tests {
             Some("cpu"),
             false,
         )
-        .expect("puerta no interactiva");
+        .expect("non-interactive gate");
         assert_eq!(delta.expect("legible").len(), 1);
         assert_eq!(*ui.selects.borrow(), 0);
         let (_, body) = ui.panel.borrow().clone().expect("aviso V-19");

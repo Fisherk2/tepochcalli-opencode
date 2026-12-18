@@ -370,27 +370,27 @@ mod tests {
     };
     use crate::domain::WizardError;
 
-    /// La concesión es de UNA corrida: el writer la consume una sola vez y
-    /// el gate la pone a `false` al empezar (sin herencia entre corridas).
+    /// The concession is of ONE run: the writer consumes it only once and
+    /// the gate sets it to `false` at start (no inheritance between runs).
     #[test]
     fn embedder_gate_remote_code_consent_is_one_shot() {
         set_remote_code_consent(false);
         assert!(!take_remote_code_consent());
         set_remote_code_consent(true);
-        assert!(take_remote_code_consent(), "el Sí llega al writer");
-        assert!(!take_remote_code_consent(), "una sola lectura");
+        assert!(take_remote_code_consent(), "the Yes reaches the writer");
+        assert!(!take_remote_code_consent(), "a single read");
     }
 
     #[test]
     fn gate_marca_un_solo_hito_de_descarga_para_el_install() {
-        assert!(!take_gate_stage(), "buzón vacío al empezar");
+        assert!(!take_gate_stage(), "empty mailbox at start");
         mark_gate_stage();
-        assert!(take_gate_stage(), "el punto de UI del gate lo reporta");
-        assert!(!take_gate_stage(), "una sola lectura");
+        assert!(take_gate_stage(), "the gate's UI point reports it");
+        assert!(!take_gate_stage(), "a single read");
     }
 
-    /// R-offline-2 vive en `model_download` (dueño de la descarga desde S2):
-    /// la purga del gate delega en `purge_new_snapshots` y se pinnea allí.
+    /// R-offline-2 lives in `model_download` (download owner since S2):
+    /// gate purging delegates to `purge_new_snapshots` and is pinned there.
     #[test]
     fn purge_partials_tolerates_a_missing_models_dir() {
         let Ok(vault) = tempfile::tempdir() else {
@@ -401,10 +401,10 @@ mod tests {
         purge_partials(vault.path(), &before);
     }
 
-    /// El path estable del snapshot es el MISMO que resuelven write y read del
-    /// flow (`config.py`: `model_slug` + `embedding_model_path`). Los dos
-    /// literales son SHAs reales de HF; si la fórmula cambia en un lado, este
-    /// test lo dice antes de que el read path devuelva `E_MODEL_INVALID`.
+    /// The snapshot's stable path is the SAME one write and read resolve of the
+    /// flow (`config.py`: `model_slug` + `embedding_model_path`). Both
+    /// literals are real HF SHAs; if the formula changes on one side, this
+    /// test says so before the read path returns `E_MODEL_INVALID`.
     #[test]
     fn model_dir_is_the_flow_snapshot_path() {
         let vault = std::path::Path::new("/v");
@@ -418,7 +418,7 @@ mod tests {
                 "paraphrase-multilingual-MiniLM-L12-v2@e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
             )
         );
-        // Un id con `/` es UN nivel de directorio, no una ruta anidada.
+        // An id with `/` is ONE directory level, not a nested path.
         assert_eq!(
             model_dir(vault, "BAAI/bge-m3", "5617a9f"),
             vault
@@ -428,9 +428,9 @@ mod tests {
         );
     }
 
-    /// El `.cache/` de HF no es un snapshot cargable (el read path lo
-    /// descarta en `model_store.snapshot_defect`): ni ausente, ni vacío, ni
-    /// con solo bookkeeping pasan el gate; con pesos sí.
+    /// HF's `.cache/` is not a loadable snapshot (the read path discards it in
+    /// `model_store.snapshot_defect`): neither absent, nor empty, nor with
+    /// only bookkeeping passes the gate; with weights it does.
     #[test]
     fn verify_materialized_requires_weights_outside_the_cache() {
         let vault = tempfile::tempdir().expect("tempdir");
@@ -438,14 +438,14 @@ mod tests {
         let check = || verify_materialized(vault.path(), "m", Some("abc123"));
         assert_eq!(check(), Err(WizardError::PhaseFailed), "ausente");
         std::fs::create_dir_all(&dir).expect("mkdir");
-        assert_eq!(check(), Err(WizardError::PhaseFailed), "vacío");
+        assert_eq!(check(), Err(WizardError::PhaseFailed), "empty");
         let cache = dir.join(".cache").join("huggingface");
         std::fs::create_dir_all(&cache).expect("mkdir cache");
         std::fs::write(cache.join("blob"), b"x").expect("write cache");
-        assert_eq!(check(), Err(WizardError::PhaseFailed), "solo `.cache/`");
+        assert_eq!(check(), Err(WizardError::PhaseFailed), "only `.cache/`");
         std::fs::write(dir.join("config.json"), b"{}").expect("write config");
         std::fs::write(dir.join("model.safetensors"), b"w").expect("write weights");
-        assert!(check().is_ok(), "con pesos sí está materializado");
+        assert!(check().is_ok(), "with weights it is indeed materialized");
     }
 
     #[test]
@@ -463,8 +463,8 @@ mod tests {
 
     #[test]
     fn gate_false_is_a_load_failure_not_the_hf_tag_prefilter() {
-        // `ModelInvalid` está reservado al pre-filtro de tags de la ruta 3;
-        // un `ok:false` del gate nunca puede reclamar ese significado.
+        // `ModelInvalid` is reserved to route 3's tag pre-filter;
+        // a gate `ok:false` can never claim that meaning.
         for body in [
             "{\"ok\":false,\"code\":\"E_MODEL_INVALID\"}",
             "{\"ok\":false,\"error_code\":\"E_NET_LOAD\",\"detail\":\"cuda: no device\"}",

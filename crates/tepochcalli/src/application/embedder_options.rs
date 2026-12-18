@@ -331,8 +331,8 @@ mod tests {
         }
     }
 
-    /// D8.2: los cuatro estados tienen un marcador y un texto fijos — son los
-    /// que ve el usuario en la confirmación previa a la descarga.
+    /// D8.2: the four states have a fixed marker and text — they are what
+    /// the user sees in the pre-download confirmation.
     #[test]
     fn badge_markers_and_labels_are_stable() {
         use super::{badge_label, recommendation_marker};
@@ -348,9 +348,9 @@ mod tests {
         }
     }
 
-    /// ADR-020 (enmienda 2026-12-03): CUDA solo existe si la sonda vio GPU;
-    /// el resto de filas y su orden no cambian con el hardware. S7: tras
-    /// CUDA va la fila cuda:N (misma elección, con índice que teclear).
+    /// ADR-020 (amendment 2026-12-03): CUDA only exists if the probe saw a GPU;
+    /// the rest of the rows and their order do not change with the hardware. S7: after
+    /// CUDA goes the cuda:N row (same choice, with an index to type).
     #[test]
     fn cuda_row_exists_only_when_the_probe_saw_a_gpu() {
         let sin_gpu: Vec<EmbedderChoice> = embedder_rows(&facts(false))
@@ -364,7 +364,7 @@ mod tests {
                 EmbedderChoice::ExternalApi,
                 EmbedderChoice::ConfigureLater,
             ],
-            "sin GPU no hay fila CUDA"
+            "with no GPU there is no CUDA row"
         );
         let con_gpu: Vec<(EmbedderChoice, String)> = embedder_rows(&facts(true));
         let choices: Vec<EmbedderChoice> = con_gpu.iter().map(|(choice, _)| *choice).collect();
@@ -377,15 +377,15 @@ mod tests {
                 EmbedderChoice::ExternalApi,
                 EmbedderChoice::ConfigureLater,
             ],
-            "con GPU la fila CUDA va segunda y cuda:N tercera"
+            "with a GPU the CUDA row goes second and cuda:N third"
         );
-        assert!(is_cuda_n_row(&con_gpu, 2), "la tercera fila es cuda:N");
-        assert!(!is_cuda_n_row(&con_gpu, 1), "CUDA no es cuda:N");
-        assert!(!is_cuda_n_row(&con_gpu, 99), "fuera de rango no es cuda:N");
+        assert!(is_cuda_n_row(&con_gpu, 2), "the third row is cuda:N");
+        assert!(!is_cuda_n_row(&con_gpu, 1), "CUDA is not cuda:N");
+        assert!(!is_cuda_n_row(&con_gpu, 99), "out of range is not cuda:N");
     }
 
-    /// ADR-027/028: la fila CUDA muestra badge + CC medido; bajo 7.5 añade
-    /// la rueda cu126 (la única que compila esas arch). Sin CC, badge solo.
+    /// ADR-027/028: the CUDA row shows badge + measured CC; below 7.5 it adds
+    /// the cu126 wheel (the only one compiling those archs). With no CC, badge only.
     #[test]
     fn cuda_row_shows_the_measured_cc() {
         let cuda_label = |cc: Option<(u8, u8)>| {
@@ -393,7 +393,7 @@ mod tests {
                 .into_iter()
                 .map(|(_, label)| label)
                 .find(|label| label.starts_with("CUDA"))
-                .expect("con GPU hay fila CUDA")
+                .expect("with a GPU there is a CUDA row")
         };
         assert_eq!(
             cuda_label(Some((6, 1))),
@@ -406,12 +406,12 @@ mod tests {
         assert_eq!(cuda_label(None), "CUDA [NVIDIA] — use the GPU");
     }
 
-    /// ADR-028: matriz por vendor — cada vendor detectado ofrece su bloque
-    /// (fila + fila :N con badge); el vendor equivocado jamás es opción
-    /// seleccionable y su línea bloqueada nombra la GPU detectada.
+    /// ADR-028: matrix per vendor — each detected vendor offers its block
+    /// (row + :N row with badge); the wrong vendor is NEVER a selectable option
+    /// and its blocked line names the detected GPU.
     #[test]
     fn rows_are_vendor_gated_with_blocked_lines_for_the_other_vendor() {
-        // Solo AMD: CPU + ROCm + rocm:N + API + Later; CUDA bloqueada.
+        // AMD only: CPU + ROCm + rocm:N + API + Later; blocked CUDA.
         let amd_only = facts_with(vec![amd(Some("gfx1100"))]);
         let rows = embedder_rows(&amd_only);
         let labels: Vec<&str> = rows.iter().map(|(_, label)| label.as_str()).collect();
@@ -427,34 +427,34 @@ mod tests {
         );
         assert!(
             labels.iter().all(|label| !label.starts_with("CUDA")),
-            "CUDA jamás es seleccionable en un host AMD: {labels:?}"
+            "CUDA is never selectable on an AMD host: {labels:?}"
         );
-        assert!(is_rocm_n_row(&rows, 2), "tercera fila es rocm:N");
+        assert!(is_rocm_n_row(&rows, 2), "third row is rocm:N");
         assert!(!is_rocm_n_row(&rows, 1));
         assert_eq!(
             blocked_vendor_lines(&amd_only),
             ["CUDA [NVIDIA] — not for your AMD GPU (detected: amd, gfx1100) [Blocked option]"]
         );
-        // Sin gfx sonda, la línea bloqueada omite el detalle gfx.
+        // With no gfx probe, the blocked line omits the gfx detail.
         assert_eq!(
             blocked_vendor_lines(&facts_with(vec![amd(None)])),
             ["CUDA [NVIDIA] — not for your AMD GPU (detected: amd) [Blocked option]"]
         );
 
-        // Solo NVIDIA: simétrico, con CC en la línea bloqueada.
+        // NVIDIA only: symmetric, with CC in the blocked line.
         let nv_only = facts_with(vec![nvidia(Some((8, 6)))]);
         let rows = embedder_rows(&nv_only);
         assert!(
             rows.iter()
                 .all(|(choice, _)| *choice != EmbedderChoice::LocalRocm),
-            "ROCm jamás es seleccionable en un host NVIDIA: {rows:?}"
+            "ROCm is never selectable on an NVIDIA host: {rows:?}"
         );
         assert_eq!(
             blocked_vendor_lines(&nv_only),
             ["ROCm [AMD] — not for your NVIDIA GPU (detected: nvidia, cc 8.6) [Blocked option]"]
         );
 
-        // Ambos vendors: los dos bloques, sin líneas bloqueadas.
+        // Both vendors: the two blocks, no blocked lines.
         let both = facts_with(vec![nvidia(Some((8, 6))), amd(Some("gfx1100"))]);
         let rows = embedder_rows(&both);
         let choices: Vec<EmbedderChoice> = rows.iter().map(|(choice, _)| *choice).collect();
@@ -472,11 +472,11 @@ mod tests {
         );
         assert!(blocked_vendor_lines(&both).is_empty());
 
-        // Ninguno: sin filas GPU y sin bloqueadas (AC-d histórico).
+        // Neither: no GPU rows nor blocked ones (historical AC-d).
         assert!(blocked_vendor_lines(&facts(false)).is_empty());
     }
 
-    /// ADR-028: la fila rocm:N persiste `cuda:N` (shim HIP), igual que cuda:N.
+    /// ADR-028: the rocm:N row persists `cuda:N` (HIP shim), like cuda:N.
     #[test]
     fn ask_rocm_device_persists_cuda_index() {
         use crate::domain::{MenuAction, WizardError};
@@ -520,14 +520,14 @@ mod tests {
             inputs: RefCell::new(VecDeque::from(["3".to_string()])),
         };
         assert_eq!(
-            ask_rocm_device(&ui).expect("índice válido"),
+            ask_rocm_device(&ui).expect("valid index"),
             "cuda:3",
             "rocm:N persiste cuda:N (HIP)"
         );
     }
 
-    /// S7: el índice N se teclea (default 0); vacío o letras re-preguntan,
-    /// un script agotado aborta tipado.
+    /// S7: index N is typed (default 0); empty or letters re-ask,
+    /// an exhausted script aborts in a typed way.
     #[test]
     fn ask_cuda_device_repite_hasta_un_indice_numerico() {
         use crate::domain::{MenuAction, WizardError};

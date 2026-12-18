@@ -338,12 +338,12 @@ mod tests {
 
     const SHA: &str = "abcdef1234567890abcdef1234567890abcdef12";
 
-    /// El comando de descarga es el exacto de ADR-023 §4.4 (orden y flags).
+    /// The download command is exactly ADR-023 §4.4's (order and flags).
     #[test]
     fn download_argv_is_the_exact_adr_command() {
         let dest = Path::new("/m/BAAI__bge-m3@abc");
         assert_eq!(
-            download_argv("BAAI/bge-m3", SHA, dest).expect("argv válido"),
+            download_argv("BAAI/bge-m3", SHA, dest).expect("valid argv"),
             [
                 "--from",
                 "huggingface_hub==2.7.0",
@@ -365,7 +365,7 @@ mod tests {
     #[test]
     fn models_info_pregunta_el_sha_del_head_en_json() {
         assert_eq!(
-            models_info_argv("BAAI/bge-m3").expect("argv válido"),
+            models_info_argv("BAAI/bge-m3").expect("valid argv"),
             [
                 "--from",
                 "huggingface_hub==2.7.0",
@@ -385,7 +385,7 @@ mod tests {
     fn dry_run_es_la_descarga_mas_dry_run_y_json() {
         let dest = Path::new("/m/s@s");
         assert_eq!(
-            dry_run_argv("m", SHA, dest).expect("argv válido"),
+            dry_run_argv("m", SHA, dest).expect("valid argv"),
             [
                 "--from",
                 "huggingface_hub==2.7.0",
@@ -407,7 +407,7 @@ mod tests {
         );
     }
 
-    /// La puerta del chokepoint rechaza id/revisión hostiles antes de spawnear.
+    /// The chokepoint gate rejects hostile id/revision before spawning.
     #[test]
     fn builders_reject_a_hostile_id_or_revision() {
         let dest = Path::new("/m/s@s");
@@ -432,7 +432,7 @@ mod tests {
             assert_eq!(
                 parse_head_sha(bad),
                 Err(WizardError::PhaseFailed),
-                "sin SHA de 40 hex no hay revisión: {bad}"
+                "with no 40-hex SHA there is no revision: {bad}"
             );
         }
     }
@@ -443,7 +443,7 @@ mod tests {
             parse_dry_run_total("[{\"file\":\"a\",\"size\":1024},{\"file\":\"b\",\"size\":2048}]"),
             Some(3072)
         );
-        // Un `size` nulo (o salida no JSON) ⇒ sin total, nunca un 0 falso.
+        // A null `size` (or non-JSON output) ⇒ no total, never a false 0.
         assert_eq!(
             parse_dry_run_total("[{\"file\":\"a\",\"size\":1024},{\"file\":\"b\",\"size\":null}]"),
             None

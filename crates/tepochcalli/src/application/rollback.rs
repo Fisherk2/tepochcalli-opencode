@@ -414,16 +414,16 @@ mod tests {
         assert_eq!(
             super::read_optional(&missing),
             Ok(None),
-            "ausente es el ÚNICO caso que vale None"
+            "absent is the ONLY case worth None"
         );
         let legible = dir.path().join("legible");
         std::fs::write(&legible, b"vivo").expect("fixture");
         assert_eq!(super::read_optional(&legible), Ok(Some(b"vivo".to_vec())));
-        // EISDIR (Linux): existe y no se puede leer ⇒ error tipado, no `None`.
+        // EISDIR (Linux): it exists and cannot be read ⇒ typed error, not `None`.
         assert_eq!(
             super::read_optional(dir.path()),
             Err(crate::domain::WizardError::PermissionDenied),
-            "un directorio no es un fichero ausente"
+            "a directory is not an absent file"
         );
     }
 }

@@ -430,34 +430,34 @@ mod tests {
         (dir, vault, out)
     }
 
-    /// G9: I5 exitoso graba el marker del extra instalado (`rocm714` por
-    /// vendor AMD en memoria) tras el sync.
+    /// G9: successful I5 records the installed extra's marker (`rocm714` by
+    /// in-memory AMD vendor) after the sync.
     #[test]
     fn i5_success_records_the_installed_extra_marker() {
         let runner = FakeRunner::ok();
         let (dir, vault, out) = run_i5_fixture(&runner);
-        assert!(out.is_ok(), "I5 debe terminar: {out:?}");
+        assert!(out.is_ok(), "I5 must finish: {out:?}");
         assert_eq!(read_marker(vault.as_path()), Some("rocm714"));
         let calls = runner.calls.borrow();
         assert!(
             calls[0]
                 .windows(2)
                 .any(|pair| pair == ["--extra", "rocm714"]),
-            "el sync usa el extra del reporte: {calls:?}"
+            "the sync uses the report's extra: {calls:?}"
         );
         drop(dir);
     }
 
-    /// G9: un sync fallido no escribe marker nuevo ni pisa el previo.
+    /// G9: a failed sync writes no new marker nor overwrites the previous one.
     #[test]
     fn i5_sync_failure_leaves_the_marker_untouched() {
         let runner = FakeRunner::failing();
         let (dir, vault, out) = run_i5_fixture(&runner);
         assert_eq!(
-            out.expect_err("sync status 1 debe fallar"),
+            out.expect_err("sync status 1 must fail"),
             WizardError::PhaseFailed.exit_code()
         );
-        assert_eq!(read_marker(vault.as_path()), None, "sin marker nuevo");
+        assert_eq!(read_marker(vault.as_path()), None, "no new marker");
         drop(dir);
 
         let runner = FakeRunner::failing();
@@ -497,7 +497,7 @@ mod tests {
         assert_eq!(
             read_marker(vault.as_path()),
             Some("cpu"),
-            "el marker previo sobrevive al fallo"
+            "the previous marker survives the failure"
         );
         drop(dir);
     }

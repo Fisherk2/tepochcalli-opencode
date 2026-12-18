@@ -70,8 +70,8 @@ fn user_aborted_panel_states_the_workspace_was_untouched_and_drops_retry() {
     );
 }
 
-/// T18: un fallo de carga del gate y uno de red tienen causas distintas en
-/// el panel —y ninguno puede reclamar el significado del pre-filtro HF (ruta 3).
+/// T18: a gate load failure and a network failure have different causes in
+/// the panel — and neither may claim the meaning of the HF pre-filter (route 3).
 #[test]
 fn i2_panel_distinguishes_network_from_load_failure() {
     let log = std::path::Path::new("/tmp/state/tepochcalli/install-t18.log");
@@ -89,23 +89,23 @@ fn i2_panel_distinguishes_network_from_load_failure() {
         log,
         &[],
     );
-    assert_ne!(network, load, "causas distintas en panel y log");
+    assert_ne!(network, load, "different causes in panel and log");
     assert!(network.contains("download failed"), "{network}");
     assert!(
         load.contains("E_MODEL_LOAD_FAILED")
             && load.contains("cuda: device not ready")
             && load.contains("model failed to load"),
-        "causa real del gate en el panel: {load}"
+        "real cause of the gate in the panel: {load}"
     );
     assert!(
         !load.contains("not an embedding model"),
-        "el gate no es el pre-filtro HF: {load}"
+        "the gate is not the HF pre-filter: {load}"
     );
     assert!(
         !load.contains("E_MODEL_INVALID"),
-        "sin código inventado: {load}"
+        "no invented code: {load}"
     );
-    // La degradación no cambia el contrato del panel: reintento y log siguen.
+    // Degradation does not change the panel contract: retry and log remain.
     assert!(load.contains(RETRY), "{load}");
     assert!(load.contains("install-t18.log"), "{load}");
 }
@@ -307,8 +307,8 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
         stderr.contains("I4") && stderr.contains("download failed"),
         "panel must name the stage and the cause:\n{stderr}"
     );
-    // Fallo de fase genuino: nadie canceló, y el reintento con `--resume` sí
-    // es la acción correctiva (a diferencia del antiguo fallo de uso).
+    // Genuine stage failure: nobody cancelled, and retry with `--resume` is
+    // the corrective action (unlike the old usage failure).
     assert!(
         !stderr.contains("status: cancelled"),
         "a phase failure cannot claim a cancellation:\n{stderr}"
@@ -325,8 +325,8 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
         stderr.contains("run-") && stderr.contains(".log"),
         "panel must carry the log path:\n{stderr}"
     );
-    // La línea `log:` nunca apunta dentro del vault. El avance del rollback sí
-    // nombra el runtime que está borrando: eso no es una ruta de log.
+    // The `log:` line never points inside the vault. Rollback progress does
+    // name the runtime it is deleting: that is not a log path.
     let log_line = stderr
         .lines()
         .find(|line| line.trim_start().starts_with("log: "))
@@ -344,12 +344,12 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
             .any(|name| name.starts_with("run-") && name.ends_with(".log")),
         "a run-<pid> log must exist under the state base: {found:?}"
     );
-    // El log nace al arrancar: lleva los hitos MEDIDOS, no solo el panel.
+    // The log is born at startup: it carries the MEASURED milestones, not just the panel.
     let log = stderr
         .lines()
         .find_map(|line| line.trim().strip_prefix("log: "))
         .map(std::path::PathBuf::from)
-        .expect("el panel publica su ruta de log");
+        .expect("the panel publishes its log path");
     let logged = std::fs::read_to_string(&log).expect("log legible");
     for expected in [
         "install start",
@@ -360,13 +360,13 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
     }
     assert!(
         logged.contains("stage I4 failed"),
-        "el log nombra la etapa que falló:\n{logged}"
+        "the log names the stage that failed:\n{logged}"
     );
     assert!(
         logged
             .lines()
             .any(|line| line.starts_with('[') && line.contains("ms] ")),
-        "cada línea lleva timestamp y elapsed acumulado:\n{logged}"
+        "each line carries a timestamp and accumulated elapsed:\n{logged}"
     );
 }
 
@@ -404,28 +404,28 @@ fn help_success_output_stays_on_stdout() {
 }
 
 // T17 failure UX: `remove` shares `report_maintenance_failure`,
-// que hasta ahora no tenía ninguna aserción (solo el `report_failure` de
-// `install` estaba cubierto en `failure_ux.rs`). Aquí se fija contra el
-// binario real: título con el comando de verdad, log fuera del vault,
-// código de salida del error tipado y ausencia de la línea de reintento
-// de `install`.
+// that up to now had no assertion (only `report_failure` of
+// `install` was covered in `failure_ux.rs`). Here it is pinned against the
+// real binary: title with the real command, log outside the vault,
+// typed-error exit code and absence of the retry line
+// of `install`.
 
 const INSTALL_RETRY: &str = "uvx tepochcalli install --resume";
 
-/// Ruta del log tal como la imprime el panel (`log: <ruta>`).
+/// Log path as printed by the panel (`log: <path>`).
 fn log_path_from(stderr: &str) -> PathBuf {
     stderr
         .lines()
         .find_map(|line| line.trim().strip_prefix("log: "))
         .map(PathBuf::from)
-        .unwrap_or_else(|| panic!("el panel debe llevar la ruta del log:\n{stderr}"))
+        .unwrap_or_else(|| panic!("the panel must carry the log path:\n{stderr}"))
 }
 
 #[test]
 fn remove_failure_panel_names_remove_without_install_retry() {
-    // El `--vault` es un fichero regular: `clear_stale` no puede leerlo como
-    // directorio y falla con `NotADirectory` de forma determinista (también
-    // como root), sin depender de permisos del sandbox.
+    // The `--vault` is a regular file: `clear_stale` cannot read it as a
+    // directory and fails with `NotADirectory` deterministically (also
+    // as root), without depending on sandbox permissions.
     let dir = tempfile::tempdir().expect("vault fixture");
     let vault = dir.path().join("vault-file");
     std::fs::write(&vault, b"not-a-directory").expect("vault fixture");
@@ -445,7 +445,7 @@ fn remove_failure_panel_names_remove_without_install_retry() {
         .output()
         .expect("spawn binary");
 
-    // Fallo de fs → `PermissionDenied` → 31, dentro del rango 30-39 de §5.4.
+    // fs failure → `PermissionDenied` → 31, within the 30-39 range of §5.4.
     assert_eq!(
         out.status.code(),
         Some(31),
@@ -455,32 +455,32 @@ fn remove_failure_panel_names_remove_without_install_retry() {
     let stderr = stderr_text(&out);
     assert!(
         stderr.contains("remove failed"),
-        "el panel debe nombrar el comando real:\n{stderr}"
+        "the panel must name the real command:\n{stderr}"
     );
     assert!(
         !stderr.contains(INSTALL_RETRY),
-        "un fallo de remove no puede ofrecer el reintento de install:\n{stderr}"
+        "a remove failure may not offer the install retry:\n{stderr}"
     );
     assert!(
         stdout_text(&out).is_empty(),
-        "stdout debe quedar vacío en el fallo:\n{}",
+        "stdout must stay empty on failure:\n{}",
         stdout_text(&out)
     );
 
     let log = log_path_from(&stderr);
     assert!(
         log.starts_with(state.path()),
-        "el log vive bajo el state dir del hijo, got: {}",
+        "the log lives under the child's state dir, got: {}",
         log.display()
     );
     assert!(
         !log.starts_with(dir.path()),
-        "el log nunca vive dentro del vault, got: {}",
+        "the log never lives inside the vault, got: {}",
         log.display()
     );
-    assert!(log.is_file(), "el log debe existir: {}", log.display());
+    assert!(log.is_file(), "the log must exist: {}", log.display());
 
-    // Cero efectos: el fichero que provocó el fallo sigue intacto.
+    // Zero effects: the file that caused the failure stays intact.
     assert_eq!(
         std::fs::read(&vault).expect("vault legible"),
         b"not-a-directory"

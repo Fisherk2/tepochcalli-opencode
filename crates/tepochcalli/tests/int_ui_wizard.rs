@@ -1,6 +1,6 @@
-//! V-05…V-17 en proceso: las pantallas comparten el bloque común y el grafo
-//! no salta etapas. Sin TTY ni hijo: constructores puros de `adapters` más
-//! fakes de `common` para los prompts.
+//! V-05…V-17 in-process: screens share the common block and the graph
+//! skips no stages. No TTY nor child: pure `adapters` constructors plus
+//! `common` fakes for the prompts.
 
 mod common;
 
@@ -49,7 +49,7 @@ fn v07_v08_v14_share_the_hardware_block_byte_for_byte() {
             "- RAM: 16.0 GiB (measured)\n- VRAM: no GPU detected\n- CPU: {} (host architecture)\n",
             std::env::consts::ARCH
         ),
-        "el texto del bloque de hardware es el de la instantánea del dueño"
+        "the hardware block text is that of the owner's snapshot"
     );
     let installed = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
     for screen in [
@@ -61,7 +61,7 @@ fn v07_v08_v14_share_the_hardware_block_byte_for_byte() {
         let body = screen.render();
         assert!(
             body.contains(&block),
-            "{} debe llevar el bloque idéntico:\n{body}",
+            "{} must carry the identical block:\n{body}",
             screen.title
         );
     }
@@ -99,7 +99,7 @@ fn all_v_screens_carry_the_common_block() {
         v05_screen(MenuAction::Install, &installed, None)
             .render()
             .starts_with("Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6 · embedder:"),
-        "la versión instalada sale solo de `.tepochcalli/pyproject.toml`"
+        "the installed version comes only from `.tepochcalli/pyproject.toml`"
     );
     for (screen, keys) in screens {
         let rendered = screen.render();
@@ -110,26 +110,26 @@ fn all_v_screens_carry_the_common_block() {
         ] {
             assert!(
                 rendered.contains(expected),
-                "falta `{expected}` en la pantalla {}: \n{rendered}",
+                "`{expected}` is missing in screen {}: \n{rendered}",
                 screen.title
             );
         }
-        // Corrector 2026-12-10: con marco no hay separador; el pie falta
-        // solo en la pantalla de operación (progress_screen).
+        // Correction 2026-12-10: with a frame there is no separator; the footer is missing
+        // only in the operation screen (progress_screen).
         assert!(
             !rendered.contains(SEPARATOR),
-            "vista con marco, sin separador: {}",
+            "framed view, no separator: {}",
             screen.title
         );
         if screen.title == "🟢 Update 🟢" {
             assert!(
                 !rendered.contains(REPO_FOOTER),
-                "operaciones sin pie: {rendered}"
+                "operations with no footer: {rendered}"
             );
         } else {
             assert!(
                 rendered.contains(REPO_FOOTER) && rendered.contains(CONTACT_FOOTER),
-                "pie presente en {}: \n{rendered}",
+                "footer present in {}: \n{rendered}",
                 screen.title
             );
         }
@@ -145,26 +145,26 @@ fn v11_suggestion_is_text_and_v12_names_where_the_key_is_saved() {
             && hf.contains("https://huggingface.co/models?other=text-embeddings-inference")
             && hf.contains("https://huggingface.co/models?other=text-embeddings\n")
             && hf.contains("https://huggingface.co/models?other=embedding"),
-        "las 4 URLs de etiquetas de la guía:\n{hf}"
+        "the guide's 4 tag URLs:\n{hf}"
     );
     assert!(
         hf.contains(".tepochcalli/tepochcalli.toml"),
-        "la lista de ficheros a tocar va al frente:\n{hf}"
+        "the list of files to touch goes first:\n{hf}"
     );
     assert!(
         hf.contains("ibm-granite/granite-embedding-311m-multilingual-r2"),
-        "la sugerencia va en el texto: {hf}"
+        "the suggestion goes in the text: {hf}"
     );
     assert!(
         !hf.contains("-> ibm-granite"),
-        "ningún modelo queda preseleccionado: {hf}"
+        "no model remains preselected: {hf}"
     );
     let api = api_screen(&v, &[".tepochcalli/tepochcalli.toml"]).render();
     assert!(api.contains(".tepochcalli/tepochcalli.toml"), "{api}");
     assert!(api.contains("600"), "{api}");
     assert!(api.contains("gitignored"), "{api}");
-    // beta.18 (D-UI1): sin etiquetas de campo ni líneas falsas «▶️ Type…»;
-    // los tres prompts llevan etiqueta+ejemplo y aparecen al capturar.
+    // beta.18 (D-UI1): no field labels nor false "▶️ Type…" lines;
+    // the three prompts carry label+example and appear when captured.
     for forbidden in [
         "▶️ Type",
         "Provider base URL",
@@ -173,7 +173,7 @@ fn v11_suggestion_is_text_and_v12_names_where_the_key_is_saved() {
     ] {
         assert!(
             !api.contains(forbidden),
-            "V-12 sin `{forbidden}` duplicado:\n{api}"
+            "V-12 with no duplicated `{forbidden}`:\n{api}"
         );
     }
 }
@@ -222,7 +222,7 @@ fn six_routes_do_not_skip_a_screen() {
         ),
     ];
     for (got, expected) in cases {
-        assert_eq!(got, expected, "el grafo del dueño no se salta etapas");
+        assert_eq!(got, expected, "the owner's graph skips no stages");
     }
 }
 
@@ -242,21 +242,15 @@ fn v14_keeps_configure_later_and_shows_hardware_without_a_bar() {
             "falta `{expected}`:\n{rendered}"
         );
     }
-    assert!(
-        !rendered.contains("ETA"),
-        "sin ETA antes de V-05: {rendered}"
-    );
-    assert!(
-        !rendered.contains("%"),
-        "sin barra antes de V-05: {rendered}"
-    );
-    // La fila «Configurar después» sigue en el menú real (guía visual no exhaustiva).
+    assert!(!rendered.contains("ETA"), "no ETA before V-05: {rendered}");
+    assert!(!rendered.contains("%"), "no bar before V-05: {rendered}");
+    // The "Configure later" row stays in the real menu (non-exhaustive visual guide).
     let rows = tepochcalli::application::embedder_rows(&facts());
     assert!(
         rows.iter().any(|(choice, label)| *choice
             == tepochcalli::domain::EmbedderChoice::ConfigureLater
             && label.contains("Configure later")),
-        "la fila de RAG degraded se conserva"
+        "the degraded RAG row is preserved"
     );
 }
 
@@ -273,7 +267,7 @@ fn v18_progress_screens_have_the_operation_help_and_no_enter() {
         let rendered = progress_screen(&v, title, &[".tepochcalli/"]).render();
         assert!(rendered.contains(KEYS_OPERATION), "{title}: {rendered}");
         assert!(!rendered.contains("Enter = elegir"), "{title}: {rendered}");
-        assert!(rendered.contains("rollback"), "aviso de V-18 en {title}");
+        assert!(rendered.contains("rollback"), "V-18 notice in {title}");
     }
 }
 
@@ -298,15 +292,15 @@ fn v18_named_restored_files_and_keeps_the_common_block() {
             "falta `{expected}`:\n{rendered}"
         );
     }
-    // Corrector 2026-12-10: V-18 sin línea de teclas y sin pie (guía).
+    // Correction 2026-12-10: V-18 with no key line and no footer (guide).
     assert!(
         !rendered.contains(KEYS_OPERATION) && !rendered.contains(REPO_FOOTER),
-        "V-18 sin teclas ni pie:\n{rendered}"
+        "V-18 with no keys nor footer:\n{rendered}"
     );
 }
 
-/// F9: V-19 y V-20 son pantallas completas con bloque común (versión,
-/// separador, teclas, pie), no paneles crudos dentro de la barra.
+/// F9: V-19 and V-20 are complete screens with the common block (version,
+/// separator, keys, footer), not raw panels inside the bar.
 #[test]
 fn v19_y_v20_llevan_el_bloque_comun_completo() {
     let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
@@ -323,7 +317,7 @@ fn v19_y_v20_llevan_el_bloque_comun_completo() {
         REPO_FOOTER,
         CONTACT_FOOTER,
     ] {
-        assert!(v19.contains(expected), "V-19 sin `{expected}`:\n{v19}");
+        assert!(v19.contains(expected), "V-19 without `{expected}`:\n{v19}");
     }
 
     let v20 = v20_screen(&v, "BAAI/bge-m3", 30).render();
@@ -337,12 +331,12 @@ fn v19_y_v20_llevan_el_bloque_comun_completo() {
         REPO_FOOTER,
         CONTACT_FOOTER,
     ] {
-        assert!(v20.contains(expected), "V-20 sin `{expected}`:\n{v20}");
+        assert!(v20.contains(expected), "V-20 without `{expected}`:\n{v20}");
     }
 }
 
-/// Vault con snapshot pineado + TOML local: la vista V-07 lee de disco
-/// la lista y los campos del modelo activo.
+/// Vault with a pinned snapshot + local TOML: the V-07 view reads from disk
+/// the list and the active model's fields.
 fn vault_con_modelo() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("vault fixture");
     let runtime = dir.path().join(".tepochcalli");
@@ -377,7 +371,7 @@ fn v07_lista_y_campos_del_modelo_activo() {
     ] {
         assert!(
             rendered.contains(expected),
-            "V-07 sin `{expected}`:\n{rendered}"
+            "V-07 without `{expected}`:\n{rendered}"
         );
     }
     assert!(
@@ -386,7 +380,7 @@ fn v07_lista_y_campos_del_modelo_activo() {
     );
 }
 
-/// Ui que graba opciones y paneles para fijar qué se presenta al Select.
+/// Ui recording options and panels to pin what is presented to the Select.
 #[derive(Default)]
 struct RecordingUi {
     options: RefCell<Vec<String>>,
@@ -425,23 +419,23 @@ impl Ui for RecordingUi {
 fn v07_sin_modelo_local_no_presenta_opciones_bloqueadas() {
     let v = view(Some("0.1.0-beta.6"), EmbedderPresence::None);
     let ui = RecordingUi::default();
-    let picked = ask_submenu(&ui, &v).expect("submenú sin modelo");
+    let picked = ask_submenu(&ui, &v).expect("submenu with no model");
     assert_eq!(picked, Some(EmbedderSub::ChangeModel));
     assert_eq!(
         ui.options.borrow().as_slice(),
         ["Change Model - Local or API Key", "Cancel"],
-        "solo habilitadas al Select"
+        "only enabled ones to the Select"
     );
     let body = ui.panel_body.borrow().clone();
     assert!(
         body.contains("Change execution mode - CUDA or CPU [Blocked option]")
             && body.contains("Delete Local Model [Blocked option]"),
-        "bloqueadas visibles en el cuerpo:\n{body}"
+        "blocked ones visible in the body:\n{body}"
     );
 }
 
-/// V-11: un id no plausible repinta la pantalla con el error y re-pide;
-/// el válido sigue el flujo (aceptar) sin tocar red real (http fake).
+/// V-11: a non-plausible id repaints the screen with the error and re-asks;
+/// the valid one follows the flow (accept) without touching real network (fake http).
 #[test]
 fn v11_id_invalido_repinta_con_error_y_repide() {
     let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
@@ -457,17 +451,17 @@ fn v11_id_invalido_repinta_con_error_y_repide() {
         &[".tepochcalli/models/"],
         &http,
     )
-    .expect("tras el re-prompt el id válido cierra");
+    .expect("after the re-prompt the valid id closes");
     assert!(accepted);
     let captured = ui.captured().join("\n");
     assert!(
         captured.contains("Invalid HuggingFace model ID"),
-        "el repintado con error quedó en la captura:\n{captured}"
+        "the repaint with the error stayed in the capture:\n{captured}"
     );
 }
 
-/// Http fake del probe (F1.3): outcome guionizado y registro de la llamada
-/// (url, bearer, body) — la clave solo se aserta aquí, jamás en pantalla.
+/// Fake Http of the probe (F1.3): scripted outcome and call record
+/// (url, bearer, body) — the key is only asserted here, never on screen.
 struct ProbeHttp {
     outcome: Result<(u16, Vec<u8>), HttpPostError>,
     calls: RefCell<Vec<(String, String, String)>>,
@@ -520,8 +514,8 @@ fn plan_external(ui: &TapUi, v: &HomeView, http: &dyn HttpClient) -> Result<bool
     )
 }
 
-/// V-12 beta.17: base inválida (http no-loopback) e ID con `://` repintan
-/// con error y re-piden; la base válida viaja recortada al buzón.
+/// V-12 beta.17: invalid base (non-loopback http) and ID with `://` repaint
+/// with error and re-ask; the valid base travels trimmed to the mailbox.
 #[test]
 fn v12_base_e_id_invalidos_repintan_y_la_base_viaja_al_buzon() {
     let v = view(Some("0.1.0-beta.6"), EmbedderPresence::None);
@@ -543,31 +537,31 @@ fn v12_base_e_id_invalidos_repintan_y_la_base_viaja_al_buzon() {
         &[".tepochcalli/tepochcalli.toml"],
         &http,
     )
-    .expect("tras los re-prompts el flujo cierra");
+    .expect("after the re-prompts the flow closes");
     assert!(accepted);
     let captured = ui.captured().join("\n");
     assert!(
         captured.contains("Invalid provider base URL"),
-        "base inválida repintada:\n{captured}"
+        "invalid base repainted:\n{captured}"
     );
     assert!(
         captured.contains("separate base and ID"),
-        "guía base/ID visible:\n{captured}"
+        "base/ID guide visible:\n{captured}"
     );
     let preset = take_preselected()
         .and_then(|mailbox| mailbox.preset)
-        .expect("V-12 deja el preset en el buzón");
+        .expect("V-12 leaves the preset in the mailbox");
     assert_eq!(
         preset.api_base.as_deref(),
         Some("https://opencode.ai/inference/go/openai/v1"),
-        "base recortada (sin `/` final) en el buzón"
+        "trimmed base (no trailing `/`) in the mailbox"
     );
     assert_eq!(preset.model, "qwen3-embedding-8b");
     assert_eq!(preset.api_key.as_deref(), Some("sk-test"));
 }
 
-/// V-12 beta.17: base vacía ⇒ sin `api_base` (comportamiento previo) y el
-/// buzón la lleva como `None`.
+/// V-12 beta.17: empty base ⇒ no `api_base` (previous behaviour) and the
+/// mailbox carries it as `None`.
 #[test]
 fn v12_base_vacia_viaja_como_none_al_buzon() {
     let v = view(Some("0.1.0-beta.6"), EmbedderPresence::None);
@@ -587,17 +581,17 @@ fn v12_base_vacia_viaja_como_none_al_buzon() {
         &[".tepochcalli/tepochcalli.toml"],
         &http,
     )
-    .expect("base vacía es válida");
+    .expect("empty base is valid");
     assert!(accepted);
     let preset = take_preselected()
         .and_then(|mailbox| mailbox.preset)
-        .expect("preset en el buzón");
-    assert_eq!(preset.api_base, None, "sin base ⇒ None, sin escritura");
+        .expect("preset in the mailbox");
+    assert_eq!(preset.api_base, None, "no base ⇒ None, no writing");
 }
 
-/// F1.3: «Test embedded model» con éxito ⇒ UNA llamada compuesta
-/// `{base}/embeddings`, dims y latencia en pantalla, y el plan se
-/// preselecciona. La clave no aparece en ninguna captura.
+/// F1.3: "Test embedded model" succeeded ⇒ ONE composed call to
+/// `{base}/embeddings`, dims and latency on screen, and the plan is
+/// preselected. The key appears in no capture.
 #[test]
 fn v12_probe_test_exito_preselecciona_y_muestra_dims() {
     let v = v12_view();
@@ -618,11 +612,11 @@ fn v12_probe_test_exito_preselecciona_y_muestra_dims() {
     let captured = ui.captured().join("\n");
     assert!(
         captured.contains("Embedding OK"),
-        "éxito visible:\n{captured}"
+        "visible success:\n{captured}"
     );
     assert!(
         captured.contains("Test embedded model? (Enter = Skip, Esc = exit)"),
-        "A11y-Minor1: la etiqueta dice el default y la salida:\n{captured}"
+        "A11y-Minor1: the label says the default and the exit:\n{captured}"
     );
     assert!(captured.contains("dims=3"), "dims medidas:\n{captured}");
     assert!(
@@ -631,10 +625,10 @@ fn v12_probe_test_exito_preselecciona_y_muestra_dims() {
     );
     assert!(
         !captured.contains("sk-secret-xyz"),
-        "la clave jamás en pantalla:\n{captured}"
+        "the key never on screen:\n{captured}"
     );
     let calls = http.calls.borrow();
-    assert_eq!(calls.len(), 1, "exactamente una llamada de probe");
+    assert_eq!(calls.len(), 1, "exactly one probe call");
     assert_eq!(calls[0].0, "https://api.example.com/v1/embeddings");
     assert_eq!(calls[0].1, "sk-secret-xyz");
     assert!(
@@ -645,17 +639,17 @@ fn v12_probe_test_exito_preselecciona_y_muestra_dims() {
     assert!(calls[0].2.contains("\"input\": \"test\""), "{}", calls[0].2);
     let preset = take_preselected()
         .and_then(|mailbox| mailbox.preset)
-        .expect("tras el probe ok el plan se preselecciona");
+        .expect("after the ok probe the plan is preselected");
     assert_eq!(preset.model, "embed-x");
     let evidence = preset
         .last_probe
-        .expect("el probe con éxito deja evidencia para el TOML (S8)");
-    assert_eq!(evidence.dims, 3, "las dims medidas viajan al buzón");
+        .expect("the successful probe leaves evidence for the TOML (S8)");
+    assert_eq!(evidence.dims, 3, "the measured dims travel to the mailbox");
 }
 
-/// F1.3: probe ejecutado y fallido (401) ⇒ causa `auth` visible sin la clave
-/// (ni siquiera si el cuerpo del proveedor la repite), la config NO se
-/// preselecciona y se vuelve a V-12 a corregir; guardar exige Skip explícito.
+/// F1.3: probe run and failed (401) ⇒ visible `auth` cause without the key
+/// (not even if the provider body repeats it), the config is NOT
+/// preselected and returns to V-12 to correct; saving requires an explicit Skip.
 #[test]
 fn v12_probe_fallido_vuelve_a_v12_sin_preseleccionar() {
     let v = v12_view();
@@ -671,7 +665,7 @@ fn v12_probe_fallido_vuelve_a_v12_sin_preseleccionar() {
         ],
     );
     let http = ProbeHttp::new(Ok((401, br#"{"error":"bad key sk-secret-xyz"}"#.to_vec())));
-    let accepted = plan_external(&ui, &v, &http).expect("segunda vuelta con Skip cierra");
+    let accepted = plan_external(&ui, &v, &http).expect("second round with Skip closes");
     assert!(accepted);
     let captured = ui.captured().join("\n");
     assert!(
@@ -680,28 +674,32 @@ fn v12_probe_fallido_vuelve_a_v12_sin_preseleccionar() {
     );
     assert!(
         captured.contains("check the API key"),
-        "A11y-I2: cláusula accionable para auth:\n{captured}"
+        "A11y-I2: actionable clause for auth:\n{captured}"
     );
     assert!(
         !captured.contains("sk-secret-xyz"),
-        "ni el cuerpo crudo ni la clave cruzan a la pantalla:\n{captured}"
+        "neither the raw body nor the key crosses to the screen:\n{captured}"
     );
-    assert_eq!(http.calls.borrow().len(), 1, "una sola llamada (la pedida)");
+    assert_eq!(
+        http.calls.borrow().len(),
+        1,
+        "a single call (the requested one)"
+    );
     let preset = take_preselected()
         .and_then(|mailbox| mailbox.preset)
-        .expect("la segunda vuelta (Skip) sí preselecciona");
+        .expect("the second round (Skip) does preselect");
     assert_eq!(
         preset.model, "embed-bueno",
-        "el ID del probe fallido nunca se preseleccionó"
+        "the failed probe's ID was never preselected"
     );
     assert_eq!(
         preset.last_probe, None,
-        "fallo + Skip posterior: sin evidencia de probe"
+        "failure + later Skip: no probe evidence"
     );
 }
 
-/// F1.3: Skip ⇒ cero llamadas, guarda permitida con aviso «configuration
-/// untested» junto al resumen; la selección es del usuario (default Skip).
+/// F1.3: Skip ⇒ zero calls, save allowed with the "configuration
+/// untested" notice next to the summary; the choice is the user's (Skip default).
 #[test]
 fn v12_probe_skip_no_llama_y_avisa_sin_probar() {
     let v = v12_view();
@@ -719,21 +717,18 @@ fn v12_probe_skip_no_llama_y_avisa_sin_probar() {
     let captured = ui.captured().join("\n");
     assert!(
         captured.to_lowercase().contains("untested"),
-        "aviso sin probar visible:\n{captured}"
+        "untested notice visible:\n{captured}"
     );
-    assert!(
-        http.calls.borrow().is_empty(),
-        "Skip ⇒ contador de llamadas 0"
-    );
+    assert!(http.calls.borrow().is_empty(), "Skip ⇒ call counter 0");
     let preset = take_preselected()
         .and_then(|mailbox| mailbox.preset)
-        .expect("el plan se preselecciona");
-    assert_eq!(preset.last_probe, None, "Skip ⇒ sin evidencia de probe");
+        .expect("the plan is preselected");
+    assert_eq!(preset.last_probe, None, "Skip ⇒ no probe evidence");
 }
 
-/// F1.3 sin base: el wizard no conoce el endpoint nativo y sin venv en este
-/// momento (install fresco) el probe se declara no disponible y equivale a
-/// Skip con aviso — nunca bloquea ni llama por HTTP.
+/// F1.3 with no base: the wizard does not know the native endpoint and with no venv at this
+/// moment (fresh install) the probe is declared unavailable and equals
+/// Skip with a notice — it never blocks nor calls over HTTP.
 #[test]
 fn v12_probe_sin_base_sin_venv_es_no_disponible_y_guarda() {
     let v = v12_view();
@@ -746,7 +741,7 @@ fn v12_probe_sin_base_sin_venv_es_no_disponible_y_guarda() {
         ],
     );
     let http = ProbeHttp::new(Err(HttpPostError::Network));
-    let accepted = plan_external(&ui, &v, &http).expect("no disponible ⇒ guarda con aviso");
+    let accepted = plan_external(&ui, &v, &http).expect("unavailable ⇒ save with a notice");
     assert!(accepted);
     let captured = ui.captured().join("\n");
     assert!(
@@ -755,19 +750,19 @@ fn v12_probe_sin_base_sin_venv_es_no_disponible_y_guarda() {
     );
     assert!(
         http.calls.borrow().is_empty(),
-        "sin base no hay POST directo"
+        "with no base there is no direct POST"
     );
     let preset = take_preselected()
         .and_then(|mailbox| mailbox.preset)
-        .expect("guarda como Skip");
+        .expect("save as Skip");
     assert_eq!(preset.api_base, None);
     assert_eq!(preset.model, "mistral/embed-1");
-    assert_eq!(preset.last_probe, None, "no disponible ⇒ sin evidencia");
+    assert_eq!(preset.last_probe, None, "unavailable ⇒ no evidence");
 }
 
-/// A11y-I1: la pantalla de error del probe NO se repinta limpia al instante:
-/// la siguiente pantalla mostrada antes del siguiente input conserva el
-/// texto «Probe failed» (si no, `clear_screen` lo borra del scrollback).
+/// A11y-I1: the probe error screen is NOT repainted clean at once:
+/// the next screen shown before the next input preserves the
+/// "Probe failed" text (otherwise `clear_screen` erases it from scrollback).
 #[test]
 fn v12_probe_fallido_la_pantalla_retiene_el_error() {
     let v = v12_view();
@@ -786,7 +781,7 @@ fn v12_probe_fallido_la_pantalla_retiene_el_error() {
     let accepted = plan_external(&ui, &v, &http).expect("segunda vuelta cierra");
     assert!(accepted);
     only_drain_mailbox();
-    // El último panel antes del SEGUNDO input de base debe ser el del error.
+    // The last panel before the SECOND base input must be the error one.
     let events = ui.captured();
     let base_inputs: Vec<usize> = events
         .iter()
@@ -794,16 +789,16 @@ fn v12_probe_fallido_la_pantalla_retiene_el_error() {
         .filter(|(_, line)| line.starts_with("INPUT Provider base URL"))
         .map(|(index, _)| index)
         .collect();
-    assert_eq!(base_inputs.len(), 2, "dos rondas de captura: {events:?}");
+    assert_eq!(base_inputs.len(), 2, "two capture rounds: {events:?}");
     let before_second = &events[..base_inputs[1]];
     let last_panel = before_second
         .iter()
         .rev()
         .find(|line| line.starts_with("PANEL"))
-        .expect("hay panel antes del segundo input");
+        .expect("there is a panel before the second input");
     assert!(
         last_panel.contains("Probe failed"),
-        "la pantalla retenida muestra el error:\n{last_panel}"
+        "the retained screen shows the error:\n{last_panel}"
     );
 }
 
@@ -811,8 +806,8 @@ fn only_drain_mailbox() {
     let _ = take_preselected();
 }
 
-/// A11y-I2: cada causa lleva su cláusula accionable en la misma frase;
-/// timeout recomienda reintentar sin el genérico «correct the fields».
+/// A11y-I2: each cause carries its actionable clause in the same sentence;
+/// timeout recommends retrying without the generic "correct the fields".
 #[test]
 fn v12_probe_fallido_nombra_la_accion_segun_la_causa() {
     for (outcome, clause, forbidden) in [
@@ -843,19 +838,19 @@ fn v12_probe_fallido_nombra_la_accion_segun_la_causa() {
         plan_external(&ui, &v, &http).expect("segunda vuelta (Skip) cierra");
         only_drain_mailbox();
         let captured = ui.captured().join("\n");
-        assert!(captured.contains(clause), "cláusula visible:\n{captured}");
+        assert!(captured.contains(clause), "visible clause:\n{captured}");
         if !forbidden.is_empty() {
             assert!(
                 !captured.contains(forbidden),
-                "sin el genérico:\n{captured}"
+                "without the generic:\n{captured}"
             );
         }
     }
 }
 
-/// L2: la clave recién capturada en V-12 queda anotada en el registro del
-/// scrubber (`note_secrets`) antes del probe, para que log/paneles la tapen
-/// aunque viaje en un stderr ajeno. Clave única por test (registro global).
+/// L2: the key just captured in V-12 is noted in the scrubber registry
+/// (`note_secrets`) before the probe, so log/panels cover it
+/// even if it travels in a foreign stderr. Unique key per test (global registry).
 #[test]
 fn v12_clave_capturada_queda_anotada_en_el_scrubber() {
     let v = v12_view();
@@ -876,19 +871,19 @@ fn v12_clave_capturada_queda_anotada_en_el_scrubber() {
         tepochcalli::domain::failure::snapshot_secrets()
             .iter()
             .any(|known| known == secret),
-        "la clave capturada está anotada para el scrubber"
+        "the captured key is noted for the scrubber"
     );
     assert_eq!(
         tepochcalli::domain::failure::scrub_now(&format!("k={secret}")),
         "k=[redacted]",
-        "y el scrubber la enmascara"
+        "and the scrubber masks it"
     );
 }
 
-/// beta.18 (D-UI1/D-PROBE): los 3 prompts exactos, una vez y en orden
-/// base→ID→clave; el probe corre DENTRO de `run_stages` estilo V-13
-/// (banner/steps/stage/header, 1 hito) con la línea SOLO-HOST por la salida
-/// viva — jamás la clave.
+/// beta.18 (D-UI1/D-PROBE): the 3 exact prompts, once and in order
+/// base→ID→key; the probe runs INSIDE `run_stages` V-13 style
+/// (banner/steps/stage/header, 1 milestone) with the HOST-ONLY line via the live
+/// output — never the key.
 #[test]
 fn v12_probe_corre_en_run_stages_con_banner_v13_y_prompts_exactos() {
     let v = v12_view();
@@ -925,14 +920,14 @@ fn v12_probe_corre_en_run_stages_con_banner_v13_y_prompts_exactos() {
             "INPUT Embedding model ID (e.g. nvidia/nemotron-3.5-embed-8b:free)",
             "SECRET INPUT API Key (not shown on screen)",
         ],
-        "un prompt por campo, en orden:\n{prompts:?}"
+        "one prompt per field, in order:\n{prompts:?}"
     );
     let specs = ui.specs();
-    assert_eq!(specs.len(), 1, "una sola pantalla de progreso: {specs:?}");
+    assert_eq!(specs.len(), 1, "a single progress screen: {specs:?}");
     assert_eq!(specs[0].banner, "Testing embedded model");
     assert_eq!(specs[0].steps, 1);
     assert_eq!(specs[0].eta, None);
-    assert_eq!(specs[0].stage, Some("C"), "precedente C de embedder_stages");
+    assert_eq!(specs[0].stage, Some("C"), "C precedent of embedder_stages");
     assert!(
         specs[0]
             .header
@@ -941,21 +936,25 @@ fn v12_probe_corre_en_run_stages_con_banner_v13_y_prompts_exactos() {
         "header V-13:\n{:?}",
         specs[0].header
     );
-    assert_eq!(ui.done(), [1], "el hito se completa al volver el probe");
+    assert_eq!(
+        ui.done(),
+        [1],
+        "the milestone completes upon the probe returning"
+    );
     let logged = sink.text();
     assert!(
         logged.contains("POST api.example.com/embeddings — 1 call (probe)"),
-        "línea solo-host en la salida viva:\n{logged}"
+        "host-only line in the live output:\n{logged}"
     );
     assert!(
         !logged.contains("sk-probe-line-xyz"),
-        "la clave jamás en el log:\n{logged}"
+        "the key never in the log:\n{logged}"
     );
-    assert_eq!(http.calls.borrow().len(), 1, "exactamente una llamada");
+    assert_eq!(http.calls.borrow().len(), 1, "exactly one call");
 }
 
-/// beta.18 (D-UI2): ID/clave vacíos o inválidos ya NO abortan en silencio —
-/// ⚠️ estática sin eco y re-pedido del mismo prompt; el válido cierra.
+/// beta.18 (D-UI2): empty or invalid ID/key no longer abort in silence —
+/// static ⚠️ with no echo and re-asking the same prompt; the valid one closes.
 #[test]
 fn v12_id_y_clave_vacios_o_invalidos_repiden_sin_abortar() {
     let v = v12_view();
@@ -979,44 +978,44 @@ fn v12_id_y_clave_vacios_o_invalidos_repiden_sin_abortar() {
         &[".tepochcalli/tepochcalli.toml"],
         &http,
     )
-    .expect("tras los re-pedidos el flujo cierra (antes: UserAborted)");
+    .expect("after the re-asks the flow closes (before: UserAborted)");
     assert!(accepted);
     let captured = ui.captured().join("\n");
     assert!(
         captured.contains("⚠️ Invalid model ID"),
-        "ID inválido repintado:\n{captured}"
+        "invalid ID repainted:\n{captured}"
     );
     assert!(
         captured.contains("⚠️ Invalid API key"),
-        "clave inválida repintada:\n{captured}"
+        "invalid key repainted:\n{captured}"
     );
     assert!(
         !captured.contains("bad key"),
-        "sin eco de la clave tecleada:\n{captured}"
+        "no echo of the typed key:\n{captured}"
     );
     assert_eq!(
         captured
             .matches("INPUT Embedding model ID (e.g. nvidia/nemotron-3.5-embed-8b:free)")
             .count(),
         3,
-        "mismo prompt de ID en cada re-pedido:\n{captured}"
+        "same ID prompt at each re-ask:\n{captured}"
     );
     assert_eq!(
         captured
             .matches("SECRET INPUT API Key (not shown on screen)")
             .count(),
         3,
-        "mismo prompt de clave en cada re-pedido:\n{captured}"
+        "same key prompt at each re-ask:\n{captured}"
     );
     let preset = take_preselected()
         .and_then(|mailbox| mailbox.preset)
-        .expect("preset en el buzón");
+        .expect("preset in the mailbox");
     assert_eq!(preset.model, "mistral/embed-1");
     assert_eq!(preset.api_key.as_deref(), Some("sk-ok-1"));
 }
 
-/// V-17: nombre humano de la acción (nunca el Debug) y notas de la guía
-/// (configure-later / venv ausente) solo cuando aplican.
+/// V-17: human name of the action (never the Debug) and guide notes
+/// (configure-later / missing venv) only when they apply.
 #[test]
 fn v17_nombre_humano_y_notas_de_la_guia() {
     let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
@@ -1031,20 +1030,20 @@ fn v17_nombre_humano_y_notas_de_la_guia() {
     .render();
     assert!(
         done.contains("completed the Change Embedder successfully"),
-        "nombre humano:\n{done}"
+        "human name:\n{done}"
     );
     assert!(
         !done.contains("ChangeEmbedder successfully"),
-        "jamás el Debug del enum:\n{done}"
+        "never the enum Debug:\n{done}"
     );
     assert!(
         done.contains("The RAG will not work unless you add a model in /vault/.tepochcalli/models")
             && done.contains("tepochcalli.toml.example"),
-        "nota configure-later:\n{done}"
+        "configure-later note:\n{done}"
     );
     assert!(
         done.contains("No .venv found") && done.contains("uvx tepochcalli update"),
-        "nota de venv ausente:\n{done}"
+        "missing-venv note:\n{done}"
     );
 
     let clean = summary_screen(
@@ -1058,6 +1057,6 @@ fn v17_nombre_humano_y_notas_de_la_guia() {
     .render();
     assert!(
         !clean.contains("will not work unless") && !clean.contains("No .venv found"),
-        "sin notas cuando no aplican:\n{clean}"
+        "no notes when they do not apply:\n{clean}"
     );
 }

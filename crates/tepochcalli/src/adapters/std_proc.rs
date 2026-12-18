@@ -473,7 +473,7 @@ fn run_inner(
 mod tests {
     use super::*;
 
-    /// S2: el DEBUG de spawn lleva programa/argv/cwd y solo claves del env.
+    /// S2: spawn DEBUG carries program/argv/cwd and only env keys.
     #[test]
     fn el_debug_de_spawn_no_lleva_valores_del_env() {
         let line = spawn_debug_line(
@@ -485,10 +485,10 @@ mod tests {
         assert!(line.contains("program=uv"), "{line}");
         assert!(line.contains("sync"), "{line}");
         assert!(line.contains("/vault"), "{line}");
-        assert!(line.contains("HF_TOKEN"), "la clave sí se nombra: {line}");
+        assert!(line.contains("HF_TOKEN"), "the key is indeed named: {line}");
     }
 
-    /// El volcado de stdout va acotado y avisa cuando omite líneas.
+    /// stdout dump is bounded and warns when it omits lines.
     #[test]
     fn el_stdout_al_log_va_acotado_con_marcador() {
         let many = (0..205)
@@ -503,8 +503,8 @@ mod tests {
         assert!(stdout_log_lines("").is_empty());
     }
 
-    /// S2: una línea larga de stderr llega a `log_full` entera (archivo);
-    /// la copia de pantalla truncada la deriva la propia salida viva.
+    /// S2: a long stderr line reaches `log_full` whole (file);
+    /// the truncated screen copy is derived by the live output itself.
     #[test]
     fn una_linea_larga_llega_completa_a_log_full() {
         #[derive(Default)]
@@ -528,10 +528,10 @@ mod tests {
         emit_line(&long, Some(&capture), &mut String::new());
         let full = capture.full.lock().expect("completa");
         assert_eq!(full.len(), 1);
-        assert_eq!(full[0].chars().count(), 150, "sin corte de 100 columnas");
+        assert_eq!(full[0].chars().count(), 150, "no 100-column cut");
         assert!(
             capture.screen.lock().expect("pantalla").is_empty(),
-            "la pantalla no recibe la completa por esta costura"
+            "the screen does not receive the complete one through this seam"
         );
     }
 }

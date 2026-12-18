@@ -84,15 +84,15 @@ mod tests {
             map_fs(std::io::Error::from(std::io::ErrorKind::CrossesDevices)),
             WizardError::PhaseFailed
         );
-        let detail = crate::domain::error::take_phase_detail().expect("EXDEV deja detalle");
+        let detail = crate::domain::error::take_phase_detail().expect("EXDEV leaves a detail");
         assert!(detail.tail.contains("filesystem"), "{detail:?}");
     }
 
     #[test]
     fn config_value_returns_some_empty_for_an_empty_value() {
         use super::super::text::config_value;
-        // Divergencia deliberada con `failure::config_value` (que devuelve
-        // `None` via filter): aquí el valor es el modelo/provider, no un
+        // Deliberate divergence from `failure::config_value` (returning
+        // `None` via filter): here the value is the model/provider, not a
         // secreto a borrar.
         assert_eq!(config_value("model = \"\"\n", "model").as_deref(), Some(""));
     }

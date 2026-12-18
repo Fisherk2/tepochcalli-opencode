@@ -198,12 +198,12 @@ mod tests {
         std::fs::write(dir.path().join(INSTALLED_EXTRA_PATH), "  rocm714 \n").expect("marker");
         assert_eq!(read_marker(dir.path()), Some("rocm714"));
         std::fs::write(dir.path().join(INSTALLED_EXTRA_PATH), "bogus\n").expect("marker");
-        assert_eq!(read_marker(dir.path()), None, "desconocido se ignora");
+        assert_eq!(read_marker(dir.path()), None, "unknown is ignored");
         record_sync(dir.path(), "bogus");
         assert_eq!(
             std::fs::read_to_string(dir.path().join(INSTALLED_EXTRA_PATH)).expect("marker"),
             "bogus\n",
-            "un extra desconocido no pisa el marker"
+            "an unknown extra does not overwrite the marker"
         );
     }
 
@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(
             derived_from_venv(conflict.path()),
             None,
-            "sufijos en conflicto ⇒ evidencia ambigua"
+            "conflicting suffixes ⇒ ambiguous evidence"
         );
         let win = tempfile::tempdir().expect("vault fixture");
         std::fs::create_dir_all(
@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(
             read_marker(missing.path()),
             None,
-            "sin runtime no crea nada"
+            "with no runtime nothing is created"
         );
 
         #[cfg(unix)]
@@ -285,7 +285,10 @@ mod tests {
             record_sync(dir.path(), "cu126");
             assert_eq!(std::fs::read(&victim).expect("victim"), b"intact");
             assert_eq!(read_marker(dir.path()), Some("cu126"));
-            assert!(!tmp.exists(), "el tmp symlink se retira sin seguirse");
+            assert!(
+                !tmp.exists(),
+                "the tmp symlink is removed without being followed"
+            );
         }
     }
 

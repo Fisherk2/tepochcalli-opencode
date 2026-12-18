@@ -19,7 +19,7 @@ fn read(root: &Path, rel: &str) -> String {
     std::fs::read_to_string(root.join(rel)).expect("fixture read")
 }
 
-/// Lock real mínimo idéntico en vault y payload (beta.22: delta vacío).
+/// Minimal real lock, identical in vault and payload (beta.22: empty delta).
 const LOCK: &str = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"huggingface-hub\"\nversion = \"2.6.9\"\n\n[[package]]\nname = \"torch\"\nversion = \"2.15.0+cpu\"\n";
 
 /// Payload fixture: managed trees plus out-of-scope content the update must
@@ -151,7 +151,7 @@ fn update_publishes_the_three_managed_paths_and_backs_up_configs() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // 1. U3 publica las 2 entradas; el `.example` del payload ganó.
+    // 1. U3 publishes the 2 entries; the payload's `.example` won.
     assert_eq!(
         read(vault.path(), ".opencode/agents/kukulkan.md"),
         "nuevo agente\n"
@@ -164,16 +164,16 @@ fn update_publishes_the_three_managed_paths_and_backs_up_configs() {
         read(vault.path(), ".tepochcalli/tepochcalli.toml.example"),
         "new example\n"
     );
-    // 2. El TOML real lo migra U2 (ADR-031: aquí gana el bloque `[extraction]`
-    // comentado; U3 lo sigue excluyendo del payload) y el venv/db no entran.
+    // 2. U2 migrates the real TOML (ADR-031: here the commented `[extraction]`
+    // block wins; U3 keeps excluding it from the payload) and venv/db do not enter.
     let live_toml = read(vault.path(), ".tepochcalli/tepochcalli.toml");
     assert!(
         live_toml.starts_with("[embedding]\nprovider = \"none\"\n"),
-        "el cuerpo vivo sobrevive a la migración:\n{live_toml}"
+        "the live body survives the migration:\n{live_toml}"
     );
     assert!(
         live_toml.contains("# [extraction]\n"),
-        "U2 anexó el bloque comentado:\n{live_toml}"
+        "U2 appended the commented block:\n{live_toml}"
     );
     assert_eq!(
         read(vault.path(), ".tepochcalli/venv/bin/python"),
@@ -184,17 +184,17 @@ fn update_publishes_the_three_managed_paths_and_backs_up_configs() {
         "indice\n"
     );
     assert!(!vault.path().join(".tepochcalli/models/evil").exists());
-    // 3. `opencode.json`: merge U2 (usuario + gestionada), no el payload en crudo.
+    // 3. `opencode.json`: U2 merge (user + managed), not the raw payload.
     let merged = read(vault.path(), "opencode.json");
     assert!(
         merged.contains("otro-server"),
-        "el usuario sobrevive: {merged}"
+        "the user survives: {merged}"
     );
     assert!(
         merged.contains("tepochcalli-rag"),
-        "la entrada gestionada aparece: {merged}"
+        "the managed entry appears: {merged}"
     );
-    // 4. Fuera de alcance, intacto; y lo que el payload trae fuera de alcance no se copia.
+    // 4. Out of scope, intact; and what the payload brings out of scope is not copied.
     assert_eq!(read(vault.path(), "AGENTS.md"), "# AGENTS viejo\n");
     assert_eq!(
         read(vault.path(), ".tepochcalli/models/mine@sha/config.json"),
@@ -215,9 +215,9 @@ fn update_publishes_the_three_managed_paths_and_backs_up_configs() {
     );
     assert!(!vault.path().join("00-resources/ejemplo.md").exists());
     assert!(!vault.path().join("10-templates/base.md").exists());
-    // 5. U1: un backup con exactamente los 2 ficheros.
+    // 5. U1: a backup with exactly the 2 files.
     let found = backup_dirs(vault.path());
-    assert_eq!(found.len(), 1, "un backup por Update: {found:?}");
+    assert_eq!(found.len(), 1, "one backup per Update: {found:?}");
     let mut names: Vec<String> = std::fs::read_dir(&found[0])
         .expect("backup readable")
         .map(|entry| {
@@ -230,7 +230,7 @@ fn update_publishes_the_three_managed_paths_and_backs_up_configs() {
         .collect();
     names.sort();
     assert_eq!(names, ["opencode.json", "tepochcalli.toml"]);
-    // 6. Sin staging pendiente ni `.bak`; V-17 nombra el backup.
+    // 6. No pending staging nor `.bak`; V-17 names the backup.
     assert!(
         !vault.path().join(tepochcalli::STAGING_DIR).exists(),
         "the staging is removed after publishing"
@@ -238,14 +238,14 @@ fn update_publishes_the_three_managed_paths_and_backs_up_configs() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("update:") && stdout.contains(".tepochcalli-backup-"),
-        "el resumen nombra el backup:\n{stdout}"
+        "the summary names the backup:\n{stdout}"
     );
-    // F8: sin panel «Update complete» interno en stderr; el backup se
-    // anuncia en la línea stdout de arriba y existe en disco (paso 5).
+    // F8: no internal "Update complete" panel in stderr; the backup is
+    // announced in the stdout line above and exists on disk (step 5).
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         !stderr.contains("Update complete"),
-        "sin panel de cierre interno (F8):\n{stderr}"
+        "no internal closing panel (F8):\n{stderr}"
     );
     #[cfg(unix)]
     {
@@ -256,7 +256,7 @@ fn update_publishes_the_three_managed_paths_and_backs_up_configs() {
                 .permissions()
                 .mode()
                 & 0o777;
-            assert_eq!(mode, 0o600, "el backup lleva la api_key: 600");
+            assert_eq!(mode, 0o600, "the backup carries the api_key: 600");
         }
     }
 }
@@ -280,19 +280,19 @@ fn two_updates_leave_two_backups_and_rewrite_nothing() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("update: 0 files published by staging + rename"),
-        "el segundo Update no reescribe:\n{stdout}"
+        "the second Update does not rewrite:\n{stdout}"
     );
     assert_eq!(
         backup_dirs(vault.path()).len(),
         2,
-        "dos Updates ⇒ dos backups (los viejos no se purgan)"
+        "two Updates ⇒ two backups (old ones are not purged)"
     );
     assert!(
         !vault.path().join(tepochcalli::STAGING_DIR).exists(),
-        "sin staging pendiente"
+        "no pending staging"
     );
-    // ADR-031: con el TOML ya migrado, el segundo Update calla (sin aviso
-    // de migración) y no reanexa el bloque.
+    // ADR-031: with the TOML already migrated, the second Update is silent (no
+    // migration notice) and does not re-append the block.
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -300,22 +300,22 @@ fn two_updates_leave_two_backups_and_rewrite_nothing() {
     );
     assert!(
         !combined.contains("U2 config migration"),
-        "al día ⇒ silencio en el segundo Update:\n{combined}"
+        "up to date ⇒ silence on the second Update:\n{combined}"
     );
 }
 
-/// U2 migra el TOML vivo (ADR-031): la línea `api_key` queda byte-idéntica,
-/// el cuerpo es el original más el bloque `[extraction]` comentado, y el
-/// `.example` sí se refresca. La clave nunca sale en la salida del comando,
-/// y el aviso de migración va por log sin valores.
+/// U2 migrates the live TOML (ADR-031): the `api_key` line stays byte-identical,
+/// the body is the original plus the commented `[extraction]` block, and the
+/// `.example` does refresh. The key never appears in the command output,
+/// and the migration notice goes via log with no values.
 #[test]
 fn u2_migrates_the_live_toml_preserving_the_api_key_line() {
     let vault = vault_fixture();
     let payload = payload_fixture();
     let config = "[embedding]\nprovider = \"litellm\"\nmodel = \"qwen3-embedding-8b\"\napi_key = \"sk-test-0123456789abcdef\"\n";
     std::fs::write(vault.path().join(".tepochcalli/tepochcalli.toml"), config)
-        .expect("toml con api_key");
-    // Vault ya indexado (I5 done): U5 salta también con proveedor externo.
+        .expect("toml with api_key");
+    // Already-indexed vault (I5 done): U5 also skips with an external provider.
     write_rel(
         vault.path(),
         ".tepochcalli/db/index-meta.json",
@@ -333,7 +333,7 @@ fn u2_migrates_the_live_toml_preserving_the_api_key_line() {
     let live = read(vault.path(), ".tepochcalli/tepochcalli.toml");
     assert!(
         live.contains("api_key = \"sk-test-0123456789abcdef\"\n"),
-        "línea api_key byte-idéntica:\n{live}"
+        "byte-identical api_key line:\n{live}"
     );
     assert!(
         live.starts_with(config) && live.contains("# [extraction]\n# max_file_bytes = 104857600"),
@@ -350,16 +350,16 @@ fn u2_migrates_the_live_toml_preserving_the_api_key_line() {
     );
     assert!(
         !combined.contains("sk-test-0123456789abcdef"),
-        "la api_key nunca sale en la salida:\n{combined}"
+        "the api_key never appears in the output:\n{combined}"
     );
     assert!(
         combined.contains("U2 config migration: added commented [extraction] defaults"),
-        "el aviso de migración va por log, sin valores:\n{combined}"
+        "the migration notice goes via log, with no values:\n{combined}"
     );
 }
 
-/// U3 añade las líneas P5 al `.gitignore` solo si faltan: tras dos Updates
-/// cada una aparece exactamente una vez.
+/// U3 adds the P5 lines to `.gitignore` only if missing: after two Updates
+/// each appears exactly once.
 #[test]
 fn gitignore_lines_are_added_only_once() {
     let vault = vault_fixture();
@@ -376,7 +376,7 @@ fn gitignore_lines_are_added_only_once() {
     let gitignore = read(vault.path(), ".gitignore");
     assert!(
         gitignore.contains("/venv"),
-        "el contenido del usuario sigue: {gitignore}"
+        "the user's content remains: {gitignore}"
     );
     for line in [".tepochcalli-staging*/", ".tepochcalli-backup-*/"] {
         assert_eq!(
@@ -385,13 +385,13 @@ fn gitignore_lines_are_added_only_once() {
                 .filter(|owned| owned.trim() == line)
                 .count(),
             1,
-            "P5 solo si faltaba: {gitignore}"
+            "P5 only if it was missing: {gitignore}"
         );
     }
 }
 
-/// H7 es actualizar un workspace INSTALADO: sin runtime el update es un error
-/// de uso y no siembra nada (un `install` es lo que instala).
+/// H7 means updating an INSTALLED workspace: with no runtime, update is a usage
+/// error and seeds nothing (an `install` is what installs).
 #[test]
 fn update_into_a_non_installed_vault_is_a_usage_error() {
     let vault = tmp();
@@ -402,20 +402,17 @@ fn update_into_a_non_installed_vault_is_a_usage_error() {
     assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
     assert!(
         stderr.contains("install"),
-        "el error debe guiar al `install`, got:\n{stderr}"
+        "the error must guide to `install`, got:\n{stderr}"
     );
     let entries = std::fs::read_dir(vault.path())
         .expect("vault readable")
         .count();
-    assert_eq!(
-        entries, 0,
-        "el update no siembra nada, got {entries} entradas"
-    );
+    assert_eq!(entries, 0, "update seeds nothing, got {entries} entries");
 }
 
-/// Un `.tepochcalli/pyproject.toml` sin `[project] version` NO es un workspace
-/// instalado para el menú H5 (`installed_version` = None): mismo gate de uso que
-/// un vault vacío, exit 2 y nada del payload en el vault.
+/// A `.tepochcalli/pyproject.toml` with no `[project] version` is NOT an installed
+/// workspace for the H5 menu (`installed_version` = None): same usage gate as
+/// an empty vault, exit 2 and nothing of the payload in the vault.
 #[test]
 fn update_with_a_versionless_pyproject_is_a_usage_error() {
     let vault = tmp();
@@ -431,11 +428,11 @@ fn update_with_a_versionless_pyproject_is_a_usage_error() {
     assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
     assert!(
         stderr.contains("install"),
-        "el error debe guiar al `install`, got:\n{stderr}"
+        "the error must guide to `install`, got:\n{stderr}"
     );
     assert!(
         !vault.path().join(".opencode").exists(),
-        "el vault no gana ficheros del payload"
+        "the vault gains no payload files"
     );
 }
 
@@ -450,7 +447,7 @@ fn update_help_documents_its_flags_and_conflicts_are_usage_errors() {
     for flag in ["--vault", "--payload", "--payload-url", "--non-interactive"] {
         assert!(
             text.contains(flag),
-            "update --help debe documentar `{flag}`:\n{text}"
+            "update --help must document `{flag}`:\n{text}"
         );
     }
 
@@ -470,7 +467,7 @@ fn update_help_documents_its_flags_and_conflicts_are_usage_errors() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--payload"));
 
-    // URL sin SHA-256 (o al revés) tampoco se adivina.
+    // A URL with no SHA-256 (or the reverse) is not guessed either.
     let out = bin()
         .args(["update", "--payload-url", "http://127.0.0.1:1/dl"])
         .stdin(Stdio::null())

@@ -250,17 +250,17 @@ mod tests {
         assert_eq!(parse_compute_capability("GeForce GTX 1050"), None);
         assert_eq!(parse_compute_capability("GPU, seis.uno"), None);
         assert_eq!(parse_compute_capability("GPU,"), None);
-        // El split es en la ÚLTIMA coma: un nombre con coma no rompe el CC.
+        // The split is at the LAST comma: a name with a comma does not break the CC.
         assert_eq!(parse_compute_capability("Weird, GPU, 12.0"), Some((12, 0)));
         assert_eq!(gpu_name("GeForce GTX 1050, 6.1", true), "GeForce GTX 1050");
         assert_eq!(gpu_name("Radeon RX 7900 XTX", false), "Radeon RX 7900 XTX");
-        // Sin coma en la vía nvidia el nombre queda entero (CC = None arriba).
+        // With no comma on the nvidia path the name stays whole (CC = None above).
         assert_eq!(gpu_name("GeForce GTX 1050", true), "GeForce GTX 1050");
     }
 
-    /// ADR-028: fixtures de `rocm-smi --showproduct` — nombre y GFX de la
-    /// primera GPU; sin nombre legible queda `None` (el fallback de nombre
-    /// es `--showproductname`, no este parser).
+    /// ADR-028: `rocm-smi --showproduct` fixtures — first GPU's name and GFX;
+    /// with no readable name it stays `None` (the name fallback is
+    /// `--showproductname`, not this parser).
     #[test]
     fn rocm_showproduct_parses_name_and_gfx_of_the_first_gpu() {
         let multi = "\
@@ -281,12 +281,12 @@ GPU[1]        : GFX Version             : gfx1100
             parse_rocm_showproduct("GPU[0] : GFX Version: gfx942\n"),
             (None, Some("gfx942".to_string()))
         );
-        // Nombre sin línea GFX: vendor conocido, gfx desconocido.
+        // Name with no GFX line: known vendor, unknown gfx.
         assert_eq!(
             parse_rocm_showproduct("GPU[0] : Product Name : AMD Radeon RX 6600\n"),
             (Some("AMD Radeon RX 6600".to_string()), None)
         );
-        // Marketing Name como etiqueta alternativa; mayúsculas a minúsculas.
+        // Marketing Name as an alternate label; uppercase to lowercase.
         assert_eq!(
             parse_rocm_showproduct(
                 "GPU[0] : Marketing Name : AMD Instinct MI300X\nGPU[0] : GFX Version: GFX942\n"
@@ -296,10 +296,10 @@ GPU[1]        : GFX Version             : gfx1100
                 Some("gfx942".to_string())
             )
         );
-        // Basura o vacío: nada que declarar (la entrada AMD no se crea).
+        // Garbage or empty: nothing to declare (the AMD entry is not created).
         assert_eq!(parse_rocm_showproduct(""), (None, None));
         assert_eq!(parse_rocm_showproduct("no gpu here\n"), (None, None));
-        // Un valor tras GFX Version que no es gfx no se acepta como arch.
+        // A value after GFX Version that is not gfx is not accepted as arch.
         assert_eq!(
             parse_rocm_showproduct("GPU[0] : GFX Version: unknown\n"),
             (None, None)

@@ -144,8 +144,8 @@ impl Stage {
 
 #[cfg(test)]
 mod tests {
-    //! Tier 1: `order_index` alimenta resume/rollback y `name` es lo que
-    //! pinta el panel de fallo, así que ambos deben seguir únicos y completos.
+    //! Tier 1: `order_index` feeds resume/rollback and `name` is what the
+    //! failure panel paints, so both must stay unique and complete.
 
     use super::Stage;
 
@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(
             &Stage::all()[..5],
             &Stage::install_all(),
-            "Install abre el orden global"
+            "Install opens the global order"
         );
     }
 

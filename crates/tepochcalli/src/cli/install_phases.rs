@@ -437,8 +437,8 @@ mod tests {
     fn install_declara_cinco_hitos_sin_eta_inventada() {
         let spec = install_progress_spec("Instalando".to_string(), std::path::Path::new("/vault"));
         assert_eq!(spec.steps, Stage::install_all().len());
-        assert_eq!(spec.steps, 5, "I1–I5 son los cinco hitos de la barra");
-        assert!(spec.eta.is_none(), "sin estimación declarada, ETA —");
+        assert_eq!(spec.steps, 5, "I1–I5 are the bar's five milestones");
+        assert!(spec.eta.is_none(), "with no declared estimate, ETA —");
     }
 
     use std::collections::VecDeque;
@@ -446,7 +446,7 @@ mod tests {
     use tepochcalli::adapters::HeadlessUi;
     use tepochcalli::ports::MenuView;
 
-    /// Ui de test: cancela en I4 y no ejecuta su trabajo (no hay `uv` real).
+    /// Test Ui: cancels in I4 and does not run its work (there is no real `uv`).
     struct CancelOnI4Ui(HeadlessUi);
 
     impl Ui for CancelOnI4Ui {
@@ -484,11 +484,11 @@ mod tests {
 
     #[test]
     fn i4_cancelado_con_el_token_compartido_devuelve_user_aborted() {
-        let vault_dir = tempfile::tempdir().expect("tempdir del vault");
+        let vault_dir = tempfile::tempdir().expect("vault tempdir");
         let raw = vault_dir.path().to_str().expect("ruta utf-8");
         let vault = VaultPath::new(raw).expect("vault path");
         let root = vault.as_path();
-        // Resume con I1/I2/I3 resueltas por artefacto; I4 queda pendiente.
+        // Resume with I1/I2/I3 artifact-resolved; I4 stays pending.
         std::fs::create_dir_all(root.join(".tepochcalli")).expect("runtime dir fixture");
         std::fs::write(root.join(".tepochcalli/.install-intent"), "done\n").expect("I1 fixture");
         std::fs::create_dir_all(root.join(".tepochcalli/models/m@sha")).expect("I2 fixture");
@@ -525,6 +525,6 @@ mod tests {
             &cancel,
         );
         assert_eq!(code, WizardError::UserAborted.exit_code());
-        assert!(cancel.is_cancelled(), "el token disparado es el compartido");
+        assert!(cancel.is_cancelled(), "the fired token is the shared one");
     }
 }

@@ -1,10 +1,10 @@
-//! `--model`/`--revision`: el embedder local ya decidido, sin prompts.
+//! `--model`/`--revision`: the already-decided local embedder, with no prompts.
 //!
-//! Compone el mismo camino que `int_failure_frame_contract` (módulos `cli/`
-//! reales + dobles de puerto) porque el gate real descargaría por red: el
-//! flag no cambia la política del gate, solo cómo se elige el ID.
+//! Composes the same path as `int_failure_frame_contract` (real `cli/` modules
+//! + port doubles) because the real gate would download over the network: the
+//!   flag does not change the gate policy, only how the ID is chosen.
 
-#![allow(dead_code)] // módulos incluidos: el test solo ejercita F6 y el swap.
+#![allow(dead_code)] // included modules: the test only exercises F6 and the swap.
 
 #[path = "../src/cli/cancel_aware.rs"]
 mod cancel_aware;
@@ -44,7 +44,7 @@ use tepochcalli::domain::{CancelToken, VaultPath};
 const MODEL: &str = "BAAI/bge-m3";
 const SHA: &str = "1111111111111111111111111111111111111111";
 
-/// Interprete del venv: `run_flow_cli` no intenta spawn sin él (F5 corrida).
+/// Venv interpreter: `run_flow_cli` does not try to spawn without it (F5 run).
 fn fake_venv(vault: &Path) {
     let python = vault
         .join(".tepochcalli")
@@ -55,7 +55,7 @@ fn fake_venv(vault: &Path) {
     std::fs::write(python, b"fake-python").expect("venv python fixture");
 }
 
-/// Snapshot que el gate real habría materializado: `<slug>@<sha>/`.
+/// Snapshot the real gate would have materialized: `<slug>@<sha>/`.
 fn materialize(vault: &Path, model: &str, revision: &str) {
     let dir = vault
         .join(".tepochcalli")
@@ -70,7 +70,7 @@ fn config_path(vault: &Path) -> std::path::PathBuf {
     vault.join(".tepochcalli").join("tepochcalli.toml")
 }
 
-/// `true` cuando el usuario no vio ningún prompt (menú, ID o secreto).
+/// `true` when the user saw no prompt (menu, ID or secret).
 fn no_prompts_happened(ui: &TapUi) -> bool {
     !ui.events().into_iter().any(|event| {
         matches!(
@@ -80,9 +80,9 @@ fn no_prompts_happened(ui: &TapUi) -> bool {
     })
 }
 
-/// Checklist: `install --non-interactive --model X` instala con ese modelo,
-/// sin 41 ni confirmación: I3 escribe la config desde el plan y el gate de I5
-/// la verifica.
+/// Checklist: `install --non-interactive --model X` installs with that model,
+/// with no 41 nor confirmation: I3 writes the config from the plan and I5's gate
+/// verifies it.
 #[test]
 fn install_con_model_no_pregunta_y_escribe_la_config() {
     let dir = tempfile::tempdir().expect("vault fixture");
@@ -103,11 +103,11 @@ fn install_con_model_no_pregunta_y_escribe_la_config() {
     };
     let vault = VaultPath::new(dir.path().to_str().expect("utf8 tmp")).expect("vault path");
 
-    let plan = take_install_plan().expect("el buzón trae el plan --model");
-    write_install_config(dir.path(), &plan).expect("I3 escribe sin preguntar");
+    let plan = take_install_plan().expect("the mailbox brings the --model plan");
+    write_install_config(dir.path(), &plan).expect("I3 writes without asking");
     assert!(
         no_prompts_happened(&ui),
-        "sin menú, sin ID: {:?}",
+        "no menu, no ID: {:?}",
         ui.events()
     );
     let body = std::fs::read_to_string(config_path(dir.path())).expect("config escrita");
@@ -117,19 +117,19 @@ fn install_con_model_no_pregunta_y_escribe_la_config() {
     );
     assert!(
         body.contains(&format!("revision = \"{SHA}\"")),
-        "el pin es el SHA del flag, got:\n{body}"
+        "the pin is the flag's SHA, got:\n{body}"
     );
     assert!(body.contains("device = \"cpu\""), "got:\n{body}");
 
     let gated = run_install_gate(&deps, vault.as_path(), MODEL, Some(SHA), "cpu", None)
-        .expect("--model no puede abortar: es la decisión explícita del usuario");
+        .expect("--model cannot abort: it is the user's explicit decision");
     assert_eq!(gated.provider, "local");
     assert_eq!(gated.model.as_deref(), Some(MODEL));
     assert_eq!(gated.revision.as_deref(), Some(SHA));
 }
 
-/// `--revision` explícita: la API caída no impide el pin (I3 escribe el SHA
-/// del flag y el gate de I5 lo verifica).
+/// Explicit `--revision`: the down API does not prevent the pin (I3 writes the SHA
+/// of the flag and I5's gate verifies it).
 #[test]
 fn install_con_revision_explicita_no_depende_de_la_metadata() {
     let dir = tempfile::tempdir().expect("vault fixture");
@@ -139,7 +139,7 @@ fn install_con_revision_explicita_no_depende_de_la_metadata() {
     preselect_model(dir.path(), MODEL, Some(SHA), None, &host);
     let ui = TapUi::new(vec![], vec![]);
     let proc = FakeProc::scripted([gate_ok(MODEL, 1024, 2_000_000_000)]);
-    let http = FakeHttp::new(HashMap::new()); // toda GET falla: sin metadata
+    let http = FakeHttp::new(HashMap::new()); // every GET fails: no metadata
     let deps = Phase6Deps {
         ui: &ui,
         host: &host,
@@ -150,10 +150,10 @@ fn install_con_revision_explicita_no_depende_de_la_metadata() {
     };
     let vault = VaultPath::new(dir.path().to_str().expect("utf8 tmp")).expect("vault path");
 
-    let plan = take_install_plan().expect("el buzón trae el plan --model");
-    write_install_config(dir.path(), &plan).expect("I3 escribe sin metadata");
+    let plan = take_install_plan().expect("the mailbox brings the --model plan");
+    write_install_config(dir.path(), &plan).expect("I3 writes with no metadata");
     let gated = run_install_gate(&deps, vault.as_path(), MODEL, Some(SHA), "cpu", None)
-        .expect("--revision fija el pin sin metadata");
+        .expect("--revision pins with no metadata");
 
     assert_eq!(gated.revision.as_deref(), Some(SHA));
     let body = std::fs::read_to_string(config_path(dir.path())).expect("config escrita");
@@ -163,8 +163,8 @@ fn install_con_revision_explicita_no_depende_de_la_metadata() {
     );
 }
 
-/// Sin `--revision` y sin SHA que pinear, el plan local no trae revisión: I3
-/// se niega a escribir `local` sin pin (ADR-020 §4.5) y no deja config.
+/// With no `--revision` and no SHA to pin, the local plan brings no revision: I3
+/// refuses to write a `local` with no pin (ADR-020 §4.5) and leaves no config.
 #[test]
 fn install_sin_sha_ni_revision_falla_sin_escribir_config() {
     let dir = tempfile::tempdir().expect("vault fixture");
@@ -173,31 +173,31 @@ fn install_sin_sha_ni_revision_falla_sin_escribir_config() {
     preselect_model(dir.path(), MODEL, None, None, &host);
     let ui = TapUi::new(vec![], vec![]);
 
-    let plan = take_install_plan().expect("el buzón trae el plan --model");
-    // Sin pin no hay I2 que descargar ni I3 que escribir: el caller resuelve
-    // el SHA (HEAD) o falla tipado antes del primer write.
+    let plan = take_install_plan().expect("the mailbox brings the --model plan");
+    // With no pin there is no I2 to download nor I3 to write: the caller resolves
+    // the SHA (HEAD) or fails in a typed way before the first write.
     assert!(
         matches!(
             plan,
             tepochcalli::application::embedder_menu::InstallPlan::Local { revision: None, .. }
         ),
-        "sin --revision el plan no inventa pin: {plan:?}"
+        "with no --revision the plan invents no pin: {plan:?}"
     );
     assert!(
         !config_path(dir.path()).exists(),
-        "un local sin SHA-40 no deja config (ni siquiera `none`): {}",
+        "a local with no SHA-40 leaves no config (not even `none`): {}",
         config_path(dir.path()).display()
     );
     assert!(
         no_prompts_happened(&ui),
-        "el plan sale del buzón, sin prompts: {:?}",
+        "the plan comes from the mailbox, with no prompts: {:?}",
         ui.events()
     );
 }
 
-/// `config embedder --model`: el cambio recibe la elección ya decidida,
-/// descarga el snapshot (acumulando) y escribe la config sin preguntar el ID.
-/// Con revisión explícita la metadata no hace falta (el pin ya viene dado).
+/// `config embedder --model`: the change receives the already-decided choice,
+/// downloads the snapshot (accumulating) and writes the config without asking for the ID.
+/// With an explicit revision the metadata is not needed (the pin is already given).
 #[test]
 fn config_embedder_con_model_no_pregunta_el_id_y_escribe_la_config() {
     let vault = tempfile::tempdir().expect("vault fixture");
@@ -211,7 +211,7 @@ fn config_embedder_con_model_no_pregunta_el_id_y_escribe_la_config() {
     let host = host_16gb();
     preselect_model(vault.path(), MODEL, Some(SHA), None, &host);
     let ui = TapUi::new(vec![], vec![]);
-    // Guion con la descarga: la metadata no se consulta (pin explícito).
+    // Script with the download: metadata is not consulted (explicit pin).
     let proc = RecordingProc::scripted([Ok(tepochcalli::ports::CommandOutput {
         status: 0,
         stdout: String::new(),
@@ -229,17 +229,17 @@ fn config_embedder_con_model_no_pregunta_el_id_y_escribe_la_config() {
     };
 
     let outcome = run_embedder_change(&deps, vault.path(), &ChangeOptions { confirm: true })
-        .expect("cambio con --model");
+        .expect("change with --model");
     let report = match outcome {
         ChangeOutcome::Changed(report) => report,
-        ChangeOutcome::Deleted(_) => panic!("un modelo nuevo es cambio, no borrado"),
+        ChangeOutcome::Deleted(_) => panic!("a new model is a change, not a deletion"),
     };
 
     assert_eq!(report.model, MODEL);
     assert!(report.downloaded, "destino nuevo ⇒ descarga");
     assert!(
         no_prompts_happened(&ui),
-        "sin menú ni ID: {:?}",
+        "no menu nor ID: {:?}",
         ui.events()
     );
     let body = std::fs::read_to_string(config_path(vault.path())).expect("config escrita");
@@ -249,54 +249,54 @@ fn config_embedder_con_model_no_pregunta_el_id_y_escribe_la_config() {
     );
     assert!(
         body.contains(&format!("revision = \"{SHA}\"")),
-        "el pin viaja a la config, got:\n{body}"
+        "the pin travels to the config, got:\n{body}"
     );
 }
 
 /// S7: `install --model X --device cuda:0` escribe `device = "cuda:0"` en
-/// `tepochcalli.toml` (el flag gana al TOML vivo).
+/// `tepochcalli.toml` (the flag beats the live TOML).
 #[test]
 fn install_con_device_cuda_escribe_cuda_en_el_toml() {
     let dir = tempfile::tempdir().expect("vault fixture");
     let host = host_16gb();
     preselect_model(dir.path(), MODEL, Some(SHA), Some("cuda:0"), &host);
 
-    let plan = take_install_plan().expect("el buzón trae el plan --model");
-    write_install_config(dir.path(), &plan).expect("I3 escribe sin preguntar");
+    let plan = take_install_plan().expect("the mailbox brings the --model plan");
+    write_install_config(dir.path(), &plan).expect("I3 writes without asking");
     let body = std::fs::read_to_string(config_path(dir.path())).expect("config escrita");
     assert!(
         body.contains("device = \"cuda:0\""),
-        "el flag fija cuda:0, got:\n{body}"
+        "the flag pins cuda:0, got:\n{body}"
     );
 }
 
-/// S7: un `--device` inválido no se propaga: cae al TOML vivo (aquí `cpu`).
+/// S7: an invalid `--device` is not propagated: it falls to the live TOML (here `cpu`).
 #[test]
 fn install_con_device_invalido_cae_al_vivo() {
     let dir = tempfile::tempdir().expect("vault fixture");
     let host = host_16gb();
     preselect_model(dir.path(), MODEL, Some(SHA), Some("banana"), &host);
 
-    let plan = take_install_plan().expect("el buzón trae el plan --model");
-    write_install_config(dir.path(), &plan).expect("I3 escribe sin preguntar");
+    let plan = take_install_plan().expect("the mailbox brings the --model plan");
+    write_install_config(dir.path(), &plan).expect("I3 writes without asking");
     let body = std::fs::read_to_string(config_path(dir.path())).expect("config escrita");
     assert!(
         body.contains("device = \"cpu\""),
-        "device inválido ⇒ vivo/cpu, got:\n{body}"
+        "invalid device ⇒ live/cpu, got:\n{body}"
     );
 }
 
-/// S7: validación del borde — `--device` exige `--model`, choca con
-/// `--skip-model` y solo acepta `cpu`/`cuda`/`cuda:N`.
+/// S7: edge validation — `--device` requires `--model`, clashes with
+/// `--skip-model` and only accepts `cpu`/`cuda`/`cuda:N`.
 #[test]
 fn device_flag_se_valida_en_el_borde() {
     let mut err = Vec::new();
-    // Sin --model no hay device que fijar.
+    // With no --model there is no device to pin.
     assert_eq!(
         install::validate_model_flags("install", None, None, Some("cuda:0"), false, &mut err),
         Err(2)
     );
-    // Degradado no lleva device.
+    // Degraded carries no device.
     err.clear();
     assert_eq!(
         install::validate_model_flags(
@@ -309,7 +309,7 @@ fn device_flag_se_valida_en_el_borde() {
         ),
         Err(2)
     );
-    // Forma: cuda:N exige índice numérico.
+    // Shape: cuda:N requires a numeric index.
     for bad in ["gpu", "cuda:", "cuda:N", "cpu0", ""] {
         err.clear();
         assert_eq!(
@@ -322,10 +322,10 @@ fn device_flag_se_valida_en_el_borde() {
                 &mut err
             ),
             Err(2),
-            "{bad} no es device"
+            "{bad} is not a device"
         );
     }
-    // Combinación válida.
+    // Valid combination.
     err.clear();
     assert_eq!(
         install::validate_model_flags(
@@ -338,5 +338,5 @@ fn device_flag_se_valida_en_el_borde() {
         ),
         Ok(())
     );
-    assert!(err.is_empty(), "válido no escribe: {err:?}");
+    assert!(err.is_empty(), "valid writes nothing: {err:?}");
 }

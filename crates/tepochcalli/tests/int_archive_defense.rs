@@ -237,8 +237,8 @@ fn zip_rejects_dotdot_prefix_member() {
 
 // --- symlinks are never materialized (they can escape the stage) ---
 
-/// `merge_tree` ya ignora los symlinks, así que extraerlos no aporta y abre
-/// cadenas (`l1 -> .`, `l2 -> l1/..`) que escapan del stage al escribir `l2/x`.
+/// `merge_tree` already ignores symlinks, so extracting them adds nothing and opens
+/// chains (`l1 -> .`, `l2 -> l1/..`) that escape the stage when writing `l2/x`.
 #[test]
 fn tar_gz_rejects_symlink_entries_outright() {
     let root = tempfile::tempdir().unwrap();
@@ -261,15 +261,15 @@ fn tar_gz_rejects_symlink_entries_outright() {
     );
     assert!(
         !root.path().join("x").exists(),
-        "nada se materializa fuera del stage"
+        "nothing materializes outside the stage"
     );
 }
 
 // --- bomb guards (L2-2/L2-9): member cap y cap total ---
 
-/// Reader que emite `total` bytes de ceros sin materializarlos nunca en
-/// memoria: el archive viaja comprimido (pocas KB) y el descompresor va en
-/// stream; el cap aborta sin componer una asignación del tamaño del cap.
+/// Reader emitting `total` zero bytes without ever materializing them in
+/// memory: the archive travels compressed (a few KB) and the decompressor goes
+/// on stream; the cap aborts without composing an allocation of cap size.
 struct Zeros(u64);
 
 impl Read for Zeros {
@@ -284,8 +284,8 @@ impl Read for Zeros {
     }
 }
 
-/// tar.gz con cada `(name, size)` como entrada de archivo de `size` bytes
-/// reales de ceros (el header declara esa size — mentira grande, no suave).
+/// tar.gz with each `(name, size)` as a file entry of `size` real
+/// zero bytes (the header declares that size — a big lie, not a smooth one).
 fn bomb_gz(members: &[(String, u64)]) -> Vec<u8> {
     let enc = GzEncoder::new(Vec::new(), flate2::Compression::fast());
     let mut builder = tar::Builder::new(enc);
@@ -301,8 +301,8 @@ fn bomb_gz(members: &[(String, u64)]) -> Vec<u8> {
     builder.into_inner().unwrap().finish().unwrap()
 }
 
-/// Un miembro de > cap (512 MiB) aborta con `TooLarge` y el destino queda
-/// intacto (la extracción valida TODO antes de escribir nada).
+/// A member of > cap (512 MiB) aborts with `TooLarge` and the destination stays
+/// intact (extraction validates EVERYTHING before writing anything).
 const MEMBER_OVER_CAP: u64 = 513 * 1024 * 1024;
 
 #[test]
@@ -317,9 +317,9 @@ fn tar_gz_rejects_a_member_beyond_the_cap_before_any_write() {
     assert_dest_intact(&dir);
 }
 
-/// Defense-in-depth del total (L2-9): miembros legales por el cap
-/// individual (4x511 MiB + 5 MiB) suman > 2 GiB y el archive entero aborta
-/// con `TooLarge` — cada uno por debajo del cap por miembro.
+/// Defense-in-depth of the total (L2-9): members legal by the per-member cap
+/// (4x511 MiB + 5 MiB) sum > 2 GiB and the whole archive aborts with
+/// `TooLarge` — each below the per-member cap.
 #[test]
 fn tar_gz_rejects_a_total_beyond_the_cap() {
     let dir = intact_dest();

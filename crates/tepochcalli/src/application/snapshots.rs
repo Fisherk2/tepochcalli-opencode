@@ -175,8 +175,8 @@ mod tests {
 
     const SHA: &str = "abcdef1234567890abcdef1234567890abcdef12";
 
-    /// `BAAI/bge-m3` → UN nivel de directorio, no una ruta anidada (misma
-    /// fórmula que `tepochcalli_flow.config.model_slug`, D59).
+    /// `BAAI/bge-m3` → ONE directory level, not a nested path (same
+    /// formula as `tepochcalli_flow.config.model_slug`, D59).
     #[test]
     fn slug_y_snapshot_siguen_la_formula_del_flow() {
         assert_eq!(model_slug("BAAI/bge-m3"), "BAAI__bge-m3");
@@ -190,8 +190,8 @@ mod tests {
         );
     }
 
-    /// R-offline-2: la purga borra SOLO lo que nació durante la descarga
-    /// cancelada; el snapshot previo y el workspace `.cache/` sobreviven.
+    /// R-offline-2: purging deletes ONLY what was born during the cancelled
+    /// download; the previous snapshot and the `.cache/` workspace survive.
     #[test]
     fn purge_borra_solo_el_snapshot_nuevo() {
         let Ok(base) = tempfile::tempdir() else {
@@ -214,19 +214,16 @@ mod tests {
             panic!("write cache: {err}");
         }
         purge_new_snapshots(base.path(), &before);
-        assert!(old.is_dir(), "un modelo previo legítimo nunca se toca");
-        assert!(
-            !new.exists(),
-            "el parcial de la descarga cancelada se borra"
-        );
+        assert!(old.is_dir(), "a legitimate previous model is never touched");
+        assert!(!new.exists(), "the cancelled download's partial is deleted");
         assert!(
             base.path().join(".cache/partial.incomplete").is_file(),
-            "`.cache/` se conserva como workspace"
+            "`.cache/` is preserved as workspace"
         );
     }
 
-    /// V-18/P2: el rollback conserva el snapshot completo y purga solo el
-    /// parcial; el workspace `.cache/` y lo previo sobreviven.
+    /// V-18/P2: rollback preserves the complete snapshot and purges only the
+    /// partial; the `.cache/` workspace and the previous survive.
     #[test]
     fn retain_conserva_el_snapshot_completo_y_purga_el_parcial() {
         let Ok(base) = tempfile::tempdir() else {
@@ -253,12 +250,12 @@ mod tests {
         assert!(!snapshot_is_materialized(&base.path().join(".cache")));
         let before: BTreeSet<String> = BTreeSet::from([format!("old@{OLD}")]);
         assert!(retain_complete_purge_new(base.path(), &before));
-        assert!(old.is_dir(), "lo previo nunca se toca");
-        assert!(done.is_dir(), "el snapshot completo se conserva");
-        assert!(!partial.exists(), "el parcial se purga");
+        assert!(old.is_dir(), "the previous is never touched");
+        assert!(done.is_dir(), "the complete snapshot is preserved");
+        assert!(!partial.exists(), "the partial is purged");
         assert!(
             base.path().join(".cache").is_dir(),
-            "`.cache/` se conserva como workspace"
+            "`.cache/` is preserved as workspace"
         );
         assert!(!retain_complete_purge_new(base.path(), &before));
     }

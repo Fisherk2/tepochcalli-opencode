@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn un_fallo_de_fase_no_se_afirma_revertido_tras_cancelar() {
-        let vault = tempfile::tempdir().expect("tempdir del vault");
+        let vault = tempfile::tempdir().expect("vault tempdir");
         let mut stderr = Vec::new();
         assert!(announce_rollback(
             &mut stderr,
@@ -298,19 +298,19 @@ mod tests {
         let text = String::from_utf8(stderr).expect("utf-8");
         assert!(
             !text.contains("reverted after cancel"),
-            "sin motivo de cancelación no se afirma: {text}"
+            "with no cancellation reason it is not claimed: {text}"
         );
         assert!(text.contains("rollback applied"), "{text}");
     }
 
-    /// S2: cada línea del anuncio llega también al log de la corrida, con
-    /// el mismo texto que vio la consola (pid 47: único en esta suite).
+    /// S2: each announcement line also reaches the run log, with
+    /// the same text the console saw (pid 47: unique in this suite).
     #[test]
     fn el_anuncio_de_rollback_queda_en_el_log_de_la_corrida() {
         use tepochcalli::application::failure::{begin_run_log_in, end_run_log, run_log_path_in};
 
-        let vault = tempfile::tempdir().expect("tempdir del vault");
-        let dir = tempfile::tempdir().expect("tempdir del log");
+        let vault = tempfile::tempdir().expect("vault tempdir");
+        let dir = tempfile::tempdir().expect("log tempdir");
         end_run_log();
         begin_run_log_in(dir.path(), 47);
         let mut stderr = Vec::new();
@@ -322,8 +322,7 @@ mod tests {
         ));
         end_run_log();
 
-        let body =
-            std::fs::read_to_string(run_log_path_in(dir.path(), 47)).expect("log de la corrida");
+        let body = std::fs::read_to_string(run_log_path_in(dir.path(), 47)).expect("run log");
         assert!(body.contains("install: rollback elapsed_ms=1"), "{body}");
         assert!(body.contains("install: undone: I1"), "{body}");
         assert!(body.contains("rollback applied"), "{body}");
@@ -331,7 +330,7 @@ mod tests {
 
     #[test]
     fn un_error_de_compensacion_tiene_su_propia_clave() {
-        let vault = tempfile::tempdir().expect("tempdir del vault");
+        let vault = tempfile::tempdir().expect("vault tempdir");
         let mut stderr = Vec::new();
         assert!(announce_rollback(
             &mut stderr,
@@ -343,7 +342,7 @@ mod tests {
         assert!(text.contains("install: undone: I1"), "{text}");
         assert!(
             !text.contains("undone: error while undoing"),
-            "el error no es una fase deshecha: {text}"
+            "the error is not an undone phase: {text}"
         );
         assert!(
             text.contains("install: error while undoing: permission denied"),

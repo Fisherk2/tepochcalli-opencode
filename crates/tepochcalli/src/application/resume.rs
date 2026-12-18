@@ -324,7 +324,7 @@ mod tests {
             vault.path().join(".tepochcalli/flow/keep.txt"),
             "mío\n".as_bytes(),
         )
-        .expect("fichero del usuario en el scope");
+        .expect("user file in the scope");
         std::fs::write(
             vault.path().join(".tepochcalli/.install-intent"),
             ".tepochcalli/flow/tepochcalli_flow/app.py\n",
@@ -335,17 +335,17 @@ mod tests {
 
         assert!(
             !pkg.exists(),
-            "el paquete podado desaparece con su __pycache__"
+            "the pruned package disappears with its __pycache__"
         );
-        assert!(!egg.exists(), "el egg-info generado también se purga");
+        assert!(!egg.exists(), "the generated egg-info is also purged");
         assert_eq!(
             std::fs::read(vault.path().join(".tepochcalli/flow/keep.txt")).expect("keep"),
             "mío\n".as_bytes(),
-            "el contenido del usuario en el scope sobrevive"
+            "the user's content in the scope survives"
         );
         assert!(
             vault.path().join(".tepochcalli/flow").is_dir(),
-            "el scope con contenido del usuario no se poda"
+            "the scope with user content is not pruned"
         );
     }
 }

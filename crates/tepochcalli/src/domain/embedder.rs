@@ -146,7 +146,7 @@ pub struct ResourceFacts {
 mod tests {
     use super::{is_valid_device, EmbedderChoice, Provider};
 
-    /// ADR-021: estos son los bytes de `tepochcalli.toml`; no se renombran.
+    /// ADR-021: these are `tepochcalli.toml`'s bytes; they are not renamed.
     #[test]
     fn provider_as_str_pins_the_toml_bytes() {
         assert_eq!(Provider::Local.as_str(), "local");
@@ -158,19 +158,19 @@ mod tests {
         assert!(Provider::try_from("otro").is_err());
     }
 
-    /// S7: `cpu`/`cuda`/`cuda:N` valen; `cuda:` sin índice o con letras no.
+    /// S7: `cpu`/`cuda`/`cuda:N` are valid; `cuda:` with no index or with letters is not.
     #[test]
     fn solo_cpu_cuda_y_cuda_numerico_son_devices_validos() {
         for valid in ["cpu", "cuda", "cuda:0", "cuda:3"] {
-            assert!(is_valid_device(valid), "{valid} debe valer");
+            assert!(is_valid_device(valid), "{valid} must be valid");
         }
         for invalid in ["", "CPU", "cuda:", "cuda:N", "cuda:-1", "gpu", "cpu0"] {
-            assert!(!is_valid_device(invalid), "{invalid} no debe valer");
+            assert!(!is_valid_device(invalid), "{invalid} must not be valid");
         }
     }
 
-    /// H9/ADR-015: la fila de V-10 decide el device y no hay segundo prompt;
-    /// `cuda:N` ya configurado sobrevive a la re-entrada.
+    /// H9/ADR-015: V-10's row decides the device and there is no second prompt;
+    /// an already-configured `cuda:N` survives re-entry.
     #[test]
     fn local_rows_fix_the_device_and_cuda_keeps_its_index() {
         assert_eq!(EmbedderChoice::LocalCpu.device(None), Some("cpu"));
@@ -178,12 +178,12 @@ mod tests {
         assert_eq!(
             EmbedderChoice::LocalCuda.device(Some("cuda:0")),
             Some("cuda:0"),
-            "un cuda:N escrito a mano no se degrada a `cuda`"
+            "a hand-written cuda:N does not degrade to `cuda`"
         );
         assert_eq!(
             EmbedderChoice::LocalCuda.device(Some("cpu")),
             Some("cuda"),
-            "un cpu previo no impide elegir GPU"
+            "a previous cpu does not prevent choosing a GPU"
         );
         assert_eq!(EmbedderChoice::ExternalApi.device(Some("cuda:0")), None);
         assert_eq!(EmbedderChoice::ConfigureLater.device(None), None);

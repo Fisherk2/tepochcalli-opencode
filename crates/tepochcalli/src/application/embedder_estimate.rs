@@ -530,20 +530,20 @@ mod tests {
         }
     }
 
-    /// D8.2 con los umbrales del catálogo retirado, ahora sobre el peso
-    /// **estimado**: 1 GiB residente en 16 GB ⇒ ✅; en 1 GB ⇒ ⚠️; en 0.5 GB ⇒ ⛔.
+    /// D8.2 with the retired catalog's thresholds, now over the estimated
+    /// **weight**: 1 GiB resident in 16 GB ⇒ ✅; in 1 GB ⇒ ⚠️; in 0.5 GB ⇒ ⛔.
     #[test]
     fn badge_classifies_the_estimate_against_the_host_ram() {
         let est = estimate(Some(1024));
         assert_eq!(
             badge_for_estimate(&est, &host(16.0, 16.0, false)).0,
             Badge::Recommended,
-            "holgado: ≥1.5× el peso residente"
+            "roomy: ≥1.5× the resident weight"
         );
         assert_eq!(
             badge_for_estimate(&est, &host(1.0, 1.0, false)).0,
             Badge::Viable,
-            "justo: entra pero sin margen"
+            "tight: fits but with no margin"
         );
         assert_eq!(
             badge_for_estimate(&est, &host(0.5, 0.5, false)).0,
@@ -559,8 +559,8 @@ mod tests {
         );
     }
 
-    /// Sin cifra de RAM del modelo no se clasifica ni se inventa el número:
-    /// `Unknown` y los facts quedan en `None`.
+    /// With no model RAM figure it is neither classified nor is the number invented:
+    /// `Unknown` and the facts stay `None`.
     #[test]
     fn badge_without_an_estimate_is_unknown_and_carries_no_figure() {
         let (badge, resource) = badge_for_estimate(&estimate(None), &host(16.0, 16.0, false));
@@ -571,11 +571,11 @@ mod tests {
             row.contains("❔") && row.contains("not classified"),
             "row: {row}"
         );
-        assert!(!row.contains("resident"), "no se inventa cifra: {row}");
+        assert!(!row.contains("resident"), "no figure is invented: {row}");
     }
 
-    /// D8.3: un modelo que no cabe en la RAM del host y sin GPU se marca ⛔ con
-    /// aviso explícito, no un bloqueo (la fila de V-10 ya decidió el modo).
+    /// D8.3: a model that does not fit in the host RAM and with no GPU is marked ⛔ with an
+    /// explicit warning, not a block (the V-10 row already decided the mode).
     #[test]
     fn badge_warns_about_a_model_larger_than_host_ram_without_gpu() {
         let est = estimate(Some(32 * 1024));
@@ -584,7 +584,7 @@ mod tests {
         let row = badge_row(&est, &host(16.0, 16.0, false));
         assert!(
             row.contains("no GPU detected") && row.contains("warning"),
-            "D8.3: aviso, no bloqueo: {row}"
+            "D8.3: warning, not a block: {row}"
         );
         let with_gpu = badge_row(&est, &host(16.0, 16.0, true));
         assert!(!with_gpu.contains("no GPU detected"), "{with_gpu}");
@@ -616,17 +616,17 @@ mod tests {
         assert_eq!(tagless.ram_mb, None);
     }
 
-    /// HF real devuelve `"auto"`/`"manual"`, no solo `true`: cualquier valor
-    /// distinto de `false` significa repo gated (el retirado swap leía el
-    /// literal `"gated":true` y no ofrecía token en esos ids).
+    /// Real HF returns `"auto"`/`"manual"`, not only `true`: any value
+    /// other than `false` means a gated repo (the retired swap read the
+    /// literal `"gated":true` and offered no token for those ids).
     #[test]
     fn hf_metadata_marks_auto_gated_repos() {
         assert!(parse_hf_metadata(br#"{"gated":"auto","tags":["text-generation"]}"#).gated);
         assert!(parse_hf_metadata(br#"{"gated":"manual","tags":["text-generation"]}"#).gated);
     }
 
-    /// La respuesta real trae `cardData` antes que `safetensors`; un lector por
-    /// substring tomaba el primer `"total"` y daba 0 MB.
+    /// The real answer brings `cardData` before `safetensors`; a substring reader
+    /// took the first `"total"` and gave 0 MB.
     #[test]
     fn card_data_parameters_do_not_shadow_safetensors_total() {
         let estimate = parse_hf_metadata(
@@ -636,12 +636,12 @@ mod tests {
         assert_eq!(
             estimate.ram_mb,
             Some(36400),
-            "la cifra sale de safetensors, no de cardData"
+            "the figure comes from safetensors, not from cardData"
         );
     }
 
-    /// Nombres de fichero con `[` y `]`: el lector por substring cortaba el
-    /// array en el primer `]` del nombre y perdía el `size`.
+    /// File names with `[` and `]`: the substring reader cut the
+    /// array at the name's first `]` and lost the `size`.
     #[test]
     fn sibling_filename_brackets_do_not_truncate_the_size_list() {
         let estimate =
@@ -649,8 +649,8 @@ mod tests {
         assert_eq!(estimate.disk_mb, Some(1000));
     }
 
-    /// bge-m3 no publica `safetensors`: el fallback suma los pesos publicados y
-    /// asume fp32, así que SOBREESTIMA a propósito (fp16 pesa la mitad).
+    /// bge-m3 publishes no `safetensors`: the fallback sums the published weights and
+    /// assumes fp32, so it OVERESTIMATES on purpose (fp16 weighs half).
     #[test]
     fn ram_falls_back_to_published_weights_when_safetensors_is_absent() {
         let weights = parse_hf_metadata(
@@ -660,10 +660,10 @@ mod tests {
         );
         assert_eq!(weights.ram_mb, Some(2951), "2270000000 × 1.3 / 1e6");
         let no_sizes = parse_hf_metadata(br#"{"siblings":[{"rfilename":"pytorch_model.bin"}]}"#);
-        assert_eq!(no_sizes.ram_mb, None, "sin tamaño no se inventa cifra");
+        assert_eq!(no_sizes.ram_mb, None, "with no size no figure is invented");
     }
 
-    /// Un cuerpo malformado deja todos los campos sin dato: ni pánico ni
+    /// A malformed body leaves all fields with no data: neither panic nor
     /// cifra inventada.
     #[test]
     fn malformed_metadata_degrades_to_no_data() {
@@ -676,9 +676,9 @@ mod tests {
         assert_eq!(est.files, None);
     }
 
-    /// La cifra mostrada es la descarga FILTRADA (espejo de
-    /// `model_store.py::_HEAVY_FORMAT_GLOBS`), no el total del repo: onnx y
-    /// openvino NO se bajan, los pesos sí.
+    /// The shown figure is the FILTERED download (mirror of
+    /// `model_store.py::_HEAVY_FORMAT_GLOBS`), not the repo total: onnx and
+    /// openvino are NOT downloaded, the weights are.
     #[test]
     fn download_size_is_the_filtered_download_not_the_whole_repo() {
         let est = parse_hf_metadata(
@@ -691,7 +691,7 @@ mod tests {
                 {"rfilename":"onnx/model.onnx","size":650000000}
             ]}"#,
         );
-        // 600e6 + 2000 + 17e6 = 617_002_000 bytes ⇒ 617 MB, 3 ficheros.
+        // 600e6 + 2000 + 17e6 = 617_002_000 bytes ⇒ 617 MB, 3 files.
         assert_eq!(est.disk_mb, Some(617));
         assert_eq!(est.files, Some(3));
         let line = download_line(&est);
@@ -703,9 +703,9 @@ mod tests {
         );
     }
 
-    /// El peso cambia con el modelo elegido: nunca una constante. Dos repos
-    /// sintéticos distintos (≈300 MB y 2 GB, uno con `openvino_model.*` en la
-    /// raíz) dan cifras distintas y correctas; sin `size` ⇒ `unknown (offline)`.
+    /// The weight changes with the chosen model: never a constant. Two different
+    /// synthetic repos (≈300 MB and 2 GB, one with `openvino_model.*` at the
+    /// root) give different, correct figures; with no `size` ⇒ `unknown (offline)`.
     #[test]
     fn download_line_is_per_model_and_never_a_constant() {
         let a = parse_hf_metadata(
@@ -721,28 +721,28 @@ mod tests {
         );
         let la = download_line(&a);
         let lb = download_line(&b);
-        // A: 291 MB en 2 ficheros, 582 MB de espacio (2×).
+        // A: 291 MB in 2 files, 582 MB of space (2×).
         assert!(la.contains("291 MB") && la.contains("2 files"), "{la}");
         assert!(la.contains("582 MB"), "{la}");
-        // B: 2.0 GB en 1 fichero, 4.0 GB de espacio.
+        // B: 2.0 GB in 1 file, 4.0 GB of space.
         assert!(lb.contains("2.0 GB") && lb.contains("1 file"), "{lb}");
         assert!(lb.contains("4.0 GB"), "{lb}");
         assert_ne!(
             la, lb,
-            "dos modelos distintos ⇒ cifras distintas, no una constante"
+            "two different models ⇒ different figures, not a constant"
         );
-        // Sin tamaños ⇒ unknown, nunca un cero inventado.
+        // With no sizes ⇒ unknown, never an invented zero.
         let c = parse_hf_metadata(br#"{"siblings":[{"rfilename":"model.safetensors"}]}"#);
         assert_eq!(download_line(&c), "Download: unknown (offline)");
     }
 
-    /// Sin `?blobs=true` la API no devuelve `siblings[].size` (medido
-    /// 2026-12-03): `disk_mb` quedaría siempre `None`.
+    /// Without `?blobs=true` the API does not return `siblings[].size` (measured
+    /// 2026-12-03): `disk_mb` would always stay `None`.
     #[test]
     fn metadata_url_asks_for_blob_sizes() {
         assert!(
             super::metadata_url("BAAI/bge-m3").ends_with("?blobs=true"),
-            "sin ?blobs=true no llega ningún tamaño de fichero"
+            "with no ?blobs=true no file size arrives"
         );
     }
 }

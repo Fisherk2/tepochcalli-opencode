@@ -361,9 +361,9 @@ pub(crate) fn plan_v12_input(
 mod tests {
     use super::*;
 
-    /// beta.17 (F1.1): https obligatoria salvo loopback en http; sin
+    /// beta.17 (F1.1): https mandatory except loopback in http; with no
     /// userinfo/query/fragment ni sufijo `/embeddings`; recorte de espacios
-    /// y de `/` final al guardar. Vacío ⇒ `None` (válido, sin escritura).
+    /// and of the trailing `/` when saving. Empty ⇒ `None` (valid, no writing).
     #[test]
     fn api_base_validation_follows_the_frozen_contract() {
         for valid in [
@@ -379,14 +379,14 @@ mod tests {
             "http://localhost:65535/v1",
             "https://h/my_api/v1",
         ] {
-            assert!(validated_api_base(valid).is_ok(), "válida: {valid:?}");
+            assert!(validated_api_base(valid).is_ok(), "valid: {valid:?}");
         }
         assert_eq!(validated_api_base("").unwrap(), None);
         assert_eq!(
             validated_api_base(" https://x/v1/ ").unwrap().as_deref(),
             Some("https://x/v1")
         );
-        // Info: el esquema se normaliza a minúsculas; host/path verbatim.
+        // Info: the scheme is normalized to lowercase; host/path verbatim.
         assert_eq!(
             validated_api_base("HTTPS://API.EXAMPLE.COM/v1")
                 .unwrap()
@@ -417,22 +417,19 @@ mod tests {
             "https://h/v\\1",
             "https://h/<x>",
         ] {
-            assert!(
-                validated_api_base(invalid).is_err(),
-                "inválida: {invalid:?}"
-            );
+            assert!(validated_api_base(invalid).is_err(), "invalid: {invalid:?}");
         }
-        // A11y-Minor2: el genérico nombra un ejemplo usable al final.
+        // A11y-Minor2: the generic names a usable example at the end.
         let generic = validated_api_base("http://example.com/v1").unwrap_err();
         assert!(
             generic.contains("(e.g. https://host/v1, with no spaces)"),
-            "ejemplo en el mensaje genérico: {generic}"
+            "example in the generic message: {generic}"
         );
     }
 
-    /// D-UI2: tabla del ID de modelo — los válidos de proveedor no se rompen;
-    /// vacío, espacios/control, `://`, comillas/backslash/backtick, `-`
-    /// inicial y >512 chars se rechazan (la línea jamás nombra lo tecleado).
+    /// D-UI2: model ID table — valid provider ones do not break;
+    /// empty, spaces/control, `://`, quotes/backslash/backtick, leading `-`
+    /// and >512 chars are rejected (the line never names what was typed).
     #[test]
     fn model_id_validation_follows_d_ui2() {
         for valid in [
@@ -447,11 +444,11 @@ mod tests {
             assert_eq!(
                 validated_model_id(valid).unwrap(),
                 valid.trim(),
-                "válido: {valid:?}"
+                "valid: {valid:?}"
             );
         }
         assert_eq!(validated_model_id(&"a".repeat(512)).unwrap().len(), 512);
-        // L3: la longitud es por BYTES: 256×`é` = 512 bytes pasa; 257 no.
+        // L3: length is in BYTES: 256×`é` = 512 bytes passes; 257 does not.
         assert!(validated_model_id(&"é".repeat(256)).is_ok(), "512 bytes");
         assert!(validated_model_id(&"é".repeat(257)).is_err(), "514 bytes");
         for invalid in [
@@ -470,23 +467,20 @@ mod tests {
             "a\u{200b}b",
             "a\u{feff}b",
         ] {
-            assert!(
-                validated_model_id(invalid).is_err(),
-                "inválido: {invalid:?}"
-            );
+            assert!(validated_model_id(invalid).is_err(), "invalid: {invalid:?}");
         }
         assert!(validated_model_id(&"a".repeat(513)).is_err(), "513 bytes");
-        // La guía base/ID se conserva para el caso URL (pin int_ui_wizard).
+        // The base/ID guide is preserved for the URL case (int_ui_wizard pin).
         let url_line = validated_model_id("a://b").unwrap_err();
         assert!(url_line.contains("separate base and ID"), "{url_line}");
     }
 
-    /// D-UI2: la clave solo se juzga (booleano, sin devolverla): trim, no
-    /// vacía, sin whitespace ni control interior tras el trim.
+    /// D-UI2: the key is only judged (boolean, without returning it): trim, non-empty,
+    /// no whitespace nor interior control after the trim.
     #[test]
     fn api_key_validation_follows_d_ui2() {
         for valid in ["sk-test", " sk-test-123 ", "a.b:c_d-e"] {
-            assert!(is_valid_api_key(valid), "válida: {valid:?}");
+            assert!(is_valid_api_key(valid), "valid: {valid:?}");
         }
         for invalid in [
             "",
@@ -496,12 +490,12 @@ mod tests {
             "sk\u{1}test",
             "sk\u{7f}test",
         ] {
-            assert!(!is_valid_api_key(invalid), "inválida: {invalid:?}");
+            assert!(!is_valid_api_key(invalid), "invalid: {invalid:?}");
         }
     }
 
-    /// D-PROBE: la línea de log es solo-host (autoridad pelada, sin path ni
-    /// userinfo defensivo) o el texto fijo sin base; jamás lleva la clave.
+    /// D-PROBE: the log line is host-only (stripped authority, no path nor
+    /// defensive userinfo) or the fixed text with no base; it never carries the key.
     #[test]
     fn probe_host_line_is_host_only() {
         assert_eq!(
@@ -519,13 +513,13 @@ mod tests {
         assert_eq!(
             probe_host_line(Some("https://user@api.example.com/v1")),
             "POST api.example.com/embeddings — 1 call (probe)",
-            "userinfo defensivo fuera aunque la base validada no lo trae"
+            "defensive userinfo out even though the validated base does not bring it"
         );
         assert_eq!(probe_host_line(None), "embed-probe via venv — 1 call");
     }
 
-    /// D-UI1: el cuerpo de V-12 no lleva etiquetas de campo ni líneas falsas
-    /// «▶️ Type…»; solo ficheros a tocar + aviso de clave (600/gitignored).
+    /// D-UI1: V-12's body carries no field labels nor false "▶️ Type…" lines;
+    /// only files to touch + key notice (600/gitignored).
     #[test]
     fn api_screen_body_has_no_fake_field_prompts() {
         let view = HomeView {
@@ -545,7 +539,7 @@ mod tests {
         ] {
             assert!(
                 !rendered.contains(forbidden),
-                "sin `{forbidden}` en V-12:\n{rendered}"
+                "no `{forbidden}` in V-12:\n{rendered}"
             );
         }
         for expected in [".tepochcalli/tepochcalli.toml", "600", "gitignored"] {

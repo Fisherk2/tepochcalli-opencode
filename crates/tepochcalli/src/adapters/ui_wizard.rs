@@ -796,12 +796,12 @@ mod tests {
         ] {
             assert!(body.contains(expected), "falta `{expected}`:\n{body}");
         }
-        assert!(!body.contains("%"), "sin barra ni porcentaje: {body}");
-        assert!(!body.contains("ETA"), "sin ETA antes de confirmar: {body}");
+        assert!(!body.contains("%"), "no bar nor percentage: {body}");
+        assert!(!body.contains("ETA"), "no ETA before confirming: {body}");
     }
 
-    /// S7: V-08 ofrece CPU/CUDA/cuda:N (las dos últimas solo con GPU); la
-    /// fila 0 es siempre CPU y la última siempre Cancelar, en cualquier host.
+    /// S7: V-08 offers CPU/CUDA/cuda:N (the last two only with a GPU); row
+    /// 0 is always CPU and the last always Cancel, on any host.
     #[test]
     fn v08_cpu_es_la_primera_fila_y_cancelar_es_la_ultima() {
         use crate::domain::{MenuAction, WizardError};
@@ -853,18 +853,18 @@ mod tests {
             }
         }
 
-        // `view` consume su tempdir al salir: una vista por llamada.
+        // `view` consumes its tempdir upon exit: one view per call.
         let ui = Scripted {
             selects: RefCell::new(VecDeque::from([0])),
         };
         assert_eq!(
             ask_device(&ui, &view()),
             Ok(Some("cpu".to_string())),
-            "fila 0 = CPU en cualquier host"
+            "row 0 = CPU on any host"
         );
 
         let facts = SysHostProbe.snapshot();
-        // CPU + 2 filas por vendor detectado; la última es Cancel.
+        // CPU + 2 rows per detected vendor; the last is Cancel.
         let cancel = 1 + 2 * facts.gpus.len();
         let ui = Scripted {
             selects: RefCell::new(VecDeque::from([cancel])),
@@ -872,13 +872,13 @@ mod tests {
         assert_eq!(
             ask_device(&ui, &view()),
             Ok(None),
-            "la última fila cancela sin escribir"
+            "the last row cancels without writing"
         );
     }
 
-    /// ADR-028: matriz V-08 por vendor — opciones con badge por bloque
-    /// detectado; la línea del vendor equivocado va en el cuerpo de la
-    /// pantalla (visible) y JAMÁS entre las opciones del Select.
+    /// ADR-028: V-08 matrix per vendor — options with badge per detected
+    /// block; the wrong vendor's line goes in the body of the
+    /// screen (visible) and NEVER among the Select options.
     #[test]
     fn v08_options_are_vendor_gated_and_blocked_lines_never_offered() {
         use crate::ports::{GpuInfo, GpuVendor};
@@ -900,16 +900,16 @@ mod tests {
             gpus,
         };
 
-        // Sin GPU: CPU + Cancel, sin bloqueadas.
+        // With no GPU: CPU + Cancel, no blocked ones.
         let (options, kinds) = v08_options(&facts(vec![]));
         assert_eq!(
             options,
             ["CPU - Use the processor", "Cancel"],
-            "sin GPU solo CPU: {options:?}"
+            "with no GPU only CPU: {options:?}"
         );
         assert_eq!(kinds, ["cpu", "cancel"]);
 
-        // Solo AMD: bloque ROCm con badge; CUDA bloqueada en el cuerpo.
+        // AMD only: ROCm block with badge; CUDA blocked in the body.
         let only_amd = facts(vec![amd(Some("gfx1100"))]);
         let (options, _) = v08_options(&only_amd);
         assert_eq!(
@@ -925,16 +925,16 @@ mod tests {
             options
                 .iter()
                 .all(|o| !o.starts_with("CUDA") && !o.starts_with("cuda:N")),
-            "CUDA jamás es opción en un host AMD: {options:?}"
+            "CUDA is never an option on an AMD host: {options:?}"
         );
         let blocked = blocked_vendor_lines(&only_amd);
         assert_eq!(blocked.len(), 1);
         assert!(
             blocked[0].contains("[Blocked option]") && blocked[0].contains("gfx1100"),
-            "la línea bloqueada nombra la GPU detectada: {blocked:?}"
+            "the blocked line names the detected GPU: {blocked:?}"
         );
 
-        // Solo NVIDIA (cc bajo 7.5): sufijo cu126 y bloqueada ROCm simétrica.
+        // NVIDIA only (cc below 7.5): cu126 suffix and symmetric blocked ROCm.
         let only_nv = facts(vec![nv(Some((6, 1)))]);
         let (options, _) = v08_options(&only_nv);
         assert_eq!(
@@ -948,7 +948,7 @@ mod tests {
         assert_eq!(blocked.len(), 1);
         assert!(blocked[0].starts_with("ROCm [AMD]"), "{blocked:?}");
 
-        // Ambos: los dos bloques, sin bloqueadas.
+        // Both: the two blocks, no blocked ones.
         let both = facts(vec![nv(Some((8, 6))), amd(None)]);
         let (options, kinds) = v08_options(&both);
         assert_eq!(
@@ -966,7 +966,7 @@ mod tests {
         assert!(blocked_vendor_lines(&both).is_empty());
     }
 
-    /// V-17 recibe el resultado: sin éxito no hay frase de logro.
+    /// V-17 receives the result: with no success there is no achievement phrase.
     #[test]
     fn summary_screen_never_claims_a_success_it_was_not_given() {
         let dir = tempfile::tempdir().expect("vault fixture");

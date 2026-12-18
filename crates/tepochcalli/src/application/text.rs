@@ -169,12 +169,12 @@ pub fn or_fallback<T: ToString>(value: Option<T>) -> String {
 mod tests {
     use super::*;
 
-    /// Id hostil pero plausible: comilla y barra dentro del valor.
+    /// Hostile but plausible id: quote and backslash inside the value.
     const RAW: &str = "modelo \"con comillas\" y \\ barra";
 
-    /// Cuerpo TOML mínimo con la misma forma que escriben a la vez las tres
-    /// escritoras reales (I3, cambio, maintenance) — solo el escape importa
-    /// aquí.
+    /// Minimal TOML body with the same shape the three real writers produce at once
+    /// (I3, change, maintenance) — only the escape matters
+    /// here.
     fn toml_body(model: &str) -> String {
         format!(
             "[embedding]\nprovider = \"local\"\nmodel = \"{}\"\n",
@@ -182,7 +182,7 @@ mod tests {
         )
     }
 
-    // ---- TOML reader/escaper: escape de ida, des-escapado de vuelta --------
+    // ---- TOML reader/escaper: escape out, unescape back --------
 
     #[test]
     fn toml_escape_escapes_backslash_and_quote() {
@@ -197,16 +197,16 @@ mod tests {
         assert_eq!(
             config_value(&body, "model").as_deref(),
             Some(RAW),
-            "leer la config debe devolver el id original, got:\n{body}"
+            "reading the config must return the original id, got:\n{body}"
         );
-        // Vuelta: re-escapar lo leído reproduce el mismo cuerpo.
+        // Round trip: re-escaping what was read reproduces the same body.
         let read = config_value(&body, "model").unwrap_or_default();
         assert_eq!(toml_body(&read), body);
     }
 
     #[test]
     fn every_escaped_value_round_trips_through_config() {
-        // Exhaustivo sobre el alfabeto que el escape toca (longitud ≤ 3).
+        // Exhaustive over the alphabet the escape touches (length ≤ 3).
         let alphabet = ['a', '"', '\\'];
         for a in alphabet {
             for b in alphabet {
@@ -231,13 +231,13 @@ mod tests {
         assert_eq!(config_value(&body, "api_key"), None);
         assert_eq!(config_value(&body, "mode"), None);
 
-        // Un valor vacío es `Some("")`: el consumidor decide si es ausencia.
+        // An empty value is `Some("")`: the consumer decides if it is absence.
         assert_eq!(config_value("model = \"\"\n", "model").as_deref(), Some(""));
     }
 
-    // ---- provider_is_none: chequeo único de la ruta 5 --------------------
+    // ---- provider_is_none: single check of route 5 --------------------
 
-    // ---- is_plausible_hf_id: puerta de borde del id libre ----------------
+    // ---- is_plausible_hf_id: edge gate of the free id ----------------
 
     #[test]
     fn plausible_hf_id_table() {
@@ -250,15 +250,15 @@ mod tests {
         for bad in [
             "../evilo", "a?b", "x\ny", "-out", "out-", "", "a/b/c", "sp ace",
         ] {
-            assert!(!is_plausible_hf_id(bad), "{bad:?} no puede pasar la puerta");
+            assert!(!is_plausible_hf_id(bad), "{bad:?} cannot pass the gate");
         }
     }
 
     #[test]
     fn provider_is_none_flags_only_the_none_provider() {
-        // Formas reales que las tres escritoras del wizard producen: I3/cambio
-        // camino 5 (none), camino 1 (local) y camino 4 (litellm) — y un
-        // cuerpo sin la clave (config ajena o corrupta) no es exit 5.
+        // Real shapes the wizard's three writers produce: I3/change
+        // route 5 (none), route 1 (local) and route 4 (litellm) — and a
+        // body with no key (foreign or corrupt config) is not exit 5.
         assert!(provider_is_none("[embedding]\nprovider = \"none\"\n"));
         assert!(!provider_is_none("[embedding]\nprovider = \"local\"\n"));
         assert!(!provider_is_none("[embedding]\nprovider = \"litellm\"\n"));
@@ -273,7 +273,7 @@ mod tests {
         assert_eq!(json_raw(body, "n"), Some("42"));
         assert_eq!(json_raw(body, "flag"), Some("true"));
         assert_eq!(json_raw(body, "missing"), None);
-        // Un valor literal `null` es texto, no ausencia.
+        // A literal `null` value is text, not absence.
         assert_eq!(
             json_string("{\"model\":null}", "model").as_deref(),
             Some("null")
@@ -293,26 +293,26 @@ mod tests {
         let body = "{\"ok\":true,\"no\":false,\"n\":42,\"big\":5000000000}";
         assert_eq!(json_bool(body, "ok"), Some(true));
         assert_eq!(json_bool(body, "no"), Some(false));
-        assert_eq!(json_bool(body, "n"), None, "un número no es un bool");
+        assert_eq!(json_bool(body, "n"), None, "a number is not a bool");
         assert_eq!(json_bool(body, "missing"), None);
         assert_eq!(json_u64(body, "n"), Some(42));
         assert_eq!(json_u32(body, "n"), Some(42));
-        assert_eq!(json_u32(body, "big"), None, "desbordar u32 no es 0");
+        assert_eq!(json_u32(body, "big"), None, "overflowing u32 is not 0");
         assert_eq!(json_u64(body, "missing"), None);
     }
 
-    /// L5: controles C0 jamás crudos en TOML/JSON escritos (romperían la
-    /// línea o el parse): `\n`/`\r`/`\t` cortos y resto como `\\u00XX`;
-    /// DEL/C1 (0x7F–0x9F) igual, prohibidos literales en TOML basic strings.
+    /// L5: C0 controls never raw in written TOML/JSON (they would break the
+    /// line or the parse): short `\n`/`\r`/`\t` and the rest as `\\u00XX`;
+    /// DEL/C1 (0x7F–0x9F) likewise, literals forbidden in TOML basic strings.
     #[test]
     fn escapers_escape_control_characters() {
         let raw = "a\nb\rc\td\u{1}e\u{1f}f\u{7f}g\u{9f}h";
         let expected = "a\\nb\\rc\\td\\u0001e\\u001Ff\\u007Fg\\u009Fh";
         assert_eq!(toml_escape(raw), expected);
         assert_eq!(json_escape(raw), expected);
-        // El JSON resultante lo acepta un parser real y devuelve el original.
+        // A real parser accepts the resulting JSON and returns the original.
         let quoted = format!("\"{}\"", json_escape(raw));
-        let parsed: String = serde_json::from_str(&quoted).expect("JSON válido");
+        let parsed: String = serde_json::from_str(&quoted).expect("valid JSON");
         assert_eq!(parsed, raw);
     }
 

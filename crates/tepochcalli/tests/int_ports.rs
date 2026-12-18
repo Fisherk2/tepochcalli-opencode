@@ -3,8 +3,8 @@
 //! One test per port minimum; each test pins the exact signature from the
 //! task so T5 adapters must conform to it.
 
-// `common` es módulo compartido: este target no toca los fakes de los tests
-// de fases (RecordingProc/TapUi) — el allow cubre el residuo no usado aquí.
+// `common` is a shared module: this target does not touch the phase tests' fakes
+// (RecordingProc/TapUi) — the allow covers the residue unused here.
 mod common;
 
 use std::collections::{HashMap, VecDeque};
@@ -152,7 +152,7 @@ fn headless_menu_returns_the_scripted_button() {
 #[test]
 fn headless_menu_on_a_disabled_button_is_a_typed_abort() {
     use tepochcalli::domain::{menu_spec, InstalledState};
-    // Outdated: Install (3) is "ya existe instalación" — never guessed.
+    // Outdated: Install (3) is "installation already exists" — never guessed.
     let spec = menu_spec(InstalledState::Outdated);
     let ui = HeadlessUi::new(VecDeque::from([3]), VecDeque::new());
     assert_eq!(ui.menu(&menu_view(&spec)), Err(WizardError::UserAborted));

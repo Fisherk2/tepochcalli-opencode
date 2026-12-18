@@ -5,7 +5,7 @@
 //! In-process by design (`int_`): no TTY, no child process. The button order
 //! is read from the spec, never hardcoded here.
 
-// `common` es módulo compartido: este target no toca los fakes de fases.
+// `common` is a shared module: this target does not touch the phase fakes.
 mod common;
 
 use std::collections::VecDeque;
@@ -246,10 +246,10 @@ fn an_exhausted_script_is_a_typed_abort_never_a_hang() {
     );
 }
 
-/// Beta.13 (B): el Summary se construye con la view recalculada TRAS operar
-/// (`cli/home.rs` rehace `home_view` en el paso Summary): tras un Change
-/// exitoso el header nombra el modelo nuevo, jamás el `not configured`
-/// previo a C3 ni el modelo anterior.
+/// Beta.13 (B): the Summary is built with the view recomputed AFTER operating
+/// (`cli/home.rs` remakes `home_view` in the Summary step): after a successful
+/// Change the header names the new model, never the `not configured`
+/// prior to C3 nor the previous model.
 #[test]
 fn summary_header_after_change_shows_the_new_model() {
     let dir = vault(Some("0.1.0"));
@@ -263,10 +263,10 @@ fn summary_header_after_change_shows_the_new_model() {
     assert_eq!(
         home_view(dir.path()).embedder_detail,
         "not configured",
-        "antes de C3 no hay modelo que mostrar"
+        "before C3 there is no model to show"
     );
 
-    // C3 escribe la config local nueva.
+    // C3 writes the new local config.
     std::fs::write(
         runtime.join("tepochcalli.toml"),
         "[embedding]\nprovider = \"local\"\n\
@@ -287,10 +287,10 @@ fn summary_header_after_change_shows_the_new_model() {
     .render();
     assert!(
         rendered.contains("embedder: ibm-granite/granite-embedding-311m-multilingual-r2 (cpu)"),
-        "el Summary muestra el modelo recién configurado:\n{rendered}"
+        "the Summary shows the just-configured model:\n{rendered}"
     );
     assert!(
         !rendered.contains("embedder: not configured"),
-        "jamás el header stale previo a C3:\n{rendered}"
+        "never the stale header prior to C3:\n{rendered}"
     );
 }

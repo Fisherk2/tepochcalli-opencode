@@ -219,12 +219,12 @@ mod tests {
         }
     }
 
-    /// M-1: el token del gate llega en el stderr del hijo y no está en el
-    /// vault, así que no aparece en `secrets_from_vault`. Ni panel ni log
-    /// pueden publicarlo.
+    /// M-1: the gate token arrives in the child's stderr and is not in the
+    /// vault, so it does not appear in `secrets_from_vault`. Neither panel nor log
+    /// can publish it.
     #[test]
     fn report_no_filtra_un_token_hf_del_gate_ni_en_panel_ni_en_log() {
-        let dir = tempfile::tempdir().expect("tempdir del state dir");
+        let dir = tempfile::tempdir().expect("tempdir of the state dir");
         let log = dir.path().join("install.log");
         let token = "hf_aBcDeF1234567890XyZ";
         let body = format!("cause: gate {token}: gate timeout after 900 s\n");
@@ -234,12 +234,12 @@ mod tests {
         let (_, panel) = ui.panel.borrow().clone();
         assert!(
             !panel.contains(token),
-            "token filtrado en el panel: {panel}"
+            "token leaked into the panel: {panel}"
         );
         let written = std::fs::read_to_string(&log).expect("log escrito");
         assert!(
             !written.contains(token),
-            "token filtrado en el log: {written}"
+            "token leaked into the log: {written}"
         );
         assert!(panel.contains("[redacted]"), "{panel}");
     }

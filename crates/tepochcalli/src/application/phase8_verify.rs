@@ -255,8 +255,8 @@ pub fn verify_installation(vault: &Path) -> Result<(), WizardError> {
 mod tests {
     use super::*;
 
-    /// Vault con los artefactos que I4/I3 dejan: intérprete, paquete en
-    /// `site-packages` y config del runtime.
+    /// Vault with the artifacts I4/I3 leave: interpreter, package in
+    /// `site-packages` and runtime config.
     fn installed_vault() -> tempfile::TempDir {
         let vault = tempfile::tempdir().expect("tempdir");
         let python = vault
@@ -291,17 +291,16 @@ mod tests {
         vault
     }
 
-    /// Convierte la fixture física en el layout editable que deja
-    /// `uv sync --frozen`: sin dir físico del paquete; dist-info con
-    /// `top_level.txt`, `.pth` y finder cuyo `MAPPING` apunta al árbol
-    /// fuente. Con `lists_mcp` falso los artefactos existen pero nombran
-    /// solo a `tepochcalli_flow`.
+    /// Converts the physical fixture into the editable layout `uv sync --frozen` leaves:
+    /// with no physical package dir; dist-info with `top_level.txt`, `.pth` and a finder whose `MAPPING` points to the source
+    /// tree. With `lists_mcp` false the artifacts exist but name
+    /// only `tepochcalli_flow`.
     fn make_editable(vault: &Path, lists_mcp: bool) {
         let runtime = vault
             .join(super::super::installer::RUNTIME_DIR)
             .join(super::super::installer::VENV_DIR_NAME);
         let site = runtime.join("lib/python3.13/site-packages");
-        std::fs::remove_dir_all(site.join("tepochcalli_mcp")).expect("fuera el dir físico");
+        std::fs::remove_dir_all(site.join("tepochcalli_mcp")).expect("out the physical dir");
         let flow_src = vault
             .join(super::super::installer::RUNTIME_DIR)
             .join("flow/tepochcalli_flow");
@@ -335,7 +334,7 @@ mod tests {
 
     fn verify_error(vault: &Path) -> (WizardError, String) {
         let _ = crate::domain::error::take_phase_detail();
-        let err = super::verify_installation(vault).expect_err("la verificación falla");
+        let err = super::verify_installation(vault).expect_err("verification fails");
         let detail = crate::domain::error::take_phase_detail().expect("detalle");
         (err, detail.tail)
     }
@@ -343,8 +342,8 @@ mod tests {
     #[test]
     fn verify_installation_accepts_the_artifacts_the_installer_leaves() {
         let vault = installed_vault();
-        super::verify_installation(vault.path()).expect("todo presente ⇒ ok");
-        // El sidecar del índice es opcional y, si existe, debe ser legible.
+        super::verify_installation(vault.path()).expect("everything present ⇒ ok");
+        // The index sidecar is optional and, if it exists, must be readable.
         let meta = super::super::phase7::index_meta_path(vault.path());
         std::fs::create_dir_all(meta.parent().expect("db dir")).expect("db dir");
         std::fs::write(&meta, b"{\"model\":null,\"dims\":null}\n").expect("index-meta");
@@ -356,7 +355,7 @@ mod tests {
         let vault = installed_vault();
         make_editable(vault.path(), true);
         super::verify_installation(vault.path())
-            .expect("el layout editable (dist-info + finder) también verifica");
+            .expect("the editable layout (dist-info + finder) also verifies");
     }
 
     #[test]
@@ -375,31 +374,31 @@ mod tests {
             "entradas encontradas: {tail}"
         );
         assert!(tail.contains("__editable__"), "finder encontrado: {tail}");
-        assert!(tail.contains("expected"), "qué se esperaba: {tail}");
+        assert!(tail.contains("expected"), "what was expected: {tail}");
     }
 
-    /// `(nombre, daño del documento, fragmento del motivo)`.
+    /// `(name, document damage, reason fragment)`.
     type EntryCase = (&'static str, fn(&mut serde_json::Value), &'static str);
 
     #[test]
     fn verify_installation_rejects_an_entry_the_harness_cannot_start() {
         let cases: [EntryCase; 5] = [
             (
-                "sin entrada gestionada",
+                "no managed entry",
                 |doc| {
                     doc["mcp"]["servers"] = serde_json::json!({});
                 },
                 "no mcp.servers",
             ),
             (
-                "command sin `-m`",
+                "command with no `-m`",
                 |doc| {
                     doc["mcp"]["servers"][MANAGED_RAG]["command"] = serde_json::json!(["python"]);
                 },
                 "does not run",
             ),
             (
-                "sin cwd",
+                "no cwd",
                 |doc| {
                     let entry = doc["mcp"]["servers"][MANAGED_RAG]
                         .as_object_mut()
@@ -409,14 +408,14 @@ mod tests {
                 ".cwd is missing",
             ),
             (
-                "sin TEPOCHCALLI_ROOT",
+                "no TEPOCHCALLI_ROOT",
                 |doc| {
                     doc["mcp"]["servers"][MANAGED_RAG]["environment"] = serde_json::json!({});
                 },
                 "lacks TEPOCHCALLI_ROOT",
             ),
             (
-                "sin MODEL_DIR",
+                "no MODEL_DIR",
                 |doc| {
                     doc["mcp"]["servers"][MANAGED_RAG]["environment"] =
                         serde_json::json!({"TEPOCHCALLI_ROOT": "."});
@@ -439,7 +438,7 @@ mod tests {
 
     #[test]
     fn verify_installation_rejects_missing_artifacts() {
-        // Intérprete ausente.
+        // Absent interpreter.
         let vault = installed_vault();
         std::fs::remove_file(
             vault
@@ -451,7 +450,7 @@ mod tests {
         assert_eq!(err, WizardError::PhaseFailed);
         assert!(tail.contains("python: missing"), "{tail}");
 
-        // Paquete ausente (el intérprete sigue en su sitio).
+        // Absent package (the interpreter stays in place).
         let vault = installed_vault();
         let site = vault
             .path()
@@ -462,7 +461,7 @@ mod tests {
         let (_, tail) = verify_error(vault.path());
         assert!(tail.contains("tepochcalli_mcp not found"), "{tail}");
 
-        // Config del runtime ausente.
+        // Absent runtime config.
         let vault = installed_vault();
         std::fs::remove_file(super::super::embedder_menu::config_path(vault.path()))
             .expect("remove config");

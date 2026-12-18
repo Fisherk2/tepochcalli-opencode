@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
-//! Evidencia en PTY real (`script(1)` de util-linux): la barra redibuja con
-//! ANSI, los hitos crecen sin porcentaje y un `dialoguer::Select` sigue siendo
-//! legible mientras la barra está activa (patrón de `cli/install_phases.rs`).
+//! Evidence under a real PTY (`script(1)` from util-linux): the bar redraws with
+//! ANSI, milestones grow with no percentage and a `dialoguer::Select` stays
+//! readable while the bar is active (pattern of `cli/install_phases.rs`).
 
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -14,11 +14,11 @@ const CHILD: &str = "TEPOCHCALLI_PROGRESS_PTY_CHILD";
 const FILTER: &str = "progress_pty_la_barra_redibuja_y_deja_prompt_legible";
 const PROMPT: &str = "PROMPT_DURING_PROGRESS";
 
-/// Mata el grupo completo: `process_group(0)` lo crea para `script` y su hijo.
+/// Kills the whole group: `process_group(0)` creates it for `script` and its child.
 fn kill_pty_tree(child: &mut Child) {
     let pid = i32::try_from(child.id()).unwrap_or(i32::MAX);
-    // SAFETY: `pid` viene del `Child` vivo y el grupo se creó con
-    // `process_group(0)`; `-pid` señala ese grupo, nunca el del test.
+    // SAFETY: `pid` comes from the live `Child` and the group was created with
+    // `process_group(0)`; `-pid` signals that group, never the test's.
     unsafe {
         libc::kill(-pid, libc::SIGKILL);
     }
@@ -55,11 +55,11 @@ fn progress_pty_la_barra_redibuja_y_deja_prompt_legible() {
         tepochcalli::adapters::TtyUi.run_stages(&spec, &cancel, &mut |progress| {
             progress.advance();
             progress.set_stage(Some("I2 Downloading embedding model…"));
-            // Misma costura que la selección del embedder dentro de `run_stages`: el prompt convive
-            // con la barra en lugar de esperar a que termine.
+            // Same seam as the embedder selection inside `run_stages`: the prompt coexists
+            // with the bar instead of waiting for it to finish.
             let answer = tepochcalli::adapters::TtyUi
                 .select(PROMPT, &["alpha", "beta"], 0)
-                .expect("prompt bajo la barra");
+                .expect("prompt under the bar");
             println!("PROMPT_ANSWER={answer}");
             thread::sleep(Duration::from_millis(350));
             progress.advance();
@@ -70,85 +70,85 @@ fn progress_pty_la_barra_redibuja_y_deja_prompt_legible() {
         return;
     }
 
-    // 700 ms de espera tras ver el prompt: ventana para que un watcher
-    // sin pausa (F3) redibujara la barra antes de responder.
+    // 700 ms wait after seeing the prompt: window for a pauseless watcher
+    // (F3) to redraw the bar before answering.
     let (success, out) = run_pty(FILTER, PROMPT, b"\r", Duration::from_millis(700));
-    assert!(success, "el hijo debe cerrar limpio: {out}");
+    assert!(success, "the child must close cleanly: {out}");
 
-    assert!(out.contains("\u{1b}["), "sin redibujo ANSI en PTY: {out:?}");
+    assert!(out.contains("\u{1b}["), "no ANSI redraw on PTY: {out:?}");
 
     let first = out.find("1/3");
     let second = out.find("2/3");
     let last = out.find("3/3");
     assert!(
         first.is_some() && second.is_some() && last.is_some() && first < second && second < last,
-        "los hitos deben crecer: {first:?} {second:?} {last:?}\n{out:?}"
+        "the milestones must grow: {first:?} {second:?} {last:?}\n{out:?}"
     );
     assert!(
         out.find("/vault-pty-xyz")
             .is_some_and(|at| first.is_some_and(|f| at < f)),
-        "la cabecera (vault) precede a la barra: {out:?}"
+        "the header (vault) precedes the bar: {out:?}"
     );
     assert!(
         out.contains("I2 Downloading embedding model…"),
-        "la nomenclatura de la etapa se lee en la barra: {out:?}"
+        "the stage naming is read in the bar: {out:?}"
     );
-    assert!(!out.contains('%'), "sin porcentaje inventado: {out:?}");
-    assert!(!out.contains("100%"), "sin 100 % falso: {out:?}");
+    assert!(!out.contains('%'), "no invented percentage: {out:?}");
+    assert!(!out.contains("100%"), "no fake 100 %: {out:?}");
     assert!(
         out.contains("FINAL=3/3"),
-        "falta el estado final real: {out:?}"
+        "the real final state is missing: {out:?}"
     );
-    // Corrector 2026-12-10: Screen de operación con marco y banner de
-    // verbo, sin la envoltura `== … ==` de los paneles antiguos.
+    // Correction 2026-12-10: operation Screen with frame and verb banner,
+    // no `== … ==` wrapper of the old panels.
     assert!(
         out.contains("⎡ 🔵 Install 🔵 ⎦"),
-        "marco de operación presente: {out:?}"
+        "operation frame present: {out:?}"
     );
     assert!(
         out.contains("▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Installing ▉"),
-        "banner de verbo presente: {out:?}"
+        "verb banner present: {out:?}"
     );
     assert!(
         !out.contains("== Barra PTY ==") && !out.contains("== 🔵 Install 🔵 =="),
-        "sin envoltura == de panel: {out:?}"
+        "no == panel wrapper: {out:?}"
     );
 
     assert!(
         out.contains(PROMPT),
-        "el Select debe quedar en scrollback: {out:?}"
+        "the Select must stay in scrollback: {out:?}"
     );
     assert!(
         out.contains("PROMPT_ANSWER=0"),
-        "el prompt debe responderse bajo la barra: {out:?}"
+        "the prompt must be answered under the bar: {out:?}"
     );
     assert!(
         out.rfind("3/3 ·")
             .is_some_and(|redraw| redraw > out.find(PROMPT).unwrap_or(usize::MAX)),
-        "el prompt debe seguir legible tras el último redibujo: {out:?}"
+        "the prompt must stay readable after the last redraw: {out:?}"
     );
-    // F3: durante los 700 ms de espera con el prompt abierto, el watcher
-    // está en pausa: entre el prompt y la respuesta impresa solo cabe el
-    // único tick de reanudación al salir del select (sin pausa, el
-    // steady-tick de 100 ms dibujaría ~7 veces en esa ventana).
+    // F3: during the 700 ms wait with the prompt open, the watcher
+    // is paused: between the prompt and the printed answer only fits the
+    // single resume tick upon leaving the select (with no pause, the
+    // 100 ms steady-tick would draw ~7 times in that window).
     let prompt_at = out.find(PROMPT).expect("prompt");
     let answer_at = out.find("PROMPT_ANSWER=0").expect("respuesta");
     let until_next = &out[prompt_at..answer_at];
     let redraws = until_next.matches("1/3").count();
     assert!(
         redraws <= 1,
-        "barra pausada durante el prompt: {redraws} redibujos 1/3 antes de responder\n{out:?}"
+        "bar paused during the prompt: {redraws} redraws 1/3 before answering\n{out:?}"
     );
 }
 
-/// Arnés PTY compartido: spawnea el hijo `filter` bajo `script(1)`, espera
-/// a ver `marker`, aguarda `delay`, envía `answer` y devuelve
-/// `(éxito, salida completa)`.
+/// Shared PTY harness: spawns the `filter` child under `script(1)`, waits
+/// to see `marker`, holds `delay`, sends `answer` and returns
+/// `(success, full output)`.
 fn run_pty(filter: &str, marker: &str, answer: &[u8], delay: Duration) -> (bool, String) {
     let setup = format!("stty rows 24 cols 100; exec \"$T6_BIN\" {filter} --exact --nocapture");
     let mut child = Command::new("script")
         .args(["-qec", &setup, "/dev/null"])
-        .env("T6_BIN", std::env::current_exe().expect("binario de tests"))
+        .env("T6_BIN", std::env::current_exe().expect("test binary"))
         .env(CHILD, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -184,7 +184,7 @@ fn run_pty(filter: &str, marker: &str, answer: &[u8], delay: Duration) -> (bool,
         kill_pty_tree(&mut child);
         let bytes = reader.join().expect("join reader");
         panic!(
-            "el prompt no apareció:\n{}",
+            "the prompt did not appear:\n{}",
             String::from_utf8_lossy(&bytes)
         );
     }
@@ -201,7 +201,10 @@ fn run_pty(filter: &str, marker: &str, answer: &[u8], delay: Duration) -> (bool,
             None => {
                 kill_pty_tree(&mut child);
                 let bytes = reader.join().expect("join reader");
-                panic!("timeout sin salir:\n{}", String::from_utf8_lossy(&bytes));
+                panic!(
+                    "timeout without exiting:\n{}",
+                    String::from_utf8_lossy(&bytes)
+                );
             }
         }
     };
@@ -215,10 +218,10 @@ fn run_pty(filter: &str, marker: &str, answer: &[u8], delay: Duration) -> (bool,
 const GATE_FILTER: &str = "progress_pty_gate_v20_limpia_y_repinta_sin_fetching";
 const GATE_PROMPT: &str = "Do you want to run these tests?";
 
-/// F9/F1 en PTY real: escenario C2→V-20→test del dueño. La descarga deja
-/// su línea tqdm en la barra; al entrar la gate hay clear y la barra se
-/// pausa (sin «Fetching» ni contador durante el prompt); al responder,
-/// clear + repintado de cabecera y la barra sigue con la etapa del test.
+/// F9/F1 under a real PTY: C2→V-20→owner's test scenario. The download leaves
+/// its tqdm line in the bar; upon entering the gate there is a clear and the bar
+/// pauses (no "Fetching" nor counter during the prompt); upon answering,
+/// clear + header repaint and the bar continues with the test stage.
 #[test]
 fn progress_pty_gate_v20_limpia_y_repinta_sin_fetching() {
     if std::env::var_os(CHILD).is_some() {
@@ -261,7 +264,7 @@ fn progress_pty_gate_v20_limpia_y_repinta_sin_fetching() {
                 live.progress("Fetching 20 files: 100% 20/20");
             }
             thread::sleep(Duration::from_millis(400));
-            progress.advance(); // F1: el tqdm de C2 deja la barra aquí
+            progress.advance(); // F1: C2's tqdm leaves the bar here
             let run = tepochcalli::application::v20_gate(
                 &tepochcalli::adapters::TtyUi,
                 false,
@@ -279,77 +282,72 @@ fn progress_pty_gate_v20_limpia_y_repinta_sin_fetching() {
         return;
     }
 
-    // ↓ + Enter: «Probar Modelo Embebido»; 800 ms de espera con el prompt
-    // abierto para dar ventana a cualquier redibujo indebido.
+    // ↓ + Enter: "Test Embedded Model"; 800 ms wait with the prompt
+    // open to give any undue redraw a window.
     let (success, out) = run_pty(
         GATE_FILTER,
         GATE_PROMPT,
         b"\x1b[B\r",
         Duration::from_millis(800),
     );
-    assert!(success, "el hijo debe cerrar limpio: {out}");
-    assert!(out.contains("GATE_RUN=true"), "se eligió probar: {out:?}");
-    assert!(out.contains("FINAL=3/3"), "la operación termina: {out:?}");
+    assert!(success, "the child must close cleanly: {out}");
+    assert!(out.contains("GATE_RUN=true"), "chose to test: {out:?}");
+    assert!(out.contains("FINAL=3/3"), "the operation ends: {out:?}");
 
     let clear = "\x1b[H\x1b[2J\x1b[3J";
     let clears: Vec<usize> = out.match_indices(clear).map(|(at, _)| at).collect();
     assert!(
         clears.len() >= 3,
-        "clear al entrar en la operación y a ambos lados de la gate: {clears:?}\n{out:?}"
+        "clear when entering the operation and on both sides of the gate: {clears:?}\n{out:?}"
     );
     let gate_in = clears[1];
     let gate_out = clears[2];
     let v20_at = out.find("Test Model Embedder").expect("pantalla V-20");
-    assert!(
-        gate_in < v20_at,
-        "el clear de entrada precede al texto de la gate"
-    );
+    assert!(gate_in < v20_at, "the entry clear precedes the gate text");
 
-    // La descarga sí dibujó su tqdm antes de la gate (setup válido)…
-    let fetch_at = out.find("Fetching").expect("el tqdm de C2 se dibujó");
-    assert!(fetch_at < gate_in, "«Fetching» solo antes de la gate");
-    // …y desde el clear de la gate no vuelve jamás (F1 + pausa F3).
+    // The download did draw its tqdm before the gate (valid setup)…
+    let fetch_at = out.find("Fetching").expect("C2's tqdm was drawn");
+    assert!(fetch_at < gate_in, "'Fetching' only before the gate");
+    // …and from the gate's clear it never returns (F1 + F3 pause).
     assert!(
         !out[gate_in..].contains("Fetching"),
-        "sin «Fetching» tras entrar en la gate:\n{out:?}"
+        "no 'Fetching' after entering the gate:\n{out:?}"
     );
-    // Durante panel+select no hay contador ni etapa de barra en pantalla.
+    // During panel+select there is no counter nor bar stage on screen.
     let during = &out[v20_at..gate_out];
     assert!(
         !during.contains("2/3") && !during.contains("C2 Downloading"),
-        "sin barra durante la gate:\n{during:?}"
+        "no bar during the gate:\n{during:?}"
     );
-    // Al volver: cabecera repintada tras el segundo clear y etapa de test.
+    // Upon returning: header repainted after the second clear and test stage.
     let back = &out[gate_out..];
     assert!(
         back.contains("/vault-pty-xyz"),
-        "cabecera de operación repintada tras la gate:\n{back:?}"
+        "operation header repainted after the gate:\n{back:?}"
     );
-    let tested_at = out
-        .find("Testing embedding model…")
-        .expect("etapa del test");
+    let tested_at = out.find("Testing embedding model…").expect("test stage");
     assert!(
         tested_at > gate_out,
-        "la etapa del test va tras el repintado"
+        "the test stage goes after the repaint"
     );
-    // Corrector 2026-12-10: marco de operación y banner presentes, sin
-    // envoltura `== … ==`; el banner se repinta tras la gate con la
-    // cabecera (al menos dos apariciones: entrada y vuelta).
+    // Correction 2026-12-10: operation frame and banner present, no
+    // `== … ==` wrapper; the banner is repainted after the gate with the
+    // header (at least two appearances: entry and return).
     assert!(
         out.contains("⎡ 🟣 Change Embedder 🟣 ⎦"),
-        "marco de Change Embedder presente: {out:?}"
+        "Change Embedder frame present: {out:?}"
     );
     assert!(
         !out.contains("== Changing embedder ==") && !out.contains("== 🧪"),
-        "sin envoltura == de panel: {out:?}"
+        "no == panel wrapper: {out:?}"
     );
     let banner = "▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Downloading ▉";
     assert!(
         out.matches(banner).count() >= 2,
-        "banner al entrar y repintado tras la gate: {out:?}"
+        "banner on entry and repainted after the gate: {out:?}"
     );
     assert!(
         back.contains(banner),
-        "el repintado tras la gate incluye el banner:\n{back:?}"
+        "the repaint after the gate includes the banner:\n{back:?}"
     );
 }

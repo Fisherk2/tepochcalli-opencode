@@ -272,13 +272,13 @@ mod tests {
         assert!(!bytes_match(&path, Some(b"nuevo")), "bytes distintos");
         assert!(
             !bytes_match(&path, None),
-            "existe pero el snapshot lo daba por ausente"
+            "it exists but the snapshot deemed it absent"
         );
         let missing = dir.path().join("no-existe");
-        assert!(bytes_match(&missing, None), "ausente como en el snapshot");
+        assert!(bytes_match(&missing, None), "absent as in the snapshot");
         assert!(
             !bytes_match(&missing, Some(b"x")),
-            "falta lo que el snapshot tenía"
+            "what the snapshot had is missing"
         );
     }
 
@@ -289,54 +289,54 @@ mod tests {
             super::super::rollback::InstallSnapshot::capture(vault.path()).expect("snapshot");
         assert!(!snapshot.runtime_existed, "fixture: runtime ausente");
         let runtime = vault.path().join(".tepochcalli");
-        // Residuo fresco: shells de flow/db que la compensación no retiró.
+        // Fresh residue: flow/db shells compensation did not remove.
         std::fs::create_dir_all(runtime.join("flow/__pycache__")).expect("flow shell");
         std::fs::write(runtime.join("flow/__pycache__/x.pyc"), b"pyc").expect("pyc");
-        std::fs::create_dir_all(runtime.join("db")).expect("db vacío");
+        std::fs::create_dir_all(runtime.join("db")).expect("empty db");
         for index in 0..25 {
             std::fs::write(runtime.join(format!("zz{index:02}.txt")), b"x\n").expect("extra");
         }
-        // Snapshot completo conservado por diseño (P2) + workspace `.cache`.
+        // Complete snapshot preserved by design (P2) + `.cache` workspace.
         let model = runtime
             .join("models/org__model@")
             .join("a".repeat(40).as_str());
-        std::fs::create_dir_all(&model).expect("snapshot del modelo");
-        std::fs::write(model.join("config.json"), b"{}\n").expect("config del modelo");
-        std::fs::write(model.join("model.safetensors"), b"pesos").expect("pesos del modelo");
+        std::fs::create_dir_all(&model).expect("model snapshot");
+        std::fs::write(model.join("config.json"), b"{}\n").expect("model config");
+        std::fs::write(model.join("model.safetensors"), b"pesos").expect("model weights");
         std::fs::create_dir_all(runtime.join("models/.cache")).expect(".cache");
 
         let (leftovers, preserved) = super::verify(vault.path(), &snapshot);
 
         assert!(
             leftovers.contains(&".tepochcalli/flow".to_string()),
-            "el shell de flow se itemiza: {leftovers:?}"
+            "the flow shell is itemized: {leftovers:?}"
         );
         assert!(
             leftovers.contains(&".tepochcalli/flow/__pycache__/x.pyc".to_string()),
-            "el residuo se camina hasta las hojas: {leftovers:?}"
+            "residue is walked to the leaves: {leftovers:?}"
         );
         assert!(
             leftovers.contains(&".tepochcalli/db".to_string()),
-            "el db/ vacío se itemiza: {leftovers:?}"
+            "the empty db/ is itemized: {leftovers:?}"
         );
         assert!(
             !leftovers.iter().any(|path| path.contains("models")),
-            "los modelos conservados nunca son resto: {leftovers:?}"
+            "preserved models are never residue: {leftovers:?}"
         );
         assert!(
             preserved
                 .iter()
                 .any(|entry| entry.contains("(complete snapshot conserved)")),
-            "el snapshot completo va declarado conservado: {preserved:?}"
+            "the complete snapshot is declared preserved: {preserved:?}"
         );
-        // Acotado: 20 rutas + resumen con el resto contado.
-        // Total fuera de models/: flow, __pycache__, x.pyc, db y 25 extras = 29.
+        // Bounded: 20 paths + summary with the rest counted.
+        // Total outside models/: flow, __pycache__, x.pyc, db and 25 extras = 29.
         assert_eq!(leftovers.len(), 21, "{leftovers:?}");
         assert!(
             leftovers
                 .last()
                 .is_some_and(|entry| entry.contains("(+9 more)")),
-            "el exceso se declara contado: {leftovers:?}"
+            "the excess is declared counted: {leftovers:?}"
         );
     }
 

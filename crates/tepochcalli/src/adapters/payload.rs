@@ -522,8 +522,8 @@ mod tests {
     /// removes the override the other just set.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    /// Restaura la variable de entorno aunque el test falle: los tests unitarios
-    /// comparten proceso y un override filtrado haría trampas al hermano.
+    /// Restores the environment variable even if the test fails: unit tests
+    /// share the process and a leaked override would cheat the sibling.
     struct EnvGuard(Option<std::ffi::OsString>);
     impl Drop for EnvGuard {
         fn drop(&mut self) {
@@ -539,8 +539,8 @@ mod tests {
         guard
     }
 
-    /// El override explícito gana y se valida: un directorio incompleto es un
-    /// fallo tipado, no un salto silencioso al payload del repo (ni a la red).
+    /// The explicit override wins and is validated: an incomplete directory is a
+    /// typed failure, not a silent jump to the repo payload (nor to the network).
     #[test]
     fn embedded_payload_dir_prefers_a_validated_env_override() {
         let _lock = ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -559,8 +559,8 @@ mod tests {
         assert_eq!(embedded_payload_dir(), Err(WizardError::PayloadCorrupt));
     }
 
-    /// Sin override, `current_exe()` apunta al binario de tests (sin payload a
-    /// dos padres) y el fallback del manifest encuentra el payload del repo.
+    /// With no override, `current_exe()` points to the test binary (no payload two
+    /// parents up) and the manifest fallback finds the repo payload.
     #[test]
     fn embedded_payload_dir_falls_back_to_the_repo_tree() {
         let _lock = ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -571,7 +571,7 @@ mod tests {
         assert!(dir.join(".tepochcalli/uv.lock").is_file());
     }
 
-    /// La URL se anuncia sin credenciales: `user:token@` ⇒ `***@`.
+    /// The URL is announced without credentials: `user:token@` ⇒ `***@`.
     #[test]
     fn redact_url_hides_userinfo_and_keeps_the_rest() {
         assert_eq!(
@@ -581,12 +581,12 @@ mod tests {
         assert_eq!(
             redact_url("http://localhost:8000/payload"),
             "http://localhost:8000/payload",
-            "sin userinfo la URL no cambia"
+            "with no userinfo the URL does not change"
         );
         assert_eq!(
             redact_url("https://token@host/p"),
             "https://***@host/p",
-            "solo usuario también se redacta"
+            "a lone user is also redacted"
         );
     }
 

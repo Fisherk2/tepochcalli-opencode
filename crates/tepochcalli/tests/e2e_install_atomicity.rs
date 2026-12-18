@@ -49,7 +49,7 @@ fn venv_python(vault: &Path) -> PathBuf {
         .join("python");
     std::fs::create_dir_all(python.parent().expect("venv bin parent")).expect("venv fixture dir");
     std::fs::write(&python, b"fake-python").expect("venv python fixture");
-    // F8 verifica que el intérprete es ejecutable (sin lanzarlo).
+    // F8 verifies the interpreter is executable (without launching it).
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -215,10 +215,10 @@ fn i4_failures_compensate_without_touching_user_data() {
         .expect_err("tampered I4 must fail");
     assert_eq!(err, WizardError::PayloadCorrupt);
     assert!(!vault.path().join(".tepochcalli").join("bin").exists());
-    // El fallo de SHA ocurre antes de crear `state/bin`, así que aquí no hay
-    // aserción posible sobre el bin externo. El contrato real de
-    // `compensate_phase4` (solo borra el bin del vault; el de `state` es
-    // compartido por usuario y sobrevive) se prueba con el bin ya creado en
+    // The SHA failure happens before creating `state/bin`, so here there is no
+    // possible assertion about the external bin. The real contract of
+    // `compensate_phase4` (it only deletes the vault bin; the `state` one is
+    // shared per user and survives) is tested with the bin already created in
     // `int_install_f4_f5::f4_version_check_failure_compensates_bin`.
     assert_eq!(
         std::fs::read(vault.path().join("notes.md")).expect("sentinel"),
@@ -250,7 +250,7 @@ fn i4_failures_compensate_without_touching_user_data() {
 
     // Direct compensation fns are idempotent no-ops on missing dirs.
     compensate_phase4(vault.path());
-    compensate_phase5(vault.path()).expect("compensación I4");
+    compensate_phase5(vault.path()).expect("I4 compensation");
     assert_eq!(
         std::fs::read(vault.path().join("notes.md")).expect("sentinel"),
         before_user
@@ -271,9 +271,9 @@ fn compensate_phase6_writes_the_degraded_config() {
     );
 }
 
-// shortcut: este fichero supera el tramo <500 (CODE_STYLE); el harness local
-// (tmp/payload_tree/venv_python/installed_vault) se reutiliza en todos los
-// e2e de I1–I5; extraerlo a tests/common/ antes de la próxima fase.
+// shortcut: this file exceeds the <500 band (CODE_STYLE); the local harness
+// (tmp/payload_tree/venv_python/installed_vault) is reused in every
+// I1–I5 e2e; extract it to tests/common/ before the next phase.
 #[test]
 fn install_headless_sin_id_aborta_tipado_antes_de_descargar() {
     let dir = tmp();
@@ -299,29 +299,29 @@ fn install_headless_sin_id_aborta_tipado_antes_de_descargar() {
         .output()
         .expect("spawn install");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    // Sin modelo decidido no hay I2: aborto tipado antes de tocar la red.
+    // No model decided ⇒ no I2: typed abort before touching the network.
     assert_eq!(
         out.status.code(),
         Some(41),
-        "sin ID el install headless aborta tipado:\n{stderr}"
+        "headless install with no ID aborts in a typed way:\n{stderr}"
     );
     for expected in ["install failed (I2)", "log: "] {
         assert!(
             stderr.contains(expected),
-            "panel sin {expected:?}:\n{stderr}"
+            "panel without {expected:?}:\n{stderr}"
         );
     }
     assert!(
         !vault.join(".tepochcalli").join("tepochcalli.toml").exists(),
-        "ningún half-config tras el aborto"
+        "no half-config after the abort"
     );
     assert!(
         !vault.join(".tepochcalli").join("models").exists(),
-        "sin modelo no hay descarga: {stderr}"
+        "no model ⇒ no download: {stderr}"
     );
     assert!(
         stderr.contains("rollback applied"),
-        "I1 se revierte medido: {stderr}"
+        "I1 is measured-rolled back: {stderr}"
     );
 }
 
@@ -402,18 +402,18 @@ fn resume_deduces_completed_phases_and_skips_them() {
         "intent artifact ⇒ I1 done"
     );
 
-    // Marker round-trips (L3-3 artifact-first): el marker YA NO salta una
-    // etapa sin artefacto — lo borrado se re-instala (reparación). Con el
-    // artefacto presente sí salta.
+    // Marker round-trips (L3-3 artifact-first): the marker NO LONGER skips a
+    // stage with no artifact — what was deleted is reinstalled (repair). With the
+    // artifact present it does skip.
     let uv_bin = vault.path().join(".tepochcalli").join("bin").join("uv");
     assert!(
         !is_phase_done(vault.path(), Stage::I4),
-        "sin venv no hay skip de I4 aunque el marker lo diga"
+        "no I4 skip without a venv even if the marker says so"
     );
     mark_phase_done(vault.path(), Stage::I4);
     assert!(
         !is_phase_done(vault.path(), Stage::I4),
-        "marker I4 sin artefacto ⇒ Missing ⇒ repaso (reparación)"
+        "marker I4 without artifact ⇒ Missing ⇒ re-run (repair)"
     );
     std::fs::create_dir_all(uv_bin.parent().expect("bin parent")).expect("bin dir");
     std::fs::write(&uv_bin, b"fake-uv").expect("uv artifact fixture");
@@ -440,12 +440,12 @@ fn resume_deduces_completed_phases_and_skips_them() {
         "marker must not duplicate, got:\n{body}"
     );
 
-    // Reparación I4: marker I4 + venv borrado ⇒ Missing ⇒ re-run.
+    // I4 repair: marker I4 + deleted venv ⇒ Missing ⇒ re-run.
     std::fs::remove_dir_all(vault.path().join(".tepochcalli").join("venv"))
         .expect("sabotaje: venv borrado");
     assert!(
         !is_phase_done(vault.path(), Stage::I4),
-        "venv borrado + marker I4 ⇒ se re-instala, el marker no oculta"
+        "deleted venv + marker I4 ⇒ it reinstalls, the marker does not hide it"
     );
 
     // Full-artifact vault reads as done for I2/I3/I5 with the config alone.
@@ -457,12 +457,12 @@ fn resume_deduces_completed_phases_and_skips_them() {
         &vault.path().join("opencode.json"),
         "{\"mcp\":{\"servers\":{\"tepochcalli-rag\":{}}}}",
     );
-    // Con config `none` e intent, I1/I2/I3/I5 van por artefacto (I4 se borró
-    // arriba a propósito y sigue pendiente).
+    // With `none` config and intent, I1/I2/I3/I5 go by artifact (I4 was deleted
+    // above on purpose and is still pending).
     for stage in [Stage::I1, Stage::I2, Stage::I3, Stage::I5] {
         assert!(
             is_phase_done(vault.path(), stage),
-            "{stage:?} done por artefacto: I1 intent, I2/I5 config none, I3 config"
+            "{stage:?} done by artifact: I1 intent, I2/I5 none config, I3 config"
         );
     }
     let merged = std::fs::read_to_string(vault.path().join("opencode.json")).expect("read back");
@@ -489,12 +489,12 @@ fn offline_with_local_payload_and_skip_model_passes_guard() {
     guard_offline_before_touch(false, false, false, false).expect("online must pass");
 }
 
-/// L3-5 OR-arm: un resume cuyo payload ya está local (I1 artefacto) pasa el
-/// guard aunque ni payload flag ni models cache existan.
+/// L3-5 OR-arm: a resume whose payload is already local (I1 artifact) passes the
+/// guard even if neither a payload flag nor a models cache exist.
 #[test]
 fn offline_resume_with_local_payload_from_f3_passes_guard() {
     guard_offline_before_touch(true, false, false, true)
-        .expect("resume cuyo payload ya está local debe pasar");
+        .expect("a resume whose payload is already local must pass");
 }
 
 // --- idempotence: install x2, zero dupes ---
@@ -546,7 +546,7 @@ fn rerun_is_idempotent_with_zero_dupes() {
     // I5 no longer refreshes: the sidecar is the whole observable job, and
     // the harness indexes later with the same embedder.
     write_install_config(vault.path(), &InstallPlan::Later).expect("I3 escribe none");
-    // --skip-model == salida 5 exacta: degraded config, no spawn, no index.
+    // --skip-model == exact exit 5: degraded config, no spawn, no index.
     let body = std::fs::read(vault.path().join(".tepochcalli").join("tepochcalli.toml"))
         .expect("config escrita");
     assert!(
@@ -561,7 +561,7 @@ fn rerun_is_idempotent_with_zero_dupes() {
 #[test]
 fn skip_model_writes_path5_config_without_spawning() {
     let vault = tmp();
-    // I3 escribe la config `none` sin prompts, sin descarga y sin gate.
+    // I3 writes the `none` config with no prompts, no download and no gate.
     write_install_config(vault.path(), &InstallPlan::Later).expect("I3 escribe none");
     let body = std::fs::read_to_string(vault.path().join(".tepochcalli").join("tepochcalli.toml"))
         .expect("config exists");
@@ -578,10 +578,10 @@ fn skip_model_writes_path5_config_without_spawning() {
 
 // --- CLI surface: --resume / --offline flags exist ---
 
-/// L4-4 (4c-6): un install salida 5 (provider none) imprime en STDOUT el
-/// checklist de re-entrada (`config embedder` + `index_refresh()`). Fixture con
-/// I4/I3/I5 servidas por artefactos (uv/venv fakes + runtime ya verificado)
-/// para que el camino quede hermético.
+/// L4-4 (4c-6): an exit-5 install (provider none) prints to STDOUT the
+/// re-entry checklist (`config embedder` + `index_refresh()`). Fixture with
+/// I4/I3/I5 served by artifacts (fake uv/venv + already-verified runtime)
+/// so the path stays hermetic.
 #[test]
 fn degraded_install_prints_the_reentry_checklist_on_stdout() {
     let dir = tmp();
@@ -593,8 +593,8 @@ fn degraded_install_prints_the_reentry_checklist_on_stdout() {
     std::fs::create_dir_all(rt.join("bin")).expect("bin dir");
     std::fs::create_dir_all(rt.join("venv").join("bin")).expect("venv bin dir");
     std::fs::write(rt.join("bin").join("uv"), b"fake-uv").expect("uv artifact");
-    // Interpreter fixture: I5 solo comprueba que existe y es ejecutable (ya
-    // no lo lanza; el probe `rag_status` se retiró).
+    // Interpreter fixture: I5 only checks it exists and is executable (it no
+    // longer launches it; the `rag_status` probe was retired).
     std::fs::write(
         rt.join("venv").join("bin").join("python"),
         b"#!/bin/sh\nexit 0\n",
@@ -606,7 +606,7 @@ fn degraded_install_prints_the_reentry_checklist_on_stdout() {
         std::fs::Permissions::from_mode(0o755),
     )
     .expect("chmod fake python");
-    // Artefactos I4/I3 que la verificación estructural de I5 comprueba.
+    // I4/I3 artifacts checked by the structural verification of I5.
     std::fs::create_dir_all(rt.join("venv/lib/python3.13/site-packages/tepochcalli_mcp"))
         .expect("site-packages fixture");
     std::fs::write(
@@ -649,17 +649,17 @@ fn degraded_install_prints_the_reentry_checklist_on_stdout() {
     ] {
         assert!(
             stdout.contains(expected),
-            "stdout debe llevar el checklist de re-entrada ({expected}), got:\n{stdout}"
+            "stdout must carry the re-entry checklist ({expected}), got:\n{stdout}"
         );
     }
 }
 
-/// L3-3 e2e: un vault con I1–I5 marcadas done donde el venv (artefacto I4)
-/// fue borrado — `install --resume` vuelve a ejecutar I4 (la reparación,
-/// con el `uv` cacheado) — mientras que el mismo vault con venv presente
-/// salta I4 y termina 0. El uv del fixture es fake: I4 solo re-crea el venv
-/// (nada lo ejecuta cuando el binario ya está); el re-run del venv con el
-/// fake muere tipado — eso es lo que pinta el pin del re-intento.
+/// L3-3 e2e: a vault with I1–I5 marked done where the venv (I4 artifact)
+/// was deleted — `install --resume` re-runs I4 (the repair,
+/// with the cached `uv`) — while the same vault with the venv present
+/// skips I4 and ends 0. The fixture's uv is fake: I4 only recreates the venv
+/// (nothing runs it when the binary is already there); the venv re-run with the
+/// fake dies in a typed way — that is what the retry pin paints.
 #[test]
 fn resume_reruns_phases_whose_artifact_was_deleted() {
     let dir = tmp();
@@ -715,26 +715,26 @@ fn resume_reruns_phases_whose_artifact_was_deleted() {
             .expect("spawn install --resume")
     };
 
-    // Sin venv: el `uv` se saltea por artefacto, I4 SE RE-INTENTA (venv) y
-    // muere tipado con el fake — el marker no lo oculta.
+    // No venv: `uv` is skipped by artifact, I4 IS RETRIED (venv) and
+    // dies in a typed way with the fake — the marker does not hide it.
     let out = cmd(false);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(42), "stderr:\n{stderr}");
     assert!(
         stderr.contains("resume: I4 (uv cached, re-creating venv)"),
-        "uv cached salta el bootstrap, got:\n{stderr}"
+        "cached uv skips the bootstrap, got:\n{stderr}"
     );
     assert!(
         !stderr.contains("resume: I4 already done"),
-        "el marker NO puede ocultar el venv borrado, got:\n{stderr}"
+        "the marker must NOT hide the deleted venv, got:\n{stderr}"
     );
     assert!(
         stderr.contains("install: stage I4 failed"),
-        "I4 se re-intenta (reparación), got:\n{stderr}"
+        "I4 is retried (repair), got:\n{stderr}"
     );
 
-    // Con venv devuelto: I4 vuelve a saltar y el resume termina limpio (0),
-    // imprimiendo la ruta del vault.
+    // With the venv restored: I4 skips again and the resume ends clean (0),
+    // printing the vault path.
     let out = cmd(true);
     assert_eq!(
         out.status.code(),
@@ -749,18 +749,18 @@ fn resume_reruns_phases_whose_artifact_was_deleted() {
     );
     assert!(
         String::from_utf8_lossy(&out.stdout).contains(vault.to_str().expect("utf8")),
-        "el exit 0 imprime la ruta del vault",
+        "exit 0 prints the vault path",
     );
 }
 
 // --- CLI surface: --resume / --offline flags exist ---
 
-/// L3-5: `--offline --resume` sobre un vault con config litellm (sin
-/// models/ y sin payload flag) NO cae en exit 21: el brazo D7.3 —
-/// provider externo no necesita modelo local — más el resume que ya no
-/// re-fusiona el payload (I1 por artefacto). Termina 0 con todo saltando.
-/// El default es el payload embebido en la rueda, así que el control sin
-/// resume invalida el directorio embebido para forzar el guard offline.
+/// L3-5: `--offline --resume` over a vault with litellm config (no
+/// models/ and no payload flag) does NOT fall to exit 21: the D7.3 arm —
+/// external provider needs no local model — plus the resume that no longer
+/// re-merges the payload (I1 by artifact). Ends 0 with everything skipping.
+/// The default is the payload embedded in the wheel, so the no-resume control
+/// invalidates the embedded directory to force the offline guard.
 #[test]
 fn offline_resume_with_litellm_config_does_not_veto() {
     let dir = tmp();
@@ -796,7 +796,10 @@ fn offline_resume_with_litellm_config_does_not_veto() {
         b"{\"mcp\": {\"servers\": {\"tepochcalli-rag\": {}}}}\n",
     )
     .expect("f8 artifact");
-    assert!(!rt.join("models").exists(), "el pin exige models/ ausente");
+    assert!(
+        !rt.join("models").exists(),
+        "the pin requires models/ absent"
+    );
 
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_tepochcalli"))
         .args([
@@ -813,16 +816,16 @@ fn offline_resume_with_litellm_config_does_not_veto() {
     assert_eq!(
         out.status.code(),
         Some(0),
-        "el brazo litellm+resume no puede caer en 21, stderr:\n{stderr}"
+        "the litellm+resume arm must not fall to 21, stderr:\n{stderr}"
     );
     assert!(
         stderr.contains("resume: I1 already done"),
-        "I1 por artefacto, got:\n{stderr}"
+        "I1 by artifact, got:\n{stderr}"
     );
 
-    // Control: sin --resume, un directorio embebido inválido deja sin payload
-    // local ⇒ OfflineNoCache determinista (fallo limpio, nada escrito). No se
-    // toca la red: el payload por defecto ya no se descarga de Releases.
+    // Control: without --resume, an invalid embedded directory leaves no local
+    // payload ⇒ deterministic OfflineNoCache (clean failure, nothing written). The
+    // network is not touched: the default payload is no longer downloaded from Releases.
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_tepochcalli"))
         .args([
             "install",
@@ -836,11 +839,11 @@ fn offline_resume_with_litellm_config_does_not_veto() {
             dir.path().join("payload-inexistente"),
         )
         .output()
-        .expect("spawn install offline sin resume");
+        .expect("spawn offline install without resume");
     assert_eq!(
         out.status.code(),
         Some(21),
-        "sin resume y sin payload local el guard offline corta",
+        "without resume and without a local payload the offline guard cuts",
     );
 }
 
