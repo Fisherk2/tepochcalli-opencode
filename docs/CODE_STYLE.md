@@ -39,15 +39,16 @@ a whole-module override.
   (`VALIDATION_ERROR` etc., spec-mcp-server §Error handling); never free text as a tool error.
 * Names: `snake_case` functions/variables, `PascalCase` classes, `UPPER_SNAKE` constants;
   packages: `tepochcalli_flow`, `tepochcalli_mcp`.
-* Brief docstrings in Spanish with an example when the function affects an acceptance criterion
+* Brief docstrings in English ([ADR-033](adr/adr-033-codebase-documentation-in-english.md))
+  with an example when the function affects an acceptance criterion
   (latency, tokens, citations).
 
 ```python
 def _truncate_for_budget(results: list[Chunk], max_tokens: int = 1600) -> list[Chunk]:
-    """Recorta resultados por score hasta el presupuesto de tokens del contrato.
+    """Truncate results by score down to the contract's token budget.
 
-    Garantiza criterio 4 (≤2000 tokens/consulta incluyendo contexto). El estimador
-    es chars/4 (aprox ES/EN); el margen hasta 2000 cubre pregunta + citas del agente.
+    Guarantees criterion 4 (≤2000 tokens per query including context). The estimator
+    is chars/4 (approx. ES/EN); the margin up to 2000 covers the question + agent citations.
     """
     out: list[Chunk] = []
     used = 0

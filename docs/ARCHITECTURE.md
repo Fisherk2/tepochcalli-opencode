@@ -321,6 +321,7 @@ graph TB
 | [ADR-030](adr/adr-030-techo-rag-status-extraction.md) | Effective `config.extraction` always present in `rag_status` (last key, TOML names, post-sanitization; loader warnings log-only); measured ceiling 220→250 (corrected diagnostic 240, +26 fragment), `search` 1600 and criterion 4 intact | **Accepted** (owner's order, beta.22 cycle) | 2026-12-17 |
 | [ADR-031](adr/adr-031-migracion-toml-en-update.md) | Real `tepochcalli.toml` migration in U2: rename `api_key_env`→`env_name_api_key` + commented `[extraction]` block, conservative negatives, atomic `600` write and U1 rollback; supersedes only the U2 sentence of ADR-024 | **Accepted** (owner's order, beta.22 cycle) | 2026-12-17 |
 | [ADR-032](adr/adr-032-documentation-in-english.md) | Documentation in English: all documentation translated to English (except BACKLOG.md); technical terms/identifiers unchanged | **Accepted** | 2026-12-17 |
+| [ADR-033](adr/adr-033-codebase-documentation-in-english.md) | Codebase documentation in English: comments, docstrings, MCP wire texts, logs, internal CLI help and wizard/TOML template comments; replaces only the *Out of scope* clause of ADR-032 §4, with exact-allowlist TOML comment migration in Update (ADR-031 negatives intact) | **Accepted** (owner's order, beta.23 cycle) | 2026-12-17 |
 
 ## Key decisions summary
 
