@@ -18,6 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Documentation cleanup (2026-12-11, owner order):** four superseded ADRs moved to `docs/adr/deprecated/` (003→014, 006→020, 013→014, 026→027/028) with **byte-for-byte frozen bodies** and an index in `deprecated/README.md`; the “MCP-first” claim removed from `AGENTS.md` (it was not a vault rule); technical debt consolidation; alpha publication recipe **only as a future TD proposal**, not implemented; `SPEC.md` 205→181, `AGENTS.md` 123→124 (the authorization rule replaces that of §8), `docs/BACKLOG.md` 189→112 and deletion of its `## 8. Change log`, migrating the evidence to this `## [Unreleased]`; `wizard-cli-vistas.md` 591→499 and `wizard-cli-flujo-consola.md` 507→494. No code, commit, tag, Release or PyPI.
 
+## [0.1.0-beta.23] - 2026-12-17
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **`index_refresh` rebuilds on model mismatch via a fresh subprocess (`4d17c57`):** after an embedder swap the index is rebuilt in a clean subprocess instead of failing in the warm process, and a configured CUDA device with no CUDA available surfaces as a typed error instead of a silent precheck failure.
+- **Wizard `reindex`/`uninstall`/`desinstall` removed (`dad5aeb`):** the only channels are `uvx tepochcalli` with `install`/`update`/`config embedder`/`remove`; the remedy for a stale index is `index_refresh()` through MCP.
+- **beta.22 field benchmarks in the README (`08c8aa7`):** the field figures measured on `0.1.0-beta.22` are recorded in §Performance.
+- **Documentation and codebase entirely in English (ADR-032/033; `175eed8..2404458`):** every `.md` document translated except `docs/BACKLOG.md`, and the codebase too — comments and docstrings, MCP wire texts and logs in English, the TOML template with English comments and an Update migration of the wizard's exact comment lines with values left intact.
+
+**Status:** version `0.1.0-beta.23` is PREPARED LOCALLY and NOT published, pending the post-bump gates and the single PyPI-only publication attempt; no tag, no GitHub Release and no push. The bump is the one-version mirror of `c82e4af` (beta.22), with the locks regenerated via `just` (`rust-lock-refresh`, `payload-lock`, `third-party`).
+
 ## [0.1.0-beta.22] - 2026-12-17
 
 <!-- markdownlint-disable-next-line MD024 -->
