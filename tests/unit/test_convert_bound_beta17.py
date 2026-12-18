@@ -1,10 +1,10 @@
-"""F2.3 beta.17 (S4): conversión síncrona acotada — worker terminable, sin huérfano.
+"""F2.3 beta.17 (S4): bounded synchronous conversion — terminable worker, no orphan.
 
-Al vencer el bound (1 h en producto, segundos aquí inyectados por el seam) el
-worker muere ANTES de retornar: `SOURCE_UNREACHABLE` + `details.cause`, línea
-de log con el motivo, cero `.md`. Al cancelar el cliente: worker terminado,
-log `cancelled` y `CancelledError` propagada. La conversión normal pequeña
-sigue funcionando (aquí vía el worker real).
+When the bound expires (1 h in production, seconds here injected via the seam) the
+worker dies BEFORE returning: `SOURCE_UNREACHABLE` + `details.cause`, a log
+line with the reason, zero `.md`. On client cancellation: terminated worker,
+`cancelled` log and `CancelledError` propagated. Small normal conversion
+keeps working (here via the real worker).
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ async def _wait_pidfile(pidfile: Path) -> int:
 
 
 def test_convert_bound_beta17_runner_kills_hung_worker_on_timeout(tmp_path: Path) -> None:
-    """Runner: un `wait_for` corto sobre el comando colgado lo deja muerto (sin huérfano)."""
+    """Runner: a short `wait_for` over the hung command leaves it dead (no orphan)."""
     from tepochcalli_mcp import convert_worker
 
     pidfile = tmp_path / "worker.pid"
@@ -61,14 +61,14 @@ def test_convert_bound_beta17_runner_kills_hung_worker_on_timeout(tmp_path: Path
 
     started = time.monotonic()
     asyncio.run(run())
-    assert time.monotonic() - started < 20, "retorna en bound+gracia, no tras el sleep"
+    assert time.monotonic() - started < 20, "returns within bound+grace, not after the sleep"
 
     pid = int(pidfile.read_text(encoding="utf-8"))
-    assert not _pid_alive(pid), "el worker colgado debe estar muerto antes de retornar"
+    assert not _pid_alive(pid), "the hung worker must be dead before returning"
 
 
 def test_convert_bound_beta17_runner_kills_hung_worker_on_cancel(tmp_path: Path) -> None:
-    """Runner: cancelar la espera termina el worker y propaga `CancelledError`."""
+    """Runner: cancelling the wait ends the worker and propagates `CancelledError`."""
     from tepochcalli_mcp import convert_worker
 
     pidfile = tmp_path / "worker.pid"
@@ -81,7 +81,7 @@ def test_convert_bound_beta17_runner_kills_hung_worker_on_cancel(tmp_path: Path)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert not _pid_alive(pid), "tras cancelar, el worker no sigue vivo"
+        assert not _pid_alive(pid), "after cancelling, the worker is no longer alive"
 
     asyncio.run(run())
 
@@ -89,7 +89,7 @@ def test_convert_bound_beta17_runner_kills_hung_worker_on_cancel(tmp_path: Path)
 def test_convert_bound_beta17_tail_timeout_is_typed_logged_and_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Cola: bound corto ⇒ `SOURCE_UNREACHABLE`+causa, línea de log, cero `.md`, rápido."""
+    """Tail: short bound ⇒ `SOURCE_UNREACHABLE`+cause, log line, zero `.md`, fast."""
     monkeypatch.setattr(tail, "CONVERT_BOUND_SECONDS", 0.2)
     caplog.set_level(logging.ERROR)
 
@@ -112,22 +112,25 @@ def test_convert_bound_beta17_tail_timeout_is_typed_logged_and_writes_nothing(
     started = time.monotonic()
     payload = asyncio.run(run())
 
-    assert time.monotonic() - started < 10, "el bound (+gracia) acota la espera"
+    assert time.monotonic() - started < 10, "the bound (+ grace) bounds the wait"
     error = payload["error"]
     assert error["code"] == "SOURCE_UNREACHABLE"  # type: ignore[index]
     assert error["details"] == {"cause": "timeout_execution"}  # type: ignore[index]
     assert "1 h" in error["message"]  # type: ignore[index]
     assert "no queda nada corriendo" in error["message"]  # type: ignore[index]
-    assert not target.exists(), "sin .md cuando el parse no terminó en el bound"
-    assert "timeout_execution" in caplog.text, "línea obligatoria con el motivo"
-    assert "documentos/lento.docx" in caplog.text, "la línea nombra el origen"
-    assert "0.2" in caplog.text, "y el bound aplicado"
+    assert not target.exists(), "no .md when parsing did not finish within the bound"
+    assert "timeout_execution" in caplog.text, "mandatory line with the reason"
+    assert "documentos/lento.docx" in caplog.text, "the line names the origin"
+    assert "0.2" in caplog.text, "and the applied bound"
 
 
 def test_convert_bound_beta17_tail_cancellation_logs_and_propagates(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Cola: cancelar al cliente ⇒ log `cancelled` y `CancelledError` (sin payload a un muerto)."""
+    """Tail: cancelling the client ⇒ `cancelled` log and `CancelledError` (no payload to a.
+
+    dead one).
+    """
     caplog.set_level(logging.ERROR)
     seen: list[str] = []
 
@@ -158,7 +161,7 @@ def test_convert_bound_beta17_tail_cancellation_logs_and_propagates(
 
     asyncio.run(run())
 
-    assert seen == ["cancelled"], "la cancelación llegó al seam (worker terminado)"
+    assert seen == ["cancelled"], "the cancellation reached the seam (worker terminated)"
     assert "cancelled" in caplog.text
     assert not target.exists()
 
@@ -166,12 +169,12 @@ def test_convert_bound_beta17_tail_cancellation_logs_and_propagates(
 def test_convert_bound_beta17_real_worker_converts_a_small_document(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Camino normal vía worker real: `.txt` pequeño ⇒ `.md` escrito + resumen de 5 claves."""
+    """Normal path via the real worker: small `.txt` ⇒ written `.md` + 5-key summary."""
     from tepochcalli_mcp import server as mcp_server
 
     vault = tmp_path
-    # L3: la seam deriva la raíz de la env del proceso (en producción, la misma
-    # `_vault_root` que usa el handler); este test la fija a su vault temporal.
+    # L3: the seam derives the root from the process env (in production, the same
+    # `_vault_root` the handler uses); this test fixes it to its temporary vault.
     monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(vault))
     (vault / "00-resources").mkdir()
     (vault / "staging").mkdir()
@@ -188,4 +191,4 @@ def test_convert_bound_beta17_real_worker_converts_a_small_document(
     assert list(payload) == ["written_to", "source_uri", "bytes", "chars", "preview"]
     written = (vault / "00-resources" / "notas.md").read_text(encoding="utf-8")
     assert "Hola worker" in written
-    assert not written.startswith("---"), "D36: convert_document sin frontmatter"
+    assert not written.startswith("---"), "D36: convert_document with no frontmatter"

@@ -1,40 +1,40 @@
-"""T4: handler `rag_status` — 4 bloques congelados, health accionable y <250 tokens (plan §6).
+"""T4: `rag_status` handler — 4 frozen blocks, actionable health and <250 tokens (plan §6).
 
-Fuentes de verdad:
+Sources of truth:
 
 * tasks/plan.md §6 T4 AC + tasks/todo.md T4.
-* specs/spec-mcp-server.md §Tool `rag_status` — los DOS ejemplos JSON son la
-  referencia literal del shape; §Presupuesto de tokens (<250 por construcción
-  desde [ADR-030](../../../../docs/adr/adr-030-techo-rag-status-extraction.md),
-  Accepted 2026-12-17: `config.extraction` añade 26 tokens medidos; el techo
-  220 de [ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md) queda
-  sustituido en ese punto).
-* ADR-007/D7.3 — `reason` exclusivamente de la taxonomía `E_*`; ante cualquier
-  `E_*` el agente llama esta tool y reporta el `fix_hint` exacto.
+* specs/spec-mcp-server.md §Tool `rag_status` — the TWO JSON examples are the
+literal reference of the shape; §Token budget (<250 by construction
+since [ADR-030](../../../../docs/adr/adr-030-techo-rag-status-extraction.md),
+Accepted 2026-12-17: `config.extraction` adds 26 measured tokens; the 220
+ceiling of [ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md) is
+superseded at that point).
+* ADR-007/D7.3 — `reason` exclusively from the `E_*` taxonomy; before any
+`E_*` the agent calls this tool and reports the exact `fix_hint`.
 
-Decisiones de contrato (iguales en el docstring del handler y en la
-descripción de la tool, que es lo que el agente lee):
+Contract decisions (equal in the handler's docstring and in the
+tool's description, which is what the agent reads):
 
-* `mode`: `litellm` ⇒ `api`, `local` ⇒ `local`; `none` solo con un `Config`
-  construido a mano — el loader real no lo admite hasta T6/D15. La fuente es
-  `embedder.mode`, la MISMA de la que deriva `is_available` (costura de T3).
-* `provider`: `null` en `local` y `none` (ejemplos LITERALES de la spec); en
-  `api` = `config.embedding.provider` (hoy solo puede ser `litellm`: lo único
-  que la config D11 puede nombrar).
-* `dims`: `null` — sin modelo default (ADR-020/C5.5) la tool no conoce dims
-  de ningún embedder sin cargarlo ni preguntar a la red; el shape se conserva.
-* `model_matches_config` = `models ⊆ {config.model}`: ÍNDICE VACÍO ⇒ true
-  (ejemplo literal de la spec: `rows: 0` con `matches: true`); con filas ⇒
-  todas del modelo esperado — equivalente al `==` del AC en el único caso no
-  vacío.
-* `config.valid` = **el toml se pudo leer y parsear**; `false` SOLO si existe
-  y está malformado/ilegible; AUSENTE ⇒ `true` (fichero opcional, defaults
-  canónicos — «existe» por sí solo no significa nada, por eso no es un
-  chequeo de existencia: el loader nunca falla).
-* `health`: `none` ⇒ `degraded`+`E_NO_EMBEDDER` (precedencia) ⇒ mismatch ⇒
-  `degraded`+`E_MODEL_MISMATCH` ⇒ si no `ok`/`null`/`null`. `reason` solo
-  admite `E_*`, así que un índice VACÍO con embedder sano es `ok` (ningún
-  `E_*` aplica). `config.valid` no degrada la salud: es informativo.
+* `mode`: `litellm` ⇒ `api`, `local` ⇒ `local`; `none` only with a hand-built
+`Config` — the real loader does not admit it until T6/D15. The source is
+`embedder.mode`, the SAME one `is_available` derives from (T3 seam).
+* `provider`: `null` in `local` and `none` (LITERAL spec examples); in
+`api` = `config.embedding.provider` (today it can only be `litellm`: the only thing
+the D11 config can name).
+* `dims`: `null` — with no default model (ADR-020/C5.5) the tool knows no
+dims of any embedder without loading it nor asking the network; the shape is kept.
+* `model_matches_config` = `models ⊆ {config.model}`: EMPTY INDEX ⇒ true
+(literal spec example: `rows: 0` with `matches: true`); with rows ⇒
+all of the expected model — equivalent to the AC's `==` in the only non-
+empty case.
+* `config.valid` = **the toml could be read and parsed**; `false` ONLY if it exists
+and is malformed/unreadable; ABSENT ⇒ `true` (optional file, canonical defaults
+— “exists” alone means nothing, hence it is not an existence
+check: the loader never fails).
+* `health`: `none` ⇒ `degraded`+`E_NO_EMBEDDER` (precedence) ⇒ mismatch ⇒
+`degraded`+`E_MODEL_MISMATCH` ⇒ otherwise `ok`/`null`/`null`. `reason` only
+admits `E_*`, so an EMPTY index with a healthy embedder is `ok` (no
+`E_*` applies). `config.valid` does not degrade health: it is informative.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ from tepochcalli_mcp.tools import json_result
 from tepochcalli_mcp.tools import rag_status as status_handler
 
 SAMPLE_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
-"""Modelo de muestra declarado por la fixture, NO un default del producto."""
+"""Sample model declared by the fixture, NOT a product default."""
 
 SANE_META: status_handler.IndexMeta = {
     "rows": 5,
@@ -78,7 +78,7 @@ def _config(
     last_probe_dims: int = 0,
     last_probe_latency_ms: int = 0,
 ) -> Config:
-    """Config construida a mano — el loader real no puede expresar `none` (D15/T6)."""
+    """Hand-built config — the real loader cannot express `none` (D15/T6)."""
     return Config(
         models_dir=Path("/vault/.tepochcalli/models"),
         embedding=EmbeddingConfig(
@@ -106,7 +106,7 @@ def _call(
     unknown_env: tuple[str, ...] = (),
     conversion_in_progress: bool = False,
 ) -> dict[str, object]:
-    """Invoca el handler en su propio loop con seams de doble (cada test, aislado)."""
+    """Invoke the handler in its own loop with double seams (each test, isolated)."""
     resolved = config if config is not None else _config()
     resolved_meta = meta if meta is not None else SANE_META
 
@@ -131,11 +131,11 @@ def _call(
     )
 
 
-# --- shape congelado: 4 bloques, orden exacto --------------------------------------
+# --- frozen shape: 4 blocks, exact order --------------------------------------
 
 
 def test_four_blocks_with_exact_key_order_inside_each_block() -> None:
-    """Shape literal de spec §rag_status: 4 bloques y orden de claves por bloque."""
+    """Literal shape of spec §rag_status: 4 blocks and per-block key order."""
     payload = _call()
 
     assert list(payload) == ["embedder", "index", "config", "health"]
@@ -167,29 +167,29 @@ def test_four_blocks_with_exact_key_order_inside_each_block() -> None:
 
 
 def test_sane_install_reports_ok_with_the_spec_values() -> None:
-    """Instalación sana (ejemplo 1 de la spec): ok/null/null + bloque index derivado."""
+    """Healthy install (spec example 1): ok/null/null + derived index block."""
     payload = _call()
 
     embedder = payload["embedder"]
     assert embedder["mode"] == "local"  # type: ignore[index]
     assert embedder["model"] == SAMPLE_MODEL
-    assert embedder["dims"] is None  # sin default, la tool no conoce dims
-    assert embedder["provider"] is None  # ej. literal: local ⇒ provider null
-    assert embedder["trust_remote_code"] is False  # constancia, no autorización
+    assert embedder["dims"] is None  # no default, the tool knows no dims
+    assert embedder["provider"] is None  # literal ex.: local ⇒ null provider
+    assert embedder["trust_remote_code"] is False  # record, not authorization
     index = payload["index"]
     assert index["rows"] == 5
     assert index["model_matches_config"] is True
-    assert index["last_refresh"] == SANE_META["last_refresh"]  # derivado, passthrough
+    assert index["last_refresh"] == SANE_META["last_refresh"]  # derived, passthrough
     assert index["db_size_bytes"] == 18_400_000
     health = payload["health"]
     assert health == {"state": "ok", "reason": None, "fix_hint": None}
 
 
 def test_index_reports_the_session_roots_and_the_available_roots() -> None:
-    """AC (e)/(j): `last_refresh_roots` de la sesión y `available_roots` del vault (D67).
+    """AC (e)/(j): the session's `last_refresh_roots` and the vault's `available_roots` (D67).
 
-    Beta.15: `configured_roots` (aditivo) ecoa el conjunto de `INDEXER_DIR`
-    aunque difiera del inventario `available_roots` — ambos conviven.
+    Beta.15: additive `configured_roots` echoes the `INDEXER_DIR` set
+    even if it differs from the `available_roots` inventory — both coexist.
     """
     payload = _call(
         last_refresh_roots=("materiales", "documentos"),
@@ -204,14 +204,14 @@ def test_index_reports_the_session_roots_and_the_available_roots() -> None:
 
 
 def test_index_roots_are_empty_before_any_refresh() -> None:
-    """Sin refresh en la sesión ⇒ `last_refresh_roots: []` (en memoria, no persistido)."""
+    """With no refresh in the session ⇒ `last_refresh_roots: []` (in memory, not persisted)."""
     payload = _call(last_refresh_roots=())
 
     assert payload["index"]["last_refresh_roots"] == []  # type: ignore[index]
 
 
 def test_config_path_is_the_relative_toml_literal() -> None:
-    """`config.path` relativo POR CONSTRUCCIÓN — el literal exacto de la spec."""
+    """`config.path` relative BY CONSTRUCTION — the exact literal of the spec."""
     payload = _call()
 
     config_block = payload["config"]
@@ -230,14 +230,17 @@ def test_config_path_is_the_relative_toml_literal() -> None:
 
 
 def _write_toml(tmp_path: Path, text: str) -> None:
-    """Escribe el `tepochcalli.toml` de la fixture bajo el vault temporal."""
+    """Write the fixture's `tepochcalli.toml` under the temporary vault."""
     path = tmp_path / CONFIG_RELPATH
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
 
 def test_extraction_reports_engine_defaults_when_section_absent(tmp_path: Path) -> None:
-    """Sin `[extraction]`: el wire lleva los defaults efectivos del motor, último en `config`."""
+    """With no `[extraction]`: the wire carries the engine's effective defaults, last in.
+
+    `config`.
+    """
     payload = _call(config=load_config(tmp_path))
 
     config_block = payload["config"]
@@ -250,7 +253,7 @@ def test_extraction_reports_engine_defaults_when_section_absent(tmp_path: Path) 
 
 
 def test_extraction_valid_override_via_load_config_is_echoed_exactly(tmp_path: Path) -> None:
-    """Override válido en el TOML ⇒ el wire ecoa los enteros efectivos (post-sanitización)."""
+    """Valid TOML override ⇒ the wire echoes the effective integers (post-sanitization)."""
     _write_toml(
         tmp_path,
         "[extraction]\n"
@@ -271,28 +274,28 @@ def test_extraction_valid_override_via_load_config_is_echoed_exactly(tmp_path: P
 def test_extraction_invalid_override_falls_back_in_log_only(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`max_total_chars = -1` ⇒ default del campo + warning en LOG; `problems` sigue `[]`.
+    """`max_total_chars = -1` ⇒ field default + warning in the LOG; `problems` stays `[]`.
 
-    Limitación vigente y declarada (ADR-030): los warnings del loader de
-    `[extraction]` NO se superficializan en `config.problems[]` — solo viven
-    en el log — así que `valid` permanece `true` y `problems` vacío.
+    Current, stated limitation (ADR-030): `[extraction]` loader warnings are
+    NOT surfaced into `config.problems[]` — they live only
+    in the log — so `valid` stays `true` and `problems` empty.
     """
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
     _write_toml(tmp_path, "[extraction]\nmax_total_chars = -1\n")
 
-    config = load_config(tmp_path)  # el loader jamás lanza por esta sección
+    config = load_config(tmp_path)  # the loader never raises over this section
     payload = _call(config=config)
 
     assert payload["config"]["extraction"]["max_total_chars"] == 20_000_000  # type: ignore[index]
     assert payload["config"]["valid"] is True  # type: ignore[index]
     assert payload["config"]["problems"] == []  # type: ignore[index]
     assert any("max_total_chars" in record.message for record in caplog.records), (
-        "warning en log que nombra el campo rechazado"
+        "log warning naming the rejected field"
     )
 
 
 def test_config_problems_flip_valid_false_and_are_listed_verbatim() -> None:
-    """Un `INDEXER_DIR` malo ⇒ `valid: false` y el mensaje en `problems` (diagnóstico)."""
+    """A bad `INDEXER_DIR` ⇒ `valid: false` and the message in `problems` (diagnostics)."""
     message = "INDEXER_DIR: 'documentos' no existe (¿'documentos'?)"
     payload = _call(problems=(Problem(message, blocking=True),), unknown_env=("INDEXER_DRI",))
 
@@ -304,7 +307,10 @@ def test_config_problems_flip_valid_false_and_are_listed_verbatim() -> None:
 
 
 def test_accepted_model_dir_warning_keeps_valid_true() -> None:
-    """Un AVISO de ruta aceptada no invalida: `valid: true` con el mensaje en `problems`."""
+    """An accepted-path WARNING does not invalidate: `valid: true` with the message in.
+
+    `problems`.
+    """
     message = "MODEL_DIR: 'mis-modelos' fuera de .tepochcalli/ (se usa igual)"
     payload = _call(problems=(Problem(message, blocking=False),))
 
@@ -313,7 +319,7 @@ def test_accepted_model_dir_warning_keeps_valid_true() -> None:
 
 
 def test_advisory_severity_is_structural_not_a_text_suffix() -> None:
-    """`valid` depende de `Problem.blocking`, no del texto: reescribirlo no lo cambia."""
+    """`valid` depends on `Problem.blocking`, not on the text: rewriting it does not change it."""
     message = "cualquier texto nuevo sin el sufijo histórico"
     payload = _call(problems=(Problem(message, blocking=False),))
 
@@ -322,25 +328,25 @@ def test_advisory_severity_is_structural_not_a_text_suffix() -> None:
 
 
 def test_empty_index_is_ok_with_null_last_refresh() -> None:
-    """Índice vacío + embedder sano ⇒ `ok` (ningún `E_*` aplica) y `last_refresh: null`."""
+    """Empty index + healthy embedder ⇒ `ok` (no `E_*` applies) and `last_refresh: null`."""
     payload = _call(meta={"rows": 0, "models": set(), "last_refresh": None, "db_size_bytes": 0})
 
     index = payload["index"]
     assert index["rows"] == 0
-    assert index["model_matches_config"] is True, "vacío ⇒ true (ej. literal de la spec)"
+    assert index["model_matches_config"] is True, "empty ⇒ true (literal spec ex.)"
     assert index["last_refresh"] is None
     assert index["db_size_bytes"] == 0
     assert payload["health"] == {"state": "ok", "reason": None, "fix_hint": None}
 
 
-# --- los 3 estados del AC (sano / sin embedder / modelo distinto) ---------------------
+# --- the AC's 3 states (healthy / no embedder / different model) ---------------------
 
 
 def test_no_embedder_state_is_degraded_with_the_exact_fix_hint() -> None:
-    """Modo `none` ⇒ `degraded` + `E_NO_EMBEDDER` + fix_hint literal de la spec.
+    """`none` mode ⇒ `degraded` + `E_NO_EMBEDDER` + the spec's literal fix_hint.
 
-    Se demuestra con un `Config` construido a mano (la costura): el loader de
-    `flow/config.py` — VEDADO hasta T6/D15 — aún no puede expresar `none`.
+    Proven with a hand-built `Config` (the seam): `flow/config.py`'s loader
+    — FORBIDDEN until T6/D15 — cannot yet express `none`.
     """
     payload = _call(config=_config(provider="none"))
 
@@ -350,7 +356,7 @@ def test_no_embedder_state_is_degraded_with_the_exact_fix_hint() -> None:
         "dims": None,
         "provider": None,
         "trust_remote_code": False,
-    }  # ej. literal 2 de la spec + campo aditivo
+    }  # spec literal ex. 2 + additive field
     assert payload["health"] == {
         "state": "degraded",
         "reason": "E_NO_EMBEDDER",
@@ -359,7 +365,7 @@ def test_no_embedder_state_is_degraded_with_the_exact_fix_hint() -> None:
 
 
 def test_model_mismatch_state_is_degraded_with_legacy_fix_hint() -> None:
-    """Filas de OTRO modelo ⇒ `degraded` + `E_MODEL_MISMATCH`, sin cruzar dims."""
+    """Rows of ANOTHER model ⇒ `degraded` + `E_MODEL_MISMATCH`, with no dims crossing."""
     meta: status_handler.IndexMeta = {
         "rows": 3,
         "models": {"modelo-viejo"},
@@ -377,7 +383,7 @@ def test_model_mismatch_state_is_degraded_with_legacy_fix_hint() -> None:
 
 
 def test_no_embedder_takes_precedence_over_model_mismatch() -> None:
-    """Precedencia: sin embedder, el `E_*` del provider gana aunque el índice esté stale."""
+    """Precedence: with no embedder, the provider's `E_*` wins even if the index is stale."""
     meta: status_handler.IndexMeta = {
         "rows": 3,
         "models": {"modelo-viejo"},
@@ -391,21 +397,21 @@ def test_no_embedder_takes_precedence_over_model_mismatch() -> None:
 
 
 def test_config_valid_false_is_informational_and_never_degrades_health() -> None:
-    """`valid: false` (toml malformado) NO degrada la salud: ningún `E_*` lo cubre."""
+    """`valid: false` (malformed toml) does NOT degrade health: no `E_*` covers it."""
     payload = _call(config_valid=False)
 
     assert payload["config"]["valid"] is False
     assert payload["health"]["state"] == "ok"  # type: ignore[index]
 
 
-# --- mapeo mode/provider/dims (la fuente de T3 y de esta tool) -------------------------
+# --- mode/provider/dims mapping (T3's and this tool's source) -------------------------
 
 
 def test_mode_maps_loader_values_to_the_d7_3_vocabulary() -> None:
-    """`litellm` ⇒ `api`; `local` ⇒ `local`; `none` (Config a mano) ⇒ `none`.
+    """`litellm` ⇒ `api`; `local` ⇒ `local`; `none` (hand-built Config) ⇒ `none`.
 
-    La fuente ÚNICA es `embedder.mode` — de ella deriva `is_available` (la
-    costura de precedencia de T3), así que ambas tools leen el mismo hecho.
+    The SINGLE source is `embedder.mode` — `is_available` derives from it (T3's
+    precedence seam), so both tools read the same fact.
     """
     assert embedder.mode(_config()) == "local"
     assert embedder.mode(_config(provider="litellm")) == "api"
@@ -413,21 +419,21 @@ def test_mode_maps_loader_values_to_the_d7_3_vocabulary() -> None:
 
 
 def test_provider_is_null_except_in_api_mode_where_it_names_the_config_key() -> None:
-    """spec: `null` en local/none; en api, la clave que la config puede nombrar."""
+    """spec: `null` in local/none; in api, the key the config may name."""
     assert status_handler._provider_of("local", _config()) is None
     assert status_handler._provider_of("none", _config(provider="none")) is None
     assert status_handler._provider_of("api", _config(provider="litellm")) == "litellm"
 
 
 def test_dims_are_never_invented() -> None:
-    """C5.5: sin modelo default, el bloque `embedder` reporta `dims: null` en todo modo."""
+    """C5.5: with no default model, the `embedder` block reports `dims: null` in every mode."""
     for provider in ("local", "litellm", "none"):
         embedder_block = _call(config=_config(provider=provider))["embedder"]
         assert embedder_block["dims"] is None  # type: ignore[index]
 
 
 def test_trust_remote_code_is_additive_and_read_from_config() -> None:
-    """El campo es aditivo: `dims` sigue null y ninguna clave anterior se mueve."""
+    """The field is additive: `dims` stays null and no previous key moves."""
     payload = _call(config=_config(trust_remote_code=True))
 
     embedder_block = payload["embedder"]
@@ -436,17 +442,17 @@ def test_trust_remote_code_is_additive_and_read_from_config() -> None:
     assert list(embedder_block) == ["mode", "model", "dims", "provider", "trust_remote_code"]  # type: ignore[arg-type]
 
 
-# --- presupuesto: <250 tokens (D7.3: barata por diseño; ADR-030) -----------------------
+# --- budget: <250 tokens (D7.3: cheap by design; ADR-030) -----------------------
 
 
 def test_payload_stays_under_250_tokens_in_every_state() -> None:
-    """Los estados por debajo del techo de §Presupuesto (alias: `..._220_...`, `..._200_...`).
+    """The states under §Budget's ceiling (aliases: `..._220_...`, `..._200_...`).
 
     [ADR-030](../../../../docs/adr/adr-030-techo-rag-status-extraction.md) (Accepted
-    2026-12-17): `config.extraction` añade 26 tokens medidos y el estado
-    diagnóstico corregido (con `Problem` reales) mide 240 con el fragmento —
-    el techo 220 de ADR-025 ya no cabe. Medición Paso 0 (estimador real):
-    sano 192 · none 203 · mismatch 215 · 3 raíces 217 · diagnóstico 240.
+    2026-12-17): `config.extraction` adds 26 measured tokens and the corrected
+    diagnostic state (with real `Problem`s) measures 240 with the fragment —
+    ADR-025's 220 ceiling no longer fits. Step-0 measurement (real estimator):
+    healthy 192 · none 203 · mismatch 215 · 3 roots 217 · diagnostic 240.
     """
     for payload in (
         _call(),
@@ -454,16 +460,16 @@ def test_payload_stays_under_250_tokens_in_every_state() -> None:
         _call(
             meta={"rows": 3, "models": {"modelo-viejo"}, "last_refresh": None, "db_size_bytes": 0}
         ),
-        # T8: tres raíces en ambos arrays siguen bajo el techo (sin recorte).
-        # Beta.15: `configured_roots` con tres raíces también cabe (<250).
+        # T8: three roots in both arrays stay under the ceiling (no trimming).
+        # Beta.15: `configured_roots` with three roots also fits (<250).
         _call(
             last_refresh_roots=("00-resources", "documentos", "materiales"),
             available_roots=("00-resources", "documentos", "materiales"),
             configured_roots=("00-resources", "documentos", "materiales"),
         ),
-        # Diagnóstico: 3 problemas (el tope) + 3 variables desconocidas siguen bajo el techo.
-        # `Problem` REALES: pasar `str` hacía `AttributeError` → INTERNAL y el
-        # pin medía el error (57 tokens), no el diagnóstico (214 sin fragmento).
+        # Diagnostics: 3 problems (the cap) + 3 unknown variables stay under the ceiling.
+        # REAL `Problem`s: passing `str` made `AttributeError` → INTERNAL and the
+        # pin measured the error (57 tokens), not the diagnostic (214 with no fragment).
         _call(
             problems=(
                 Problem("INDEXER_DIR: 'documentos' no existe (¿'documentos'?)"),
@@ -472,7 +478,7 @@ def test_payload_stays_under_250_tokens_in_every_state() -> None:
             ),
             unknown_env=("INDEXER_DRI", "TEPOCHALLI_ROOT", "TEPOCHALLI_TOPX"),
         ),
-        # Override de `[extraction]` (9/8/8 dígitos): mismo coste que los defaults.
+        # `[extraction]` override (9/8/8 digits): same cost as the defaults.
         _call(
             config=_config(
                 extraction=ExtractionConfig(
@@ -482,7 +488,7 @@ def test_payload_stays_under_250_tokens_in_every_state() -> None:
                 )
             )
         ),
-        # Beta.17 con extraction: host + último probe + conversión en curso, todo presente.
+        # Beta.17 with extraction: host + last probe + conversion in progress, all present.
         _call(
             config=_config(
                 provider="litellm",
@@ -504,11 +510,11 @@ def test_payload_stays_under_250_tokens_in_every_state() -> None:
         assert cost < budget.RAG_STATUS_TOKEN_CEILING, cost
 
 
-# --- la guarda compartida (G1) cubre también este handler --------------------------------
+# --- the shared guard (G1) also covers this handler --------------------------------
 
 
 def test_unexpected_index_failure_is_canonical_internal() -> None:
-    """Un fallo ≠ ValueError del seam de índice ⇒ `INTERNAL` canónico con `is_error`."""
+    """A failure ≠ ValueError of the index seam ⇒ canonical `INTERNAL` with `is_error`."""
     payload = _call(meta_error=OSError("tabla corrupta con detalle privado"))
 
     result = json_result(payload)

@@ -1,11 +1,11 @@
-"""Bootstrap de la suite Tepochcalli.
+"""Bootstrap of the Tepochcalli suite.
 
-Los tests importan el helper compartido como modulo de primer nivel
-(`from model_cache import ...`). Con el import mode `prepend` de pytest solo
-se anade el directorio del propio fichero de test a sys.path, asi que al
-repartir la suite en unit/ e integration/ el helper dejaria de resolverse.
-Este conftest se carga antes de recolectar cualquier subdirectorio y deja
-`tests/` en el path una sola vez.
+Tests import the shared helper as a top-level module
+(`from model_cache import ...`). With pytest's `prepend` import mode only
+the directory of the test file itself is added to sys.path, so when
+splitting the suite into unit/ and integration/ the helper would stop resolving.
+This conftest loads before collecting any subdirectory and puts
+`tests/` on the path exactly once.
 """
 
 from __future__ import annotations

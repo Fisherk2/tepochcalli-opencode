@@ -1,18 +1,18 @@
-"""R2 (riesgo de CP-B) + el borde de solo lectura del índice (review Phase 2, 2026-10-27).
+"""R2 (CP-B risk) + the index's read-only edge (Phase 2 review, 2026-10-27).
 
-El problema: `_backend_instance` cacheaba `Config` + lector POR PROCESO
-mientras `rag_status` recargaba el toml por llamada (T4) — tras un swap de
-modelo (ADR-008: `tepochcalli config embedder` + reindex en la MISMA sesión),
-`search` nombraría la config VIEJA como «actual» y compararía el índice nuevo
-contra el modelo antiguo.
+The problem: `_backend_instance` cached `Config` + reader PER PROCESS
+while `rag_status` reloaded the toml per call (T4) — after a model
+swap (ADR-008: `tepochcalli config embedder` + reindex in the SAME session),
+`search` would name the OLD config as “current” and compare the new index
+against the old model.
 
-**Decisión (documentada aquí, en `_backend()` y en el reporte T6):**
-RE carga barata por invocación (`load_config` = lectura de toml, µs — el
-coste caro es el embedder, que sigue perezoso) + RECONSTRUCCIÓN del backend
-cuando la config cambió (`Config.__eq__` compara secciones, no `models_dir`).
-Así `search` y `rag_status` nombran SIEMPRE la misma config en una sesión, y
-el lector/embedder del swap nuevo se construye en la primera búsqueda
-posterior (reader perezoso: nada de carga de modelo en el rebuild mismo).
+**Decision (documented here, in `_backend()` and in the T6 report):**
+cheap RELOAD per invocation (`load_config` = toml reading, µs — the
+expensive cost is the embedder, which stays lazy) + backend REBUILD
+when the config changed (`Config.__eq__` compares sections, not `models_dir`).
+So `search` and `rag_status` ALWAYS name the same config in a session, and
+the new swap's reader/embedder is built on the first subsequent search
+(lazy reader: no model loading in the rebuild itself).
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ NEW_MODEL = "openai/text-embedding-3-small"
 
 
 def _wire_vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Vault temporal como raíz del server + reinicio del cache de proceso."""
+    """Temporary vault as server root + process-cache reset."""
     monkeypatch.setattr(server, "_backend_instance", None)
     monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
 
@@ -44,7 +44,7 @@ def _wire_vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_backend_is_cached_while_the_config_is_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Sin cambios, la factory cachea: una sola construcción por sesión (criterio T2)."""
+    """With no changes, the factory caches: a single construction per session (T2 criterion)."""
     _wire_vault(tmp_path, monkeypatch)
 
     first = server._backend()
@@ -56,11 +56,11 @@ def test_backend_is_cached_while_the_config_is_unchanged(
 def test_backend_construction_under_thread_race_builds_exactly_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Beta.15: `_backend()` entra vía `asyncio.to_thread` desde cada request.
+    """Beta.15: `_backend()` enters via `asyncio.to_thread` from every request.
 
-    Ocho hilos saliendo a la vez con la construcción ralentizada (ventana del
-    check-then-set ensanchada) deben construir UN backend y recibir el mismo
-    objeto — sin el candado, construían varios (y varias ops/modelos).
+    Eight threads exiting at once with slowed construction (widened check-then-set
+    window) must build ONE backend and receive the same
+    object — without the lock, they built several (and several ops/models).
     """
     _wire_vault(tmp_path, monkeypatch)
     builds: list[int] = []
@@ -70,7 +70,7 @@ def test_backend_construction_under_thread_race_builds_exactly_once(
     class _SlowBackend(real_backend):  # type: ignore[valid-type, misc]
         def __init__(self, *args: object, **kwargs: object) -> None:
             builds.append(1)
-            time.sleep(0.05)  # ensancha la ventana check-then-set a propósito
+            time.sleep(0.05)  # deliberately widens the check-then-set window
             super().__init__(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(server, "_VaultSearchBackend", _SlowBackend)
@@ -82,14 +82,14 @@ def test_backend_construction_under_thread_race_builds_exactly_once(
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(lambda _i: _race(), range(8)))
 
-    assert len(builds) == 1, f"construcciones bajo carrera: {len(builds)} (esperado: 1)"
+    assert len(builds) == 1, f"constructions under race: {len(builds)} (expected: 1)"
     assert all(result is results[0] for result in results)
 
 
 def test_backend_rebuilds_after_a_config_swap_in_the_same_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Swap (ADR-008) en la misma sesión ⇒ backend NUEVO con la config NUEVA (R2)."""
+    """Swap (ADR-008) in the same session ⇒ NEW backend with the NEW config (R2)."""
     _wire_vault(tmp_path, monkeypatch)
     first = server._backend()
     config_dir = tmp_path / ".tepochcalli"
@@ -101,29 +101,30 @@ def test_backend_rebuilds_after_a_config_swap_in_the_same_session(
 
     swapped = server._backend()
 
-    assert swapped is not first, "R2: el cache viejo NO puede sobrevivir a un swap de config"
-    assert swapped.expected_model == NEW_MODEL, "la config nombrada por search es la NUEVA"
-    assert server._backend() is swapped, "tras el rebuild vuelve a cachebar (sin rebuild en bucle)"
+    assert swapped is not first, "R2: the old cache must NOT survive a config swap"
+    assert swapped.expected_model == NEW_MODEL, "the config named by search is the NEW one"
+    assert server._backend() is swapped, "after the rebuild it caches again (no rebuild loop)"
 
 
 def test_unreadable_table_escalates_instead_of_faking_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`ValueError` de lancedb sobre una tabla EXISTENTE pero ilegible ⇒ ESCALA (review 2026-10-27).
+    """Let a lancedb `ValueError` over an EXISTING but unreadable table ESCALATE (2026-10-27.
 
-    Semántica NUEVA (roto ≠ vacío): solo la ausencia (DB o tabla) devolvía
-    antes el vacío honesto de `INDEX_EMPTY`; una tabla con esquema
-    incompatible es un índice ROTO — fingir `rows == 0` escondía el fallo —
-    y el `ValueError` sube para que `internal_guard` lo vuelva `INTERNAL`.
+    review).
+
+    NEW semantics (broken ≠ empty): only absence (DB or table) returned before the honest empty of
+    `INDEX_EMPTY`; a table with an incompatible schema is a BROKEN index — faking `rows == 0` hid
+    the failure — and the `ValueError` rises so `internal_guard` turns it `INTERNAL`.
     """
     import lancedb
     from tepochcalli_flow.config import load_config
     from tepochcalli_flow.layout import DB_RELPATH, TABLE_NAME
 
-    (tmp_path / DB_RELPATH).mkdir(parents=True)  # la DB existe: el fallo es de LECTURA
+    (tmp_path / DB_RELPATH).mkdir(parents=True)  # the DB exists: the failure is READ-side
 
     class _UnreadableDb:
-        """Entrada que LISTA la tabla pero falla al abrirla (esquema incompatible)."""
+        """Entry that LISTS the table but fails opening it (incompatible schema)."""
 
         async def list_tables(self) -> object:
             return types.SimpleNamespace(tables=[TABLE_NAME])
@@ -132,7 +133,7 @@ def test_unreadable_table_escalates_instead_of_faking_empty(
             raise ValueError(f"tabla {name} ilegible (esquema incompatible)")
 
         def close(self) -> None:
-            """`close()` sync sin anotar en lancedb 0.40.0 — el backend no lo espera."""
+            """Sync `close()` unannotated in lancedb 0.40.0 — the backend does not expect it."""
 
     async def _connect(_uri: str) -> _UnreadableDb:
         return _UnreadableDb()
@@ -149,11 +150,11 @@ def test_unreadable_table_escalates_instead_of_faking_empty(
 def test_table_absent_after_db_exists_yields_the_honest_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """DB presente pero SIN tabla `chunks` ⇒ set() / meta vacío (`INDEX_EMPTY`, no `INTERNAL`).
+    """Present DB but WITHOUT a `chunks` table ⇒ empty set()/meta (`INDEX_EMPTY`, not `INTERNAL`).
 
-    La diferenciación review 2026-10-27: la ausencia se detecta CON
-    `list_tables()` (lancedb 0.40) ANTES de abrir, sin fingir el vacío por
-    código de excepción — y sin conectar cuando ni siquiera existe `db/`.
+    The 2026-10-27 review differentiation: absence is detected WITH
+    `list_tables()` (lancedb 0.40) BEFORE opening, without faking the empty by exception
+    code — and without connecting when `db/` does not even exist.
     """
     import lancedb
     from tepochcalli_flow.config import load_config
@@ -166,7 +167,7 @@ def test_table_absent_after_db_exists_yields_the_honest_empty(
             raise AssertionError(f"no se debe abrir {name}: la tabla no existe")
 
         def close(self) -> None:
-            """`close()` sync sin anotar en lancedb 0.40.0 — el backend no lo espera."""
+            """Sync `close()` unannotated in lancedb 0.40.0 — the backend does not expect it."""
 
     async def _connect(_uri: str) -> _EmptyDb:
         return _EmptyDb()
@@ -179,11 +180,11 @@ def test_table_absent_after_db_exists_yields_the_honest_empty(
     assert (meta["rows"], meta["models"], meta["last_refresh"]) == (0, set(), None)
 
 
-# --- eje perf: la caché de modelos (sin proyectar el índice entero por búsqueda) ---------
+# --- perf axis: the models cache (without projecting the whole index per search) ---------
 
 
 class _FakeQuery:
-    """`AsyncQuery` mínimo: registra la proyección y devuelve las filas vigentes."""
+    """Minimal `AsyncQuery`: records the projection and returns the current rows."""
 
     def __init__(self, table: _FakeTable) -> None:
         self._table = table
@@ -197,7 +198,7 @@ class _FakeQuery:
         self._table.select_calls.append(self._columns)
         if not self._columns:
             return [dict(row) for row in self._table.rows]
-        # lancedb real falla si se proyecta una columna ausente: el fake lo emula
+        # real lancedb fails if a missing column is projected: the fake emulates it
         for row in self._table.rows:
             missing = [column for column in self._columns if column not in row]
             if missing:
@@ -206,7 +207,7 @@ class _FakeQuery:
 
 
 class _FakeTable:
-    """Tabla `chunks` con filas mutables: espía `count_rows` y las proyecciones."""
+    """`chunks` table with mutable rows: spies on `count_rows` and projections."""
 
     def __init__(self, rows: list[dict[str, object]]) -> None:
         self.rows = rows
@@ -222,7 +223,7 @@ class _FakeTable:
 
 
 class _FakeDb:
-    """Conexión mínima que lista y abre la tabla falsa."""
+    """Minimal connection listing and opening the fake table."""
 
     def __init__(self, table: _FakeTable) -> None:
         self._table = table
@@ -235,11 +236,11 @@ class _FakeDb:
         return self._table
 
     def close(self) -> None:
-        """`close()` sync sin anotar en lancedb 0.40.0 — el backend no lo espera."""
+        """Sync `close()` unannotated in lancedb 0.40.0 — the backend does not expect it."""
 
 
 def _install_fake_table(monkeypatch: pytest.MonkeyPatch, table: _FakeTable, vault: Path) -> None:
-    """Vault con DB presente + `lancedb.connect_async` apuntando a la tabla falsa."""
+    """Vault with a present DB + `lancedb.connect_async` pointing at the fake table."""
     import lancedb
 
     (vault / DB_RELPATH).mkdir(parents=True)
@@ -253,37 +254,37 @@ def _install_fake_table(monkeypatch: pytest.MonkeyPatch, table: _FakeTable, vaul
 def test_models_on_empty_index_uses_count_rows_and_never_projects(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Índice vacío: `count_rows()` (O(1)) decide el vacío SIN proyectar filas."""
+    """Empty index: `count_rows()` (O(1)) decides the empty WITHOUT projecting rows."""
     table = _FakeTable([])
     _install_fake_table(monkeypatch, table, tmp_path)
     backend = server._VaultSearchBackend(tmp_path, load_config(tmp_path))
 
     assert asyncio.run(backend.index_models()) == set()
-    assert table.count_calls == 1, "el vacío se decide con count_rows"
-    assert table.select_calls == [], "sin filas NO se materializa ninguna proyección"
+    assert table.count_calls == 1, "the empty is decided with count_rows"
+    assert table.select_calls == [], "with no rows NO projection is materialized"
 
 
 def test_models_cache_serves_stale_until_the_generation_is_bumped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Caché por generación: sin invalidar sirve el estado viejo; al bumpear, el nuevo."""
+    """Generation cache: without invalidation it serves the old state; on bump, the new one."""
     table = _FakeTable([{"model": "modelo-A", "indexed_at": "2026-01-01T00:00:00+00:00"}])
     _install_fake_table(monkeypatch, table, tmp_path)
     backend = server._VaultSearchBackend(tmp_path, load_config(tmp_path))
 
     assert asyncio.run(backend.index_models()) == {"modelo-A"}
     table.rows = [{"model": "modelo-B", "indexed_at": "2026-02-02T00:00:00+00:00"}]
-    assert asyncio.run(backend.index_models()) == {"modelo-A"}, "sin invalidar NO re-lee"
+    assert asyncio.run(backend.index_models()) == {"modelo-A"}, "no invalidation, NO re-read"
 
-    backend_module.invalidate_models_cache()  # lo que hace un refresh efectivo
+    backend_module.invalidate_models_cache()  # what an effective refresh does
 
-    assert asyncio.run(backend.index_models()) == {"modelo-B"}, "invalidar ⇒ modelo nuevo"
+    assert asyncio.run(backend.index_models()) == {"modelo-B"}, "invalidate ⇒ new model"
 
 
 def test_index_meta_derives_last_refresh_with_its_own_projection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`index_meta` lee `max(indexed_at)` con su PROPIA proyección (fuera de `search`)."""
+    """`index_meta` reads `max(indexed_at)` with its OWN projection (outside `search`)."""
     table = _FakeTable(
         [
             {"model": "modelo-A", "indexed_at": "2026-01-01T00:00:00+00:00"},
@@ -303,25 +304,25 @@ def test_index_meta_derives_last_refresh_with_its_own_projection(
 def test_model_only_table_serves_search_and_index_models(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Tabla legacy/parcial sin `indexed_at`: `search` sigue sirviendo; `rag_status` escala.
+    """Legacy/partial table without `indexed_at`: `search` keeps serving; `rag_status` escalates.
 
-    Contrato pre-ola: `index_models` (gate de `search`) proyecta SOLO `model`, así
-    que una tabla sin `indexed_at` no rompe búsquedas; `index_meta` lee esa columna
-    aparte y su `ValueError` sube a `INTERNAL` (roto ≠ vacío, sin enmascararlo).
+    Pre-wave contract: `index_models` (`search`'s gate) projects ONLY `model`, so
+    a table without `indexed_at` does not break searches; `index_meta` reads that column
+    apart and its `ValueError` rises to `INTERNAL` (broken ≠ empty, unmasked).
     """
     table = _FakeTable([{"model": "modelo-A"}])
     _install_fake_table(monkeypatch, table, tmp_path)
     backend = server._VaultSearchBackend(tmp_path, load_config(tmp_path))
 
     assert asyncio.run(backend.index_models()) == {"modelo-A"}
-    assert table.select_calls == [("model",)], "el camino de search no proyecta indexed_at"
+    assert table.select_calls == [("model",)], "the search path does not project indexed_at"
     with pytest.raises(ValueError, match="indexed_at"):
         asyncio.run(backend.index_meta())
 
 
 @dataclass
 class _FakeReport:
-    """Sustituto de `RefreshReport` para `asdict` (campos del contrato de refresh)."""
+    """Substitute of `RefreshReport` for `asdict` (refresh-contract fields)."""
 
     scanned: int = 0
     indexed: int = 0
@@ -334,10 +335,12 @@ class _FakeReport:
 def test_refresh_invalidates_the_models_cache_without_restarting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`index_refresh` (modelo A) → `search` ve B tras el refresh, SIN reiniciar el proceso.
+    """`index_refresh` (model A) → `search` sees B after the refresh, WITHOUT restarting the.
 
-    Pina la cadena completa: `_refresh_once` (el ÚNICO escritor) invalida la
-    generación del `backend` y la siguiente lectura de modelos ve el índice NUEVO.
+    process.
+
+    Pins the complete chain: `_refresh_once` (the ONLY writer) invalidates the `backend` generation
+    and the next models read sees the NEW index.
     """
     table = _FakeTable([{"model": "modelo-A", "indexed_at": "2026-01-01T00:00:00+00:00"}])
     _install_fake_table(monkeypatch, table, tmp_path)
@@ -351,13 +354,13 @@ def test_refresh_invalidates_the_models_cache_without_restarting(
         return _FakeReport(roots=list(directories or ()))
 
     fake_app = types.ModuleType("tepochcalli_flow.app")
-    # Beta.23: `_refresh_once` resuelve el vault vía el seam del composition
-    # root ANTES del Δ (guardia de device/detección de mismatch) — el fake
-    # debe exponer la misma superficie de `app` que el root importa.
+    # Beta.23: `_refresh_once` resolves the vault via the composition
+    # root seam BEFORE the Δ (device/mismatch-detection guard) — the fake
+    # must expose the same `app` surface the root imports.
     fake_app.VAULT_ROOT_ENV = "TEPOCHCALLI_VAULT_ROOT"
     fake_app.resolve_vault_root = lambda: tmp_path
     fake_app.EmbeddingApiKeyMissingError = type("EmbeddingApiKeyMissingError", (Exception,), {})
-    # D-GATE beta.18: el composition root importa también la excepción de latencia.
+    # D-GATE beta.18: the composition root also imports the latency exception.
     fake_app.ProviderLatencyGateError = type("ProviderLatencyGateError", (Exception,), {})
     fake_app.refresh_blocking = _refresh_blocking
     monkeypatch.setitem(sys.modules, "tepochcalli_flow.app", fake_app)
@@ -366,5 +369,5 @@ def test_refresh_invalidates_the_models_cache_without_restarting(
 
     assert report["locked"] is False
     assert asyncio.run(backend.index_models()) == {"modelo-B"}, (
-        "el refresh invalida la caché: search ve el modelo nuevo sin reiniciar"
+        "the refresh invalidates the cache: search sees the new model with no restart"
     )

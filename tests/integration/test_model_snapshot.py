@@ -1,17 +1,17 @@
-"""T6/D59: snapshot ausente ⇒ `E_MODEL_INVALID` y CERO red (read path puro).
+"""T6/D59: missing snapshot ⇒ `E_MODEL_INVALID` and ZERO network (pure read path).
 
-Fuentes de verdad: tasks/todo.md → T6 AC (d) — el read path NUNCA materializa
-ni descarga; si `<models>/<slug>@<sha>/` no existe responde `E_MODEL_INVALID`
-con la guía de `tepochcalli config embedder`.
+Sources of truth: tasks/todo.md → T6 AC (d) — the read path NEVER materializes
+nor downloads; if `<models>/<slug>@<sha>/` does not exist it answers `E_MODEL_INVALID`
+with the `tepochcalli config embedder` guide.
 
-El hijo MCP corre con dos candados independientes: `HF_HUB_OFFLINE=1` con un
-cache HF **vacío** (no hay modelo que cargar sin descargar) y un `sitecustomize`
-propio que REGISTRA y bloquea cualquier `connect` IPv4/IPv6. Así el test
-distingue «error correcto sin red» de «error por intentar red»: el log del
-canario debe quedar ausente.
+The MCP child runs under two independent locks: `HF_HUB_OFFLINE=1` with an
+EMPTY HF cache (no model to load without downloading) and its own `sitecustomize`
+that RECORDS and blocks any IPv4/IPv6 `connect`. So the test
+distinguishes “correct error with no network” from “error from trying the network”: the
+canary log must stay absent.
 
-El índice se crea a mano (una tabla `chunks` con `model`): el gate de modelo
-pasa y el flujo llega al corte de la query, que es donde debe fallar sin red.
+The index is created by hand (a `chunks` table with `model`): the model gate
+passes and the flow reaches the query cut, which is where it must fail with no network.
 """
 
 from __future__ import annotations
@@ -45,10 +45,10 @@ socket.socket.connect = _guard
 def test_missing_local_snapshot_returns_e_model_invalid_with_zero_network(
     tmp_path: Path,
 ) -> None:
-    """Sin snapshot: `E_MODEL_INVALID`, guía de reconfiguración y ningún directorio creado."""
+    """No snapshot: `E_MODEL_INVALID`, reconfiguration guide and no directory created."""
     vault = tmp_path / "vault"
     (vault / ".tepochcalli" / "db").mkdir(parents=True)
-    _write_local_config(vault)  # sin default: el read path declara su modelo
+    _write_local_config(vault)  # no default: the read path declares its model
     _create_model_only_table(vault)
     stable = vault / ".tepochcalli" / "models" / f"{model_slug(SAMPLE_MODEL)}@{SAMPLE_REVISION}"
     assert not stable.exists()
@@ -79,12 +79,14 @@ def test_missing_local_snapshot_returns_e_model_invalid_with_zero_network(
     error = payload["error"]
     assert error["code"] == "E_MODEL_INVALID", error  # type: ignore[index]
     assert "config embedder" in error["fix_hint"]  # type: ignore[index]
-    assert not stable.exists(), "el read path no materializa ni descarga (D59)"
-    assert not nonet_log.exists(), "el read path no debe intentar red (ni para el snapshot)"
+    assert not stable.exists(), "the read path neither materializes nor downloads (D59)"
+    assert not nonet_log.exists(), (
+        "the read path must not attempt the network (not even for the snapshot)"
+    )
 
 
 def _write_local_config(vault: Path) -> None:
-    """Declara el modelo de muestra: sin default, el escenario lo elige explícitamente."""
+    """Declare the sample model: with no default, the scenario chooses it explicitly."""
     config_path = vault / CONFIG_RELPATH
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(
@@ -95,7 +97,7 @@ def _write_local_config(vault: Path) -> None:
 
 
 def _create_model_only_table(vault: Path) -> None:
-    """Crea `chunks` con la columna `model` (basta para el gate de modelo de `search`)."""
+    """Create `chunks` with the `model` column (enough for `search`'s model gate)."""
     import lancedb
 
     async def _create() -> None:

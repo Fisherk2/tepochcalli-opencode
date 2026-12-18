@@ -1,9 +1,9 @@
-"""F4.3 beta.17 (S7): `rag_status` aditivo — host, último probe y conversión en curso.
+"""F4.3 beta.17 (S7): additive `rag_status` — host, last probe and conversion in progress.
 
-Contrato (spec-mcp-server §Enmienda beta.17): `embedder.api_base_host` solo si
-hay `api_base` (solo el host); `embedder.last_probe` solo si hay resultado del
-probe persistido en config; `index.conversion_in_progress` presente en `true`
-SOLO durante una conversión. Todo omitido si ausente. Techo <250 tokens (ADR-030).
+Contract (spec-mcp-server §beta.17 Amendment): `embedder.api_base_host` only if
+there is an `api_base` (only the host); `embedder.last_probe` only if there is a probe result
+persisted in config; `index.conversion_in_progress` present as `true`
+ONLY during a conversion. Everything omitted if absent. Ceiling <250 tokens (ADR-030).
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ def _call(
 
 
 def test_rag_status_beta17_api_base_host_exposes_only_the_host() -> None:
-    """Con `api_base`: solo el host (sin esquema, puerto, path ni query)."""
+    """With an `api_base`: only the host (no scheme, port, path nor query)."""
     config = _config(api_base="https://opencode.ai:8443/inference/go/openai/v1?x=1")
 
     payload = _call(config=config)
@@ -80,13 +80,16 @@ def test_rag_status_beta17_api_base_host_exposes_only_the_host() -> None:
 
 
 def test_rag_status_beta17_api_base_host_omitted_without_valid_base() -> None:
-    """Sin base, o con base sin host parseable: el campo se omite (nunca error nuevo)."""
+    """With no base, or with a base with no parseable host: the field is omitted (never a.
+
+    new error).
+    """
     assert "api_base_host" not in _call(config=_config())["embedder"]  # type: ignore[arg-type]
     assert "api_base_host" not in _call(config=_config(api_base="sin-esquema"))["embedder"]  # type: ignore[arg-type]
 
 
 def test_rag_status_beta17_last_probe_only_when_persisted() -> None:
-    """`last_probe` sale de los campos persistidos en config; sin ellos se omite."""
+    """`last_probe` comes from the fields persisted in config; without them it is omitted."""
     ok = _call(config=_config(last_probe_dims=1024, last_probe_latency_ms=250))
     assert ok["embedder"]["last_probe"] == {"dims": 1024, "latency_ms": 250}  # type: ignore[index]
 
@@ -99,7 +102,7 @@ def test_rag_status_beta17_last_probe_only_when_persisted() -> None:
 def test_rag_status_beta17_conversion_in_progress_only_during_conversion(
     tmp_path: Path,
 ) -> None:
-    """Bandera viva: presente en `true` solo mientras la cola convierte (fake lenta)."""
+    """Live flag: present as `true` only while the tail converts (slow fake)."""
     started = threading.Event()
 
     async def hanging(*_args: object, **_kwargs: object) -> str:
@@ -139,7 +142,7 @@ def test_rag_status_beta17_conversion_in_progress_only_during_conversion(
 
 
 def test_rag_status_beta17_budget_under_250_with_all_fields_present() -> None:
-    """Los tres aditivos (+ `config.extraction`) presentes siguen <250 tokens (ADR-030)."""
+    """The three additives (+ `config.extraction`) present still stay <250 tokens (ADR-030)."""
     config = _config(
         api_base="https://opencode.ai/inference/go/openai/v1",
         last_probe_dims=1024,

@@ -1,8 +1,8 @@
-"""D-GATE beta.18 en el composition root: traducciones y `add_source` sin gate.
+"""D-GATE beta.18 in the composition root: translations and `add_source` with no gate.
 
-Costura asertable mínima (declarada): se fakea `tepochcalli_flow.app.refresh_blocking`
-—el composition root lo importa al llamar— y se registra el kwarg
-`latency_gate` que `_refresh_once`/`_refresh_configured` le pasan. Sin red.
+Minimal assertable seam (stated): `tepochcalli_flow.app.refresh_blocking` is faked
+—the composition root imports it when calling— and the `latency_gate` kwarg
+`_refresh_once`/`_refresh_configured` pass it is recorded. No network.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ def _report() -> RefreshReport:
 def test_add_source_seam_passes_latency_gate_false(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`_refresh_configured` (ruta interna de `add_source`) ⇒ `latency_gate=False`."""
+    """`_refresh_configured` (`add_source`'s internal route) ⇒ `latency_gate=False`."""
     _vault(tmp_path, monkeypatch)
     seen: dict[str, object] = {}
 
@@ -68,7 +68,7 @@ def test_add_source_seam_passes_latency_gate_false(
 def test_index_refresh_seam_defaults_to_gate_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`_refresh_once` sin flag (tool `index_refresh`) ⇒ gate ON por defecto."""
+    """`_refresh_once` with no flag (`index_refresh` tool) ⇒ gate ON by default."""
     _vault(tmp_path, monkeypatch)
     seen: dict[str, object] = {}
 
@@ -85,7 +85,7 @@ def test_index_refresh_seam_defaults_to_gate_on(
 def test_slow_probe_translates_and_last_refresh_roots_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Latencia del flow ⇒ `EmbedderLatencyError`; `_last_refresh_roots_state` intacto."""
+    """Flow latency ⇒ `EmbedderLatencyError`; intact `_last_refresh_roots_state`."""
     _vault(tmp_path, monkeypatch)
     monkeypatch.setattr(server, "_last_refresh_roots_state", ("00-resources",))
 
@@ -98,7 +98,7 @@ def test_slow_probe_translates_and_last_refresh_roots_unchanged(
         server._refresh_once(("00-resources",))
 
     assert (caught.value.latency_ms, caught.value.threshold_ms) == (12001, 10_000)
-    # beta.19: los intentos por intento viajan aditivos (solo números).
+    # beta.19: per-attempt attempts travel additively (numbers only).
     assert caught.value.attempts_ms == (11_000, 11_500, 12001)
     assert server._last_refresh_roots_state == ("00-resources",)
 
@@ -106,7 +106,7 @@ def test_slow_probe_translates_and_last_refresh_roots_unchanged(
 def test_probe_auth_failure_translates_to_auth_without_leaking_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Probe 401 (mensaje con la clave) ⇒ `EmbedderAuthError`, jamás latencia."""
+    """401 probe (message carrying the key) ⇒ `EmbedderAuthError`, never latency."""
     _vault(tmp_path, monkeypatch)
 
     def _fake(directories: object = None, *, latency_gate: bool = True) -> RefreshReport:
@@ -125,11 +125,11 @@ def test_probe_auth_failure_translates_to_auth_without_leaking_key(
 def test_provider_body_never_reaches_domain_exception_or_tool_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Low beta.18: el texto del proveedor no viaja ni en la excepción ni en el JSON.
+    """Low beta.18: provider text travels neither in the exception nor in the tool JSON.
 
-    Costura: el handler usa `server._refresh_once` real como seam `refresh`;
-    el fake vive en `flow_app.refresh_blocking` y lanza un 429 cuyo mensaje
-    lleva el marcador `PROVIDER-BODY-MARKER`.
+    Seam: the handler uses the real `server._refresh_once` as its `refresh` seam;
+    the fake lives in `flow_app.refresh_blocking` and raises a 429 whose message
+    carries the `PROVIDER-BODY-MARKER` marker.
     """
     _vault(tmp_path, monkeypatch)
 
@@ -162,11 +162,11 @@ def test_provider_body_never_reaches_domain_exception_or_tool_json(
 def test_latency_details_carry_attempts_without_provider_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """beta.19: `details` suma `attempts_ms`/`attempts`; sin texto del proveedor.
+    """beta.19: `details` adds `attempts_ms`/`attempts`; with no provider text.
 
-    Costura: el handler usa `server._refresh_once` real; el fake del flow
-    aborta el gate con 3 intentos. Nada del cuerpo del proveedor puede
-    aparecer: la excepción de dominio solo transporta números.
+    Seam: the handler uses the real `server._refresh_once`; the flow fake
+    aborts the gate with 3 attempts. Nothing of the provider body may
+    appear: the domain exception only carries numbers.
     """
     _vault(tmp_path, monkeypatch)
 

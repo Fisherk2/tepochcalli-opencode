@@ -1,12 +1,12 @@
-"""Beta.23: cura MCP del swap de modelo — guardias de regresión.
+"""Beta.23: MCP cure of the model swap — regression guards.
 
-Nivel de prueba declarado (iii): engine real en subprocesos — el índice A nace
-con el fake embedder de los tests de engine (patrón beta19, dims 8) y el
-rebuild B corre por el subproceso FRESCO real (`python -m tepochcalli_flow
-refresh`, CLI de producción) con un `litellm` fake por `PYTHONPATH` (dims 16
-según el modelo). Sin descarga de modelo real: lo que se prueba es el
-cableado seam-MCP → detección de mismatch → subproceso fresco → filas del
-modelo nuevo, que es el requisito previo para retirar `reindex` del wizard.
+Stated test level (iii): real engine in subprocesses — index A is born
+with the engine tests' fake embedder (beta19 pattern, dims 8) and the
+B rebuild runs through the real FRESH subprocess (`python -m tepochcalli_flow
+refresh`, production CLI) with a fake `litellm` via `PYTHONPATH` (dims 16
+per the model). No real model download: what is tested is the
+seam-MCP → mismatch-detection → fresh-subprocess → new-model-rows wiring,
+which is the prerequisite for retiring `reindex` from the wizard.
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ def _call_index_refresh(vault: Path) -> dict[str, object]:
 def test_mismatch_failed_rebuild_is_typed_never_internal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(i) Mismatch + subproceso fresco que falla ⇒ `E_MODEL_MISMATCH`, jamás INTERNAL."""
+    """(i) Mismatch + a fresh subprocess that fails ⇒ `E_MODEL_MISMATCH`, never INTERNAL."""
     vault = _vault(
         tmp_path,
         '[embedding]\nprovider = "litellm"\nmodel = "fake/modelo-b"\n'
@@ -122,13 +122,13 @@ def test_mismatch_failed_rebuild_is_typed_never_internal(
     assert error["details"] == {"legacy_code": "INDEX_STALE_MODEL"}
     assert "fake/modelo-a" in error["message"] and "fake/modelo-b" in error["message"]
     assert "no debe viajar" not in json.dumps(payload, ensure_ascii=False)
-    assert called == [], "el Δ en proceso jamás corre con mismatch (lifespan caliente)"
+    assert called == [], "the in-process Δ never runs under a mismatch (hot lifespan)"
 
 
 def test_mismatch_successful_rebuild_synthesizes_report_and_updates_sidecar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(i bis) Rebuild fresco OK ⇒ reporte de 6 claves + sidecar al modelo nuevo."""
+    """(i bis) OK fresh rebuild ⇒ 6-key report + sidecar to the new model."""
     vault = _vault(
         tmp_path,
         '[embedding]\nprovider = "litellm"\nmodel = "fake/modelo-b"\n'
@@ -149,7 +149,7 @@ def test_mismatch_successful_rebuild_synthesizes_report_and_updates_sidecar(
     )
     db_dir = vault / ".tepochcalli" / "db"
     db_dir.mkdir(parents=True)
-    (vault / DB_RELPATH).mkdir(parents=True)  # el subproceso real la crearía
+    (vault / DB_RELPATH).mkdir(parents=True)  # the real subprocess would create it
     sidecar = db_dir / "index-meta.json"
     sidecar.write_text('{"model":"fake/modelo-a","dims":8,"revision":null}\n', encoding="utf-8")
 
@@ -184,7 +184,7 @@ def _fake_torch_without_cuda(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_cuda_device_without_cuda_build_is_typed_and_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(ii) device=cuda + torch solo-CPU ⇒ tipado (`E_MODEL_INVALID`), cero escritura."""
+    """(ii) device=cuda + cpu-only torch ⇒ typed (`E_MODEL_INVALID`), zero writes."""
     vault = _vault(
         tmp_path,
         '[embedding]\nprovider = "local"\nmodel = "fake/modelo-a"\n'
@@ -206,25 +206,25 @@ def test_cuda_device_without_cuda_build_is_typed_and_writes_nothing(
     payload = _call_index_refresh(vault)
 
     error = payload["error"]  # type: ignore[index]
-    assert error["code"] == "E_MODEL_INVALID", "tipado accionable, jamás INTERNAL"
+    assert error["code"] == "E_MODEL_INVALID", "actionable typed, never INTERNAL"
     assert error["code"] != "INTERNAL"
-    assert called == [], "sin build CUDA no se indexa nada"
-    assert _snapshot() == before, "cero escrituras: ni lock, ni db, ni modelos"
+    assert called == [], "with no CUDA build nothing is indexed"
+    assert _snapshot() == before, "zero writes: neither lock, nor db, nor models"
 
-    # Y en el flow directo: `_build_embedder` nombra el device ANTES de
-    # materializar snapshot alguno (misma guardia, capa del motor).
-    with pytest.raises(Exception) as excinfo:  # noqa: B017 — se pinza por nombre de clase
+    # And in the direct flow: `_build_embedder` names the device BEFORE
+    # materializing any snapshot (same guard, engine layer).
+    with pytest.raises(Exception) as excinfo:  # noqa: B017 — pinned by class name
         flow_app._build_embedder(load_config(vault))
     assert type(excinfo.value).__name__ == "DeviceUnsupportedError"
     assert not (vault / ".tepochcalli" / "models").exists()
 
 
 def test_add_source_inherits_typed_mismatch_and_device(tmp_path: Path) -> None:
-    """`add_source` comparte el seam: mismatch/device tipados, jamás INTERNAL.
+    """`add_source` shares the seam: typed mismatch/device, never INTERNAL.
 
-    El fichero YA se escribió cuando el refresh falla — queda en el vault y
-    se indexa con el `index_refresh()` posterior al arreglo (misma semántica
-    que el `E_API_AUTH` de T6 en esta tool).
+    The file was ALREADY written when the refresh fails — it stays in the vault and
+    is indexed with the post-fix `index_refresh()` (same semantics
+    as T6's `E_API_AUTH` in this tool).
     """
     from tepochcalli_mcp import embedder as mcp_embedder
     from tepochcalli_mcp.tools import add_source as add_source_handler
@@ -281,10 +281,10 @@ async def _read_rows(vault: Path) -> list[dict[str, object]]:
 def test_swap_a_to_b_rebuilds_rows_via_fresh_subprocess(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(iii) Swap real A(8d)→B(16d): `index_refresh` reconstruye vía subproceso fresco.
+    """(iii) Real swap A(8d)→B(16d): `index_refresh` rebuilds via a fresh subprocess.
 
-    Nivel alcanzado: declarado en el docstring del módulo (fakes de engine +
-    CLI real con litellm fake); sin descarga de modelo real en este entorno.
+    Level reached: stated in the module docstring (engine fakes +
+    real CLI with a fake litellm); no real model download in this environment.
     """
     vault = _vault(
         tmp_path,
@@ -300,7 +300,7 @@ def test_swap_a_to_b_rebuilds_rows_via_fresh_subprocess(
         '{"model":"fake/modelo-a","dims":8,"revision":null}\n', encoding="utf-8"
     )
 
-    # A: índice inicial con el fake embedder de engine (subproceso, dims 8).
+    # A: initial index with the engine fake embedder (subprocess, dims 8).
     env_a = {**os.environ, "TEPOCHCALLI_VAULT_ROOT": str(vault)}
     env_a.pop("COCOINDEX_DB", None)
     proc_a = subprocess.run(
@@ -311,12 +311,12 @@ def test_swap_a_to_b_rebuilds_rows_via_fresh_subprocess(
         timeout=300,
         check=False,
     )
-    assert proc_a.returncode == 0, f"indexado A abortó:\n{proc_a.stderr}"
+    assert proc_a.returncode == 0, f"indexing A aborted:\n{proc_a.stderr}"
     rows_a = asyncio.run(_read_rows(vault))
     assert rows_a and {row["model"] for row in rows_a} == {"fake/modelo-a"}
     assert {len(row["embedding"]) for row in rows_a} == {8}  # type: ignore[arg-type]
 
-    # Swap de config A→B (mismo proceso MCP caliente: caches de proceso fuera).
+    # Config swap A→B (same hot MCP process: process caches out).
     (vault / ".tepochcalli" / "tepochcalli.toml").write_text(
         '[embedding]\nprovider = "litellm"\nmodel = "fake/modelo-b"\n'
         'env_name_api_key = "FAKE_KEY_ENV"\n',
@@ -338,7 +338,7 @@ def test_swap_a_to_b_rebuilds_rows_via_fresh_subprocess(
     assert payload["indexed"] >= 1  # type: ignore[operator]
 
     rows_b = asyncio.run(_read_rows(vault))
-    assert {row["model"] for row in rows_b} == {"fake/modelo-b"}, "filas del modelo nuevo"
+    assert {row["model"] for row in rows_b} == {"fake/modelo-b"}, "the new model's rows"
     assert {len(row["embedding"]) for row in rows_b} == {16}  # type: ignore[arg-type]
 
     meta = json.loads((db_dir / "index-meta.json").read_text(encoding="utf-8"))

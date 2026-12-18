@@ -1,16 +1,16 @@
-"""T9 integración: conversión REAL de un `.docx` y test nuclear (OM-1) por stdio.
+"""T9 integration: REAL `.docx` conversion and nuclear test (OM-1) over stdio.
 
-Fuentes de verdad:
+Sources of truth:
 
-* tasks/todo.md T9 AC (a), (g), (i) — `convert_local` sin frontmatter ni
-  `converted_at`; la respuesta es el resumen de 5 claves; documento ≥100 000
-  chars con una marca única ⇒ la marca está en el `.md` escrito y NUNCA en
-  `content[0].text`.
-* ADR-009 §4.1 Confirmation — el test nuclear se gradúa en el wire: la cadena
-  completa (harness → stdio → handler → markitdown → disco → resumen).
+* tasks/todo.md T9 AC (a), (g), (i) — `convert_local` with no frontmatter nor
+`converted_at`; the answer is the 5-key summary; document ≥100 000
+chars with a unique marker ⇒ the marker is in the written `.md` and NEVER in
+`content[0].text`.
+* ADR-009 §4.1 Confirmation — the nuclear test is graded on the wire: the full
+chain (harness → stdio → handler → markitdown → disk → summary).
 
-El `.docx` se genera con `zipfile` de la stdlib (el extra de markitdown solo
-lee, no escribe): sin binarios ni dependencias nuevas (patrón T3).
+The `.docx` is generated with stdlib `zipfile` (markitdown's extra only
+reads, does not write): no new binaries nor dependencies (T3 pattern).
 """
 
 from __future__ import annotations
@@ -26,24 +26,24 @@ from tepochcalli_mcp.convert import convert_local
 from tepochcalli_mcp.tools import convert_document as handler
 
 DOCX_TEXT = "Cuerpo del informe docx con texto citable."
-"""Texto reconocible que el `.docx` generado debe aportar al Markdown."""
+"""Recognizable text the generated `.docx` must contribute to the Markdown."""
 
 
 async def _convert_local_async(
     path: Path, *, source_uri: str, extension_hint: str | None = None
 ) -> str:
-    """Adaptador a la costura async (F2.3): el conversor real, ejecutado en hilo."""
+    """Adapter to the async seam (F2.3): the real converter, run in a thread."""
     return await asyncio.to_thread(
         convert_local, path, source_uri=source_uri, extension_hint=extension_hint
     )
 
 
 SENTINEL = "TEPOCHCALLI_BODY_SENTINEL"
-"""Marca única del cuerpo grande: su presencia en el wire sería el defecto de `fix01`."""
+"""Unique marker of the large body: its presence on the wire would be the `fix01` defect."""
 
 
 def _write_docx(path: Path) -> None:
-    """Genera un `.docx` real con la stdlib (`zipfile`); markitdown lo lee en proceso."""
+    """Generate a real `.docx` with the stdlib (`zipfile`); markitdown reads it in-process."""
     content_types = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -75,7 +75,7 @@ def _write_docx(path: Path) -> None:
 
 
 def _vault(tmp_path: Path) -> Path:
-    """Vault mínimo con `00-resources/` y un `staging/` para las fuentes."""
+    """Minimal vault with `00-resources/` and a `staging/` for the sources."""
     vault = tmp_path / "vault"
     (vault / "00-resources").mkdir(parents=True)
     (vault / "staging").mkdir()
@@ -85,7 +85,7 @@ def _vault(tmp_path: Path) -> Path:
 def test_a_real_docx_is_converted_without_frontmatter_and_returns_the_summary(
     tmp_path: Path,
 ) -> None:
-    """`convert_local` (markitdown en proceso) → `.md` sin `converted_at` → 5 claves."""
+    """`convert_local` (in-process markitdown) → `.md` with no `converted_at` → 5 keys."""
     vault = _vault(tmp_path)
     _write_docx(vault / "staging" / "informe.docx")
 
@@ -100,8 +100,8 @@ def test_a_real_docx_is_converted_without_frontmatter_and_returns_the_summary(
     assert list(payload) == ["written_to", "source_uri", "bytes", "chars", "preview"]
     written = vault / "00-resources" / "informe.md"
     text = written.read_text(encoding="utf-8")
-    assert DOCX_TEXT in text, "markitdown en proceso sobre el documento original"
-    assert not text.startswith("---"), "D36: el conversor NO añade frontmatter"
+    assert DOCX_TEXT in text, "in-process markitdown over the source document"
+    assert not text.startswith("---"), "D36: the converter does NOT add frontmatter"
     assert "converted_at" not in text
     assert payload == summary.build_summary(
         written, source_uri="staging/informe.docx", vault_root=vault
@@ -109,7 +109,7 @@ def test_a_real_docx_is_converted_without_frontmatter_and_returns_the_summary(
 
 
 def test_the_body_never_crosses_the_wire_for_a_100k_document(tmp_path: Path) -> None:
-    """OM-1: documento ≥100 000 chars ⇒ la marca vive en disco y NO en `content[0].text`."""
+    """OM-1: document ≥100 000 chars ⇒ the marker lives on disk and NOT in `content[0].text`."""
     vault = _vault(tmp_path)
     body = "# Grande\n\n" + ("a" * 50_000) + SENTINEL + ("b" * 50_000) + "\n"
     (vault / "staging" / "grande.md").write_text(body, encoding="utf-8")
@@ -126,10 +126,10 @@ def test_the_body_never_crosses_the_wire_for_a_100k_document(tmp_path: Path) -> 
     result, payload = asyncio.run(call())
 
     wire_text = result.content[0].text
-    assert SENTINEL not in wire_text, "el cuerpo cruzó el wire: defecto de fix01 reproducido"
-    assert len(wire_text) <= summary.SUMMARY_CHAR_CEILING, "presupuesto del resumen (M3)"
+    assert SENTINEL not in wire_text, "the body crossed the wire: fix01 defect reproduced"
+    assert len(wire_text) <= summary.SUMMARY_CHAR_CEILING, "summary budget (M3)"
     assert len(str(payload["preview"])) <= summary.PREVIEW_CHARS
     assert payload["truncated"] is True
     written = vault / "00-resources" / "grande.md"
-    assert SENTINEL in written.read_text(encoding="utf-8"), "el cuerpo íntegro está en disco"
+    assert SENTINEL in written.read_text(encoding="utf-8"), "the full body is on disk"
     assert json.loads(wire_text)["chars"] >= 100_000

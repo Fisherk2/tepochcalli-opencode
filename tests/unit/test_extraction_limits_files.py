@@ -1,9 +1,9 @@
-"""Feedback de límites en `files[]`: oversized con size/limit y cupo PDF con kind/chars.
+"""Limit feedback in `files[]`: oversized with size/limit and PDF cap with kind/chars.
 
-Sin engine completo: `_indexable_items` (walk real sobre tmp) para el skip
-`oversized` y `index_file` (sellado, como `test_app_toctou`) para el error de
-extracción por límite; la serialización wire solo deja pasar los campos que
-aplican. Cero red, cero modelo.
+No full engine: `_indexable_items` (real tmp walk) for the `oversized`
+skip and `index_file` (sealed, as in `test_app_toctou`) for the extraction
+limit error; wire serialization only lets through applicable fields.
+Zero network, zero model.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from tepochcalli_flow.config import Config, ExtractionConfig
 
 
 def test_oversized_skip_carries_effective_size_and_limit(tmp_path: Path) -> None:
-    """`classify_file`: oversized ⇒ `SkippedSource.size_bytes` real observado."""
+    """`classify_file`: oversized ⇒ real observed `SkippedSource.size_bytes`."""
     vault = tmp_path / "vault"
     resources = vault / "00-resources"
     resources.mkdir(parents=True)
@@ -32,7 +32,7 @@ def test_oversized_skip_carries_effective_size_and_limit(tmp_path: Path) -> None
 
 
 def test_indexable_items_oversized_file_detail_has_size_and_limit(tmp_path: Path) -> None:
-    """Builder del walk: `oversized` ⇒ `FileDetail(size_bytes, limit_bytes)` efectivos."""
+    """Walk builder: `oversized` ⇒ effective `FileDetail(size_bytes, limit_bytes)`."""
     vault = tmp_path / "vault"
     resources = vault / "00-resources"
     resources.mkdir(parents=True)
@@ -52,7 +52,7 @@ def test_indexable_items_oversized_file_detail_has_size_and_limit(tmp_path: Path
 
 
 def test_index_file_limit_failure_carries_kind_and_walk_size(tmp_path: Path) -> None:
-    """Sellado: `extraction_failed` por límite ⇒ kind/chars + size del walk, sin limit_bytes."""
+    """Sealed: limit `extraction_failed` ⇒ kind/chars + walk size, with no limit_bytes."""
     nota = tmp_path / "libro.pdf"
     nota.write_bytes(b"%PDF-1.4 contenido")
     app._clear_pass_outcomes()
@@ -79,13 +79,13 @@ def test_index_file_limit_failure_carries_kind_and_walk_size(tmp_path: Path) -> 
     assert outcome.limit_kind == "pdf_total_chars"
     assert outcome.limit_chars == 20_000_000
     assert outcome.size_bytes == nota.stat().st_size
-    assert outcome.limit_bytes is None  # no es un descarte por tamaño: documentado
+    assert outcome.limit_bytes is None  # it is not a size discard: documented
 
 
 def test_wire_serialization_only_includes_applicable_limit_fields(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`_refresh_once`: límites solo cuando aplican; indexado sin ruido nuevo."""
+    """`_refresh_once`: limits only when applicable; indexed with no new noise."""
     from tepochcalli_flow import app as flow_app
     from tepochcalli_flow.models import FileDetail, RefreshReport
     from tepochcalli_mcp import server as mcp_server
@@ -131,7 +131,7 @@ def test_wire_serialization_only_includes_applicable_limit_fields(
 
 
 def test_index_file_embed_failure_carries_no_limit_feedback(tmp_path: Path) -> None:
-    """`embed_failed`: sin campos de límite (el size solo viaja en límite de extracción)."""
+    """`embed_failed`: no limit fields (size only travels in extraction-limit feedback)."""
     nota = tmp_path / "nota.md"
     nota.write_text("contenido", encoding="utf-8")
     app._clear_pass_outcomes()

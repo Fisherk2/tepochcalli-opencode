@@ -1,13 +1,13 @@
-"""Guards estáticos beta.20: alineación de pins entre repo/CI/Rust y callers de sync.
+"""beta.20 static guards: pin alignment across repo/CI/Rust and sync callers.
 
-G12 (sin red): los pins duplicados en `Justfile`, `pyproject.toml`, workflows y
-constantes Rust deben coincidir; una deriva silenciosa entre sitios rompe el
-build publicado o el bootstrap de `uv`/HF.
+G12 (no network): pins duplicated in `Justfile`, `pyproject.toml`, workflows and
+Rust constants must coincide; a silent drift between sites breaks the
+published build or the `uv`/HF bootstrap.
 
-G16: las invocaciones efectivas de `run_deps_sync(` en `crates/tepochcalli/src`
-solo viven en `application/update.rs` y `cli/install_venv_deps.rs` — excluida
-la definición (`application/installer_venv.rs`), re-exports (`mod.rs`/`lib.rs`,
-sin paréntesis) y comentarios (`//`).
+G16: the effective invocations of `run_deps_sync(` in `crates/tepochcalli/src`
+live only in `application/update.rs` and `cli/install_venv_deps.rs` — excluding
+the definition (`application/installer_venv.rs`), re-exports (`mod.rs`/`lib.rs`,
+with no parenthesis) and comments (`//`).
 """
 
 from __future__ import annotations
@@ -22,19 +22,19 @@ CRATE_SRC: Final = REPO_ROOT / "crates" / "tepochcalli" / "src"
 
 
 def _read(relative: str) -> str:
-    """Lee un fichero del repo como UTF-8."""
+    """Read a repo file as UTF-8."""
     return (REPO_ROOT / relative).read_text(encoding="utf-8")
 
 
 def _match(pattern: str, text: str, *, description: str) -> str:
-    """Extrae el primer grupo de `pattern` o falla nombrando el pin ausente."""
+    """Extract the first group of `pattern` or fails naming the missing pin."""
     match = re.search(pattern, text, flags=re.MULTILINE)
-    assert match is not None, f"pin no encontrado: {description}"
+    assert match is not None, f"pin not found: {description}"
     return match.group(1)
 
 
 def test_maturin_pin_is_aligned_across_wheel_script_pyproject_and_wheels_workflow() -> None:
-    """Maturin igual en `scripts/rust-wheel.sh`, crates pyproject y wheels.yml."""
+    """Maturin equal in `scripts/rust-wheel.sh`, crates pyproject and wheels.yml."""
     wheel_script = _match(
         r"maturin\[patchelf\]\s*==\s*([0-9][0-9.]*)",
         _read("scripts/rust-wheel.sh"),
@@ -52,12 +52,12 @@ def test_maturin_pin_is_aligned_across_wheel_script_pyproject_and_wheels_workflo
     )
 
     assert wheel_script == crate_pyproject == wheels
-    # Sitio único: el cuerpo se extrajo a scripts/; el Justfile no porta el pin.
+    # Single site: the body moved to scripts/; the Justfile carries no pin.
     assert not re.search(r"maturin\[patchelf\]\s*==", _read("Justfile"))
 
 
 def test_ruff_pin_is_aligned_between_justfile_and_payload_dev_dependencies() -> None:
-    """Ruff igual en `Justfile` y en dev deps del payload `pyproject.toml`."""
+    """Ruff equal in `Justfile` and in the payload `pyproject.toml`'s dev deps."""
     justfile = _match(
         r"\bruff@([0-9][0-9.]*)",
         _read("Justfile"),
@@ -73,7 +73,7 @@ def test_ruff_pin_is_aligned_between_justfile_and_payload_dev_dependencies() -> 
 
 
 def test_huggingface_hub_constraint_equals_hf_pin_constant() -> None:
-    """Constraint `huggingface-hub==X` del payload == `HF_PIN` de `hf_cli.rs`."""
+    """Payload's `huggingface-hub==X` constraint == `HF_PIN` of `hf_cli.rs`."""
     constraint_line = next(
         line
         for line in FLOW_PYPROJECT.read_text(encoding="utf-8").splitlines()
@@ -115,7 +115,7 @@ def test_torch_extras_are_divergent_by_variant() -> None:
 
 
 def test_uv_version_is_aligned_across_workflows_and_fetch_constant() -> None:
-    """`uv` de `ci.yml`/`publish.yml` == `UV_VERSION` de `fetch.rs`."""
+    """`uv` of `ci.yml`/`publish.yml` == `UV_VERSION` of `fetch.rs`."""
     ci = _match(
         r"^\s+version:\s*[\"']?([0-9][0-9.]*)",
         _read(".github/workflows/ci.yml"),
@@ -136,7 +136,7 @@ def test_uv_version_is_aligned_across_workflows_and_fetch_constant() -> None:
 
 
 def test_run_deps_sync_callers_are_only_update_and_cli_install_venv_deps() -> None:
-    """G16: invocaciones efectivas de `run_deps_sync(` solo en los dos callers esperados."""
+    """G16: effective invocations of `run_deps_sync(` only in the two expected callers."""
     call_sites: set[Path] = set()
     for path in sorted(CRATE_SRC.rglob("*.rs")):
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -144,7 +144,7 @@ def test_run_deps_sync_callers_are_only_update_and_cli_install_venv_deps() -> No
             if not re.search(r"\brun_deps_sync\s*\(", code):
                 continue
             if re.search(r"\bfn\s+run_deps_sync\s*\(", code):
-                continue  # definición, no invocación
+                continue  # definition, not invocation
             call_sites.add(path.relative_to(CRATE_SRC))
 
     assert call_sites == {

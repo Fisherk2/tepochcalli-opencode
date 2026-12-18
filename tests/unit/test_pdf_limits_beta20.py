@@ -1,13 +1,13 @@
-"""Regresión beta.20: `PdfLimits` explícito frente al default de markitdown 0.1.10.
+"""beta.20 regression: explicit `PdfLimits` versus markitdown 0.1.10's default.
 
-`markitdown==0.1.10` (pin e1e0631) añadió `PdfLimits` con
-`max_total_chars=2_000_000` contando glifos en dos pasadas ⇒ ~1M chars de
-salida; los libros de 952/1313 págs. fallaban como «corrupto». El payload
-configura `PdfLimits(max_total_chars=20_000_000)` en `parsers` y en los tres
-sitios de `convert` (specs/spec-rag-engine.md §Ruta de documentos).
+`markitdown==0.1.10` (pin e1e0631) added `PdfLimits` with
+`max_total_chars=2_000_000` counting glyphs in two passes ⇒ ~1M output
+chars; the 952/1313-page books failed as “corrupto”. The payload
+configures `PdfLimits(max_total_chars=20_000_000)` in `parsers` and in the three
+`convert` sites (specs/spec-rag-engine.md §Document route).
 
-Unit barato: un fake de `MarkItDown` captura los kwargs del constructor en
-AMBOS módulos, sin red. La extracción real >1M glifos vive en
+Cheap unit: a fake `MarkItDown` captures the constructor kwargs in
+BOTH modules, with no network. Real >1M-glyph extraction lives in
 `tests/integration/test_documents.py`.
 """
 
@@ -27,17 +27,17 @@ from tepochcalli_mcp.convert_worker import _worker_error
 from tepochcalli_mcp.tools._convert_tail import write_converted
 
 _CAPTURED: list[dict[str, object]] = []
-"""Kwargs de construcción capturados por el fake (uno por sitio ejercido)."""
+"""Construction kwargs captured by the fake (one per exercised site)."""
 
 
 class _FakeMarkItDown:
-    """Sustituto de `MarkItDown`: anota kwargs y devuelve markdown fijo."""
+    """Substitute of `MarkItDown`: notes kwargs and returns fixed markdown."""
 
     def __init__(self, **kwargs: object) -> None:
         _CAPTURED.append(kwargs)
 
     def convert(self, *args: object, **kwargs: object) -> SimpleNamespace:
-        """Devuelve un resultado con `.markdown` no vacío (o el fallo configurado)."""
+        """Return a result with non-empty `.markdown` (or the configured failure)."""
         if _FakeMarkItDown.fail_with is not None:
             raise _FakeMarkItDown.fail_with
         return SimpleNamespace(markdown="texto extraido de prueba")
@@ -47,7 +47,7 @@ class _FakeMarkItDown:
 
 @pytest.fixture(autouse=True)
 def _fake_markitdown(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Sustituye `MarkItDown` en ambos módulos payload y reinicia la captura."""
+    """Substitutes `MarkItDown` in both payload modules and resets the capture."""
     _CAPTURED.clear()
     _FakeMarkItDown.fail_with = None
     monkeypatch.setattr(parsers, "MarkItDown", _FakeMarkItDown)
@@ -55,15 +55,15 @@ def _fake_markitdown(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _assert_pdf_limits_captured() -> None:
-    """Exige `pdf_limits` no None con `max_total_chars >= 20_000_000`."""
-    assert _CAPTURED, "no se instanció MarkItDown"
+    """Demands non-None `pdf_limits` with `max_total_chars >= 20_000_000`."""
+    assert _CAPTURED, "MarkItDown was not instantiated"
     limits = _CAPTURED[-1].get("pdf_limits")
-    assert limits is not None, "MarkItDown sin pdf_limits= hereda el default 2M de 0.1.10"
+    assert limits is not None, "MarkItDown with no pdf_limits= inherits 0.1.10's 2M default"
     assert limits.max_total_chars >= 20_000_000  # type: ignore[attr-defined]
 
 
 def test_parsers_extract_text_passes_raised_pdf_limits(tmp_path: Path) -> None:
-    """`parsers.extract_text` (ruta pdf) pasa el cupo elevado a MarkItDown."""
+    """`parsers.extract_text` (pdf route) passes the raised cap to MarkItDown."""
     pdf = tmp_path / "libro.pdf"
     pdf.write_bytes(b"%PDF-1.4 contenido irrelevante para el fake")
 
@@ -72,7 +72,7 @@ def test_parsers_extract_text_passes_raised_pdf_limits(tmp_path: Path) -> None:
 
 
 def test_parsers_resource_limit_is_reported_honestly_not_as_corrupt(tmp_path: Path) -> None:
-    """`ResourceLimitExceeded` ⇒ «límite de extracción PDF superado», no «corrupto»."""
+    """`ResourceLimitExceeded` ⇒ «límite de extracción PDF superado», not «corrupto»."""
     _FakeMarkItDown.fail_with = ResourceLimitExceeded("PDF total character limit exceeded")
     pdf = tmp_path / "libro.pdf"
     pdf.write_bytes(b"%PDF-1.4 contenido irrelevante para el fake")
@@ -82,7 +82,7 @@ def test_parsers_resource_limit_is_reported_honestly_not_as_corrupt(tmp_path: Pa
 
 
 def test_convert_source_passes_raised_pdf_limits() -> None:
-    """`convert.convert_source` (scheme no-http) pasa el cupo elevado."""
+    """`convert.convert_source` (non-http scheme) passes the raised cap."""
     markdown = convert.convert_source("file:///vault/00-resources/libro.pdf")
 
     assert "texto extraido de prueba" in markdown
@@ -90,7 +90,7 @@ def test_convert_source_passes_raised_pdf_limits() -> None:
 
 
 def test_convert_local_passes_raised_pdf_limits(tmp_path: Path) -> None:
-    """`convert.convert_local` pasa el cupo elevado."""
+    """`convert.convert_local` passes the raised cap."""
     pdf = tmp_path / "libro.pdf"
     pdf.write_bytes(b"%PDF-1.4 contenido irrelevante para el fake")
 
@@ -102,7 +102,7 @@ def test_convert_local_passes_raised_pdf_limits(tmp_path: Path) -> None:
 
 
 def test_convert_bytes_passes_raised_pdf_limits() -> None:
-    """`convert.convert_bytes` pasa el cupo elevado."""
+    """`convert.convert_bytes` passes the raised cap."""
     assert (
         convert.convert_bytes(
             b"%PDF-1.4 contenido irrelevante para el fake",
@@ -115,19 +115,19 @@ def test_convert_bytes_passes_raised_pdf_limits() -> None:
     _assert_pdf_limits_captured()
 
 
-# --- [extraction] efectiva: defaults del motor y override vía TOML ----------------------
+# --- effective [extraction]: engine defaults and TOML override ----------------------
 
 
 def _captured_limits() -> object:
-    """Último `pdf_limits` capturado por el fake (exige construcción)."""
-    assert _CAPTURED, "no se instanció MarkItDown"
+    """Last `pdf_limits` captured by the fake (demands construction)."""
+    assert _CAPTURED, "MarkItDown was not instantiated"
     limits = _CAPTURED[-1].get("pdf_limits")
     assert limits is not None
     return limits
 
 
 def test_parsers_default_limits_follow_engine_defaults(tmp_path: Path) -> None:
-    """Sin config: `PdfLimits` = defaults del motor, entrada incluida (no 128 MiB del pin)."""
+    """With no config: `PdfLimits` = engine defaults, entry included (not the pin's 128 MiB)."""
     pdf = tmp_path / "libro.pdf"
     pdf.write_bytes(b"%PDF-1.4 contenido irrelevante para el fake")
 
@@ -141,7 +141,7 @@ def test_parsers_default_limits_follow_engine_defaults(tmp_path: Path) -> None:
 
 
 def test_parsers_effective_limits_override(tmp_path: Path) -> None:
-    """`ExtractionConfig` explícita manda, y `max_input_bytes` sigue a `max_file_bytes`."""
+    """Explicit `ExtractionConfig` rules, and `max_input_bytes` follows `max_file_bytes`."""
     pdf = tmp_path / "libro.pdf"
     pdf.write_bytes(b"%PDF-1.4 contenido irrelevante para el fake")
     extraction = ExtractionConfig(
@@ -157,7 +157,7 @@ def test_parsers_effective_limits_override(tmp_path: Path) -> None:
 
 
 def test_convert_local_effective_limits_from_vault_toml(tmp_path: Path) -> None:
-    """`convert_local(vault_root=…)` lee `[extraction]` del TOML del vault (nunca lanza)."""
+    """`convert_local(vault_root=…)` reads `[extraction]` from the vault's TOML (never raises)."""
     vault = tmp_path / "vault"
     config_dir = vault / ".tepochcalli"
     config_dir.mkdir(parents=True)
@@ -189,7 +189,7 @@ def test_convert_local_effective_limits_from_vault_toml(tmp_path: Path) -> None:
 def test_parsers_limit_kind_and_chars_from_pin_message(
     tmp_path: Path, message: str, kind: str, chars: int
 ) -> None:
-    """Cada literal real del pin ⇒ `ExtractionError.limit_kind/limit_chars` efectivos."""
+    """Each real pin literal ⇒ effective `ExtractionError.limit_kind/limit_chars`."""
     _FakeMarkItDown.fail_with = ResourceLimitExceeded(message)
     pdf = tmp_path / "libro.pdf"
     pdf.write_bytes(b"%PDF-1.4 contenido irrelevante para el fake")
@@ -205,7 +205,7 @@ def test_parsers_limit_kind_and_chars_from_pin_message(
 
 
 def test_classify_probe_carries_limit_feedback(tmp_path: Path) -> None:
-    """Probe del walk: el límite liga ⇒ `SkippedSource` con size + limit_kind/chars."""
+    """Walk probe: the limit binds ⇒ `SkippedSource` with size + limit_kind/chars."""
     _FakeMarkItDown.fail_with = ResourceLimitExceeded("PDF total character limit exceeded")
     vault = tmp_path / "vault"
     resources = vault / "00-resources"
@@ -229,7 +229,7 @@ def test_classify_probe_carries_limit_feedback(tmp_path: Path) -> None:
 
 
 def test_convert_limit_is_typed_not_source_unreachable(tmp_path: Path) -> None:
-    """`convert_local` ante límite ⇒ `ExtractionLimitError` con kind/valor tipados."""
+    """`convert_local` before a limit ⇒ `ExtractionLimitError` with typed kind/value."""
     _FakeMarkItDown.fail_with = ResourceLimitExceeded("PDF total character limit exceeded")
     pdf = tmp_path / "libro.pdf"
     pdf.write_bytes(b"%PDF-1.4 contenido irrelevante para el fake")
@@ -249,7 +249,7 @@ def test_convert_limit_is_typed_not_source_unreachable(tmp_path: Path) -> None:
 
 
 def test_convert_handler_answers_honestly_on_limit(tmp_path: Path) -> None:
-    """La cola del conversor: límite ⇒ `VALIDATION_ERROR` honesto, nunca `SOURCE_UNREACHABLE`."""
+    """The converter tail: limit ⇒ honest `VALIDATION_ERROR`, never `SOURCE_UNREACHABLE`."""
 
     async def _run() -> str:
         raise convert.ExtractionLimitError("pdf_total_chars", 20_000_000)
@@ -276,7 +276,7 @@ def test_convert_handler_answers_honestly_on_limit(tmp_path: Path) -> None:
 
 
 def test_worker_protocol_carries_limit() -> None:
-    """El hijo escribe `LIMIT:<kind>:<chars>`; el padre lo reconstruye tipado."""
+    """The child writes `LIMIT:<kind>:<chars>`; the parent rebuilds it typed."""
     worker_error = _worker_error("LIMIT:pdf_output_chars:10000000\n", 5)
 
     assert worker_error.kind == "ExtractionLimitError"

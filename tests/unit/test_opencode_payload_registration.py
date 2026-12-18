@@ -1,17 +1,17 @@
-"""Contrato del `opencode.json` del payload y merge conservador de F8 (T9).
+"""Contract of the payload `opencode.json` and F8's conservative merge (T9).
 
-Cierra **TD-30**: el test anterior comparaba el payload consigo mismo. Ahora el
-merge se demuestra sobre una entrada **fabricada**
-(`tests/fixtures/opencode_payload_synthetic.json`) que ningún paso del producto
-genera, y el payload real se audita contra el contrato de D-P5-4:
+Closes **TD-30**: the previous test compared the payload with itself. Now the
+merge is proven over a **fabricated** input
+(`tests/fixtures/opencode_payload_synthetic.json`) that no product step
+generates, and the real payload is audited against D-P5-4's contract:
 
-* el array global `permissions` (321 reglas, last-match-wins) **sí** existe y se
-  concatena antes del bloque inline de cada agente (ADR-012; ver
-  `spec-payload-permissions` §Enmienda 2026-11-12);
-* `instructions` son rutas **relativas al vault** y cada una existe dentro de
-  `obsidian-workspace/` (D-P5-4);
-* los 5 agentes primarios siguen ahí sin arrays de permisos, y `mcp.servers` /
-  `references` quedan como estaban (el merge es del wizard, no del payload).
+* the global `permissions` array (321 rules, last-match-wins) **does** exist and is
+concatenated ahead of each agent's inline block (ADR-012; see
+`spec-payload-permissions` §2026-11-12 Amendment);
+* `instructions` are **vault-relative** paths and each exists inside
+`obsidian-workspace/` (D-P5-4);
+* the 5 primary agents are still there with no permission arrays, and `mcp.servers` /
+`references` stay as they were (the merge is the wizard's, not the payload's).
 """
 
 from __future__ import annotations
@@ -35,11 +35,11 @@ INSTRUCTIONS = (
     ".opencode/skills/markdown-mermaid-writing/SKILL.md",
 )
 
-# Forma EXACTA que F8 escribe (spec-installer-wizard §Merge). D17: `python -m`,
-# nunca el console script `venv/bin/tepochcalli-mcp` (el bit exec se pierde en
-# NTFS/fuseblk). El `environment` conserva las claves del usuario (D32) y solo
-# impone `TEPOCHCALLI_ROOT`.
-# Única fuente de verdad del comando del server (Rule of Three: 3 usos abajo).
+# EXACT shape F8 writes (spec-installer-wizard §Merge). D17: `python -m`,
+# never the `venv/bin/tepochcalli-mcp` console script (the exec bit is lost on
+# NTFS/fuseblk). `environment` keeps the user's keys (D32) and only
+# imposes `TEPOCHCALLI_ROOT`.
+# Single source of truth of the server command (Rule of Three: 3 uses below).
 RAG_COMMAND = [".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"]
 
 RAG_ENTRY: dict[str, Any] = {
@@ -57,11 +57,11 @@ RAG_ENTRY: dict[str, Any] = {
 
 
 def _f8_merge(doc: dict[str, Any]) -> None:
-    """Espejo del merge de F8 (`phase8.rs::merge_servers`) en Python.
+    """Mirror of F8's merge (`phase8.rs::merge_servers`) in Python.
 
-    Quita la entrada obsoleta `markitdown` (D29: conversión en proceso) y
-    reescribe SOLO `tepochcalli-rag`: el `environment` previo del usuario se
-    conserva en su orden y `TEPOCHCALLI_ROOT` se impone a `"."`.
+    Removes the obsolete `markitdown` entry (D29: in-process conversion) and
+    rewrites ONLY `tepochcalli-rag`: the user's previous `environment` is
+    kept in its order and `TEPOCHCALLI_ROOT` is imposed as `"."`.
     """
     servers = doc.setdefault("mcp", {}).setdefault("servers", {})
     servers.pop("markitdown", None)
@@ -78,48 +78,48 @@ def _f8_merge(doc: dict[str, Any]) -> None:
 
 
 def test_merge_on_synthetic_input_leaves_the_rest_untouched() -> None:
-    """F8 sobre una entrada fabricada: resto byte-idéntico + entrada contractual."""
+    """F8 over a fabricated input: byte-identical rest + contractual entry."""
     original = json.loads(SYNTHETIC_JSON.read_text(encoding="utf-8"))
     merged = json.loads(SYNTHETIC_JSON.read_text(encoding="utf-8"))
 
     _f8_merge(merged)
     entry = merged["mcp"]["servers"]["tepochcalli-rag"]
 
-    # (a) Mismo serializador a ambos lados ⇒ estructura Y orden de claves. Un
-    # diff aquí significa que el merge tocó algo que no gestiona.
+    # (a) Same serializer on both sides ⇒ structure AND key order. A
+    # diff here means the merge touched something it does not manage.
     for key in ("markitdown", "tepochcalli-rag"):
         original["mcp"]["servers"].pop(key)
     merged["mcp"]["servers"].pop("tepochcalli-rag")
 
     assert json.dumps(merged, indent=2, ensure_ascii=False) == json.dumps(
         original, indent=2, ensure_ascii=False
-    ), "el merge conservador exige que el resto del documento quede byte-idéntico"
+    ), "the conservative merge demands the rest of the document stay byte-identical"
 
-    # (b) Forma exacta del contrato, incluidas las claves de usuario del env.
+    # (b) Exact shape of the contract, including the env's user keys.
     assert entry == RAG_ENTRY
 
-    # (c) D29: sin server standalone de markitdown.
+    # (c) D29: no standalone markitdown server.
     assert "markitdown" not in merged["mcp"]["servers"]
 
 
 def test_payload_is_clean_and_contractual() -> None:
-    """El payload real cumple el contrato: global 324, instructions resolubles."""
+    """The real payload meets the contract: global 324, resolvable instructions."""
     doc = json.loads(PAYLOAD_JSON.read_text(encoding="utf-8"))
 
-    # ADR-021 / C7 + órdenes del dueño 2026-12-03: +3 `read`, +5 `shell` y +2 `edit`;
-    # S1.8 (P5/ADR-024): +1 `edit` deny sobre el staging.
+    # ADR-021 / C7 + owner's orders 2026-12-03: +3 `read`, +5 `shell` and +2 `edit`;
+    # S1.8 (P5/ADR-024): +1 `edit` deny over staging.
     assert len(doc["permissions"]) == 324, (
-        "el bloque global de 324 reglas es la política de secretos y de escritura"
+        "the 324-rule global block is the secrets and writing policy"
     )
     assert doc["default_agent"] == "kukulkan"
     assert tuple(doc["instructions"]) == INSTRUCTIONS
     for relative in INSTRUCTIONS:
-        assert (VAULT_ROOT / relative).is_file(), f"instrucción irresoluble: {relative}"
+        assert (VAULT_ROOT / relative).is_file(), f"unresolvable instruction: {relative}"
 
     agents = doc["agents"]
     for name in PRIMARY_AGENTS:
-        assert name in agents, f"falta el agente primario {name}"
-        assert "permissions" not in agents[name], f"{name} debe llevar su política en el .md"
+        assert name in agents, f"missing primary agent {name}"
+        assert "permissions" not in agents[name], f"{name} must carry its policy in the .md"
 
     servers = doc["mcp"]["servers"]
     assert servers["excel"]["disabled"] is True
@@ -131,17 +131,17 @@ def test_payload_is_clean_and_contractual() -> None:
         "cwd": ".",
         "protocol": "legacy",
         "environment": {
-            # Payload v1 usa el scaffold en minúsculas; la spec-vault-structure
-            # (§Nota de convención) tiene abierta la acción de alinearlo.
+            # v1 payload uses the lowercase scaffold; spec-vault-structure
+            # (§Convention note) has the alignment action open.
             "INDEXER_DIR": "00-resources",
             "MODEL_DIR": ".tepochcalli/models",
             "TEPOCHCALLI_ROOT": ".",
             "TEPOCHCALLI_TOP_K": "5",
         },
-        # F2.3 beta.17: la ejecución MCP queda acotada a 1 h en el payload
-        # (el bound interno de la conversión es 3590 s, con margen para morir).
+        # F2.3 beta.17: MCP execution is bounded to 1 h in the payload
+        # (the internal conversion bound is 3590 s, with margin to die).
         "timeout": {"execution": 3600000},
         "disabled": False,
     }
     assert "markitdown" not in servers
-    assert doc["references"], "references se conserva sin cambios"
+    assert doc["references"], "references is preserved unchanged"

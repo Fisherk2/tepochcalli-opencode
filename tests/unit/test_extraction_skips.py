@@ -1,11 +1,11 @@
-"""T3: extracción con markitdown y skips tipados (D48/D54/OM-11).
+"""T3: markitdown extraction and typed skips (D48/D54/OM-11).
 
-Fuentes de verdad: `specs/spec-rag-engine.md` §Ruta de documentos (un fallo del
-extractor no aborta el pase; un documento sin texto nunca produce una fila
-vacía) y `docs/adr/adr-011-*.md` §4.3.
+Sources of truth: `specs/spec-rag-engine.md` §Document route (an extractor
+failure does not abort the pass; a textless document never produces an empty
+row) and `docs/adr/adr-011-*.md` §4.3.
 
-Sin dependencias nuevas: el PDF en blanco es un PDF mínimo sintético y el
-corrupto son bytes no decodificables por ningún convertidor de markitdown.
+No new dependencies: the blank PDF is a minimal synthetic PDF and the
+corrupt one is bytes no markitdown converter can decode.
 """
 
 from __future__ import annotations
@@ -32,24 +32,24 @@ BLANK_PDF = (
     b"160\n"
     b"%%EOF\n"
 )
-"""PDF sintético con una página SIN capa de texto (markitdown devuelve '')."""
+"""Synthetic PDF with one page WITHOUT a text layer (markitdown returns '')."""
 
 CORRUPT_BYTES = bytes(range(256)) * 4
-"""Binario que ningún convertidor de markitdown puede decodificar."""
+"""Binary no markitdown converter can decode."""
 
 
 def _entries(items: list[source.WalkItem]) -> list[source.SourceEntry]:
-    """Filtra las entradas indexables del pase."""
+    """Filter the pass's indexable entries."""
     return [item for item in items if isinstance(item, source.SourceEntry)]
 
 
 def _skips(items: list[source.WalkItem]) -> list[source.SkippedSource]:
-    """Filtra los descartes con motivo del pase."""
+    """Filter the pass's reasoned discards."""
     return [item for item in items if isinstance(item, source.SkippedSource)]
 
 
 def test_extract_text_rejects_a_document_without_text_layer(tmp_path: Path) -> None:
-    """OM-11: un PDF sin texto lanza `ExtractionError` (nunca se indexa vacío)."""
+    """OM-11: a textless PDF raises `ExtractionError` (never indexed empty)."""
     blank = tmp_path / "escaneado.pdf"
     blank.write_bytes(BLANK_PDF)
 
@@ -58,7 +58,7 @@ def test_extract_text_rejects_a_document_without_text_layer(tmp_path: Path) -> N
 
 
 def test_extract_text_reports_a_corrupt_document_as_extraction_error(tmp_path: Path) -> None:
-    """Un binario que markitdown no puede decodificar lanza el error tipado."""
+    """A binary markitdown cannot decode raises the typed error."""
     corrupto = tmp_path / "corrupto.pdf"
     corrupto.write_bytes(CORRUPT_BYTES)
 
@@ -67,7 +67,7 @@ def test_extract_text_reports_a_corrupt_document_as_extraction_error(tmp_path: P
 
 
 def test_walk_sources_skips_extraction_failures_with_the_typed_reason(tmp_path: Path) -> None:
-    """El pase emite `SkippedSource(EXTRACTION_FAILED)` y el resto sigue indexándose."""
+    """The pass emits `SkippedSource(EXTRACTION_FAILED)` and the rest keeps indexing."""
     vault = tmp_path / "vault"
     recursos = vault / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
@@ -86,7 +86,7 @@ def test_walk_sources_skips_extraction_failures_with_the_typed_reason(tmp_path: 
 
 
 def test_scan_items_does_not_extract_unless_probing_is_requested(tmp_path: Path) -> None:
-    """El engine camina sin extraer (la extracción vive en `index_file`): sin doble parse."""
+    """The engine walks without extracting (extraction lives in `index_file`): no double parse."""
     vault = tmp_path / "vault"
     recursos = vault / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
@@ -99,7 +99,7 @@ def test_scan_items_does_not_extract_unless_probing_is_requested(tmp_path: Path)
 
 
 def test_classify_file_only_probes_extraction_when_asked(tmp_path: Path) -> None:
-    """`probe_extraction=True` clasifica el fallo; por defecto no toca el contenido."""
+    """`probe_extraction=True` classifies the failure; by default it does not touch content."""
     vault = tmp_path / "vault"
     recursos = vault / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)

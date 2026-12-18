@@ -1,28 +1,28 @@
-"""Ayudantes compartidos de los tests del server MCP `tepochcalli-rag` (extracción R4 de T8).
+"""Shared helpers of the `tepochcalli-rag` MCP server tests (R4 extraction of T8).
 
-Este módulo es la casa única de los ayudantes que estaban duplicados con
-firmas distintas en la sub-fase B/C (riesgo R4 del CP-B):
+This module is the single home of the helpers that were duplicated with
+different signatures in sub-phases B/C (risk R4 of CP-B):
 
-* `running_server` (stdio + `initialize`) — `test_mcp_server` (variante
-  `vault_root`) y `test_mcp_{refresh,rag_status,add_source}` (variante `env`).
-* `server_env` — 3 firmas: `model_cache` opcional (T3/T4) vs requerido con
-  `allow_loopback` (T5).
-* `WARM_SCRIPT` + calentamiento — idéntico en T3, T4 y T5.
-* indexado en subproceso (`UPDATE_SCRIPT` + env canónica) —
-  `test_mcp_search._build_vault` (T2) y `test_mcp_budget_adversarial` (T7).
+* `running_server` (stdio + `initialize`) — `test_mcp_server` (`vault_root`
+variant) and `test_mcp_{refresh,rag_status,add_source}` (`env` variant).
+* `server_env` — 3 signatures: optional `model_cache` (T3/T4) vs required with
+`allow_loopback` (T5).
+* `WARM_SCRIPT` + warm-up — identical in T3, T4 and T5.
+* subprocess indexing (`UPDATE_SCRIPT` + canonical env) —
+`test_mcp_search._build_vault` (T2) and `test_mcp_budget_adversarial` (T7).
 
-**Reconciliación de firmas SIN cambiar comportamiento**: `server_env` acepta
-`model_cache` opcional (las llamadas T3/T4 sin cache siguen sin env de modelo)
-y el keyword `allow_loopback` (T5 retira el canario `nonet` solo para su
-servidor HTTP local); `running_server` recibe la `env` completa (la cuarta
-variante de `test_mcp_server` sigue montando la suya con `vault_root` como
-adaptador). Al extraer, **ninguna aserción cambió de comportamiento**: los
-módulos conservaron sus pruebas idénticas y la suite quedó verde.
+**Signature reconciliation WITHOUT changing behaviour**: `server_env` accepts
+optional `model_cache` (the T3/T4 calls without cache still get no model env)
+and the `allow_loopback` keyword (T5 removes the `nonet` canary only for its
+local HTTP server); `running_server` receives the full `env` (the fourth
+variant of `test_mcp_server` keeps mounting its own with `vault_root` as
+adapter). On extraction, **no assertion changed behaviour**: the
+modules kept their tests identical and the suite stayed green.
 
-También vive aquí el invariante del **wire** (`wire_payload`) y las constantes
-de forma que los e2e de T8 pinan desde la spec — nunca desde la
-implementación: si el contrato cambia en el código, el test falla y obliga a
-decisión, en vez de seguir al literal del paquete.
+The **wire** invariant (`wire_payload`) and the shape constants the T8 e2e tests pin from the spec
+also live here — never from the
+implementation: if the contract changes in code, the test fails and forces a
+decision, instead of following the package's literal.
 """
 
 from __future__ import annotations
@@ -50,23 +50,23 @@ from tepochcalli_flow import app as flow_app
 from tepochcalli_flow.layout import DB_RELPATH
 
 NONET_DIR = Path(__file__).parent / "nonet"
-"""Canario de cero red (`sitecustomize.py`) — va al `PYTHONPATH` de los hijos."""
+"""Zero-network canary (`sitecustomize.py`) — goes to the children's `PYTHONPATH`."""
 
 WARM_SCRIPT = (
     "from sentence_transformers import SentenceTransformer\n"
     f"SentenceTransformer({SAMPLE_MODEL!r}, device='cpu', revision={SAMPLE_REVISION!r})\n"
     "print('warm ok')\n"
 )
-"""Calienta el cache del modelo UNA vez (en frío: la única descarga permitida)."""
+"""Warms the model cache ONCE (cold: the only allowed download)."""
 
 UPDATE_SCRIPT = "from tepochcalli_flow.app import app; app.update_blocking()"
-"""Indexa `00-resources/` del vault en `TEPOCHCALLI_VAULT_ROOT` — el MISMO de T2/T7."""
+"""Indexes `00-resources/` of the vault at `TEPOCHCALLI_VAULT_ROOT` — the SAME one as T2/T7."""
 
 REFRESH_FIELDS = ["scanned", "indexed", "skipped", "elapsed_ms", "locked", "roots"]
-"""Orden exacto de `asdict(RefreshReport)` — plan §5 «Contrato de datos»."""
+"""Exact order of `asdict(RefreshReport)` — plan §5 “Data contract”."""
 
 SEARCH_TOP_LEVEL_FIELDS = ["query", "took_ms", "truncated", "results"]
-"""Orden exacto del payload de `search` — plan §5."""
+"""Exact order of the `search` payload — plan §5."""
 
 SEARCH_RESULT_FIELDS = [
     "text",
@@ -77,16 +77,16 @@ SEARCH_RESULT_FIELDS = [
     "score",
     "offsets_ref",
 ]
-"""Los 7 campos congelados por resultado de `search` — plan §5 (Hyrum/ADR-005)."""
+"""The 7 fields frozen per `search` result — plan §5 (Hyrum/ADR-005)."""
 
 ADD_SOURCE_FIELDS = ["ok", "written_to", "indexed"]
-"""Orden exacto del payload de `add_source` — plan §5."""
+"""Exact order of the `add_source` payload — plan §5."""
 
 ADD_SOURCE_INDEXED_FIELDS = ["scanned", "indexed", "skipped", "elapsed_ms"]
-"""Los 4 campos del sub-objeto `indexed` — SIN `locked` (plan §5 congelado)."""
+"""The 4 fields of the `indexed` sub-object — WITHOUT `locked` (frozen plan §5)."""
 
 RAG_STATUS_BLOCKS = ["embedder", "index", "config", "health"]
-"""Los 4 bloques exactos de `rag_status` — D7.3/ADR-007."""
+"""The 4 exact blocks of `rag_status` — D7.3/ADR-007."""
 
 RAG_STATUS_INNER_KEYS = {
     "embedder": ["mode", "model", "dims", "provider", "trust_remote_code"],
@@ -102,7 +102,7 @@ RAG_STATUS_INNER_KEYS = {
     "config": ["path", "model_dir", "valid", "problems", "unknown_env", "extraction"],
     "health": ["state", "reason", "fix_hint"],
 }
-"""Orden exacto DENTRO de cada bloque de `rag_status` — spec §rag_status literal."""
+"""Exact order INSIDE each `rag_status` block — literal spec §rag_status."""
 
 
 def server_env(
@@ -111,16 +111,16 @@ def server_env(
     *,
     allow_loopback: bool = False,
 ) -> dict[str, str]:
-    """Env completa del hijo: vault propio + canario `nonet` + modelo offline si se pasa cache.
+    """Full env of the child: own vault + `nonet` canary + offline model if a cache is passed.
 
-    * `vault` → `TEPOCHCALLI_VAULT_ROOT` (el hijo NO ve el índice del repo).
+    * `vault` → `TEPOCHCALLI_VAULT_ROOT` (the child does NOT see the repo index).
     * `model_cache` → `HF_HOME`/`SENTENCE_TRANSFORMERS_HOME` + `HF_HUB_OFFLINE=1`
-      (el warm/indexado previo ya dejó los pesos en cache); SIN cache la env
-      de modelo no se fija — la usan T4 (toml malformado), T6 (litellm sin
-      clave) y T8 (validación/mismatch: escenarios que jamás cargan un modelo).
-    * `allow_loopback=False` inyecta `tests/support/nonet` por `PYTHONPATH`:
-      cualquier `connect` AF_INET lanza `OSError` en el hijo (canario M3(b)).
-      T5 lo retira SOLO para su servidor HTTP local de test.
+    (the previous warm/index run already left the weights cached); WITHOUT a cache the model
+    env is not set — used by T4 (malformed toml), T6 (litellm with no
+    key) and T8 (validation/mismatch: scenarios that never load a model).
+    * `allow_loopback=False` injects `tests/support/nonet` via `PYTHONPATH`:
+    any AF_INET `connect` raises `OSError` in the child (M3(b) canary).
+    T5 removes it ONLY for its local HTTP test server.
     """
     pythonpath: list[str] = []
     if not allow_loopback:
@@ -137,7 +137,7 @@ def server_env(
         env["HF_HOME"] = str(model_cache)
         env["SENTENCE_TRANSFORMERS_HOME"] = str(model_cache)
         env["HF_HUB_OFFLINE"] = (
-            "1"  # el warm/indexado ya lo dejó en cache: tras esto, cero descargas
+            "1"  # the warm/index run already left it cached: after this, zero downloads
         )
     return env
 
@@ -146,13 +146,13 @@ def server_env(
 async def running_server(
     env: dict[str, str] | None = None, *, errlog: TextIO = sys.stderr
 ) -> AsyncIterator[ClientSession]:
-    """Levanta `python -m tepochcalli_mcp` por stdio y devuelve la sesión cliente.
+    """Start `python -m tepochcalli_mcp` over stdio and returns the client session.
 
-    `env=None` hereda el entorno del padre (la variante `vault_root=None` de
-    `test_mcp_server`); con env completo el hijo corre aislado con su vault.
-    `errlog` recibe el stderr del hijo (un fichero con `fileno()`, no
-    `StringIO`): la traza de progreso del refresh se lee de ahí, nunca de
-    stdout (canal del JSON-RPC).
+    `env=None` inherits the parent's environment (the `vault_root=None` variant of
+    `test_mcp_server`); with a full env the child runs isolated with its vault.
+    `errlog` receives the child's stderr (a file with `fileno()`, not
+    `StringIO`): the refresh progress trace is read from there, never from
+    stdout (the JSON-RPC channel).
     """
     params = StdioServerParameters(command=sys.executable, args=["-m", "tepochcalli_mcp"], env=env)
     async with stdio_client(params, errlog=errlog) as (read, write):
@@ -162,11 +162,11 @@ async def running_server(
 
 
 def warm_model(vault: Path) -> Path:
-    """Calienta el cache del modelo UNA vez y devuelve el symlink `models` del vault.
+    """Warms the model cache ONCE and returns the vault's `models` symlink.
 
-    En frío esta es la ÚNICA ventana con red permitida (subproceso sin
-    canario); tras ella, `server_env(vault, link)` fija `HF_HUB_OFFLINE=1` y
-    los hijos corren sin descargar nada.
+    Cold, this is the ONLY window with network allowed (subprocess without
+    canary); after it, `server_env(vault, link)` sets `HF_HUB_OFFLINE=1` and
+    the children run without downloading anything.
     """
     cache = resolve_model_cache()
     models_link = link_model_cache(vault, cache)
@@ -183,19 +183,19 @@ def warm_model(vault: Path) -> Path:
         timeout=600,
         check=False,
     )
-    assert proc.returncode == 0, f"calentamiento del modelo falló:\n{proc.stderr}"
+    assert proc.returncode == 0, f"model warm-up failed:\n{proc.stderr}"
     return models_link
 
 
 def index_vault(vault: Path) -> Path:
-    """Indexa `vault` en SUBPROCESO (env canónica T2/T7) y devuelve su symlink `models`.
+    """Indexes `vault` in a SUBPROCESS (canonical T2/T7 env) and returns its `models` symlink.
 
-    El environment global de cocoindex no admite dos vaults en el mismo
-    proceso (sonda T9 de Phase 1), así que TODO indexado corre aquí, en hijo:
-    misma env que `test_mcp_search._build_vault` y
-    `test_mcp_budget_adversarial._build_adversarial_vault` antes de la
-    extracción R4 — incluido el `COCOINDEX_DB` heredado, que se retira para
-    que el hijo no reutilice la DB del padre.
+    cocoindex's global environment does not admit two vaults in the same
+    process (Phase 1 T9 probe), so ALL indexing runs here, in a child:
+    same env as `test_mcp_search._build_vault` and
+    `test_mcp_budget_adversarial._build_adversarial_vault` before the
+    R4 extraction — including the inherited `COCOINDEX_DB`, which is removed so
+    the child does not reuse the parent's DB.
     """
     cache = resolve_model_cache()
     models_link = link_model_cache(vault, cache)
@@ -215,31 +215,31 @@ def index_vault(vault: Path) -> Path:
         timeout=600,
         check=False,
     )
-    assert proc.returncode == 0, f"indexación en subproceso falló:\n{proc.stdout}\n{proc.stderr}"
-    assert (vault / DB_RELPATH).exists(), "el update no materializó LanceDB en el vault"
+    assert proc.returncode == 0, f"subprocess indexing failed:\n{proc.stdout}\n{proc.stderr}"
+    assert (vault / DB_RELPATH).exists(), "the update did not materialize LanceDB in the vault"
     return models_link
 
 
 def wire_payload(result: CallToolResult) -> dict[str, object]:
-    """Extrae el payload JSON de un `CallToolResult` y afirma los invariantes del wire.
+    """Extract the JSON payload of a `CallToolResult` and asserts the wire invariants.
 
-    * un SOLO `TextContent` en `content`;
-    * `content[0].text` **JSON parseable** — nunca texto libre
-      (spec-mcp-server §Manejo de errores: `json.loads` lanza si es prosa);
-    * `structured_content is None` — **coherencia con el shape** (hallazgo H6
-      del spike T1, verificado en la fuente del SDK v2): los handlers están
-      anotados `-> CallToolResult`, el SDK trata eso como salida *unstructured*,
-      anula el `outputSchema` y deja `structured_content = None` **también en
-      éxito**. Se afirma explícitamente (y no solo se asume) para que nadie
-      persiga un JSON estructurado que el SDK no va a dar: el contrato del
-      plan §5 vive SOLO en `content[0].text`.
+    * a SINGLE `TextContent` in `content`;
+    * `content[0].text` **parseable JSON** — never free text
+    (spec-mcp-server §Error handling: `json.loads` raises on prose);
+    * `structured_content is None` — **shape coherence** (finding H6
+    of the T1 spike, verified in the v2 SDK source): the handlers are
+    annotated `-> CallToolResult`, the SDK treats that as *unstructured* output,
+    nulls the `outputSchema` and leaves `structured_content = None` **also on
+    success**. It is asserted explicitly (not just assumed) so that nobody
+    chases a structured JSON the SDK will not give: the plan §5 contract
+    lives ONLY in `content[0].text`.
     """
     assert result.structured_content is None, (
-        "H6: handlers `-> CallToolResult` ⇒ salida unstructured ⇒ structured_content "
-        f"debe ser None, no {result.structured_content!r}"
+        "H6: handlers `-> CallToolResult` ⇒ unstructured output "
+        f"⇒ structured_content must be None, not {result.structured_content!r}"
     )
-    assert len(result.content) == 1, f"el contrato entrega UN TextContent, no {len(result.content)}"
+    assert len(result.content) == 1, f"contract delivers ONE TextContent, not {len(result.content)}"
     assert result.content[0].type == "text", result.content[0].type
-    payload = json.loads(result.content[0].text)  # JSON parseable: el fallo si es texto libre
-    assert isinstance(payload, dict), f"el payload es un objeto JSON, no {type(payload).__name__}"
+    payload = json.loads(result.content[0].text)  # parseable JSON: the failure if it is free text
+    assert isinstance(payload, dict), f"the payload is a JSON object, not {type(payload).__name__}"
     return payload

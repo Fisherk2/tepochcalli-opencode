@@ -1,17 +1,17 @@
-"""T6/D59: un solo path local del modelo para write y read, materializado una vez.
+"""T6/D59: a single local model path for write and read, materialized once.
 
-Fuentes de verdad:
+Sources of truth:
 
-* `specs/spec-rag-engine.md` §Embeddings — un solo embedder para indexar y para
-  consultar; la referencia es el snapshot local `<models>/<slug>@<sha>/`.
-* `tasks/todo.md` → T6 AC (a)(b): write y read resuelven **el mismo path**, no
-  solo el mismo nombre; el modelo se materializa una vez y es idempotente.
-* Pin instalado: `SentenceTransformer(model, revision=, cache_folder=).save(path)`
-  (`sentence_transformers/sentence_transformer/model.py:154-176`,
-  `sentence_transformers/base/model.py:715-725`).
+* `specs/spec-rag-engine.md` §Embeddings — a single embedder to index and to
+query; the reference is the local snapshot `<models>/<slug>@<sha>/`.
+* `tasks/todo.md` → T6 AC (a)(b): write and read resolve **the same path**, not
+just the same name; the model materializes once and is idempotent.
+* Installed pin: `SentenceTransformer(model, revision=, cache_folder=).save(path)`
+(`sentence_transformers/sentence_transformer/model.py:154-176`,
+`sentence_transformers/base/model.py:715-725`).
 
-Los tests NO descargan: el loader se inyecta con un doble que escribe un
-marcador en el directorio estable.
+Tests do NOT download: the loader is injected with a double writing a
+marker into the stable directory.
 """
 
 from __future__ import annotations
@@ -36,29 +36,29 @@ OTHER_REVISION = "0ld5ha"
 
 
 def _write_snapshot(path: Path, *, weights: str = "model.safetensors") -> Path:
-    """Snapshot mínimo cargable por `SentenceTransformer(path)`: manifiesto + pesos."""
-    path.mkdir(parents=True, exist_ok=True)  # `save()` recibe un staging ya creado
+    """Minimal snapshot loadable by `SentenceTransformer(path)`: manifest + weights."""
+    path.mkdir(parents=True, exist_ok=True)  # `save()` receives an already-created staging
     (path / "config.json").write_text("{}", encoding="utf-8")
     (path / weights).write_bytes(b"pesos")
     return path
 
 
 class _FakeModel:
-    """Doble del modelo cargado: `save` deja un snapshot cargable (config + pesos)."""
+    """Double of the loaded model: `save` leaves a loadable snapshot (config + weights)."""
 
     def save(self, path: str) -> None:
         _write_snapshot(Path(path))
 
 
 class _FakeOp:
-    """Doble mínimo de la op async de cocoindex (no se ejecuta en este test)."""
+    """Minimal double of cocoindex's async op (not run in this test)."""
 
     async def embed(self, _text: str) -> object:
         return [0.0]
 
 
 def _config(tmp_path: Path) -> Config:
-    """Config del vault temporal con el modelo/revisión custom del test."""
+    """Temporary-vault config with the test's custom model/revision."""
     return Config(
         models_dir=tmp_path / ".tepochcalli" / "models",
         embedding=EmbeddingConfig(provider="local", model=MODEL, revision=REVISION),
@@ -71,10 +71,10 @@ def _never_api(_model: str, _key: str, _kwargs: dict[str, str]) -> _FakeOp:
 
 @pytest.fixture(autouse=True)
 def _no_hub(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Ningún test de materialización toca HuggingFace: dry-run/tree/snapshot son costuras.
+    """No materialization test touches HuggingFace: dry-run/tree/snapshot are seams.
 
-    Los fakes por defecto no descargan; los tests que verifican el denominador
-    los sustituyen por dobles que registran los patrones y los bytes pendientes.
+    Default fakes do not download; tests verifying the denominator
+    replace them with doubles recording the patterns and pending bytes.
     """
     monkeypatch.setattr(
         model_store, "hub_tree_paths", lambda _repo, _rev: ["config.json", "model.safetensors"]
@@ -84,24 +84,24 @@ def _no_hub(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _dry_entry(size: int | None, *, will_download: bool = True) -> object:
-    """Doble mínimo de `DryRunFileInfo` (solo los dos campos que consumimos)."""
+    """Minimal double of `DryRunFileInfo` (only the two fields we consume)."""
     return types.SimpleNamespace(file_size=size, will_download=will_download)
 
 
 def test_stable_path_is_slug_at_sha_under_models(tmp_path: Path) -> None:
-    """`<models>/<slug>@<sha>/`: el `/` del id se sustituye por `__` (T6)."""
+    """`<models>/<slug>@<sha>/`: the id's `/` is substituted by `__` (T6)."""
     config = _config(tmp_path)
 
     assert config.embedding_model_path == (
         tmp_path / ".tepochcalli" / "models" / "org__custom-model@abc123"
     )
-    assert config.embedding.model == MODEL, "`model` sigue siendo el id para mostrar"
+    assert config.embedding.model == MODEL, "`model` stays the id for display"
 
 
 def test_ensure_local_model_materializes_once_and_cleans_the_temporaries(
     tmp_path: Path,
 ) -> None:
-    """La materialización es idempotente y no deja cachés temporales dentro de `models/`."""
+    """Materialization is idempotent and leaves no temporary caches inside `models/`."""
     config = _config(tmp_path)
     calls: list[tuple[str, dict[str, str]]] = []
 
@@ -115,16 +115,16 @@ def test_ensure_local_model_materializes_once_and_cleans_the_temporaries(
     assert written == config.embedding_model_path
     assert again == written
     assert (written / "config.json").is_file()
-    assert len(calls) == 1, "la segunda llamada ve el snapshot y no vuelve a cargar"
+    assert len(calls) == 1, "the second call sees the snapshot and does not load again"
     assert calls[0][0] == MODEL
-    assert calls[0][1]["revision"] == REVISION, "el snapshot se descarga pineado"
-    assert not list(config.models_dir.glob(".model-*")), "caché/staging temporales borradas"
+    assert calls[0][1]["revision"] == REVISION, "the snapshot downloads pinned"
+    assert not list(config.models_dir.glob(".model-*")), "temporary cache/staging deleted"
 
 
 def test_write_and_read_resolve_the_exact_same_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Write (`app`) y read (`embedder.build_read_cut`) reciben el MISMO path estable."""
+    """Write (`app`) and read (`embedder.build_read_cut`) receive the SAME stable path."""
     config = _config(tmp_path)
     written = model_store.ensure_local_model(config, loader=lambda _m, **_k: _FakeModel())
 
@@ -144,19 +144,19 @@ def test_write_and_read_resolve_the_exact_same_path(
     )
     flow_app._build_embedder(config)
 
-    assert read_paths == [written], "el read path exige el path estable materializado"
-    assert write_paths == [str(written)], "el write path carga el MISMO path"
-    assert str(written) != MODEL, "no se pasa el id del modelo a la op"
+    assert read_paths == [written], "the read path demands the materialized stable path"
+    assert write_paths == [str(written)], "the write path loads the SAME path"
+    assert str(written) != MODEL, "the model id is not passed to the op"
     assert written.name.endswith(f"@{REVISION}")
 
 
-# --- ramas de fallo de la materialización (T6, cobertura del hueco 79 %) ---------------
+# --- materialization failure branches (T6, 79% gap coverage) ---------------
 
 
 def test_empty_stable_directory_is_materialized_not_accepted(tmp_path: Path) -> None:
-    """Un `<slug>@<sha>/` vacío NO es un snapshot válido: se materializa."""
+    """An empty `<slug>@<sha>/` is NOT a valid snapshot: it gets materialized."""
     config = _config(tmp_path)
-    config.embedding_model_path.mkdir(parents=True)  # existe, pero vacío
+    config.embedding_model_path.mkdir(parents=True)  # exists, but empty
     calls: list[str] = []
 
     def _loader(model: str, **_kwargs: str) -> _FakeModel:
@@ -166,22 +166,22 @@ def test_empty_stable_directory_is_materialized_not_accepted(tmp_path: Path) -> 
     written = model_store.ensure_local_model(config, loader=_loader)
 
     assert written == config.embedding_model_path
-    assert calls == [MODEL], "un directorio vacío no puede tomarse por materializado"
+    assert calls == [MODEL], "an empty directory cannot pass for materialized"
     assert (written / "config.json").is_file()
 
 
 def test_interrupted_stable_snapshot_is_redownloaded_not_returned(tmp_path: Path) -> None:
-    """P1-a: un directorio con entradas pero SIN pesos (corte) se re-descarga, no se devuelve.
+    """P1-a: a directory with entries but NO weights (cut) is re-downloaded, not returned.
 
-    El early return del write path usaba «no vacío» y devolvía un path roto a
-    `SentenceTransformer`; ahora comparte el predicado `snapshot_defect == None`
-    del read path (TD-29). El defectuoso se descarta antes del rename atómico
-    (un destino no vacío haría fallar `os.replace`).
+    The write path's early return used “non-empty” and returned a broken path to
+    `SentenceTransformer`; now it shares the read path's `snapshot_defect == None` predicate
+    (TD-29). The defective one is discarded before the atomic rename
+    (a non-empty destination would make `os.replace` fail).
     """
     config = _config(tmp_path)
     stable = config.embedding_model_path
     stable.mkdir(parents=True)
-    (stable / "config.json").write_text("{}", encoding="utf-8")  # manifiesto sin pesos
+    (stable / "config.json").write_text("{}", encoding="utf-8")  # manifest with no weights
     calls: list[str] = []
 
     def _loader(model: str, **_kwargs: str) -> _FakeModel:
@@ -191,15 +191,18 @@ def test_interrupted_stable_snapshot_is_redownloaded_not_returned(tmp_path: Path
     written = model_store.ensure_local_model(config, loader=_loader)
 
     assert written == stable
-    assert calls == [MODEL], "un snapshot incompleto fuerza la re-descarga"
-    assert (stable / "model.safetensors").is_file(), "se publica un snapshot completo"
-    assert not list(config.models_dir.glob(".model-*")), "sin staging residual"
+    assert calls == [MODEL], "an incomplete snapshot forces the re-download"
+    assert (stable / "model.safetensors").is_file(), "a complete snapshot is published"
+    assert not list(config.models_dir.glob(".model-*")), "no residual staging"
 
 
 def test_rename_failure_propagates_and_cleans_the_temporaries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fallo al publicar el staging ⇒ el error sube y no quedan temporales ni path parcial."""
+    """Failure publishing the staging ⇒ the error rises and no temporaries nor partial.
+
+    path remain.
+    """
     config = _config(tmp_path)
 
     def _fail_replace(_src: Path, _dst: Path) -> None:
@@ -210,17 +213,17 @@ def test_rename_failure_propagates_and_cleans_the_temporaries(
     with pytest.raises(OSError, match="rename/publish failed"):
         model_store.ensure_local_model(config, loader=lambda _m, **_k: _FakeModel())
 
-    assert not config.embedding_model_path.exists(), "no se publica un snapshot a medias"
-    assert not list(config.models_dir.glob(".model-*")), "staging y caché temporales borrados"
+    assert not config.embedding_model_path.exists(), "a half snapshot is not published"
+    assert not list(config.models_dir.glob(".model-*")), "temporary staging and cache deleted"
 
 
 def test_rename_race_with_a_winner_returns_the_materialized_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Si otro proceso publicó un snapshot COMPLETO antes del rename, se acepta.
+    """If another process published a COMPLETE snapshot before the rename, it is accepted.
 
-    El ganador deja el predicado `snapshot_defect` vacío (manifiesto + pesos): solo
-    entonces se devuelve; el staging perdedor no se mezcla.
+    The winner leaves the `snapshot_defect` predicate empty (manifest + weights): only
+    then is it returned; the losing staging is not mixed in.
     """
     config = _config(tmp_path)
     stable = config.embedding_model_path
@@ -239,7 +242,7 @@ def test_rename_race_with_a_winner_returns_the_materialized_path(
     assert written == stable
     assert (stable / "config.json").read_text(encoding="utf-8") == '{"winner": true}'
     assert (stable / "model.safetensors").read_bytes() == b"winner-weights", (
-        "se conservan los artefactos del ganador; el staging perdedor no se mezcla"
+        "the winner's artefacts are kept; the losing staging is not mixed in"
     )
     assert not list(config.models_dir.glob(".model-*"))
 
@@ -247,7 +250,10 @@ def test_rename_race_with_a_winner_returns_the_materialized_path(
 def test_loader_failure_cleans_only_the_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Un fallo del loader borra el staging; HF ya borró su blob parcial en su `finally`."""
+    """A loader failure deletes only the staging; HF already deleted its partial blob in.
+
+    its `finally`.
+    """
     config = _config(tmp_path)
     calls: list[tuple[Path, bool]] = []
     real_rmtree = model_store.shutil.rmtree
@@ -266,28 +272,28 @@ def test_loader_failure_cleans_only_the_staging(
             partial.write_bytes(b"x")
             raise RuntimeError("download failed")
         finally:
-            # huggingface_hub 1.33.0: `tmp_path.unlink(missing_ok=True)` en el `finally`
-            # de `_download_to_tmp_and_move` — el blob parcial NO sobrevive al proceso.
+            # huggingface_hub 1.33.0: `tmp_path.unlink(missing_ok=True)` in the `finally`
+            # of `_download_to_tmp_and_move` — the partial blob does NOT survive the process.
             partial.unlink(missing_ok=True)
 
     with pytest.raises(RuntimeError, match="download failed"):
         model_store.ensure_local_model(config, loader=_boom)
 
     assert not list(config.models_dir.glob(".model-*"))
-    assert len(calls) == 1, "solo se limpia el staging; la caché no se borra entera"
+    assert len(calls) == 1, "only the staging is cleaned; the cache is not wholly deleted"
     assert all(ignore_errors for _path, ignore_errors in calls), (
-        "la limpieza no puede enmascarar el fallo del loader con un error de borrado"
+        "cleanup must not mask the loader failure with a deletion error"
     )
-    assert not list(config.models_dir.rglob("*.incomplete")), "sin blobs parciales reutilizables"
+    assert not list(config.models_dir.rglob("*.incomplete")), "no reusable partial blobs"
 
 
 def test_retry_uses_the_same_cache_dir_but_not_a_resumable_partial_blob(tmp_path: Path) -> None:
-    """La caché es estable; el blob `.incomplete` NO se reanuda entre corridas.
+    """The cache is stable; the `.incomplete` blob is NOT resumed between runs.
 
-    `huggingface_hub 1.33.0` descarga a `<etag>.<uuid>.incomplete` y lo borra en su
-    `finally`: los reintentos con `Range` solo existen DENTRO de una corrida. El
-    wizard posee la cancelación (SIGINT/rollback); aquí solo se comprueba que una
-    segunda llamada no encuentra restos del intento anterior.
+    `huggingface_hub 1.33.0` downloads to `<etag>.<uuid>.incomplete` and deletes it in its
+    `finally`: `Range` retries only exist INSIDE one run. The
+    wizard owns cancellation (SIGINT/rollback); here only that a
+    second call finds no remains of the previous attempt is checked.
     """
     config = _config(tmp_path)
     cache_paths: list[Path] = []
@@ -304,7 +310,7 @@ def test_retry_uses_the_same_cache_dir_but_not_a_resumable_partial_blob(tmp_path
             if len(cache_paths) == 1:
                 raise RuntimeError("gate killed the download")
         finally:
-            incomplete.unlink(missing_ok=True)  # limpieza real de HF (v1.33.0)
+            incomplete.unlink(missing_ok=True)  # real HF cleanup (v1.33.0)
         partial_seen_on_retry.append(incomplete.is_file())
         (blobs / "model.safetensors").write_bytes(b"completo")
         return _FakeModel()
@@ -315,19 +321,19 @@ def test_retry_uses_the_same_cache_dir_but_not_a_resumable_partial_blob(tmp_path
     written = model_store.ensure_local_model(config, loader=_loader)
 
     expected_cache = config.models_dir / ".cache" / "org__custom-model@abc123"
-    assert cache_paths == [expected_cache, expected_cache], "la caché es estable entre intentos"
-    assert partial_seen_on_retry == [False], "el reintento NO reanuda el blob parcial"
-    assert not expected_cache.exists(), "publicado el snapshot, la caché ya no se reutiliza"
+    assert cache_paths == [expected_cache, expected_cache], "the cache is stable across attempts"
+    assert partial_seen_on_retry == [False], "the retry does NOT resume the partial blob"
+    assert not expected_cache.exists(), "once published, the cache is not reused"
     assert (written / "config.json").is_file()
-    assert not list(config.models_dir.rglob("*.incomplete")), "sin *.incomplete al completar"
-    assert not list(config.models_dir.glob(".model-*")), "solo el staging es temporal"
+    assert not list(config.models_dir.rglob("*.incomplete")), "no *.incomplete on completion"
+    assert not list(config.models_dir.glob(".model-*")), "only the staging is temporary"
 
 
 def test_hub_cache_is_dropped_only_after_the_snapshot_is_published(tmp_path: Path) -> None:
-    """La caché hub pesa más que el modelo: se borra al publicar, no antes.
+    """The hub cache weighs more than the model: it is deleted on publication, not before.
 
-    Un `save()` fallido conserva la caché para el reintento (los blobs válidos no
-    se vuelven a bajar); publicado el snapshot estable, nadie la reutiliza.
+    A failed `save()` keeps the cache for the retry (valid blobs do not
+    download again); once the stable snapshot is published, nobody reuses it.
     """
     config = _config(tmp_path)
     cache = config.models_dir / ".cache" / "org__custom-model@abc123"
@@ -338,17 +344,17 @@ def test_hub_cache_is_dropped_only_after_the_snapshot_is_published(tmp_path: Pat
     with pytest.raises(RuntimeError, match="download failed"):
         model_store.ensure_local_model(config, loader=_boom)
 
-    assert cache.is_dir(), "un fallo deja la caché intacta para el reintento"
+    assert cache.is_dir(), "a failure leaves the cache intact for the retry"
 
     model_store.ensure_local_model(config, loader=lambda _m, **_k: _FakeModel())
 
-    assert not cache.exists(), "publicado el snapshot, la caché de descarga se descarta"
+    assert not cache.exists(), "once the snapshot is published, the download cache is discarded"
 
 
 def test_default_loader_pins_the_revision_and_the_temp_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """El loader real se llama con `revision=<sha>` y `cache_folder` dentro de `models/`."""
+    """The real loader is called with `revision=<sha>` and a `cache_folder` inside `models/`."""
     config = _config(tmp_path)
     recorded: dict[str, object] = {}
 
@@ -370,28 +376,28 @@ def test_default_loader_pins_the_revision_and_the_temp_cache(
 
     assert written == config.embedding_model_path
     assert recorded["model"] == MODEL
-    assert recorded["revision"] == REVISION, "el snapshot se descarga pineado"
+    assert recorded["revision"] == REVISION, "the snapshot downloads pinned"
     assert str(recorded["cache_folder"]).startswith(str(config.models_dir))
     assert recorded["device"] == config.embedding.device
     assert not list(config.models_dir.glob(".model-*"))
 
 
-# --- ADR-020 §4.4: el TOML NUNCA autoriza una descarga con código de terceros -------------
+# --- ADR-020 §4.4: the TOML NEVER authorizes a download with third-party code -------------
 
 
 def _config_with_toml_consent(tmp_path: Path) -> Config:
-    """Config como si el TOML trajera `[embedding] trust_remote_code = true`."""
+    """Config as if the TOML carried `[embedding] trust_remote_code = true`."""
     config = _config(tmp_path)
     return replace(config, embedding=replace(config.embedding, trust_remote_code=True))
 
 
 def test_toml_trust_remote_code_never_reaches_the_download_loader(tmp_path: Path) -> None:
-    """TOML `trust_remote_code = true` + snapshot incompleto ⇒ la descarga recibe False.
+    """TOML `trust_remote_code = true` + incomplete snapshot ⇒ the download receives False.
 
-    La constancia del TOML solo autoriza CARGAR un snapshot ya materializado
-    (ADR-020 §4.4); una descarga nueva —y por tanto la ejecución de código de
-    terceros— exige el consentimiento por corrida del wizard, que llega como
-    parámetro explícito y nunca desde `config.embedding.trust_remote_code`.
+    The TOML record only authorizes LOADING an already-materialized snapshot
+    (ADR-020 §4.4); a new download —and thus third-party code execution— demands
+    the wizard's per-run consent, arriving as an explicit parameter and never from
+    `config.embedding.trust_remote_code`.
     """
     config = _config_with_toml_consent(tmp_path)
     recorded: list[dict[str, object]] = []
@@ -402,16 +408,16 @@ def test_toml_trust_remote_code_never_reaches_the_download_loader(tmp_path: Path
 
     model_store.ensure_local_model(config, loader=_loader)
 
-    assert recorded[0]["trust_remote_code"] is False, "una descarga jamás honra el TOML"
+    assert recorded[0]["trust_remote_code"] is False, "a download never honors the TOML"
 
 
 def test_complete_snapshot_is_returned_without_download_even_with_toml_consent(
     tmp_path: Path,
 ) -> None:
-    """TOML `true` + snapshot COMPLETO ⇒ no se descarga: se devuelve para cargarlo.
+    """TOML `true` + COMPLETE snapshot ⇒ no download: returned for loading.
 
-    Es el único caso que la constancia autoriza sin preguntar (ADR-020 §4.4):
-    reutilizar lo ya materializado, sin ejecutar nada nuevo desde la red.
+    It is the only case the record authorizes without asking (ADR-020 §4.4):
+    reusing what is already materialized, executing nothing new from the network.
     """
     config = _config_with_toml_consent(tmp_path)
     stable = _write_snapshot(config.embedding_model_path)
@@ -422,17 +428,17 @@ def test_complete_snapshot_is_returned_without_download_even_with_toml_consent(
         return _FakeModel()
 
     assert model_store.ensure_local_model(config, loader=_loader) == stable
-    assert downloaded == [], "un snapshot completo no se re-descarga"
+    assert downloaded == [], "a complete snapshot is not re-downloaded"
 
 
 def test_ensure_offline_incomplete_snapshot_raises_without_deleting_or_downloading(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Beta.13: gate offline + snapshot incompleto ⇒ error tipado SIN borrar ni descargar.
+    """Beta.13: offline gate + incomplete snapshot ⇒ typed error with NO deletion nor download.
 
-    El wizard fuerza `HF_HUB_OFFLINE=1` en el hijo del gate (el modelo ya lo
-    bajó el CLI de HF una sola vez): un estable defectuoso se reporta con su
-    defecto, jamás se descarta para re-descargar en silencio.
+    The wizard forces `HF_HUB_OFFLINE=1` in the gate child (the model was already
+    downloaded by the HF CLI once): a defective stable one is reported with its
+    defect, never discarded for a silent re-download.
     """
     from huggingface_hub.errors import LocalEntryNotFoundError
 
@@ -458,13 +464,13 @@ def test_ensure_offline_incomplete_snapshot_raises_without_deleting_or_downloadi
     with pytest.raises(LocalEntryNotFoundError, match="offline"):
         model_store.ensure_local_model(config, loader=_loader)
 
-    assert stable.is_dir(), "el estable defectuoso NO se borra en modo offline"
-    assert (stable / "config.json").is_file(), "el contenido queda para diagnóstico"
-    assert loaded == [], "el loader jamás se invoca sin snapshot completo"
+    assert stable.is_dir(), "the defective stable one is NOT deleted in offline mode"
+    assert (stable / "config.json").is_file(), "the content stays for diagnostics"
+    assert loaded == [], "the loader is never invoked with no complete snapshot"
 
 
 def test_explicit_per_run_consent_still_reaches_the_download_loader(tmp_path: Path) -> None:
-    """El consentimiento por corrida (el «Sí» del wizard) sí pasa True a la descarga."""
+    """Per-run consent (the wizard's “Yes”) does pass True to the download."""
     config = _config(tmp_path)
     recorded: list[dict[str, object]] = []
 
@@ -474,15 +480,15 @@ def test_explicit_per_run_consent_still_reaches_the_download_loader(tmp_path: Pa
 
     model_store.ensure_local_model(config, loader=_loader, trust_remote_code=True)
 
-    assert recorded[0]["trust_remote_code"] is True, "el consentimiento explícito no se pierde"
+    assert recorded[0]["trust_remote_code"] is True, "explicit consent is not lost"
 
 
-# --- TD-29: el read path exige el snapshot COMPLETO, no un directorio con algo -------------
+# --- TD-29: the read path demands the COMPLETE snapshot -------------
 
 
 @pytest.mark.parametrize("present", [["config.json"], ["model.safetensors"]])
 def test_incomplete_snapshot_raises_model_invalid(tmp_path: Path, present: list[str]) -> None:
-    """Descarga interrumpida: el directorio tiene algo, pero no lo que la carga exige."""
+    """Interrupted download: the directory has something, but not what loading demands."""
     config = _config(tmp_path)
     stable = config.embedding_model_path
     stable.mkdir(parents=True)
@@ -494,7 +500,7 @@ def test_incomplete_snapshot_raises_model_invalid(tmp_path: Path, present: list[
 
 
 def test_snapshot_of_another_revision_raises_model_invalid(tmp_path: Path) -> None:
-    """Un snapshot completo de OTRA revisión (layout hub de HF) no es el pineado."""
+    """A complete snapshot of ANOTHER revision (HF hub layout) is not the pinned one."""
     config = _config(tmp_path)
     snapshot = _write_snapshot(
         config.models_dir / f"models--{MODEL.replace('/', '--')}" / "snapshots" / OTHER_REVISION
@@ -506,20 +512,23 @@ def test_snapshot_of_another_revision_raises_model_invalid(tmp_path: Path) -> No
 
 
 def test_complete_snapshot_is_accepted_by_the_read_path(tmp_path: Path) -> None:
-    """El caso legítimo (manifiesto + pesos) sigue pasando — es el que usa toda la suite."""
+    """The legitimate case (manifest + weights) still passes — it is the one the whole.
+
+    suite uses.
+    """
     config = _config(tmp_path)
     written = _write_snapshot(config.embedding_model_path)
 
     assert embedder.require_local_model(config) == written
 
 
-# --- C6 W1: denominador REAL del progreso, sin porcentajes inventados --------------------
+# --- C6 W1: REAL progress denominator, with no invented percentages --------------------
 
 
 def test_pending_bytes_sums_only_files_that_will_download() -> None:
-    """`dry_run=True`: la suma usa `file_size` SOLO de entradas con `will_download`."""
+    """`dry_run=True`: the sum uses `file_size` ONLY of `will_download` entries."""
     entries = [
-        _dry_entry(10_000, will_download=False),  # ya en caché
+        _dry_entry(10_000, will_download=False),  # already cached
         _dry_entry(250),
         _dry_entry(750),
     ]
@@ -528,7 +537,7 @@ def test_pending_bytes_sums_only_files_that_will_download() -> None:
 
 
 def test_pending_bytes_is_unknown_when_a_pending_file_has_no_size() -> None:
-    """Un `file_size: None` vuelve desconocido el total: inventarlo sería un `%` falso."""
+    """A `file_size: None` makes the total unknown: inventing it would be a fake `%`."""
     entries = [_dry_entry(250), _dry_entry(None)]
 
     assert model_store._pending_download_bytes(entries) is None
@@ -537,10 +546,10 @@ def test_pending_bytes_is_unknown_when_a_pending_file_has_no_size() -> None:
 def test_dry_run_denominator_and_patterns_exclude_the_heavy_formats(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """El total viene del dry-run y los patrones del tree excluyen onnx/openvino/tf.
+    """The total comes from the dry-run and the tree patterns exclude onnx/openvino/tf.
 
-    `pytorch_model.bin` es un peso REAL (`_WEIGHT_FILES`): NO se excluye — antes un
-    marcador de substring `"pytorch"` lo tiraba y el prefetch no lo bajaba.
+    `pytorch_model.bin` is a REAL weight (`_WEIGHT_FILES`): NOT excluded — before a
+    substring `"pytorch"` marker threw it away and prefetch did not download it.
     """
     config = _config(tmp_path)
     tree = [
@@ -570,7 +579,7 @@ def test_dry_run_denominator_and_patterns_exclude_the_heavy_formats(
         model_store.ensure_local_model(config, loader=lambda _m, **_k: _FakeModel())
 
     assert recorded["dry_patterns"] == expected
-    assert "pytorch_model.bin" in recorded["dry_patterns"], "un peso real no se excluye"
+    assert "pytorch_model.bin" in recorded["dry_patterns"], "a real weight is not excluded"
     assert recorded["snap_patterns"] == expected
     assert "300 bytes" in caplog.text
     seen: dict[str, object] = {}
@@ -582,30 +591,30 @@ def test_dry_run_denominator_and_patterns_exclude_the_heavy_formats(
 
     monkeypatch.setattr(model_store.hub_tqdm, "__init__", _spy)
     recorded["tqdm_class"](desc="x", total=1, disable=True)  # type: ignore[operator]
-    assert seen["file"] is sys.stderr, "el progreso va a stderr, nunca a stdout"
+    assert seen["file"] is sys.stderr, "progress goes to stderr, never to stdout"
 
 
 def test_stderr_tqdm_keeps_writing_when_stderr_is_not_a_tty(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """El wizard drena stderr por un pipe: la barra no puede auto-desactivarse.
+    """The wizard drains stderr through a pipe: the bar cannot auto-disable.
 
-    HF pasa `disable=None` (`_create_progress_bar`, pin v1.33.0) y `tqdm` 4.70.1
-    apaga la barra cuando `file` no es una TTY (`tqdm/std.py:979-980`).
+    HF passes `disable=None` (`_create_progress_bar`, pin v1.33.0) and `tqdm` 4.70.1
+    turns the bar off when `file` is not a TTY (`tqdm/std.py:979-980`).
     """
-    assert not sys.stderr.isatty(), "el escenario bajo prueba es stderr no-TTY"
+    assert not sys.stderr.isatty(), "the scenario under test is non-TTY stderr"
 
-    bar = model_store._StderrTqdm(total=4, disable=None)  # lo que inyecta HF
-    # Se mira ANTES de `close()`: tqdm se auto-desactiva en `close()` (guard de
-    # doble cierre), así que después siempre valdría True y el test no probaría nada.
-    assert bar.disable is False, "el no-TTY no puede desactivar la barra"
+    bar = model_store._StderrTqdm(total=4, disable=None)  # what HF injects
+    # Looked at BEFORE `close()`: tqdm auto-disables itself at `close()` (double-close
+    # guard), so afterwards it would always be True and the test would prove nothing.
+    assert bar.disable is False, "non-TTY cannot disable the bar"
     bar.update(2)
     bar.close()
 
     err = capsys.readouterr().err
-    assert "50%" in err, "una actualización deja su línea de estado"
-    assert "\r" in err, "tqdm separa actualizaciones con \\r"
-    assert "\x1b" not in err, "sin ANSI: el drenaje no interpreta colores"
+    assert "50%" in err, "an update leaves its status line"
+    assert "\r" in err, "tqdm separates updates with \\r"
+    assert "\x1b" not in err, "no ANSI: the drain interprets no colours"
 
 
 @pytest.mark.parametrize(
@@ -644,10 +653,10 @@ def test_stderr_tqdm_keeps_writing_when_stderr_is_not_a_tty(
 def test_allow_patterns_come_only_from_the_tree_and_the_format_globs(
     tree: list[str], expected: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """El filtro es de FORMATO: sin IDs ni tamaños, el mismo código sirve a todo repo.
+    """The filter is FORMAT: with no IDs nor sizes, the same code serves every repo.
 
-    Dos árboles distintos (uno con `openvino_model.*` en la RAÍZ, otro sin él): lo
-    descargado es exactamente `tree - globs`, y los pesos reales sobreviven.
+    Two different trees (one with `openvino_model.*` at the ROOT, another without it): what
+    downloads is exactly `tree - globs`, and real weights survive.
     """
     monkeypatch.setattr(model_store, "hub_tree_paths", lambda _repo, _rev: list(tree))
 
@@ -657,7 +666,7 @@ def test_allow_patterns_come_only_from_the_tree_and_the_format_globs(
 def test_unknown_total_emits_status_text_without_a_percentage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Sin total conocido: texto de estado y barra sin `{percentage}` (nunca un % falso)."""
+    """With no known total: status text and bar with no `{percentage}` (never a fake %)."""
     config = _config(tmp_path)
     recorded: dict[str, object] = {}
     monkeypatch.setattr(model_store, "_hub_dry_run", lambda *_args: [_dry_entry(None)])
@@ -692,7 +701,7 @@ def test_unknown_total_emits_status_text_without_a_percentage(
 def test_status_is_text_only_without_a_known_positive_total(
     total: int | None, expected: str
 ) -> None:
-    """Ni `None` ni cero pueden convertirse en un porcentaje."""
+    """Neither `None` nor zero can become a percentage."""
     message = model_store._download_status("org/model", REVISION, total)
 
     assert expected in message

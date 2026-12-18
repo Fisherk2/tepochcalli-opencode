@@ -1,36 +1,36 @@
-"""Sonda del mecanismo de deriva FTS ES/EN (Phase 6 · T4).
+"""Probe of the ES/EN FTS drift mechanism (Phase 6 · T4).
 
-Por qué existe
---------------
-El corpus de escala de T1 (`tests/support/corpus.py`) usa un vocabulario FIJO de
-~50 palabras sin variación morfológica: en ese corpus el stemming no puede
-cambiar nada, así que la medición de recall del criterio 3 **no puede demostrar**
-la deriva del FTS con `language="English"` sobre texto español. Esta sonda sí:
-un vault diminuto (9 objetivos + 52 distractores) donde cada consulta usa una
-forma flexiva que su nota **no** contiene como token.
+Why it exists
+-------------
+The T1 scale corpus (`tests/support/corpus.py`) uses a FIXED vocabulary of
+~50 words with no morphological variation: in that corpus stemming cannot
+change anything, so the criterion-3 recall measurement **cannot demonstrate**
+the FTS drift with `language="English"` over Spanish text. This probe can:
+a tiny vault (9 targets + 52 distractors) where each query uses an
+inflected form its note does **not** contain as a token.
 
-Qué mide
---------
-Para cada par `(query, nota esperada)` publica, con el MISMO vault:
+What it measures
+----------------
+For each `(query, expected note)` pair it publishes, with the SAME vault:
 
-* rango del fichero esperado en la pierna **FTS sola** (`query_type="fts"`,
-  BM25, profundidad 50) con el índice FTS declarado en **inglés** (el que
-  declara el flow: `app.py` → `declare_fts_index(column="text")`, default
-  `language="English"`) y, tras reconstruirlo con `language="Spanish"`, con el
-  índice **español**;
-* si el **híbrido** de producción (`LanceDBChunkReader.search`, ANN+FTS+RRF) lo
-  devuelve en el top-5 con cada configuración.
+* rank of the expected file in the **FTS-only leg** (`query_type="fts"`,
+BM25, depth 50) with the FTS index declared in **English** (the one
+the flow declares: `app.py` → `declare_fts_index(column="text")`, default
+`language="English"`) and, after rebuilding it with `language="Spanish"`, with the
+**Spanish** index;
+* whether the production **hybrid** (`LanceDBChunkReader.search`, ANN+FTS+RRF)
+returns it in the top-5 under each configuration.
 
-Los dos últimos pares son controles en inglés (`budgets`, `run`): enseñan el
-precio del cambio (un stemmer español deja de unir las formas inglesas).
+The last two pairs are English controls (`budgets`, `run`): they show the
+price of the change (a Spanish stemmer stops joining the English forms).
 
-Ventana de configuración (verificada, no de memoria)
-----------------------------------------------------
-`lancedb==0.40.0` (el pin del venv): `Table.create_fts_index(..., language: str
-= "English", ...)` existe y `lancedb/index.py` mapea `"es" → "Spanish"`
-(`lang_mapping`); cocoindex 1.0.25 lo expone como `declare_fts_index(language=…)`
-(`connectors/lancedb/_target.py`). Un solo índice FTS gobierna la columna
-`text`: la config es del ÍNDICE, no del query.
+Configuration window (verified, not from memory)
+-------------------------------------------------
+`lancedb==0.40.0` (the venv pin): `Table.create_fts_index(..., language: str
+= "English", ...)` exists and `lancedb/index.py` maps `"es" → "Spanish"`
+(`lang_mapping`); cocoindex 1.0.25 exposes it as `declare_fts_index(language=…)`
+(`connectors/lancedb/_target.py`). A single FTS index governs the `text`
+column: the config belongs to the INDEX, not the query.
 """
 
 from __future__ import annotations
@@ -55,19 +55,22 @@ PROBE_TARGETS: tuple[tuple[str, str, str], ...] = (
     ("budgets", "budget.md", "The city budget was approved last week."),
     ("run", "running.md", "We are running the benchmark on the old laptop."),
 )
-"""`(query, fichero esperado, frase del fichero con la OTRA forma)`."""
+"""`(query, expected file, file sentence with the OTHER form)`."""
 
 
 def _expected(name: str) -> str:
-    """`source_path` vault-relativo del fichero de la sonda (el índice cita con la raíz)."""
+    """Vault-relative `source_path` of the probe file (the index cites with the root)."""
     return f"{RESOURCES_DIR}/{name}"
 
 
 PROBE_EN_CONTROLS = frozenset({_expected("budget.md"), _expected("running.md")})
-"""Los dos pares ingleses: miden lo que cuesta indexar con stemmer español."""
+"""The two English pairs: they measure what indexing with a Spanish stemmer costs."""
 
 PROBE_DISTRACTORS = 52
-"""Relleno: sin él (`top_k=5` sobre 9 filas) el recall sería un techo y no mediría nada."""
+"""Filler: without it (`top_k=5` over 9 rows) recall would be a ceiling and would measure
+
+nothing.
+"""
 
 PROBE_FILLER = (
     "Nota de trabajo {i:02d} sobre archivos y carpetas del sistema. El proceso de "
@@ -80,7 +83,7 @@ FTS_DEPTH = 50
 
 
 def _docs() -> dict[str, str]:
-    """Documentos de la sonda: un objetivo por par morfológico + distractores distintos."""
+    """Probe documents: one target per morphological pair + distinct distractors."""
     docs: dict[str, str] = {}
     for _, name, sentence in PROBE_TARGETS:
         docs[name] = f"# {name}\n\n{sentence} Documento de referencia del expediente."
@@ -95,15 +98,15 @@ def _docs() -> dict[str, str]:
 
 
 def _fts_index(vault: Path) -> dict[str, Any]:
-    """Estado REAL del índice FTS (nombre, columnas, `language`) — leído, no supuesto."""
+    """REAL state of the FTS index (name, columns, `language`) — read, not assumed."""
     import lancedb
     from tepochcalli_flow.layout import DB_RELPATH, TABLE_NAME
 
     table = lancedb.connect(str(vault / DB_RELPATH)).open_table(TABLE_NAME)
     fts = [cfg for cfg in table.list_indices() if cfg.index_type == "FTS"]
     if len(fts) != 1:
-        # Dos índices FTS sobre la MISMA columna son ambiguos al consultar
-        # (`fts_columns` no los distingue): la sonda exige exactamente uno.
+        # Two FTS indexes over the SAME column are ambiguous when querying
+        # (`fts_columns` does not distinguish them): the probe requires exactly one.
         raise SystemExit(f"[probe] {len(fts)} índices FTS en 'text': medición ambigua")
     details = fts[0].index_details or {}
     return {
@@ -116,20 +119,20 @@ def _fts_index(vault: Path) -> dict[str, Any]:
 
 
 def _rebuild_fts(vault: Path, language: str) -> dict[str, Any]:
-    """Reemplaza el índice FTS `text` con `language` (API real del pin, no memoria)."""
+    """Replace the `text` FTS index with `language` (real pin API, not memory)."""
     import lancedb
     from tepochcalli_flow.layout import DB_RELPATH, TABLE_NAME
 
     table = lancedb.connect(str(vault / DB_RELPATH)).open_table(TABLE_NAME)
-    # `name="text"` = el nombre que declara cocoindex; con `replace=True` lo
-    # REEMPLAZA (sin nombre, lancedb crea un segundo índice `text_idx` y deja la
-    # columna con dos configuraciones: ambigua y no comparable).
+    # `name="text"` = the name cocoindex declares; with `replace=True` it
+    # REPLACES it (with no name, lancedb creates a second `text_idx` index and leaves the
+    # column with two configurations: ambiguous and not comparable).
     table.create_fts_index("text", name="text", language=language, replace=True)
     return _fts_index(vault)
 
 
 def _arm(vault: Path, language: str, top_k: int) -> list[dict[str, Any]]:
-    """Híbrido (producción) + pierna FTS sola para los 9 pares, con el índice actual."""
+    """Production hybrid + FTS-only leg for the 9 pairs, with the current index."""
     import lancedb
     from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
     from tepochcalli_flow.config import load_config
@@ -168,7 +171,7 @@ def _arm(vault: Path, language: str, top_k: int) -> list[dict[str, Any]]:
 
 
 def _summary(arm: list[dict[str, Any]]) -> dict[str, Any]:
-    """Recuento ES/EN de aciertos híbridos y de pares que el BM25 llega a rankear."""
+    """ES/EN count of hybrid hits and of pairs BM25 manages to rank."""
     es = [record for record in arm if record["expected"] not in PROBE_EN_CONTROLS]
     en = [record for record in arm if record["expected"] in PROBE_EN_CONTROLS]
     return {
@@ -182,12 +185,12 @@ def _summary(arm: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def run_probe(vault: Path, *, vault_root_env: str, top_k: int) -> dict[str, Any]:
-    """Construye el vault de la sonda, mide inglés vs español y devuelve el bloque JSON."""
+    """Build the probe vault, measures English vs Spanish and returns the JSON block."""
     from tepochcalli_flow import app as flow_app
 
     os.environ[vault_root_env] = str(vault)
     if vault.exists():
-        shutil.rmtree(vault)  # vault de la sonda: se reconstruye entero en cada corrida
+        shutil.rmtree(vault)  # probe vault: rebuilt whole on every run
     (vault / RESOURCES_DIR).mkdir(parents=True)
     for name, text in _docs().items():
         (vault / RESOURCES_DIR / name).write_text(text, encoding="utf-8")
@@ -197,8 +200,8 @@ def run_probe(vault: Path, *, vault_root_env: str, top_k: int) -> dict[str, Any]
     if report.indexed != expected:
         raise SystemExit(f"[probe] indexed={report.indexed} != {expected}")
 
-    # Explícito: el índice de la sonda es el de ESTA medición (el flow lo declara
-    # en inglés; se reconstruye para no depender de un estado previo).
+    # Explicit: the probe's index is that of THIS measurement (the flow declares it
+    # in English; it is rebuilt so as not to depend on a previous state).
     english_index = _rebuild_fts(vault, "English")
     english = _arm(vault, "English", top_k)
     spanish_index = _rebuild_fts(vault, "Spanish")

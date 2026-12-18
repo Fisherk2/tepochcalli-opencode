@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
-"""Criterio 1 de `docs/BACKLOG.md` — el vault funciona sin interferencias (Phase 6 · T9).
+"""Criterion 1 of `docs/BACKLOG.md` — the vault works without interference (Phase 6 · T9).
 
-Ejecuta el checklist de `specs/spec-vault-structure.md` §Testing sobre un vault
-**instalado por el wizard** (`install --non-interactive --skip-model`) y publica
-la evidencia:
+Runs the `specs/spec-vault-structure.md` §Testing checklist over a vault
+**installed by the wizard** (`install --non-interactive --skip-model`) and publishes
+the evidence:
 
-(a) `.obsidian/` byte-idéntico antes/después de `index_refresh()` + `search`;
-(b) 0 puertos nuevos escuchando (lista `ss -ltnp` antes/después publicada);
-(c) 0 entradas con prefijo punto fuera de las carpetas ocultas esperadas;
-(d) el vault sigue siendo válido (`opencode.json` parseable, `AGENTS.md`, bandejas).
+(a) `.obsidian/` byte-identical before/after `index_refresh()` + `search`;
+(b) 0 new listening ports (`ss -ltnp` list before/after published);
+(c) 0 dot-prefixed entries outside the expected hidden folders;
+(d) the vault is still valid (`opencode.json` parseable, `AGENTS.md`, trays).
 
-Sale 1 si algo falla: es una guarda, no un informe decorativo.
+Exits 1 if anything fails: it is a guard, not a decorative report.
 
-Interpretación de (c) — declarada, no implícita: el producto puede dejar
-carpetas ocultas **esperadas** en la raíz (`.tepochcalli/` runtime, `.opencode/`
-harness, `.obsidian/` del usuario, `.git/`, `.trash/`, y el `.gitignore` del
-payload) y el `.gitkeep` con que el payload versiona sus bandejas vacías. Lo que
-se persigue es que el motor **no esparza** basura oculta: por eso cualquier otra
-entrada punto-prefijada —en la raíz o a cualquier profundidad fuera de esos
-subárboles— es violación.
+Interpretation of (c) — stated, not implicit: the product may leave
+**expected** hidden folders at the root (`.tepochcalli/` runtime, `.opencode/`
+harness, the user's `.obsidian/`, `.git/`, `.trash/`, and the payload's `.gitignore`)
+and the `.gitkeep` with which the payload versions its empty trays. What is
+pursued is that the engine does **not scatter** hidden junk: so any other
+dot-prefixed entry —at the root or at any depth outside those
+subtrees— is a violation.
 
-`--fault obsidian|port` inyecta una interrupción a propósito (bytes en
-`.obsidian/app.json` o un `socket` a la escucha) **entre** las dos capturas: es
-la demostración archivada de que la guarda sabe fallar. Nunca se usa para
-aceptar.
+`--fault obsidian|port` deliberately injects an interruption (bytes in
+`.obsidian/app.json` or a listening `socket`) **between** the two captures: it is
+the archived demonstration that the guard knows how to fail. Never used to
+accept.
 """
 
 from __future__ import annotations
@@ -44,8 +44,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 PAYLOAD_SRC = REPO / "obsidian-workspace"
 
-# Artefactos de runtime/desarrollo que NUNCA viajan en el payload versionado
-# (mismas exclusiones que `.github/workflows/release.yml` al empaquetar).
+# Runtime/development artefacts that NEVER travel in the versioned payload
+# (same exclusions as `.github/workflows/release.yml` when packaging).
 PAYLOAD_SKIP = {
     "venv",
     "db",
@@ -63,24 +63,24 @@ PAYLOAD_SKIP = {
     ".obsidian",
 }
 
-# Carpetas/ficheros ocultos esperados en la raíz del vault (interpretación de (c)).
+# Expected hidden folders/files at the vault root (interpretation of (c)).
 HIDDEN_ALLOWED_ROOT = {".git", ".gitignore", ".obsidian", ".opencode", ".tepochcalli", ".trash"}
-"""Entradas punto-prefijadas esperadas EN LA RAÍZ del vault."""
+"""Expected dot-prefixed entries AT THE VAULT ROOT."""
 
 HIDDEN_ALLOWED_FILES = {".gitkeep"}
-"""`.gitkeep` es un placeholder del payload (bandejas vacías versionadas), no basura."""
+"""`.gitkeep` is a payload placeholder (versioned empty trays), not junk."""
 
-# Bandejas canónicas (D9.1); `00-resources/` la crea el wizard (D22), las demás
-# viajan en el payload del release.
+# Canonical trays (D9.1); `00-resources/` is created by the wizard (D22), the others
+# travel in the release payload.
 TRAYS = ["00-resources", "01-tasks", "02-drafts", "03-citations", "04-review", "05-outputs"]
 
 INDEX_ROOT = "00-resources"
-"""Raíz que reporta `index_refresh` por defecto (`INDEXER_DIR`, ADR-010).
+"""Root reported by `index_refresh` by default (`INDEXER_DIR`, ADR-010).
 
-Ojo: el wizard crea `00-resources/` (D22) y el payload trae `00-resources/`
-(alias pendiente en `spec-vault-structure` §Open Questions). La medición deja la
-nota en la raíz REAL que indexa el motor —lo que se mide es no-interferencia,
-no el alias— y el alias se publica como observación, nunca se silencia.
+Note: the wizard creates `00-resources/` (D22) and the payload brings `00-resources/`
+(pending alias in `spec-vault-structure` §Open Questions). The measurement leaves the
+note at the REAL root the engine indexes —what is measured is non-interference,
+not the alias— and the alias is published as an observation, never silenced.
 """
 
 NOTE_NAME = "nota-t9-no-interferencia.md"
@@ -99,7 +99,7 @@ OBSIDIAN_FILES = {
 
 
 def wizard_bin(explicit: str | None) -> Path:
-    """Wizard compilado: `--wizard`, `TEPOCHCALLI_BIN` o el target de la casa."""
+    """Compiled wizard: `--wizard`, `TEPOCHCALLI_BIN` or the house target."""
     candidates = [explicit, os.environ.get("TEPOCHCALLI_BIN")]
     target = os.environ.get("CARGO_TARGET_DIR", "/tmp/opencode/cargo-target")
     candidates += [
@@ -113,7 +113,7 @@ def wizard_bin(explicit: str | None) -> Path:
 
 
 def run(argv: list[str], timeout: int, cwd: Path | None = None) -> dict[str, object]:
-    """Subproceso en primer plano y observado: sin shell, con plazo y sin huérfanos."""
+    """Foreground, observed subprocess: no shell, with a deadline and no orphans."""
     proc = subprocess.run(
         argv,
         cwd=str(cwd) if cwd else None,
@@ -131,7 +131,7 @@ def run(argv: list[str], timeout: int, cwd: Path | None = None) -> dict[str, obj
 
 
 def build_payload(dest: Path) -> None:
-    """Copia el template COMPLETO del vault (lo que empaqueta el release), sin runtime."""
+    """Copy the COMPLETE vault template (what the release packages), with no runtime."""
 
     def ignore(_dir: str, names: list[str]) -> set[str]:
         return {name for name in names if name in PAYLOAD_SKIP or name.endswith(".pyc")}
@@ -140,7 +140,7 @@ def build_payload(dest: Path) -> None:
 
 
 def install_vault(work: Path, wizard: Path) -> tuple[Path, dict[str, object]]:
-    """Instala un vault nuevo con el wizard; `--skip-model` = salida-5 degradada."""
+    """Installs a new vault with the wizard; `--skip-model` = degraded output-5."""
     build_payload(work / "payload")
     vault = work / "vault"
     step = run(
@@ -162,10 +162,10 @@ def install_vault(work: Path, wizard: Path) -> tuple[Path, dict[str, object]]:
 
 
 def enable_embedder(vault: Path, wizard: Path) -> dict[str, object]:
-    """Re-entrada documentada por el propio wizard para la ruta 5 (RAG degradado).
+    """Documented re-entry of the wizard itself for route 5 (degraded RAG).
 
-    El snapshot del modelo se enlaza desde el cache HF del host: el gate lee del
-    `<vault>/.tepochcalli/models` que el propio wizard exige y no descarga nada.
+    The model snapshot is linked from the host's HF cache: the gate reads from
+    the `<vault>/.tepochcalli/models` the wizard itself requires and downloads nothing.
     """
     sys.path.insert(0, str(REPO / "tests"))
     from model_cache import link_model_cache, resolve_model_cache  # noqa: PLC0415
@@ -189,7 +189,7 @@ def enable_embedder(vault: Path, wizard: Path) -> dict[str, object]:
 
 
 def seed_obsidian(vault: Path) -> None:
-    """Simula un vault ya abierto por Obsidian (el wizard no toca `.obsidian/`)."""
+    """Simulate a vault already opened by Obsidian (the wizard never touches `.obsidian/`)."""
     config = vault / ".obsidian"
     config.mkdir(exist_ok=True)
     for name, body in OBSIDIAN_FILES.items():
@@ -198,7 +198,7 @@ def seed_obsidian(vault: Path) -> None:
 
 
 def tree_hash(root: Path) -> dict[str, object]:
-    """Hash de árbol: rutas relativas + bytes (nunca mtime, nunca solo nombres)."""
+    """Tree hash: relative paths + bytes (never mtime, never names alone)."""
     digest = hashlib.sha256()
     files: list[str] = []
     for path in sorted(p for p in root.rglob("*") if p.is_file()):
@@ -212,7 +212,7 @@ def tree_hash(root: Path) -> dict[str, object]:
 
 
 def ss_snapshot() -> dict[str, object]:
-    """`ss -ltnp` (con la lista cruda); `ss -ltn` si el host no deja `-p`."""
+    """`ss -ltnp` (with the raw list); `ss -ltn` if the host does not allow `-p`."""
     command = ["ss", "-ltnp"]
     proc = subprocess.run(command, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
@@ -228,7 +228,7 @@ def ss_snapshot() -> dict[str, object]:
 
 
 def hidden_violations(vault: Path) -> list[str]:
-    """Entradas punto-prefijadas fuera del allowlist declarado (carpetas podadas)."""
+    """Dot-prefixed entries outside the stated allowlist (pruned folders)."""
     violations: list[str] = []
     for dirpath, dirnames, filenames in os.walk(vault):
         relative = Path(dirpath).relative_to(vault)
@@ -237,7 +237,7 @@ def hidden_violations(vault: Path) -> list[str]:
             if not name.startswith("."):
                 continue
             if at_root and name in HIDDEN_ALLOWED_ROOT:
-                dirnames.remove(name)  # subárbol esperado: no se desciende
+                dirnames.remove(name)  # expected subtree: not descended into
             else:
                 violations.append(str(relative / name))
         for name in sorted(filenames):
@@ -248,7 +248,7 @@ def hidden_violations(vault: Path) -> list[str]:
 
 
 def validate_vault(vault: Path) -> dict[str, object]:
-    """(d) el vault sigue siendo un vault: JSON parseable, AGENTS.md y bandejas."""
+    """(d) the vault is still a vault: parseable JSON, AGENTS.md and trays."""
     checks: dict[str, object] = {}
     try:
         doc = json.loads((vault / "opencode.json").read_text(encoding="utf-8"))
@@ -270,7 +270,7 @@ def validate_vault(vault: Path) -> dict[str, object]:
 
 
 def server_params(vault: Path) -> tuple[list[str], dict[str, str]]:
-    """Spawnea el server EXACTAMENTE como lo hará el harness: `opencode.json`."""
+    """Spawns the server EXACTLY as the harness will: `opencode.json`."""
     doc = json.loads((vault / "opencode.json").read_text(encoding="utf-8"))
     entry = doc["mcp"]["servers"]["tepochcalli-rag"]
     program = Path(entry["command"][0])
@@ -295,7 +295,7 @@ def server_params(vault: Path) -> tuple[list[str], dict[str, str]]:
 
 
 def payload_of(result: object) -> dict[str, object]:
-    """Payload del wire: un solo `TextContent` con JSON (nunca texto libre)."""
+    """Wire payload: a single `TextContent` with JSON (never free text)."""
     content = result.content  # type: ignore[attr-defined]
     if len(content) != 1:
         raise SystemExit(f"wire inesperado: {len(content)} content blocks")
@@ -303,7 +303,7 @@ def payload_of(result: object) -> dict[str, object]:
 
 
 async def drive_vault(vault: Path, query: str) -> dict[str, object]:
-    """`index_refresh()` + `search` reales por stdio (sin puerto, hijo observado)."""
+    """Real `index_refresh()` + `search` over stdio (no port, observed child)."""
     from mcp import ClientSession, StdioServerParameters  # noqa: PLC0415
     from mcp.client.stdio import stdio_client  # noqa: PLC0415
 
@@ -318,7 +318,7 @@ async def drive_vault(vault: Path, query: str) -> dict[str, object]:
 
 
 def main() -> int:
-    """Instala (o reusa) el vault, mide las cuatro caras y decide PASS/FAIL."""
+    """Installs (or reuses) the vault, measures the four faces and decides PASS/FAIL."""
     parser = argparse.ArgumentParser(description="Criterio 1: no-interferencia con Obsidian (T9)")
     parser.add_argument("--vault", help="vault YA instalado (omite el install del wizard)")
     parser.add_argument("--wizard", help="ruta al binario tepochcalli")
@@ -382,7 +382,7 @@ def main() -> int:
 
         after = {"obsidian": tree_hash(vault / ".obsidian"), "ports": ss_snapshot()}
         new_ports = sorted(set(after["ports"]["endpoints"]) - set(before["ports"]["endpoints"]))
-        if new_ports:  # confirmación: un puerto real persiste, un ruido del host no
+        if new_ports:  # confirmation: a real port persists, host noise does not
             time.sleep(1.0)
             after["ports"] = ss_snapshot()
             new_ports = sorted(set(after["ports"]["endpoints"]) - set(before["ports"]["endpoints"]))
@@ -437,7 +437,7 @@ def main() -> int:
         publish(evidence)
         if args.evidence:
             target = Path(args.evidence)
-            target = target if target.is_absolute() else REPO / target  # relativa al repo
+            target = target if target.is_absolute() else REPO / target  # repo-relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
                 json.dumps(evidence, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
@@ -451,7 +451,7 @@ def main() -> int:
 
 
 def publish(evidence: dict[str, object]) -> None:
-    """Informe humano: las dos listas `ss` completas, hashes y veredicto."""
+    """Human report: both complete `ss` lists, hashes and verdict."""
     obsidian = evidence["obsidian"]
     ports = evidence["ports"]
     print("== Criterio 1 — no-interferencia con Obsidian (T9) ==")

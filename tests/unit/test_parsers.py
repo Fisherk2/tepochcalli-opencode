@@ -1,17 +1,17 @@
-"""Tests de fuentes y parseo Markdown/TXT (Phase 1, T5) — escritos en rojo antes que los módulos.
+"""Tests of Markdown/TXT sources and parsing (Phase 1, T5) — written red before the modules.
 
-Fuentes de verdad:
+Sources of truth:
 
-* specs/spec-rag-engine.md §Fuentes — whitelist `.md/.markdown/.txt/.pdf`,
-  exclusiones de segmentos-punto y `.git/**`, F3 (los include patterns por sí
-  solos NO excluyen dirs-punto) y F5 (`localfs` sin límite de tamaño ni hook:
-  >100MB / symlink roto / ilegible → `skipped` con motivo, sin abortar el delta).
-* specs/spec-rag-engine.md §Chunking — `RecursiveSplitter` con
-  `chunk_size=1536`, `chunk_overlap=192` en BYTES (D11); metadatos por chunk:
-  `source_path`, `heading` (nullable, D13), `char_start`/`char_end`, `doc_kind`
-  no nulos y `model`; identidad F1 `text[char_start:char_end] == chunk.text`.
-* tasks/todo.md → T5 (AC): fixture de anidamiento libre con 2 indexados y 1
-  excluido; skips tipados sin abortar el pase.
+* specs/spec-rag-engine.md §Sources — whitelist `.md/.markdown/.txt/.pdf`,
+dot-segment and `.git/**` exclusions, F3 (include patterns alone do NOT exclude dot-dirs) and F5
+(`localfs` with no size limit nor hook:
+>100MB / broken symlink / unreadable → `skipped` with a reason, without aborting the delta).
+* specs/spec-rag-engine.md §Chunking — `RecursiveSplitter` with
+`chunk_size=1536`, `chunk_overlap=192` in BYTES (D11); per-chunk metadata:
+`source_path`, `heading` (nullable, D13), `char_start`/`char_end`, non-null `doc_kind`
+and `model`; F1 identity `text[char_start:char_end] == chunk.text`.
+* tasks/todo.md → T5 (AC): free-nesting fixture with 2 indexed and 1
+excluded; typed skips without aborting the pass.
 """
 
 from __future__ import annotations
@@ -29,23 +29,23 @@ from tepochcalli_flow import config as flow_config
 FIXTURE_VAULT = Path(__file__).parents[1] / "fixtures" / "vault_markdown"
 
 BOM = "\ufeff"
-"""BOM UTF-8 como carácter: la lectura estricta lo conserva (contrato F1, ver Finding 1/2)."""
+"""UTF-8 BOM as a character: the strict reading keeps it (F1 contract, see Findings 1/2)."""
 
-# --- walk: fixture dorada de T5 ------------------------------------------------
+# --- walk: T5 golden fixture ------------------------------------------------
 
 
 def _entries(items: Iterable[source.WalkItem]) -> list[source.SourceEntry]:
-    """Filtra los elementos indexables de un pase de walk."""
+    """Filter the indexable elements of a walk pass."""
     return [item for item in items if isinstance(item, source.SourceEntry)]
 
 
 def _skips(items: Iterable[source.WalkItem]) -> list[source.SkippedSource]:
-    """Filtra los elementos descartados de un pase de walk."""
+    """Filter the discarded elements of a walk pass."""
     return [item for item in items if isinstance(item, source.SkippedSource)]
 
 
 def test_walk_sources_returns_two_indexable_files_with_canonical_source_paths() -> None:
-    """La fixture produce exactamente 2 entradas, con `source_path` POSIX prefijado (AC)."""
+    """The fixture produces exactly 2 entries, with a prefixed POSIX `source_path` (AC)."""
     items = source.walk_sources(FIXTURE_VAULT)
 
     assert {entry.source_path for entry in _entries(items)} == {
@@ -56,14 +56,14 @@ def test_walk_sources_returns_two_indexable_files_with_canonical_source_paths() 
 
 
 def test_walk_sources_excludes_dot_directories_f3() -> None:
-    """`.oculto/ignorar.md` jamás aparece: los segmentos-punto exigen excluded_patterns (F3)."""
+    """`.oculto/ignorar.md` never appears: dot-segments demand excluded_patterns (F3)."""
     items = source.walk_sources(FIXTURE_VAULT)
 
     assert all(".oculto" not in entry.source_path for entry in _entries(items))
 
 
 def test_walk_sources_excludes_non_whitelisted_extensions() -> None:
-    """`blob.bin` queda fuera de la whitelist sin abortar el pase (§Fuentes)."""
+    """`blob.bin` stays outside the whitelist without aborting the pass (§Sources)."""
     items = source.walk_sources(FIXTURE_VAULT)
 
     assert all(entry.doc_kind != "bin" for entry in _entries(items))
@@ -71,10 +71,10 @@ def test_walk_sources_excludes_non_whitelisted_extensions() -> None:
 
 
 def test_include_patterns_alone_would_index_dot_paths_proving_excludes_are_mandatory_f3() -> None:
-    """Control F3: SOLO con include patterns el globset real sí casa `.oculto/ignorar.md`.
+    """F3 control: with ONLY include patterns the real globset does match `.oculto/ignorar.md`.
 
-    Este test fallaría si `excluded_patterns=["**/.*", "**/.git/**"]` dejara de
-    aplicarse: con el matcher de solo-inclusión el archivo oculto se indexa.
+    This test would fail if `excluded_patterns=["**/.*", "**/.git/**"]` stopped
+    applying: with the include-only matcher the hidden file gets indexed.
     """
     include_only = PatternFilePathMatcher(included_patterns=list(source.WHITELIST_PATTERNS))
 
@@ -91,9 +91,9 @@ def test_include_patterns_alone_would_index_dot_paths_proving_excludes_are_manda
 
 
 def test_default_matcher_rejects_dot_paths_at_file_and_dir_level() -> None:
-    """El matcher por defecto rechaza `.oculto/`, `.git/` y `.oculto-secreto.md`.
+    """The default matcher rejects `.oculto/`, `.git/` and `.oculto-secreto.md`.
 
-    La negación corre en tiempo de globset, a nivel de fichero y de directorio.
+    Negation runs at globset time, at file and directory level.
     """
     matcher = source.build_path_matcher()
 
@@ -107,21 +107,24 @@ def test_default_matcher_rejects_dot_paths_at_file_and_dir_level() -> None:
 
 
 def test_walk_sources_raises_when_resource_root_is_missing() -> None:
-    """Un vault sin `00-resources/` es una instalación rota: fallo ruidoso, no vacío silencioso."""
+    """A vault with no `00-resources/` is a broken installation: loud failure, not a.
+
+    silent empty.
+    """
     with pytest.raises(FileNotFoundError, match="00-resources"):
         source.walk_sources(Path("/definitely/not/a/vault"))
 
 
-# --- walk: skips tipados por archivo (F5) --------------------------------------
+# --- walk: typed per-file skips (F5) --------------------------------------
 
 
 def test_walk_sources_skips_oversized_files_without_aborting_the_pass_f5(
     tmp_path: Path,
 ) -> None:
-    """Un archivo sobre el umbral se reporta como `oversized` y el resto del pase sigue (F5).
+    """A file over the threshold is reported `oversized` and the rest of the pass continues (F5).
 
-    El umbral es inyectable para no generar ficheros de 100MB en el repo: la
-    spec fija 100MB (DEFAULT_MAX_FILE_BYTES) y aquí un fichero de bytes basta.
+    The threshold is injectable so as not to generate 100MB files in the repo: the
+    spec sets 100MB (DEFAULT_MAX_FILE_BYTES) and here a bytes-sized file suffices.
     """
     recursos = tmp_path / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
@@ -134,19 +137,19 @@ def test_walk_sources_skips_oversized_files_without_aborting_the_pass_f5(
         ("00-resources/grande.md", source.SkipReason.OVERSIZED),
     ]
     assert [entry.source_path for entry in _entries(items)] == ["00-resources/chica.md"]
-    assert _skips(items)[0].detail  # el motivo lleva explicación, no solo el enum
+    assert _skips(items)[0].detail  # the reason carries an explanation, not just the enum
 
 
 def test_walk_sources_reports_broken_symlinks_with_reason_without_aborting_f5(
     tmp_path: Path,
 ) -> None:
-    """Un symlink roto se emite como `broken_symlink` —el conector lo traga en silencio (F5)—."""
+    """A broken symlink is emitted as `broken_symlink` —the connector swallows it silently (F5)—."""
     recursos = tmp_path / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
     (recursos / "sana.md").write_text("# Sana\n\nprosa.\n", encoding="utf-8")
     try:
         (recursos / "roto.md").symlink_to(tmp_path / "objetivo_inexistente.md")
-    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS with no symlinks
         pytest.skip(f"el filesystem no soporta symlinks: {exc}")
 
     items = source.walk_sources(tmp_path)
@@ -160,14 +163,14 @@ def test_walk_sources_reports_broken_symlinks_with_reason_without_aborting_f5(
 def test_walk_sources_rejects_symlinks_whose_target_escapes_the_vault(
     tmp_path: Path,
 ) -> None:
-    """Symlink cuyo objetivo resuelve FUERA del vault → `symlink_escape` (frontera D47).
+    """A symlink whose target resolves OUTSIDE the vault → `symlink_escape` (D47 boundary).
 
-    La frontera es el VAULT, no la raíz pedida: con N raíces, un link de una raíz
-    a otra es legítimo; solo lo que sale del vault se rechaza. Cubre los tres
-    caminos que el conector sí entrega: archivo apuntando fuera, cadena de dos
-    links (el segundo fuera) y directorio apuntando fuera. El conector emite
-    candidatos ya resueltos (`FilePath.__fspath__` devuelve el target), así que
-    la referencia del descarte es el propio target resuelto.
+    The boundary is the VAULT, not the requested root: with N roots, a link from one root
+    to another is legitimate; only what leaves the vault is rejected. Covers the three
+    paths the connector does deliver: a file pointing outside, a two-link chain
+    (the second outside) and a directory pointing outside. The connector emits
+    already-resolved candidates (`FilePath.__fspath__` returns the target), so
+    the discard's reference is the resolved target itself.
     """
     vault = tmp_path / "vault"
     recursos = vault / citation.RESOURCES_DIR
@@ -180,9 +183,9 @@ def test_walk_sources_rejects_symlinks_whose_target_escapes_the_vault(
     (directorio_fuera / "oculta.md").write_text("# Oculta\n\nsecreto.\n", encoding="utf-8")
     try:
         (recursos / "secreto.md").symlink_to(fuera)
-        (recursos / "cadena.md").symlink_to(recursos / "secreto.md")  # cadena de dos links
+        (recursos / "cadena.md").symlink_to(recursos / "secreto.md")  # chain of two links
         (recursos / "directorio").symlink_to(directorio_fuera, target_is_directory=True)
-    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS with no symlinks
         pytest.skip(f"el filesystem no soporta symlinks: {exc}")
 
     items = source.walk_sources(vault)
@@ -198,7 +201,7 @@ def test_walk_sources_rejects_symlinks_whose_target_escapes_the_vault(
 def test_classify_file_rejects_a_link_path_with_a_localizable_citation(
     tmp_path: Path,
 ) -> None:
-    """`classify_file` con la ruta-del-link (forma no resuelta) rechaza con cita localizable."""
+    """`classify_file` with the link-path (unresolved form) rejects with a locatable citation."""
     vault = tmp_path / "vault"
     recursos = vault / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
@@ -206,7 +209,7 @@ def test_classify_file_rejects_a_link_path_with_a_localizable_citation(
     fuera.write_text("# Fuera\n\nsecreto.\n", encoding="utf-8")
     try:
         (recursos / "secreto.md").symlink_to(fuera)
-    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS with no symlinks
         pytest.skip(f"el filesystem no soporta symlinks: {exc}")
 
     item = source.classify_file(
@@ -217,18 +220,18 @@ def test_classify_file_rejects_a_link_path_with_a_localizable_citation(
 
     assert isinstance(item, source.SkippedSource)
     assert item.reason == source.SkipReason.SYMLINK_ESCAPE
-    assert item.source_path == "00-resources/secreto.md"  # la cita del LINK, localizable
-    assert item.detail  # el motivo lleva explicación, no solo el enum
+    assert item.source_path == "00-resources/secreto.md"  # the LINK's citation, locatable
+    assert item.detail  # the reason carries an explanation, not just the enum
 
 
 def test_walk_sources_still_indexes_symlinks_that_stay_inside_the_resource(
     tmp_path: Path,
 ) -> None:
-    """Un symlink cuyo objetivo vive DENTRO del recurso NO se descarta: su contenido se indexa.
+    """A symlink whose target lives INSIDE the resource is NOT discarded: its content gets indexed.
 
-    El conector resuelve los symlinks al emitir candidatos, así que la cita de
-    un link interno es la de su objetivo: aquí se afirma que ningún
-    `symlink_escape` aparece y que el contenido acaba indexado.
+    The connector resolves symlinks when emitting candidates, so an internal
+    link's citation is its target's: here it is asserted that no
+    `symlink_escape` appears and that the content ends up indexed.
     """
     recursos = tmp_path / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
@@ -237,7 +240,7 @@ def test_walk_sources_still_indexes_symlinks_that_stay_inside_the_resource(
     (real / "original.md").write_text("# Original\n\nprosa.\n", encoding="utf-8")
     try:
         (recursos / "enlace.md").symlink_to(real / "original.md")
-    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS with no symlinks
         pytest.skip(f"el filesystem no soporta symlinks: {exc}")
 
     items = source.walk_sources(tmp_path)
@@ -249,7 +252,7 @@ def test_walk_sources_still_indexes_symlinks_that_stay_inside_the_resource(
 def test_walk_sources_skips_unreadable_files_without_aborting_f5(
     tmp_path: Path,
 ) -> None:
-    """Un archivo sin permiso de lectura se emite como `unreadable` y el pase completa (F5)."""
+    """A file with no read permission is emitted `unreadable` and the pass completes (F5)."""
     recursos = tmp_path / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
     prohibido = recursos / "prohibido.md"
@@ -273,12 +276,12 @@ def test_walk_sources_skips_unreadable_files_without_aborting_f5(
 
 
 def test_default_max_file_bytes_is_the_spec_threshold_of_100_mb() -> None:
-    """El umbral por defecto es el de la spec: >100MB → skipped (§Fuentes, F5)."""
+    """The default threshold is the spec's: >100MB → skipped (§Sources, F5)."""
     assert source.DEFAULT_MAX_FILE_BYTES == 100 * 1024 * 1024
 
 
 def test_whitelist_covers_the_eight_supported_formats_in_one_place() -> None:
-    """D43: las 8 extensiones viven en `WHITELIST_PATTERNS` y el matcher real las acepta."""
+    """D43: the 8 extensions live in `WHITELIST_PATTERNS` and the real matcher accepts them."""
     expected = {
         "**/*.md",
         "**/*.markdown",
@@ -294,12 +297,12 @@ def test_whitelist_covers_the_eight_supported_formats_in_one_place() -> None:
 
     matcher = source.build_path_matcher()
     for name in ("a.docx", "a.pptx", "a.xlsx", "a.xls"):
-        assert matcher.is_file_included(Path(name)), f"{name} debe estar en la whitelist"
+        assert matcher.is_file_included(Path(name)), f"{name} must be in the whitelist"
     assert not matcher.is_file_included(Path("a.rtf"))
 
 
 def test_extract_text_reads_markdown_and_txt_directly(tmp_path: Path) -> None:
-    """`.md`, `.markdown` y `.txt` se leen directamente (§Fuentes: lectura directa en T5)."""
+    """`.md`, `.markdown` and `.txt` are read directly (§Sources: direct reading at T5)."""
     md = tmp_path / "una.md"
     md.write_text("# Una\n\ncontenido **md**.\n", encoding="utf-8")
     markdown = tmp_path / "dos.markdown"
@@ -316,13 +319,13 @@ def test_extract_text_reads_markdown_and_txt_directly(tmp_path: Path) -> None:
 def test_extract_text_is_byte_equivalent_to_the_strict_utf8_decoder(
     tmp_path: Path, filename: str
 ) -> None:
-    """Equivalencia EXACTA con `read_text(encoding="utf-8", errors="strict")`, BOM incluido.
+    """EXACT equivalence with `read_text(encoding="utf-8", errors="strict")`, BOM included.
 
-    `app.index_file` delega la lectura en `extract_text`, así que ESTE string es
-    el documento de referencia sobre el que miden los offsets F1 (M2/F1): cualquier
-    divergencia del decodificador (`utf-8-sig` quita el BOM, `errors="replace"`
-    insera U+FFFD) desplazaría los offsets y rompería la identidad de cada fila
-    ya indexada. El caso con BOM ancla el peor byte posible del contrato.
+    `app.index_file` delegates reading to `extract_text`, so THIS string is
+    the reference document F1 offsets (M2/F1) are measured over: any
+    decoder divergence (`utf-8-sig` strips the BOM, `errors="replace"`
+    inserts U+FFFD) would shift the offsets and break every already-indexed row's identity.
+    The BOM case anchors the contract's worst possible byte.
     """
     path = tmp_path / filename
     path.write_bytes(BOM.encode("utf-8") + "# Título\n\nprosa con café.\n".encode())
@@ -330,12 +333,15 @@ def test_extract_text_is_byte_equivalent_to_the_strict_utf8_decoder(
     assert parsers.extract_text(path) == path.read_text(encoding="utf-8", errors="strict")
 
 
-# T7 retiró `PdfParserPendingError` y el skip `pdf_parser_pending`: la rama PDF vive en
-# `test_pdf.py` (parseo Docling, skip oversized de un PDF y error en PDF corrupto).
+# T7 retired `PdfParserPendingError` and the `pdf_parser_pending` skip: the PDF branch lives in
+# `test_pdf.py` (Docling parsing, oversized-PDF skip and error on a corrupt PDF).
 
 
 def test_extract_text_rejects_extensions_outside_the_whitelist(tmp_path: Path) -> None:
-    """`doc_kind_for` de T4 manda: extensión fuera de {md,markdown,txt,pdf} lanza, nunca degrada."""
+    """T4's `doc_kind_for` rules: an extension outside {md,markdown,txt,pdf} raises, never.
+
+    degrades.
+    """
     binario = tmp_path / "blob.bin"
     binario.write_bytes(b"\x00\x01")
 
@@ -343,15 +349,15 @@ def test_extract_text_rejects_extensions_outside_the_whitelist(tmp_path: Path) -
         parsers.extract_text(binario)
 
 
-# --- BOM: contrato único de decodificación (F1) ---------------------------------
+# --- BOM: single decoding contract (F1) ---------------------------------
 
 
 def test_extract_text_keeps_the_utf8_bom_as_a_character(tmp_path: Path) -> None:
-    """UTF-8 estricto conserva el BOM: forma parte del string sobre el que miden los offsets F1.
+    """Strict UTF-8 keeps the BOM: it is part of the string F1 offsets are measured over.
 
-    Ancla del decodificador de la lectura directa: si cambia a `utf-8-sig` (lo
-    elimina) o a `errors="replace"` (insera U+FFFD), la ruta de escritura de T6
-    debe cambiar a la vez — la identidad F1 exige UN solo string por archivo.
+    Anchor of the direct-reading decoder: if it changed to `utf-8-sig` (it
+    removes it) or to `errors="replace"` (it inserts U+FFFD), T6's write route
+    must change at once — F1 identity demands ONE single string per file.
     """
     con_bom = tmp_path / "con_bom.md"
     con_bom.write_bytes(BOM.encode() + "# Título\n\nprosa.\n".encode())
@@ -360,51 +366,51 @@ def test_extract_text_keeps_the_utf8_bom_as_a_character(tmp_path: Path) -> None:
 
 
 def test_extract_text_raises_on_bytes_that_are_not_utf8(tmp_path: Path) -> None:
-    """Bytes no UTF-8 → `UnicodeDecodeError`: el contrato es strict, nunca `replace` en silencio."""
+    """Non-UTF-8 bytes → `UnicodeDecodeError`: the contract is strict, never a silent `replace`."""
     latin = tmp_path / "latin.md"
-    latin.write_bytes(b"# T\xedtulo\n")  # latin-1: inválido en UTF-8 estricto
+    latin.write_bytes(b"# T\xedtulo\n")  # latin-1: invalid in strict UTF-8
 
     with pytest.raises(UnicodeDecodeError):
         parsers.extract_text(latin)
 
 
 def test_heading_before_does_not_mis_cite_a_yaml_comment_hidden_behind_a_bom() -> None:
-    """BOM + frontmatter: el comentario `#` YAML NO se devuelve como heading (falsa cita)."""
+    """BOM + frontmatter: the YAML `#` comment is NOT returned as a heading (false citation)."""
     text = BOM + "---\n# comentario YAML\ntitle: Nota\n---\n\nCuerpo.\n"
 
     assert citation.heading_before(text, text.index("Cuerpo")) is None
 
 
 def test_heading_before_recovers_the_first_atx_heading_hidden_by_a_bom() -> None:
-    """BOM + `# Título` en la línea 0: el BOM no oculta el heading ATX inicial."""
+    """BOM + `# Título` on line 0: the BOM does not hide the initial ATX heading."""
     text = BOM + "# Título con BOM\n\nprosa.\n"
 
     assert citation.heading_before(text, text.index("prosa")) == "Título con BOM"
 
 
 def test_chunk_document_respects_the_byte_budget_and_overlap_d11() -> None:
-    """Chunks ≤1536 BYTES, solape ≤192 BYTES en prosa y sin contenido perdido (D11).
+    """Chunks ≤1536 BYTES, overlap ≤192 BYTES in prose and no lost content (D11).
 
-    cocoindex 1.4.0 corta limpio en cada borde de heading (el chunk empieza en
-    la línea ATX, sin solape); dentro de prosa sí aplica el solape pedido. Por
-    eso se afirma el PRESUPUESTO sobre `nota.md` —ningún solape supera 192
-    bytes y los huecos son solo separadores— y que una prosa sintética sin
-    headings produce solape real entre chunks.
+    cocoindex 1.4.0 cuts cleanly at each heading boundary (the chunk starts at
+    the ATX line, with no overlap); inside prose the requested overlap does apply. Hence
+    the BUDGET is asserted over `nota.md` —no overlap exceeds 192
+    bytes and gaps are separators only— and that synthetic prose with no
+    headings produces real inter-chunk overlap.
     """
     text = (FIXTURE_VAULT / citation.RESOURCES_DIR / "nota.md").read_text(encoding="utf-8")
 
     chunks = parsers.chunk_document(text, "nota.md")
 
-    assert len(chunks) >= 3  # la fixture debe producir «varios» chunks
+    assert len(chunks) >= 3  # the fixture must produce “several” chunks
     for chunk in chunks:
         assert len(chunk.text.encode("utf-8")) <= 1536
     for previous, current in itertools.pairwise(chunks):
         if current.char_start <= previous.char_end:
             overlap = len(text[current.char_start : previous.char_end].encode("utf-8"))
-            assert overlap <= 192  # jamás exceder el presupuesto de solape (bytes)
+            assert overlap <= 192  # never exceed the overlap budget (bytes)
         else:
             gap = text[previous.char_end : current.char_start]
-            assert gap.strip() == ""  # corte limpio en heading: solo cae el separador
+            assert gap.strip() == ""  # clean heading cut: only the separator falls
 
     prose = ("La prosa sintética sin headings debe partirse en chunks con solape real. ") * 100
     prose_text = prose.strip() + "\n"
@@ -417,12 +423,15 @@ def test_chunk_document_respects_the_byte_budget_and_overlap_d11() -> None:
         for previous, current in itertools.pairwise(prose_chunks)
         if current.char_start <= previous.char_end
     ]
-    assert len(overlaps) == len(prose_chunks) - 1, "en prosa debe haber solape entre cada par"
+    assert len(overlaps) == len(prose_chunks) - 1, "in prose, overlap between each pair"
     assert all(0 < overlap <= 192 for overlap in overlaps)
 
 
 def test_every_chunk_carries_complete_non_null_citation_metadata() -> None:
-    """`source_path`, `char_start`, `char_end`, `doc_kind` y `model` no nulos en todo chunk (AC)."""
+    """`source_path`, `char_start`, `char_end`, `doc_kind` and `model` non-null in every.
+
+    chunk (AC).
+    """
     text = (FIXTURE_VAULT / citation.RESOURCES_DIR / "nota.md").read_text(encoding="utf-8")
     config = flow_config.Config(
         models_dir=Path("/tmp/modelos"),
@@ -433,7 +442,7 @@ def test_every_chunk_carries_complete_non_null_citation_metadata() -> None:
 
     assert chunks
     for chunk in chunks:
-        assert chunk.source_path == "00-resources/nota.md"  # POSIX relativo al vault
+        assert chunk.source_path == "00-resources/nota.md"  # vault-relative POSIX
         assert chunk.doc_kind == "md"
         assert isinstance(chunk.char_start, int)
         assert isinstance(chunk.char_end, int)
@@ -441,7 +450,7 @@ def test_every_chunk_carries_complete_non_null_citation_metadata() -> None:
 
 
 def test_heading_is_present_and_nullable_per_chunk_d13() -> None:
-    """`heading` siempre presente: el último `##` previo en md; `None` en un .txt sin jerarquía."""
+    """`heading` always present: the last preceding `##` in md; `None` in an unhierarchied .txt."""
     text = (FIXTURE_VAULT / citation.RESOURCES_DIR / "nota.md").read_text(encoding="utf-8")
     chunks = parsers.chunk_document(text, "nota.md")
     headings = [chunk.heading for chunk in chunks]
@@ -449,19 +458,19 @@ def test_heading_is_present_and_nullable_per_chunk_d13() -> None:
     assert any(heading is not None for heading in headings)
     assert all(
         heading is None or isinstance(heading, str) for heading in headings
-    )  # presente y nullable, jamás "" sintético
+    )  # present and nullable, never a synthetic ""
 
     plano = "Primera línea de texto plano.\nSegunda línea también plana.\n"
     txt_chunks = parsers.chunk_document(plano, "plano.txt")
 
-    assert txt_chunks, "un .txt debe producir chunks aunque no tenga headings"
+    assert txt_chunks, "a .txt must produce chunks even with no headings"
     for chunk in txt_chunks:
-        assert chunk.heading is None  # D13: nullable explícito, campo presente
+        assert chunk.heading is None  # D13: explicit nullable, present field
         assert chunk.doc_kind == "txt"
 
 
 def test_chunk_opening_on_an_atx_heading_cites_that_heading() -> None:
-    """Cocoindex 1.4.0 abre chunks en la línea ATX: ese chunk cita el heading que lo abre."""
+    """Cocoindex 1.4.0 opens chunks at the ATX line: that chunk cites the heading opening it."""
     text = (
         "# Raíz\n\n"
         + ("Primera sección con prosa suficiente para el presupuesto. " * 9)
@@ -482,9 +491,9 @@ def test_chunk_opening_on_an_atx_heading_cites_that_heading() -> None:
 
 
 def test_extracted_docx_with_atx_gets_the_scanner_heading_f31() -> None:
-    """F3.1 beta.17: donde el extracto trae ATX real, el escáner deriva el heading.
+    """F3.1 beta.17: where the extract carries real ATX, the scanner derives the heading.
 
-    Sin ATX previo al chunk sigue siendo `None` honesto, jamás inventado.
+    With no ATX preceding the chunk it stays an honest `None`, never invented.
     """
     text = "# Título del documento\n\n" + ("Prosa del informe con contenido citable. " * 120)
     chunks = parsers.chunk_document(text, "00-resources/informe.docx")
@@ -493,15 +502,15 @@ def test_extracted_docx_with_atx_gets_the_scanner_heading_f31() -> None:
     assert all(chunk.doc_kind == "docx" for chunk in chunks)
     assert any(chunk.heading == "Título del documento" for chunk in chunks)
     assert all(chunk.heading in (None, "Título del documento") for chunk in chunks), (
-        "ningún heading que no venga del ATX del extracto"
+        "no heading that does not come from the extract's ATX"
     )
 
 
 def test_extracted_pdf_without_atx_keeps_heading_none_f31() -> None:
-    """F3.1: un extracto PDF sin ATX (texto plano numerado) sigue `None` honesto.
+    """F3.1: a PDF extract with no ATX (numbered plain text) stays honest `None`.
 
-    Las líneas numeradas eran referencias al pie: prohibido inventar headings
-    por heurística — sin ATX en el extracto no hay heading que derivar.
+    The numbered lines were footnotes: inventing headings by heuristic is forbidden
+    — with no ATX in the extract there is no heading to derive.
     """
     text = "1. Primera referencia numerada del pie.\n2. Segunda línea plana sin título.\n" * 30
     chunks = parsers.chunk_document(text, "00-resources/articulo.pdf")
@@ -512,15 +521,15 @@ def test_extracted_pdf_without_atx_keeps_heading_none_f31() -> None:
 
 
 def test_chunk_document_returns_no_chunks_for_empty_text() -> None:
-    """Texto vacío → lista vacía: nada que citar, nada que validar."""
+    """Empty text → empty list: nothing to cite, nothing to validate."""
     assert parsers.chunk_document("", "vacia.md") == []
 
 
 def test_chunk_document_normalizes_source_path_before_citing() -> None:
-    """La ruta citada se normaliza con el dominio de T4 (vault-relativa).
+    """The cited path is normalized with T4's domain (vault-relative).
 
-    Sin prefijo, sin `./`, anidamiento intacto: el llamador entrega la ruta ya
-    relativa al vault (`relative_to(vault_root)`).
+    No prefix, no `./`, intact nesting: the caller delivers the path already
+    vault-relative (`relative_to(vault_root)`).
     """
     text = "# Título\n\nprosa.\n"
 
@@ -530,19 +539,19 @@ def test_chunk_document_normalizes_source_path_before_citing() -> None:
     assert {chunk.doc_kind for chunk in chunks} == {"markdown"}
 
 
-# --- camino vertical end-to-end (T5) -------------------------------------------
+# --- end-to-end vertical path (T5) -------------------------------------------
 
 
 def test_chunk_document_raises_instead_of_citing_a_chunk_whose_offsets_do_not_reproduce_its_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Contrato F1: un chunk cuya cita no se reproduce NUNCA se devuelve — se lanza.
+    """F1 contract: a chunk whose citation does not reproduce is NEVER returned — it raises.
 
-    Si el splitter produjera offsets incoherentes con su propio texto,
-    `chunk_document` debe propagar `CitationError` en vez de emitir un
-    `DocumentChunk` con cita rota: la fila de Phase 2 no puede citar un rango
-    que no reproduce `text[char_start:char_end]`. Se fuerza la comprobación a
-    False para aislar la política de la aritmética real del splitter.
+    If the splitter produced offsets incoherent with its own text,
+    `chunk_document` must propagate `CitationError` instead of emitting a
+    `DocumentChunk` with a broken citation: Phase 2's row cannot cite a range
+    that does not reproduce `text[char_start:char_end]`. The check is forced to
+    False to isolate the policy from the splitter's real arithmetic.
     """
     monkeypatch.setattr(parsers, "verify_slice_identity", lambda *args, **kwargs: False)
 
@@ -551,7 +560,7 @@ def test_chunk_document_raises_instead_of_citing_a_chunk_whose_offsets_do_not_re
 
 
 def test_end_to_end_walk_extract_chunk_preserves_nesting_and_slices() -> None:
-    """Walk → extract → chunk sobre la fixture: anidamiento conservado e identidad F1 por chunk."""
+    """Walk → extract → chunk over the fixture: nesting preserved and F1 identity per chunk."""
     items = source.walk_sources(FIXTURE_VAULT)
     entries = _entries(items)
 
@@ -563,16 +572,16 @@ def test_end_to_end_walk_extract_chunk_preserves_nesting_and_slices() -> None:
             total_chunks += 1
             assert citation.verify_slice_identity(
                 text, chunk.char_start, chunk.char_end, chunk.text
-            ), f"identidad F1 rota en {chunk.source_path} [{chunk.char_start}, {chunk.char_end})"
+            ), f"F1 identity broken in {chunk.source_path} [{chunk.char_start}, {chunk.char_end})"
 
-    assert total_chunks >= 4  # la nota raíz da varios chunks y la anidada al menos uno
+    assert total_chunks >= 4  # the root note yields several chunks and the nested one at least one
     assert {entry.source_path for entry in entries} == {
         "00-resources/nota.md",
-        "00-resources/sub/carpeta/anidada.md",  # anidamiento libre preservado (D9.1)
+        "00-resources/sub/carpeta/anidada.md",  # free nesting preserved (D9.1)
     }
 
 
-# --- heading: cursor incremental ≡ barrido naive (F1, sin deriva semántica) -----
+# --- heading: incremental cursor ≡ naive sweep (F1, with no semantic drift) -----
 
 _TORTURA_SEPARADORES = (
     "---\n# comentario YAML\ntitle: Tortura\n---\n\n"
@@ -581,11 +590,11 @@ _TORTURA_SEPARADORES = (
     "Párrafo con \u2028 separador unicode.\nOtra línea con \x85 NEL.\n"
     "Y un \rviejo salto de carro.\n\n## Cierre ##\n\nFinal.\n"
 )
-"""Documento de tortura SIN BOM (el BOM tiene sus tests dedicados arriba)."""
+"""Torture document WITHOUT a BOM (the BOM has its dedicated tests above)."""
 
 
 def _naive_heading_before(text: str, char_start: int) -> str | None:
-    """Referencia congelada del barrido naive previo al cursor (espejo del algoritmo de T4)."""
+    """Frozen reference of the pre-cursor naive sweep (mirror of T4's algorithm)."""
     heading: str | None = None
     fence: str | None = None
     in_frontmatter = False
@@ -614,13 +623,13 @@ def _naive_heading_before(text: str, char_start: int) -> str | None:
 
 
 def test_heading_scanner_cursor_matches_the_naive_scan_for_every_offset() -> None:
-    """Cursor incremental ≡ barrido naive, offset a offset (F1: cero deriva semántica).
+    """Incremental cursor ≡ naive sweep, offset by offset (F1: zero semantic drift).
 
-    Los tests de borde de `test_citation.py` pinan la semántica en casos puntuales;
-    este diferencial la afirma COMPLETA sobre separadores difíciles (CRLF partido
-    a media, carro suelto, separadores Unicode) usando UN solo cursor compartido
-    —el patrón de `chunk_document`— con consultas monótonas, una consulta
-    retrocedente (que reinicia) y una negativa (slicing de Python).
+    `test_citation.py`'s edge tests pin the semantics in point cases;
+    this differential asserts it COMPLETE over hard separators (split CRLF
+    midway, lone CR, Unicode separators) using ONE single shared cursor
+    —`chunk_document`'s pattern— with monotone queries, one
+    backwards query (which resets) and a negative one (Python slicing).
     """
     scanner = citation.HeadingScanner(_TORTURA_SEPARADORES)
     offsets = [-3, -1, 0, *range(len(_TORTURA_SEPARADORES) + 1)]
@@ -628,4 +637,4 @@ def test_heading_scanner_cursor_matches_the_naive_scan_for_every_offset() -> Non
     for offset in offsets:
         assert scanner.heading_before(offset) == _naive_heading_before(
             _TORTURA_SEPARADORES, offset
-        ), f"divergencia cursor vs naive en offset {offset}"
+        ), f"cursor vs naive divergence at offset {offset}"

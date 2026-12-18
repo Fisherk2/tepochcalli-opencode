@@ -1,63 +1,62 @@
-"""T7: fixtures ADVERSAS del presupuesto — ≤1600 tokens en TODAS (plan §6, AC de CP-C).
+"""T7: ADVERSARIAL budget fixtures — ≤1600 tokens in ALL of them (plan §6, CP-C AC).
 
-Fuentes de verdad:
+Sources of truth:
 
-* tasks/todo.md T7 + tasks/plan.md §6 T7 — fixtures adversas (unicode CJK/emoji,
-  query >10 000 chars → `VALIDATION_ERROR` vía el ADAPTADOR, chunk de 1536
-  bytes, PDF con tablas, chunk multibyte); payload de `search` ≤1600 tokens en
-  todas ellas; con corte ⇒ `truncated: true` y orden por score respetado.
-* specs/spec-mcp-server.md §Presupuesto de tokens — techo 1600 sobre la suma
-  estimada (chars/4 + 25 por resultado); `rag_status` <200 lo cubre T4
-  (`test_mcp_rag_status.py`, ya verde).
-* docs/BACKLOG.md criterio 4 — ≤2000 tokens/consulta incluyendo contexto (el techo
-  1600 deja ≥400 de margen para pregunta + respuesta).
+* tasks/todo.md T7 + tasks/plan.md §6 T7 — adversarial fixtures (CJK/emoji unicode,
+query >10 000 chars → `VALIDATION_ERROR` via the ADAPTER, 1536-byte chunk,
+PDF with tables, multibyte chunk); `search` payload ≤1600 tokens in
+all of them; with a cut ⇒ `truncated: true` and score order respected.
+* specs/spec-mcp-server.md §Token budget — 1600 ceiling over the estimated sum
+(chars/4 + 25 per result); `rag_status` <200 covered by T4
+(`test_mcp_rag_status.py`, already green).
+* docs/BACKLOG.md criterion 4 — ≤2000 tokens/query including context (the
+1600 ceiling leaves ≥400 of margin for question + answer).
 
-Decisiones de test, documentadas a propósito (convención de T2/T6):
+Test decisions, documented on purpose (T2/T6 convention):
 
-* **Indexación SIEMPRE en subproceso** con `TEPOCHCALLI_VAULT_ROOT` propio
-  (mismo patrón e indexador compartido que T2 — hoy
-  `support.mcp_server.index_vault`, extracción R4 de T8): el environment
-  global de cocoindex no admite dos vaults en el proceso padre.
-* **Reutilización de T2**: `IndexedVault`, `_search` y `_backend_on` se
-  importan del módulo de T2; la COMPOSICIÓN del vault adverso vive en el
-  `conftest.py` de este directorio como fixture de SESIÓN (P0-1): T7 y T6
-  comparten UNA indexación del mismo contenido en vez de dos.
-* **Premisas de fixture vía `parsers`** (chunker real de Phase 1, sin red): el
-  tamaño de chunk (1536 BYTES, D11), la multibyte-idad y la tabla del PDF son
-  propiedades deterministas de `parsers.extract_text`/`chunk_document`; lo que
-  `search` devuelve sobre las fuentes MD se verifica aparte CON retrieval real
-  (`path_filter` para anclar cada fixture). El PDF se prueba además a nivel
-  handler (budget post-retrieval) Y con retrieval real sobre el índice
-  (F-T7-2 cerrado: `app.index_file` ya delega en `parsers.extract_text`).
-* **Cero aserciones de reloj** (regla anti-flake T3): aquí SOLO se miden
-  tokens — la latencia vive en `tests/benchmarks/bench_search.py` (medición
-  local, jamás en la suite de corrección).
+* **Indexing ALWAYS in a subprocess** with its own `TEPOCHCALLI_VAULT_ROOT`
+(same pattern and shared indexer as T2 — today
+`support.mcp_server.index_vault`, T8's R4 extraction): cocoindex's global
+environment admits no two vaults in the parent process.
+* **Reuse of T2**: `IndexedVault`, `_search` and `_backend_on` are
+imported from T2's module; the adversarial vault's COMPOSITION lives in this
+directory's `conftest.py` as a SESSION fixture (P0-1): T7 and T6
+share ONE indexing of the same content instead of two.
+* **Fixture premises via `parsers`** (Phase 1's real chunker, no network): the
+chunk size (1536 BYTES, D11), multibyte-ness and the PDF table are
+deterministic properties of `parsers.extract_text`/`chunk_document`; what
+`search` returns over the MD sources is verified apart WITH real retrieval
+(`path_filter` to anchor each fixture). The PDF is additionally tested at
+handler level (post-retrieval budget) AND with real retrieval over the index
+(F-T7-2 closed: `app.index_file` now delegates to `parsers.extract_text`).
+* **Zero clock assertions** (T3 anti-flake rule): only tokens are measured here
+— latency lives in `tests/benchmarks/bench_search.py` (local measurement,
+never in the correctness suite).
 
-Hallazgos de T7 que este módulo deja por escrito (medidos, no estimados):
+T7 findings this module records (measured, not estimated):
 
-* **F-T7-1 — la envoltura del JSON no está en la fórmula de plan §5.** El gate
-  del contrato (Σ `estimate_tokens(text)` ≤ 1600, la «suma estimada» de
-  spec §Presupuesto que `apply_budget` garantiza) se cumple en TODAS las
-  fixtures; pero el JSON completo (`content[0].text`) suma **≈ +150 tokens** de
-  envoltura — query echo + claves JSON + paths — que plan §5 no contabiliza.
-  Peor caso medido en este módulo: contract **1590** → serializado **1740**.
-  Por eso `_assert_within_budget` hace gate del contrato, ACOTA el exceso de la
-  envoltura (≤200 tokens) y PUBLICA ambos números en cada fallo: recortar más
-  exigiría cambiar la fórmula congelada de plan §5 (decisión de docs, vedada
-  aquí — se propone al lead para T10).
-* **F-T7-2 — el flow NO indexaba PDFs (CERRADO con este fix).** `app.index_file`
-  (flow/) leía TODO con `read_text(utf-8)`; un PDF fallaba con `UnicodeDecodeError`
-  y el fallo por fichero se ABSORBE en `skipped` (rc=0, sin abortar), así que
-  un vault con PDFs los indexa en silencio… nunca. La rama Docling
-  (`parsers.extract_text`) existe y funciona (lo prueba este módulo) pero
-  NUNCA se enganchó en `index_file` — los tests de Phase 1 llaman a `parsers`
-  directamente y no lo vieron. Prueba reproducida aquí con traceback
-  (`'utf-8' codec can't decode byte 0xe2 in position 10'` sobre el header del
-  PDF). **Fix aplicado:** `index_file` delega en `parsers.extract_text(file_path)`
-  (vía `asyncio.to_thread`: Docling corre en un thread y no satura el loop del
-  environment), el PDF indexa de verdad y este módulo lo prueba de punta a
-  punta: filas con identidad F1 sobre el markdown extraído + `search` real con
-  `offsets_ref == "extract"`.
+* **F-T7-1 — the JSON wrapper is not in plan §5's formula.** The contract gate
+(Σ `estimate_tokens(text)` ≤ 1600, the “estimated sum” of spec §Budget that
+`apply_budget` guarantees) holds in ALL fixtures; but the complete JSON
+(`content[0].text`) adds **≈ +150 tokens** of wrapper — query echo + JSON keys + paths —
+that plan §5 does not account for. Measured worst case in this module: contract **1590**
+→ serialized **1740**. Hence `_assert_within_budget` gates the contract, BOUNDS the wrapper
+excess (≤200 tokens) and PUBLISHES both numbers on every failure: trimming more
+would demand changing plan §5's frozen formula (a docs decision, forbidden
+here — proposed to the lead for T10).
+* **F-T7-2 — the flow did NOT index PDFs (CLOSED with this fix).** `app.index_file`
+(flow/) read EVERYTHING with `read_text(utf-8)`; a PDF failed with `UnicodeDecodeError`
+and the per-file failure is ABSORBED into `skipped` (rc=0, no abort), so
+a vault with PDFs indexes them silently… never. The Docling branch
+(`parsers.extract_text`) exists and works (this module proves it) but
+was NEVER hooked into `index_file` — Phase 1 tests call `parsers`
+directly and did not see it. Proof reproduced here with a traceback
+(`'utf-8' codec can't decode byte 0xe2 in position 10` over the PDF header).
+**Fix applied:** `index_file` delegates to `parsers.extract_text(file_path)`
+(via `asyncio.to_thread`: Docling runs in a thread and does not saturate the
+environment loop), the PDF really indexes and this module proves it end to
+end: rows with F1 identity over the extracted markdown + real `search` with
+`offsets_ref == "extract"`.
 """
 
 from __future__ import annotations
@@ -82,10 +81,10 @@ from test_mcp_search import (
     _search,
 )
 
-# Mismo filtro que `test_pdf.py` (TD-9): los DeprecationWarnings INTERNOS de
-# Docling al usarse su propia API default no son de este código ni de los
-# nuestros. Scope de módulo (igual que allí) para preservar la regla de la
-# suite: exactamente UN warning — el FutureWarning esperado de TD-9.
+# Same filter as `test_pdf.py` (TD-9): the INTERNAL DeprecationWarnings of
+# Docling when using its own default API are neither from this code nor from
+# ours. Module scope (as there) to preserve the suite rule:
+# exactly ONE warning — TD-9's expected FutureWarning.
 pytestmark = [
     pytest.mark.filterwarnings("ignore:`force_full_page_ocr` is deprecated:DeprecationWarning"),
     pytest.mark.filterwarnings(
@@ -94,39 +93,39 @@ pytestmark = [
 ]
 
 TABLE_PDF = Path(__file__).parents[1] / "fixtures" / "pdf" / "tablas_t7.pdf"
-"""PDF adverso CON TABLA rejillada (regenerable: `gen_fixture_pdf.py <destino> --tabla`)."""
+"""Adversarial PDF WITH a gridded TABLE (regenerable: `gen_fixture_pdf.py <dest> --tabla`)."""
 
 DENSE_ANCHOR = "zarpatoria"
-"""Término léxico único del fixture denso — la consulta que fuerza el corte."""
+"""Unique lexical term of the dense fixture — the query forcing the cut."""
 
 DENSE_SECTIONS = 8
-"""Secciones del fixture denso: ≥8 chunks casi al tope de 1536 bytes."""
+"""Sections of the dense fixture: ≥8 chunks near the 1536-byte cap."""
 
 CJK_QUERY = "東京の天気とメトリクスの観測 🚀"
-"""Fixture adversa unicode: consulta CJK + emoji."""
+"""Unicode adversarial fixture: CJK + emoji query."""
 
 EMOJI_LATIN_QUERY = "métricas 📊 de cobertura 🚀 pediatría"
-"""Fixture adversa emoji embebidos en texto latin-1."""
+"""Adversarial fixture: emoji embedded in latin-1 text."""
 
 DENSE_QUERY = f"{DENSE_ANCHOR} segmentación de texto denso"
-"""Consulta sobre el fixture denso (con `path_filter` ancla, es determinista)."""
+"""Query over the dense fixture (with anchoring `path_filter`, it is deterministic)."""
 
 PDF_QUERY = "presupuesto de latencia embed ensamblado ipc"
-"""Consulta cuyo vocabulario vive en la TABLA del PDF adverso."""
+"""Query whose vocabulary lives in the adversarial PDF's TABLE."""
 
 GOLDEN_QUERY = "whitelist de extensiones indexables"
-"""Consulta dorada corta — el caso base dentro del mismo payload."""
+"""Short golden query — the base case inside the same payload."""
 
 CONTRACT_CEILING = budget.PAYLOAD_TOKEN_CEILING
-"""Techo del contrato: 1600 tokens (plan §5, criterio 4)."""
+"""Contract ceiling: 1600 tokens (plan §5, criterion 4)."""
 
 WRAPPER_TOKENS_BOUND = 200
-"""Cota diagnosticada (T7) para el exceso del JSON completo sobre plan §5.
+"""Diagnosed bound (T7) for the full JSON's excess over plan §5.
 
-Medido en este módulo: ≤150 tokens (query echo corta + claves JSON + paths);
-200 deja holgura y convierte cualquier ensanchamiento de la envoltura (p. ej.
-scores float más largos) en un fallo VISIBLE. NO es un techo del contrato: el
-1600 vive sobre la fórmula de plan §5 — ver hallazgo F-T7-1 del docstring.
+Measured in this module: ≤150 tokens (short query echo + JSON keys + paths);
+200 leaves slack and turns any wrapper widening (e.g.
+longer float scores) into a VISIBLE failure. It is NOT a contract ceiling: the
+1600 lives over plan §5's formula — see finding F-T7-1 of the docstring.
 """
 
 _DENSE_SENTENCES = (
@@ -151,7 +150,7 @@ _CJK_SENTENCES = (
 
 
 def _dense_content() -> str:
-    """Prosa densa (~30 KB, 8 secciones) para chunks cerca del tope de 1536 bytes."""
+    """Dense prose (~30 KB, 8 sections) for chunks near the 1536-byte cap."""
     sections = [f"# Documento denso sobre {DENSE_ANCHOR}\n"]
     for index in range(DENSE_SECTIONS):
         body = " ".join(
@@ -162,7 +161,7 @@ def _dense_content() -> str:
 
 
 def _cjk_content() -> str:
-    """CJK denso + emoji (~4 500 chars ≈ 13 KB): chunks multibyte, bytes ≫ chars."""
+    """Dense CJK + emoji (~4 500 chars ≈ 13 KB): multibyte chunks, bytes ≫ chars."""
     sections = ["# 東京の天気観測ノート\n"]
     for index in range(6):
         body = " ".join(
@@ -172,34 +171,34 @@ def _cjk_content() -> str:
     return "".join(sections)
 
 
-# El vault adverso y su builder viven en `conftest.py` de este directorio
-# (fixture de SESIÓN compartido con `test_mcp_token_budget` — P0-1): aquí solo
-# se consume. El PDF se COPIA y se INDEXA de verdad allí (fix de F-T7-2:
-# `index_file` delega en `parsers.extract_text`, Docling corre dentro del
-# subproceso): su presencia en el índice es lo que hace firme el test de
-# búsqueda sobre el PDF indexado.
+# The adversarial vault and its builder live in this directory's `conftest.py`
+# (SESSION fixture shared with `test_mcp_token_budget` — P0-1): here it is only
+# consumed. The PDF is COPIED and really INDEXED there (F-T7-2 fix:
+# `index_file` delegates to `parsers.extract_text`, Docling runs inside the
+# subprocess): its presence in the index is what makes the search test over
+# the indexed PDF firm.
 
 
 @pytest.fixture(scope="module")
 def backend(adversarial_vault: IndexedVault) -> Iterator[_VaultSearchBackend]:
-    """Backend real sobre el vault adverso — PRIMED (patrón M3 de T2, `_backend_on`)."""
+    """Real backend over the adversarial vault — PRIMED (T2's M3 pattern, `_backend_on`)."""
     yield from _backend_on(adversarial_vault)
 
 
 @pytest.fixture(scope="module")
 def pdf_markdown() -> str:
-    """Texto del PDF tabular extraído por markitdown (rama real de `parsers`)."""
+    """Text of the tabular PDF extracted by markitdown (real `parsers` branch)."""
     return parsers.extract_text(TABLE_PDF)
 
 
 @pytest.fixture(scope="module")
 def pdf_chunks(pdf_markdown: str) -> list[DocumentChunk]:
-    """Chunks REALES del PDF tabular (`chunk_document` sobre su markdown, F1 intacta)."""
+    """REAL chunks of the tabular PDF (`chunk_document` over its markdown, F1 intact)."""
     return parsers.chunk_document(pdf_markdown, "00-resources/tablas.pdf")
 
 
 def _read_pdf_rows(vault: Path) -> list[dict[str, object]]:
-    """Filas de `tablas.pdf` en LanceDB — solo lectura (patrón `_count_chunks` de T2)."""
+    """`tablas.pdf` rows in LanceDB — read-only (T2's `_count_chunks` pattern)."""
     import lancedb
 
     async def _go() -> list[dict[str, object]]:
@@ -215,37 +214,37 @@ def _read_pdf_rows(vault: Path) -> list[dict[str, object]]:
 
 
 class _StaticBackend:
-    """Doble mínimo del puerto `SearchBackend` con chunks REALES dados de alta.
+    """Minimal double of the `SearchBackend` port with REAL given chunks.
 
-    Patrón sancionado por T2 para presupuesto: `apply_budget` corre DESPUÉS del
-    retrieval, así que entregar los `DocumentChunk` reales del PDF convertidos
-    al puerto `CitedChunk` ejercita handler y budget idénticos a producción —
-    solo cambia quién elige los chunks.
+    Pattern sanctioned by T2 for budget: `apply_budget` runs AFTER
+    retrieval, so delivering the PDF's real `DocumentChunk`s converted
+    to the `CitedChunk` port exercises handler and budget identical to production —
+    only who picks the chunks changes.
     """
 
     def __init__(self, chunks: Sequence[CitedChunk]) -> None:
-        """Guarda los chunks que `cited_chunks` devolverá (hasta `top_k`)."""
+        """Store the chunks `cited_chunks` will return (up to `top_k`)."""
         self._chunks = list(chunks)
 
     @property
     def expected_model(self) -> str:
-        """Modelo configurado — el mismo que las filas del vault real."""
+        """Configured model — the same as the real vault's rows."""
         return SAMPLE_MODEL
 
     async def index_models(self) -> set[str]:
-        """Índice «con modelo conocido»: el default, igual que el vault dorado."""
+        """“Index with a known model”: the default, same as the golden vault."""
         return {SAMPLE_MODEL}
 
     async def cited_chunks(
         self, query: str, top_k: int, path_filter: str | None
     ) -> list[CitedChunk]:
-        """Los primeros `top_k` chunks del fixture, en orden (scores ya descendentes)."""
-        del query, path_filter  # el fixture no busca: entrega su lista fija
+        """Return the fixture's first `top_k` chunks, in order (scores already descending)."""
+        del query, path_filter  # the fixture does not search: it delivers its fixed list
         return self._chunks[:top_k]
 
 
 def _cited_chunks(chunks: Sequence[DocumentChunk]) -> list[CitedChunk]:
-    """`DocumentChunk` real → puerto `CitedChunk` con score sintético descendente (patrón T2)."""
+    """Real `DocumentChunk` → `CitedChunk` port with descending synthetic scores (T2 pattern)."""
     return [
         CitedChunk(
             text=chunk.text,
@@ -261,16 +260,16 @@ def _cited_chunks(chunks: Sequence[DocumentChunk]) -> list[CitedChunk]:
 
 
 def _assert_within_budget(payload: dict[str, object]) -> None:
-    """≤1600 por la fórmula del contrato + envoltura acotada y PUBLICADA (F-T7-1).
+    """≤1600 by the contract formula + bounded and PUBLISHED wrapper (F-T7-1).
 
-    * `contract` = Σ `estimate_tokens(text)` sobre los resultados — la «suma
-      estimada» de spec §Presupuesto que `apply_budget` garantiza: ES el gate
-      de 1600, y es sobre el que plan §5 define el techo del payload.
-    * `serialized` = `estimate_tokens` del JSON COMPLETO (`ensure_ascii=False`,
-      idéntico a `content[0].text`): su EXCESO sobre el contrato (query echo +
-      claves JSON + paths, ≈150 medidos) se acota a `WRAPPER_TOKENS_BOUND` y
-      AMBOS números viajan en el mensaje de cualquier fallo — ver hallazgo
-      F-T7-1 del docstring del módulo antes de tocar este gate.
+    * `contract` = Σ `estimate_tokens(text)` over the results — the “estimated
+    sum” of spec §Budget that `apply_budget` guarantees: IT is the 1600
+    gate, and the one plan §5 defines the payload ceiling over.
+    * `serialized` = `estimate_tokens` of the COMPLETE JSON (`ensure_ascii=False`,
+    identical to `content[0].text`): its EXCESS over the contract (query echo +
+    JSON keys + paths, ≈150 measured) is bounded to `WRAPPER_TOKENS_BOUND` and
+    BOTH numbers travel in any failure message — see finding F-T7-1 of the
+    module docstring before touching this gate.
     """
     assert "error" not in payload, payload
     results = payload["results"]
@@ -279,40 +278,40 @@ def _assert_within_budget(payload: dict[str, object]) -> None:
     scores = [float(result["score"]) for result in results]
     serialized = budget.estimate_tokens(json.dumps(payload, ensure_ascii=False))
     assert contract <= CONTRACT_CEILING, (
-        f"coste de contrato {contract} > {CONTRACT_CEILING} (serialized={serialized})"
+        f"contract cost {contract} > {CONTRACT_CEILING} (serialized={serialized})"
     )
     assert 0 <= serialized - contract <= WRAPPER_TOKENS_BOUND, (
-        f"envoltura {serialized - contract} tokens fuera de cota "
-        f"(contract={contract}, serialized={serialized})"
+        f"wrapper {serialized - contract} tokens "
+        f"out of bound (contract={contract}, serialized={serialized})"
     )
     assert scores == sorted(scores, reverse=True), scores
 
 
-# --- premisas de fixture: el chunker de Phase 1 produce lo que el AC pide -------------
+# --- fixture premises: Phase 1's chunker produces what the AC asks -------------
 
 
 def test_dense_fixture_yields_near_cap_chunks_of_at_most_1536_bytes() -> None:
-    """Chunk de 1536 bytes (D11): ≥8 chunks, alguno cerca del tope, NUNCA >1536.
+    """1536-byte chunk (D11): ≥8 chunks, some near the cap, NEVER >1536.
 
-    El splitter empaqueta en fronteras de oración, así que los chunks quedan
-    CERCA del tope (no exactos en 1536); la premisa que importa para el corte
-    es la última: 8 chunks así no caben en 1600, luego `top_k=8` SIEMPRE corta.
+    The splitter packs at sentence boundaries, so chunks land
+    NEAR the cap (not exact at 1536); the premise that matters for the cut
+    is the last one: 8 such chunks do not fit in 1600, so `top_k=8` ALWAYS cuts.
     """
     chunks = parsers.chunk_document(_dense_content(), "00-resources/denso.md")
     sizes = [len(chunk.text.encode("utf-8")) for chunk in chunks]
 
-    assert len(sizes) >= 8, f"el fixture denso necesita ≥8 chunks para forzar corte: {len(sizes)}"
-    assert max(sizes) >= 1400, f"ningún chunk cerca del tope de 1536: {sizes}"
-    assert max(sizes) <= 1536, f"tope D11 roto: {max(sizes)} bytes"
+    assert len(sizes) >= 8, f"the dense fixture needs ≥8 chunks to force a cut: {len(sizes)}"
+    assert max(sizes) >= 1400, f"no chunk near the 1536 cap: {sizes}"
+    assert max(sizes) <= 1536, f"D11 cap broken: {max(sizes)} bytes"
     cheapest = min(sizes) // 4 + budget.CITATION_OVERHEAD_TOKENS
     assert 8 * cheapest > CONTRACT_CEILING, (
-        f"8 chunks de {cheapest} tokens no superarían 1600: el corte dejaría de estar garantizado "
-        f"(sizes={sizes})"
+        f"8 chunks of {cheapest} tokens would not exceed 1600: "
+        f"the cut would stop being guaranteed (sizes={sizes})"
     )
 
 
 def test_cjk_fixture_yields_multibyte_chunks_where_bytes_far_outweigh_chars() -> None:
-    """Chunk multibyte: bytes ≥ 2× chars en al menos un chunk del fixture CJK."""
+    """Multibyte chunk: bytes ≥ 2× chars in at least one CJK-fixture chunk."""
     chunks = parsers.chunk_document(_cjk_content(), "00-resources/cjk.md")
 
     multibyte = [
@@ -321,16 +320,16 @@ def test_cjk_fixture_yields_multibyte_chunks_where_bytes_far_outweigh_chars() ->
         if len(chunk.text.encode("utf-8")) >= 900
         and len(chunk.text.encode("utf-8")) >= 2 * len(chunk.text)
     ]
-    assert multibyte, "ningún chunk CJK es multibyte de verdad (bytes ≥ 2× chars)"
+    assert multibyte, "no CJK chunk is truly multibyte (bytes ≥ 2× chars)"
 
 
-# --- search real sobre cada fixture adversa ------------------------------------------
+# --- real search over each adversarial fixture ------------------------------------------
 
 
 def test_cjk_emoji_query_returns_results_within_both_budget_readings(
     backend: SearchBackend,
 ) -> None:
-    """Consulta CJK+emoji: responde sin error, redonda por JSON y ≤1600."""
+    """CJK+emoji query: answers with no error, round through JSON and ≤1600."""
     payload = _search(backend, CJK_QUERY)
 
     assert payload.get("error") is None
@@ -340,63 +339,63 @@ def test_cjk_emoji_query_returns_results_within_both_budget_readings(
 
 
 def test_emoji_latin_mixed_query_stays_within_budget(backend: SearchBackend) -> None:
-    """Emoji incrustados en latin-1: el estimador cuenta CHARS, no bytes (fixture adversa)."""
+    """Emoji embedded in latin-1: the estimator counts CHARS, not bytes (adversarial fixture)."""
     _assert_within_budget(_search(backend, EMOJI_LATIN_QUERY))
 
 
 def test_dense_cut_is_flagged_truncated_with_score_order_and_full_results(
     backend: SearchBackend,
 ) -> None:
-    """El fixture denso con `top_k=8` excede 1600 ⇒ corte, `truncated` y orden intactos."""
+    """The dense fixture with `top_k=8` exceeds 1600 ⇒ cut, `truncated` and intact order."""
     payload = _search(backend, DENSE_QUERY, 8, path_filter="00-resources/denso.md")
 
     results = payload["results"]
-    assert payload["truncated"] is True, "8 chunks de ~400 tokens no caben en 1600"
+    assert payload["truncated"] is True, "8 chunks of ~400 tokens do not fit in 1600"
     assert 0 < len(results) < 8
     assert any(len(str(result["text"]).encode("utf-8")) >= 1400 for result in results), (
-        "la premisa del chunk de ~1536 bytes debe sobrevivir al retrieval"
+        "the ~1536-byte chunk premise must survive retrieval"
     )
     _assert_within_budget(payload)
 
 
 def test_multibyte_chunks_survive_retrieval_within_budget(backend: SearchBackend) -> None:
-    """Retrieval anclado al fixture CJK: chunks multibyte reales dentro del techo."""
+    """Retrieval anchored to the CJK fixture: real multibyte chunks within the ceiling."""
     payload = _search(backend, CJK_QUERY, 8, path_filter="00-resources/cjk.md")
 
     results = payload["results"]
-    assert results, "path_filter cjk.md debe devolver chunks"
+    assert results, "path_filter cjk.md must return chunks"
     assert all(str(result["source_path"]).endswith("cjk.md") for result in results)
     assert any(
         len(str(result["text"]).encode("utf-8")) >= 900
         and len(str(result["text"]).encode("utf-8")) >= 2 * len(str(result["text"]))
         for result in results
-    ), "el retrieval debe traer un chunk multibyte de verdad"
+    ), "retrieval must bring a truly multibyte chunk"
     _assert_within_budget(payload)
 
 
 def test_pdf_with_table_is_extracted_as_markdown_table_by_markitdown(
     pdf_markdown: str,
 ) -> None:
-    """Premisa «PDF con tablas»: markitdown emite la rejilla como TABLA markdown.
+    """“PDF with tables” premise: markitdown emits the grid as a markdown TABLE.
 
-    ≥10 líneas que empiezan por `|` (13 filas + separador de la rejilla de
-    `gen_fixture_pdf.py --tabla`) con sus celdas: la tabla SE EXTRAE.
+    ≥10 lines starting with `|` (13 rows + separator of the
+    `gen_fixture_pdf.py --tabla` grid) with their cells: the table IS extracted.
     """
     pipe_lines = [line for line in pdf_markdown.splitlines() if line.strip().startswith("|")]
 
-    assert len(pipe_lines) >= 10, f"markitdown no emitió tabla markdown: {pdf_markdown!r}"
+    assert len(pipe_lines) >= 10, f"markitdown did not emit a markdown table: {pdf_markdown!r}"
     assert "Etapa" in pdf_markdown and "120 ms" in pdf_markdown
 
 
 def test_pdf_table_chunks_flow_through_the_real_handler_within_budget(
     pdf_chunks: list[DocumentChunk],
 ) -> None:
-    """«PDF con tablas» en el handler REAL: citas sobre `tablas.pdf`, ≤1600, D11 intacto.
+    """“PDF with tables” in the REAL handler: citations over `tablas.pdf`, ≤1600, D11 intact.
 
-    Los chunks REALES del PDF (markitdown → `chunk_document`) entran al handler
-    a través del puerto `SearchBackend` con scores sintéticos (patrón T2 de
-    presupuesto): el corte es POST-retrieval, así que el budget ejercitado es
-    el de producción — el retrieval REAL sobre el mismo PDF indexado lo cubre
+    The PDF's REAL chunks (markitdown → `chunk_document`) enter the handler
+    through the `SearchBackend` port with synthetic scores (T2's budget
+    pattern): the cut is POST-retrieval, so the exercised budget is production's
+    — real retrieval over the same indexed PDF is covered by
     `test_search_over_the_indexed_pdf_returns_its_table_chunks`.
     """
     backend = _StaticBackend(_cited_chunks(pdf_chunks))
@@ -404,62 +403,62 @@ def test_pdf_table_chunks_flow_through_the_real_handler_within_budget(
     payload = _search(backend, PDF_QUERY, 8)
 
     results = payload["results"]
-    assert results, "el fixture PDF debe producir chunks"
+    assert results, "the PDF fixture must produce chunks"
     assert all(str(result["source_path"]) == "00-resources/tablas.pdf" for result in results)
     assert any("|" in str(result["text"]) for result in results), (
-        "ningún chunk entrega contenido de la tabla markdown"
+        "no chunk delivers markdown-table content"
     )
     sizes = [len(chunk.text.encode("utf-8")) for chunk in pdf_chunks]
-    assert max(sizes) <= 1536, f"tope D11 también rige el markdown del PDF: {sizes}"
+    assert max(sizes) <= 1536, f"D11 cap also governs the PDF's markdown: {sizes}"
     _assert_within_budget(payload)
 
 
 def test_search_over_the_indexed_pdf_returns_its_table_chunks(
     backend: SearchBackend,
 ) -> None:
-    """AC end-to-end «PDF con tablas» vía SEARCH: F-T7-2 cerrado, el PDF SÍ se indexa."""
+    """End-to-end AC “PDF with tables” via SEARCH: F-T7-2 closed, the PDF IS indexed."""
     payload = _search(backend, PDF_QUERY, 8, path_filter="00-resources/tablas.pdf")
 
-    assert payload["results"], "path_filter tablas.pdf debe devolver chunks del PDF"
+    assert payload["results"], "path_filter tablas.pdf must return the PDF's chunks"
     assert all(
         str(result["source_path"]) == "00-resources/tablas.pdf" for result in payload["results"]
     )
     assert all(
         result["offsets_ref"] == citation.OFFSETS_REF_EXTRACT for result in payload["results"]
-    ), "los offsets de un PDF citan el markdown extraído (decisión T7 congelada)"
+    ), "a PDF's offsets cite the extracted markdown (frozen T7 decision)"
     _assert_within_budget(payload)
 
 
 def test_pdf_is_indexed_as_rows_whose_offsets_cite_the_extracted_markdown(
     adversarial_vault: IndexedVault,
 ) -> None:
-    """AC de aceptación (F-T7-2 cerrado): el PDF dentro de `00-resources/` queda INDEXADO.
+    """Acceptance AC (F-T7-2 closed): the PDF inside `00-resources/` ends up INDEXED.
 
-    Cada fila de `tablas.pdf` existe en la tabla con `doc_kind="pdf"` y su
-    identidad F1 se cumple sobre el texto que markitdown extrajo — nunca sobre
-    el binario (D50). El buscado va aparte, en
+    Every row of `tablas.pdf` exists in the table with `doc_kind="pdf"` and its
+    F1 identity holds over the text markitdown extracted — never over
+    the binary (D50). The search itself goes apart, in
     `test_search_over_the_indexed_pdf_returns_its_table_chunks`.
     """
     rows = _read_pdf_rows(adversarial_vault.vault)
 
-    assert rows, "el PDF debe producir filas en la tabla chunks (F-T7-2)"
+    assert rows, "the PDF must produce rows in the chunks table (F-T7-2)"
     markdown = parsers.extract_text(TABLE_PDF)
     for row in rows:
         assert row["doc_kind"] == "pdf"
         assert citation.verify_slice_identity(
             markdown, int(row["char_start"]), int(row["char_end"]), str(row["text"])
-        ), f"identidad F1 rota en [{row['char_start']}, {row['char_end']})"
+        ), f"F1 identity broken in [{row['char_start']}, {row['char_end']})"
 
 
 def test_short_golden_query_stays_within_budget(backend: SearchBackend) -> None:
-    """El caso BASE (consulta corta sobre la dorada) también queda bajo el techo."""
+    """The BASE case (short query over the golden one) also stays under the ceiling."""
     _assert_within_budget(_search(backend, GOLDEN_QUERY))
 
 
 def test_oversized_query_is_rejected_by_the_adapter_with_a_small_error_payload(
     backend: SearchBackend,
 ) -> None:
-    """Query >10 000 chars: `VALIDATION_ERROR` del ADAPTADOR (reader) y payload de error ≤1600."""
+    """Query >10 000 chars: ADAPTER (reader) `VALIDATION_ERROR` and error payload ≤1600."""
     payload = _search(backend, "x" * 10_001)
 
     assert payload["error"]["code"] == "VALIDATION_ERROR"
@@ -481,11 +480,11 @@ def test_oversized_query_is_rejected_by_the_adapter_with_a_small_error_payload(
 def test_every_adversarial_payload_stays_under_1600_tokens(
     backend: SearchBackend, label: str, query: str, top_k: int, path_filter: str | None
 ) -> None:
-    """AC: ≤1600 tokens EN TODAS las fixtures — contrato gateado + envoltura publicada.
+    """AC: ≤1600 tokens IN ALL fixtures — gated contract + published wrapper.
 
-    El caso PDF tabular no está aquí: su presupuesto lo cubren
-    `test_pdf_table_chunks_flow_through_the_real_handler…` (handler) y
-    `test_search_over_the_indexed_pdf_returns_its_table_chunks` (retrieval real).
+    The tabular-PDF case is not here: its budget is covered by
+    `test_pdf_table_chunks_flow_through_the_real_handler…` (handler) and
+    `test_search_over_the_indexed_pdf_returns_its_table_chunks` (real retrieval).
     """
     payload = _search(backend, query, top_k, path_filter=path_filter)
 

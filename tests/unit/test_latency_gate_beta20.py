@@ -1,15 +1,15 @@
-"""Gate single-shot beta.20 — spec-mcp-server §Enmienda beta.20 (FZ-1).
+"""beta.20 single-shot gate — spec-mcp-server §beta.20 Amendment (FZ-1).
 
-* 429 inmediato en el gate ⇒ 1 intento, `cause="rate_limited"`, 0 ficheros y
-  `last_refresh`/índice intactos; en MCP `E_PROVIDER_LATENCY` con
-  `details.cause="rate_limited"`, `attempts=1`, sin texto del proveedor.
-* HTTP en vuelo > ventana (clase 18276 ms): el `wait_for(threshold)` corta en
-  ~umbral; `attempts_ms` por intento ≤ umbral + overhead declarado y la suma
-  ≤ 3×(umbral+overhead); no se esperan los segundos reales.
-* 401/404/400/red pasan por el camino directo (propagan crudos) y el server
-  los traduce como hoy (401 ⇒ `E_API_AUTH`, 404/400 ⇒ `E_MODEL_INVALID`,
-  red ⇒ `INTERNAL` con cause).
-* 429 tras un intento lento ⇒ aborta con `rate_limited` y los intentos hechos.
+* Immediate 429 at the gate ⇒ 1 attempt, `cause="rate_limited"`, 0 files and
+intact `last_refresh`/index; in MCP `E_PROVIDER_LATENCY` with
+`details.cause="rate_limited"`, `attempts=1`, no provider text.
+* In-flight HTTP > window (18276 ms class): `wait_for(threshold)` cuts at
+~threshold; `attempts_ms` per attempt ≤ threshold + declared overhead and the sum
+≤ 3×(threshold+overhead); the real seconds are not waited.
+* 401/404/400/network take the direct path (propagate raw) and the server
+translates them as today (401 ⇒ `E_API_AUTH`, 404/400 ⇒ `E_MODEL_INVALID`,
+network ⇒ `INTERNAL` with cause).
+* 429 after a slow attempt ⇒ aborts with `rate_limited` and the attempts made.
 """
 
 from __future__ import annotations
@@ -35,16 +35,16 @@ API_BASE = "https://opencode.ai/inference/go/openai/v1"
 KEY_ENV = "FAKE_BETA20_KEY_ENV"
 
 _OVERHEAD_MS = 25
-"""Overhead declarado de cancelación por intento (event-loop + teardown `wait_for`).
+"""Declared cancellation overhead per attempt (event-loop + `wait_for` teardown).
 
-Medido en esta máquina con `wait_for(10 ms)` sobre un fake que duerme 5 s:
-`attempts_ms == [10, 10, 10]` (corte exacto en el umbral, +0 ms observado). El
-margen de 25 ms cubre el jitter de CI sin tapar la anomalía de campo (18276 ms).
+Measured on this machine with `wait_for(10 ms)` over a fake sleeping 5 s:
+`attempts_ms == [10, 10, 10]` (exact cut at the threshold, +0 ms observed). The
+25 ms margin covers CI jitter without masking the field anomaly (18276 ms).
 """
 
 
 class _ParamError(Exception):
-    """Error del proveedor con `status_code` (manda la clasificación F1.5)."""
+    """Provider error with `status_code` (F1.5 classification rules)."""
 
     def __init__(self, status_code: int, message: str = "provider error") -> None:
         super().__init__(message)
@@ -52,7 +52,7 @@ class _ParamError(Exception):
 
 
 class RateLimitError(Exception):
-    """429 por nombre de clase (litellm `RateLimitError`, sin status_code)."""
+    """429 by class name (litellm `RateLimitError`, with no status_code)."""
 
 
 class _AuthError(Exception):
@@ -85,7 +85,7 @@ def _vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _install_probe(
     monkeypatch: pytest.MonkeyPatch, actions: list[str | BaseException]
 ) -> dict[str, object]:
-    """Fakea `_single_shot_embed` y bloquea el update (debe abortar antes)."""
+    """Fakes `_single_shot_embed` and blocks the update (must abort before)."""
     seen: dict[str, object] = {"probes": 0, "walks": 0, "timeouts": []}
     script = list(actions)
 
@@ -111,7 +111,7 @@ def _install_probe(
 
 
 class _FakeTransport:
-    """Fake de `litellm.aembedding` en `sys.modules`: registra kwargs y guiona."""
+    """Fake of `litellm.aembedding` in `sys.modules`: records kwargs and scripts."""
 
     def __init__(self, error: BaseException | None = None) -> None:
         self.calls: list[dict[str, object]] = []
@@ -125,7 +125,7 @@ class _FakeTransport:
 
 
 def _install_fake_litellm(monkeypatch: pytest.MonkeyPatch, transport: _FakeTransport) -> None:
-    """Módulo `litellm` falso en `sys.modules` (lo ve el import perezoso)."""
+    """Fake `litellm` module in `sys.modules` (the lazy import sees it)."""
     fake_module = types.ModuleType("litellm")
     fake_module.aembedding = transport  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "litellm", fake_module)
@@ -158,7 +158,7 @@ def test_rate_limit_aborts_single_shot_without_touching_index(
     monkeypatch: pytest.MonkeyPatch,
     error_factory: Callable[[], BaseException],
 ) -> None:
-    """429 inmediato ⇒ 1 intento, `cause="rate_limited"`, 0 ficheros, meta intacta."""
+    """Immediate 429 ⇒ 1 attempt, `cause="rate_limited"`, 0 files, intact meta."""
     _vault(tmp_path, monkeypatch)
     meta = tmp_path / ".tepochcalli" / "index-meta.json"
     meta.write_text('{"last_refresh": "intacto"}\n', encoding="utf-8")
@@ -185,7 +185,7 @@ def test_rate_limit_aborts_single_shot_without_touching_index(
 def test_rate_limit_then_mcp_emits_provider_latency_rate_limited(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cadena real flow→server→handler: 429 en el gate ⇒ `E_PROVIDER_LATENCY` rate_limited."""
+    """Real flow→server→handler chain: 429 at the gate ⇒ `E_PROVIDER_LATENCY` rate_limited."""
     _vault(tmp_path, monkeypatch)
     seen = _install_probe(
         monkeypatch, [_ParamError(429, "429 PROVIDER-BODY-MARKER sk-secret-real")]
@@ -217,7 +217,7 @@ def test_rate_limit_then_mcp_emits_provider_latency_rate_limited(
 def test_in_flight_http_beyond_window_is_cut_by_wait_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fake que duerme 5 s por intento: `wait_for(10 ms)` corta; no espera los segundos."""
+    """Fake sleeping 5 s per attempt: `wait_for(10 ms)` cuts; it does not wait the seconds."""
     _vault(tmp_path, monkeypatch)
     seen = _install_probe(monkeypatch, ["hang", "hang", "hang"])
     started = time.perf_counter()
@@ -231,13 +231,13 @@ def test_in_flight_http_beyond_window_is_cut_by_wait_for(
     assert len(caught.value.attempts_ms) == 3
     assert all(ms <= 10 + _OVERHEAD_MS for ms in caught.value.attempts_ms)
     assert sum(caught.value.attempts_ms) <= 3 * (10 + _OVERHEAD_MS)
-    assert wall_ms < 1000, "el wait_for corta en ~umbral: no espera los 5 s de cada fake"
+    assert wall_ms < 1000, "wait_for cuts at ~threshold: it does not wait each fake's 5 s"
 
 
 def test_rate_limit_after_slow_attempt_aborts_with_attempts_so_far(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Intento 1 lento + intento 2 con 429 ⇒ `rate_limited` con 2 intentos."""
+    """Slow attempt 1 + attempt 2 with 429 ⇒ `rate_limited` with 2 attempts."""
     _vault(tmp_path, monkeypatch)
     seen = _install_probe(monkeypatch, ["hang", _ParamError(429)])
 
@@ -268,7 +268,10 @@ def test_other_errors_propagate_direct_and_server_keeps_classification(
     expected_type: type[BaseException],
     expected_cause: str,
 ) -> None:
-    """401/404/400/red no se vuelven latencia: propagan crudos y el server los traduce."""
+    """401/404/400/network do not become latency: they propagate raw and the server.
+
+    translates them.
+    """
     _vault(tmp_path, monkeypatch)
     _install_probe(monkeypatch, [error, error])
 
@@ -285,7 +288,7 @@ def test_other_errors_propagate_direct_and_server_keeps_classification(
 def test_gate_missing_api_key_raises_typed_error_without_network(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Sin clave ⇒ `EmbeddingApiKeyMissingError` local (cero red), nunca latencia."""
+    """With no key ⇒ local `EmbeddingApiKeyMissingError` (zero network), never latency."""
     _vault(tmp_path, monkeypatch)
     monkeypatch.delenv("FAKE_KEY_ENV", raising=False)
 
@@ -309,7 +312,7 @@ def test_gate_missing_api_key_raises_typed_error_without_network(
 def test_gate_seam_default_success_keeps_report_shape(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """El seam async fake con `"ok"` deja el reporte intacto (regresión de forma)."""
+    """The fake async seam with `"ok"` leaves the report intact (shape regression)."""
     _vault(tmp_path, monkeypatch)
 
     async def _fast(config: object, timeout_seconds: float) -> None:
@@ -342,7 +345,7 @@ def test_single_shot_embed_calls_aembedding_with_exact_kwargs(
     expected_model: str,
     expected_extra: dict[str, str],
 ) -> None:
-    """G1: `_single_shot_embed` real llama 1 vez a `litellm.aembedding` con kwargs F1.2."""
+    """G1: real `_single_shot_embed` calls `litellm.aembedding` 1 time with F1.2 kwargs."""
     transport = _FakeTransport()
     _install_fake_litellm(monkeypatch, transport)
     config = _direct_config(api_base=api_base, api_version=api_version)
@@ -363,7 +366,7 @@ def test_single_shot_embed_calls_aembedding_with_exact_kwargs(
 def test_gate_real_429_with_fake_transport_emerges_without_retries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """G1: 429 por el transporte fake + `_single_shot_embed` real ⇒ 1 llamada, sin walk."""
+    """G1: 429 via the fake transport + real `_single_shot_embed` ⇒ 1 call, with no walk."""
     _vault(tmp_path, monkeypatch)
     transport = _FakeTransport(error=RateLimitError("429 PROVIDER-BODY-MARKER sk-secret-real"))
     _install_fake_litellm(monkeypatch, transport)
@@ -378,12 +381,12 @@ def test_gate_real_429_with_fake_transport_emerges_without_retries(
 
     assert caught.value.cause == "rate_limited"
     assert len(caught.value.attempts_ms) == 1
-    assert len(transport.calls) == 1, "el 429 emerge sin reintentos: single-shot"
+    assert len(transport.calls) == 1, "the 429 emerges with no retries: single-shot"
     call = transport.calls[0]
     assert call["model"] == "fake-model"
     assert call["input"] == "test"
     assert call["api_key"] == "sk-secret-real"
-    assert call["timeout"] == pytest.approx(11.0), "umbral 10 s + headroom 1 s"
+    assert call["timeout"] == pytest.approx(11.0), "10 s threshold + 1 s headroom"
     assert call["max_retries"] == 0
     assert "PROVIDER-BODY-MARKER" not in str(caught.value)
     assert "sk-secret-real" not in repr(caught.value)
@@ -392,7 +395,7 @@ def test_gate_real_429_with_fake_transport_emerges_without_retries(
 def test_provider_timeout_error_propagates_raw_not_latency(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """G2(a): `TimeoutError` del proveedor ⇒ fallo clasificable crudo, 1 probe, 0 walk."""
+    """G2(a): provider `TimeoutError` ⇒ raw classifiable failure, 1 probe, 0 walk."""
     _vault(tmp_path, monkeypatch)
     seen = _install_probe(monkeypatch, [TimeoutError("proveedor timeout")])
 
@@ -407,7 +410,7 @@ def test_provider_timeout_error_propagates_raw_not_latency(
 def test_cancelled_error_propagates_not_swallowed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """G2(b): `asyncio.CancelledError` del probe se propaga, nunca se traga."""
+    """G2(b): the probe's `asyncio.CancelledError` propagates, never swallowed."""
     _vault(tmp_path, monkeypatch)
     seen = _install_probe(monkeypatch, [asyncio.CancelledError()])
 
@@ -421,7 +424,7 @@ def test_cancelled_error_propagates_not_swallowed(
 def test_zero_threshold_clamps_bound_to_one_ms_with_headroom(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """G2(c): `threshold_ms=0` ⇒ bound 1 ms y timeout interno 1 ms + headroom (1.001 s)."""
+    """G2(c): `threshold_ms=0` ⇒ 1 ms bound and internal 1 ms + headroom timeout (1.001 s)."""
     _vault(tmp_path, monkeypatch)
     seen = _install_probe(monkeypatch, ["hang", "hang", "hang"])
     started = time.perf_counter()
@@ -435,4 +438,4 @@ def test_zero_threshold_clamps_bound_to_one_ms_with_headroom(
     assert seen["probes"] == 3 and seen["walks"] == 0
     assert seen["timeouts"] == pytest.approx([1.001, 1.001, 1.001])
     assert all(ms <= 1 + _OVERHEAD_MS for ms in caught.value.attempts_ms)
-    assert wall_ms < 1000, "el bound acotado a 1 ms corta cada intento"
+    assert wall_ms < 1000, "the bound clamped to 1 ms cuts each attempt"

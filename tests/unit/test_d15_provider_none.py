@@ -1,14 +1,14 @@
-"""D15: `provider = "none"` como 3.er valor del loader — corrección de hechos, sin ADR (T6).
+"""D15: `provider = "none"` as the loader's 3rd value — facts correction, no ADR (T6).
 
-Fuentes: tasks/plan.md §2 «Decisiones derivadas» D15 (sin ADR: ADR-007 ya
-decidió el estado `none`; lo que faltaba era que el loader pudiera EXPRESARLO);
-specs/spec-embeddings.md §`tepochcalli.toml` (enmienda de valores de `provider`);
-docs/WORKFLOW.md §8 (entrada D15).
+Sources: tasks/plan.md §2 “Derived decisions” D15 (no ADR: ADR-007 already
+decided the `none` state; what was missing was the loader being able to EXPRESS it);
+specs/spec-embeddings.md §`tepochcalli.toml` (provider-values amendment);
+docs/WORKFLOW.md §8 (D15 entry).
 
-Lo que D15 arregla: hasta T6 `config.py:56 EMBEDDING_PROVIDERS` era
-`("local", "litellm")` y `_resolve_embedding` ADVERTÍA y caía al default
-`local` — un `provider = "none"` se ejecutaba COMO `local` en silencio
-justo cuando la instalación degradada (salida 5 del wizard) lo escribe.
+What D15 fixes: until T6 `config.py:56 EMBEDDING_PROVIDERS` was
+`("local", "litellm")` and `_resolve_embedding` WARNED and fell back to the `local`
+default — a `provider = "none"` ran AS `local` silently
+exactly when the degraded installation (wizard output 5) writes it.
 """
 
 from __future__ import annotations
@@ -22,11 +22,11 @@ from tepochcalli_mcp import embedder
 
 NONE_TOML = '[embedding]\nprovider = "none"\n'
 UNKNOWN_TOML = '[embedding]\nprovider = "gpt-no-existe"\nmodel = "modelo-de-prueba"\n'
-"""Modelo explícito para que el guardrail de provider se alcance sin default."""
+"""Explicit model so the provider guardrail is reached with no default."""
 
 
 def _write_config(vault: Path, content: str) -> None:
-    """Escribe `tepochcalli.toml` en el vault temporal."""
+    """Write `tepochcalli.toml` in the temporary vault."""
     config_dir = vault / ".tepochcalli"
     config_dir.mkdir(parents=True)
     (config_dir / "tepochcalli.toml").write_text(content, encoding="utf-8")
@@ -35,20 +35,23 @@ def _write_config(vault: Path, content: str) -> None:
 def test_loader_accepts_none_without_silent_fallback(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`provider = "none"` se acepta: valor conservado Y sin warning de «provider inválido»."""
+    """`provider = "none"` is accepted: value kept AND with no «provider inválido» warning."""
     _write_config(tmp_path, NONE_TOML)
 
     with caplog.at_level(logging.WARNING):
         config = flow_config.load_config(tmp_path)
 
-    assert config.embedding.provider == "none", "D15: none es el 3.er valor, no un default"
-    assert "provider inválido" not in caplog.text, "la caída silenciosa a local es lo que D15 quita"
+    assert config.embedding.provider == "none", "D15: none is the 3rd value, not a default"
+    assert "provider inválido" not in caplog.text, "the silent local fallback is what D15 removes"
 
 
 def test_absent_config_degrades_to_none_with_warning(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """C5.5: sin toml ni modelo ⇒ `none`, sin modelo inventado y aviso explícito."""
+    """C5.5: with neither toml nor model ⇒ `none`, with no invented model and an explicit.
+
+    warning.
+    """
     with caplog.at_level(logging.WARNING):
         config = flow_config.load_config(tmp_path)
 
@@ -60,7 +63,7 @@ def test_absent_config_degrades_to_none_with_warning(
 def test_unknown_provider_still_warns_and_falls_back_to_none(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """El guardrail de Phase 1 NO se toca: valores desconocidos caen al default `none`."""
+    """Phase 1's guardrail is NOT touched: unknown values fall to the `none` default."""
     _write_config(tmp_path, UNKNOWN_TOML)
 
     with caplog.at_level(logging.WARNING):
@@ -71,7 +74,7 @@ def test_unknown_provider_still_warns_and_falls_back_to_none(
 
 
 def test_none_config_keeps_the_other_embedding_defaults(tmp_path: Path) -> None:
-    """`none` conserva device/env_name_api_key, pero sin modelo declarado no inventa uno."""
+    """`none` keeps device/env_name_api_key, but with no declared model it invents none."""
     _write_config(tmp_path, NONE_TOML)
 
     config = flow_config.load_config(tmp_path)
@@ -85,7 +88,7 @@ def test_none_config_keeps_the_other_embedding_defaults(tmp_path: Path) -> None:
 def test_non_sha_revision_degrades_to_none_without_invented_sha(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """C5.5: un branch/tag en el TOML no se pinea; degrada y conserva el valor declarado."""
+    """C5.5: a branch/tag in the TOML is not pinned; it degrades and keeps the declared value."""
     _write_config(tmp_path, '[embedding]\nmodel = "modelo-de-prueba"\nrevision = "main"\n')
 
     with caplog.at_level(logging.WARNING):
@@ -98,7 +101,7 @@ def test_non_sha_revision_degrades_to_none_without_invented_sha(
 
 
 def test_real_none_config_drives_the_e_no_embedder_seam() -> None:
-    """Costura end-to-end con config REAL (antes solo con `Config` construido a mano)."""
+    """End-to-end seam with a REAL config (before, only with a hand-built `Config`)."""
     config = flow_config.Config(
         models_dir=Path("/vault/.tepochcalli/models"),
         embedding=flow_config.EmbeddingConfig(provider="none"),
@@ -106,15 +109,15 @@ def test_real_none_config_drives_the_e_no_embedder_seam() -> None:
 
     assert embedder.mode(config) == "none"
     assert embedder.is_available(config) is False, (
-        "is_available deriva de mode: none ⇒ no disponible"
+        "is_available derives from mode: none ⇒ unavailable"
     )
 
 
 def test_build_embedder_refuses_none_with_the_typed_error() -> None:
-    """Segunda capa (R1): construir el corte con `none` ⇒ `EmbedderUnavailableError`.
+    """Second layer (R1): building the cut with `none` ⇒ `EmbedderUnavailableError`.
 
-    Si alguien bypassea la costura `is_available` y pide el embedder de todos
-    modos, el fallo es tipado — nunca una descarga silenciosa de pesos.
+    If someone bypasses the `is_available` seam and asks for the embedder anyway,
+    the failure is typed — never a silent weights download.
     """
     config = flow_config.Config(
         models_dir=Path("/vault/.tepochcalli/models"),

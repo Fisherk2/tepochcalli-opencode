@@ -1,10 +1,10 @@
-"""F4.2 beta.17 (S7): `index_refresh.files` — SOLO binarios y problemas.
+"""F4.2 beta.17 (S7): `index_refresh.files` — ONLY binaries and problems.
 
-Decisión del dueño (2026-12-14, en spec-mcp-server §Enmienda beta.17): el
-detalle NO enumera la pasada — el texto indexado normal y el texto sin cambios
-se omiten; aparecen los documentos binarios (extraídos vía markitdown, también
-cuando el memo los omite) y cualquier fichero con problema. Las 6 claves
-congeladas no cambian; sin detalle relevante, `files` se omite.
+Owner's decision (2026-12-14, in spec-mcp-server §beta.17 Amendment): the
+detail does NOT enumerate the pass — indexed normal text and unchanged text
+are omitted; binary documents appear (extracted via markitdown, also
+when the memo skips them) and any file with a problem. The 6 frozen
+keys do not change; with no relevant detail, `files` is omitted.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ def _detail(path: str, status: str, ms: int, reason: str | None = None) -> objec
 
 
 def test_files_detail_beta17_merge_keeps_only_binaries_and_problems() -> None:
-    """Mixto: md indexado y md sin cambios fuera; binarios y problemas dentro."""
+    """Mixed: indexed md and unchanged md out; binaries and problems in."""
     from tepochcalli_flow.app import _relevant_file_details
 
     candidates = (
@@ -47,7 +47,7 @@ def test_files_detail_beta17_merge_keeps_only_binaries_and_problems() -> None:
 
 
 def test_files_detail_beta17_merge_empty_when_only_normal_text() -> None:
-    """Solo texto normal ⇒ sin detalle (`files` se omitirá al serializar)."""
+    """Only normal text ⇒ no detail (`files` will be omitted when serializing)."""
     from tepochcalli_flow.app import _relevant_file_details
 
     merged = _relevant_file_details(
@@ -62,7 +62,7 @@ def test_files_detail_beta17_merge_empty_when_only_normal_text() -> None:
 def test_files_serialization_beta17_strips_reason_and_omits_empty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`_refresh_once` (único punto de serialización): sin `reason: null`; vacío ⇒ sin clave."""
+    """`_refresh_once` (single serialization point): with no `reason: null`; empty ⇒ no key."""
     from tepochcalli_flow import app as flow_app
     from tepochcalli_flow.models import RefreshReport
     from tepochcalli_mcp import server as mcp_server

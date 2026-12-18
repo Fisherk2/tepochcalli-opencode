@@ -1,46 +1,46 @@
-r"""Bench del impacto de D54: la cita de PDF **sin `heading`** — Phase 6 T10 (TD-27).
+r"""Bench of D54's impact: the PDF citation **without `heading`** — Phase 6 T10 (TD-27).
 
-Mide las **dos capas** que D54 mezcla, porque son cosas distintas y solo una se puede
-cambiar con un ADR:
+It measures the **two layers** D54 mixes, because they are different things and only one can
+be changed with an ADR:
 
-1. **Capa de política (código nuestro).** `parsers._to_document_chunk` fuerza
-   `heading=None` para todo `doc_kind` extraído (`if kind in SOURCE_OFFSETS_DOC_KINDS
-   else None`). Ahí la fracción de citas sin heading es **1,0 por construcción**, no
-   por el corpus: se cuenta igualmente (`chunks_with_heading`) para que el 1,0 quede
-   medido y no afirmado.
-2. **Capa de extracción (markitdown).** Si el extracto de markitdown **no contiene
-   líneas ATX** (`#`, `##`…), revertir D54 en el código no produciría ni un heading:
-   el coste sería del extractor, no de la política. Esto es lo que discrimina, y se
-   mide con el MISMO escáner del dominio (`citation.HeadingScanner`), no con una
-   regex propia: `headings_in_extract` es lo que `heading_before` devolvería si la
-   política lo permitiera.
+1. **Policy layer (our code).** `parsers._to_document_chunk` forces
+`heading=None` for every extracted `doc_kind` (`if kind in SOURCE_OFFSETS_DOC_KINDS
+else None`). There the fraction of citations without a heading is **1.0 by construction**, not
+by the corpus: it is still counted (`chunks_with_heading`) so the 1.0 stays
+measured, not asserted.
+2. **Extraction layer (markitdown).** If markitdown's extract **contains no
+ATX lines** (`#`, `##`…), reverting D54 in code would produce not a single heading:
+the cost would belong to the extractor, not the policy. This is what discriminates, and it is
+measured with the DOMAIN'S OWN scanner (`citation.HeadingScanner`), not with a
+private regex: `headings_in_extract` is what `heading_before` would return if the
+policy allowed it.
 
-Además, para una consulta cuyo único material es un PDF (`--phase query`), publica
-los campos reales que le quedan al agente: `source_path`, `doc_kind`, `heading`,
-`char_start`/`char_end`, `offsets_ref`, `score` y el `text` persistido.
+Also, for a query whose only material is a PDF (`--phase query`), it publishes
+the real fields left to the agent: `source_path`, `doc_kind`, `heading`,
+`char_start`/`char_end`, `offsets_ref`, `score` and the persisted `text`.
 
-Protocolo (docs/TRD.md §6.1; método publicado con la cifra, D-P6-7):
+Protocol (docs/TRD.md §6.1; method published with the figure, D-P6-7):
 
-* Extracción en proceso con `MarkItDown().convert(path).markdown` (`markitdown==0.1.9`,
-  el extractor del payload, no una imitación).
-* Chunking con el pipeline real (`parsers.chunk_document`, 1536/192 bytes, D11).
-* `headings_in_extract` = transiciones del escáner del dominio línea a línea (O(n):
-  el cursor `HeadingScanner` es incremental y solo avanza).
-* `query` = índice real en un vault temporal (modelo cacheado por `link_model_cache`,
-  offline), `refresh_blocking()` + `LanceDBChunkReader.search(top_k=5)` — el camino
-  exacto del server, sin IPC — más la identidad F1 re-verificada por resultado.
+* In-process extraction with `MarkItDown().convert(path).markdown` (`markitdown==0.1.9`,
+the payload's extractor, not an imitation).
+* Chunking with the real pipeline (`parsers.chunk_document`, 1536/192 bytes, D11).
+* `headings_in_extract` = transitions of the domain scanner line by line (O(n):
+the `HeadingScanner` cursor is incremental and only advances).
+* `query` = real index in a temporary vault (model cached by `link_model_cache`,
+offline), `refresh_blocking()` + `LanceDBChunkReader.search(top_k=5)` — the exact
+server path, with no IPC — plus the F1 identity re-verified per result.
 
-Fases (una llamada de primer plano por fase; nada en segundo plano)::
+Phases (one foreground call per phase; nothing in the background)::
 
-    just python-bench-pdf-heading --phase extract --pdf tests/fixtures/pdf/16-pages.pdf
-    just python-bench-pdf-heading --phase corpus-sample --n 20
-    just python-bench-pdf-heading --phase query --pdf tests/fixtures/pdf/16-pages.pdf \\
-        --query "…"
-    just python-bench-pdf-heading --phase report
+just python-bench-pdf-heading --phase extract --pdf tests/fixtures/pdf/16-pages.pdf
+just python-bench-pdf-heading --phase corpus-sample --n 20
+just python-bench-pdf-heading --phase query --pdf tests/fixtures/pdf/16-pages.pdf \
+    --query “…”
+just python-bench-pdf-heading --phase report
 
-Cada fase escribe `<WORK_DIR>/<fase>-<slug>.json`; `report` los une. No corre en CI
-(no es `test_*`). No toca `obsidian-workspace/.tepochcalli/{db,models}` ni el payload:
-el vault es temporal bajo `--dir` y se borra salvo `--keep`.
+Each phase writes `<WORK_DIR>/<phase>-<slug>.json`; `report` joins them. Does not run in CI
+(not `test_*`). Does not touch `obsidian-workspace/.tepochcalli/{db,models}` nor the payload:
+the vault is temporary under `--dir` and deleted unless `--keep`.
 """
 
 from __future__ import annotations
@@ -69,18 +69,18 @@ DEFAULT_CORPUS_SAMPLE = Path("/tmp/opencode/phase6-corpus/00-Resources/pdfs")
 DEFAULT_N = 20
 TOP_K = 5
 
-# Línea con forma de sección numerada ("2.3 Medidas de resultado"): la precisión
-# que SÍ sobrevive en el texto extraído aunque el campo `heading` sea nulo.
+# Line shaped like a numbered section (“2.3 Result measures”): the precision
+# that DOES survive in the extracted text even though the `heading` field is null.
 _SECTION_LINE = re.compile(r"^\s{0,6}\d{1,3}(?:\.\d{1,3}){0,3}\.?\s+\S")
 
-# Subrayado setext (`===` / `---` en su propia línea): jerarquía que NUESTRO escáner
-# (solo ATX, limitación documentada) no reconoce. Se cuenta para no sobreafirmar que
-# el extractor no entrega ninguna jerarquía.
+# Setext underline (`===` / `---` on its own line): hierarchy our scanner
+# (ATX only, documented limitation) does not recognize. Counted so as not to overclaim that
+# the extractor delivers no hierarchy at all.
 _SETEXT_LINE = re.compile(r"^ {0,3}(?:=+|-{2,})\s*$")
 
 
 def _vm_hwm_kib() -> int:
-    """Pico de RSS del proceso (`VmHWM` del kernel, no un muestreo)."""
+    """Peak RSS of the process (`VmHWM` of the kernel, not a sampling)."""
     for line in Path("/proc/self/status").read_text().splitlines():
         if line.startswith("VmHWM:"):
             return int(line.split()[1])
@@ -88,7 +88,7 @@ def _vm_hwm_kib() -> int:
 
 
 def _host_block() -> dict[str, Any]:
-    """Host y método, para que la cifra viaje con su procedencia (D-P6-7)."""
+    """Host and method, so the figure travels with its provenance (D-P6-7)."""
     return {
         "host": {
             "cpus": os.cpu_count(),
@@ -105,7 +105,7 @@ def _host_block() -> dict[str, Any]:
 
 
 def _extract(path: Path) -> tuple[str, float]:
-    """Extrae con markitdown (el extractor real) y devuelve (texto, ms)."""
+    """Extract with markitdown (the real extractor) and returns (text, ms)."""
     from markitdown import MarkItDown
 
     started = time.monotonic()
@@ -114,10 +114,10 @@ def _extract(path: Path) -> tuple[str, float]:
 
 
 def _headings_in(text: str) -> list[dict[str, Any]]:
-    """Headings que el dominio derivaría sobre `text` si la política los dejara pasar.
+    """Headings the domain would derive over `text` if the policy let them through.
 
-    Usa `HeadingScanner` (el mismo cursor que `chunk_document`), avanzando por línea:
-    una transición del valor devuelto es una línea ATX que el escáner reconoce.
+    Uses `HeadingScanner` (the same cursor as `chunk_document`), advancing line by line:
+    a transition of the returned value is an ATX line the scanner recognizes.
     """
     from tepochcalli_flow.citation import HeadingScanner
 
@@ -135,10 +135,10 @@ def _headings_in(text: str) -> list[dict[str, Any]]:
 
 
 def _headings_per_chunk(text: str, chunks: list[Any]) -> int:
-    """Chunks que tendrían heading si la política NO forzara `None` en extraídos.
+    """Chunks that would have a heading if the policy did NOT force `None` on extracted ones.
 
-    Es el delta exacto de D54 en la capa de código: `heading_before` sobre el
-    extracto, sin el gate de `doc_kind` de `parsers._to_document_chunk`.
+    It is D54's exact delta at the code layer: `heading_before` over the
+    extract, without the `doc_kind` gate of `parsers._to_document_chunk`.
     """
     from tepochcalli_flow.citation import HeadingScanner
 
@@ -147,7 +147,7 @@ def _headings_per_chunk(text: str, chunks: list[Any]) -> int:
 
 
 def _analyse(path: Path, source_path: str) -> dict[str, Any]:
-    """Analiza un PDF: extracción, headings disponibles, chunks y precisión restante."""
+    """Analyzes a PDF: extraction, available headings, chunks and remaining precision."""
     from tepochcalli_flow.parsers import chunk_document
 
     text, extract_ms = _extract(path)
@@ -185,7 +185,7 @@ def _analyse(path: Path, source_path: str) -> dict[str, Any]:
 
 
 def _phase_extract(paths: list[Path], work: Path) -> int:
-    """`extract`: un registro por PDF, en el padre (sin hijos: markitdown en proceso)."""
+    """`extract`: one record per PDF, in the parent (no children: in-process markitdown)."""
     for path in paths:
         record = {**_host_block(), "phase": "extract", **_analyse(path, path.name)}
         _emit(record, f"extract-{path.stem}", work)
@@ -193,7 +193,7 @@ def _phase_extract(paths: list[Path], work: Path) -> int:
 
 
 def _phase_corpus_sample(directory: Path, n: int, work: Path) -> int:
-    """`corpus-sample`: n PDFs del corpus de T1 (primeros n por orden lexicográfico)."""
+    """`corpus-sample`: n PDFs of the T1 corpus (first n in lexicographic order)."""
     pdfs = sorted(p for p in directory.glob("*.pdf"))[:n]
     if not pdfs:
         raise SystemExit(f"sin PDFs en {directory}")
@@ -222,7 +222,7 @@ def _phase_corpus_sample(directory: Path, n: int, work: Path) -> int:
 
 
 def _measure_env(vault: Path) -> None:
-    """Env de la fase de consulta: vault temporal + cache de modelo + offline."""
+    """Env of the query phase: temporary vault + model cache + offline."""
     from tepochcalli_flow.app import VAULT_ROOT_ENV
 
     models = vault / ".tepochcalli" / "models"
@@ -234,7 +234,7 @@ def _measure_env(vault: Path) -> None:
 
 
 def _phase_query(pdf: Path, query: str, work: Path) -> int:
-    """`query`: indexa un vault cuyo ÚNICO material es el PDF y devuelve las citas."""
+    """`query`: indexes a vault whose ONLY material is the PDF and returns the citations."""
     from tepochcalli_flow import app as flow_app
     from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
     from tepochcalli_flow.citation import doc_kind_for, verify_slice_identity
@@ -304,7 +304,7 @@ def _phase_query(pdf: Path, query: str, work: Path) -> int:
 
 
 def _phase_report(work: Path) -> int:
-    """`report`: une los JSON de las fases en un único documento archivadle."""
+    """`report`: joins the phases' JSON into a single archivable document."""
     files = [p for p in sorted(work.glob("*.json")) if p.name != "pdf-heading.json"]
     if not files:
         raise SystemExit(f"sin JSON en {work}; corre las fases primero")
@@ -316,10 +316,10 @@ def _phase_report(work: Path) -> int:
 
 
 def _write_docx(path: Path) -> None:
-    """`.docx` mínimo con Heading1/Heading2 (el caso en que markitdown SÍ emite `#`).
+    """Minimal `.docx` with Heading1/Heading2 (the case where markitdown DOES emit `#`).
 
-    Sin dependencias (zipfile + OOXML a mano): el mismo shape que usa
-    `tests/e2e/test_format_matrix.py` para la celda `docx`.
+    No dependencies (zipfile + hand-made OOXML): the same shape used by
+    `tests/e2e/test_format_matrix.py` for the `docx` cell.
     """
     import zipfile
 
@@ -361,7 +361,7 @@ def _write_docx(path: Path) -> None:
 
 
 def _emit(record: dict[str, Any], slug: str, work: Path) -> None:
-    """Imprime el registro y lo archiva en `<WORK_DIR>/<fase>-<slug>.json`."""
+    """Print the record and archives it at `<WORK_DIR>/<phase>-<slug>.json`."""
     work.mkdir(parents=True, exist_ok=True)
     (work / f"{record['phase']}-{slug}.json").write_text(
         json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8"
@@ -370,7 +370,7 @@ def _emit(record: dict[str, Any], slug: str, work: Path) -> None:
 
 
 def main() -> int:
-    """CLI: una fase por llamada, en primer plano."""
+    """CLI: one phase per call, in the foreground."""
     parser = argparse.ArgumentParser(description="D54/TD-27: impacto de la cita PDF sin heading")
     parser.add_argument(
         "--phase", required=True, choices=["extract", "corpus-sample", "query", "report"]

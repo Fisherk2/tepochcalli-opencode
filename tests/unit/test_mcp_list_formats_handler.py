@@ -1,17 +1,17 @@
-"""T11: handler de `list_formats` — el catálogo real, sin motor ni conversor (unit).
+"""T11: `list_formats` handler — the real catalog, with no engine nor converter (unit).
 
-Fuentes de verdad:
+Sources of truth:
 
-* tasks/todo.md T11 AC (a)-(c) — `{formats, count, notes}` del catálogo, < 200
-  tokens con el estimador de `budget`, y la nota dice que NO hay OCR.
-* specs/spec-markitdown.md §Catálogo — 13 extensiones verificadas contra
-  `markitdown==0.1.9`; `.doc`/`.ppt` fuera porque el paquete no trae convertidor
-  legacy (prometerlos sería un fallo tardío, en tiempo de conversión).
-* specs/spec-mcp-server.md §Presupuesto — `list_formats` es barata por
-  construcción: dato curado, sin I/O.
+* tasks/todo.md T11 AC (a)-(c) — `{formats, count, notes}` of the catalog, < 200
+tokens with `budget`'s estimator, and the note says there is NO OCR.
+* specs/spec-markitdown.md §Catalog — 13 extensions verified against
+`markitdown==0.1.9`; `.doc`/`.ppt` out because the package carries no legacy
+converter (promising them would be a late failure, at conversion time).
+* specs/spec-mcp-server.md §Budget — `list_formats` is cheap by
+construction: curated data, no I/O.
 
-El handler NO importa `markitdown` (test de arquitectura): lee `formats.py`.
-La conversión real de cada extensión se ata en
+The handler does NOT import `markitdown` (architecture test): it reads `formats.py`.
+Each extension's real conversion is tied in
 `tests/integration/test_mcp_list_formats.py` (AC d).
 """
 
@@ -24,7 +24,7 @@ from tepochcalli_mcp.tools import list_formats as handler
 
 
 def test_payload_is_exactly_formats_count_and_notes_in_that_order() -> None:
-    """Tres claves, en ese orden: el agente no recibe nada más (AC a)."""
+    """Three keys, in that order: the agent receives nothing else (AC a)."""
     payload = handler.list_formats()
 
     assert list(payload) == ["formats", "count", "notes"]
@@ -36,7 +36,7 @@ def test_payload_is_exactly_formats_count_and_notes_in_that_order() -> None:
 
 
 def test_notes_explain_the_two_limits_the_agent_must_not_promise() -> None:
-    """Sin OCR y sin `.doc`/`.ppt` legacy, con el motivo exacto (AC c)."""
+    """No OCR and no legacy `.doc`/`.ppt`, with the exact reason (AC c)."""
     notes = str(handler.list_formats()["notes"])
 
     assert "OCR" in notes
@@ -46,7 +46,7 @@ def test_notes_explain_the_two_limits_the_agent_must_not_promise() -> None:
 
 
 def test_response_fits_the_two_hundred_token_budget() -> None:
-    """`chars/4 + 25` del `budget` < 200: el catálogo no infla la conversación (AC b)."""
+    """The `budget`'s `chars/4 + 25` < 200: the catalog does not inflate the conversation (AC b)."""
     text = json.dumps(handler.list_formats(), ensure_ascii=False)
 
     assert budget.estimate_tokens(text) < 200

@@ -1,34 +1,34 @@
-"""T12 e2e: forma, presupuesto y negativos del conversor AFIRMADOS EN EL WIRE.
+"""T12 e2e: shape, budget and negatives of the converter ASSERTED ON THE WIRE.
 
-Fuentes de verdad:
+Sources of truth:
 
-* tasks/todo.md → T12 AC (a) — forma y ORDEN de claves de las 3 respuestas
-  nuevas, en `content[0].text` (no en el handler).
-* tasks/todo.md → T12 AC (b) — respuesta ≤1 400 caracteres serializados,
-  `preview` ≤500; el caso CJK documentado.
-* tasks/todo.md → T12 AC (d) — negativos: fuera del vault, `..`, raíz
-  inexistente (fichero y directorio), tipo equivocado, N raíces con una mala,
-  formato no soportado, base64 sin pista, documento sin capa de texto y
-  `output_path` ocupado con bytes distintos; TODOS con JSON canónico y NINGUNO
-  `INTERNAL` por una ruta mal escrita (OM-15).
-* specs/spec-mcp-server.md §Tools del conversor, §index_refresh, §Manejo de
-  errores; specs/spec-markitdown.md §Contrato; tasks/plan.md §5.9.
+* tasks/todo.md → T12 AC (a) — shape and key ORDER of the 3 new answers,
+in `content[0].text` (not in the handler).
+* tasks/todo.md → T12 AC (b) — answer ≤1 400 serialized characters,
+`preview` ≤500; the documented CJK case.
+* tasks/todo.md → T12 AC (d) — negatives: outside the vault, `..`, nonexistent
+root (file and directory), wrong type, N roots with one bad,
+unsupported format, base64 with no hint, document with no text layer and
+`output_path` occupied with different bytes; ALL with canonical JSON and NONE
+`INTERNAL` over a mistyped path (OM-15).
+* specs/spec-mcp-server.md §Converter tools, §index_refresh, §Error
+handling; specs/spec-markitdown.md §Contract; tasks/plan.md §5.9.
 
-Decisiones de test:
+Test decisions:
 
-* **Proceso real por stdio** (patrón T8): el contrato se gradúa donde el
-  harness lo ve. El conversor no necesita embedder; los negativos de
-  `index_refresh` prueban la precedencia del BORDE (validación antes de
-  `E_NO_EMBEDDER`), así que el fixture no calienta el modelo.
-* **Presupuesto CJK:** `serialize_budget` topa 1 400 CARACTERES serializados,
-  y `budget.estimate_tokens` pesa CJK a 1 token/carácter (el `chars/4` de
-  ES/EN subestimaría). Con el techo por caracteres, el peor caso CJK queda en
-  1 400 + 25 ≈ 1 425 tokens ≤ 1 600: la cota real del resumen es la de
-  caracteres, y el estimador confirma que no se cruza la de tokens.
-* **Sin aserciones de latencia** (regla anti-flake): la latencia vive en T13.
+* **Real process over stdio** (T8 pattern): the contract is graded where the
+harness sees it. The converter needs no embedder; the `index_refresh`
+negatives prove the EDGE's precedence (validation before
+`E_NO_EMBEDDER`), so the fixture does not warm the model.
+* **CJK budget:** `serialize_budget` caps 1 400 serialized CHARACTERS,
+and `budget.estimate_tokens` weighs CJK at 1 token/character (the ES/EN
+`chars/4` would underestimate). With the character ceiling, the CJK worst case stays at
+1 400 + 25 ≈ 1 425 tokens ≤ 1 600: the summary's real bound is the character one,
+and the estimator confirms the token one is not crossed.
+* **No latency assertions** (anti-flake rule): latency lives in T13.
 
-El `.docx`/`.pdf` de los fixtures se generan/copian en el test: sin binarios
-nuevos ni dependencias (patrón T3/T9).
+The fixtures' `.docx`/`.pdf` are generated/copied in the test: no new binaries
+nor dependencies (T3/T9 pattern).
 """
 
 from __future__ import annotations
@@ -61,14 +61,14 @@ BLANK_PDF = (
     b"160\n"
     b"%%EOF\n"
 )
-"""PDF sintético de una página SIN capa de texto (mismo fixture que T3)."""
+"""Synthetic one-page PDF WITHOUT a text layer (same fixture as T3)."""
 
 SUMMARY_FIELDS = ["written_to", "source_uri", "bytes", "chars", "preview"]
-"""Orden congelado del resumen de éxito (spec §Tools del conversor / D36)."""
+"""Frozen order of the success summary (spec §Converter tools / D36)."""
 
 
 def _vault(tmp_path: Path) -> Path:
-    """Vault mínimo con `00-resources/`, `staging/` (fuentes) y `salida/` (destinos)."""
+    """Minimal vault with `00-resources/`, `staging/` (sources) and `salida/` (destinations)."""
     vault = tmp_path / "vault"
     (vault / "00-resources").mkdir(parents=True)
     (vault / "staging").mkdir()
@@ -82,13 +82,13 @@ def _vault(tmp_path: Path) -> Path:
     return vault
 
 
-# --- (a) forma exacta de las 3 respuestas nuevas, en el wire ------------------------------
+# --- (a) exact shape of the 3 new answers, on the wire ------------------------------
 
 
 def test_the_three_new_tools_answer_the_frozen_shape_over_the_wire(tmp_path: Path) -> None:
-    """5 claves en orden fijo (+`truncated` SOLO al recortar) y `list_formats` con 3 claves."""
+    """5 keys in fixed order (+`truncated` ONLY when trimming) and `list_formats` with 3 keys."""
     vault = _vault(tmp_path)
-    env = server_env(vault)  # el conversor no toca el embedder
+    env = server_env(vault)  # the converter does not touch the embedder
 
     async def journey() -> dict[str, object]:
         payloads: dict[str, object] = {}
@@ -118,7 +118,7 @@ def test_the_three_new_tools_answer_the_frozen_shape_over_the_wire(tmp_path: Pat
             )
             b64 = wire_payload(result)
             assert not result.is_error, b64
-            assert list(b64) == SUMMARY_FIELDS, "mismo resumen de 5 claves que convert_document"
+            assert list(b64) == SUMMARY_FIELDS, "same 5-key summary as convert_document"
 
             result = await session.call_tool("list_formats", {})
             listed = wire_payload(result)
@@ -142,19 +142,19 @@ def test_the_three_new_tools_answer_the_frozen_shape_over_the_wire(tmp_path: Pat
 
     b64 = payloads["b64"]  # type: ignore[assignment]
     assert b64["source_uri"] == "corto.md"
-    assert b64["preview"] == CORTO, "los bytes en contexto producen el mismo markdown"
+    assert b64["preview"] == CORTO, "the in-context bytes produce the same markdown"
 
 
-# --- (b) presupuesto de caracteres y tokens, ES/EN y CJK ----------------------------------
+# --- (b) character and token budget, ES/EN and CJK ----------------------------------
 
 
 def test_summaries_stay_within_the_character_budget_for_latin_and_cjk(tmp_path: Path) -> None:
-    """≤1 400 chars serializados y `preview` ≤500; CJK a 1 token/car no cruza 1 600.
+    """≤1 400 serialized chars and `preview` ≤500; CJK at 1 token/char does not cross 1 600.
 
-    El resumen se mide sobre `content[0].text` (lo que viaja). El techo es de
-    CARACTERES (1400); con el peso CJK del estimador (1 token/carácter) el peor
-    caso sigue en 1400 + 25 = 1425 tokens ≤ 1600, así que la cota es real en los
-    cuatro scripts aunque el `chars/4 + 25` de ES/EN no describa el CJK.
+    The summary is measured over `content[0].text` (what travels). The ceiling is
+    CHARACTERS (1400); with the estimator's CJK weight (1 token/character) the worst
+    case stays at 1400 + 25 = 1425 tokens ≤ 1600, so the bound is real in all
+    four scripts even though ES/EN `chars/4 + 25` does not describe CJK.
     """
     vault = _vault(tmp_path)
     env = server_env(vault)
@@ -180,7 +180,7 @@ def test_summaries_stay_within_the_character_budget_for_latin_and_cjk(tmp_path: 
     assert len(raw["cjk"]) <= summary.SUMMARY_CHAR_CEILING
 
 
-# --- (d) negativos: JSON canónico, código correcto y NUNCA `INTERNAL` ---------------------
+# --- (d) negatives: canonical JSON, correct code and NEVER `INTERNAL` ---------------------
 
 
 CONVERT_CASES: dict[str, tuple[str, dict[str, object], str]] = {
@@ -233,7 +233,7 @@ CONVERT_CASES: dict[str, tuple[str, dict[str, object], str]] = {
         "VALIDATION_ERROR",
     ),
 }
-"""Nombre → (tool, args, código esperado). Todos son argumentos corregibles (D39)."""
+"""Name → (tool, args, expected code). All are correctable arguments (D39)."""
 
 INDEXER_DIR_CASES: dict[str, tuple[str, str | None]] = {
     "raiz_inexistente_fichero": ("staging/no-existe.md", "staging/no-existe.md"),
@@ -241,20 +241,20 @@ INDEXER_DIR_CASES: dict[str, tuple[str, str | None]] = {
     "raiz_traversal": ("../fuera", None),
     "N_raices_una_mala": ("staging,no-existe", "no-existe"),
 }
-"""Nombre → (`INDEXER_DIR`, `details.requested` esperado; `None` = sin details).
+"""Name → (`INDEXER_DIR`, expected `details.requested`; `None` = no details).
 
-Las raíces del índice las declara el USUARIO en `INDEXER_DIR`: la tool no tiene
-parámetro, así que cada negativo levanta su propio server hijo.
+The index roots are declared by the USER in `INDEXER_DIR`: the tool has no
+parameter, so each negative raises its own child server.
 """
 
 
 def test_invalid_arguments_return_canonical_json_and_never_internal(tmp_path: Path) -> None:
-    """Cada negativo sale `is_error` con JSON canónico, su código y NUNCA `INTERNAL`.
+    """Each negative comes out `is_error` with canonical JSON, its code and NEVER `INTERNAL`.
 
-    OM-15: una ruta mal escrita es un argumento que el agente corrige, no un
-    fallo interno del motor. La validación corre en el borde ANTES de tocar
-    disco/markitdown, así que la ausencia de `.tepochcalli/db/` demuestra que
-    los negativos no indexaron nada (fail-fast atómico, D65).
+    OM-15: a mistyped path is an argument the agent corrects, not an
+    internal engine failure. Validation runs at the edge BEFORE touching
+    disk/markitdown, so the absence of `.tepochcalli/db/` proves the
+    negatives indexed nothing (atomic fail-fast, D65).
     """
     vault = _vault(tmp_path)
     env = server_env(vault)
@@ -271,15 +271,15 @@ def test_invalid_arguments_return_canonical_json_and_never_internal(tmp_path: Pa
 
     for name, (_tool, _arguments, expected) in CONVERT_CASES.items():
         is_error, payload = results[name]
-        assert is_error, f"{name}: debe ser error"
-        assert list(payload) == ["error"], f"{name}: JSON canónico"
+        assert is_error, f"{name}: must be an error"
+        assert list(payload) == ["error"], f"{name}: canonical JSON"
         error = payload["error"]
         assert isinstance(error, dict), name
         assert error["code"] == expected, f"{name}: {error}"
-        assert error["code"] != "INTERNAL", f"{name}: ruta mal escrita jamás es INTERNAL (OM-15)"
+        assert error["code"] != "INTERNAL", f"{name}: a mistyped path is never INTERNAL (OM-15)"
         assert list(error) == ["code", "message", "details"], name
 
-    # Detalles accionables de los cubos de §5.9 (no solo el código).
+    # Actionable details of §5.9's buckets (not just the code).
     directorio = results["path_directorio"][1]["error"]["details"]
     assert directorio == {
         "requested": "staging",
@@ -293,7 +293,7 @@ def test_invalid_arguments_return_canonical_json_and_never_internal(tmp_path: Pa
 
     assert "OCR" in results["documento_sin_capa_de_texto"][1]["error"]["message"]
     assert not (vault / ".tepochcalli" / "db").exists(), (
-        "fail-fast atómico: una raíz mala no deja media indexación hecha"
+        "atomic fail-fast: one bad root leaves no half-done indexing behind"
     )
 
 
@@ -305,11 +305,11 @@ def test_invalid_arguments_return_canonical_json_and_never_internal(tmp_path: Pa
 def test_invalid_indexer_dir_roots_are_validation_error_and_never_internal(
     tmp_path: Path, indexer_dir: str, requested: str | None
 ) -> None:
-    """Raíces mal declaradas en `INDEXER_DIR` ⇒ `VALIDATION_ERROR`, jamás `INTERNAL`.
+    """Roots mistyped in `INDEXER_DIR` ⇒ `VALIDATION_ERROR`, never `INTERNAL`.
 
-    La tool no acepta raíces: el conjunto lo declara el usuario en el entorno
-    del server hijo. Una raíz inexistente (fichero o directorio), con `..` o
-    una mala entre varias ⇒ fallo atómico antes del motor y cero filas.
+    The tool accepts no roots: the set is declared by the user in the child
+    server's environment. A nonexistent root (file or directory), with `..` or
+    one bad among several ⇒ atomic failure before the engine and zero rows.
     """
     vault = _vault(tmp_path)
     env = {**server_env(vault), "INDEXER_DIR": indexer_dir}
@@ -321,18 +321,18 @@ def test_invalid_indexer_dir_roots_are_validation_error_and_never_internal(
 
     is_error, payload = asyncio.run(go())
 
-    assert is_error, f"INDEXER_DIR={indexer_dir!r}: debe ser error"
-    assert list(payload) == ["error"], "JSON canónico"
+    assert is_error, f"INDEXER_DIR={indexer_dir!r}: must be an error"
+    assert list(payload) == ["error"], "canonical JSON"
     error = payload["error"]
     assert error["code"] == "VALIDATION_ERROR", error
-    assert error["code"] != "INTERNAL", "una raíz mal escrita jamás es INTERNAL (OM-15)"
+    assert error["code"] != "INTERNAL", "a mistyped root is never INTERNAL (OM-15)"
     assert list(error) == ["code", "message", "details"], error
     if requested is None:
-        assert error["details"] is None, "un escape del vault no inventa detalles"
+        assert error["details"] is None, "a vault escape invents no details"
     else:
         assert error["details"]["requested"] == requested
         assert error["details"]["exists"] is False
         assert isinstance(error["details"]["suggestions"], list)
     assert not (vault / ".tepochcalli" / "db").exists(), (
-        "fail-fast atómico: una raíz mala no deja media indexación hecha"
+        "atomic fail-fast: one bad root leaves no half-done indexing behind"
     )

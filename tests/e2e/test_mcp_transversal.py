@@ -1,25 +1,25 @@
-"""T12 (c) — test transversal: NINGUNA de las 7 tools devuelve el cuerpo convertido.
+"""T12 (c) — transversal test: NONE of the 7 tools returns the converted body.
 
-El defecto que cierra Phase 3.5 (`fix01`, ADR-009) era devolver el markdown
-completo por el wire; saturaba la ventana del agente. Este test es el único que
-recorre las SIETE tools en una sola sesión con un cuerpo que lleva una marca
-única y afirma que la marca no aparece en NINGUNA respuesta.
+The defect Phase 3.5 closes (`fix01`, ADR-009) was returning the complete
+markdown over the wire; it saturated the agent's window. This test is the only one that
+walks all SEVEN tools in a single session with a body carrying a unique
+marker and asserts the marker appears in NO answer.
 
-Diseño:
+Design:
 
-* Documento de ≥100 000 caracteres con `MARKER` en el centro (fuera del
-  `preview` de 500: si apareciera, sería porque el cuerpo cruzó el wire, no
-  porque el preview lo mostrara legítimamente).
-* Se convierte con `convert_document` y con `convert_base64` a `salida/`, una
-  carpeta que NO es raíz del índice (`index_refresh` solo indexa
-  `00-resources/`). Así la marca vive en disco y jamás es material indexable:
-  `search` no puede devolverla por diseño.
-* Después se invocan las 7 tools (las dos conversiones, `index_refresh`,
-  `search`, `add_source`, `rag_status`, `list_formats`) y se afirma que la marca
-  no está en `content[0].text` de ninguna.
+* Document of ≥100 000 characters with `MARKER` in the middle (outside the
+500-char `preview`: if it appeared, it would be because the body crossed the wire, not
+because the preview legitimately showed it).
+* Converted with `convert_document` and with `convert_base64` to `salida/`, a
+folder that is NOT an index root (`index_refresh` only indexes
+`00-resources/`). So the marker lives on disk and is never indexable material:
+`search` cannot return it by design.
+* Then the 7 tools are invoked (the two conversions, `index_refresh`,
+`search`, `add_source`, `rag_status`, `list_formats`) and it is asserted that the marker
+is not in any `content[0].text`.
 
-Debe FALLAR si alguien devuelve el markdown: comprobado rompiendo el handler a
-propósito y revirtiendo (ver el reporte de T12).
+Must FAIL if anyone returns the markdown: checked by deliberately breaking the handler
+and reverting (see the T12 report).
 """
 
 from __future__ import annotations
@@ -31,19 +31,19 @@ from pathlib import Path
 from support.mcp_server import running_server, server_env, warm_model, wire_payload
 
 MARKER = "TEPOCHCALLI_TRANSVERSAL_BODY_SENTINEL"
-"""Marca única del cuerpo: su presencia en el wire reproduce el defecto `fix01`."""
+"""Unique body marker: its presence on the wire reproduces the `fix01` defect."""
 
 NOTA = "# Nota\n\nLa geografía del altiplano condiciona el calendario agrícola.\n"
 PEQUENO = "# Pequeño\n\nMaterial mínimo para add_source.\n"
 
 
 def _big_body() -> str:
-    """Cuerpo ≥100 000 chars con la marca en el centro (nunca dentro del preview)."""
+    """Body ≥100 000 chars with the marker in the middle (never inside the preview)."""
     return "# Grande\n\n" + ("a" * 50_000) + MARKER + ("b" * 50_000) + "\n"
 
 
 def test_no_tool_returns_the_converted_body_across_the_seven_tools(tmp_path: Path) -> None:
-    """Recorre las 7 tools: la marca está en disco y en NINGUNA respuesta del wire."""
+    """Walks the 7 tools: the marker is on disk and in NO wire answer."""
     vault = tmp_path / "vault"
     (vault / "00-resources").mkdir(parents=True)
     (vault / "staging").mkdir()
@@ -80,21 +80,21 @@ def test_no_tool_returns_the_converted_body_across_the_seven_tools(tmp_path: Pat
             }
             for name, result in results.items():
                 assert not result.is_error, f"{name}: {result.content[0].text}"
-                # wire_payload exige JSON canónico y structured_content None.
+                # wire_payload requires canonical JSON and structured_content None.
                 payloads[name] = wire_payload(result)
         return payloads
 
     payloads = asyncio.run(journey())
 
-    # La conversión ocurrió de verdad: la marca está en los dos ficheros escritos.
+    # The conversion really happened: the marker is in both written files.
     assert MARKER in (vault / "salida" / "doc.md").read_text(encoding="utf-8")
     assert MARKER in (vault / "salida" / "b64.md").read_text(encoding="utf-8")
 
-    # El corpus indexado responde (el test no es vacuo) y NO contiene la marca.
+    # The indexed corpus answers (the test is not vacuous) and does NOT contain the marker.
     results = payloads["search"]["results"]
-    assert isinstance(results, list) and results, "search debe devolver el corpus indexado"
+    assert isinstance(results, list) and results, "search must return the indexed corpus"
     assert all(MARKER not in str(item["text"]) for item in results)
 
-    # Transversal: ninguna de las 7 respuestas serializadas contiene la marca.
+    # Transversal: none of the 7 serialized answers contains the marker.
     for name, payload in payloads.items():
-        assert MARKER not in str(payload), f"{name} devolvió el cuerpo por el wire"
+        assert MARKER not in str(payload), f"{name} returned the body over the wire"

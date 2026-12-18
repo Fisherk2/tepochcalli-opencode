@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""Verificador mecánico de la evidencia de la corrida D9 (Phase 6, TD-31).
+"""Mechanical verifier of the D9 run evidence (Phase 6, TD-31).
 
-Uso:
+Usage:
 
-    python3 tests/e2e/verify_methodology_evidence.py [DIR]
+python3 tests/e2e/verify_methodology_evidence.py [DIR]
 
-`DIR` (por defecto `tests/evidence/phase6`) debe contener los artefactos de la
-corrida del QA: `<NN>-<comando>-transcript.txt`, `<NN>-<comando>-artifact.md`,
-`vault-tree.txt` y `checklist.md`.
+`DIR` (default `tests/evidence/phase6`) must contain the QA run artefacts:
+`<NN>-<command>-transcript.txt`, `<NN>-<command>-artifact.md`,
+`vault-tree.txt` and `checklist.md`.
 
-Comprueba SOLO lo mecánico:
+Checks ONLY the mechanical part:
 
-    (a) cada artefacto en su bandeja y ninguna bandeja ajena con ficheros;
-    (b) el frontmatter de cada artefacto trae los campos del formato vigente;
-    (c) existe transcript de los 9 comandos y los ficheros de soporte;
-    (d) MCP-first: `search` de `tepochcalli-rag` antes de leer crudo
-        `00-resources/` en el transcript.
+(a) each artefact in its tray and no foreign tray with files;
+(b) each artefact's frontmatter carries the current format's fields;
+(c) a transcript exists for the 9 commands and the support files;
+(d) MCP-first: `search` of `tepochcalli-rag` before raw-reading
+`00-resources/` in the transcript.
 
-NO juzga la prosa, la calidad de las citas ni el veredicto editorial: eso es
-del QA humano. Aquí solo se afirma forma y presencia.
+It does NOT judge the prose, the citations' quality nor the editorial verdict: that belongs
+to the human QA. Here only shape and presence are asserted.
 
-Exit: 0 si todo pasa; 1 si algo falla (informe por punto); 2 si el directorio
-no existe o no se puede leer.
+Exit: 0 if everything passes; 1 if anything fails (report per point); 2 if the directory
+does not exist or cannot be read.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ DEFAULT_EVIDENCE_DIR: Final = REPO / "tests" / "evidence" / "phase6"
 
 @dataclass(frozen=True)
 class Command:
-    """Contrato mínimo de un comando: bandeja, artefactos, agente y frontmatter."""
+    """Minimal contract of a command: tray, artefacts, agent and frontmatter."""
 
     n: int
     name: str
@@ -49,8 +49,8 @@ class Command:
     artifacts: tuple[str, ...]
 
 
-# Contrato con tests/phase6-methodology-runbook.md §2: nombres deterministas.
-# Si el runbook cambia un campo o una ruta, este bloque cambia en el mismo commit.
+# Contract with tests/phase6-methodology-runbook.md §2: deterministic names.
+# If the runbook changes a field or a path, this block changes in the same commit.
 COMMANDS: Final = (
     Command(1, "rubric", "nezahualcoyotl", ("command", "agent", "date"), ("01-tasks/rubric.md",)),
     Command(
@@ -134,15 +134,15 @@ VERDICTS: Final = {"ok", "ok_with_warnings", "rejected"}
 
 
 class Report:
-    """Acumula PASS/FAIL por punto y decide el exit code al final."""
+    """Accumulates PASS/FAIL per point and decides the exit code at the end."""
 
     def __init__(self) -> None:
-        """Inicializa el contador de comprobaciones y fallos."""
+        """Initialize the counter of checks and failures."""
         self.checks = 0
         self.failures = 0
 
     def check(self, point: str, ok: bool, message: str) -> None:
-        """Imprime una comprobación y suma un fallo si no pasó."""
+        """Print one check and adds a failure if it did not pass."""
         self.checks += 1
         if not ok:
             self.failures += 1
@@ -150,7 +150,7 @@ class Report:
 
 
 def parse_frontmatter(text: str) -> dict[str, str | list[str]] | None:
-    """Devuelve el frontmatter YAML simple (clave → valor o lista) o ``None``."""
+    """Return the simple YAML frontmatter (key → value or list) or ``None``."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return None
@@ -175,7 +175,7 @@ def parse_frontmatter(text: str) -> dict[str, str | list[str]] | None:
 
 
 def frontmatter_body(text: str) -> str:
-    """Devuelve el cuerpo tras el segundo delimitador ``---``."""
+    """Return the body after the second ``---`` delimiter."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return ""
@@ -186,7 +186,7 @@ def frontmatter_body(text: str) -> str:
 
 
 def normalize_path(raw: str) -> str | None:
-    """Normaliza una línea de ``vault-tree.txt`` a ``<bandeja>/<resto>``."""
+    """Normalize one line of ``vault-tree.txt`` to ``<tray>/<rest>``."""
     match = TRAY_PATH_RE.search(raw.strip())
     if match is None:
         return None
@@ -194,7 +194,7 @@ def normalize_path(raw: str) -> str | None:
 
 
 def load_tree(root: Path, report: Report) -> set[str]:
-    """Lee ``vault-tree.txt`` y devuelve las rutas dentro de las bandejas 01-05."""
+    """Read ``vault-tree.txt`` and returns the paths inside trays 01-05."""
     path = root / "vault-tree.txt"
     if not path.is_file():
         report.check("(a)", False, "falta vault-tree.txt")
@@ -214,7 +214,7 @@ def load_tree(root: Path, report: Report) -> set[str]:
 
 
 def check_trays(tree: set[str], report: Report) -> None:
-    """Comprueba (a): cada artefacto en su bandeja y ninguna bandeja ajena con ficheros."""
+    """Check (a): each artefact in its tray and no foreign tray with files."""
     for path in sorted(tree):
         tray, _, rest = path.partition("/")
         allowed = TRAY_ALLOWED.get(tray, ())
@@ -238,7 +238,7 @@ def check_trays(tree: set[str], report: Report) -> None:
 
 
 def check_frontmatter(root: Path, report: Report) -> None:
-    """(b) Frontmatter con los campos del formato vigente por comando."""
+    """(b) Frontmatter with the current format's fields per command."""
     for command in COMMANDS:
         path = root / f"{command.n:02d}-{command.name}-artifact.md"
         if not path.is_file():
@@ -285,7 +285,7 @@ def check_frontmatter(root: Path, report: Report) -> None:
 
 
 def check_transcripts(root: Path, report: Report) -> None:
-    """(c) Transcript no vacío de los 9 comandos y ficheros de soporte."""
+    """(c) Non-empty transcript of the 9 commands and support files."""
     for command in COMMANDS:
         path = root / f"{command.n:02d}-{command.name}-transcript.txt"
         if not path.is_file():
@@ -303,22 +303,22 @@ def check_transcripts(root: Path, report: Report) -> None:
 
 
 def _first_line(lines: Sequence[str], predicate: Callable[[str], bool]) -> int | None:
-    """Índice 0-based de la primera línea que cumple el predicado."""
+    """0-based index of the first line satisfying the predicate."""
     return next((i for i, line in enumerate(lines) if predicate(line)), None)
 
 
 def _is_search(line: str) -> bool:
-    """Indica si la línea es una llamada ``search`` de ``tepochcalli-rag``."""
+    """Indicate whether the line is a ``search`` call of ``tepochcalli-rag``."""
     return "tepochcalli-rag" in line and SEARCH_RE.search(line) is not None
 
 
 def _is_raw_read(line: str) -> bool:
-    """Indica si la línea lee crudo un fichero bajo ``00-resources/``."""
+    """Indicate whether the line raw-reads a file under ``00-resources/``."""
     return "00-resources/" in line and RAW_READ_RE.search(line) is not None
 
 
 def check_mcp_first(root: Path, report: Report) -> None:
-    """(d) ``search`` del índice antes de leer crudo ``00-resources/``."""
+    """(d) ``search`` of the index before raw-reading ``00-resources/``."""
     searched = False
     for command in COMMANDS:
         path = root / f"{command.n:02d}-{command.name}-transcript.txt"
@@ -353,7 +353,7 @@ def check_mcp_first(root: Path, report: Report) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Ejecuta las cuatro comprobaciones y devuelve el exit code."""
+    """Run the four checks and returns the exit code."""
     parser = argparse.ArgumentParser(description="Verifica la evidencia de la corrida D9.")
     parser.add_argument(
         "evidence_dir",

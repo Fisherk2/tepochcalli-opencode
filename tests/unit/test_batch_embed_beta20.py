@@ -1,16 +1,16 @@
-"""FZ-2 beta.20: embeddings por lotes en la escritura sobre el batcher de la op.
+"""FZ-2 beta.20: batched embeddings on the write over the op's batcher.
 
-* Golden secuencial-vs-batched: `_extract_and_embed` con la op REAL
-  `LiteLLMEmbedder` (cocoindex 1.4.0) y `litellm.aembedding` monkeypatcheado
-  (transporte fake determinista, sin red ni clave real) sobre 150 chunks:
-  payloads, orden y digest idénticos a la referencia secuencial; cada input
-  del transporte ≤ 64 (el pin corre inline la 1.ª llamada de cada ventana y
-  agrupa el resto: 2 requests por ventana de 64) y concurrencia máxima
-  observada = 1 (ventanas serializadas).
-* Fallo del transporte en la primera ventana ⇒ un solo `_EmbedPhaseError`
-  para el documento, sin lanzar ventanas posteriores ni dejar tareas colgadas;
-  en el engine real un documento fallido cuenta UN fallo del breaker (W=3).
-* Camino local: `embed_texts` con un embedder fake conserva orden y resultado.
+* Sequential-vs-batched golden: `_extract_and_embed` with the REAL
+`LiteLLMEmbedder` op (cocoindex 1.4.0) and `litellm.aembedding` monkeypatched
+(deterministic fake transport, no network nor real key) over 150 chunks:
+payloads, order and digest identical to the sequential reference; each
+transport input ≤ 64 (the pin runs the 1st call of each window inline and
+groups the rest: 2 requests per 64-window) and observed maximum concurrency
+= 1 (serialized windows).
+* Transport failure in the first window ⇒ a single `_EmbedPhaseError`
+for the document, with no later windows launched nor hanging tasks;
+in the real engine a failed document counts ONE breaker failure (W=3).
+* Local path: `embed_texts` with a fake embedder keeps order and result.
 """
 
 from __future__ import annotations
@@ -35,29 +35,29 @@ from tepochcalli_flow.models import EMBEDDER, ROOT_KEY
 from tepochcalli_flow.parsers import DocumentChunk
 
 LLM_MODULES = frozenset({"litellm", "openai", "anthropic"})
-"""Módulos LLM que el transporte fake carga: se limpian tras cada test."""
+"""LLM modules the fake transport loads: cleaned after each test."""
 
 _DIMS = 4
 _CHUNK_COUNT = 150
-"""Más de 2 lotes de 64: ejercita ventanas completas y una parcial."""
+"""More than 2 batches of 64: exercises full windows and a partial one."""
 
 
 @pytest.fixture(autouse=True)
 def _scrub_llm_modules() -> Iterator[None]:
-    """Restituye la sesión sin módulos LLM tras cada test (patrón beta.19)."""
+    """Restores the session with no LLM modules after each test (beta.19 pattern)."""
     yield
     for name in [n for n in list(sys.modules) if n.split(".")[0] in LLM_MODULES]:
         del sys.modules[name]
 
 
 def _vector_for(text: str) -> list[float]:
-    """Vector determinista derivado del texto (dims fijas, valores 0..1)."""
+    """Deterministic vector derived from the text (fixed dims, 0..1 values)."""
     digest = hashlib.sha256(text.encode("utf-8")).digest()
     return [byte / 255.0 for byte in digest[:_DIMS]]
 
 
 def _chunks(count: int) -> list[DocumentChunk]:
-    """Chunks sintéticos con texto único y campos de cita variados."""
+    """Synthetic chunks with unique text and varied citation fields."""
     chunks: list[DocumentChunk] = []
     for index in range(count):
         text = f"chunk-{index:03d} texto unico del golden beta20"
@@ -76,7 +76,7 @@ def _chunks(count: int) -> list[DocumentChunk]:
 
 
 class _FakeTransport:
-    """Transporte `litellm.aembedding` fake: cuenta llamadas y concurrencia."""
+    """Fake `litellm.aembedding` transport: counts calls and concurrency."""
 
     def __init__(self, *, fail: Exception | None = None, delay: float = 0.005) -> None:
         self.calls: list[list[str]] = []
@@ -86,7 +86,7 @@ class _FakeTransport:
         self._delay = delay
 
     async def __call__(self, *, model: str, input: list[str], **kwargs: object) -> SimpleNamespace:
-        """Devuelve vectores alineados con `index` o falla si está programado."""
+        """Return index-aligned vectors or fails if scheduled."""
         self.calls.append(list(input))
         self.inflight += 1
         self.max_inflight = max(self.max_inflight, self.inflight)
@@ -103,7 +103,7 @@ class _FakeTransport:
 
 
 def _make_real_embedder(monkeypatch: pytest.MonkeyPatch, transport: _FakeTransport) -> object:
-    """Construye la op REAL de LiteLLM con el transporte fake monkeypatcheado."""
+    """Build the REAL LiteLLM op with the monkeypatched fake transport."""
     from cocoindex.ops import litellm as op_litellm
     from cocoindex.ops.litellm import LiteLLMEmbedder
 
@@ -117,7 +117,7 @@ def _install_core_stubs(
     embedder: object,
     chunks: list[DocumentChunk],
 ) -> Path:
-    """Sustituye contexto coco, extracción y chunking para aislar el núcleo."""
+    """Substitutes coco context, extraction and chunking to isolate the core."""
     file_path = tmp_path / "nota.md"
 
     def _use_context(key: object) -> object:
@@ -138,7 +138,7 @@ def _install_core_stubs(
 
 
 def _expected_result(chunks: list[DocumentChunk]) -> list[app_chunks._ChunkPayload]:
-    """Payloads de la implementación secuencial de referencia, en orden."""
+    """Payloads of the sequential reference implementation, in order."""
     expected: list[app_chunks._ChunkPayload] = []
     for chunk in chunks:
         vector = np.asarray(_vector_for(chunk.text), dtype=np.float32)
@@ -158,7 +158,7 @@ def _expected_result(chunks: list[DocumentChunk]) -> list[app_chunks._ChunkPaylo
 
 
 def _expected_digest(chunks: list[DocumentChunk]) -> str:
-    """Digest incremental de referencia calculado sobre chunks y vectores en orden."""
+    """Compute the reference incremental digest over chunks and vectors in order."""
     digest = hashlib.sha256()
     for chunk in chunks:
         vector = np.asarray(_vector_for(chunk.text), dtype=np.float32)
@@ -173,7 +173,7 @@ def _expected_digest(chunks: list[DocumentChunk]) -> str:
 def test_golden_batched_matches_sequential_with_real_op(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """150 chunks por la op real: payloads, orden y digest == referencia secuencial."""
+    """150 chunks through the real op: payloads, order and digest == sequential reference."""
     chunks = _chunks(_CHUNK_COUNT)
     transport = _FakeTransport()
     embedder = _make_real_embedder(monkeypatch, transport)
@@ -185,21 +185,21 @@ def test_golden_batched_matches_sequential_with_real_op(
     assert result.digest == _expected_digest(chunks)
     assert result.payloads == tuple(expected)
     assert [payload.text for payload in result.payloads] == [chunk.text for chunk in chunks]
-    # Pin 1.4.0: la primera llamada de una ventana corre inline (lote de 1) y el
-    # resto se agrupa hasta 64 cuando termina — 2 requests por ventana, en orden.
+    # Pin 1.4.0: the first call of a window runs inline (batch of 1) and the
+    # rest groups up to 64 when it finishes — 2 requests per window, in order.
     call_sizes = [len(call) for call in transport.calls]
     assert call_sizes == [1, 63, 1, 63, 1, 21]
     assert all(size <= EMBED_BATCH_SIZE for size in call_sizes)
     assert sorted(text for call in transport.calls for text in call) == sorted(
         chunk.text for chunk in chunks
     )
-    assert transport.max_inflight == 1, "ventanas serializadas: un lote en vuelo por doc"
+    assert transport.max_inflight == 1, "serialized windows: one batch in flight per doc"
 
 
 def test_transport_failure_stops_before_next_window_and_leaves_no_tasks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fallo en la primera ventana ⇒ `_EmbedPhaseError`, sin ventanas posteriores ni fugas."""
+    """Failure in the first window ⇒ `_EmbedPhaseError`, with no later windows nor leaks."""
     chunks = _chunks(_CHUNK_COUNT)
     transport = _FakeTransport(fail=RuntimeError("transport boom"))
     embedder = _make_real_embedder(monkeypatch, transport)
@@ -218,10 +218,10 @@ def test_transport_failure_stops_before_next_window_and_leaves_no_tasks(
 
     remaining = asyncio.run(_run())
 
-    assert not remaining, "sin tareas huérfanas tras consumir la ventana fallida"
+    assert not remaining, "no orphan tasks after consuming the failed window"
     sent = {text for call in transport.calls for text in call}
     assert sent == {chunk.text for chunk in chunks[:EMBED_BATCH_SIZE]}, (
-        "ninguna ventana posterior a la fallida llega al transporte"
+        "no later window reaches the transport after the failed one"
     )
 
 
@@ -261,7 +261,7 @@ print(json.dumps({"report": dataclasses.asdict(report), "failures": failures}), 
 def test_failed_document_counts_one_breaker_failure_not_one_per_chunk(
     tmp_path: Path,
 ) -> None:
-    """Engine real: un documento con ≥3 chunks que falla cuenta UN fallo del breaker."""
+    """Real engine: a document with ≥3 failing chunks counts ONE breaker failure."""
     vault = tmp_path / "vault"
     resources = vault / "00-resources"
     resources.mkdir(parents=True)
@@ -289,11 +289,11 @@ def test_failed_document_counts_one_breaker_failure_not_one_per_chunk(
         timeout=300,
         check=False,
     )
-    assert proc.returncode == 0, f"el refresh abortó:\n{proc.stderr}"
+    assert proc.returncode == 0, f"the refresh aborted:\n{proc.stderr}"
     assert "Task exception was never retrieved" not in proc.stderr
     payload = json.loads(proc.stdout.strip().splitlines()[-1])
     report = payload["report"]
-    assert payload["failures"] == ["rate_limited"], "un fallo por documento, no por chunk"
+    assert payload["failures"] == ["rate_limited"], "one failure per document, not per chunk"
     assert report["scanned"] == 1
     entry = {item["path"]: item for item in report["files"]}["00-resources/falla.md"]
     assert entry["status"] == "error"
@@ -302,7 +302,7 @@ def test_failed_document_counts_one_breaker_failure_not_one_per_chunk(
 
 
 def test_embed_texts_local_fake_embedder_preserves_order_and_results() -> None:
-    """Camino local: el helper de ventanas conserva orden y vectores del embedder."""
+    """Local path: the windows helper keeps the embedder's order and vectors."""
     texts = [f"texto local {index}" for index in range(_CHUNK_COUNT)]
 
     class _FakeLocalEmbedder:
@@ -354,7 +354,7 @@ print(json.dumps(data), flush=True)
 
 
 def _content_with_many_chunks(count: int) -> str:
-    """Documento markdown con `count` secciones ATX (~1200 B cada una ⇒ un chunk c/u)."""
+    """Markdown document with `count` ATX sections (~1200 B each ⇒ one chunk apiece)."""
     return "\n\n".join(
         f"## Seccion {index}\n\nprosa {index} " + ("palabra " * 150) for index in range(count)
     )
@@ -363,7 +363,7 @@ def _content_with_many_chunks(count: int) -> str:
 def test_second_window_failure_counts_one_breaker_failure_and_stops_window_three(
     tmp_path: Path,
 ) -> None:
-    """G6: ventana 1 OK, llamada 65 con 429 ⇒ 1 fallo breaker, 0 filas y sin ventana 3."""
+    """G6: window 1 OK, call 65 with 429 ⇒ 1 breaker failure, 0 rows and no window 3."""
     vault = tmp_path / "vault"
     resources = vault / "00-resources"
     resources.mkdir(parents=True)
@@ -375,7 +375,7 @@ def test_second_window_failure_counts_one_breaker_failure_and_stops_window_three
     )
     content = _content_with_many_chunks(_CHUNK_COUNT)
     chunks = parsers.chunk_document(content, "00-resources/falla.md")
-    assert len(chunks) == _CHUNK_COUNT, "el documento produce exactamente 150 chunks"
+    assert len(chunks) == _CHUNK_COUNT, "the document produces exactly 150 chunks"
     (resources / "falla.md").write_text(content, encoding="utf-8")
 
     env = {
@@ -392,15 +392,15 @@ def test_second_window_failure_counts_one_breaker_failure_and_stops_window_three
         timeout=300,
         check=False,
     )
-    assert proc.returncode == 0, f"el refresh abortó:\n{proc.stderr}"
+    assert proc.returncode == 0, f"the refresh aborted:\n{proc.stderr}"
     assert "Task exception was never retrieved" not in proc.stderr
     payload = json.loads(proc.stdout.strip().splitlines()[-1])
     report = payload["report"]
-    assert payload["failures"] == ["rate_limited"], "un fallo de lote = un fallo del breaker"
+    assert payload["failures"] == ["rate_limited"], "a batch failure = a breaker failure"
     assert payload["calls"] == 2 * EMBED_BATCH_SIZE, (
-        "ventana 1 (64) + ventana 2 (64): la ventana 3 no se lanza"
+        "window 1 (64) + window 2 (64): window 3 is not launched"
     )
-    assert report["indexed"] == 0, "sin filas parciales: el documento no sella nada"
+    assert report["indexed"] == 0, "no partial rows: the document seals nothing"
     assert report["scanned"] == 1 and report["skipped"] == 1
     entry = {item["path"]: item for item in report["files"]}["00-resources/falla.md"]
     assert entry["status"] == "error"
@@ -409,12 +409,12 @@ def test_second_window_failure_counts_one_breaker_failure_and_stops_window_three
 
 
 def test_embed_texts_mixed_window_waits_full_window_and_raises_first_error() -> None:
-    """G5(a): ventana mixta espera al 2.º que completa y lanza la 1.ª excepción en orden.
+    """G5(a): a mixed window waits for the 2nd to complete and raises the 1st exception in order.
 
-    El 1.º falla inmediato, el 2.º duerme y completa, el 3.º falla después:
-    `gather(return_exceptions=True)` espera la ventana entera y la excepción
-    elevada es la primera en orden de ventana (no la que termine antes ni la
-    última), sin lanzar llamadas de ventanas posteriores (textos 64+).
+    The 1st fails at once, the 2nd sleeps and completes, the 3rd fails later:
+    `gather(return_exceptions=True)` waits the whole window and the raised exception
+    is the first in window order (not the one finishing first nor the
+    last), with no later-window calls launched (texts 64+).
     """
     calls: list[int] = []
     completed: list[int] = []
@@ -437,18 +437,18 @@ def test_embed_texts_mixed_window_waits_full_window_and_raises_first_error() -> 
     with pytest.raises(RuntimeError, match="primera"):
         asyncio.run(embed_texts(texts, _embed))
 
-    assert completed == [1], "la ventana se espera entera: el 2.º completa antes de elevar"
+    assert completed == [1], "the window is waited whole: the 2nd completes before raising"
     assert sorted(calls) == list(range(EMBED_BATCH_SIZE)), (
-        "solo la primera ventana: cero llamadas de ventanas posteriores"
+        "only the first window: zero later-window calls"
     )
 
 
 def test_embed_texts_empty_and_window_boundaries_preserve_order() -> None:
-    """G5(b): `[]`→`[]`; 64 textos = 1 ventana, 65 = 2 ventanas; orden de vectores.
+    """G5(b): `[]`→`[]`; 64 texts = 1 window, 65 = 2 windows; vector order.
 
-    API actual: `embed_texts(texts, embed)` no expone parámetro de ventana y
-    llama `embed` por texto; la ventana se observa por concurrencia (64 en
-    vuelo) y serialización (la 65.ª llamada no arranca hasta cerrar la 1.ª).
+    Current API: `embed_texts(texts, embed)` exposes no window parameter and
+    calls `embed` per text; the window is observed by concurrency (64 in
+    flight) and serialization (the 65th call does not start until the 1st closes).
     """
     empty_calls: list[str] = []
 
@@ -488,13 +488,13 @@ def test_embed_texts_empty_and_window_boundaries_preserve_order() -> None:
     calls64, max64, serial64, floats64 = _run(64)
     expected64 = [float(np.asarray(_vector_for(str(i)), dtype=np.float32)[0]) for i in range(64)]
     assert calls64 == 64
-    assert max64 == EMBED_BATCH_SIZE, "1 ventana: los 64 textos corren en vuelo"
+    assert max64 == EMBED_BATCH_SIZE, "1 window: all 64 texts run in flight"
     assert serial64 is True
-    assert floats64 == expected64, "orden de vectores preservado"
+    assert floats64 == expected64, "vector order preserved"
 
     calls65, max65, serial65, floats65 = _run(65)
     expected65 = [float(np.asarray(_vector_for(str(i)), dtype=np.float32)[0]) for i in range(65)]
     assert calls65 == 65
-    assert max65 == EMBED_BATCH_SIZE, "2 ventanas: nunca más de 64 en vuelo"
-    assert serial65 is True, "la 65.ª arranca solo tras cerrar la primera ventana"
+    assert max65 == EMBED_BATCH_SIZE, "2 windows: never more than 64 in flight"
+    assert serial65 is True, "the 65th starts only after the first window closes"
     assert floats65 == expected65

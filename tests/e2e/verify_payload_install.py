@@ -3,8 +3,8 @@
 
 Standalone (not a pytest module, so `just python-test` never collects it):
 
-    python3 tests/e2e/verify_payload_install.py <vault>
-    python3 tests/e2e/verify_payload_install.py <vault> --install --idempotency
+python3 tests/e2e/verify_payload_install.py <vault>
+python3 tests/e2e/verify_payload_install.py <vault> --install --idempotency
 
 Without `--install` it only asserts an already-installed vault. With `--install`
 it packages `obsidian-workspace/` exactly like the release asset
@@ -14,8 +14,8 @@ adds a second install and proves the payload tree is byte-identical with no
 new files and no `*.bak` leftover. Exit code is non-zero on the first failed
 assertion group, with a clear `FAIL: ...` line per missing contract item.
 
-Requiere red en --install: F4/F5 descargan el asset uv pineado, managed Python
-y deps de PyPI.
+Requires network on --install: F4/F5 download the pinned uv asset, managed Python
+and PyPI deps.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ PAYLOAD_SRC = REPO / "obsidian-workspace"
 CARGO_MANIFEST = REPO / "crates" / "tepochcalli" / "Cargo.toml"
 
 # Mirror of `.github/workflows/release.yml` (payload asset exclusions);
-# `_assert_tar_excludes_match_release()` guarda la igualdad contra el YAML.
+# `_assert_tar_excludes_match_release()` guards equality against the YAML.
 TAR_EXCLUDES = [
     "./.obsidian",
     "./.tepochcalli/venv",
@@ -58,7 +58,7 @@ TAR_EXCLUDES = [
 ]
 
 # The 5 primary workspace agents: name -> (permission rules, mode).
-# Cifras según spec-payload-permissions §Blueprint de permisos por agente.
+# Figures per spec-payload-permissions §Per-agent permissions blueprint.
 EXPECTED_AGENTS = {
     "kukulkan": (16, "primary"),
     "nezahualcoyotl": (18, "primary"),
@@ -68,7 +68,7 @@ EXPECTED_AGENTS = {
 }
 
 # The 9 commands: name -> exact body line count (`wc -l`).
-# Cifras según spec-payload-commands §Contrato de cada comando + §Cuerpos congelados.
+# Figures per spec-payload-commands §Per-command contract + §Frozen bodies.
 EXPECTED_COMMANDS = {
     "rubric": 24,
     "research": 30,
@@ -102,7 +102,7 @@ EXPECTED_GITIGNORE = {
     "/.tepochcalli/tepochcalli.toml",
 }
 
-# Espejo file-local; madre de producto: `phase8.rs::expected_rag_entry`, misma shape D17.
+# File-local mirror; product mother: `phase8.rs::expected_rag_entry`, same D17 shape.
 RAG_COMMAND = [".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"]
 
 failures: list[str] = []
@@ -307,8 +307,8 @@ def assert_vault(vault: Path) -> None:
 def _assert_tar_excludes_match_release() -> None:
     """Fail loudly if `TAR_EXCLUDES` diverges from the `tar --exclude` in release.yml.
 
-    Infraestructura own-tool guard: falla con excepción (no es un contrato del
-    vault, es el requisito del empaquetado de la release).
+    Own-tool infrastructure guard: fails with an exception (it is not a contract of the
+    vault, it is the release packaging requirement).
     """
     yaml_path = REPO / ".github" / "workflows" / "release.yml"
     yaml_text = yaml_path.read_text(encoding="utf-8")
@@ -357,7 +357,7 @@ def run_install(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run the real wizard (`install --non-interactive --skip-model`) and return the result."""
     env = dict(os.environ)
-    # determinismo: el mirror del host no debe redirigir la descarga del asset pineado.
+    # determinism: the host mirror must not redirect the pinned asset download.
     env.pop("TEPOCHCALLI_RELEASE_BASE_URL", None)
     if cargo_target_dir:
         env["CARGO_TARGET_DIR"] = cargo_target_dir
@@ -379,7 +379,7 @@ def run_install(
     try:
         return subprocess.run(cmd, check=False, env=env, timeout=1200)
     except subprocess.TimeoutExpired:
-        # 124: exit code convencional de timeout; el caller solo mira returncode.
+        # 124: conventional timeout exit code; the caller only looks at returncode.
         print(f"WARN: install timed out after 1200s ({' '.join(cmd[1:])})", file=sys.stderr)
         return subprocess.CompletedProcess(args=cmd, returncode=124)
 

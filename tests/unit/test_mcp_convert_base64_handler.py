@@ -1,16 +1,16 @@
-"""T10: handler de `convert_base64` — pista de tipo → bytes → disco → resumen (unit).
+"""T10: `convert_base64` handler — type hint → bytes → disk → summary (unit).
 
-Fuentes de verdad:
+Sources of truth:
 
-* tasks/todo.md T10 AC (b)-(i) — `format` o `filename` con extensión conocida
-  (sin pista ⇒ `VALIDATION_ERROR` que nombra `list_formats`, D38); base64
-  inválido ⇒ `VALIDATION_ERROR` (nunca `INTERNAL`); `output_path` con la
-  frontera B′; `source_uri` = `filename` o `base64:<sha256-8>`; el mismo
-  resumen de 5 claves e idempotencia de T9 (D66).
+* tasks/todo.md T10 AC (b)-(i) — `format` or `filename` with a known extension
+(no hint ⇒ `VALIDATION_ERROR` naming `list_formats`, D38); invalid base64
+⇒ `VALIDATION_ERROR` (never `INTERNAL`); `output_path` with the
+B′ boundary; `source_uri` = `filename` or `base64:<sha256-8>`; the same
+5-key summary and T9's idempotency (D66).
 * docs/adr/adr-009-conversor-resumen-sin-cuerpo.md §D37/D38, §D39, §D66.
-* specs/spec-markitdown.md §Contrato, §Destino/idempotencia.
+* specs/spec-markitdown.md §Contract, §Destination/idempotency.
 
-Costuras FALSAS (patrón T9): la conversión real vive en
+FAKE seams (T9 pattern): the real conversion lives in
 `tests/integration/test_mcp_convert_base64.py`.
 """
 
@@ -27,17 +27,17 @@ from tepochcalli_mcp import formats, paths, summary
 from tepochcalli_mcp.tools import convert_base64 as handler
 
 DATA = b"docx sintetico"
-"""Bytes del documento: el caso feliz no necesita un `.docx` real (eso es integración)."""
+"""Document bytes: the happy case needs no real `.docx` (that is integration)."""
 
 ENCODED = base64.b64encode(DATA).decode("ascii")
-"""El mismo contenido en base64, tal como lo manda el agente."""
+"""The same content in base64, exactly as the agent sends it."""
 
 CONTENT = "# Informe\n\ncuerpo convertido\n"
-"""Markdown que la costura falsa devuelve en el camino feliz."""
+"""Markdown the fake seam returns on the happy path."""
 
 
 def _returning(markdown: str) -> Callable[..., Awaitable[str]]:
-    """Costura falsa async que devuelve `markdown` siempre (F2.3: seam async)."""
+    """Async fake seam always returning `markdown` (F2.3: async seam)."""
 
     async def _convert(*_args: object, **_kwargs: object) -> str:
         return markdown
@@ -46,11 +46,11 @@ def _returning(markdown: str) -> Callable[..., Awaitable[str]]:
 
 
 DIGEST8 = hashlib.sha256(DATA).hexdigest()[:8]
-"""Los 8 primeros hex del sha256: la identidad de `source_uri` sin `filename` (D38)."""
+"""The first 8 hex of the sha256: the identity of `source_uri` with no `filename` (D38)."""
 
 
 def _vault(tmp_path: Path) -> Path:
-    """Vault mínimo con `00-resources/` (destino default)."""
+    """Minimal vault with `00-resources/` (default destination)."""
     vault = tmp_path / "vault"
     (vault / "00-resources").mkdir(parents=True)
     return vault
@@ -65,7 +65,7 @@ def _run(
     vault: Path,
     convert: Callable[..., Awaitable[str]] | None = None,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
-    """Ejecuta el handler con costuras falsas; devuelve `(payload, llamadas a convert)`."""
+    """Run the handler with fake seams; returns `(payload, convert calls)`."""
     calls: list[dict[str, object]] = []
 
     async def fake_convert(
@@ -90,14 +90,14 @@ def _run(
 
 
 def _error_code(payload: dict[str, object]) -> object:
-    """Código del payload de error (el camino de éxito no tiene clave `error`)."""
+    """Code of the error payload (the success path has no `error` key)."""
     error = payload.get("error")
     assert isinstance(error, dict)
     return error["code"]
 
 
 def _catalog(payload: dict[str, object]) -> dict[str, object]:
-    """`details` del error de catálogo: la lista de `list_formats` (D39)."""
+    """`details` of the catalog error: the `list_formats` list (D39)."""
     error = payload["error"]
     assert isinstance(error, dict)
     details = error["details"]
@@ -105,17 +105,17 @@ def _catalog(payload: dict[str, object]) -> dict[str, object]:
     return details
 
 
-# --- camino feliz: pista de tipo, decodificación y resumen -------------------------
+# --- happy path: type hint, decoding and summary -------------------------
 
 
 def test_filename_gives_the_source_uri_and_the_default_destination(tmp_path: Path) -> None:
-    """`filename` ⇒ `source_uri` = filename (D38); destino `00-resources/<slug>.md`."""
+    """`filename` ⇒ `source_uri` = filename (D38); destination `00-resources/<slug>.md`."""
     vault = _vault(tmp_path)
 
     payload, calls = _run(filename="informe.docx", vault=vault)
 
     assert list(payload) == ["written_to", "source_uri", "bytes", "chars", "preview"]
-    assert "ok" not in payload, "D36: el éxito es la ausencia de error"
+    assert "ok" not in payload, "D36: success is the absence of error"
     assert payload["written_to"] == "00-resources/informe.md"
     assert payload["source_uri"] == "informe.docx"
     assert calls == [
@@ -132,7 +132,7 @@ def test_filename_gives_the_source_uri_and_the_default_destination(tmp_path: Pat
 
 
 def test_without_filename_the_source_uri_is_the_base64_sha_prefix(tmp_path: Path) -> None:
-    """Sin `filename`: `base64:<sha256-8>` y destino derivado de esa misma identidad."""
+    """With no `filename`: `base64:<sha256-8>` and a destination derived from that same identity."""
     vault = _vault(tmp_path)
 
     payload, calls = _run(format="docx", vault=vault)
@@ -145,7 +145,7 @@ def test_without_filename_the_source_uri_is_the_base64_sha_prefix(tmp_path: Path
 
 
 def test_explicit_output_path_and_format_are_respected(tmp_path: Path) -> None:
-    """`output_path` explícito + `format` que fuerza la extensión (D37)."""
+    """Explicit `output_path` + `format` forcing the extension (D37)."""
     vault = _vault(tmp_path)
     (vault / "00-resources" / "fuentes").mkdir()
 
@@ -157,14 +157,14 @@ def test_explicit_output_path_and_format_are_respected(tmp_path: Path) -> None:
     assert (vault / "00-resources" / "fuentes" / "x.pdf").is_file()
 
 
-# --- pista de tipo obligatoria (D38) ----------------------------------------------
+# --- mandatory type hint (D38) ----------------------------------------------
 
 
 @pytest.mark.parametrize("filename", [None, "informe"])
 def test_no_type_hint_is_validation_error_naming_list_formats(
     tmp_path: Path, filename: str | None
 ) -> None:
-    """Sin `format` ni extensión conocida ⇒ `VALIDATION_ERROR` que nombra `list_formats`."""
+    """With neither `format` nor a known extension ⇒ `VALIDATION_ERROR` naming `list_formats`."""
     vault = _vault(tmp_path)
 
     payload, calls = _run(filename=filename, vault=vault)
@@ -172,11 +172,11 @@ def test_no_type_hint_is_validation_error_naming_list_formats(
     assert _error_code(payload) == "VALIDATION_ERROR"
     assert "list_formats" in payload["error"]["message"]
     assert _catalog(payload) == {"formats": list(formats.SUPPORTED_FORMATS)}
-    assert calls == [], "sin pista de tipo no se adivina el extractor (D38)"
+    assert calls == [], "with no type hint the extractor is not guessed (D38)"
 
 
 def test_an_unknown_hint_is_validation_error_with_the_catalog(tmp_path: Path) -> None:
-    """Pista presente pero fuera del catálogo ⇒ `VALIDATION_ERROR` con la lista."""
+    """Hint present but outside the catalog ⇒ `VALIDATION_ERROR` with the list."""
     vault = _vault(tmp_path)
 
     payload, calls = _run(format="bin", vault=vault)
@@ -186,14 +186,14 @@ def test_an_unknown_hint_is_validation_error_with_the_catalog(tmp_path: Path) ->
     assert calls == []
 
 
-# --- base64 inválido: VALIDATION_ERROR, nunca INTERNAL (AC (d)) --------------------
+# --- invalid base64: VALIDATION_ERROR, never INTERNAL (AC (d)) --------------------
 
 
 @pytest.mark.parametrize("data", ["no-es-base64!!", "####", "abc"])
 def test_invalid_base64_is_validation_error_and_never_reaches_the_seam(
     tmp_path: Path, data: str
 ) -> None:
-    """`b64decode(validate=True)` falla ⇒ `VALIDATION_ERROR` sin convertir ni escribir."""
+    """`b64decode(validate=True)` fails ⇒ `VALIDATION_ERROR` with no conversion nor writing."""
     vault = _vault(tmp_path)
 
     payload, calls = _run(data=data, filename="informe.docx", vault=vault)
@@ -204,7 +204,7 @@ def test_invalid_base64_is_validation_error_and_never_reaches_the_seam(
     assert list((vault / "00-resources").iterdir()) == []
 
 
-# --- frontera B′ del destino (D31) ------------------------------------------------
+# --- B′ boundary of the destination (D31) ------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -213,7 +213,7 @@ def test_invalid_base64_is_validation_error_and_never_reaches_the_seam(
 def test_output_path_outside_the_vault_is_rejected_and_nothing_is_written(
     tmp_path: Path, output_path: str
 ) -> None:
-    """B′: `..` o absoluta externa ⇒ `VALIDATION_ERROR`; el fichero externo NO se crea."""
+    """B′: `..` or external absolute ⇒ `VALIDATION_ERROR`; the external file is NOT created."""
     vault = _vault(tmp_path)
     outside = tmp_path / "fuera.md"
     external = Path("/etc/fuera.md")
@@ -221,13 +221,13 @@ def test_output_path_outside_the_vault_is_rejected_and_nothing_is_written(
     payload, calls = _run(output_path=output_path, filename="informe.docx", vault=vault)
 
     assert _error_code(payload) == "VALIDATION_ERROR"
-    assert calls == [], "la frontera del destino se valida ANTES de convertir (D31)"
+    assert calls == [], "the destination boundary is validated BEFORE converting (D31)"
     assert not outside.exists()
     assert not external.exists()
 
 
 def test_missing_parent_of_the_output_path_is_validation_error(tmp_path: Path) -> None:
-    """El padre del destino debe existir como directorio dentro del vault (D64)."""
+    """The destination's parent must exist as a directory inside the vault (D64)."""
     vault = _vault(tmp_path)
 
     payload, _calls = _run(
@@ -238,25 +238,25 @@ def test_missing_parent_of_the_output_path_is_validation_error(tmp_path: Path) -
     assert payload["error"]["details"]["exists"] is False
 
 
-# --- sin capa de texto: SOURCE_UNREACHABLE con guía OCR, sin parciales ------------
+# --- no text layer: SOURCE_UNREACHABLE with OCR guide, no partials ------------
 
 
 @pytest.mark.parametrize("markdown", ["", "   \n\t\n"])
 def test_empty_markdown_is_source_unreachable_with_the_ocr_guide(
     tmp_path: Path, markdown: str
 ) -> None:
-    """Escaneado sin texto ⇒ `SOURCE_UNREACHABLE` (guía OCR) y CERO parciales en disco."""
+    """Scanned with no text ⇒ `SOURCE_UNREACHABLE` (OCR guide) and ZERO partials on disk."""
     vault = _vault(tmp_path)
 
     payload, _calls = _run(filename="informe.docx", vault=vault, convert=_returning(markdown))
 
     assert _error_code(payload) == "SOURCE_UNREACHABLE"
     assert "OCR" in payload["error"]["message"]
-    assert not (vault / "00-resources" / "informe.md").exists(), "sin parciales"
+    assert not (vault / "00-resources" / "informe.md").exists(), "no partials"
 
 
 def test_unexpected_conversion_failure_is_source_unreachable(tmp_path: Path) -> None:
-    """Un convertidor roto ⇒ `SOURCE_UNREACHABLE` con la causa tipada; nada escrito."""
+    """A broken converter ⇒ `SOURCE_UNREACHABLE` with the typed cause; nothing written."""
 
     async def broken(*_args: object, **_kwargs: object) -> str:
         raise RuntimeError("corrupto")
@@ -270,11 +270,11 @@ def test_unexpected_conversion_failure_is_source_unreachable(tmp_path: Path) -> 
     assert not (vault / "00-resources" / "informe.md").exists()
 
 
-# --- idempotencia (D66) -----------------------------------------------------------
+# --- idempotency (D66) -----------------------------------------------------------
 
 
 def test_identical_conversions_are_idempotent_and_do_not_touch_the_file(tmp_path: Path) -> None:
-    """Dos llamadas idénticas ⇒ misma respuesta de éxito y mtime intacto."""
+    """Two identical calls ⇒ same success answer and intact mtime."""
     vault = _vault(tmp_path)
     first, _calls = _run(filename="informe.docx", vault=vault)
     written = vault / "00-resources" / "informe.md"
@@ -289,7 +289,7 @@ def test_identical_conversions_are_idempotent_and_do_not_touch_the_file(tmp_path
 def test_different_content_on_an_existing_destination_is_validation_error(
     tmp_path: Path,
 ) -> None:
-    """D66: contenido distinto ⇒ `VALIDATION_ERROR` con alternativo; original intacto."""
+    """D66: different content ⇒ `VALIDATION_ERROR` with an alternative; original intact."""
     vault = _vault(tmp_path)
     _run(filename="informe.docx", vault=vault)
     original = (vault / "00-resources" / "informe.md").read_text(encoding="utf-8")
@@ -306,20 +306,20 @@ def test_different_content_on_an_existing_destination_is_validation_error(
     assert (vault / "00-resources" / "informe.md").read_text(encoding="utf-8") == original
 
 
-# --- W-08 (review 5-ejes): tope de tamaño de `data` --------------------------------------
+# --- W-08 (5-axis review): `data` size cap --------------------------------------
 
 
 def test_decode_rejects_base64_beyond_the_size_cap() -> None:
-    """W-08: >140M chars base64 (~100MB decodificados) ⇒ `VaultPathError` con el tope.
+    """W-08: >140M base64 chars (~100MB decoded) ⇒ `VaultPathError` with the cap.
 
-    Los bytes viajan EN CONTEXTO del agente: sin tope, la decodificación sería
-    un DoS de memoria en el proceso del vault.
+    The bytes travel IN the agent's CONTEXT: uncapped, decoding would be
+    a memory DoS in the vault process.
     """
     with pytest.raises(paths.VaultPathError, match="140000000"):
         handler._decode("A" * (140_000_000 + 1))
 
 
 def test_decode_accepts_exactly_the_size_cap() -> None:
-    """W-08, límite exacto: `len(data) == 140_000_000` NO dispara el corte (usaré `>`)."""
+    """W-08, exact limit: `len(data) == 140_000_000` does NOT trip the cut (it will use `>`)."""
     decoded = handler._decode("A" * 140_000_000)
-    assert len(decoded) == 105_000_000, "4 chars base64 → 3 bytes decodificados"
+    assert len(decoded) == 105_000_000, "4 base64 chars → 3 decoded bytes"

@@ -1,13 +1,13 @@
-"""T7 (D36/M3): el resumen de 5 claves, leído del fichero escrito, y su techo de 1 400 chars.
+"""T7 (D36/M3): the 5-key summary, read from the written file, and its 1 400-char ceiling.
 
-Fuentes de verdad:
+Sources of truth:
 
-* tasks/todo.md T7 AC (c), (d) — `build_summary` devuelve `written_to`,
-  `source_uri`, `bytes`, `chars`, `preview` en orden fijo (+ `truncated` solo
-  al recortar), leyendo el FICHERO ESCRITO; `serialize_budget` topa 1 400.
-* tasks/plan.md §5.5 (contrato de wire) y M3 (`preview` ≤500, respuesta
-  ≤1 400 chars ≈200 tokens ES/EN).
-* ADR-009 D36 — sin clave `ok`; el resumen ES la confirmación.
+* tasks/todo.md T7 AC (c), (d) — `build_summary` returns `written_to`,
+`source_uri`, `bytes`, `chars`, `preview` in fixed order (+ `truncated` only
+when trimming), reading the WRITTEN file; `serialize_budget` caps at 1 400.
+* tasks/plan.md §5.5 (wire contract) and M3 (`preview` ≤500, answer
+≤1 400 chars ≈200 ES/EN tokens).
+* ADR-009 D36 — no `ok` key; the summary IS the confirmation.
 """
 
 from __future__ import annotations
@@ -19,11 +19,11 @@ import pytest
 from tepochcalli_mcp import summary
 
 SHORT = "# Informe\n\ncontenido breve\n"
-"""Documento corto: cabe entero en el preview de 500 chars."""
+"""Short document: it fits whole in the 500-char preview."""
 
 
 def _written(vault: Path, text: str = SHORT) -> Path:
-    """Escribe el `.md` como lo haría `writer.write_atomic` y devuelve su ruta absoluta."""
+    """Write the `.md` as `writer.write_atomic` would and returns its absolute path."""
     target = vault / "00-resources" / "informe.md"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
@@ -31,14 +31,14 @@ def _written(vault: Path, text: str = SHORT) -> Path:
 
 
 def test_summary_has_the_five_keys_in_the_frozen_order(tmp_path: Path) -> None:
-    """Orden de claves = contrato (Hyrum): ningún test puede pasar con sexta clave."""
+    """Key order = contract (Hyrum): no test may pass with a sixth key."""
     vault = tmp_path / "vault"
     target = _written(vault)
 
     payload = summary.build_summary(target, source_uri="fuentes/informe.docx", vault_root=vault)
 
     assert list(payload) == ["written_to", "source_uri", "bytes", "chars", "preview"]
-    assert "ok" not in payload, "D36: el éxito es la ausencia de error"
+    assert "ok" not in payload, "D36: success is the absence of error"
     assert payload["written_to"] == "00-resources/informe.md"
     assert payload["source_uri"] == "fuentes/informe.docx"
     assert payload["bytes"] == target.stat().st_size
@@ -47,17 +47,17 @@ def test_summary_has_the_five_keys_in_the_frozen_order(tmp_path: Path) -> None:
 
 
 def test_short_preview_is_not_marked_truncated(tmp_path: Path) -> None:
-    """`truncated` solo aparece cuando el preview se recortó."""
+    """`truncated` only appears when the preview was trimmed."""
     target = _written(tmp_path)
 
     payload = summary.build_summary(target, source_uri="x.docx")
 
     assert "truncated" not in payload
-    assert str(target) == payload["written_to"], "sin vault_root: la ruta tal cual se dio"
+    assert str(target) == payload["written_to"], "with no vault_root: the path exactly as given"
 
 
 def test_preview_is_capped_at_500_chars_and_flags_truncated(tmp_path: Path) -> None:
-    """`preview` ≤500 chars del DISCO; el resto queda en el fichero, no en el wire."""
+    """`preview` ≤500 chars from DISK; the rest stays in the file, not on the wire."""
     target = _written(tmp_path, "a" * 900)
 
     payload = summary.build_summary(target, source_uri="x.docx")
@@ -68,7 +68,7 @@ def test_preview_is_capped_at_500_chars_and_flags_truncated(tmp_path: Path) -> N
 
 
 def test_summary_reads_the_written_file_not_a_buffer(tmp_path: Path) -> None:
-    """Los números siguen al DISCO: se reescribe el fichero y el resumen cambia."""
+    """The numbers follow DISK: the file is rewritten and the summary changes."""
     target = _written(tmp_path, "uno\n")
     first = summary.build_summary(target, source_uri="x.docx")
 
@@ -76,19 +76,19 @@ def test_summary_reads_the_written_file_not_a_buffer(tmp_path: Path) -> None:
     second = summary.build_summary(target, source_uri="x.docx")
 
     assert first["chars"] == 4
-    assert second["chars"] == 40, "stat/len del fichero, no del markdown en memoria"
+    assert second["chars"] == 40, "stat/len of the file, not of the in-memory markdown"
     assert second["chars"] == len(target.read_text(encoding="utf-8"))
 
 
-# --- lectura acotada (P2 6.13: el resumen no carga el fichero entero) --------------
+# --- bounded reading (P2 6.13: the summary does not load the whole file) --------------
 
 
 LARGE_CHUNK = "línea con acentos y emoji 🚀\n"
-"""Bloque multibyte: `chars` ≠ `bytes` y el corte del preview cae en medio."""
+"""Multibyte block: `chars` ≠ `bytes` and the preview cut lands in the middle."""
 
 
 def _full_read_expectation(target: Path) -> tuple[int, int, str]:
-    """Valores del contrato calculados como el código anterior: `stat()` + lectura entera."""
+    """Contract values computed as the previous code did: `stat()` + full reading."""
     text = target.read_text(encoding="utf-8")
     return target.stat().st_size, len(text), text[: summary.PREVIEW_CHARS]
 
@@ -96,10 +96,10 @@ def _full_read_expectation(target: Path) -> tuple[int, int, str]:
 def test_large_document_matches_a_full_read_without_reading_it_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """≥5 MB multibyte: mismo `bytes`/`chars`/`preview` que `read_text`, sin leerlo entero."""
+    """≥5 MB multibyte: same `bytes`/`chars`/`preview` as `read_text`, without reading it whole."""
     target = tmp_path / "grande.md"
     target.write_text(LARGE_CHUNK * 200_000, encoding="utf-8")
-    assert target.stat().st_size > 5_000_000, "el caso debe ser grande de verdad"
+    assert target.stat().st_size > 5_000_000, "the case must be truly large"
     expected = _full_read_expectation(target)
 
     def _forbidden(_self: Path, *_args: object, **_kwargs: object) -> str:
@@ -125,7 +125,7 @@ def test_large_document_matches_a_full_read_without_reading_it_whole(
     ],
 )
 def test_scan_matches_a_full_read_at_the_edges(tmp_path: Path, raw: str) -> None:
-    """Vacío, sin newline final, corte exacto, 501, multibyte en el corte y CRLF."""
+    """Empty, no final newline, exact cut, 501, multibyte at the cut and CRLF."""
     target = tmp_path / "edge.md"
     target.write_bytes(raw.encode("utf-8"))
     expected = _full_read_expectation(target)
@@ -137,7 +137,7 @@ def test_scan_matches_a_full_read_at_the_edges(tmp_path: Path, raw: str) -> None
 
 
 def test_small_summary_serializes_untouched(tmp_path: Path) -> None:
-    """Bajo el techo: JSON canónico tal cual (mismo `dumps` que `json_result`)."""
+    """Under the ceiling: canonical JSON as-is (same `dumps` as `json_result`)."""
     payload = summary.build_summary(_written(tmp_path), source_uri="x.docx")
 
     text = summary.serialize_budget(payload)
@@ -147,7 +147,7 @@ def test_small_summary_serializes_untouched(tmp_path: Path) -> None:
 
 
 def test_big_preview_still_fits_under_the_ceiling(tmp_path: Path) -> None:
-    """Un preview de 500 chars + las claves de cita caben en 1 400 (M3): sin recorte."""
+    """A 500-char preview + citation keys fit in 1 400 (M3): no trimming."""
     target = _written(tmp_path, "x" * 100_000)
     payload = summary.build_summary(
         target, source_uri="00-resources/fuentes/informe-anual-2026.docx", vault_root=tmp_path
@@ -160,10 +160,10 @@ def test_big_preview_still_fits_under_the_ceiling(tmp_path: Path) -> None:
 
 
 def test_oversized_summary_trims_only_the_preview(tmp_path: Path) -> None:
-    """Si el resumen supera 1 400 (rutas anormalmente largas), se recorta SOLO `preview`.
+    """If the summary exceeds 1 400 (abnormally long paths), ONLY `preview` is trimmed.
 
-    El resto de claves es el contrato: `written_to`, `source_uri`, `bytes` y
-    `chars` jamás se tocan. `truncated` marca el recorte.
+    The rest of the keys is the contract: `written_to`, `source_uri`, `bytes` and
+    `chars` are never touched. `truncated` marks the trim.
     """
     payload: dict[str, object] = {
         "written_to": "00-resources/" + "carpeta/" * 100 + "informe.md",
@@ -173,14 +173,14 @@ def test_oversized_summary_trims_only_the_preview(tmp_path: Path) -> None:
         "preview": "renglón\n" * 62,
         "truncated": True,
     }
-    assert len(json.dumps(payload, ensure_ascii=False)) > 1400, "el caso debe superar el techo"
+    assert len(json.dumps(payload, ensure_ascii=False)) > 1400, "the case must exceed the ceiling"
 
     text = summary.serialize_budget(payload)
 
     trimmed = json.loads(text)
     assert len(text) <= 1400
     assert trimmed["truncated"] is True
-    assert trimmed["preview"] != payload["preview"], "el preview se recortó"
+    assert trimmed["preview"] != payload["preview"], "the preview was trimmed"
     assert str(trimmed["preview"]) == str(payload["preview"])[: len(str(trimmed["preview"]))]
     for key in ("written_to", "source_uri", "bytes", "chars"):
         assert trimmed[key] == payload[key]

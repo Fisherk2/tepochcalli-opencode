@@ -1,22 +1,22 @@
-"""T7 (Phase 6): `verify.py --spot-check N` — la cita se re-verifica contra el archivo VIVO.
+"""T7 (Phase 6): `verify.py --spot-check N` — the citation is re-verified against the LIVE file.
 
-Fuentes de verdad: `tasks/plan.md` §Task T7 · `docs/TECH_DEBT.md` TD-13 ·
-`specs/spec-mcp-server.md` §`search` (`offsets_ref`) · `specs/spec-rag-engine.md` §cita.
+Sources of truth: `tasks/plan.md` §Task T7 · `docs/TECH_DEBT.md` TD-13 ·
+`specs/spec-mcp-server.md` §`search` (`offsets_ref`) · `specs/spec-rag-engine.md` §citation.
 
-Decisiones de test, documentadas a propósito:
+Test decisions, documented on purpose:
 
-* **El vault se COPIA del golden grabado y se indexa UNA vez en subproceso**
-  (`index_vault`, patrón T8/T9: el environment de cocoindex no admite dos
-  vaults en el mismo proceso). Cada test trabaja sobre una copia propia —con
-  su `db/`— para poder editar/borrar archivos sin contaminar a los demás.
-* **El par que exige el AC vive en un solo test:** sin edición ⇒ exit 0;
-  edición posterior a la indexación ⇒ exit 1. Un `--spot-check` que nunca
-  falla no demuestra nada.
-* **Solo lectura:** snapshot `(mtime_ns, size)` de `db/` antes/después de cada
-  corrida ⇒ 0 cambios (patrón de T9/`test_read_port`).
-* **`offsets_ref` no se mezcla:** el golden trae md/txt (`source`) y pdf
-  (`extract`); la corrida limpia debe afirmar los DOS espacios de
-  coordenadas. El PDF se re-extrae con markitdown, nunca se corte el binario.
+* **The vault is COPIED from the recorded golden and indexed ONCE in a subprocess**
+(`index_vault`, T8/T9 pattern: cocoindex's environment admits no two
+vaults in the same process). Each test works over its own copy —with
+its `db/`— to edit/delete files without contaminating the others.
+* **The pair the AC demands lives in a single test:** no edition ⇒ exit 0;
+post-indexing edition ⇒ exit 1. A `--spot-check` that never
+fails proves nothing.
+* **Read-only:** `(mtime_ns, size)` snapshot of `db/` before/after each
+run ⇒ 0 changes (T9/`test_read_port` pattern).
+* **`offsets_ref` is not mixed:** the golden carries md/txt (`source`) and pdf
+(`extract`); the clean run must assert BOTH coordinate
+spaces. The PDF is re-extracted with markitdown, never sliced from the binary.
 """
 
 from __future__ import annotations
@@ -34,26 +34,26 @@ import pytest
 from support.mcp_server import index_vault
 
 GOLDEN_VAULT = Path(__file__).parents[1] / "fixtures" / "golden_vault"
-"""Vault golden GRABADO (md + txt + pdf) — se copia, jamás se regenera."""
+"""RECORDED golden vault (md + txt + pdf) — copied, never regenerated."""
 
 GOLDEN_MD = "00-resources/nota_dorada.md"
 GOLDEN_TXT = "00-resources/transcripcion_dorada.txt"
 GOLDEN_PDF = "00-resources/articulo_dorado.pdf"
 
 SPOT_SAMPLE = 100
-"""Pide más filas que las indexadas: el muestreo cubre TODOS los chunks del golden."""
+"""Asks for more rows than indexed: the sampling covers ALL golden chunks."""
 
 EVIDENCE_ENV = "TEPOCHCALLI_CITATIONS_EVIDENCE"
-"""Ruta del JSON de evidencia; ausente ⇒ el test solo afirma (no escribe nada)."""
+"""Path of the evidence JSON; absent ⇒ the test only asserts (writes nothing)."""
 
 VERIFY_TIMEOUT_S = 900
-# 900 s, no 300: el import de cocoindex+lancedb+pyarrow mide ~250 s en fuseblk y
-# `test-engine` corre con 3 workers xdist (el producto usa 900 s por lo mismo).
+# 900 s, not 300: importing cocoindex+lancedb+pyarrow takes ~250 s on fuseblk and
+# `test-engine` runs with 3 xdist workers (the product uses 900 s for the same reason).
 
 
 @dataclass(frozen=True)
 class IndexedGolden:
-    """Vault golden ya indexado (una sola vez por módulo) y su cache de modelo."""
+    """Golden vault already indexed (once per module) and its model cache."""
 
     vault: Path
     model_cache: Path
@@ -61,7 +61,7 @@ class IndexedGolden:
 
 @pytest.fixture(scope="module")
 def indexed_golden(tmp_path_factory: pytest.TempPathFactory) -> IndexedGolden:
-    """Copia el golden y lo indexa en subproceso (md + txt + pdf)."""
+    """Copy the golden and indexes it in a subprocess (md + txt + pdf)."""
     vault = tmp_path_factory.mktemp("vault-t7-golden")
     shutil.copytree(GOLDEN_VAULT, vault, dirs_exist_ok=True)
     return IndexedGolden(vault=vault, model_cache=index_vault(vault))
@@ -69,14 +69,14 @@ def indexed_golden(tmp_path_factory: pytest.TempPathFactory) -> IndexedGolden:
 
 @pytest.fixture()
 def vault_copy(indexed_golden: IndexedGolden, tmp_path: Path) -> Path:
-    """Copia por test del vault YA indexado (índice + symlink de modelo incluidos)."""
+    """Per-test copy of the ALREADY-indexed vault (index + model symlink included)."""
     copy = tmp_path / "vault"
     shutil.copytree(indexed_golden.vault, copy, symlinks=True)
     return copy
 
 
 def _spot_check(vault: Path, model_cache: Path) -> subprocess.CompletedProcess[str]:
-    """Corre el CLI real (`python -m tepochcalli_flow.verify --spot-check`) sobre `vault`."""
+    """Run the real CLI (`python -m tepochcalli_flow.verify --spot-check`) over `vault`."""
     env = {
         **os.environ,
         "HF_HOME": str(model_cache),
@@ -101,7 +101,7 @@ def _spot_check(vault: Path, model_cache: Path) -> subprocess.CompletedProcess[s
 
 
 def _snapshot(root: Path) -> dict[str, tuple[int, int | None]]:
-    """(mtime_ns, size) por ruta relativa — detecta cualquier escritura o creación."""
+    """(mtime_ns, size) per relative path — detects any write or creation."""
     out: dict[str, tuple[int, int | None]] = {}
     for path in sorted(root.rglob("*")):
         out[str(path.relative_to(root))] = (
@@ -112,7 +112,7 @@ def _snapshot(root: Path) -> dict[str, tuple[int, int | None]]:
 
 
 def _summarise(proc: subprocess.CompletedProcess[str]) -> dict[str, object]:
-    """Resume una corrida del spot-check para la evidencia (cifras, no prosa)."""
+    """Summarizes one spot-check run for the evidence (figures, not prose)."""
     rows = [line for line in proc.stdout.splitlines() if line.startswith("  [")]
     rate = re.search(
         r"Tasa de citas reproducibles: (\d+/\d+ \([\d.]+%\)) — (\d+) rotas", proc.stdout
@@ -130,7 +130,7 @@ def _summarise(proc: subprocess.CompletedProcess[str]) -> dict[str, object]:
 def _write_evidence(
     clean: subprocess.CompletedProcess[str], broken: subprocess.CompletedProcess[str]
 ) -> None:
-    """Vuelca las cifras medidas al JSON de evidencia si el env lo pide (AC de T7)."""
+    """Dump the measured figures to the evidence JSON if the env requests it (T7 AC)."""
     target = os.environ.get(EVIDENCE_ENV)
     if not target:
         return
@@ -160,44 +160,44 @@ def _write_evidence(
 def test_spot_check_verifies_every_sampled_row_and_never_writes(
     vault_copy: Path, indexed_golden: IndexedGolden
 ) -> None:
-    """Sin edición: 100 % de las filas reproducibles, ambos `offsets_ref`, `db/` intacto."""
+    """With no edition: 100 % of rows reproducible, both `offsets_ref`, `db/` intact."""
     db_dir = vault_copy / ".tepochcalli" / "db"
     before = _snapshot(db_dir)
 
     proc = _spot_check(vault_copy, indexed_golden.model_cache)
 
     assert proc.returncode == 0, (
-        f"spot-check falló sobre un golden limpio:\n{proc.stdout}\n{proc.stderr}"
+        f"spot-check failed over a clean golden:\n{proc.stdout}\n{proc.stderr}"
     )
     assert "Spot-check" in proc.stdout
-    # Los dos espacios de coordenadas del contrato aparecen y NINGUNO sale roto.
-    assert "offsets_ref=source" in proc.stdout, "el md/txt debe citarse contra el original"
-    assert "offsets_ref=extract" in proc.stdout, "el pdf debe citarse contra el texto extraído"
+    # Both coordinate spaces of the contract appear and NONE comes out broken.
+    assert "offsets_ref=source" in proc.stdout, "md/txt must be cited against the original"
+    assert "offsets_ref=extract" in proc.stdout, "the pdf must be cited against the extracted text"
     assert "BROKEN" not in proc.stdout and "MISSING" not in proc.stdout, proc.stdout
     assert re.search(r"Tasa de citas reproducibles: (\d+)/\1 \(100\.0%\)", proc.stdout), (
-        f"la tasa debe ser 100 % sobre el golden limpio:\n{proc.stdout}"
+        f"the rate must be 100 % over the clean golden:\n{proc.stdout}"
     )
-    # Las tres fuentes del golden están cubiertas por el muestreo.
+    # The golden's three sources are covered by the sampling.
     for source in (GOLDEN_MD, GOLDEN_TXT, GOLDEN_PDF):
-        assert source in proc.stdout, f"{source} no entró en el muestreo:\n{proc.stdout}"
+        assert source in proc.stdout, f"{source} did not enter the sampling:\n{proc.stdout}"
 
     assert _snapshot(db_dir) == before, (
-        "el spot-check modificó .tepochcalli/db/ (¡el verificador solo lee!)"
+        "the spot-check modified .tepochcalli/db/ (the verifier only reads!)"
     )
 
 
 def test_spot_check_exits_nonzero_when_a_cited_file_changes_after_indexing(
     vault_copy: Path, indexed_golden: IndexedGolden
 ) -> None:
-    """El PAR del AC: exit 0 sin edición → exit 1 tras editar el archivo citado."""
+    """The AC PAIR: exit 0 with no edition → exit 1 after editing the cited file."""
     db_dir = vault_copy / ".tepochcalli" / "db"
     before = _snapshot(db_dir)
 
     clean = _spot_check(vault_copy, indexed_golden.model_cache)
-    assert clean.returncode == 0, f"baseline limpio debe salir 0:\n{clean.stdout}\n{clean.stderr}"
+    assert clean.returncode == 0, f"clean baseline must exit 0:\n{clean.stdout}\n{clean.stderr}"
 
-    # Edición EXTERNA posterior a la indexación: los offsets guardados ya no
-    # reproducen el texto del archivo. El índice no se toca (TD-4/TD-13).
+    # EXTERNAL edition after indexing: stored offsets no longer
+    # reproduce the file's text. The index is untouched (TD-4/TD-13).
     edited = vault_copy / GOLDEN_MD
     original = edited.read_text(encoding="utf-8")
     edited.write_text("# Encabezado añadido tras indexar\n\n" + original, encoding="utf-8")
@@ -205,15 +205,15 @@ def test_spot_check_exits_nonzero_when_a_cited_file_changes_after_indexing(
     broken = _spot_check(vault_copy, indexed_golden.model_cache)
 
     assert broken.returncode == 1, (
-        f"una cita que ya no existe en el archivo vivo debe salir ≠ 0:\n{broken.stdout}"
+        f"a citation that no longer exists in the live file must exit ≠ 0:\n{broken.stdout}"
     )
     assert "[BROKEN]" in broken.stdout, broken.stdout
-    assert GOLDEN_MD in broken.stdout, "el informe debe nombrar el archivo editado"
+    assert GOLDEN_MD in broken.stdout, "the report must name the edited file"
     assert re.search(r"Tasa de citas reproducibles: \d+/\d+ \((?!100\.0%)\d", broken.stdout), (
-        f"la tasa debe bajar del 100 % y publicarse:\n{broken.stdout}"
+        f"the rate must drop below 100 % and be published:\n{broken.stdout}"
     )
 
-    assert _snapshot(db_dir) == before, "el spot-check no debe tocar `db/` ni al detectar roturas"
+    assert _snapshot(db_dir) == before, "the spot-check must not touch `db/` on breakages"
 
     _write_evidence(clean, broken)
 
@@ -221,7 +221,7 @@ def test_spot_check_exits_nonzero_when_a_cited_file_changes_after_indexing(
 def test_spot_check_reports_missing_source_as_broken(
     vault_copy: Path, indexed_golden: IndexedGolden
 ) -> None:
-    """Un `source_path` ausente es una cita rota (severidad MISSING), no un crash."""
+    """A missing `source_path` is a broken citation (MISSING severity), not a crash."""
     (vault_copy / GOLDEN_TXT).unlink()
 
     proc = _spot_check(vault_copy, indexed_golden.model_cache)

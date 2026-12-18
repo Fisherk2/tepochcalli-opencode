@@ -1,16 +1,16 @@
-"""Adenda D-ATTEMPTS beta.19: breaker W=3 por pasada y timeouts de la op (120 s).
+"""D-ATTEMPTS beta.19 addendum: per-pass W=3 breaker and op timeouts (120 s).
 
-* Estado del breaker (unidad): 3 fallos consecutivos disparan y latcha; el
-  éxito resetea consecutivos pero jamás deslatchea; `check()` disparado lanza
-  el fallo de fase embed con la última cause.
-* Chequeo en el cuerpo del núcleo: con el breaker disparado en el contexto,
-  `_extract_and_embed` aborta ANTES de extraer (fichero inexistente a
-  propósito: si el chequeo no mandara, fallararía en extracción/contexto).
-* Timeouts por captura de kwargs/atributos (nunca esperando 120 s): la op de
-  escritura del lifespan se construye con `timeout_seconds=EMBED_TIMEOUT_SECONDS`
-  (capturado en el seam `_build_embedder`, patrón del lifespan de
-  `test_pipeline_integration`), el constructor real recibe `timeout=120`, y la
-  factory de lectura MCP (`backend._api_op`) construye con el mismo 120.
+* Breaker state (unit): 3 consecutive failures trip and latch; success
+resets consecutive counts but never unlatches; a tripped `check()` raises
+the embed-phase failure with the last cause.
+* Check in the core body: with the breaker tripped in the context,
+`_extract_and_embed` aborts BEFORE extracting (a deliberately nonexistent file:
+if the check did not rule, it would fail in extraction/context).
+* Timeouts by kwargs/attribute capture (never waiting 120 s): the lifespan's write
+op is built with `timeout_seconds=EMBED_TIMEOUT_SECONDS`
+(captured at the `_build_embedder` seam, `test_pipeline_integration` lifespan pattern),
+the real constructor receives `timeout=120`, and the MCP read factory (`backend._api_op`)
+builds with the same 120.
 """
 
 from __future__ import annotations
@@ -32,9 +32,9 @@ LLM_MODULES = frozenset({"litellm", "openai", "anthropic"})
 
 @pytest.fixture(autouse=True)
 def _scrub_llm_modules() -> Iterator[None]:
-    """La construcción real de `LiteLLMEmbedder` carga `litellm`.
+    """Real `LiteLLMEmbedder` construction loads `litellm`.
 
-    Se restituye la sesión tras cada test (mismo patrón que
+    The session is restored after each test (same pattern as
     `test_flow_embedder_factory`).
     """
     yield
@@ -42,16 +42,16 @@ def _scrub_llm_modules() -> Iterator[None]:
         del sys.modules[name]
 
 
-# --- 5. estado del breaker ---------------------------------------------------
+# --- 5. breaker state ---------------------------------------------------
 
 
 def test_breaker_trips_on_third_consecutive_failure_with_last_cause() -> None:
-    """2 fallos no disparan; el 3º sí, con la última cause en el token."""
+    """2 failures do not trip; the 3rd does, with the last cause in the token."""
     breaker = app_chunks._EmbedBreaker()
     breaker.observe_failure("rate_limited")
     breaker.observe_failure("rate_limited")
     assert breaker.tripped is False
-    breaker.check()  # sin disparo: no-op
+    breaker.check()  # untripped: no-op
 
     breaker.observe_failure("timeout")
 
@@ -62,13 +62,16 @@ def test_breaker_trips_on_third_consecutive_failure_with_last_cause() -> None:
 
 
 def test_breaker_success_resets_consecutive_but_never_unlatches() -> None:
-    """Éxito resetea consecutivos; tras el disparo NO deslatchea ni cambia la cause."""
+    """Success resets consecutive counts; after tripping it does NOT unlatch nor change.
+
+    the cause.
+    """
     breaker = app_chunks._EmbedBreaker()
     breaker.observe_failure("auth")
     breaker.observe_failure("auth")
     breaker.observe_success()
     breaker.observe_failure("auth")
-    assert breaker.tripped is False, "2 + éxito + 1 no dispara (reset de consecutivos)"
+    assert breaker.tripped is False, "2 + success + 1 does not trip (consecutive reset)"
     breaker.check()
 
     breaker.observe_failure("auth")
@@ -76,22 +79,22 @@ def test_breaker_success_resets_consecutive_but_never_unlatches() -> None:
     assert breaker.tripped is True
     breaker.observe_success()
 
-    assert breaker.tripped is True, "el latcheo manda sobre cualquier reset"
+    assert breaker.tripped is True, "latching rules over any reset"
     with pytest.raises(app_chunks._EmbedPhaseError) as caught:
         breaker.check()
     assert caught.value.cause_token == "auth"
 
 
-# --- 6. chequeo pre-extracción en el cuerpo del núcleo -----------------------
+# --- 6. pre-extraction check in the core body -----------------------
 
 
 def test_core_body_aborts_before_extraction_when_breaker_tripped(
     tmp_path: Path,
 ) -> None:
-    """Con breaker disparado en el contexto, el cuerpo aborta sin extraer ni embeber.
+    """With the breaker tripped in the context, the body aborts with no extraction nor embedding.
 
-    El fichero no existe: cualquier camino que no sea el chequeo previo
-    fallaría en extracción o en contexto del engine, jamás con la cause fijada.
+    The file does not exist: any path that is not the prior check
+    would fail in extraction or in engine context, never with the fixed cause.
     """
     breaker = app_chunks._EmbedBreaker()
     for _ in range(3):
@@ -112,7 +115,7 @@ def test_core_body_aborts_before_extraction_when_breaker_tripped(
     assert caught.value.cause_token == "rate_limited"
 
 
-# --- 8. timeouts 120 por captura ----------------------------------------------
+# --- 8. 120 timeouts by capture ----------------------------------------------
 
 
 def _litellm_config() -> Config:
@@ -127,10 +130,10 @@ def _litellm_config() -> Config:
 
 
 def test_write_op_construction_passes_timeout_120_to_the_pin() -> None:
-    """`_build_embedder(..., timeout_seconds=EMBED_TIMEOUT_SECONDS)` ⇒ op con timeout 120.
+    """`_build_embedder(..., timeout_seconds=EMBED_TIMEOUT_SECONDS)` ⇒ op with a 120 timeout.
 
-    Y sin el parámetro, el default del pin (600 s) intacto: el gate pasa su
-    propio timeout=umbral por el mismo seam.
+    And without the parameter, the pin's default (600 s) intact: the gate passes its
+    own timeout=threshold through the same seam.
     """
     from cocoindex.ops.litellm import LiteLLMEmbedder
 
@@ -146,7 +149,7 @@ def test_write_op_construction_passes_timeout_120_to_the_pin() -> None:
 
 
 class _RecordingBuilder:
-    """Stub mínimo del `EnvironmentBuilder` del lifespan (patrón T6)."""
+    """Minimal stub of the lifespan's `EnvironmentBuilder` (T6 pattern)."""
 
     def __init__(self) -> None:
         self.settings = SimpleNamespace(db_path=None)
@@ -167,10 +170,10 @@ async def _advance_and_close(lifespan: AsyncIterator[None]) -> None:
 def test_lifespan_builds_write_op_with_embed_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """El lifespan pasa `timeout_seconds=EMBED_TIMEOUT_SECONDS` al construir la op.
+    """The lifespan passes `timeout_seconds=EMBED_TIMEOUT_SECONDS` when building the op.
 
-    Captura en el seam `_build_embedder` conduciendo el lifespan real con un
-    builder registrable (patrón `test_litellm_provider_wires_lifespan...`).
+    Capture at the `_build_embedder` seam driving the real lifespan with a
+    recordable builder (`test_litellm_provider_wires_lifespan...` pattern).
     """
     (tmp_path / ".tepochcalli").mkdir(exist_ok=True)
     (tmp_path / ".tepochcalli" / "tepochcalli.toml").write_text(
@@ -196,16 +199,16 @@ def test_lifespan_builds_write_op_with_embed_timeout(
 
 
 def test_read_op_factory_builds_with_timeout_120() -> None:
-    """La factory de lectura MCP (`backend._api_op`) conserva timeout=120 en la forma 3b.
+    """The MCP read factory (`backend._api_op`) keeps timeout=120 in form 3b.
 
-    N1b (lectura acotada a 120 s) sigue vigente en la op directa single-shot que
-    sustituyó a la op de cocoindex en lectura (§Enmienda beta.20): ya no es
-    `LiteLLMEmbedder`, pero el deadline de construcción es el mismo 120 s.
+    N1b (read bounded to 120 s) stays in force in the direct single-shot op that
+    replaced the cocoindex op in reading (§beta.20 Amendment): it is no longer
+    `LiteLLMEmbedder`, but the construction deadline is the same 120 s.
     """
     from cocoindex.ops.litellm import LiteLLMEmbedder
     from tepochcalli_mcp.backend import _api_op
 
     op = _api_op("openai/text-embedding-3-small", "sk-fake-adenda", {})
 
-    assert not isinstance(op, LiteLLMEmbedder), "forma 3b: sin la op de cocoindex"
+    assert not isinstance(op, LiteLLMEmbedder), "form 3b: with no cocoindex op"
     assert op._timeout == EMBED_TIMEOUT_SECONDS == 120  # type: ignore[attr-defined]

@@ -1,102 +1,102 @@
-"""Bench `search` <500 ms p95 (criterio 3) + presupuesto POR ETAPA medido — T7.
+"""Bench `search` <500 ms p95 (criterion 3) + measured PER-STAGE budget — T7.
 
-Fuente de verdad del protocolo: **specs/spec-mcp-server.md §Presupuesto de
-latencia** (punto de medición = tool-call recibido → respuesta serializada,
-embed de la query incluido; tabla etapa: embed ≤120 · ANN+FTS ≤200 ·
-ensamblado ≤30 · IPC ≤150 · total ≤500) y **tasks/todo.md T7** (AC: p95 <500 ms
-sobre fixture de 100 archivos publicando n y método de percentil).
+Protocol source of truth: **specs/spec-mcp-server.md §Latency budget**
+(measurement point = tool-call received → serialized response,
+query embed included; stage table: embed ≤120 · ANN+FTS ≤200 ·
+assembly ≤30 · IPC ≤150 · total ≤500) and **tasks/todo.md T7** (AC: p95 <500 ms
+over a 100-file fixture publishing n and the percentile method).
 
-Qué mide y qué no
------------------
-* **Fase stdio (la cifra del criterio 3):** UN server hijo
-  `python -m tepochcalli_mcp` por stdio real; el padre cronometra la llamada
-  COMPLETA del cliente (`client_ms`, de `call_tool` a payload parseado) y lee
-  `took_ms` que el handler reporta dentro. Se publican AMBOS p95:
-  `p95_client_ms` (puerta del gate: incluye IPC, la experiencia real) y
-  `p95_server_took_ms` (punto de medición de la spec, dentro del handler).
-  UNA llamada de calentamiento ANTES de las 20 muestras: la PRIMERA búsqueda
-  del server construye el lector + MiniLM dentro del hijo (segundos) — la spec
-  excluye el cold start del proceso de la medición, igual que bench_delta
-  excluye el índice frío.
-* **Fase de etapas (presupuesto por etapa):** corre EN EL DRIVER con los
-  MISMOS componentes que el composition root (`build_embedder(config)` +
-  `LanceDBChunkReader` + handler `tools/search.py` real + `_VaultSearchBackend`
-  para el estado del índice), instrumentados desde FUERA — sin tocar `flow/`
-  ni `mcp/`. Cada etapa declara su método y su margen en el JSON publicado:
+What it measures and what it does not
+-------------------------------------
+* **stdio phase (the criterion-3 figure):** ONE child server
+`python -m tepochcalli_mcp` over real stdio; the parent times the COMPLETE
+client call (`client_ms`, from `call_tool` to parsed payload) and reads
+the `took_ms` the handler reports inside. BOTH p95s are published:
+`p95_client_ms` (gate door: includes IPC, the real experience) and
+`p95_server_took_ms` (the spec's measurement point, inside the handler).
+ONE warm-up call BEFORE the 20 samples: the server's FIRST search
+builds the reader + MiniLM inside the child (seconds) — the spec
+excludes the process cold start from the measurement, just as bench_delta
+excludes the cold index.
+* **stage phase (per-stage budget):** runs IN THE DRIVER with the
+SAME components as the composition root (`build_embedder(config)` +
+`LanceDBChunkReader` + real `tools/search.py` handler + `_VaultSearchBackend`
+for the index state), instrumented from OUTSIDE — without touching `flow/`
+nor `mcp/`. Each stage states its method and its margin in the published JSON:
 
-  * **embed — MEDICIÓN DIRECTA.** `_timed_embed` envuelve el callable real
-    texto→vector y cronometra la llamada DENTRO del worker thread
-    (`asyncio.to_thread`, el mismo contexto que producción). Margen: ~µs de las
-    dos lecturas de `perf_counter` + el wrapper; el salto de hilo NO se cuenta
-    (queda fuera de la ventana).
-  * **ANN+FTS — DIFERENCIA dentro de la misma llamada** (`chunks_ms −
-    embed_ms`, ambas tomadas en el `search` del lector). Eso incluye apertura/
-    cierre de conexión LanceDB, la consulta híbrida, `to_list`, el mapeo a
-    `CitedChunk` y — honestidad — la espera de scheduling del thread del embed
-    (ms posibles bajo carga). Margen: ~µs de reloj; es una estimación por
-    diferencia, no un cronometraje de la consulta interna de LanceDB (que
-    exigiría instrumentar `flow/`, vedado en T7).
-  * **ensamblado — DIFERENCIA + JSON directo**: `handler_ms − chunks_ms −
-    index_models_ms` (validación, seams, `apply_budget`, armado del dict) más
-    `json_ms` medido DIRECTAMENTE sobre `tepochcalli_mcp.tools.json_result`
-    (el `content[0].text` real). Margen: incluye el overhead fijo del handler
-    (µs-ms) y el `asyncio.run` por iteración — se atribuye a esta etapa a
-    propósito.
-  * **IPC — DIFERENCIA cliente − servidor por llamada stdio**
-    (`client_ms − took_ms`). Incluye despacho del SDK, framing JSON-RPC,
-    tuberías, la SERIALIZACIÓN server-side (ocurre antes de que el cliente
-    vea la respuesta) y ±0,5 ms de cuantización de `took_ms` (entero).
+* **embed — DIRECT MEASUREMENT.** `_timed_embed` wraps the real
+text→vector callable and times the call INSIDE the worker thread
+(`asyncio.to_thread`, the same context as production). Margin: ~µs of the
+two `perf_counter` reads + the wrapper; the thread hop is NOT counted
+(it stays outside the window).
+* **ANN+FTS — DIFFERENCE within the same call** (`chunks_ms −
+embed_ms`, both taken in the reader's `search`). That includes LanceDB
+connection open/close, the hybrid query, `to_list`, the mapping to
+`CitedChunk` and — honestly — the embed thread's scheduling wait
+(possible ms under load). Margin: ~µs of clock; it is an estimate by
+difference, not a timing of LanceDB's internal query (which would
+require instrumenting `flow/`, forbidden in T7).
+* **assembly — DIFFERENCE + direct JSON**: `handler_ms − chunks_ms −
+index_models_ms` (validation, seams, `apply_budget`, dict assembly) plus
+`json_ms` measured DIRECTLY over `tepochcalli_mcp.tools.json_result`
+(the real `content[0].text`). Margin: includes the handler's fixed overhead
+(µs-ms) and the `asyncio.run` per iteration — attributed to this stage on
+purpose.
+* **IPC — client − server DIFFERENCE per stdio call**
+(`client_ms − took_ms`). Includes SDK dispatch, JSON-RPC framing,
+pipes, the server-side SERIALIZATION (it happens before the client
+sees the response) and ±0.5 ms of `took_ms` quantization (integer).
 
-Definición del percentil (nearest-rank, declarada a propósito)
---------------------------------------------------------------
-p95 por nearest-rank: `sorted_samples[ceil(0.95 * n) - 1]` (helper
-`_nearest_rank_p` REUTILIZADO de `bench_delta.py`). Con **n = 20**, `ceil(19)
-= 19` ⇒ el p95 es el **valor ordenado nº 19** (el segundo mayor de 20).
-Consecuencias para los outliers, aprendidas con el dolor en n=10 (donde p95
-colapsaba al máximo): con n=20 **un único pico aislado NO determina el p95**,
-pero las DOS corridas más lentas pesan (la 19ª entra entera). Se publican las
-20 muestras crudas de cada etapa para que el lector juzgue.
+Percentile definition (nearest-rank, stated on purpose)
+--------------------------------------------------------
+p95 by nearest-rank: `sorted_samples[ceil(0.95 * n) - 1]` (helper
+`_nearest_rank_p` REUSED from `bench_delta.py`). With **n = 20**, `ceil(19)
+= 19` ⇒ the p95 is the **19th ordered value** (the second largest of 20).
+Consequences for outliers, learned painfully at n=10 (where p95
+collapsed to the maximum): with n=20 **a single isolated spike does NOT
+determine the p95**, but the TWO slowest runs weigh in (the 19th counts in full). The
+20 raw samples of each stage are published so the reader can judge.
 
-Reproducción (todos los knobs, fijos por defecto)
--------------------------------------------------
-* Corpus determinista: `WORDS` + `_corpus_text` de `bench_delta.py` (MISMO
-  vocabulario/tamaños que el bench hermano) para **100 archivos** md/txt — el
-  AC dice «fixture de 100 archivos»; el indexador es el MISMO entrypoint que
-  usa el fixture de 100 chunks de T2 (`refresh_blocking()` del flow en
-  subproceso aislado), no se inventa otro.
-* 20 consultas deterministas (`QUERIES`) rotadas por corrida; `top_k=5` (el
-  default del contrato y el que cita TRD §6 criterio 3).
-* Proceso: UN subproceso driver (environment global de cocoindex aislado,
-  patrón `bench_delta`) que indexa, mide por stdio y mide etapas; el padre
-  solo orquesta y reporta.
-* Modelo: defaults de `tepochcalli_flow.config` (sin `tepochcalli.toml`),
-  cache SYMLINK al cache que resuelve `model_cache` (`HF_HOME` externo >
-  `~/.cache/huggingface`), offline si el snapshot ya está cacheado.
+Reproduction (every knob, fixed by default)
+------------------------------------------
+* Deterministic corpus: `WORDS` + `_corpus_text` from `bench_delta.py` (SAME
+vocabulary/sizes as the sibling bench) for **100 files** md/txt — the
+AC says “100-file fixture”; the indexer is the SAME entrypoint used by
+T2's 100-chunk fixture (`refresh_blocking()` of the flow in an
+isolated subprocess), no other one is invented.
+* 20 deterministic queries (`QUERIES`) rotated per run; `top_k=5` (the
+contract default and the one TRD §6 criterion 3 cites).
+* Process: ONE driver subprocess (isolated global cocoindex environment,
+`bench_delta` pattern) that indexes, measures over stdio and measures stages; the parent
+only orchestrates and reports.
+* Model: `tepochcalli_flow.config` defaults (no `tepochcalli.toml`),
+SYMLINK cache to the cache resolved by `model_cache` (external `HF_HOME` >
+`~/.cache/huggingface`), offline if the snapshot is already cached.
 
-Garantías de idempotencia (nunca ensucia el repo)
---------------------------------------------------
-* Vault bajo `/tmp/opencode/tepochcalli-t1-spike/bench-search/` (borrado al
-  final salvo `--keep`); `tests/fixtures/` intacto.
-* `obsidian-workspace/.tepochcalli/{db,models}` (payload) NO se crea: el padre
-  lo verifica al terminar y aborta si existieran (mismo sello que bench_delta).
+Idempotency guarantees (never dirties the repo)
+-----------------------------------------------
+* Vault under `/tmp/opencode/tepochcalli-t1-spike/bench-search/` (deleted at
+the end unless `--keep`); `tests/fixtures/` untouched.
+* `obsidian-workspace/.tepochcalli/{db,models}` (payload) is NOT created: the parent
+verifies it at the end and aborts if they existed (same seal as bench_delta).
 
-Uso (vía recetas del Justfile — el portero de comandos):
-    just bench-search              # local: 20 corridas, p95 nearest-rank, etapas
-    just bench-search --smoke      # CI: 1 corrida con umbral generoso, SIN percentil
-    just bench-search --keep       # conservar el vault temporal para inspección
+Usage (via Justfile recipes — the command gatekeeper):
+just bench-search              # local: 20 runs, nearest-rank p95, stages
+just bench-search --smoke      # CI: 1 run with a generous threshold, NO percentile
+just bench-search --keep       # keep the temporary vault for inspection
 
-Modo smoke (`--smoke`) — el ÚNICO gate de `search` que puede correr en CI
-------------------------------------------------------------------------
-`--smoke` indexa el MISMO corpus de 100 archivos (la premisa del AC) y ejecuta
-UNA sola búsqueda por stdio con umbral **generoso de 5000 ms** (~10× margen
-sobre lo esperado) y NO calcula percentil alguno: el p95 real de arriba es una
-medición LOCAL documentada y jamás corre en CI (misma disciplina que
-`bench_delta.py --smoke` y la regla anti-flake T3: las aserciones de la suite
-no dependen del reloj). La fase de etapas tampoco corre en smoke.
+Smoke mode (`--smoke`) — the ONLY `search` gate that can run in CI
+------------------------------------------------------------------
+`--smoke` indexes the SAME 100-file corpus (the AC premise) and runs
+ONE single stdio search with a **generous 5000 ms threshold** (~10× margin
+over the expected) and computes NO percentile at all: the real p95 above is a
+documented LOCAL measurement and never runs in CI (same discipline as
+`bench_delta.py --smoke` and the T3 anti-flake rule: the suite's assertions
+do not depend on the clock). The stage phase does not run in smoke either.
 
-Marcado `slow`: si pytest recolectara este fichero (fuera de `testpaths`), el
-`pytestmark` de abajo lo deselecciona bajo el filtro por omisión `-m 'not
-slow'` — en la suite de corrección NADA de este archivo corre.
+Marked `slow`: if pytest collected this file (outside `testpaths`), the
+`pytestmark` below deselects it under the default `-m 'not
+slow'` filter — in the correctness suite NOTHING in this file runs.
 """
 
 from __future__ import annotations
@@ -124,22 +124,22 @@ from bench_delta import WORDS, _corpus_text, _host_block, _nearest_rank_p  # noq
 from model_cache import link_model_cache, offline_env, resolve_model_cache  # noqa: E402
 
 pytestmark = pytest.mark.slow
-"""Si pytest recolecta este fichero, jamás corre sin `-m slow` (ver docstring)."""
+"""If pytest collects this file, it never runs without `-m slow` (see docstring)."""
 
 SEED = 20261026
-"""Semilla del corpus: con este entero los archivos y consultas son idénticos."""
+"""Corpus seed: with this integer the files and queries are identical."""
 
 N_FILES = 100
-"""Tamaño del corpus md/txt (AC de T7: «fixture de 100 archivos»)."""
+"""md/txt corpus size (T7 AC: “100-file fixture”)."""
 
 N_RUNS = 20
-"""Corridas del presupuesto (metodología congelada: n=20, nearest-rank)."""
+"""Budget runs (frozen methodology: n=20, nearest-rank)."""
 
 TOP_K = 5
-"""`top_k` de las llamadas: el default del contrato (TRD §6 criterio 3)."""
+"""`top_k` of the calls: the contract default (TRD §6 criterion 3)."""
 
 BUDGET_MS = 500
-"""Gate 3: p95 (nearest-rank, n=20) de la llamada CLIENTE < 500 ms."""
+"""Gate 3: p95 (nearest-rank, n=20) of the CLIENT call < 500 ms."""
 
 STAGE_BUDGETS_MS: dict[str, float] = {
     "embed": 120.0,
@@ -147,16 +147,16 @@ STAGE_BUDGETS_MS: dict[str, float] = {
     "assembly": 30.0,
     "ipc": 150.0,
 }
-"""Tabla de etapas de spec-mcp-server §Presupuesto de latencia (p95)."""
+"""Stage table of spec-mcp-server §Latency budget (p95)."""
 
 SMOKE_RUNS = 1
-"""Corridas del modo `--smoke` (gate de CI): UNA búsqueda, sin percentil."""
+"""Runs of `--smoke` mode (CI gate): ONE search, no percentile."""
 
 SMOKE_BUDGET_MS = 5000
-"""Umbral smoke generoso ~10× (caza regresiones de un orden de magnitud)."""
+"""Generous smoke threshold ~10× (catches order-of-magnitude regressions)."""
 
 BENCH_DIR = Path("/tmp/opencode/tepochcalli-t1-spike/bench-search")
-"""Vaults temporales del bench (btrfs/NVMe, fuera del repo)."""
+"""Temporary vaults of the bench (btrfs/NVMe, outside the repo)."""
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -164,30 +164,30 @@ PAYLOAD_DB = REPO_ROOT / "obsidian-workspace" / ".tepochcalli" / "db"
 PAYLOAD_MODELS = REPO_ROOT / "obsidian-workspace" / ".tepochcalli" / "models"
 
 NONET_DIR = Path(__file__).resolve().parents[1] / "support" / "nonet"
-"""Canario de cero red (`sitecustomize.py`) — va al PYTHONPATH del server hijo."""
+"""Zero-network canary (`sitecustomize.py`) — goes to the child server's PYTHONPATH."""
 
 VAULT_ROOT_ENV = "TEPOCHCALLI_VAULT_ROOT"
-"""Env del vault del flow (contrato de `tepochcalli_flow.app.VAULT_ROOT_ENV`).
+"""Flow vault env (contract of `tepochcalli_flow.app.VAULT_ROOT_ENV`).
 
-Constante local para que el PADRE no importe `app` (arrastra cocoindex); el
-driver aserta la igualdad con el nombre real — si el contrato cambiara, el
-bench revienta en vez de apuntar a un vault fantasma.
+Local constant so the PARENT does not import `app` (it drags in cocoindex); the
+driver asserts equality with the real name — if the contract changed, the
+bench bursts instead of pointing at a phantom vault.
 """
 
 QUERIES: list[str] = [
     f"{WORDS[index]} {WORDS[(index + 7) % len(WORDS)]} y {WORDS[(index * 3) % len(WORDS)]}"
     for index in range(N_RUNS)
 ]
-"""20 consultas deterministas sobre el vocabulario del corpus (rotación por corrida)."""
+"""20 deterministic queries over the corpus vocabulary (rotation per run)."""
 
 
 def _emit(obj: dict[str, Any]) -> None:
-    """Imprime un registro JSON por línea (el padre lo parsea; stdout solo es JSON)."""
+    """Print one JSON record per line (the parent parses it; stdout is JSON only)."""
     print(json.dumps(obj), flush=True)
 
 
 def _swap_free_kb() -> int | None:
-    """SwapFree actual (kB) — presión de swap que inflaría el p95 (lección T10)."""
+    """Return the current SwapFree (kB) — swap pressure that would inflate the p95 (T10 lesson)."""
     for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
         if line.startswith("SwapFree:"):
             return int(line.split()[1])
@@ -195,16 +195,16 @@ def _swap_free_kb() -> int | None:
 
 
 def _stdio_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Fase de medida REAL por stdio: cliente → server hijo → payload (incluye IPC).
+    """REAL stdio measurement phase: client → child server → payload (includes IPC).
 
-    Devuelve `(warm, calls)`: la llamada de calentamiento —fuera de las
-    muestras, construye el lector y carga MiniLM dentro del hijo— y un registro
-    por corrida con `client_ms` (reloj del cliente), `took_ms` (reloj DEL
-    HANDLER dentro del payload), `results_n`, `truncated` y `top_paths`.
-    Cualquier `is_error` aborta el bench: medir errores no mide `search`.
+    Returns `(warm, calls)`: the warm-up call —outside the
+    samples, it builds the reader and loads MiniLM inside the child— and one record
+    per run with `client_ms` (client clock), `took_ms` (the HANDLER's clock
+    inside the payload), `results_n`, `truncated` and `top_paths`.
+    Any `is_error` aborts the bench: measuring errors does not measure `search`.
 
-    Parametrizada por `queries` (Phase 6 T4 la reusa con n=100 muestreadas del
-    corpus de escala); el driver de este bench le pasa sus 20 `QUERIES`.
+    Parametrized by `queries` (Phase 6 T4 reuses it with n=100 sampled from the
+    scale corpus); this bench's driver passes it its 20 `QUERIES`.
     """
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -264,13 +264,13 @@ def _stdio_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[
 
 
 def _stage_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Presupuesto POR ETAPA medido en proceso — ver métodos y márgenes del docstring.
+    """PER-STAGE budget measured in-process — see methods and margins in the docstring.
 
-    Devuelve `(stage_meta, stages)`: filas del índice y un registro por corrida
-    con los intervalos crudos de los que el padre deriva embed/ANN+FTS/
-    ensamblado. Sin instrumentación interna: solo envoltorios sobre los MISMOS
-    objetos que el composition root construye (`flow/` y `mcp/` intactos).
-    Parametrizada por `queries` (Phase 6 T4 la reusa con n=100).
+    Returns `(stage_meta, stages)`: index rows and one record per run
+    with the raw intervals from which the parent derives embed/ANN+FTS/
+    assembly. No internal instrumentation: only wrappers over the SAME
+    objects the composition root builds (`flow/` and `mcp/` untouched).
+    Parametrized by `queries` (Phase 6 T4 reuses it with n=100).
     """
     from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
     from tepochcalli_flow.config import load_config
@@ -286,7 +286,7 @@ def _stage_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[
     embed_calls: list[float] = []
 
     def _timed_embed(text: str) -> list[float]:
-        """Embed real cronometrado DIRECTAMENTE (misma ventana que producción)."""
+        """Real embed timed DIRECTLY (same window as production)."""
         started = time.perf_counter()
         try:
             return real_embed(text)
@@ -298,15 +298,15 @@ def _stage_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[
     last: dict[str, float] = {}
 
     class _TimedBackend:
-        """`SearchBackend` con los MISMOS componentes que `server`, cronometrados fuera."""
+        """`SearchBackend` with the SAME components as `server`, timed from outside."""
 
         @property
         def expected_model(self) -> str:
-            """Delega al backend real del composition root."""
+            """Delegates to the composition root's real backend."""
             return real_backend.expected_model
 
         async def index_models(self) -> set[str]:
-            """Estado del índice (misma costura `_select`) con su intervalo."""
+            """Index state (same `_select` seam) with its interval."""
             started = time.perf_counter()
             try:
                 return await real_backend.index_models()
@@ -316,7 +316,7 @@ def _stage_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[
         async def cited_chunks(
             self, query: str, top_k: int, path_filter: str | None
         ) -> list[CitedChunk]:
-            """Lectura del lector (embed + ANN+FTS) con su intervalo COMPLETO."""
+            """Reader's read (embed + ANN+FTS) with its FULL interval."""
             started = time.perf_counter()
             try:
                 return await reader.search(query, top_k, path_filter)
@@ -326,7 +326,7 @@ def _stage_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[
     backend = _TimedBackend()
 
     def _run(query: str) -> dict[str, object]:
-        """Una corrida del handler real + su `json_result`; devuelve los intervalos."""
+        """One run of the real handler + its `json_result`; returns the intervals."""
         embed_calls.clear()
         t0 = time.perf_counter()
         payload = asyncio.run(
@@ -335,7 +335,7 @@ def _stage_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[
                 TOP_K,
                 None,
                 backend_factory=lambda: backend,
-                embedder_available=lambda: True,  # R1 ya probada en T6/T2; aquí no decide
+                embedder_available=lambda: True,  # R1 proven (T6/T2)
             )
         )
         handler_ms = (time.perf_counter() - t0) * 1000
@@ -353,22 +353,22 @@ def _stage_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[
             "took_ms": payload["took_ms"],
         }
 
-    _run(queries[0])  # warm: carga del modelo del driver FUERA de las muestras
+    _run(queries[0])  # warm: driver model loading OUTSIDE the samples
     rows = asyncio.run(reader.count_rows())
     stages = [{"i": index, **_run(query)} for index, query in enumerate(queries)]
     return {"chunks_indexed": rows}, stages
 
 
 def _driver(vault: Path, smoke: bool) -> None:
-    """Corre en el subproceso: corpus de 100 archivos → índice → fase stdio → etapas.
+    """Run in the subprocess: 100-file corpus → index → stdio phase → stages.
 
-    `smoke=True` hace UNA sola llamada stdio (sin etapas ni percentil); el
-    default ejecuta el protocolo completo de 20 corridas del AC.
+    `smoke=True` makes ONE single stdio call (no stages nor percentile); the
+    default runs the AC's full 20-run protocol.
     """
     from tepochcalli_flow import app as flow_app
 
     assert VAULT_ROOT_ENV == flow_app.VAULT_ROOT_ENV, (
-        "la env local del bench divergió del contrato del flow"
+        "the bench's local env diverged from the flow contract"
     )
     runs = SMOKE_RUNS if smoke else N_RUNS
     resources = vault / "00-resources"
@@ -389,8 +389,8 @@ def _driver(vault: Path, smoke: bool) -> None:
     if report.scanned != N_FILES:
         raise SystemExit(f"[index] scanned={report.scanned} != {N_FILES}")
     if report.indexed != N_FILES:
-        # Premisa del AC: los 100 archivos indexados DE VERDAD — un fallo por
-        # fichero absorbido en `skipped` (lección F-T7-2) no puede pasar desapercibido.
+        # AC premise: the 100 files REALLY indexed — a per-file failure
+        # absorbed into `skipped` (F-T7-2 lesson) cannot pass unnoticed.
         raise SystemExit(
             f"[index] indexed={report.indexed} != {N_FILES} (skipped={report.skipped})"
         )
@@ -424,7 +424,7 @@ def _driver(vault: Path, smoke: bool) -> None:
 
 
 def _p95_block(samples: list[float], budget: float) -> dict[str, Any]:
-    """Bloque de etapa: p95 nearest-rank (n=20), presupuesto y veredicto."""
+    """Stage block: nearest-rank p95 (n=20), budget and verdict."""
     p95 = _nearest_rank_p(samples, 0.95)
     return {
         "p95_ms": round(p95, 1),
@@ -437,7 +437,7 @@ def _p95_block(samples: list[float], budget: float) -> dict[str, Any]:
 
 
 def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
-    """Orquesta: vault temporal → driver → veredicto → JSON publicado + resumen."""
+    """Orchestrates: temporary vault → driver → verdict → published JSON + summary."""
     runs = SMOKE_RUNS if smoke else N_RUNS
     BENCH_DIR.mkdir(parents=True, exist_ok=True)
     vault = Path(tempfile.mkdtemp(prefix="bench-search-", dir=BENCH_DIR))
@@ -659,7 +659,7 @@ def _parent(keep_vault: bool, out_path: Path | None, smoke: bool) -> int:
 
 
 def main() -> int:
-    """CLI: `--driver` corre la medición en el subproceso; default orquesta y reporta."""
+    """CLI: `--driver` runs the measurement in the subprocess; default orchestrates and reports."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--driver", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--keep", action="store_true", help="conservar el vault temporal")

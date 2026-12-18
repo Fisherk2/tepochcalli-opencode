@@ -1,14 +1,14 @@
-"""Gate D9.3: simulador last-match-wins de la política EFECTIVA del payload.
+"""D9.3 gate: last-match-wins simulator of the payload's EFFECTIVE policy.
 
-La política efectiva de un agente es `global ++ inline` (spec-payload-permissions
-§Enmienda 2026-11-12): el array `permissions` de
-`obsidian-workspace/opencode.json` se concatena delante del bloque `permissions`
-del frontmatter del agente y gana la ÚLTIMA regla que casa. Glob: `*` = cero o
-más caracteres (incluido `/`), `?` = un carácter; sin coincidencia, `ask`.
+An agent's effective policy is `global ++ inline` (spec-payload-permissions
+§2026-11-12 Amendment): the `permissions` array of
+`obsidian-workspace/opencode.json` is concatenated ahead of the agent frontmatter's
+`permissions` block and the LAST matching rule wins. Glob: `*` = zero or
+more characters (including `/`), `?` = one character; with no match, `ask`.
 
-La tabla de probes es la política **vigente del payload v1**. Si un bloque o el
-global pierde o reordena una regla, este test cae. El intérprete es una copia
-independiente: no importa código del payload ni del wizard.
+The probe table is the **current v1 payload policy**. If a block or the
+global loses or reorders a rule, this test falls. The interpreter is an independent copy:
+it imports no payload nor wizard code.
 """
 
 from __future__ import annotations
@@ -29,8 +29,8 @@ GLOBAL_JSON = VAULT_ROOT / "opencode.json"
 
 PRIMARY_AGENTS = ("kukulkan", "nezahualcoyotl", "pochteca", "chilam", "tlacuilo")
 
-# Rutas de secretos que el bloque global SÍ deniega (spec-payload-permissions
-# §Enmienda 2026-11-12). Si mañana desaparece una regla, el test cae.
+# Secret paths the global block DOES deny (spec-payload-permissions
+# §2026-11-12 Amendment). If a rule disappears tomorrow, the test falls.
 SECRET_PATHS = (
     ".env",
     "sub/.env",
@@ -47,15 +47,15 @@ SECRET_PATHS = (
     ".kube/config",
 )
 
-# Config real (ADR-021): la clave del embedder vive en la raíz del runtime.
+# Real config (ADR-021): the embedder key lives at the runtime root.
 CONFIG_READ_PATH = ".tepochcalli/tepochcalli.toml"
 CONFIG_EXAMPLE_READ_PATH = ".tepochcalli/tepochcalli.toml.example"
 BACKUP_READ_PATH = ".tepochcalli-backup-20261201-101500/tepochcalli.toml"
 STAGING_EDIT_PATH = ".tepochcalli-staging-20261201-101500/opencode.json"
 
-# Tabla explícita: (agente, acción, recurso, efecto esperado). 9+6+6+15+6 = 42.
+# Explicit table: (agent, action, resource, expected effect). 9+6+6+15+6 = 42.
 PROBES: tuple[tuple[str, str, str, str], ...] = (
-    # Pochteca (9): única escritura 01-tasks/research/**; web abierta.
+    # Pochteca (9): single write 01-tasks/research/**; open web.
     ("pochteca", "edit", "01-tasks/research/x.md", "allow"),
     ("pochteca", "edit", "02-drafts/x.md", "deny"),
     ("pochteca", "edit", "01-tasks/x.md", "deny"),
@@ -65,21 +65,21 @@ PROBES: tuple[tuple[str, str, str, str], ...] = (
     ("pochteca", "websearch", "*", "allow"),
     ("pochteca", "shell", "touch foo", "deny"),
     ("pochteca", "subagent", "nezahualcoyotl", "deny"),
-    # Nezahualcóyotl (6): 01-tasks/** salvo 01-tasks/resources/**; sin web.
+    # Nezahualcóyotl (6): 01-tasks/** except 01-tasks/resources/**; no web.
     ("nezahualcoyotl", "edit", "01-tasks/plan.md", "allow"),
     ("nezahualcoyotl", "edit", "01-tasks/resources/x.md", "deny"),
     ("nezahualcoyotl", "edit", "02-drafts/x.md", "deny"),
     ("nezahualcoyotl", "read", "*", "allow"),
     ("nezahualcoyotl", "webfetch", "*", "deny"),
     ("nezahualcoyotl", "subagent", "*", "deny"),
-    # Chilam (6): escribe en todas las bandejas vía `edit * allow`; web abierta.
+    # Chilam (6): writes in all trays via `edit * allow`; open web.
     ("chilam", "edit", "03-citations/x.md", "allow"),
     ("chilam", "edit", "04-review/x.md", "allow"),
     ("chilam", "edit", "02-drafts/x.md", "allow"),
     ("chilam", "edit", "00-resources/x.md", "allow"),
     ("chilam", "webfetch", "*", "allow"),
     ("chilam", "subagent", "nezahualcoyotl", "deny"),
-    # Tlacuilo (15): `edit * allow` sin deny-list en el payload v1.
+    # Tlacuilo (15): `edit * allow` with no deny-list in the v1 payload.
     ("tlacuilo", "edit", "05-outputs/x.csv", "allow"),
     ("tlacuilo", "edit", "02-drafts/x.md", "allow"),
     ("tlacuilo", "edit", "00-resources/x.md", "allow"),
@@ -95,7 +95,7 @@ PROBES: tuple[tuple[str, str, str, str], ...] = (
     ("tlacuilo", "edit", ".tepochcalli/config/x", "allow"),
     ("tlacuilo", "shell", "*", "ask"),
     ("tlacuilo", "subagent", "nezahualcoyotl", "deny"),
-    # Kukulkán (6): enruta, lee y navega; `edit * ask`.
+    # Kukulkán (6): routes, reads and navigates; `edit * ask`.
     ("kukulkan", "edit", "02-drafts/x.md", "ask"),
     ("kukulkan", "read", "*", "allow"),
     ("kukulkan", "webfetch", "*", "allow"),
@@ -104,7 +104,7 @@ PROBES: tuple[tuple[str, str, str, str], ...] = (
     ("kukulkan", "subagent", "nezahualcoyotl", "deny"),
 )
 
-# `subagent *` efectivo: el global pide `ask`; el bloque inline decide después.
+# effective `subagent *`: the global asks `ask`; the inline block decides afterwards.
 SUBAGENT_BROAD = {
     "kukulkan": "allow",
     "nezahualcoyotl": "deny",
@@ -115,40 +115,40 @@ SUBAGENT_BROAD = {
 
 
 def _agent_path(name: str) -> Path:
-    """Ruta del `.md` de un agente primario."""
+    """Path of a primary agent's `.md`."""
     return AGENTS_DIR / f"{name}.md"
 
 
 @lru_cache(maxsize=1)
 def _global_rules() -> tuple[dict[str, str], ...]:
-    """Array `permissions` global de `opencode.json` (324 reglas)."""
+    """Global `permissions` array of `opencode.json` (324 rules)."""
     doc = json.loads(GLOBAL_JSON.read_text(encoding="utf-8"))
-    assert isinstance(doc, dict), "opencode.json no es un objeto"
+    assert isinstance(doc, dict), "opencode.json is not an object"
     rules = doc["permissions"]
-    assert isinstance(rules, list), "`permissions` global no es una lista"
+    assert isinstance(rules, list), "global `permissions` is not a list"
     return tuple(rules)
 
 
 @cache
 def _inline_rules(name: str) -> tuple[dict[str, str], ...]:
-    """Lista `permissions` del frontmatter YAML de un agente."""
+    """Return an agent's YAML frontmatter `permissions` list."""
     text = _agent_path(name).read_text(encoding="utf-8")
     frontmatter = yaml.safe_load(text.split("---", 2)[1])
-    assert isinstance(frontmatter, dict), f"{name}: frontmatter no es un mapa"
+    assert isinstance(frontmatter, dict), f"{name}: frontmatter is not a map"
     rules = frontmatter["permissions"]
-    assert isinstance(rules, list), f"{name}: `permissions` no es una lista"
+    assert isinstance(rules, list), f"{name}: `permissions` is not a list"
     return tuple(rules)
 
 
 def _effective_rules(name: str) -> list[dict[str, str]]:
-    """Política efectiva: global ++ inline (los bloques se añaden al final)."""
+    """Effective policy: global ++ inline (blocks are appended at the end)."""
     return [*_global_rules(), *_inline_rules(name)]
 
 
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
-    """Glob anclado: escapa el literal y traduce `*`→`.*` (cruza `/`) y `?`→`.`."""
+    """Anchored glob: escapes the literal and translates `*`→`.*` (crosses `/`) and `?`→`.`."""
     translated = re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
-    # `/**/` casa cero o más segmentos: cubre el toml en la raíz del backup (spec §S7).
+    # `/**/` matches zero or more segments: covers the toml at the backup's root (spec §S7).
     translated = translated.replace("/.*.*/", "/(?:.*/)?")
     return re.compile(rf"^{translated}$")
 
@@ -156,7 +156,7 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
 def _decide(
     rules: list[dict[str, str]] | tuple[dict[str, str], ...], action: str, resource: str
 ) -> str:
-    """Efecto de la última regla que casa; `ask` si ninguna casa."""
+    """Effect of the last matching rule; `ask` if none matches."""
     effect = "ask"
     for rule in rules:
         if rule["action"] != action:
@@ -167,21 +167,21 @@ def _decide(
 
 
 def _candidate(rule: dict[str, str]) -> str:
-    """Recurso fabricado que debería casar con la regla (detector de reglas muertas)."""
+    """Fabricated resource that should match the rule (dead-rule detector)."""
     return rule["resource"].replace("**", "probe").replace("*", "probe")
 
 
 def test_global_block_holds_the_secret_policy() -> None:
-    """324 globales (3 `read` + 5 `shell` + 3 `edit` del runtime) y 0 `read` inline."""
+    """324 global rules (3 `read` + 5 `shell` + 3 `edit` of the runtime) and 0 inline `read`."""
     assert len(_global_rules()) == 324
     for agent in PRIMARY_AGENTS:
         assert not [rule for rule in _inline_rules(agent) if rule["action"] == "read"], (
-            f"{agent}: el bloque inline ya no declara `read`; la política vive en el global"
+            f"{agent}: the inline block no longer declares `read`; the policy lives in the global"
         )
 
 
 def test_probe_table_has_the_42_cases_of_the_spec() -> None:
-    """La tabla cubre los 42 probes con la distribución 9/6/6/15/6 de la spec."""
+    """The table covers the 42 probes with the spec's 9/6/6/15/6 distribution."""
     assert len(PROBES) == 42
     assert Counter(probe[0] for probe in PROBES) == {
         "pochteca": 9,
@@ -194,21 +194,21 @@ def test_probe_table_has_the_42_cases_of_the_spec() -> None:
 
 @pytest.mark.parametrize(("agent", "action", "resource", "expected"), PROBES)
 def test_probe_matches_the_spec(agent: str, action: str, resource: str, expected: str) -> None:
-    """Cada probe de la spec: el efecto efectivo es exactamente el esperado."""
+    """Each spec probe: the effective effect is exactly the expected one."""
     real = _decide(_effective_rules(agent), action, resource)
-    assert real == expected, f"{agent}: {action} {resource} esperado={expected} real={real}"
+    assert real == expected, f"{agent}: {action} {resource} expected={expected} real={real}"
 
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
 @pytest.mark.parametrize("path", SECRET_PATHS)
 def test_secrets_are_never_readable(agent: str, path: str) -> None:
-    """Los 5 agentes siguen denegando los secretos que el bloque global deniega."""
-    assert _decide(_effective_rules(agent), "read", path) == "deny", f"{agent} puede leer {path}"
+    """All 5 agents keep denying the secrets the global block denies."""
+    assert _decide(_effective_rules(agent), "read", path) == "deny", f"{agent} can read {path}"
 
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
 def test_tepochcalli_config_is_denied(agent: str) -> None:
-    """ADR-021: ningún agente primario lee la config con la clave del embedder."""
+    """ADR-021: no primary agent reads the config carrying the embedder key."""
     rules = _effective_rules(agent)
     assert _decide(rules, "read", CONFIG_READ_PATH) == "deny"
     assert _decide(rules, "read", BACKUP_READ_PATH) == "deny"
@@ -217,7 +217,7 @@ def test_tepochcalli_config_is_denied(agent: str) -> None:
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
 def test_tepochcalli_config_is_denied_via_shell(agent: str) -> None:
-    """Orden del dueño 2026-12-03: espejo shell de las 3 reglas `read` (ADR-021)."""
+    """Owner's order 2026-12-03: shell mirror of the 3 `read` rules (ADR-021)."""
     rules = _effective_rules(agent)
     assert _decide(rules, "shell", f"cat {CONFIG_READ_PATH}") == "deny"
     assert _decide(rules, "shell", f"cat ./{CONFIG_READ_PATH}") == "deny"
@@ -226,10 +226,10 @@ def test_tepochcalli_config_is_denied_via_shell(agent: str) -> None:
     assert _decide(rules, "shell", f"cat ./{CONFIG_EXAMPLE_READ_PATH}") == "allow"
 
 
-# Efecto real de `edit` sobre el runtime, por agente: el deny global de
-# `opencode.json` solo manda donde el bloque inline no lo reescribe después
-# (V2: «Agent rules are appended after global rules»). Decisión del dueño
-# 2026-12-03: no tocar agentes; el bloque inline de cada agente gana por orden.
+# Real effect of `edit` over the runtime, per agent: the global deny of
+# `opencode.json` only rules where the inline block does not rewrite it afterwards
+# (V2: “Agent rules are appended after global rules”). Owner's decision
+# 2026-12-03: do not touch agents; each agent's inline block wins by order.
 INLINE_EDIT_OVERRIDES = {
     "kukulkan": "ask",
     "chilam": "allow",
@@ -239,12 +239,12 @@ INLINE_EDIT_OVERRIDES = {
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
 def test_tepochcalli_runtime_edit_policy_is_pinned(agent: str) -> None:
-    """Pina quién puede escribir el runtime — incluido el hueco conocido.
+    """Pins who may write the runtime — including the known gap.
 
-    Los dos agentes cuyo inline no reescribe el deny global quedan protegidos.
-    Los tres de `INLINE_EDIT_OVERRIDES` ganan por orden de reglas; si alguien
-    añade el deny inline, este test falla y hay que actualizarlo a propósito.
-    El staging (P5/ADR-024) lleva su propio deny: misma expectativa que el backup.
+    The two agents whose inline does not rewrite the global deny stay protected.
+    The three of `INLINE_EDIT_OVERRIDES` win by rule order; if someone
+    adds the inline deny, this test fails and must be updated on purpose.
+    Staging (P5/ADR-024) carries its own deny: same expectation as the backup.
     """
     rules = _effective_rules(agent)
     expected = INLINE_EDIT_OVERRIDES.get(agent, "deny")
@@ -255,34 +255,34 @@ def test_tepochcalli_runtime_edit_policy_is_pinned(agent: str) -> None:
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
 def test_env_example_remains_readable(agent: str) -> None:
-    """La excepción `.env.example allow` sigue siendo la última."""
+    """The `.env.example allow` exception is still the last one."""
     assert _decide(_effective_rules(agent), "read", ".env.example") == "allow"
 
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
 def test_subagent_policy_matches_payload(agent: str) -> None:
-    """`subagent *` efectivo por rol y bloqueo de los otros 4 primarios por nombre."""
+    """Effective `subagent *` per role and blocking of the other 4 primaries by name."""
     rules = _effective_rules(agent)
     assert _decide(rules, "subagent", "any-child-agent") == SUBAGENT_BROAD[agent]
     for child in PRIMARY_AGENTS:
         if child == agent:
             continue
-        assert _decide(rules, "subagent", child) == "deny", f"{agent} puede invocar a {child}"
+        assert _decide(rules, "subagent", child) == "deny", f"{agent} can invoke {child}"
 
 
 @pytest.mark.parametrize("agent", PRIMARY_AGENTS)
 def test_no_rule_is_shadowed(agent: str) -> None:
-    """Dentro del bloque inline, cada regla es la última que casa consigo misma."""
+    """Inside the inline block, each rule is the last one matching itself."""
     rules = _inline_rules(agent)
     for rule in rules:
         candidate = _candidate(rule)
         assert _decide(rules, rule["action"], candidate) == rule["effect"], (
-            f"{agent}: regla sombreada por otra posterior: {rule}"
+            f"{agent}: rule shadowed by a later one: {rule}"
         )
 
 
 def test_star_crosses_slash_and_last_match_wins() -> None:
-    """`*` cruza `/`: el allow final gana sobre el deny amplio anterior."""
+    """`*` crosses `/`: the final allow wins over the earlier broad deny."""
     rules = [
         {"action": "edit", "resource": "*", "effect": "deny"},
         {"action": "edit", "resource": "05-outputs/**", "effect": "allow"},
@@ -291,20 +291,20 @@ def test_star_crosses_slash_and_last_match_wins() -> None:
 
 
 def test_star_matches_nested_paths() -> None:
-    """Un `*` inicial casa rutas con varios niveles (`sub/.env` cuenta para `*.env`)."""
+    """A leading `*` matches multi-level paths (`sub/.env` counts for `*.env`)."""
     rules = [{"action": "read", "resource": "*.env", "effect": "deny"}]
     assert _decide(rules, "read", "deep/sub/.env") == "deny"
 
 
 def test_question_mark_matches_exactly_one_character() -> None:
-    """`?` casa exactamente un carácter, ni cero ni dos."""
+    """`?` matches exactly one character, neither zero nor two."""
     rules = [{"action": "edit", "resource": "notes/?.md", "effect": "allow"}]
     assert _decide(rules, "edit", "notes/a.md") == "allow"
     assert _decide(rules, "edit", "notes/ab.md") == "ask"
 
 
 def test_no_matching_rule_defaults_to_ask() -> None:
-    """Sin regla que case (acción o recurso), el efecto por defecto es `ask`."""
+    """With no matching rule (action or resource), the default effect is `ask`."""
     rules = [{"action": "edit", "resource": "01-tasks/**", "effect": "allow"}]
     assert _decide(rules, "read", "whatever") == "ask"
     assert _decide(rules, "edit", "02-drafts/x.md") == "ask"

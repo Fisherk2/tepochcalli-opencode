@@ -1,14 +1,14 @@
-"""Tests del dominio de cita (Phase 1, T4) — escritos en rojo antes que el módulo.
+"""Tests of the citation domain (Phase 1, T4) — written red before the module.
 
-Fuentes de verdad:
+Sources of truth:
 
-* specs/spec-rag-engine.md §Chunking — campos derivados por chunk y F1:
-  `text[char_start:char_end] == chunk.text` sobre offsets de carácter.
-* specs/spec-mcp-server.md §search — forma congelada del resultado
-  `{text, source_path, heading, char_start, char_end, score}`.
-* tasks/todo.md → T4 (AC): `source_path` POSIX con prefijo `00-resources/`,
-  `heading` = último heading padre, offsets verificables, `doc_kind` ∈
-  {md, markdown, txt, pdf}, `model` = embedder configurado, 100% cobertura.
+* specs/spec-rag-engine.md §Chunking — per-chunk derived fields and F1:
+`text[char_start:char_end] == chunk.text` over character offsets.
+* specs/spec-mcp-server.md §search — frozen shape of the result
+`{text, source_path, heading, char_start, char_end, score}`.
+* tasks/todo.md → T4 (AC): POSIX `source_path` with `00-resources/` prefix,
+`heading` = last parent heading, verifiable offsets, `doc_kind` ∈
+{md, markdown, txt, pdf}, `model` = configured embedder, 100% coverage.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from tepochcalli_flow import config as flow_config
 
 
 def test_source_path_is_vault_relative_and_preserves_free_nesting() -> None:
-    """La cita es POSIX relativa al VAULT: no prefija ni retira raíz (ADR-010 D41)."""
+    """The citation is POSIX, vault-relative: it prefixes nor strips any root (ADR-010 D41)."""
     assert citation.normalize_source_path("lit/pediatría/ruiz2024.md") == (
         "lit/pediatría/ruiz2024.md"
     )
@@ -29,7 +29,7 @@ def test_source_path_is_vault_relative_and_preserves_free_nesting() -> None:
 
 
 def test_source_path_keeps_existing_prefix_unchanged() -> None:
-    """Un path ya relativo al vault se devuelve tal cual (spec-mcp-server §search)."""
+    """An already vault-relative path is returned as-is (spec-mcp-server §search)."""
     assert (
         citation.normalize_source_path("00-resources/lit-pediatría/ruiz2024.pdf")
         == "00-resources/lit-pediatría/ruiz2024.pdf"
@@ -37,39 +37,39 @@ def test_source_path_keeps_existing_prefix_unchanged() -> None:
 
 
 def test_source_path_drops_dot_segments_and_resolves_internal_parents() -> None:
-    """`./` se elimina y `..` se resuelve dentro del vault, sin prefijar nada."""
+    """`./` is removed and `..` resolved inside the vault, prefixing nothing."""
     assert citation.normalize_source_path("./lit/a.md") == "lit/a.md"
     assert citation.normalize_source_path("lit/tema/../a.md") == "lit/a.md"
     assert citation.normalize_source_path("00-resources/../a.md") == "a.md"
 
 
 def test_source_path_rejects_a_parent_segment_that_escapes_the_vault() -> None:
-    """`..` sin segmento previo que resolver escapa del vault ⇒ `CitationError` (D41)."""
+    """`..` with no previous segment to resolve escapes the vault ⇒ `CitationError` (D41)."""
     for escaping in ("../a.md", "../../a.md", "lit/../../a.md"):
         with pytest.raises(citation.CitationError, match="escapa"):
             citation.normalize_source_path(escaping)
 
 
 def test_source_path_converts_backslashes_to_posix() -> None:
-    r"""Entrada con `\` (Windows) → separadores POSIX hacia delante."""
+    r"""Input with `\` (Windows) → forward POSIX separators."""
     assert citation.normalize_source_path("lit\\a.md") == "lit/a.md"
     assert citation.normalize_source_path("00-resources\\lit\\a.md") == "00-resources/lit/a.md"
 
 
 def test_source_path_collapses_duplicate_separators() -> None:
-    """Separadores repetidos no producen segmentos vacíos en la salida."""
+    """Repeated separators produce no empty segments in the output."""
     assert citation.normalize_source_path("00-resources//lit///a.md") == "00-resources/lit/a.md"
 
 
 def test_source_path_rejects_an_empty_citation() -> None:
-    """Vacío (`` | `.` | `./` | `/`) no es una cita: `CitationError`."""
+    """Empty (`` | `.` | `./` | `/`) is not a citation: `CitationError`."""
     for empty in ("", ".", "./", "/"):
         with pytest.raises(citation.CitationError):
             citation.normalize_source_path(empty)
 
 
 def test_heading_returns_last_parent_before_offset() -> None:
-    """El heading devuelto es el último (más interno) que precede a `char_start`."""
+    """The returned heading is the last (deepest) one preceding `char_start`."""
     text = "# Introducción\n\n## Sección dos\n\nContenido del chunk.\n"
     char_start = text.index("Contenido")
 
@@ -77,14 +77,14 @@ def test_heading_returns_last_parent_before_offset() -> None:
 
 
 def test_heading_is_none_without_preceding_heading() -> None:
-    """Sin heading previo → `None` (ni `""` ni el nombre del archivo; F1/T4)."""
+    """With no preceding heading → `None` (neither `""` nor the file name; F1/T4)."""
     text = "Solo prosa.\n\nMás prosa.\n"
 
     assert citation.heading_before(text, len(text)) is None
 
 
 def test_heading_ignores_hash_lines_inside_backtick_fence() -> None:
-    """``` con info string: el `#` dentro del bloque cercado no cuenta (§Chunking)."""
+    """``` with info string: the `#` inside the fenced block does not count (§Chunking)."""
     text = "# Real\n\n```python\n# comentario de código\n```\n\nDespués del bloque.\n"
     char_start = text.index("Después")
 
@@ -92,7 +92,7 @@ def test_heading_ignores_hash_lines_inside_backtick_fence() -> None:
 
 
 def test_heading_ignores_hash_lines_inside_tilde_fence() -> None:
-    """Bloque `~~~` (cerrado con más tildes): ningún `#` de ahí dentro cuenta."""
+    """`~~~` block (closed with more tildes): no `#` inside it counts."""
     text = "~~~\n# falso\n~~~~\nCuerpo sin heading.\n"
     char_start = text.index("Cuerpo")
 
@@ -100,7 +100,7 @@ def test_heading_ignores_hash_lines_inside_tilde_fence() -> None:
 
 
 def test_heading_ignores_hash_inside_inline_code_span() -> None:
-    """`#` dentro de un span de código inline en la misma línea no es heading."""
+    """`#` inside an inline code span on the same line is not a heading."""
     text = "Párrafo con `# no es heading` y cierre del span.\n\nContenido.\n"
     char_start = text.index("Contenido")
 
@@ -108,7 +108,7 @@ def test_heading_ignores_hash_inside_inline_code_span() -> None:
 
 
 def test_heading_ignores_span_opened_on_a_previous_line() -> None:
-    """Span multi-línea: el `#` de la línea interior sigue dentro del span (CommonMark)."""
+    """Multi-line span: the `#` on the inner line stays inside the span (CommonMark)."""
     text = "# Título real\n\nPárrafo con `código\n# dentro del span\nsigue aquí`.\n\nCierre.\n"
     char_start = text.index("Cierre")
 
@@ -116,7 +116,7 @@ def test_heading_ignores_span_opened_on_a_previous_line() -> None:
 
 
 def test_heading_after_char_start_never_affects_the_result() -> None:
-    """`#` posterior a `char_start` no puede alterar la cita (spec-mcp-server §search)."""
+    """A `#` after `char_start` cannot alter the citation (spec-mcp-server §search)."""
     text = "Contenido citado primero.\n\n# Posterior\n\nMás contenido.\n"
     char_start = text.index("Contenido")
 
@@ -124,7 +124,7 @@ def test_heading_after_char_start_never_affects_the_result() -> None:
 
 
 def test_heading_skips_yaml_frontmatter_including_hash_comments() -> None:
-    """Frontmatter YAML: delimitadores `---` y comentarios `#` no son headings."""
+    """YAML frontmatter: `---` delimiters and `#` comments are not headings."""
     text = "---\n# comentario YAML\ntitle: Nota\n---\n\n# Real\n\nCuerpo.\n"
     char_start = text.index("Cuerpo")
 
@@ -132,7 +132,7 @@ def test_heading_skips_yaml_frontmatter_including_hash_comments() -> None:
 
 
 def test_heading_does_not_half_support_setext() -> None:
-    """Setext (`===`/`---`) no soportado — limitación documentada: solo ATX."""
+    """Setext (`===`/`---`) unsupported — documented limitation: ATX only."""
     setext_equal = "Título setext\n=============\n\nContenido.\n"
     setext_dash = "Título setext\n------------\n\nContenido.\n"
 
@@ -141,25 +141,25 @@ def test_heading_does_not_half_support_setext() -> None:
 
 
 def test_heading_strips_atx_closing_sequence() -> None:
-    """`## Título ##` → `Título`: la secuencia de cierre no forma parte del título."""
+    """`## Título ##` → `Título`: the closing sequence is not part of the title."""
     text = "## Título ##\n\nContenido.\n"
 
     assert citation.heading_before(text, text.index("Contenido")) == "Título"
 
 
 def test_heading_ignores_a_hash_after_a_mismatched_backtick_run_inside_an_open_span() -> None:
-    """Span inline abierto: un run de backticks de OTRA longitud no lo cierra (CommonMark).
+    """Open inline span: a backtick run of ANOTHER length does not close it (CommonMark).
 
-    `_update_code_span` documenta que solo un run de la MISMA longitud cierra el
-    span. Aquí la primera línea abre un span con un backtick y dentro trae un
-    run de dos (`` `` ``) más un `#` —que tampoco cierra—, de modo que la
-    siguiente línea, que empieza por `#`, sigue DENTRO del span y no es un
-    heading: `heading_before` la ignora. Si cualquier backtick cerrara el
-    span, `# falso dentro del span` se citaría como heading padre.
+    `_update_code_span` documents that only a run of the SAME length closes the
+    span. Here the first line opens a span with one backtick and inside carries a
+    run of two (`` `` ``) plus a `#` —which does not close it either—, so the
+    next line, starting with `#`, stays INSIDE the span and is not a
+    heading: `heading_before` ignores it. If any backtick closed the
+    span, `# falso dentro del span` would be cited as a parent heading.
 
-    El control positivo va en el mismo arco: con un run de la MISMA longitud
-    que cierra el span, un `#` posterior vuelve a citarse — el escáner no se
-    queda atascado.
+    The positive control goes in the same arc: with a run of the SAME length
+    closing the span, a later `#` is cited again — the scanner does not
+    get stuck.
     """
     text = "`a ``b`` # no-es-heading\n# falso dentro del span\nsigue el span\n`\n\nCuerpo real.\n"
     mismo_run_cierra = "`a ``b`` c`\n\n# Real después\n\nCuerpo real.\n"
@@ -172,7 +172,7 @@ def test_heading_ignores_a_hash_after_a_mismatched_backtick_run_inside_an_open_s
 
 
 def test_heading_for_chunk_includes_the_atx_line_that_opens_char_start() -> None:
-    """Chunk que abre en `## X` cita `X`; `heading_before` sigue devolviendo el previo."""
+    """A chunk opening at `## X` cites `X`; `heading_before` still returns the previous one."""
     text = "# Raíz\n\n## Sección X\n\nProsa.\n"
     scanner = citation.HeadingScanner(text)
     start = text.index("## Sección X")
@@ -182,7 +182,7 @@ def test_heading_for_chunk_includes_the_atx_line_that_opens_char_start() -> None
 
 
 def test_heading_for_chunk_mid_prose_keeps_the_previous_heading() -> None:
-    """Chunk que abre a mitad de prosa conserva el último heading anterior."""
+    """A chunk opening mid-prose keeps the last previous heading."""
     text = "# Raíz\n\n## Sección X\n\nProsa del cuerpo.\n"
     scanner = citation.HeadingScanner(text)
 
@@ -190,7 +190,7 @@ def test_heading_for_chunk_mid_prose_keeps_the_previous_heading() -> None:
 
 
 def test_heading_for_chunk_respects_fence_frontmatter_and_bom() -> None:
-    """El ATX que abre el chunk se pliega con las mismas reglas que `heading_before`."""
+    """The ATX opening the chunk folds with the same rules as `heading_before`."""
     fenced = "## Real\n\n```\n## Falso\n```\n\nCuerpo.\n"
     assert citation.HeadingScanner(fenced).heading_for_chunk(fenced.index("## Falso")) == "Real"
     frontmatter = "---\n# comentario YAML\n---\n## Real\n\nCuerpo.\n"
@@ -203,7 +203,7 @@ def test_heading_for_chunk_respects_fence_frontmatter_and_bom() -> None:
 
 
 def test_heading_scanner_shared_cursor_sequential_and_backward_reset() -> None:
-    """G14: cursor compartido: el ATX de apertura no consume; la vuelta atrás resetea."""
+    """G14: shared cursor: the opening ATX does not consume; going backwards resets."""
     text = "# A\n\n## B\n\nprosa1\n\n## C\n\nprosa2\n"
     scanner = citation.HeadingScanner(text)
     start_b = text.index("## B")
@@ -211,11 +211,11 @@ def test_heading_scanner_shared_cursor_sequential_and_backward_reset() -> None:
     start_c = text.index("## C")
 
     assert scanner.heading_for_chunk(start_b) == "B"
-    assert scanner.heading_before(start_b) == "A", "el ATX de apertura no avanza el cursor"
-    assert scanner.heading_for_chunk(start_b) == "B", "repetir la consulta sigue citando B"
+    assert scanner.heading_before(start_b) == "A", "the opening ATX does not advance the cursor"
+    assert scanner.heading_for_chunk(start_b) == "B", "repeating the query still cites B"
     assert scanner.heading_for_chunk(mid_prosa_b) == "B"
     assert scanner.heading_for_chunk(start_c) == "C"
-    assert scanner.heading_before(start_b) == "A", "consulta hacia atrás reinicia el cursor"
+    assert scanner.heading_before(start_b) == "A", "a backwards query resets the cursor"
 
 
 @pytest.mark.parametrize(
@@ -234,15 +234,15 @@ def test_heading_scanner_shared_cursor_sequential_and_backward_reset() -> None:
 def test_offsets_ref_for_pins_the_t7_coordinate_space(
     doc_kind: citation.DocKind, expected: str
 ) -> None:
-    """Decisión T7/D50 congelada: `source` para texto plano; `extract` para binarios."""
+    """Frozen T7/D50 decision: `source` for plain text; `extract` for binaries."""
     assert citation.offsets_ref_for(doc_kind) == expected
 
 
 def test_citation_offsets_are_character_level_for_multibyte_text() -> None:
-    """Los offsets F1 son CHAR-level (Python): multibyte no desplaza el slice.
+    """F1 offsets are CHAR-level (Python): multibyte does not shift the slice.
 
-    `'😀 ñ 日'` —3 caracteres— mide offsets por CARÁCTER, nunca por byte de
-    UTF-8 (que daría 10). El slice por char reproduce el chunk exacto.
+    `'😀 ñ 日'` —3 characters— measures offsets per CHARACTER, never per UTF-8
+    byte (which would give 10). The char slice reproduces the exact chunk.
     """
     text = "\U0001f600 ñ 日fragmento multibyte"
     char_start = text.index("fragmento")
@@ -250,12 +250,12 @@ def test_citation_offsets_are_character_level_for_multibyte_text() -> None:
 
     assert citation.verify_slice_identity(text, char_start, char_end, "fragmento multibyte")
     assert text[char_start:char_end] == "fragmento multibyte"
-    # La longitud del índice de bytes no puede ser el offset: char-level explícito.
+    # The byte-index length cannot be the offset: explicit char-level.
     assert char_start != len(text.encode("utf-8"))
 
 
 def test_validate_offsets_returns_the_exact_slice_bounds() -> None:
-    """Límites válidos se devuelven tal cual: `0 <= start < end <= len(text)`."""
+    """Valid bounds are returned as-is: `0 <= start < end <= len(text)`."""
     text = "hola mundo"
 
     assert citation.validate_offsets(text, 0, len(text)) == (0, len(text))
@@ -263,7 +263,7 @@ def test_validate_offsets_returns_the_exact_slice_bounds() -> None:
 
 
 def test_validate_offsets_rejects_end_beyond_text_length() -> None:
-    """`char_end > len(text)` se rechaza: la cita nunca sobresale del texto (F1)."""
+    """`char_end > len(text)` is rejected: the citation never overshoots the text (F1)."""
     text = "hola mundo"
 
     with pytest.raises(citation.CitationError, match="Offsets inválidos"):
@@ -275,13 +275,13 @@ def test_validate_offsets_rejects_end_beyond_text_length() -> None:
     [(-1, 5), (5, 5), (7, 3)],
 )
 def test_validate_offsets_rejects_bad_ranges(char_start: int, char_end: int) -> None:
-    """Negativo, vacío (`start == end`) o invertido → `CitationError`."""
+    """Negative, empty (`start == end`) or inverted → `CitationError`."""
     with pytest.raises(citation.CitationError):
         citation.validate_offsets("hola mundo", char_start, char_end)
 
 
 def test_verify_slice_identity_holds_for_real_chunk_text() -> None:
-    """Identidad F1: `text[char_start:char_end] == chunk_text` → True."""
+    """F1 identity: `text[char_start:char_end] == chunk_text` → True."""
     text = "# Título\n\nfragmento exacto del chunk.\n"
     char_start = text.index("fragmento")
     char_end = char_start + len("fragmento exacto del chunk.")
@@ -290,14 +290,14 @@ def test_verify_slice_identity_holds_for_real_chunk_text() -> None:
 
 
 def test_verify_slice_identity_is_false_on_mismatch() -> None:
-    """Texto de chunk que no coincide con el slice → False, nunca un True parcial."""
+    """Chunk text not matching the slice → False, never a partial True."""
     text = "contenido real"
 
     assert not citation.verify_slice_identity(text, 0, 5, "otro texto")
 
 
 def test_verify_slice_identity_is_false_on_out_of_bounds_offsets() -> None:
-    """Offsets fuera de rango → False sin lanzar, para assert barato en T5/T6."""
+    """Out-of-range offsets → False with no raise, for a cheap assert in T5/T6."""
     text = "contenido real"
 
     assert not citation.verify_slice_identity(text, 0, len(text) + 1, "contenido real")
@@ -318,12 +318,12 @@ def test_verify_slice_identity_is_false_on_out_of_bounds_offsets() -> None:
     ],
 )
 def test_doc_kind_from_extension(filename: str, expected: citation.DocKind) -> None:
-    """`doc_kind` ∈ las 8 extensiones soportadas, en minúsculas, derivado de la extensión."""
+    """`doc_kind` ∈ the 8 supported extensions, lowercase, derived from the extension."""
     assert citation.doc_kind_for(filename) == expected
 
 
 def test_doc_kind_raises_on_unknown_extension() -> None:
-    """Extensión desconocida → `UnsupportedDocKindError`; nunca se asume `txt`."""
+    """Unknown extension → `UnsupportedDocKindError`; `txt` is never assumed."""
     with pytest.raises(
         citation.UnsupportedDocKindError, match="md, markdown, txt, pdf, docx, pptx, xlsx, xls"
     ):
@@ -331,19 +331,19 @@ def test_doc_kind_raises_on_unknown_extension() -> None:
 
 
 def test_doc_kind_raises_when_extension_is_missing() -> None:
-    """Sin extensión también es un error tipado y cuelga de `CitationError` (CODE_STYLE)."""
+    """No extension is also a typed error and hangs from `CitationError` (CODE_STYLE)."""
     with pytest.raises(citation.CitationError):
         citation.doc_kind_for("sin-extension")
 
 
 def test_model_id_requires_the_resolved_config() -> None:
-    """C5.5: sin modelo por defecto, `model_id` exige la config (TypeError sin ella)."""
+    """C5.5: with no default model, `model_id` requires the config (TypeError without it)."""
     with pytest.raises(TypeError):
         citation.model_id()  # type: ignore[call-arg]
 
 
 def test_citation_module_has_no_hardcoded_model() -> None:
-    """`citation.py` no re-escribe ningún id de modelo: solo lee la config."""
+    """`citation.py` rewrites no model id: it only reads the config."""
     assert citation.__file__ is not None
     module_source = Path(citation.__file__).read_text(encoding="utf-8")
 
@@ -352,7 +352,7 @@ def test_citation_module_has_no_hardcoded_model() -> None:
 
 
 def test_model_id_uses_the_resolved_config_model() -> None:
-    """Con config resuelta, `model` guarda el id real del embedder configurado (ADR-006)."""
+    """With a resolved config, `model` stores the configured embedder's real id (ADR-006)."""
     cfg = flow_config.Config(
         models_dir=Path("/tmp/modelos"),
         embedding=flow_config.EmbeddingConfig(model="otro-embedder"),
@@ -361,15 +361,15 @@ def test_model_id_uses_the_resolved_config_model() -> None:
     assert citation.model_id(cfg) == "otro-embedder"
 
 
-# --- W-09 (review 5-ejes): heading con tope al construir el CitedChunk ------------------
+# --- W-09 (5-axis review): heading capped when building the CitedChunk ------------------
 
 
 def test_cited_chunk_heading_is_truncated_to_two_hundred_chars() -> None:
-    """W-09: un heading de 300 chars se entrega truncado a 200 en el `CitedChunk`.
+    """W-09: a 300-char heading is delivered truncated to 200 in the `CitedChunk`.
 
-    El heading cruza el wire en cada resultado de `search`: sin tope, un
-    heading kilométrico (un `#` de 50k chars) infla el payload fuera del
-    presupuesto (criterio 4). Constante única-homed en `citation`.
+    The heading crosses the wire in every `search` result: uncapped, a
+    kilometric heading (a 50k-char `#`) inflates the payload outside the
+    budget (criterion 4). Single-homed constant in `citation`.
     """
     from tepochcalli_flow.adapters import lancedb_reader
 
@@ -386,5 +386,5 @@ def test_cited_chunk_heading_is_truncated_to_two_hundred_chars() -> None:
         }
     ]
     (chunk,) = lancedb_reader._to_cited_chunks(rows)
-    assert chunk.heading is not None and len(chunk.heading) == 200, "recortado al tope"
+    assert chunk.heading is not None and len(chunk.heading) == 200, "truncated to the cap"
     assert str(citation.MAX_HEADING_LENGTH) == "200"

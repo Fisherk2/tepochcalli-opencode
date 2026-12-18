@@ -1,13 +1,13 @@
-"""Gate de latencia beta.18/19/20 en el flow — spec-mcp-server §Enmienda beta.20.
+"""beta.18/19/20 latency gate in the flow — spec-mcp-server §beta.20 Amendment.
 
-Orden congelado: lock → probe single-shot (solo `litellm`, 1 llamada `test`
-por intento) → walk. El seam de tests es `latency_gate._single_shot_embed`
-(monkeypateado): cada intento es una llamada directa acotada por
-`asyncio.wait_for(threshold)`; `"hang"` duerme más que la ventana y el
-`wait_for` lo corta (clase 18276 ms), sin sleeps reales del test.
+Frozen order: lock → single-shot probe (only `litellm`, 1 `test` call
+per attempt) → walk. The tests' seam is `latency_gate._single_shot_embed`
+(monkeypatched): each attempt is a direct call bounded by
+`asyncio.wait_for(threshold)`; `"hang"` sleeps longer than the window and the
+`wait_for` cuts it (18276 ms class), with no real test sleeps.
 
-El update real se sustituye por un fake que registra el momento del walk:
-embeber `contenido real` al entrar prueba que el probe fue lo primero.
+The real update is replaced by a fake recording the walk moment:
+embedding `contenido real` on entry proves the probe was first.
 """
 
 from __future__ import annotations
@@ -23,32 +23,32 @@ from tepochcalli_flow.config import LATENCY_GATE_THRESHOLD_MS
 from tepochcalli_flow.models import RefreshReport
 
 _OVERHEAD_MS = 25
-"""Overhead declarado de cancelación por intento: event-loop + teardown de `wait_for`.
+"""Declared cancellation overhead per attempt: event-loop + `wait_for` teardown.
 
-Medido en esta máquina con `wait_for(10 ms)` sobre un fake que duerme 5 s:
-`attempts_ms == [10, 10, 10]` (corte exacto en el umbral, +0 ms observado); el
-margen de 25 ms cubre la jitter de CI sin tapar la anomalía de campo (18276 ms).
+Measured on this machine with `wait_for(10 ms)` over a fake sleeping 5 s:
+`attempts_ms == [10, 10, 10]` (exact cut at the threshold, +0 ms observed); the
+25 ms margin covers CI jitter without masking the field anomaly (18276 ms).
 """
 
 
 class _AuthError(Exception):
-    """401 del proveedor (status_code manda la clasificación, F1.5)."""
+    """Provider 401 (status_code drives the classification, F1.5)."""
 
     status_code = 401
 
 
 class _RateLimitedError(Exception):
-    """429 del proveedor (status_code manda la clasificación, F1.5)."""
+    """Provider 429 (status_code drives the classification, F1.5)."""
 
     status_code = 429
 
 
 class _FakeProbe:
-    """Seam async que registra textos y guiona cada intento (`_single_shot_embed`).
+    """Async seam recording texts and scripting each attempt (`_single_shot_embed`).
 
-    Cada llamada consume el siguiente guión: ``"ok"`` devuelve ya; ``"hang"``
-    duerme 5 s (el `wait_for` del gate lo corta en el umbral); una excepción se
-    lanza tal cual. Agotado el guión, ``"ok"`` (o `fail` si se pasó).
+    Each call consumes the next script: ``"ok"`` returns at once; ``"hang"``
+    sleeps 5 s (the gate's `wait_for` cuts it at the threshold); an exception is
+    raised as-is. Script exhausted, ``"ok"`` (or `fail` if passed).
     """
 
     def __init__(
@@ -62,7 +62,7 @@ class _FakeProbe:
         self._script = list(script or [])
 
     async def single_shot(self, config: object, timeout_seconds: float) -> None:
-        """Fake de `latency_gate._single_shot_embed`."""
+        """Fake of `latency_gate._single_shot_embed`."""
         self.calls.append("test")
         self.timeouts.append(timeout_seconds)
         if self._script:
@@ -94,14 +94,14 @@ def _vault(tmp_path: Path, provider: str, monkeypatch: pytest.MonkeyPatch) -> Pa
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, fake: _FakeProbe) -> dict[str, object]:
-    """Fakea el seam del probe y el update; devuelve el registro de la pasada."""
+    """Fakes the probe seam and the update; returns the pass record."""
     seen: dict[str, object] = {"walks": []}
 
     async def _embed_real() -> None:
         fake.calls.append("contenido real")
 
     def _update() -> tuple[object, object]:
-        seen["walks"].append(list(fake.calls))  # snapshot al entrar al walk
+        seen["walks"].append(list(fake.calls))  # snapshot on walk entry
         asyncio.run(_embed_real())
         return flow_app._ScanTally(scanned=1), SimpleNamespace(by_component={})
 
@@ -111,14 +111,14 @@ def _install(monkeypatch: pytest.MonkeyPatch, fake: _FakeProbe) -> dict[str, obj
 
 
 def test_latency_gate_threshold_constant_is_10000() -> None:
-    """La constante nombrada de la spec vale exactamente 10_000 ms."""
+    """The spec's named constant is worth exactly 10_000 ms."""
     assert LATENCY_GATE_THRESHOLD_MS == 10_000
 
 
 def test_latency_gate_litellm_fast_probe_is_first_and_continues(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(a) probe rápido ⇒ continúa; 1 llamada extra y la PRIMERA es `test`."""
+    """(a) fast probe ⇒ continues; 1 extra call and the FIRST is `test`."""
     _vault(tmp_path, "litellm", monkeypatch)
     fake = _FakeProbe()
     seen = _install(monkeypatch, fake)
@@ -126,15 +126,15 @@ def test_latency_gate_litellm_fast_probe_is_first_and_continues(
     report = flow_app.refresh_blocking(("00-resources",))
 
     assert isinstance(report, RefreshReport) and not report.locked
-    assert seen["walks"] == [["test"]], "el walk entra tras exactamente el probe"
+    assert seen["walks"] == [["test"]], "the walk enters after exactly the probe"
     assert fake.calls == ["test", "contenido real"]
-    assert fake.timeouts == [11.0], "timeout del proveedor = umbral/1000 + 1.0 (headroom)"
+    assert fake.timeouts == [11.0], "provider timeout = threshold/1000 + 1.0 (headroom)"
 
 
 def test_latency_gate_litellm_slow_probe_aborts_before_walk(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(b) 3 intentos lentos ⇒ excepción tipada, cero walk/escrituras."""
+    """(b) 3 slow attempts ⇒ typed exception, zero walk/writes."""
     _vault(tmp_path, "litellm", monkeypatch)
     meta = tmp_path / ".tepochcalli" / "index-meta.json"
     meta.parent.mkdir(parents=True, exist_ok=True)
@@ -151,10 +151,10 @@ def test_latency_gate_litellm_slow_probe_aborts_before_walk(
     assert all(ms <= 10 + _OVERHEAD_MS for ms in caught.value.attempts_ms)
     assert sum(caught.value.attempts_ms) <= 3 * (10 + _OVERHEAD_MS)
     assert caught.value.latency_ms == caught.value.attempts_ms[-1]
-    assert seen["walks"] == [], "el gate aborta ANTES del walk: nada se procesa"
+    assert seen["walks"] == [], "the gate aborts BEFORE the walk: nothing is processed"
     assert fake.calls == ["test", "test", "test"]
     assert meta.read_text(encoding="utf-8") == '{"last_refresh": "intacto"}\n'
-    # el lock quedó liberado tras el aborto
+    # the lock stayed released after the abort
     fd = flow_app._acquire_refresh_lock(tmp_path)
     assert fd is not None
     flow_app._release_refresh_lock(fd)
@@ -165,7 +165,7 @@ def test_gate_slow_then_fast_probe_continues_with_two_calls(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """1er intento lento (wait_for corta) + 2º rápido ⇒ continúa."""
+    """1st attempt slow (wait_for cuts) + 2nd fast ⇒ continues."""
     _vault(tmp_path, "litellm", monkeypatch)
     fake = _FakeProbe(script=["hang", "ok"])
     seen = _install(monkeypatch, fake)
@@ -174,7 +174,7 @@ def test_gate_slow_then_fast_probe_continues_with_two_calls(
     report = flow_app.refresh_blocking(("00-resources",), latency_gate_threshold_ms=10)
 
     assert isinstance(report, RefreshReport) and not report.locked
-    assert seen["walks"] == [["test", "test"]], "2 probes reales antes del walk"
+    assert seen["walks"] == [["test", "test"]], "2 real probes before the walk"
     assert fake.calls == ["test", "test", "contenido real"]
     assert "probe intento 1:" in caplog.text and "probe intento 2:" in caplog.text
 
@@ -184,7 +184,10 @@ def test_gate_rate_limit_aborts_without_provider_text(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """429 ⇒ aborto con cause `rate_limited`; el marcador no viaja ni al error ni al log."""
+    """429 ⇒ abort with `rate_limited` cause; the marker travels neither to the error nor.
+
+    to the log.
+    """
     _vault(tmp_path, "litellm", monkeypatch)
     fake = _FakeProbe(script=[_RateLimitedError("429 PROVIDER-BODY-MARKER")])
     seen = _install(monkeypatch, fake)
@@ -211,7 +214,7 @@ def test_gate_rate_limit_aborts_without_provider_text(
 def test_local_provider_makes_no_probe_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(c) local ⇒ cero inputs `test`: la primera llamada es contenido real."""
+    """(c) local ⇒ zero `test` inputs: the first call is real content."""
     _vault(tmp_path, "local", monkeypatch)
     fake = _FakeProbe()
     seen = _install(monkeypatch, fake)
@@ -226,7 +229,7 @@ def test_local_provider_makes_no_probe_call(
 def test_latency_gate_false_skips_probe_for_litellm(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(d) `latency_gate=False` (ruta `add_source`) ⇒ cero probe aun con API."""
+    """(d) `latency_gate=False` (`add_source` route) ⇒ zero probe even with an API."""
     _vault(tmp_path, "litellm", monkeypatch)
     fake = _FakeProbe()
     _install(monkeypatch, fake)
@@ -240,7 +243,7 @@ def test_latency_gate_false_skips_probe_for_litellm(
 def test_latency_gate_probe_auth_failure_propagates_unwrapped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(e) probe 401 ⇒ la excepción del proveedor tal cual, jamás la de latencia."""
+    """(e) 401 probe ⇒ the provider exception as-is, never the latency one."""
     _vault(tmp_path, "litellm", monkeypatch)
     fake = _FakeProbe(fail=_AuthError("401 rechazado"))
     seen = _install(monkeypatch, fake)
@@ -249,13 +252,13 @@ def test_latency_gate_probe_auth_failure_propagates_unwrapped(
         flow_app.refresh_blocking(("00-resources",))
 
     assert seen["walks"] == []
-    assert fake.calls == ["test"], "el fallo aborta en el 1er intento"
+    assert fake.calls == ["test"], "the failure aborts at the 1st attempt"
 
 
 def test_locked_refresh_makes_zero_embedder_calls(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(f) lock ocupado ⇒ reporte `locked` SIN llamar al embedder (precedencia 1)."""
+    """(f) busy lock ⇒ `locked` report WITHOUT calling the embedder (precedence 1)."""
     _vault(tmp_path, "litellm", monkeypatch)
     fake = _FakeProbe()
     seen = _install(monkeypatch, fake)

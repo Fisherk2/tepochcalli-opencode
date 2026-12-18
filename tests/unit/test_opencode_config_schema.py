@@ -1,22 +1,22 @@
-"""Guardrail de `obsidian-workspace/opencode.json` contra el esquema oficial V2.
+"""Guardrail of `obsidian-workspace/opencode.json` against the official V2 schema.
 
-Alcance autorizado: únicamente (b) forma del `opencode.json` del payload —
-nada de contenido (agentes, permisos, hashes).
+Authorized scope: only (b) the payload `opencode.json`'s shape —
+nothing of content (agents, permissions, hashes).
 
-Fuente: https://opencode.ai/config.json descargado el 2026-11-09 y vendorizado
-byte a byte en `tests/fixtures/opencode-config.schema.json` (draft 2020-12,
-`$id` = esa URL, `additionalProperties: false` en raíz). Validarlo contra el
-esquema cubre de paso: claves top-level desconocidas, patrón de `model`
-(`provider/model`), forma de `agents.*` (`Config.AgentEncoded`),
-`mcp.servers.*` (`Mcp.LocalConfigEncoded` con `disabled` boolean),
-`references` (Git/Local) y `plugins` (array).
+Source: https://opencode.ai/config.json downloaded on 2026-11-09 and vendored
+byte for byte at `tests/fixtures/opencode-config.schema.json` (draft 2020-12,
+`$id` = that URL, `additionalProperties: false` at the root). Validating against the
+schema also covers: unknown top-level keys, `model` pattern
+(`provider/model`), shape of `agents.*` (`Config.AgentEncoded`),
+`mcp.servers.*` (`Mcp.LocalConfigEncoded` with boolean `disabled`),
+`references` (Git/Local) and `plugins` (array).
 
-Además, el fichero debe declarar `"$schema": "https://opencode.ai/config.json"`
-— la URL `$id` que el propio esquema oficial declara (fixture `$id`).
+Additionally, the file must declare `"$schema": "https://opencode.ai/config.json"`
+— the `$id` URL the official schema itself declares (fixture `$id`).
 
-Los tests sobre datos reales nacen verdes (el payload ya cumple): es la
-naturaleza de un guardrail. El portero muerde en los controles negativos, que
-exigen `jsonschema.ValidationError` sobre el payload mutado.
+Tests over real data are born green (the payload already complies): that is the
+nature of a guardrail. The gatekeeper bites in the negative controls, which
+demand `jsonschema.ValidationError` over the mutated payload.
 """
 
 from __future__ import annotations
@@ -38,22 +38,22 @@ OFFICIAL_SCHEMA_URL = "https://opencode.ai/config.json"
 
 
 def _payload() -> dict[str, Any]:
-    """Carga el `opencode.json` real del payload (mutaciones parten de él)."""
+    """Load the payload's real `opencode.json` (mutations start from it)."""
     return json.loads(PAYLOAD_JSON.read_text(encoding="utf-8"))
 
 
 def test_payload_opencode_json_validates_against_the_official_schema() -> None:
-    """El `opencode.json` del payload valida contra el esquema oficial completo."""
+    """The payload's `opencode.json` validates against the complete official schema."""
     jsonschema.validate(_payload(), SCHEMA)
 
 
 def test_payload_opencode_json_declares_the_official_schema_url() -> None:
-    """`$schema` declara la URL `$id` del esquema oficial (config docs)."""
+    """`$schema` declares the official schema's `$id` URL (config docs)."""
     assert _payload().get("$schema") == OFFICIAL_SCHEMA_URL
 
 
 def test_schema_rejects_an_unknown_top_level_key() -> None:
-    """`additionalProperties: false` en raíz ⇒ una clave mal escrita (`formaatter`) falla."""
+    """`additionalProperties: false` at the root ⇒ a mistyped key (`formaatter`) fails."""
     mutated = copy.deepcopy(_payload())
     mutated["formaatter"] = {"args": []}
     with pytest.raises(jsonschema.ValidationError):
@@ -61,7 +61,7 @@ def test_schema_rejects_an_unknown_top_level_key() -> None:
 
 
 def test_schema_rejects_a_model_without_provider_slash() -> None:
-    """`model` exige `provider/model` (patrón `^[^/#]+/[^#]+(?:#[^#]+)?$`)."""
+    """`model` demands `provider/model` (pattern `^[^/#]+/[^#]+(?:#[^#]+)?$`)."""
     mutated = copy.deepcopy(_payload())
     mutated["model"] = "sin-slash"
     with pytest.raises(jsonschema.ValidationError):
@@ -69,7 +69,7 @@ def test_schema_rejects_a_model_without_provider_slash() -> None:
 
 
 def test_schema_rejects_a_non_boolean_mcp_disabled_flag() -> None:
-    """`mcp.servers.*.disabled` es booleano (Mcp.LocalConfigEncoded): un string falla."""
+    """`mcp.servers.*.disabled` is boolean (Mcp.LocalConfigEncoded): a string fails."""
     instance = {"mcp": {"servers": {"svc": {"type": "local", "command": ["x"], "disabled": "yes"}}}}
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(instance, SCHEMA)

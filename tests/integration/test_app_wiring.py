@@ -1,22 +1,22 @@
-"""Wiring de `app.py` que solo el proceso real ejercita: raíz del vault y frontera (T6/T8).
+"""`app.py` wiring that only the real process exercises: vault root and boundary (T6/T8).
 
-Importar `tepochcalli_flow.app` arrastra torch/Docling/lancedb (lifespan y
-componentes), así que estos tests viven en `integration/` y no en `unit/`: la
-superficie es el ARRANQUE del flow, no lógica pura.
+Importing `tepochcalli_flow.app` drags in torch/Docling/lancedb (lifespan and
+components), so these tests live in `integration/` and not in `unit/`: the
+surface is the flow's STARTUP, not pure logic.
 
-Contratos que se pinan:
+Contracts pinned here:
 
-* **Raíz del vault por defecto** (docs/ARCHITECTURE + docstring de `app.py`):
-  sin `TEPOCHCALLI_VAULT_ROOT`, la raíz es la del payload que el wizard
-  materializa (`<vault>/.tepochcalli/flow/tepochcalli_flow/app.py` ⇒
-  el `obsidian-workspace/`). La suite SIEMPRE la sobreescribe con la env var,
-  así que sin este test la derivación por `__file__` —la que usan TODOS los
-  vaults reales— quedaría sin cubrir.
-* **Frontera de confianza** (decisión 2026-10-22, docs/SECURITY.md): el
-  walk que alimenta `mount_each` no puede indexar un symlink cuyo target viva
-  fuera de `00-resources/`. Aquí se pina el WIRING (`_indexable_items`), no la
-  regla aislada de `classify_file` (ya cubierta en `test_parsers.py`): es la
-  regresión que indexaría `~/.ssh/id_rsa` en silencio.
+* **Default vault root** (docs/ARCHITECTURE + `app.py` docstring):
+with no `TEPOCHCALLI_VAULT_ROOT`, the root is the payload's, which the wizard
+materializes (`<vault>/.tepochcalli/flow/tepochcalli_flow/app.py` ⇒
+the `obsidian-workspace/`). The suite ALWAYS overrides it with the env var,
+so without this test the derivation by `__file__` —the one ALL real
+vaults use— would stay uncovered.
+* **Trust boundary** (2026-10-22 decision, docs/SECURITY.md): the
+walk feeding `mount_each` cannot index a symlink whose target lives
+outside `00-resources/`. What is pinned here is the WIRING (`_indexable_items`), not the
+isolated `classify_file` rule (already covered in `test_parsers.py`): it is the
+regression that would index `~/.ssh/id_rsa` silently.
 """
 
 from __future__ import annotations
@@ -29,19 +29,19 @@ import pytest
 from tepochcalli_flow import app, citation
 
 VAULT_ROOT = Path(app.__file__).resolve().parents[3]
-"""Raíz derivada por `__file__` — el MISMO cálculo de `resolve_vault_root`."""
+"""Root derived by `__file__` — the SAME computation as `resolve_vault_root`."""
 
 
 def test_resolve_vault_root_derives_the_payload_vault_when_no_env_override_is_set(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Contrato de raíz (app.py): sin `TEPOCHCALLI_VAULT_ROOT` la raíz es el payload.
+    """Root contract (app.py): with no `TEPOCHCALLI_VAULT_ROOT` the root is the payload.
 
-    `Path(app.__file__).resolve().parents[3]` es la derivación documentada:
+    `Path(app.__file__).resolve().parents[3]` is the documented derivation:
     `.../tepochcalli_flow/app.py` → `tepochcalli_flow/` → `flow/` →
-    `.tepochcalli/` → el vault. Debe ser un directorio real y contener el
-    runtime `.tepochcalli/` que el wizard materializa; si no, todo vault
-    instalado apuntaría a una raíz inexistente.
+    `.tepochcalli/` → the vault. It must be a real directory and contain the
+    `.tepochcalli/` runtime the wizard materializes; otherwise every installed
+    vault would point at a nonexistent root.
     """
     monkeypatch.delenv(app.VAULT_ROOT_ENV, raising=False)
 
@@ -56,14 +56,14 @@ def test_resolve_vault_root_derives_the_payload_vault_when_no_env_override_is_se
 def test_indexable_items_skips_a_symlink_that_escapes_the_vault_and_keeps_the_rest(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Contrato de frontera (T2): `_indexable_items` descarta el symlink que escapa del VAULT.
+    """Boundary contract (T2): `_indexable_items` discards the symlink escaping the VAULT.
 
-    El walk del conector resuelve el symlink y entregaría el archivo de FUERA;
-    el wiring debe clasificarlo como `symlink_escape`, loguearlo como descarte y
-    seguir indexando el resto. `scanned` cuenta ambos candidatos (el indexable
-    y el descarte) para que `scanned == indexed + skipped` siga siendo verdad.
-    Cada `localfs.File` entregado a `index_file` lleva `base_dir=ROOT_KEY`
-    explícito (D62): un `Path` pelado usaría el CWD como base.
+    The connector's walk resolves the symlink and would deliver the file from OUTSIDE;
+    the wiring must classify it as `symlink_escape`, log it as a skip and
+    keep indexing the rest. `scanned` counts both candidates (the indexable
+    one and the skip) so that `scanned == indexed + skipped` stays true.
+    Each `localfs.File` delivered to `index_file` carries explicit `base_dir=ROOT_KEY`
+    (D62): a bare `Path` would use the CWD as base.
     """
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.app")
     vault = tmp_path / "vault"
@@ -75,21 +75,21 @@ def test_indexable_items_skips_a_symlink_that_escapes_the_vault_and_keeps_the_re
     (outside / "secret.md").write_text("# Secreto\n\nfuera del vault.\n", encoding="utf-8")
     try:
         (resources_dir / "escape.md").symlink_to(outside / "secret.md")
-    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS with no symlinks
         pytest.skip(f"el filesystem no soporta symlinks: {exc}")
 
     items, scanned, _candidates, skips = asyncio.run(
         app._indexable_items(vault, (citation.RESOURCES_DIR,))
     )
-    assert [skip.reason for skip in skips] == ["symlink_escape"]  # F4.2: el detalle lo lleva
+    assert [skip.reason for skip in skips] == ["symlink_escape"]  # F4.2: the detail is carried by
 
     keys = {key for key, _file in items}
     assert "00-resources/ok.md" in keys
     assert not any(key.endswith("escape.md") for key in keys)
-    assert scanned == 2  # ok.md + el symlink que escapa, ambos visitados
+    assert scanned == 2  # ok.md + the escaping symlink, both visited
     for key, work in items:
-        # F5.3: el item es (ruta vault-relativa, sha256) — la clave de memo por
-        # contenido viaja como hash; la ruta relativa sigue siendo la clave (D62).
+        # F5.3: the item is (vault-relative path, sha256) — the per-content memo key
+        # travels as a hash; the relative path remains the key (D62).
         assert work.relative_path == key
         assert len(work.content_hash) == 64 and all(
             character in "0123456789abcdef" for character in work.content_hash
@@ -99,6 +99,6 @@ def test_indexable_items_skips_a_symlink_that_escapes_the_vault_and_keeps_the_re
 
 
 def test_roots_for_defaults_to_resources_and_preserves_explicit_roots() -> None:
-    """`refresh_blocking(None)` indexa `00-resources/`; las raíces dadas viajan tal cual (h)."""
+    """`refresh_blocking(None)` indexes `00-resources/`; given roots travel as-is (h)."""
     assert app._roots_for(None) == (citation.RESOURCES_DIR,)
     assert app._roots_for(["materiales", "documentos"]) == ("materiales", "documentos")

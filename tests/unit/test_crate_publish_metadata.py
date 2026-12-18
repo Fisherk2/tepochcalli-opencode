@@ -1,13 +1,13 @@
-"""Guarda de la metadata de publicación del crate `tepochcalli`.
+"""Guard of the `tepochcalli` crate's publication metadata.
 
-Por qué existe: crates.io **rechaza** el `cargo publish` si el manifiesto no
-declara `description`, `license`/`license-file`, `repository` y `readme` (y
-exige 1..=5 `keywords` con `categories` válidas del catálogo). Ese fallo solo
-se ve al publicar, tarde y en público: este test lo adelanta a la suite.
-El canal del wizard es la rueda `uvx tepochcalli` (ADR-014); la metadata
-`cargo binstall` que exigía el canal retirado de ADR-013 ya no existe.
+Why it exists: crates.io **rejects** `cargo publish` if the manifest does not
+declare `description`, `license`/`license-file`, `repository` and `readme` (and
+demands 1..=5 `keywords` with valid `categories` from the catalog). That failure is only
+seen when publishing, late and in public: this test brings it forward to the suite.
+The wizard's channel is the `uvx tepochcalli` wheel (ADR-014); the
+`cargo binstall` metadata ADR-013's retired channel demanded no longer exists.
 
-Solo stdlib (`tomllib`): el manifiesto se lee como dato, sin invocar `cargo`.
+Stdlib only (`tomllib`): the manifest is read as data, with no `cargo` invocation.
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ from typing import Any
 CRATE_DIR = Path(__file__).resolve().parents[2] / "crates" / "tepochcalli"
 MANIFEST = CRATE_DIR / "Cargo.toml"
 
-# Campos que crates.io exige (más los que la ficha del crate necesita para ser
-# útil): sin ellos el índice rechaza el publish con `missing or empty metadata`.
+# Fields crates.io demands (plus those the crate sheet needs to be
+# useful): without them the index rejects the publish with `missing or empty metadata`.
 REQUIRED_FIELDS = (
     "description",
     "license",
@@ -38,30 +38,30 @@ def _package() -> dict[str, Any]:
 
 
 def test_package_declares_crates_io_metadata() -> None:
-    """Sin estos campos el índice de crates.io rechaza el publish."""
+    """Without these fields the crates.io index rejects the publish."""
     package = _package()
 
     missing = [field for field in REQUIRED_FIELDS if not package.get(field)]
-    assert not missing, f"{MANIFEST} sin campos obligatorios para publicar: {missing}"
+    assert not missing, f"{MANIFEST} without the mandatory fields to publish: {missing}"
 
     assert package["license"] == "MIT"
-    assert 1 <= len(package["keywords"]) <= 5, "crates.io acepta entre 1 y 5 keywords"
+    assert 1 <= len(package["keywords"]) <= 5, "crates.io accepts between 1 and 5 keywords"
 
 
 def test_package_name_matches_crate_directory() -> None:
-    """`name` y ruta deben coincidir (cargo publica el crate con ese nombre)."""
+    """`name` and path must coincide (cargo publishes the crate under that name)."""
     assert _package()["name"] == CRATE_DIR.name == "tepochcalli"
 
 
 def test_readme_path_resolves() -> None:
-    """El `readme` declarado debe existir (es lo que renderiza crates.io)."""
+    """The declared `readme` must exist (it is what crates.io renders)."""
     readme = CRATE_DIR / _package()["readme"]
 
-    assert readme.is_file(), f"readme del crate inexistente: {readme}"
+    assert readme.is_file(), f"nonexistent crate readme: {readme}"
 
 
 def test_package_excludes_integration_tests() -> None:
-    """Los tests de integración no viajan en el `.crate`."""
+    """Integration tests do not travel in the `.crate`."""
     assert "tests/" in _package().get("exclude", []), (
-        "el .crate debe excluir tests/: cargo install no los usa y duplican el paquete"
+        "the .crate must exclude tests/: cargo install ignores them; they duplicate the package"
     )

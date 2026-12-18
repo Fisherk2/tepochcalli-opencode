@@ -1,11 +1,11 @@
-"""Arranque stdio del MCP (`tepochcalli_mcp.__main__`): supervivencia + log (S1, beta.17).
+"""MCP stdio startup (`tepochcalli_mcp.__main__`): survival + log (S1, beta.17).
 
-F2.1: un pipe stdio roto al abandonar el cliente (`anyio.BrokenResourceError`
-/ `ClosedResourceError`) no debe matar el proceso con traceback (exit 1);
-`main()` retorna limpio. El resto de excepciones sigue propagándose.
-F4.1: además de stderr, log persistente rotado en
-`.tepochcalli/logs/tepochcalli-rag.log` (5 MB × 3); si no puede abrirse,
-arranque degradado solo-stderr, nunca crash.
+F2.1: a broken stdio pipe when the client leaves (`anyio.BrokenResourceError`
+/ `ClosedResourceError`) must not kill the process with a traceback (exit 1);
+`main()` returns cleanly. All other exceptions keep propagating.
+F4.1: besides stderr, a persistent log rotated at
+`.tepochcalli/logs/tepochcalli-rag.log` (5 MB × 3); if it cannot be opened,
+degraded stderr-only startup, never a crash.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from anyio import BrokenResourceError, ClosedResourceError
 
 @pytest.fixture(autouse=True)
 def _restore_root_handlers() -> Iterator[None]:
-    """Deshace los handlers que `main()` añade al logger raíz (aislamiento)."""
+    """Undoes the handlers `main()` adds to the root logger (isolation)."""
     root = logging.getLogger()
     before = list(root.handlers)
     yield
@@ -35,10 +35,10 @@ def _restore_root_handlers() -> Iterator[None]:
 
 
 def _vault(*, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Raíz del vault = `tmp_path` vía la env del flow, sin `TEPOCHCALLI_ROOT`.
+    """Vault root = `tmp_path` via the flow env, with no `TEPOCHCALLI_ROOT`.
 
-    Baile `setenv` → `delenv` (lección F-T7-2b): ancla el undo aunque la
-    traducción del composition root escriba la clave durante el test.
+    `setenv` → `delenv` dance (F-T7-2b lesson): anchors the undo even if the
+    composition root's translation writes the key during the test.
     """
     monkeypatch.setenv("TEPOCHCALLI_ROOT", "sentinel")
     monkeypatch.delenv("TEPOCHCALLI_ROOT")
@@ -46,7 +46,7 @@ def _vault(*, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _patch_run(monkeypatch: pytest.MonkeyPatch, exc: BaseException | None) -> None:
-    """Sustituye `server.run` por un fake que lanza `exc` (o retorna limpio)."""
+    """Replace `server.run` with a fake raising `exc` (or returning cleanly)."""
 
     def _run() -> None:
         if exc is not None:
@@ -63,15 +63,15 @@ def _patch_run(monkeypatch: pytest.MonkeyPatch, exc: BaseException | None) -> No
 def test_main_returns_cleanly_when_stdio_pipe_is_gone(
     exc: BaseException, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """F2.1: pipe roto al salir el cliente ⇒ `main()` retorna sin excepción."""
+    """F2.1: broken pipe on client exit ⇒ `main()` returns with no exception."""
     _vault(tmp_path=tmp_path, monkeypatch=monkeypatch)
     _patch_run(monkeypatch, exc)
 
-    mcp_main.main()  # sin traceback ni excepción: salida limpia (exit 0)
+    mcp_main.main()  # no traceback nor exception: clean exit (exit 0)
 
 
 def test_main_propagates_other_exceptions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """F2.1: solo se capturan los errores de pipe; el resto sigue su curso."""
+    """F2.1: only pipe errors are caught; the rest runs its course."""
     _vault(tmp_path=tmp_path, monkeypatch=monkeypatch)
     _patch_run(monkeypatch, RuntimeError("boom"))
 
@@ -82,7 +82,7 @@ def test_main_propagates_other_exceptions(tmp_path: Path, monkeypatch: pytest.Mo
 def test_main_creates_rotating_log_under_runtime(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """F4.1: el arranque crea `<vault>/.tepochcalli/logs/tepochcalli-rag.log` rotado."""
+    """F4.1: startup creates a rotated `<vault>/.tepochcalli/logs/tepochcalli-rag.log`."""
     _vault(tmp_path=tmp_path, monkeypatch=monkeypatch)
     _patch_run(monkeypatch, None)
 
@@ -105,11 +105,11 @@ def test_main_creates_rotating_log_under_runtime(
 def test_main_starts_without_file_log_when_path_is_unwritable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """F4.1: si el log no puede abrirse, `main()` no crashea (solo stderr)."""
+    """F4.1: if the log cannot be opened, `main()` does not crash (stderr only)."""
     _vault(tmp_path=tmp_path, monkeypatch=monkeypatch)
     logs_dir = tmp_path / ".tepochcalli" / "logs"
     logs_dir.parent.mkdir(parents=True)
     logs_dir.write_text("no es un directorio", encoding="utf-8")
     _patch_run(monkeypatch, None)
 
-    mcp_main.main()  # degradado a solo stderr: sin excepción
+    mcp_main.main()  # degraded to stderr-only: no exception

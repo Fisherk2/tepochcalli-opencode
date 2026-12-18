@@ -1,52 +1,52 @@
-"""Bench del criterio 6 a escala: brazos 10 % vs 100 % y contraste de filesystem (Phase 6 T5).
+"""Scale bench of criterion 6: 10 % vs 100 % arms and filesystem contrast (Phase 6 T5).
 
-Líneas: 701-1000, justificado **con advertencia** de refactorizar lo antes posible
-(CODE_STYLE §Umbral): herramienta one-shot de medición de 7 fases; el grueso son los
-tres brazos con orientaciones distintas (btrfs ×2, fuseblk) y el JSON publicado. Al
-añadir fases o brazos: sacar `_phase_report` a su módulo antes de crecer más.
+Lines: 701-1000, justified **with a warning** to refactor as soon as possible
+(CODE_STYLE §Threshold): one-shot 7-phase measurement tool; most of it is the
+three arms with different orientations (btrfs ×2, fuseblk) and the published JSON. When
+adding phases or arms: move `_phase_report` to its own module before growing further.
 
-Protocolo: `docs/TRD.md` §6 (criterio 6, «sin regresión >2× entre tamaños») y
+Protocol: `docs/TRD.md` §6 (criterion 6, “no regression >2× between sizes”) and
 `docs/acceptance/protocol.md` §6. Corpus: **T1** (`tests/support/corpus.py`,
-`tree_sha256 27a20c05…3ecd2`). Índice del brazo 100 %: **T4**
+`tree_sha256 27a20c05…3ecd2`). Index of the 100 % arm: **T4**
 (`/tmp/opencode/t4-scale/vault`, 11 006 chunks).
 
-* **Δ p95** (n=20, nearest-rank `sorted[ceil(0.95·n)-1]` = 19.º valor): 20 ciclos
-  de «reescribir 10 `.md` + `index_refresh()`». Los 10 ficheros son constantes
-  en ambos brazos a propósito: el embed queda fijo y el ratio aísla el coste del
-  walk/engine a escala (11 000 vs 1 100 entradas), que es lo que pregunta el
-  criterio 6. Rotación determinista `(run*97 + k*13) % n_md`, como P-02.
-* **Latencia `search`**: n=100, `top_k=5`, por stdio real (`bench_search._stdio_phase`)
-  con **las mismas 100 consultas de T4** leídas de su `prepare.json` (semilla 20261112).
-* **Walk-only**: `source.scan_items` puro (sin embed, sin Δ), n=5.
-* **Ratio** por métrica: `p95_100 / p95_10`, PASS si ≤ 2,0.
+* **Δ p95** (n=20, nearest-rank `sorted[ceil(0.95·n)-1]` = 19th value): 20 cycles
+of “rewrite 10 `.md` + `index_refresh()`”. The 10 files are constant
+in both arms on purpose: the embed stays fixed and the ratio isolates the walk/engine cost
+at scale (11 000 vs 1 100 entries), which is what criterion 6 asks.
+Deterministic rotation `(run*97 + k*13) % n_md`, as in P-02.
+* **`search` latency**: n=100, `top_k=5`, over real stdio (`bench_search._stdio_phase`)
+with **the same 100 T4 queries** read from its `prepare.json` (seed 20261112).
+* **Walk-only**: pure `source.scan_items` (no embed, no Δ), n=5.
+* **Ratio** per metric: `p95_100 / p95_10`, PASS if ≤ 2.0.
 
-Brazo 10 %: 1 000 md + 100 PDF **derivados del manifiesto de T1** (uno de cada 10
-en orden canónico de ruta, por tipo), cada copia verificada contra su `sha256` y
-con su propio manifiesto. Es un subconjunto estricto del corpus, pero se mide con
-**su propio índice en frío**: no se compara el índice de T4 contra sí mismo.
+10 % arm: 1 000 md + 100 PDF **derived from the T1 manifest** (one in every 10
+in canonical path order, per type), each copy verified against its `sha256` and
+with its own manifest. It is a strict subset of the corpus, but measured with
+**its own cold index**: the T4 index is not compared against itself.
 
-Brazo fuseblk/NTFS-3G (límite conocido, D-P6-3): `benchmarks/t5-ntfs/` (datos de
-trabajo gitignored, borrables — `benchmarks/README.md`), que vive en el montaje
-fuseblk/NTFS-3G (`df -T` en el JSON). Su índice se **construye en frío en ese
-mismo FS** —copiar el de btrfs no vale: el memo del engine no cruza el cambio de
-ruta y cada refresh re-embebe el corpus entero (medido y descartado)—. No decide
-el criterio: va a la columna de límites.
+fuseblk/NTFS-3G arm (known limit, D-P6-3): `benchmarks/t5-ntfs/` (gitignored work
+data, deletable — `benchmarks/README.md`), living on the fuseblk/NTFS-3G mount
+(`df -T` in the JSON). Its index is **built cold on that same FS**
+— copying the btrfs one does not work: the engine memo does not cross the path
+change and each refresh re-embeds the whole corpus (measured and discarded)—. It does not decide
+the criterion: it goes to the limits column.
 
-Fases, una llamada de primer plano cada una (nada en segundo plano)::
+Phases, one foreground call each (nothing in the background)::
 
-    --phase prepare | index10 | search        # brazos btrfs
-    --phase delta --arm b100|b10|ntfs --start 0 --cycles 5
-    --phase walk  --arm b100|b10|ntfs
-    --phase ntfs                              # corpus + índice de T4 → fuseblk
-    --phase report                            # ratio, veredictos y JSON archivado
+--phase prepare | index10 | search        # btrfs arms
+--phase delta --arm b100|b10|ntfs --start 0 --cycles 5
+--phase walk  --arm b100|b10|ntfs
+--phase ntfs                              # T4 corpus + index → fuseblk
+--phase report                            # ratio, verdicts and archived JSON
 
-`search` corre **antes** de los Δ (los ciclos reescriben ficheros y el índice
-dejaría 200 documentos re-indexados). Cada tramo Δ escribe
-`<WORK_DIR>/delta-<arm>-<start>.json` y `report` exige los 20 ciclos.
+`search` runs **before** the Δ runs (the cycles rewrite files and the index
+would leave 200 documents re-indexed). Each Δ chunk writes
+`<WORK_DIR>/delta-<arm>-<start>.json` and `report` requires the 20 cycles.
 
-No corre en CI ni en `just ci` (no es `test_*`). Borra el vault NTFS al informar
-(`--keep` lo conserva) y aborta si `obsidian-workspace/.tepochcalli/{db,models}`
-apareciera. No toca el corpus de T1, el contrato MCP ni el puerto `ChunkReader`.
+Does not run in CI nor in `just ci` (not `test_*`). Deletes the NTFS vault when reporting
+(`--keep` preserves it) and aborts if `obsidian-workspace/.tepochcalli/{db,models}`
+appeared. Does not touch the T1 corpus, the MCP contract nor the `ChunkReader` port.
 """
 
 from __future__ import annotations
@@ -73,44 +73,44 @@ from corpus import MANIFEST_NAME, RESOURCES_DIR, CorpusFile, Manifest, verify  #
 from model_cache import link_model_cache, offline_env, resolve_model_cache  # noqa: E402
 
 N_RUNS = 20
-"""Ciclos Δ del presupuesto (TRD §6: «corridas ×20», como M1)."""
+"""Δ cycles of the budget (TRD §6: “runs ×20”, as in M1)."""
 
 MODIFIED_PER_RUN = 10
-"""Ficheros reescritos por ciclo (constante en ambos brazos: ver docstring)."""
+"""Files rewritten per cycle (constant in both arms: see docstring)."""
 
 BUDGET_MS = 30_000
-"""Presupuesto del Δ de texto (TRD §6 criterio 2)."""
+"""Text Δ budget (TRD §6 criterion 2)."""
 
 RATIO_MAX = 2.0
-"""Cota del criterio 6: `p95_100 / p95_10` ≤ 2× (TRD §6, fijada en CP-0)."""
+"""Criterion-6 bound: `p95_100 / p95_10` ≤ 2× (TRD §6, set at CP-0)."""
 
 BASELINE_P02_MS = 26_967
-"""Baseline P-02 (Phase 3.5, btrfs): Δ p95 del corpus 10k/1k con el bench viejo."""
+"""P-02 baseline (Phase 3.5, btrfs): Δ p95 of the 10k/1k corpus with the old bench."""
 
 SUBSET_STRIDE = 10
-"""Uno de cada 10 ficheros por tipo ⇒ 1 000 md + 100 PDF (10 % proporcional)."""
+"""One in every 10 files per type ⇒ 1 000 md + 100 PDF (proportional 10 %)."""
 
 SUBSET_SEED = 20261103
-"""Semilla del contenido que reescriben los ciclos Δ (`corpus_text`)."""
+"""Seed of the content rewritten by the Δ cycles (`corpus_text`)."""
 
 WALK_SAMPLES = 5
-"""Muestras de `scan_items` (sin embed, sin Δ) por brazo."""
+"""`scan_items` samples (no embed, no Δ) per arm."""
 
 DRIVER_TIMEOUT_S = 3600
 QUERY_SEED = 20261112
-"""Semilla del muestreo de consultas de T4 (se reutilizan sus 100)."""
+"""Seed of the T4 query sampling (its 100 are reused)."""
 
 CORPUS_ROOT = Path("/tmp/opencode/phase6-corpus")
 T4_WORK = Path("/tmp/opencode/t4-scale")
 VAULT100 = T4_WORK / "vault"
-"""Vault + índice de T4 (11 006 chunks): brazo 100 %, sin reindexar."""
+"""T4 vault + index (11 006 chunks): 100 % arm, without re-indexing."""
 
 WORK_DIR = Path("/tmp/opencode/phase6-scale-ratio")
 VAULT10 = WORK_DIR / "vault10"
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NTFS_VAULT = REPO_ROOT / "benchmarks" / "t5-ntfs" / "vault"
-"""Datos de trabajo (gitignored, borrables): `benchmarks/README.md` fija el reparto."""
+"""Work data (gitignored, deletable): `benchmarks/README.md` sets the split."""
 
 PAYLOAD_DB = REPO_ROOT / "obsidian-workspace" / ".tepochcalli" / "db"
 PAYLOAD_MODELS = REPO_ROOT / "obsidian-workspace" / ".tepochcalli" / "models"
@@ -130,11 +130,11 @@ COMMANDS = [
     f"just python-bench-scale-ratio --phase {phase}" + (f" --arm {arm}" if arm else "")
     for phase, arm in _COMMAND_SPECS
 ]
-"""Recetas exactas que reproducen cada tramo (en el orden del protocolo)."""
+"""Exact recipes reproducing each chunk (in protocol order)."""
 
 
 def _emit(obj: dict[str, Any]) -> None:
-    """Imprime un objeto JSON (stdout de una fase: solo JSON)."""
+    """Print a JSON object (a phase's stdout: JSON only)."""
     print(json.dumps(obj, indent=2, ensure_ascii=False), flush=True)
 
 
@@ -152,7 +152,7 @@ def _load(name: str) -> dict[str, Any]:
 
 
 def _rows(vault: Path) -> int:
-    """Filas del índice del vault (solo lectura, embedder nulo)."""
+    """Rows of the vault index (read-only, null embedder)."""
     from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
     from tepochcalli_flow.layout import DB_RELPATH
 
@@ -162,7 +162,7 @@ def _rows(vault: Path) -> int:
 
 
 def _t4_queries() -> list[str]:
-    """Las 100 consultas de T4 (mismo muestreo, semilla 20261112)."""
+    """T4's 100 queries (same sampling, seed 20261112)."""
     path = T4_WORK / "prepare.json"
     if not path.is_file():
         raise SystemExit(
@@ -173,7 +173,7 @@ def _t4_queries() -> list[str]:
 
 
 def _measure_env(vault: Path) -> None:
-    """Env de las fases en proceso: vault + cache de modelo + offline."""
+    """Env of the in-process phases: vault + model cache + offline."""
     models = vault / ".tepochcalli" / "models"
     os.environ[VAULT_ROOT_ENV] = str(vault)
     os.environ["HF_HOME"] = str(models)
@@ -183,7 +183,7 @@ def _measure_env(vault: Path) -> None:
 
 
 def _run_driver(argv: list[str], vault: Path) -> subprocess.CompletedProcess[str]:
-    """Lanza el driver en un subproceso (un estado de cocoindex por vault)."""
+    """Launch the driver in a subprocess (one cocoindex state per vault)."""
     models = vault / ".tepochcalli" / "models"
     env = {
         **os.environ,
@@ -208,15 +208,15 @@ def _run_driver(argv: list[str], vault: Path) -> subprocess.CompletedProcess[str
 
 
 def _json_lines(stdout: str) -> list[dict[str, Any]]:
-    """Parsea las líneas JSON del driver (todo lo demás es ruido del engine)."""
+    """Parse the driver's JSON lines (everything else is engine noise)."""
     return [json.loads(line) for line in stdout.splitlines() if line.strip().startswith("{")]
 
 
-# --- Brazo 10 %: derivado del manifiesto de T1 --------------------------------
+# --- 10 % arm: derived from the T1 manifest --------------------------------
 
 
 def _phase_prepare() -> dict[str, Any]:
-    """Deriva 1 000 md + 100 PDF del manifiesto de T1, verifica hashes y manifiesta."""
+    """Derive 1 000 md + 100 PDF from the T1 manifest, verifies hashes and manifests."""
     started = time.monotonic()
     full = Manifest.from_dict(json.loads((CORPUS_ROOT / MANIFEST_NAME).read_text("utf-8")))
     picked: list[CorpusFile] = []
@@ -232,8 +232,8 @@ def _phase_prepare() -> dict[str, Any]:
     )
     reused = VAULT10.exists()
     if reused:
-        # Idempotente como `corpus.materialize_or_verify`: solo se reutiliza si el
-        # manifiesto en disco describe EXACTAMENTE el subconjunto derivado hoy.
+        # Idempotent like `corpus.materialize_or_verify`: reused only if the
+        # on-disk manifest describes EXACTLY the subset derived today.
         on_disk = json.loads((VAULT10 / MANIFEST_NAME).read_text("utf-8"))
         if on_disk["files"] != [entry.__dict__ for entry in picked]:
             raise SystemExit(f"{VAULT10} no describe el subconjunto derivado: usa otra raíz")
@@ -267,11 +267,11 @@ def _phase_prepare() -> dict[str, Any]:
     }
 
 
-# --- Indexación en frío del brazo 10 % ---------------------------------------
+# --- Cold indexing of the 10 % arm ---------------------------------------
 
 
 def _phase_index10() -> dict[str, Any]:
-    """UNA indexación en frío de las 1 100 entradas del brazo 10 %."""
+    """ONE cold indexing of the 10 % arm's 1 100 entries."""
     from tepochcalli_flow import app as flow_app
 
     _measure_env(VAULT10)
@@ -295,11 +295,11 @@ def _phase_index10() -> dict[str, Any]:
     return result
 
 
-# --- Latencia de `search` en ambos brazos (n=100, consultas de T4) -----------
+# --- `search` latency on both arms (n=100, T4 queries) -----------
 
 
 def _phase_search() -> dict[str, Any]:
-    """n=100 por stdio real en los DOS brazos btrfs, con las mismas consultas de T4."""
+    """n=100 over real stdio on BOTH btrfs arms, with the same T4 queries."""
     queries = _t4_queries()
     arms: dict[str, Any] = {}
     for arm in ("b10", "b100"):
@@ -316,11 +316,11 @@ def _phase_search() -> dict[str, Any]:
     return {"phase": "search", "n": len(queries), "query_seed": QUERY_SEED, "arms": arms}
 
 
-# --- Walk-only (sin embed, sin Δ) -------------------------------------------
+# --- Walk-only (no embed, no Δ) -------------------------------------------
 
 
 def _walk_driver(vault: Path, samples: int) -> None:
-    """Corre en el subproceso: `scan_items` puro, `samples` veces."""
+    """Run in the subprocess: pure `scan_items`, `samples` times."""
     from tepochcalli_flow import source
 
     for index in range(samples):
@@ -341,7 +341,7 @@ def _walk_driver(vault: Path, samples: int) -> None:
 
 
 def _phase_walk(arm: str, samples: int) -> dict[str, Any]:
-    """`scan_items` sobre el vault del brazo: coste del walk, sin embed y sin Δ."""
+    """`scan_items` over the arm's vault: walk cost, no embed and no Δ."""
     vault = ARMS[arm]
     records = [
         r
@@ -371,11 +371,11 @@ def _phase_walk(arm: str, samples: int) -> dict[str, Any]:
     }
 
 
-# --- Δ por tramos -----------------------------------------------------------
+# --- Δ in chunks -----------------------------------------------------------
 
 
 def _delta_driver(vault: Path, start: int, cycles: int, pass_no: int) -> None:
-    """Corre en el subproceso: calentamiento + `cycles` ciclos Δ a partir de `start`."""
+    """Run in the subprocess: warm-up + `cycles` Δ cycles starting at `start`."""
     import random
 
     from corpus import corpus_text
@@ -402,11 +402,11 @@ def _delta_driver(vault: Path, start: int, cycles: int, pass_no: int) -> None:
                 encoding="utf-8",
             )
 
-    # Calentamiento FUERA del presupuesto: un ciclo Δ completo sobre los MISMOS
-    # ficheros del primer ciclo medido. Sin él, el 1.er ciclo de cada tramo paga
-    # la inicialización del engine en un proceso nuevo (~+15 s medidos) y el p95
-    # saldría del troceado, no del sistema. El ciclo medido reescribe esos
-    # ficheros otra vez (marca distinta) ⇒ sigue siendo un cambio real.
+    # Warm-up OUTSIDE the budget: a full Δ cycle over the SAME
+    # files as the first measured cycle. Without it, each chunk's 1st cycle pays
+    # engine initialization in a new process (~+15 s measured) and the p95
+    # would come from the chunking, not the system. The measured cycle rewrites those
+    # files again (different marker) ⇒ it is still a real change.
     _rewrite(start, "Calentamiento")
     _refresh("warmup", MODIFIED_PER_RUN)
     for run in range(start, start + cycles):
@@ -415,7 +415,7 @@ def _delta_driver(vault: Path, start: int, cycles: int, pass_no: int) -> None:
 
 
 def _phase_delta(arm: str, start: int, cycles: int, pass_no: int) -> dict[str, Any]:
-    """Mide `cycles` ciclos Δ (desde `start`) en el vault del brazo y publica su JSON."""
+    """Measures `cycles` Δ cycles (from `start`) in the arm's vault and publishes its JSON."""
     if cycles < 1 or start < 0 or start + cycles > N_RUNS:
         raise SystemExit(f"tramo inválido: start={start} cycles={cycles} (n total = {N_RUNS})")
     vault = ARMS[arm]
@@ -442,7 +442,7 @@ def _phase_delta(arm: str, start: int, cycles: int, pass_no: int) -> dict[str, A
 
 
 def _phase_ntfs() -> dict[str, Any]:
-    """Materializa el vault NTFS (corpus de T1) e **indexa en frío en ese mismo FS**."""
+    """Materializes the NTFS vault (T1 corpus) and **indexes it cold on that same FS**."""
     from tepochcalli_flow import app as flow_app
 
     started = time.monotonic()
@@ -456,10 +456,10 @@ def _phase_ntfs() -> dict[str, Any]:
     if problems:
         raise SystemExit(f"la copia NTFS no cuadra con el manifiesto: {problems[:5]}")
     link_model_cache(NTFS_VAULT, resolve_model_cache())
-    # El índice se construye EN FRÍO sobre fuseblk, como en P-02: copiar el
-    # índice de btrfs NO sirve — el memo del engine no cruza el cambio de ruta y
-    # cada refresh re-extrae y re-embebe las 11 000 entradas (medido: 96-204 s por
-    # ciclo con `indexed=0`, es decir Δ convertido en re-embed completo).
+    # The index is built COLD on fuseblk, as in P-02: copying the
+    # btrfs index does NOT work — the engine memo does not cross the path change and
+    # each refresh re-extracts and re-embeds the 11 000 entries (measured: 96-204 s per
+    # cycle with `indexed=0`, i.e. Δ turned into a full re-embed).
     _measure_env(NTFS_VAULT)
     report = flow_app.refresh_blocking()
     rows = _rows(NTFS_VAULT)
@@ -481,7 +481,7 @@ def _phase_ntfs() -> dict[str, Any]:
 
 
 def _arm_delta(arm: str) -> dict[str, Any]:
-    """Une los tramos de un brazo; exige los 20 ciclos, contiguos y sin huecos."""
+    """Join an arm's chunks; requires the 20 cycles, contiguous and gapless."""
     chunks = sorted(WORK_DIR.glob(f"delta-{arm}-*.json"))
     if not chunks:
         raise SystemExit(f"no hay tramos delta de {arm}: falta correr la fase delta")
@@ -508,7 +508,7 @@ def _arm_delta(arm: str) -> dict[str, Any]:
 
 
 def _search_block(arm_block: dict[str, Any]) -> dict[str, Any]:
-    """p95 de `client_ms` (la puerta) y de `took_ms` (el punto de la spec) del brazo."""
+    """p95 of `client_ms` (the gate) and of `took_ms` (the spec point) of the arm."""
     calls = arm_block["calls"]
     return {
         "p95_client_ms": _nearest_rank_p([float(c["client_ms"]) for c in calls], 0.95),
@@ -519,7 +519,7 @@ def _search_block(arm_block: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ratio(numerator: float, denominator: float) -> dict[str, Any]:
-    """Ratio `100 % / 10 %` con su veredicto contra la cota de TRD §6."""
+    """Ratio `100 % / 10 %` with its verdict against the TRD §6 bound."""
     ratio = round(numerator / denominator, 3) if denominator else None
     return {
         "ratio_100_over_10": ratio,
@@ -529,7 +529,7 @@ def _ratio(numerator: float, denominator: float) -> dict[str, Any]:
 
 
 def _ntfs_block(delta: dict[str, Any] | None, walk: dict[str, Any] | None) -> dict[str, Any]:
-    """Cifra de NTFS como LÍMITE (D-P6-3): causa, presupuesto y recomendación."""
+    """NTFS figure as a LIMIT (D-P6-3): cause, budget and recommendation."""
     block: dict[str, Any] = {
         "measured": delta is not None,
         "decides_criterion": False,
@@ -572,7 +572,7 @@ def _ntfs_block(delta: dict[str, Any] | None, walk: dict[str, Any] | None) -> di
 
 
 def _phase_report() -> dict[str, Any]:
-    """Aplica la cota de 2×, archiva el JSON de evidencia y resume los veredictos."""
+    """Apply the 2× bound, archives the evidence JSON and summarizes the verdicts."""
     cold = {
         "b10_btrfs_ms": _load("index10")["elapsed_ms"],
         "b100_btrfs_ms": 543_645,
@@ -683,7 +683,7 @@ def _phase_report() -> dict[str, Any]:
 
 
 def main() -> int:
-    """CLI: `--phase <fase>`; `--delta-driver`/`--walk-driver` son internos."""
+    """CLI: `--phase <phase>`; `--delta-driver`/`--walk-driver` are internal."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--phase", choices=["prepare", "index10", "search", "walk", "delta", "ntfs", "report"]
@@ -735,7 +735,7 @@ def main() -> int:
         else:
             payload = _phase_report()
         if args.phase == "report":
-            # `_phase_report` ya archiva el JSON de evidencia (con sus veredictos).
+            # `_phase_report` already archives the evidence JSON (with its verdicts).
             pass
         else:
             chunk = f"-{payload['start']}" if "start" in payload else ""
@@ -746,8 +746,8 @@ def main() -> int:
             raise SystemExit(f"el payload fue contaminado: {created}")
         return 0
     finally:
-        # El vault NTFS (11k entradas + índice) solo se conserva con --keep: el
-        # checkout del repo queda limpio en cuanto el informe está archivado.
+        # The NTFS vault (11k entries + index) is only kept with --keep: the
+        # repo checkout stays clean as soon as the report is archived.
         if args.phase == "report" and not args.keep and NTFS_VAULT.parent.exists():
             shutil.rmtree(NTFS_VAULT.parent, ignore_errors=True)
 

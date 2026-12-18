@@ -1,9 +1,9 @@
-"""Arranca coverage en CUALQUIER proceso si COVERAGE_PROCESS_START está definido.
+"""Starts coverage in ANY process if COVERAGE_PROCESS_START is defined.
 
-El flow ejecuta `refresh_blocking()` y el CLI `python -m tepochcalli_flow.verify`
-en subprocesos (`subprocess.run([sys.executable, ...])`). pytest-cov solo mide el
-padre, así que sin este hook verify.py aparece al 0 % y app.py al 74 % — cifras
-falsas, no deuda. Patrón documentado por coverage para subprocesos.
+The flow runs `refresh_blocking()` and the `python -m tepochcalli_flow.verify` CLI
+in subprocesses (`subprocess.run([sys.executable, ...])`). pytest-cov only measures the
+parent, so without this hook verify.py shows 0 % and app.py 74 % — false
+figures, not debt. Pattern documented by coverage for subprocesses.
 """
 
 from __future__ import annotations

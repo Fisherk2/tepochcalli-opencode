@@ -1,29 +1,29 @@
-"""Corpus de escala reproducible con manifiesto (Phase 6, T1).
+"""Reproducible scale corpus with manifest (Phase 6, T1).
 
-Un solo generador determinista de **10 000 notas md** (10 subdirs × 1 000) y
-**1 000 PDF de 1 página** válidos (xref computado, texto extraíble por
-markitdown) bajo `root/00-resources/`, más el manifiesto `corpus-manifest.json`
-en la raíz del corpus (fuera de la raíz indexable).
+A single deterministic generator of **10 000 md notes** (10 subdirs × 1 000) and
+**1 000 valid 1-page PDFs** (computed xref, extractable text via
+markitdown) under `root/00-resources/`, plus the `corpus-manifest.json` manifest
+at the corpus root (outside the indexable root).
 
-Por qué existe
---------------
-El bench de escala (`tests/benchmarks/bench_delta_scale.py`) ya sabía generar
-este corpus, pero lo borraba al terminar y no dejaba rastro verificable. Phase 6
-necesita el MISMO corpus dos veces (criterios 3 y 6) y poder demostrar que es el
-mismo byte a byte: de ahí el manifiesto (sha256 por fichero + hash de árbol) y
-la reutilización sin reindexar.
+Why it exists
+-------------
+The scale bench (`tests/benchmarks/bench_delta_scale.py`) already knew how to generate
+this corpus, but deleted it at the end and left no verifiable trace. Phase 6
+needs the SAME corpus twice (criteria 3 and 6) and to be able to prove it is the
+same byte for byte: hence the manifest (sha256 per file + tree hash) and
+reuse without re-indexing.
 
-Contrato
+Contract
 --------
-* `materialize(root, md_count=, pdf_count=, seed=)` — escribe el corpus y su
-  manifiesto; devuelve el `Manifest`.
-* `verify(root, manifest)` — lista de discrepancias (vacía = OK).
-* `materialize_or_verify(...)` — reutiliza el corpus si el manifiesto verifica y
-  **lanza** si no verifica: un corpus alterado no se regenera en silencio.
+* `materialize(root, md_count=, pdf_count=, seed=)` — writes the corpus and its
+manifest; returns the `Manifest`.
+* `verify(root, manifest)` — list of discrepancies (empty = OK).
+* `materialize_or_verify(...)` — reuses the corpus if the manifest verifies and
+**raises** if it does not: an altered corpus is not regenerated silently.
 
-Nunca borra nada que no haya escrito él mismo, y nunca toca
-`obsidian-workspace/.tepochcalli/{db,models}` (materializa solo en `root`).
-Sigue siendo herramienta de medición: no es un `test_*` y no entra en `just ci`.
+Never deletes anything it did not write itself, and never touches
+`obsidian-workspace/.tepochcalli/{db,models}` (materializes only under `root`).
+It remains a measurement tool: it is not a `test_*` and does not enter `just ci`.
 """
 
 from __future__ import annotations
@@ -38,13 +38,13 @@ from pathlib import Path
 from typing import Any
 
 RESOURCES_DIR = "00-resources"
-"""Raíz indexable del vault: el manifiesto queda FUERA para no indexarse."""
+"""Indexable vault root: the manifest stays OUTSIDE so it is not indexed."""
 
 MANIFEST_NAME = "corpus-manifest.json"
-"""Nombre del manifiesto, relativo a la raíz del corpus."""
+"""Manifest name, relative to the corpus root."""
 
 GENERATOR_VERSION = "1"
-"""Bump obligatorio si cambia el contenido generado (invalida manifiestos)."""
+"""Mandatory bump if the generated content changes (invalidates manifests)."""
 
 DEFAULT_SEED = 20261103
 DEFAULT_MD_FILES = 10_000
@@ -62,12 +62,12 @@ PDF_WORDS = (
     "brisa orfandad oficina temblor rincon laurel noria aldeas comercio "
     "tablas escala nota credito inviernos nieblas arboles cortijo "
 ).split()
-"""Vocabulario ASCII del cuerpo del PDF: Helvetica + `Tj` sin escaping ni encoding raro."""
+"""ASCII vocabulary of the PDF body: Helvetica + `Tj` with no escaping or weird encoding."""
 
 
 @dataclass(frozen=True)
 class CorpusFile:
-    """Una entrada del manifiesto: ruta relativa a la raíz del corpus + su hash."""
+    """One manifest entry: corpus-root-relative path + its hash."""
 
     path: str
     sha256: str
@@ -77,7 +77,7 @@ class CorpusFile:
 
 @dataclass(frozen=True)
 class Manifest:
-    """Value object del corpus: inmutable, sin timestamps ni rutas absolutas."""
+    """Corpus value object: immutable, with no timestamps or absolute paths."""
 
     seed: int
     generator_version: str
@@ -85,13 +85,13 @@ class Manifest:
 
     @property
     def tree_sha256(self) -> str:
-        """Hash del árbol: sha256 de las líneas `<sha256>  <path>` ordenadas."""
+        """Tree hash: sha256 of the sorted `<sha256>  <path>` lines."""
         ordered = sorted(self.files, key=lambda entry: entry.path)
         lines = "".join(f"{entry.sha256}  {entry.path}\n" for entry in ordered)
         return hashlib.sha256(lines.encode("utf-8")).hexdigest()
 
     def to_dict(self) -> dict[str, Any]:
-        """Forma serializable completa (incluye totales y hash de árbol)."""
+        """Complete serializable shape (includes totals and tree hash)."""
         ordered = sorted(self.files, key=lambda entry: entry.path)
         return {
             "files": [asdict(entry) for entry in ordered],
@@ -107,12 +107,12 @@ class Manifest:
         }
 
     def canonical_json(self) -> str:
-        """JSON canónico: `sort_keys=True`, sin espacios ⇒ el mismo corpus da el mismo texto."""
+        """Canonical JSON: `sort_keys=True`, no spaces ⇒ the same corpus gives the same text."""
         return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Manifest:
-        """Reconstruye el manifiesto leído de `corpus-manifest.json`."""
+        """Rebuilds the manifest read from `corpus-manifest.json`."""
         return cls(
             seed=int(data["seed"]),
             generator_version=str(data["generator_version"]),
@@ -121,7 +121,7 @@ class Manifest:
 
 
 def corpus_text(i: int, rng: random.Random) -> str:
-    """Cuerpo determinista y PEQUEÑO (~0,5-1,2 KB ⇒ 1 chunk con el split 1536/192)."""
+    """Deterministic SMALL body (~0.5-1.2 KB ⇒ 1 chunk with the 1536/192 split)."""
     target = rng.randint(500, 1_100)
     title = f"Nota {i:05d}"
     lines = [f"# {title}", ""]
@@ -136,11 +136,11 @@ def corpus_text(i: int, rng: random.Random) -> str:
 
 
 def _minimal_pdf(title: str, body_lines: list[str]) -> bytes:
-    """PDF 1 página VÁLIDO (xref correcto, offsets computados) — no dummy vacío.
+    """Build a VALID 1-page PDF (correct xref, computed offsets) — not an empty dummy.
 
-    Sin dependencias nuevas: los objetos mínimos de PDF-1.4 que un extractor
-    real (pdfminer vía markitdown) parsea con texto extraíble en `contents`.
-    El vocabulario usa solo ASCII sin `(`/`)` ⇒ no hay escaping en `Tj`.
+    No new dependencies: the minimal PDF-1.4 objects a real extractor
+    (pdfminer via markitdown) parses with extractable text in `contents`.
+    The vocabulary uses ASCII only, with no `(`/`)` ⇒ no escaping in `Tj`.
     """
     content = b"BT\n/F1 12 Tf\n72 720 Td\n"
     content += b"".join(f"({line}) Tj\n0 -14 Td\n".encode("ascii") for line in body_lines)
@@ -172,7 +172,7 @@ def _minimal_pdf(title: str, body_lines: list[str]) -> bytes:
 
 
 def materialize(root: Path, *, md_count: int, pdf_count: int, seed: int) -> Manifest:
-    """Materializa el corpus determinista bajo `root` y escribe su manifiesto."""
+    """Materializes the deterministic corpus under `root` and writes its manifest."""
     files: list[CorpusFile] = []
     resources = root / RESOURCES_DIR
     rng = random.Random(seed)
@@ -198,7 +198,7 @@ def materialize(root: Path, *, md_count: int, pdf_count: int, seed: int) -> Mani
 
 
 def verify(root: Path, manifest: Manifest) -> list[str]:
-    """Discrepancias entre el manifiesto y el disco (lista vacía = corpus íntegro)."""
+    """Discrepancies between the manifest and the disk (empty list = intact corpus)."""
     problems: list[str] = []
     for entry in sorted(manifest.files, key=lambda item: item.path):
         path = root / entry.path
@@ -219,11 +219,11 @@ def verify(root: Path, manifest: Manifest) -> list[str]:
 def materialize_or_verify(
     root: Path, *, md_count: int, pdf_count: int, seed: int
 ) -> tuple[Manifest, bool]:
-    """Reutiliza el corpus si su manifiesto verifica; si no hay manifiesto, lo materializa.
+    """Reuses the corpus if its manifest verifies; if there is no manifest, materializes it.
 
-    Devuelve `(manifest, reused)`. Un manifiesto presente pero inválido **no** se
-    regenera en silencio: lanza `RuntimeError` (borrar 11k ficheros ajenos por
-    una discrepancia es exactamente lo que no debe pasar sin permiso).
+    Returns `(manifest, reused)`. A present but invalid manifest is **not**
+    regenerated silently: it raises `RuntimeError` (deleting 11k foreign files over
+    a discrepancy is exactly what must not happen without permission).
     """
     existing = _read_manifest(root)
     if existing is None:
@@ -272,7 +272,7 @@ def _read_manifest(root: Path) -> Manifest | None:
 
 
 def main() -> int:
-    """CLI: materializa (o reutiliza) el corpus y publica sus cifras como JSON."""
+    """CLI: materializes (or reuses) the corpus and publishes its figures as JSON."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, required=True, help="raíz del corpus (fuera del repo)")
     parser.add_argument("--md", type=int, default=DEFAULT_MD_FILES, help="número de notas md")
@@ -296,7 +296,7 @@ def main() -> int:
                 "generator_version": manifest.generator_version,
                 "totals": manifest.to_dict()["totals"],
                 "tree_sha256": manifest.tree_sha256,
-                # Hash del fichero tal cual: cuadra con `sha256sum corpus-manifest.json`.
+                # File hash as-is: matches `sha256sum corpus-manifest.json`.
                 "manifest_sha256": hashlib.sha256(
                     (args.root / MANIFEST_NAME).read_bytes()
                 ).hexdigest(),

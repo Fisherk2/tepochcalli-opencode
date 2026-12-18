@@ -1,8 +1,8 @@
-"""Diagnóstico de configuración: problemas visibles en la primera llamada.
+"""Configuration diagnostics: problems visible on the first call.
 
-Contrato: `config_problems` recoge TODAS las raíces malas (no fail-fast), la
-raíz contractual y un `TEPOCHCALLI_TOP_K` inválido; `unknown_env` caza nombres
-que parecen nuestras. Ambos topan a 3 elementos con `… y N más`.
+Contract: `config_problems` collects ALL bad roots (no fail-fast), the
+contractual root and an invalid `TEPOCHCALLI_TOP_K`; `unknown_env` hunts names
+that look like ours. Both cap at 3 elements with `… y N más`.
 """
 
 from __future__ import annotations
@@ -15,24 +15,24 @@ from tepochcalli_mcp import diagnostics
 
 
 def _config(*roots: str) -> Config:
-    """Config mínima con las raíces dadas (`models_dir` no participa)."""
+    """Minimal config with the given roots (`models_dir` does not participate)."""
     return Config(models_dir=Path("/vault/.tepochcalli/models"), indexer_roots=roots)
 
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Aísla el diagnóstico de las variables del proceso de test."""
+    """Isolates diagnostics from the test process's variables."""
     monkeypatch.delenv("TEPOCHCALLI_ROOT", raising=False)
     monkeypatch.delenv("TEPOCHCALLI_TOP_K", raising=False)
 
 
 def _messages(problems: tuple[diagnostics.Problem, ...]) -> tuple[str, ...]:
-    """Texto de cada `Problem` para comparar contra los mensajes esperados."""
+    """Text of each `Problem`, to compare against the expected messages."""
     return tuple(problem.message for problem in problems)
 
 
 def test_missing_root_suggests_the_closest_existing_dir(tmp_path: Path) -> None:
-    """Raíz inexistente con typo: el mensaje propone el nombre real del vault (D64)."""
+    """Nonexistent root with a typo: the message proposes the vault's real name (D64)."""
     (tmp_path / "documentos").mkdir()
 
     problems = diagnostics.config_problems(_config("Documentos"), tmp_path)
@@ -41,21 +41,21 @@ def test_missing_root_suggests_the_closest_existing_dir(tmp_path: Path) -> None:
 
 
 def test_root_outside_the_vault_is_named_as_such(tmp_path: Path) -> None:
-    """Raíz que escapa del vault ⇒ mensaje de frontera B′ (sin sugerencia)."""
+    """A root escaping the vault ⇒ B′ boundary message (with no suggestion)."""
     problems = diagnostics.config_problems(_config("/etc"), tmp_path)
 
     assert _messages(problems) == ("INDEXER_DIR: fuera del vault: '/etc'",)
 
 
 def test_root_that_is_a_file_is_valid(tmp_path: Path) -> None:
-    """D46: una raíz puede ser un fichero suelto — no es un problema."""
+    """D46: a root can be a loose file — it is not a problem."""
     (tmp_path / "nota.md").write_text("# nota\n", encoding="utf-8")
 
     assert diagnostics.config_problems(_config("nota.md"), tmp_path) == ()
 
 
 def test_every_bad_root_is_reported_and_capped_at_three(tmp_path: Path) -> None:
-    """Cuatro raíces malas ⇒ las dos primeras + contador (tope 3, sin claves nuevas)."""
+    """Four bad roots ⇒ the first two + counter (cap 3, no new keys)."""
     problems = diagnostics.config_problems(_config("a", "b", "c", "d"), tmp_path)
 
     messages = _messages(problems)
@@ -67,7 +67,7 @@ def test_every_bad_root_is_reported_and_capped_at_three(tmp_path: Path) -> None:
 
 
 def test_missing_contract_root_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`TEPOCHCALLI_ROOT` apuntando a algo inexistente ⇒ problema nombrado."""
+    """`TEPOCHCALLI_ROOT` pointing at something nonexistent ⇒ named problem."""
     (tmp_path / "00-resources").mkdir()
     monkeypatch.setenv("TEPOCHCALLI_ROOT", "no-existe-xyz")
 
@@ -81,7 +81,7 @@ def test_missing_contract_root_is_reported(tmp_path: Path, monkeypatch: pytest.M
 def test_contract_root_that_is_a_file_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`TEPOCHCALLI_ROOT` que existe pero no es directorio ⇒ problema."""
+    """`TEPOCHCALLI_ROOT` that exists but is not a directory ⇒ problem."""
     (tmp_path / "00-resources").mkdir()
     file_root = tmp_path / "vault.md"
     file_root.write_text("no soy un directorio\n", encoding="utf-8")
@@ -98,7 +98,7 @@ def test_contract_root_that_is_a_file_is_reported(
 def test_invalid_top_k_is_reported(
     raw: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`TEPOCHCALLI_TOP_K` no entero o ≤0 ⇒ mensaje con el default usado (5)."""
+    """Non-integer or ≤0 `TEPOCHCALLI_TOP_K` ⇒ message with the used default (5)."""
     (tmp_path / "00-resources").mkdir()
     monkeypatch.setenv("TEPOCHCALLI_TOP_K", raw)
 
@@ -108,7 +108,7 @@ def test_invalid_top_k_is_reported(
 
 
 def test_valid_top_k_is_not_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Un `TEPOCHCALLI_TOP_K` válido no genera problema."""
+    """A valid `TEPOCHCALLI_TOP_K` generates no problem."""
     (tmp_path / "00-resources").mkdir()
     monkeypatch.setenv("TEPOCHCALLI_TOP_K", "8")
 
@@ -118,10 +118,10 @@ def test_valid_top_k_is_not_reported(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_top_k_above_the_contract_range_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`TEPOCHCALLI_TOP_K=21` (entero, pero fuera de [1,20]) ⇒ problema visible.
+    """`TEPOCHCALLI_TOP_K=21` (integer, but outside [1,20]) ⇒ visible problem.
 
-    Regresión (hueco #4): sin esta entrada el usuario veía su búsqueda rota
-    (default 21 ⇒ `VALIDATION_ERROR`) sin ninguna pista en
+    Regression (gap #4): without this entry the user saw their search broken
+    (default 21 ⇒ `VALIDATION_ERROR`) with no hint at all in
     `rag_status.config.problems`.
     """
     (tmp_path / "00-resources").mkdir()
@@ -133,7 +133,7 @@ def test_top_k_above_the_contract_range_is_reported(
 
 
 def test_unknown_env_catches_lookalikes_and_spares_known_names() -> None:
-    """Caza typos del namespace; no toca PATH/HOME ni las variables del contrato."""
+    """Hunts namespace typos; does not touch PATH/HOME nor the contract variables."""
     environ = {
         "INDEXER_DRI": "00-resources",
         "TEPOCHALLI_ROOT": "/vault",
@@ -155,7 +155,7 @@ def test_unknown_env_catches_lookalikes_and_spares_known_names() -> None:
 
 
 def test_unknown_env_is_ordered_and_capped_at_three() -> None:
-    """Orden alfabético y tope 3 con contador (`my_indexer_dir` entra por INDEXER)."""
+    """Alphabetical order and cap 3 with a counter (`my_indexer_dir` enters via INDEXER)."""
     environ = {
         "TEPOCHALLI_Z": "1",
         "TEPOCHALLI_A": "1",

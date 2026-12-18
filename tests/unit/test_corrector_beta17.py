@@ -1,10 +1,10 @@
-"""Corrector beta.17 (Phase 5): C1, I1, I3, I4, M1, L1, L3 y minors asignados.
+"""beta.17 corrector (Phase 5): assigned C1, I1, I3, I4, M1, L1, L3 and minors.
 
-Cada test nombra el hallazgo: urlparse robusto+puerto (C1), re-hash TOCTOU (I1),
-timeout de embed sin solapar (I3), sellado incremental acotado (I4), scrub de
-clave en el write path (M1), permisos del log (L1), worker revalidado+env
-mínimo (L3), alcance del degradado de config, y vocabulario compartido de
-causas (probe ⇄ embedder).
+Each test names its finding: robust urlparse+port (C1), TOCTOU re-hash (I1),
+embed timeout with no overlap (I3), bounded incremental sealing (I4), key scrub
+in the write path (M1), log permissions (L1), revalidated worker+minimal env
+(L3), scope of config degradation, and shared cause vocabulary
+(probe ⇄ embedder).
 """
 
 from __future__ import annotations
@@ -41,23 +41,23 @@ def _load(tmp_path: Path, embedding_lines: str) -> flow_config.Config:
     return flow_config.load_config(tmp_path)
 
 
-# --- C1: urlparse nunca lanza; puerto válido 1..65535 ---------------------------
+# --- C1: urlparse never raises; valid port 1..65535 ---------------------------
 
 
 @pytest.mark.parametrize(
     "base",
     [
-        "https://[::1/v1",  # IPv6 sin cerrar: urlparse.hostname lanza ValueError
-        "https://／example.com/v1",  # ／ NFKC: separador disfrazado en el netloc
-        "https://host:99999/v1",  # puerto fuera de rango
-        "https://host:abc/v1",  # puerto no numérico: .port lanza ValueError
-        "https://host:0/v1",  # puerto 0 no utilizable
+        "https://[::1/v1",  # Unclosed IPv6: urlparse.hostname raises ValueError
+        "https://／example.com/v1",  # ／ NFKC: disguised separator in the netloc
+        "https://host:99999/v1",  # out-of-range port
+        "https://host:abc/v1",  # non-numeric port: .port raises ValueError
+        "https://host:0/v1",  # unusable port 0
     ],
 )
 def test_c1_malformed_netlocs_degrade_to_none_without_raising(
     tmp_path: Path, base: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """C1: netlocs hostiles ⇒ degradado `none` + warning; `load_config` jamás lanza."""
+    """C1: hostile netlocs ⇒ degraded `none` + warning; `load_config` never raises."""
     caplog.set_level(logging.WARNING, logger="tepochcalli_flow.config")
 
     cfg = _load(
@@ -70,7 +70,7 @@ def test_c1_malformed_netlocs_degrade_to_none_without_raising(
 
 
 def test_c1_valid_port_still_accepted(tmp_path: Path) -> None:
-    """C1 guarda: base https con puerto válido explícito sigue aceptándose."""
+    """C1 guard: an https base with an explicit valid port is still accepted."""
     cfg = _load(
         tmp_path,
         'provider = "litellm"\nmodel = "id-pelado"\napi_base = "https://host:8443/v1"\n',
@@ -80,11 +80,11 @@ def test_c1_valid_port_still_accepted(tmp_path: Path) -> None:
     assert cfg.embedding.api_base == "https://host:8443/v1"
 
 
-# --- Minor config: inválidos solo degradan en litellm ----------------------------
+# --- Minor config: invalid ones only degrade in litellm ----------------------------
 
 
 def test_config_bad_api_fields_ignored_outside_litellm(tmp_path: Path) -> None:
-    """Minor: `api_base`/`api_version` malos en local/none no pierden el embedder."""
+    """Minor: bad `api_base`/`api_version` in local/none do not lose the embedder."""
     revision = "a" * 40
     local = _load(
         tmp_path,
@@ -101,7 +101,7 @@ def test_config_bad_api_fields_ignored_outside_litellm(tmp_path: Path) -> None:
     assert none_cfg.embedding.provider == "none"
 
 
-# --- Vocabulario compartido de causas + timeout del probe ------------------------
+# --- Shared cause vocabulary + probe timeout ------------------------
 
 
 def _status_error(name: str, status: int | None) -> BaseException:
@@ -121,14 +121,14 @@ def _status_error(name: str, status: int | None) -> BaseException:
     ],
 )
 def test_shared_cause_vocabulary_parity(exc: BaseException, token: str) -> None:
-    """Minor: la misma matriz da el mismo token en flow (probe) y en MCP (embedder)."""
+    """Minor: the same matrix gives the same token in flow (probe) and in MCP (embedder)."""
     assert flow_config.provider_cause_token(exc) == token
     assert embedder._provider_cause(exc) == token
     assert flow_cli._probe_cause(exc) == token  # type: ignore[arg-type]
 
 
 def test_probe_passes_shared_timeout_to_the_call() -> None:
-    """Minor: `cmd_embed_probe` pasa `timeout=120` (constante compartida) a la llamada."""
+    """Minor: `cmd_embed_probe` passes `timeout=120` (shared constant) to the call."""
     seen: dict[str, object] = {}
 
     def fake_embed(**kwargs: object) -> object:
@@ -141,29 +141,29 @@ def test_probe_passes_shared_timeout_to_the_call() -> None:
     assert seen["timeout"] == flow_config.EMBED_TIMEOUT_SECONDS == 120.0
 
 
-# --- I1: re-hash TOCTOU del núcleo -----------------------------------------------
+# --- I1: TOCTOU re-hash of the core -----------------------------------------------
 
 
 def test_i1_verify_content_hash_detects_change(tmp_path: Path) -> None:
-    """I1: el digest re-computado manda — si difiere del recibido, fallo tipado."""
+    """I1: the re-computed digest rules — if it differs from the received one, typed failure."""
     from tepochcalli_flow.app import _sha256_file, _verify_content_hash
     from tepochcalli_flow.parsers import ExtractionError
 
     target = tmp_path / "fichero.md"
     target.write_text("contenido original", encoding="utf-8")
     expected = _sha256_file(target)
-    _verify_content_hash(target, expected)  # sin cambio: no lanza
+    _verify_content_hash(target, expected)  # unchanged: does not raise
 
     target.write_text("contenido cambiado tras el hash", encoding="utf-8")
     with pytest.raises(ExtractionError):
         _verify_content_hash(target, expected)
 
 
-# --- I3: timeout de embed sin solapar (lock dentro del loop) ----------------------
+# --- I3: embed timeout with no overlap (lock inside the loop) ----------------------
 
 
 class _HangingOp:
-    """Op falsa colgada hasta `release`: cuenta cargas y actividad máxima."""
+    """Fake op hung until `release`: counts loads and maximum activity."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -190,7 +190,7 @@ class _HangingOp:
 def test_i3_embed_timeout_types_and_next_call_queues_without_overlap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """I3: 1ª llamada vence por timeout (cause timeout); la 2ª espera su turno y triunfa."""
+    """I3: the 1st call expires by timeout (timeout cause); the 2nd waits its turn and succeeds."""
     monkeypatch.setattr(embedder, "EMBED_TIMEOUT", 0.3)
     op = _HangingOp()
     cut = embedder.api_cut(op, api_key=FAKE_KEY, env_name_api_key="API_KEY_ENV_FALSA")
@@ -199,28 +199,31 @@ def test_i3_embed_timeout_types_and_next_call_queues_without_overlap(
         with pytest.raises(embedder.EmbedderApiError) as exc_info:
             executor.submit(cut, "primera").result(timeout=10)
         assert exc_info.value.cause == "timeout"
-        assert op.started.wait(timeout=10), "la 1ª corrutina sigue en vuelo tras el timeout"
+        assert op.started.wait(timeout=10), "the 1st coroutine is still in flight after the timeout"
 
-        monkeypatch.setattr(embedder, "EMBED_TIMEOUT", 10.0)  # la 2ª espera turno, no vence
+        monkeypatch.setattr(embedder, "EMBED_TIMEOUT", 10.0)  # 2nd waits its turn
         second = executor.submit(cut, "segunda")
         time.sleep(0.3)
-        assert not second.done(), "la 2ª espera el lock del loop, sin solapar"
+        assert not second.done(), "the 2nd waits for the loop lock, with no overlap"
         assert op.max_active == 1
 
         op.release.set()
         assert second.result(timeout=10) == [1.0, 2.0]
-        assert op.loads == 2  # una ejecución por llamada (la 1ª nunca terminó su op)
-        assert op.max_active == 1, "nunca hubo dos embeds en vuelo a la vez"
+        assert op.loads == 2  # one execution per call (the 1st never finished its op)
+        assert op.max_active == 1, "there were never two embeds in flight at once"
     finally:
         op.release.set()
         executor.shutdown(wait=True)
 
 
-# --- I4: sellado incremental acotado ----------------------------------------------
+# --- I4: bounded incremental sealing ----------------------------------------------
 
 
 def test_i4_seal_consuming_cores_seals_in_completion_order() -> None:
-    """I4: se sella por núcleo completado (orden de fin, no de lista) con concurrencia acotada."""
+    """I4: sealing per completed core (completion order, not list order) with bounded.
+
+    concurrency.
+    """
     from tepochcalli_flow.app import _seal_consuming_cores
 
     delays = {"lento": 0.30, "rapido": 0.05, "medio": 0.15}
@@ -254,17 +257,17 @@ def test_i4_seal_consuming_cores_seals_in_completion_order() -> None:
         )
     )
 
-    assert sealed == ["rapido", "medio", "lento"], "sellado en orden de finalización"
+    assert sealed == ["rapido", "medio", "lento"], "sealed in completion order"
     assert max_active <= 3
 
 
-# --- M1: scrub de la clave en el write path ----------------------------------------
+# --- M1: key scrub in the write path ----------------------------------------
 
 
 def test_m1_component_failure_log_scrubs_the_resolved_key(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """M1: el handler de fallos jamás loguea la clave resuelta (queda `***`)."""
+    """M1: the failure handler never logs the resolved key (it stays `***`)."""
     from tepochcalli_flow import app as flow_app
 
     monkeypatch.setattr(flow_app, "_WRITE_API_KEY", FAKE_KEY, raising=False)
@@ -278,7 +281,7 @@ def test_m1_component_failure_log_scrubs_the_resolved_key(
     assert "***" in caplog.text
 
 
-# --- L1: permisos del log persistente ----------------------------------------------
+# --- L1: persistent-log permissions ----------------------------------------------
 
 
 @pytest.fixture(autouse=True)
@@ -298,7 +301,7 @@ def _restore_root_handlers() -> Iterator[None]:
 def test_l1_log_dir_and_file_modes_are_restrictive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """L1: `.tepochcalli/logs` 0700 y el fichero 0600 (pre-creado antes del handler)."""
+    """L1: `.tepochcalli/logs` 0700 and the file 0600 (pre-created before the handler)."""
     import tepochcalli_mcp.__main__ as mcp_main
 
     monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
@@ -316,7 +319,7 @@ def test_l1_log_dir_and_file_modes_are_restrictive(
 def test_l1_preexisting_loose_dir_is_tightened(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """L1: un directorio preexistente 0755 se aprieta a 0700 al arrancar."""
+    """L1: a preexisting 0755 directory is tightened to 0700 at startup."""
     import tepochcalli_mcp.__main__ as mcp_main
 
     logs_dir = tmp_path / ".tepochcalli" / "logs"
@@ -335,7 +338,7 @@ def test_l1_preexisting_loose_dir_is_tightened(
 def test_main_logging_degrades_on_value_error_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Minor __main__: un ValueError al abrir el log degrada a solo-stderr, sin crash."""
+    """Minor __main__: a ValueError opening the log degrades to stderr-only, with no crash."""
     import tepochcalli_mcp.__main__ as mcp_main
 
     monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
@@ -347,16 +350,16 @@ def test_main_logging_degrades_on_value_error_too(
     monkeypatch.setattr(mcp_main, "RotatingFileHandler", _Boom)
     monkeypatch.setattr(mcp_main.server, "run", lambda: None)
 
-    mcp_main.main()  # no debe lanzar
+    mcp_main.main()  # must not raise
 
 
-# --- L3: worker revalida raíz/fuente y spawn con env mínimo -----------------------
+# --- L3: worker revalidates root/source and spawns with a minimal env -----------------------
 
 
 def test_l3_worker_rejects_local_path_outside_the_vault(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """L3: en modo local el hijo revalida la raíz aunque el spec la salte."""
+    """L3: in local mode the child revalidates the root even if the spec skips it."""
     vault = tmp_path / "vault"
     vault.mkdir()
     outside = tmp_path / "fuera.txt"
@@ -381,7 +384,7 @@ def test_l3_worker_rejects_local_path_outside_the_vault(
 def test_l3_worker_rejects_source_uri_outside_the_vault(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """L3: en modo source el hijo reutiliza `validate_source_uri` antes de convertir."""
+    """L3: in source mode the child reuses `validate_source_uri` before converting."""
     vault = tmp_path / "vault"
     vault.mkdir()
     outside = tmp_path / "fuera.md"
@@ -399,7 +402,10 @@ def test_l3_worker_rejects_source_uri_outside_the_vault(
 def test_l3_worker_spawn_env_excludes_parent_sentinel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """L3: el hijo nace con env mínimo allowlist — la centinela del padre no viaja."""
+    """L3: the child is born with an allowlist minimal env — the parent's sentinel does.
+
+    not travel.
+    """
     monkeypatch.setenv("CORRECTOR_SENTINEL", "no-debe-viajar")
     code = (
         "import json, os, sys; "

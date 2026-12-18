@@ -1,17 +1,17 @@
-"""T2: taxonomía de errores del server — payloads canónicos, dominio puro (plan §5).
+"""T2: server error taxonomy — canonical payloads, pure domain (plan §5).
 
-Fuentes de verdad:
+Sources of truth:
 
-* tasks/plan.md §5 «Taxonomía de errores» — legado `{error:{code,message,details}}`
-  para `VALIDATION_ERROR`/`INDEX_EMPTY`/`INTERNAL`; dialecto `E_*`
-  `{error:{code,message,fix_hint}}` (+ `details.legacy_code` en
-  `E_MODEL_MISMATCH`, spec-mcp-server §Códigos de error estructurados).
-* specs/spec-mcp-server.md §Manejo de errores — «nunca texto libre»: el payload
-  ES el JSON que viaja en `content[0].text`.
+* tasks/plan.md §5 “Error taxonomy” — legacy `{error:{code,message,details}}`
+for `VALIDATION_ERROR`/`INDEX_EMPTY`/`INTERNAL`; `E_*` dialect
+`{error:{code,message,fix_hint}}` (+ `details.legacy_code` in
+`E_MODEL_MISMATCH`, spec-mcp-server §Structured error codes).
+* specs/spec-mcp-server.md §Error handling — “never free text”: the payload
+IS the JSON that travels in `content[0].text`.
 
-El orden de claves se aserta con `list(...)`: en el wire el orden es parte del
-contrato congelado (Hyrum, ADR-005). Estos tests NO importan infraestructura —
-`errors.py` es dominio puro del server (test de arquitectura extendido).
+Key order is asserted with `list(...)`: on the wire the order is part of the
+frozen contract (Hyrum, ADR-005). These tests do NOT import infrastructure —
+`errors.py` is pure server domain (extended architecture test).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from tepochcalli_mcp import errors
 
 
 def test_validation_error_uses_the_legacy_shape_with_exact_key_order() -> None:
-    """`VALIDATION_ERROR` → `{error:{code,message,details}}` (legado, plan §5)."""
+    """`VALIDATION_ERROR` → `{error:{code,message,details}}` (legacy, plan §5)."""
     payload = errors.validation_error("top_k debe estar en [1,20]; recibido: 21")
 
     assert list(payload) == ["error"]
@@ -34,14 +34,14 @@ def test_validation_error_uses_the_legacy_shape_with_exact_key_order() -> None:
 
 
 def test_validation_error_carries_structured_details_when_provided() -> None:
-    """El `details` legado acepta estructura (los args rechazados), tipado object."""
+    """The legacy `details` accepts structure (the rejected args), typed object."""
     payload = errors.validation_error("subdir inválido", details={"subdir": "../secreto"})
 
     assert payload["error"]["details"] == {"subdir": "../secreto"}
 
 
 def test_index_empty_uses_the_spec_message_and_legacy_shape() -> None:
-    """`INDEX_EMPTY` → legado con el mensaje textual de spec-mcp-server §errores."""
+    """`INDEX_EMPTY` → legacy with the textual message of spec-mcp-server §errors."""
     payload = errors.index_empty()
 
     error = payload["error"]
@@ -52,10 +52,10 @@ def test_index_empty_uses_the_spec_message_and_legacy_shape() -> None:
 
 
 def test_model_mismatch_is_e_dialect_with_legacy_alias_in_details() -> None:
-    """`E_MODEL_MISMATCH` → dialecto `E_*` + `details.legacy_code = INDEX_STALE_MODEL`.
+    """`E_MODEL_MISMATCH` → `E_*` dialect + `details.legacy_code = INDEX_STALE_MODEL`.
 
-    spec-mcp-server §Códigos: `code` = `E_MODEL_MISMATCH` (término D7.3) y el
-    alias heredado viaja en `details.legacy_code` — ambos nombres en el payload.
+    spec-mcp-server §Codes: `code` = `E_MODEL_MISMATCH` (term D7.3) and the
+    inherited alias travels in `details.legacy_code` — both names in the payload.
     """
     payload = errors.model_mismatch(
         index_models={"modelo-viejo"},
@@ -67,13 +67,13 @@ def test_model_mismatch_is_e_dialect_with_legacy_alias_in_details() -> None:
     assert error["code"] == "E_MODEL_MISMATCH"
     assert "modelo-viejo" in error["message"]
     assert "paraphrase-multilingual-MiniLM-L12-v2" in error["message"]
-    assert error["fix_hint"]  # la solución exacta, accionable (D7.3)
+    assert error["fix_hint"]  # the exact fix, actionable (D7.3)
     assert list(error["details"]) == ["legacy_code"]
     assert error["details"]["legacy_code"] == "INDEX_STALE_MODEL"
 
 
 def test_internal_never_leaks_stack_traces() -> None:
-    """`INTERNAL` → legado; el mensaje no puede contener traceback ni texto libre."""
+    """`INTERNAL` → legacy; the message must not contain a traceback or free text."""
     payload = errors.internal()
 
     error = payload["error"]
@@ -84,10 +84,10 @@ def test_internal_never_leaks_stack_traces() -> None:
 
 
 def test_no_embedder_uses_the_e_dialect_shape_with_exact_fix_hint() -> None:
-    """`E_NO_EMBEDDER` (T3) → dialecto `E_*` `{code,message,fix_hint}`, SIN `details`.
+    """`E_NO_EMBEDDER` (T3) → `E_*` dialect `{code,message,fix_hint}`, WITHOUT `details`.
 
-    El `fix_hint` es el texto exacto de spec-mcp-server §rag_status para el
-    estado `degraded` (D7.3): la solución accionable, no un error crudo.
+    The `fix_hint` is the exact text of spec-mcp-server §rag_status for the
+    `degraded` state (D7.3): the actionable fix, not a raw error.
     """
     payload = errors.no_embedder()
 
@@ -101,7 +101,7 @@ def test_no_embedder_uses_the_e_dialect_shape_with_exact_fix_hint() -> None:
 
 
 def test_payloads_are_json_serializable_without_ascii_escaping() -> None:
-    """Todo payload sobrevive a `json.dumps(ensure_ascii=False)` (el medio del contrato)."""
+    """Every payload survives `json.dumps(ensure_ascii=False)` (the contract medium)."""
     for payload in (
         errors.validation_error("query vacía: se exige una consulta no vacía"),
         errors.index_empty(),
@@ -112,15 +112,15 @@ def test_payloads_are_json_serializable_without_ascii_escaping() -> None:
         assert round_trip == payload
 
 
-# --- legados de add_source (T5) -------------------------------------------------------
+# --- add_source legacy payloads (T5) -------------------------------------------------------
 
 
 def test_source_unreachable_is_legacy_shape_with_the_literal_guide() -> None:
-    """`SOURCE_UNREACHABLE` (T5) → legado; el mensaje lleva la guía LITERAL de la spec.
+    """`SOURCE_UNREACHABLE` (T5) → legacy; the message carries the LITERAL spec guide.
 
-    spec-markitdown §Cadena de fallback paso 3: «guárdalo manualmente en
-    00-resources/ y ejecuta index_refresh» — el agente debe poder reportar la
-    acción, no el error crudo.
+    spec-markitdown §Fallback chain step 3: «guárdalo manualmente en
+    00-resources/ y ejecuta index_refresh» — the agent must be able to report the
+    action, not the raw error.
     """
     payload = errors.source_unreachable("https://example.org/x.docx")
 
@@ -134,7 +134,7 @@ def test_source_unreachable_is_legacy_shape_with_the_literal_guide() -> None:
 
 
 def test_source_unreachable_carries_the_cause_type_in_details() -> None:
-    """El tipo de la causa viaja en `details` (sin traceback): accionable y seguro."""
+    """The cause type travels in `details` (no traceback): actionable and safe."""
     payload = errors.source_unreachable("file:///vault/x.bin", cause="UnsupportedFormatException")
 
     error = payload["error"]
@@ -142,17 +142,17 @@ def test_source_unreachable_carries_the_cause_type_in_details() -> None:
 
 
 def test_source_unreachable_redacts_credentialed_uri() -> None:
-    """Review Phase 2 (eje 4): el payload JAMÁS ecoa credenciales del URI (userinfo)."""
+    """Review Phase 2 (axis 4): the payload NEVER echoes URI credentials (userinfo)."""
     payload = errors.source_unreachable("https://user:clave-secreta@example.org/x.docx")
 
     message = payload["error"]["message"]  # type: ignore[index]
     assert "clave-secreta" not in message and "user:" not in message
     assert "//***@" in message
-    assert "***@example.org/x.docx" in message, "la redacción solo quita userinfo"
+    assert "***@example.org/x.docx" in message, "the redaction only strips userinfo"
 
 
 def test_engine_locked_is_legacy_shape_with_retry_guide() -> None:
-    """`ENGINE_LOCKED` (T5) → legado con `details` y la guía «reintentar en segundos»."""
+    """`ENGINE_LOCKED` (T5) → legacy with `details` and the guide “reintentar en segundos”."""
     payload = errors.engine_locked(details={"written_to": "00-resources/_inbox/x.md"})
 
     error = payload["error"]
@@ -163,27 +163,27 @@ def test_engine_locked_is_legacy_shape_with_retry_guide() -> None:
     assert error["details"] == {"written_to": "00-resources/_inbox/x.md"}
 
 
-# --- T6: los tres E_* restantes — el dialecto queda 5/5 -------------------------------
+# --- T6: the three remaining E_* — the dialect is complete 5/5 -------------------------------
 
 
 def test_api_auth_uses_the_e_dialect_and_names_only_the_env_variable() -> None:
-    """`E_API_AUTH` (T6): `{code,message,fix_hint}`; el mensaje nombra la ENV VAR, no la clave.
+    """`E_API_AUTH` (T6): `{code,message,fix_hint}`; the message names the ENV VAR, not the key.
 
-    El constructor recibe SOLO el nombre de `env_name_api_key` — un valor cebo no
-    puede aparecer en el payload porque ni siquiera se le pasa.
+    The constructor receives ONLY the `env_name_api_key` name — a bait value cannot
+    appear in the payload because it is not even passed to it.
     """
     payload = errors.api_auth("TEPOCHCALLI_EMBED_API_KEY")
 
     error = payload["error"]
     assert list(error) == ["code", "message", "fix_hint"]
     assert error["code"] == "E_API_AUTH"
-    assert "TEPOCHCALLI_EMBED_API_KEY" in error["message"], "nombra QUÉ clave (accionable)"
+    assert "TEPOCHCALLI_EMBED_API_KEY" in error["message"], "names WHICH key (actionable)"
     assert error["fix_hint"] == errors.FIX_API_AUTH
-    assert "sk-" not in json.dumps(payload), "jamás un valor de clave en el payload"
+    assert "sk-" not in json.dumps(payload), "never a key value in the payload"
 
 
 def test_api_auth_fix_hint_is_the_spec_literal() -> None:
-    """`FIX_API_AUTH` es el texto literal de spec-mcp-server §Códigos (`E_API_AUTH`)."""
+    """`FIX_API_AUTH` is the literal text of spec-mcp-server §Codes (`E_API_AUTH`)."""
     assert errors.FIX_API_AUTH == (
         "Ejecuta `uvx tepochcalli config embedder` y re-ingresa la clave; "
         "la clave nunca se registra en logs"
@@ -191,19 +191,19 @@ def test_api_auth_fix_hint_is_the_spec_literal() -> None:
 
 
 def test_model_invalid_uses_the_e_dialect_with_actionable_fix() -> None:
-    """`E_MODEL_INVALID` (T6): modelo no materializable — fix accionable, sin details."""
+    """`E_MODEL_INVALID` (T6): non-materializable model — actionable fix, no details."""
     payload = errors.model_invalid()
 
     error = payload["error"]
     assert list(error) == ["code", "message", "fix_hint"]
     assert error["code"] == "E_MODEL_INVALID"
     assert error["fix_hint"] == errors.FIX_MODEL_INVALID
-    assert "index_refresh()" in error["fix_hint"], "el remedio primario es la tool MCP"
-    assert "reindex --confirm" not in error["fix_hint"], "ningún fix_hint ordena el CLI bare"
+    assert "index_refresh()" in error["fix_hint"], "the primary remedy is the MCP tool"
+    assert "reindex --confirm" not in error["fix_hint"], "no fix_hint orders the bare CLI"
 
 
 def test_offline_no_cache_uses_the_e_dialect_with_actionable_fix() -> None:
-    """`E_OFFLINE_NO_CACHE` (T6): offline sin cache — guía de spec §Matriz de edge cases."""
+    """`E_OFFLINE_NO_CACHE` (T6): offline with no cache — spec §Edge-case matrix guide."""
     payload = errors.offline_no_cache()
 
     error = payload["error"]
@@ -213,14 +213,14 @@ def test_offline_no_cache_uses_the_e_dialect_with_actionable_fix() -> None:
     assert "offline" in error["fix_hint"].lower()
 
 
-# --- T7: la guía de OCR viaja sin cambiar la forma del payload ------------------------
+# --- T7: the OCR guide travels without changing the payload shape ------------------------
 
 
 def test_source_unreachable_accepts_the_ocr_guide_without_changing_the_shape() -> None:
-    """T7 AC (g): `guide=` sustituye la guía por defecto; la forma sigue siendo la legada.
+    """T7 AC (g): `guide=` replaces the default guide; the shape remains the legacy one.
 
-    La usa el conversor cuando el documento existe y es del tipo pedido pero no
-    tiene capa de texto (D39: `SOURCE_UNREACHABLE` sin inventar un código nuevo).
+    The converter uses it when the document exists and is of the requested type but has
+    no text layer (D39: `SOURCE_UNREACHABLE` without inventing a new code).
     """
     payload = errors.source_unreachable("00-resources/escaneado.pdf", guide=errors.GUIDE_OCR)
 
@@ -229,5 +229,5 @@ def test_source_unreachable_accepts_the_ocr_guide_without_changing_the_shape() -
     assert error["code"] == "SOURCE_UNREACHABLE"
     assert error["details"] is None
     assert errors.GUIDE_OCR in error["message"]
-    assert errors.GUIDE_MANUAL_SAVE not in error["message"], "la guía por defecto se sustituye"
+    assert errors.GUIDE_MANUAL_SAVE not in error["message"], "the default guide is replaced"
     assert "OCR" in error["message"]

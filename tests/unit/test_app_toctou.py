@@ -1,4 +1,4 @@
-"""Re-chequeo TOCTOU de `app.index_file`: un archivo que crece tras el classify falla aislado."""
+"""TOCTOU re-check of `app.index_file`: a file growing after classify fails isolated."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from tepochcalli_flow import app, source
 def test_index_file_raises_when_file_grows_after_classify(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """El re-chequeo post-classify detecta el crecimiento y falla el componente por fichero."""
+    """The post-classify re-check detects the growth and fails the per-file component."""
     nota = tmp_path / "nota.md"
     nota.write_text("1234567890", encoding="utf-8")  # >2 bytes
     monkeypatch.setattr(source, "DEFAULT_MAX_FILE_BYTES", 2)
@@ -28,7 +28,7 @@ def test_index_file_raises_when_file_grows_after_classify(
         asyncio.run(
             app.index_file(
                 work,
-                table=None,  # type: ignore[arg-type]  # nunca se alcanza en esta rama
+                table=None,  # type: ignore[arg-type]  # never reached on this branch
                 config=None,  # type: ignore[arg-type]
             )
         )
