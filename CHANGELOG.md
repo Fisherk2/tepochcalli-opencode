@@ -23,12 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- markdownlint-disable-next-line MD024 -->
 ### Changed
 
+- **Published only on PyPI** (2026-12-18, by owner order, `just pypi-publish-beta` channel): wheel `tepochcalli-0.1.0b23-py3-none-manylinux_2_39_x86_64.whl` (14,945,046 B, `upload_time` 2026-12-18T05:17:01.066832Z, sha256 `936bdcb1201ddcf359719f28a64f29da13783903a09bffa5bac01cbc36e58dbb`); no tag, no GitHub Release and no push; probe `uvx --refresh --from tepochcalli==0.1.0b23 tepochcalli --version` → `tepochcalli 0.1.0-beta.23` on the 2nd attempt after 20 s (the 1st failed by index propagation); full `just ci` and `just coverage` omitted by express owner decision. The TOML template changed comments only: users keep filling in their own gitignored `.tepochcalli/tepochcalli.toml` as always.
 - **`index_refresh` rebuilds on model mismatch via a fresh subprocess (`4d17c57`):** after an embedder swap the index is rebuilt in a clean subprocess instead of failing in the warm process, and a configured CUDA device with no CUDA available surfaces as a typed error instead of a silent precheck failure.
 - **Wizard `reindex`/`uninstall`/`desinstall` removed (`dad5aeb`):** the only channels are `uvx tepochcalli` with `install`/`update`/`config embedder`/`remove`; the remedy for a stale index is `index_refresh()` through MCP.
 - **beta.22 field benchmarks in the README (`08c8aa7`):** the field figures measured on `0.1.0-beta.22` are recorded in §Performance.
 - **Documentation and codebase entirely in English (ADR-032/033; `175eed8..2404458`):** every `.md` document translated except `docs/BACKLOG.md`, and the codebase too — comments and docstrings, MCP wire texts and logs in English, the TOML template with English comments and an Update migration of the wizard's exact comment lines with values left intact.
 
-**Status:** version `0.1.0-beta.23` is PREPARED LOCALLY and NOT published, pending the post-bump gates and the single PyPI-only publication attempt; no tag, no GitHub Release and no push. The bump is the one-version mirror of `c82e4af` (beta.22), with the locks regenerated via `just` (`rust-lock-refresh`, `payload-lock`, `third-party`).
+**Status:** published only on PyPI (see the first bullet); no tag, no GitHub Release and no push. The bump is the one-version mirror of `c82e4af` (beta.22), with the locks regenerated via `just` (`rust-lock-refresh`, `payload-lock`, `third-party`).
 
 ## [0.1.0-beta.22] - 2026-12-17
 

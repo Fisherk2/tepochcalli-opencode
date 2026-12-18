@@ -220,10 +220,17 @@ Run in the foreground via `just` recipes only, on branch
   https://pypi.org/pypi/tepochcalli/0.1.0b23/json` responded
   `{"message": "Not Found"}` (HTTP **404**): version `0.1.0b23` did
   not exist on PyPI before this publication.
-- **Publication state at diagnosis time:** prepared locally, not
-  yet published; the single `just pypi-publish-beta` attempt and
-  the documentary closure follow in this same cycle (see the
-  closure commit updating this section).
+- **Published only on PyPI (single attempt, EXIT 0):** via
+  `just pypi-publish-beta`, no tag, no GitHub Release and no push.
+  Wheel `tepochcalli-0.1.0b23-py3-none-manylinux_2_39_x86_64.whl`
+  (14,945,046 B, `upload_time` 2026-12-18T05:17:01.066832Z, sha256
+  `936bdcb1201ddcf359719f28a64f29da13783903a09bffa5bac01cbc36e58dbb`);
+  probe `uvx --refresh --from tepochcalli==0.1.0b23 tepochcalli
+  --version` OK on the 2nd attempt after 20 s (the 1st failed due
+  to index propagation) → `tepochcalli 0.1.0-beta.23`. Full
+  `just ci` and `just coverage` omitted by express owner decision
+  (same path as beta.20/beta.21/beta.22); the quick gates of §3 are
+  those of the pre-publication preparation.
 - **Rollback:** the `0.1.0b23` filename, once published, is
   immutable on PyPI; a correction demands a new version (never
   reuse `0.1.0b23`), with no tag, GitHub Release or push in this
