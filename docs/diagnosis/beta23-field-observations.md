@@ -64,5 +64,5 @@ Not run (declared): full `just ci` and `just coverage` omitted this cycle per be
 
 - **Bump:** `3e12236` («chore: prepara la versión 0.1.0-beta.24»), exact mirror of `15eb3a9`: same 16 files, locks via `just` (`rust-lock-refresh`, `payload-lock`, `third-party`), CHANGELOG `## [0.1.0-beta.24] - 2026-12-21` declaring PREPARED LOCALLY, NOT published.
 - **Pre-publish evidence:** `https://pypi.org/pypi/tepochcalli/0.1.0b24/json` → `{"message": "Not Found"}` (HTTP **404**) before publication.
-- **At diagnosis time:** prepared locally, not yet published; the single `just pypi-publish-beta` attempt and documentary closure follow here (closure commit updates this section).
+- **Published only on PyPI (single attempt, EXIT 0):** via `just pypi-publish-beta`, no tag, no GitHub Release, no push. Wheel `tepochcalli-0.1.0b24-py3-none-manylinux_2_39_x86_64.whl` (14,955,098 B, `upload_time` 2026-12-21T18:08:02, sha256 `29b62079659b31bb93da06b8ccfa1a546b2b1f75053f6fd957dabd7df15c4e31`); `rust-wheel-verify` OK inside the recipe (payload 956 = `git ls-files`, local probe OK) and the script CONFIRMED `0.1.0b24` with 1 file on PyPI. Full `just ci`/`just coverage` omitted per beta.20–23 practice (§4).
 - **Rollback:** `0.1.0b24` filename immutable once published; correction demands a new version, never reuse — no tag, GitHub Release or push here.
