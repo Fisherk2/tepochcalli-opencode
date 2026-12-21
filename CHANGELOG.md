@@ -18,6 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Documentation cleanup (2026-12-11, owner order):** four superseded ADRs moved to `docs/adr/deprecated/` (003→014, 006→020, 013→014, 026→027/028) with **byte-for-byte frozen bodies** and an index in `deprecated/README.md`; the “MCP-first” claim removed from `AGENTS.md` (it was not a vault rule); technical debt consolidation; alpha publication recipe **only as a future TD proposal**, not implemented; `SPEC.md` 205→181, `AGENTS.md` 123→124 (the authorization rule replaces that of §8), `docs/BACKLOG.md` 189→112 and deletion of its `## 8. Change log`, migrating the evidence to this `## [Unreleased]`; `wizard-cli-vistas.md` 591→499 and `wizard-cli-flujo-consola.md` 507→494. No code, commit, tag, Release or PyPI.
 
+## [0.1.0-beta.24] - 2026-12-21
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Install verifies a usable CUDA device before closing green (`9815292`, Obs.1):** when the V-20 gate is skipped, I5 runs a minimal torch probe (without loading the model) with the same interactive CPU retry; `verify` and both embedder-config writers (C3 and V-08) reject a `cuda*` device over a CPU torch build before persisting, with `config embedder` as the sole remedy. The real `cu126` GPU run remains residual TD-92.
+- **README stall row and end-user Troubleshooting purge (`a2aaffd`, `084d3ff`, Obs.2):** the 0%-stall with an `unauthenticated` warning before `Fetching` is documented in the README only (owner decision, no wizard code touched), and the Troubleshooting table is now end-user only — developer rows deleted and the exit 41/42 taxonomy removed in favour of plain language.
+- **ADR deprecation/edit front under owner authorization of 2026-12-21 (`092fac9`, `98f6071`, `999ebb3`):** ADR-018/025 deprecated (replaced by ADR-029/030, bodies byte-identical), ADR-026 restored as Accepted, partial-supersession notes appended to 18 Accepted ADRs with decision text untouched, index counts/census corrected (324 rules, 40 skills, census through ADR-033) and the payload `pyproject.toml` comments translated to English with all values byte-identical.
+- **Local mpnet field benchmark in the README (`6d8657e`, Obs.4):** first local-provider field measurement on beta.23 (`paraphrase-multilingual-mpnet-base-v2`, same six-document corpus as the beta.22 API table); per-file integer-ms times overlap under internal parallelism (up to 4 in flight) and `files[]` lists only binary/problem files (7 scanned/indexed vs 6 listed is expected, by design).
+- **MCP mismatch postcheck, fresh-refresh `files` passthrough, 3600 s bound and JSON failure logging (`77a5a05`, Obs.4/6/7):** after a fresh-subprocess rebuild, `_refresh_once` rechecks the mismatch before rewriting the sidecar/roots and answers a typed `E_MODEL_MISMATCH` with the fresh models if it persists (sidecar and roots left untouched); the fresh path passes the child's `files` through cleaned like the normal path; the rebuild bound rises from 900 s to 3600 s as a safety ceiling and `FIX_MODEL_MISMATCH` prescribes `index_refresh` first, then the log at `.tepochcalli/logs/tepochcalli-rag.log`, then `uvx tepochcalli config embedder`; failures are logged as one JSON object per line (scrubbed, stderr tail capped) in the existing rotating log, never on the wire.
+
+**Status:** version `0.1.0-beta.24` is PREPARED LOCALLY and NOT published, pending the post-bump gates and the single PyPI-only publication attempt; no tag, no GitHub Release and no push. The bump is the one-version mirror of `15eb3a9` (beta.23), with the locks regenerated via `just` (`rust-lock-refresh`, `payload-lock`, `third-party`).
+
 ## [0.1.0-beta.23] - 2026-12-17
 
 <!-- markdownlint-disable-next-line MD024 -->

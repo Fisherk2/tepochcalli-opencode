@@ -1,6 +1,6 @@
 # Contributing to Tepochcalli
 
-> Contributor guide to the CI/CD flow of version `0.1.0-beta.23`.
+> Contributor guide to the CI/CD flow of version `0.1.0-beta.24`.
 > Documentation in English; technical terms/identifiers unchanged ([ADR-032](docs/adr/adr-032-documentation-in-english.md)).
 > Repo rules: [AGENTS.md](AGENTS.md) · style: [docs/CODE_STYLE.md](docs/CODE_STYLE.md) ·
 > security: [docs/SECURITY.md](docs/SECURITY.md) · plan: [docs/WORKFLOW.md](docs/WORKFLOW.md).
