@@ -609,16 +609,25 @@ Field measurement on beta.22 (`text-embedding-3-small` via litellm/API, host `op
 
 | Problem | Solution |
 | --- | --- |
+| Model download stalls at 0% for minutes before `Fetching`, with an `unauthenticated` warning | Wait: this is Hugging Face's anonymous metadata phase before the first `Fetching`, the bar shows no percentage during it, and rate-limit retries can extend it. Keep the connection and give it several minutes. Ctrl+C cancels safely with rollback (exit **41**) and you can retry; exporting a token in your terminal does not speed up this wizard download. |
+| Download or installation interrupted | Re-run `uvx tepochcalli` (use `--resume` when the wizard suggests it); do not delete `.tepochcalli/` by hand. Exit **41** = you cancelled; **42** = failure with leftovers (rollback incomplete) — check the message shown, then retry |
+| Installed in the wrong folder | Re-run `uvx tepochcalli --vault <dir>`, or run `uvx tepochcalli` from the vault root you intended |
+| No network during install / update / embedder change | Reconnect and retry. Preflight cancels before the first write with rollback; there is no degraded installation |
 | `uvx tepochcalli` runs an old version | `uvx --refresh tepochcalli` (or `uvx tepochcalli@latest`) |
-| PyPI shows `0.1.0b2` but the CLI prints `0.1.0-beta.2` | Same release, PEP 440 normalization — not a mismatch |
-| No network during install / update / embedder change | Preflight cancels before the first write with rollback; there is no degraded installation |
-| Cancellation vs phase failure | Exit **41** = user cancellation; **42** = failure with leftovers (rollback incomplete) |
-| `rag_status().config.valid == false` | Read `config.problems` / `config.unknown_env` in `opencode.json`; fix typos such as `INDEXER_DRI` and restart the MCP |
-| Index looks empty after changing `INDEXER_DIR` | `INDEXER_DIR` is the **whole** index set, not additive; restart the MCP, then call `index_refresh()` |
-| `add_source` rejected with `VALIDATION_ERROR` | `00-resources` must be declared in `INDEXER_DIR`; add it and restart, or use `convert_document` with an `output_path` inside an indexed root |
-| macOS / Windows: `uvx tepochcalli` fails | Only a Linux x86_64 wheel is published; build from source with `cargo install --path crates/tepochcalli --locked` |
-| `uv` bootstrap fails on `HOME`/XDG | The OS state dir must be exec-capable for the downloaded `uv` |
-| GitHub Release has no `install.sh` binary assets | Those scripts only work when binary assets exist; use the PyPI wheel |
+| PyPI shows `0.1.0b2` but the CLI prints `0.1.0-beta.2` | Same release after PEP 440 normalization — not a mismatch |
+| macOS / Windows: `uvx tepochcalli` fails | Only a Linux x86_64 wheel is published; run the wizard on a Linux x86_64 machine |
+| `uv` bootstrap fails on `HOME`/XDG | Point `HOME` (and `XDG_DATA_HOME`, if set) to a local, exec-capable directory and retry — the wizard runs the downloaded `uv` from the OS state directory |
+| GitHub Release has no `install.sh` binary assets | Those scripts only work when binary assets exist; use the PyPI wheel with `uvx tepochcalli` |
+| MCP `tepochcalli-rag` reports failed / NotFound right after a (re)install on the same path | Restart the OpenCode services and reopen OpenCode from the vault root; this clears the retained registration for that path |
+| OpenCode was opened from a subdirectory and the MCP cannot find its runtime | Always open OpenCode from the vault root — the folder containing `opencode.json` and `.tepochcalli/` — not from a subdirectory |
+| `rag_status` shows `config.valid == false` | Ask the agent in OpenCode for `rag_status` and read `config.problems` / `config.unknown_env`; fix typos such as `INDEXER_DRI` in `opencode.json`, then restart the MCP |
+| Search returns nothing, or the index looks empty | The files may be outside the indexed roots: move them into `00-resources/` (or another declared root), review `INDEXER_DIR` in `opencode.json` — it is the **whole** index set, not an addition to the default — then restart the MCP and ask the agent to reindex |
+| `add_source` rejected with `VALIDATION_ERROR` | `00-resources/` must be declared in `INDEXER_DIR`; add it in `opencode.json` and restart the MCP, or ask the agent to use `convert_document` with an `output_path` inside an indexed root |
+| `E_NO_EMBEDDER` / RAG degraded with no model configured | Run `uvx tepochcalli config embedder` and choose a local model or an API provider; until a model is configured, search stays degraded |
+| `E_MODEL_MISMATCH` after changing the model by editing the TOML by hand | The index was built with a different model. Ask the agent in OpenCode to reindex, or run `uvx tepochcalli config embedder` to change model through the wizard, which rebuilds the index; do not swap provider/model in the TOML without reindexing |
+| Device error (CUDA requested with no CUDA available, or a torch mismatch) | Run `uvx tepochcalli config embedder` and choose CPU or another device compatible with your hardware; do not change provider/model by hand to work around it |
+| Invalid API key or `429` from the embedding provider | Correct the key in `.tepochcalli/tepochcalli.toml` under `[embedding]` (`api_key` / `env_name_api_key`), or via `uvx tepochcalli config embedder`; on `429`, wait for the provider limit to reset and ask the agent to reindex. Never share the key or paste it into the chat |
+| A large PDF is skipped during indexing | Check `files[]` in the refresh result: `limit_bytes` / `limit_chars` names the bound that was hit. Raise the `[extraction]` values in `.tepochcalli/tepochcalli.toml` within the documented ranges (see [Per-document extraction limits](#per-document-extraction-limits)) and ask the agent to reindex |
 
 <p align="right">(<a href="#tepochcalli-obsidian-workspace">back to top</a>)</p>
 
