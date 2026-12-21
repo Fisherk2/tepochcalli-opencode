@@ -1,7 +1,7 @@
 [project]
 name = "tepochcalli-flow"
-# Con guion a propósito: PEP 440 también acepta `0.1.0b1`, pero el comparador
-# semver del wizard (`domain/version.rs`) solo parsea `X.Y.Z[-pre]`.
+# Hyphenated on purpose: PEP 440 also accepts `0.1.0b1`, but the wizard's
+# semver comparator (`domain/version.rs`) only parses `X.Y.Z[-pre]`.
 version = "0.1.0-beta.23"
 description = "Tepochcalli RAG flow: incremental CocoIndex pipeline for the Obsidian vault"
 requires-python = ">=3.12"
@@ -9,56 +9,56 @@ dependencies = [
     # Pins verified by the T1 spike on 2026-10-21 (uv 0.12.9, CPython 3.12.14).
     # Extras are hyphenated; lancedb/pyarrow come from the [lancedb] extra
     # (docs/TRD.md §4: never pin them directly -> avoid version divergence).
-    # [litellm] aporta la op `cocoindex.ops.litellm`; su pin de seguridad
-    # (GHSA-92x9-889m-jgmw) vive en [tool.uv] constraint-dependencies, no aquí.
+    # [litellm] provides the `cocoindex.ops.litellm` op; its security pin
+    # (GHSA-92x9-889m-jgmw) lives in [tool.uv] constraint-dependencies, not here.
     "cocoindex[lancedb,sentence-transformers,litellm]==1.4.0",
-    # SDK MCP oficial v2 — spike T1 (2026-10-26, plan §3 «omen mayor»): en la v2
-    # `FastMCP` se renombró a `MCPServer` (`mcp.server.fastmcp.*` ->
-    # `mcp.server.mcpserver.*`; el import viejo lanza ModuleNotFoundError), el
-    # transporte se configura en `run()` y `ToolError` mete texto libre (no
-    # sirve para nuestro contrato) -> los handlers construyen `CallToolResult`
-    # explícito. Pin exacto: la API es reciente y volátil (plan §9).
+    # Official MCP SDK v2 — T1 spike (2026-10-26, plan §3 "major omen"): in v2
+    # `FastMCP` was renamed to `MCPServer` (`mcp.server.fastmcp.*` ->
+    # `mcp.server.mcpserver.*`; the old import raises ModuleNotFoundError), the
+    # transport is configured in `run()` and `ToolError` puts free text (useless
+    # for our contract) -> handlers build an explicit `CallToolResult`.
+    # Exact pin: the API is recent and volatile (plan §9).
     "mcp==2.3.0",
-    # markitdown: único extractor documento→markdown del motor (ADR-011 D52/D53).
-    # Extras granulares en vez de [all] (sin audio/YouTube/Azure: −125 MB); los
-    # .doc/.ppt legacy y .rtf/.odt/.epub quedan fuera de alcance v1. Pin exacto:
-    # la API 0.x es inestable (plan §9 «La API de markitdown cambia»).
+    # markitdown: the engine's only document→markdown extractor (ADR-011 D52/D53).
+    # Granular extras instead of [all] (no audio/YouTube/Azure: −125 MB); legacy
+    # .doc/.ppt and .rtf/.odt/.epub stay out of v1 scope. Exact pin: the 0.x API
+    # is unstable (plan §9 "The markitdown API changes").
     "markitdown[docx,pptx,xlsx,xls,pdf]==0.1.10",
 ]
 
 [project.optional-dependencies]
-# Torch por variante (ADR-026; ADR-027 cu126 por CC; ADR-028 rocm714 AMD):
-# el pin directo se mantiene DENTRO de cada extra para preservar la intención
-# de uv#9446 — uv ignora los source-pins sobre deps transitivas, así que
-# declarar `torch` aquí (vía sentence-transformers) es lo que permite a
-# [tool.uv.sources] rutear cada extra a su index explícito. `cpu` = wheel CPU;
-# `cu130` = wheel CUDA 13.0 (torch 2.14.1+cu130 en
-# https://download.pytorch.org/whl/cu130/torch/); `cu126` = wheel CUDA 12.6
-# (torch 2.14.1+cu126 en https://download.pytorch.org/whl/cu126/torch/) para
-# GPUs con compute capability <7.5 (≥5.0), que cu130 no compila.
-# SP5/ADR-029: torch divergente por extra — `cpu` y `rocm714` fijan 2.15.0
-# (existe en esos índices); `cu126`/`cu130` se quedan en 2.14.1 porque 2.15
-# no está publicado en esos índices a la fecha 2026-12-16.
-# Son extras en conflicto por pares: `uv sync` exige exactamente uno (el
-# wizard elige según `device` + CC sonda; el dev repo usa `cpu`, ver Justfile
+# Torch by variant (ADR-026; ADR-027 cu126 by CC; ADR-028 rocm714 AMD): the
+# direct pin stays INSIDE each extra to preserve the intent of uv#9446 — uv
+# ignores source-pins over transitive deps, so declaring `torch` here (via
+# sentence-transformers) is what lets [tool.uv.sources] route each extra to
+# its explicit index. `cpu` = CPU wheel; `cu130` = CUDA 13.0 wheel
+# (torch 2.14.1+cu130 at https://download.pytorch.org/whl/cu130/torch/);
+# `cu126` = CUDA 12.6 wheel (torch 2.14.1+cu126 at
+# https://download.pytorch.org/whl/cu126/torch/) for GPUs with compute
+# capability <7.5 (≥5.0), which cu130 does not compile for.
+# SP5/ADR-029: divergent torch per extra — `cpu` and `rocm714` pin 2.15.0
+# (published in those indexes); `cu126`/`cu130` stay on 2.14.1 because 2.15
+# is not published in those indexes as of 2026-12-16.
+# Pairwise-conflicting extras: `uv sync` requires exactly one (the wizard
+# chooses by `device` + probed CC; the dev repo uses `cpu`, see Justfile
 # `python-sync`).
 cpu = ["torch==2.15.0"]
 cu126 = ["torch==2.14.1"]
 cu130 = ["torch==2.14.1"]
-# ADR-028: rueda ROCm 7.14 TheRock (torch 2.15.0+rocm7.14, triton-rocm 3.9)
-# para GPU AMD en Linux; su METADATA arrastra `rocm[device-all,libraries]==7.14.*`
-# (todas las gfx) y `triton-rocm`. El device persistido sigue siendo "cuda" (shim HIP).
+# ADR-028: ROCm 7.14 TheRock wheel (torch 2.15.0+rocm7.14, triton-rocm 3.9)
+# for AMD GPUs on Linux; its METADATA pulls `rocm[device-all,libraries]==7.14.*`
+# (all gfx) and `triton-rocm`. The persisted device stays "cuda" (HIP shim).
 rocm714 = ["torch==2.15.0", "rocm[device-all,libraries]==7.14.*"]
 
 [project.scripts]
-# Forma real de invocación: `python -m tepochcalli_mcp` (D17: el bit de
-# ejecución se pierde en NTFS/fuseblk). El console script existe porque el AC
-# de T1 lo exige; `opencode.json` NO lo usa.
+# Real invocation form: `python -m tepochcalli_mcp` (D17: the exec bit is
+# lost on NTFS/fuseblk). The console script exists because T1's AC requires
+# it; `opencode.json` does NOT use it.
 tepochcalli-mcp = "tepochcalli_mcp.__main__:main"
 
 # Only torch may resolve from the explicit indexes (the rocm714 one is
 # non-explicit since ADR-028: rocm-sdk-* transitives live only there).
-# Patrón oficial uv (extras en conflicto + source por extra):
+# Official uv pattern (conflicting extras + per-extra source):
 # https://docs.astral.sh/uv/guides/integration/pytorch/#installing-a-cuda-version-of-pytorch
 [tool.uv.sources]
 torch = [
@@ -86,36 +86,37 @@ explicit = true
 [[tool.uv.index]]
 name = "pytorch-rocm714"
 url = "https://download.pytorch.org/whl/rocm7.14"
-# NO explícito (ADR-028): los `rocm-sdk-*` transitivos solo viven en este
-# índice y uv ignora sources sobre transitivas (uv#9446); con
-# index-strategy=unsafe-best-match el resolver los encuentra aquí sin
-# soltar el ruteo explícito de torch por extra.
+# NOT explicit (ADR-028): the transitive `rocm-sdk-*` packages live only in
+# this index and uv ignores sources over transitives (uv#9446); with
+# index-strategy=unsafe-best-match the resolver finds them here without
+# giving up the explicit per-extra routing of torch.
 explicit = false
 
-# El extra `cocoindex[litellm]` declara `litellm>=1.81.0` SIN techo: sin esta
-# restricción, uv resolvería la serie comprometida. No es una dependencia: es
-# la restricción de resolución de TODA la gráfica (D56). GHSA-92x9-889m-jgmw:
-# la serie 1.107.0 publicó malware roba-credenciales. `1.110.4` queda por
-# encima del rango afectado, OSV lo da limpio (verificado 2026-11-24) y
-# declara `filelock<5`, lo que desbloquea `filelock>=4.2.1` (3.32.7 era el
-# techo del pin anterior). Ese suelo va como constraint porque `uv lock` no
-# sube una versión que ya satisface el rango: 3.32.7 acumula 13 advisories y
-# 4.2.1+ está limpio. Los otros tres arrastran advisories en el árbol de
-# markitdown/opentelemetry: pillow 12.3.0 (vía `markitdown[pdf,pptx]`) suma 5
-# CRITICAL corregidos en 13.0.0; soupsieve 3.0.3 y opentelemetry-api 1.45.1
-# tienen un advisory cada uno. Justificación: docs/adr/adr-018-*.md.
-# FZ-3/ADR-029 (suelos §D verificados 2026-12-16 contra PyPI): litellm 1.113.5
+# The `cocoindex[litellm]` extra declares `litellm>=1.81.0` with NO ceiling:
+# without this constraint uv would resolve the compromised series. It is not
+# a dependency: it is the resolution constraint of the WHOLE graph (D56).
+# GHSA-92x9-889m-jgmw: the 1.107.0 series published credential-stealing
+# malware. `1.110.4` sits above the affected range, OSV reports it clean
+# (verified 2026-11-24) and it declares `filelock<5`, which unblocks
+# `filelock>=4.2.1` (3.32.7 was the previous pin's ceiling). That floor goes
+# as a constraint because `uv lock` does not raise a version that already
+# satisfies the range: 3.32.7 accumulates 13 advisories and 4.2.1+ is clean.
+# The other three carry advisories in the markitdown/opentelemetry tree:
+# pillow 12.3.0 (via `markitdown[pdf,pptx]`) adds 5 CRITICAL fixed in 13.0.0;
+# soupsieve 3.0.3 and opentelemetry-api 1.45.1 have one advisory each.
+# Justification: docs/adr/adr-018-*.md.
+# FZ-3/ADR-029 (§D floors verified 2026-12-16 against PyPI): litellm 1.113.5
 # (<1.114), filelock 4.6.1, soupsieve 4.1.5, opentelemetry-api 1.46.1, pillow 13.0.0.
-# FZ-3/ADR-029: objetivo sentence-transformers 6.3.0 → transformers 5.27.1,
-# que exige huggingface-hub>=2.4,<3 (la causa del salto 1.x→2.x; cocoindex por
-# sí solo resuelve 1.33.0, probado en SP4). Van como constraints (sin directa
-# nueva, ADR-011) y el pin exacto garantiza el lock objetivo; `HF_PIN` del
-# wizard debe coincidir con el hub resuelto (2.7.0).
+# FZ-3/ADR-029: target sentence-transformers 6.3.0 → transformers 5.27.1,
+# which requires huggingface-hub>=2.4,<3 (the cause of the 1.x→2.x jump;
+# cocoindex alone resolves 1.33.0, proven in SP4). They go as constraints
+# (no new direct dep, ADR-011) and the exact pin guarantees the target lock;
+# the wizard's `HF_PIN` must match the resolved hub (2.7.0).
 [tool.uv]
 index-strategy = "unsafe-best-match"
-# `cpu`, `cu126`, `cu130` y `rocm714` nunca coexisten en un mismo venv
-# (ADR-026/027/028): sin esta declaración el resolver los uniría en un lock
-# imposible. Seis grupos por pares (uv no admite un grupo mutuo de >2).
+# `cpu`, `cu126`, `cu130` and `rocm714` never coexist in one venv
+# (ADR-026/027/028): without this declaration the resolver would merge them
+# into an impossible lock. Six pairwise groups (uv allows no mutual group >2).
 conflicts = [[{ extra = "cpu" }, { extra = "cu126" }], [{ extra = "cpu" }, { extra = "cu130" }], [{ extra = "cpu" }, { extra = "rocm714" }], [{ extra = "cu126" }, { extra = "cu130" }], [{ extra = "cu126" }, { extra = "rocm714" }], [{ extra = "cu130" }, { extra = "rocm714" }]]
 constraint-dependencies = ["litellm>=1.113.5,<1.114", "filelock>=4.6.1", "pillow>=13.0.0", "soupsieve>=4.1.5", "opentelemetry-api>=1.46.1", "sentence-transformers==6.3.0", "transformers==5.27.1", "huggingface-hub==2.7.0"]
 
@@ -139,21 +140,21 @@ select = ["E", "W", "F", "I", "ANN", "B", "D", "N", "UP"]
 # Conflicting pydocstyle pairs: keep D211 over D203, D212 over D213/D214.
 ignore = ["D203", "D213", "D214"]
 
-# Type checker del server + flow. `strict` es el CONTRATO (docs/CODE_STYLE.md):
-# no se relaja con `disallow_*_defs = false` ni con overrides por módulo. El
-# gate es `uv run python -m mypy` SIN argumentos (lee `files` de este
-# bloque) desde `.tepochcalli/` — local vía `just typecheck` y en CI; forma
-# `python -m` para no depender del bit exec del entrypoint en NTFS.
-# La superficie tipada pasa a `flow` + `mcp` con la creación del paquete
-# `tepochcalli_mcp` (Phase 2 T1; lo anunciaba docs/CODE_STYLE.md).
+# Type checker for server + flow. `strict` is the CONTRACT (docs/CODE_STYLE.md):
+# it is not relaxed with `disallow_*_defs = false` nor per-module overrides.
+# The gate is `uv run python -m mypy` with NO arguments (reads `files` from
+# this block) from `.tepochcalli/` — locally via `just typecheck` and in CI;
+# `python -m` form so as not to depend on the NTFS entrypoint exec bit.
+# The typed surface became `flow` + `mcp` with the `tepochcalli_mcp` package
+# (Phase 2 T1; announced in docs/CODE_STYLE.md).
 [tool.mypy]
 python_version = "3.12"
 files = ["flow", "mcp"]
 strict = true
-# cocoindex, lancedb, docling y torch se publican sin stubs utilizables: sin
-# esto, `--strict` reportaría cada import de terceros como error no accionable.
-# Los bordes que sí quedan sin tipos se acotan con `cast`/`type: ignore` puntuales
-# (nunca un override de módulo completo).
+# cocoindex, lancedb, docling and torch ship without usable stubs: without
+# this, `--strict` would report every third-party import as an unactionable
+# error. Edges that remain untyped are bounded with pinpoint `cast` /
+# `type: ignore` (never a whole-module override).
 ignore_missing_imports = true
 warn_unused_ignores = true
 warn_redundant_casts = true
@@ -167,37 +168,37 @@ testpaths = [
     "../../tests/e2e",
     "../../tests/support",
 ]
-# Suite de CORRECCION por defecto: los tests `slow` (mediciones de latencia)
-# quedan fuera. Es el filtro que docs/WORKFLOW.md §Phase 2/§Testing ya
-# prescribe para CI (`pytest -m "not slow"`); ver `tasks/todo.md` T11.
-# Para el día a día usa `python-test-unit` o `python-test-file`.
+# CORRECTNESS suite by default: `slow` tests (latency measurements) stay
+# out. It is the filter docs/WORKFLOW.md §Phase 2/§Testing already prescribes
+# for CI (`pytest -m "not slow"`); see `tasks/todo.md` T11.
+# Day to day: use `python-test-unit` or `python-test-file`.
 #
-# Paralelismo pytest-xdist (R1 aprobada por el dueño 2026-11-16):
-#   - `-n 3` fijos, JAMÁS `auto` (auto = 12 y provocaría OOM): el host tiene
-#     15 GiB totales / ~8,2 GiB disponibles y cada worker que carga
-#     cargar torch y el embedder cuesta ~1,5-2 GiB ⇒ techo seguro = 4 workers; con 4 la
-#     corrida completa de 2026-11-16 tropezó (verify CLI agotó su timeout de
-#     300 s por contención/swap) ⇒ estable a 3.
-#   - `--dist loadfile` agrupa por fichero y garantiza que todo un fichero
-#     corre en UN solo worker (doc: pytest-xdist docs/distribution.rst):
-#     mantiene los fixtures module-scope con índices caros en un único proceso
-#     y evita re-indexar por worker.
-# Medido 2026-11-16: 914 tests en 2 corridas verdes (36:58 y 27:53) frente a
-# 45:25 en serial; unit (702) en 76 s. El coste sigue repartido en integración/
-# e2e, no concentrado: marcar subconjuntos no paga.
+# pytest-xdist parallelism (R1 approved by the owner 2026-11-16):
+#   - fixed `-n 3`, NEVER `auto` (auto = 12 and would OOM): the host has
+#     15 GiB total / ~8.2 GiB available and each worker that loads torch and
+#     the embedder costs ~1.5-2 GiB ⇒ safe ceiling = 4 workers; with 4 the
+#     full 2026-11-16 run stumbled (verify CLI exhausted its 300 s timeout
+#     under contention/swap) ⇒ stable at 3.
+#   - `--dist loadfile` groups by file and guarantees a whole file runs on
+#     ONE worker (doc: pytest-xdist docs/distribution.rst): module-scope
+#     fixtures with expensive indexes stay in one process, no re-indexing
+#     per worker.
+# Measured 2026-11-16: 914 tests in 2 green runs (36:58 and 27:53) vs 45:25
+# serial; unit (702) in 76 s. Cost stays spread over integration/e2e, not
+# concentrated: marking subsets does not pay off.
 # Doc: https://github.com/pytest-dev/pytest-xdist/blob/master/docs/distribution.rst
 addopts = "-m 'not slow' -n 3 --dist loadfile"
 markers = [
     "slow: medicion de latencia/bench — no pertenece a la suite de correccion",
 ]
 
-# Cobertura REAL: `parallel` + sitecustomize hacen que los subprocesos
-# (refresh, CLI de verify) escriban su propio `.coverage.<host>.<pid>`, que
-# `coverage combine` une. Sin esto el informe miente: mide solo el padre.
+# REAL coverage: `parallel` + sitecustomize make subprocesses (refresh,
+# verify CLI) write their own `.coverage.<host>.<pid>`, merged by
+# `coverage combine`. Without this the report lies: it measures the parent only.
 #
-# `tepochcalli_mcp` entra en el gate con la Phase 2 (decisión del usuario
-# 2026-10-27): 1.760 LOC y los 4 handlers quedaban fuera de todo umbral, así
-# que `just coverage` podía seguir verde con el server sin ejercitar.
+# `tepochcalli_mcp` joined the gate in Phase 2 (user decision 2026-10-27):
+# 1,760 LOC and the 4 handlers sat outside every threshold, so
+# `just coverage` could stay green with the server never exercised.
 [tool.coverage.run]
 branch = true
 parallel = true
@@ -205,24 +206,24 @@ source = ["tepochcalli_flow", "tepochcalli_mcp"]
 
 [tool.coverage.report]
 show_missing = true
-# Gate: por debajo de 95 % la receta falla. Es el umbral acordado con el usuario.
+# Gate: below 95 % the recipe fails. It is the threshold agreed with the user.
 fail_under = 95
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
-# Empaquetado de DOS paquetes en un solo pyproject (D-c, plan §2). Layout en
-# disco: `flow/tepochcalli_flow/` (Phase 1) + `mcp/tepochcalli_mcp/` (Phase 2).
+# Packaging of TWO packages in a single pyproject (D-c, plan §2). On-disk
+# layout: `flow/tepochcalli_flow/` (Phase 1) + `mcp/tepochcalli_mcp/` (Phase 2).
 #
-# Corrección empírica del plan (spike T1, setuptools 84.2.1):
-# `build_py.get_package_dir()` devuelve VERBATIM el valor de la clave exacta
-# del paquete, así que el `package-dir` del plan (`"tepochcalli_mcp": "mcp"`)
-# habría puesto los ficheros del paquete en `mcp/__init__.py`, contradiciendo
-# el layout §5 del plan (`mcp/tepochcalli_mcp/…`). Solo uno de los dos podía
-# ser cierto: se conserva el LAYOUT del plan y se mapa el paquete a su
-# directorio literal `mcp/tepochcalli_mcp`. La raíz `""` sigue siendo `flow`
-# para que `tepochcalli_flow[.adapters]` resuelva igual que en Phase 1.
+# Empirical correction of the plan (T1 spike, setuptools 84.2.1):
+# `build_py.get_package_dir()` returns VERBATIM the value of the package's
+# exact key, so the plan's `package-dir` (`"tepochcalli_mcp": "mcp"`) would
+# have placed the package files at `mcp/__init__.py`, contradicting the
+# plan's §5 layout (`mcp/tepochcalli_mcp/…`). Only one could be true: the
+# plan's LAYOUT is kept and the package maps to its literal directory
+# `mcp/tepochcalli_mcp`. The `""` root stays `flow` so that
+# `tepochcalli_flow[.adapters]` resolves as in Phase 1.
 [tool.setuptools]
 packages = ["tepochcalli_flow", "tepochcalli_flow.adapters", "tepochcalli_mcp", "tepochcalli_mcp.tools"]
 package-dir = {"" = "flow", "tepochcalli_mcp" = "mcp/tepochcalli_mcp"}

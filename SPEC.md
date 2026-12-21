@@ -56,7 +56,7 @@ repo                                # this repository (product + template)
 ├── specs/                          # modular specification
 │   └── spec-*.md                   #   12 specs (engine, MCP, vault, embeddings, wizard… + 5 payload ones)
 ├── docs/                           # BACKLOG.md (requirements), ARCHITECTURE, PRD, TRD, APPFLOW…
-│   └── adr/adr-NNN-*.md            #   8 ADRs Accepted 2026-10-21 + 3 Accepted 2026-11-03 + ADR-012 (2026-11-11) + ADR-013 (2026-11-13) + ADR-014/015 (Accepted 2026-11-19) + ADR-019/020/021 (Accepted 2026-12-01) + ADR-023/024 (Accepted 2026-12-07)
+│   └── adr/adr-NNN-*.md            #   8 ADRs Accepted 2026-10-21 + 3 Accepted 2026-11-03 + ADR-012 (2026-11-11) + ADR-013 (2026-11-13) + ADR-014/015 (Accepted 2026-11-19) + ADR-016 (2026-11-20) + ADR-017/018 (2026-11-24) + ADR-019/020/021 (Accepted 2026-12-01) + ADR-022 (2026-12-04) + ADR-023/024 (Accepted 2026-12-07) + ADR-025 (2026-12-08; deprecated 2026-12-21) + ADR-026 (2026-12-10) + ADR-027/028 (Accepted 2026-12-11) + ADR-029 (Accepted 2026-12-16) + ADR-030/031/032/033 (Accepted 2026-12-17)
 └── obsidian-workspace/             # installable PAYLOAD (templated vault) → template/
     ├── 00-resources/ · 01-tasks/…05-outputs/ (agent trays) · 10-templates/ · 10+ personal library
     ├── .opencode/{agents,commands,skills}/
