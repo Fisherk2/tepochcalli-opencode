@@ -23,6 +23,7 @@
 .tepochcalli/bin/
 .tepochcalli/db/
 .tepochcalli/models/
+.tepochcalli/logs/
 /.tepochcalli/tepochcalli.toml
 /.tepochcalli/.installed-extra
 .tepochcalli-staging*/

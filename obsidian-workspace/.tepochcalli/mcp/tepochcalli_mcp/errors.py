@@ -47,9 +47,9 @@ the agent to report this text, not a raw error).
 """
 
 FIX_MODEL_MISMATCH: Final = (
-    "Run `index_refresh()` to rebuild the index with the configured model; "
-    "if the local model is not materialized or the device is incompatible, "
-    "run `uvx tepochcalli config embedder` and retry"
+    "Run `index_refresh()` to rebuild with the configured model. "
+    "If it fails, check `.tepochcalli/logs/tepochcalli-rag.log`, fix "
+    "materialization/device via `uvx tepochcalli config embedder`, then retry."
 )
 """Solution of `E_MODEL_MISMATCH` (beta.23): the primary remedy is the MCP tool.
 

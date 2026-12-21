@@ -33,7 +33,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -315,7 +315,7 @@ def run_refresh() -> dict[str, object]:
 
     os.environ.setdefault(VAULT_ROOT_ENV, str(Path.cwd()))
     report = refresh_blocking()
-    return {
+    payload: dict[str, object] = {
         "scanned": report.scanned,
         "indexed": report.indexed,
         "skipped": report.skipped,
@@ -325,6 +325,13 @@ def run_refresh() -> dict[str, object]:
         # ignores the extra key.
         "locked": report.locked,
     }
+    # Additive (beta.24): the child `files` detail (binaries/problems only,
+    # by-design semantics unchanged) so the MCP fresh rebuild can pass it
+    # through on the wire; consumers ignore unknown keys (`locked` precedent).
+    report_files = getattr(report, "files", ())
+    if report_files:
+        payload["files"] = [asdict(entry) for entry in report_files]
+    return payload
 
 
 def build_embedder_for_model(

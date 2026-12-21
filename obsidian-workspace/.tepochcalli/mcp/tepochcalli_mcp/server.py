@@ -256,8 +256,13 @@ them empty. `_refresh_once` writes it when closing an unblocked refresh.
 """
 
 
-_FRESH_REFRESH_TIMEOUT_SECONDS: Final = 900
-"""Bound of the fresh rebuild subprocess — parity with the wizard (`REFRESH_TIMEOUT`)."""
+_FRESH_REFRESH_TIMEOUT_SECONDS: Final = 3600
+"""Bound of the fresh rebuild subprocess (beta.24: 900 → 3600 s).
+
+Obs.6 measured a *partial* pass of 876,869 ms — inside the old bound — so a
+full-corpus rebuild after a model swap must be allowed to finish; this is a
+safety ceiling, not an expected duration (Obs.7).
+"""
 
 
 def _is_device_unsupported(exc: BaseException) -> bool:
@@ -314,16 +319,120 @@ def _index_mismatch() -> tuple[set[str], str] | None:
     return None
 
 
-def _run_fresh_refresh_subprocess(vault_root: Path) -> dict[str, object]:
+def _log_json_event(level: int, event: dict[str, object]) -> None:
+    """One JSON object per log line (beta.24 richer failure logging).
+
+    Goes through the existing `tepochcalli_mcp` logger (stderr + the rotating
+    `.tepochcalli/logs/tepochcalli-rag.log` file configured in `__main__`);
+    stdout stays JSON-RPC-exclusive. Callers scrub secrets and cap free text
+    BEFORE building the event — this helper never receives raw child output,
+    API keys, document content or query text. Logging must never break a
+    tool call, so failures here are swallowed.
+    """
+    with contextlib.suppress(Exception):
+        logger.log(level, "%s", json.dumps(event, ensure_ascii=False, separators=(",", ":")))
+
+
+def _log_mcp_tool_error(tool_name: str, payload: dict[str, object]) -> None:
+    """`mcp_tool_error` event for an error payload — except `INTERNAL`.
+
+    The `internal_guard` already logs the traceback for `INTERNAL`
+    (errors.py), so logging it here would duplicate; every other `E_*` /
+    legacy code gets exactly one structured line `{event, tool, code}`.
+    Never the message, query or arguments: codes only.
+    """
+    error = payload.get("error")
+    if not isinstance(error, dict):
+        return
+    code = error.get("code")
+    if isinstance(code, str) and code != "INTERNAL":
+        _log_json_event(
+            logging.WARNING,
+            {"event": "mcp_tool_error", "tool": tool_name, "code": code},
+        )
+
+
+def _scrubbed_tail(text: str, secret: str | None) -> str:
+    """Child text for the log only: key replaced (`***`, embedder pattern), ≤500 chars."""
+    if secret:
+        text = text.replace(secret, "***")
+    return text[-500:]
+
+
+def _resolved_api_key(vault_root: Path) -> str | None:
+    """Best-effort resolved key for log scrubbing (never logged itself)."""
+    try:
+        return _config_snapshot(vault_root)[0].embedding.resolve_api_key()
+    except Exception:  # noqa: BLE001 — scrubbing is best-effort; a config error must not mask the real one
+        return None
+
+
+def _coerce_text(value: object) -> str:
+    """`TimeoutExpired` may carry `output`/`stderr` as bytes or str (or None)."""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value if isinstance(value, str) else ""
+
+
+def _clean_file_entries(raw_files: list[object] | tuple[object, ...]) -> list[object]:
+    """Wire cleaning of `files[]` entries (F4.2, shared by both refresh paths).
+
+    `reason` only when applicable, `cause` only in `error` entries and the
+    limit fields only when non-`None`: no noise in indexed/unchanged.
+    """
+    limit_keys = ("size_bytes", "limit_bytes", "limit_kind", "limit_chars")
+    return [
+        {
+            key: value
+            for key, value in entry.items()
+            if not (key == "reason" and value is None)
+            and not (key == "cause" and entry.get("status") != "error")
+            and not (key in limit_keys and value is None)
+        }
+        if isinstance(entry, dict)
+        else entry
+        for entry in raw_files
+    ]
+
+
+def _run_fresh_refresh_subprocess(
+    vault_root: Path,
+    *,
+    index_models: set[str] | None = None,
+    expected_model: str | None = None,
+) -> dict[str, object]:
     """Rebuild in a FRESH SUBPROCESS: `sys.executable -m tepochcalli_flow refresh`.
 
     The same mechanism as the wizard (`flow_contract::spawn_refresh`): a
     new process re-provides the flow lifespan with the current config
     (new model/device), which a hot MCP process does not do.
-    stdout = ONE JSON line of counters (+ additive `locked`); any
-    failure (spawn, rc≠0, unreadable JSON) is `RuntimeError` WITHOUT child text
-    — its stderr may echo provider detail; the caller translates it.
+    stdout = ONE JSON line of counters (+ additive `locked`, and `files`
+    when the child reports binaries/problems — beta.24 passthrough);
+    any failure (spawn, timeout, rc≠0, unreadable JSON) is `RuntimeError`
+    WITHOUT child text — its stderr may echo provider detail; the caller
+    translates it. Every failure kind is logged first as a
+    `fresh_refresh_failed` JSON event (scrubbed, capped ≤500 chars, log
+    only — never on the wire); success logs `fresh_refresh_done` with the
+    counts. The cause kind/rc/tail live in the log; the wire keeps the
+    historical `from None` behaviour.
     """
+    secret = _resolved_api_key(vault_root)
+    models = sorted(index_models) if index_models else None
+
+    def _fail(kind: str, rc: int | None, tail_text: str, counts: dict[str, object]) -> None:
+        _log_json_event(
+            logging.WARNING,
+            {
+                "event": "fresh_refresh_failed",
+                "kind": kind,
+                "rc": rc,
+                "stderr_tail": _scrubbed_tail(tail_text, secret),
+                "index_models": models,
+                "expected_model": expected_model,
+                "counts": counts,
+            },
+        )
+
     env = {**os.environ, VAULT_ROOT_ENV: str(vault_root)}
     try:
         proc = subprocess.run(
@@ -335,10 +444,14 @@ def _run_fresh_refresh_subprocess(vault_root: Path) -> dict[str, object]:
             timeout=_FRESH_REFRESH_TIMEOUT_SECONDS,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        _fail("timeout", None, _coerce_text(exc.stderr) or _coerce_text(exc.output), {})
+        raise RuntimeError("fresh refresh timed out") from None
+    except OSError as exc:
+        _fail("spawn_failed", None, f"{type(exc).__name__}: {exc}", {})
         raise RuntimeError(f"fresh refresh spawn failed: {type(exc).__name__}") from None
     if proc.returncode != 0:
-        logger.error("fresh refresh subprocess failed rc=%s", proc.returncode)
+        _fail("rc_nonzero", proc.returncode, proc.stderr or "", {})
         raise RuntimeError(f"fresh refresh subprocess exited {proc.returncode}")
     try:
         payload = json.loads(proc.stdout.strip().splitlines()[-1])
@@ -348,12 +461,31 @@ def _run_fresh_refresh_subprocess(vault_root: Path) -> dict[str, object]:
         locked = payload.get("locked", False)
         if not isinstance(locked, bool):
             raise ValueError("locked no es bool")
+        raw_files = payload.get("files")
+        if raw_files is not None and not isinstance(raw_files, list):
+            raise ValueError("files no es una lista")
     except Exception as exc:  # noqa: BLE001 — unreadable stdout = unproven rebuild
+        _fail("unparseable", proc.returncode, proc.stderr or "", {})
         raise RuntimeError(f"fresh refresh output unparseable: {type(exc).__name__}") from None
-    return {**counters, "locked": locked}
+    result: dict[str, object] = {**counters, "locked": locked}
+    if isinstance(raw_files, list) and raw_files:
+        result["files"] = raw_files
+    _log_json_event(
+        logging.INFO,
+        {
+            "event": "fresh_refresh_done",
+            "kind": "ok",
+            "rc": 0,
+            "stderr_tail": _scrubbed_tail(proc.stderr or "", secret),
+            "index_models": models,
+            "expected_model": expected_model,
+            "counts": {**counters, "locked": locked},
+        },
+    )
+    return result
 
 
-def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> None:
+def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> bool:
     """Sidecar `db/index-meta.json` to the rebuilt model (only if it exists).
 
     The wizard reads the sidecar to detect drift (`maintenance::run_reindex`):
@@ -364,10 +496,11 @@ def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> None:
     does not exist (degraded vault with no embedder never written by the wizard) it is NOT
     invented: wizard `resume` uses its existence as the I5 mark. A write
     failure is logged and swallowed: the index is already the truth for MCP.
+    Returns whether the sidecar was actually rewritten (beta.24 log evidence).
     """
     sidecar = vault_root / DB_RELPATH.parent / "index-meta.json"
     if not sidecar.is_file():
-        return
+        return False
     body = (
         json.dumps(
             {
@@ -390,6 +523,8 @@ def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> None:
         logger.warning("could not update the index sidecar after the rebuild")
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
+        return False
+    return True
 
 
 def _refresh_once(
@@ -421,12 +556,17 @@ def _refresh_once(
     (`invalidate_models_cache`) — it is the ONLY writer, so the
     next `search`/`rag_status` re-reads the models instead of serving the cache.
 
-    **Rebuild on mismatch (beta.23):** if the rows belong to ANOTHER model than
-    the configured one, the Δ in this process would write with the hot lifespan's embedder
-    (old) — it rebuilds in a fresh subprocess
-    (`_run_fresh_refresh_subprocess`) and synthesizes the 6-key report
-    (`files[]` omitted is valid). With no mismatch: the normal Δ, no subprocess.
-    The `cuda*` device with no CUDA build is judged BEFORE touching the index.
+    **Rebuild on mismatch (beta.23 + beta.24 postcheck):** if the rows belong
+    to ANOTHER model than the configured one, the Δ in this process would
+    write with the hot lifespan's embedder (old) — it rebuilds in a fresh
+    subprocess (`_run_fresh_refresh_subprocess`), synthesizes the report
+    (child `files[]` passes through when present) and RECHECKS the mismatch
+    after invalidating the models cache: the child isolates per-file
+    failures and can exit 0 with a partial reseal (Obs.6), so only a cleared
+    postcheck may update the sidecar/roots — otherwise typed
+    `EmbedderMismatchError` with the fresh models. With no mismatch: the
+    normal Δ, no subprocess. The `cuda*` device with no CUDA build is judged
+    BEFORE touching the index.
     """
     global _last_refresh_roots_state
     from tepochcalli_flow.app import (
@@ -441,8 +581,18 @@ def _refresh_once(
     mismatch = _index_mismatch()
     if mismatch is not None:
         index_models, expected_model = mismatch
+        _log_json_event(
+            logging.WARNING,
+            {
+                "event": "mismatch_detected",
+                "index_models": sorted(index_models),
+                "expected_model": expected_model,
+            },
+        )
         try:
-            fresh = _run_fresh_refresh_subprocess(vault_root)
+            fresh = _run_fresh_refresh_subprocess(
+                vault_root, index_models=index_models, expected_model=expected_model
+            )
         except Exception:
             raise embedder.EmbedderMismatchError(index_models, expected_model) from None
         # The fresh CLI indexes the CONFIGURED roots (with no argument): the
@@ -456,10 +606,53 @@ def _refresh_once(
             "locked": bool(fresh.get("locked", False)),
             "roots": list(fresh_roots),
         }
+        # beta.24: child `files` (binaries/problems) passthrough, cleaned like
+        # the normal path and omitted when empty (additive, after `roots`).
+        raw_fresh_files = fresh.get("files")
+        if isinstance(raw_fresh_files, (list, tuple)) and raw_fresh_files:
+            cleaned_files = _clean_file_entries(raw_fresh_files)
+            if cleaned_files:
+                fresh_report["files"] = cleaned_files
+        counts: dict[str, object] = {
+            key: fresh_report[key]
+            for key in ("scanned", "indexed", "skipped", "elapsed_ms", "locked")
+        }
+        # beta.24 postcheck (Obs.6): the child isolates per-file failures and
+        # exits 0 with a PARTIAL reseal (mixed index). Re-seal is only proven
+        # when a fresh `_index_mismatch()` — after invalidating the cached
+        # index state — no longer sees foreign models. On failure: typed
+        # mismatch with the FRESH models, and neither sidecar nor roots move.
         invalidate_models_cache()
+        postcheck = _index_mismatch()
+        if postcheck is not None:
+            fresh_models, fresh_expected = postcheck
+            _log_json_event(
+                logging.WARNING,
+                {
+                    "event": "postcheck_failed",
+                    "models_before": sorted(index_models),
+                    "models_after": sorted(fresh_models),
+                    "expected_model": fresh_expected,
+                    "counts": counts,
+                    "sidecar_updated": False,
+                },
+            )
+            raise embedder.EmbedderMismatchError(fresh_models, fresh_expected) from None
+        sidecar_updated = False
         if not fresh_report["locked"]:
-            _update_sidecar_after_rebuild(vault_root, config)
+            sidecar_updated = _update_sidecar_after_rebuild(vault_root, config)
             _last_refresh_roots_state = fresh_roots
+        _log_json_event(
+            logging.INFO,
+            {
+                "event": "postcheck_passed",
+                "models_before": sorted(index_models),
+                "models_after": [],
+                "expected_model": expected_model,
+                "counts": counts,
+                "sidecar_updated": sidecar_updated,
+            },
+        )
         return fresh_report
 
     try:
@@ -504,21 +697,9 @@ def _refresh_once(
     # `null` if it does not classify; absent in non-error). Limit fields
     # (`size_bytes`/`limit_bytes`/`limit_kind`/`limit_chars`) only travel
     # when applicable (non-`None` value): no noise in indexed/unchanged.
-    _limit_keys = ("size_bytes", "limit_bytes", "limit_kind", "limit_chars")
     raw_files = report.get("files")
     if isinstance(raw_files, (list, tuple)) and raw_files:
-        report["files"] = [
-            {
-                key: value
-                for key, value in entry.items()
-                if not (key == "reason" and value is None)
-                and not (key == "cause" and entry.get("status") != "error")
-                and not (key in _limit_keys and value is None)
-            }
-            if isinstance(entry, dict)
-            else entry
-            for entry in raw_files
-        ]
+        report["files"] = _clean_file_entries(raw_files)
     elif not raw_files:
         report.pop("files", None)
     invalidate_models_cache()  # the index may have changed: the next read does not reuse
@@ -709,6 +890,7 @@ async def search(
     payload = await search_handler.search(
         query, top_k, path_filter, backend_factory=_backend, embedder_available=_embedder_available
     )
+    _log_mcp_tool_error("search", payload)
     return tepochcalli_mcp.tools.json_result(payload)
 
 
@@ -734,6 +916,7 @@ async def index_refresh() -> CallToolResult:
         embedder_available=_embedder_available,
         index_exists=_index_exists,
     )
+    _log_mcp_tool_error("index_refresh", payload)
     return tepochcalli_mcp.tools.json_result(payload)
 
 
@@ -762,6 +945,7 @@ async def add_source(uri: str, subdir: str | None = None) -> CallToolResult:
         embedder_available=_embedder_available,
         allowed_roots=_indexer_roots_seam,
     )
+    _log_mcp_tool_error("add_source", payload)
     return tepochcalli_mcp.tools.json_result(payload)
 
 
@@ -790,6 +974,7 @@ async def convert_document(
     payload = await convert_document_handler.convert_document(
         path, output_path, format, vault_root=_vault_root, convert=_convert_local_seam
     )
+    _log_mcp_tool_error("convert_document", payload)
     return _converter_result(payload)
 
 
@@ -824,6 +1009,7 @@ async def convert_base64(
     payload = await convert_base64_handler.convert_base64(
         data, output_path, format, filename, vault_root=_vault_root, convert=_convert_bytes_seam
     )
+    _log_mcp_tool_error("convert_base64", payload)
     return _converter_result(payload)
 
 
@@ -852,7 +1038,9 @@ def list_formats() -> CallToolResult:
     `markitdown 0.1.9` ships no legacy converter. Consult it for a
     doubtful extension or when `convert_base64` has no type hint.
     """
-    return tepochcalli_mcp.tools.json_result(list_formats_handler.list_formats())
+    payload = list_formats_handler.list_formats()
+    _log_mcp_tool_error("list_formats", payload)
+    return tepochcalli_mcp.tools.json_result(payload)
 
 
 @server.tool()
@@ -923,4 +1111,5 @@ async def rag_status() -> CallToolResult:
         unknown_env=_unknown_env_seam,
         conversion_in_progress=conversion_in_progress,
     )
+    _log_mcp_tool_error("rag_status", payload)
     return tepochcalli_mcp.tools.json_result(payload)

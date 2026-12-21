@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -107,7 +108,7 @@ def test_mismatch_failed_rebuild_is_typed_never_internal(
     monkeypatch.setenv("FAKE_KEY_ENV", "sk-fake-test")
     monkeypatch.setattr(server, "_index_mismatch", lambda: ({"fake/modelo-a"}, "fake/modelo-b"))
 
-    def _boom(_vault_root: Path) -> dict[str, object]:
+    def _boom(_vault_root: Path, **_kwargs: object) -> dict[str, object]:
         raise RuntimeError("detalle del hijo que no debe viajar al payload")
 
     monkeypatch.setattr(server, "_run_fresh_refresh_subprocess", _boom)
@@ -135,11 +136,13 @@ def test_mismatch_successful_rebuild_synthesizes_report_and_updates_sidecar(
         'env_name_api_key = "FAKE_KEY_ENV"\n',
     )
     _wire(vault, monkeypatch)
-    monkeypatch.setattr(server, "_index_mismatch", lambda: ({"fake/modelo-a"}, "fake/modelo-b"))
+    # beta.24 postcheck: a second `_index_mismatch()` call must clear.
+    _seq = iter([({"fake/modelo-a"}, "fake/modelo-b"), None])
+    monkeypatch.setattr(server, "_index_mismatch", lambda: next(_seq))
     monkeypatch.setattr(
         server,
         "_run_fresh_refresh_subprocess",
-        lambda _root: {
+        lambda _root, **_kwargs: {
             "scanned": 2,
             "indexed": 2,
             "skipped": 0,
@@ -343,3 +346,348 @@ def test_swap_a_to_b_rebuilds_rows_via_fresh_subprocess(
 
     meta = json.loads((db_dir / "index-meta.json").read_text(encoding="utf-8"))
     assert meta["model"] == "fake/modelo-b" and meta["dims"] is None
+
+
+# --- beta.24: postcheck after a partial rebuild (Obs.6), files passthrough,
+# --- timeout bound (Obs.7) and scrubbed JSON failure logging -----------------
+
+
+def _json_events(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = []
+    for record in caplog.records:
+        message = record.getMessage()
+        if message.startswith("{"):
+            events.append(json.loads(message))
+    return events
+
+
+def _litellm_vault(tmp_path: Path, model: str) -> Path:
+    return _vault(
+        tmp_path,
+        '[embedding]\nprovider = "litellm"\n'
+        f'model = "{model}"\n'
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
+    )
+
+
+def _sidecar(vault: Path, body: str) -> Path:
+    db_dir = vault / ".tepochcalli" / "db"
+    db_dir.mkdir(parents=True, exist_ok=True)
+    (vault / DB_RELPATH).mkdir(parents=True, exist_ok=True)
+    path = db_dir / "index-meta.json"
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def test_partial_rebuild_still_mismatched_is_typed_and_sidecar_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Obs.6 regression guard (must fail on pre-beta.24 code).
+
+    The child exits 0 with a partial reseal (`indexed < scanned`) leaving a
+    mixed index; the postcheck must answer `E_MODEL_MISMATCH` naming the
+    fresh models and leave the sidecar byte-identical.
+    """
+    vault = _litellm_vault(tmp_path, "fake/modelo-c")
+    _wire(vault, monkeypatch)
+    monkeypatch.setenv("FAKE_KEY_ENV", "sk-fake-test")
+    sidecar = _sidecar(vault, '{"model":"fake/modelo-a","dims":8,"revision":null}\n')
+    before = sidecar.read_bytes()
+    still = ({"fake/modelo-a", "fake/modelo-b"}, "fake/modelo-c")
+    seq = iter([still, still])
+    monkeypatch.setattr(server, "_index_mismatch", lambda: next(seq))
+    monkeypatch.setattr(
+        server,
+        "_run_fresh_refresh_subprocess",
+        lambda _root, **_kw: {
+            "scanned": 7,
+            "indexed": 3,
+            "skipped": 4,
+            "elapsed_ms": 9,
+            "locked": False,
+        },
+    )
+
+    with caplog.at_level(logging.INFO, logger="tepochcalli_mcp"):
+        payload = _call_index_refresh(vault)
+
+    error = payload["error"]  # type: ignore[index]
+    assert error["code"] == "E_MODEL_MISMATCH"
+    assert error["details"] == {"legacy_code": "INDEX_STALE_MODEL"}
+    assert "fake/modelo-a" in error["message"] and "fake/modelo-b" in error["message"]
+    assert "fake/modelo-c" in error["message"]
+    assert sidecar.read_bytes() == before, "no false-success reseal of the sidecar"
+    assert server._last_refresh_roots_seam() == (), "roots are not published either"
+    kinds = {event.get("event") for event in _json_events(caplog)}
+    assert "mismatch_detected" in kinds and "postcheck_failed" in kinds
+
+
+def test_swap_mixed_index_a_b_rebuilds_all_rows_to_c(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Mixed {A,B} index → C: postcheck clears and the sidecar names C.
+
+    Seam-level variant (justified): the real-engine A→B test above already
+    proves the fresh subprocess rewrites every LanceDB row; seeding a mixed
+    table would need row surgery plus a second engine run for no new seam
+    coverage — mixed detection is set-based (`_index_mismatch`) and the
+    beta.24 logic under test is the before/after postcheck sequence.
+    """
+    vault = _litellm_vault(tmp_path, "fake/modelo-c")
+    _wire(vault, monkeypatch)
+    sidecar = _sidecar(vault, '{"model":"fake/modelo-a","dims":8,"revision":null}\n')
+    seq = iter([({"fake/modelo-a", "fake/modelo-b"}, "fake/modelo-c"), None])
+    monkeypatch.setattr(server, "_index_mismatch", lambda: next(seq))
+    monkeypatch.setattr(
+        server,
+        "_run_fresh_refresh_subprocess",
+        lambda _root, **_kw: {
+            "scanned": 2,
+            "indexed": 2,
+            "skipped": 0,
+            "elapsed_ms": 9,
+            "locked": False,
+        },
+    )
+
+    with caplog.at_level(logging.INFO, logger="tepochcalli_mcp"):
+        payload = _call_index_refresh(vault)
+
+    assert "error" not in payload, payload
+    meta = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert meta["model"] == "fake/modelo-c"
+    events = _json_events(caplog)
+    passed = [e for e in events if e.get("event") == "postcheck_passed"]
+    assert passed and passed[0].get("expected_model") == "fake/modelo-c"
+    assert passed[0].get("models_before") == ["fake/modelo-a", "fake/modelo-b"]
+
+
+def test_fresh_rebuild_includes_files_when_child_reports_binaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """beta.24: child `files` (binaries/problems) travel on the fresh path."""
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    (vault / DB_RELPATH).mkdir(parents=True, exist_ok=True)
+    seq = iter([({"fake/modelo-a"}, "fake/modelo-b"), None])
+    monkeypatch.setattr(server, "_index_mismatch", lambda: next(seq))
+    monkeypatch.setattr(
+        server,
+        "_run_fresh_refresh_subprocess",
+        lambda _root, **_kw: {
+            "scanned": 2,
+            "indexed": 2,
+            "skipped": 0,
+            "elapsed_ms": 9,
+            "locked": False,
+            "files": [
+                {
+                    "path": "00-resources/doc.pdf",
+                    "status": "indexed",
+                    "ms": 5,
+                    "reason": None,
+                    "cause": None,
+                }
+            ],
+        },
+    )
+
+    payload = _call_index_refresh(vault)
+
+    assert payload["files"] == [{"path": "00-resources/doc.pdf", "status": "indexed", "ms": 5}]
+    assert list(payload.keys())[-1] == "files", "same trailing position as the normal path"
+
+
+def test_fresh_rebuild_omits_files_key_when_child_reports_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """beta.24: no child `files` ⇒ exact historical 6-key report (no key)."""
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    (vault / DB_RELPATH).mkdir(parents=True, exist_ok=True)
+    seq = iter([({"fake/modelo-a"}, "fake/modelo-b"), None])
+    monkeypatch.setattr(server, "_index_mismatch", lambda: next(seq))
+    monkeypatch.setattr(
+        server,
+        "_run_fresh_refresh_subprocess",
+        lambda _root, **_kw: {
+            "scanned": 1,
+            "indexed": 1,
+            "skipped": 0,
+            "elapsed_ms": 3,
+            "locked": False,
+        },
+    )
+
+    payload = _call_index_refresh(vault)
+
+    assert "files" not in payload
+    assert list(payload.keys()) == [
+        "scanned",
+        "indexed",
+        "skipped",
+        "elapsed_ms",
+        "locked",
+        "roots",
+    ]
+
+
+def test_files_count_reconciles_scanned_classes_on_wire(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Obs.4 pin (by design, unchanged).
+
+    `files[]` lists only binaries and problems: 6 binaries + 1 text gives
+    `scanned == 7` and `len(files) == 6`.
+    """
+    from tepochcalli_flow.models import FileDetail, RefreshReport
+
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    (vault / DB_RELPATH).mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(server, "_index_mismatch", lambda: None)
+    files = tuple(
+        FileDetail(path=f"00-resources/doc{i}.pdf", status="indexed", ms=1) for i in range(6)
+    )
+    report = RefreshReport(
+        scanned=7,
+        indexed=7,
+        skipped=0,
+        elapsed_ms=11,
+        locked=False,
+        roots=("00-resources",),
+        files=files,
+    )
+    monkeypatch.setattr(flow_app, "refresh_blocking", lambda *a, **k: report)
+
+    payload = _call_index_refresh(vault)
+
+    assert payload["scanned"] == 7
+    assert len(payload["files"]) == 6  # type: ignore[arg-type]
+
+
+def test_fresh_subprocess_rc_failure_logs_tail_without_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """beta.24: rc != 0 logs a scrubbed/capped JSON event.
+
+    The raised error and the 3600 s bound (Obs.7) carry neither the key nor
+    the child stderr.
+    """
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    monkeypatch.setenv("FAKE_KEY_ENV", "sk-secret-xyz")
+    captured: dict[str, object] = {}
+
+    def _run(*_args: object, **kwargs: object) -> object:
+        captured.update(kwargs)
+        return types.SimpleNamespace(
+            returncode=3,
+            stdout="",
+            stderr="x" * 2000 + " child boom sk-secret-xyz",
+        )
+
+    monkeypatch.setattr(server.subprocess, "run", _run)
+
+    with (
+        caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
+        pytest.raises(RuntimeError) as excinfo,
+    ):
+        server._run_fresh_refresh_subprocess(
+            vault, index_models={"fake/modelo-a"}, expected_model="fake/modelo-b"
+        )
+
+    assert captured["timeout"] == 3600
+    assert server._FRESH_REFRESH_TIMEOUT_SECONDS == 3600
+    assert "sk-secret-xyz" not in str(excinfo.value)
+    assert "child boom" not in str(excinfo.value)
+    failed = [e for e in _json_events(caplog) if e.get("event") == "fresh_refresh_failed"]
+    assert failed, caplog.text
+    event = failed[0]
+    assert event["kind"] == "rc_nonzero" and event["rc"] == 3
+    assert event["expected_model"] == "fake/modelo-b"
+    assert event["index_models"] == ["fake/modelo-a"]
+    tail = str(event["stderr_tail"])
+    assert len(tail) <= 500 and "***" in tail
+    assert "sk-secret-xyz" not in caplog.text
+
+
+def test_fresh_subprocess_timeout_is_typed_and_logged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """beta.24: timeout (and spawn `OSError`) are typed `RuntimeError`s.
+
+    Both log a scrubbed event; the child text never reaches the wire.
+    """
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    monkeypatch.setenv("FAKE_KEY_ENV", "sk-secret-xyz")
+
+    def _slow(*_args: object, **_kwargs: object) -> object:
+        raise subprocess.TimeoutExpired(
+            ["python", "-m", "tepochcalli_flow", "refresh"],
+            3600,
+            output="partial sk-secret-xyz",
+            stderr="tail sk-secret-xyz",
+        )
+
+    monkeypatch.setattr(server.subprocess, "run", _slow)
+
+    with (
+        caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
+        pytest.raises(RuntimeError) as excinfo,
+    ):
+        server._run_fresh_refresh_subprocess(vault)
+
+    assert "sk-secret-xyz" not in str(excinfo.value)
+    assert "partial" not in str(excinfo.value)
+    failed = [e for e in _json_events(caplog) if e.get("event") == "fresh_refresh_failed"]
+    assert failed and failed[0]["kind"] == "timeout"
+    assert "sk-secret-xyz" not in caplog.text and "***" in caplog.text
+
+    caplog.clear()
+
+    def _spawn(*_args: object, **_kwargs: object) -> object:
+        raise OSError("no exec sk-secret-xyz")
+
+    monkeypatch.setattr(server.subprocess, "run", _spawn)
+    with (
+        caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
+        pytest.raises(RuntimeError),
+    ):
+        server._run_fresh_refresh_subprocess(vault)
+    failed = [e for e in _json_events(caplog) if e.get("event") == "fresh_refresh_failed"]
+    assert failed and failed[0]["kind"] == "spawn_failed"
+    assert "sk-secret-xyz" not in caplog.text
+
+
+def test_mcp_tool_error_logged_for_typed_failure_not_for_internal(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """beta.24 wrapper: error payloads log `mcp_tool_error`, except `INTERNAL`.
+
+    The guard already logs the `INTERNAL` traceback, so no duplicate event.
+    """
+
+    async def _mismatch(**_kwargs: object) -> dict[str, object]:
+        return errors.model_mismatch({"fake/modelo-a"}, "fake/modelo-b")
+
+    monkeypatch.setattr(server.index_refresh_handler, "index_refresh", _mismatch)
+    with caplog.at_level(logging.INFO, logger="tepochcalli_mcp"):
+        result = asyncio.run(server.index_refresh())
+    assert result.is_error is True
+    events = [e for e in _json_events(caplog) if e.get("event") == "mcp_tool_error"]
+    assert events == [
+        {"event": "mcp_tool_error", "tool": "index_refresh", "code": "E_MODEL_MISMATCH"}
+    ]
+
+    caplog.clear()
+
+    async def _internal(**_kwargs: object) -> dict[str, object]:
+        return errors.internal()
+
+    monkeypatch.setattr(server.index_refresh_handler, "index_refresh", _internal)
+    with caplog.at_level(logging.INFO, logger="tepochcalli_mcp"):
+        result = asyncio.run(server.index_refresh())
+    assert result.is_error is True
+    assert [e for e in _json_events(caplog) if e.get("event") == "mcp_tool_error"] == []

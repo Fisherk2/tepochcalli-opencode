@@ -2,7 +2,8 @@
 
 Sources of truth: tasks/todo.md T4 (3 states + tokens assert <250 since
 [ADR-030](../../../../docs/adr/adr-030-techo-rag-status-extraction.md), Accepted 2026-12-17;
-the <220 of [ADR-025](../../../../docs/adr/deprecated/adr-025-techo-rag-status-220.md) is superseded);
+the <220 of [ADR-025](../../../../docs/adr/deprecated/adr-025-techo-rag-status-220.md)
+is superseded);
 specs/spec-mcp-server.md §Tool `rag_status` (literal shape) + §Budget;
 the T4-T10 drip rule: **zero time-dependent assertions**.
 
