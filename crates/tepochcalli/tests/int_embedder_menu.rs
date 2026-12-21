@@ -987,6 +987,44 @@ fn v14_v11_v12_llenan_el_buzon_sin_escribir_config() {
     );
 }
 
+/// TD-92 (V-08): a `cuda*` device over a CPU torch venv is rejected typed
+/// and the config stays byte-identical; with a GPU torch dist-info the
+/// same change passes (fake capable).
+#[test]
+fn v08_rechaza_cuda_sobre_torch_cpu_y_acepta_sobre_torch_gpu() {
+    let vault_with = |dist: &str| {
+        let vault = tmp();
+        let site = vault
+            .path()
+            .join(".tepochcalli/venv/lib/python3.12/site-packages");
+        std::fs::create_dir_all(site.join(dist)).expect("dist-info");
+        let config = vault.path().join(".tepochcalli/tepochcalli.toml");
+        std::fs::write(
+            &config,
+            "[embedding]\nprovider = \"local\"\nmodel = \"org/embed\"\ndevice = \"cpu\"\n",
+        )
+        .expect("config fixture");
+        (vault, config)
+    };
+    let (vault, config) = vault_with("torch-2.14.1+cpu.dist-info");
+    let before = std::fs::read_to_string(&config).expect("config");
+    assert_eq!(
+        set_embedder_device(vault.path(), "cuda:0"),
+        Err(WizardError::PhaseFailed),
+        "cuda over cpu torch never persists"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&config).expect("config intacta"),
+        before,
+        "config untouched on rejection"
+    );
+    let (vault, config) = vault_with("torch-2.14.1+cu130.dist-info");
+    set_embedder_device(vault.path(), "cuda:0").expect("cuda over cu130 torch passes (fake)");
+    assert!(std::fs::read_to_string(&config)
+        .expect("config")
+        .contains("device = \"cuda:0\""));
+}
+
 /// V-08: changing the device does not download, does not re-index and preserves the rest of
 /// the config (model and key) with 600 permissions.
 #[test]

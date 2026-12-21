@@ -134,6 +134,71 @@ fn marker(vault: &Path) -> String {
     std::fs::read_to_string(vault.join(INSTALLED_EXTRA_PATH)).unwrap_or_default()
 }
 
+/// Fake `uv sync` with its real FS effect (TD-92): on success it swaps the
+/// venv `torch-*.dist-info` to the `--extra` variant, like uv would — the
+/// plain `RecordingProc` leaves the fixture torch in place and U5's
+/// device-vs-extra verify would (correctly) reject the stale fixture.
+struct SyncProc {
+    inner: RecordingProc,
+    vault: std::path::PathBuf,
+}
+
+impl SyncProc {
+    fn scripted(
+        vault: &Path,
+        script: impl IntoIterator<Item = Result<tepochcalli::ports::CommandOutput, WizardError>>,
+    ) -> Self {
+        Self {
+            inner: RecordingProc::scripted(script),
+            vault: vault.to_path_buf(),
+        }
+    }
+
+    fn calls(&self) -> Vec<common::Call> {
+        self.inner.calls()
+    }
+
+    fn swap_torch(&self, extra: &str) {
+        let suffix = match extra {
+            "rocm714" => "rocm7.14",
+            other => other,
+        };
+        let site = self
+            .vault
+            .join(".tepochcalli/venv/lib/python3.12/site-packages");
+        if let Ok(entries) = std::fs::read_dir(&site) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with("torch-") && name.ends_with(".dist-info") {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
+            }
+        }
+        std::fs::create_dir_all(site.join(format!("torch-2.14.1+{suffix}.dist-info")))
+            .expect("dist-info post-sync");
+    }
+}
+
+impl tepochcalli::ports::CommandRunner for SyncProc {
+    fn run(
+        &self,
+        program: &str,
+        args: &[&str],
+        cwd: &Path,
+        env: &[(&str, &str)],
+    ) -> Result<tepochcalli::ports::CommandOutput, WizardError> {
+        let out = self.inner.run(program, args, cwd, env);
+        if out.is_ok() && args.contains(&"sync") {
+            if let Some(pos) = args.iter().position(|arg| *arg == "--extra") {
+                if let Some(extra) = args.get(pos + 1) {
+                    self.swap_torch(extra);
+                }
+            }
+        }
+        out
+    }
+}
+
 /// Field beta.19 §A: API embedder with no `device` + cu126 venv ⇒ Update syncs
 /// with `--extra cu126` (not cpu), announces no flip and does not re-probe the host.
 #[test]
@@ -213,7 +278,7 @@ fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
         "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cuda\"\n",
         &["torch-2.14.1+cpu.dist-info"],
     );
-    let proc = RecordingProc::scripted([cmd_ok(""), cmd_ok("")]);
+    let proc = SyncProc::scripted(vault.path(), [cmd_ok(""), cmd_ok("")]);
     let http = FakeHttp::new(HashMap::new());
     let host = host_nvidia_cc(6, 0);
     let ui = TapUi::new(vec![0], vec![]);
@@ -290,7 +355,7 @@ fn update_announces_a_decided_flip_before_v19_then_reuses_the_marker() {
     let site = vault
         .path()
         .join(".tepochcalli/venv/lib/python3.12/site-packages");
-    std::fs::remove_dir_all(site.join("torch-2.14.1+cpu.dist-info")).expect("fuera torch cpu");
+    let _ = std::fs::remove_dir_all(site.join("torch-2.14.1+cpu.dist-info"));
     std::fs::create_dir_all(site.join("torch-2.14.1+cu126.dist-info")).expect("torch cu126");
     write_rel(
         vault.path(),
@@ -405,6 +470,55 @@ fn config_embedder_writes_marker_without_syncing_the_venv() {
     assert_eq!(marker(api.path()), "cu126\n");
 }
 
+/// TD-92: `config embedder` with the gate skipped (non-interactive) must
+/// never persist a `cuda` device over the CPU torch in the venv: typed
+/// `PhaseFailed` before C3, TOML and marker untouched (snapshot download
+/// already spent is kept, like a gate failure).
+#[test]
+fn config_embedder_rejects_cuda_device_over_cpu_torch_without_gate() {
+    const NEW_MODEL: &str = "BAAI/bge-m3";
+    const NEW_SHA: &str = "2222222222222222222222222222222222222222";
+    let dir = tempfile::tempdir().expect("vault fixture");
+    // Hand-edited live device (the beta.22 field shape): the pick preserves
+    // the live `cuda` (ADR-015(c) in `preset_to_pick`), the venv stays CPU.
+    write_rel(
+        dir.path(),
+        ".tepochcalli/tepochcalli.toml",
+        "[embedding]\nprovider = \"local\"\nmodel = \"old\"\ndevice = \"cuda\"\n",
+    );
+    std::fs::create_dir_all(dir.path().join(".tepochcalli/models")).expect("models dir");
+    let site = dir
+        .path()
+        .join(".tepochcalli/venv/lib/python3.12/site-packages");
+    std::fs::create_dir_all(site.join("torch-2.14.1+cpu.dist-info")).expect("dist-info cpu");
+    let before =
+        std::fs::read_to_string(dir.path().join(".tepochcalli/tepochcalli.toml")).expect("toml");
+
+    preselect_model(dir.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
+    let proc = RecordingProc::scripted([cmd_ok("")]);
+    let http = FakeHttp::new(HashMap::new());
+    let host = host_16gb();
+    let ui = TapUi::new(vec![], vec![]);
+    let deps = ChangeDeps {
+        ui: &ui,
+        host: &host,
+        proc: &proc,
+        http: &http,
+        cancel: CancelToken::new(),
+        uvx: std::path::PathBuf::from("uvx"),
+        non_interactive: true,
+    };
+    let err = run_embedder_change(&deps, dir.path(), &ChangeOptions { confirm: true })
+        .expect_err("cuda over cpu torch must fail before C3");
+    assert_eq!(err, WizardError::PhaseFailed);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".tepochcalli/tepochcalli.toml")).expect("toml"),
+        before,
+        "config intact: the incompatible device was never persisted"
+    );
+    assert_eq!(read_marker(dir.path()), None, "no marker recorded");
+}
+
 /// F-1: flip decided by `config embedder` (cu126 marker, old cpu torch) with
 /// equal `uv.lock` and I5 done ⇒ V-19 announces it and U5 runs the sync even though the
 /// normal guard would skip it; the second Update neither re-probes nor syncs.
@@ -426,7 +540,7 @@ fn decided_flip_forces_u5_sync_even_with_unchanged_lock_and_i5_done() {
         "{\"model\":\"BAAI/bge-m3\",\"dims\":1}\n",
     );
     record_sync(vault.path(), "cu126");
-    let proc = RecordingProc::scripted([cmd_ok(""), cmd_ok("")]);
+    let proc = SyncProc::scripted(vault.path(), [cmd_ok(""), cmd_ok("")]);
     let http = FakeHttp::new(HashMap::new());
     let host = host_nvidia_cc(6, 0);
     let ui = TapUi::new(vec![0], vec![]);
@@ -473,7 +587,7 @@ fn decided_flip_forces_u5_sync_even_with_unchanged_lock_and_i5_done() {
     let site = vault
         .path()
         .join(".tepochcalli/venv/lib/python3.12/site-packages");
-    std::fs::remove_dir_all(site.join("torch-2.14.1+cpu.dist-info")).expect("fuera torch cpu");
+    let _ = std::fs::remove_dir_all(site.join("torch-2.14.1+cpu.dist-info"));
     std::fs::create_dir_all(site.join("torch-2.14.1+cu126.dist-info")).expect("torch cu126");
     let proc2 = RecordingProc::scripted([]);
     let ui2 = TapUi::new(vec![0], vec![]);
@@ -556,7 +670,7 @@ fn update_flip_cases_cover_marker_ambiguity_and_missing_evidence() {
         if let Some(extra) = mark {
             record_sync(vault.path(), extra);
         }
-        let proc = RecordingProc::scripted([cmd_ok(""), cmd_ok("")]);
+        let proc = SyncProc::scripted(vault.path(), [cmd_ok(""), cmd_ok("")]);
         let http = FakeHttp::new(HashMap::new());
         let host = host_nvidia_cc(cc.0, cc.1);
         let ui = TapUi::new(vec![], vec![]);

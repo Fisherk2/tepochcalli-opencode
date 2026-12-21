@@ -213,6 +213,8 @@ fn finder_mapping_contains(body: &str, package: &str) -> bool {
 }
 
 /// The runtime config the registered server loads (`provider` is its anchor).
+/// TD-92: a local `cuda*` device over a CPU torch extra is also a failed
+/// verification — never a green install with a device the wheel cannot run.
 fn check_runtime_config(vault: &Path) -> Result<(), WizardError> {
     const CONFIG: &str = "tepochcalli.toml";
     let path = super::embedder_menu::config_path(vault);
@@ -222,11 +224,24 @@ fn check_runtime_config(vault: &Path) -> Result<(), WizardError> {
             super::installer::RUNTIME_DIR
         ))
     })?;
-    if config_value(&body, "provider").is_none() {
+    let Some(provider) = config_value(&body, "provider") else {
         return Err(verify_failed(&format!(
             "{}/{CONFIG}: no `provider` line",
             super::installer::RUNTIME_DIR
         )));
+    };
+    if provider == "local" {
+        let device = config_value(&body, "device");
+        let extra = super::installed_extra::effective_extra(vault);
+        if super::installed_extra::device_extra_incompatible(device.as_deref(), extra) {
+            return Err(verify_failed(&format!(
+                "{}/{CONFIG}: device `{}` requires a CUDA/ROCm torch build but the installed \
+                 torch is the `cpu` extra; {}",
+                super::installer::RUNTIME_DIR,
+                device.as_deref().unwrap_or_default(),
+                super::installed_extra::DEVICE_REMEDY
+            )));
+        }
     }
     Ok(())
 }
@@ -434,6 +449,54 @@ mod tests {
             assert_eq!(err, WizardError::PhaseFailed, "case: {name}");
             assert!(tail.contains(expected), "case {name}: {tail}");
         }
+    }
+
+    /// TD-92: verify is the last FS gate before success — a local `cuda*`
+    /// device over a CPU torch extra fails typed with the single remedy;
+    /// GPU extras (fake dist-info) and cpu devices pass untouched.
+    #[test]
+    fn verify_rejects_cuda_device_over_cpu_torch_only() {
+        fn with_toml_and_torch(toml: &str, dist_info: Option<&str>) -> tempfile::TempDir {
+            let vault = installed_vault();
+            std::fs::write(super::super::embedder_menu::config_path(vault.path()), toml)
+                .expect("config");
+            if let Some(dist) = dist_info {
+                let site = vault
+                    .path()
+                    .join(".tepochcalli/venv/lib/python3.13/site-packages");
+                std::fs::create_dir_all(site.join(dist)).expect("dist-info");
+            }
+            vault
+        }
+        let local = |device: &str| {
+            format!("[embedding]\nprovider = \"local\"\nmodel = \"m\"\ndevice = \"{device}\"\n")
+        };
+        // cuda* + cpu torch ⇒ typed failure naming the remedy.
+        let vault = with_toml_and_torch(&local("cuda"), Some("torch-2.14.1+cpu.dist-info"));
+        let (err, tail) = verify_error(vault.path());
+        assert_eq!(err, WizardError::PhaseFailed);
+        assert!(tail.contains("requires a CUDA/ROCm torch"), "{tail}");
+        assert!(
+            tail.contains("uvx tepochcalli config embedder"),
+            "single remedy: {tail}"
+        );
+        // cuda + capable fake GPU extras ⇒ pass.
+        for dist in [
+            "torch-2.14.1+cu130.dist-info",
+            "torch-2.14.1+rocm7.14.dist-info",
+        ] {
+            let vault = with_toml_and_torch(&local("cuda:1"), Some(dist));
+            super::verify_installation(vault.path()).expect("GPU extra verifies");
+        }
+        // cpu device over cpu torch (and no-device local) ⇒ pass.
+        let vault = with_toml_and_torch(&local("cpu"), Some("torch-2.14.1+cpu.dist-info"));
+        super::verify_installation(vault.path()).expect("cpu device verifies");
+        // Non-local provider: a stray device line is not a local load.
+        let vault = with_toml_and_torch(
+            "[embedding]\nprovider = \"none\"\ndevice = \"cuda\"\n",
+            Some("torch-2.14.1+cpu.dist-info"),
+        );
+        super::verify_installation(vault.path()).expect("provider none verifies");
     }
 
     #[test]

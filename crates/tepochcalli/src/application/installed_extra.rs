@@ -8,9 +8,10 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use crate::ports::GpuVendor;
+use crate::domain::WizardError;
+use crate::ports::{CommandRunner, GpuVendor};
 
-use super::installer::{runtime_dir, VENV_DIR_NAME};
+use super::installer::{runtime_dir, venv_python, VENV_DIR_NAME};
 
 /// Marker of the last registered extra (sync or `config embedder`;
 /// trimmed; unknown is ignored). The venv sends via
@@ -161,12 +162,91 @@ pub fn effective_extra(vault: &Path) -> Option<&'static str> {
     derived_from_venv(vault).or_else(|| read_marker(vault))
 }
 
+/// Positive-evidence incompatibility (TD-92): a persisted `cuda`/`cuda:N`
+/// device over a CPU-only torch extra can never run — the flow precheck
+/// (`E_DEVICE_UNSUPPORTED`) would reject every load. Unknown extra (`None`)
+/// is NOT rejected here: with no evidence the FS check stays silent and the
+/// runtime/gate precheck stays the typed proof.
+#[must_use]
+pub fn device_extra_incompatible(device: Option<&str>, extra: Option<&str>) -> bool {
+    matches!(device, Some(d) if d == "cuda" || d.starts_with("cuda:")) && extra == Some("cpu")
+}
+
+/// Remedy named in every device-incompatibility detail (single remedy).
+pub const DEVICE_REMEDY: &str =
+    "remedy: `uvx tepochcalli config embedder` and choose a compatible device (e.g. cpu)";
+
+/// Cheap device probe (no model load): `torch` itself is the oracle — a
+/// tiny kernel on the requested device fails on a CPU wheel, an unavailable
+/// CUDA, an out-of-range index or an arch the wheel does not compile. The
+/// device travels as `argv[1]`, never interpolated into the script.
+const DEVICE_CHECK: &str = "import sys, torch; d = sys.argv[1]; \
+assert torch.cuda.is_available(), f'device {d!r}: CUDA not available in this torch build'; \
+assert float((torch.ones(3, device=d) + 1).sum().cpu()) == 6.0, f'device {d!r}: kernel did not run'";
+
+/// Runs [`DEVICE_CHECK`] with the venv interpreter; non-zero status is a
+/// typed `PhaseFailed` (the caller stashes the remedy detail). Non-CUDA
+/// devices are a no-op — cpu/mps/auto run on any wheel.
+pub fn run_device_probe(
+    proc: &dyn CommandRunner,
+    vault: &Path,
+    device: &str,
+) -> Result<(), WizardError> {
+    if !(device == "cuda" || device.starts_with("cuda:")) {
+        return Ok(());
+    }
+    let project = runtime_dir(vault);
+    let python = venv_python(&project.join(VENV_DIR_NAME));
+    let interpreter = python.to_str().ok_or(WizardError::Internal)?;
+    let out = proc.run_with_timeout(
+        interpreter,
+        &["-c", DEVICE_CHECK, device],
+        &project,
+        &[],
+        std::time::Duration::from_secs(120),
+    )?;
+    if out.status == 0 {
+        Ok(())
+    } else {
+        Err(WizardError::PhaseFailed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        derived_from_venv, effective_extra, params_for_extra, read_marker, record_sync,
-        INSTALLED_EXTRA_PATH,
+        derived_from_venv, device_extra_incompatible, effective_extra, params_for_extra,
+        read_marker, record_sync, run_device_probe, DEVICE_CHECK, INSTALLED_EXTRA_PATH,
     };
+    use crate::domain::WizardError;
+    use crate::ports::{CommandOutput, CommandRunner};
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    /// Records argv and answers with a scripted status (probe fake).
+    struct ProbeFake {
+        status: i32,
+        calls: RefCell<Vec<Vec<String>>>,
+    }
+
+    impl CommandRunner for ProbeFake {
+        fn run(
+            &self,
+            _program: &str,
+            args: &[&str],
+            _cwd: &Path,
+            _env: &[(&str, &str)],
+        ) -> Result<CommandOutput, WizardError> {
+            self.calls
+                .borrow_mut()
+                .push(args.iter().map(|arg| (*arg).to_string()).collect());
+            Ok(CommandOutput {
+                status: self.status,
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        }
+    }
 
     fn vault_with_dist_info(names: &[&str]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("vault fixture");
@@ -290,6 +370,74 @@ mod tests {
                 "the tmp symlink is removed without being followed"
             );
         }
+    }
+
+    /// TD-92: only positive evidence convicts — `cuda*` over the `cpu`
+    /// extra; GPU extras (cu126/cu130/rocm714) and cpu devices pass, and
+    /// unknown evidence (`None`) never rejects on FS alone.
+    #[test]
+    fn device_extra_incompatible_only_for_cuda_over_cpu_torch() {
+        for device in ["cuda", "cuda:0", "cuda:9"] {
+            assert!(
+                device_extra_incompatible(Some(device), Some("cpu")),
+                "{device} over cpu torch"
+            );
+            for extra in ["cu126", "cu130", "rocm714"] {
+                assert!(
+                    !device_extra_incompatible(Some(device), Some(extra)),
+                    "{device} over {extra} torch"
+                );
+            }
+            assert!(
+                !device_extra_incompatible(Some(device), None),
+                "{device} unknown"
+            );
+        }
+        for device in ["cpu", "mps", "auto"] {
+            assert!(
+                !device_extra_incompatible(Some(device), Some("cpu")),
+                "{device}"
+            );
+            assert!(
+                !device_extra_incompatible(Some(device), Some("cu130")),
+                "{device}"
+            );
+        }
+        assert!(!device_extra_incompatible(None, Some("cpu")), "no device");
+    }
+
+    /// TD-92 probe: device travels as argv (never interpolated), a capable
+    /// fake passes and a failing kernel/CUDA exits typed; non-CUDA is a no-op.
+    #[test]
+    fn device_probe_passes_argv_and_types_failure() {
+        let vault = tempfile::tempdir().expect("vault fixture");
+        let ok = ProbeFake {
+            status: 0,
+            calls: RefCell::new(Vec::new()),
+        };
+        run_device_probe(&ok, vault.path(), "cuda:2").expect("capable fake passes");
+        let calls = ok.calls.borrow();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0][0], "-c");
+        assert_eq!(calls[0][1], DEVICE_CHECK, "script is the shared constant");
+        assert_eq!(calls[0][2], "cuda:2", "device as argv, not interpolated");
+        drop(calls);
+
+        let bad = ProbeFake {
+            status: 1,
+            calls: RefCell::new(Vec::new()),
+        };
+        assert_eq!(
+            run_device_probe(&bad, vault.path(), "cuda"),
+            Err(WizardError::PhaseFailed),
+            "cpu torch / no CUDA / bad index / unsupported arch ⇒ typed failure"
+        );
+        assert_eq!(
+            run_device_probe(&bad, vault.path(), "cpu"),
+            Ok(()),
+            "non-CUDA devices never probe"
+        );
+        assert_eq!(bad.calls.borrow().len(), 1, "cpu device spawns nothing");
     }
 
     #[test]

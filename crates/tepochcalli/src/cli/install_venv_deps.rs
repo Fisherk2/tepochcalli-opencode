@@ -4,7 +4,9 @@
 
 use tepochcalli::adapters::SysHostProbe;
 use tepochcalli::application::failure::log_milestone;
-use tepochcalli::application::installed_extra::{extra_for_sync, record_sync};
+use tepochcalli::application::installed_extra::{
+    extra_for_sync, record_sync, run_device_probe, DEVICE_REMEDY,
+};
 use tepochcalli::application::{
     apply_trust_consent, compensate_phase7, home_view, mark_phase_done, offer_cpu_retry,
     read_completed_report, run_deps_sync, run_install_gate, run_phase4, run_phase7, run_venv_setup,
@@ -257,7 +259,63 @@ fn gate_and_verify(
             }
             Ok(false) => {
                 emit_log("embedder: gate omitted (V-20 skipped by user); model unverified");
-                base
+                // TD-92: skipping the model gate must not skip the device
+                // proof. A cheap torch probe (no model load) runs on any
+                // persisted `cuda*` device; failure is typed before success
+                // — interactively it offers the same CPU retry as a gate
+                // failure, otherwise it fails the stage with the remedy.
+                if base.provider == "local" && should_offer_cpu_retry(base.device.as_deref()) {
+                    let device = base.device.clone().unwrap_or_default();
+                    match run_device_probe(aware, path.as_path(), &device) {
+                        Ok(()) => base,
+                        Err(err) => {
+                            tepochcalli::domain::error::stash_phase_detail(
+                                "I5 device check failed".to_string(),
+                                &format!(
+                                    "device `{device}` is not usable with the installed torch \
+                                     build (no CUDA, index out of range, or unsupported arch); \
+                                     {DEVICE_REMEDY}"
+                                ),
+                            );
+                            if flags.non_interactive {
+                                return Err(stage_failed(ui, path, Stage::I5, flags, err));
+                            }
+                            let cause = format!(
+                                "device `{device}` is not usable with the installed torch build"
+                            );
+                            match offer_cpu_retry(ui, &cause) {
+                                Ok(true) => match write_install_config(
+                                    path.as_path(),
+                                    &InstallPlan::Local {
+                                        model: model.clone(),
+                                        revision: base.revision.clone(),
+                                        device: "cpu".to_string(),
+                                        vendor: None,
+                                    },
+                                ) {
+                                    Err(write_err) => {
+                                        return Err(stage_failed(
+                                            ui,
+                                            path,
+                                            Stage::I5,
+                                            flags,
+                                            write_err,
+                                        ));
+                                    }
+                                    Ok(()) => {
+                                        let _ = tepochcalli::domain::error::take_phase_detail();
+                                        let mut retried = base;
+                                        retried.device = Some("cpu".to_string());
+                                        retried
+                                    }
+                                },
+                                _ => return Err(stage_failed(ui, path, Stage::I5, flags, err)),
+                            }
+                        }
+                    }
+                } else {
+                    base
+                }
             }
             Err(err) => return Err(stage_failed(ui, path, Stage::I5, flags, err)),
         }
@@ -305,15 +363,24 @@ mod tests {
 
     impl FakeRunner {
         fn ok() -> Self {
-            let ok = |()| {
-                Ok(CommandOutput {
-                    status: 0,
-                    stdout: String::new(),
-                    stderr: String::new(),
-                })
-            };
+            // sync + import-check + TD-92 device probe (skipped gate, cuda).
+            Self::with_statuses([0, 0, 0])
+        }
+
+        fn with_statuses(statuses: [i32; 3]) -> Self {
             Self {
-                script: RefCell::new(VecDeque::from([ok(()), ok(())])),
+                script: RefCell::new(
+                    statuses
+                        .into_iter()
+                        .map(|status| {
+                            Ok(CommandOutput {
+                                status,
+                                stdout: String::new(),
+                                stderr: String::new(),
+                            })
+                        })
+                        .collect(),
+                ),
                 calls: RefCell::new(Vec::new()),
             }
         }
@@ -444,6 +511,28 @@ mod tests {
                 .windows(2)
                 .any(|pair| pair == ["--extra", "rocm714"]),
             "the sync uses the report's extra: {calls:?}"
+        );
+        assert_eq!(
+            calls.len(),
+            3,
+            "sync + import-check + device probe: {calls:?}"
+        );
+        assert_eq!(calls[2][0], "-c", "probe argv: {:?}", calls[2]);
+        assert_eq!(calls[2][2], "cuda", "device as argv: {:?}", calls[2]);
+        drop(dir);
+    }
+
+    /// TD-92: `--non-interactive` (gate omitted) with a `cuda` device whose
+    /// probe fails (CPU torch / no CUDA / bad index / unsupported arch) ⇒
+    /// typed stage failure, never a green I5.
+    #[test]
+    fn i5_skipped_gate_with_unusable_cuda_device_fails() {
+        let _ = tepochcalli::domain::error::take_phase_detail();
+        let runner = FakeRunner::with_statuses([0, 0, 1]);
+        let (dir, _vault, out) = run_i5_fixture(&runner);
+        assert_eq!(
+            out.expect_err("probe failure must fail I5"),
+            WizardError::PhaseFailed.exit_code()
         );
         drop(dir);
     }

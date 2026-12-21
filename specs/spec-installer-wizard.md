@@ -488,6 +488,7 @@ Refines §Amendment beta.17 (V-12 and its probe) without touching stages I/U/C/D
 ### beta.22 acceptance criteria
 
 * beta.20→beta.21 (only the own root version changes): empty delta, no ~144-line list nor re-sync. A changed pin ⇒ one line and sync. A decided flip ⇒ announced at V‑19 before being charged.
+* **TD-92 device-usable check:** Install I5 with a skipped V-20 gate still runs a cheap torch probe on a persisted `cuda*` device (failure ⇒ typed stage failure, or the same interactive CPU retry as a gate failure); `verify_installation` and both `config embedder` writers (C3, V-08) reject a local `cuda*` device over a CPU torch extra before persisting/succeeding, with the single remedy `uvx tepochcalli config embedder` choosing a compatible device — the real-GPU cu126/cu130/ROCm runs remain TD-92 field residuals.
 
 ## References
 

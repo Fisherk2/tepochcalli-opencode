@@ -427,6 +427,24 @@ fn write_change_config(
         .as_deref()
         .or(live.as_deref())
         .unwrap_or("cpu");
+    // TD-92: never persist a `cuda*` device over the CPU torch actually in
+    // the venv (the gate, when run, already typed this; a skipped gate must
+    // not bypass it). The marker is NOT consulted: it records the desired
+    // extra, the venv dist-info records the installed one.
+    if super::installed_extra::device_extra_incompatible(
+        Some(device),
+        super::installed_extra::derived_from_venv(vault),
+    ) {
+        crate::domain::error::stash_phase_detail(
+            "C3 device check failed".to_string(),
+            &format!(
+                "device `{device}` requires a CUDA/ROCm torch build but the installed \
+                 torch is the `cpu` extra; {}",
+                super::installed_extra::DEVICE_REMEDY
+            ),
+        );
+        return Err(WizardError::PhaseFailed);
+    }
     let mut out = local_config(
         CHANGE_LOCAL_HEADER,
         packed.model,

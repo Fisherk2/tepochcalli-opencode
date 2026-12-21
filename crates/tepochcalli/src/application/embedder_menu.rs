@@ -129,6 +129,21 @@ pub fn set_embedder_device(vault: &Path, device: &str) -> Result<(), WizardError
     if !crate::domain::is_valid_device(device) {
         return Err(WizardError::ModelInvalid);
     }
+    // TD-92 (V-08): never persist a `cuda*` device over a CPU torch venv.
+    if super::installed_extra::device_extra_incompatible(
+        Some(device),
+        super::installed_extra::derived_from_venv(vault),
+    ) {
+        crate::domain::error::stash_phase_detail(
+            "device change rejected".to_string(),
+            &format!(
+                "device `{device}` requires a CUDA/ROCm torch build but the installed \
+                 torch is the `cpu` extra; {}",
+                super::installed_extra::DEVICE_REMEDY
+            ),
+        );
+        return Err(WizardError::PhaseFailed);
+    }
     let path = config_path(vault);
     let body = std::fs::read_to_string(&path).map_err(|_| WizardError::Internal)?;
     let mut out = String::new();
