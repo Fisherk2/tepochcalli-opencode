@@ -609,15 +609,13 @@ Field measurement on beta.22 (`text-embedding-3-small` via litellm/API, host `op
 
 | Problem | Solution |
 | --- | --- |
-| Model download stalls at 0% for minutes before `Fetching`, with an `unauthenticated` warning | Wait: this is Hugging Face's anonymous metadata phase before the first `Fetching`, the bar shows no percentage during it, and rate-limit retries can extend it. Keep the connection and give it several minutes. Ctrl+C cancels safely with rollback (exit **41**) and you can retry; exporting a token in your terminal does not speed up this wizard download. |
-| Download or installation interrupted | Re-run `uvx tepochcalli` (use `--resume` when the wizard suggests it); do not delete `.tepochcalli/` by hand. Exit **41** = you cancelled; **42** = failure with leftovers (rollback incomplete) — check the message shown, then retry |
+| Model download stalls at 0% for minutes before `Fetching`, with an `unauthenticated` warning | Wait: this is Hugging Face's anonymous metadata phase before the first `Fetching`, the bar shows no percentage during it, and rate-limit retries can extend it. Keep the connection and give it several minutes. Pressing Ctrl+C cancels safely with rollback, and you can retry; exporting a token in your terminal does not speed up this wizard download. |
+| Download or installation interrupted | Pressing Ctrl+C cancels safely with rollback. Re-run `uvx tepochcalli` (use `--resume` when the wizard suggests it); do not delete `.tepochcalli/` by hand. If you cancelled or something failed, check the message shown, then retry |
 | Installed in the wrong folder | Re-run `uvx tepochcalli --vault <dir>`, or run `uvx tepochcalli` from the vault root you intended |
 | No network during install / update / embedder change | Reconnect and retry. Preflight cancels before the first write with rollback; there is no degraded installation |
 | `uvx tepochcalli` runs an old version | `uvx --refresh tepochcalli` (or `uvx tepochcalli@latest`) |
-| PyPI shows `0.1.0b2` but the CLI prints `0.1.0-beta.2` | Same release after PEP 440 normalization — not a mismatch |
-| macOS / Windows: `uvx tepochcalli` fails | Only a Linux x86_64 wheel is published; run the wizard on a Linux x86_64 machine |
-| `uv` bootstrap fails on `HOME`/XDG | Point `HOME` (and `XDG_DATA_HOME`, if set) to a local, exec-capable directory and retry — the wizard runs the downloaded `uv` from the OS state directory |
-| GitHub Release has no `install.sh` binary assets | Those scripts only work when binary assets exist; use the PyPI wheel with `uvx tepochcalli` |
+| macOS / Windows: `uvx tepochcalli` fails | Tepochcalli is only available for Linux x86_64; run the wizard on a Linux x86_64 machine |
+| `uv` bootstrap fails | Check that `HOME` is set and writable, then retry; reinstall `uv` if it still fails |
 | MCP `tepochcalli-rag` reports failed / NotFound right after a (re)install on the same path | Restart the OpenCode services and reopen OpenCode from the vault root; this clears the retained registration for that path |
 | OpenCode was opened from a subdirectory and the MCP cannot find its runtime | Always open OpenCode from the vault root — the folder containing `opencode.json` and `.tepochcalli/` — not from a subdirectory |
 | `rag_status` shows `config.valid == false` | Ask the agent in OpenCode for `rag_status` and read `config.problems` / `config.unknown_env`; fix typos such as `INDEXER_DRI` in `opencode.json`, then restart the MCP |
