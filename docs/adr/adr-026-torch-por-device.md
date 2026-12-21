@@ -74,3 +74,10 @@ The unconditional CPU pin of `torch==2.14.1` (2026-10-21, via source to `pytorch
 * **Success metrics:** an installation with `device = "cuda"` contains `torch+cu130` and its `embed-check` runs with `--device cuda…`; one with `cpu`, `torch+cpu`; `just payload-lock-check` green.
 * **Next review date:** 2027-06-10
 * **Revisit triggers:** the torch pin stops publishing a CUDA or CPU build in its index; a new backend appears (another `cuXXX`/`mps`) that the wizard must offer; `default-extras` demonstrates safe semantics against `conflicts`.
+
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded (this ADR's `device`→extra mapping, §3 Option A / §4):** `cuda`/`cuda:N` → `cu130` is replaced by the compute-capability mapping of [ADR-027](adr-027-torch-por-compute-capability.md) (`cuda` + 5.0 ≤ CC <7.5 → `cu126`, rest of CUDA → `cu130`, unknown CC → `cu130`) and extended by [ADR-028](adr-028-rocm-amd.md) (fourth `rocm714` extra for AMD GPUs on Linux).
+* **Remains in force:** conflicting extras in a single lock, per-invocation `--extra` + `--no-dev` + `UV_LINK_MODE=copy`, and the `embed-check` gate with `--device` up to `SentenceTransformer(device=...)` (`obsidian-workspace/.tepochcalli/pyproject.toml` conflicts block).

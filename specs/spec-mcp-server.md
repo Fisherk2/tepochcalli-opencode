@@ -327,7 +327,7 @@ Criteria (contracted in beta.18; detail in ADR-020/021): `config.path == ".tepoc
 
 ## Amendment 2026-12-08 — `rag_status` ceiling 220 and `config.model_dir` (Accepted 2026-12-08)
 
-Decision: [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md). Replaces at its point "NO `embedder.model_dir` is added" and 2026-12-07's <200: the canonical destination is **`config.model_dir`** (not in `embedder`; short relative form, B′-validated), the ceiling rises to **<220 tokens** (`RAG_STATUS_TOKEN_CEILING`) —the field adds ~9 and the diagnostic state measures 205 (healthy 157 · `none` 167 · mismatch 157 · 3 roots 174)— and D7.3, `search` 1600, criterion 4 and the converter stay intact. Gates: `test_payload_stays_under_220_tokens_in_every_state`, `_assert_tokens_under_ceiling` and the wire asserts in `test_mcp_contract`.
+Decision: [ADR-025](../docs/adr/deprecated/adr-025-techo-rag-status-220.md). Replaces at its point "NO `embedder.model_dir` is added" and 2026-12-07's <200: the canonical destination is **`config.model_dir`** (not in `embedder`; short relative form, B′-validated), the ceiling rises to **<220 tokens** (`RAG_STATUS_TOKEN_CEILING`) —the field adds ~9 and the diagnostic state measures 205 (healthy 157 · `none` 167 · mismatch 157 · 3 roots 174)— and D7.3, `search` 1600, criterion 4 and the converter stay intact. Gates: `test_payload_stays_under_220_tokens_in_every_state`, `_assert_tokens_under_ceiling` and the wire asserts in `test_mcp_contract`.
 
 ## Amendment 2026-12-10 — `protocol: "legacy"` in the managed entry (beta.13)
 
@@ -357,7 +357,7 @@ Config correction, without rewriting the previous Accepted text: the managed ent
 ### Additive `rag_status`: host, in-progress conversion and last probe
 
 * Three additions, **all omitted if absent** (current shape intact when they do not apply): `embedder.api_base_host` — **only the host** of the configured `api_base` (no scheme, port, path, query or userinfo; revealing the full destination adds no diagnosis and does add surface); `embedder.last_probe` — summary of the last manual probe if any (`dims`+`latency_ms` on success, classified `cause` on failure), absent if never probed; `index.conversion_in_progress` — flag present as `true` **only while** a blocking conversion is in progress in this process.
-* The [ADR-025](../docs/adr/adr-025-techo-rag-status-220.md) ceiling (`<220` tokens) **is not touched in this freeze**: the implementation re-measures it with the fields present and, if a state exceeds it, reports it before touching the ceiling. `search` (1600) and criterion 4, intact.
+* The [ADR-025](../docs/adr/deprecated/adr-025-techo-rag-status-220.md) ceiling (`<220` tokens) **is not touched in this freeze**: the implementation re-measures it with the fields present and, if a state exceeds it, reports it before touching the ceiling. `search` (1600) and criterion 4, intact.
 
 ### MCP log
 

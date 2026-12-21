@@ -3,7 +3,7 @@
 * **Status:** Accepted, 2026-12-11 — owner's FTR: automatic cu126 chosen via question in session 2026-12-11
 * **Date:** 2026-12-11
 * **Decision Makers:** Fisherk2 (owner; decision in session 2026-12-11: GPU with CC <7.5 → extra `cu126` auto-selected by the probed CC)
-* **Consulted:** [ADR-026](deprecated/adr-026-torch-por-device.md) (variant by device; this ADR **supersedes** only its device→extra mapping, the rest remains in force) · [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (explicit device) · PyTorch primary source `torch/cuda/__init__.py` v2.14.1 (`PYTORCH_RELEASES_CODE_CC`) · PyTorch indexes verified 2026-12-11
+* **Consulted:** [ADR-026](adr-026-torch-por-device.md) (variant by device; this ADR **supersedes** only its device→extra mapping, the rest remains in force) · [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (explicit device) · PyTorch primary source `torch/cuda/__init__.py` v2.14.1 (`PYTORCH_RELEASES_CODE_CC`) · PyTorch indexes verified 2026-12-11
 * **Informed:** maintainers of the payload `pyproject.toml`/`uv.lock` and of the wizard (`installer_venv`, host probe)
 * **Traceability:** beta.13 field failure (GTX 1050, sm_61: the `+cu130` wheel does not compile its architecture and the `embed-check` gate dies loading the model); lock regenerated 2026-12-11: 163 → 180 packages, 914 181 → 977 770 bytes, with `torch 2.14.1+cu126` present (linux+win)
 
@@ -67,7 +67,7 @@ ADR-026 maps every CUDA device to the single `cu130` wheel. But PyTorch compiles
 
 ## 7. Related Decisions
 
-* [ADR-026](deprecated/adr-026-torch-por-device.md) — variant by device: **this ADR supersedes only its device→extra mapping** (`cuda`→`cu130` becomes `cuda+CC<7.5`→`cu126`); the rest of ADR-026 (conflicting extras, `--no-dev`, `UV_LINK_MODE=copy`, gate with `--device`) remains in force intact.
+* [ADR-026](adr-026-torch-por-device.md) — variant by device: **this ADR supersedes only its device→extra mapping** (`cuda`→`cu130` becomes `cuda+CC<7.5`→`cu126`); the rest of ADR-026 (conflicting extras, `--no-dev`, `UV_LINK_MODE=copy`, gate with `--device`) remains in force intact.
 * [ADR-015](adr-015-dispositivo-inferencia-wizard.md) — explicit device: the CC does not auto-select any device; it only chooses the wheel within the already chosen device.
 * [ADR-018](adr-018-refresco-pines-dependencias-payload.md) — pin policy: the `torch==2.14.1` pin does not change.
 

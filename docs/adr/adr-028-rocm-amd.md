@@ -3,7 +3,7 @@
 * **Status:** Accepted, 2026-12-11 — owner's decisions via question in session 2026-12-11 (full AMD now in beta.14; rocm7.14 TheRock variant; badges per vendor; wrong vendor blocked)
 * **Date:** 2026-12-11
 * **Decision Makers:** Fisherk2 (owner)
-* **Consulted:** [ADR-026](deprecated/adr-026-torch-por-device.md) (variant by device) · [ADR-027](adr-027-torch-por-compute-capability.md) (cu126 by CC; this ADR extends its mapping, does not touch it) · [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (explicit device) · PyTorch docs on HIP (`torch.device('cuda')` is the HIP device) · PyTorch/AMD indexes verified 2026-12-11
+* **Consulted:** [ADR-026](adr-026-torch-por-device.md) (variant by device) · [ADR-027](adr-027-torch-por-compute-capability.md) (cu126 by CC; this ADR extends its mapping, does not touch it) · [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (explicit device) · PyTorch docs on HIP (`torch.device('cuda')` is the HIP device) · PyTorch/AMD indexes verified 2026-12-11
 * **Informed:** maintainers of the payload `pyproject.toml`/`uv.lock`, of the host probe and of the V-08/V-10 rows
 * **Traceability:** lock regenerated 2026-12-11: 180 → 210 packages (+30), 977 770 → 1 055 228 bytes, with `torch 2.14.1+rocm7.14`, 25× `rocm-sdk-device-gfx*` and `triton-rocm 3.8.0`; lock diff = additions only (zero churn in the rest)
 
@@ -68,7 +68,7 @@ The wizard only offered NVIDIA GPU execution (CUDA rows with cu126/cu130 wheels,
 
 ## 7. Related Decisions
 
-* [ADR-026](deprecated/adr-026-torch-por-device.md) / [ADR-027](adr-027-torch-por-compute-capability.md) — variant by device and by CC: this ADR adds the fourth extra and the vendor dimension to the mapping; the rest remains in force.
+* [ADR-026](adr-026-torch-por-device.md) / [ADR-027](adr-027-torch-por-compute-capability.md) — variant by device and by CC: this ADR adds the fourth extra and the vendor dimension to the mapping; the rest remains in force.
 * [ADR-015](adr-015-dispositivo-inferencia-wizard.md) — explicit device without auto-selection: kept (the vendor does not auto-select a device; it only blocks impossible rows).
 
 ## 8. Compliance and Review

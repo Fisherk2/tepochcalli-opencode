@@ -7,7 +7,7 @@ Sources of truth:
 literal reference of the shape; §Token budget (<250 by construction
 since [ADR-030](../../../../docs/adr/adr-030-techo-rag-status-extraction.md),
 Accepted 2026-12-17: `config.extraction` adds 26 measured tokens; the 220
-ceiling of [ADR-025](../../../../docs/adr/adr-025-techo-rag-status-220.md) is
+ceiling of [ADR-025](../../../../docs/adr/deprecated/adr-025-techo-rag-status-220.md) is
 superseded at that point).
 * ADR-007/D7.3 — `reason` exclusively from the `E_*` taxonomy; before any
 `E_*` the agent calls this tool and reports the exact `fix_hint`.
