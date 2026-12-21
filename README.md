@@ -593,6 +593,27 @@ Field measurement on beta.22 (`text-embedding-3-small` via litellm/API, host `op
 
 **Note:** sum of per-file times ≠ wall-clock elapsed per run (284,185 ms / 470,990 ms) due to internal parallelism — do not add runs or compare against the per-file sum. Local-model run failed; no timings recorded.
 
+### Local provider (field measurement, beta.23)
+
+First local-provider field benchmark (Obs.4): beta.23 vault, root `00-resources/` only (`INDEXER_DIR`), local provider with `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` — a user-chosen model; the wizard preselects no default. The device was not recorded in the field report. Per-file times below are the integer millisecond values reported by `index_refresh()` in `files[]` (status `indexed` for all six); totals are integer ms as reported.
+
+| PDF | Pages | Per-file time (ms) |
+| --- | ---: | ---: |
+| `00-resources/ejemplo.pdf` | — | 10056 |
+| `00-resources/16-pages.pdf` | 16 | 32130 |
+| `00-resources/software/335-pages.pdf` | 335 | 385134 |
+| `00-resources/libros variados/444-pages.pdf` | 444 | 385376 |
+| `00-resources/952-pages.pdf` | 952 | 495156 |
+| `00-resources/1313-pages.pdf` | 1313 | 520519 |
+
+**Totals (integer ms as reported):** internal `elapsed_ms` = 658227 ms; wall-clock measured around the call = 686845 ms. The per-file sum (1828371 ms) is not the wall-clock elapsed (see caveats).
+
+- **Parallelism:** `index_refresh()` processes files with internal parallelism (up to 4 in flight), so per-file times overlap — do not sum them or compare their sum directly with wall-clock elapsed.
+- **`files[]` scope:** by design, `files[]` lists only binary documents and files with problems. The tool reported 7 scanned/indexed files but listed 6: the seventh was a non-binary text file and therefore does not appear. 7 vs 6 is expected, not missing data.
+- **Same corpus:** the same six documents as the beta.22 API-provider field table directly above (`ejemplo` + 16/335/444/952/1313 pages), so the local-vs-API comparison is apples-to-apples. No search latency or token figures are claimed from this report.
+
+**API-provider notes (continued).**
+
 - **Manual probe (not a table row):** 1 Go call = 8330 ms (8.33 s), reported as "Embedding OK: dims=4096, latency=8330ms" plus "Download: none (API model)".
 - **Per-request latency:** ≈1.5 s/request observed on the Go provider dashboard during refresh A.
 - **Derived rule of three (derived, not measured):** cost ≤$0.01/351 pages ⇒ ≤$0.028/1000 pages at this density (unrounded bound $0.02849/1000 pages); ≤$0.01 for 31.0k reported input tokens ⇒ ≤$0.32/1M reported tokens (unrounded $0.3226/1M). Time: Go ≈4.2 s/page wall (refresh A) and ≈1.39 s/page (refresh B), local extraction included; OpenRouter ≈239 ms/page wall, and subtracting the local extraction above (≈149 s for the three documents: 3.5 + 50.6 + 95.1 s) leaves ≈41 s of embedding + upsert ⇒ ≈52 ms/page (derived).
