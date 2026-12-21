@@ -142,5 +142,12 @@ Install R-offline-3 verification gains the written exception of
 it only purges partials). Substantive decisions: [ADR-024](adr-024-update-backup-merge.md) and ADR-023.
 This Accepted text is not re-edited.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded (Update path only):** §2's universal "No journal or backup" and §5's grep criterion (no `tepochcalli-backup` in `src/`) → [ADR-024](adr-024-update-backup-merge.md): Update U1 makes a bounded backup of the 2 configs (`.tepochcalli-backup-<UTC>/`; rollback restores only those 2 files).
+* **Remains in force:** atomic staging (`.tepochcalli-staging/` → validate → `rename`) as the sole publication mechanism, direct Remove, and the journal/`.bak` vetoes.
+
 ---
 *Format based on [MADR v4.0](https://adr.github.io/madr/), like [adr-template.md](adr-template.md).*

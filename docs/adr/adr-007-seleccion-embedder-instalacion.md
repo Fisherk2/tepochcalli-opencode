@@ -126,4 +126,11 @@ aligned with specs/spec-embeddings.md §Model swap procedure).
 
 The preselected exit 1 and the "MiniLM default model remains Accepted" of §7 are a **historical record**: since ADR-020 (Accepted 2026-12-01) and the owner's order of 2026-12-02 **no menu exit preselects a model**; the user types an HF ID or chooses an API, and an incomplete TOML invents no model (⇒ `degraded`/`E_NO_EMBEDDER`).
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** D7.1's preselected exit 1, D7.2's `recommended_flag`/presets and D7.4's wizard re-index `--confirm`, plus §7's "MiniLM default remains Accepted" → [ADR-020](adr-020-catalogo-embedders-sin-default.md) (suggested catalog, **no default or preselection**, sanitized HF ID, `test-embed` gate) and [ADR-023](adr-023-instalacion-por-etapas.md) (re-index is not part of the wizard swap; V-17 warns and `index_refresh` re-indexes).
+* **Remains in force:** the user chooses the embedder (local HF ID or API), the `test-embed` gate, the `degraded`/`E_NO_EMBEDDER` mode and the `config embedder` re-entry.
+
 ---

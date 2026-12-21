@@ -136,5 +136,12 @@ single auditable rule while leaving every recorded decision untouched.
 * **Revisit triggers:** a new owner order on documentation language, or a decision
   change that requires a new ADR (never an edit of an Accepted ADR outside decision (3) of §4).
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact. This authorization expressly overrides this ADR's own never-edit sentence for this note only.
+
+* **Superseded (point 4 only):** §4 point 4's *Out of scope* (code comments/docstrings remain Spanish) → [ADR-033](adr-033-codebase-documentation-in-english.md): codebase documentation (comments, docstrings, MCP wire texts, logs, wizard/TOML template comments) is also in English.
+* **Remains in force:** all `.md` documentation in English except `docs/BACKLOG.md`; technical terms/identifiers unchanged.
+
 ---
 *Template based on [MADR v4.0](https://adr.github.io/madr/) and [Nygard's ADR format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions).*

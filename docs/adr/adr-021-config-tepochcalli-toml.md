@@ -277,5 +277,12 @@ Remove deletes directly, with no prior copy, and the config goes with the rest o
 remain in force; the `deny` rules must additionally cover
 `.tepochcalli-staging/**` while it exists.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** §4.1b's Remove-backup of the config (2026-12-04 amendment: Remove deletes directly, no prior copy) and §4.3's operative warn-panel → [ADR-022](adr-022-instalacion-staging-atomico.md) and [ADR-024](adr-024-update-backup-merge.md) U1 (only Update backs up `tepochcalli.toml` + `opencode.json` before overwriting).
+* **Remains in force:** `.tepochcalli/tepochcalli.toml` at the runtime root, plaintext `api_key` with `600` permissions and the per-file gitignore.
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

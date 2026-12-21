@@ -86,4 +86,11 @@ The processing stack (CocoIndex + sentence-transformers + Docling + markitdown-m
 * **Next review date:** 2027-04-21
 * **Revisit triggers:** uv abandons interpreter bootstrapping; air-gapped corporates → offline wheel bundles would be needed (`--offline` flag).
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** the §4 dependency list (`docling`, `markitdown-mcp`) → **markitdown in-process**, no standalone server ([ADR-011](adr-011-politica-dependencias-dos-librerias.md)); and "bootstraps the `uv` binary in `.tepochcalli/bin/`" → `uv` runs from `state_dir()` outside the vault, `.tepochcalli/bin/uv` is a symlink on Unix ([ADR-017](adr-017-instalacion-filesystem-agnostica.md)).
+* **Remains in force:** uv + local `.tepochcalli/venv` with a managed CPython; the user needs no Python on the host.
+
 ---

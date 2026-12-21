@@ -76,3 +76,10 @@ ADR-026 maps every CUDA device to the single `cu130` wheel. But PyTorch compiles
 * **Success metrics:** an installation with a GPU CC <7.5 contains `torch+cu126`; with CC ≥7.5 or unknown, `torch+cu130`; with `cpu`, `torch+cpu`; `just payload-lock-check` green.
 * **Next review date:** 2027-06-11
 * **Revisit triggers:** the torch pin stops publishing a `+cu126` or `+cu130` build in its index; PyTorch unifies the arch sets per wheel; another CC edge appears requiring a fourth extra.
+
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** the uniform `torch==2.14.1` pin and the three-extra inventory (`cpu`/`cu126`/`cu130`) → [ADR-028](adr-028-rocm-amd.md) adds the fourth `rocm714` extra and [ADR-029](adr-029-refresco-pins-beta20.md) diverges the pins (`cpu`/`rocm714` → `torch 2.15.0`; `cu126`/`cu130` stay `2.14.1`; evidence: `obsidian-workspace/.tepochcalli/pyproject.toml`).
+* **Remains in force:** the compute-capability → wheel mapping (`cuda` + 5.0 ≤ CC <7.5 → `cu126`, rest of CUDA → `cu130`), the host probe and the no-CC fallback to `cu130`.

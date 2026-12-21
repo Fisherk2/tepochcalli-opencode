@@ -437,5 +437,12 @@ in Remove V-18 **promises no restore** (the menu offers "Finish removal" with th
 Substantive decisions: [ADR-023](adr-023-instalacion-por-etapas.md) and
 [ADR-024](adr-024-update-backup-merge.md). This Accepted text is not re-edited.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** scroll-keeps-history (§2/§4.1 — screens now clean up between blocks, `crates/tepochcalli/src/ui_screen.rs`), non-cancellable rollback (§4.4r4/§4.5/§4.6), F1–F8 mentions, backup+journal mentions, and "documentation remains in Spanish" (§4) → [ADR-022](adr-022-instalacion-staging-atomico.md) (atomic staging), [ADR-023](adr-023-instalacion-por-etapas.md) (per-operation stages) and [ADR-032](adr-032-documentation-in-english.md) (documentation in English).
+* **Remains in force:** the console CLI wizard (`dialoguer` + `indicatif`, no alternate screen), SIGINT → exit 41 and canonical `remove`.
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

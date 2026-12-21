@@ -212,5 +212,12 @@ models. The rollback **mechanism** remains that of
 2026-12-07 pointer); substantive decision: [ADR-023](adr-023-instalacion-por-etapas.md) §4.6. This Accepted
 text is not re-edited.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** §2.2's TUI Cancel + journal, §2.3's backup + journal restore and §5's journal-based verification → [ADR-022](adr-022-instalacion-staging-atomico.md) (atomic staging, no journal) and the [ADR-023](adr-023-instalacion-por-etapas.md) §4.6 P2 exception (V-18 keeps the model's full snapshot; only partials are purged).
+* **Remains in force:** R-offline-1/2/4 (preflight before the first write, typed cancellation, notes/PDFs/`.obsidian/` untouched) and the offline-integrity intent.
+
 ---
 *Based on [MADR v4.0](https://adr.github.io/madr/), as in [adr-template.md](adr-template.md).*

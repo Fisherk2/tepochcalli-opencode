@@ -102,4 +102,11 @@ Tepochcalli needs a RAG engine that watches `00-resources/` of an Obsidian vault
 * **Next review date:** 2027-04-21
 * **Revisit triggers:** (a) CocoIndex abandons incremental/live-watch or changes license; (b) unmanageable search latency on CPU; (c) index storage dominates the user's disk → evaluate migration to LEANN keeping the flow as producer.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** §4 "extraction with Docling" and §5 "PDF parsing depends on Docling (CPU cost per large PDF)" → extraction is **markitdown** ([ADR-011](adr-011-politica-dependencias-dos-librerias.md) D52/D53; evidence: `obsidian-workspace/.tepochcalli/pyproject.toml` `markitdown` pin, `app_chunks.py`).
+* **Remains in force:** CocoIndex as the RAG engine, per-function memoization/incrementalism and zero LLM tokens per indexing.
+
 ---

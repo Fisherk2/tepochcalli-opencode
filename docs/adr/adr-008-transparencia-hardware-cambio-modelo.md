@@ -151,4 +151,11 @@ until `index_refresh`; `E_MODEL_MISMATCH` remains in force). D8.1–D8.3 (hardwa
 badges with provenance, warn without blocking) stay **intact**. Substantive decision:
 [ADR-023](adr-023-instalacion-por-etapas.md) §4.5. This Accepted text is not re-edited.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** D8.4 step 5 (auto-GC of the old model + `--keep-previous`), the §8 auto-GC success metric and step 4 (wizard re-index after swap) → [ADR-023](adr-023-instalacion-por-etapas.md): models **accumulate** in `MODEL_DIR` with no auto-GC (only `Delete model`/`Remove` delete), and the swap ends at the TOML write (V-17 warns; `index_refresh` re-indexes).
+* **Remains in force:** D8.1–D8.3 — hardware transparency, badges with provenance and warn-without-blocking.
+
 ---

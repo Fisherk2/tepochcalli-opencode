@@ -206,5 +206,12 @@ LiteLLM environment variable in `opencode.json`, outside the TOML and the wizard
 
 The mentions of MiniLM as "recommended and preselected" in §1/§4 are **historical**: since ADR-020 (Accepted 2026-12-01) and the owner's order of 2026-12-02 **there is no default or preselected model** and none is invented if the TOML is incomplete. The explicit `device` and its keeping on re-entry do not imply model preselection; the Accepted text of this ADR remains intact.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** (a) `device` carried in the Preset catalog, §4.2's MiniLM "recommended" and §4.3's "`api_key_env` wins" → [ADR-020](adr-020-catalogo-embedders-sin-default.md) (no preset default) and [ADR-031](adr-031-migracion-toml-en-update.md) (`api_key_env` → `env_name_api_key` migration in Update; `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py`).
+* **Remains in force:** the explicit `device` choice (`cpu`/`cuda`/`cuda:N`), its preservation on re-entry and the rejection of auto-selection.
+
 ---
 *Based on [MADR v4.0](https://adr.github.io/madr/), as in [adr-template.md](adr-template.md).*

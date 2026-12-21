@@ -76,3 +76,10 @@ The wizard only offered NVIDIA GPU execution (CUDA rows with cu126/cu130 wheels,
 * **Success metrics:** an installation with an AMD GPU on Linux contains `torch+rocm7.14` and its `embed-check` runs with `--device cuda` via HIP; with NVIDIA, `cu126`/`cu130` as in ADR-027; `just payload-lock-check` green.
 * **Next review date:** 2027-06-11
 * **Revisit triggers:** the `device-all` cost bites (extras per gfx or per RDNA family); PyTorch publishes official ROCm wheels for Windows; classic rocm7.2 closes its RDNA1/2 gaps (re-evaluate Option B); `unsafe-best-match` introduces a wrong package via a name collision between indexes.
+
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded (pin and count only):** `torch==2.14.1` for `rocm714` and the "210 packages" lock count → [ADR-029](adr-029-refresco-pins-beta20.md): `rocm714` pins `torch 2.15.0+rocm7.14` (`obsidian-workspace/.tepochcalli/pyproject.toml`); the package count follows the beta.20 lock.
+* **Remains in force:** the fourth `rocm714` extra (`device-all`, pairwise conflicts), `[NVIDIA]`/`[AMD]` rows with wrong vendor blocked, `device = "cuda"` persisted via HIP and Linux-only scope.

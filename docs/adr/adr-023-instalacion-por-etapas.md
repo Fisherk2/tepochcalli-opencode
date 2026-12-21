@@ -285,5 +285,12 @@ Evidence `declared`; it becomes `measured` with the code wave:
   explicit `device` (CPU/CUDA in V-08/V-10/V-14, implementation gap not contract gap) and `uv` from
   `state_dir()` intact.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded (pin only):** §4.4's `huggingface_hub==1.33.0` pin → [ADR-029](adr-029-refresco-pins-beta20.md) (constrained to 2.x via transformers 5; the HF CLI pin in `hf_cli.rs` follows).
+* **Remains in force:** per-operation stages I/U/C/D/R, canonical `MODEL_DIR` in `opencode.json` `environment`, and download via the HuggingFace CLI (`uvx hf download`).
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

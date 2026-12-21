@@ -209,5 +209,12 @@ piece; until then, the row is the reason for the code to exist.
   or an extraction API that empties a ledger row; (d) the real saving measured in T13 drifts from the
   1.95 GB budget.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded (values only):** the §4.2 pin values and the §4.6 `litellm` pin → [ADR-029](adr-029-refresco-pins-beta20.md) (beta.20 full refresh; current pins live in `obsidian-workspace/.tepochcalli/pyproject.toml`, including `[tool.uv] constraint-dependencies`).
+* **Remains in force:** the two-library policy (cocoindex + markitdown), the no-reinvention ledger and the pin/refresh mechanism.
+
 ---
 *Based on [MADR v4.0](https://adr.github.io/madr/) and Nygard's format.*

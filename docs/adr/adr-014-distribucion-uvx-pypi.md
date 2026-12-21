@@ -250,5 +250,12 @@ loopback/mirror classification (`is_loopback_base`, `mirror_http_non_loopback`).
 3. Reintroducing resolution via Releases would require reimplementing it from scratch: the context lives
    in this ADR and in ADR-003, not in dead code.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** the §4.3 `ratatui`/`crossterm` approval (the full-screen TUI is retired, absent from `crates/tepochcalli/Cargo.toml`) and the "publication NOT executed" caveat → [ADR-019](adr-019-asistente-cli-consola.md) (console CLI: `dialoguer` + `indicatif`) and publication exercised since beta.1; §8's "8 phases" → per-operation stages I/U/C/D/R ([ADR-023](adr-023-instalacion-por-etapas.md)).
+* **Remains in force:** the `uvx` + PyPI channel, maturin `bindings = "bin"`, and the wheel embedding wizard + payload.
+
 ---
 *Based on [MADR v4.0](https://adr.github.io/madr/), as in [adr-template.md](adr-template.md).*

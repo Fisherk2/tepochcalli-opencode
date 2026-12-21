@@ -455,5 +455,12 @@ remains the proof), the `custom_code`/`trust_remote_code` guard (§4.4), the no-
 C5.5) and the V-10…V-13 contract. Substantive decision: [ADR-023](adr-023-instalacion-por-etapas.md) §4.4.
 This Accepted text is not re-edited.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** the §4.3/§4.6 in-process `snapshot_download` vehicle and every `huggingface_hub==1.33.0` pin mention → [ADR-023](adr-023-instalacion-por-etapas.md) §4.4 (download via the HF CLI, `uvx hf download`, from `state_dir()`; `crates/tepochcalli/src/.../hf_cli.rs`) and [ADR-029](adr-029-refresco-pins-beta20.md) (hub pin now 2.x via transformers 5).
+* **Remains in force:** no default/preselection, 40-hex SHA `revision`, dry-run real total, the `trust_remote_code` guard and the `test-embed` gate.
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

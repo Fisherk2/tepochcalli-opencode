@@ -135,5 +135,12 @@ that was attributed to this ADR (and lived in `docs/CODE_STYLE.md` §Payload-spe
 becomes **replaced**: Update and Remove publish via atomic staging
 (`.tepochcalli-staging/` → validate → `rename`) and do **not** journal or back up beforehand. The payload format, the permissions and the scope of Update/Remove (§4.1) do not change.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded (counts only):** §4.1's "41 skills" → **40 skills** (`specs/spec-payload-skills.md`: 39 after the 2026-11-12 retirements + `latex-document-skill` 2026-12-09) and "313 rules" → **324 rules** (`specs/spec-payload-permissions.md`).
+* **Remains in force:** (a) the generic vault `AGENTS.md`, (b) inline per-agent permissions — count aside — plus the global array, and (c) lowercase naming and the numbered folders.
+
 ---
 *Template based on [MADR v4.0](https://adr.github.io/madr/) and [Nygard's ADR format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions).*

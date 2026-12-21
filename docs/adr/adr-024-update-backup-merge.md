@@ -145,5 +145,12 @@ ADR-022 §5's criterion `grep -rn "journal\|\.bak\|tepochcalli-backup" crates/te
 * **Revisit triggers:** if accumulated backups generate support ⇒ retention policy (keep last
   N) in a new ADR; if Install needs a backup (the owner does not ask for it) ⇒ reopen §4.2.
 
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded (U2 sentence only):** §4.1 U2's "the payload does not carry the real TOML… TOML untouched" → [ADR-031](adr-031-migracion-toml-en-update.md): U2 migrates the real `tepochcalli.toml` (`api_key_env` → `env_name_api_key` + commented `[extraction]` block, atomic `600` write, U1 rollback).
+* **Remains in force:** U1 backup, the 3 managed entries (`.opencode/`, `.tepochcalli/`, `opencode.json`), the Install tree union with the payload winning, and the Update rollback scope.
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*
