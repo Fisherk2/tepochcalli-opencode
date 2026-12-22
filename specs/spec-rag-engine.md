@@ -343,7 +343,7 @@ flowchart LR
 
 ## Rollback / Monitoring
 
-* The index is derived: deleting `.tepochcalli/db/` and re-running the initial indexing rebuilds it entirely (no source-data loss).
+* The index is derived: deleting `.tepochcalli/db/` and re-running the initial indexing rebuilds it entirely (no source-data loss). A mismatch-triggered rebuild ([ADR-034](../docs/adr/adr-034-model-swap-wipe-rebuild.md), 2026-12-22) automates exactly that wipe inside the flow child — embedder preflight under the held process lock and passed latency gate before any deletion, wiping only the LanceDB dataset dir and the CocoIndex engine-state dir (never the lock file or `index-meta.json`) — and is the only path that wipes automatically; the normal delta never does.
 * Per-refresh metrics: `scanned/indexed/skipped/elapsed` (contractual in MCP, spec-mcp-server) + additive `roots` with the pass's roots; per-file error log without aborting the delta. The text Δ and the documents Δ are reported as separate measures (D51).
 
 ## Open Questions
