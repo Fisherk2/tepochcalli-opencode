@@ -2,7 +2,7 @@
 name = "tepochcalli-flow"
 # Hyphenated on purpose: PEP 440 also accepts `0.1.0b1`, but the wizard's
 # semver comparator (`domain/version.rs`) only parses `X.Y.Z[-pre]`.
-version = "0.1.0-beta.24"
+version = "0.1.0-beta.25"
 description = "Tepochcalli RAG flow: incremental CocoIndex pipeline for the Obsidian vault"
 requires-python = ">=3.12"
 dependencies = [

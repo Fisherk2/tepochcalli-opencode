@@ -523,8 +523,8 @@ mod tests {
     #[test]
     fn api_screen_body_has_no_fake_field_prompts() {
         let view = HomeView {
-            spec: crate::domain::menu_spec(crate::domain::installed_state(None, "0.1.0-beta.24")),
-            wizard: "0.1.0-beta.24".to_string(),
+            spec: crate::domain::menu_spec(crate::domain::installed_state(None, "0.1.0-beta.25")),
+            wizard: "0.1.0-beta.25".to_string(),
             installed: None,
             embedder: crate::application::EmbedderPresence::None,
             embedder_detail: "not configured".to_string(),

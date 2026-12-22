@@ -18,6 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Documentation cleanup (2026-12-11, owner order):** four superseded ADRs moved to `docs/adr/deprecated/` (003→014, 006→020, 013→014, 026→027/028) with **byte-for-byte frozen bodies** and an index in `deprecated/README.md`; the “MCP-first” claim removed from `AGENTS.md` (it was not a vault rule); technical debt consolidation; alpha publication recipe **only as a future TD proposal**, not implemented; `SPEC.md` 205→181, `AGENTS.md` 123→124 (the authorization rule replaces that of §8), `docs/BACKLOG.md` 189→112 and deletion of its `## 8. Change log`, migrating the evidence to this `## [Unreleased]`; `wizard-cli-vistas.md` 591→499 and `wizard-cli-flujo-consola.md` 507→494. No code, commit, tag, Release or PyPI.
 
+## [0.1.0-beta.25] - 2026-12-22
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- **Model-swap rebuild now wipes before reindexing — ADR-034 (Accepted, `313bf25`):** the beta.24 field log exposed the root cause the beta.23 rebuild (`4d17c57`) had assumed away: the fresh rebuild child exited rc=0 with `indexed=0`/`skipped=5` because per-file `embed_failed` was swallowed by the engine lifespan handler, previously declared LanceDB rows were retained untouched, the embed breaker aborted the still-unattempted files, and the `Discarded … embed_failed` cause was truncated by the 500-character stderr tail. ADR-034 and its spec amendments (`spec-embeddings`, `spec-mcp-server`, `spec-rag-engine`) supersede the “not emptied by hand” rule: on `E_MODEL_MISMATCH` the fresh child preflights the embedder before deleting anything, then wipes only the LanceDB dataset dir and the CocoIndex engine-state dir (never the flock file or the `index-meta.json` sidecar) and rebuilds; wire shapes/codes unchanged.
+- **Wipe-then-rebuild fix (`a98860d`):** additive internal flow-CLI `refresh --rebuild` (wizard and normal delta never pass it); after the lock and latency gate the child builds the embedder and embeds a control phrase BEFORE any wipe, so a preflight failure leaves the old index intact, then wipes exactly the dataset and engine-state dirs with empty/vault-root/equal-path guards and rebuilds with the embed breaker unarmed so `files[]` stays truthful. The server postcheck now also fails on `scanned>0` with `indexed==0` (anti-vacío): typed `E_MODEL_MISMATCH` naming the pre-wipe models, sidecar and roots untouched; partial success passes with the report; all-fail leaves an honestly empty index. Log-only observability: the first `Discarded … embed_failed` cause (scrubbed, 300 chars) and the child error-file count/reasons are recorded in `fresh_refresh_done`/`postcheck_failed` — the wire is unchanged.
+
+**Status:** version `0.1.0-beta.25` is PREPARED LOCALLY and NOT published, pending the post-bump gates and the single PyPI-only publication attempt; no tag, no GitHub Release and no push. The bump is the exact mirror of `3e12236` (beta.24), with the locks regenerated via `just` (`rust-lock-refresh`, `payload-lock`, `third-party`). Full `just ci` and `just coverage` omitted per the beta.20–24 PyPI-only practice established with the owner, declared as an accepted residual.
+
 ## [0.1.0-beta.24] - 2026-12-21
 
 <!-- markdownlint-disable-next-line MD024 -->

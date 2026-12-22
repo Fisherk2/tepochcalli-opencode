@@ -363,8 +363,8 @@ rust-wheel-verify: rust-wheel
 # Run ONLY with explicit authorization from the project author. IRREVERSIBLE:
 # PyPI does not reuse filenames. It skips the `release` environment in CONTRIBUTING.md.
 # Token from `.env` (gitignored), never in argv (`--token` shows in `ps`).
-# Usage: `just pypi-publish-beta` or `just pypi-publish-beta 0.1.0-beta.24`.
-pypi-publish-beta version="0.1.0-beta.24": rust-wheel-verify
+# Usage: `just pypi-publish-beta` or `just pypi-publish-beta 0.1.0-beta.25`.
+pypi-publish-beta version="0.1.0-beta.25": rust-wheel-verify
     bash scripts/pypi-publish-beta.sh "{{version}}"
 
 # Path 5: `--skip-model`, without downloading 470 MB models; the network is only used
