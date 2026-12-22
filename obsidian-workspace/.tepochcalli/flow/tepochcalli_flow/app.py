@@ -52,11 +52,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
 import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 import cocoindex as coco
 from cocoindex._internal.environment import default_env_loop
@@ -678,11 +679,106 @@ def _roots_for(directories: Sequence[str] | None) -> tuple[str, ...]:
     return tuple(directories)
 
 
+def _rebuild_preflight(vault_root: Path) -> None:
+    """ADR-034 preflight: build the configured embedder and embed the control phrase.
+
+    Runs in the fresh `refresh --rebuild` child AFTER the latency gate and
+    BEFORE anything is deleted: any failure propagates (child rc != 0 ⇒ the
+    server answers typed `E_MODEL_MISMATCH`) and leaves the old index intact.
+    The phrase is the same contract-frozen literal as the embed-check gate
+    (`__main__.CONTROL_PHRASE`, imported lazily to keep the CLI cold path).
+    """
+    from .__main__ import CONTROL_PHRASE
+
+    config = flow_config.load_config(vault_root)
+    config.apply_model_cache_env()
+    embedder = cast(
+        SentenceTransformerEmbedder,
+        _build_embedder(config, timeout_seconds=flow_config.EMBED_TIMEOUT_SECONDS),
+    )
+    asyncio.run(embedder.embed(CONTROL_PHRASE))
+
+
+def _wipe_tree_preserving(target: Path, preserve: tuple[Path, ...]) -> None:
+    """Remove the `target` tree, never unlinking a preserved path inside it.
+
+    Sibling-only wipe (ADR-034): if the lock file or the sidecar lived inside
+    a wipe target, the preserved entry (and its ancestor dirs) survive and
+    everything else goes. Unlinking the flock file would split the lock
+    between the holder and a new opener, so the lock is never touched here.
+    """
+    if target.is_symlink():
+        target.unlink()
+        return
+    if not target.is_dir():
+        target.unlink(missing_ok=True)
+        return
+    inside = [path for path in preserve if path == target or path.is_relative_to(target)]
+    if not inside:
+        shutil.rmtree(target)
+        return
+
+    def _clean(directory: Path) -> None:
+        for entry in directory.iterdir():
+            if entry in inside:
+                continue
+            if (
+                entry.is_dir()
+                and not entry.is_symlink()
+                and any(path.is_relative_to(entry) for path in inside)
+            ):
+                _clean(entry)
+            elif entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+
+    _clean(target)
+
+
+def _wipe_rebuild_artifacts(vault_root: Path) -> None:
+    """ADR-034 wipe: the two derived artifacts ONLY, under hard guards.
+
+    Deletes the LanceDB dataset dir (`DB_RELPATH`) and the CocoIndex
+    engine-state dir (`ENGINE_STATE_RELPATH`, honoring the `$COCOINDEX_DB`
+    precedence coded in the lifespan). NEVER the process-lock file
+    (`LOCK_RELPATH`: unlinking it splits the flock held by this process) and
+    NEVER the `index-meta.json` sidecar (the server rewrites it only after a
+    passing postcheck). Refuses (raises, child rc != 0, sidecar untouched)
+    on an empty target, the vault root (or an ancestor of it), or a target
+    equal to the lock/sidecar path. Idempotent across retries: a missing
+    target is a no-op and `OSError` propagates.
+    """
+    vault = vault_root.resolve()
+    lock_path = (vault / LOCK_RELPATH).resolve()
+    sidecar_path = (vault / DB_RELPATH.parent / "index-meta.json").resolve()
+    preserve = (lock_path, sidecar_path)
+    engine_env = os.environ.get("COCOINDEX_DB")
+    if engine_env is not None and not engine_env.strip():
+        raise ValueError("refusing ADR-034 wipe: COCOINDEX_DB is set but empty")
+    engine_raw = Path(engine_env) if engine_env else vault / ENGINE_STATE_RELPATH
+    targets = [vault / DB_RELPATH, engine_raw]
+    seen: set[Path] = set()
+    for raw in targets:
+        if not str(raw).strip():
+            raise ValueError("refusing ADR-034 wipe of an empty target path")
+        candidate = raw if raw.is_absolute() else vault / raw
+        # A symlink target loses only the link, never its referent's tree.
+        target = candidate if candidate.is_symlink() else candidate.resolve()
+        if target in seen:
+            continue
+        seen.add(target)
+        if target in preserve or vault == target or vault.is_relative_to(target):
+            raise ValueError(f"refusing ADR-034 wipe of unsafe path: {target}")
+        _wipe_tree_preserving(target, preserve)
+
+
 def refresh_blocking(
     directories: Sequence[str] | None = None,
     *,
     latency_gate: bool = True,
     latency_gate_threshold_ms: int = flow_config.LATENCY_GATE_THRESHOLD_MS,
+    rebuild: bool = False,
 ) -> RefreshReport:
     """Run one Δ flow cycle with a single-process lock and returns its report (T2/T8).
 
@@ -721,6 +817,13 @@ def refresh_blocking(
       attempts, and 3 slow ones ⇒ `ProviderLatencyGateError`
       (`cause="latency_gate"`) with `attempts_ms` and no writes.
       `add_source` passes `latency_gate=False` (its file is always indexed).
+    * **Rebuild (ADR-034):** `rebuild=True` is valid ONLY from the fresh CLI
+      child (`refresh --rebuild`, passed solely by the MCP model-mismatch
+      subprocess) BEFORE the CocoIndex environment starts; the hot MCP
+      process never passes it. After the lock and the latency gate it runs
+      the embedder preflight, wipes the two derived artifacts (LanceDB
+      dataset + engine state; never the lock file or the sidecar) and does
+      NOT arm the embed pass-breaker, so every file gets a genuine attempt.
     """
     roots = _roots_for(directories)
     start = time.monotonic()
@@ -745,12 +848,23 @@ def refresh_blocking(
     try:
         if latency_gate:
             _latency_gate_probe(latency_gate_threshold_ms)
+        if rebuild:
+            # ADR-034 wipe-then-rebuild (fresh child only, lock held, gate
+            # passed, environment not started yet): preflight FIRST — nothing
+            # is deleted until the configured embedder embeds the control
+            # phrase — then wipe exactly the two derived artifacts. The
+            # lock file and the sidecar are never removed (see the wipe).
+            _rebuild_preflight(resolve_vault_root())
+            _wipe_rebuild_artifacts(resolve_vault_root())
         # D-ATTEMPTS: fresh breaker per pass, armed after the gate (with no network at
         # start the gate aborts before and the breaker is not even armed). The `locked`
         # path already returned without creating state. Always restored
-        # (finally), including gate abort and cancellation.
-        previous_breaker = _set_pass_breaker(_EmbedBreaker())
-        breaker_armed = True
+        # (finally), including gate abort and cancellation. ADR-034: NOT
+        # armed in rebuild mode — every file gets a genuine embed attempt so
+        # `files[]` is truthful instead of breaker-aborted placeholders.
+        if not rebuild:
+            previous_breaker = _set_pass_breaker(_EmbedBreaker())
+            breaker_armed = True
         tally, stats = _update_blocking_with_stats()
     finally:
         if breaker_armed:

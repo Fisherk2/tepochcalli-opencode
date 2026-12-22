@@ -303,18 +303,20 @@ class EmbedCheckError(Exception):
     """The embed-check could not be measured (platform without `resource`, etc.)."""
 
 
-def run_refresh() -> dict[str, object]:
+def run_refresh(rebuild: bool = False) -> dict[str, object]:
     """One Δ cycle over the vault and its `RefreshReport` as a dict (test seam).
 
     Lazy import of `app` (drags `cocoindex`): the CLI import and its
     `--help` do not pay engine startup. The vault root comes from
     `TEPOCHCALLI_VAULT_ROOT` if set (tests, MCP) or from the cwd (the wizard sets it
-    as cwd when invoking).
+    as cwd when invoking). `rebuild=True` (ADR-034, internal `--rebuild` flag)
+    is passed ONLY by the MCP fresh mismatch child: the wizard and the normal
+    Δ never pass it, and the hot MCP process never does either.
     """
     from .app import VAULT_ROOT_ENV, refresh_blocking
 
     os.environ.setdefault(VAULT_ROOT_ENV, str(Path.cwd()))
-    report = refresh_blocking()
+    report = refresh_blocking(rebuild=rebuild)
     payload: dict[str, object] = {
         "scanned": report.scanned,
         "indexed": report.indexed,
@@ -560,7 +562,15 @@ def main(argv: list[str] | None = None) -> int:
         description="Minimal flow CLI: refresh + embed-check + probe-custom-code + embed-probe.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("refresh", help="indexes the vault and prints the RefreshReport as JSON")
+    refresh_parser = sub.add_parser(
+        "refresh", help="indexes the vault and prints the RefreshReport as JSON"
+    )
+    refresh_parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="ADR-034 internal: wipe derived artifacts and rebuild from scratch "
+        "(only the MCP model-mismatch fresh child passes this)",
+    )
     embed = sub.add_parser("embed-check", help="test-embed gate: control phrase + peak RSS")
     embed.add_argument("--model", required=True, help="HuggingFace model id")
     embed.add_argument(
@@ -591,7 +601,7 @@ def main(argv: list[str] | None = None) -> int:
     payload: object
     try:
         if args.command == "refresh":
-            payload = run_refresh()
+            payload = run_refresh(rebuild=args.rebuild)
         elif args.command == "probe-custom-code":
             payload = cmd_probe_custom_code(args.model, args.revision)
         elif args.command == "embed-probe":

@@ -691,3 +691,174 @@ def test_mcp_tool_error_logged_for_typed_failure_not_for_internal(
         result = asyncio.run(server.index_refresh())
     assert result.is_error is True
     assert [e for e in _json_events(caplog) if e.get("event") == "mcp_tool_error"] == []
+
+
+# --- ADR-034: wipe-then-rebuild on model swap (beta.24 field proof) ----------
+# --- Real engine: A indexed with the fake engine embedder (8d), B via the   ---
+# --- real fresh subprocess + fake litellm (16d) whose failures are scoped   ---
+# --- by marker so the latency gate ("test") and the control phrase stay OK. ---
+
+
+def _swap_fake_litellm(mode: str) -> str:
+    return (
+        "import types\n"
+        f"_MODE = {mode!r}\n"
+        "async def aembedding(*, model, input, **kwargs):\n"
+        '    dims = 16 if "modelo-b" in str(model) else 8\n'
+        "    inputs = input if isinstance(input, (list, tuple)) else [input]\n"
+        '    joined = "\\n".join(str(t) for t in inputs)\n'
+        '    if _MODE == "bravo_fails" and "BRAVO_MARKER_XYZ" in joined:\n'
+        '        raise RuntimeError("bravo embed boom")\n'
+        '    if _MODE == "all_docs_fail" and "DOCTEXT" in joined:\n'
+        '        raise RuntimeError("doc embed boom")\n'
+        '    if _MODE == "preflight_fails" and (\n'
+        '        joined.strip() == "tepochcalli embedding check" or "DOCTEXT" in joined\n'
+        "    ):\n"
+        '        raise RuntimeError("control embed boom")\n'
+        '    data = [{"index": i, "embedding": [0.0] * dims} for i, _ in enumerate(inputs)]\n'
+        "    return types.SimpleNamespace(data=data)\n"
+    )
+
+
+async def _read_rows_or_empty(vault: Path) -> list[dict[str, object]]:
+    """Rows of the table, or `[]` when the wipe left no table (honestly empty)."""
+    if not (vault / DB_RELPATH).exists():
+        return []
+    try:
+        return await _read_rows(vault)
+    except Exception:  # noqa: BLE001 — absent table after a wipe reads as empty
+        return []
+
+
+def _seeded_swap_vault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_mode: str
+) -> tuple[Path, Path]:
+    """Vault with alpha/bravo/charlie indexed under A (8d), config swapped to B.
+
+    Returns `(vault, sidecar)`. The B fake litellm goes on `PYTHONPATH` so the
+    real fresh subprocess (`python -m tepochcalli_flow refresh`) imports it.
+    """
+    vault = tmp_path / "vault"
+    resources = vault / "00-resources"
+    resources.mkdir(parents=True)
+    docs = {
+        "alpha.md": "# Alpha\n\nDOCTEXT alpha body about resolvable citations.\n",
+        "bravo.md": "# Bravo\n\nDOCTEXT bravo body BRAVO_MARKER_XYZ resolvable.\n",
+        "charlie.md": "# Charlie\n\nDOCTEXT charlie body about resolvable citations.\n",
+    }
+    for name, body in docs.items():
+        (resources / name).write_text(body, encoding="utf-8")
+    (vault / ".tepochcalli").mkdir(exist_ok=True)
+    (vault / ".tepochcalli" / "tepochcalli.toml").write_text(
+        '[embedding]\nprovider = "litellm"\nmodel = "fake/modelo-a"\n'
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
+        encoding="utf-8",
+    )
+    _wire(vault, monkeypatch)
+    monkeypatch.setenv("FAKE_KEY_ENV", "sk-fake-test")
+    monkeypatch.delenv("COCOINDEX_DB", raising=False)
+    db_dir = vault / ".tepochcalli" / "db"
+    db_dir.mkdir(parents=True, exist_ok=True)
+    sidecar = db_dir / "index-meta.json"
+    sidecar.write_text('{"model":"fake/modelo-a","dims":8,"revision":null}\n', encoding="utf-8")
+
+    env_a = {**os.environ, "TEPOCHCALLI_VAULT_ROOT": str(vault)}
+    env_a.pop("COCOINDEX_DB", None)
+    proc_a = subprocess.run(
+        [sys.executable, "-c", _INDEX_A_SCRIPT],
+        env=env_a,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert proc_a.returncode == 0, f"indexing A aborted:\n{proc_a.stderr}"
+    rows_a = asyncio.run(_read_rows(vault))
+    assert rows_a and {row["model"] for row in rows_a} == {"fake/modelo-a"}
+    assert {len(row["embedding"]) for row in rows_a} == {8}  # type: ignore[arg-type]
+    assert {row["source_path"] for row in rows_a} == {
+        "00-resources/alpha.md",
+        "00-resources/bravo.md",
+        "00-resources/charlie.md",
+    }
+
+    (vault / ".tepochcalli" / "tepochcalli.toml").write_text(
+        '[embedding]\nprovider = "litellm"\nmodel = "fake/modelo-b"\n'
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(server, "_backend_instance", None)
+    monkeypatch.setattr(server, "_config_cache", None)
+    fake_pkg = tmp_path / "fakepkg"
+    fake_pkg.mkdir()
+    (fake_pkg / "litellm.py").write_text(_swap_fake_litellm(fake_mode), encoding="utf-8")
+    existing = os.environ.get("PYTHONPATH", "")
+    monkeypatch.setenv("PYTHONPATH", str(fake_pkg) + (os.pathsep + existing if existing else ""))
+    return vault, sidecar
+
+
+def test_swap_rebuild_purges_rows_of_embed_failing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-034 partial rebuild: bravo's A-rows cannot survive the wipe.
+
+    On pre-ADR-034 code the fresh delta exits rc=0 with bravo's old A-rows
+    retained ⇒ mixed index ⇒ typed `E_MODEL_MISMATCH` (this test fails there).
+    """
+    vault, sidecar = _seeded_swap_vault(tmp_path, monkeypatch, "bravo_fails")
+
+    payload = _call_index_refresh(vault)
+
+    assert "error" not in payload, payload
+    assert payload["locked"] is False
+    assert payload["indexed"] >= 2  # type: ignore[operator]
+    rows_b = asyncio.run(_read_rows(vault))
+    assert rows_b, "alpha/charlie resealed under B"
+    assert {row["model"] for row in rows_b} == {"fake/modelo-b"}
+    assert {len(row["embedding"]) for row in rows_b} == {16}  # type: ignore[arg-type]
+    assert not any(str(row["source_path"]).endswith("bravo.md") for row in rows_b), (
+        "bravo's A-rows were purged by the wipe, not retained"
+    )
+    files = payload["files"]  # type: ignore[index]
+    bravo = [f for f in files if f["path"].endswith("bravo.md")]  # type: ignore[attr-defined]
+    assert bravo and bravo[0]["status"] == "error" and bravo[0]["reason"] == "embed_failed", files
+    meta = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert meta["model"] == "fake/modelo-b"
+
+
+def test_swap_rebuild_all_fail_is_typed_and_honestly_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-034 all-fail rebuild: typed mismatch, zero rows, sidecar untouched.
+
+    Pre-ADR-034 code also answers typed, but the stale A-rows survive (this
+    test fails there on the zero-row assert).
+    """
+    vault, sidecar = _seeded_swap_vault(tmp_path, monkeypatch, "all_docs_fail")
+    before = sidecar.read_bytes()
+
+    payload = _call_index_refresh(vault)
+
+    error = payload["error"]  # type: ignore[index]
+    assert error["code"] == "E_MODEL_MISMATCH", payload
+    assert sidecar.read_bytes() == before, "sidecar untouched on an all-fail rebuild"
+    assert server._last_refresh_roots_seam() == (), "roots stay unpublished"
+    rows = asyncio.run(_read_rows_or_empty(vault))
+    assert rows == [], "honestly empty: no stale A-rows survive the wipe"
+
+
+def test_swap_rebuild_preflight_fail_leaves_old_index_intact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-034 preflight: B cannot embed even the control phrase ⇒ nothing wiped."""
+    vault, sidecar = _seeded_swap_vault(tmp_path, monkeypatch, "preflight_fails")
+    before = sidecar.read_bytes()
+
+    payload = _call_index_refresh(vault)
+
+    error = payload["error"]  # type: ignore[index]
+    assert error["code"] == "E_MODEL_MISMATCH", payload
+    assert sidecar.read_bytes() == before
+    rows_a = asyncio.run(_read_rows(vault))
+    assert rows_a and {row["model"] for row in rows_a} == {"fake/modelo-a"}
+    assert {len(row["embedding"]) for row in rows_a} == {8}  # type: ignore[arg-type]

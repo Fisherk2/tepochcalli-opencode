@@ -359,6 +359,43 @@ def _scrubbed_tail(text: str, secret: str | None) -> str:
     return text[-500:]
 
 
+def _first_embed_failed_cause(stderr_text: str, secret: str | None) -> str | None:
+    """FIRST child stderr line with the Discarded/embed_failed cause (ADR-034).
+
+    The child logs per-file embed failures as
+    `Discarded <path>: embed_failed — <type>: <detail>` (flow `app.py`); the
+    500-char stderr tail can truncate that cause away (beta.24 field proof).
+    Log-only: the key is replaced (`***`) and the line capped at ~300 chars.
+    `None` (field absent) when no such line exists. Never carries file
+    content or keys by construction beyond the scrubbed provider detail.
+    """
+    for line in stderr_text.splitlines():
+        if "Discarded" in line and "embed_failed" in line:
+            if secret:
+                line = line.replace(secret, "***")
+            return line.strip()[:300]
+    return None
+
+
+def _error_file_summary(raw_files: object) -> tuple[int, list[str]]:
+    """`(error_count, reasons)` from the child `files` payload (log-only).
+
+    Reasons are the stable tokens of `status == "error"` entries, in order,
+    capped at 10 so a pathological corpus cannot bloat the log line.
+    """
+    if not isinstance(raw_files, list):
+        return 0, []
+    reasons: list[str] = []
+    count = 0
+    for entry in raw_files:
+        if isinstance(entry, dict) and entry.get("status") == "error":
+            count += 1
+            reason = entry.get("reason")
+            if isinstance(reason, str) and len(reasons) < 10:
+                reasons.append(reason)
+    return count, reasons
+
+
 def _resolved_api_key(vault_root: Path) -> str | None:
     """Best-effort resolved key for log scrubbing (never logged itself)."""
     try:
@@ -401,7 +438,10 @@ def _run_fresh_refresh_subprocess(
     index_models: set[str] | None = None,
     expected_model: str | None = None,
 ) -> dict[str, object]:
-    """Rebuild in a FRESH SUBPROCESS: `sys.executable -m tepochcalli_flow refresh`.
+    """Rebuild in a FRESH SUBPROCESS: `sys.executable -m tepochcalli_flow refresh --rebuild`.
+
+    The `--rebuild` flag (ADR-034 wipe-then-rebuild) is passed ONLY here —
+    this helper's sole caller is the mismatch path in `_refresh_once`.
 
     The same mechanism as the wizard (`flow_contract::spawn_refresh`): a
     new process re-provides the flow lifespan with the current config
@@ -420,23 +460,27 @@ def _run_fresh_refresh_subprocess(
     models = sorted(index_models) if index_models else None
 
     def _fail(kind: str, rc: int | None, tail_text: str, counts: dict[str, object]) -> None:
-        _log_json_event(
-            logging.WARNING,
-            {
-                "event": "fresh_refresh_failed",
-                "kind": kind,
-                "rc": rc,
-                "stderr_tail": _scrubbed_tail(tail_text, secret),
-                "index_models": models,
-                "expected_model": expected_model,
-                "counts": counts,
-            },
-        )
+        event: dict[str, object] = {
+            "event": "fresh_refresh_failed",
+            "kind": kind,
+            "rc": rc,
+            "stderr_tail": _scrubbed_tail(tail_text, secret),
+            "index_models": models,
+            "expected_model": expected_model,
+            "counts": counts,
+        }
+        cause = _first_embed_failed_cause(tail_text, secret)
+        if cause is not None:
+            event["embed_failed_cause"] = cause
+        _log_json_event(logging.WARNING, event)
 
     env = {**os.environ, VAULT_ROOT_ENV: str(vault_root)}
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", "tepochcalli_flow", "refresh"],
+            # ADR-034: `--rebuild` (wipe-then-rebuild) is passed ONLY here,
+            # the mismatch fresh-rebuild subprocess; the normal Δ and the
+            # wizard refresh never pass it.
+            [sys.executable, "-m", "tepochcalli_flow", "refresh", "--rebuild"],
             cwd=str(vault_root),
             env=env,
             capture_output=True,
@@ -470,18 +514,30 @@ def _run_fresh_refresh_subprocess(
     result: dict[str, object] = {**counters, "locked": locked}
     if isinstance(raw_files, list) and raw_files:
         result["files"] = raw_files
-    _log_json_event(
-        logging.INFO,
-        {
-            "event": "fresh_refresh_done",
-            "kind": "ok",
-            "rc": 0,
-            "stderr_tail": _scrubbed_tail(proc.stderr or "", secret),
-            "index_models": models,
-            "expected_model": expected_model,
-            "counts": {**counters, "locked": locked},
-        },
-    )
+    # ADR-034 observability (log-only, never wire): the FIRST Discarded/
+    # embed_failed cause from the child stderr (the 500-char tail can cut
+    # it) plus the child error-file count/reasons when `files` reports any.
+    # They ride the internal result so `postcheck_failed` can carry them.
+    done_event: dict[str, object] = {
+        "event": "fresh_refresh_done",
+        "kind": "ok",
+        "rc": 0,
+        "stderr_tail": _scrubbed_tail(proc.stderr or "", secret),
+        "index_models": models,
+        "expected_model": expected_model,
+        "counts": {**counters, "locked": locked},
+    }
+    cause = _first_embed_failed_cause(proc.stderr or "", secret)
+    if cause is not None:
+        done_event["embed_failed_cause"] = cause
+        result["embed_failed_cause"] = cause
+    error_count, error_reasons = _error_file_summary(raw_files)
+    if error_count:
+        done_event["error_files"] = error_count
+        done_event["error_reasons"] = error_reasons
+        result["error_files"] = error_count
+        result["error_reasons"] = error_reasons
+    _log_json_event(logging.INFO, done_event)
     return result
 
 
@@ -624,6 +680,18 @@ def _refresh_once(
         # mismatch with the FRESH models, and neither sidecar nor roots move.
         invalidate_models_cache()
         postcheck = _index_mismatch()
+        # ADR-034 observability extras (log-only): first embed_failed cause
+        # and the child error-file summary ride the internal fresh result.
+        log_extra: dict[str, object] = {}
+        fresh_cause = fresh.get("embed_failed_cause")
+        if isinstance(fresh_cause, str):
+            log_extra["embed_failed_cause"] = fresh_cause
+        fresh_error_files = fresh.get("error_files")
+        if isinstance(fresh_error_files, int) and fresh_error_files:
+            log_extra["error_files"] = fresh_error_files
+            fresh_reasons = fresh.get("error_reasons")
+            if isinstance(fresh_reasons, list):
+                log_extra["error_reasons"] = fresh_reasons
         if postcheck is not None:
             fresh_models, fresh_expected = postcheck
             _log_json_event(
@@ -635,9 +703,38 @@ def _refresh_once(
                     "expected_model": fresh_expected,
                     "counts": counts,
                     "sidecar_updated": False,
+                    **log_extra,
                 },
             )
             raise embedder.EmbedderMismatchError(fresh_models, fresh_expected) from None
+        # ADR-034 anti-vacío guard: an all-fail rebuild leaves an honestly
+        # EMPTY index (no mismatch to see) — that is NOT a pass. Zero indexed
+        # over a non-empty scan ⇒ typed mismatch naming the pre-wipe models;
+        # sidecar and `_last_refresh_roots_state` stay untouched. Partial
+        # success (`indexed > 0`, some `files[]` errors) passes above/below.
+        scanned_count = fresh["scanned"]
+        indexed_count = fresh["indexed"]
+        if (
+            isinstance(scanned_count, int)
+            and isinstance(indexed_count, int)
+            and scanned_count > 0
+            and indexed_count == 0
+        ):
+            _log_json_event(
+                logging.WARNING,
+                {
+                    "event": "postcheck_failed",
+                    "zero_indexed": True,
+                    "models_before": sorted(index_models),
+                    "models_after": [],
+                    "expected_model": expected_model,
+                    "counts": counts,
+                    "sidecar_updated": False,
+                    "error_files": fresh_error_files if isinstance(fresh_error_files, int) else 0,
+                    **log_extra,
+                },
+            )
+            raise embedder.EmbedderMismatchError(index_models, expected_model) from None
         sidecar_updated = False
         if not fresh_report["locked"]:
             sidecar_updated = _update_sidecar_after_rebuild(vault_root, config)

@@ -32,12 +32,20 @@ def test_refresh_prints_report_json(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`refresh` prints the `RefreshReport` as plain JSON on stdout (D24)."""
-    monkeypatch.setattr(
-        cli, "run_refresh", lambda: {"scanned": 2, "indexed": 2, "skipped": 0, "elapsed_ms": 7}
-    )
+    seen: list[bool] = []
+
+    def _run_refresh(*, rebuild: bool = False) -> dict[str, int]:
+        seen.append(rebuild)
+        return {"scanned": 2, "indexed": 2, "skipped": 0, "elapsed_ms": 7}
+
+    monkeypatch.setattr(cli, "run_refresh", _run_refresh)
     assert cli.main(["refresh"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload == {"scanned": 2, "indexed": 2, "skipped": 0, "elapsed_ms": 7}
+    assert seen == [False], "plain refresh (wizard/normal Δ) never rebuilds (ADR-034)"
+    assert cli.main(["refresh", "--rebuild"]) == 0
+    capsys.readouterr()
+    assert seen == [False, True], "only the internal --rebuild flag threads True"
 
 
 def test_embed_check_ok_reports_dims_and_rss(
