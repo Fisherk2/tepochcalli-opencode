@@ -52,7 +52,7 @@ that hid both.
     `refresh: fin scanned=7 indexed=3 skipped=4 elapsed_ms=897895`.
   - Lines 53–58 (two swap attempts): `mismatch_detected` (`index_models: ["ibm-granite/…"]`, `expected_model:
     "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"`), `fresh_refresh_failed` (`kind="rc_nonzero"`,
-    `rc=1`, `stderr_tail` ending with `tpochcalli_flow refresh: AcceleratorError("CUDA error: out of memory\nSearch
+    `rc=1`, `stderr_tail` ending with `tepochcalli_flow refresh: AcceleratorError("CUDA error: out of memory\nSearch
     for cudaErrorMemoryAllocation…")`), then `mcp_tool_error` (`index_refresh`, `E_MODEL_MISMATCH`).
 - **Live evidence** (2026-12-23, `nvidia-smi`): GTX 1050, 2048 MiB total, 1990 used; compute apps `kwin_wayland`
   7 MiB, `Xorg` 4 MiB, and one `.tepochcalli/venv/bin/python -m tepochcalli_mcp` (PID 15088) holding **1974 MiB**
@@ -186,31 +186,37 @@ Owner-approved direction — **A + B + C + observability** (steps, no code):
 1. **Observability first (S3):** log `_EmbedPhaseError.__cause__` type + scrubbed detail ≤300; closed local cause
    tokens for OOM/device in `provider_cause_token`; capture the child's `tepochcalli_flow refresh: <Exc>` line and
    phase (preflight vs pass) in `fresh_refresh_failed`/`fresh_refresh_done`; PID/phase on refresh log lines; fix
-   `postcheck_passed.models_after`. Wire unchanged.
+   `postcheck_passed.models_after`. These observability changes are log/event-only; the wire change is the new
+   typed `E_*` error in item 4.
 2. **Model lifecycle — A:** route all local write refreshes (`index_refresh` normal Δ and `add_source` with local
    provider) through a fresh `tepochcalli_flow refresh` child that exits; parent never loads the local write
    embedder; reuse `_run_fresh_refresh_subprocess`/`run_refresh` JSON contract and the wizard's spawn path; pass
    ephemeral `directories` where needed; keep the API provider in-process (no GPU weight) — state as option.
 3. **Model lifecycle — B + C:** before spawning an index child, release the parent read model (drop
    `_backend_instance._reader` references, `gc.collect()`, `torch.cuda.empty_cache()` only if CUDA is initialized)
-   and lazy-load on next search; add a configurable idle TTL unload for the read model; enforce the single-model
-   residency rule on small GPUs.
+   and lazy-load on next search; add `[embedding] idle_unload_seconds` with **default 300 s** (0 disables) for the
+   read-model idle unload, reloading lazily; the first query after an unload or index is cold; enforce the
+   single-model residency rule on small GPUs.
 4. **VRAM preflight:** in the child before model load, compare `torch.cuda.mem_get_info()` against a conservative
-   estimate (weights + context + worst forward) → typed, actionable error instead of opaque `AcceleratorError`;
-   never wipe on preflight failure (ADR-034 intact).
+   estimate (weights + context + worst forward) and return a **new typed `E_*` error code** for insufficient
+   VRAM/OOM (to be added to the `spec-mcp-server` error table by ADR-035), with closed `details.cause` token (e.g.
+   `out_of_memory` / `device_unavailable`) and an actionable `fix_hint` with free/required MiB, replacing the opaque
+   `AcceleratorError`/`E_MODEL_MISMATCH` outcome; never wipe on preflight failure (ADR-034 intact).
 5. **Keep CocoIndex `RetryWithSmallerBatch`** (do not reinvent halving). Optional only if measurements demand:
    custom op with `max_batch_size=16`/`encode(batch_size=16)`, and/or
    `PYTORCH_ALLOC_CONF=expandable_segments:True`. Guard granite staying BF16 (forcing fp32 doubles to ~1190 MiB);
    evaluate MPNet precision (fp16/bf16 ~530 MiB needs a custom op) and MPNet `max_seq_length=128` truncation
    (quality eval) after measurement. **CPU fallback** must be explicit/degraded, never silent; granite-311m on CPU
    likely misses search <500 ms and indexing <30 s — state tradeoffs.
-6. **Tests:** same-dimension partial/all-fail retention; preflight-before-wipe ordering and wipe-guard tests
+6. **Contract:** ADR-035 + spec amendments (`spec-mcp-server`, `spec-rag-engine`, `spec-embeddings`) covering the
+   model lifecycle, `[embedding] idle_unload_seconds` (default 300 s, sanitized), and the new `E_*` code.
+7. **Tests:** same-dimension partial/all-fail retention; preflight-before-wipe ordering and wipe-guard tests
    (empty/vault-root/ancestor/equal/symlink, lock + sidecar preserved, idempotent); observability events/scrubbing;
    hot-session TOML rewrite without cache reset; structural invariant that the long-lived MCP process never loads
    or retains a local write model; empty-vault anti-vacío boundary; local-provider preflight path; GPU-gated field
    smoke in the release checklist (TD-92). Measurements with free GPU: parent CUDA context floor after unload +
    `empty_cache`; cold child load time; MPNet with parent context; single-copy batch thresholds.
-7. **Document tradeoff:** first search after an index/idle unload is cold (>500 ms on the first query; the warm-up
+8. **Document tradeoff:** first search after an index/idle unload is cold (>500 ms on the first query; the warm-up
    benchmark already excludes cold; TRD stable-index note).
 
 ## Workarounds
