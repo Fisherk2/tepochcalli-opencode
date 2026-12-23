@@ -13,7 +13,8 @@ free text”). Two frozen dialects:
   the inherited alias that travels in the payload (spec-mcp-server §Structured
   error codes); since T6 the dialect is **5/5**: `E_NO_EMBEDDER` (T3),
   `E_MODEL_MISMATCH` (T2) and `E_API_AUTH` + `E_MODEL_INVALID` +
-  `E_OFFLINE_NO_CACHE` (T6, with `FIX_*` single-homed like the first two).
+  `E_OFFLINE_NO_CACHE` (T6, with `FIX_*` single-homed like the first two);
+  beta.26 adds `E_INSUFFICIENT_VRAM` (spec-model-lifecycle §Error code).
 
 Key order is part of the contract (Hyrum, ADR-005): constructors fix it
 and contract tests pin it. The traceback of an unexpected failure
@@ -93,6 +94,12 @@ FIX_PROVIDER_LATENCY: Final = (
     "Retry later or change provider/model in Change Embedder (`uvx tepochcalli config embedder`)."
 )
 """Guide of `E_PROVIDER_LATENCY` (D-GATE beta.18, spec §beta.18 amendment) — single source."""
+
+FIX_INSUFFICIENT_VRAM: Final = (
+    "Free GPU memory (close other GPU applications), choose a smaller embedding "
+    'model, or set device = "cpu" in .tepochcalli/tepochcalli.toml.'
+)
+"""VERBATIM `fix_hint` of `E_INSUFFICIENT_VRAM` (spec-model-lifecycle §Error code)."""
 
 
 def validation_error(message: str, details: object = None) -> dict[str, object]:
@@ -368,6 +375,30 @@ def provider_latency(
                 "threshold_ms": threshold_ms,
                 "attempts_ms": list(attempts_ms),
                 "attempts": len(attempts_ms),
+            },
+        }
+    }
+
+
+def insufficient_vram(cause: str, free_mib: int, required_mib: int) -> dict[str, object]:
+    """`E_INSUFFICIENT_VRAM` (beta.26): the VRAM preflight refused the local model load.
+
+    `cause` ∈ `{out_of_memory, device_unavailable}` (closed set,
+    spec-model-lifecycle §Error code); anything else is a programmer error
+    (`ValueError`) — the parsers/seams never produce an unknown cause, and
+    numbers are never fabricated. Key order is contractual (Hyrum).
+    """
+    if cause not in ("out_of_memory", "device_unavailable"):
+        raise ValueError(f"unknown E_INSUFFICIENT_VRAM cause: {cause!r}")
+    return {
+        "error": {
+            "code": "E_INSUFFICIENT_VRAM",
+            "message": "Insufficient GPU memory to load the configured embedding model.",
+            "fix_hint": FIX_INSUFFICIENT_VRAM,
+            "details": {
+                "cause": cause,
+                "free_mib": free_mib,
+                "required_mib": required_mib,
             },
         }
     }

@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
-from tepochcalli_mcp import paths, server
+from tepochcalli_mcp import embedder, errors, paths, server
 from tepochcalli_mcp.tools import add_source as handler
 
 REPORT = {"scanned": 3, "indexed": 1, "skipped": 2, "elapsed_ms": 800, "locked": False}
@@ -325,3 +325,34 @@ def test_a_bad_indexer_root_is_validation_error_before_writing(tmp_path: Path) -
     assert calls == [_notas_uri(tmp_path)], "converts, but the file is NOT written"
     assert not list((tmp_path / "00-resources").rglob("*.md")), "zero orphan .md files"
     assert not (tmp_path / "notaMala").exists()
+
+
+def test_refresh_vram_refusal_is_e_insufficient_vram(tmp_path: Path) -> None:
+    """beta.26 T04: the shared `_refresh_once` seam raises the typed VRAM refusal.
+
+    The file was already written; the handler answers the typed code (with the
+    numbers), never bare `INTERNAL` — a post-fix `index_refresh()` suffices.
+    """
+
+    async def fake_convert(_uri: str) -> str:
+        return "# Nota convertida\n"
+
+    def vram_refresh() -> dict[str, object]:
+        raise embedder.EmbedderInsufficientVramError("out_of_memory", 74, 1957)
+
+    payload = asyncio.run(
+        handler.add_source(
+            _notas_uri(tmp_path),
+            vault_root=lambda: tmp_path,
+            convert=fake_convert,
+            refresh=vram_refresh,
+            embedder_available=lambda: True,
+            allowed_roots=lambda: ("00-resources",),
+        )
+    )
+
+    error = payload["error"]
+    assert list(error) == ["code", "message", "fix_hint", "details"]
+    assert error["code"] == "E_INSUFFICIENT_VRAM"
+    assert error["fix_hint"] == errors.FIX_INSUFFICIENT_VRAM
+    assert error["details"] == {"cause": "out_of_memory", "free_mib": 74, "required_mib": 1957}

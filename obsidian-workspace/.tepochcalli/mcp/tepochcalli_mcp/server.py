@@ -423,6 +423,25 @@ def _child_cause_token(first_cause: str | None) -> str | None:
     return None
 
 
+def _parse_child_vram_refusal(line: str | None) -> tuple[str, int, int] | None:
+    """Parse the D-4 VRAM refusal from the captured child line (beta.26 T04).
+
+    Returns `(cause, free_mib, required_mib)` ONLY when the closed token,
+    a closed cause (`cause=...`, falling back to `_child_cause_token`) and
+    BOTH integers parse; otherwise `None` — the caller keeps today's
+    behaviour byte-for-byte (never fabricate numbers).
+    """
+    if line is None or "E_INSUFFICIENT_VRAM" not in line:
+        return None
+    cause_match = re.search(r"cause=(out_of_memory|device_unavailable)", line)
+    cause = cause_match.group(1) if cause_match else _child_cause_token(line)
+    free_match = re.search(r"free_mib=(\d+)", line)
+    required_match = re.search(r"required_mib=(\d+)", line)
+    if cause is None or free_match is None or required_match is None:
+        return None
+    return cause, int(free_match.group(1)), int(required_match.group(1))
+
+
 def _child_phase(stderr_text: str, fallback: str) -> str:
     """LAST `phase=preflight|pass` token in the child stderr (beta.26)."""
     # Fallback when no phase= token exists: failed -> preflight, done -> pass.
@@ -505,8 +524,10 @@ def _run_fresh_refresh_subprocess(
     when the child reports binaries/problems — beta.24 passthrough);
     any failure (spawn, timeout, rc≠0, unreadable JSON) is `RuntimeError`
     WITHOUT child text — its stderr may echo provider detail; the caller
-    translates it. Every failure kind is logged first as a
-    `fresh_refresh_failed` JSON event (scrubbed, capped ≤500 chars, log
+    translates it. Sole typed exception (beta.26 T04): a parsed D-4 VRAM
+    refusal on rc≠0 raises `EmbedderInsufficientVramError` instead. Every
+    failure kind is logged first as a `fresh_refresh_failed` JSON event
+    (scrubbed, capped ≤500 chars, log
     only — never on the wire); success logs `fresh_refresh_done` with the
     counts. The cause kind/rc/tail live in the log; the wire keeps the
     historical `from None` behaviour. Beta.26 (log-only): both events also
@@ -584,6 +605,12 @@ def _run_fresh_refresh_subprocess(
     err_text = stderr_text or ""
     if proc.returncode != 0:
         _fail("rc_nonzero", proc.returncode, err_text, {}, child_pid)
+        # beta.26 T04: a parsed D-4 VRAM refusal travels typed (handlers map
+        # it to `E_INSUFFICIENT_VRAM`); every other failure keeps the
+        # historical bare `RuntimeError` → `E_MODEL_MISMATCH` behaviour.
+        vram = _parse_child_vram_refusal(_first_refresh_failure_line(err_text, secret))
+        if vram is not None:
+            raise embedder.EmbedderInsufficientVramError(*vram) from None
         raise RuntimeError(f"fresh refresh subprocess exited {proc.returncode}")
     try:
         payload = json.loads(stdout_text.strip().splitlines()[-1])
@@ -715,7 +742,9 @@ def _refresh_once(
     postcheck may update the sidecar/roots — otherwise typed
     `EmbedderMismatchError` with the fresh models. With no mismatch: the
     normal Δ, no subprocess. The `cuda*` device with no CUDA build is judged
-    BEFORE touching the index.
+    BEFORE touching the index. Beta.26 T04: a VRAM preflight refusal on
+    either path travels typed (`EmbedderInsufficientVramError` ⇒
+    `E_INSUFFICIENT_VRAM`); unknown child tokens keep the behaviours above.
     """
     global _last_refresh_roots_state
     from tepochcalli_flow.app import (
@@ -723,6 +752,7 @@ def _refresh_once(
         ProviderLatencyGateError,
         refresh_blocking,
     )
+    from tepochcalli_flow.vram import InsufficientVramError
 
     vault_root = _vault_root()
     config = _config_snapshot(vault_root)[0]
@@ -742,6 +772,10 @@ def _refresh_once(
             fresh = _run_fresh_refresh_subprocess(
                 vault_root, index_models=index_models, expected_model=expected_model
             )
+        except embedder.EmbedderInsufficientVramError:
+            # beta.26 T04: the typed VRAM refusal travels as-is to the handlers
+            # (`E_INSUFFICIENT_VRAM`); never re-labelled as a model mismatch.
+            raise
         except Exception:
             raise embedder.EmbedderMismatchError(index_models, expected_model) from None
         # The fresh CLI indexes the CONFIGURED roots (with no argument): the
@@ -851,6 +885,12 @@ def _refresh_once(
 
     try:
         report = asdict(refresh_blocking(directories, latency_gate=latency_gate))
+    except InsufficientVramError as exc:
+        # beta.26 T04: flow's typed VRAM refusal (normal Δ, in-process until
+        # T05 moves it to a child) ⇒ the same typed seam as the rebuild path.
+        raise embedder.EmbedderInsufficientVramError(
+            exc.cause, exc.free_mib, exc.required_mib
+        ) from None
     except ProviderLatencyGateError as exc:
         # beta.19/beta.20: aborted gate (slowness or 429). `getattr`: old
         # fakes without the additive fields keep translating.

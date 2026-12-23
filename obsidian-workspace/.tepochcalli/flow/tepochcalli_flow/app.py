@@ -102,6 +102,7 @@ from .parsers import ExtractionError
 from .refresh_lock import acquire_refresh_lock as _acquire_refresh_lock
 from .refresh_lock import release_refresh_lock as _release_refresh_lock
 from .roots import DEFAULT_ROOTS
+from .vram import check_free_vram
 
 logger = logging.getLogger(__name__)
 
@@ -695,6 +696,10 @@ def _rebuild_preflight(vault_root: Path) -> None:
     from .__main__ import CONTROL_PHRASE
 
     config = flow_config.load_config(vault_root)
+    # Beta.26 T03 VRAM preflight: BEFORE `_build_embedder` loads anything —
+    # therefore before `_wipe_rebuild_artifacts` (ADR-034: a refusal here
+    # leaves rows, sidecar and lock untouched). CPU/litellm: no-op inside.
+    check_free_vram(config)
     config.apply_model_cache_env()
     embedder = cast(
         SentenceTransformerEmbedder,
@@ -850,6 +855,11 @@ def refresh_blocking(
     previous_breaker: _EmbedBreaker | None = None
     breaker_armed = False
     try:
+        if not rebuild:
+            # Beta.26 T03 (normal Δ): VRAM preflight at the entry, BEFORE the
+            # embedder is provided/loaded by the update below. The rebuild
+            # path runs the same check inside `_rebuild_preflight`.
+            check_free_vram(flow_config.load_config(resolve_vault_root()))
         if latency_gate:
             _latency_gate_probe(latency_gate_threshold_ms)
         if rebuild:

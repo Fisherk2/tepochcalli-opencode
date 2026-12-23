@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from tepochcalli_mcp import errors
 
 
@@ -96,6 +97,47 @@ def test_no_embedder_uses_the_e_dialect_shape_with_exact_fix_hint() -> None:
     assert error["code"] == "E_NO_EMBEDDER"
     assert isinstance(error["message"], str) and error["message"]
     assert error["fix_hint"] == ("Run `uvx tepochcalli config embedder` and then `index_refresh()`")
+
+
+# --- beta.26 T04: E_INSUFFICIENT_VRAM (spec-model-lifecycle §Error code) ---------------
+
+
+def test_insufficient_vram_is_e_dialect_with_verbatim_texts_and_key_order() -> None:
+    """`E_INSUFFICIENT_VRAM`: verbatim message/`fix_hint`, key order at both levels."""
+    payload = errors.insufficient_vram("out_of_memory", 74, 2450)
+
+    assert list(payload) == ["error"]
+    error = payload["error"]
+    assert list(error) == ["code", "message", "fix_hint", "details"]
+    assert error["code"] == "E_INSUFFICIENT_VRAM"
+    assert error["message"] == "Insufficient GPU memory to load the configured embedding model."
+    assert error["fix_hint"] == (
+        "Free GPU memory (close other GPU applications), choose a smaller embedding "
+        'model, or set device = "cpu" in .tepochcalli/tepochcalli.toml.'
+    )
+    assert error["fix_hint"] == errors.FIX_INSUFFICIENT_VRAM
+    assert list(error["details"]) == ["cause", "free_mib", "required_mib"]
+    assert error["details"] == {"cause": "out_of_memory", "free_mib": 74, "required_mib": 2450}
+    assert isinstance(error["details"]["free_mib"], int)
+    assert isinstance(error["details"]["required_mib"], int)
+    assert json.loads(json.dumps(payload, ensure_ascii=False)) == payload
+
+
+def test_insufficient_vram_accepts_the_device_unavailable_cause() -> None:
+    """`device_unavailable` is the other closed cause of the spec."""
+    payload = errors.insufficient_vram("device_unavailable", 0, 1957)
+
+    assert payload["error"]["details"] == {
+        "cause": "device_unavailable",
+        "free_mib": 0,
+        "required_mib": 1957,
+    }
+
+
+def test_insufficient_vram_rejects_an_unknown_cause() -> None:
+    """Closed set: an unknown cause is a programmer error (`ValueError`), never fabricated."""
+    with pytest.raises(ValueError, match="cause"):
+        errors.insufficient_vram("boom", 1, 2)
 
 
 def test_payloads_are_json_serializable_without_ascii_escaping() -> None:

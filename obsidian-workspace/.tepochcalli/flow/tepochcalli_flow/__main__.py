@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from .config import EMBED_TIMEOUT_SECONDS, is_sha40, provider_cause_token
+from .vram import InsufficientVramError
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
@@ -617,6 +618,11 @@ def main(argv: list[str] | None = None) -> int:
                 trust_remote_code=args.trust_remote_code,
                 device=args.device,
             )
+    except InsufficientVramError as exc:
+        # D-4 channel (beta.26 T03): the typed line travels verbatim (str, not
+        # repr) so the parent parses the closed token + numbers from it.
+        print(f"tepochcalli_flow {args.command}: {exc}", file=sys.stderr)
+        return 1
     except Exception as exc:  # noqa: BLE001 — the full traceback goes to stderr, never to the JSON
         print(f"tepochcalli_flow {args.command}: {exc!r}", file=sys.stderr)
         return 1

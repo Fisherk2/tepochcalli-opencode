@@ -198,6 +198,11 @@ async def add_source(
         # INTERNAL. The file was ALREADY written: after restoring the key, `index_refresh`
         # suffices — the fix text says so.
         return errors.api_auth(str(exc))
+    except embedder.EmbedderInsufficientVramError as exc:
+        # beta.26 T04: shares the `_refresh_once` seam — the VRAM preflight
+        # refused the local model. The file was ALREADY written; after freeing
+        # memory (or choosing CPU/a smaller model), `index_refresh()` suffices.
+        return errors.insufficient_vram(exc.cause, exc.free_mib, exc.required_mib)
     except embedder.EmbedderMismatchError as exc:
         # beta.23: shares the `_refresh_once` seam with `index_refresh` — the
         # rebuild on mismatch could not complete. The file was ALREADY

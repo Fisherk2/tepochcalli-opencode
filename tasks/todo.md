@@ -27,15 +27,15 @@
 [x] `just python-test-file mcp_tool_error` · [x] `just python-typecheck` · [x] wire unchanged ·
 [x] commit `fix: causa interna del fallo de embed en el log`
 
-* [ ] T03 (W2 flow) new `flow/vram.py` (`required_mib` + `check_free_vram` + `InsufficientVramError`) ·
+* [x] T03 (W2 flow) new `flow/vram.py` (`required_mib` + `check_free_vram` + `InsufficientVramError`) ·
       the preflight BEFORE the wipe (ADR-034 intact) · also before the normal Δ child loads the model ·
       CPU / `litellm` untouched
-* [ ] T04 (W2 MCP) `errors.py` → `E_INSUFFICIENT_VRAM` (key order pinned) · the child closed-token channel ·
+* [x] T04 (W2 MCP) `errors.py` → `E_INSUFFICIENT_VRAM` (key order pinned) · the child closed-token channel ·
       the mapping on both paths · the fix_hint names the remedy · `rag_status` `<250` intact
 
-**CP-B26-3** · [ ] `just python-test-file vram` · [ ] `just python-test-file mcp_errors` ·
-[ ] `just test-mcp-wire` · [ ] the preflight-before-wipe ordering asserted · [ ] `just python-typecheck` ·
-[ ] commit `feat: preflight de VRAM y E_INSUFFICIENT_VRAM`
+**CP-B26-3** · [x] `just python-test-file vram` · [x] `just python-test-file mcp_errors` ·
+[x] `just test-mcp-wire` · [x] the preflight-before-wipe ordering asserted · [x] `just python-typecheck` ·
+[x] commit `feat: preflight de VRAM y E_INSUFFICIENT_VRAM`
 
 * [ ] T05 (W3) the local write refreshes run in a fresh child (Δ + `add_source` local) · the parent
       releases the read model before the spawn · `litellm` stays in-process · the counters/`locked`/

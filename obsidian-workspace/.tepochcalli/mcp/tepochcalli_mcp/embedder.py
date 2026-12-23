@@ -25,6 +25,9 @@ the read path **requires** it with `require_local_model` and NEVER downloads: if
   404/BadRequest (additive `details.cause`, F1.5).
 * `EmbedderMismatchError` → `E_MODEL_MISMATCH`: the rebuild after a swap
   failed and both the index model and the configured one are named.
+* `EmbedderInsufficientVramError` → `E_INSUFFICIENT_VRAM` (beta.26): the
+  VRAM preflight refused the local model; carries `cause`/`free_mib`/
+  `required_mib` numbers only.
 * `EmbedderUnavailableError` → `E_NO_EMBEDDER`: cut requested with config
   `none` (defense behind the `embedder_available` seam).
 * `EmbedderApiError` → `INTERNAL` with `details.cause`: rate limit/timeout/network
@@ -149,6 +152,25 @@ class EmbedderMismatchError(RuntimeError):
         super().__init__(f"index models {sorted(index_models)} != configured {expected_model!r}")
         self.index_models = set(index_models)
         self.expected_model = expected_model
+
+
+class EmbedderInsufficientVramError(RuntimeError):
+    """VRAM preflight refused the local model (beta.26) — `E_INSUFFICIENT_VRAM`.
+
+    Carries ONLY the closed `cause` (`out_of_memory`/`device_unavailable`)
+    and the MiB numbers from the refusing preflight — never child/provider
+    text. `RuntimeError` (never `ValueError`): same lesson as
+    `EmbedderAuthError`.
+    """
+
+    def __init__(self, cause: str, free_mib: int, required_mib: int) -> None:
+        """Carry only the closed cause and the measured numbers: never text nor the key."""
+        super().__init__(
+            f"E_INSUFFICIENT_VRAM cause={cause} free_mib={free_mib} required_mib={required_mib}"
+        )
+        self.cause = cause
+        self.free_mib = free_mib
+        self.required_mib = required_mib
 
 
 class EmbedderUnavailableError(RuntimeError):

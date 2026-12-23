@@ -1069,3 +1069,86 @@ def test_beta26_child_postcheck_passed_reports_fresh_models(
     assert passed, caplog.text
     assert passed[0]["models_before"] == ["fake/modelo-a"]
     assert passed[0]["models_after"] == ["fake/modelo-c"]
+
+
+# --- beta.26 T04: VRAM refusal on the wire (`E_INSUFFICIENT_VRAM`) ----------------------
+
+
+def test_beta26_rebuild_child_vram_line_maps_to_e_insufficient_vram(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rebuild path: the D-4 child line parses to the typed wire code with exact ints."""
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    monkeypatch.setattr(server, "_index_mismatch", lambda: ({"fake/modelo-a"}, "fake/modelo-b"))
+    _patch_fresh_child(
+        monkeypatch,
+        stderr_text=(
+            "tepochcalli_flow refresh: E_INSUFFICIENT_VRAM cause=out_of_memory "
+            "free_mib=74 required_mib=1957\n"
+        ),
+        returncode=1,
+    )
+
+    payload = _call_index_refresh(vault)
+
+    error = payload["error"]  # type: ignore[index]
+    assert list(error) == ["code", "message", "fix_hint", "details"]
+    assert error["code"] == "E_INSUFFICIENT_VRAM"
+    assert error["message"] == "Insufficient GPU memory to load the configured embedding model."
+    assert error["fix_hint"] == errors.FIX_INSUFFICIENT_VRAM
+    assert list(error["details"]) == ["cause", "free_mib", "required_mib"]
+    assert error["details"] == {"cause": "out_of_memory", "free_mib": 74, "required_mib": 1957}
+    assert "fake/modelo-a" not in error["message"]
+
+
+@pytest.mark.parametrize(
+    "stderr_text",
+    [
+        "tepochcalli_flow refresh: E_SOMETHING_ELSE boom\n",
+        "tepochcalli_flow refresh: E_INSUFFICIENT_VRAM cause=out_of_memory\n",
+        "tepochcalli_flow refresh: E_INSUFFICIENT_VRAM free_mib=74\n",
+    ],
+)
+def test_beta26_rebuild_unknown_or_unparseable_child_line_keeps_model_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stderr_text: str
+) -> None:
+    """Fallback byte-for-byte: unknown/unparseable tokens keep today's `E_MODEL_MISMATCH`."""
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    monkeypatch.setattr(server, "_index_mismatch", lambda: ({"fake/modelo-a"}, "fake/modelo-b"))
+    _patch_fresh_child(monkeypatch, stderr_text=stderr_text, returncode=1)
+
+    payload = _call_index_refresh(vault)
+
+    error = payload["error"]  # type: ignore[index]
+    assert error["code"] == "E_MODEL_MISMATCH"
+    assert error["fix_hint"] == errors.FIX_MODEL_MISMATCH
+    assert error["details"] == {"legacy_code": "INDEX_STALE_MODEL"}
+
+
+def test_beta26_normal_path_flow_vram_error_maps_to_e_insufficient_vram(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Normal Δ path: flow's typed `InsufficientVramError` ⇒ same wire payload."""
+    from tepochcalli_flow.vram import InsufficientVramError
+
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    monkeypatch.setattr(server, "_index_mismatch", lambda: None)
+
+    def _raise_vram(*_args: object, **_kwargs: object) -> None:
+        raise InsufficientVramError(cause="device_unavailable", free_mib=0, required_mib=1957)
+
+    monkeypatch.setattr(flow_app, "refresh_blocking", _raise_vram)
+
+    payload = _call_index_refresh(vault)
+
+    error = payload["error"]  # type: ignore[index]
+    assert list(error) == ["code", "message", "fix_hint", "details"]
+    assert error["code"] == "E_INSUFFICIENT_VRAM"
+    assert error["details"] == {
+        "cause": "device_unavailable",
+        "free_mib": 0,
+        "required_mib": 1957,
+    }

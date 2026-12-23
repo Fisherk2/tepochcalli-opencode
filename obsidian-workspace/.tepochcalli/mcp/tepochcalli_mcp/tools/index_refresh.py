@@ -86,6 +86,10 @@ async def index_refresh(
         # T6: the composition root translated the flow's missing key (litellm
         # without env_name_api_key) — the E_API_AUTH dialect instead of INTERNAL.
         return errors.api_auth(str(exc), cause=exc.cause)
+    except embedder.EmbedderInsufficientVramError as exc:
+        # beta.26 T04: the VRAM preflight refused the local model on either
+        # path (normal Δ or rebuild child) — typed wire code with the numbers.
+        return errors.insufficient_vram(exc.cause, exc.free_mib, exc.required_mib)
     except embedder.EmbedderMismatchError as exc:
         # beta.23: the index belongs to another model and the seam's rebuild could not
         # complete (snapshot/device/dims) — typed with both names.
