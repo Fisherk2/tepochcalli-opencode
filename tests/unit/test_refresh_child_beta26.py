@@ -1,0 +1,419 @@
+"""Beta.26 T05 (W3): local writes belong to a child that exits (D-5).
+
+Seams under test (all fakes, no real model/GPU load):
+
+* `server._refresh_once` with `provider="local"` must spawn the flow refresh
+  CLI in a child (`subprocess.Popen`, the swap-rebuild fake pattern) and must
+  NEVER call the in-process `refresh_blocking` (here it explodes on call).
+* The read model is released BEFORE the child spawns (shared call-order list:
+  backend release vs `Popen` spawn).
+* Child rc!=0 classification: the D-4 VRAM line ⇒ `E_INSUFFICIENT_VRAM`, the
+  typed latency line ⇒ `E_PROVIDER_LATENCY`, a device-unsupported signature
+  ⇒ the same `EmbedderModelError` as the in-process path, anything else ⇒ a
+  bare `RuntimeError` (INTERNAL upstream, never a mismatch).
+* `provider="litellm"` stays in-process (fake `refresh_blocking` called, no
+  `Popen` at all).
+* `add_source`'s route (`_refresh_configured`, local) rides the child with
+  `--no-latency-gate` and one `--root` per configured root.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import types
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+from tepochcalli_flow.config import Config, load_config
+from tepochcalli_mcp import embedder, server
+
+_SHA40 = "a" * 40
+_LOCAL_TOML = (
+    f'[embedding]\nprovider = "local"\nmodel = "m"\nrevision = "{_SHA40}"\ndevice = "cpu"\n'
+)
+_LITELLM_TOML = '[embedding]\nprovider = "litellm"\nmodel = "openai/x"\n'
+
+
+class _FakeBackend:
+    """`_backend()` double: records release calls in the shared order list."""
+
+    def __init__(self, config: Config, order: list[str]) -> None:
+        self.config = config
+        self.expected_model = config.embedding.model
+        self._order = order
+
+    def release_read_model(self) -> None:
+        self._order.append("release")
+
+    def release_if_idle(self) -> None:
+        self._order.append("idle")
+
+    async def index_models(self) -> set[str]:
+        return {self.config.embedding.model} if self.config.embedding.model else set()
+
+
+@dataclass
+class _FakeReport:
+    """Substitute of `RefreshReport` for `asdict` (litellm in-process path)."""
+
+    scanned: int = 1
+    indexed: int = 1
+    skipped: int = 0
+    elapsed_ms: int = 1
+    locked: bool = False
+    roots: list[str] = field(default_factory=lambda: ["00-resources"])
+
+
+class _FakeChild:
+    """Fake refresh child: pid + `communicate`, shaped like the T02 fake."""
+
+    def __init__(self, stdout_text: str = "", stderr_text: str = "", returncode: int = 0) -> None:
+        self.pid = 4242
+        self.returncode = returncode
+        self._stdout = stdout_text
+        self._stderr = stderr_text
+        self.killed = False
+        self.communicate_timeouts: list[object] = []
+
+    def communicate(self, timeout: object = None) -> tuple[str, str]:
+        self.communicate_timeouts.append(timeout)
+        return self._stdout, self._stderr
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def _explode(*_args: object, **_kwargs: object) -> None:
+    raise AssertionError("the parent must never call refresh_blocking for a local provider")
+
+
+def _wire(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    toml_body: str,
+    order: list[str],
+    refresh_blocking: object = _explode,
+) -> _FakeBackend:
+    """Preset the composition-root seams `_refresh_once` consumes (lifecycle harness)."""
+    (tmp_path / ".tepochcalli").mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".tepochcalli" / "tepochcalli.toml").write_text(toml_body, encoding="utf-8")
+    (tmp_path / "00-resources").mkdir(parents=True, exist_ok=True)
+    config = load_config(tmp_path)
+    backend = _FakeBackend(config, order)
+    monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
+    monkeypatch.delenv("TEPOCHCALLI_ROOT", raising=False)
+    monkeypatch.delenv("INDEXER_DIR", raising=False)
+    monkeypatch.delenv("MODEL_DIR", raising=False)
+    monkeypatch.setattr(server, "_backend_instance", None)
+    monkeypatch.setattr(server, "_backend", lambda: backend)
+    monkeypatch.setattr(server, "_config_snapshot", lambda vault_root: (config, True))
+    monkeypatch.setattr(server, "_guard_device", lambda cfg: None)
+    monkeypatch.setattr(server, "_index_mismatch", lambda: None)
+    fake_app = types.ModuleType("tepochcalli_flow.app")
+    fake_app.VAULT_ROOT_ENV = "TEPOCHCALLI_VAULT_ROOT"
+    fake_app.resolve_vault_root = lambda: tmp_path  # noqa: E731 - fake seam, mirrors existing harness
+    fake_app.EmbeddingApiKeyMissingError = type("EmbeddingApiKeyMissingError", (Exception,), {})
+    fake_app.ProviderLatencyGateError = type("ProviderLatencyGateError", (Exception,), {})
+    fake_app.refresh_blocking = refresh_blocking
+    monkeypatch.setitem(sys.modules, "tepochcalli_flow.app", fake_app)
+    return backend
+
+
+def _patch_child(
+    monkeypatch: pytest.MonkeyPatch, child: _FakeChild, order: list[str]
+) -> dict[str, object]:
+    """Patch `Popen` (the module object shared by server/refresh_child) and record argv."""
+    seen: dict[str, object] = {}
+
+    def _spawn(argv: object, **kwargs: object) -> _FakeChild:
+        seen["argv"] = argv
+        seen["kwargs"] = kwargs
+        order.append("spawn")
+        return child
+
+    monkeypatch.setattr(server.subprocess, "Popen", _spawn)
+    return seen
+
+
+def _argv_pairs(argv: object) -> list[str]:
+    assert isinstance(argv, list)
+    return [str(item) for item in argv]
+
+
+def _ok_payload(**overrides: object) -> str:
+    payload: dict[str, object] = {
+        "scanned": 3,
+        "indexed": 2,
+        "skipped": 1,
+        "elapsed_ms": 7,
+        "locked": False,
+        "roots": ["00-resources"],
+    }
+    payload.update(overrides)
+    return json.dumps(payload) + "\n"
+
+
+# --- local normal Δ: child-owned, release-before-spawn ------------------------
+
+
+def test_local_normal_refresh_spawns_child_and_never_calls_refresh_blocking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Local Δ ⇒ fresh child with `--root` per directory; parent Δ never runs."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    files = [
+        {
+            "path": "00-resources/informe.docx",
+            "status": "indexed",
+            "ms": 42,
+            "reason": None,
+            "cause": None,
+        }
+    ]
+    seen = _patch_child(monkeypatch, _FakeChild(stdout_text=_ok_payload(files=files)), order)
+
+    report = server._refresh_once(("00-resources",))
+
+    argv = _argv_pairs(seen["argv"])
+    assert argv[:4] == [sys.executable, "-m", "tepochcalli_flow", "refresh"]
+    assert "--root" in argv and "00-resources" in argv
+    assert "--rebuild" not in argv, "the normal child never passes --rebuild"
+    assert "--no-latency-gate" not in argv, "index_refresh keeps the gate ON by default"
+    assert order.index("release") < order.index("spawn"), "release BEFORE spawn (D-7)"
+    assert list(report) == [
+        "scanned",
+        "indexed",
+        "skipped",
+        "elapsed_ms",
+        "locked",
+        "roots",
+        "files",
+    ]
+    assert report["scanned"] == 3 and report["indexed"] == 2
+    assert report["roots"] == ["00-resources"]
+    assert report["files"] == [
+        {"path": "00-resources/informe.docx", "status": "indexed", "ms": 42}
+    ], "files passthrough cleaned like the in-process path"
+
+
+def test_local_normal_refresh_locked_true_passthrough(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`locked=true` from the child ⇒ same wire semantics (no roots published)."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    _patch_child(
+        monkeypatch,
+        _FakeChild(stdout_text=_ok_payload(scanned=0, indexed=0, skipped=0, locked=True)),
+        order,
+    )
+    monkeypatch.setattr(server, "_last_refresh_roots_state", ())
+
+    report = server._refresh_once(("00-resources",))
+
+    assert report["locked"] is True
+    assert report["scanned"] == 0
+    assert "files" not in report
+    assert server._last_refresh_roots_state == (), "a held lock is not an indexing"
+
+
+def test_local_normal_refresh_without_directories_passes_no_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`directories=None` ⇒ no `--root` flags (the child uses the configured roots)."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    seen = _patch_child(monkeypatch, _FakeChild(stdout_text=_ok_payload()), order)
+
+    report = server._refresh_once(None)
+
+    argv = _argv_pairs(seen["argv"])
+    assert "--root" not in argv
+    assert report["roots"] == ["00-resources"]
+
+
+def test_local_add_source_route_rides_child_with_no_latency_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_refresh_configured` (add_source seam) ⇒ child + `--no-latency-gate` + roots."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    seen = _patch_child(monkeypatch, _FakeChild(stdout_text=_ok_payload()), order)
+
+    report = server._refresh_configured()
+
+    argv = _argv_pairs(seen["argv"])
+    assert "--no-latency-gate" in argv
+    root_at = argv.index("--root")
+    assert argv[root_at + 1] == "00-resources"
+    assert report["indexed"] == 2
+    assert order.index("release") < order.index("spawn")
+
+
+def test_litellm_normal_refresh_stays_in_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`provider=litellm` ⇒ in-process Δ (fake called), NO child spawned."""
+    order: list[str] = []
+    called: list[object] = []
+
+    def _refresh(directories: object = None, *, latency_gate: bool = True) -> _FakeReport:
+        called.append((directories, latency_gate))
+        return _FakeReport()
+
+    _wire(tmp_path, monkeypatch, toml_body=_LITELLM_TOML, order=order, refresh_blocking=_refresh)
+
+    def _no_spawn(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("litellm must not spawn a refresh child")
+
+    monkeypatch.setattr(server.subprocess, "Popen", _no_spawn)
+
+    report = server._refresh_once(("00-resources",))
+
+    assert called == [(("00-resources",), True)]
+    assert report["indexed"] == 1
+    assert "release" not in order, "litellm holds no GPU weights: read model untouched"
+
+
+def test_rebuild_releases_read_model_before_spawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mismatch (local): release BEFORE the `--rebuild` child spawns (S2 field case)."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    seq = iter([({"old-model"}, "m"), None])
+    monkeypatch.setattr(server, "_index_mismatch", lambda: next(seq))
+    seen = _patch_child(
+        monkeypatch,
+        _FakeChild(
+            stdout_text='{"scanned":1,"indexed":1,"skipped":0,"elapsed_ms":1,"locked":false}\n'
+        ),
+        order,
+    )
+
+    report = server._refresh_once(())
+
+    argv = _argv_pairs(seen["argv"])
+    assert "--rebuild" in argv
+    assert "--root" not in argv, "the rebuild child indexes the configured roots"
+    assert order.index("release") < order.index("spawn")
+    assert report["locked"] is False
+
+
+# --- child failure channel on the normal path ---------------------------------
+
+
+def test_local_child_vram_line_maps_to_insufficient_vram(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-4 VRAM line on the normal child ⇒ typed `EmbedderInsufficientVramError`."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    _patch_child(
+        monkeypatch,
+        _FakeChild(
+            stderr_text=(
+                "tepochcalli_flow refresh: E_INSUFFICIENT_VRAM cause=out_of_memory "
+                "free_mib=74 required_mib=1957\n"
+            ),
+            returncode=1,
+        ),
+        order,
+    )
+
+    with pytest.raises(embedder.EmbedderInsufficientVramError) as caught:
+        server._refresh_once(("00-resources",))
+
+    assert caught.value.cause == "out_of_memory"
+    assert caught.value.free_mib == 74
+    assert caught.value.required_mib == 1957
+
+
+def test_normal_child_latency_line_maps_to_latency_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Typed gate line ⇒ `EmbedderLatencyError` with the numbers intact."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    _patch_child(
+        monkeypatch,
+        _FakeChild(
+            stderr_text=(
+                "tepochcalli_flow refresh: E_PROVIDER_LATENCY latency_ms=12001 "
+                "threshold_ms=10000 attempts_ms=11000,11500,12001 cause=rate_limited\n"
+            ),
+            returncode=1,
+        ),
+        order,
+    )
+
+    with pytest.raises(embedder.EmbedderLatencyError) as caught:
+        server._run_normal_refresh_subprocess(
+            tmp_path, directories=("00-resources",), latency_gate=True
+        )
+
+    assert caught.value.latency_ms == 12001
+    assert caught.value.threshold_ms == 10_000
+    assert caught.value.attempts_ms == (11_000, 11_500, 12001)
+    assert caught.value.cause == "rate_limited"
+
+
+def test_normal_child_generic_failure_is_bare_runtime_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unknown rc!=0 ⇒ bare `RuntimeError` (INTERNAL upstream), no child text."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    _patch_child(
+        monkeypatch,
+        _FakeChild(
+            stderr_text="tepochcalli_flow refresh: RuntimeError: boom-child-secret\n",
+            returncode=1,
+        ),
+        order,
+    )
+
+    with pytest.raises(RuntimeError) as caught:
+        server._refresh_once(("00-resources",))
+
+    assert type(caught.value) is RuntimeError, "never a mismatch on the normal path"
+    assert "boom-child-secret" not in str(caught.value)
+
+
+def test_normal_child_device_unsupported_signature_maps_to_model_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Device signature in child stderr ⇒ same `EmbedderModelError` as in-process."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    _patch_child(
+        monkeypatch,
+        _FakeChild(
+            stderr_text="tepochcalli_flow refresh: DeviceUnsupportedError: no kernels\n",
+            returncode=1,
+        ),
+        order,
+    )
+
+    with pytest.raises(embedder.EmbedderModelError) as caught:
+        server._refresh_once(("00-resources",))
+
+    assert str(caught.value) == (
+        "CUDA device unavailable in this torch build; run `uvx tepochcalli config embedder`"
+    )
+
+
+# --- extraction seam -----------------------------------------------------------
+
+
+def test_refresh_child_seam_is_importable_from_server_namespace() -> None:
+    """The moved rebuild runner stays ONE object reachable from `server` (patch compat)."""
+    from tepochcalli_mcp import refresh_child
+
+    assert server._run_fresh_refresh_subprocess is refresh_child._run_fresh_refresh_subprocess
+    assert server._FRESH_REFRESH_TIMEOUT_SECONDS == refresh_child._FRESH_REFRESH_TIMEOUT_SECONDS
+    assert server._clean_file_entries is refresh_child._clean_file_entries

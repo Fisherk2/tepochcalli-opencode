@@ -7,14 +7,24 @@ and feeds `rag_status` via its `IndexMeta` DTO (T4). It is the SECOND adapter
 of the server and together with the composition root (`server.py`, which builds and injects it)
 they are the only MCP-layer modules that touch the engine (`lancedb`, `cocoindex`
 — only on the read cut). Read-only.
+
+**Single-model residency (D-7, beta.26):** on a small card there is one local
+model at a time — the write path *or* the read model, never both. This backend
+owns the read side of that rule: `release_read_model()` drops the reader after
+every local write and on idle TTL expiry (`release_if_idle`), so the write
+child (T05) gets the whole card; the next `search` rebuilds lazily and that
+first query after a release is **cold** (accepted cost, no warmer).
 """
 
 from __future__ import annotations
 
 import contextlib
+import gc
+import sys
 import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING, NamedTuple
 
 from tepochcalli_flow import citation
@@ -75,6 +85,8 @@ class _VaultSearchBackend:
         self._reader: ChunkReader | None = None
         self._reader_lock = threading.Lock()
         """Lock of the lazy reader construction (double check in `cited_chunks`)."""
+        self._reader_last_used: float | None = None
+        """`monotonic()` of the last reader build/use — the idle-TTL clock (D-7)."""
         self._state_cache: tuple[int, _IndexState] | None = None
         self._db_size_cache: tuple[int, int] | None = None
 
@@ -87,6 +99,60 @@ class _VaultSearchBackend:
     def expected_model(self) -> str:
         """Configured model — the SAME id the rows store in `model` (ADR-006)."""
         return citation.model_id(self._config)
+
+    def release_read_model(self) -> None:
+        """Drop the read model (D-7 seam) — idempotent, best-effort, never raises.
+
+        Order: (1) under `_reader_lock`, drop `_reader` and the last-used
+        clock — traced holders: `LanceDBChunkReader._embed` is the callable
+        from `_read_embedder`/`build_read_cut`, whose `local_cut`/`api_cut`
+        closures capture the op, so dropping the reader drops the op/model;
+        `embedder.py` holds NO module-level op cache (only the dedicated
+        loop, which references an op only during an in-flight embed), so no
+        extra `release_read_caches()` helper is needed; (2) `gc.collect()`;
+        (3) `torch.cuda.empty_cache()` ONLY if `torch` is already loaded
+        (`sys.modules`, never a hard import — CPU-only vaults never pay it)
+        AND `torch.cuda.is_initialized()` (pinned torch 2.14.1:
+        `torch/cuda/__init__.py:is_initialized`, `torch/cuda/memory.py:empty_cache`).
+        `empty_cache` releases only *unoccupied* cached blocks — the occupied
+        model memory goes away with the dropped references in step (1).
+        The first query after a release is cold: `cited_chunks` rebuilds lazily.
+        Releasing with no reader resident is a no-op success.
+        """
+        with self._reader_lock:
+            if self._reader is None:
+                return
+            self._reader = None
+            self._reader_last_used = None
+        with contextlib.suppress(Exception):
+            gc.collect()
+        torch_module = sys.modules.get("torch")
+        if torch_module is None:
+            return
+        with contextlib.suppress(Exception):
+            cuda = getattr(torch_module, "cuda", None)
+            if cuda is not None and cuda.is_initialized():
+                cuda.empty_cache()
+
+    def release_if_idle(self) -> None:
+        """Release the read model when the idle TTL expired (D-7, no thread).
+
+        No-op when no reader is resident, when `idle_unload_seconds == 0`
+        (disabled in config), or when `monotonic() - last_used < ttl`.
+        Checked at tool-call entry points only (`cited_chunks`, `index_meta`,
+        `_refresh_once`).
+
+        shortcut: an idle process keeps the model until its next tool call
+        (no background thread, D-7), upgrade: a watcher thread if field
+        evidence demands it
+        """
+        if self._reader is None or self._reader_last_used is None:
+            return
+        ttl = self._config.embedding.idle_unload_seconds
+        if ttl <= 0:
+            return
+        if monotonic() - self._reader_last_used >= ttl:
+            self.release_read_model()
 
     async def index_models(self) -> set[str]:
         """Set of `model` of the rows: empty ⇒ nonexistent index (`INDEX_EMPTY`).
@@ -109,6 +175,7 @@ class _VaultSearchBackend:
         a table without it keeps serving searches and only `rag_status`
         escalates (`INTERNAL`) — the pre-wave contract of this DTO.
         """
+        self.release_if_idle()  # D-7: rag_status entry is a TTL check point
         state = await self._index_state()
         return IndexMeta(
             rows=state.rows,
@@ -221,7 +288,13 @@ class _VaultSearchBackend:
         path** as the write path (if the snapshot is missing, `EmbedderModelError`
         rises to the handler ⇒ `E_MODEL_INVALID` without downloading anything); in `api` it uses
         `_DirectLiteLLMOp` (form 3b, single-shot, §beta.20 amendment).
+
+        **Cold first query (D-7):** after `release_read_model()` (post-write
+        or idle TTL) this rebuilds the reader/embedder lazily — that first
+        query pays the model load and may exceed the warm 500 ms criterion
+        (the benchmark excludes cold start; no warmer is added).
         """
+        self.release_if_idle()  # D-7: search entry is a TTL check point
         if self._reader is None:
             # Double check under lock: two cold parallel searches must not
             # build two readers (and two ops/models) in a race.
@@ -234,7 +307,11 @@ class _VaultSearchBackend:
                         self._vault_root / DB_RELPATH,
                         embed=_read_embedder(self._config),
                     )
-        return await self._reader.search(query, top_k, path_filter)
+                    self._reader_last_used = monotonic()  # built: TTL clock starts
+        reader = self._reader
+        assert reader is not None  # noqa: S101 — built above or already resident
+        self._reader_last_used = monotonic()  # refreshed on each use (TTL clock)
+        return await reader.search(query, top_k, path_filter)
 
 
 def _local_op(path: Path, device: str) -> embedder.AsyncEmbedder:

@@ -69,6 +69,12 @@ DEFAULT_MAX_TOTAL_CHARS: Final = 20_000_000
 """Engine default for `[extraction].max_total_chars` (glyphs, double pass)."""
 DEFAULT_MAX_OUTPUT_CHARS: Final = 10_000_000
 """Engine default for `[extraction].max_output_chars` (output chars)."""
+DEFAULT_IDLE_UNLOAD_SECONDS: Final = 300
+"""Default read-model idle TTL (`[embedding].idle_unload_seconds`, D-7 beta.26)."""
+MIN_IDLE_UNLOAD_SECONDS: Final = 0
+"""`0` disables the idle unload (release after a local write still applies)."""
+MAX_IDLE_UNLOAD_SECONDS: Final = 86_400
+"""Upper bound of the idle TTL (24 h)."""
 MIN_MAX_FILE_BYTES: Final = 1_048_576
 MAX_MAX_FILE_BYTES: Final = 1_073_741_824
 MIN_MAX_TOTAL_CHARS: Final = 1_000_000
@@ -294,6 +300,15 @@ class EmbeddingConfig:
     Additive and `false` by default: it does NOT authorize downloading nor executing
     remote code in non-interactive mode. Only the wizard, after explicit consent,
     activates the gate's `--trust-remote-code` flag; Python merely records it.
+    """
+
+    idle_unload_seconds: int = DEFAULT_IDLE_UNLOAD_SECONDS
+    """Idle TTL of the MCP read model (`[embedding].idle_unload_seconds`, D-7).
+
+    Integer in [0, 86400]; `0` disables the idle release (the post-write
+    release still applies). Absent ⇒ 300; any invalid value (bool/float/str/
+    negative/out-of-range) ⇒ loader warning + 300 for this field (spec-
+    model-lifecycle §Config key). Adds NO `rag_status` field.
     """
 
     def resolve_api_key(self) -> str | None:
@@ -820,6 +835,22 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
             DEFAULT_ENV_NAME_API_KEY,
         )
         embedding = replace(embedding, env_name_api_key=DEFAULT_ENV_NAME_API_KEY)
+    if not MIN_IDLE_UNLOAD_SECONDS <= embedding.idle_unload_seconds <= MAX_IDLE_UNLOAD_SECONDS:
+        # Type (`bool`/`float`/`str`) was already cut by `_merge_section`
+        # (`_matches_type`: bool is not an int) with warning + default;
+        # this range cut mirrors `_resolve_chunking`/`_resolve_extraction`.
+        # Peripheral field like `device`: warn + default, never degrade
+        # the provider, valid siblings intact — before the early exits below.
+        logger.warning(
+            "Value of 'idle_unload_seconds' in [embedding] of %s: %s out of range [%s, %s]; "
+            "default %s used",
+            config_path,
+            embedding.idle_unload_seconds,
+            MIN_IDLE_UNLOAD_SECONDS,
+            MAX_IDLE_UNLOAD_SECONDS,
+            DEFAULT_IDLE_UNLOAD_SECONDS,
+        )
+        embedding = replace(embedding, idle_unload_seconds=DEFAULT_IDLE_UNLOAD_SECONDS)
     if not embedding.model:
         logger.warning(
             "empty model in [embedding] of %s; no default model, provider 'none'",

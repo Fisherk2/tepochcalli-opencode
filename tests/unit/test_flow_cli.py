@@ -32,20 +32,81 @@ def test_refresh_prints_report_json(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`refresh` prints the `RefreshReport` as plain JSON on stdout (D24)."""
-    seen: list[bool] = []
+    seen: list[tuple[bool, object, bool]] = []
 
-    def _run_refresh(*, rebuild: bool = False) -> dict[str, int]:
-        seen.append(rebuild)
+    def _run_refresh(
+        *,
+        rebuild: bool = False,
+        directories: object = None,
+        latency_gate: bool = True,
+    ) -> dict[str, int]:
+        seen.append((rebuild, directories, latency_gate))
         return {"scanned": 2, "indexed": 2, "skipped": 0, "elapsed_ms": 7}
 
     monkeypatch.setattr(cli, "run_refresh", _run_refresh)
     assert cli.main(["refresh"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload == {"scanned": 2, "indexed": 2, "skipped": 0, "elapsed_ms": 7}
-    assert seen == [False], "plain refresh (wizard/normal Δ) never rebuilds (ADR-034)"
+    assert seen == [(False, None, True)], (
+        "plain refresh (wizard/normal Δ) never rebuilds (ADR-034) and keeps the "
+        "historical defaults: configured roots, latency gate ON"
+    )
     assert cli.main(["refresh", "--rebuild"]) == 0
     capsys.readouterr()
-    assert seen == [False, True], "only the internal --rebuild flag threads True"
+    assert seen[-1] == (True, None, True), "only the internal --rebuild flag threads True"
+    # beta.26 T05: repeatable `--root` + `--no-latency-gate` thread through (D-5
+    # child-owned local writes); the no-argument wizard invocation above is unchanged.
+    assert cli.main(["refresh", "--root", "a", "--root", "b", "--no-latency-gate"]) == 0
+    capsys.readouterr()
+    assert seen[-1] == (False, ["a", "b"], False)
+
+
+def test_run_refresh_threads_directories_and_gate_and_adds_roots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`run_refresh(directories, latency_gate)` forwards both and adds `roots` (beta.26)."""
+    seen: list[dict[str, object]] = []
+
+    def _fake_refresh_blocking(
+        directories: object = None, *, latency_gate: bool = True, rebuild: bool = False
+    ) -> types.SimpleNamespace:
+        seen.append({"directories": directories, "latency_gate": latency_gate, "rebuild": rebuild})
+        roots = tuple(directories) if directories else ("00-resources",)
+        return types.SimpleNamespace(
+            scanned=1, indexed=1, skipped=0, elapsed_ms=3, locked=False, roots=roots, files=()
+        )
+
+    fake_app = types.ModuleType("tepochcalli_flow.app")
+    fake_app.VAULT_ROOT_ENV = "TEPOCHCALLI_VAULT_ROOT"
+    fake_app.refresh_blocking = _fake_refresh_blocking
+    monkeypatch.setitem(sys.modules, "tepochcalli_flow.app", fake_app)
+
+    payload = cli.run_refresh(directories=["a", "b"], latency_gate=False)
+    assert seen == [{"directories": ["a", "b"], "latency_gate": False, "rebuild": False}]
+    assert payload["roots"] == ["a", "b"], "additive key (locked/files precedent)"
+
+    payload = cli.run_refresh()
+    assert seen[-1] == {"directories": None, "latency_gate": True, "rebuild": False}
+    assert payload["roots"] == ["00-resources"]
+
+
+def test_main_refresh_latency_gate_error_prints_typed_line(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gate abort ⇒ closed-token line on stderr + rc 1 (D-4 channel, beta.26 T05)."""
+    from tepochcalli_flow.latency_gate import ProviderLatencyGateError
+
+    def _raise(*_args: object, **_kwargs: object) -> None:
+        raise ProviderLatencyGateError(12001, 10_000, (11_000, 12001), cause="rate_limited")
+
+    monkeypatch.setattr(cli, "run_refresh", _raise)
+
+    assert cli.main(["refresh"]) == 1
+    err = capsys.readouterr().err
+    assert err.strip() == (
+        "tepochcalli_flow refresh: E_PROVIDER_LATENCY latency_ms=12001 "
+        "threshold_ms=10000 attempts_ms=11000,12001 cause=rate_limited"
+    )
 
 
 def test_embed_check_ok_reports_dims_and_rss(

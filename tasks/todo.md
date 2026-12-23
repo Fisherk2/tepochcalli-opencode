@@ -37,18 +37,20 @@
 [x] `just test-mcp-wire` · [x] the preflight-before-wipe ordering asserted · [x] `just python-typecheck` ·
 [x] commit `feat: preflight de VRAM y E_INSUFFICIENT_VRAM`
 
-* [ ] T05 (W3) the local write refreshes run in a fresh child (Δ + `add_source` local) · the parent
+* [x] T05 (W3) the local write refreshes run in a fresh child (Δ + `add_source` local) · the parent
       releases the read model before the spawn · `litellm` stays in-process · the counters/`locked`/
       `files[]` contract unchanged · `flow refresh --root` optional (the no-arg wizard invocation still
       works, **no Rust change**) · `mcp/refresh_child.py` extracted · `wc -l mcp/server.py` `<1000`
-* [ ] T06 (W4) the release seam (reader + op refs + `gc.collect()` + `empty_cache()` only if CUDA is
+* [x] T06 (W4) the release seam (reader + op refs + `gc.collect()` + `empty_cache()` only if CUDA is
       initialised) · release after every local write · lazy reload on the next `search` ·
       `[embedding] idle_unload_seconds` (default 300 s, `0` disables, sanitised) · the single-model
       residency rule · the `shortcut:` comment of D-7
 
-**CP-B26-4** · [ ] `just test-mcp-tools` · [ ] `just test-engine` · [ ] `just test-mcp-wire` ·
-[ ] `wc -l mcp/server.py` `<1000` · [ ] the parent holds no write model · [ ] `just python-typecheck` ·
-[ ] commit `feat: el hijo es dueno de las escrituras locales`
+**CP-B26-4** · [x] `just test-mcp-tools` (82) · [x] `just test-engine` (80 passed; the 6 failures are the
+pre-existing ADR-033 Spanish-string baseline — same names before/after, repair queued at T07) ·
+[x] `just test-mcp-wire` (33) · [x] `wc -l mcp/server.py` `<1000` (994) ·
+[x] the parent holds no write model · [x] `just python-typecheck` ·
+[x] commit `feat: el hijo es dueno de las escrituras locales`
 
 * [ ] T07 (W5) the harness is corrected first (same dimension ⇒ the table is not recreated; TD-98) ·
       preflight-before-wipe · the wipe guards · the same-dim retention (partial / all-fail) · the empty

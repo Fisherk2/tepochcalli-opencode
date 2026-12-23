@@ -28,16 +28,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from .config import EMBED_TIMEOUT_SECONDS, is_sha40, provider_cause_token
+from .latency_gate import ProviderLatencyGateError
 from .vram import InsufficientVramError
 
 if TYPE_CHECKING:
@@ -304,7 +306,11 @@ class EmbedCheckError(Exception):
     """The embed-check could not be measured (platform without `resource`, etc.)."""
 
 
-def run_refresh(rebuild: bool = False) -> dict[str, object]:
+def run_refresh(
+    rebuild: bool = False,
+    directories: Sequence[str] | None = None,
+    latency_gate: bool = True,
+) -> dict[str, object]:
     """One Δ cycle over the vault and its `RefreshReport` as a dict (test seam).
 
     Lazy import of `app` (drags `cocoindex`): the CLI import and its
@@ -313,11 +319,18 @@ def run_refresh(rebuild: bool = False) -> dict[str, object]:
     as cwd when invoking). `rebuild=True` (ADR-034, internal `--rebuild` flag)
     is passed ONLY by the MCP fresh mismatch child: the wizard and the normal
     Δ never pass it, and the hot MCP process never does either.
+    `directories`/`latency_gate` (beta.26 T05, `--root`/`--no-latency-gate`)
+    thread to `refresh_blocking`; defaults keep the wizard's no-argument
+    invocation byte-identical (configured roots, gate ON).
     """
     from .app import VAULT_ROOT_ENV, refresh_blocking
 
     os.environ.setdefault(VAULT_ROOT_ENV, str(Path.cwd()))
-    report = refresh_blocking(rebuild=rebuild)
+    # Progress traces are INFO on stderr (TD-2): a bare CLI process has no
+    # handler and would drop them; the MCP parent forwards captured child
+    # stderr into its own log (beta.26 D-5). No-op when already configured.
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO)
+    report = refresh_blocking(directories, latency_gate=latency_gate, rebuild=rebuild)
     payload: dict[str, object] = {
         "scanned": report.scanned,
         "indexed": report.indexed,
@@ -327,6 +340,10 @@ def run_refresh(rebuild: bool = False) -> dict[str, object]:
         # distinguish “held lock” from a real empty pass; the wizard parser
         # ignores the extra key.
         "locked": report.locked,
+        # Additive (beta.26 T05): the roots actually indexed, so the MCP
+        # normal child can return the same report shape; consumers ignore
+        # unknown keys (`locked` precedent).
+        "roots": list(report.roots),
     }
     # Additive (beta.24): the child `files` detail (binaries/problems only,
     # by-design semantics unchanged) so the MCP fresh rebuild can pass it
@@ -572,6 +589,23 @@ def main(argv: list[str] | None = None) -> int:
         help="ADR-034 internal: wipe derived artifacts and rebuild from scratch "
         "(only the MCP model-mismatch fresh child passes this)",
     )
+    refresh_parser.add_argument(
+        "--root",
+        action="append",
+        dest="roots",
+        default=None,
+        metavar="DIR",
+        help="index this vault-relative root instead of the configured ones "
+        "(repeatable; beta.26: the MCP normal local child passes one per root)",
+    )
+    refresh_parser.add_argument(
+        "--no-latency-gate",
+        action="store_false",
+        dest="latency_gate",
+        default=True,
+        help="skip the provider latency gate (beta.26: only the MCP add_source "
+        "route passes this; the default keeps the gate ON)",
+    )
     embed = sub.add_parser("embed-check", help="test-embed gate: control phrase + peak RSS")
     embed.add_argument("--model", required=True, help="HuggingFace model id")
     embed.add_argument(
@@ -602,7 +636,9 @@ def main(argv: list[str] | None = None) -> int:
     payload: object
     try:
         if args.command == "refresh":
-            payload = run_refresh(rebuild=args.rebuild)
+            payload = run_refresh(
+                rebuild=args.rebuild, directories=args.roots, latency_gate=args.latency_gate
+            )
         elif args.command == "probe-custom-code":
             payload = cmd_probe_custom_code(args.model, args.revision)
         elif args.command == "embed-probe":
@@ -622,6 +658,18 @@ def main(argv: list[str] | None = None) -> int:
         # D-4 channel (beta.26 T03): the typed line travels verbatim (str, not
         # repr) so the parent parses the closed token + numbers from it.
         print(f"tepochcalli_flow {args.command}: {exc}", file=sys.stderr)
+        return 1
+    except ProviderLatencyGateError as exc:
+        # D-4 channel (beta.26 T05): closed token + measured numbers only —
+        # never provider text — so the parent maps it to `E_PROVIDER_LATENCY`.
+        attempts = ",".join(str(int(attempt)) for attempt in getattr(exc, "attempts_ms", ()))
+        cause = getattr(exc, "cause", "latency_gate")
+        print(
+            f"tepochcalli_flow {args.command}: E_PROVIDER_LATENCY "
+            f"latency_ms={int(exc.latency_ms)} threshold_ms={int(exc.threshold_ms)} "
+            f"attempts_ms={attempts} cause={cause}",
+            file=sys.stderr,
+        )
         return 1
     except Exception as exc:  # noqa: BLE001 — the full traceback goes to stderr, never to the JSON
         print(f"tepochcalli_flow {args.command}: {exc!r}", file=sys.stderr)

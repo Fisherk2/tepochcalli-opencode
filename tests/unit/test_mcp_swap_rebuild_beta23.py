@@ -1058,7 +1058,14 @@ def test_beta26_child_postcheck_passed_reports_fresh_models(
         return {"fake/modelo-c"}
 
     monkeypatch.setattr(
-        server, "_backend", lambda: types.SimpleNamespace(index_models=_fresh_index_models)
+        server,
+        "_backend",
+        lambda: types.SimpleNamespace(
+            index_models=_fresh_index_models,
+            # beta.26 T05: the composition root calls the real seam directly.
+            release_read_model=lambda: None,
+            release_if_idle=lambda: None,
+        ),
     )
 
     with caplog.at_level(logging.INFO, logger="tepochcalli_mcp"):

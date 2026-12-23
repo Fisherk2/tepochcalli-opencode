@@ -61,13 +61,9 @@ the detail and its rationale live in the docstring of `tools/add_source.py`.
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import json
 import logging
 import os
-import re
-import subprocess
-import sys
+import subprocess  # noqa: F401 — patch seam: tests monkeypatch `server.subprocess.Popen`
 import tempfile
 import threading
 import tomllib
@@ -82,7 +78,6 @@ from tepochcalli_flow.config import (
     CONFIG_RELPATH,
     INDEXER_DIR_ENV,
     MODEL_DIR_ENV,
-    VAULT_ROOT_ENV,
     Config,
     load_config,
     provider_cause_token,
@@ -98,6 +93,7 @@ from tepochcalli_mcp import (
     embedder,
     formats,
     paths,
+    refresh_child,
     summary,
 )
 from tepochcalli_mcp.backend import _VaultSearchBackend, invalidate_models_cache
@@ -109,6 +105,26 @@ from tepochcalli_mcp.tools import list_formats as list_formats_handler
 from tepochcalli_mcp.tools import rag_status as rag_status_handler
 from tepochcalli_mcp.tools import search as search_handler
 from tepochcalli_mcp.tools._convert_tail import conversion_in_progress
+
+# Child-spawn seams live in `refresh_child` (beta.26 T05 extraction); these
+# aliases keep the historical `server.*` names reachable for the existing
+# call/patch sites (tests patch `server._run_fresh_refresh_subprocess` and
+# read `server._FRESH_REFRESH_TIMEOUT_SECONDS`).
+_FRESH_REFRESH_TIMEOUT_SECONDS = refresh_child._FRESH_REFRESH_TIMEOUT_SECONDS
+_scrubbed_tail = refresh_child._scrubbed_tail
+_scrubbed_line = refresh_child._scrubbed_line
+_first_embed_failed_cause = refresh_child._first_embed_failed_cause
+_first_refresh_failure_line = refresh_child._first_refresh_failure_line
+_child_cause_token = refresh_child._child_cause_token
+_child_phase = refresh_child._child_phase
+_parse_child_vram_refusal = refresh_child._parse_child_vram_refusal
+_error_file_summary = refresh_child._error_file_summary
+_clean_file_entries = refresh_child._clean_file_entries
+_run_fresh_refresh_subprocess = refresh_child._run_fresh_refresh_subprocess
+_run_normal_refresh_subprocess = refresh_child._run_normal_refresh_subprocess
+_is_device_unsupported = refresh_child._is_device_unsupported
+_update_sidecar_after_rebuild = refresh_child._update_sidecar_after_rebuild
+_log_json_event = refresh_child._log_json_event
 
 logger = logging.getLogger("tepochcalli_mcp")
 
@@ -257,31 +273,6 @@ them empty. `_refresh_once` writes it when closing an unblocked refresh.
 """
 
 
-_FRESH_REFRESH_TIMEOUT_SECONDS: Final = 3600
-"""Bound of the fresh rebuild subprocess (beta.24: 900 → 3600 s).
-
-Obs.6 measured a *partial* pass of 876,869 ms — inside the old bound — so a
-full-corpus rebuild after a model swap must be allowed to finish; this is a
-safety ceiling, not an expected duration (Obs.7).
-"""
-
-
-def _is_device_unsupported(exc: BaseException) -> bool:
-    """Cause chain with a flow `DeviceUnsupportedError` (by name).
-
-    By class NAME (never `isinstance`): the lifespan may wrap the
-    failure and the gate runs as `__main__` (different class, same name).
-    """
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if type(current).__name__ == "DeviceUnsupportedError":
-            return True
-        current = current.__cause__ or current.__context__
-    return False
-
-
 def _guard_device(config: Config) -> None:
     """`cuda*` device with no CUDA build ⇒ typed `EmbedderModelError`, no writes.
 
@@ -320,20 +311,6 @@ def _index_mismatch() -> tuple[set[str], str] | None:
     return None
 
 
-def _log_json_event(level: int, event: dict[str, object]) -> None:
-    """One JSON object per log line (beta.24 richer failure logging).
-
-    Goes through the existing `tepochcalli_mcp` logger (stderr + the rotating
-    `.tepochcalli/logs/tepochcalli-rag.log` file configured in `__main__`);
-    stdout stays JSON-RPC-exclusive. Callers scrub secrets and cap free text
-    BEFORE building the event — this helper never receives raw child output,
-    API keys, document content or query text. Logging must never break a
-    tool call, so failures here are swallowed.
-    """
-    with contextlib.suppress(Exception):
-        logger.log(level, "%s", json.dumps(event, ensure_ascii=False, separators=(",", ":")))
-
-
 def _log_mcp_tool_error(tool_name: str, payload: dict[str, object]) -> None:
     """`mcp_tool_error` event for an error payload — except `INTERNAL`.
 
@@ -353,384 +330,29 @@ def _log_mcp_tool_error(tool_name: str, payload: dict[str, object]) -> None:
         )
 
 
-def _scrubbed_tail(text: str, secret: str | None) -> str:
-    """Child text for the log only: key replaced (`***`, embedder pattern), ≤500 chars."""
-    if secret:
-        text = text.replace(secret, "***")
-    return text[-500:]
-
-
-def _scrubbed_line(line: str, secret: str | None) -> str:
-    """ONE child line for the log only: key replaced (`***`), ≤300 chars."""
-    if secret:
-        line = line.replace(secret, "***")
-    return line.strip()[:300]
-
-
-def _first_embed_failed_cause(stderr_text: str, secret: str | None) -> str | None:
-    """FIRST child stderr line with the Discarded/embed_failed cause (ADR-034).
-
-    The child logs per-file embed failures as
-    `Discarded <path>: embed_failed — <type>: <detail>` (flow `app.py`); the
-    500-char stderr tail can truncate that cause away (beta.24 field proof).
-    Log-only: the key is replaced (`***`) and the line capped at ~300 chars.
-    `None` (field absent) when no such line exists. Never carries file
-    content or keys by construction beyond the scrubbed provider detail.
-    """
-    for line in stderr_text.splitlines():
-        if "Discarded" in line and "embed_failed" in line:
-            return _scrubbed_line(line, secret)
-    return None
-
-
-def _first_refresh_failure_line(stderr_text: str, secret: str | None) -> str | None:
-    """FIRST child `tepochcalli_flow refresh:` failure line, whole (beta.26 D-4).
-
-    Scans the FULL stderr — not the 500-char tail, which truncated the very
-    line explaining the failure: scrubbed via `_scrubbed_line`, ≤300 chars.
-    `None` when no such line exists.
-    """
-    for line in stderr_text.splitlines():
-        if "tepochcalli_flow refresh:" in line:
-            return _scrubbed_line(line, secret)
-    return None
-
-
-def _child_cause_token(first_cause: str | None) -> str | None:
-    """Return the closed cause token from the captured child line (beta.26).
-
-    Mirrors the flow fragments minimally; anything unrecognised stays `None`
-    (no token is invented — today's classification is preserved).
-    """
-    if first_cause is None:
-        return None
-    lowered = first_cause.lower()
-    if any(
-        fragment in lowered
-        for fragment in (
-            "outofmemoryerror",
-            "out of memory",
-            "cudaerrormemoryallocation",
-            "e_insufficient_vram",
-        )
-    ):
-        return "out_of_memory"
-    if any(
-        fragment in lowered
-        for fragment in ("cudaerrornodevice", "no cuda device", "device unavailable")
-    ):
-        return "device_unavailable"
-    return None
-
-
-def _parse_child_vram_refusal(line: str | None) -> tuple[str, int, int] | None:
-    """Parse the D-4 VRAM refusal from the captured child line (beta.26 T04).
-
-    Returns `(cause, free_mib, required_mib)` ONLY when the closed token,
-    a closed cause (`cause=...`, falling back to `_child_cause_token`) and
-    BOTH integers parse; otherwise `None` — the caller keeps today's
-    behaviour byte-for-byte (never fabricate numbers).
-    """
-    if line is None or "E_INSUFFICIENT_VRAM" not in line:
-        return None
-    cause_match = re.search(r"cause=(out_of_memory|device_unavailable)", line)
-    cause = cause_match.group(1) if cause_match else _child_cause_token(line)
-    free_match = re.search(r"free_mib=(\d+)", line)
-    required_match = re.search(r"required_mib=(\d+)", line)
-    if cause is None or free_match is None or required_match is None:
-        return None
-    return cause, int(free_match.group(1)), int(required_match.group(1))
-
-
-def _child_phase(stderr_text: str, fallback: str) -> str:
-    """LAST `phase=preflight|pass` token in the child stderr (beta.26)."""
-    # Fallback when no phase= token exists: failed -> preflight, done -> pass.
-    phase = fallback
-    for match in re.finditer(r"phase=(preflight|pass)\b", stderr_text):
-        phase = match.group(1)
-    return phase
-
-
-def _error_file_summary(raw_files: object) -> tuple[int, list[str]]:
-    """`(error_count, reasons)` from the child `files` payload (log-only).
-
-    Reasons are the stable tokens of `status == "error"` entries, in order,
-    capped at 10 so a pathological corpus cannot bloat the log line.
-    """
-    if not isinstance(raw_files, list):
-        return 0, []
-    reasons: list[str] = []
-    count = 0
-    for entry in raw_files:
-        if isinstance(entry, dict) and entry.get("status") == "error":
-            count += 1
-            reason = entry.get("reason")
-            if isinstance(reason, str) and len(reasons) < 10:
-                reasons.append(reason)
-    return count, reasons
-
-
-def _resolved_api_key(vault_root: Path) -> str | None:
-    """Best-effort resolved key for log scrubbing (never logged itself)."""
-    try:
-        return _config_snapshot(vault_root)[0].embedding.resolve_api_key()
-    except Exception:  # noqa: BLE001 — scrubbing is best-effort; a config error must not mask the real one
-        return None
-
-
-def _coerce_text(value: object) -> str:
-    """`TimeoutExpired` may carry `output`/`stderr` as bytes or str (or None)."""
-    if isinstance(value, bytes):
-        return value.decode("utf-8", errors="replace")
-    return value if isinstance(value, str) else ""
-
-
-def _clean_file_entries(raw_files: list[object] | tuple[object, ...]) -> list[object]:
-    """Wire cleaning of `files[]` entries (F4.2, shared by both refresh paths).
-
-    `reason` only when applicable, `cause` only in `error` entries and the
-    limit fields only when non-`None`: no noise in indexed/unchanged.
-    """
-    limit_keys = ("size_bytes", "limit_bytes", "limit_kind", "limit_chars")
-    return [
-        {
-            key: value
-            for key, value in entry.items()
-            if not (key == "reason" and value is None)
-            and not (key == "cause" and entry.get("status") != "error")
-            and not (key in limit_keys and value is None)
-        }
-        if isinstance(entry, dict)
-        else entry
-        for entry in raw_files
-    ]
-
-
-def _run_fresh_refresh_subprocess(
-    vault_root: Path,
-    *,
-    index_models: set[str] | None = None,
-    expected_model: str | None = None,
-) -> dict[str, object]:
-    """Rebuild in a FRESH SUBPROCESS: `sys.executable -m tepochcalli_flow refresh --rebuild`.
-
-    The `--rebuild` flag (ADR-034 wipe-then-rebuild) is passed ONLY here —
-    this helper's sole caller is the mismatch path in `_refresh_once`.
-
-    The same mechanism as the wizard (`flow_contract::spawn_refresh`): a
-    new process re-provides the flow lifespan with the current config
-    (new model/device), which a hot MCP process does not do.
-    stdout = ONE JSON line of counters (+ additive `locked`, and `files`
-    when the child reports binaries/problems — beta.24 passthrough);
-    any failure (spawn, timeout, rc≠0, unreadable JSON) is `RuntimeError`
-    WITHOUT child text — its stderr may echo provider detail; the caller
-    translates it. Sole typed exception (beta.26 T04): a parsed D-4 VRAM
-    refusal on rc≠0 raises `EmbedderInsufficientVramError` instead. Every
-    failure kind is logged first as a `fresh_refresh_failed` JSON event
-    (scrubbed, capped ≤500 chars, log
-    only — never on the wire); success logs `fresh_refresh_done` with the
-    counts. The cause kind/rc/tail live in the log; the wire keeps the
-    historical `from None` behaviour. Beta.26 (log-only): both events also
-    carry `pid`/`phase` and the child's whole `tepochcalli_flow refresh:`
-    line (scrubbed, ≤300) plus its closed cause token.
-    """
-    secret = _resolved_api_key(vault_root)
-    models = sorted(index_models) if index_models else None
-
-    def _fail(
-        kind: str,
-        rc: int | None,
-        tail_text: str,
-        counts: dict[str, object],
-        pid: int | None,
-    ) -> None:
-        first_cause = _first_refresh_failure_line(tail_text, secret)
-        event: dict[str, object] = {
-            "event": "fresh_refresh_failed",
-            "kind": kind,
-            "rc": rc,
-            "pid": pid,
-            "phase": _child_phase(tail_text, "preflight"),
-            "first_cause": first_cause,
-            "cause": _child_cause_token(first_cause),
-            "stderr_tail": _scrubbed_tail(tail_text, secret),
-            "index_models": models,
-            "expected_model": expected_model,
-            "counts": counts,
-        }
-        cause = _first_embed_failed_cause(tail_text, secret)
-        if cause is not None:
-            event["embed_failed_cause"] = cause
-        _log_json_event(logging.WARNING, event)
-
-    env = {**os.environ, VAULT_ROOT_ENV: str(vault_root)}
-    # `Popen` (not `run`) only to expose the child pid for the log event;
-    # timeout/kill/exception semantics are preserved exactly below.
-    child_pid: int | None = None
-    proc: subprocess.Popen[str] | None = None
-    stdout_text = ""
-    stderr_text = ""
-    try:
-        proc = subprocess.Popen(
-            # ADR-034: `--rebuild` (wipe-then-rebuild) is passed ONLY here,
-            # the mismatch fresh-rebuild subprocess; the normal Δ and the
-            # wizard refresh never pass it.
-            [sys.executable, "-m", "tepochcalli_flow", "refresh", "--rebuild"],
-            cwd=str(vault_root),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        child_pid = proc.pid
-        stdout_text, stderr_text = proc.communicate(timeout=_FRESH_REFRESH_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired as exc:
-        tail_text = _coerce_text(exc.stderr) or _coerce_text(exc.output)
-        if proc is not None:
-            # Kill & reap like `subprocess.run` does on timeout, then collect.
-            try:
-                proc.kill()
-                _collected_out, collected_err = proc.communicate()
-            except Exception:  # noqa: BLE001 — best-effort reap; the event stands
-                pass
-            else:
-                if collected_err:
-                    tail_text = collected_err
-        _fail("timeout", None, tail_text, {}, child_pid)
-        raise RuntimeError("fresh refresh timed out") from None
-    except OSError as exc:
-        _fail("spawn_failed", None, f"{type(exc).__name__}: {exc}", {}, child_pid)
-        raise RuntimeError(f"fresh refresh spawn failed: {type(exc).__name__}") from None
-    assert proc is not None  # noqa: S101 — the excepts above always raise
-    err_text = stderr_text or ""
-    if proc.returncode != 0:
-        _fail("rc_nonzero", proc.returncode, err_text, {}, child_pid)
-        # beta.26 T04: a parsed D-4 VRAM refusal travels typed (handlers map
-        # it to `E_INSUFFICIENT_VRAM`); every other failure keeps the
-        # historical bare `RuntimeError` → `E_MODEL_MISMATCH` behaviour.
-        vram = _parse_child_vram_refusal(_first_refresh_failure_line(err_text, secret))
-        if vram is not None:
-            raise embedder.EmbedderInsufficientVramError(*vram) from None
-        raise RuntimeError(f"fresh refresh subprocess exited {proc.returncode}")
-    try:
-        payload = json.loads(stdout_text.strip().splitlines()[-1])
-        counters = {
-            key: int(payload[key]) for key in ("scanned", "indexed", "skipped", "elapsed_ms")
-        }
-        locked = payload.get("locked", False)
-        if not isinstance(locked, bool):
-            raise ValueError("locked no es bool")
-        raw_files = payload.get("files")
-        if raw_files is not None and not isinstance(raw_files, list):
-            raise ValueError("files no es una lista")
-    except Exception as exc:  # noqa: BLE001 — unreadable stdout = unproven rebuild
-        _fail("unparseable", proc.returncode, err_text, {}, child_pid)
-        raise RuntimeError(f"fresh refresh output unparseable: {type(exc).__name__}") from None
-    result: dict[str, object] = {**counters, "locked": locked}
-    if isinstance(raw_files, list) and raw_files:
-        result["files"] = raw_files
-    # ADR-034 observability (log-only, never wire): the FIRST Discarded/
-    # embed_failed cause from the child stderr (the 500-char tail can cut
-    # it) plus the child error-file count/reasons when `files` reports any.
-    # They ride the internal result so `postcheck_failed` can carry them.
-    refresh_first_cause = _first_refresh_failure_line(err_text, secret)
-    done_event: dict[str, object] = {
-        "event": "fresh_refresh_done",
-        "kind": "ok",
-        "rc": 0,
-        "pid": child_pid,
-        "phase": _child_phase(err_text, "pass"),
-        "first_cause": refresh_first_cause,
-        "cause": _child_cause_token(refresh_first_cause),
-        "stderr_tail": _scrubbed_tail(err_text, secret),
-        "index_models": models,
-        "expected_model": expected_model,
-        "counts": {**counters, "locked": locked},
-    }
-    cause = _first_embed_failed_cause(err_text, secret)
-    if cause is not None:
-        done_event["embed_failed_cause"] = cause
-        result["embed_failed_cause"] = cause
-    error_count, error_reasons = _error_file_summary(raw_files)
-    if error_count:
-        done_event["error_files"] = error_count
-        done_event["error_reasons"] = error_reasons
-        result["error_files"] = error_count
-        result["error_reasons"] = error_reasons
-    _log_json_event(logging.INFO, done_event)
-    return result
-
-
-def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> bool:
-    """Sidecar `db/index-meta.json` to the rebuilt model (only if it exists).
-
-    The wizard reads the sidecar to detect drift (`maintenance::run_reindex`):
-    after a successful MCP rebuild it would keep naming the old model. It is
-    rewritten atomically (tmp + `os.replace`, `600`) with `dims: null` — the
-    refresh counters carry no dims and lying with the old ones would be
-    worse; the wizard measures them with its gate if it needs them. If the sidecar
-    does not exist (degraded vault with no embedder never written by the wizard) it is NOT
-    invented: wizard `resume` uses its existence as the I5 mark. A write
-    failure is logged and swallowed: the index is already the truth for MCP.
-    Returns whether the sidecar was actually rewritten (beta.24 log evidence).
-    """
-    sidecar = vault_root / DB_RELPATH.parent / "index-meta.json"
-    if not sidecar.is_file():
-        return False
-    body = (
-        json.dumps(
-            {
-                "model": config.embedding.model or None,
-                "dims": None,
-                "revision": config.embedding.revision or None,
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        + "\n"
-    )
-    tmp = sidecar.parent / (sidecar.name + ".tmp")
-    try:
-        tmp.write_text(body, encoding="utf-8")
-        with contextlib.suppress(OSError):
-            tmp.chmod(0o600)
-        os.replace(tmp, sidecar)
-    except OSError:
-        logger.warning("could not update the index sidecar after the rebuild")
-        with contextlib.suppress(OSError):
-            tmp.unlink(missing_ok=True)
-        return False
-    return True
-
-
 def _refresh_once(
     directories: tuple[str, ...] | None = None, *, latency_gate: bool = True
 ) -> dict[str, object]:
     """T3 seam + T8 roots + T6 translation: Δ cycle + `asdict` — single serialization point.
 
-    `refresh_blocking(directories)` is synchronous and blocking: the handler
-    runs it with `asyncio.to_thread`; the lock lives INSIDE (a held refresh
-    returns three zeros with `locked: true` without running an update).
-    `asdict` copies the fields IN THEIR ORDER — the handler returns that dict
-    as-is, without recomputing.
+    The handler runs this with `asyncio.to_thread`; the lock lives INSIDE
+    the refresh (a held refresh returns three zeros with `locked: true`
+    without running an update). `provider="local"` runs the Δ in a fresh
+    child (`_run_normal_refresh_subprocess`, D-5) whose JSON becomes the
+    report dict; `litellm`/`none` keep the in-process `refresh_blocking`
+    + `asdict`. Either way the handler returns that dict as-is.
 
     **Roots (T8):** `None` ⇒ `Config.indexer_roots` (`INDEXER_DIR`, default
-    `00-resources/`, D42); a tuple indexes those roots and the report declares them.
-    Only a refresh that EFFECTIVELY indexed notes
-    `_last_refresh_roots_state` — a held lock is not an indexing.
+    `00-resources/`, D42); a tuple indexes those roots and the report declares
+    them. Only an EFFECTIVE indexing notes `_last_refresh_roots_state`.
 
-    **T6 translation (here, in the composition root — correct flow→mcp direction):**
-    flow `EmbeddingApiKeyMissingError` (litellm with no `env_name_api_key`) ⇒
-    domain `embedder.EmbedderAuthError`, which `index_refresh`/`add_source`
-    answer as `E_API_AUTH`. `from None` cuts the chain: the guard log
-    never inherits flow text. API rejections occurring INSIDE the
-    update (real 401, rate limit) escape as litellm exceptions ⇒
-    `INTERNAL` with the flow redaction policy — documented in the
-    T6 report as a write-path limit.
-
-    **Invalidation (perf axis):** after a successful refresh the index generation is bumped
-    (`invalidate_models_cache`) — it is the ONLY writer, so the
-    next `search`/`rag_status` re-reads the models instead of serving the cache.
+    **T6 translation (composition root, flow→mcp):** flow
+    `EmbeddingApiKeyMissingError` ⇒ `embedder.EmbedderAuthError` (⇒
+    `E_API_AUTH`); `from None` cuts the chain so guard logs never inherit
+    flow text. Provider rejections INSIDE the update escape as litellm
+    exceptions ⇒ `INTERNAL` (documented write-path limit).
+    After a successful refresh `invalidate_models_cache()` bumps the index
+    generation — the ONLY writer — so the next read re-reads the models.
 
     **Rebuild on mismatch (beta.23 + beta.24 postcheck):** if the rows belong
     to ANOTHER model than the configured one, the Δ in this process would
@@ -740,8 +362,10 @@ def _refresh_once(
     after invalidating the models cache: the child isolates per-file
     failures and can exit 0 with a partial reseal (Obs.6), so only a cleared
     postcheck may update the sidecar/roots — otherwise typed
-    `EmbedderMismatchError` with the fresh models. With no mismatch: the
-    normal Δ, no subprocess. The `cuda*` device with no CUDA build is judged
+    `EmbedderMismatchError` with the fresh models. With no mismatch: a
+    `local` provider runs the normal Δ in a fresh child (read model
+    released before the spawn, D-7); `litellm`/`none` stay in-process.
+    The `cuda*` device with no CUDA build is judged
     BEFORE touching the index. Beta.26 T04: a VRAM preflight refusal on
     either path travels typed (`EmbedderInsufficientVramError` ⇒
     `E_INSUFFICIENT_VRAM`); unknown child tokens keep the behaviours above.
@@ -756,6 +380,7 @@ def _refresh_once(
 
     vault_root = _vault_root()
     config = _config_snapshot(vault_root)[0]
+    _backend().release_if_idle()  # D-7: entry TTL check point
     _guard_device(config)
     mismatch = _index_mismatch()
     if mismatch is not None:
@@ -768,6 +393,10 @@ def _refresh_once(
                 "expected_model": expected_model,
             },
         )
+        # D-7/D-5: release the read model BEFORE spawning the write child
+        # (single-model residency: the child's VRAM budget is the whole card;
+        # after a child write this process holds no read model to release).
+        _backend().release_read_model()
         try:
             fresh = _run_fresh_refresh_subprocess(
                 vault_root, index_models=index_models, expected_model=expected_model
@@ -883,48 +512,62 @@ def _refresh_once(
         )
         return fresh_report
 
-    try:
-        report = asdict(refresh_blocking(directories, latency_gate=latency_gate))
-    except InsufficientVramError as exc:
-        # beta.26 T04: flow's typed VRAM refusal (normal Δ, in-process until
-        # T05 moves it to a child) ⇒ the same typed seam as the rebuild path.
-        raise embedder.EmbedderInsufficientVramError(
-            exc.cause, exc.free_mib, exc.required_mib
-        ) from None
-    except ProviderLatencyGateError as exc:
-        # beta.19/beta.20: aborted gate (slowness or 429). `getattr`: old
-        # fakes without the additive fields keep translating.
-        raise embedder.EmbedderLatencyError(
-            exc.latency_ms,
-            exc.threshold_ms,
-            getattr(exc, "attempts_ms", ()),
-            cause=getattr(exc, "cause", "latency_gate"),
-        ) from None
-    except EmbeddingApiKeyMissingError as exc:
-        raise embedder.EmbedderAuthError(exc.env_name_api_key) from None
-    except Exception as exc:
-        if _is_device_unsupported(exc):
-            # beta.23: the lifespan raised it wrapped — typed, never bare INTERNAL
-            # nor the raw field-log `AssertionError`.
-            raise embedder.EmbedderModelError(
-                "CUDA device unavailable in this torch build; run `uvx tepochcalli config embedder`"
+    report: dict[str, object]
+    if config.embedding.provider == "local":
+        # D-5 (beta.26 T05): local writes belong to a child that exits — the
+        # parent never builds the local write embedder (nor runs the latency
+        # gate). Release the read model BEFORE the spawn (D-7 single-model
+        # residency); it is never reloaded during the refresh.
+        _backend().release_read_model()
+        report = _run_normal_refresh_subprocess(
+            vault_root, directories=directories, latency_gate=latency_gate
+        )
+    else:
+        try:
+            report = asdict(refresh_blocking(directories, latency_gate=latency_gate))
+        except InsufficientVramError as exc:
+            # beta.26 T04: flow's typed VRAM refusal on the in-process
+            # (`litellm`/`none`) path ⇒ same typed seam as both child paths.
+            raise embedder.EmbedderInsufficientVramError(
+                exc.cause, exc.free_mib, exc.required_mib
             ) from None
-        # Provider-classified probe/index failure (401/404/network):
-        # its current cause rules (F1.5), never latency nor bare INTERNAL.
-        # With no cause token ⇒ it propagates as-is (the guard answers INTERNAL).
-        cause = provider_cause_token(exc)
-        if cause is None:
-            raise
-        cfg = _config_snapshot(_vault_root())[0]
-        if cause == "auth":
-            raise embedder.EmbedderAuthError(cfg.embedding.env_name_api_key, cause=cause) from None
-        # Low beta.18: `str(exc)` is NOT transported — a replace-scrub of the
-        # exact key does not cover provider-escaped echoes, and the scrubbed
-        # message would reach the local log via `internal_guard` (the
-        # `add_source` route). Fixed empty text; only the `cause` token travels.
-        if cause in ("not_found", "bad_request"):
-            raise embedder.EmbedderModelError("", cause=cause) from None
-        raise embedder.EmbedderApiError("", cause=cause) from None
+        except ProviderLatencyGateError as exc:
+            # beta.19/beta.20: aborted gate (slowness or 429). `getattr`: old
+            # fakes without the additive fields keep translating.
+            raise embedder.EmbedderLatencyError(
+                exc.latency_ms,
+                exc.threshold_ms,
+                getattr(exc, "attempts_ms", ()),
+                cause=getattr(exc, "cause", "latency_gate"),
+            ) from None
+        except EmbeddingApiKeyMissingError as exc:
+            raise embedder.EmbedderAuthError(exc.env_name_api_key) from None
+        except Exception as exc:
+            if _is_device_unsupported(exc):
+                # beta.23: the lifespan raised it wrapped — typed, never bare INTERNAL
+                # nor the raw field-log `AssertionError`.
+                raise embedder.EmbedderModelError(
+                    "CUDA device unavailable in this torch build; "
+                    "run `uvx tepochcalli config embedder`"
+                ) from None
+            # Provider-classified probe/index failure (401/404/network):
+            # its current cause rules (F1.5), never latency nor bare INTERNAL.
+            # With no cause token ⇒ it propagates as-is (the guard answers INTERNAL).
+            cause = provider_cause_token(exc)
+            if cause is None:
+                raise
+            cfg = _config_snapshot(_vault_root())[0]
+            if cause == "auth":
+                raise embedder.EmbedderAuthError(
+                    cfg.embedding.env_name_api_key, cause=cause
+                ) from None
+            # Low beta.18: `str(exc)` is NOT transported — a replace-scrub of the
+            # exact key does not cover provider-escaped echoes, and the scrubbed
+            # message would reach the local log via `internal_guard` (the
+            # `add_source` route). Fixed empty text; only the `cause` token travels.
+            if cause in ("not_found", "bad_request"):
+                raise embedder.EmbedderModelError("", cause=cause) from None
+            raise embedder.EmbedderApiError("", cause=cause) from None
     # F4.2 (beta.17) + D-FILE2 (beta.19): `files` is ADDITIVE and optional — with no
     # relevant detail the key is omitted (exact historical shape); `reason`
     # only travels if applicable and `cause` ONLY in `error` entries (present with
@@ -938,7 +581,9 @@ def _refresh_once(
         report.pop("files", None)
     invalidate_models_cache()  # the index may have changed: the next read does not reuse
     if not report["locked"]:
-        _last_refresh_roots_state = tuple(str(root) for root in report["roots"])
+        raw_roots = report.get("roots")  # tuple (in-process) or list (child)
+        if isinstance(raw_roots, (list, tuple)):
+            _last_refresh_roots_state = tuple(str(root) for root in raw_roots)
     return report
 
 
