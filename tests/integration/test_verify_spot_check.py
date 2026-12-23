@@ -115,7 +115,7 @@ def _summarise(proc: subprocess.CompletedProcess[str]) -> dict[str, object]:
     """Summarizes one spot-check run for the evidence (figures, not prose)."""
     rows = [line for line in proc.stdout.splitlines() if line.startswith("  [")]
     rate = re.search(
-        r"Tasa de citas reproducibles: (\d+/\d+ \([\d.]+%\)) — (\d+) rotas", proc.stdout
+        r"Reproducible citation rate: (\d+/\d+ \([\d.]+%\)) — (\d+) broken", proc.stdout
     )
     return {
         "rows_sampled": len(rows),
@@ -174,7 +174,7 @@ def test_spot_check_verifies_every_sampled_row_and_never_writes(
     assert "offsets_ref=source" in proc.stdout, "md/txt must be cited against the original"
     assert "offsets_ref=extract" in proc.stdout, "the pdf must be cited against the extracted text"
     assert "BROKEN" not in proc.stdout and "MISSING" not in proc.stdout, proc.stdout
-    assert re.search(r"Tasa de citas reproducibles: (\d+)/\1 \(100\.0%\)", proc.stdout), (
+    assert re.search(r"Reproducible citation rate: (\d+)/\1 \(100\.0%\)", proc.stdout), (
         f"the rate must be 100 % over the clean golden:\n{proc.stdout}"
     )
     # The golden's three sources are covered by the sampling.
@@ -209,7 +209,7 @@ def test_spot_check_exits_nonzero_when_a_cited_file_changes_after_indexing(
     )
     assert "[BROKEN]" in broken.stdout, broken.stdout
     assert GOLDEN_MD in broken.stdout, "the report must name the edited file"
-    assert re.search(r"Tasa de citas reproducibles: \d+/\d+ \((?!100\.0%)\d", broken.stdout), (
+    assert re.search(r"Reproducible citation rate: \d+/\d+ \((?!100\.0%)\d", broken.stdout), (
         f"the rate must drop below 100 % and be published:\n{broken.stdout}"
     )
 

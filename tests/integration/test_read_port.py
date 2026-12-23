@@ -357,17 +357,17 @@ def test_invalid_inputs_are_rejected_at_the_boundary(
     reader: LanceDBChunkReader,
 ) -> None:
     """Port-edge validation: empty query, top_k<1, absolute glob or `..`."""
-    with pytest.raises(ValueError, match="consulta"):
+    with pytest.raises(ValueError, match="query is empty"):
         _search(reader, "   ")
     with pytest.raises(ValueError, match="top_k"):
         _search(reader, "markdown", top_k=0)
-    with pytest.raises(ValueError, match="relativo"):
+    with pytest.raises(ValueError, match="relative to the vault"):
         _search(reader, "markdown", path_filter="/absoluto/*.md")
     with pytest.raises(ValueError, match=r"\.\."):
         _search(reader, "markdown", path_filter="00-resources/../secreto/*.md")
     with pytest.raises(ValueError, match=r"\.\."):  # normalized backslash → same escaping
         _search(reader, "markdown", path_filter="00-resources\\..\\secreto\\*.md")
-    with pytest.raises(ValueError, match="presupuesto"):  # query cap (10k frontier)
+    with pytest.raises(ValueError, match="budget"):  # query cap (10k frontier)
         _search(reader, "x" * 10_001)
 
 
@@ -395,7 +395,7 @@ def test_explain_plan_rejects_invalid_inputs_and_honours_the_path_filter(
     (`source_path LIKE ...`): the filter applies as a PREFILTER over both
     legs, not after fusion.
     """
-    with pytest.raises(ValueError, match="consulta"):
+    with pytest.raises(ValueError, match="query is empty"):
         asyncio.run(reader.explain_plan("   "))
     with pytest.raises(ValueError, match="top_k"):
         asyncio.run(reader.explain_plan("markdown", top_k=0))
@@ -491,7 +491,9 @@ def test_verify_cli_counts_rows_and_prints_cited_chunks_read_only(
         check=False,
     )
     assert proc.returncode == 0, f"verifier failed:\n{proc.stdout}\n{proc.stderr}"
-    assert "Filas" in proc.stdout and str(_expected_row_count(indexed_vault)) in proc.stdout
+    assert (
+        "Rows in `chunks`" in proc.stdout and str(_expected_row_count(indexed_vault)) in proc.stdout
+    )
     assert "00-resources/" in proc.stdout  # cited source_path
     assert "score=" in proc.stdout
     assert "heading=" in proc.stdout

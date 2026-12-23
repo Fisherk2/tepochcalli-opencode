@@ -166,5 +166,5 @@ def test_corrupt_document_is_reported_as_extraction_failed_and_never_raw_binary(
     corrupto = tmp_path / "corrupto.pdf"
     corrupto.write_bytes(CORRUPT_BYTES)
 
-    with pytest.raises(parsers.ExtractionError, match="corrupto"):
+    with pytest.raises(parsers.ExtractionError, match="extraction_failed: corrupt"):
         parsers.extract_text(corrupto)
