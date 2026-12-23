@@ -577,17 +577,9 @@ def test_fresh_subprocess_rc_failure_logs_tail_without_key(
     vault = _litellm_vault(tmp_path, "fake/modelo-b")
     _wire(vault, monkeypatch)
     monkeypatch.setenv("FAKE_KEY_ENV", "sk-secret-xyz")
-    captured: dict[str, object] = {}
-
-    def _run(*_args: object, **kwargs: object) -> object:
-        captured.update(kwargs)
-        return types.SimpleNamespace(
-            returncode=3,
-            stdout="",
-            stderr="x" * 2000 + " child boom sk-secret-xyz",
-        )
-
-    monkeypatch.setattr(server.subprocess, "run", _run)
+    fake = _patch_fresh_child(
+        monkeypatch, stderr_text="x" * 2000 + " child boom sk-secret-xyz", returncode=3
+    )
 
     with (
         caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
@@ -597,7 +589,7 @@ def test_fresh_subprocess_rc_failure_logs_tail_without_key(
             vault, index_models={"fake/modelo-a"}, expected_model="fake/modelo-b"
         )
 
-    assert captured["timeout"] == 3600
+    assert 3600 in fake.communicate_timeouts
     assert server._FRESH_REFRESH_TIMEOUT_SECONDS == 3600
     assert "sk-secret-xyz" not in str(excinfo.value)
     assert "child boom" not in str(excinfo.value)
@@ -623,15 +615,12 @@ def test_fresh_subprocess_timeout_is_typed_and_logged(
     _wire(vault, monkeypatch)
     monkeypatch.setenv("FAKE_KEY_ENV", "sk-secret-xyz")
 
-    def _slow(*_args: object, **_kwargs: object) -> object:
-        raise subprocess.TimeoutExpired(
-            ["python", "-m", "tepochcalli_flow", "refresh"],
-            3600,
-            output="partial sk-secret-xyz",
-            stderr="tail sk-secret-xyz",
-        )
-
-    monkeypatch.setattr(server.subprocess, "run", _slow)
+    fake = _patch_fresh_child(
+        monkeypatch,
+        stdout_text="partial sk-secret-xyz",
+        stderr_text="tail sk-secret-xyz",
+        timeouts=1,
+    )
 
     with (
         caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
@@ -641,6 +630,7 @@ def test_fresh_subprocess_timeout_is_typed_and_logged(
 
     assert "sk-secret-xyz" not in str(excinfo.value)
     assert "partial" not in str(excinfo.value)
+    assert fake.killed, "timeout kills the child, like `subprocess.run`"
     failed = [e for e in _json_events(caplog) if e.get("event") == "fresh_refresh_failed"]
     assert failed and failed[0]["kind"] == "timeout"
     assert "sk-secret-xyz" not in caplog.text and "***" in caplog.text
@@ -650,7 +640,7 @@ def test_fresh_subprocess_timeout_is_typed_and_logged(
     def _spawn(*_args: object, **_kwargs: object) -> object:
         raise OSError("no exec sk-secret-xyz")
 
-    monkeypatch.setattr(server.subprocess, "run", _spawn)
+    monkeypatch.setattr(server.subprocess, "Popen", _spawn)
     with (
         caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
         pytest.raises(RuntimeError),
@@ -862,3 +852,220 @@ def test_swap_rebuild_preflight_fail_leaves_old_index_intact(
     rows_a = asyncio.run(_read_rows(vault))
     assert rows_a and {row["model"] for row in rows_a} == {"fake/modelo-a"}
     assert {len(row["embedding"]) for row in rows_a} == {8}  # type: ignore[arg-type]
+
+
+# --- beta.26 T02 (W1, MCP half): child failure captured whole, log-only -------
+
+
+class _FakePopen:
+    """Fake fresh-refresh child: pid + `communicate`, timeout/kill shaped."""
+
+    def __init__(
+        self,
+        stdout_text: str = "",
+        stderr_text: str = "",
+        returncode: int = 3,
+        *,
+        timeouts: int = 0,
+    ) -> None:
+        self.pid = 31337
+        self.returncode = returncode
+        self._stdout = stdout_text
+        self._stderr = stderr_text
+        self._timeouts = timeouts
+        self.killed = False
+        self.communicate_timeouts: list[object] = []
+
+    def communicate(self, timeout: object = None) -> tuple[str, str]:
+        self.communicate_timeouts.append(timeout)
+        if self._timeouts:
+            self._timeouts -= 1
+            raise subprocess.TimeoutExpired(
+                ["python", "-m", "tepochcalli_flow", "refresh"],
+                timeout,  # type: ignore[arg-type]
+                output=self._stdout,
+                stderr=self._stderr,
+            )
+        return self._stdout, self._stderr
+
+    def kill(self) -> None:
+        self.killed = True
+
+    def wait(self, timeout: object = None) -> int:
+        return self.returncode
+
+
+def _patch_fresh_child(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    stdout_text: str = "",
+    stderr_text: str = "",
+    returncode: int = 3,
+    timeouts: int = 0,
+) -> _FakePopen:
+    """Patch BOTH seams: `run` (pre-beta.26 code) and `Popen` (beta.26 pid)."""
+    fake = _FakePopen(stdout_text, stderr_text, returncode, timeouts=timeouts)
+    monkeypatch.setattr(
+        server.subprocess,
+        "run",
+        lambda *_a, **_k: types.SimpleNamespace(
+            returncode=returncode, stdout=stdout_text, stderr=stderr_text
+        ),
+    )
+    monkeypatch.setattr(server.subprocess, "Popen", lambda *_a, **_k: fake)
+    return fake
+
+
+def test_beta26_child_failure_line_captured_whole_with_cause_pid_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """beta.26 T02: the `tepochcalli_flow refresh:` line survives >500 chars of noise.
+
+    The failure line is EARLY in stderr with >500 chars of later noise, so the
+    pre-beta.26 500-char tail loses it; the event must carry it whole (scrubbed,
+    ≤300) plus the closed `out_of_memory` token, the child pid and the phase.
+    """
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    monkeypatch.setenv("FAKE_KEY_ENV", "sk-secret-xyz")
+    failure = (
+        "tepochcalli_flow refresh: AcceleratorError: CUDA out of memory "
+        "(cudaErrorMemoryAllocation) sk-secret-xyz"
+    )
+    stderr = (
+        "refresh: started (roots: 00-resources) pid=31337 phase=preflight\n"
+        + failure
+        + "\n"
+        + ("noise line\n" * 80)
+    )
+    assert len("noise line\n" * 80) > 500
+    _patch_fresh_child(monkeypatch, stderr_text=stderr, returncode=3)
+
+    with (
+        caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
+        pytest.raises(RuntimeError),
+    ):
+        server._run_fresh_refresh_subprocess(
+            vault, index_models={"fake/modelo-a"}, expected_model="fake/modelo-b"
+        )
+
+    failed = [e for e in _json_events(caplog) if e.get("event") == "fresh_refresh_failed"]
+    assert failed, caplog.text
+    event = failed[0]
+    assert event["pid"] == 31337
+    assert event["phase"] == "preflight"
+    first_cause = str(event["first_cause"])
+    assert "tepochcalli_flow refresh:" in first_cause
+    assert "cudaErrorMemoryAllocation" in first_cause
+    assert len(first_cause) <= 300
+    assert event["cause"] == "out_of_memory"
+    assert len(str(event["stderr_tail"])) <= 500, "existing tail behaviour unchanged"
+    assert "sk-secret-xyz" not in caplog.text and "***" in first_cause
+
+
+def test_beta26_child_unknown_cause_and_device_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """beta.26 T02: unknown child failure ⇒ `cause` None (no invented token)."""
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    monkeypatch.setenv("FAKE_KEY_ENV", "sk-secret-xyz")
+
+    _patch_fresh_child(
+        monkeypatch,
+        stderr_text=(
+            "tepochcalli_flow refresh: ValueError: something odd sk-secret-xyz\n"
+            "refresh: somewhere pid=31337 phase=pass\n"
+        ),
+        returncode=1,
+    )
+    with (
+        caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
+        pytest.raises(RuntimeError),
+    ):
+        server._run_fresh_refresh_subprocess(vault)
+    failed = [e for e in _json_events(caplog) if e.get("event") == "fresh_refresh_failed"]
+    assert failed and failed[0]["cause"] is None
+    assert failed[0]["phase"] == "pass", "the LAST phase= token wins"
+    assert "something odd" in str(failed[0]["first_cause"])
+    assert "sk-secret-xyz" not in caplog.text
+
+    caplog.clear()
+    _patch_fresh_child(
+        monkeypatch,
+        stderr_text="tepochcalli_flow refresh: AcceleratorError: cudaErrorNoDevice\n",
+        returncode=1,
+    )
+    with (
+        caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
+        pytest.raises(RuntimeError),
+    ):
+        server._run_fresh_refresh_subprocess(vault)
+    failed = [e for e in _json_events(caplog) if e.get("event") == "fresh_refresh_failed"]
+    assert failed and failed[0]["cause"] == "device_unavailable"
+    assert failed[0]["phase"] == "preflight", "absent phase= ⇒ failed fallback preflight"
+
+
+def test_beta26_child_done_carries_pid_phase_and_null_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """beta.26 T02: `fresh_refresh_done` gains pid/phase; cause fields null."""
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    monkeypatch.setenv("FAKE_KEY_ENV", "sk-secret-xyz")
+    _patch_fresh_child(
+        monkeypatch,
+        stdout_text='{"scanned":1,"indexed":1,"skipped":0,"elapsed_ms":5,"locked":false}\n',
+        stderr_text="refresh: fin scanned=1 pid=31337 phase=pass\n",
+        returncode=0,
+    )
+
+    with caplog.at_level(logging.INFO, logger="tepochcalli_mcp"):
+        result = server._run_fresh_refresh_subprocess(vault)
+
+    assert result["indexed"] == 1
+    done = [e for e in _json_events(caplog) if e.get("event") == "fresh_refresh_done"]
+    assert done, caplog.text
+    assert done[0]["pid"] == 31337
+    assert done[0]["phase"] == "pass"
+    assert done[0]["first_cause"] is None
+    assert done[0]["cause"] is None
+    assert "sk-secret-xyz" not in caplog.text
+
+
+def test_beta26_child_postcheck_passed_reports_fresh_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """beta.26 T02: `postcheck_passed.models_after` is the fresh models, not []."""
+    vault = _litellm_vault(tmp_path, "fake/modelo-c")
+    _wire(vault, monkeypatch)
+    _sidecar(vault, '{"model":"fake/modelo-a","dims":8,"revision":null}\n')
+    seq = iter([({"fake/modelo-a"}, "fake/modelo-c"), None])
+    monkeypatch.setattr(server, "_index_mismatch", lambda: next(seq))
+    monkeypatch.setattr(
+        server,
+        "_run_fresh_refresh_subprocess",
+        lambda _root, **_kw: {
+            "scanned": 2,
+            "indexed": 2,
+            "skipped": 0,
+            "elapsed_ms": 9,
+            "locked": False,
+        },
+    )
+
+    async def _fresh_index_models() -> set[str]:
+        return {"fake/modelo-c"}
+
+    monkeypatch.setattr(
+        server, "_backend", lambda: types.SimpleNamespace(index_models=_fresh_index_models)
+    )
+
+    with caplog.at_level(logging.INFO, logger="tepochcalli_mcp"):
+        payload = _call_index_refresh(vault)
+
+    assert "error" not in payload, payload
+    passed = [e for e in _json_events(caplog) if e.get("event") == "postcheck_passed"]
+    assert passed, caplog.text
+    assert passed[0]["models_before"] == ["fake/modelo-a"]
+    assert passed[0]["models_after"] == ["fake/modelo-c"]

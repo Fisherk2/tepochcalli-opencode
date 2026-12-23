@@ -17,15 +17,15 @@
 [x] owner FTR anticipado (ADR-035 *Accepted*; `E_INSUFFICIENT_VRAM`; TTL 300 s; the spec split) ·
 [x] documentary commit `docs: contrato de la fase 6.14 (ADR-035 aceptado)`
 
-* [ ] T01 (W1 flow) `provider_cause_token` + `out_of_memory` / `device_unavailable` · inner cause type +
+* [x] T01 (W1 flow) `provider_cause_token` + `out_of_memory` / `device_unavailable` · inner cause type +
       scrubbed detail ≤300 on the `Discarded` line · pid + phase in `progress.py` · `_EmbedPhaseError`
       exposes the cause
-* [ ] T02 (W1 MCP) `fresh_refresh_failed` / `fresh_refresh_done` + `phase` + `pid` + `first_cause` +
+* [x] T02 (W1 MCP) `fresh_refresh_failed` / `fresh_refresh_done` + `phase` + `pid` + `first_cause` +
       `cause` · `postcheck_passed.models_after` real (not `[]`) · no key, no free text
 
-**CP-B26-2** · [ ] `just python-test-file embed_breaker` · [ ] `just python-test-file swap_rebuild` ·
-[ ] `just python-test-file mcp_tool_error` · [ ] `just python-typecheck` · [ ] wire unchanged ·
-[ ] commit `fix: causa interna del fallo de embed en el log`
+**CP-B26-2** · [x] `just python-test-file embed_breaker` · [x] `just python-test-file swap_rebuild` ·
+[x] `just python-test-file mcp_tool_error` · [x] `just python-typecheck` · [x] wire unchanged ·
+[x] commit `fix: causa interna del fallo de embed en el log`
 
 * [ ] T03 (W2 flow) new `flow/vram.py` (`required_mib` + `check_free_vram` + `InsufficientVramError`) ·
       the preflight BEFORE the wipe (ADR-034 intact) · also before the normal Δ child loads the model ·

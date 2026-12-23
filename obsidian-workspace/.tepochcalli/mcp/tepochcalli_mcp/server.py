@@ -65,6 +65,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -359,6 +360,13 @@ def _scrubbed_tail(text: str, secret: str | None) -> str:
     return text[-500:]
 
 
+def _scrubbed_line(line: str, secret: str | None) -> str:
+    """ONE child line for the log only: key replaced (`***`), ≤300 chars."""
+    if secret:
+        line = line.replace(secret, "***")
+    return line.strip()[:300]
+
+
 def _first_embed_failed_cause(stderr_text: str, secret: str | None) -> str | None:
     """FIRST child stderr line with the Discarded/embed_failed cause (ADR-034).
 
@@ -371,10 +379,57 @@ def _first_embed_failed_cause(stderr_text: str, secret: str | None) -> str | Non
     """
     for line in stderr_text.splitlines():
         if "Discarded" in line and "embed_failed" in line:
-            if secret:
-                line = line.replace(secret, "***")
-            return line.strip()[:300]
+            return _scrubbed_line(line, secret)
     return None
+
+
+def _first_refresh_failure_line(stderr_text: str, secret: str | None) -> str | None:
+    """FIRST child `tepochcalli_flow refresh:` failure line, whole (beta.26 D-4).
+
+    Scans the FULL stderr — not the 500-char tail, which truncated the very
+    line explaining the failure: scrubbed via `_scrubbed_line`, ≤300 chars.
+    `None` when no such line exists.
+    """
+    for line in stderr_text.splitlines():
+        if "tepochcalli_flow refresh:" in line:
+            return _scrubbed_line(line, secret)
+    return None
+
+
+def _child_cause_token(first_cause: str | None) -> str | None:
+    """Return the closed cause token from the captured child line (beta.26).
+
+    Mirrors the flow fragments minimally; anything unrecognised stays `None`
+    (no token is invented — today's classification is preserved).
+    """
+    if first_cause is None:
+        return None
+    lowered = first_cause.lower()
+    if any(
+        fragment in lowered
+        for fragment in (
+            "outofmemoryerror",
+            "out of memory",
+            "cudaerrormemoryallocation",
+            "e_insufficient_vram",
+        )
+    ):
+        return "out_of_memory"
+    if any(
+        fragment in lowered
+        for fragment in ("cudaerrornodevice", "no cuda device", "device unavailable")
+    ):
+        return "device_unavailable"
+    return None
+
+
+def _child_phase(stderr_text: str, fallback: str) -> str:
+    """LAST `phase=preflight|pass` token in the child stderr (beta.26)."""
+    # Fallback when no phase= token exists: failed -> preflight, done -> pass.
+    phase = fallback
+    for match in re.finditer(r"phase=(preflight|pass)\b", stderr_text):
+        phase = match.group(1)
+    return phase
 
 
 def _error_file_summary(raw_files: object) -> tuple[int, list[str]]:
@@ -454,16 +509,29 @@ def _run_fresh_refresh_subprocess(
     `fresh_refresh_failed` JSON event (scrubbed, capped ≤500 chars, log
     only — never on the wire); success logs `fresh_refresh_done` with the
     counts. The cause kind/rc/tail live in the log; the wire keeps the
-    historical `from None` behaviour.
+    historical `from None` behaviour. Beta.26 (log-only): both events also
+    carry `pid`/`phase` and the child's whole `tepochcalli_flow refresh:`
+    line (scrubbed, ≤300) plus its closed cause token.
     """
     secret = _resolved_api_key(vault_root)
     models = sorted(index_models) if index_models else None
 
-    def _fail(kind: str, rc: int | None, tail_text: str, counts: dict[str, object]) -> None:
+    def _fail(
+        kind: str,
+        rc: int | None,
+        tail_text: str,
+        counts: dict[str, object],
+        pid: int | None,
+    ) -> None:
+        first_cause = _first_refresh_failure_line(tail_text, secret)
         event: dict[str, object] = {
             "event": "fresh_refresh_failed",
             "kind": kind,
             "rc": rc,
+            "pid": pid,
+            "phase": _child_phase(tail_text, "preflight"),
+            "first_cause": first_cause,
+            "cause": _child_cause_token(first_cause),
             "stderr_tail": _scrubbed_tail(tail_text, secret),
             "index_models": models,
             "expected_model": expected_model,
@@ -475,30 +543,50 @@ def _run_fresh_refresh_subprocess(
         _log_json_event(logging.WARNING, event)
 
     env = {**os.environ, VAULT_ROOT_ENV: str(vault_root)}
+    # `Popen` (not `run`) only to expose the child pid for the log event;
+    # timeout/kill/exception semantics are preserved exactly below.
+    child_pid: int | None = None
+    proc: subprocess.Popen[str] | None = None
+    stdout_text = ""
+    stderr_text = ""
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             # ADR-034: `--rebuild` (wipe-then-rebuild) is passed ONLY here,
             # the mismatch fresh-rebuild subprocess; the normal Δ and the
             # wizard refresh never pass it.
             [sys.executable, "-m", "tepochcalli_flow", "refresh", "--rebuild"],
             cwd=str(vault_root),
             env=env,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=_FRESH_REFRESH_TIMEOUT_SECONDS,
-            check=False,
         )
+        child_pid = proc.pid
+        stdout_text, stderr_text = proc.communicate(timeout=_FRESH_REFRESH_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as exc:
-        _fail("timeout", None, _coerce_text(exc.stderr) or _coerce_text(exc.output), {})
+        tail_text = _coerce_text(exc.stderr) or _coerce_text(exc.output)
+        if proc is not None:
+            # Kill & reap like `subprocess.run` does on timeout, then collect.
+            try:
+                proc.kill()
+                _collected_out, collected_err = proc.communicate()
+            except Exception:  # noqa: BLE001 — best-effort reap; the event stands
+                pass
+            else:
+                if collected_err:
+                    tail_text = collected_err
+        _fail("timeout", None, tail_text, {}, child_pid)
         raise RuntimeError("fresh refresh timed out") from None
     except OSError as exc:
-        _fail("spawn_failed", None, f"{type(exc).__name__}: {exc}", {})
+        _fail("spawn_failed", None, f"{type(exc).__name__}: {exc}", {}, child_pid)
         raise RuntimeError(f"fresh refresh spawn failed: {type(exc).__name__}") from None
+    assert proc is not None  # noqa: S101 — the excepts above always raise
+    err_text = stderr_text or ""
     if proc.returncode != 0:
-        _fail("rc_nonzero", proc.returncode, proc.stderr or "", {})
+        _fail("rc_nonzero", proc.returncode, err_text, {}, child_pid)
         raise RuntimeError(f"fresh refresh subprocess exited {proc.returncode}")
     try:
-        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+        payload = json.loads(stdout_text.strip().splitlines()[-1])
         counters = {
             key: int(payload[key]) for key in ("scanned", "indexed", "skipped", "elapsed_ms")
         }
@@ -509,7 +597,7 @@ def _run_fresh_refresh_subprocess(
         if raw_files is not None and not isinstance(raw_files, list):
             raise ValueError("files no es una lista")
     except Exception as exc:  # noqa: BLE001 — unreadable stdout = unproven rebuild
-        _fail("unparseable", proc.returncode, proc.stderr or "", {})
+        _fail("unparseable", proc.returncode, err_text, {}, child_pid)
         raise RuntimeError(f"fresh refresh output unparseable: {type(exc).__name__}") from None
     result: dict[str, object] = {**counters, "locked": locked}
     if isinstance(raw_files, list) and raw_files:
@@ -518,16 +606,21 @@ def _run_fresh_refresh_subprocess(
     # embed_failed cause from the child stderr (the 500-char tail can cut
     # it) plus the child error-file count/reasons when `files` reports any.
     # They ride the internal result so `postcheck_failed` can carry them.
+    refresh_first_cause = _first_refresh_failure_line(err_text, secret)
     done_event: dict[str, object] = {
         "event": "fresh_refresh_done",
         "kind": "ok",
         "rc": 0,
-        "stderr_tail": _scrubbed_tail(proc.stderr or "", secret),
+        "pid": child_pid,
+        "phase": _child_phase(err_text, "pass"),
+        "first_cause": refresh_first_cause,
+        "cause": _child_cause_token(refresh_first_cause),
+        "stderr_tail": _scrubbed_tail(err_text, secret),
         "index_models": models,
         "expected_model": expected_model,
         "counts": {**counters, "locked": locked},
     }
-    cause = _first_embed_failed_cause(proc.stderr or "", secret)
+    cause = _first_embed_failed_cause(err_text, secret)
     if cause is not None:
         done_event["embed_failed_cause"] = cause
         result["embed_failed_cause"] = cause
@@ -739,12 +832,16 @@ def _refresh_once(
         if not fresh_report["locked"]:
             sidecar_updated = _update_sidecar_after_rebuild(vault_root, config)
             _last_refresh_roots_state = fresh_roots
+        # Fresh models from the SAME source as the postcheck above
+        # (`backend.index_models`, generation-cached after the invalidate);
+        # the old hard-coded [] hid the resealed model (beta.26 T02).
+        fresh_models_after = sorted(asyncio.run(_backend().index_models()))
         _log_json_event(
             logging.INFO,
             {
                 "event": "postcheck_passed",
                 "models_before": sorted(index_models),
-                "models_after": [],
+                "models_after": fresh_models_after,
                 "expected_model": expected_model,
                 "counts": counts,
                 "sidecar_updated": sidecar_updated,

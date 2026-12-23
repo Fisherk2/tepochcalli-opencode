@@ -37,6 +37,7 @@ import logging
 import os
 import re
 import tomllib
+from collections.abc import Iterator
 from dataclasses import Field, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, ClassVar, Final, Literal, Protocol
@@ -410,6 +411,54 @@ passes it as a `timeout` kwarg to the pinned call) and by the MCP read path
 """
 
 
+_OOM_CLASS_NAMES: Final = frozenset({"OutOfMemoryError"})
+"""Class names that mean allocator refusal (beta.26): matched by NAME only.
+
+Pinned torch stub (`torch/_C/__init__.pyi`, read-only) defines
+`OutOfMemoryError`/`AcceleratorError` under `torch._C`; matching by name
+keeps this domain module free of any torch import.
+"""
+
+_OOM_MESSAGE_TOKENS: Final = ("out of memory", "cudaerrormemoryallocation", "outofmemory")
+"""Lowercased OOM message fragments (e.g. a CUDA `AcceleratorError` text)."""
+
+_DEVICE_MESSAGE_TOKENS: Final = (
+    "cudaerrornodevice",
+    "no cuda device",
+    "no cuda gpus are available",
+    "device unavailable",
+    "no device available",
+)
+"""Lowercased device-missing message fragments (beta.26 closed token below)."""
+
+
+def _cause_chain(exc: BaseException) -> Iterator[BaseException]:
+    """Yield `exc` and its `__cause__`/`__context__` chain once each (cycle-safe)."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
+def _local_resource_token(node: BaseException) -> str | None:
+    """Beta.26 closed local token for one chain node, by class name/message only.
+
+    A bare `AcceleratorError` with neither an OOM nor a device-missing
+    message classifies nothing; message matching is case-insensitive and
+    stays on this classification path (never an import, never free text
+    put on the wire as such).
+    """
+    name = type(node).__name__
+    message = str(node).lower()
+    if name in _OOM_CLASS_NAMES or any(token in message for token in _OOM_MESSAGE_TOKENS):
+        return "out_of_memory"
+    if any(token in message for token in _DEVICE_MESSAGE_TOKENS):
+        return "device_unavailable"
+    return None
+
+
 def provider_cause_token(exc: BaseException) -> str | None:
     """Return the closed provider-cause token by `status_code`/class (F1.5), or `None`.
 
@@ -418,6 +467,12 @@ def provider_cause_token(exc: BaseException) -> str | None:
     `tepochcalli_mcp.embedder._provider_cause` (→ `INTERNAL` with no cause if
     `None`). Robust across pinned litellm versions: `status_code` rules
     when the exception carries it.
+
+    Beta.26 adds two closed local tokens —`out_of_memory` and
+    `device_unavailable` (ADR-035)— recognised across the cause chain by
+    exception class name/message (see `_local_resource_token`). The
+    historical tokens above still rule on the surface exception exactly
+    as before; only when they do not classify does the chain walk run.
     """
     status = getattr(exc, "status_code", None)
     name = type(exc).__name__
@@ -433,6 +488,10 @@ def provider_cause_token(exc: BaseException) -> str | None:
         return "timeout"
     if isinstance(exc, ConnectionError) or name in {"APIConnectionError", "ConnectError"}:
         return "network"
+    for node in _cause_chain(exc):
+        token = _local_resource_token(node)
+        if token is not None:
+            return token
     return None
 
 

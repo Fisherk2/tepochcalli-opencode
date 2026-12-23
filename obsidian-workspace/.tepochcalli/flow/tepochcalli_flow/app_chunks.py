@@ -159,12 +159,44 @@ class _EmbedPhaseError(RuntimeError):
     `cause_token` (D-ATTEMPTS addendum): already-resolved closed token —set by the
     breaker when cutting without calling the provider—; `_load_core` prefers it
     over `provider_cause_token(cause)` when present.
+
+    Beta.26 (W1): `cause_type` names the immediate wrapped cause and
+    `cause_token` also derives from the wrapped chain when no token was
+    preset, so the thin layer logs the inner failure (e.g. a CUDA OOM)
+    instead of only this wrapper. Message and breaker semantics unchanged.
     """
 
-    def __init__(self, message: str, *, cause_token: str | None = None) -> None:
-        """`cause_token` only if the cause already comes classified (breaker)."""
+    def __init__(
+        self,
+        message: str,
+        *,
+        cause_token: str | None = None,
+        cause: BaseException | None = None,
+    ) -> None:
+        """`cause_token` rules if preset (breaker); `cause` is the wrapped failure."""
         super().__init__(message)
-        self.cause_token = cause_token
+        self._preset_cause_token = cause_token
+        self._wrapped_cause = cause
+
+    def _wrapped(self) -> BaseException | None:
+        """Explicit wrapped cause, else the `raise ... from` chain head."""
+        return self._wrapped_cause or self.__cause__ or self.__context__
+
+    @property
+    def cause_token(self) -> str | None:
+        """Preset token, else the closed token derived from the wrapped chain."""
+        if self._preset_cause_token is not None:
+            return self._preset_cause_token
+        wrapped = self._wrapped()
+        if wrapped is None:
+            return None
+        return flow_config.provider_cause_token(wrapped)
+
+    @property
+    def cause_type(self) -> str:
+        """Class name of the immediate wrapped cause; `""` when there is none."""
+        wrapped = self._wrapped()
+        return type(wrapped).__name__ if wrapped is not None else ""
 
 
 _BREAKER_MAX_CONSECUTIVE_FAILURES: Final = 3
@@ -299,7 +331,7 @@ async def _extract_and_embed(
                 )
             )
     except Exception as exc:  # noqa: BLE001 — phase boundary: EVERYTHING in the segment is wrapped
-        raise _EmbedPhaseError("embed phase failed") from exc
+        raise _EmbedPhaseError("embed phase failed", cause=exc) from exc
     return _CoreResult(payloads=tuple(payloads), digest=digest.hexdigest())
 
 

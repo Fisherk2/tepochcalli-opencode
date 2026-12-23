@@ -16,6 +16,8 @@ builds with the same 120.
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 import sys
 from collections.abc import AsyncIterator, Iterator
 from datetime import timedelta
@@ -25,7 +27,14 @@ from types import SimpleNamespace
 import pytest
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow import app_chunks
-from tepochcalli_flow.config import EMBED_TIMEOUT_SECONDS, Config, EmbeddingConfig
+from tepochcalli_flow import progress as flow_progress
+from tepochcalli_flow.config import (
+    EMBED_TIMEOUT_SECONDS,
+    Config,
+    EmbeddingConfig,
+    provider_cause_token,
+)
+from tepochcalli_flow.models import RefreshReport
 
 LLM_MODULES = frozenset({"litellm", "openai", "anthropic"})
 
@@ -212,3 +221,101 @@ def test_read_op_factory_builds_with_timeout_120() -> None:
 
     assert not isinstance(op, LiteLLMEmbedder), "form 3b: with no cocoindex op"
     assert op._timeout == EMBED_TIMEOUT_SECONDS == 120  # type: ignore[attr-defined]
+
+
+# --- T01 beta.26 (W1 flow): the swallowed embed cause becomes legible --------
+
+
+class OutOfMemoryError(Exception):
+    """Fake torch class name (pinned torch stub: `torch._C.OutOfMemoryError`)."""
+
+
+class AcceleratorError(Exception):
+    """Fake torch class name (pinned torch stub: `torch._C.AcceleratorError`)."""
+
+
+def _capture_embed_phase_error(inner: BaseException) -> app_chunks._EmbedPhaseError:
+    """Wrap `inner` exactly as the embed segment does and capture the wrapper."""
+    with pytest.raises(app_chunks._EmbedPhaseError) as caught:
+        try:
+            raise inner
+        except Exception as exc:
+            raise app_chunks._EmbedPhaseError("embed phase failed") from exc
+    return caught.value
+
+
+def test_provider_cause_token_recognises_oom_by_class_and_message() -> None:
+    """OOM chains tokenise `out_of_memory` by class name or CUDA OOM message."""
+    assert provider_cause_token(OutOfMemoryError("allocation failed")) == "out_of_memory"
+    assert (
+        provider_cause_token(
+            AcceleratorError(
+                "CUDA error: out of memory. GPU 0 has a total memory of 2048 MiB\n"
+                "Search for cudaErrorMemoryAllocation for more information"
+            )
+        )
+        == "out_of_memory"
+    )
+    wrapped = _capture_embed_phase_error(AcceleratorError("CUDA out of memory"))
+    assert provider_cause_token(wrapped) == "out_of_memory"
+
+
+def test_provider_cause_token_recognises_device_unavailable_chain() -> None:
+    """Device-missing chains tokenise `device_unavailable`, never `out_of_memory`."""
+    assert (
+        provider_cause_token(
+            AcceleratorError("CUDA error: no CUDA device available (cudaErrorNoDevice)")
+        )
+        == "device_unavailable"
+    )
+    wrapped = _capture_embed_phase_error(RuntimeError("device unavailable: no CUDA device"))
+    assert provider_cause_token(wrapped) == "device_unavailable"
+
+
+def test_provider_cause_token_existing_vocabulary_unchanged() -> None:
+    """Guard: the historical closed tokens still classify as before (top-level)."""
+    assert provider_cause_token(ConnectionError("sin ruta")) == "network"
+    assert provider_cause_token(TimeoutError("tardó")) == "timeout"
+
+
+def test_embed_phase_error_exposes_cause_token_and_type_keeping_message() -> None:
+    """The wrapper exposes the inner cause; message and breaker preset intact."""
+    wrapped = _capture_embed_phase_error(AcceleratorError("CUDA out of memory"))
+    assert str(wrapped) == "embed phase failed"
+    assert wrapped.cause_token == "out_of_memory"
+    assert wrapped.cause_type == "AcceleratorError"
+
+    breaker_cut = app_chunks._EmbedPhaseError("embed breaker tripped", cause_token="rate_limited")
+    assert breaker_cut.cause_token == "rate_limited"
+    assert breaker_cut.cause_type == ""
+
+
+def test_discarded_detail_scrubs_secret_and_bounds_to_300(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Discarded detail is the inner cause through `_scrub_secret`, <=300 chars."""
+    monkeypatch.setattr(flow_app, "_WRITE_API_KEY", "sk-secret-marker")
+    inner = AcceleratorError("CUDA out of memory api_key=sk-secret-marker " + "x" * 400)
+    wrapped = _capture_embed_phase_error(inner)
+
+    detail = flow_app._scrub_secret(str(inner))[:300]
+
+    assert wrapped.cause_token == "out_of_memory"
+    assert wrapped.cause_type == "AcceleratorError"
+    assert len(detail) <= 300
+    assert "sk-secret-marker" not in detail
+    assert "***" in detail
+
+
+def test_refresh_progress_lines_carry_pid_and_phase(caplog: pytest.LogCaptureFixture) -> None:
+    """Refresh lines name the process and phase; stdout is never touched here."""
+    report = RefreshReport(
+        scanned=1, indexed=1, skipped=0, elapsed_ms=3, locked=False, roots=("00-resources",)
+    )
+    with caplog.at_level(logging.INFO, logger="tepochcalli_flow.progress"):
+        flow_progress.refresh_started(("00-resources",), phase="preflight")
+        flow_progress.refresh_finished(report, phase="pass")
+
+    assert f"pid={os.getpid()}" in caplog.text
+    assert "phase=preflight" in caplog.text
+    assert "phase=pass" in caplog.text
