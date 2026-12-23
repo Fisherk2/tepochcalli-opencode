@@ -586,3 +586,153 @@ def test_handlers_record_the_provider_boundary_without_crossing_it() -> None:
     reached = {target for _chain, target in _walk_imports(f"{MCP_PACKAGE}.tools.search")}
     assert f"{MCP_PACKAGE}.embedder" in reached, "the edge to the factory IS recorded"
     assert "litellm" not in reached, "the boundary is NOT crossed from the handlers"
+
+
+# --- beta.26 T08 (W5 structural): no module-level write-engine import ---------
+#
+# The BFS walker above is scope-blind by design (an import inside a
+# function counts). T08 adds the complementary scope-aware rule for the
+# WHOLE `tepochcalli_mcp/` package: the write engine may be reached only
+# LAZILY (inside a function — the litellm/none in-process refresh in
+# `server._refresh_once`, the read ops in `backend`), never at import
+# time, or merely starting the long-lived parent loads/retains it.
+# "Executed at import" = statements in the module body, recursing through
+# top-level `if`/`try`, never into `def`/`class` bodies; an
+# `if TYPE_CHECKING:` guard does not execute (`backend.py`'s lancedb
+# annotation is the precedent). This extends — does not relax — the
+# existing rules: `server` stays exempt from the transitive banned-roots
+# rule above, but NO module in the package may drag the engine at import.
+
+WRITE_ENGINE_MODULE: Final = f"{PACKAGE}.app"
+"""The write engine entry — only the refresh child `python -m tepochcalli_flow refresh` loads it."""
+
+MODULE_LEVEL_BANNED_ROOTS: Final[frozenset[str]] = frozenset({"cocoindex", "lancedb"})
+"""Engine roots banned at module level anywhere under `tepochcalli_mcp/` (T08)."""
+
+
+def _module_level_import_targets(tree: ast.Module, current_module: str) -> set[str]:
+    """Return the imports executed at import time (module body only; lazy scopes excluded).
+
+    Mirrors `_import_targets`' target expansion (both `pkg` and `pkg.sub`
+    for `from pkg import sub`) but walks only the module-body statements,
+    recursing through top-level `if` (except a `TYPE_CHECKING` guard, which
+    never runs) and `try` — never into function/class bodies, where the
+    package's legitimate lazy engine imports live.
+    """
+    targets: set[str] = set()
+    stack: list[ast.stmt] = list(tree.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Import):
+            targets.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = _resolve_from(current_module, node)
+            if base:
+                targets.add(base)
+            targets.update(f"{base}.{alias.name}" if base else alias.name for alias in node.names)
+        elif isinstance(node, ast.If):
+            if not (isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"):
+                stack.extend([*node.body, *node.orelse])
+        elif isinstance(node, (ast.Try, ast.TryStar)):
+            stack.extend([*node.body, *node.orelse, *node.finalbody])
+            for handler in node.handlers:
+                stack.extend(handler.body)
+        # FunctionDef/AsyncFunctionDef/ClassDef: lazy scope — do not descend.
+    return targets
+
+
+def _module_level_write_engine_violations(source: str, current_module: str) -> list[str]:
+    """Write-engine targets `source` imports at module level (empty = compliant)."""
+    violations: list[str] = []
+    for target in sorted(_module_level_import_targets(ast.parse(source), current_module)):
+        if (
+            target == WRITE_ENGINE_MODULE
+            or target.startswith(f"{WRITE_ENGINE_MODULE}.")
+            or target.split(".")[0] in MODULE_LEVEL_BANNED_ROOTS
+        ):
+            violations.append(target)
+    return violations
+
+
+def test_module_level_rule_rejects_a_top_level_write_engine_import() -> None:
+    """Sensitivity: the exact regression must fail (T08).
+
+    Regression caught: someone hoisting `from tepochcalli_flow.app import
+    refresh_blocking` (or `import cocoindex`/`lancedb`) to the top of
+    `server.py`/any MCP module — the parent would then load the write
+    engine at startup. Synthetic sources through the same checker; the
+    lazy (`def`-scoped) and `TYPE_CHECKING` forms stay legal.
+    """
+    assert _module_level_write_engine_violations(
+        "from tepochcalli_flow.app import refresh_blocking\n", MCP_COMPOSITION_ROOT
+    ) == [WRITE_ENGINE_MODULE, f"{WRITE_ENGINE_MODULE}.refresh_blocking"]
+    assert _module_level_write_engine_violations("import cocoindex\n", MCP_COMPOSITION_ROOT) == [
+        "cocoindex"
+    ]
+    assert _module_level_write_engine_violations("import lancedb\n", MCP_COMPOSITION_ROOT) == [
+        "lancedb"
+    ]
+    assert (
+        _module_level_write_engine_violations(
+            "def _f() -> None:\n    from tepochcalli_flow.app import refresh_blocking\n",
+            MCP_COMPOSITION_ROOT,
+        )
+        == []
+    ), "the lazy in-function import (the litellm/none seam) stays legal"
+    assert (
+        _module_level_write_engine_violations(
+            "if TYPE_CHECKING:\n    from lancedb.table import AsyncTable\n", MCP_COMPOSITION_ROOT
+        )
+        == []
+    ), "a TYPE_CHECKING annotation never executes at import (backend precedent)"
+
+
+def test_module_level_checker_distinguishes_lazy_imports_in_real_sources() -> None:
+    """Anti-vacuity on real files: lazy engine reaches exist but are not flagged.
+
+    `server` DOES reach `tepochcalli_flow.app` (scope-blind walk, inside
+    `_refresh_once`) and `backend` DOES reach `lancedb` (lazy +
+    TYPE_CHECKING) — if the scope-blind walk stopped seeing them, or the
+    module-level checker started flagging them, this test fails instead
+    of letting the package rule below pass blind.
+    """
+    server_path = _module_source(MCP_COMPOSITION_ROOT)
+    backend_path = _module_source(f"{MCP_PACKAGE}.backend")
+    assert server_path is not None and backend_path is not None
+    server_source = server_path.read_text(encoding="utf-8")
+    backend_source = backend_path.read_text(encoding="utf-8")
+    assert WRITE_ENGINE_MODULE in _import_targets(ast.parse(server_source), MCP_COMPOSITION_ROOT)
+    assert "lancedb" in _import_targets(ast.parse(backend_source), f"{MCP_PACKAGE}.backend")
+    assert _module_level_write_engine_violations(server_source, MCP_COMPOSITION_ROOT) == []
+    assert _module_level_write_engine_violations(backend_source, f"{MCP_PACKAGE}.backend") == []
+
+
+def test_mcp_package_never_imports_the_write_engine_at_module_level() -> None:
+    """T08: no executed-at-import write-engine import under `tepochcalli_mcp/`.
+
+    Regression caught: any module in the package (not only `server.py`)
+    gaining a top-level `tepochcalli_flow.app`/`cocoindex`/`lancedb`
+    import — merely importing the long-lived parent would then drag the
+    write embedder. Behavioural twin: the fresh-subprocess import pin in
+    `test_model_lifecycle_beta26.py`. `rglob` covers `tools/` too; the
+    sanity asserts the tree really contains the known modules.
+    """
+    mcp_dir = _PACKAGE_DIRS[MCP_PACKAGE]
+    sources = sorted(p for p in mcp_dir.rglob("*.py") if "__pycache__" not in p.parts)
+    filenames = {p.name for p in sources}
+    assert {"server.py", "backend.py", "refresh_child.py"} <= filenames, (
+        "sanity: the package tree resolved (an empty walk would pass vacuously)"
+    )
+    violations: list[str] = []
+    for path in sources:
+        parts = list(path.relative_to(mcp_dir).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        dotted = ".".join([MCP_PACKAGE, *parts]) if parts else MCP_PACKAGE
+        source = path.read_text(encoding="utf-8")
+        for target in _module_level_write_engine_violations(source, dotted):
+            violations.append(f"{path.relative_to(mcp_dir)}: {target}")
+    assert not violations, (
+        "module-level write-engine imports in tepochcalli_mcp/ (lazy function-level "
+        "imports only):\n" + "\n".join(violations)
+    )

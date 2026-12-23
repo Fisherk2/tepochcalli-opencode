@@ -3,10 +3,20 @@
 Stated test level (iii): real engine in subprocesses — index A is born
 with the engine tests' fake embedder (beta19 pattern, dims 8) and the
 B rebuild runs through the real FRESH subprocess (`python -m tepochcalli_flow
-refresh`, production CLI) with a fake `litellm` via `PYTHONPATH` (dims 16
-per the model). No real model download: what is tested is the
+refresh`, production CLI) with a fake `litellm` via `PYTHONPATH` (dims 8
+as well). No real model download: what is tested is the
 seam-MCP → mismatch-detection → fresh-subprocess → new-model-rows wiring,
 which is the prerequisite for retiring `reindex` from the wizard.
+
+TD-98 correction (beta.26 T07): both fakes keep the SAME dimension across
+the swap — only the model NAME changes (the mismatch trigger). The
+original harness crossed 8→16, and a dimension change makes LanceDB
+recreate the table on the first B insert, which silently purged the old
+rows and MASKED any retention bug: the beta.24 partial-purge test below
+passed for the wrong reason and would have passed even without the
+ADR-034 wipe. With equal dimensions the table is NOT recreated, so old
+rows survive unless the wipe actually deletes them — retention is
+observable and the guard is fail-first.
 """
 
 from __future__ import annotations
@@ -52,7 +62,7 @@ _FAKE_LITELLM = """
 import types
 
 async def aembedding(*, model, input, **kwargs):
-    dims = 16 if "modelo-b" in str(model) else 8
+    dims = 8  # TD-98: same dimension as model A on purpose (see module docstring)
     inputs = input if isinstance(input, (list, tuple)) else [input]
     data = [
         {"index": i, "embedding": [0.0] * dims} for i, _ in enumerate(inputs)
@@ -284,7 +294,7 @@ async def _read_rows(vault: Path) -> list[dict[str, object]]:
 def test_swap_a_to_b_rebuilds_rows_via_fresh_subprocess(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(iii) Real swap A(8d)→B(16d): `index_refresh` rebuilds via a fresh subprocess.
+    """(iii) Real swap A(8d)→B(8d, same-dimension TD-98): rebuild via a fresh subprocess.
 
     Level reached: stated in the module docstring (engine fakes +
     real CLI with a fake litellm); no real model download in this environment.
@@ -342,7 +352,7 @@ def test_swap_a_to_b_rebuilds_rows_via_fresh_subprocess(
 
     rows_b = asyncio.run(_read_rows(vault))
     assert {row["model"] for row in rows_b} == {"fake/modelo-b"}, "the new model's rows"
-    assert {len(row["embedding"]) for row in rows_b} == {16}  # type: ignore[arg-type]
+    assert {len(row["embedding"]) for row in rows_b} == {8}  # type: ignore[arg-type]  # TD-98: same dim as A
 
     meta = json.loads((db_dir / "index-meta.json").read_text(encoding="utf-8"))
     assert meta["model"] == "fake/modelo-b" and meta["dims"] is None
@@ -685,8 +695,9 @@ def test_mcp_tool_error_logged_for_typed_failure_not_for_internal(
 
 # --- ADR-034: wipe-then-rebuild on model swap (beta.24 field proof) ----------
 # --- Real engine: A indexed with the fake engine embedder (8d), B via the   ---
-# --- real fresh subprocess + fake litellm (16d) whose failures are scoped   ---
-# --- by marker so the latency gate ("test") and the control phrase stay OK. ---
+# --- real fresh subprocess + fake litellm (8d TOO — TD-98 same-dimension,    ---
+# --- see the module docstring) whose failures are scoped by marker so the   ---
+# --- latency gate ("test") and the control phrase stay OK.                    ---
 
 
 def _swap_fake_litellm(mode: str) -> str:
@@ -694,7 +705,7 @@ def _swap_fake_litellm(mode: str) -> str:
         "import types\n"
         f"_MODE = {mode!r}\n"
         "async def aembedding(*, model, input, **kwargs):\n"
-        '    dims = 16 if "modelo-b" in str(model) else 8\n'
+        "    dims = 8  # TD-98: same dimension as model A on purpose\n"
         "    inputs = input if isinstance(input, (list, tuple)) else [input]\n"
         '    joined = "\\n".join(str(t) for t in inputs)\n'
         '    if _MODE == "bravo_fails" and "BRAVO_MARKER_XYZ" in joined:\n'
@@ -792,8 +803,15 @@ def test_swap_rebuild_purges_rows_of_embed_failing_file(
 ) -> None:
     """ADR-034 partial rebuild: bravo's A-rows cannot survive the wipe.
 
-    On pre-ADR-034 code the fresh delta exits rc=0 with bravo's old A-rows
-    retained ⇒ mixed index ⇒ typed `E_MODEL_MISMATCH` (this test fails there).
+    Fail-first property (TD-98, corrected harness): on pre-ADR-034 code
+    the fresh delta exits rc=0 with bravo's old A-rows retained in the
+    SAME-dimension table ⇒ mixed index ⇒ the postcheck answers typed
+    `E_MODEL_MISMATCH` and bravo's rows are still there (this test fails
+    there). Honest history: as originally written (8→16 dims) this test
+    did NOT fail pre-ADR-034 — the dimension change recreated the table
+    and purged bravo's rows by accident, masking the retention it claimed
+    to pin (beta25 diagnosis §Test blind spots). The same-dimension
+    harness above is what makes the claim true today.
     """
     vault, sidecar = _seeded_swap_vault(tmp_path, monkeypatch, "bravo_fails")
 
@@ -805,7 +823,7 @@ def test_swap_rebuild_purges_rows_of_embed_failing_file(
     rows_b = asyncio.run(_read_rows(vault))
     assert rows_b, "alpha/charlie resealed under B"
     assert {row["model"] for row in rows_b} == {"fake/modelo-b"}
-    assert {len(row["embedding"]) for row in rows_b} == {16}  # type: ignore[arg-type]
+    assert {len(row["embedding"]) for row in rows_b} == {8}  # type: ignore[arg-type]  # TD-98: same dim as A
     assert not any(str(row["source_path"]).endswith("bravo.md") for row in rows_b), (
         "bravo's A-rows were purged by the wipe, not retained"
     )
@@ -822,7 +840,9 @@ def test_swap_rebuild_all_fail_is_typed_and_honestly_empty(
     """ADR-034 all-fail rebuild: typed mismatch, zero rows, sidecar untouched.
 
     Pre-ADR-034 code also answers typed, but the stale A-rows survive (this
-    test fails there on the zero-row assert).
+    test fails there on the zero-row assert). Unlike the partial case this
+    was never masked by the old 8→16 harness — an all-fail pass inserts
+    nothing, so the table was never recreated either way (TD-98).
     """
     vault, sidecar = _seeded_swap_vault(tmp_path, monkeypatch, "all_docs_fail")
     before = sidecar.read_bytes()

@@ -52,15 +52,19 @@ pre-existing ADR-033 Spanish-string baseline — same names before/after, repair
 [x] the parent holds no write model · [x] `just python-typecheck` ·
 [x] commit `feat: el hijo es dueno de las escrituras locales`
 
-* [ ] T07 (W5) the harness is corrected first (same dimension ⇒ the table is not recreated; TD-98) ·
+* [x] T07 (W5) the harness is corrected first (same dimension ⇒ the table is not recreated; TD-98) ·
       preflight-before-wipe · the wipe guards · the same-dim retention (partial / all-fail) · the empty
       anti-vacío boundary · the hot-session swap without cache reset · the TTL (300 / 0) · the
       observability events + scrubbing · the `E_INSUFFICIENT_VRAM` shape · no `slow`
-* [ ] T08 (W5) the structural invariant: the MCP never reaches the local write embedder in the parent ·
+      (+ hallazgo B3: el wipe validaba intercalado con el borrado; ahora valida todo antes de borrar)
+* [x] T08 (W5) the structural invariant: the MCP never reaches the local write embedder in the parent ·
       at most the read model, released before a write child · `test_architecture.py` stays green
 
-**CP-B26-5** · [ ] `just python-test-unit` · [ ] `just quality` · [ ] `just md-lint` ·
-[ ] commit `test: guardas del ciclo de vida del modelo (beta.26)`
+**CP-B26-5** · [x] `just python-test-unit` (1142 passed; unico rojo = flake TD-97 documentado:
+`test_latency_gate_litellm_fast_probe…` deadlock de import litellm en paralelo, verde en solo) ·
+[x] `just quality` (lint/fmt/typecheck verdes; mismo flake TD-97 en su etapa unit) ·
+[x] `just md-lint` (0 issues) ·
+[x] commit `test: guardas del ciclo de vida del modelo (beta.26)`
 
 * [ ] T09 ⛔ **owner**: terminate PID 15088 (or restart `opencode serve --service`) · confirm
       `nvidia-smi` ≈20 MiB · confirm no `tepochcalli_mcp` process remains

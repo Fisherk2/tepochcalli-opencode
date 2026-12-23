@@ -17,17 +17,22 @@ namespace in `sys.modules`, monotonic for a mutable clock.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
+import subprocess
 import sys
 import types
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
+import tepochcalli_flow
 from tepochcalli_flow.config import Config, load_config
 from tepochcalli_mcp import backend as backend_module
 from tepochcalli_mcp import server
 from tepochcalli_mcp.backend import _VaultSearchBackend
+from tepochcalli_mcp.embedder import EmbedderMismatchError
 
 CONFIG_RELPATH = Path(".tepochcalli/tepochcalli.toml")
 SHA40 = "a" * 40
@@ -481,3 +486,611 @@ def test_refresh_once_releases_after_successful_rebuild(
 
     assert report["locked"] is False
     assert backend._reader is None
+
+
+# --- beta.26 T07 (W5): same-dimension retention at the postcheck seam --------
+# Real-row retention (LanceDB contents) is proven by the TD-98-corrected
+# real-engine guards in `test_mcp_swap_rebuild_beta23.py`
+# (`test_swap_rebuild_purges_rows_of_embed_failing_file`,
+# `test_swap_rebuild_all_fail_is_typed_and_honestly_empty` — both fakes are
+# 8d now, so retention would be visible if the wipe silently failed). This
+# section pins the SERVER-side half of ADR-034 on the T06 seam harness:
+# which outcomes may move the sidecar/roots, and which must not.
+
+_OLD_MODEL = "fake/modelo-a"
+_NEW_MODEL = "fake/modelo-b"
+
+
+def _wire_rebuild(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    fresh: dict[str, object],
+    backend_models: set[str],
+) -> Path:
+    """Preset `_refresh_once` for the mismatch path; returns the sidecar path.
+
+    The mismatch sequence is the two-call beta.24 postcheck protocol:
+    first call sees the OLD index, second (postcheck) sees the resealed
+    state described by `backend_models` via the fake backend.
+    """
+    sidecar = tmp_path / ".tepochcalli" / "db" / "index-meta.json"
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    sidecar.write_text('{"model":"fake/modelo-a","dims":8,"revision":null}\n', encoding="utf-8")
+    (tmp_path / ".tepochcalli" / "db" / "tepochcalli.lance").mkdir(exist_ok=True)
+    _wire_server(
+        tmp_path,
+        monkeypatch,
+        toml_body=(
+            '[embedding]\nprovider = "litellm"\nmodel = "fake/modelo-b"\n'
+            'env_name_api_key = "FAKE_KEY_ENV"\n'
+        ),
+        refresh_blocking=_explode_refresh,
+    )
+    seq = iter([({_OLD_MODEL}, _NEW_MODEL), None])
+
+    def _mismatch() -> tuple[set[str], str] | None:
+        return next(seq)
+
+    async def _index_models() -> set[str]:
+        return set(backend_models)
+
+    monkeypatch.setattr(server, "_index_mismatch", _mismatch)
+    monkeypatch.setattr(server, "_run_fresh_refresh_subprocess", lambda _root, **_kw: fresh)
+    monkeypatch.setattr(
+        server,
+        "_backend",
+        lambda: types.SimpleNamespace(
+            index_models=_index_models,
+            release_read_model=lambda: None,
+            release_if_idle=lambda: None,
+        ),
+    )
+    monkeypatch.setattr(server, "_last_refresh_roots_state", ("preset-root",))
+    return sidecar
+
+
+def _json_events(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = []
+    for record in caplog.records:
+        message = record.getMessage()
+        if message.startswith("{"):
+            events.append(json.loads(message))
+    return events
+
+
+def test_rebuild_partial_failure_returns_report_and_reseals_to_new_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-034 partial success: report + `files[]` problems, sidecar/roots move.
+
+    Seam-level control: pre-rebuild index models are the OLD model only
+    (`models_before`); post-partial they are the NEW model only
+    (`models_after`). The real-row control (no A-rows in LanceDB) lives in
+    the corrected swap suite cited above.
+    """
+    fresh = {
+        "scanned": 3,
+        "indexed": 2,
+        "skipped": 1,
+        "elapsed_ms": 9,
+        "locked": False,
+        "files": [
+            {
+                "path": "00-resources/bravo.md",
+                "status": "error",
+                "ms": 3,
+                "reason": "embed_failed",
+                "cause": "unclassified",
+            }
+        ],
+    }
+    sidecar = _wire_rebuild(tmp_path, monkeypatch, fresh=fresh, backend_models={_NEW_MODEL})
+
+    with caplog.at_level(logging.INFO, logger="tepochcalli_mcp"):
+        report = server._refresh_once(())
+
+    assert report["indexed"] == 2
+    files = report["files"]  # type: ignore[index]
+    bravo = [f for f in files if f["path"].endswith("bravo.md")]  # type: ignore[attr-defined]
+    assert bravo and bravo[0]["status"] == "error" and bravo[0]["reason"] == "embed_failed"
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["model"] == _NEW_MODEL
+    assert server._last_refresh_roots_seam() == ("00-resources",)
+    passed = [e for e in _json_events(caplog) if e.get("event") == "postcheck_passed"]
+    assert passed, caplog.text
+    assert passed[0]["models_before"] == [_OLD_MODEL], "control: rows were the old model"
+    assert passed[0]["models_after"] == [_NEW_MODEL], "control: rows are only the new model"
+    assert passed[0]["sidecar_updated"] is True
+
+
+def test_rebuild_all_fail_is_typed_honestly_empty_and_moves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-034 all-fail: typed mismatch, no sidecar/roots move (zero-indexed).
+
+    The postcheck sees an EMPTY index (no mismatch), so the anti-vacío
+    branch is the only guard: `scanned > 0` with `indexed == 0` must raise
+    naming the PRE-wipe models instead of resealing an empty index.
+    """
+    fresh = {
+        "scanned": 3,
+        "indexed": 0,
+        "skipped": 3,
+        "elapsed_ms": 9,
+        "locked": False,
+        "files": [
+            {"path": "00-resources/alpha.md", "status": "error", "ms": 1, "reason": "embed_failed"}
+        ],
+    }
+    sidecar = _wire_rebuild(tmp_path, monkeypatch, fresh=fresh, backend_models=set())
+    before = sidecar.read_bytes()
+
+    with (
+        caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
+        pytest.raises(EmbedderMismatchError) as excinfo,
+    ):
+        server._refresh_once(())
+
+    assert excinfo.value.index_models == {_OLD_MODEL}
+    assert excinfo.value.expected_model == _NEW_MODEL
+    assert _OLD_MODEL in str(excinfo.value) and _NEW_MODEL in str(excinfo.value)
+    assert sidecar.read_bytes() == before, "no reseal of an honestly empty index"
+    assert server._last_refresh_roots_seam() == ("preset-root",), "roots stay unpublished"
+    failed = [e for e in _json_events(caplog) if e.get("event") == "postcheck_failed"]
+    assert failed and failed[0]["zero_indexed"] is True
+    assert failed[0]["sidecar_updated"] is False
+    assert failed[0]["models_after"] == []
+
+
+def test_rebuild_zero_over_empty_scan_is_a_pass_not_anti_vacio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Anti-vacío boundary: `scanned == 0` + `indexed == 0` passes (empty vault).
+
+    Distinguishes the all-fail branch above: zero indexed because there was
+    NOTHING to index is an honest pass and reseals; zero indexed over a
+    non-empty scan is the typed failure.
+    """
+    fresh = {"scanned": 0, "indexed": 0, "skipped": 0, "elapsed_ms": 1, "locked": False}
+    sidecar = _wire_rebuild(tmp_path, monkeypatch, fresh=fresh, backend_models=set())
+
+    report = server._refresh_once(())
+
+    assert report["scanned"] == 0 and report["indexed"] == 0
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["model"] == _NEW_MODEL
+    assert server._last_refresh_roots_seam() == ("00-resources",)
+
+
+# --- beta.26 T07 (W5): hot-session TOML swap without a cache reset ----------
+
+
+def test_hot_session_toml_swap_repicked_without_manual_cache_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TOML rewrite mid-session ⇒ `_config_snapshot` stamp + `_backend()` rebuild.
+
+    No `invalidate_models_cache()` and no manual cache reset: the
+    `(mtime_ns, size)` stamp alone must surface the new model, and the
+    backend identity must change (R2: rebuilt with the new config).
+    """
+    monkeypatch.setenv("TEPOCHCALLI_ROOT", str(tmp_path))
+    monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
+    monkeypatch.delenv("INDEXER_DIR", raising=False)
+    monkeypatch.delenv("MODEL_DIR", raising=False)
+    monkeypatch.setattr(server, "_backend_instance", None)
+    monkeypatch.setattr(server, "_config_cache", None)
+    root = server._vault_root()
+
+    _write_toml(
+        tmp_path,
+        '[embedding]\nprovider = "litellm"\nmodel = "fake/modelo-a"\n'
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
+    )
+    first = server._backend()
+    assert first.config.embedding.model == _OLD_MODEL
+    assert server._backend() is first, "warm cache: same instance, no rebuild"
+
+    # The owner rewrites the TOML from another shell (`config embedder`);
+    # this long-lived process is never touched.
+    _write_toml(
+        tmp_path,
+        '[embedding]\nprovider = "litellm"\nmodel = "fake/modelo-b-plus"\n'
+        'env_name_api_key = "FAKE_KEY_ENV"\n',
+    )
+
+    assert server._config_snapshot(root)[0].embedding.model == "fake/modelo-b-plus"
+    second = server._backend()
+    assert second is not first, "config changed ⇒ backend rebuilt (R2)"
+    assert second.config.embedding.model == "fake/modelo-b-plus"
+
+
+# --- beta.26 T07 (W5): ADR-034 wipe guards (`flow/app._wipe_rebuild_artifacts`)
+# Failure mode per guard is stated in each docstring. Tmp vaults only: the
+# wipe is NEVER pointed at the real vault/db from a test.
+
+
+def _wipe_vault(tmp_path: Path) -> tuple[Path, dict[str, Path]]:
+    """Tmp vault with both wipe targets plus the two preserved entries."""
+    vault = tmp_path / "vault"
+    db = vault / ".tepochcalli" / "db"
+    dataset = db / "tepochcalli.lance"
+    engine = db / "cocoindex"
+    dataset.mkdir(parents=True)
+    engine.mkdir(parents=True)
+    (dataset / "rows.txt").write_text("dataset rows\n", encoding="utf-8")
+    (engine / "state.txt").write_text("engine state\n", encoding="utf-8")
+    lock = db / "refresh.lock"
+    lock.write_text("lock\n", encoding="utf-8")
+    sidecar = db / "index-meta.json"
+    sidecar.write_text('{"model":"fake/modelo-a","dims":8,"revision":null}\n', encoding="utf-8")
+    keep = vault / "keep.md"
+    keep.write_text("# keep\n", encoding="utf-8")
+    return vault, {
+        "db": db,
+        "dataset": dataset,
+        "engine": engine,
+        "lock": lock,
+        "sidecar": sidecar,
+        "keep": keep,
+    }
+
+
+def _assert_wipe_vault_intact(parts: dict[str, Path]) -> None:
+    assert (parts["dataset"] / "rows.txt").read_text(encoding="utf-8") == "dataset rows\n"
+    assert (parts["engine"] / "state.txt").read_text(encoding="utf-8") == "engine state\n"
+    assert parts["lock"].read_text(encoding="utf-8") == "lock\n"
+    assert parts["sidecar"].is_file()
+    assert parts["keep"].is_file()
+
+
+def test_wipe_refuses_empty_engine_env_and_deletes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Empty `$COCOINDEX_DB` ⇒ refused; sentinel artifacts intact.
+
+    Failure mode if the guard regresses: the empty env silently falls back
+    to the default engine dir and the wipe proceeds unasked.
+    """
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    monkeypatch.setenv("COCOINDEX_DB", "")
+
+    with pytest.raises(ValueError, match="COCOINDEX_DB is set but empty"):
+        _wipe_rebuild_artifacts(vault)
+
+    _assert_wipe_vault_intact(parts)
+
+
+def test_wipe_refuses_vault_root_target_and_deletes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Engine target == vault root ⇒ refused, BOTH artifacts intact.
+
+    Failure mode: `rmtree(vault)` destroys the user's notes; or the dataset
+    is deleted first and only then refused (validate-all-before-any-delete).
+    """
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    monkeypatch.setenv("COCOINDEX_DB", str(vault))
+
+    with pytest.raises(ValueError, match="unsafe path"):
+        _wipe_rebuild_artifacts(vault)
+
+    _assert_wipe_vault_intact(parts)
+
+
+def test_wipe_refuses_ancestor_of_vault_and_deletes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Engine target = ancestor of the vault ⇒ refused, nothing deleted.
+
+    Failure mode: `rmtree(ancestor)` takes the vault (and the tmp tree)
+    with it.
+    """
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    monkeypatch.setenv("COCOINDEX_DB", str(tmp_path))
+
+    with pytest.raises(ValueError, match="unsafe path"):
+        _wipe_rebuild_artifacts(vault)
+
+    _assert_wipe_vault_intact(parts)
+
+
+def test_wipe_refuses_target_equal_to_lock_and_preserves_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Engine target == lock path ⇒ refused; the flock file survives.
+
+    Failure mode: unlinking `refresh.lock` splits the flock between the
+    holder and a new opener (double-write).
+    """
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    monkeypatch.setenv("COCOINDEX_DB", str(parts["lock"]))
+
+    with pytest.raises(ValueError, match="unsafe path"):
+        _wipe_rebuild_artifacts(vault)
+
+    _assert_wipe_vault_intact(parts)
+
+
+def test_wipe_refuses_target_equal_to_sidecar_and_preserves_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Engine target == `index-meta.json` ⇒ refused; the sidecar survives.
+
+    Failure mode: deleting the sidecar loses the wizard's I5 mark and lets
+    a reseal be faked.
+    """
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    monkeypatch.setenv("COCOINDEX_DB", str(parts["sidecar"]))
+
+    with pytest.raises(ValueError, match="unsafe path"):
+        _wipe_rebuild_artifacts(vault)
+
+    _assert_wipe_vault_intact(parts)
+
+
+def test_wipe_symlink_engine_target_loses_only_the_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Symlink engine target ⇒ only the LINK goes; the referent tree survives.
+
+    Failure mode: following the symlink with `rmtree` deletes the referent
+    tree outside the vault.
+    """
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "sentinel.txt").write_text("outside survives\n", encoding="utf-8")
+    link = parts["db"] / "engine-link"
+    link.symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv("COCOINDEX_DB", str(link))
+
+    _wipe_rebuild_artifacts(vault)  # must not raise
+
+    assert not link.is_symlink() and not link.exists(), "the link itself is removed"
+    assert (outside / "sentinel.txt").read_text(encoding="utf-8") == "outside survives\n"
+    assert not parts["dataset"].exists(), "the dataset target still wipes normally"
+    assert parts["lock"].is_file() and parts["sidecar"].is_file()
+
+
+def test_wipe_symlink_to_vault_root_loses_only_the_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Symlink pointing AT the vault root ⇒ link only; the vault survives.
+
+    Failure mode: resolving the symlink and wiping the referent deletes
+    the whole vault.
+    """
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    link = parts["db"] / "engine-link"
+    link.symlink_to(vault, target_is_directory=True)
+    monkeypatch.setenv("COCOINDEX_DB", str(link))
+
+    _wipe_rebuild_artifacts(vault)  # must not raise
+
+    assert not link.exists()
+    assert parts["keep"].is_file() and parts["lock"].is_file() and parts["sidecar"].is_file()
+
+
+def test_wipe_db_target_preserves_lock_sidecar_and_nested_symlink_referent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Target = `db/` dir itself: lock+sidecar survive, the rest goes.
+
+    Failure mode: a plain `rmtree(db)` unlinks the lock (split flock),
+    deletes the sidecar, and follows a nested symlink out of the vault.
+    """
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "sentinel.txt").write_text("outside survives\n", encoding="utf-8")
+    (parts["dataset"] / "nested-link").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv("COCOINDEX_DB", str(parts["db"]))
+
+    _wipe_rebuild_artifacts(vault)  # must not raise
+
+    assert not parts["dataset"].exists() and not parts["engine"].exists()
+    assert parts["lock"].read_text(encoding="utf-8") == "lock\n", "lock entry survives"
+    assert parts["sidecar"].is_file(), "sidecar entry survives"
+    assert (outside / "sentinel.txt").read_text(encoding="utf-8") == "outside survives\n"
+
+
+def test_wipe_happy_path_then_idempotent_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Default targets wipe once; a second wipe (retry) is a no-op success.
+
+    Failure mode: `rmtree` on the now-missing targets raises
+    `FileNotFoundError` and turns a retry into a hard failure; or the
+    preserved lock/sidecar are taken along.
+    """
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    monkeypatch.delenv("COCOINDEX_DB", raising=False)
+
+    _wipe_rebuild_artifacts(vault)
+    assert not parts["dataset"].exists() and not parts["engine"].exists()
+    assert parts["lock"].is_file() and parts["sidecar"].is_file() and parts["keep"].is_file()
+
+    _wipe_rebuild_artifacts(vault)  # retry over absent targets: no-op success
+    assert parts["lock"].is_file() and parts["sidecar"].is_file()
+
+
+# --- beta.26 T08 (W5 structural): the parent never loads a local write embedder
+# The invariant that would have caught beta.25 ("no long-lived parent with a
+# model" was the blind spot): the MCP parent must never build/retain the
+# local WRITE embedder. T05's suite pins the normal-local entry in
+# `test_refresh_child_beta26.py` (exploding fake + release-before-spawn and
+# the rebuild release order); this section names the invariant ONCE for
+# BOTH local entries on the real-backend T06 seam, with a reachability
+# control (the same fake IS called by the litellm/none in-process path), so
+# deleting the behaviour — or routing either entry back through
+# `refresh_blocking` in the parent — fails here by name.
+
+NONE_TOML = '[embedding]\nprovider = "none"\n'
+
+
+def test_parent_never_reaches_local_write_embedder_on_normal_or_rebuild_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Local provider, BOTH entries: parent `refresh_blocking` never called.
+
+    Regression caught: a refactor routing the normal Δ or the mismatch
+    rebuild back through the in-process write path would build/retain the
+    local write model in the long-lived parent (the beta.25 field failure:
+    the spawn child then starves on the VRAM preflight); spawning before
+    `release_read_model` would leave TWO models resident (D-7 violated).
+    Release order is recorded on the REAL backend (its own seam drops
+    `_reader`), not a recording fake backend.
+    """
+    parent_calls: list[tuple[object, ...]] = []
+
+    def _explode(*args: object, **_kwargs: object) -> None:
+        parent_calls.append(args)
+        raise AssertionError("the parent must never call refresh_blocking for a local provider")
+
+    backend, _config = _wire_server(
+        tmp_path, monkeypatch, toml_body=LOCAL_TOML, refresh_blocking=_explode
+    )
+    order: list[str] = []
+    real_release = backend.release_read_model
+
+    def _release() -> None:
+        order.append("release")
+        real_release()
+
+    monkeypatch.setattr(backend, "release_read_model", _release)
+
+    # (a) normal delta, provider=local: the T05 child seam, recorded.
+    def _normal_child(vault_root: Path, **_kwargs: object) -> dict[str, object]:
+        order.append("spawn")
+        return {
+            "scanned": 1,
+            "indexed": 1,
+            "skipped": 0,
+            "elapsed_ms": 1,
+            "locked": False,
+            "roots": ["00-resources"],
+        }
+
+    monkeypatch.setattr(server, "_run_normal_refresh_subprocess", _normal_child)
+    backend._reader = object()  # type: ignore[assignment]
+    backend._reader_last_used = backend_module.monotonic()
+
+    report = server._refresh_once(())
+
+    assert report["locked"] is False
+    assert parent_calls == [], "normal-local entry reached the in-process write embedder"
+    assert order == ["release", "spawn"], "release BEFORE spawn (D-7, normal entry)"
+    assert backend._reader is None, "real backend holds no reader after the release"
+
+    # (b) mismatch/rebuild, provider=local: the S2 field case.
+    order.clear()
+    backend._reader = object()  # type: ignore[assignment]
+    backend._reader_last_used = backend_module.monotonic()
+    seq = iter([({"old-model"}, "m"), None])
+    monkeypatch.setattr(server, "_index_mismatch", lambda: next(seq))
+
+    def _fresh_child(
+        vault_root: Path, index_models: object = None, expected_model: object = None
+    ) -> dict[str, object]:
+        order.append("spawn")
+        return {"scanned": 1, "indexed": 1, "skipped": 0, "elapsed_ms": 1, "locked": False}
+
+    monkeypatch.setattr(server, "_run_fresh_refresh_subprocess", _fresh_child)
+
+    report = server._refresh_once(())
+
+    assert report["locked"] is False
+    assert parent_calls == [], "rebuild entry reached the in-process write embedder"
+    assert order == ["release", "spawn"], "release BEFORE spawn (D-7, rebuild entry)"
+    assert backend._reader is None, "real backend holds no reader after the release"
+
+
+@pytest.mark.parametrize("toml_body", [LITELLM_TOML, NONE_TOML])
+def test_in_process_write_paths_do_reach_refresh_blocking_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, toml_body: str
+) -> None:
+    """Control (non-vacuity): litellm/none DO reach the same fake in-process.
+
+    The invariant above patches `tepochcalli_flow.app.refresh_blocking` at
+    the lookup site `_refresh_once` imports from; if that patch site were
+    wrong, the invariant would pass vacuously. Here the identical site
+    must record exactly one call (and no child may spawn).
+    """
+    calls: list[tuple[object, bool]] = []
+
+    def _refresh(directories: object = None, *, latency_gate: bool = True) -> _FakeReport:
+        calls.append((directories, latency_gate))
+        return _FakeReport()
+
+    _wire_server(tmp_path, monkeypatch, toml_body=toml_body, refresh_blocking=_refresh)
+
+    def _no_spawn(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("litellm/none writes must not spawn a refresh child")
+
+    monkeypatch.setattr(server, "_run_normal_refresh_subprocess", _no_spawn)
+    monkeypatch.setattr(server, "_run_fresh_refresh_subprocess", _no_spawn)
+
+    report = server._refresh_once(())
+
+    assert calls == [((), True)], "control: the fake IS reachable at this patch site"
+    assert report["indexed"] == 1
+
+
+def test_importing_mcp_server_does_not_drag_the_write_engine() -> None:
+    """Fresh interpreter: `import tepochcalli_mcp.server` loads no write engine.
+
+    Regression caught: a top-level import of the write engine (or of
+    `cocoindex`/`sentence_transformers`) anywhere in the server's import
+    tree, which would make merely starting the long-lived parent pay —
+    and retain — the write embedder. Measured pin (beta.26 T08 scratch
+    probe): the three modules below are absent; `huggingface_hub` IS
+    present (embedder → model_store, allowed) and torch/numpy/litellm/
+    markitdown/lancedb were also absent but are NOT pinned — they are
+    not the write path, and pinning them would fail on innocent
+    transitive imports unrelated to this invariant.
+    """
+    flow_dir = Path(tepochcalli_flow.__file__).resolve().parents[1]
+    mcp_dir = Path(server.__file__).resolve().parents[1]
+    pythonpath = os.pathsep.join(
+        part for part in (str(flow_dir), str(mcp_dir), os.environ.get("PYTHONPATH", "")) if part
+    )
+    env = {**os.environ, "PYTHONPATH": pythonpath}
+    code = (
+        "import json, sys, tepochcalli_mcp.server\n"
+        "watch = ['tepochcalli_mcp.server', 'tepochcalli_flow.app', "
+        "'cocoindex', 'sentence_transformers']\n"
+        "print(json.dumps({name: name in sys.modules for name in watch}))\n"
+    )
+
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    loaded = json.loads(proc.stdout.strip())
+    assert loaded["tepochcalli_mcp.server"] is True, "sanity: the import really happened"
+    for module in ("tepochcalli_flow.app", "cocoindex", "sentence_transformers"):
+        assert loaded[module] is False, f"importing the MCP server dragged in {module}"

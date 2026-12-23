@@ -753,10 +753,11 @@ def _wipe_rebuild_artifacts(vault_root: Path) -> None:
     precedence coded in the lifespan). NEVER the process-lock file
     (`LOCK_RELPATH`: unlinking it splits the flock held by this process) and
     NEVER the `index-meta.json` sidecar (the server rewrites it only after a
-    passing postcheck). Refuses (raises, child rc != 0, sidecar untouched)
-    on an empty target, the vault root (or an ancestor of it), or a target
-    equal to the lock/sidecar path. Idempotent across retries: a missing
-    target is a no-op and `OSError` propagates.
+    passing postcheck). Refuses (raises, child rc != 0, neither artifact
+    deleted) on an empty target, the vault root (or an ancestor of it), or
+    a target equal to the lock/sidecar path: ALL targets are validated
+    before ANY deletion. Idempotent across retries: a missing target is a
+    no-op and `OSError` propagates.
     """
     vault = vault_root.resolve()
     lock_path = (vault / LOCK_RELPATH).resolve()
@@ -768,6 +769,7 @@ def _wipe_rebuild_artifacts(vault_root: Path) -> None:
     engine_raw = Path(engine_env) if engine_env else vault / ENGINE_STATE_RELPATH
     targets = [vault / DB_RELPATH, engine_raw]
     seen: set[Path] = set()
+    validated: list[Path] = []
     for raw in targets:
         if not str(raw).strip():
             raise ValueError("refusing ADR-034 wipe of an empty target path")
@@ -779,6 +781,10 @@ def _wipe_rebuild_artifacts(vault_root: Path) -> None:
         seen.add(target)
         if target in preserve or vault == target or vault.is_relative_to(target):
             raise ValueError(f"refusing ADR-034 wipe of unsafe path: {target}")
+        validated.append(target)
+    # Validate ALL targets before deleting ANY: a refusal must leave both
+    # artifacts untouched, not delete the dataset and then refuse the engine.
+    for target in validated:
         _wipe_tree_preserving(target, preserve)
 
 
