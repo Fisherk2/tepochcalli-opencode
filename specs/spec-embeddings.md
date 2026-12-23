@@ -487,3 +487,7 @@ only on that path.
 ## Amendment 2026-12-22 — model swap wipes and rebuilds (ADR-034)
 
 **Status: Accepted 2026-12-22** (owner's order, beta.24 field evidence) — [ADR-034](../docs/adr/adr-034-model-swap-wipe-rebuild.md). Replaces at its point §Model-swap procedure step 3 ("the table is not emptied by hand", superseded) and the same paragraph's "old index stays servable" clause: on `E_MODEL_MISMATCH`, `index_refresh` runs a fresh `refresh --rebuild` child that preflights the embedder under lock + latency gate, wipes only the LanceDB dataset dir and the CocoIndex engine-state dir (never the lock file or `index-meta.json`), and rebuilds with the breaker unarmed; the server postcheck passes iff no mismatch and not (`scanned > 0` and `indexed == 0`). Wire, codes and wizard unchanged; wire semantics in [spec-mcp-server](spec-mcp-server.md) §Amendment 2026-12-22, decision in ADR-034 §4.
+
+| Contract | Location |
+| --- | --- |
+| Model lifecycle, VRAM preflight and `E_INSUFFICIENT_VRAM` (beta.26) | [spec-model-lifecycle](spec-model-lifecycle.md) · [ADR-035](../docs/adr/adr-035-model-lifecycle-vram-y-modelo.md) (Accepted 2026-12-23) |

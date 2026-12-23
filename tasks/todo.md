@@ -9,12 +9,13 @@
 > **no push, no tag, no Release, no PyPI** in this phase · `just ci`/`just coverage` only by owner order ·
 > the root `tepochcalli-rag.log` is never staged.
 
-* [ ] T00 Contract first: ADR-035 (**Proposed**) + `specs/spec-model-lifecycle.md` (new) + pointer rows in
+* [x] T00 Contract first: ADR-035 (**Accepted** — owner FTR anticipado en sesión, 2026-12-23) +
+      `specs/spec-model-lifecycle.md` (new) + pointer rows in
       `spec-mcp-server` / `spec-rag-engine` / `spec-embeddings` + `ARCHITECTURE.md` decision row
 
-**CP-B26-1 ⛔** · [ ] ADR-035 + 4 spec files, `wc -l` `<500` ×4 · [ ] `just md-lint` 0 issues ·
-[ ] owner FTR (ADR-035 → *Accepted*; `E_INSUFFICIENT_VRAM`; TTL 300 s; the spec split) · no commit before
-the FTR · [ ] documentary commit `docs: contrato de la fase 6.14 (ADR-035 propuesto)`
+**CP-B26-1 ⛔** · [x] ADR-035 + 4 spec files, `wc -l` `<500` ×4 · [x] `just md-lint` 0 issues ·
+[x] owner FTR anticipado (ADR-035 *Accepted*; `E_INSUFFICIENT_VRAM`; TTL 300 s; the spec split) ·
+[x] documentary commit `docs: contrato de la fase 6.14 (ADR-035 aceptado)`
 
 * [ ] T01 (W1 flow) `provider_cause_token` + `out_of_memory` / `device_unavailable` · inner cause type +
       scrubbed detail ≤300 on the `Discarded` line · pid + phase in `progress.py` · `_EmbedPhaseError`

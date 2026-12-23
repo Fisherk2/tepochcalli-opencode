@@ -475,3 +475,7 @@ Config correction, without rewriting the previous Accepted text: the managed ent
 ## Amendment 2026-12-22 — mismatch rebuild wipes and rebuilds (ADR-034)
 
 **Status: Accepted 2026-12-22** (owner's order, beta.24 field evidence) — [ADR-034](../docs/adr/adr-034-model-swap-wipe-rebuild.md). On `E_MODEL_MISMATCH` detection `index_refresh` rebuilds from scratch via a fresh `refresh --rebuild` child (internal flag, only the mismatch subprocess passes it): embedder preflight under lock + latency gate before any deletion, wipe of exactly the LanceDB dataset dir and the CocoIndex engine-state dir (never the lock file or `index-meta.json`), breaker not armed. Postcheck: pass iff no mismatch and not (`scanned > 0` and `indexed == 0`); partial success (`indexed > 0`) returns the report with `files[]` problems; all-fail → typed `E_MODEL_MISMATCH` naming the pre-wipe models, honestly empty index, no sidecar/roots update, first `embed_failed` cause server-log only. **Wire shapes and codes unchanged**; the normal delta path does not pass `--rebuild`. Procedure in [spec-embeddings](spec-embeddings.md) §Model-swap procedure.
+
+| Contract | Location |
+| --- | --- |
+| Model lifecycle, VRAM preflight and `E_INSUFFICIENT_VRAM` (beta.26) | [spec-model-lifecycle](spec-model-lifecycle.md) · [ADR-035](../docs/adr/adr-035-model-lifecycle-vram-y-modelo.md) (Accepted 2026-12-23) |
