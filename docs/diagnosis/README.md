@@ -17,6 +17,7 @@ here**: it is published in [`docs/acceptance/`](../acceptance/README.md).
 | File | Issue | Date | Severity |
 | --- | --- | --- | --- |
 | [fix01-conversor-satura-contexto-llm.md](fix01-conversor-satura-contexto-llm.md) | The converter saturates the LLM context | 2026-10-30 | — |
+| [beta25-field-observations.md](beta25-field-observations.md) | Field observations on beta.25: large-PDF `embed_failed` and swap blocked by parent VRAM on a 2 GiB GPU | 2026-12-23 | high |
 
 <!-- Add entries here as diagnoses are created. Acceptance evidence
      (Phase 6: criteria 1-7) does not live here: it is published in `docs/acceptance/`. -->
