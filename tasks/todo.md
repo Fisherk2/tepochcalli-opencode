@@ -95,5 +95,13 @@ unico rojo = flake TD-97 documentado) · [x] `wc -l` of every touched `.md` ·
 [x] **no push, no tag, no Release, no PyPI** ·
 [x] commit `docs: cierra la fase 6.14`
 
-* [ ] T13 the phase review (correctness, safety, contract, thresholds, commit hygiene) attached; the
+* [x] T13 the phase review (correctness, safety, contract, thresholds, commit hygiene) attached; the
       findings fixed or deferred with a TECH_DEBT row
+      (revision estatica 2026-12-24 + smoke FP16 real y gates 2026-12-25 tras remontaje;
+      defecto `_backend()` release-on-rebuild encontrado por el bench y arreglado con test;
+      diferido TD-105)
+
+**CP-B26-8** · [x] review attached (diagnostico §T13) · [x] findings fixed (backend release, bench
+step 8/reservas/step-5, alias muertos, linea D-FILE2, ruta `venv` en `clean`) or deferred (TD-105) ·
+[x] `just quality` (lint/fmt/typecheck verdes; unit 1174 passed, 2 rojos = flake TD-97, verdes en solo) ·
+[x] `just md-lint` 0 · [x] smoke FP16 `pass=true` + swap en caliente aterriza tras el arreglo
