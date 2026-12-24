@@ -13,9 +13,13 @@ embedding `contenido real` on entry proves the probe was first.
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
+import litellm  # noqa: F401  # TD-97: pre-warm during single-threaded collection
 import pytest
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow import latency_gate
@@ -274,3 +278,23 @@ def test_locked_refresh_makes_zero_embedder_calls(
     assert fake.calls == []
     assert fake.timeouts == []
     assert seen["walks"] == []
+
+
+def test_litellm_import_is_serialized_without_refresh_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-97: pin the import lock constraint with repeated litellm gate probe runs.
+
+    The background cost-map refresh thread spawned by litellm's import races on
+    _ModuleLock('litellm.rust_bridge.host.model_cost'); the local-only flag in
+    tests/conftest.py and this module's collection-time pre-import keep it off.
+    """
+    assert os.getenv("LITELLM_LOCAL_MODEL_COST_MAP") == "true"
+    assert "litellm" in sys.modules
+    assert not any(t.name == "litellm-model-cost-map-refresh" for t in threading.enumerate())
+
+    _vault(tmp_path, "litellm", monkeypatch)
+    fake = _FakeProbe()
+    _install(monkeypatch, fake)
+    for _ in range(3):
+        assert isinstance(flow_app.refresh_blocking(("00-resources",)), RefreshReport)
