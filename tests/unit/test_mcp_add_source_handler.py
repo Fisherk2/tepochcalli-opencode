@@ -338,7 +338,7 @@ def test_refresh_vram_refusal_is_e_insufficient_vram(tmp_path: Path) -> None:
         return "# Nota convertida\n"
 
     def vram_refresh() -> dict[str, object]:
-        raise embedder.EmbedderInsufficientVramError("out_of_memory", 74, 1957)
+        raise embedder.EmbedderInsufficientVramError("out_of_memory", 74, 1765)
 
     payload = asyncio.run(
         handler.add_source(
@@ -355,4 +355,4 @@ def test_refresh_vram_refusal_is_e_insufficient_vram(tmp_path: Path) -> None:
     assert list(error) == ["code", "message", "fix_hint", "details"]
     assert error["code"] == "E_INSUFFICIENT_VRAM"
     assert error["fix_hint"] == errors.FIX_INSUFFICIENT_VRAM
-    assert error["details"] == {"cause": "out_of_memory", "free_mib": 74, "required_mib": 1957}
+    assert error["details"] == {"cause": "out_of_memory", "free_mib": 74, "required_mib": 1765}

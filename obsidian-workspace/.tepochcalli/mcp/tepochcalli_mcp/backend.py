@@ -314,8 +314,18 @@ class _VaultSearchBackend:
         return await reader.search(query, top_k, path_filter)
 
 
-def _local_op(path: Path, device: str) -> embedder.AsyncEmbedder:
-    """Local cocoindex op (lazy import: stdio startup does not load torch)."""
+def _local_op(path: Path, device: str, precision: str = "fp32") -> embedder.AsyncEmbedder:
+    """Local op (lazy imports: stdio startup does not load torch).
+
+    T11b precision seam (single branch, mirroring the flow builder):
+    `fp16` + `cuda*` ⇒ the flow's custom FP16 op (dtype at load);
+    anything else — the `fp32` default included — keeps the pinned
+    CocoIndex op unchanged.
+    """
+    if precision == "fp16" and device.startswith("cuda"):
+        from tepochcalli_flow.embedder_op import Fp16SentenceTransformerEmbedder
+
+        return Fp16SentenceTransformerEmbedder(str(path), device=device)
     from cocoindex.ops.sentence_transformers import SentenceTransformerEmbedder
 
     return SentenceTransformerEmbedder(str(path), device=device)
@@ -407,15 +417,22 @@ def _read_embedder(config: Config) -> Callable[[str], list[float]]:
     this adapter module and in the composition root, as with
     `lancedb`/`markitdown`.
 
-    - `local`: `SentenceTransformerEmbedder(str(path), device=…)` — the cocoindex
+    - `local`: `_local_op(str(path), device=…, precision=…)` — the cocoindex
       op accepts “name **or path**” (installed source:
-      `ops/sentence_transformers.py:59-65`).
+      `ops/sentence_transformers.py:59-65`); `fp16`+CUDA threads
+      `config.embedding.precision` to the flow's custom FP16 op (T11b),
+      every other case keeps the pinned op.
     - `api`: `_DirectLiteLLMOp` (form 3b) — a single-shot call to
       `litellm.aembedding` with `timeout=120` and `max_retries=0`; with no
       cocoindex retries, the first 429 emerges (spec-mcp-server §beta.20 amendment).
     """
+
+    def _local_factory(path: Path, device: str) -> embedder.AsyncEmbedder:
+        """Thread the configured precision into `_local_op` (T11b seam)."""
+        return _local_op(path, device, precision=config.embedding.precision)
+
     return embedder.build_read_cut(
         config,
-        local_op_factory=_local_op,
+        local_op_factory=_local_factory,
         api_op_factory=_api_op,
     )

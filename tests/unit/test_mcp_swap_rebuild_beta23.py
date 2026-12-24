@@ -1112,7 +1112,7 @@ def test_beta26_rebuild_child_vram_line_maps_to_e_insufficient_vram(
         monkeypatch,
         stderr_text=(
             "tepochcalli_flow refresh: E_INSUFFICIENT_VRAM cause=out_of_memory "
-            "free_mib=74 required_mib=1957\n"
+            "free_mib=74 required_mib=1765\n"
         ),
         returncode=1,
     )
@@ -1125,7 +1125,7 @@ def test_beta26_rebuild_child_vram_line_maps_to_e_insufficient_vram(
     assert error["message"] == "Insufficient GPU memory to load the configured embedding model."
     assert error["fix_hint"] == errors.FIX_INSUFFICIENT_VRAM
     assert list(error["details"]) == ["cause", "free_mib", "required_mib"]
-    assert error["details"] == {"cause": "out_of_memory", "free_mib": 74, "required_mib": 1957}
+    assert error["details"] == {"cause": "out_of_memory", "free_mib": 74, "required_mib": 1765}
     assert "fake/modelo-a" not in error["message"]
 
 
@@ -1165,7 +1165,7 @@ def test_beta26_normal_path_flow_vram_error_maps_to_e_insufficient_vram(
     monkeypatch.setattr(server, "_index_mismatch", lambda: None)
 
     def _raise_vram(*_args: object, **_kwargs: object) -> None:
-        raise InsufficientVramError(cause="device_unavailable", free_mib=0, required_mib=1957)
+        raise InsufficientVramError(cause="device_unavailable", free_mib=0, required_mib=1765)
 
     monkeypatch.setattr(flow_app, "refresh_blocking", _raise_vram)
 
@@ -1177,5 +1177,5 @@ def test_beta26_normal_path_flow_vram_error_maps_to_e_insufficient_vram(
     assert error["details"] == {
         "cause": "device_unavailable",
         "free_mib": 0,
-        "required_mib": 1957,
+        "required_mib": 1765,
     }

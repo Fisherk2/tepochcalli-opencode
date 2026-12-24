@@ -318,7 +318,7 @@ def test_local_child_vram_line_maps_to_insufficient_vram(
         _FakeChild(
             stderr_text=(
                 "tepochcalli_flow refresh: E_INSUFFICIENT_VRAM cause=out_of_memory "
-                "free_mib=74 required_mib=1957\n"
+                "free_mib=74 required_mib=1765\n"
             ),
             returncode=1,
         ),
@@ -330,7 +330,7 @@ def test_local_child_vram_line_maps_to_insufficient_vram(
 
     assert caught.value.cause == "out_of_memory"
     assert caught.value.free_mib == 74
-    assert caught.value.required_mib == 1957
+    assert caught.value.required_mib == 1765
 
 
 def test_normal_child_latency_line_maps_to_latency_error(

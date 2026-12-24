@@ -125,12 +125,12 @@ def test_insufficient_vram_is_e_dialect_with_verbatim_texts_and_key_order() -> N
 
 def test_insufficient_vram_accepts_the_device_unavailable_cause() -> None:
     """`device_unavailable` is the other closed cause of the spec."""
-    payload = errors.insufficient_vram("device_unavailable", 0, 1957)
+    payload = errors.insufficient_vram("device_unavailable", 0, 1765)
 
     assert payload["error"]["details"] == {
         "cause": "device_unavailable",
         "free_mib": 0,
-        "required_mib": 1957,
+        "required_mib": 1765,
     }
 
 

@@ -144,6 +144,9 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
       `SentenceTransformerEmbedder(<path>, device)` — the op accepts “name or
       path” (installed signature `ops/sentence_transformers.py:59-65`). Both
       paths (write and read) use the SAME path ⇒ same binary (D59).
+      T11b: `precision="fp16"` + `cuda*` builds the custom FP16 op
+      (`embedder_op.py`, dtype at load) instead; the `fp32` default and
+      any non-CUDA device keep the pinned op above unchanged.
     * `litellm` ⇒ `LiteLLMEmbedder(model, api_key=…)` with the key from
       `EmbeddingConfig.resolve_api_key()` (env var `env_name_api_key` if present;
       otherwise the literal `api_key` of the gitignored toml the wizard writes —
@@ -200,6 +203,17 @@ def _build_embedder(config: flow_config.Config, *, timeout_seconds: float | None
     # ADR-020 §4.4. LOADING an already-materialized snapshot does honor it: that
     # code is on disk because someone consented when downloading it.
     model_path = ensure_local_model(config)
+    # T11b precision seam (single branch): `fp16` applies ONLY on CUDA
+    # (measured evidence is CUDA-only); every other case — the `fp32`
+    # default included — keeps the pinned CocoIndex op byte-identical.
+    if config.embedding.precision == "fp16" and config.embedding.device.startswith("cuda"):
+        from .embedder_op import Fp16SentenceTransformerEmbedder
+
+        return Fp16SentenceTransformerEmbedder(
+            str(model_path),
+            device=config.embedding.device,
+            trust_remote_code=config.embedding.trust_remote_code,
+        )
     return SentenceTransformerEmbedder(
         str(model_path),
         device=config.embedding.device,

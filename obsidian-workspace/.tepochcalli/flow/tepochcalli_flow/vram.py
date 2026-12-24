@@ -6,23 +6,37 @@ numbers — never a raw torch/accelerator traceback from inside the model
 load (beta.25 field: the rebuild child died at `_get_model()` with an
 opaque `AcceleratorError`, outside CocoIndex's OOM retry).
 
-Estimate RULE (contractual; changing the constant *values* is a code
-change, T11 may retune them with measurements):
+Estimate RULE (contractual; the constant *values* below are the T11
+O2 retune, adopted at CP-B26-6 with measurements):
 
     required_mib = weights_mib + CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB
 
-* ``weights_mib`` is read from disk: the summed sizes of the regular
-  files under the resolved snapshot dir (`Config.embedding_model_path`,
-  the single `<models>/<slug>@<sha>/` derivation), rounded up to MiB.
-  NEVER a per-model table.
-* ``CONTEXT_RESERVE_MIB`` (384): CUDA context + driver/runtime overhead.
-  Field estimate for the GTX 1050 was 200-400 MiB (diagnosis S2 memory
-  math); the upper end is reserved so the check stays conservative.
+* ``weights_mib`` is read from disk: ONLY the file(s) `transformers`
+  actually loads from the snapshot ROOT (`Config.embedding_model_path`,
+  the single `<models>/<slug>@<sha>/` derivation), rounded up to MiB,
+  in this precedence: (1) the unique shards named in
+  `model.safetensors.index.json`'s `weight_map` (a missing shard makes
+  the snapshot unreadable), (2) `model.safetensors`, (3)
+  `pytorch_model.bin`, (4) root `model-*.safetensors` shards,
+  (5) fallback: recursive weight-format files (`*.safetensors` /
+  `*.bin` / `*.pt` / `*.pth`, `optimizer.pt` excluded). Duplicate
+  formats elsewhere (onnx/openvino/tf/h5 dirs, a second copy in
+  another format) NEVER count — the former all-files sum required
+  11245/4801 MiB for the field snapshots and refused models beta.25
+  loaded on the same card (T10). NEVER a per-model table.
+* ``CONTEXT_RESERVE_MIB`` (192): CUDA context + driver/runtime overhead
+  consumed BEFORE the check reads free memory. Measured on the GTX
+  1050 (T10/T11): 58 MiB in-process, ~98 MiB in the flow child, 138 MiB
+  (child free 1856 of 1994 total); 192 covers all three with margin.
+  The former 384 was the upper end of the pre-measurement field range.
 * ``ACTIVATION_HEADROOM_MIB`` (512): worst-case forward activations.
-  Field estimate for granite BF16 (batch <=32, S~400) was 250-500 MiB;
-  again the upper end. With both reserves the MPNet-class snapshot
-  (1061 MiB disk weights) requires 1957 MiB: it fits a free 2 GiB card
-  and refuses at the ~74 MiB free of the parent-retention field case.
+  The measured granite BF16 long-doc delta is +532 MiB (T11, ~580-token
+  docs — above production chunk length), so the headroom stays 512.
+  With both reserves the MPNet-class snapshot (1060 MiB preferred
+  weights) requires 1764 MiB: it fits a clean free 1936 MiB (and the
+  child-strict 1856) and refuses at retention free 1250; the
+  granite-class snapshot (594 MiB) requires 1298 MiB and refuses at
+  1250 by 48 MiB.
 
 Free memory comes from `torch.cuda.mem_get_info(device)`, which returns
 the global ``(free, total)`` for the device via `cudaMemGetInfo`
@@ -41,6 +55,7 @@ stable D-4 channel line the CLI prints and the MCP parent parses
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from typing import Final, Literal
@@ -49,11 +64,14 @@ from .config import Config
 
 logger = logging.getLogger(__name__)
 
-CONTEXT_RESERVE_MIB: Final = 384
-"""CUDA context + driver/runtime reserve (field upper end, see module docstring)."""
+CONTEXT_RESERVE_MIB: Final = 192
+"""CUDA context + driver/runtime reserve (T11 measured basis, see module docstring)."""
 
 ACTIVATION_HEADROOM_MIB: Final = 512
-"""Worst-case forward-activation headroom (field upper end, see module docstring)."""
+"""Worst-case forward-activation headroom (granite delta measured +532, see docstring)."""
+
+_FALLBACK_WEIGHT_SUFFIXES: Final = frozenset({".safetensors", ".bin", ".pt", ".pth"})
+"""Weight-format suffixes of the last-resort recursive fallback (case: as stored)."""
 
 _MIB_BYTES: Final = 1024 * 1024
 
@@ -88,19 +106,59 @@ class InsufficientVramError(RuntimeError):
         )
 
 
-def _snapshot_weights_mib(model_path: Path) -> int | None:
-    """Disk weights of the snapshot in MiB (ceil), or `None` when unreadable.
+def _preferred_weight_files(model_path: Path) -> list[Path] | None:
+    """Files `transformers` loads from the snapshot root, or `None` when unreadable.
 
-    `None` (missing dir, no regular files, or an `OSError` while walking)
-    means "cannot estimate": the caller skips the check and lets the
-    existing materialization path report the defect typed.
+    Precedence (O1pref): sharded index > `model.safetensors` >
+    `pytorch_model.bin` > root `model-*.safetensors` shards > recursive
+    fallback (weight formats only, `optimizer.pt` excluded). `None`
+    (missing dir, malformed/missing-shard index, no weight file, or an
+    `OSError` while walking) means "cannot estimate": the caller skips
+    the check and lets the existing materialization path report the
+    defect typed — the same skip semantics as the all-files sum had.
+    Duplicate formats anywhere else never count.
     """
+    index_path = model_path / "model.safetensors.index.json"
+    if index_path.is_file():
+        try:
+            parsed: object = json.loads(index_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        weight_map = parsed.get("weight_map") if isinstance(parsed, dict) else None
+        if not isinstance(weight_map, dict) or not weight_map:
+            return None
+        if not all(isinstance(name, str) for name in weight_map.values()):
+            return None
+        shard_names = {name for name in weight_map.values() if isinstance(name, str)}
+        shards = [model_path / name for name in sorted(shard_names)]
+        if not all(shard.is_file() for shard in shards):
+            return None
+        return shards
+    for preferred in ("model.safetensors", "pytorch_model.bin"):
+        candidate = model_path / preferred
+        if candidate.is_file():
+            return [candidate]
+    shards = sorted(model_path.glob("model-*.safetensors"))
+    if shards:
+        return shards
+    return [
+        entry
+        for entry in sorted(model_path.rglob("*"))
+        if entry.is_file()
+        and entry.suffix in _FALLBACK_WEIGHT_SUFFIXES
+        and entry.name != "optimizer.pt"
+    ] or None
+
+
+def _snapshot_weights_mib(model_path: Path) -> int | None:
+    """Preferred-format disk weights of the snapshot in MiB (ceil), or `None`."""
     try:
         if not model_path.is_dir():
             return None
-        total_bytes = sum(
-            entry.stat().st_size for entry in model_path.rglob("*") if entry.is_file()
-        )
+        files = _preferred_weight_files(model_path)
+        if not files:
+            return None
+        total_bytes = sum(entry.stat().st_size for entry in files)
     except OSError:
         return None
     if total_bytes <= 0:

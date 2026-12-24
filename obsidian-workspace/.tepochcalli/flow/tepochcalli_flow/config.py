@@ -54,6 +54,15 @@ type EmbeddingProvider = Literal["local", "litellm", "none"]
 DEFAULT_EMBEDDING_PROVIDER: Final[EmbeddingProvider] = "none"
 """Default provider; `none` = degraded installation (D15/T6)."""
 
+type EmbeddingPrecision = Literal["fp32", "fp16"]
+"""Values of `[embedding].precision` — closed domain (T11b/A4b, CP-B26-6)."""
+
+DEFAULT_EMBEDDING_PRECISION: Final[EmbeddingPrecision] = "fp32"
+"""Default precision; `fp16` applies only on CUDA (see `_resolve_embedding`)."""
+
+EMBEDDING_PRECISIONS: Final = ("fp32", "fp16")
+"""Accepted values of `[embedding].precision` — exact lowercase only."""
+
 DEFAULT_EMBEDDING_DEVICE: Final = "cpu"
 DEFAULT_ENV_NAME_API_KEY: Final = "TEPOCHCALLI_EMBED_API_KEY"
 DEFAULT_MAX_CHUNK_SIZE: Final = 1536
@@ -309,6 +318,16 @@ class EmbeddingConfig:
     release still applies). Absent ⇒ 300; any invalid value (bool/float/str/
     negative/out-of-range) ⇒ loader warning + 300 for this field (spec-
     model-lifecycle §Config key). Adds NO `rag_status` field.
+    """
+
+    precision: EmbeddingPrecision = DEFAULT_EMBEDDING_PRECISION
+    """Local-load precision (`[embedding].precision`, T11b/A4b, CP-B26-6).
+
+    `fp32` (default) or `fp16`, exact lowercase; invalid value/type ⇒
+    loader warning + `fp32` for this field, siblings intact, provider
+    never degraded for this key. Only `fp16` + `cuda*` changes the load
+    (custom op in `embedder_op.py`); elsewhere it is ignored. Adds NO
+    `rag_status` field and does not change the VRAM estimate.
     """
 
     def resolve_api_key(self) -> str | None:
@@ -811,11 +830,13 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
     With no model, invalid SHA or endpoint in the id: warning and `provider = "none"`.
     The loader never invents a model nor a SHA (C5.5) and still does not raise.
 
-    `device`/`env_name_api_key` are sanitized BEFORE the early exits, with
-    warning + field default and WITHOUT degrading the provider: they are peripheral
-    fields — an invalid `device` falls to `cpu` (RAG stays useful) and an
-    impossible `env_name_api_key` falls to the default name, keeping `api_key`
-    (whose value is never logged; the NAME `env_name_api_key` is loggable).
+    `device`/`env_name_api_key`/`idle_unload_seconds`/`precision` are sanitized
+    BEFORE the early exits, with warning + field default and WITHOUT degrading
+    the provider: they are peripheral fields — an invalid `device` falls to
+    `cpu` (RAG stays useful), an impossible `env_name_api_key` falls to the
+    default name, keeping `api_key` (whose value is never logged; the NAME
+    `env_name_api_key` is loggable), and an invalid `precision` falls to
+    `fp32`.
     """
     embedding = _merge_section("embedding", EmbeddingConfig(), values, config_path)
     if not _is_valid_device(embedding.device):
@@ -851,6 +872,19 @@ def _resolve_embedding(values: dict[str, object], config_path: Path) -> Embeddin
             DEFAULT_IDLE_UNLOAD_SECONDS,
         )
         embedding = replace(embedding, idle_unload_seconds=DEFAULT_IDLE_UNLOAD_SECONDS)
+    if embedding.precision not in EMBEDDING_PRECISIONS:
+        # Exact lowercase only (`fp32`/`fp16`). Wrong type (`bool`/`int`/…)
+        # was already cut by `_merge_section` with warning + default; this
+        # value cut mirrors `device`: warn + `fp32`, valid siblings intact,
+        # provider never degraded — before the early exits below.
+        logger.warning(
+            "invalid precision %r in [embedding] of %s; default '%s' used (values: %s)",
+            embedding.precision,
+            config_path,
+            DEFAULT_EMBEDDING_PRECISION,
+            ", ".join(EMBEDDING_PRECISIONS),
+        )
+        embedding = replace(embedding, precision=DEFAULT_EMBEDDING_PRECISION)
     if not embedding.model:
         logger.warning(
             "empty model in [embedding] of %s; no default model, provider 'none'",

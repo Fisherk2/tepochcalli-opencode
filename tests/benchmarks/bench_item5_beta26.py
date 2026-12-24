@@ -85,42 +85,54 @@ RESERVES_MIB = 384 + 512  # flow/vram.py CONTEXT_RESERVE_MIB + ACTIVATION_HEADRO
 RETENTION_FREE_MIB = 1250  # T10 step-3b verbatim: parent granite resident 686 MiB
 
 FILLER = [
-    "Field teams recorded the measurements carefully and compared them with earlier surveys from the same season.",
-    "The surrounding terrain offered few paths, so every instrument had to be carried in by hand over several days.",
-    "Seasonal variation appeared in every series, and the analysts warned against drawing conclusions from a single campaign.",
-    "Local guides described how the valley changed after the heavy rains, long before any instruments were installed.",
-    "Photographs taken at dawn showed the same patterns repeating across the whole study area without interruption.",
-    "The report ends with a cautious summary and a list of open questions for the next expedition to resolve.",
+    "Field teams recorded the measurements carefully and compared them "
+    "with earlier surveys from the same season.",
+    "The surrounding terrain offered few paths, so every instrument "
+    "had to be carried in by hand over several days.",
+    "Seasonal variation appeared in every series, and the analysts "
+    "warned against drawing conclusions from a single campaign.",
+    "Local guides described how the valley changed after the heavy "
+    "rains, long before any instruments were installed.",
+    "Photographs taken at dawn showed the same patterns repeating "
+    "across the whole study area without interruption.",
+    "The report ends with a cautious summary and a list of open "
+    "questions for the next expedition to resolve.",
 ]
 TOPICS = [
     (
         "Deep ocean trenches and the pressure adaptations of their inhabitants",
-        "Submersible lights revealed pink bacterial mats carpeting the basalt beside the vent field.",
+        "Submersible lights revealed pink bacterial mats carpeting "
+        "the basalt beside the vent field.",
         "What did submersible lights reveal beside the vent field in the deep ocean trench?",
     ),
     (
         "Rainforest canopy ecology and the vertical highways used by arboreal mammals",
-        "Radio collars showed the kinkajous crossing between emergent trees along continuous liana bridges.",
+        "Radio collars showed the kinkajous crossing between "
+        "emergent trees along continuous liana bridges.",
         "How did radio-collared kinkajous travel between emergent canopy trees?",
     ),
     (
         "Desert dune formation under shifting seasonal winds",
-        "Ground radar traced buried slip faces proving the dune had migrated forty meters in a decade.",
+        "Ground radar traced buried slip faces proving the dune "
+        "had migrated forty meters in a decade.",
         "What buried evidence proved the desert dune migrated forty meters in ten years?",
     ),
     (
         "Arctic ice algae and the darkening of sea ice surfaces in spring",
-        "Green melt ponds tinted the ice margin where algal blooms weakened the spring surface layer.",
+        "Green melt ponds tinted the ice margin where algal blooms "
+        "weakened the spring surface layer.",
         "Where did green melt ponds tint the ice during the arctic algal bloom?",
     ),
     (
         "Volcanic ash soils and their surprising fertility for highland crops",
-        "Cores from the ash plain held pollen showing maize cultivation centuries before the eruption.",
+        "Cores from the ash plain held pollen showing maize "
+        "cultivation centuries before the eruption.",
         "What did pollen in ash-plain cores reveal about maize cultivation before the eruption?",
     ),
     (
         "Coral reef bleaching during prolonged marine heatwaves",
-        "Thermistor chains documented five weeks above thirty-one degrees before the bleaching began.",
+        "Thermistor chains documented five weeks above "
+        "thirty-one degrees before the bleaching began.",
         "How long did water stay above thirty-one degrees before coral bleaching began?",
     ),
 ]
@@ -159,6 +171,7 @@ def _run_text(argv: list[str], env: dict[str, str] | None = None, timeout: int =
 
 
 def gpu_used_mib() -> int:
+    """Return total GPU memory used in MiB via nvidia-smi."""
     out = _run_text(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"])
     return int(out.strip().splitlines()[0])
 
@@ -167,11 +180,13 @@ class Sampler(threading.Thread):
     """Polls total GPU used every 0.5 s; peak over any measured window."""
 
     def __init__(self) -> None:
+        """Initialize the sampler thread (daemon, halt event armed)."""
         super().__init__(daemon=True)
         self._halt = threading.Event()
         self.samples: list[tuple[float, int]] = []
 
     def run(self) -> None:
+        """Poll total GPU memory used every 0.5 s until halted."""
         while not self._halt.is_set():
             try:
                 self.samples.append((time.monotonic(), gpu_used_mib()))
@@ -180,9 +195,11 @@ class Sampler(threading.Thread):
             self._halt.wait(0.5)
 
     def stop(self) -> None:
+        """Signal the sampler thread to stop."""
         self._halt.set()
 
     def peak(self, t0: float, t1: float) -> int | None:
+        """Return the peak sampled GPU memory used inside the window."""
         vals = [v for (t, v) in self.samples if t0 <= t <= t1]
         return max(vals) if vals else None
 
@@ -198,6 +215,7 @@ def fingerprint(root: Path) -> str:
 
 
 def required_mib_of(path: Path) -> int:
+    """Return the flow VRAM estimate for a snapshot directory."""
     from tepochcalli_flow.vram import required_mib
 
     return required_mib(path, "cuda")
@@ -273,6 +291,7 @@ def minimal_copy(src: Path, dst: Path) -> dict[str, Any]:
 
 
 def write_toml(vault: Path, model_rev: tuple[str, str]) -> None:
+    """Write the minimal local-CUDA tepochcalli.toml into a vault."""
     path = vault / ".tepochcalli" / "tepochcalli.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -289,10 +308,12 @@ def write_toml(vault: Path, model_rev: tuple[str, str]) -> None:
 
 
 def slug(model: str) -> str:
+    """Return the snapshot directory slug for a model id."""
     return model.replace("/", "__")
 
 
 def snap_dir(models: Path, model_rev: tuple[str, str]) -> Path:
+    """Return the snapshot directory for a model revision pair."""
     return models / f"{slug(model_rev[0])}@{model_rev[1]}"
 
 
@@ -322,9 +343,8 @@ def unload() -> None:
     time.sleep(1.0)
 
 
-def model_stats(model: Any) -> dict[str, Any]:
-    import torch
-
+def model_stats(model: Any) -> dict[str, Any]:  # noqa: ANN401 — bench driver, dynamic model
+    """Summarise resident weights and the default sequence length."""
     params = list(model.parameters())
     weights_bytes = sum(p.numel() * p.element_size() for p in params)
     return {
@@ -335,6 +355,7 @@ def model_stats(model: Any) -> dict[str, Any]:
 
 
 def torch_peaks() -> dict[str, int | None]:
+    """Return peak allocated/reserved CUDA memory in MiB, or Nones."""
     import torch
 
     if not torch.cuda.is_initialized():
@@ -345,7 +366,7 @@ def torch_peaks() -> dict[str, int | None]:
     }
 
 
-def mean_cosine(a: Any, b: Any) -> float | None:
+def mean_cosine(a: Any, b: Any) -> float | None:  # noqa: ANN401 — bench driver, matrices
     """Mean per-text cosine between two embedding matrices (same order)."""
     import numpy as np
 
@@ -457,6 +478,7 @@ def worker_main(args: argparse.Namespace) -> int:
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
+    """Run every item-5 arm sequentially and return the report."""
     import torch
     from sentence_transformers import SentenceTransformer
 
@@ -811,6 +833,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main() -> int:
+    """Parse arguments and dispatch to the worker or the full run."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--keep", action="store_true", help="keep the temporary vaults")
     parser.add_argument("--vault", type=Path, default=Path("/tmp/opencode/beta26-item5-vault"))

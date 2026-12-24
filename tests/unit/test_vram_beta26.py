@@ -5,11 +5,15 @@ faked (no real torch/CUDA is touched) and snapshot weights are sparse
 files truncated to the field sizes (granite BF16 ~595 MiB, MPNet F32
 ~1061 MiB on the 2048 MiB GTX 1050 of docs/diagnosis/beta25-*).
 
-Estimate rule under test (contractual): ``required = disk weights +
-CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB`` — never a per-model
-table. With the shipped constants (384 + 512) the field cases are:
-granite-class passes on a free ~2030 MiB card; MPNet-class passes free
-but refuses at free ~74 MiB (parent-held field case); a snapshot whose
+Estimate rule under test (contractual): ``required = preferred-format
+disk weights + CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB`` — never
+a per-model table. Weights count ONLY the format transformers loads
+from the snapshot root (T11 O1pref, measured in
+docs/diagnosis/beta25-*) — duplicate formats (onnx/openvino/tf copies)
+never count. With the shipped constants (192 + 512, T11 O2) the field
+cases are: MPNet-class 1060 + 704 = 1764 passes a clean 1936 MiB free
+and refuses at retention free 1250; granite-class 594 + 704 = 1298
+passes clean and refuses at 1250 by 48; a snapshot whose preferred
 weights alone exceed the card refuses.
 """
 
@@ -42,6 +46,14 @@ def _snapshot(parent: Path, weights_mib: int) -> Path:
     with weights.open("wb") as fh:
         fh.truncate(weights_mib * _MIB)
     return snapshot
+
+
+def _sparse(path: Path, size_mib: int) -> Path:
+    """Create a sparse file of exactly `size_mib` MiB (parent dirs included)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as fh:
+        fh.truncate(size_mib * _MIB)
+    return path
 
 
 def _config(tmp_path: Path, *, provider: str = "local", device: str = "cuda") -> Config:
@@ -108,7 +120,7 @@ def test_granite_class_passes_on_free_2030_mib(
 def test_mpnet_class_passes_when_card_is_free(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """MPNet F32-class snapshot (~1061 MiB weights): 1061 + 384 + 512 = 1957 <= 2030."""
+    """MPNet F32-class snapshot (~1061 MiB weights): 1061 + 192 + 512 = 1765 <= 2030."""
     snapshot = _snapshot(tmp_path, 1061)
     monkeypatch.setattr(vram, "_mem_get_info", _FakeMem(free_mib=2030))
     check_free_vram(_config(tmp_path), model_path=snapshot)  # must not raise
@@ -204,9 +216,9 @@ def test_missing_snapshot_skips_without_masking_and_seam_never_called(
 def test_error_str_is_the_stable_d4_line() -> None:
     """`str()` is the single stable D-4 line the parent parses (T04)."""
     err = InsufficientVramError(
-        cause="out_of_memory", free_mib=74, required_mib=1957, weights_mib=1061
+        cause="out_of_memory", free_mib=74, required_mib=1765, weights_mib=1061
     )
-    assert str(err) == "E_INSUFFICIENT_VRAM cause=out_of_memory free_mib=74 required_mib=1957"
+    assert str(err) == "E_INSUFFICIENT_VRAM cause=out_of_memory free_mib=74 required_mib=1765"
 
 
 def test_preflight_logs_weights_reserves_required_and_free(
@@ -279,3 +291,135 @@ def test_rebuild_refusal_leaves_wipe_and_embedder_untouched(
     assert excinfo.value.free_mib == 74
     assert wiped == [], "ADR-034: a failed preflight must never reach the wipe"
     assert sentinel.read_text(encoding="utf-8") == "old rows stay on a failed preflight"
+
+
+# --- O1pref/O2 retune (T11b): preferred-format weights + 192/512 -----------
+# Weights count ONLY the file(s) transformers loads from the snapshot ROOT,
+# in precedence: sharded index > model.safetensors > pytorch_model.bin >
+# model-*.safetensors shards > recursive fallback (weight formats only,
+# optimizer.pt excluded). Duplicate formats elsewhere NEVER count.
+
+
+def test_reserve_constants_are_the_o2_values() -> None:
+    """Pin the O2 reserve values measured in T11.
+
+    Context reserve 192 (consumed-before-check 58/98/138 MiB);
+    activation headroom stays 512 (granite long-doc delta measured +532).
+    """
+    assert CONTEXT_RESERVE_MIB == 192
+    assert ACTIVATION_HEADROOM_MIB == 512
+
+
+def test_duplicate_formats_never_count_only_preferred_safetensors(tmp_path: Path) -> None:
+    """Field shape: safetensors 1060 + pytorch_model.bin 1060 + onnx 1189 → 1060."""
+    snapshot = tmp_path / "snapshot"
+    _sparse(snapshot / "model.safetensors", 1060)
+    _sparse(snapshot / "pytorch_model.bin", 1060)
+    _sparse(snapshot / "onnx" / "model.onnx", 1189)
+    _sparse(snapshot / "tf_model.h5", 1060)
+    assert required_mib(snapshot, "cuda") == 1060 + 192 + 512  # 1764
+
+
+def test_sharded_index_sums_unique_shards_named_in_weight_map(tmp_path: Path) -> None:
+    """`model.safetensors.index.json` wins: sum the UNIQUE shard files it names."""
+    import json
+
+    snapshot = tmp_path / "snapshot"
+    _sparse(snapshot / "model-00001-of-00002.safetensors", 600)
+    _sparse(snapshot / "model-00002-of-00002.safetensors", 460)
+    _sparse(snapshot / "pytorch_model.bin", 999)
+    index = {
+        "weight_map": {
+            "a.weight": "model-00001-of-00002.safetensors",
+            "b.weight": "model-00001-of-00002.safetensors",
+            "c.weight": "model-00002-of-00002.safetensors",
+        }
+    }
+    (snapshot / "model.safetensors.index.json").write_text(json.dumps(index), encoding="utf-8")
+    assert required_mib(snapshot, "cuda") == 1060 + 192 + 512  # 1764
+
+
+def test_sharded_index_with_missing_shard_is_unreadable(tmp_path: Path) -> None:
+    """A shard named by the index but absent on disk ⇒ None (skip semantics)."""
+    import json
+
+    snapshot = tmp_path / "snapshot"
+    _sparse(snapshot / "model-00001-of-00002.safetensors", 600)
+    (snapshot / "model.safetensors.index.json").write_text(
+        json.dumps(
+            {"weight_map": {"a": "model-00001-of-00002.safetensors", "b": "gone.safetensors"}}
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(FileNotFoundError):
+        required_mib(snapshot, "cuda")
+
+
+def test_bin_only_snapshot_counts_pytorch_model_bin(tmp_path: Path) -> None:
+    """No safetensors at root: `pytorch_model.bin` is the loaded format."""
+    snapshot = tmp_path / "snapshot"
+    _sparse(snapshot / "pytorch_model.bin", 500)
+    _sparse(snapshot / "onnx" / "model.onnx", 700)
+    assert required_mib(snapshot, "cuda") == 500 + 192 + 512
+
+
+def test_shards_without_index_sum_the_root_glob(tmp_path: Path) -> None:
+    """`model-*.safetensors` shards with no index: sum the root glob."""
+    snapshot = tmp_path / "snapshot"
+    _sparse(snapshot / "model-00001-of-00002.safetensors", 300)
+    _sparse(snapshot / "model-00002-of-00002.safetensors", 200)
+    _sparse(snapshot / "onnx" / "model.onnx", 900)
+    assert required_mib(snapshot, "cuda") == 500 + 192 + 512
+
+
+def test_fallback_sums_nested_weight_files_excluding_optimizer_and_onnx(tmp_path: Path) -> None:
+    """Last resort: recursive *.safetensors/*.bin/*.pt/*.pth minus optimizer.pt/onnx."""
+    snapshot = tmp_path / "snapshot"
+    _sparse(snapshot / "sub" / "weights.pt", 100)
+    _sparse(snapshot / "sub" / "deep" / "x.bin", 50)
+    _sparse(snapshot / "sub" / "optimizer.pt", 999)
+    _sparse(snapshot / "onnx" / "model.onnx", 888)
+    assert required_mib(snapshot, "cuda") == 150 + 192 + 512
+
+
+def test_fallback_with_only_optimizer_pt_is_unreadable(tmp_path: Path) -> None:
+    """No preferred/weight file at all (only optimizer.pt) ⇒ None/raises."""
+    snapshot = tmp_path / "snapshot"
+    _sparse(snapshot / "optimizer.pt", 999)
+    with pytest.raises(FileNotFoundError):
+        required_mib(snapshot, "cuda")
+
+
+def test_mpnet_style_required_is_1764_and_passes_clean_free_1936(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MPNet-style: 1060 + 192 + 512 = 1764 ≤ clean free 1936 (T10/T11 measured)."""
+    snapshot = _snapshot(tmp_path, 1060)
+    assert required_mib(snapshot, "cuda") == 1764
+    monkeypatch.setattr(vram, "_mem_get_info", _FakeMem(free_mib=1936))
+    check_free_vram(_config(tmp_path), model_path=snapshot)
+
+
+def test_granite_style_required_is_1298_and_passes_clean_free_1936(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Granite-style: 594 + 192 + 512 = 1298 ≤ clean free 1936."""
+    snapshot = tmp_path / "snapshot"
+    _sparse(snapshot / "model.safetensors", 594)
+    assert required_mib(snapshot, "cuda") == 1298
+    monkeypatch.setattr(vram, "_mem_get_info", _FakeMem(free_mib=1936))
+    check_free_vram(_config(tmp_path), model_path=snapshot)
+
+
+@pytest.mark.parametrize("weights", [1060, 594], ids=["mpnet", "granite"])
+def test_retention_free_1250_refuses_both(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, weights: int
+) -> None:
+    """Parent-held retention (free 1250, T10 step-3b): both refuse; granite by 48."""
+    snapshot = tmp_path / "snapshot"
+    _sparse(snapshot / "model.safetensors", weights)
+    monkeypatch.setattr(vram, "_mem_get_info", _FakeMem(free_mib=1250))
+    with pytest.raises(InsufficientVramError) as excinfo:
+        check_free_vram(_config(tmp_path), model_path=snapshot)
+    assert excinfo.value.required_mib == weights + 192 + 512
+    assert excinfo.value.required_mib - excinfo.value.free_mib == (514 if weights == 1060 else 48)

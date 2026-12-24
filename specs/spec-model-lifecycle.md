@@ -52,11 +52,13 @@ Full evidence: [beta25-field-observations.md](../docs/diagnosis/beta25-field-obs
 
 ### Non-Goals
 
-* **No item-5 adoption in this contract** (D-6): fp16 for MPNet, raising
-  `max_seq_length`, `PYTORCH_ALLOC_CONF=expandable_segments:True` and
-  `COCOINDEX_RUN_GPU_IN_SUBPROCESS=1` are evaluation arms measured later (T11).
-  Adopting any of them is a contract change requiring a new ADR and an owner
-  decision at CP-B26-6 **first**; this spec neither adopts nor forbids them.
+* **No other item-5 adoption in this contract** (D-6): raising
+  `max_seq_length` (A5, deferred), `PYTORCH_ALLOC_CONF=expandable_segments:True`
+  (A6, rejected) and `COCOINDEX_RUN_GPU_IN_SUBPROCESS=1` (A7, rejected) are
+  not adopted. FP16 dtype-at-load (A4b) **is** adopted by the CP-B26-6
+  amendment below (§Precision), with the VRAM weights retune (§VRAM estimate);
+  both rest on the T11 measurements recorded in
+  [beta25-field-observations.md](diagnosis/beta25-field-observations.md) §T11.
 * No new dependency, no new MCP server, no Rust change (D-3). The flow CLI gain
   (§`refresh --root`) is optional, so the wizard's no-argument invocation stays
   valid.
@@ -143,12 +145,27 @@ The preflight lives in the flow child (`flow/vram.py`, later task T03) and runs
 
 * **Required estimate (conservative):**
   `required_mib = weights_mib + <named context reserve> + <named activation headroom>`,
-  where `weights_mib` is the snapshot size **read from disk** under `MODEL_DIR`
-  (never a per-model table invented in this spec or in code) and the two
-  reserves are **named constants defined in code** (`flow/vram.py`, later
-  task), documented there and **reported in the log** on every preflight.
-  Changing the constant values is a code change, not a spec amendment; the
-  *rule* (disk weights + two named reserves) is contractual here.
+  where `weights_mib` is the size of the **preferred loaded format read from
+  disk** under `MODEL_DIR` (never a per-model table invented in this spec or
+  in code): only the file(s) `transformers` actually loads from the snapshot
+  **root** count, in this precedence — (1) unique shards named in
+  `model.safetensors.index.json` `weight_map` (a missing shard makes the
+  snapshot unreadable ⇒ the check is skipped, as before), (2)
+  `model.safetensors`, (3) `pytorch_model.bin`, (4) root `model-*.safetensors`
+  shards, (5) fallback: recursive weight-format files
+  (`*.safetensors`/`*.bin`/`*.pt`/`*.pth`, `optimizer.pt` excluded). Duplicate
+  formats elsewhere (onnx/openvino/tf/h5 dirs, a second copy in another
+  format) **never count** — the all-files sum made both field snapshots
+  unloadable on the 2 GiB card although beta.25 loaded them (T10/T11). The
+  two reserves are **named constants defined in code** (`flow/vram.py`),
+  documented there and **reported in the log** on every preflight; their
+  current values are `CONTEXT_RESERVE_MIB = 192` (measured
+  consumed-before-check 58/98/138 MiB, T10/T11 — both field-proven models
+  then fit a clean card: MPNet 1764, granite 1298) and
+  `ACTIVATION_HEADROOM_MIB = 512` (granite long-doc activation delta
+  measured +532 MiB, so the headroom stays). Changing the constant values
+  is a code change, not a spec amendment; the *rule* (preferred disk
+  weights + two named reserves) is contractual here.
 * **Free memory** comes from `torch.cuda.mem_get_info()` for the configured
   device. **No CUDA ⇒ no check, never an error**: CPU and `litellm` paths are
   untouched by the preflight.
@@ -160,6 +177,37 @@ The preflight lives in the flow child (`flow/vram.py`, later task T03) and runs
 * Failure raises a typed internal error carrying `free_mib`/`required_mib`;
   it is never surfaced as a raw torch/accelerator traceback (channel: §Child
   failure channel).
+
+### Precision: `[embedding] precision` (CP-B26-6 adoption, A4b)
+
+Local models may load in half precision on CUDA — an opt-in key in
+`[embedding]` (`.tepochcalli/tepochcalli.toml`, ADR-021 location):
+
+| Rule | Value |
+| --- | --- |
+| Default (key absent) | `fp32` |
+| Accepted values | `fp32` \| `fp16` (exact lowercase only) |
+| Invalid value or type (incl. `bool`) | **warning naming the key + default `fp32`**, valid siblings intact, never an exception, provider never degraded for this key alone |
+| Applied when | `precision = "fp16"` **and** `device` starts with `cuda` — write and read construction alike |
+| Ignored when | `precision = "fp16"` on a non-CUDA device: the `fp32` path runs unchanged (the measured evidence is CUDA-only) |
+
+Construction seam: `fp16`+CUDA builds a custom op
+(`flow/embedder_op.py`) that mirrors the pinned CocoIndex
+`SentenceTransformerEmbedder` protocol (`async embed(text)`,
+`dimension()`, `__coco_vector_schema__`, memo key) and loads via
+`SentenceTransformer(..., model_kwargs={"torch_dtype": torch.float16})`;
+every other case keeps the existing CocoIndex op byte-identical. It
+applies to the flow write path (including the rebuild preflight, which
+goes through the same builder; the latency-gate probe is `litellm`-only
+and builds no local model) and to the MCP read path
+(`backend._local_op`). The wizard surfaces (`embed-check`,
+`probe-custom-code`) are unchanged. The VRAM preflight estimate is
+**unchanged by precision** (still disk weights + reserves — conservative).
+
+Evidence limits (T11, n=8 texts): mean cosine FP16-vs-FP32 **1.0** at
+6 dp; load allocation **545 vs 1069 MiB** for MPNet at dtype-at-load FP16
+vs FP32 (and no `half()` transient). This is a small-corpus proxy, not a
+field-recall proof; retrieval quality beyond it is monitored, not promised.
 
 ### Error code: `E_INSUFFICIENT_VRAM`
 
