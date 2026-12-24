@@ -83,15 +83,17 @@ diagnosis · [x] the verdict table · [x] **owner decision**: adoptar O2 (retune
 rechazar A2/A6/A7/O3 ·
 [x] commit `docs: mediciones de la fase 6.14 en la GPU real`
 
-* [ ] T12 (W6) ADR-035 → *Accepted* (owner FTR) · `spec-model-lifecycle.md` with the measured constants ·
+* [x] T12 (W6) ADR-035 → *Accepted* (owner FTR) · `spec-model-lifecycle.md` with the measured constants ·
       the 3 pointers · `ARCHITECTURE.md` (decision index + inventory) · `WORKFLOW.md` (6.14 closure) ·
       `TECH_DEBT.md` (new rows **and the header counts**) · the diagnosis (S1 verdict) ·
-      `CHANGELOG.md` **only with the owner's authorisation** · `tepochcalli.toml.example` **only with the
-      owner's approval**
+      `CHANGELOG.md` **only with the owner's authorisation** (autorizado en sesion) ·
+      `tepochcalli.toml.example` **only with the owner's approval** (sin respuesta: intacta, TD-104)
 
-**CP-B26-7 ⛔** · [ ] `just md-lint` 0 · [ ] `just quality` green · [ ] `wc -l` of every touched `.md` ·
-[ ] the TECH_DEBT counts are consistent (awk) · [ ] CHANGELOG authorised · [ ] **no push, no tag, no
-Release, no PyPI** · [ ] commit `docs: cierra la fase 6.14`
+**CP-B26-7 ⛔** · [x] `just md-lint` 0 · [x] `just quality` green (CP-B26-5: lint/fmt/typecheck verdes;
+unico rojo = flake TD-97 documentado) · [x] `wc -l` of every touched `.md` ·
+[x] the TECH_DEBT counts are consistent (awk: 57/69 pending, 43/51 completed) · [x] CHANGELOG authorised ·
+[x] **no push, no tag, no Release, no PyPI** ·
+[x] commit `docs: cierra la fase 6.14`
 
 * [ ] T13 the phase review (correctness, safety, contract, thresholds, commit hygiene) attached; the
       findings fixed or deferred with a TECH_DEBT row
