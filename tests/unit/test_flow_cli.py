@@ -109,6 +109,30 @@ def test_main_refresh_latency_gate_error_prints_typed_line(
     )
 
 
+def test_main_refresh_insufficient_vram_error_prints_typed_line(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """VRAM refusal from the refresh path ⇒ exact D-4 line on stderr + rc 1."""
+    from tepochcalli_flow.vram import InsufficientVramError
+
+    vram_error = InsufficientVramError(
+        cause="out_of_memory", free_mib=1250, required_mib=1298, weights_mib=594
+    )
+
+    def _raise(*_args: object, **_kwargs: object) -> None:
+        raise vram_error
+
+    monkeypatch.setattr(cli, "run_refresh", _raise)
+
+    assert cli.main(["refresh"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert str(vram_error) == (
+        "E_INSUFFICIENT_VRAM cause=out_of_memory free_mib=1250 required_mib=1298"
+    )
+    assert captured.err.strip() == f"tepochcalli_flow refresh: {vram_error}"
+
+
 def test_embed_check_ok_reports_dims_and_rss(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

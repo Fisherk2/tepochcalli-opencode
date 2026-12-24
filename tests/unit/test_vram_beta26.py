@@ -293,6 +293,65 @@ def test_rebuild_refusal_leaves_wipe_and_embedder_untouched(
     assert sentinel.read_text(encoding="utf-8") == "old rows stay on a failed preflight"
 
 
+def test_normal_refresh_refuses_in_vram_preflight_before_gate_and_embedder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Normal Δ (rebuild=False): low free VRAM refuses before the gate and any load."""
+    vault = tmp_path / "vault"
+    runtime = vault / ".tepochcalli"
+    runtime.mkdir(parents=True)
+    (vault / "00-resources").mkdir()
+    (runtime / "tepochcalli.toml").write_text(
+        "[embedding]\n"
+        'provider = "local"\n'
+        'model = "fake/model"\n'
+        f'revision = "{_SHA40}"\n'
+        'device = "cuda"\n',
+        encoding="utf-8",
+    )
+    snapshot = runtime / "models" / f"fake__model@{_SHA40}"
+    snapshot.mkdir(parents=True)
+    with (snapshot / "model.safetensors").open("wb") as fh:
+        fh.truncate(10 * _MIB)
+
+    def _forbidden_latency_gate(_threshold_ms: int) -> None:
+        raise AssertionError("_latency_gate_probe called before the VRAM preflight passed")
+
+    def _forbidden_embedder(config: object, *, timeout_seconds: object = None) -> object:
+        raise AssertionError("_build_embedder called before the VRAM preflight passed")
+
+    def _forbidden_update() -> object:
+        raise AssertionError("update ran before the VRAM preflight passed")
+
+    seam = _FakeMem(free_mib=74)
+    monkeypatch.setattr(flow_app, "_latency_gate_probe", _forbidden_latency_gate)
+    monkeypatch.setattr(flow_app, "_build_embedder", _forbidden_embedder)
+    monkeypatch.setattr(flow_app, "_update_blocking_with_stats", _forbidden_update)
+    monkeypatch.setattr(vram, "_mem_get_info", seam)
+    monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(vault))
+    monkeypatch.setenv("INDEXER_DIR", "00-resources")
+    monkeypatch.delenv("MODEL_DIR", raising=False)
+
+    with pytest.raises(InsufficientVramError) as excinfo:
+        flow_app.refresh_blocking(latency_gate=False, rebuild=False)
+
+    err = excinfo.value
+    assert err.cause == "out_of_memory"
+    assert err.free_mib == 74
+    assert err.required_mib == 10 + CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB
+    assert str(err) == (
+        f"E_INSUFFICIENT_VRAM cause=out_of_memory free_mib=74 required_mib={err.required_mib}"
+    )
+    assert seam.calls == ["cuda"], "the real free-memory seam was consulted once"
+
+    # With the gate enabled, the same preflight must still beat `_latency_gate_probe`
+    # (the sentinel raises if the gate is reached first).
+    with pytest.raises(InsufficientVramError) as gated:
+        flow_app.refresh_blocking(latency_gate=True, rebuild=False)
+    assert gated.value.cause == "out_of_memory"
+    assert seam.calls == ["cuda", "cuda"]
+
+
 # --- O1pref/O2 retune (T11b): preferred-format weights + 192/512 -----------
 # Weights count ONLY the file(s) transformers loads from the snapshot ROOT,
 # in precedence: sharded index > model.safetensors > pytorch_model.bin >

@@ -307,6 +307,81 @@ def test_discarded_detail_scrubs_secret_and_bounds_to_300(
     assert "***" in detail
 
 
+def test_discarded_embed_failed_warning_logs_inner_cause_scrubbed_and_capped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`app.py` logs inner cause_type, a secret-scrubbed 300-char detail and cause."""
+    secret = "sk-secret-marker"
+    monkeypatch.setattr(flow_app, "_WRITE_API_KEY", secret)
+    inner = AcceleratorError("CUDA error: out of memory api_key=" + secret + " " + "x" * 400)
+    wrapped = _capture_embed_phase_error(inner)
+    assert wrapped.cause_type == "AcceleratorError"
+    assert wrapped.cause_token == "out_of_memory"
+
+    work = app_chunks._FileWork(relative_path="00-resources/note.md", content_hash="deadbeef")
+
+    class _FakeCoco:
+        @staticmethod
+        def component_subpath(name: str, key: str) -> str:
+            return f"{name}:{key}"
+
+        @staticmethod
+        async def use_mount(*_args: object, **_kwargs: object) -> object:
+            raise wrapped
+
+        @staticmethod
+        async def mount_each(*_args: object, **_kwargs: object) -> None:
+            return None
+
+    class _FakeTable:
+        def declare_vector_index(self, column: str) -> None:
+            return None
+
+        def declare_fts_index(self, column: str) -> None:
+            return None
+
+    async def _mount_table_target(*_args: object, **_kwargs: object) -> _FakeTable:
+        return _FakeTable()
+
+    async def _indexable_items(
+        _vault_root: Path, _roots: object, *, extraction: object = None
+    ) -> tuple[
+        list[tuple[str, app_chunks._FileWork]],
+        int,
+        tuple[tuple[str, bool], ...],
+        tuple[object, ...],
+    ]:
+        return ([("00-resources/note.md", work)], 1, (("00-resources/note.md", False),), ())
+
+    async def _table_schema(*_args: object, **_kwargs: object) -> object:
+        return object()
+
+    monkeypatch.setattr(flow_app, "coco", _FakeCoco)
+    monkeypatch.setattr(flow_app.lancedb, "mount_table_target", _mount_table_target)
+    monkeypatch.setattr(flow_app.lancedb.TableSchema, "from_class", _table_schema)
+    monkeypatch.setattr(flow_app, "_indexable_items", _indexable_items)
+    monkeypatch.setattr(flow_app, "resolve_vault_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        flow_app.flow_config, "load_config", lambda _root: Config(models_dir=tmp_path)
+    )
+
+    with caplog.at_level(logging.WARNING, logger="tepochcalli_flow.app"):
+        asyncio.run(flow_app.build_flow._orig_async_fn())  # type: ignore[attr-defined]
+
+    records = [r for r in caplog.records if "embed_failed" in r.getMessage()]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    line = records[0].getMessage()
+    assert line.startswith("Discarded 00-resources/note.md: embed_failed — AcceleratorError: ")
+    assert line.endswith(" cause=out_of_memory")
+    detail = line.split("— AcceleratorError: ", 1)[1].rsplit(" cause=out_of_memory", 1)[0]
+    assert secret not in line, "the resolved write API key must never reach the log"
+    assert "***" in detail
+    assert len(detail) == 300, "an inner detail longer than 300 chars is capped"
+    assert detail.count("x") < 400
+    assert detail.startswith("CUDA error: out of memory api_key=*** ")
+
+
 def test_refresh_progress_lines_carry_pid_and_phase(caplog: pytest.LogCaptureFixture) -> None:
     """Refresh lines name the process and phase; stdout is never touched here."""
     report = RefreshReport(
