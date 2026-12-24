@@ -109,16 +109,9 @@ from tepochcalli_mcp.tools._convert_tail import conversion_in_progress
 # Child-spawn seams live in `refresh_child` (beta.26 T05 extraction); these
 # aliases keep the historical `server.*` names reachable for the existing
 # call/patch sites (tests patch `server._run_fresh_refresh_subprocess` and
-# read `server._FRESH_REFRESH_TIMEOUT_SECONDS`).
+# read `server._FRESH_REFRESH_TIMEOUT_SECONDS`). T13 review: the by-then
+# unused helper aliases were dropped (no callers, no patch sites).
 _FRESH_REFRESH_TIMEOUT_SECONDS = refresh_child._FRESH_REFRESH_TIMEOUT_SECONDS
-_scrubbed_tail = refresh_child._scrubbed_tail
-_scrubbed_line = refresh_child._scrubbed_line
-_first_embed_failed_cause = refresh_child._first_embed_failed_cause
-_first_refresh_failure_line = refresh_child._first_refresh_failure_line
-_child_cause_token = refresh_child._child_cause_token
-_child_phase = refresh_child._child_phase
-_parse_child_vram_refusal = refresh_child._parse_child_vram_refusal
-_error_file_summary = refresh_child._error_file_summary
 _clean_file_entries = refresh_child._clean_file_entries
 _run_fresh_refresh_subprocess = refresh_child._run_fresh_refresh_subprocess
 _run_normal_refresh_subprocess = refresh_child._run_normal_refresh_subprocess
@@ -246,7 +239,11 @@ def _backend() -> _VaultSearchBackend:
     the SAME live config in a session, and the reader with the swap's model
     is built on the first posterior search. `Config.__eq__`
     compares the parsed sections, not `models_dir` (dataclass signature): a
-    vault-root change does not trigger a rebuild. As in T2, the factory is invoked
+    vault-root change does not trigger a rebuild. On a config-change rebuild
+    the OLD instance's `release_read_model()` runs BEFORE it is discarded (first
+    build and unchanged config release nothing): an orphaned reader would keep
+    its CUDA blocks reserved in the allocator pool and the write child's VRAM
+    preflight would rightly refuse the swap. As in T2, the factory is invoked
     INSIDE the handler under `@errors.internal_guard` (G1).
     """
     global _backend_instance
@@ -260,6 +257,17 @@ def _backend() -> _VaultSearchBackend:
         # config; `_config_snapshot` is outside so as not to nest on the fly
         # (the shared `RLock` would make it safe anyway).
         if _backend_instance is None or _backend_instance.config != config:
+            old = _backend_instance
+            if old is not None:
+                # Release BEFORE discarding: an orphaned reader keeps its CUDA
+                # blocks reserved in the allocator pool (swap refused at the
+                # write child's VRAM preflight). `_state_lock` -> `_reader_lock`
+                # is safe: no path takes `_state_lock` while holding
+                # `_reader_lock`, so there is no inversion. The callable guard
+                # only skips partial test doubles installed as the instance.
+                release = getattr(old, "release_read_model", None)
+                if callable(release):
+                    release()
             _backend_instance = _VaultSearchBackend(vault_root, config)
         return _backend_instance
 

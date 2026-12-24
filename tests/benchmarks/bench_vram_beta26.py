@@ -17,6 +17,10 @@ What it measures (single foreground run, `just bench-vram`):
 7. Log scan: every `Discarded … embed_failed` line with its closed `cause=`
    token (or zero), `E_INSUFFICIENT_VRAM`/`fresh_refresh_*` events, batch-retry
    evidence lines.
+8. FP16 real-seam smoke (T13 review): a FRESH tmp vault with the granite
+   minimal snapshot and `precision = "fp16"` — the flow CLI `refresh` child
+   on the real CocoIndex op, then an MCP `search` (read-path FP16 op) on the
+   same vault. Proves the inherited-protocol seam unit fakes cannot.
 
 Safety: field models dir is READ-ONLY input (fingerprint before/after proves it);
 all writes land in the tmp vault under /tmp/opencode; `HF_HUB_OFFLINE=1` in every
@@ -68,8 +72,8 @@ GRANITE = (
 QUERY = "observaciones de la misión Ícaro durante el sobrevuelo del asteroide Vellocino"
 PAD_MIB = 3200
 RESERVES_MIB = (
-    384 + 512
-)  # vram.CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB (pinned in flow/vram.py)
+    192 + 512
+)  # vram.CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB (pinned in flow/vram.py; ADR-036 O2)
 
 
 def _slug(model: str) -> str:
@@ -194,16 +198,18 @@ def minimal_copy(src: Path, dst: Path) -> dict[str, Any]:
     return {"copied": sorted(copied), "dst": str(dst), "required_mib": required_mib_of(dst)}
 
 
-def write_toml(vault: Path, model_rev: tuple[str, str]) -> None:
+def write_toml(vault: Path, model_rev: tuple[str, str], precision: str | None = None) -> None:
     """Write the tmp vault TOML for one local model (same shape as the field file)."""
     path = vault / ".tepochcalli" / "tepochcalli.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
+    precision_line = f'precision = "{precision}"\n' if precision else ""
     path.write_text(
         "[embedding]\n"
         'provider = "local"\n'
         f'model = "{model_rev[0]}"\n'
         f'revision = "{model_rev[1]}"\n'
-        'device = "cuda"\n\n'
+        'device = "cuda"\n'
+        f"{precision_line}\n"
         "[chunking]\n"
         "max_chunk_size = 1536\n"
         "overlap = 192\n",
@@ -476,9 +482,16 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                 sidecar5_before = sidecar_info(vault)
                 rows_before = (await call(session, "rag_status", {}))["payload"]
                 granite_dir = _snap_dir(models_real, GRANITE)
-                pad = granite_dir / "_bench_pad.bin"
-                with pad.open("wb") as fh:
-                    fh.truncate(PAD_MIB * 1024 * 1024)
+                # ADR-036: only the preferred loaded format counts, so the
+                # pad must grow THAT file (a root `_bench_pad.bin` is ignored
+                # by the estimator since the retune); restored right after.
+                pad = granite_dir / "model.safetensors"
+                pad_is_preferred = pad.is_file()
+                if not pad_is_preferred:
+                    pad = granite_dir / "_bench_pad.bin"
+                pad_original_size = pad.stat().st_size if pad_is_preferred else 0
+                with pad.open("ab") as fh:
+                    fh.truncate(pad_original_size + PAD_MIB * 1024 * 1024)
                 req_padded = required_mib_of(granite_dir)
                 t0 = time.monotonic()
                 rec = await call(session, "index_refresh", {})
@@ -492,7 +505,11 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                     "sidecar_after": sidecar_info(vault),
                     "rag_before": rows_before,
                 }
-                pad.unlink()
+                if pad_is_preferred:
+                    with pad.open("r+b") as fh:
+                        fh.truncate(pad_original_size)
+                else:
+                    pad.unlink()
                 after5 = await call(session, "search", {"query": QUERY, "top_k": 3})
                 result["steps"]["5_search_after_refusal"] = search_summary(after5)
                 result["steps"]["5_rag_after"] = (await call(session, "rag_status", {}))["payload"]
@@ -540,6 +557,75 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         ],
     }
     result["steps"]["7_batch"] = {"batch_retry_lines": batch_lines}
+
+    # Step 8 (T13): real FP16 seam smoke on a FRESH tmp vault. Runs after the
+    # main MCP session closed so no read model is resident (single-model
+    # residency): flow CLI refresh child (write FP16 op), then MCP search
+    # (read-path FP16 op) on the same vault2.
+    vault2 = Path("/tmp/opencode/beta26-fp16-vault")
+    if vault2.exists():
+        shutil.rmtree(vault2)
+    (vault2 / "00-resources").mkdir(parents=True)
+    for f in GOLDEN.iterdir():
+        if f.is_file():
+            shutil.copy2(f, vault2 / "00-resources" / f.name)
+    models2 = vault2 / ".tepochcalli" / "models"
+    minimal_copy(_snap_dir(field_models, GRANITE), _snap_dir(models2, GRANITE))
+    write_toml(vault2, GRANITE, precision="fp16")
+    env2 = {**env, "TEPOCHCALLI_VAULT_ROOT": str(vault2)}
+    sampler2 = Sampler()
+    sampler2.start()
+    try:
+        t0 = time.monotonic()
+        child8 = subprocess.run(
+            [sys.executable, "-m", "tepochcalli_flow", "refresh"],
+            env=env2,
+            cwd=str(vault2),
+            capture_output=True,
+            text=True,
+            timeout=900,
+            check=False,
+        )
+        wall8 = round((time.monotonic() - t0) * 1000)
+        peak8 = sampler2.peak(t0, time.monotonic())
+        counters8: dict[str, Any] = {}
+        if child8.returncode == 0 and child8.stdout.strip():
+            counters8 = json.loads(child8.stdout.strip().splitlines()[-1])
+        params2 = StdioServerParameters(
+            command=sys.executable, args=["-m", "tepochcalli_mcp"], env=env2
+        )
+        errlog2_path = Path("/tmp/opencode/beta26-fp16-stderr.log")
+        with errlog2_path.open("w", encoding="utf-8") as errlog2:
+            async with stdio_client(params2, errlog=errlog2) as (read2, write2):
+                async with ClientSession(read2, write2, read_timeout_seconds=900) as session2:
+                    await session2.initialize()
+                    await asyncio.sleep(1)
+                    search8 = await call(session2, "search", {"query": QUERY, "top_k": 3})
+        step8_search = {**search_summary(search8), "is_error": search8["is_error"]}
+        result["steps"]["8_fp16_real_smoke"] = {
+            "rc": child8.returncode,
+            "wall_ms": wall8,
+            "peak_mib": peak8,
+            "counters": counters8,
+            "stdout_tail": child8.stdout[-500:],
+            "stderr_tail": child8.stderr[-1500:],
+            "search": step8_search,
+            "pass": bool(
+                child8.returncode == 0
+                and int(counters8.get("indexed", 0)) > 0
+                and not search8["is_error"]
+                and step8_search["n_results"] > 0
+            ),
+        }
+    except Exception as exc:  # noqa: BLE001 — recorded verbatim, never swallowed
+        result["steps"]["8_fp16_real_smoke"] = {"error": repr(exc), "pass": False}
+    finally:
+        sampler2.stop()
+        sampler2.join(timeout=5)
+        shutil.rmtree(vault2, ignore_errors=True)
+    print(
+        "step8_fp16=" + json.dumps(result["steps"]["8_fp16_real_smoke"], ensure_ascii=False)[:600]
+    )
 
     # Cleanup verification: GPU settle, field fingerprint, tmp vault removal.
     settle_deadline = time.monotonic() + 30

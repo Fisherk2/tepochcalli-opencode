@@ -535,5 +535,5 @@ logs-prune:
 # UV_PROJECT_ENVIRONMENT. It does not touch sources or `venv/`.
 # DESTRUCTIVE: deletes local caches and accidental `.venv` directories.
 clean: logs-prune
-    rm -r -f .pytest_cache .ruff_cache .mypy_cache {{flow_dir}}/.venv
+    rm -r -f .pytest_cache .ruff_cache .mypy_cache {{flow_dir}}/venv
     find . -name .git -prune -o -type d -name __pycache__ -prune -exec rm -r -f {} +

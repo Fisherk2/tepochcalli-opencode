@@ -106,6 +106,110 @@ def test_backend_rebuilds_after_a_config_swap_in_the_same_session(
     assert server._backend() is swapped, "after the rebuild it caches again (no rebuild loop)"
 
 
+def _write_swap_toml(tmp_path: Path) -> None:
+    """Config swap (ADR-008) as in the R2 test above: litellm + NEW_MODEL."""
+    config_dir = tmp_path / ".tepochcalli"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "tepochcalli.toml").write_text(
+        f'[embedding]\nprovider = "litellm"\nmodel = "{NEW_MODEL}"\n',
+        encoding="utf-8",
+    )
+
+
+def test_backend_rebuild_releases_old_resident_reader_before_discarding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Config-change rebuild releases the OLD read model BEFORE discarding it.
+
+    Proven defect (beta.26 bench, 2026-12-25): the rebuild orphaned the old
+    instance without releasing its resident reader, so its CUDA blocks stayed
+    reserved in the process allocator pool and the write child's VRAM
+    preflight rightly refused the swap (`E_INSUFFICIENT_VRAM`).
+    """
+    _wire_vault(tmp_path, monkeypatch)
+    first = server._backend()
+    releases: list[str] = []
+    real_release = first.release_read_model
+
+    def _release() -> None:
+        releases.append("release")
+        assert server._backend_instance is first, "release BEFORE the old instance is discarded"
+        real_release()
+
+    monkeypatch.setattr(first, "release_read_model", _release)
+    first._reader = object()  # type: ignore[assignment]  # resident reader marker
+    _write_swap_toml(tmp_path)
+
+    swapped = server._backend()
+
+    assert releases == ["release"], "the old resident reader must be released exactly once"
+    assert first._reader is None, "real release ran: no reader stays resident on the orphan"
+    assert swapped is not first
+    assert swapped.expected_model == NEW_MODEL
+
+
+def test_backend_first_build_and_unchanged_config_release_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """None → first build releases nothing; unchanged config returns the same instance."""
+    _wire_vault(tmp_path, monkeypatch)
+    releases: list[object] = []
+    real_backend = server._VaultSearchBackend
+
+    class _CountingBackend(real_backend):  # type: ignore[valid-type, misc]
+        def release_read_model(self) -> None:
+            releases.append(self)
+            super().release_read_model()
+
+    monkeypatch.setattr(server, "_VaultSearchBackend", _CountingBackend)
+
+    first = server._backend()
+
+    assert releases == [], "first-and-only build (None): nothing to release"
+    first._reader = object()  # type: ignore[assignment]
+    assert server._backend() is first, "unchanged config: same instance, no rebuild"
+    assert releases == [], "unchanged config: no release"
+    assert first._reader is not None
+
+
+def test_backend_rebuild_releases_exactly_once_on_repeated_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Second `_backend()` with the new config returns the cache: no double release."""
+    _wire_vault(tmp_path, monkeypatch)
+    first = server._backend()
+    releases: list[str] = []
+    real_release = first.release_read_model
+
+    def _release() -> None:
+        releases.append("release")
+        real_release()
+
+    monkeypatch.setattr(first, "release_read_model", _release)
+    first._reader = object()  # type: ignore[assignment]
+    _write_swap_toml(tmp_path)
+
+    swapped = server._backend()
+    assert server._backend() is swapped
+
+    assert releases == ["release"]
+
+
+def test_backend_rebuild_skips_release_on_partial_double_without_the_method(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Partial test doubles without `release_read_model` are discarded without raising."""
+    _wire_vault(tmp_path, monkeypatch)
+    double = types.SimpleNamespace(config=load_config(tmp_path))
+    monkeypatch.setattr(server, "_backend_instance", double)
+    _write_swap_toml(tmp_path)
+
+    swapped = server._backend()
+
+    assert swapped is not double  # type: ignore[comparison-overlap]
+    assert swapped.expected_model == NEW_MODEL
+
+
 def test_unreadable_table_escalates_instead_of_faking_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -393,7 +393,7 @@ Config correction, without rewriting the previous Accepted text: the managed ent
 ### D-FILE2 — `files[]`: `embed_failed`, `cause` and core `ms`
 
 * `reason: extraction_failed` **only** for extraction failures (corrupt or textless markitdown, UTF-8, read `OSError`, hash TOCTOU). New stable token **`embed_failed`** for embedder failures inside the core (provider 429/timeout/5xx/auth…, vector conversion): a rate-limit is never disguised as a "corrupt PDF".
-* Additive **`cause`** field: always on `error` (`null` if unclassified), absent if no-error (beta.17 convention). Closed `provider_cause_token` vocabulary (`config.py:376-399`): `auth` · `not_found` · `bad_request` · `rate_limited` · `timeout` · `network`; no new values.
+* Additive **`cause`** field: always on `error` (`null` if unclassified), absent if no-error (beta.17 convention). Closed `provider_cause_token` vocabulary (`config.py:376-399`): `auth` · `not_found` · `bad_request` · `rate_limited` · `timeout` · `network`; beta.26 adds the local-provider tokens `out_of_memory` · `device_unavailable` ([spec-model-lifecycle](spec-model-lifecycle.md) §Closed log tokens) — additive values on this same field, no new field.
 * `ms` measures what its docstring promises: extraction + chunking + embed (core) + sealing, per file; on error, time to the failure. A core error can no longer yield `ms=0` except a real instant failure (<1 ms truncated). Remaining fields unchanged.
 * No new pass-level backoff (the pinned op's already exists, bounded by a per-batch deadline) and no OCR: a textless PDF stays an honest `extraction_failed`. `max_inflight_requests`/concurrency against the provider: outside beta.19. (The D-ATTEMPTS addendum below bounds that per-batch deadline to 120 s with no new backoff.)
 
