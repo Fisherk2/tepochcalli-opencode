@@ -197,6 +197,19 @@ python-bench-search *args:
 python-bench-search-scale *args:
     cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_search_scale.py {{args}}
 
+# GPU VRAM smoke (beta.26 T10): real-card measurements (preflight numbers,
+# hot-session swap, wire refusal, log scan). LOCAL measurement on the field
+# machine (GTX CC<7.5 -> cu126 extra, ADR-027); field snapshots read-only.
+python-bench-vram *args:
+    cd {{flow_dir}} && uv run --extra cu126 python ../../tests/benchmarks/bench_vram_beta26.py {{args}}
+
+# Item-5 evaluation arms (beta.26 T11): granite precision, MPNet fp16,
+# max_seq_length truncation quality, expandable_segments, GPU-subprocess
+# runner. LOCAL measurement on the field machine (cu126 extra, ADR-027);
+# field snapshots read-only; NO production adoption (measurements only).
+python-bench-item5 *args:
+    cd {{flow_dir}} && uv run --extra cu126 python ../../tests/benchmarks/bench_item5_beta26.py {{args}}
+
 # Document extraction/indexing bench with markitdown (TD-2): LOCAL measurement.
 python-bench-documents *args:
     cd {{flow_dir}} && uv run --extra cpu python ../../tests/benchmarks/bench_documents.py {{args}}
@@ -432,6 +445,12 @@ bench-search-scale args="": (python-bench-search-scale args)
 
 # Criterion 6 bench entry (10 % vs 100 % arms + fuseblk) from the root.
 bench-scale-ratio args="": (python-bench-scale-ratio args)
+
+# GPU VRAM smoke entry (beta.26 T10) from the root.
+bench-vram args="": (python-bench-vram args)
+
+# Item-5 arms entry (beta.26 T11) from the root.
+bench-item5 args="": (python-bench-item5 args)
 
 # Markdown lint of docs/specs/AGENTS.md/SPEC.md/README.md/CHANGELOG.md (markdownlint-cli2 via npx).
 # Explicit *.md globs: a bare directory would also lint the PNGs in docs/img/.

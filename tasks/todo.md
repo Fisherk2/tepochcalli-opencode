@@ -66,19 +66,22 @@ pre-existing ADR-033 Spanish-string baseline — same names before/after, repair
 [x] `just md-lint` (0 issues) ·
 [x] commit `test: guardas del ciclo de vida del modelo (beta.26)`
 
-* [ ] T09 ⛔ **owner**: terminate PID 15088 (or restart `opencode serve --service`) · confirm
+* [x] T09 ⛔ **owner**: terminate PID 15088 (or restart `opencode serve --service`) · confirm
       `nvidia-smi` ≈20 MiB · confirm no `tepochcalli_mcp` process remains
-* [ ] T10 (W7) the context floor after the release + `empty_cache` · the cold child load time · MPNet with
+      (resolucion 2026-12-23: servicio liberado por el owner; medido 14 MiB, sin `tepochcalli_mcp`)
+* [x] T10 (W7) the context floor after the release + `empty_cache` · the cold child load time · MPNet with
       the parent's context · the batch thresholds · a hot-session swap that lands · no swallowed
       `embed_failed` · `E_INSUFFICIENT_VRAM` when the model does not fit · the index **not** wiped
-* [ ] T11 (W7 item 5) granite BF16 (baseline) · granite fp32 (rejected, recorded) · MPNet F32 vs **fp16**
+      (falsificacion clave: el preflight aterrizado rechaza MPNet en limpio por 35 MiB)
+* [x] T11 (W7 item 5) granite BF16 (baseline) · granite fp32 (rejected, recorded) · MPNet F32 vs **fp16**
       · the truncation quality (128 vs a raised limit, recall@k on the golden fixture) ·
       `PYTORCH_ALLOC_CONF=expandable_segments:True` · `COCOINDEX_RUN_GPU_IN_SUBPROCESS=1` · the verdict
       table (adopt / reject / defer) · no implicit adoption
 
-**CP-B26-6 ⛔** · [ ] the GPU was free during the measurements · [ ] the measurements are recorded in the
-diagnosis · [ ] the verdict table · [ ] **owner decision** on the arms (adopt ⇒ ADR; defer ⇒ TECH_DEBT) ·
-[ ] commit `docs: mediciones de la fase 6.14 en la GPU real`
+**CP-B26-6 ⛔** · [x] the GPU was free during the measurements · [x] the measurements are recorded in the
+diagnosis · [x] the verdict table · [x] **owner decision**: adoptar O2 (retune) + FP16 A4b; diferir A5;
+rechazar A2/A6/A7/O3 ·
+[x] commit `docs: mediciones de la fase 6.14 en la GPU real`
 
 * [ ] T12 (W6) ADR-035 → *Accepted* (owner FTR) · `spec-model-lifecycle.md` with the measured constants ·
       the 3 pointers · `ARCHITECTURE.md` (decision index + inventory) · `WORKFLOW.md` (6.14 closure) ·
