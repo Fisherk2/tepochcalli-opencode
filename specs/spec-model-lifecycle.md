@@ -4,7 +4,7 @@
 * **Date:** 2026-12-23
 * **Author:** docs-writer (T00, Phase 6.14 / beta.26)
 * **Reviewers:** Product Owner (user, anticipated FTR)
-* **Traceability:** [ADR-034](../docs/adr/adr-034-model-swap-wipe-rebuild.md) (wipe-then-rebuild; preflight before wipe) · [ADR-005](../docs/adr/adr-005-mcp-ports-adapters.md) (MCP boundary) · [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) (no default embedder) · [ADR-030](../docs/adr/adr-030-techo-rag-status-extraction.md) (`rag_status` ceiling `<250`) · [docs/diagnosis/beta25-field-observations.md](../docs/diagnosis/beta25-field-observations.md) (field evidence) · [tasks/plan.md](../tasks/plan.md) §T00, decisions D-1..D-7
+* **Traceability:** [ADR-034](../docs/adr/adr-034-model-swap-wipe-rebuild.md) (wipe-then-rebuild; preflight before wipe) · [ADR-005](../docs/adr/adr-005-mcp-ports-adapters.md) (MCP boundary) · [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) (no default embedder) · [ADR-030](../docs/adr/adr-030-techo-rag-status-extraction.md) (`rag_status` ceiling `<250`) · [docs/diagnosis/beta25-field-observations.md](../docs/diagnosis/beta25-field-observations.md) (field evidence) · [tasks/plan.md](../tasks/plan.md) §T00, decisions D-1..D-7 · [ADR-036](../docs/adr/adr-036-retune-vram-precision-fp16.md) (O2 weights/reserves retune + FP16 precision, CP-B26-6)
 
 ## Summary
 
