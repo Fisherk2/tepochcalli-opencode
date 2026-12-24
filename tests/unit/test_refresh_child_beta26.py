@@ -417,3 +417,84 @@ def test_refresh_child_seam_is_importable_from_server_namespace() -> None:
     assert server._run_fresh_refresh_subprocess is refresh_child._run_fresh_refresh_subprocess
     assert server._FRESH_REFRESH_TIMEOUT_SECONDS == refresh_child._FRESH_REFRESH_TIMEOUT_SECONDS
     assert server._clean_file_entries is refresh_child._clean_file_entries
+
+
+# --- G2 (beta.26): malformed child stdout with rc=0 must log kind=unparseable --
+
+
+def _json_events(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = []
+    for record in caplog.records:
+        message = record.getMessage()
+        if message.startswith("{"):
+            events.append(json.loads(message))
+    return events
+
+
+@pytest.mark.parametrize(
+    "stdout_text",
+    [
+        "not-json\n",
+        json.dumps({"scanned": 0, "indexed": 0, "skipped": 0, "elapsed_ms": 1, "locked": False})
+        + "\n",
+        _ok_payload(locked="false"),
+        _ok_payload(roots="00-resources"),
+    ],
+    ids=["invalid_json", "missing_roots", "locked_not_bool", "roots_not_list"],
+)
+def test_g2_unparseable_normal_child_stdout_logs_unparseable_kind(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    stdout_text: str,
+) -> None:
+    """G2 (beta.24 parity): `_parse_child_payload` failure logs `kind="unparseable"`."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    _patch_child(monkeypatch, _FakeChild(stdout_text=stdout_text), order)
+
+    with (
+        caplog.at_level("WARNING", logger="tepochcalli_mcp"),
+        pytest.raises(RuntimeError, match="refresh child output unparseable"),
+    ):
+        server._run_normal_refresh_subprocess(tmp_path, directories=("00-resources",))
+
+    failed = [e for e in _json_events(caplog) if e.get("event") == "refresh_child_failed"]
+    assert len(failed) == 1, caplog.text
+    assert failed[0]["kind"] == "unparseable"
+    assert failed[0]["kind"] != "ok"
+    assert failed[0]["rc"] == 0
+
+
+@pytest.mark.parametrize(
+    "stdout_text",
+    [
+        "not-json\n",
+        _ok_payload(files="oops"),
+        _ok_payload(locked="false"),
+        _ok_payload(roots="00-resources"),
+    ],
+    ids=["invalid_json", "files_not_list", "locked_not_bool", "roots_not_list"],
+)
+def test_g2_unparseable_fresh_child_stdout_logs_unparseable_kind(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    stdout_text: str,
+) -> None:
+    """G2 (beta.24 parity): rebuild `_parse_child_payload` failure logs `unparseable`."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    _patch_child(monkeypatch, _FakeChild(stdout_text=stdout_text), order)
+
+    with (
+        caplog.at_level("WARNING", logger="tepochcalli_mcp"),
+        pytest.raises(RuntimeError, match="fresh refresh output unparseable"),
+    ):
+        server._run_fresh_refresh_subprocess(tmp_path)
+
+    failed = [e for e in _json_events(caplog) if e.get("event") == "fresh_refresh_failed"]
+    assert len(failed) == 1, caplog.text
+    assert failed[0]["kind"] == "unparseable"
+    assert failed[0]["kind"] != "ok"
+    assert failed[0]["rc"] == 0

@@ -257,9 +257,10 @@ def _child_event_base(
     *,
     counts: dict[str, object],
     extra: dict[str, object] | None = None,
+    kind: str | None = None,
 ) -> dict[str, object]:
     """Build the common child-event fields; kind/phase derive from the outcome."""
-    kind = outcome.failure_kind or ("ok" if outcome.returncode == 0 else "rc_nonzero")
+    kind = kind or outcome.failure_kind or ("ok" if outcome.returncode == 0 else "rc_nonzero")
     first_cause = _first_refresh_failure_line(outcome.stderr_text, secret)
     return {
         "event": event_name,
@@ -290,13 +291,14 @@ def _run_fresh_refresh_subprocess(
     secret = _resolved_api_key(vault_root)
     models = sorted(index_models) if index_models else None
 
-    def _fail(outcome: _ChildOutcome) -> None:
+    def _fail(outcome: _ChildOutcome, *, kind: str | None = None) -> None:
         event = _child_event_base(
             "fresh_refresh_failed",
             outcome,
             secret,
             counts={},
             extra={"index_models": models, "expected_model": expected_model},
+            kind=kind,
         )
         cause = _first_embed_failed_cause(outcome.stderr_text, secret)
         if cause is not None:
@@ -324,7 +326,7 @@ def _run_fresh_refresh_subprocess(
             outcome.stdout_text, require_roots=False
         )
     except Exception as exc:  # noqa: BLE001 — unreadable stdout = unproven rebuild
-        _fail(outcome)
+        _fail(outcome, kind="unparseable")
         raise RuntimeError(f"fresh refresh output unparseable: {type(exc).__name__}") from None
     result: dict[str, object] = {**counters, "locked": locked}
     if isinstance(raw_files, list) and raw_files:
@@ -400,8 +402,10 @@ def _run_normal_refresh_subprocess(
         "latency_gate": latency_gate,
     }
 
-    def _fail(outcome: _ChildOutcome) -> None:
-        event = _child_event_base("refresh_child_failed", outcome, secret, counts={}, extra=context)
+    def _fail(outcome: _ChildOutcome, *, kind: str | None = None) -> None:
+        event = _child_event_base(
+            "refresh_child_failed", outcome, secret, counts={}, extra=context, kind=kind
+        )
         cause = _first_embed_failed_cause(outcome.stderr_text, secret)
         if cause is not None:
             event["embed_failed_cause"] = cause
@@ -434,7 +438,7 @@ def _run_normal_refresh_subprocess(
             outcome.stdout_text, require_roots=True
         )
     except Exception as exc:  # noqa: BLE001 — unreadable stdout = unproven refresh
-        _fail(outcome)
+        _fail(outcome, kind="unparseable")
         raise RuntimeError(f"refresh child output unparseable: {type(exc).__name__}") from None
     result: dict[str, object] = {**counters, "locked": locked, "roots": roots}
     if isinstance(raw_files, list) and raw_files:
