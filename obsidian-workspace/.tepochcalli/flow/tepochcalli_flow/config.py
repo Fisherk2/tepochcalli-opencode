@@ -453,17 +453,17 @@ Pinned torch stub (`torch/_C/__init__.pyi`, read-only) defines
 keeps this domain module free of any torch import.
 """
 
-_OOM_MESSAGE_TOKENS: Final = ("out of memory", "cudaerrormemoryallocation", "outofmemory")
-"""Lowercased OOM message fragments (e.g. a CUDA `AcceleratorError` text)."""
+OOM_MESSAGE_TOKENS: Final = ("out of memory", "cudaerrormemoryallocation", "outofmemory")
+"""Lowercased OOM message fragments, shared by flow and MCP (e.g. a CUDA `AcceleratorError`)."""
 
-_DEVICE_MESSAGE_TOKENS: Final = (
+DEVICE_MESSAGE_TOKENS: Final = (
     "cudaerrornodevice",
     "no cuda device",
     "no cuda gpus are available",
     "device unavailable",
     "no device available",
 )
-"""Lowercased device-missing message fragments (beta.26 closed token below)."""
+"""Lowercased device-missing message fragments, shared by flow and MCP (beta.26 closed token)."""
 
 
 def cause_chain(exc: BaseException) -> Iterator[BaseException]:
@@ -486,9 +486,9 @@ def _local_resource_token(node: BaseException) -> str | None:
     """
     name = type(node).__name__
     message = str(node).lower()
-    if name in _OOM_CLASS_NAMES or any(token in message for token in _OOM_MESSAGE_TOKENS):
+    if name in _OOM_CLASS_NAMES or any(token in message for token in OOM_MESSAGE_TOKENS):
         return "out_of_memory"
-    if any(token in message for token in _DEVICE_MESSAGE_TOKENS):
+    if any(token in message for token in DEVICE_MESSAGE_TOKENS):
         return "device_unavailable"
     return None
 

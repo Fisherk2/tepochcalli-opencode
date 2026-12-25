@@ -18,7 +18,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NamedTuple
 
-from tepochcalli_flow.config import VAULT_ROOT_ENV, Config, cause_chain, load_config
+from tepochcalli_flow.config import (
+    DEVICE_MESSAGE_TOKENS,
+    OOM_MESSAGE_TOKENS,
+    VAULT_ROOT_ENV,
+    Config,
+    cause_chain,
+    load_config,
+)
 from tepochcalli_flow.layout import DB_RELPATH
 from tepochcalli_flow.vram import VRAM_CAUSES
 
@@ -33,6 +40,12 @@ logger = logging.getLogger("tepochcalli_mcp")
 
 _FRESH_REFRESH_TIMEOUT_SECONDS: Final = 3600
 """Bound of a refresh child subprocess (beta.24: 900 → 3600 s; safety ceiling, Obs.7)."""
+
+_CHILD_OOM_TOKENS: Final = (*OOM_MESSAGE_TOKENS, "e_insufficient_vram")
+"""Child stderr OOM fragments: flow table plus the closed VRAM refusal token."""
+
+_CHILD_DEVICE_TOKENS: Final = DEVICE_MESSAGE_TOKENS
+"""Child stderr device-missing fragments (same flow table)."""
 
 
 def _log_json_event(level: int, event: dict[str, object]) -> None:
@@ -76,20 +89,9 @@ def _child_cause_token(first_cause: str | None) -> str | None:
     if first_cause is None:
         return None
     lowered = first_cause.lower()
-    if any(
-        fragment in lowered
-        for fragment in (
-            "outofmemoryerror",
-            "out of memory",
-            "cudaerrormemoryallocation",
-            "e_insufficient_vram",
-        )
-    ):
+    if any(fragment in lowered for fragment in _CHILD_OOM_TOKENS):
         return "out_of_memory"
-    if any(
-        fragment in lowered
-        for fragment in ("cudaerrornodevice", "no cuda device", "device unavailable")
-    ):
+    if any(fragment in lowered for fragment in _CHILD_DEVICE_TOKENS):
         return "device_unavailable"
     return None
 
