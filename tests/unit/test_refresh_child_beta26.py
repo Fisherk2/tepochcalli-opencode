@@ -27,7 +27,8 @@ from pathlib import Path
 
 import pytest
 from tepochcalli_flow.config import Config, load_config
-from tepochcalli_mcp import embedder, server
+from tepochcalli_flow.vram import InsufficientVramError
+from tepochcalli_mcp import embedder, refresh_child, server
 
 _SHA40 = "a" * 40
 _LOCAL_TOML = (
@@ -498,3 +499,23 @@ def test_g2_unparseable_fresh_child_stdout_logs_unparseable_kind(
     assert failed[0]["kind"] == "unparseable"
     assert failed[0]["kind"] != "ok"
     assert failed[0]["rc"] == 0
+
+
+def test_d4_round_trip_from_flow_error_lines_to_parser() -> None:
+    """D-4 round-trip: the real emitted lines parse back to the closed values."""
+    exc = InsufficientVramError(
+        cause="out_of_memory", free_mib=1250, required_mib=1298, weights_mib=594
+    )
+    line = f"tepochcalli_flow refresh: {exc}"
+    assert refresh_child._parse_child_vram_refusal(line) == ("out_of_memory", 1250, 1298)
+
+    line = (
+        "tepochcalli_flow refresh: E_PROVIDER_LATENCY latency_ms=900 "
+        "threshold_ms=500 attempts_ms=450,450 cause=rate_limited"
+    )
+    assert refresh_child._parse_child_latency_refusal(line) == (
+        900,
+        500,
+        (450, 450),
+        "rate_limited",
+    )
