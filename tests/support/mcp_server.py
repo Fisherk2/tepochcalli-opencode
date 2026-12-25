@@ -154,7 +154,9 @@ async def running_server(
     `StringIO`): the refresh progress trace is read from there, never from
     stdout (the JSON-RPC channel).
     """
-    params = StdioServerParameters(command=sys.executable, args=["-P", "-m", "tepochcalli_mcp"], env=env)
+    params = StdioServerParameters(
+        command=sys.executable, args=["-P", "-m", "tepochcalli_mcp"], env=env
+    )
     async with stdio_client(params, errlog=errlog) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
