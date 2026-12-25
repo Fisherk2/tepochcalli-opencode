@@ -368,9 +368,9 @@ def _refresh_once(
     With no mismatch a `local` provider runs the normal Δ in a fresh child (read
     model released before the spawn, D-7); `litellm`/`none` stay in-process.
     The `cuda*` device with no CUDA build is judged BEFORE touching the index.
-    Beta.26 T04: a VRAM preflight refusal on either path travels typed
-    (`EmbedderInsufficientVramError` ⇒ `E_INSUFFICIENT_VRAM`); unknown child
-    tokens keep the behaviours above.
+    Beta.26 T04: a VRAM preflight refusal on both child paths (normal Δ or
+    rebuild) travels typed (`EmbedderInsufficientVramError` ⇒
+    `E_INSUFFICIENT_VRAM`); unknown child tokens keep the behaviours above.
     """
     global _last_refresh_roots_state
     from tepochcalli_flow.app import (
@@ -378,7 +378,6 @@ def _refresh_once(
         ProviderLatencyGateError,
         refresh_blocking,
     )
-    from tepochcalli_flow.vram import InsufficientVramError
 
     vault_root = _vault_root()
     config = _config_snapshot(vault_root)[0]
@@ -413,12 +412,6 @@ def _refresh_once(
     else:
         try:
             report = asdict(refresh_blocking(directories, latency_gate=latency_gate))
-        except InsufficientVramError as exc:
-            # beta.26 T04: flow's typed VRAM refusal on the in-process
-            # (`litellm`/`none`) path ⇒ same typed seam as both child paths.
-            raise embedder.EmbedderInsufficientVramError(
-                exc.cause, exc.free_mib, exc.required_mib
-            ) from None
         except ProviderLatencyGateError as exc:
             # beta.19/beta.20: aborted gate (slowness or 429). `getattr`: old
             # fakes without the additive fields keep translating.

@@ -1152,32 +1152,3 @@ def test_beta26_rebuild_unknown_or_unparseable_child_line_keeps_model_mismatch(
     assert error["code"] == "E_MODEL_MISMATCH"
     assert error["fix_hint"] == errors.FIX_MODEL_MISMATCH
     assert error["details"] == {"legacy_code": "INDEX_STALE_MODEL"}
-
-
-def test_beta26_normal_path_flow_vram_error_maps_to_e_insufficient_vram(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Normal Δ path: flow's typed `InsufficientVramError` ⇒ same wire payload."""
-    from tepochcalli_flow.vram import InsufficientVramError
-
-    vault = _litellm_vault(tmp_path, "fake/modelo-b")
-    _wire(vault, monkeypatch)
-    monkeypatch.setattr(server, "_index_mismatch", lambda: None)
-
-    def _raise_vram(*_args: object, **_kwargs: object) -> None:
-        raise InsufficientVramError(
-            cause="device_unavailable", free_mib=0, required_mib=1765, weights_mib=0
-        )
-
-    monkeypatch.setattr(flow_app, "refresh_blocking", _raise_vram)
-
-    payload = _call_index_refresh(vault)
-
-    error = payload["error"]  # type: ignore[index]
-    assert list(error) == ["code", "message", "fix_hint", "details"]
-    assert error["code"] == "E_INSUFFICIENT_VRAM"
-    assert error["details"] == {
-        "cause": "device_unavailable",
-        "free_mib": 0,
-        "required_mib": 1765,
-    }
