@@ -43,8 +43,9 @@ torch nor the model) → injected into the `tools/search.py` handler as a FACTOR
 (`backend_factory`), so that startup stays UNDER `@errors.internal_guard`
 — if the backend were built here, before calling, a failure would escape to the SDK with
 free text (G1). The `index_refresh` wiring (T3): three lazy seams —
-`_refresh_once` (`refresh_blocking()` + `dataclasses.asdict`, the only place
-that serializes the `RefreshReport`), `_embedder_available` (`E_NO_EMBEDDER`
+`_refresh_once` (`refresh_blocking()` + `dataclasses.asdict` for in-process
+`litellm`/`none`; for `provider="local"` it returns the child JSON report,
+D-5), `_embedder_available` (`E_NO_EMBEDDER`
 seam of `embedder.is_available`) and `_index_exists` — which the handler invokes under the
 SAME guard (`rag_status`, T4, consumes `_meta_seam`/`_vault_config`/
 `_config_valid` of this same module). The `add_source` wiring (T5): three

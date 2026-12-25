@@ -39,7 +39,10 @@ logger = logging.getLogger("tepochcalli_mcp")
 """Same channel as `server.py` (stderr + rotating `.tepochcalli/logs/tepochcalli-rag.log`)."""
 
 _FRESH_REFRESH_TIMEOUT_SECONDS: Final = 3600
-"""Bound of a refresh child subprocess (beta.24: 900 → 3600 s; safety ceiling, Obs.7)."""
+"""Bound of a refresh child subprocess (beta.24: 900 → 3600 s; safety ceiling, Obs.7).
+
+Bounds both refresh children (normal Δ and rebuild).
+"""
 
 _CHILD_OOM_TOKENS: Final = (*OOM_MESSAGE_TOKENS, "e_insufficient_vram")
 """Child stderr OOM fragments: flow table plus the closed VRAM refusal token."""
@@ -237,19 +240,19 @@ def _parse_child_payload(
     counters = {key: int(payload[key]) for key in ("scanned", "indexed", "skipped", "elapsed_ms")}
     locked = payload.get("locked", False)
     if not isinstance(locked, bool):
-        raise ValueError("locked no es bool")
+        raise ValueError("locked is not a bool")
     raw_files = payload.get("files")
     if raw_files is not None and not isinstance(raw_files, list):
-        raise ValueError("files no es una lista")
+        raise ValueError("files is not a list")
     raw_roots = payload.get("roots")
     if raw_roots is None:
         if require_roots:
-            raise ValueError("roots ausente")
+            raise ValueError("roots missing")
         roots: list[str] = []
     elif isinstance(raw_roots, list) and all(isinstance(root, str) for root in raw_roots):
         roots = list(raw_roots)
     else:
-        raise ValueError("roots no es una lista de strings")
+        raise ValueError("roots is not a list of strings")
     return counters, locked, roots, raw_files
 
 
