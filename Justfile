@@ -203,6 +203,12 @@ python-bench-search-scale *args:
 python-bench-vram *args:
     cd {{flow_dir}} && uv run --extra cu126 python ../../tests/benchmarks/bench_vram_beta26.py {{args}}
 
+# Criterion-2 child-seam bench (beta.26 review): one-file delta through the real
+# local-write child. LOCAL measurement on the field machine (cu126 extra, ADR-027);
+# field snapshots read-only; vault under /tmp/opencode.
+python-bench-child-seam *args:
+    cd {{flow_dir}} && uv run --extra cu126 python ../../tests/benchmarks/bench_child_seam_beta26.py {{args}}
+
 # Item-5 evaluation arms (beta.26 T11): granite precision, MPNet fp16,
 # max_seq_length truncation quality, expandable_segments, GPU-subprocess
 # runner. LOCAL measurement on the field machine (cu126 extra, ADR-027);
@@ -448,6 +454,9 @@ bench-scale-ratio args="": (python-bench-scale-ratio args)
 
 # GPU VRAM smoke entry (beta.26 T10) from the root.
 bench-vram args="": (python-bench-vram args)
+
+# Criterion-2 child-seam bench entry (beta.26 review) from the root.
+bench-child-seam args="": (python-bench-child-seam args)
 
 # Item-5 arms entry (beta.26 T11) from the root.
 bench-item5 args="": (python-bench-item5 args)
