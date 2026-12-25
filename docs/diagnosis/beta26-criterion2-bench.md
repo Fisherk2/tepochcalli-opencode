@@ -45,32 +45,31 @@ spawns `python -P -m tepochcalli_flow refresh --no-latency-gate`.
 
 ## Per-round results (n=20, `seam=helper`)
 
-Per-round `wall_ms` was not retained in the archived run record (only its summary below);
-the child report's `elapsed_ms` and `indexed` are per round. Every round indexed 1 file
+The child report's `elapsed_ms` and `indexed` are per round. Every round indexed 1 file
 and returned `locked=False`.
 
 | Round | `wall_ms` | `elapsed_ms` | `indexed` |
 | --- | --- | --- | --- |
-| 1 | — | 38 351 | 1 |
-| 2 | — | 25 195 | 1 |
-| 3 | — | 49 122 | 1 |
-| 4 | — | 27 194 | 1 |
-| 5 | — | 24 697 | 1 |
-| 6 | — | 24 531 | 1 |
-| 7 | — | 23 859 | 1 |
-| 8 | — | 25 092 | 1 |
-| 9 | — | 25 281 | 1 |
-| 10 | — | 21 697 | 1 |
-| 11 | — | 20 357 | 1 |
-| 12 | — | 19 735 | 1 |
-| 13 | — | 19 972 | 1 |
-| 14 | — | 19 465 | 1 |
-| 15 | — | 18 657 | 1 |
-| 16 | — | 20 183 | 1 |
-| 17 | — | 19 156 | 1 |
-| 18 | — | 20 054 | 1 |
-| 19 | — | 19 574 | 1 |
-| 20 | — | 20 155 | 1 |
+| 1 | 49 877.8 | 38 351 | 1 |
+| 2 | 32 797.2 | 25 195 | 1 |
+| 3 | 56 649.2 | 49 122 | 1 |
+| 4 | 34 581.9 | 27 194 | 1 |
+| 5 | 32 561.6 | 24 697 | 1 |
+| 6 | 32 139.3 | 24 531 | 1 |
+| 7 | 31 652.5 | 23 859 | 1 |
+| 8 | 32 690.6 | 25 092 | 1 |
+| 9 | 33 174.9 | 25 281 | 1 |
+| 10 | 28 258.7 | 21 697 | 1 |
+| 11 | 26 039.7 | 20 357 | 1 |
+| 12 | 25 843.8 | 19 735 | 1 |
+| 13 | 25 781.2 | 19 972 | 1 |
+| 14 | 25 376.8 | 19 465 | 1 |
+| 15 | 24 855.6 | 18 657 | 1 |
+| 16 | 26 057.9 | 20 183 | 1 |
+| 17 | 24 992.7 | 19 156 | 1 |
+| 18 | 25 464.8 | 20 054 | 1 |
+| 19 | 25 509.0 | 19 574 | 1 |
+| 20 | 26 333.2 | 20 155 | 1 |
 
 ## Summary statistics
 
@@ -129,7 +128,6 @@ beta.25 field vault). The script is `pytest.mark.slow` and is not part of `quali
   version not captured; `mpnet` not measured in this run.
 * Single-file deltas only (no 10–50 file batches, no binary documents; D51 keeps
   documents separate).
-* Per-round `wall_ms` was not archived — only its summary statistics.
 * `bench_item5` and `bench_vram` are unchanged by this record.
 
 ## References

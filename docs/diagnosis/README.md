@@ -18,6 +18,7 @@ here**: it is published in [`docs/acceptance/`](../acceptance/README.md).
 | --- | --- | --- | --- |
 | [fix01-conversor-satura-contexto-llm.md](fix01-conversor-satura-contexto-llm.md) | The converter saturates the LLM context | 2026-10-30 | — |
 | [beta25-field-observations.md](beta25-field-observations.md) | Field observations on beta.25: large-PDF `embed_failed` and swap blocked by parent VRAM on a 2 GiB GPU | 2026-12-23 | high |
+| [beta26-criterion2-bench.md](beta26-criterion2-bench.md) | Acceptance criterion 2 under child-owned writes: cold-inclusive p95 38 351 ms vs 30 000 ms limit; steady state passes | 2026-12-24 | medium |
 
 <!-- Add entries here as diagnoses are created. Acceptance evidence
      (Phase 6: criteria 1-7) does not live here: it is published in `docs/acceptance/`. -->
