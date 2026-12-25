@@ -22,12 +22,12 @@ from tepochcalli_flow.config import (
     DEVICE_MESSAGE_TOKENS,
     OOM_MESSAGE_TOKENS,
     VAULT_ROOT_ENV,
+    VRAM_CAUSES,
     Config,
     cause_chain,
     load_config,
 )
 from tepochcalli_flow.layout import DB_RELPATH
-from tepochcalli_flow.vram import VRAM_CAUSES
 
 from tepochcalli_mcp.embedder import (
     EmbedderInsufficientVramError,

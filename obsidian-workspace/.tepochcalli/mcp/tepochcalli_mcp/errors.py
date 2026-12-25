@@ -30,8 +30,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Final
 
-from tepochcalli_flow.config import ModelDirError
-from tepochcalli_flow.vram import VRAM_CAUSES
+from tepochcalli_flow.config import VRAM_CAUSES, ModelDirError
 
 from tepochcalli_mcp.paths import redact_uri
 

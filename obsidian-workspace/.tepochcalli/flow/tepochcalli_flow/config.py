@@ -465,6 +465,9 @@ DEVICE_MESSAGE_TOKENS: Final = (
 )
 """Lowercased device-missing message fragments, shared by flow and MCP (beta.26 closed token)."""
 
+VRAM_CAUSES: Final = ("out_of_memory", "device_unavailable")
+"""Closed VRAM refusal causes, in canonical order (consumed by the MCP validation and parsing)."""
+
 
 def cause_chain(exc: BaseException) -> Iterator[BaseException]:
     """Yield `exc` and its `__cause__`/`__context__` chain once each (cycle-safe)."""
