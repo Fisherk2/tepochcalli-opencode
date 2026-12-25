@@ -276,6 +276,23 @@ def _child_event_base(
     }
 
 
+def _log_child_failure(
+    event_name: str,
+    outcome: _ChildOutcome,
+    secret: str | None,
+    *,
+    counts: dict[str, object],
+    extra: dict[str, object],
+    kind: str | None = None,
+) -> None:
+    """Log one child failure event with the first embed_failed cause when present."""
+    event = _child_event_base(event_name, outcome, secret, counts=counts, extra=extra, kind=kind)
+    cause = _first_embed_failed_cause(outcome.stderr_text, secret)
+    if cause is not None:
+        event["embed_failed_cause"] = cause
+    _log_json_event(logging.WARNING, event)
+
+
 def _run_fresh_refresh_subprocess(
     vault_root: Path,
     *,
@@ -292,7 +309,7 @@ def _run_fresh_refresh_subprocess(
     models = sorted(index_models) if index_models else None
 
     def _fail(outcome: _ChildOutcome, *, kind: str | None = None) -> None:
-        event = _child_event_base(
+        _log_child_failure(
             "fresh_refresh_failed",
             outcome,
             secret,
@@ -300,10 +317,6 @@ def _run_fresh_refresh_subprocess(
             extra={"index_models": models, "expected_model": expected_model},
             kind=kind,
         )
-        cause = _first_embed_failed_cause(outcome.stderr_text, secret)
-        if cause is not None:
-            event["embed_failed_cause"] = cause
-        _log_json_event(logging.WARNING, event)
 
     outcome = _spawn_refresh_child(vault_root, ["--rebuild"], secret=secret)
     if outcome.failure_kind == "timeout":
@@ -403,13 +416,9 @@ def _run_normal_refresh_subprocess(
     }
 
     def _fail(outcome: _ChildOutcome, *, kind: str | None = None) -> None:
-        event = _child_event_base(
+        _log_child_failure(
             "refresh_child_failed", outcome, secret, counts={}, extra=context, kind=kind
         )
-        cause = _first_embed_failed_cause(outcome.stderr_text, secret)
-        if cause is not None:
-            event["embed_failed_cause"] = cause
-        _log_json_event(logging.WARNING, event)
 
     outcome = _spawn_refresh_child(vault_root, flags, secret=secret)
     if outcome.failure_kind == "timeout":
