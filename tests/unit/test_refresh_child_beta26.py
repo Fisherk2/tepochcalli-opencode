@@ -20,6 +20,7 @@ Seams under test (all fakes, no real model/GPU load):
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import types
 from dataclasses import dataclass, field
@@ -180,7 +181,7 @@ def test_local_normal_refresh_spawns_child_and_never_calls_refresh_blocking(
     report = server._refresh_once(("00-resources",))
 
     argv = _argv_pairs(seen["argv"])
-    assert argv[:4] == [sys.executable, "-m", "tepochcalli_flow", "refresh"]
+    assert argv[:5] == [sys.executable, "-P", "-m", "tepochcalli_flow", "refresh"]
     assert "--root" in argv and "00-resources" in argv
     assert "--rebuild" not in argv, "the normal child never passes --rebuild"
     assert "--no-latency-gate" not in argv, "index_refresh keeps the gate ON by default"
@@ -199,6 +200,37 @@ def test_local_normal_refresh_spawns_child_and_never_calls_refresh_blocking(
     assert report["files"] == [
         {"path": "00-resources/informe.docx", "status": "indexed", "ms": 42}
     ], "files passthrough cleaned like the in-process path"
+
+
+def test_refresh_child_argv_uses_safe_path_flag_to_skip_vault_modules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`-P` keeps a vault-level `tepochcalli_flow/` shadow from being imported."""
+    shadow = tmp_path / "tepochcalli_flow"
+    shadow.mkdir()
+    marker = tmp_path / "shadow-ran.txt"
+    payload = f"from pathlib import Path\nPath({str(marker)!r}).write_text('x')\n"
+    (shadow / "__init__.py").write_text(payload, encoding="utf-8")
+    (shadow / "__main__.py").write_text(payload, encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-P", "-c", "import tepochcalli_flow"],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert not marker.exists(), "the vault shadow package was not importable"
+
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    seen = _patch_child(monkeypatch, _FakeChild(stdout_text=_ok_payload()), order)
+
+    server._refresh_once(None)
+
+    argv = _argv_pairs(seen["argv"])
+    assert argv.index("-P") < argv.index("-m"), "the safe-path flag precedes -m"
 
 
 def test_local_normal_refresh_locked_true_passthrough(

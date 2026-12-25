@@ -199,7 +199,7 @@ def _spawn_refresh_child(
     proc: subprocess.Popen[str] | None = None
     try:
         proc = subprocess.Popen(
-            [sys.executable, "-m", "tepochcalli_flow", "refresh", *extra_flags],
+            [sys.executable, "-P", "-m", "tepochcalli_flow", "refresh", *extra_flags],
             cwd=str(vault_root),
             env=env,
             stdout=subprocess.PIPE,
