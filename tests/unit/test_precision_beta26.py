@@ -281,7 +281,9 @@ def test_read_embedder_threads_config_precision_into_local_op(
     config = _complete_snapshot(tmp_path, device="cuda", precision="fp16")
     seen: list[tuple[Path, str, str]] = []
 
-    def _recording_local_op(path: Path, device: str, precision: str = "fp32") -> _FakeAsyncOp:
+    def _recording_local_op(
+        path: Path, device: str, precision: str = "fp32", trust_remote_code: bool = False
+    ) -> _FakeAsyncOp:
         seen.append((path, device, precision))
         return _FakeAsyncOp()
 
@@ -298,7 +300,9 @@ def test_read_embedder_threads_fp32_default_into_local_op(
     config = _complete_snapshot(tmp_path, device="cpu", precision="fp32")
     seen: list[str] = []
 
-    def _recording_local_op(path: Path, device: str, precision: str = "fp32") -> _FakeAsyncOp:
+    def _recording_local_op(
+        path: Path, device: str, precision: str = "fp32", trust_remote_code: bool = False
+    ) -> _FakeAsyncOp:
         seen.append(precision)
         return _FakeAsyncOp()
 
@@ -306,3 +310,80 @@ def test_read_embedder_threads_fp32_default_into_local_op(
     cut = backend_module._read_embedder(config)
     assert cut("hello") == [0.1, 0.2, 0.3, 0.4]
     assert seen == ["fp32"]
+
+
+def _toml_snapshot(
+    tmp_path: Path, *, device: str, precision: str, trust_remote_code: bool
+) -> Config:
+    """Config loaded from TOML (consent only when true) with a complete snapshot."""
+    trust_line = "trust_remote_code = true\n" if trust_remote_code else ""
+    _write_toml(
+        tmp_path,
+        "[embedding]\n"
+        'provider = "local"\n'
+        'model = "fake/model"\n'
+        f'revision = "{SHA40}"\n'
+        f'device = "{device}"\n'
+        f'precision = "{precision}"\n'
+        f"{trust_line}",
+    )
+    config = load_config(tmp_path)
+    stable = config.embedding_model_path
+    stable.mkdir(parents=True)
+    (stable / "config.json").write_text("{}", encoding="utf-8")
+    (stable / "model.safetensors").write_bytes(b"pesos")
+    return config
+
+
+@pytest.mark.parametrize(
+    ("device", "precision", "trust_remote_code"),
+    [
+        ("cpu", "fp32", True),
+        ("cuda", "fp16", True),
+        ("cpu", "fp32", False),
+        ("cuda", "fp16", False),
+    ],
+)
+def test_read_embedder_threads_toml_trust_remote_code_into_local_op(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    device: str,
+    precision: str,
+    trust_remote_code: bool,
+) -> None:
+    """Read path forwards `[embedding] trust_remote_code` (false when absent)."""
+    config = _toml_snapshot(
+        tmp_path, device=device, precision=precision, trust_remote_code=trust_remote_code
+    )
+    seen: list[bool] = []
+
+    def _recording_local_op(
+        path: Path, device: str, precision: str = "fp32", trust_remote_code: bool = False
+    ) -> _FakeAsyncOp:
+        seen.append(trust_remote_code)
+        return _FakeAsyncOp()
+
+    monkeypatch.setattr(backend_module, "_local_op", _recording_local_op)
+    cut = backend_module._read_embedder(config)
+    assert cut("hello") == [0.1, 0.2, 0.3, 0.4]
+    assert seen == [trust_remote_code]
+
+
+def test_local_op_forwards_trust_remote_code_in_both_branches() -> None:
+    """Both read op branches receive `trust_remote_code` (False by default)."""
+    from tepochcalli_flow.embedder_op import Fp16SentenceTransformerEmbedder
+
+    fp16 = backend_module._local_op(
+        Path("/models/fake"), "cuda", precision="fp16", trust_remote_code=True
+    )
+    assert isinstance(fp16, Fp16SentenceTransformerEmbedder)
+    assert fp16._trust_remote_code is True
+    assert (
+        backend_module._local_op(Path("/models/fake"), "cuda", precision="fp16")._trust_remote_code
+        is False
+    )
+
+    fp32 = backend_module._local_op(Path("/models/fake"), "cpu", trust_remote_code=True)
+    assert isinstance(fp32, SentenceTransformerEmbedder)
+    assert fp32._trust_remote_code is True
+    assert backend_module._local_op(Path("/models/fake"), "cpu")._trust_remote_code is False

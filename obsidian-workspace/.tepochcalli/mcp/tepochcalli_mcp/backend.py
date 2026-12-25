@@ -313,21 +313,31 @@ class _VaultSearchBackend:
         return await reader.search(query, top_k, path_filter)
 
 
-def _local_op(path: Path, device: str, precision: str = "fp32") -> embedder.AsyncEmbedder:
+def _local_op(
+    path: Path,
+    device: str,
+    precision: str = "fp32",
+    trust_remote_code: bool = False,
+) -> embedder.AsyncEmbedder:
     """Local op (lazy imports: stdio startup does not load torch).
 
     T11b precision seam (single branch, mirroring the flow builder):
     `fp16` + `cuda*` ⇒ the flow's custom FP16 op (dtype at load);
     anything else — the `fp32` default included — keeps the pinned
-    CocoIndex op unchanged.
+    CocoIndex op unchanged. `trust_remote_code` mirrors the write path's
+    `config.embedding.trust_remote_code` for already-consented snapshots.
     """
     if precision == "fp16" and device.startswith("cuda"):
         from tepochcalli_flow.embedder_op import Fp16SentenceTransformerEmbedder
 
-        return Fp16SentenceTransformerEmbedder(str(path), device=device)
+        return Fp16SentenceTransformerEmbedder(
+            str(path), device=device, trust_remote_code=trust_remote_code
+        )
     from cocoindex.ops.sentence_transformers import SentenceTransformerEmbedder
 
-    return SentenceTransformerEmbedder(str(path), device=device)
+    return SentenceTransformerEmbedder(
+        str(path), device=device, trust_remote_code=trust_remote_code
+    )
 
 
 class _MissingVectorError(RuntimeError):
@@ -427,8 +437,13 @@ def _read_embedder(config: Config) -> Callable[[str], list[float]]:
     """
 
     def _local_factory(path: Path, device: str) -> embedder.AsyncEmbedder:
-        """Thread the configured precision into `_local_op` (T11b seam)."""
-        return _local_op(path, device, precision=config.embedding.precision)
+        """Thread the configured precision and consent into `_local_op` (T11b seam)."""
+        return _local_op(
+            path,
+            device,
+            precision=config.embedding.precision,
+            trust_remote_code=config.embedding.trust_remote_code,
+        )
 
     return embedder.build_read_cut(
         config,
