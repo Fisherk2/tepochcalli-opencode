@@ -220,7 +220,7 @@ def test_stdout_carries_only_jsonrpc_frames() -> None:
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
     ]
     proc = subprocess.Popen(
-        [sys.executable, "-m", "tepochcalli_mcp"],
+        [sys.executable, "-P", "-m", "tepochcalli_mcp"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

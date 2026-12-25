@@ -109,7 +109,7 @@
     "servers": {
       "tepochcalli-rag": {
         "type": "local",
-        "command": [".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"],
+        "command": [".tepochcalli/venv/bin/python", "-P", "-m", "tepochcalli_mcp"],
         "cwd": ".",
         "protocol": "legacy",
         "environment": {

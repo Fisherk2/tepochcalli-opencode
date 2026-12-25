@@ -156,7 +156,7 @@ fn occurrences(haystack: &str, needle: &str) -> usize {
 fn managed_entry(environment: serde_json::Value) -> String {
     serde_json::json!({"mcp": {"servers": {MANAGED_RAG: {
         "type": "local",
-        "command": [mcp_python_command(), "-m", "tepochcalli_mcp"],
+        "command": [mcp_python_command(), "-P", "-m", "tepochcalli_mcp"],
         "cwd": ".",
         "protocol": "legacy",
         "environment": environment,
@@ -215,8 +215,9 @@ fn i1_preserves_unrelated_servers_and_manages_only_rag() {
     // The managed entry has the exact payload shape (D17: `python -m`, never a console script).
     let entry = &doc["mcp"]["servers"][MANAGED_RAG];
     assert_eq!(entry["type"], "local");
-    assert_eq!(entry["command"][1], "-m");
-    assert_eq!(entry["command"][2], "tepochcalli_mcp");
+    assert_eq!(entry["command"][1], "-P");
+    assert_eq!(entry["command"][2], "-m");
+    assert_eq!(entry["command"][3], "tepochcalli_mcp");
     assert_eq!(entry["cwd"], ".");
     assert_eq!(
         entry["protocol"], "legacy",
@@ -339,7 +340,7 @@ fn i1_entry_without_environment_gains_roots_and_model_dir() {
     let vault = installed_vault();
     let original = serde_json::json!({"mcp": {"servers": {MANAGED_RAG: {
         "type": "local",
-        "command": [mcp_python_command(), "-m", "tepochcalli_mcp"],
+        "command": [mcp_python_command(), "-P", "-m", "tepochcalli_mcp"],
         "cwd": ".",
         "disabled": false
     }}}})
@@ -384,7 +385,7 @@ fn i1_imposes_execution_timeout_on_the_managed_entry_only() {
         &serde_json::json!({"mcp": {"servers": {
             MANAGED_RAG: {
                 "type": "local",
-                "command": [mcp_python_command(), "-m", "tepochcalli_mcp"],
+                "command": [mcp_python_command(), "-P", "-m", "tepochcalli_mcp"],
                 "cwd": ".",
                 "protocol": "legacy",
                 "environment": {"TEPOCHCALLI_ROOT": ".", "MODEL_DIR": ".tepochcalli/models"},

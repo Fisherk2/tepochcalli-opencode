@@ -40,7 +40,7 @@ INSTRUCTIONS = (
 # NTFS/fuseblk). `environment` keeps the user's keys (D32) and only
 # imposes `TEPOCHCALLI_ROOT`.
 # Single source of truth of the server command (Rule of Three: 3 uses below).
-RAG_COMMAND = [".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"]
+RAG_COMMAND = [".tepochcalli/venv/bin/python", "-P", "-m", "tepochcalli_mcp"]
 
 RAG_ENTRY: dict[str, Any] = {
     "type": "local",

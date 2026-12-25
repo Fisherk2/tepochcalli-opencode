@@ -270,7 +270,7 @@ Deterministic design in the server (model-independent):
 
 ### Packaging in the venv
 
-* Entrypoint: the server is invoked as `python -m tepochcalli_mcp` (D17 — the executable bit is lost on NTFS/fuseblk, Phase 1 lesson (f)). `opencode.json` launches it as `[".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"]` with `cwd` = vault root (spec-installer-wizard §config merge); the `tepochcalli-mcp` console script remains defined in the package but is **not used**.
+* Entrypoint: the server is invoked as `python -P -m tepochcalli_mcp` (D17 — the executable bit is lost on NTFS/fuseblk, Phase 1 lesson (f); `-P` prevents a vault-local `tepochcalli_mcp/` from hijacking `sys.path` with `cwd` = vault root). `opencode.json` launches it as `[".tepochcalli/venv/bin/python", "-P", "-m", "tepochcalli_mcp"]` with `cwd` = vault root (spec-installer-wizard §config merge); the `tepochcalli-mcp` console script remains defined in the package but is **not used**.
 
 ## Alternatives Considered / Trade-offs
 

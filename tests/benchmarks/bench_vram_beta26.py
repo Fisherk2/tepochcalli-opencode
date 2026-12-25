@@ -337,7 +337,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         write_toml(vault, MPNET)
         (vault / ".tepochcalli" / "models").symlink_to(field_models)
         params = StdioServerParameters(
-            command=sys.executable, args=["-m", "tepochcalli_mcp"], env=env
+            command=sys.executable, args=["-P", "-m", "tepochcalli_mcp"], env=env
         )
         async with stdio_client(params, errlog=errlog) as (read, write):
             async with ClientSession(read, write, read_timeout_seconds=1800) as session:
@@ -592,7 +592,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         if child8.returncode == 0 and child8.stdout.strip():
             counters8 = json.loads(child8.stdout.strip().splitlines()[-1])
         params2 = StdioServerParameters(
-            command=sys.executable, args=["-m", "tepochcalli_mcp"], env=env2
+            command=sys.executable, args=["-P", "-m", "tepochcalli_mcp"], env=env2
         )
         errlog2_path = Path("/tmp/opencode/beta26-fp16-stderr.log")
         with errlog2_path.open("w", encoding="utf-8") as errlog2:

@@ -114,7 +114,7 @@ State sequence of `uvx tepochcalli config embedder` when the vault already has a
 { "mcp": { "servers": {
     "tepochcalli-rag": {
       "type": "local",
-      "command": [".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"],
+      "command": [".tepochcalli/venv/bin/python", "-P", "-m", "tepochcalli_mcp"],
       "cwd": ".",
       "environment": { "TEPOCHCALLI_ROOT": ".", "MODEL_DIR": ".tepochcalli/models" },
       "disabled": false
@@ -124,7 +124,7 @@ State sequence of `uvx tepochcalli config embedder` when the vault already has a
 
 The sole managed entry is `tepochcalli-rag` (D19): phase 8 **does not register `mcp.servers.markitdown`** — Markdown conversion is **in-process** via `add_source` (`markitdown` library, not a standalone server), retired from the payload in `ee26073` and reinforced by `tests/unit/test_opencode_payload_registration.py` (`MANAGED_KEYS`). If the user's vault carries a previous `markitdown` entry, phase 8 deletes it. **Amendment beta.13 (2026-12-10):** the managed shape gains `"protocol": "legacy"` after `cwd` (the snippet above remains as history); the merge still touches only `tepochcalli-rag` — see [`spec-mcp-server` §Amendment 2026-12-10](spec-mcp-server.md).
 
-The MCP command is **generated per OS** (D20): `.tepochcalli/venv/bin/python` on POSIX and `.tepochcalli/venv/Scripts/python.exe` on Windows, with `-m tepochcalli_mcp` in both cases (D17: `python -m` shape, never a console script).
+The MCP command is **generated per OS** (D20): `.tepochcalli/venv/bin/python` on POSIX and `.tepochcalli/venv/Scripts/python.exe` on Windows, with `-P -m tepochcalli_mcp` in both cases (D17: `python -m` shape, never a console script; `-P` keeps the vault cwd off `sys.path`).
 
 (Canonical snippet and justification of venv instead of `uvx`: spec-markitdown §config.)
 

@@ -103,7 +103,7 @@ EXPECTED_GITIGNORE = {
 }
 
 # File-local mirror; product mother: `phase8.rs::expected_rag_entry`, same D17 shape.
-RAG_COMMAND = [".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"]
+RAG_COMMAND = [".tepochcalli/venv/bin/python", "-P", "-m", "tepochcalli_mcp"]
 
 failures: list[str] = []
 

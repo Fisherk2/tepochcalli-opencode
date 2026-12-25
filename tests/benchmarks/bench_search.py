@@ -220,7 +220,7 @@ def _stdio_phase(vault: Path, queries: list[str]) -> tuple[dict[str, Any], list[
 
     async def go() -> None:
         params = StdioServerParameters(
-            command=sys.executable, args=["-m", "tepochcalli_mcp"], env=env
+            command=sys.executable, args=["-P", "-m", "tepochcalli_mcp"], env=env
         )
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:

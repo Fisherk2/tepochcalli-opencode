@@ -91,7 +91,7 @@ pub(super) fn expected_rag_entry(
 ) -> serde_json::Value {
     serde_json::json!({
         "type": "local",
-        "command": [mcp_python_command(), "-m", "tepochcalli_mcp"],
+        "command": [mcp_python_command(), "-P", "-m", "tepochcalli_mcp"],
         "cwd": ".",
         "protocol": "legacy",
         "environment": serde_json::Value::Object(environment),
