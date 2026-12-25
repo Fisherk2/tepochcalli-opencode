@@ -152,7 +152,7 @@ def required_mib_of(path: Path) -> int:
     """Delegate to the pinned estimator (`flow/vram.required_mib`), never re-derived."""
     from tepochcalli_flow.vram import required_mib
 
-    return required_mib(path, "cuda")
+    return required_mib(path)
 
 
 def snapshot_report(path: Path) -> dict[str, Any]:

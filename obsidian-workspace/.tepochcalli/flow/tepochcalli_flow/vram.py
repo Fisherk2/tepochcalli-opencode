@@ -98,7 +98,7 @@ class InsufficientVramError(RuntimeError):
         cause: VramCause,
         free_mib: int,
         required_mib: int,
-        weights_mib: int = 0,
+        weights_mib: int,
     ) -> None:
         """Carry the closed cause and the MiB numbers as typed attributes."""
         self.cause: VramCause = cause
@@ -170,19 +170,22 @@ def _snapshot_weights_mib(model_path: Path) -> int | None:
     return (total_bytes + _MIB_BYTES - 1) // _MIB_BYTES
 
 
-def required_mib(model_path: Path, device: str) -> int:
+def _estimate(weights_mib: int) -> int:
+    """Estimate from disk weights: weights plus both named reserves."""
+    return weights_mib + CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB
+
+
+def required_mib(model_path: Path) -> int:
     """Conservative VRAM estimate for loading `model_path`: disk weights + reserves.
 
-    `device` is part of the call-site shape but the RULE is
-    device-independent (disk weights + the two named reserves), so it is
-    accepted and not consulted. Raises `FileNotFoundError` when no
-    weights can be read under `model_path` (the preflight path skips
-    instead of raising — see `check_free_vram`).
+    Raises `FileNotFoundError` when no weights can be read under
+    `model_path` (the preflight path skips instead of raising — see
+    `check_free_vram`).
     """
     weights = _snapshot_weights_mib(model_path)
     if weights is None:
         raise FileNotFoundError(f"no snapshot weights readable under {model_path}")
-    return weights + CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB
+    return _estimate(weights)
 
 
 def _mem_get_info(device: str) -> tuple[int, int]:
@@ -240,7 +243,7 @@ def check_free_vram(config: Config, model_path: Path | None = None) -> None:
         # materialization path reports the defect typed — never mask it
         # with a VRAM refusal.
         return
-    required = weights + CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB
+    required = _estimate(weights)
     try:
         free_bytes, _total_bytes = _mem_get_info(embedding.device)
     except Exception:  # any seam failure (unavailable build/device) is closed below

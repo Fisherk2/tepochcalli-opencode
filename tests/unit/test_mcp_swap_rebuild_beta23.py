@@ -1165,7 +1165,9 @@ def test_beta26_normal_path_flow_vram_error_maps_to_e_insufficient_vram(
     monkeypatch.setattr(server, "_index_mismatch", lambda: None)
 
     def _raise_vram(*_args: object, **_kwargs: object) -> None:
-        raise InsufficientVramError(cause="device_unavailable", free_mib=0, required_mib=1765)
+        raise InsufficientVramError(
+            cause="device_unavailable", free_mib=0, required_mib=1765, weights_mib=0
+        )
 
     monkeypatch.setattr(flow_app, "refresh_blocking", _raise_vram)
 

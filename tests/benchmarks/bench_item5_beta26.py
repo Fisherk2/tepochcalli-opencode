@@ -218,7 +218,7 @@ def required_mib_of(path: Path) -> int:
     """Return the flow VRAM estimate for a snapshot directory."""
     from tepochcalli_flow.vram import required_mib
 
-    return required_mib(path, "cuda")
+    return required_mib(path)
 
 
 def snapshot_report(path: Path) -> dict[str, Any]:

@@ -94,7 +94,7 @@ def _exploding_mem(device: str) -> tuple[int, int]:
 def test_required_mib_is_disk_weights_plus_named_reserves(tmp_path: Path) -> None:
     """Estimate = disk weights + both named reserves (no per-model table)."""
     snapshot = _snapshot(tmp_path, 10)
-    assert required_mib(snapshot, "cuda") == 10 + CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB
+    assert required_mib(snapshot) == 10 + CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB
 
 
 def test_required_mib_ceils_partial_mebibyte(tmp_path: Path) -> None:
@@ -102,7 +102,7 @@ def test_required_mib_ceils_partial_mebibyte(tmp_path: Path) -> None:
     snapshot = tmp_path / "snapshot"
     snapshot.mkdir()
     (snapshot / "model.safetensors").write_bytes(b"x")  # 1 byte -> 1 MiB (ceil)
-    assert required_mib(snapshot, "cuda") == 1 + CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB
+    assert required_mib(snapshot) == 1 + CONTEXT_RESERVE_MIB + ACTIVATION_HEADROOM_MIB
 
 
 # --- the three field sanity cases ------------------------------------------
@@ -376,7 +376,7 @@ def test_duplicate_formats_never_count_only_preferred_safetensors(tmp_path: Path
     _sparse(snapshot / "pytorch_model.bin", 1060)
     _sparse(snapshot / "onnx" / "model.onnx", 1189)
     _sparse(snapshot / "tf_model.h5", 1060)
-    assert required_mib(snapshot, "cuda") == 1060 + 192 + 512  # 1764
+    assert required_mib(snapshot) == 1060 + 192 + 512  # 1764
 
 
 def test_sharded_index_sums_unique_shards_named_in_weight_map(tmp_path: Path) -> None:
@@ -395,7 +395,7 @@ def test_sharded_index_sums_unique_shards_named_in_weight_map(tmp_path: Path) ->
         }
     }
     (snapshot / "model.safetensors.index.json").write_text(json.dumps(index), encoding="utf-8")
-    assert required_mib(snapshot, "cuda") == 1060 + 192 + 512  # 1764
+    assert required_mib(snapshot) == 1060 + 192 + 512  # 1764
 
 
 def test_sharded_index_with_missing_shard_is_unreadable(tmp_path: Path) -> None:
@@ -411,7 +411,7 @@ def test_sharded_index_with_missing_shard_is_unreadable(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     with pytest.raises(FileNotFoundError):
-        required_mib(snapshot, "cuda")
+        required_mib(snapshot)
 
 
 def test_bin_only_snapshot_counts_pytorch_model_bin(tmp_path: Path) -> None:
@@ -419,7 +419,7 @@ def test_bin_only_snapshot_counts_pytorch_model_bin(tmp_path: Path) -> None:
     snapshot = tmp_path / "snapshot"
     _sparse(snapshot / "pytorch_model.bin", 500)
     _sparse(snapshot / "onnx" / "model.onnx", 700)
-    assert required_mib(snapshot, "cuda") == 500 + 192 + 512
+    assert required_mib(snapshot) == 500 + 192 + 512
 
 
 def test_shards_without_index_sum_the_root_glob(tmp_path: Path) -> None:
@@ -428,7 +428,7 @@ def test_shards_without_index_sum_the_root_glob(tmp_path: Path) -> None:
     _sparse(snapshot / "model-00001-of-00002.safetensors", 300)
     _sparse(snapshot / "model-00002-of-00002.safetensors", 200)
     _sparse(snapshot / "onnx" / "model.onnx", 900)
-    assert required_mib(snapshot, "cuda") == 500 + 192 + 512
+    assert required_mib(snapshot) == 500 + 192 + 512
 
 
 def test_fallback_sums_nested_weight_files_excluding_optimizer_and_onnx(tmp_path: Path) -> None:
@@ -438,7 +438,7 @@ def test_fallback_sums_nested_weight_files_excluding_optimizer_and_onnx(tmp_path
     _sparse(snapshot / "sub" / "deep" / "x.bin", 50)
     _sparse(snapshot / "sub" / "optimizer.pt", 999)
     _sparse(snapshot / "onnx" / "model.onnx", 888)
-    assert required_mib(snapshot, "cuda") == 150 + 192 + 512
+    assert required_mib(snapshot) == 150 + 192 + 512
 
 
 def test_fallback_with_only_optimizer_pt_is_unreadable(tmp_path: Path) -> None:
@@ -446,7 +446,7 @@ def test_fallback_with_only_optimizer_pt_is_unreadable(tmp_path: Path) -> None:
     snapshot = tmp_path / "snapshot"
     _sparse(snapshot / "optimizer.pt", 999)
     with pytest.raises(FileNotFoundError):
-        required_mib(snapshot, "cuda")
+        required_mib(snapshot)
 
 
 def test_mpnet_style_required_is_1764_and_passes_clean_free_1936(
@@ -454,7 +454,7 @@ def test_mpnet_style_required_is_1764_and_passes_clean_free_1936(
 ) -> None:
     """MPNet-style: 1060 + 192 + 512 = 1764 ≤ clean free 1936 (T10/T11 measured)."""
     snapshot = _snapshot(tmp_path, 1060)
-    assert required_mib(snapshot, "cuda") == 1764
+    assert required_mib(snapshot) == 1764
     monkeypatch.setattr(vram, "_mem_get_info", _FakeMem(free_mib=1936))
     check_free_vram(_config(tmp_path), model_path=snapshot)
 
@@ -465,7 +465,7 @@ def test_granite_style_required_is_1298_and_passes_clean_free_1936(
     """Granite-style: 594 + 192 + 512 = 1298 ≤ clean free 1936."""
     snapshot = tmp_path / "snapshot"
     _sparse(snapshot / "model.safetensors", 594)
-    assert required_mib(snapshot, "cuda") == 1298
+    assert required_mib(snapshot) == 1298
     monkeypatch.setattr(vram, "_mem_get_info", _FakeMem(free_mib=1936))
     check_free_vram(_config(tmp_path), model_path=snapshot)
 
