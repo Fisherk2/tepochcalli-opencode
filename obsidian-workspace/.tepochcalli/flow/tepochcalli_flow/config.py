@@ -466,7 +466,7 @@ _DEVICE_MESSAGE_TOKENS: Final = (
 """Lowercased device-missing message fragments (beta.26 closed token below)."""
 
 
-def _cause_chain(exc: BaseException) -> Iterator[BaseException]:
+def cause_chain(exc: BaseException) -> Iterator[BaseException]:
     """Yield `exc` and its `__cause__`/`__context__` chain once each (cycle-safe)."""
     seen: set[int] = set()
     current: BaseException | None = exc
@@ -522,7 +522,7 @@ def provider_cause_token(exc: BaseException) -> str | None:
         return "timeout"
     if isinstance(exc, ConnectionError) or name in {"APIConnectionError", "ConnectError"}:
         return "network"
-    for node in _cause_chain(exc):
+    for node in cause_chain(exc):
         token = _local_resource_token(node)
         if token is not None:
             return token

@@ -228,14 +228,9 @@ def _extraction_error_from(exc: BaseException) -> ExtractionError | None:
     the engine; `limit_kind`/`limit_chars` are read from the typed error, never
     from free text.
     """
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if isinstance(current, ExtractionError):
-            return current
-        current = current.__cause__ or current.__context__
-    return None
+    return next(
+        (node for node in flow_config.cause_chain(exc) if isinstance(node, ExtractionError)), None
+    )
 
 
 def _embed_phase_error_from(exc: BaseException) -> _EmbedPhaseError | None:
@@ -245,14 +240,9 @@ def _embed_phase_error_from(exc: BaseException) -> _EmbedPhaseError | None:
     detected in the chain (`__cause__`/`__context__`), not only in the surface
     type — evidence from the beta.19 engine test.
     """
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if isinstance(current, _EmbedPhaseError):
-            return current
-        current = current.__cause__ or current.__context__
-    return None
+    return next(
+        (node for node in flow_config.cause_chain(exc) if isinstance(node, _EmbedPhaseError)), None
+    )
 
 
 _WRITE_API_KEY: str | None = None

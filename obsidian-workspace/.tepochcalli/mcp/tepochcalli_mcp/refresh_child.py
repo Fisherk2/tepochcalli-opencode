@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NamedTuple
 
-from tepochcalli_flow.config import VAULT_ROOT_ENV, Config, load_config
+from tepochcalli_flow.config import VAULT_ROOT_ENV, Config, cause_chain, load_config
 from tepochcalli_flow.layout import DB_RELPATH
 
 from tepochcalli_mcp.embedder import (
@@ -466,14 +466,7 @@ def _run_normal_refresh_subprocess(
 
 def _is_device_unsupported(exc: BaseException) -> bool:
     """Cause chain with a flow `DeviceUnsupportedError` (by class NAME)."""
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if type(current).__name__ == "DeviceUnsupportedError":
-            return True
-        current = current.__cause__ or current.__context__
-    return False
+    return any(type(node).__name__ == "DeviceUnsupportedError" for node in cause_chain(exc))
 
 
 def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> bool:
