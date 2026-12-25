@@ -199,6 +199,10 @@ def _spawn_refresh_child(
     vault_root: Path, extra_flags: Sequence[str], *, secret: str | None
 ) -> _ChildOutcome:
     """Spawn `refresh <extra_flags>` and wait it out; timeout/spawn return as outcomes."""
+    # Cancelling the await cannot interrupt the worker's blocking `communicate()`
+    # (the child may finish its refresh, bounded by the timeout).
+    # shortcut: coroutine cancellation cannot stop the worker thread, upgrade:
+    # thread-aware cancel/async subprocess if the parent must abort a write child.
     env = {**os.environ, VAULT_ROOT_ENV: str(vault_root)}
     child_pid: int | None = None
     proc: subprocess.Popen[str] | None = None
@@ -239,6 +243,12 @@ def _spawn_refresh_child(
         return _ChildOutcome(
             None, child_pid, "", f"{type(exc).__name__}: {exc}", "spawn_failed", type(exc).__name__
         )
+    except BaseException:
+        if proc is not None:
+            _kill_child_tree(proc)
+            with contextlib.suppress(Exception):
+                proc.wait(timeout=5)
+        raise
     _forward_child_stderr(stderr_text or "", secret)
     return _ChildOutcome(
         proc.returncode, child_pid, stdout_text or "", stderr_text or "", None, None

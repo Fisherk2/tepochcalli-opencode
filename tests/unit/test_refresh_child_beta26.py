@@ -647,3 +647,45 @@ def test_spawn_timeout_kills_group_and_reaps_bounded(
     if refresh_child.os.name == "posix":
         assert killed_groups == [(777, signal.SIGKILL)]
     assert child.communicate_timeouts == [refresh_child._FRESH_REFRESH_TIMEOUT_SECONDS, 10]
+
+
+def test_spawn_cancellation_kills_child_and_reraises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KeyboardInterrupt from `communicate` kills/reaps the child and re-raises."""
+
+    class _InterruptedChild:
+        """Fake child whose `communicate` raises `KeyboardInterrupt`."""
+
+        pid = 888
+
+        def __init__(self) -> None:
+            self.killed = False
+            self.waited = False
+
+        def communicate(self, timeout: object = None) -> tuple[str, str]:
+            raise KeyboardInterrupt
+
+        def kill(self) -> None:
+            self.killed = True
+
+        def wait(self, timeout: object = None) -> int:
+            self.waited = True
+            return 0
+
+    child = _InterruptedChild()
+    monkeypatch.setattr(refresh_child.subprocess, "Popen", lambda *_a, **_k: child)
+    killed_groups: list[tuple[int, int]] = []
+    if refresh_child.os.name == "posix":
+        monkeypatch.setattr(
+            refresh_child.os, "killpg", lambda pid, sig: killed_groups.append((pid, sig))
+        )
+
+    with pytest.raises(KeyboardInterrupt):
+        refresh_child._spawn_refresh_child(tmp_path, [], secret=None)
+
+    if refresh_child.os.name == "posix":
+        assert killed_groups == [(888, signal.SIGKILL)]
+    else:
+        assert child.killed
+    assert child.waited
