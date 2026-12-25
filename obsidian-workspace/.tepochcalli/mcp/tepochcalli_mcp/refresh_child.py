@@ -1,9 +1,4 @@
-"""Refresh child seam (beta.26 T05): spawn, parse and log the flow refresh child.
-
-Infrastructure adapter: owns HOW a refresh child is spawned/parsed/logged
-(scrubbed, closed tokens, never on the wire); `server.py` owns WHEN. Must NOT
-import `server` (no cycle) and imports no engine at module level.
-"""
+"""Refresh child seam (beta.26 T05): spawn, parse and log the flow refresh child."""
 
 from __future__ import annotations
 
@@ -14,7 +9,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -39,16 +34,10 @@ logger = logging.getLogger("tepochcalli_mcp")
 """Same channel as `server.py` (stderr + rotating `.tepochcalli/logs/tepochcalli-rag.log`)."""
 
 _FRESH_REFRESH_TIMEOUT_SECONDS: Final = 3600
-"""Bound of a refresh child subprocess (beta.24: 900 → 3600 s; safety ceiling, Obs.7).
-
-Bounds both refresh children (normal Δ and rebuild).
-"""
+"""Bound of a refresh child subprocess (beta.24: 900 → 3600 s; safety ceiling, Obs.7)."""
 
 _CHILD_OOM_TOKENS: Final = OOM_MESSAGE_TOKENS
 """Child stderr OOM fragments (flow table; an explicit `cause=` is read first)."""
-
-_CHILD_DEVICE_TOKENS: Final = DEVICE_MESSAGE_TOKENS
-"""Child stderr device-missing fragments (same flow table)."""
 
 
 def _log_json_event(level: int, event: dict[str, object]) -> None:
@@ -71,20 +60,28 @@ def _scrubbed_line(line: str, secret: str | None) -> str:
     return line.strip()[:300]
 
 
-def _first_embed_failed_cause(stderr_text: str, secret: str | None) -> str | None:
-    """FIRST `Discarded … embed_failed` line, scrubbed ≤300 (ADR-034), or `None`."""
+def _first_line_matching(
+    stderr_text: str, predicate: Callable[[str], bool], secret: str | None
+) -> str | None:
+    """FIRST child stderr line matching `predicate`, scrubbed ≤300, or `None`."""
     for line in stderr_text.splitlines():
-        if "Discarded" in line and "embed_failed" in line:
+        if predicate(line):
             return _scrubbed_line(line, secret)
     return None
+
+
+def _first_embed_failed_cause(stderr_text: str, secret: str | None) -> str | None:
+    """FIRST `Discarded … embed_failed` line, scrubbed ≤300 (ADR-034), or `None`."""
+    return _first_line_matching(
+        stderr_text, lambda line: "Discarded" in line and "embed_failed" in line, secret
+    )
 
 
 def _first_refresh_failure_line(stderr_text: str, secret: str | None) -> str | None:
     """FIRST child `tepochcalli_flow refresh:` line in the FULL stderr (D-4)."""
-    for line in stderr_text.splitlines():
-        if "tepochcalli_flow refresh:" in line:
-            return _scrubbed_line(line, secret)
-    return None
+    return _first_line_matching(
+        stderr_text, lambda line: "tepochcalli_flow refresh:" in line, secret
+    )
 
 
 def _child_cause_token(first_cause: str | None) -> str | None:
@@ -97,7 +94,7 @@ def _child_cause_token(first_cause: str | None) -> str | None:
     lowered = first_cause.lower()
     if any(fragment in lowered for fragment in _CHILD_OOM_TOKENS):
         return "out_of_memory"
-    if any(fragment in lowered for fragment in _CHILD_DEVICE_TOKENS):
+    if any(fragment in lowered for fragment in DEVICE_MESSAGE_TOKENS):
         return "device_unavailable"
     return None
 
@@ -181,10 +178,7 @@ class _ChildOutcome(NamedTuple):
 
 
 def _forward_child_stderr(stderr_text: str, secret: str | None) -> None:
-    """Forward captured child stderr lines to the parent log (scrubbed ≤300/line).
-
-    In-process parity (D-5): progress traces reached this log directly.
-    """
+    """Forward captured child stderr lines to the parent log (scrubbed, D-5 parity)."""
     for line in stderr_text.splitlines():
         if line.strip():
             logger.info("%s", _scrubbed_line(line, secret))
@@ -193,10 +187,7 @@ def _forward_child_stderr(stderr_text: str, secret: str | None) -> None:
 def _spawn_refresh_child(
     vault_root: Path, extra_flags: Sequence[str], *, secret: str | None
 ) -> _ChildOutcome:
-    """Spawn `refresh <extra_flags>` and wait it out (shared core).
-
-    Beta.24/T02 timeout semantics; spawn/timeout return as an outcome.
-    """
+    """Spawn `refresh <extra_flags>` and wait it out; timeout/spawn return as outcomes."""
     env = {**os.environ, VAULT_ROOT_ENV: str(vault_root)}
     child_pid: int | None = None
     proc: subprocess.Popen[str] | None = None
@@ -302,80 +293,104 @@ def _log_child_failure(
     _log_json_event(logging.WARNING, event)
 
 
-def _run_fresh_refresh_subprocess(
-    vault_root: Path,
-    *,
-    index_models: set[str] | None = None,
-    expected_model: str | None = None,
-) -> dict[str, object]:
-    """Rebuild child: `refresh --rebuild` (ADR-034; ONLY the mismatch path).
+def _rc_error(outcome: _ChildOutcome, secret: str | None, *, rebuild: bool) -> Exception | None:
+    """Typed rc!=0 failures: D-4 VRAM refusal on both paths, then normal child kinds."""
+    first_line = _first_refresh_failure_line(outcome.stderr_text, secret)
+    vram = _parse_child_vram_refusal(first_line)
+    if vram is not None:
+        # beta.26 T04: D-4 VRAM refusal travels typed (E_INSUFFICIENT_VRAM);
+        # other rebuild failures keep bare RuntimeError → E_MODEL_MISMATCH.
+        return EmbedderInsufficientVramError(*vram)
+    if rebuild:
+        return None
+    latency = _parse_child_latency_refusal(first_line)
+    if latency is not None:
+        return EmbedderLatencyError(*latency[:3], cause=latency[3])
+    # Text form of the device seam: class NAME in the captured stderr.
+    if "DeviceUnsupportedError" in outcome.stderr_text:
+        return EmbedderModelError(
+            "CUDA device unavailable in this torch build; run `uvx tepochcalli config embedder`"
+        )
+    return None
 
-    Any failure is a bare `RuntimeError` WITHOUT child text, logged first as
-    `fresh_refresh_failed` (success: `fresh_refresh_done`). Sole typed
-    exception: a parsed D-4 VRAM refusal ⇒ `EmbedderInsufficientVramError`.
-    """
+
+def _run_refresh_child(
+    vault_root: Path,
+    flags: Sequence[str],
+    *,
+    event_prefix: str,
+    extra: dict[str, object],
+    require_roots: bool,
+    rebuild: bool,
+) -> dict[str, object]:
+    """Spawn the child, log/translate failures and build the report dict (shared core)."""
     secret = _resolved_api_key(vault_root)
-    models = sorted(index_models) if index_models else None
+    label = event_prefix.replace("_", " ")
+    failed_event = f"{event_prefix}_failed"
+    done_event = f"{event_prefix}_done"
 
     def _fail(outcome: _ChildOutcome, *, kind: str | None = None) -> None:
-        _log_child_failure(
-            "fresh_refresh_failed",
-            outcome,
-            secret,
-            counts={},
-            extra={"index_models": models, "expected_model": expected_model},
-            kind=kind,
-        )
+        _log_child_failure(failed_event, outcome, secret, counts={}, extra=extra, kind=kind)
 
-    outcome = _spawn_refresh_child(vault_root, ["--rebuild"], secret=secret)
+    outcome = _spawn_refresh_child(vault_root, flags, secret=secret)
     if outcome.failure_kind == "timeout":
         _fail(outcome)
-        raise RuntimeError("fresh refresh timed out") from None
+        raise RuntimeError(f"{label} timed out") from None
     if outcome.failure_kind == "spawn_failed":
         _fail(outcome)
-        raise RuntimeError(f"fresh refresh spawn failed: {outcome.error_name}") from None
+        raise RuntimeError(f"{label} spawn failed: {outcome.error_name}") from None
     if outcome.returncode != 0:
         _fail(outcome)
-        # beta.26 T04: a parsed D-4 VRAM refusal travels typed (handlers map
-        # it to `E_INSUFFICIENT_VRAM`); every other failure keeps the
-        # historical bare `RuntimeError` → `E_MODEL_MISMATCH` behaviour.
-        vram = _parse_child_vram_refusal(_first_refresh_failure_line(outcome.stderr_text, secret))
-        if vram is not None:
-            raise EmbedderInsufficientVramError(*vram) from None
-        raise RuntimeError(f"fresh refresh subprocess exited {outcome.returncode}")
+        exc = _rc_error(outcome, secret, rebuild=rebuild)
+        if exc is not None:
+            raise exc from None
+        raise RuntimeError(f"{label} subprocess exited {outcome.returncode}")
     try:
-        counters, locked, _roots, raw_files = _parse_child_payload(
-            outcome.stdout_text, require_roots=False
+        counters, locked, roots, raw_files = _parse_child_payload(
+            outcome.stdout_text, require_roots=require_roots
         )
-    except Exception as exc:  # noqa: BLE001 — unreadable stdout = unproven rebuild
+    except Exception as exc:  # noqa: BLE001 — unreadable stdout = unproven refresh
         _fail(outcome, kind="unparseable")
-        raise RuntimeError(f"fresh refresh output unparseable: {type(exc).__name__}") from None
+        raise RuntimeError(f"{label} output unparseable: {type(exc).__name__}") from None
     result: dict[str, object] = {**counters, "locked": locked}
+    if require_roots:
+        result["roots"] = roots
     if isinstance(raw_files, list) and raw_files:
         result["files"] = raw_files
-    # ADR-034 observability (log-only, never wire): the FIRST Discarded/
-    # embed_failed cause from the child stderr (the 500-char tail can cut
-    # it) plus the child error-file count/reasons when `files` reports any.
-    # They ride the internal result so `postcheck_failed` can carry them.
-    done_event = _child_event_base(
-        "fresh_refresh_done",
-        outcome,
-        secret,
-        counts={**counters, "locked": locked},
-        extra={"index_models": models, "expected_model": expected_model},
+    done = _child_event_base(
+        done_event, outcome, secret, counts={**counters, "locked": locked}, extra=extra
     )
+    # ADR-034 observability (log-only, never wire): first embed_failed cause +
+    # child error-file count/reasons from `files` when present.
     cause = _first_embed_failed_cause(outcome.stderr_text, secret)
     if cause is not None:
-        done_event["embed_failed_cause"] = cause
-        result["embed_failed_cause"] = cause
-    error_count, error_reasons = _error_file_summary(raw_files)
-    if error_count:
-        done_event["error_files"] = error_count
-        done_event["error_reasons"] = error_reasons
-        result["error_files"] = error_count
-        result["error_reasons"] = error_reasons
-    _log_json_event(logging.INFO, done_event)
+        done["embed_failed_cause"] = cause
+        if rebuild:
+            result["embed_failed_cause"] = cause
+    if rebuild:
+        error_count, error_reasons = _error_file_summary(raw_files)
+        if error_count:
+            done["error_files"] = error_count
+            done["error_reasons"] = error_reasons
+            result["error_files"] = error_count
+            result["error_reasons"] = error_reasons
+    _log_json_event(logging.INFO, done)
     return result
+
+
+def _run_fresh_refresh_subprocess(
+    vault_root: Path, *, index_models: set[str] | None = None, expected_model: str | None = None
+) -> dict[str, object]:
+    """Rebuild child `refresh --rebuild` (ADR-034); logs `fresh_refresh_failed`/`_done`."""
+    models = sorted(index_models) if index_models else None
+    return _run_refresh_child(
+        vault_root,
+        ["--rebuild"],
+        event_prefix="fresh_refresh",
+        extra={"index_models": models, "expected_model": expected_model},
+        require_roots=False,
+        rebuild=True,
+    )
 
 
 def _parse_child_latency_refusal(line: str | None) -> tuple[int, int, tuple[int, ...], str] | None:
@@ -398,79 +413,24 @@ def _parse_child_latency_refusal(line: str | None) -> tuple[int, int, tuple[int,
 
 
 def _run_normal_refresh_subprocess(
-    vault_root: Path,
-    *,
-    directories: Sequence[str] | None = None,
-    latency_gate: bool = True,
+    vault_root: Path, *, directories: Sequence[str] | None = None, latency_gate: bool = True
 ) -> dict[str, object]:
-    """Run the normal local Δ in a child (beta.26 T05, D-5).
-
-    `refresh` + `--root` per directory (none ⇒ configured roots) +
-    `--no-latency-gate` iff gated off; NEVER `--rebuild`. Same report
-    shape as in-process (caller cleans `files`). Failures log
-    `refresh_child_failed` first, then translate without child text:
-    VRAM ⇒ typed, gate line ⇒ latency (numbers intact), device
-    signature ⇒ in-process `EmbedderModelError` text, else bare `RuntimeError`.
-    """
-    secret = _resolved_api_key(vault_root)
-    flags: list[str] = []
-    if directories is not None:
-        for directory in directories:
-            flags.extend(["--root", str(directory)])
+    """Run the normal local Δ child (D-5): `--root` per dir; gate flag iff off."""
+    flags = [arg for directory in directories or () for arg in ("--root", str(directory))]
     if not latency_gate:
         flags.append("--no-latency-gate")
     context: dict[str, object] = {
         "directories": list(directories) if directories is not None else None,
         "latency_gate": latency_gate,
     }
-
-    def _fail(outcome: _ChildOutcome, *, kind: str | None = None) -> None:
-        _log_child_failure(
-            "refresh_child_failed", outcome, secret, counts={}, extra=context, kind=kind
-        )
-
-    outcome = _spawn_refresh_child(vault_root, flags, secret=secret)
-    if outcome.failure_kind == "timeout":
-        _fail(outcome)
-        raise RuntimeError("refresh child timed out") from None
-    if outcome.failure_kind == "spawn_failed":
-        _fail(outcome)
-        raise RuntimeError(f"refresh child spawn failed: {outcome.error_name}") from None
-    if outcome.returncode != 0:
-        _fail(outcome)
-        first_line = _first_refresh_failure_line(outcome.stderr_text, secret)
-        vram = _parse_child_vram_refusal(first_line)
-        if vram is not None:
-            raise EmbedderInsufficientVramError(*vram) from None
-        latency = _parse_child_latency_refusal(first_line)
-        if latency is not None:
-            raise EmbedderLatencyError(*latency[:3], cause=latency[3]) from None
-        # Text form of the device seam: class NAME in the captured stderr.
-        if "DeviceUnsupportedError" in outcome.stderr_text:
-            raise EmbedderModelError(
-                "CUDA device unavailable in this torch build; run `uvx tepochcalli config embedder`"
-            ) from None
-        raise RuntimeError(f"refresh child subprocess exited {outcome.returncode}")
-    try:
-        counters, locked, roots, raw_files = _parse_child_payload(
-            outcome.stdout_text, require_roots=True
-        )
-    except Exception as exc:  # noqa: BLE001 — unreadable stdout = unproven refresh
-        _fail(outcome, kind="unparseable")
-        raise RuntimeError(f"refresh child output unparseable: {type(exc).__name__}") from None
-    result: dict[str, object] = {**counters, "locked": locked, "roots": roots}
-    if isinstance(raw_files, list) and raw_files:
-        result["files"] = raw_files
-    done_event = _child_event_base(
-        "refresh_child_done", outcome, secret, counts={**counters, "locked": locked}, extra=context
+    return _run_refresh_child(
+        vault_root,
+        flags,
+        event_prefix="refresh_child",
+        extra=context,
+        require_roots=True,
+        rebuild=False,
     )
-    cause = _first_embed_failed_cause(outcome.stderr_text, secret)
-    if cause is not None:
-        # Log-only here (unlike the rebuild child, whose internal result feeds
-        # the postcheck log extras): the wire report shape must not grow keys.
-        done_event["embed_failed_cause"] = cause
-    _log_json_event(logging.INFO, done_event)
-    return result
 
 
 def _is_device_unsupported(exc: BaseException) -> bool:
@@ -479,12 +439,7 @@ def _is_device_unsupported(exc: BaseException) -> bool:
 
 
 def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> bool:
-    """Sidecar `db/index-meta.json` to the rebuilt model (only if it exists).
-
-    Rewritten atomically (`600`, `dims: null` — counters carry no dims); a
-    missing sidecar is NOT invented (the wizard uses it as the I5 mark). A
-    write failure is logged and swallowed: the index is already the truth.
-    """
+    """Atomically rewrite the sidecar (if present); missing is not invented (I5 mark)."""
     sidecar = vault_root / DB_RELPATH.parent / "index-meta.json"
     if not sidecar.is_file():
         return False
