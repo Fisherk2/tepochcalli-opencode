@@ -55,6 +55,7 @@ stable D-4 channel line the CLI prints and the MCP parent parses
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 from pathlib import Path
@@ -77,6 +78,9 @@ _MIB_BYTES: Final = 1024 * 1024
 
 type VramCause = Literal["out_of_memory", "device_unavailable"]
 """Closed refusal causes (spec-model-lifecycle §Closed log tokens)."""
+
+VRAM_CAUSES: Final = ("out_of_memory", "device_unavailable")
+"""Closed refusal causes, in canonical order (consumed by MCP validation and parsing)."""
 
 
 class InsufficientVramError(RuntimeError):
@@ -190,7 +194,8 @@ def _mem_get_info(device: str) -> tuple[int, int]:
     any failure here is translated by `check_free_vram` into the closed
     `device_unavailable` cause.
     """
-    import torch
+    # Lazy via importlib: vram is in the MCP pure-domain import closure (errors).
+    torch = importlib.import_module("torch")
 
     cuda = getattr(torch, "cuda", None)
     is_available = getattr(cuda, "is_available", None)

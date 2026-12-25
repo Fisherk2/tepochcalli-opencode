@@ -20,6 +20,7 @@ from typing import Final, NamedTuple
 
 from tepochcalli_flow.config import VAULT_ROOT_ENV, Config, cause_chain, load_config
 from tepochcalli_flow.layout import DB_RELPATH
+from tepochcalli_flow.vram import VRAM_CAUSES
 
 from tepochcalli_mcp.embedder import (
     EmbedderInsufficientVramError,
@@ -97,7 +98,7 @@ def _parse_child_vram_refusal(line: str | None) -> tuple[str, int, int] | None:
     """Parse the D-4 VRAM refusal ⇒ `(cause, free, required)` or `None` (never fabricated)."""
     if line is None or "E_INSUFFICIENT_VRAM" not in line:
         return None
-    cause_match = re.search(r"cause=(out_of_memory|device_unavailable)", line)
+    cause_match = re.search(rf"cause=({'|'.join(VRAM_CAUSES)})", line)
     cause = cause_match.group(1) if cause_match else _child_cause_token(line)
     free_match = re.search(r"free_mib=(\d+)", line)
     required_match = re.search(r"required_mib=(\d+)", line)

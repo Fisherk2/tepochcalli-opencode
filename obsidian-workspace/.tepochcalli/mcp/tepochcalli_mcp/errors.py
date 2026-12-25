@@ -31,6 +31,7 @@ from collections.abc import Awaitable, Callable
 from typing import Final
 
 from tepochcalli_flow.config import ModelDirError
+from tepochcalli_flow.vram import VRAM_CAUSES
 
 from tepochcalli_mcp.paths import redact_uri
 
@@ -388,7 +389,7 @@ def insufficient_vram(cause: str, free_mib: int, required_mib: int) -> dict[str,
     (`ValueError`) — the parsers/seams never produce an unknown cause, and
     numbers are never fabricated. Key order is contractual (Hyrum).
     """
-    if cause not in ("out_of_memory", "device_unavailable"):
+    if cause not in VRAM_CAUSES:
         raise ValueError(f"unknown E_INSUFFICIENT_VRAM cause: {cause!r}")
     return {
         "error": {
