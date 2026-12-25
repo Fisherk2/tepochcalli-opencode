@@ -17,11 +17,13 @@ namespace in `sys.modules`, monotonic for a mutable clock.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import subprocess
 import sys
+import threading
 import types
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -162,9 +164,9 @@ def test_release_swallows_empty_cache_failures(
 
 
 def test_release_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """(b) Second release is a no-op success: no reader, no extra empty_cache."""
+    """Idempotent releases still clear the cache (no early return on `_reader is None`)."""
     backend = _backend(tmp_path)
-    backend.release_read_model()  # no reader at all: no-op success
+    backend.release_read_model()  # no torch loaded yet: gc only, no empty_cache
     backend._reader = object()  # type: ignore[assignment]
     cuda = _FakeCuda(initialized=True)
     monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
@@ -173,7 +175,7 @@ def test_release_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     backend.release_read_model()
 
     assert backend._reader is None
-    assert cuda.empty_cache_calls == 1
+    assert cuda.empty_cache_calls == 2
 
 
 # --- (c) lazy reload ------------------------------------------------------------
@@ -204,6 +206,7 @@ class _ReleasingReaderLock:
         self._backend = backend
         self._inner = backend._reader_lock
         self._released = False
+        self._thread: threading.Thread | None = None
 
     def __enter__(self) -> None:
         self._inner.__enter__()
@@ -212,7 +215,12 @@ class _ReleasingReaderLock:
         self._inner.__exit__(*exc)
         if not self._released:
             self._released = True
-            self._backend.release_read_model()
+            self._thread = threading.Thread(target=self._backend.release_read_model)
+            self._thread.start()
+
+    def join(self) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout=5)
 
 
 def test_cited_chunks_binds_local_reader_inside_lock(
@@ -221,13 +229,87 @@ def test_cited_chunks_binds_local_reader_inside_lock(
     """Concurrent release right after the cold build still uses the bound local reader."""
     reader_cls = _install_counting_reader(monkeypatch)
     backend = _backend(tmp_path)
-    backend._reader_lock = _ReleasingReaderLock(backend)  # type: ignore[assignment]
+    lock = _ReleasingReaderLock(backend)
+    backend._reader_lock = lock  # type: ignore[assignment]
 
     result = asyncio.run(backend.cited_chunks("q", 5, None))
+    lock.join()
 
     assert result == []
     assert reader_cls.builds == 1
     assert backend._reader is None, "the simulated concurrent release dropped the reader"
+
+
+def test_release_read_model_waits_for_in_flight_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Release drains active searches before gc/empty_cache (D-7 single residency)."""
+    backend = _backend(tmp_path)
+    started = threading.Event()
+    finish = threading.Event()
+
+    class _BlockingReader:
+        async def search(self, query: str, top_k: int, path_filter: str | None) -> list[object]:
+            started.set()
+            while not finish.is_set():
+                await asyncio.sleep(0.005)
+            return []
+
+    backend._reader = _BlockingReader()  # type: ignore[assignment]
+    backend._reader_last_used = backend_module.monotonic()
+    cuda = _FakeCuda(initialized=True)
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+
+    search_done = threading.Event()
+
+    def _run_search() -> None:
+        asyncio.run(backend.cited_chunks("q", 5, None))
+        search_done.set()
+
+    search_thread = threading.Thread(target=_run_search)
+    search_thread.start()
+    assert started.wait(timeout=5), "search started"
+
+    release_done = threading.Event()
+
+    def _run_release() -> None:
+        backend.release_read_model()
+        release_done.set()
+
+    release_thread = threading.Thread(target=_run_release)
+    release_thread.start()
+    assert not release_done.wait(timeout=0.2), "release waits for the in-flight search"
+    assert cuda.empty_cache_calls == 0, "empty_cache waits for the drain"
+
+    finish.set()
+    assert release_done.wait(timeout=5)
+    assert cuda.empty_cache_calls >= 1
+    search_thread.join(timeout=5)
+    release_thread.join(timeout=5)
+    assert search_done.is_set()
+
+
+def test_cited_chunks_waits_while_write_residency_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """During `write_residency()`, a concurrent search builds/uses no reader (D-7)."""
+    reader_cls = _install_counting_reader(monkeypatch)
+    backend = _backend(tmp_path)
+    results: list[list[object]] = []
+
+    def _run_search() -> None:
+        results.append(asyncio.run(backend.cited_chunks("q", 5, None)))
+
+    with backend.write_residency():
+        search_thread = threading.Thread(target=_run_search)
+        search_thread.start()
+        search_thread.join(timeout=0.2)
+        assert search_thread.is_alive(), "search waits for the write gate"
+        assert reader_cls.builds == 0, "no reader built while the child owns residency"
+    search_thread.join(timeout=5)
+    assert not search_thread.is_alive()
+    assert reader_cls.builds == 1
+    assert results == [[]]
 
 
 # --- (d) idle TTL ---------------------------------------------------------------
@@ -577,6 +659,7 @@ def _wire_rebuild(
             index_models=_index_models,
             release_read_model=lambda: None,
             release_if_idle=lambda: None,
+            write_residency=lambda: contextlib.nullcontext(),
         ),
     )
     monkeypatch.setattr(server, "_last_refresh_roots_state", ("preset-root",))

@@ -22,6 +22,7 @@ observable and the guard is fail-first.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -1085,6 +1086,7 @@ def test_beta26_child_postcheck_passed_reports_fresh_models(
             # beta.26 T05: the composition root calls the real seam directly.
             release_read_model=lambda: None,
             release_if_idle=lambda: None,
+            write_residency=lambda: contextlib.nullcontext(),
         ),
     )
 

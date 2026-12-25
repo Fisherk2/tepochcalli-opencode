@@ -19,6 +19,7 @@ Seams under test (all fakes, no real model/GPU load):
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import sys
@@ -48,6 +49,10 @@ class _FakeBackend:
 
     def release_read_model(self) -> None:
         self._order.append("release")
+
+    def write_residency(self) -> contextlib.AbstractContextManager[None]:
+        self.release_read_model()
+        return contextlib.nullcontext()
 
     def release_if_idle(self) -> None:
         self._order.append("idle")

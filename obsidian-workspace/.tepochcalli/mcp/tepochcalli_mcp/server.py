@@ -403,12 +403,12 @@ def _refresh_once(
     if config.embedding.provider == "local":
         # D-5 (beta.26 T05): local writes belong to a child that exits — the
         # parent never builds the local write embedder (nor runs the latency
-        # gate). Release the read model BEFORE the spawn (D-7 single-model
-        # residency); it is never reloaded during the refresh.
-        _backend().release_read_model()
-        report = _run_normal_refresh_subprocess(
-            vault_root, directories=directories, latency_gate=latency_gate
-        )
+        # gate). `write_residency` drops the read model before the spawn (D-7)
+        # and gates searches while the child runs.
+        with _backend().write_residency():
+            report = _run_normal_refresh_subprocess(
+                vault_root, directories=directories, latency_gate=latency_gate
+            )
     else:
         try:
             report = asdict(refresh_blocking(directories, latency_gate=latency_gate))

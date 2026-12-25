@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Protocol
 
@@ -28,6 +29,10 @@ class ReadBackend(Protocol):
 
     def release_read_model(self) -> None:
         """Drop the read model before the child spawn (D-7)."""
+        ...
+
+    def write_residency(self) -> AbstractContextManager[None]:
+        """Gate searches and drop the read model for the whole child spawn (D-7)."""
         ...
 
     async def index_models(self) -> set[str]:
@@ -66,18 +71,17 @@ def rebuild_on_mismatch(
             "expected_model": expected_model,
         },
     )
-    # D-7/D-5: release the read model BEFORE spawning the write child
-    # (single-model residency: the child's VRAM budget is the whole card;
-    # after a child write this process holds no read model to release).
-    read_backend().release_read_model()
-    try:
-        fresh = run_fresh(vault_root, index_models=index_models, expected_model=expected_model)
-    except embedder.EmbedderInsufficientVramError:
-        # beta.26 T04: the typed VRAM refusal travels as-is to the handlers
-        # (`E_INSUFFICIENT_VRAM`); never re-labelled as a model mismatch.
-        raise
-    except Exception:
-        raise embedder.EmbedderMismatchError(index_models, expected_model) from None
+    # D-7/D-5: gate searches and release the read model BEFORE spawning the
+    # write child (single-model residency: the child's VRAM budget is the whole card).
+    with read_backend().write_residency():
+        try:
+            fresh = run_fresh(vault_root, index_models=index_models, expected_model=expected_model)
+        except embedder.EmbedderInsufficientVramError:
+            # beta.26 T04: the typed VRAM refusal travels as-is to the handlers
+            # (`E_INSUFFICIENT_VRAM`); never re-labelled as a model mismatch.
+            raise
+        except Exception:
+            raise embedder.EmbedderMismatchError(index_models, expected_model) from None
     # The fresh CLI indexes the CONFIGURED roots (with no argument): the
     # report declares them as such, even if `directories` asked for others.
     fresh_roots = tuple(str(root) for root in config.indexer_roots)

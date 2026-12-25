@@ -22,10 +22,10 @@ import contextlib
 import gc
 import sys
 import threading
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from time import monotonic
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 from tepochcalli_flow import citation
 from tepochcalli_flow.config import Config
@@ -38,6 +38,9 @@ from tepochcalli_mcp.tools.rag_status import IndexMeta  # DTO of the rag_status 
 if TYPE_CHECKING:
     from lancedb.table import AsyncTable
 
+
+_RELEASE_DRAIN_SECONDS: Final = 30.0
+"""Bound of the wait for in-flight searches before clearing the cache (D-7)."""
 
 _models_generation = 0
 """Index version counter: the EXPLICIT invalidation of its cache.
@@ -87,6 +90,11 @@ class _VaultSearchBackend:
         """Lock of the lazy reader construction (double check in `cited_chunks`)."""
         self._reader_last_used: float | None = None
         """`monotonic()` of the last reader build/use — the idle-TTL clock (D-7)."""
+        self._residency = threading.Condition()
+        """Gates searches against the write child and tracks in-flight searches (D-7)."""
+        # Lock order: `_reader_lock` is a leaf — never acquired while holding `_residency`.
+        self._active_searches = 0
+        self._write_active = False
         self._state_cache: tuple[int, _IndexState] | None = None
         self._db_size_cache: tuple[int, int] | None = None
 
@@ -103,25 +111,23 @@ class _VaultSearchBackend:
     def release_read_model(self) -> None:
         """Drop the read model (D-7 seam) — idempotent, best-effort, never raises.
 
-        Order: (1) under `_reader_lock`, drop `_reader` and the last-used
-        clock — traced holders: `LanceDBChunkReader._embed` is the callable
-        from `_read_embedder`/`build_read_cut`, whose `local_cut`/`api_cut`
-        closures capture the op, so dropping the reader drops the op/model;
-        `embedder.py` holds NO module-level op cache (only the dedicated
-        loop, which references an op only during an in-flight embed), so no
-        extra `release_read_caches()` helper is needed; (2) `gc.collect()`;
-        (3) `torch.cuda.empty_cache()` ONLY if `torch` is already loaded
-        (`sys.modules`, never a hard import — CPU-only vaults never pay it)
-        AND `torch.cuda.is_initialized()` (pinned torch 2.14.1:
-        `torch/cuda/__init__.py:is_initialized`, `torch/cuda/memory.py:empty_cache`).
-        `empty_cache` releases only *unoccupied* cached blocks — the occupied
-        model memory goes away with the dropped references in step (1).
-        The first query after a release is cold: `cited_chunks` rebuilds lazily.
-        Releasing with no reader resident is a no-op success.
+        Under `_residency`, drop `_reader` and the last-used clock, then wait
+        (bounded `_RELEASE_DRAIN_SECONDS`) for in-flight searches to drain.
+        `gc.collect()` and `torch.cuda.empty_cache()` run afterwards ALWAYS
+        (only if `torch` is already loaded and CUDA initialized, never a hard
+        import) so repeated releases still clear the cache. The first query
+        after a release is cold: `cited_chunks` rebuilds lazily.
         """
-        with self._reader_lock:
-            if self._reader is None:
-                return
+        with self._residency:
+            self._reader = None
+            self._reader_last_used = None
+            deadline = monotonic() + _RELEASE_DRAIN_SECONDS
+            while self._active_searches > 0:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    break
+                self._residency.wait(remaining)
+            # A search that started before the gate may have rebuilt while waiting.
             self._reader = None
             self._reader_last_used = None
         with contextlib.suppress(Exception):
@@ -146,13 +152,28 @@ class _VaultSearchBackend:
         (no background thread, D-7), upgrade: a watcher thread if field
         evidence demands it
         """
-        if self._reader is None or self._reader_last_used is None:
-            return
-        ttl = self._config.embedding.idle_unload_seconds
-        if ttl <= 0:
-            return
-        if monotonic() - self._reader_last_used >= ttl:
+        with self._residency:
+            if self._reader is None or self._reader_last_used is None:
+                return
+            ttl = self._config.embedding.idle_unload_seconds
+            if ttl <= 0:
+                return
+            expired = monotonic() - self._reader_last_used >= ttl
+        if expired:
             self.release_read_model()
+
+    @contextlib.contextmanager
+    def write_residency(self) -> Iterator[None]:
+        """Gate searches and drop the read model for the whole child spawn (D-7)."""
+        with self._residency:
+            self._write_active = True
+        try:
+            self.release_read_model()
+            yield
+        finally:
+            with self._residency:
+                self._write_active = False
+                self._residency.notify_all()
 
     async def index_models(self) -> set[str]:
         """Set of `model` of the rows: empty ⇒ nonexistent index (`INDEX_EMPTY`).
@@ -295,22 +316,32 @@ class _VaultSearchBackend:
         (the benchmark excludes cold start; no warmer is added).
         """
         self.release_if_idle()  # D-7: search entry is a TTL check point
-        reader = self._reader
-        if reader is None:
-            # Double check under lock: two cold parallel searches must not
-            # build two readers (and two ops/models) in a race.
-            with self._reader_lock:
-                if self._reader is None:
-                    from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
+        with self._residency:
+            # While a write child runs, searches wait here (D-7 single residency).
+            while self._write_active:
+                self._residency.wait()
+            self._active_searches += 1
+            self._reader_last_used = monotonic()  # refreshed on each use (TTL clock)
+        try:
+            reader = self._reader
+            if reader is None:
+                # Double check under lock: two cold parallel searches must not
+                # build two readers (and two ops/models) in a race.
+                with self._reader_lock:
+                    if self._reader is None:
+                        from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
 
-                    self._config.apply_model_cache_env()
-                    self._reader = LanceDBChunkReader(
-                        self._vault_root / DB_RELPATH,
-                        embed=_read_embedder(self._config),
-                    )
-                reader = self._reader
-        self._reader_last_used = monotonic()  # refreshed on each use (TTL clock)
-        return await reader.search(query, top_k, path_filter)
+                        self._config.apply_model_cache_env()
+                        self._reader = LanceDBChunkReader(
+                            self._vault_root / DB_RELPATH,
+                            embed=_read_embedder(self._config),
+                        )
+                    reader = self._reader
+            return await reader.search(query, top_k, path_filter)
+        finally:
+            with self._residency:
+                self._active_searches -= 1
+                self._residency.notify_all()
 
 
 def _local_op(
