@@ -156,9 +156,8 @@ class _EmbedPhaseError(RuntimeError):
     is never disguised as an extraction error. Internal: it never
     crosses to the wire (its classification comes out as `embed_failed` + closed token).
 
-    `cause_token` (D-ATTEMPTS addendum): already-resolved closed token —set by the
-    breaker when cutting without calling the provider—; `_load_core` prefers it
-    over `provider_cause_token(cause)` when present.
+    `cause_token` (D-ATTEMPTS addendum): the breaker's preset token when cutting
+    without calling the provider, else derived from the wrapped chain.
 
     Beta.26 (W1): `cause_type` names the immediate wrapped cause and
     `cause_token` also derives from the wrapped chain when no token was
@@ -171,16 +170,14 @@ class _EmbedPhaseError(RuntimeError):
         message: str,
         *,
         cause_token: str | None = None,
-        cause: BaseException | None = None,
     ) -> None:
-        """`cause_token` rules if preset (breaker); `cause` is the wrapped failure."""
+        """`cause_token` rules if preset (breaker)."""
         super().__init__(message)
         self._preset_cause_token = cause_token
-        self._wrapped_cause = cause
 
     def _wrapped(self) -> BaseException | None:
-        """Explicit wrapped cause, else the `raise ... from` chain head."""
-        return self._wrapped_cause or self.__cause__ or self.__context__
+        """Return the wrapped chain head (`__cause__`, else `__context__`), or `None`."""
+        return self.__cause__ or self.__context__
 
     @property
     def cause_token(self) -> str | None:
@@ -331,7 +328,7 @@ async def _extract_and_embed(
                 )
             )
     except Exception as exc:  # noqa: BLE001 — phase boundary: EVERYTHING in the segment is wrapped
-        raise _EmbedPhaseError("embed phase failed", cause=exc) from exc
+        raise _EmbedPhaseError("embed phase failed") from exc
     return _CoreResult(payloads=tuple(payloads), digest=digest.hexdigest())
 
 

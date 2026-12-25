@@ -439,15 +439,13 @@ async def build_flow() -> _ScanTally:
             embed_exc = _embed_phase_error_from(exc)
             if embed_exc is not None:
                 # D-ATTEMPTS: the breaker's prefixed token rules over the table.
-                cause = embed_exc.cause_token or flow_config.provider_cause_token(
-                    embed_exc.__cause__ or embed_exc
-                )
+                cause = embed_exc.cause_token
                 breaker = _pass_breaker()
                 if breaker is not None:
                     breaker.observe_failure(cause)
                 # Beta.26 (W1): name the INNER cause (type + token + scrubbed
                 # detail), never only the `_EmbedPhaseError` wrapper.
-                inner = embed_exc.__cause__ or embed_exc.__context__ or embed_exc
+                inner = embed_exc._wrapped() or embed_exc
                 logger.warning(
                     "Discarded %s: embed_failed — %s: %s cause=%s",
                     work.relative_path,
@@ -846,10 +844,10 @@ def refresh_blocking(
     """
     roots = _roots_for(directories)
     start = time.monotonic()
-    progress.refresh_started(roots, phase="preflight")
+    progress.refresh_started(roots)
     lock_fd = _acquire_refresh_lock(resolve_vault_root())
     if lock_fd is None:
-        progress.refresh_locked(phase="preflight")
+        progress.refresh_locked()
         return RefreshReport(
             scanned=0,
             indexed=0,
@@ -906,5 +904,5 @@ def refresh_blocking(
         roots=roots,
         files=_relevant_file_details(tally.candidates, tally.skips, _pass_outcomes_snapshot()),
     )
-    progress.refresh_finished(report, phase="pass")
+    progress.refresh_finished(report)
     return report

@@ -326,10 +326,6 @@ def run_refresh(
     from .app import VAULT_ROOT_ENV, refresh_blocking
 
     os.environ.setdefault(VAULT_ROOT_ENV, str(Path.cwd()))
-    # Progress traces are INFO on stderr (TD-2): a bare CLI process has no
-    # handler and would drop them; the MCP parent forwards captured child
-    # stderr into its own log (beta.26 D-5). No-op when already configured.
-    logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     report = refresh_blocking(directories, latency_gate=latency_gate, rebuild=rebuild)
     payload: dict[str, object] = {
         "scanned": report.scanned,
@@ -575,6 +571,10 @@ def cmd_probe_custom_code(repo_id: str, revision: str) -> dict[str, object]:
 
 def main(argv: list[str] | None = None) -> int:
     """Entrypoint: parses the subcommand, prints its JSON to stdout, returns the exit."""
+    # Progress traces are INFO on stderr (TD-2): a bare CLI process has no
+    # handler and would drop them; the MCP parent forwards captured child
+    # stderr into its own log (beta.26 D-5). No-op when already configured.
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     parser = argparse.ArgumentParser(
         prog="python -m tepochcalli_flow",
         description="Minimal flow CLI: refresh + embed-check + probe-custom-code + embed-probe.",
@@ -662,8 +662,8 @@ def main(argv: list[str] | None = None) -> int:
     except ProviderLatencyGateError as exc:
         # D-4 channel (beta.26 T05): closed token + measured numbers only —
         # never provider text — so the parent maps it to `E_PROVIDER_LATENCY`.
-        attempts = ",".join(str(int(attempt)) for attempt in getattr(exc, "attempts_ms", ()))
-        cause = getattr(exc, "cause", "latency_gate")
+        attempts = ",".join(str(int(attempt)) for attempt in exc.attempts_ms)
+        cause = exc.cause
         print(
             f"tepochcalli_flow {args.command}: E_PROVIDER_LATENCY "
             f"latency_ms={int(exc.latency_ms)} threshold_ms={int(exc.threshold_ms)} "

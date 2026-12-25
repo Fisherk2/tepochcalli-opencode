@@ -57,16 +57,16 @@ def is_binary(document: str) -> bool:
     return document.rsplit(".", 1)[-1].lower() in BINARY_DOC_KINDS
 
 
-def extraction_started(document: str, phase: RefreshPhase = "pass") -> None:
+def extraction_started(document: str) -> None:
     """Announces the binary whose extraction starts: the line that breaks the silence."""
     if is_binary(document):
-        logger.info("document %s: extracting %s", document, _pid_phase(phase))
+        logger.info("document %s: extracting %s", document, _pid_phase("pass"))
 
 
-def extraction_finished(document: str, elapsed_ms: int, phase: RefreshPhase = "pass") -> None:
+def extraction_finished(document: str, elapsed_ms: int) -> None:
     """Close the binary trace with the REAL extraction time, not an estimate."""
     if is_binary(document):
-        logger.info("document %s: extracted in %d ms %s", document, elapsed_ms, _pid_phase(phase))
+        logger.info("document %s: extracted in %d ms %s", document, elapsed_ms, _pid_phase("pass"))
 
 
 def refresh_started(roots: Sequence[str], phase: RefreshPhase = "preflight") -> None:
