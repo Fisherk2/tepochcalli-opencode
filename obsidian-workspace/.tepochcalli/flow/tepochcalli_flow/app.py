@@ -769,10 +769,11 @@ def _wipe_rebuild_artifacts(vault_root: Path) -> None:
     if engine_env is not None and not engine_env.strip():
         raise ValueError("refusing ADR-034 wipe: COCOINDEX_DB is set but empty")
     engine_raw = Path(engine_env) if engine_env else vault / ENGINE_STATE_RELPATH
-    targets = [vault / DB_RELPATH, engine_raw]
+    engine_root = (vault / ".tepochcalli").resolve()
+    targets = ((vault / DB_RELPATH, False), (engine_raw, True))
     seen: set[Path] = set()
     validated: list[Path] = []
-    for raw in targets:
+    for raw, is_engine in targets:
         if not str(raw).strip():
             raise ValueError("refusing ADR-034 wipe of an empty target path")
         candidate = raw if raw.is_absolute() else vault / raw
@@ -781,6 +782,11 @@ def _wipe_rebuild_artifacts(vault_root: Path) -> None:
         if target in seen:
             continue
         seen.add(target)
+        if is_engine and not target.is_relative_to(engine_root):
+            raise ValueError(
+                f"refusing ADR-034 wipe of unsafe path: engine target outside "
+                f"{engine_root}: {target}"
+            )
         if target in preserve or vault == target or vault.is_relative_to(target):
             raise ValueError(f"refusing ADR-034 wipe of unsafe path: {target}")
         validated.append(target)

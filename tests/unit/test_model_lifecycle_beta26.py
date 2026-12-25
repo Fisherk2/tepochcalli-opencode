@@ -943,6 +943,63 @@ def test_wipe_db_target_preserves_lock_sidecar_and_nested_symlink_referent(
     assert (outside / "sentinel.txt").read_text(encoding="utf-8") == "outside survives\n"
 
 
+def test_wipe_refuses_engine_target_outside_runtime_and_preserves_sibling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """COCOINDEX_DB at a sibling dir ⇒ refused; sibling and artifacts intact."""
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "sentinel.txt").write_text("shared survives\n", encoding="utf-8")
+    monkeypatch.setenv("COCOINDEX_DB", str(shared))
+
+    with pytest.raises(ValueError, match="unsafe path"):
+        _wipe_rebuild_artifacts(vault)
+
+    assert (shared / "sentinel.txt").read_text(encoding="utf-8") == "shared survives\n"
+    _assert_wipe_vault_intact(parts)
+
+
+def test_wipe_refuses_engine_target_in_vault_outside_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """COCOINDEX_DB inside the vault but outside `.tepochcalli/` ⇒ refused."""
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    resources = vault / "00-resources"
+    resources.mkdir(parents=True, exist_ok=True)
+    (resources / "keep.md").write_text("# keep\n", encoding="utf-8")
+    monkeypatch.setenv("COCOINDEX_DB", str(resources))
+
+    with pytest.raises(ValueError, match="unsafe path"):
+        _wipe_rebuild_artifacts(vault)
+
+    assert (resources / "keep.md").read_text(encoding="utf-8") == "# keep\n"
+    _assert_wipe_vault_intact(parts)
+
+
+def test_wipe_accepts_engine_target_inside_runtime_and_wipes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """COCOINDEX_DB under `.tepochcalli/db/` ⇒ accepted and wiped."""
+    from tepochcalli_flow.app import _wipe_rebuild_artifacts
+
+    vault, parts = _wipe_vault(tmp_path)
+    alt = parts["db"] / "alt-engine"
+    alt.mkdir()
+    (alt / "state.txt").write_text("alt state\n", encoding="utf-8")
+    monkeypatch.setenv("COCOINDEX_DB", str(alt))
+
+    _wipe_rebuild_artifacts(vault)
+
+    assert not alt.exists()
+    assert not parts["dataset"].exists()
+    assert parts["lock"].is_file() and parts["sidecar"].is_file()
+
+
 def test_wipe_happy_path_then_idempotent_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
