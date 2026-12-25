@@ -319,5 +319,42 @@ Official sources verified for this phase (pinned versions: `cocoindex 1.4.0`,
   <https://github.com/pytorch/pytorch/blob/v2.14.1/docs/source/notes/cuda.md>
 * Field evidence: [docs/diagnosis/beta25-field-observations.md](../diagnosis/beta25-field-observations.md).
 
+## Amendment 2026-12-24 (Accepted) — criterion-2 child-seam measurement
+
+**Accepted** (owner order 2026-12-24: "P0 bloqueante: medir y enmendar"). The Cons
+bullet of §5 ("a cold model load per write refresh (first-write latency grows)") is
+corrected here: with child-owned writes **every local write** pays a fresh
+`tepochcalli_flow refresh` child and its cold model load, not only the first one.
+
+Measured on the reference machine (GTX 1050, 2048 MiB, `device=cuda`, venv `cu126`
+extra per ADR-027; model `ibm-granite/granite-embedding-311m-multilingual-r2` rev
+`44399559930365213510b1ee2eb15ded83374f0e`; vault under `/tmp/opencode`, 10 seed
+`.md` notes ~1 KiB, minimal snapshot copy, `latency_gate=False`), n=20 single-file
+deltas through the real helper `_run_normal_refresh_subprocess`
+([tests/benchmarks/bench_child_seam_beta26.py](../../tests/benchmarks/bench_child_seam_beta26.py),
+commit `41250c0`, recipe `just bench-child-seam`):
+
+* **Protocol metric `elapsed_ms`** (child report): min 18 657, median 21 697,
+  **p95 38 351**, max 49 122 ms.
+* **User-visible `wall_ms`** (spawn + import + load + Δ): min 24 855.6, median
+  28 258.7, **p95 49 877.8**, max 56 649.2 ms.
+* **Locked floor** (parent holds `refresh.lock`; spawn + import only, 5 runs): min
+  4 721.9, median 4 813.7, p95 4 861.1 ms, all `locked=True`.
+* **Initial build** (10 notes, not counted): `elapsed_ms` 88 791.
+* **Steady state** (rounds 5–20, 16 runs): 18 657–25 281 ms, all <30 s.
+
+**Verdict:** the cold-inclusive n=20 p95 **fails** the 30 000 ms criterion-2
+protocol (38 351 ms); the median passes (21 697 ms) and every steady-state round is
+below 30 s. Profiling shows no safe in-architecture acceleration closes the ~8.4 s
+gap: the child pays `cocoindex` + `lancedb` + `markitdown` import (the floor) and,
+inside `elapsed_ms`, `torch` + `transformers` import, model load and Δ on a fresh
+process per write. Architectural options remain outside this amendment (owner
+decision): a warm writer process (reopens D-7 single residency), an `fp16` default
+for `[embedding] precision` (ADR-036 default is `fp32`), or a lighter embedder
+path; the alternative is to formalise the cold-start deviation in the TRD protocol.
+
+Record: [docs/diagnosis/beta26-criterion2-bench.md](../diagnosis/beta26-criterion2-bench.md) ·
+debt [TD-106](../TECH_DEBT.md).
+
 ---
 *Template based on [MADR v4.0](https://adr.github.io/madr/) and [Nygard's ADR format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions).*

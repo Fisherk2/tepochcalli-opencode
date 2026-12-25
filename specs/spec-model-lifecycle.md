@@ -119,6 +119,26 @@ entry, with no background thread. This limit is recorded in code as a
 `shortcut:` comment (later task T06) and tracked as a TECH_DEBT row; it does
 not weaken release point (1), which covers the owner's hard requirement.
 
+### Latency consequence of child-owned writes (criterion 2)
+
+Every local write spawns a fresh child and therefore pays spawn + Python import
+(`cocoindex`/`lancedb`/`markitdown`) + `torch`/`transformers` import + model load
+and Δ **on every write**, not only the first. Reference measurements (2026-12-24,
+GTX 1050 2048 MiB, `device=cuda`, granite 311m rev `443995599…`, n=20 single-file
+deltas) and the criterion-2 status:
+
+* `elapsed_ms` (TRD criterion-2 metric): min 18 657, median 21 697, **p95 38 351**,
+  max 49 122 ms; `wall_ms` p95 **49 878 ms**; locked floor (spawn + import only)
+  median 4 814 ms.
+* The cold-inclusive p95 (**38 351 ms**) **exceeds** the 30 s TRD protocol; the
+  median (21 697 ms) and steady-state rounds 5–20 (18 657–25 281 ms) are all
+  <30 s. The deviation is recorded in
+  [ADR-035](../docs/adr/adr-035-model-lifecycle-vram-y-modelo.md) Amendment
+  2026-12-24 and [TD-106](../docs/TECH_DEBT.md); the criterion protocol is
+  unamended and the owner decision (acceleration via a new ADR vs formalised
+  cold-start deviation) is pending. Record:
+  [docs/diagnosis/beta26-criterion2-bench.md](../docs/diagnosis/beta26-criterion2-bench.md).
+
 ### Config key: `[embedding] idle_unload_seconds`
 
 In `.tepochcalli/tepochcalli.toml`, `[embedding]` section (ADR-021 location):

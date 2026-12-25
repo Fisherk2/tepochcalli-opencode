@@ -106,6 +106,14 @@ definition in spec-mcp-server §latency).
 | 4. ≤2000 tokens/query | Adverse fixture (unicode, tables, long lists): chars/4 estimator over the `search` payload + citation overhead + user query; validate against the harness's real tokenizer in e2e | payload ≤1600 tokens guaranteed by the server **by the estimator** + e2e total <2000 with a **real tokenizer** (`cl100k_base`; `o200k_base` published alongside) |
 | 6. 10k/1k scale with no degradation | Delta bench after stress: search and refresh latency on the full corpus vs 10% | no regression >2× between sizes; ANN/FTS index rebuild < budget |
 
+**Criterion-2 note (child-seam measurement, 2026-12-24).** With child-owned local
+writes (ADR-035) the reference run
+([docs/diagnosis/beta26-criterion2-bench.md](diagnosis/beta26-criterion2-bench.md))
+measured p95 `elapsed_ms` **38 351 ms** cold-inclusive against the 30 000 ms limit,
+while the median (21 697 ms) and steady-state rounds 5–20 (18 657–25 281 ms) are
+below 30 s. The protocol above is **unamended**; the owner decision
+(architectural acceleration or formalised cold-start deviation) is pending (TD-106).
+
 Relevance of non-numeric criteria: 1 (non-interference) → e2e checklist of
 spec-vault-structure §Testing; 5 (citations) → golden answers with reproducible `source_path`/
 `heading`/offsets asserts, plus `verify.py --spot-check` re-verifying F1 identity
