@@ -170,7 +170,18 @@ async def add_source(
             cause = kind if isinstance(kind, str) and kind else type(exc).__name__
             return errors.source_unreachable(redacted, cause)
     dest_dir = root / paths.resources_destination(subdir_rel)
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    name = paths.available_name(
+        paths.slugify_uri(uri), lambda candidate: (dest_dir / candidate).exists()
+    )
+    try:
+        final = paths.ensure_within(root / RESOURCES_DIR, dest_dir / name)
+    except paths.VaultPathError as exc:
+        return errors.validation_error(str(exc), exc.details)
+    except ValueError as exc:
+        return errors.validation_error(str(exc))
+    # Boundary accepted FIRST: a symlinked `subdir` cannot make mkdir create
+    # directories outside the vault.
+    final.parent.mkdir(parents=True, exist_ok=True)
     try:
         # W-01: a declared but MISSPELLED root explodes in the tail refresh
         # (`normalize_roots` ⇒ FileNotFoundError ⇒ INTERNAL) with the file
@@ -181,10 +192,6 @@ async def add_source(
         paths.validate_roots(allowed, root)
     except paths.VaultPathError as exc:
         return errors.validation_error(str(exc), exc.details)
-    name = paths.available_name(
-        paths.slugify_uri(uri), lambda candidate: (dest_dir / candidate).exists()
-    )
-    final = paths.ensure_within(root / RESOURCES_DIR, dest_dir / name)
     try:
         writer.write_atomic(final, content)
     except paths.VaultPathError as exc:

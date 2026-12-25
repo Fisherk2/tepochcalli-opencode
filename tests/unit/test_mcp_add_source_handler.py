@@ -115,6 +115,27 @@ def test_atomic_write_leaves_no_temporary_behind(tmp_path: Path) -> None:
     assert sorted(p.name for p in inbox.iterdir()) == ["notas.md"]
 
 
+def test_symlink_subdir_escape_is_validation_error_and_never_mkdirs_outside(
+    tmp_path: Path,
+) -> None:
+    """A symlinked `subdir` escaping `00-resources/` ⇒ `VALIDATION_ERROR`, no mkdir outside."""
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (vault / "00-resources").mkdir()
+    (vault / "00-resources" / "evil").symlink_to(outside, target_is_directory=True)
+
+    payload, _calls = _run(_notas_uri(vault), "evil/new", vault=vault)
+
+    error = payload["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert "outside" in error["message"]
+    assert not (outside / "new").exists(), "mkdir must not run before the boundary check"
+    assert list(outside.iterdir()) == []
+    assert not list((vault / "00-resources").rglob("*.md")), "nothing is written"
+
+
 def test_traversal_subdir_is_validation_error_and_writes_nothing(tmp_path: Path) -> None:
     """`subdir` with `..` ⇒ `VALIDATION_ERROR`; neither convert nor refresh run."""
     payload, calls = _run(_notas_uri(tmp_path), "../escape", vault=tmp_path)
