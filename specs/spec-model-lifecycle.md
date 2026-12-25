@@ -105,9 +105,10 @@ Release seam semantics (one seam in the MCP layer):
   a CPU-only vault: on a vault whose torch has no CUDA, the seam is a no-op
   beyond dropping references and collecting.
 * **Lazy reload:** the next `search` rebuilds the reader and the read embedder
-  on demand. The first query after a release or a write is **cold** (documented
-  tradeoff: it may exceed the 500 ms warm criterion; the warm benchmark already
-  excludes cold start).
+  on demand. The first query after a release, a write, or the 300 s idle TTL
+  **reloads the model** — measured **14 372 ms cold vs 55 ms warm** for granite on
+  the reference GTX 1050 (`docs/diagnosis/beta25-field-observations.md` §T10); the
+  **500 ms criterion excludes the cold start** (TRD §6).
 
 Single-model residency rule: on a small card there is **one** local model at a
 time — write child **or** read model, never both. The release-before-spawn
@@ -132,12 +133,14 @@ deltas) and the criterion-2 status:
   median 4 814 ms.
 * The cold-inclusive p95 (**38 351 ms**) **exceeds** the 30 s TRD protocol; the
   median (21 697 ms) and steady-state rounds 5–20 (18 657–25 281 ms) are all
-  <30 s. The deviation is recorded in
+  <30 s. **Owner decision 2026-12-25:** the cold-start deviation is **accepted**
+  and the criterion-2 protocol is amended in the TRD like criterion 3 —
+  steady-state p95 **25 281 ms** (n=16), cold-inclusive **38 351 ms** recorded
+  in [docs/diagnosis/beta26-criterion2-bench.md](../docs/diagnosis/beta26-criterion2-bench.md);
+  [TD-106](../docs/TECH_DEBT.md) tracks the acceleration options (a new ADR
+  would be required). Deviation recorded in
   [ADR-035](../docs/adr/adr-035-model-lifecycle-vram-y-modelo.md) Amendment
-  2026-12-24 and [TD-106](../docs/TECH_DEBT.md); the criterion protocol is
-  unamended and the owner decision (acceleration via a new ADR vs formalised
-  cold-start deviation) is pending. Record:
-  [docs/diagnosis/beta26-criterion2-bench.md](../docs/diagnosis/beta26-criterion2-bench.md).
+  2026-12-24.
 
 ### Config key: `[embedding] idle_unload_seconds`
 

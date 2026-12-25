@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-24
 **Severity:** medium
-**Status:** diagnosed — owner decision pending (acceleration vs formalised deviation)
+**Status:** decided 2026-12-25 — cold-start deviation accepted (protocol amended; TD-106 open for acceleration)
 **Machine:** Linux host, NVIDIA GTX 1050 (2048 MiB), `device=cuda`, vault venv with the
 `cu126` torch extra (ADR-027); GPU driver version not captured in this run
 **Version:** branch `release/v0.1.0`, commit `41250c0` (bench), ADR-035 child-owned writes
@@ -98,16 +98,17 @@ and are not interchangeable.
 
 ## Verdict
 
-* **Fail (cold-inclusive):** p95 `elapsed_ms` 38 351 ms > 30 000 ms (n=20, including
-  the first rounds of a fresh process per write).
-* **Pass within the same run:** median 21 697 ms; steady-state rounds 5–20 all
-  < 30 s; `wall_ms` median 28 258.7 ms (< 30 s) though its p95 (49 877.8 ms) exceeds it.
+* **Decided 2026-12-25 — cold-start deviation accepted:** the criterion-2 protocol is
+  amended in the TRD like criterion 3 (cold start excluded); steady-state rounds
+  5–20 (n=16) p95 `elapsed_ms` **25 281 ms** < 30 000 ms; median 21 697 ms;
+  `wall_ms` median 28 258.7 ms (< 30 s) though its p95 (49 877.8 ms) exceeds it.
+* **Cold-inclusive (recorded):** p95 `elapsed_ms` 38 351 ms > 30 000 ms (n=20,
+  including the first rounds of a fresh process per write); retained as measured.
 * **No safe in-architecture acceleration:** profiling attributed the cost to the
-  spawn+import floor and the per-write cold stack import + model load. Options that
-  would change it are architectural and need an owner decision: a warm writer process
-  (reopens D-7 single residency), `fp16` as default `[embedding] precision` (ADR-036
-  default is `fp32`), or a lighter embedder path — or formalising the cold-start
-  deviation in the TRD protocol. Recorded as TD-106.
+  spawn+import floor and the per-write cold stack import + model load. Architectural
+  options remain open and need a new ADR: a warm writer process (reopens D-7 single
+  residency), `fp16` as default `[embedding] precision` (ADR-036 default is `fp32`),
+  or a lighter embedder path. Tracked as TD-106.
 
 ## Reproduction
 

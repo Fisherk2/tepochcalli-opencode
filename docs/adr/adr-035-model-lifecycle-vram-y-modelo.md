@@ -356,5 +356,14 @@ path; the alternative is to formalise the cold-start deviation in the TRD protoc
 Record: [docs/diagnosis/beta26-criterion2-bench.md](../diagnosis/beta26-criterion2-bench.md) ·
 debt [TD-106](../TECH_DEBT.md).
 
+**Owner decision 2026-12-25 — cold-start deviation accepted.** The criterion-2
+protocol is amended in [docs/TRD.md](../TRD.md) §6.1 like criterion 3: the cold
+start is excluded from the p95 budget, steady-state rounds 5–20 (n=16) p95
+**25 281 ms**; the cold-inclusive numbers (n=20 p95 38 351 ms) stay in the
+diagnosis record. In-architecture acceleration is insufficient — the locked floor
+(spawn + import) median is 4 814 ms plus the per-write `torch`/`transformers`
+import + model load + Δ — so architectural alternatives need a new ADR; TD-106
+remains open for them.
+
 ---
 *Template based on [MADR v4.0](https://adr.github.io/madr/) and [Nygard's ADR format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions).*
