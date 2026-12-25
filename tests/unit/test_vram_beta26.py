@@ -414,6 +414,38 @@ def test_sharded_index_with_missing_shard_is_unreadable(tmp_path: Path) -> None:
         required_mib(snapshot)
 
 
+def test_sharded_index_rejects_parent_escape_shard_name(tmp_path: Path) -> None:
+    """`weight_map` naming `../` ⇒ unreadable; the outside file is never counted."""
+    import json
+
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"x" * 1024)
+    index = {"weight_map": {"a": "../outside.bin"}}
+    (snapshot / "model.safetensors.index.json").write_text(json.dumps(index), encoding="utf-8")
+
+    assert vram._preferred_weight_files(snapshot) is None
+    assert vram._snapshot_weights_mib(snapshot) is None
+    with pytest.raises(FileNotFoundError):
+        required_mib(snapshot)
+
+
+def test_sharded_index_rejects_absolute_shard_name(tmp_path: Path) -> None:
+    """`weight_map` naming an absolute path ⇒ unreadable, the path never inspected."""
+    import json
+
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    index = {"weight_map": {"a": "/etc/passwd"}}
+    (snapshot / "model.safetensors.index.json").write_text(json.dumps(index), encoding="utf-8")
+
+    assert vram._preferred_weight_files(snapshot) is None
+    assert vram._snapshot_weights_mib(snapshot) is None
+    with pytest.raises(FileNotFoundError):
+        required_mib(snapshot)
+
+
 def test_bin_only_snapshot_counts_pytorch_model_bin(tmp_path: Path) -> None:
     """No safetensors at root: `pytorch_model.bin` is the loaded format."""
     snapshot = tmp_path / "snapshot"

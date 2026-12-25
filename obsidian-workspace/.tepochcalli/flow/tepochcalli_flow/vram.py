@@ -128,10 +128,15 @@ def _preferred_weight_files(model_path: Path) -> list[Path] | None:
         weight_map = parsed.get("weight_map") if isinstance(parsed, dict) else None
         if not isinstance(weight_map, dict) or not weight_map:
             return None
-        if not all(isinstance(name, str) for name in weight_map.values()):
-            return None
-        shard_names = {name for name in weight_map.values() if isinstance(name, str)}
-        shards = [model_path / name for name in sorted(shard_names)]
+        names: set[str] = set()
+        for name in weight_map.values():
+            if not isinstance(name, str):
+                return None
+            candidate = Path(name)
+            if candidate.is_absolute() or ".." in candidate.parts:
+                return None
+            names.add(name)
+        shards = [model_path / name for name in sorted(names)]
         if not all(shard.is_file() for shard in shards):
             return None
         return shards
