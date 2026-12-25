@@ -26,6 +26,7 @@ import contextlib
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 import types
@@ -35,7 +36,7 @@ import pytest
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow.config import load_config
 from tepochcalli_flow.layout import DB_RELPATH, TABLE_NAME
-from tepochcalli_mcp import errors, server
+from tepochcalli_mcp import errors, refresh_child, server
 from tepochcalli_mcp.tools import index_refresh as index_refresh_handler
 
 SHA40 = "a" * 40
@@ -632,6 +633,11 @@ def test_fresh_subprocess_timeout_is_typed_and_logged(
         stderr_text="tail sk-secret-xyz",
         timeouts=1,
     )
+    killed_groups: list[tuple[int, int]] = []
+    if refresh_child.os.name == "posix":
+        monkeypatch.setattr(
+            refresh_child.os, "killpg", lambda pid, sig: killed_groups.append((pid, sig))
+        )
 
     with (
         caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
@@ -641,7 +647,11 @@ def test_fresh_subprocess_timeout_is_typed_and_logged(
 
     assert "sk-secret-xyz" not in str(excinfo.value)
     assert "partial" not in str(excinfo.value)
-    assert fake.killed, "timeout kills the child, like `subprocess.run`"
+    if refresh_child.os.name == "posix":
+        assert killed_groups == [(fake.pid, signal.SIGKILL)]
+    else:
+        assert fake.killed
+    assert 10 in fake.communicate_timeouts, "the reap communicate is bounded"
     failed = [e for e in _json_events(caplog) if e.get("event") == "fresh_refresh_failed"]
     assert failed and failed[0]["kind"] == "timeout"
     assert "sk-secret-xyz" not in caplog.text and "***" in caplog.text

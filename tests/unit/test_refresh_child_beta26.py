@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import signal
 import subprocess
 import sys
 import types
@@ -90,6 +91,9 @@ class _FakeChild:
 
     def kill(self) -> None:
         self.killed = True
+
+    def wait(self, timeout: object = None) -> int:
+        return self.returncode
 
 
 def _explode(*_args: object, **_kwargs: object) -> None:
@@ -190,6 +194,11 @@ def test_local_normal_refresh_spawns_child_and_never_calls_refresh_blocking(
     assert "--root" in argv and "00-resources" in argv
     assert "--rebuild" not in argv, "the normal child never passes --rebuild"
     assert "--no-latency-gate" not in argv, "index_refresh keeps the gate ON by default"
+    kwargs = seen["kwargs"]
+    assert isinstance(kwargs, dict)
+    assert kwargs["errors"] == "replace"
+    if refresh_child.os.name == "posix":
+        assert kwargs["start_new_session"] is True
     assert order.index("release") < order.index("spawn"), "release BEFORE spawn (D-7)"
     assert list(report) == [
         "scanned",
@@ -594,3 +603,47 @@ def test_d4_line_without_cause_never_fabricates_a_cause() -> None:
     line = "tepochcalli_flow refresh: E_INSUFFICIENT_VRAM free_mib=0 required_mib=1764"
     assert refresh_child._child_cause_token(line) is None
     assert refresh_child._parse_child_vram_refusal(line) is None
+
+
+def test_spawn_timeout_kills_group_and_reaps_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Timeout kills the child's process group and bounds the reap `communicate`."""
+
+    class _TimeoutChild:
+        """Fake child that times out once, then returns the bounded reap output."""
+
+        pid = 777
+
+        def __init__(self) -> None:
+            self.communicate_timeouts: list[object] = []
+            self.killed = False
+
+        def communicate(self, timeout: object = None) -> tuple[str, str]:
+            self.communicate_timeouts.append(timeout)
+            if len(self.communicate_timeouts) == 1:
+                raise subprocess.TimeoutExpired(["python"], 3600, stderr="slow child")
+            return "", "reaped after kill"
+
+        def kill(self) -> None:
+            self.killed = True
+
+        def wait(self, timeout: object = None) -> int:
+            return 0
+
+    child = _TimeoutChild()
+    monkeypatch.setattr(refresh_child.subprocess, "Popen", lambda *_a, **_k: child)
+    killed_groups: list[tuple[int, int]] = []
+    monkeypatch.setattr(
+        refresh_child.os,
+        "killpg",
+        lambda pid, sig: killed_groups.append((pid, sig)),
+    )
+
+    outcome = refresh_child._spawn_refresh_child(tmp_path, [], secret=None)
+
+    assert outcome.failure_kind == "timeout"
+    assert outcome.stderr_text == "reaped after kill"
+    if refresh_child.os.name == "posix":
+        assert killed_groups == [(777, signal.SIGKILL)]
+    assert child.communicate_timeouts == [refresh_child._FRESH_REFRESH_TIMEOUT_SECONDS, 10]

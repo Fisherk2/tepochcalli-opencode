@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import signal
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -184,6 +185,16 @@ def _forward_child_stderr(stderr_text: str, secret: str | None) -> None:
             logger.info("%s", _scrubbed_line(line, secret))
 
 
+def _kill_child_tree(proc: subprocess.Popen[str]) -> None:
+    """Kill the child's process group on POSIX (session leader), else the child."""
+    if os.name == "posix":
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+    with contextlib.suppress(OSError):
+        proc.kill()
+
+
 def _spawn_refresh_child(
     vault_root: Path, extra_flags: Sequence[str], *, secret: str | None
 ) -> _ChildOutcome:
@@ -199,18 +210,26 @@ def _spawn_refresh_child(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            errors="replace",
+            start_new_session=os.name == "posix",
         )
         child_pid = proc.pid
         stdout_text, stderr_text = proc.communicate(timeout=_FRESH_REFRESH_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as exc:
         tail_text = _coerce_text(exc.stderr) or _coerce_text(exc.output)
         if proc is not None:
-            # Kill & reap like `subprocess.run` does on timeout, then collect.
+            # Kill the child's group and bound the reap, like `subprocess.run`.
+            _kill_child_tree(proc)
             try:
-                proc.kill()
-                _collected_out, collected_err = proc.communicate()
+                _collected_out, collected_err = proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    proc.kill()
+                with contextlib.suppress(Exception):
+                    proc.wait(timeout=5)
+                collected_err = ""
             except Exception:  # noqa: BLE001 — best-effort reap; the event stands
-                pass
+                collected_err = ""
             else:
                 if collected_err:
                     tail_text = collected_err
