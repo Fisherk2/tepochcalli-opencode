@@ -533,14 +533,17 @@ def test_g2_unparseable_fresh_child_stdout_logs_unparseable_kind(
     assert failed[0]["rc"] == 0
 
 
-def test_d4_round_trip_from_flow_error_lines_to_parser() -> None:
+@pytest.mark.parametrize("cause", ["out_of_memory", "device_unavailable"])
+def test_d4_round_trip_from_flow_error_lines_to_parser(cause: str) -> None:
     """D-4 round-trip: the real emitted lines parse back to the closed values."""
-    exc = InsufficientVramError(
-        cause="out_of_memory", free_mib=1250, required_mib=1298, weights_mib=594
-    )
+    exc = InsufficientVramError(cause=cause, free_mib=1250, required_mib=1298, weights_mib=594)
     line = f"tepochcalli_flow refresh: {exc}"
-    assert refresh_child._parse_child_vram_refusal(line) == ("out_of_memory", 1250, 1298)
+    assert refresh_child._parse_child_vram_refusal(line) == (cause, 1250, 1298)
+    assert refresh_child._child_cause_token(line) == cause
 
+
+def test_d4_latency_line_still_parses() -> None:
+    """D-4 round-trip for the typed latency line."""
     line = (
         "tepochcalli_flow refresh: E_PROVIDER_LATENCY latency_ms=900 "
         "threshold_ms=500 attempts_ms=450,450 cause=rate_limited"
@@ -551,3 +554,38 @@ def test_d4_round_trip_from_flow_error_lines_to_parser() -> None:
         (450, 450),
         "rate_limited",
     )
+
+
+@pytest.mark.parametrize("cause", ["out_of_memory", "device_unavailable"])
+def test_d4_event_and_parser_carry_the_line_cause(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    cause: str,
+) -> None:
+    """Child event `cause` equals the D-4 line's `cause=` (no OOM-first shadowing)."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    line = (
+        f"tepochcalli_flow refresh: E_INSUFFICIENT_VRAM cause={cause} "
+        "free_mib=0 required_mib=1764\n"
+    )
+    _patch_child(monkeypatch, _FakeChild(stderr_text=line, returncode=1), order)
+
+    with (
+        caplog.at_level("WARNING", logger="tepochcalli_mcp"),
+        pytest.raises(embedder.EmbedderInsufficientVramError) as caught,
+    ):
+        server._run_normal_refresh_subprocess(tmp_path, directories=("00-resources",))
+
+    assert caught.value.cause == cause
+    failed = [e for e in _json_events(caplog) if e.get("event") == "refresh_child_failed"]
+    assert failed and failed[0]["cause"] == cause
+    assert refresh_child._parse_child_vram_refusal(failed[0]["first_cause"]) == (cause, 0, 1764)
+
+
+def test_d4_line_without_cause_never_fabricates_a_cause() -> None:
+    """A truncated D-4 line with no `cause=` yields None in both paths."""
+    line = "tepochcalli_flow refresh: E_INSUFFICIENT_VRAM free_mib=0 required_mib=1764"
+    assert refresh_child._child_cause_token(line) is None
+    assert refresh_child._parse_child_vram_refusal(line) is None

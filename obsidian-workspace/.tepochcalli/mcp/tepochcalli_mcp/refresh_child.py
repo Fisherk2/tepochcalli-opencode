@@ -44,8 +44,8 @@ _FRESH_REFRESH_TIMEOUT_SECONDS: Final = 3600
 Bounds both refresh children (normal Δ and rebuild).
 """
 
-_CHILD_OOM_TOKENS: Final = (*OOM_MESSAGE_TOKENS, "e_insufficient_vram")
-"""Child stderr OOM fragments: flow table plus the closed VRAM refusal token."""
+_CHILD_OOM_TOKENS: Final = OOM_MESSAGE_TOKENS
+"""Child stderr OOM fragments (flow table; an explicit `cause=` is read first)."""
 
 _CHILD_DEVICE_TOKENS: Final = DEVICE_MESSAGE_TOKENS
 """Child stderr device-missing fragments (same flow table)."""
@@ -88,9 +88,12 @@ def _first_refresh_failure_line(stderr_text: str, secret: str | None) -> str | N
 
 
 def _child_cause_token(first_cause: str | None) -> str | None:
-    """Return the closed cause token; unrecognised stays `None`."""
+    """Return the closed cause token; explicit `cause=` wins, unparsed stays `None`."""
     if first_cause is None:
         return None
+    cause_match = re.search(rf"cause=({'|'.join(VRAM_CAUSES)})\b", first_cause)
+    if cause_match is not None:
+        return cause_match.group(1)
     lowered = first_cause.lower()
     if any(fragment in lowered for fragment in _CHILD_OOM_TOKENS):
         return "out_of_memory"
@@ -103,7 +106,7 @@ def _parse_child_vram_refusal(line: str | None) -> tuple[str, int, int] | None:
     """Parse the D-4 VRAM refusal ⇒ `(cause, free, required)` or `None` (never fabricated)."""
     if line is None or "E_INSUFFICIENT_VRAM" not in line:
         return None
-    cause_match = re.search(rf"cause=({'|'.join(VRAM_CAUSES)})", line)
+    cause_match = re.search(rf"cause=({'|'.join(VRAM_CAUSES)})\b", line)
     cause = cause_match.group(1) if cause_match else _child_cause_token(line)
     free_match = re.search(r"free_mib=(\d+)", line)
     required_match = re.search(r"required_mib=(\d+)", line)
