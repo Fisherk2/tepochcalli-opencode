@@ -295,7 +295,8 @@ class _VaultSearchBackend:
         (the benchmark excludes cold start; no warmer is added).
         """
         self.release_if_idle()  # D-7: search entry is a TTL check point
-        if self._reader is None:
+        reader = self._reader
+        if reader is None:
             # Double check under lock: two cold parallel searches must not
             # build two readers (and two ops/models) in a race.
             with self._reader_lock:
@@ -307,9 +308,7 @@ class _VaultSearchBackend:
                         self._vault_root / DB_RELPATH,
                         embed=_read_embedder(self._config),
                     )
-                    self._reader_last_used = monotonic()  # built: TTL clock starts
-        reader = self._reader
-        assert reader is not None  # noqa: S101 — built above or already resident
+                reader = self._reader
         self._reader_last_used = monotonic()  # refreshed on each use (TTL clock)
         return await reader.search(query, top_k, path_filter)
 

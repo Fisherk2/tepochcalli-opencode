@@ -197,6 +197,39 @@ def test_cited_chunks_rebuilds_after_release(
     assert reader_cls.builds == 2, "first query after release rebuilds (cold)"
 
 
+class _ReleasingReaderLock:
+    """Lock whose exit simulates a concurrent `release_read_model()` (D-7 race)."""
+
+    def __init__(self, backend: _VaultSearchBackend) -> None:
+        self._backend = backend
+        self._inner = backend._reader_lock
+        self._released = False
+
+    def __enter__(self) -> None:
+        self._inner.__enter__()
+
+    def __exit__(self, *exc: object) -> None:
+        self._inner.__exit__(*exc)
+        if not self._released:
+            self._released = True
+            self._backend.release_read_model()
+
+
+def test_cited_chunks_binds_local_reader_inside_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent release right after the cold build still uses the bound local reader."""
+    reader_cls = _install_counting_reader(monkeypatch)
+    backend = _backend(tmp_path)
+    backend._reader_lock = _ReleasingReaderLock(backend)  # type: ignore[assignment]
+
+    result = asyncio.run(backend.cited_chunks("q", 5, None))
+
+    assert result == []
+    assert reader_cls.builds == 1
+    assert backend._reader is None, "the simulated concurrent release dropped the reader"
+
+
 # --- (d) idle TTL ---------------------------------------------------------------
 
 
