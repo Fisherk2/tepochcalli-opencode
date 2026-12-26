@@ -289,6 +289,46 @@ def test_release_read_model_waits_for_in_flight_search(
     assert search_done.is_set()
 
 
+def test_release_read_model_gives_up_after_drain_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stuck in-flight search does not hold `release_read_model` past its deadline."""
+    monkeypatch.setattr(backend_module, "_RELEASE_DRAIN_SECONDS", 0.1)
+    backend = _backend(tmp_path)
+    started = threading.Event()
+    finish = threading.Event()
+
+    class _BlockingReader:
+        async def search(self, query: str, top_k: int, path_filter: str | None) -> list[object]:
+            started.set()
+            while not finish.is_set():
+                await asyncio.sleep(0.005)
+            return []
+
+    backend._reader = _BlockingReader()  # type: ignore[assignment]
+    backend._reader_last_used = backend_module.monotonic()
+
+    search_thread = threading.Thread(target=lambda: asyncio.run(backend.cited_chunks("q", 5, None)))
+    search_thread.start()
+    assert started.wait(timeout=5), "search started"
+
+    release_done = threading.Event()
+
+    def _run_release() -> None:
+        backend.release_read_model()
+        release_done.set()
+
+    release_thread = threading.Thread(target=_run_release)
+    release_thread.start()
+    assert release_done.wait(timeout=2), "release returns bounded despite the unfinished search"
+    assert backend._reader is None
+    assert search_thread.is_alive(), "the search is still unfinished when release returns"
+
+    finish.set()
+    search_thread.join(timeout=5)
+    release_thread.join(timeout=5)
+
+
 def test_cited_chunks_waits_while_write_residency_holds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -310,6 +350,69 @@ def test_cited_chunks_waits_while_write_residency_holds(
     assert not search_thread.is_alive()
     assert reader_cls.builds == 1
     assert results == [[]]
+
+
+def test_overlapping_write_residency_contexts_keep_search_gated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two overlapping write residencies keep the gate closed until the outer exits."""
+    reader_cls = _install_counting_reader(monkeypatch)
+    backend = _backend(tmp_path)
+    results: list[list[object]] = []
+
+    def _run_search() -> None:
+        results.append(asyncio.run(backend.cited_chunks("q", 5, None)))
+
+    with backend.write_residency():
+        with backend.write_residency():
+            pass  # the inner context exits: the outer one still owns residency
+        search_thread = threading.Thread(target=_run_search)
+        search_thread.start()
+        search_thread.join(timeout=0.2)
+        assert search_thread.is_alive(), "search stays gated while the outer write holds"
+        assert reader_cls.builds == 0, "no reader built while the outer child owns residency"
+    search_thread.join(timeout=5)
+    assert not search_thread.is_alive()
+    assert reader_cls.builds == 1
+    assert results == [[]]
+
+
+def test_cited_chunks_does_not_block_the_event_loop_during_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The write-gate wait runs off the loop: a sibling coroutine ticks meanwhile."""
+    reader_cls = _install_counting_reader(monkeypatch)
+    backend = _backend(tmp_path)
+    release = threading.Event()
+    held = threading.Event()
+    ticked = threading.Event()
+    ticked_while_held: list[bool] = []
+
+    def _hold_write() -> None:
+        with backend.write_residency():
+            held.set()
+            release.wait(timeout=2)
+            ticked_while_held.append(ticked.is_set())
+
+    holder = threading.Thread(target=_hold_write)
+    holder.start()
+    assert held.wait(timeout=5), "write residency entered"
+
+    async def run() -> list[object]:
+        search_task = asyncio.create_task(backend.cited_chunks("q", 5, None))
+        await asyncio.sleep(0)  # let the search reach the gate
+        await asyncio.sleep(0.05)
+        ticked.set()
+        assert not search_task.done(), "the search still waits on the write gate"
+        assert reader_cls.builds == 0, "no reader built while the child owns residency"
+        release.set()
+        return await asyncio.wait_for(search_task, timeout=5)
+
+    result = asyncio.run(run())
+    holder.join(timeout=5)
+    assert ticked_while_held == [True], "the loop kept ticking while the write held residency"
+    assert reader_cls.builds == 1
+    assert result == []
 
 
 # --- (d) idle TTL ---------------------------------------------------------------

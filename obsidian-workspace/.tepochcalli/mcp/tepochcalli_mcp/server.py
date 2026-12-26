@@ -68,7 +68,6 @@ import subprocess  # noqa: F401 — patch seam: tests monkeypatch `server.subpro
 import tempfile
 import threading
 import tomllib
-from collections.abc import Awaitable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Final
@@ -597,9 +596,10 @@ def _vault_config() -> Config:
     return _config_snapshot(_vault_root())[0]
 
 
-def _meta_seam() -> Awaitable[rag_status_handler.IndexMeta]:
+async def _meta_seam() -> rag_status_handler.IndexMeta:
     """T4 seam: derived `IndexMeta` — builds the lazy backend UNDER the guard."""
-    return _backend().index_meta()
+    backend = await asyncio.to_thread(_backend)
+    return await backend.index_meta()
 
 
 def _config_valid() -> bool:

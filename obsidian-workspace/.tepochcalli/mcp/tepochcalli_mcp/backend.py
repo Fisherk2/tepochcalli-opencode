@@ -18,6 +18,7 @@ first query after a release is **cold** (accepted cost, no warmer).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import gc
 import sys
@@ -94,7 +95,8 @@ class _VaultSearchBackend:
         """Gates searches against the write child and tracks in-flight searches (D-7)."""
         # Lock order: `_reader_lock` is a leaf — never acquired while holding `_residency`.
         self._active_searches = 0
-        self._write_active = False
+        self._active_writes = 0
+        """Depth of overlapping `write_residency()` contexts (gate until it reaches 0)."""
         self._state_cache: tuple[int, _IndexState] | None = None
         self._db_size_cache: tuple[int, int] | None = None
 
@@ -166,14 +168,24 @@ class _VaultSearchBackend:
     def write_residency(self) -> Iterator[None]:
         """Gate searches and drop the read model for the whole child spawn (D-7)."""
         with self._residency:
-            self._write_active = True
+            self._active_writes += 1
         try:
             self.release_read_model()
             yield
         finally:
             with self._residency:
-                self._write_active = False
-                self._residency.notify_all()
+                self._active_writes -= 1
+                if self._active_writes == 0:
+                    self._residency.notify_all()
+
+    def _enter_search(self) -> None:
+        """Wait out any write residency, then count this search as in-flight (D-7)."""
+        with self._residency:
+            # While a write child runs, searches wait here (D-7 single residency).
+            while self._active_writes:
+                self._residency.wait()
+            self._active_searches += 1
+            self._reader_last_used = monotonic()  # refreshed on each use (TTL clock)
 
     async def index_models(self) -> set[str]:
         """Set of `model` of the rows: empty ⇒ nonexistent index (`INDEX_EMPTY`).
@@ -196,7 +208,7 @@ class _VaultSearchBackend:
         a table without it keeps serving searches and only `rag_status`
         escalates (`INTERNAL`) — the pre-wave contract of this DTO.
         """
-        self.release_if_idle()  # D-7: rag_status entry is a TTL check point
+        await asyncio.to_thread(self.release_if_idle)  # D-7: rag_status entry is a TTL check point
         state = await self._index_state()
         return IndexMeta(
             rows=state.rows,
@@ -315,13 +327,8 @@ class _VaultSearchBackend:
         query pays the model load and may exceed the warm 500 ms criterion
         (the benchmark excludes cold start; no warmer is added).
         """
-        self.release_if_idle()  # D-7: search entry is a TTL check point
-        with self._residency:
-            # While a write child runs, searches wait here (D-7 single residency).
-            while self._write_active:
-                self._residency.wait()
-            self._active_searches += 1
-            self._reader_last_used = monotonic()  # refreshed on each use (TTL clock)
+        await asyncio.to_thread(self.release_if_idle)  # D-7: search entry is a TTL check point
+        await asyncio.to_thread(self._enter_search)  # blocking wait off the event loop (D-7)
         try:
             reader = self._reader
             if reader is None:
