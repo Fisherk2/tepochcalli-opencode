@@ -38,8 +38,13 @@ fn check_mcp_entry(vault: &Path) -> Result<(), WizardError> {
                 "{OPENCODE_JSON}: {MANAGED_RAG}.command is not an array"
             ))
         })?;
-    let has_arg = |arg: &str| command.iter().any(|item| item.as_str() == Some(arg));
-    if !(has_arg("-P") && has_arg("-m") && has_arg("tepochcalli_mcp")) {
+    let flag_is = |index: usize, expected: &str| command[index].as_str() == Some(expected);
+    if command.len() < 4
+        || command[0].as_str() != Some(super::phase8::mcp_python_command())
+        || !flag_is(1, "-P")
+        || !flag_is(2, "-m")
+        || !flag_is(3, "tepochcalli_mcp")
+    {
         return Err(verify_failed(&format!(
             "{OPENCODE_JSON}: {MANAGED_RAG}.command does not run `python -P -m tepochcalli_mcp`"
         )));
@@ -395,7 +400,7 @@ mod tests {
 
     #[test]
     fn verify_installation_rejects_an_entry_the_harness_cannot_start() {
-        let cases: [EntryCase; 6] = [
+        let cases: [EntryCase; 8] = [
             (
                 "no managed entry",
                 |doc| {
@@ -420,6 +425,26 @@ mod tests {
                     ]);
                 },
                 "python -P -m tepochcalli_mcp",
+            ),
+            (
+                "`-P` after the module is inert",
+                |doc| {
+                    doc["mcp"]["servers"][MANAGED_RAG]["command"] = serde_json::json!([
+                        super::super::phase8::mcp_python_command(),
+                        "-m",
+                        "tepochcalli_mcp",
+                        "-P"
+                    ]);
+                },
+                "python -P -m tepochcalli_mcp",
+            ),
+            (
+                "wrong interpreter",
+                |doc| {
+                    doc["mcp"]["servers"][MANAGED_RAG]["command"] =
+                        serde_json::json!(["python", "-P", "-m", "tepochcalli_mcp"]);
+                },
+                "does not run",
             ),
             (
                 "no cwd",
