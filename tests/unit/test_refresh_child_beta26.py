@@ -605,6 +605,58 @@ def test_d4_line_without_cause_never_fabricates_a_cause() -> None:
     assert refresh_child._parse_child_vram_refusal(line) is None
 
 
+def test_spawn_timeout_second_timeout_falls_back_to_kill_and_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reap that times out again still kills, waits bounded and keeps the exception tail."""
+
+    class _AlwaysTimeoutChild:
+        """Fake child whose every `communicate` times out."""
+
+        pid = 778
+
+        def __init__(self) -> None:
+            self.communicate_timeouts: list[object] = []
+            self.killed = False
+            self.wait_timeouts: list[object] = []
+
+        def communicate(self, timeout: object = None) -> tuple[str, str]:
+            self.communicate_timeouts.append(timeout)
+            if len(self.communicate_timeouts) == 1:
+                raise subprocess.TimeoutExpired(["python"], 3600, stderr="slow child")
+            raise subprocess.TimeoutExpired(["python"], 10)
+
+        def kill(self) -> None:
+            self.killed = True
+
+        def wait(self, timeout: object = None) -> int:
+            self.wait_timeouts.append(timeout)
+            return 0
+
+    child = _AlwaysTimeoutChild()
+    monkeypatch.setattr(refresh_child.subprocess, "Popen", lambda *_a, **_k: child)
+    if refresh_child.os.name == "posix":
+        monkeypatch.setattr(refresh_child.os, "killpg", lambda pid, sig: None)
+
+    outcome = refresh_child._spawn_refresh_child(tmp_path, [], secret=None)
+
+    assert outcome.failure_kind == "timeout"
+    assert outcome.stderr_text == "slow child", "the exception tail survives the failed reap"
+    assert child.killed
+    assert child.wait_timeouts == [5]
+    assert child.communicate_timeouts == [refresh_child._FRESH_REFRESH_TIMEOUT_SECONDS, 10]
+
+
+def test_cause_token_takes_precedence_over_message_table() -> None:
+    """An explicit `cause=` wins over an OOM fragment in the same line."""
+    line = (
+        "tepochcalli_flow refresh: E_INSUFFICIENT_VRAM cause=device_unavailable "
+        "free_mib=0 required_mib=1764 CUDA out of memory"
+    )
+    assert refresh_child._child_cause_token(line) == "device_unavailable"
+    assert refresh_child._parse_child_vram_refusal(line) == ("device_unavailable", 0, 1764)
+
+
 def test_spawn_timeout_kills_group_and_reaps_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
