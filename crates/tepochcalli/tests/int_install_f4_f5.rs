@@ -400,13 +400,14 @@ fn i5_ok_runs_sync_frozen_with_project_env() {
         python.ends_with("python") || python.ends_with("python.exe"),
         "import check must use the venv interpreter, got: {python}"
     );
-    assert_eq!(import_args.len(), 2);
-    assert_eq!(import_args[0], "-c");
+    assert_eq!(import_args.len(), 3);
+    assert_eq!(import_args[0], "-P");
+    assert_eq!(import_args[1], "-c");
     assert!(
-        import_args[1].contains("import markitdown")
-            && import_args[1].contains("tepochcalli_mcp.tools.search"),
+        import_args[2].contains("import markitdown")
+            && import_args[2].contains("tepochcalli_mcp.tools.search"),
         "R6/T4: markitdown and the tools subpackage must import, got: {}",
-        import_args[1]
+        import_args[2]
     );
     assert_sentinels_intact(vault.path());
 }

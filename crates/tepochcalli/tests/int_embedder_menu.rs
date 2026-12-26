@@ -544,6 +544,7 @@ fn local_cpu_writes_config_after_gate() {
     assert_eq!(
         &call.args,
         &[
+            "-P",
             "-m",
             "tepochcalli_flow",
             "embed-check",
@@ -620,6 +621,7 @@ fn id_libre_estima_antes_del_gate() {
     assert_eq!(
         &proc.calls()[0].args,
         &[
+            "-P",
             "-m",
             "tepochcalli_flow",
             "embed-check",

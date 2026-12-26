@@ -128,7 +128,7 @@ fn probe_subprocess(
         (PROBE_API_KEY_ENV, api_key),
         (PROBE_API_VERSION_ENV, ""),
     ];
-    let args = ["-m", FLOW_MODULE, EMBED_PROBE_SUBCOMMAND];
+    let args = ["-P", "-m", FLOW_MODULE, EMBED_PROBE_SUBCOMMAND];
     match run_flow_cli(proc, vault, &args, &env, None, None, probe_timeout()) {
         Ok(out) => match json_bool(&out.stdout, "ok") {
             Some(true) => match (
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(seen.len(), 1, "a single spawn");
         assert_eq!(
             seen[0].1,
-            ["-m", "tepochcalli_flow", "embed-probe"],
+            ["-P", "-m", "tepochcalli_flow", "embed-probe"],
             "fixed argv with no secrets"
         );
         assert!(

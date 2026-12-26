@@ -107,7 +107,7 @@ pub(super) fn stash_gate_cause(cause: Option<GateCause>) {
     });
 }
 
-/// Spawn trunk of gate (T11): `venv python -m tepochcalli_flow embed-check
+/// Spawn trunk of gate (T11): `venv python -P -m tepochcalli_flow embed-check
 /// --model <id> [--revision <sha>]`; The trust flag travels ONLY when the user
 /// has already confirmed interactively (ADR-020 §4.4). The boolean is
 /// explicit: non-grant callers retain their previous argv.
@@ -123,7 +123,14 @@ pub(super) fn spawn_gate_with_trust(
     device: Option<&str>,
     extra_env: &[(&str, &str)],
 ) -> Result<CommandOutput, WizardError> {
-    let mut args: Vec<&str> = vec!["-m", FLOW_MODULE, GATE_SUBCOMMAND, "--model", model_id];
+    let mut args: Vec<&str> = vec![
+        "-P",
+        "-m",
+        FLOW_MODULE,
+        GATE_SUBCOMMAND,
+        "--model",
+        model_id,
+    ];
     if let Some(sha) = revision {
         args.push("--revision");
         args.push(sha);
@@ -140,7 +147,7 @@ pub(super) fn spawn_gate_with_trust(
     run_flow_cli(proc, vault, &args, extra_env, token, cancel, gate_timeout())
 }
 
-/// Repo metadata probe (C6): `venv python -m tepochcalli_flow
+/// Repo metadata probe (C6): `venv python -P -m tepochcalli_flow
 /// probe-custom-code --model <id> --revision <sha40>`. Requires pinned SHA;
 /// It doesn't download weights or care about the model, so it can run BEFORE
 /// any consent.
@@ -156,6 +163,7 @@ pub(super) fn spawn_probe(
         proc,
         vault,
         &[
+            "-P",
             "-m",
             FLOW_MODULE,
             PROBE_SUBCOMMAND,

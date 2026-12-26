@@ -96,6 +96,12 @@ enum Milestone {
 /// Sub-milestone by argv: I4 (`uv python`/`venv`) and I5 (`sync` + import
 /// check, gate and sidecar). Any other spawn remains in `Plain` (no false tag).
 fn step_for(args: &[&str]) -> Milestone {
+    // `-P` before `-m`/`-c` keeps the vault cwd out of `sys.path`; milestone
+    // on the interpreter flag that follows it.
+    let args = match args.first().copied() {
+        Some("-P") => args.get(1..).unwrap_or_default(),
+        _ => args,
+    };
     match args.first().copied() {
         // `uv python install` lowers CPython; `uv venv` is its closure (same
         // milestone, without duplicating the ✔: only the first one is
@@ -505,6 +511,30 @@ mod tests {
         ));
         assert!(matches!(
             step_for(&["-m", "tepochcalli_flow", "probe-custom-code"]),
+            Milestone::Plain
+        ));
+        // `-P` prefix keeps the same milestones.
+        assert!(matches!(
+            step_for(&["-P", "-c", "import torch"]),
+            Milestone::Label(CHECKING_IMPORTS)
+        ));
+        assert!(matches!(
+            step_for(&[
+                "-P",
+                "-m",
+                "tepochcalli_flow",
+                "embed-check",
+                "--model",
+                "m"
+            ]),
+            Milestone::Gate
+        ));
+        assert!(matches!(
+            step_for(&["-P", "-m", "tepochcalli_flow", "refresh"]),
+            Milestone::Label(INDEXING_VAULT)
+        ));
+        assert!(matches!(
+            step_for(&["-P", "-m", "tepochcalli_flow", "probe-custom-code"]),
             Milestone::Plain
         ));
     }

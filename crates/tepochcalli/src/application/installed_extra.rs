@@ -200,7 +200,7 @@ pub fn run_device_probe(
     let interpreter = python.to_str().ok_or(WizardError::Internal)?;
     let out = proc.run_with_timeout(
         interpreter,
-        &["-c", DEVICE_CHECK, device],
+        &["-P", "-c", DEVICE_CHECK, device],
         &project,
         &[],
         std::time::Duration::from_secs(120),
@@ -418,9 +418,10 @@ mod tests {
         run_device_probe(&ok, vault.path(), "cuda:2").expect("capable fake passes");
         let calls = ok.calls.borrow();
         assert_eq!(calls.len(), 1, "{calls:?}");
-        assert_eq!(calls[0][0], "-c");
-        assert_eq!(calls[0][1], DEVICE_CHECK, "script is the shared constant");
-        assert_eq!(calls[0][2], "cuda:2", "device as argv, not interpolated");
+        assert_eq!(calls[0][0], "-P");
+        assert_eq!(calls[0][1], "-c");
+        assert_eq!(calls[0][2], DEVICE_CHECK, "script is the shared constant");
+        assert_eq!(calls[0][3], "cuda:2", "device as argv, not interpolated");
         drop(calls);
 
         let bad = ProbeFake {

@@ -147,7 +147,7 @@ pub fn run_deps_sync(
         run_checked(
             proc,
             interpreter,
-            &["-c", IMPORT_CHECK],
+            &["-P", "-c", IMPORT_CHECK],
             &project,
             &[],
             INSTALL_SYNC_TIMEOUT,

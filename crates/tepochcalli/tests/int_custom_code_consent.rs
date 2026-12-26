@@ -132,7 +132,11 @@ fn non_interactive_custom_code_is_model_invalid_with_no_writes_and_names_reentry
     );
     let probe = proc.probe_calls();
     assert_eq!(probe.len(), 1, "a single metadata probe");
-    assert!(probe[0].args.iter().any(|arg| arg == PROBE_SUBCOMMAND));
+    assert_eq!(
+        &probe[0].args[..4],
+        ["-P", "-m", "tepochcalli_flow", PROBE_SUBCOMMAND],
+        "-P precedes -m so the vault cwd cannot shadow modules"
+    );
     assert!(
         probe[0].args.iter().any(|arg| arg == "--revision"),
         "the probe requires a pinned SHA"

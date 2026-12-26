@@ -517,8 +517,9 @@ mod tests {
             3,
             "sync + import-check + device probe: {calls:?}"
         );
-        assert_eq!(calls[2][0], "-c", "probe argv: {:?}", calls[2]);
-        assert_eq!(calls[2][2], "cuda", "device as argv: {:?}", calls[2]);
+        assert_eq!(calls[2][0], "-P", "probe argv: {:?}", calls[2]);
+        assert_eq!(calls[2][1], "-c", "probe argv: {:?}", calls[2]);
+        assert_eq!(calls[2][3], "cuda", "device as argv: {:?}", calls[2]);
         drop(dir);
     }
 
