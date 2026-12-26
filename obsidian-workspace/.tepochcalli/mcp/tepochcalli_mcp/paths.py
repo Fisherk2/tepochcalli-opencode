@@ -341,14 +341,10 @@ def ensure_within(base: Path, target: Path) -> Path:
     """Defense in depth (T5): resolved `target` must fall inside `base`.
 
     Last check BEFORE writing, after composing the final destination — if a future
-    slug/collision refactor composed an escaping path,
-    it cuts here with `ValueError`. **That `ValueError` is NOT user
-    validation:** in `add_source` real validation (`validate_source_uri`/
-    `validate_subdir`) already ran BEFORE with its `VALIDATION_ERROR`; if THIS
-    check fires, the previous chain failed — a bug of ours, and the handler
-    lets `@errors.internal_guard` turn it into a loud `INTERNAL`
-    (T6 correction to the docstring, CP-B risk R3): defense in depth
-    must SOUND, not disguise itself as an argument error.
+    slug/collision refactor composed an escaping path, or a symlink escape
+    makes it land outside, it cuts here with `ValueError`. `add_source` maps
+    that `ValueError` to `VALIDATION_ERROR` at the edge (B′ boundary: symlink/
+    escape is user-visible input), so it never leaks as `INTERNAL`.
     """
     resolved = target.resolve()
     if not resolved.is_relative_to(base.resolve()):

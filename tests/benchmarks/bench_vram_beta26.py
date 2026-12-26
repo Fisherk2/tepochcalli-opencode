@@ -4,8 +4,10 @@ What it measures (single foreground run, `just bench-vram`):
 
 1. Baseline GPU used before anything is spawned.
 2. Field snapshots as-is (read-only symlink): `vram.required_mib` per model and
-   one real `index_refresh` against MPNet (the preflight sums EVERY regular
-   file under the snapshot — field dirs carry onnx/openvino/tf copies).
+   one real `index_refresh` against MPNet. Since ADR-036 O2 only the preferred
+   loaded format's weights count (duplicate onnx/openvino/tf copies never
+   count) plus 192+512 MiB reserves; the T10 numbers in the diagnosis predate
+   that retune.
 3. Minimal `save()`-format copies (root files <100 MiB or `model.safetensors`,
    plus `1_Pooling/` — the shape `model_store._fetch_and_save` publishes):
    MPNet cold child index, parent read-model residency, warm search latency.

@@ -171,7 +171,7 @@ async def run_conversion(spec: Mapping[str, object], *, command: list[str] | Non
     err_fd, err_name = tempfile.mkstemp(prefix="tepochcalli-convert-err-", suffix=".log")
     os.close(err_fd)
     payload = json.dumps({**spec, "out": out_name}).encode("utf-8")
-    argv = command or [sys.executable, "-m", "tepochcalli_mcp.convert_worker"]
+    argv = command or [sys.executable, "-P", "-m", "tepochcalli_mcp.convert_worker"]
     try:
         with open(err_name, "w+b") as err_handle:
             proc = await asyncio.create_subprocess_exec(

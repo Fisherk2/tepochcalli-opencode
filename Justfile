@@ -540,9 +540,9 @@ ci: python-sync quality test-mcp-tools test-mcp-wire test-engine test-converter 
 logs-prune:
     bash scripts/logs-prune.sh
 
-# Any accidental `.venv` is created by a hand-run `uv` without
-# UV_PROJECT_ENVIRONMENT. It does not touch sources or `venv/`.
-# DESTRUCTIVE: deletes local caches and accidental `.venv` directories.
+# DESTRUCTIVE: deletes local caches, accidental `.venv` directories and the
+# local project venv (the next `just` recipe re-syncs it). It never touches
+# sources.
 clean: logs-prune
     rm -r -f .pytest_cache .ruff_cache .mypy_cache {{flow_dir}}/venv
     find . -name .git -prune -o -type d -name __pycache__ -prune -exec rm -r -f {} +

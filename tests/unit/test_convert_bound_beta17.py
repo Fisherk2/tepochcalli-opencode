@@ -46,6 +46,27 @@ async def _wait_pidfile(pidfile: Path) -> int:
     raise AssertionError("el worker falso nunca escribió su pid")
 
 
+def test_convert_bound_beta17_runner_uses_safe_path_flag_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default spawn argv passes `-P` before `-m` (a vault `tepochcalli_mcp/` cannot shadow)."""
+    from tepochcalli_mcp import convert_worker
+
+    seen: list[str] = []
+
+    async def _capture(*argv: object, **_kwargs: object) -> object:
+        seen.extend(str(item) for item in argv)
+        raise RuntimeError("captured")
+
+    monkeypatch.setattr(convert_worker.asyncio, "create_subprocess_exec", _capture)
+    with pytest.raises(RuntimeError, match="captured"):
+        asyncio.run(convert_worker.run_conversion({"mode": "fake"}))
+
+    assert seen[0] == sys.executable
+    assert seen.index("-P") < seen.index("-m"), "the safe-path flag precedes -m"
+    assert seen[-1] == "tepochcalli_mcp.convert_worker"
+
+
 def test_convert_bound_beta17_runner_kills_hung_worker_on_timeout(tmp_path: Path) -> None:
     """Runner: a short `wait_for` over the hung command leaves it dead (no orphan)."""
     from tepochcalli_mcp import convert_worker
