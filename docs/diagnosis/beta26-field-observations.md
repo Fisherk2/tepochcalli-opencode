@@ -1,0 +1,455 @@
+# Close diagnosis — Field observations on beta.26 (beta.27 cycle)
+
+> Field cycle over `0.1.0-beta.26` (owner report, 2026-12-29, Linux, GTX 1050 2048 MiB): seven
+> items with verified diagnostics — first OpenCode open after `tepochcalli update` times out the
+> MCP startup (P1), `index_refresh()` answers `E_MODEL_INVALID` while `rag_status` prescribes the
+> mismatch rebuild (P1, latent since beta.23), the Change Embedder menu contradicts itself on
+> installed models/execution/weight and loses unknown `[embedding]` keys (P1 contract gap + P2),
+> three large PDFs still fail `embed_failed` OOM despite the new VRAM preflight (P1), the payload
+> `permissions` array carries dead rules and Update never refreshes it (P2), the field log covers
+> only the last refresh child (evidence note), and `CHANGELOG.md` needs unifying into one
+> `0.1.0` section (P2 doc task). Root cause, verified file:line and proposed steps follow.
+
+**Issue:** Owner field report — seven observations on `0.1.0-beta.26`
+**Date:** 2026-12-29
+**Severity:** high (four P1 items, three P2 items)
+**Status:** diagnosed
+
+---
+
+## Summary
+
+The beta.26 release hardened the model lifecycle (VRAM preflight, FP16 opt-in, child-owned writes,
+closed-cause observability), yet the field cycle surfaces four P1 defects and three P2 items.
+**Item 1 (P1):** the first OpenCode open after `tepochcalli update` fails the MCP
+`tepochcalli-rag` startup with `Request timed out`; a restart connects. The server emits no
+startup line, the managed `opencode.json` entry sets only `timeout.execution`, and the update
+leaves 17 changed payload `.py` files with fresh mtimes (cold `.pyc`). **Item 2 (P1, latent since
+`4d17c57` beta.23):** `_refresh_once` checks the CUDA device (`_guard_device`) before the index
+mismatch, so a mismatch plus an unusable CUDA build returns `E_MODEL_INVALID` ("not
+materializable… run `index_refresh()`") in ~59 s while `rag_status` says `E_MODEL_MISMATCH` with
+`fix_hint` "Run index_refresh() to rebuild" — both sides contradict each other and the contract
+(`E_INSUFFICIENT_VRAM`). **Item 3 (P1 contract gap + P2):** the Change Embedder menu faithfully
+implements ADR-020/ADR-023 (V-10 is an execution-mode selector, installed models are listed
+read-only), which contradicts the user's expectation; the header reads the persisted TOML
+`device` while the hardware block says "VRAM: no GPU detected", the weight field sums all files
+(10 851.1 MB for MPNet vs a 1102 MiB load), and C3 drops unknown `[embedding]` keys (`precision`).
+**Item 4 (P1):** three large PDFs fail `embed_failed` OOM even after the preflight passes; the
+preflight is load-viability, not batch budget — the write path embeds 64-window batches across up
+to 4 concurrent documents, and `CUBLAS_STATUS_ALLOC_FAILED` is unclassified (`cause=null`).
+**Item 5 (P2):** 26 deny rules in the global `permissions` array are shadowed by later broader
+denies, one rule is dead by glob shape, spec counts are stale (323/313 vs 324), and Update never
+refreshes `permissions`. **Item 6:** the surviving log contains only one refresh child run, so
+Items 1–3 leave no log evidence. **Item 7 (P2):** `CHANGELOG.md` holds 26 beta sections (1,289
+lines); unifying them into `## [0.1.0]` requires a version bump or the release guards break.
+
+## Symptoms
+
+### Item 1 — First OpenCode open after `tepochcalli update` fails the MCP startup (P1)
+
+- First OpenCode open after `tepochcalli update`: MCP `tepochcalli-rag` status failed,
+  `Request timed out`; restarting OpenCode connects.
+- The MCP log (`tepochcalli-rag.log`) has no startup or heartbeat line — nothing to relate the
+  timeout to.
+
+### Item 2 — `index_refresh()` returns `E_MODEL_INVALID` where `rag_status` says `E_MODEL_MISMATCH` (P1, latent since `4d17c57` beta.23)
+
+- After update: old index holds 44 rows from the old model; config is local with `device=cuda`;
+  at that moment torch had no usable CUDA.
+- `rag_status`: `degraded` / `E_MODEL_MISMATCH`, `model_matches_config: false`, `fix_hint` from
+  `FIX_MODEL_MISMATCH` ("Run `index_refresh()` to rebuild with the configured model…",
+  `errors.py:50-54`).
+- `index_refresh()` returned `E_MODEL_INVALID` after ~59 s, with no `RefreshReport`; rows stayed
+  44.
+
+### Item 3 — Change Embedder menu contradictions (P1 contract gap + P2)
+
+- Installed local models are listed in the header but cannot be selected.
+- Header reads `Execution: CUDA` while the hardware block reads `VRAM: no GPU detected`.
+- Weight line shows `10851.1 MB` for MPNet (all files in the snapshot directory).
+
+### Item 4 — Three large PDFs fail `embed_failed` OOM despite passing the VRAM preflight (P1)
+
+- Log `tepochcalli-rag.log`: line 2 preflight passes
+  (`weights_mib=595 context_reserve_mib=192 activation_headroom_mib=512 required_mib=1299 free_mib=1936`).
+- 1,032 `CUDACachingAllocator` allocation-failure lines (`total: 2091253760`, ~1.95 GiB; failed
+  requests up to 758 MiB: 794820608, 744488960, 717225984, 627048448, 614465536 B).
+- `335-pages.pdf`: `Discarded … embed_failed — RuntimeError: CUDA error: CUBLAS_STATUS_ALLOC_FAILED
+  when calling cublasCreate(handle) cause=unclassified` (L191).
+- `1313-pages.pdf` (L980) and `952-pages.pdf` (L1076): `Discarded … embed_failed — OutOfMemoryError:
+  CUDA out of memory … of which 2.38 MiB is free`.
+- `refresh: fin scanned=7 indexed=4 skipped=3 elapsed_ms=743432` (L1093); the child event
+  `refresh_child_done` reports `rc=0` partial success (L1094).
+
+### Item 5 — Payload `permissions` duplicates and stale spec counts (P2)
+
+- `obsidian-workspace/opencode.json` holds 324 global rules: 0 exact duplicates, 0
+  contradictions, 26 deny rules shadowed by later broader denies, 1 rule dead by glob shape.
+- Counts drift in specs: tested 324, documented 323 and 313.
+- Update never refreshes `permissions`, so old vaults keep old policies forever.
+
+### Item 6 — Log examination
+
+- The surviving `tepochcalli-rag.log` covers only the post-fix refresh child run (Item 4); no
+  evidence exists for Items 1–3.
+
+### Item 7 — Unify `CHANGELOG.md` into `0.1.0` (P2 doc task)
+
+- `CHANGELOG.md` is 1,289 lines: `[Unreleased]` (with stale process evidence), 26 beta sections,
+  footer instructions.
+- Rewriting the top heading to `## [0.1.0]` without a version bump breaks the release guards.
+
+## Root Cause
+
+### Item 1 — Cold file imports + host 30 s startup timeout, and no startup signal in the log
+
+- **No startup emission.** `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/__main__.py`
+  logs only a warning when the persistent log cannot be opened (`:82`) and an info line on clean
+  exit (`:95`); `server.py` logs only `mcp_tool_error` (`:323-339`). Nothing records the process
+  start, pid, or version.
+- **Heavy startup import chain.** `__main__.py:18-21` imports `tepochcalli_mcp.server`, whose
+  module level (`server.py:75-108`) imports `mcp.server.mcpserver`, `tepochcalli_flow.{config,layout}`,
+  `tepochcalli_mcp.{budget,convert_worker,diagnostics,embedder,formats,paths,refresh_child,summary}`,
+  `backend`, `refresh_rebuild` and all 7 `tools.*`. A heavy transitive import enters here:
+  `embedder.py:58` → `tepochcalli_flow.model_store.snapshot_defect` → `model_store.py:54`
+  `from huggingface_hub.utils.tqdm import tqdm as hub_tqdm`.
+- **Confirmed lazy** (not paid at startup): cocoindex/lancedb (`server.py:182` in `_vault_root`
+  only, `app.py:62-65`, `backend.py:231`), torch (`flow/__main__.py:215`), markitdown (converter
+  child), litellm (`backend.py:432`).
+- **Fresh bytecode on update.** Update U3 publishes the payload via per-file `rename` (skips
+  identical files) with scope `.opencode/` + `.tepochcalli/`, excluding venv/db/models/bin/toml
+  (`update.rs:40-59`); no step precompiles bytecode. `git diff b2ff1b6 e3d3f29 -- obsidian-workspace`
+  changes **17 payload `.py` files** between beta.25 and beta.26 ⇒ new mtimes ⇒ cold `.pyc` on
+  the first spawn.
+- **The host gives 30 s for startup.** Repo evidence at `beta16-field-report.md:332` ("host's
+  30 s `startup`"). Measured cold costs in the repo: locked spawn+import floor 4,813.7 ms median
+  (`beta26-criterion2-bench.md:76-85`); TD-38 first `index_refresh` 251 s vs 13 s warm
+  (`docs/TECH_DEBT.md:107`); beta.11 cold import-check 175.3 s and ML imports 269.4 s
+  (`specs/spec-installer-wizard.md:210`). No lock is held at MCP startup; `refresh.lock` is
+  acquired inside `refresh_blocking` (`app.py:854`).
+- **Managed config fixes only execution.** The payload managed entry
+  (`obsidian-workspace/opencode.json:121-123`) sets only `"timeout": {"execution": 3600000}`;
+  the merge (`phase8.rs:171-204`) preserves sibling `timeout` subkeys (pinned by
+  `crates/tepochcalli/tests/int_phase_f8_mcp_merge.rs:392,414`). `spec-mcp-server.md:348` freezes
+  only `timeout.execution`.
+
+### Item 2 — Device guard runs before the mismatch check and maps to the wrong code
+
+- **Ordering.** `server.py:384` calls `_guard_device(config)` **before** `server.py:385`
+  `mismatch = _index_mismatch()`. `tools/rag_status.py:185-197` never checks the device.
+- **`_guard_device`** (`server.py:285-300`): for `provider=local` and `device` starting `cuda`,
+  it imports `tepochcalli_flow.__main__` and calls `_precheck_cuda_device` (`flow/__main__.py:200-235`:
+  `import torch` `:215`, `torch.cuda.is_available()` `:231`), raising `EmbedderModelError(str(exc))`
+  at `:300`.
+- **Wrong mapping.** `tools/index_refresh.py:97-101` maps `EmbedderModelError` →
+  `errors.model_invalid(cause=exc.cause)` whose message (`errors.py:305-322`) is "The embedding
+  model is not materializable (failed download or not an embedding model)" and `FIX_MODEL_INVALID`
+  (`errors.py:70-74`) says to run `index_refresh()`; the device text is dropped, and the log keeps
+  only the code (`mcp_tool_error`, `server.py:323-339`).
+- **What the reversed order would do.** `_index_mismatch()` (`server.py:303-320`) →
+  `rebuild_on_mismatch` (`refresh_rebuild.py:43-186`) logs `mismatch_detected`, holds
+  `write_residency`, spawns `python -P -m tepochcalli_flow refresh --rebuild` (bounded); the child
+  `refresh_blocking(rebuild=True)` (`app.py:879-886`) takes the lock (`:854`), runs
+  `_rebuild_preflight` (`:689-710`: `check_free_vram` `:704`, embedder build + control embed
+  `:706-710`), then `_wipe_rebuild_artifacts` (`:750-796`), with the breaker unarmed. A
+  device-unavailable failure in the child is `InsufficientVramError(cause="device_unavailable",
+  free_mib=0, required_mib=…)` (`vram.py:228-268`, raise `:252-257`) → `E_INSUFFICIENT_VRAM` with
+  `FIX_INSUFFICIENT_VRAM` naming `device = "cpu"` (`errors.py:98-102`).
+- **Contract already says so.** ADR-034 §4 items 6–7 (`docs/adr/adr-034-model-swap-wipe-rebuild.md:98-104`),
+  `specs/spec-mcp-server.md:226-227` and `specs/spec-model-lifecycle.md:258-281` assign
+  device/VRAM failures to `E_INSUFFICIENT_VRAM`; `E_MODEL_INVALID` is only "not an embedding
+  model / corrupted `MODEL_DIR` snapshot".
+- **The ~59 s is not proven.** There are no per-step timing logs; candidates are the cold
+  `tepochcalli_flow.app` import (`server.py:375-379`) and the cold `torch` import + CUDA init
+  inside `_guard_device` on fuseblk (compare TD-38).
+- **Adjacent P2 note.** `rag_status` reports `ok` whenever `models ⊆ {configured}` (`issubset`,
+  `tools/rag_status.py:185`; docstring `:26-29`), so an all-fail rebuild that leaves 0 rows reads
+  `ok` with an empty index while `index_refresh` answered `E_MODEL_MISMATCH`.
+
+### Item 3 — UI faithfully implements a contract the field reads as broken
+
+- **Contract.** ADR-020 `:414`, `:424`, `:430`: V-10 is an execution-mode selector, "the menu
+  offers no models", the HF ID is always typed in V-11/V-12. ADR-023 `:90-92`: C1 lists `MODEL_DIR`
+  with an update/install badge, C2 downloads a new `<slug>@<sha>` (or re-pins HEAD), C3 rewrites
+  the TOML and ends. `specs/spec-installer-wizard.md:239-241`, `specs/spec-embeddings.md:340`,
+  `docs/backlog/wizard-cli-vistas.md:222-262` (V-10/V-11 display only).
+- **Current UI.** V-10 `ask_mode` (`ui_wizard.rs:557-589`) rows from `embedder_options.rs:23-53`
+  (GPU rows probe-gated `:28-43`); installed listing read-only (`ui_wizard.rs:194-227`); picking
+  requires HF metadata for a 40-hex SHA unless `--revision` is given (`embedder_estimate.rs:423-495`,
+  offline failure at `:435-445`); unchanged ID skips download only when
+  `snapshot_is_materialized` (`snapshots.rs:78-85`) and C2 re-pins HEAD.
+- **Contradiction sources.** Header (`embedder_header`, `installed.rs:66-79`) and
+  `active_execution` (`ui_wizard.rs:164-182`) read the persisted TOML `device`; the hardware block
+  prints `VRAM: no GPU detected` when `facts.gpus` is empty (`ports/ui.rs:122-124`).
+  `gpu_probe` (`adapters/host.rs:204-234`) only looks for `nvidia-smi`/`rocm-smi` in PATH
+  (`find_tool_in`, `GPU_TIMEOUT`), conflating "no GPU" with "tool absent or failed", with no
+  fallback. At runtime with persisted `cuda` and no GPU, the flow precheck raises
+  `DeviceUnsupportedError` and the MCP maps it to `device_unavailable` (Item 2).
+- **Weight.** `dir_bytes` (`embedder_snapshots.rs:29-51`) sums raw bytes of every file in the
+  snapshot directory (`.cache/`, duplicate formats); `format_gb` (`:75-80`) divides by 1e9;
+  `model_fields_block` (`ui_wizard.rs:213-227`) divides by 1e6 (`:218`) → decimal "10851.1 MB".
+  ADR-036 `:29-33` measured the same MPNet snapshot at 11245 MiB all-files vs 1102 MiB F32 load.
+  The flow uses preferred-format weights (`_preferred_weight_files`/`_snapshot_weights_mib`,
+  `vram.py:110-172`).
+- **C3 drops unknown `[embedding]` keys.** `write_change_config` (`embedder_stages.rs:394-460`)
+  rebuilds `[embedding]` with `local_config` (`embedder_config.rs:125-142`: provider/model/revision/device;
+  plus `trust_remote_code` only if consent is taken again, `embedder_stages.rs:454-456`), keeping
+  `[chunking]` and `[extraction]` (`:457`, `:409-421`) but losing `precision` and an existing
+  `trust_remote_code`.
+
+### Item 4 — Unbounded batch windows against a 2 GiB card, and an unclassified CUBLAS error
+
+- **Write path batches 64 chunks for every provider.** `EMBED_BATCH_SIZE=64`
+  (`embed_batch.py:19`) launched in `asyncio.gather` windows (`:35-41`) with no length sort, no
+  OOM down-shift and no `empty_cache`; up to 4 documents in flight (`max_inflight` default 4,
+  `app_chunks.py:529`; docstring `:277-278`). The pinned op's `RetryWithSmallerBatch` halves the
+  batch to 1 and re-raises; concurrent documents refill the card.
+- **Regression vector.** Commit `920a410` (beta.20, `feat: embeddings por lotes en la escritura`)
+  replaced the per-chunk sequential local embed with 64-windows for all providers
+  (`specs/spec-rag-engine.md:452-461`, FZ-2; `:458` states the local path also goes through
+  `embed_texts`). Pre-beta.20 local embedding was batch 1 sequential. beta.24/25 field reports
+  already had the local large-PDF OOM; beta.26 added the preflight, FP16 opt-in, child seam and
+  observability — not a batch policy.
+- **Preflight is load-viability, not batch budget.** 512 MiB headroom is defensible for model
+  load + control embed (granite BF16 595 MiB; FP16 opt-in does not change a BF16 model).
+- **Classification gap.** `OOM_MESSAGE_TOKENS` (`config.py:456`) misses
+  `CUBLAS_STATUS_ALLOC_FAILED`; the class-name set holds only `OutOfMemoryError` (`:448`), so
+  `_local_resource_token` returns `None` (`:482-496`) and the 335 failure travels `cause: null`.
+  The parent logs the first `Discarded … embed_failed` line (`refresh_child.py:74-77, 394-398`),
+  which in `tepochcalli-rag.log:1094` is the 335 CUBLAS line, masking the two OOM ones.
+- **Breaker not implicated.** `_EmbedBreaker` (`app_chunks.py:199-233`) counts consecutive failed
+  files; the three failures are genuine embed failures, not breaker aborts.
+
+### Item 5 — Shadowed rules, dead glob shapes, stale counts, and Update leaving `permissions` frozen
+
+- **Verified policy facts** (`obsidian-workspace/opencode.json`, 1,771 lines, `permissions` at
+  L149–1770, 324 entries): 0 exact duplicates, 0 contradictions under the repo simulator
+  (`tests/unit/test_payload_permissions.py:148-166`). **26 deny entries** are shadowed by later
+  broader denies (1-based array entries): shell 121, 130, 135, 136, 138, 139, 140, 141, 142, 143,
+  151, 152, 153, 154, 155, 165, 183, 184, 185, 186, 187, 207, 267, 268; read 293, 306. Pruning
+  them changes zero effective behavior under the repo's glob semantics (`_glob_to_regex`,
+  `:148-153`).
+- **Unguarded array.** `test_no_rule_is_shadowed` (`tests/unit/test_payload_permissions.py:273-281`)
+  only inspects inline agent blocks, never the global array.
+- **Dead by shape.** Entry 242 `shell deny 'export PATH=[^$]*'`: brackets are literals in the
+  glob engine, and a real `export PATH=/tmp` resolves to entry 11 (`*` → `ask`), so the intended
+  deny never fires.
+- **Intentional mirror.** The cross-action `shell`/`read` mirror of secret paths (4 pairs) is
+  intentional.
+- **Stale counts.** 324 asserted at `tests/unit/test_payload_permissions.py:176` and
+  `tests/unit/test_opencode_payload_registration.py:111`; 323 at
+  `specs/spec-payload-permissions.md:442,486`; 313 at `specs/spec-payload-agents.md:465`,
+  `specs/spec-payload-vault.md:308,365`, `SPEC.md:123,139,146`; 324 in ARCHITECTURE/ADR-012.
+- **Update never touches `permissions`.** `update.rs:44-49` scopes are `.opencode/`,
+  `.tepochcalli/` and the key-merged `opencode.json`; `refresh_managed_config` (`:302-305`) calls
+  `merge_mcp_config`; `phase8.rs::merge_servers` (`:171-204`) merges only `mcp.servers.*`;
+  `staging.rs:270-276` leaves `opencode.json` out of raw publishing (test
+  `merge_publish_leaves_opencode_json_to_the_key_merge`, `staging.rs:421-422`); ADR-024 §4.1
+  (`:60-78`) and §4.2 (`:91-92`) match. Zero wizard `src`/`tests` references to the JSON
+  `"permissions"` field. Old vaults therefore keep their old `permissions` forever.
+
+### Item 6 — What the log covers
+
+- `tepochcalli-rag.log` (repo root, gitignored `*.log`) is byte-identical to the vault copy
+  (`../test/.tepochcalli/logs/tepochcalli-rag.log`): sha256 `0424acd2…aff1`, 192,407 B, 1,095
+  lines.
+- It contains only the post-fix refresh child run, starting at L1
+  `refresh: started … pid=14770 phase=preflight`; it holds no startup line, no `mismatch_detected`
+  and no `mcp_tool_error`, so Items 1–3 have no log evidence. Its failure contents are described
+  in Item 4.
+
+### Item 7 — Why `CHANGELOG.md` cannot simply be rewritten
+
+- Structure: 1,289 lines; `[Unreleased]` L8–20 (stale process evidence, e.g. L12–15); 26 beta
+  sections from beta.26 (L21–52) to beta.1 (L847–1266, holding Phases 1–6 detail); footer
+  "Contributing to the CHANGELOG" L1269–1289. No link-reference definitions at the bottom.
+- Guards: `release.yml:50-56` (`tag == Cargo.toml version` and
+  `grep -q "^## \[${version}\]" CHANGELOG.md`), `publish.yml:48-53` (same grep), release-notes
+  extraction `release.yml:134-138`; the beta publish script requires a prerelease version shape
+  (`scripts/pypi-publish-beta.sh:12-16`, regex `^[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+$`).
+- `crates/tepochcalli/Cargo.toml:3` is `0.1.0-beta.26`; writing `## [0.1.0]` without bumping the
+  version breaks both guards (the tag would also have to be `tepochcalli-v0.1.0`).
+- `CONTRIBUTING.md:3` names the version, and §3.3 requires a full `just ci` before releasing; a
+  stable version cannot use the beta publish script.
+
+## Impact
+
+| Dimension | Assessment |
+| ----------- | ------------ |
+| Users affected | subset — every vault updated to beta.26 (Item 1), local CUDA vaults (Items 2–4), old vaults across updates (Item 5) |
+| Functionality | broken on Items 1–4 (MCP first open, misleading rebuild error, menu/TOML friction, large PDFs unindexed); Items 5–7 are policy/spec/doc debt |
+| Data integrity | safe — Item 2's wrong code precedes any write; Item 4 leaves rows/report honest; Item 3's C3 does lose `precision` on rewrite |
+| Reproducibility | Item 1 environment-specific (cold `.pyc` + 30 s host timeout); Items 2–4 deterministic on a 2 GiB CUDA card; Items 5, 7 deterministic |
+
+## Environment
+
+- **Platform:** Linux, NVIDIA GTX 1050 (2048 MiB), CC 6.1, fuseblk/NTFS-3G vault.
+- **Version:** `tepochcalli 0.1.0-beta.26`, branch `release/v0.1.0`, HEAD `e3d3f29` (published on
+  PyPI 2026-12-26).
+- **Configuration:** `provider=local`, `device=cuda`, granite
+  `ibm-granite/granite-embedding-311m-multilingual-r2`; vault roots `00-resources/`; host
+  `opencode serve` spawning local-stdio `tepochcalli_mcp`.
+
+## Proposed Solution
+
+Steps only (no code), contract-first where a contract changes.
+
+### Item 1 — startup timeout, bytecode pre-warm, startup log (P1)
+
+1. **Managed timeout key + spec amendment:** extend the managed entry's `timeout` with a
+   `startup` value (e.g. 180000 ms) in the payload `opencode.json` and the wizard's
+   `expected_rag_entry` merge (sibling subkeys already preserved, `phase8.rs:171-204`); amend
+   `spec-mcp-server.md:348` (currently freezes only `timeout.execution`) and the
+   `int_phase_f8_mcp_merge` pin. A merge-key extension, not a new code.
+2. **Pre-warm bytecode at the end of update:** after U3/U5, compile the new `mcp` + `flow`
+   bytecode (compileall or an import check over new modules) so the first spawn does not pay cold
+   `.pyc`.
+3. **Additive startup log line:** in `__main__.py` after logging is configured, emit pid, version
+   and monotonic start (plus the first `tools/list` once served) — log-only, no wire change.
+4. **Move the `huggingface_hub` import** in `model_store.py:54` inside the download helper so MCP
+   boot no longer pulls `hf_hub` via `embedder.py:58`.
+5. **Do not preload torch/model at startup** (beta16 F5.4's rejection stands: it would make the
+   host startup timeout worse).
+
+### Item 2 — ordering, error code, `rag_status` device signal (P1)
+
+1. **Move `_index_mismatch()` above `_guard_device()`** in `_refresh_once` (`server.py:384-385`)
+   so a real mismatch takes the ADR-034 rebuild path, whose child preflight classifies the device
+   failure as `E_INSUFFICIENT_VRAM`.
+2. **No-mismatch device failure:** return `E_INSUFFICIENT_VRAM` (`cause=device_unavailable`,
+   `free_mib/required_mib` from the preflight) or, at minimum, keep the device cause text in
+   `message`/`fix_hint`; log the refused cause (amend the `spec-mcp-server` code table to allow
+   `E_INSUFFICIENT_VRAM` from the pre-index guard).
+3. **Optional `rag_status` device signal:** add an additive health signal so `rag_status`
+   (`tools/rag_status.py:185-197`) does not read `ok` when the persisted device cannot run, and
+   does not read `ok` on a 0-row index after an all-fail rebuild (revisit the `issubset` vacuity
+   in `:26-29`).
+4. **Tests:** mismatch + fake torch-without-CUDA takes the rebuild path and never returns
+   `E_MODEL_INVALID`; child `E_INSUFFICIENT_VRAM` propagation through the parent; ordering
+   regression test.
+
+### Item 3 — Change Embedder contract amendment (P1 contract gap + P2)
+
+1. **Amend the contract:** ADR-020 (2026-12-03 amendment) + ADR-023 C1/C2 +
+   `spec-installer-wizard`/`spec-embeddings` (+ `docs/backlog/wizard-cli-vistas.md` V-11) to
+   allow an installed-snapshot row in V-11 while keeping V-10 as the execution-mode selector and
+   `NO_DEFAULT` intact. Row shape: `<hf-id> @ <sha7> (<weight>) [(active)]`, plus
+   "Type a new HuggingFace ID" and "Cancel".
+2. **Reuse the materialized snapshot SHA verbatim** (skip the HEAD re-pin for an installed row;
+   offline-safe) instead of requiring HF metadata.
+3. **Annotate contradictions:** mark the execution row unavailable when the persisted device is
+   `cuda*` and no NVIDIA probe exists; distinguish "tool absent" from "probe failed" in
+   `gpu_probe`/`hardware_lines` (`adapters/host.rs:204-234`, `ports/ui.rs:122-124`).
+4. **Weight label:** show the preferred-format weight (same rule as `vram.py:110-172`) with an
+   honest unit label instead of the raw directory sum (`embedder_snapshots.rs:29-51`,
+   `ui_wizard.rs:213-227`).
+5. **Preserve unknown `[embedding]` keys in C3** (`precision`, existing `trust_remote_code`) as
+   `[chunking]`/`[extraction]` are preserved (`embedder_stages.rs:394-460`,
+   `embedder_config.rs:125-142`).
+6. **Tests per CODE_STYLE tiers:** pure parser/config tests, `int_` for menu/preservation,
+   `e2e_` for the installed-row pick and offline behavior.
+
+### Item 4 — local CUDA batch policy, CUBLAS classification (P1)
+
+1. **Local CUDA batch policy:** smaller write window for `provider=local` + `cuda*` (e.g. 8–16,
+   measured on the GTX 1050), `max_inflight=1` for that path; on PyTorch OOM or CUBLAS allocation
+   failure: `torch.cuda.empty_cache()`, halve the window, retry down to leaf 1, then per-file
+   `embed_failed` + `out_of_memory`. Keep the 64-window for the API path (FZ-2). Amend
+   `spec-rag-engine` FZ-2 (`:452-461`) for the local window/concurrency.
+2. **Classification fix:** add `cublas_status_alloc_failed` to `OOM_MESSAGE_TOKENS`
+   (`config.py:456`); closed token `out_of_memory` unchanged (no wire change). Parent
+   `embed_failed_cause` (`refresh_child.py:394-398`) prefers a classified cause over the first
+   unclassified `Discarded` line.
+3. **Keep the VRAM preflight as-is** — it is not the cause here; removing it contradicts
+   ADR-035 §4.3 / ADR-036 §4.2 and would need a new ADR. Optionally measure
+   `expandable_segments` (A6) if fragmentation persists.
+4. **Tests:** classification unit tests (CUBLAS token), adaptive-window embed test, concurrency
+   split test, wire `cause` test.
+
+### Item 5 — permissions hygiene, counts, Update merge (P2)
+
+1. **Prune the 26 shadowed deny rules** (324 → 298), update the two test assertions
+   (`test_payload_permissions.py:176`, `test_opencode_payload_registration.py:111`), fix the
+   spec counts (323/313 stale refs).
+2. **Fix entry 242** `export PATH=[^$]*` to a glob the engine understands, or remove it.
+3. **Extend the shadow detector** to the global array plus an effective-policy-set probe.
+4. **If the owner approves**, amend ADR-024 §4.1/§4.2 to merge `permissions` during Update, with
+   an `int_update` test over an old vault.
+
+### Item 6 — Evidence note
+
+- No code change; when Item 1's startup log lands, a future first-open failure will be
+  diagnosable from the log.
+
+### Item 7 — CHANGELOG unification (P2 doc task)
+
+1. Draft one curated `## [0.1.0] - <date>` section (Keep a Changelog categories, target ≤~150
+   lines), dropping `[Unreleased]` and all 26 beta sections; optionally keep a one-line pointer
+   that full detail remains in git history/tags/PyPI.
+2. Decide the version bump to `0.1.0` (`crates/tepochcalli/Cargo.toml:3`, `pyproject`, locks,
+   `CONTRIBUTING.md:3`, `SPEC.md` references) and the date; a stable release cannot use the beta
+   publish script — it needs tag `tepochcalli-v0.1.0` + `release.yml` + full `just ci`
+   (CONTRIBUTING §3.3).
+
+## Workarounds
+
+> ⚠️ **WORKAROUND (Items 1–2)**
+> After `tepochcalli update`, open the vault once, let the MCP time out, then restart OpenCode
+> (or reopen the session); the second spawn reuses warm `.pyc` and connects. For Item 2, when
+> `rag_status` shows `E_MODEL_MISMATCH` and `index_refresh()` returns `E_MODEL_INVALID`, set
+> `device = "cpu"` in `.tepochcalli/tepochcalli.toml` (or fix the CUDA torch build) and rerun
+> `index_refresh()`; the mismatch rebuild then proceeds.
+>
+> ⚠️ **WORKAROUND (Item 3)**
+> Keep `[embedding] precision` / `trust_remote_code` in mind: re-add them after any
+> `config embedder` Change operation until C3 preserves unknown `[embedding]` keys.
+>
+> ⚠️ **WORKAROUND (Item 4)**
+> Index large PDFs one at a time, and consider `device = "cpu"` for the huge ones on a 2 GiB
+> card until the local CUDA batch policy lands.
+
+## Recurrences
+
+| Date | Similar Issue | Variation |
+| --- | --- | --- |
+| 2026-12-17 | beta.22 Obs. 2–3 ([beta22](beta22-field-observations.md)) | swap error surfaced opaque `INTERNAL`; `cuda*` over CPU torch precheck; remedy prescribed a call that could not be invoked |
+| 2026-12-21 | beta.23 Obs. 7 ([beta23](beta23-field-observations.md)) | `fix_hint` prescribed the very `index_refresh()` that had just failed |
+| 2026-12-22 | beta.24 ([beta24](beta24-field-observations.md)) | local large-PDF `embed_failed` and fetch/reindex loop; large-PDF OOM already present |
+| 2026-12-23 | beta.25 ([beta25](beta25-field-observations.md)) | GTX 1050 2 GiB large-PDF `embed_failed` OOM; preflight added in beta.26 did not change the batch budget |
+| 2026-12-17 | beta.16 F5.4 ([beta16](beta16-field-report.md)) | first-open/first-search cold cost and the host 30 s `startup` timeout documented before |
+
+_Item 1 (first open after update) and Item 4 (large-PDF OOM) repeat across cycles; the batch
+policy and the startup pre-warm are candidates for automation in the release checklist (TD-92)._
+
+## References
+
+- Field log: `tepochcalli-rag.log` (repo root, gitignored; copy of
+  `../test/.tepochcalli/logs/tepochcalli-rag.log`, 1,095 lines, sha256 `0424acd2…aff1`).
+- Code — MCP: `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/{__main__.py,server.py,embedder.py,backend.py,refresh_child.py,refresh_rebuild.py,errors.py}`,
+  `tools/{index_refresh.py,rag_status.py}`.
+- Code — flow: `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/{__main__.py,app.py,app_chunks.py,embed_batch.py,config.py,vram.py,model_store.py}`.
+- Code — wizard: `crates/tepochcalli/src/application/{update.rs,phase8.rs,staging.rs,embedder_stages.rs,embedder_config.rs,embedder_options.rs,embedder_estimate.rs,embedder_snapshots.rs,snapshots.rs,installed.rs}`,
+  `src/adapters/{ui_wizard.rs,host.rs}`, `src/ports/ui.rs`,
+  `crates/tepochcalli/tests/int_phase_f8_mcp_merge.rs`.
+- Payload: `obsidian-workspace/opencode.json` (timeout `:121-123`, permissions `:149-1770`).
+- Tests: `tests/unit/test_payload_permissions.py`, `tests/unit/test_opencode_payload_registration.py`.
+- Decisions: ADR-020, ADR-023, [ADR-024](../adr/adr-024-update-backup-merge.md),
+  [ADR-034](../adr/adr-034-model-swap-wipe-rebuild.md),
+  [ADR-035](../adr/adr-035-model-lifecycle-vram-y-modelo.md),
+  [ADR-036](../adr/adr-036-retune-vram-precision-fp16.md).
+- Specs: [spec-mcp-server](../../specs/spec-mcp-server.md),
+  [spec-model-lifecycle](../../specs/spec-model-lifecycle.md),
+  [spec-installer-wizard](../../specs/spec-installer-wizard.md),
+  [spec-embeddings](../../specs/spec-embeddings.md),
+  [spec-rag-engine](../../specs/spec-rag-engine.md),
+  [spec-payload-permissions](../../specs/spec-payload-permissions.md).
+- Prior diagnoses: [beta.16](beta16-field-report.md), [beta.22](beta22-field-observations.md),
+  [beta.23](beta23-field-observations.md), [beta.24](beta24-field-observations.md),
+  [beta.25](beta25-field-observations.md), [beta.26 criterion-2 bench](beta26-criterion2-bench.md).
+- Release/docs: `CHANGELOG.md`, `CONTRIBUTING.md`, `.github/workflows/{release,publish}.yml`,
+  `scripts/pypi-publish-beta.sh`, [TECH_DEBT.md](../TECH_DEBT.md) (TD-38, TD-92).
+
+---
+
+_Diagnosis created for the beta.26 field cycle (owner report, 2026-12-29). Update this file if a
+fix reveals additional insights._
