@@ -63,6 +63,9 @@ server).
 from __future__ import annotations
 
 import ast
+import json
+import os
+import subprocess
 import sys
 from collections import deque
 from pathlib import Path
@@ -736,3 +739,73 @@ def test_mcp_package_never_imports_the_write_engine_at_module_level() -> None:
         "module-level write-engine imports in tepochcalli_mcp/ (lazy function-level "
         "imports only):\n" + "\n".join(violations)
     )
+
+
+# --- S4b: MCP startup import purity (fresh subprocess, `sys.modules`) ----------
+#
+# The AST walker above is scope-blind and cannot prove runtime absence
+# (dynamic imports, transitive execution at import time). The behavioural
+# twin is the fresh-subprocess pin in `test_model_lifecycle_beta26.py`
+# (`test_importing_mcp_server_does_not_drag_the_write_engine`, cross-ref'd
+# in the T08 section): S4b extends that pin to the full first-open startup
+# chain — `huggingface_hub` must stay out of the MCP boot (it entered via
+# `embedder -> model_store` at module level), and `model_store` alone must
+# import hub-free until a download actually runs.
+
+
+def _fresh_import_loaded(module: str, watch: tuple[str, ...]) -> dict[str, bool]:
+    """Fresh interpreter: import `module`; report which `watch` roots got loaded."""
+    flow_dir = str(_PACKAGE_DIRS[PACKAGE].parent)
+    mcp_dir = str(_PACKAGE_DIRS[MCP_PACKAGE].parent)
+    pythonpath = os.pathsep.join(
+        part for part in (flow_dir, mcp_dir, os.environ.get("PYTHONPATH", "")) if part
+    )
+    env = {**os.environ, "PYTHONPATH": pythonpath}
+    code = (
+        f"import json, sys, {module}\n"
+        f"watch = {list(watch)!r}\n"
+        "print(json.dumps({name: name in sys.modules for name in watch}))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    loaded: dict[str, bool] = json.loads(proc.stdout.strip())
+    return loaded
+
+
+def test_mcp_startup_import_purity_server_loads_no_heavy_module() -> None:
+    """S4b: importing `tepochcalli_mcp.server` loads no hub/torch/engine.
+
+    Diagnosis Item 1: the first OpenCode open after an update paid a cold
+    import of the Hub client (via `embedder.py` → `model_store.py:54`)
+    before the first stdio frame. The startup chain must stay hub-free —
+    and the already-lazy torch/cocoindex/lancedb must stay out too.
+    """
+    loaded = _fresh_import_loaded(
+        MCP_COMPOSITION_ROOT,
+        (MCP_COMPOSITION_ROOT, "huggingface_hub", "torch", "cocoindex", "lancedb"),
+    )
+    assert loaded[MCP_COMPOSITION_ROOT] is True, "sanity: the import really happened"
+    for module in ("huggingface_hub", "torch", "cocoindex", "lancedb"):
+        assert loaded[module] is False, f"importing the MCP server dragged in {module}"
+
+
+def test_mcp_startup_import_purity_model_store_loads_no_hub() -> None:
+    """S4b: `tepochcalli_flow.model_store` alone imports hub-free.
+
+    `snapshot_defect` (the read-path predicate `embedder` consumes at MCP
+    startup) needs no Hub client; the `tqdm` progress classes are built
+    lazily by `_progress_class` on the download path only.
+    """
+    loaded = _fresh_import_loaded(
+        f"{PACKAGE}.model_store",
+        (f"{PACKAGE}.model_store", "huggingface_hub"),
+    )
+    assert loaded[f"{PACKAGE}.model_store"] is True, "sanity: the import really happened"
+    assert loaded["huggingface_hub"] is False, "importing model_store dragged in huggingface_hub"

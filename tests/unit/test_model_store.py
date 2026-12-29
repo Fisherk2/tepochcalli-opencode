@@ -583,14 +583,16 @@ def test_dry_run_denominator_and_patterns_exclude_the_heavy_formats(
     assert recorded["snap_patterns"] == expected
     assert "300 bytes" in caplog.text
     seen: dict[str, object] = {}
-    real_init = model_store.hub_tqdm.__init__
+    tqdm_class = recorded["tqdm_class"]
+    hub_tqdm = next(c for c in tqdm_class.__mro__ if c.__module__ == "huggingface_hub.utils.tqdm")
+    real_init = hub_tqdm.__init__
 
     def _spy(self: object, *args: object, **kwargs: object) -> None:
         seen.update(kwargs)
         real_init(self, *args, **kwargs)  # type: ignore[arg-type, no-untyped-call]
 
-    monkeypatch.setattr(model_store.hub_tqdm, "__init__", _spy)
-    recorded["tqdm_class"](desc="x", total=1, disable=True)  # type: ignore[operator]
+    monkeypatch.setattr(hub_tqdm, "__init__", _spy)
+    tqdm_class(desc="x", total=1, disable=True)  # type: ignore[operator]
     assert seen["file"] is sys.stderr, "progress goes to stderr, never to stdout"
 
 
@@ -604,7 +606,7 @@ def test_stderr_tqdm_keeps_writing_when_stderr_is_not_a_tty(
     """
     assert not sys.stderr.isatty(), "the scenario under test is non-TTY stderr"
 
-    bar = model_store._StderrTqdm(total=4, disable=None)  # what HF injects
+    bar = model_store._progress_class(4)(total=4, disable=None)  # what HF injects
     # Looked at BEFORE `close()`: tqdm auto-disables itself at `close()` (double-close
     # guard), so afterwards it would always be True and the test would prove nothing.
     assert bar.disable is False, "non-TTY cannot disable the bar"
@@ -682,14 +684,16 @@ def test_unknown_total_emits_status_text_without_a_percentage(
     assert "unknown size" in caplog.text
     assert "%" not in caplog.text
     seen: dict[str, object] = {}
-    real_init = model_store.hub_tqdm.__init__
+    tqdm_class = recorded["tqdm_class"]
+    hub_tqdm = next(c for c in tqdm_class.__mro__ if c.__module__ == "huggingface_hub.utils.tqdm")
+    real_init = hub_tqdm.__init__
 
     def _spy(self: object, *args: object, **kwargs: object) -> None:
         seen.update(kwargs)
         real_init(self, *args, **kwargs)  # type: ignore[arg-type, no-untyped-call]
 
-    monkeypatch.setattr(model_store.hub_tqdm, "__init__", _spy)
-    recorded["tqdm_class"](desc="x", total=1, disable=True)  # type: ignore[operator]
+    monkeypatch.setattr(hub_tqdm, "__init__", _spy)
+    tqdm_class(desc="x", total=1, disable=True)  # type: ignore[operator]
     assert "{percentage}" not in str(seen["bar_format"])
     assert seen["file"] is sys.stderr
 

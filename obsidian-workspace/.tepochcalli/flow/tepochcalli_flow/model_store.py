@@ -49,11 +49,14 @@ import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Final, Protocol
-
-from huggingface_hub.utils.tqdm import tqdm as hub_tqdm
+from typing import TYPE_CHECKING, Final, Protocol
 
 from .config import Config, model_slug
+
+if TYPE_CHECKING:
+    # Annotation-only (S4b): the runtime import lives in `_progress_class`,
+    # so importing this module never drags `huggingface_hub` into MCP startup.
+    from huggingface_hub.utils.tqdm import tqdm as hub_tqdm
 
 logger = logging.getLogger(__name__)
 
@@ -114,33 +117,39 @@ type ModelLoader = Callable[..., _LoadableModel]
 """Injectable loader (`SentenceTransformer` in production; double in tests)."""
 
 
-class _StderrTqdm(hub_tqdm):
-    """HF bar on stderr, visible even if stderr is a pipe (non-TTY).
-
-    HF injects `disable=is_tqdm_disabled(log_level)`, which with the logger at WARNING
-    is worth `None` (`huggingface_hub/utils/tqdm.py:342` of the pin), and then `tqdm`
-    4.70.1 turns the bar off for non-TTY (`tqdm/std.py:979-980`). The wizard reads stderr
-    through a pipe: without this explicit `disable=False` the user does not see the download.
-    `HF_HUB_DISABLE_PROGRESS_BARS`/`disable_progress_bars()` keep ruling:
-    `hub_tqdm.__init__` reapplies them afterwards (`utils/tqdm.py:242`).
-    """
-
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        kwargs["file"] = sys.stderr
-        kwargs["disable"] = False
-        super().__init__(*args, **kwargs)  # type: ignore[no-untyped-call]  # unannotated HF tqdm
-
-
-class _StatusOnlyTqdm(_StderrTqdm):
-    """Without `{percentage}`: with an unknown total only status text is emitted."""
-
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        kwargs["bar_format"] = "{desc}: {n_fmt} [{elapsed}, {rate_fmt}]"
-        super().__init__(*args, **kwargs)
-
-
 def _progress_class(total: int | None) -> type[hub_tqdm]:
-    """Bar with percentage only if the real denominator exists; otherwise, status."""
+    """Progress bar class for a download: percentage only with a real total.
+
+    The Hub `tqdm` import and its two subclasses live HERE (S4b): importing
+    this module — the MCP startup chain reaches it via
+    `tepochcalli_mcp.embedder` (`snapshot_defect`) — must not drag
+    `huggingface_hub` into the boot. Reached only when a download runs.
+    """
+    from huggingface_hub.utils.tqdm import tqdm as hub_tqdm
+
+    class _StderrTqdm(hub_tqdm):
+        """HF bar on stderr, visible even if stderr is a pipe (non-TTY).
+
+        HF injects `disable=is_tqdm_disabled(log_level)`, which with the logger at WARNING
+        is worth `None` (`huggingface_hub/utils/tqdm.py:342` of the pin), and then `tqdm`
+        4.70.1 turns the bar off for non-TTY (`tqdm/std.py:979-980`). The wizard reads stderr
+        through a pipe: without this explicit `disable=False` the user does not see the download.
+        `HF_HUB_DISABLE_PROGRESS_BARS`/`disable_progress_bars()` keep ruling:
+        `hub_tqdm.__init__` reapplies them afterwards (`utils/tqdm.py:242`).
+        """
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            kwargs["file"] = sys.stderr
+            kwargs["disable"] = False
+            super().__init__(*args, **kwargs)  # type: ignore[no-untyped-call]  # unannotated HF tqdm
+
+    class _StatusOnlyTqdm(_StderrTqdm):
+        """Without `{percentage}`: with an unknown total only status text is emitted."""
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            kwargs["bar_format"] = "{desc}: {n_fmt} [{elapsed}, {rate_fmt}]"
+            super().__init__(*args, **kwargs)
+
     return _StderrTqdm if total else _StatusOnlyTqdm
 
 

@@ -10,12 +10,15 @@ degraded stderr-only startup, never a crash.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 from collections.abc import Iterator
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import pytest
+import tepochcalli_mcp
 import tepochcalli_mcp.__main__ as mcp_main
 from anyio import BrokenResourceError, ClosedResourceError
 
@@ -113,3 +116,55 @@ def test_main_starts_without_file_log_when_path_is_unwritable(
     _patch_run(monkeypatch, None)
 
     mcp_main.main()  # degraded to stderr-only: no exception
+
+
+# --- S4b: one structured startup line (pid, version, monotonic) ----------------
+
+
+def test_mcp_startup_line_is_one_structured_log_record(
+    caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """S4b: `_log_startup()` emits exactly one JSON line on the logging channel.
+
+    The line carries pid + the package `__version__` (single source:
+    `tepochcalli_flow.version.payload_version`) + a monotonic reading, in the
+    house event shape (`mcp_tool_error`/`refresh_refused`). Stdout stays
+    clean: it is the JSON-RPC channel.
+    """
+    with caplog.at_level(logging.INFO, logger="tepochcalli_mcp"):
+        mcp_main._log_startup()
+
+    records = [r for r in caplog.records if "mcp_startup" in r.getMessage()]
+    assert len(records) == 1, "exactly one startup line per emit"
+    event = json.loads(records[0].getMessage())
+    assert event["event"] == "mcp_startup"
+    assert event["pid"] == os.getpid()
+    assert event["version"] == tepochcalli_mcp.__version__
+    assert isinstance(event["monotonic"], float)
+    assert event["monotonic"] > 0
+    assert capsys.readouterr().out == "", "the startup line must never reach stdout"
+
+
+def test_main_emits_mcp_startup_exactly_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """S4b: `main()` emits the startup line once, after logging is configured."""
+    _vault(tmp_path=tmp_path, monkeypatch=monkeypatch)
+    _patch_run(monkeypatch, None)
+
+    with caplog.at_level(logging.INFO):
+        mcp_main.main()
+
+    records = [r for r in caplog.records if "mcp_startup" in r.getMessage()]
+    assert len(records) == 1, "one startup line per process, not per tool call"
+
+
+def test_mcp_startup_failure_never_breaks_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """S4b: a failing log emit is swallowed — startup never crashes because of it."""
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("log down")
+
+    monkeypatch.setattr(mcp_main, "_log_json_event", _boom)
+
+    mcp_main._log_startup()  # best-effort: no exception escapes

@@ -92,15 +92,15 @@
 
 ## S4 — The MCP survives the first OpenCode open
 
-- [ ] **S4a** (`rust-engineer`): managed entry `timeout.startup = 180000` + `timeout.catalog = 180000`
+- [x] **S4a** (`rust-engineer`): managed entry `timeout.startup = 180000` + `timeout.catalog = 180000`
       (`execution = 3600000` intact); `merge_servers` imposes both; `int_phase_f8_mcp_merge.rs` pinned.
-- [ ] **S4b** (`python-pro`): one startup line (pid, version, monotonic); lazy `huggingface_hub` import
+- [x] **S4b** (`python-pro`): one startup line (pid, version, monotonic); lazy `huggingface_hub` import
       in `model_store.py:54`; no model/torch preload at startup.
-- [ ] **S4c** (`rust-engineer`): best-effort `compileall` over `.tepochcalli/{mcp,flow}` after U5
+- [x] **S4c** (`rust-engineer`): best-effort `compileall` over `.tepochcalli/{mcp,flow}` after U5
       (`-P`, never importing torch); failure logged and ignored; outside the rollback compensation.
-- [ ] **Tests:** merge startup/catalog test · warm-`.pyc` test after an update ·
+- [x] **Tests:** merge startup/catalog test · warm-`.pyc` test after an update ·
       `test_architecture.py` asserts no `huggingface_hub`/`torch`/`cocoindex`/`lancedb` on the MCP import.
-- [ ] **Gate:** `just rust-ci` · `just python-test-file architecture` · `just quality` ·
+- [x] **Gate:** `just rust-ci` · `just python-test-file architecture` · `just quality` ·
       `just md-lint`.
 
 ## S5 — Permissions hygiene and Update propagation
