@@ -137,14 +137,14 @@ green · no stray `0.1.0-beta.26` outside the git history.
 
 ## CP-615-6 — Phase close
 
-- [ ] `just quality` · `just rust-ci` · `just md-lint` green.
+- [x] `just quality` · `just rust-ci` · `just md-lint` green. (Close 2026-12-29: 1272 passed; 854 passed/0 failed; 0 issues.)
 - [x] One version truth (`0.1.0`) across Cargo, the payload, the locks and the docs.
 - [x] One curated `## [0.1.0]` CHANGELOG section.
-- [ ] The diagnosis carries the field artefacts (GPU measurement or the declared omne).
-- [ ] No tag, no Release, no PyPI, no push.
-- [ ] Review: `code-reviewer` over the phase diff (correctness, readability, architecture, security,
-      tests) — `just rust-ci`/`just quality` must stay green after the fixes.
+- [x] The diagnosis carries the field artefacts (GPU measurement or the declared omne). (S2c deferred by owner: omne recorded in diagnosis execution note; no measurement claimed.)
+- [x] No tag, no Release, no PyPI, no push.
+- [x] Review: `code-reviewer` over the phase diff (correctness, readability, architecture, security,
+      tests) — verdict REQUEST CHANGES; 1 Important (C3 cross-provider) + D-4 gating fixed (`b91e736`, `2b86801`); gates re-run green after fixes.
 - [ ] **Declared residual:** `just ci` is mandatory once before the future contractual
       `tepochcalli-v0.1.0` tag (`CONTRIBUTING.md` §3.3) — not run in this phase.
-- [ ] Atomic commits (one logical decision each) on `release/v0.1.0`; the tree left clean and ready
+- [x] Atomic commits (one logical decision each) on `release/v0.1.0`; the tree left clean and ready
       for an explicit release order.

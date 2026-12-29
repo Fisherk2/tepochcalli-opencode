@@ -449,6 +449,12 @@ policy and the startup pre-warm are candidates for automation in the release che
 - Release/docs: `CHANGELOG.md`, `CONTRIBUTING.md`, `.github/workflows/{release,publish}.yml`,
   `scripts/pypi-publish-beta.sh`, [TECH_DEBT.md](../TECH_DEBT.md) (TD-38, TD-92).
 
+## Phase 6.15 execution note (2026-12-29)
+
+- S1–S6 implemented on `release/v0.1.0` (contract first, then per-slice commits; `0.1.0` prepared, not tagged or published). Final review fixes on top: C3 drops the other provider's known keys on Change (no stale `api_key` survives a provider switch), and the embed down-shift is gated to the local-CUDA window only (API/CPU window 64 propagates OOM immediately, as before S2).
+- **S2c measurement deferred (owner decision, 2026-12-29 — hardware available later):** the GTX 1050 window 8 vs 16 measurement was **not** run; no measurement is claimed. Window 8 remains unmeasured — the shipped guarantee on 2 GiB cards is the adaptive down-shift 8→4→2→1 with `max_inflight=1` for local CUDA. Residual: record per-file outcome, elapsed per document and peak VRAM on the GTX 1050 before trusting window 8 beyond the down-shift.
+- `server.py` at 940 lines sits in the pre-existing 701–1000 band (justified per CODE_STYLE: the S1 gate/state wiring lives there; the new cause state was extracted to `refresh_state.py` instead of growing a new module surface in the server).
+
 ---
 
 _Diagnosis created for the beta.26 field cycle (owner report, 2026-12-29). Update this file if a
