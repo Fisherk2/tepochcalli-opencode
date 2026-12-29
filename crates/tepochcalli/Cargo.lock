@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "tepochcalli"
-version = "0.1.0-beta.26"
+version = "0.1.0"
 dependencies = [
  "dialoguer",
  "flate2",

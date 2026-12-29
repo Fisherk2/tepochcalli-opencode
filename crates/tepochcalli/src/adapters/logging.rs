@@ -625,11 +625,12 @@ mod tests {
         use crate::ports::{Progress, ProgressSpec};
         use std::time::Duration;
 
-        // The filter comes from the environment: isolate it so the startup event
-        // (INFO) does not depend on an inherited `RUST_LOG` from the runner.
+        // The filter comes from the environment: pin `info` explicitly so the
+        // startup event does not depend on an inherited `RUST_LOG` from the
+        // runner nor on the version default (beta ⇒ debug, stable ⇒ warn).
         let saved_tepochcalli = std::env::var("TEPOCHCALLI_LOG").ok();
         let saved_rust = std::env::var("RUST_LOG").ok();
-        std::env::remove_var("TEPOCHCALLI_LOG");
+        std::env::set_var("TEPOCHCALLI_LOG", "tepochcalli=info");
         std::env::remove_var("RUST_LOG");
 
         let dir = tempfile::tempdir().expect("log base");
@@ -656,6 +657,8 @@ mod tests {
 
         if let Some(value) = saved_tepochcalli {
             std::env::set_var("TEPOCHCALLI_LOG", value);
+        } else {
+            std::env::remove_var("TEPOCHCALLI_LOG");
         }
         if let Some(value) = saved_rust {
             std::env::set_var("RUST_LOG", value);

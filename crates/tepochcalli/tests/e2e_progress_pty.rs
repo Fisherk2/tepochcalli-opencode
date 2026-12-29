@@ -234,14 +234,14 @@ fn progress_pty_gate_v20_limpia_y_repinta_sin_fetching() {
             stage: Some("C"),
             header: Some(
                 tepochcalli::ports::operation_screen(
-                    "0.1.0-beta.26",
-                    Some("0.1.0-beta.26"),
+                    "0.1.0",
+                    Some("0.1.0"),
                     "BAAI/bge-m3 (cpu)",
                     "/vault-pty-xyz",
                     "🟣 Change Embedder 🟣",
                     "The following files/directories will be replaced and updated:",
                     &[".tepochcalli/models/"],
-                    &tepochcalli::ports::esc_rollback_warning("0.1.0-beta.26"),
+                    &tepochcalli::ports::esc_rollback_warning("0.1.0"),
                 )
                 .render(),
             ),
@@ -250,8 +250,8 @@ fn progress_pty_gate_v20_limpia_y_repinta_sin_fetching() {
         let cancel = tepochcalli::domain::CancelToken::new();
         let view = tepochcalli::application::HomeView {
             spec: tepochcalli::domain::menu_spec(tepochcalli::domain::InstalledState::UpToDate),
-            wizard: "0.1.0-beta.26".to_string(),
-            installed: Some("0.1.0-beta.26".to_string()),
+            wizard: "0.1.0".to_string(),
+            installed: Some("0.1.0".to_string()),
             embedder: tepochcalli::application::EmbedderPresence::LocalModel,
             embedder_detail: "BAAI/bge-m3 (cpu)".to_string(),
             vault: "/vault-pty-xyz".to_string(),

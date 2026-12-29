@@ -123,11 +123,11 @@
 - [x] **S6a** (`docs-writer`): one curated `## [0.1.0] - 2026-12-29` section (Keep a Changelog
       categories, ≤ ~150 lines); `[Unreleased]` + the 26 beta sections dropped with a one-line pointer
       to git history / PyPI; the guard pattern `^## \[0.1.0\]` present.
-- [ ] **S6b** (`rust-engineer`): `0.1.0` in `Cargo.toml`, `Cargo.lock` (`just rust-lock-refresh`),
+- [x] **S6b** (`rust-engineer`): `0.1.0` in `Cargo.toml`, `Cargo.lock` (`just rust-lock-refresh`),
       payload `pyproject.toml`, payload `uv.lock` (`just payload-lock`), `THIRD-PARTY.md`
       (`just third-party`), `CONTRIBUTING.md:3`, `SPEC.md`, `Justfile:385-386`; the 4 Rust test literals
       swept. **No tag, no Release, no PyPI.**
-- [ ] **Tests:** `just payload-lock-check` · `int_version_consistency` (via `just rust-ci`) ·
+- [x] **Tests:** `just payload-lock-check` · `int_version_consistency` (via `just rust-ci`) ·
       `just md-lint`.
 
 **CP-615-5 — Version consistency** · `just payload-lock-check` green · `int_version_consistency`
@@ -138,8 +138,8 @@ green · no stray `0.1.0-beta.26` outside the git history.
 ## CP-615-6 — Phase close
 
 - [ ] `just quality` · `just rust-ci` · `just md-lint` green.
-- [ ] One version truth (`0.1.0`) across Cargo, the payload, the locks and the docs.
-- [ ] One curated `## [0.1.0]` CHANGELOG section.
+- [x] One version truth (`0.1.0`) across Cargo, the payload, the locks and the docs.
+- [x] One curated `## [0.1.0]` CHANGELOG section.
 - [ ] The diagnosis carries the field artefacts (GPU measurement or the declared omne).
 - [ ] No tag, no Release, no PyPI, no push.
 - [ ] Review: `code-reviewer` over the phase diff (correctness, readability, architecture, security,
