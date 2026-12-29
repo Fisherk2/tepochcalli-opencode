@@ -23,6 +23,11 @@
 //!    sync now tests the actual import (`import markitdown,
 //!    tepochcalli_mcp...`), and `rag_status` is still the harness tool at
 //!    runtime.
+//!
+//! 3. **Update `permissions` (S5b):** [`propagate_payload_permissions`]
+//!    replaces the vault's top-level `permissions` wholesale with the
+//!    payload's (ADR-024 Amendment 2026-12-29). Update-only: the shared
+//!    I1 merge above never touches the key.
 
 use std::path::Path;
 
@@ -38,6 +43,10 @@ pub const MANAGED_RAG: &str = "tepochcalli-rag";
 pub const STALE_MARKITDOWN: &str = "markitdown";
 /// Vault-top config file I1 merges.
 pub const OPENCODE_JSON: &str = "opencode.json";
+/// Top-level `permissions` key Update propagates from the payload (S5b,
+/// ADR-024 Amendment 2026-12-29). Install never touches it (see
+/// [`propagate_payload_permissions`]).
+pub const PERMISSIONS_KEY: &str = "permissions";
 /// Contract env var (spec-mcp-server §Configuration load).
 pub(super) const CONTRACT_ROOT_ENV: &str = "TEPOCHCALLI_ROOT";
 /// Canonical models destination (ADR-023 §4.3): I1 defines it before I2;
@@ -216,6 +225,63 @@ fn merge_servers(doc: &mut serde_json::Value) -> Result<bool, WizardError> {
         }
     }
     Ok(changed)
+}
+
+/// S5b wholesale replacement: the payload's `permissions` value replaces
+/// the vault doc's, as one value (array semantics — no per-rule merge).
+/// Returns whether the doc changed; an identical value is left untouched,
+/// which is what makes a rerun byte-identical. A non-object root is a safe
+/// typed failure (same criterion as `servers_mut`).
+fn merge_payload_permissions(
+    doc: &mut serde_json::Value,
+    payload_permissions: &serde_json::Value,
+) -> Result<bool, WizardError> {
+    let root = doc.as_object_mut().ok_or(WizardError::PhaseFailed)?;
+    if root.get(PERMISSIONS_KEY) == Some(payload_permissions) {
+        return Ok(false);
+    }
+    root.insert(PERMISSIONS_KEY.to_string(), payload_permissions.clone());
+    Ok(true)
+}
+
+/// S5b (ADR-024 Amendment 2026-12-29): Update-only propagation of the
+/// payload's top-level `permissions` into the vault's `opencode.json`
+/// (payload wins wholesale; a missing key is added). Every other key —
+/// including `mcp.servers.*`, already merged by U2 — is preserved by value
+/// and the file is rewritten atomically (temp + rename) only when the
+/// payload value differs. This seam is deliberately NOT part of
+/// [`merge_mcp_config`]: that function is shared with Install I1, whose
+/// behaviour (user `permissions` untouched) must not change. Failures keep
+/// today's behaviour: unparseable vault file ⇒ `PhaseFailed` with nothing
+/// written, symlinked config ⇒ `PayloadCorrupt`, missing file ⇒
+/// `PhaseFailed` (U2's merge creates it before Update reaches this seam).
+/// No secret consent is asked here: the managed `environment` is never
+/// modified by this merge (U2 already gated its write).
+pub fn propagate_payload_permissions(
+    vault: &Path,
+    payload_permissions: &serde_json::Value,
+) -> Result<Phase8Report, WizardError> {
+    let target = vault.join(OPENCODE_JSON);
+    let kind = match std::fs::symlink_metadata(&target) {
+        Ok(meta) => meta.file_type(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(WizardError::PhaseFailed)
+        }
+        Err(_) => return Err(WizardError::PermissionDenied),
+    };
+    if kind.is_symlink() {
+        return Err(WizardError::PayloadCorrupt);
+    }
+    let original = std::fs::read(&target).map_err(|_| WizardError::PermissionDenied)?;
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&original).map_err(|_| WizardError::PhaseFailed)?;
+    let changed = merge_payload_permissions(&mut doc, payload_permissions)?;
+    if changed {
+        let mut body = serde_json::to_string_pretty(&doc).map_err(|_| WizardError::PhaseFailed)?;
+        body.push('\n');
+        atomic_write(&target, body.as_bytes())?;
+    }
+    Ok(Phase8Report { changed })
 }
 
 /// Temp file + rename in the same dir: a failed write never leaves half an

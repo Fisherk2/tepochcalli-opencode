@@ -152,5 +152,13 @@ Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; 
 * **Superseded (U2 sentence only):** §4.1 U2's "the payload does not carry the real TOML… TOML untouched" → [ADR-031](adr-031-migracion-toml-en-update.md): U2 migrates the real `tepochcalli.toml` (`api_key_env` → `env_name_api_key` + commented `[extraction]` block, atomic `600` write, U1 rollback).
 * **Remains in force:** U1 backup, the 3 managed entries (`.opencode/`, `.tepochcalli/`, `opencode.json`), the Install tree union with the payload winning, and the Update rollback scope.
 
+## Amendment 2026-12-29 — Update propagates the payload `permissions` (Phase 6.15 S5b)
+
+**Status: amendment (owner seals 2026-12-29; Phase 6.15 S5b implements it — this text does not claim it has landed)** — append-only: the Accepted body above is not re-edited. It prevails over §4.1 U2's "`opencode.json`, key-by-key merge limited to `mcp.servers.tepochcalli-rag`" at the single point below; the U1 backup, the 3 managed entries, the Install tree union and the Update rollback scope remain in force.
+
+* **Payload `permissions` win wholesale on Update:** during U3 publication the wizard reads the staged payload `opencode.json` (the payload of that run, whatever its source) and replaces the vault's top-level `permissions` with the payload's value as one array — array semantics, no per-rule merge; a vault without the key gains it. Rationale: without this propagation an installed vault keeps the `permissions` it was installed with forever, so payload policy fixes (S5a: 26 shadowed rules pruned, 324 → 298, and the dead `export PATH` glob corrected) never reach installed vaults. The propagation runs inside the guarded region, so the U1 backup still restores both configs byte-for-byte on failure or cancellation; an unparseable vault file keeps today's typed failure (no new recovery).
+* **Everything else untouched:** the user's other top-level keys and unrelated `mcp.servers.*` entries are preserved exactly as before, and the managed entry — imposed timeouts included — is still merged by U2. A payload without a `permissions` key leaves the vault's array untouched (the raw payload file was never consumed as JSON before this amendment).
+* **Install unchanged:** the shared I1 merge (`merge_mcp_config`) does not propagate `permissions` — a first Install over a pre-existing user `opencode.json` keeps the user's array; only Update propagates. Config/embedder re-entry writes only the TOML and never merges `opencode.json`.
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

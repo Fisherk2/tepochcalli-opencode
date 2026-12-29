@@ -11,8 +11,9 @@
 //! (`UPDATE_EXCLUDES`) so as not to step on it with the payload, and the
 //! `.example` travels in U3. U3 publishes by staging + `rename` only
 //! `.tepochcalli/` and `.opencode/` (the `opencode.json` was already merged
-//! in U2) and adds the 2 lines P5 to the `.gitignore` only if they are
-//! missing. U4 opens door V-19 and repairs the venv; U5 sync deps if the
+//! in U2; its payload `permissions` are propagated from the staged file
+//! wholesale, S5b) and adds the 2 lines P5 to the `.gitignore` only if
+//! they are missing. U4 opens door V-19 and repairs the venv; U5 sync deps if the
 //! `uv.lock` changed and check the installation; after a successful U5 a
 //! best-effort `compileall` pre-warm (S4c) runs outside the rollback.
 //! `MODEL_DIR` and `AGENTS.md`
@@ -35,7 +36,10 @@ use super::installed_extra::{
     derived_from_venv, effective_extra, extra_for_sync, params_for_extra, read_marker, record_sync,
 };
 use super::installer::{venv_python, GITIGNORE, OPENCODE_DIR, RUNTIME_DIR, VENV_DIR_NAME};
-use super::phase8::{merge_mcp_config, verify_installation, OPENCODE_JSON};
+use super::phase8::{
+    merge_mcp_config, propagate_payload_permissions, verify_installation, OPENCODE_JSON,
+    PERMISSIONS_KEY,
+};
 use super::staging::{self, PublishMode, PublishReport};
 use super::update_backup::{backup_configs, rollback_update};
 
@@ -306,7 +310,8 @@ fn timed_stage<T>(
 
 /// U2 (ADR-024 + ADR-031): merge of `opencode.json` with I1 stitching (only
 /// `mcp.servers.tepochcalli-rag`; the rest of the user file is preserved
-/// byte-to-value) and bounded migration of the current TOML
+/// byte-to-value — the payload `permissions` propagation is U3's, S5b) and
+/// bounded migration of the current TOML
 /// (`config_migration::migrate_live_config`: rename `api_key_env` →
 /// `env_name_api_key` and `[extraction]` block commented out if missing;
 /// values and `api_key` intact, write 0600 atomic only if changed). U1
@@ -316,6 +321,30 @@ fn timed_stage<T>(
 fn refresh_managed_config(ui: &dyn Ui, vault: &Path) -> Result<(), WizardError> {
     merge_mcp_config(vault, Some(ui))?;
     super::config_migration::migrate_live_config(vault).map(|_| ())
+}
+
+/// S5b: the `permissions` of the STAGED payload `opencode.json`. U3 stages
+/// the payload before publishing, so this file is the payload of THIS run
+/// whatever its source (embedded, `--payload` or `--payload-url`) — no
+/// second download or path knowledge is needed. `None` when the staged
+/// file is missing, unparseable or carries no `permissions` key: the raw
+/// payload file was never consumed as JSON before S5b, so a payload
+/// without the key leaves the vault untouched instead of inventing a new
+/// failure mode for it.
+fn staged_payload_permissions(staging: &Path) -> Option<serde_json::Value> {
+    let body = std::fs::read(staging.join(OPENCODE_JSON)).ok()?;
+    let doc: serde_json::Value = serde_json::from_slice(&body).ok()?;
+    doc.get(PERMISSIONS_KEY).cloned()
+}
+
+/// S5b seam: propagate the staged payload's `permissions` into the vault
+/// file (payload wins wholesale; see
+/// [`propagate_payload_permissions`]). No payload key ⇒ no-op.
+fn refresh_permissions_from_staged(staging: &Path, vault: &Path) -> Result<(), WizardError> {
+    match staged_payload_permissions(staging) {
+        Some(permissions) => propagate_payload_permissions(vault, &permissions).map(|_| ()),
+        None => Ok(()),
+    }
 }
 
 /// U3: staging + validation + publication by `rename` of the 2 entries,
@@ -345,7 +374,12 @@ fn stage_publish_and_tidy(
         payload.stage_scopes(staging, &UPDATE_SCOPES, &UPDATE_EXCLUDES, Some(cancel))
     })?;
     run_stage(progress, "Validating staging", || {
-        staging::validate(staging)
+        staging::validate(staging)?;
+        // S5b: propagate the staged payload's `permissions` (payload wins)
+        // into the vault file U2 already merged by key. Still inside the
+        // guarded region: a failure here reaches the U1 rollback, which
+        // restores both configs byte-for-byte.
+        refresh_permissions_from_staged(staging, vault)
     })?;
     // Live and extra effective lock, BEFORE publishing: after the
     // `rename` the vault lock is already the new one and the V‑19/U5

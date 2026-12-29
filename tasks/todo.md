@@ -109,12 +109,12 @@
       simulator; the intentional shell/read secret mirrors kept; `export PATH=[^$]*` fixed or removed
       (decision recorded); the detector extended to the global array + effective-policy-set probe; the
       asserted count updated in both tests.
-- [ ] **S5b** (`rust-engineer`): Update merges the payload's `permissions` (payload wins);
+- [x] **S5b** (`rust-engineer`): Update merges the payload's `permissions` (payload wins);
       `mcp.servers.*` and the user's own keys untouched; ADR-024 appended amendment.
-- [ ] **S5c** (`docs-writer`): the counts (see CP-615-1).
+- [x] **S5c** (`docs-writer`): the counts (see CP-615-1). (Rechecked 2026-12-29 post-prune: 298 current-state in all 4 files.)
 - [x] **Tests:** dead-rule shape check · shadow detector over the global array · `e2e_update.rs`
       (old vault ⇒ `permissions` refreshed).
-- [ ] **Gate:** `just python-test-file payload_permissions` ·
+- [x] **Gate:** `just python-test-file payload_permissions` ·
       `just python-test-file opencode_payload_registration` · `just rust-ci` · `just quality` ·
       `just md-lint`.
 

@@ -14,8 +14,9 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use tepochcalli::application::phase8::{
-    mcp_python_command, mcp_python_command_for, merge_mcp_config, verify_installation,
-    Phase8Report, MANAGED_RAG, MODEL_DIR_ENV, OPENCODE_JSON, STALE_MARKITDOWN,
+    mcp_python_command, mcp_python_command_for, merge_mcp_config, propagate_payload_permissions,
+    verify_installation, Phase8Report, MANAGED_RAG, MODEL_DIR_ENV, OPENCODE_JSON, PERMISSIONS_KEY,
+    STALE_MARKITDOWN,
 };
 use tepochcalli::domain::error::take_phase_detail;
 use tepochcalli::domain::WizardError;
@@ -739,6 +740,191 @@ fn i1_secret_environment_confirm_persists_and_rerun_is_noop() {
     let after_second =
         std::fs::read(vault.path().join(OPENCODE_JSON)).expect("config still exists");
     assert_eq!(after_first, after_second, "no-op rerun ⇒ byte-identical");
+}
+
+/// S5b payload `permissions` fixture (small stand-in for the shipped array).
+fn payload_permissions() -> serde_json::Value {
+    serde_json::json!([
+        {"action": "shell", "resource": "export PATH=*", "effect": "deny"},
+        {"action": "subagent", "resource": "*", "effect": "ask"},
+    ])
+}
+
+/// S5b (ADR-024 Amendment 2026-12-29): the Update-only propagation replaces
+/// the vault's stale `permissions` wholesale (payload wins, array semantics:
+/// no per-rule merge), leaves every other key/server value untouched, and
+/// is idempotent (second run: unchanged, byte-identical file).
+#[test]
+fn update_permissions_payload_wins_user_keys_survive_and_rerun_is_noop() {
+    let vault = installed_vault();
+    let custom_server = serde_json::json!({
+        "type": "local", "command": ["uvx", "excel-mcp-server"], "disabled": true
+    });
+    write_config(
+        vault.path(),
+        &serde_json::json!({
+            "model": "opencode/big-pickle",
+            "custom": {"nested": [1, 2, 3]},
+            PERMISSIONS_KEY: [
+                {"action": "shell", "resource": "STALE-MARKER-*", "effect": "deny"}
+            ],
+            "mcp": {"servers": {"excel": custom_server}},
+        })
+        .to_string(),
+    );
+
+    let report = propagate_payload_permissions(vault.path(), &payload_permissions())
+        .expect("Update permissions propagation must succeed");
+    assert!(report.changed, "stale permissions ⇒ changed");
+
+    let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged");
+    assert!(
+        !merged.contains("STALE-MARKER"),
+        "the stale vault policy is gone: {merged}"
+    );
+    let doc: serde_json::Value = serde_json::from_str(&merged).expect("merged parses");
+    assert_eq!(
+        doc[PERMISSIONS_KEY],
+        payload_permissions(),
+        "payload wins wholesale (no per-rule merge)"
+    );
+    assert_eq!(doc["model"], "opencode/big-pickle", "user key untouched");
+    assert_eq!(
+        doc["custom"],
+        serde_json::json!({"nested": [1, 2, 3]}),
+        "user key untouched"
+    );
+    assert_eq!(
+        doc["mcp"]["servers"]["excel"], custom_server,
+        "custom server untouched"
+    );
+
+    // Idempotency: a second run changes nothing and rewrites nothing.
+    let second = propagate_payload_permissions(vault.path(), &payload_permissions())
+        .expect("second propagation must succeed");
+    assert!(!second.changed, "already-propagated ⇒ no-op");
+    assert_eq!(
+        std::fs::read(vault.path().join(OPENCODE_JSON)).expect("config exists"),
+        merged.as_bytes(),
+        "no-op rerun ⇒ byte-identical file"
+    );
+}
+
+/// S5b: a vault whose `opencode.json` lacks `permissions` gains the payload's.
+#[test]
+fn update_permissions_missing_key_is_added() {
+    let vault = installed_vault();
+    write_config(vault.path(), &user_config());
+
+    let report = propagate_payload_permissions(vault.path(), &payload_permissions())
+        .expect("missing key must be added");
+    assert!(report.changed, "adding the key is a change");
+
+    let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged");
+    let doc: serde_json::Value = serde_json::from_str(&merged).expect("merged parses");
+    assert_eq!(doc[PERMISSIONS_KEY], payload_permissions());
+    assert_eq!(doc["model"], "opencode/big-pickle", "user key untouched");
+    assert!(
+        doc["mcp"]["servers"]["excel"].is_object(),
+        "servers untouched"
+    );
+}
+
+/// S5b scope pin: the shared Install seam (`merge_mcp_config`, used by I1
+/// on Install and by U2 for `mcp.servers.*` on Update) does NOT propagate
+/// `permissions` — only the Update-only propagation above does. Install
+/// over a pre-existing user config therefore keeps today's behaviour.
+#[test]
+fn install_merge_does_not_refresh_permissions() {
+    let vault = installed_vault();
+    let stale = serde_json::json!([
+        {"action": "shell", "resource": "STALE-MARKER-*", "effect": "deny"}
+    ]);
+    write_config(
+        vault.path(),
+        &serde_json::json!({
+            PERMISSIONS_KEY: stale,
+            "mcp": {"servers": {"excel": {"type": "local"}}},
+        })
+        .to_string(),
+    );
+
+    merge_mcp_config(vault.path(), None).expect("I1 merge must succeed");
+
+    let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged");
+    let doc: serde_json::Value = serde_json::from_str(&merged).expect("merged parses");
+    assert_eq!(
+        doc[PERMISSIONS_KEY], stale,
+        "Install keeps the user's permissions untouched"
+    );
+    assert_eq!(
+        doc["mcp"]["servers"][MANAGED_RAG]["type"], "local",
+        "the managed entry is still merged"
+    );
+}
+
+/// S5b: an unparseable vault file keeps today's failure behaviour — typed
+/// `PhaseFailed`, nothing written, file byte-identical (no new recovery).
+#[test]
+fn update_permissions_unparseable_vault_fails_and_writes_nothing() {
+    let vault = installed_vault();
+    let original = "{not json";
+    write_config(vault.path(), original);
+
+    assert_eq!(
+        propagate_payload_permissions(vault.path(), &payload_permissions())
+            .expect_err("unparseable vault config must fail"),
+        WizardError::PhaseFailed
+    );
+    assert_eq!(
+        std::fs::read(vault.path().join(OPENCODE_JSON)).expect("config exists"),
+        original.as_bytes(),
+        "nothing written, byte-identical"
+    );
+}
+
+/// S5b sync pin (same pattern as the timeout-triple pin above): the shipped
+/// payload array (298 rules after S5a) propagates verbatim into an old vault.
+#[test]
+fn shipped_payload_permissions_propagate_verbatim() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../obsidian-workspace/opencode.json");
+    let body = std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("payload opencode.json readable: {err}"));
+    let doc: serde_json::Value = serde_json::from_str(&body).expect("payload parses");
+    let shipped = doc[PERMISSIONS_KEY].clone();
+    assert_eq!(
+        shipped
+            .as_array()
+            .expect("payload permissions is an array")
+            .len(),
+        298,
+        "S5a shipped length"
+    );
+
+    let vault = installed_vault();
+    write_config(
+        vault.path(),
+        &serde_json::json!({
+            "model": "opencode/big-pickle",
+            PERMISSIONS_KEY: [
+                {"action": "shell", "resource": "STALE-MARKER-*", "effect": "deny"}
+            ],
+        })
+        .to_string(),
+    );
+    propagate_payload_permissions(vault.path(), &shipped).expect("propagation must succeed");
+
+    let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged");
+    let updated: serde_json::Value = serde_json::from_str(&merged).expect("merged parses");
+    assert_eq!(
+        updated[PERMISSIONS_KEY], shipped,
+        "298 payload rules, verbatim"
+    );
+    assert_eq!(
+        updated["model"], "opencode/big-pickle",
+        "user key untouched"
+    );
 }
 
 #[test]

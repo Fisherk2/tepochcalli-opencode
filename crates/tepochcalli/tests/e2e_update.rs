@@ -504,6 +504,63 @@ fn update_prewarm_leaves_warm_pyc_next_to_payload_sources() {
     }
 }
 
+/// S5b (ADR-024 Amendment 2026-12-29): Update propagates the payload's
+/// top-level `permissions` wholesale (payload wins, array semantics) into
+/// an old vault, while the user's own keys and servers survive and the
+/// managed `mcp.servers.tepochcalli-rag` entry keeps its imposed timeouts.
+#[test]
+fn update_refreshes_permissions_from_the_payload_and_preserves_user_keys() {
+    let vault = vault_fixture();
+    let payload = payload_fixture();
+    let payload_permissions = serde_json::json!([
+        {"action": "shell", "resource": "export PATH=*", "effect": "deny"},
+        {"action": "subagent", "resource": "*", "effect": "ask"},
+    ]);
+    write_rel(
+        payload.path(),
+        "opencode.json",
+        &serde_json::json!({"permissions": payload_permissions}).to_string(),
+    );
+    write_rel(
+        vault.path(),
+        "opencode.json",
+        "{\"model\": \"user/model\", \"customKey\": 42, \
+         \"permissions\": [{\"action\": \"shell\", \"resource\": \"STALE-MARKER-*\", \"effect\": \"deny\"}], \
+         \"mcp\": {\"servers\": {\"otro-server\": {\"type\": \"local\", \"command\": [\"uvx\", \"otro\"]}}}}\n",
+    );
+
+    let out = run_update(vault.path(), payload.path());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let merged = read(vault.path(), "opencode.json");
+    assert!(
+        !merged.contains("STALE-MARKER"),
+        "the stale vault policy is gone (payload wins): {merged}"
+    );
+    let doc: serde_json::Value = serde_json::from_str(&merged).expect("merged config parses");
+    assert_eq!(
+        doc["permissions"], payload_permissions,
+        "permissions == the payload's, wholesale"
+    );
+    // Everything else untouched: user keys and custom server survive.
+    assert_eq!(doc["model"], "user/model", "user key preserved");
+    assert_eq!(doc["customKey"], 42, "user key preserved");
+    assert_eq!(
+        doc["mcp"]["servers"]["otro-server"]["command"][0], "uvx",
+        "custom server preserved"
+    );
+    // Managed entry correct, incl. the S4a imposed timeouts.
+    let timeout = &doc["mcp"]["servers"]["tepochcalli-rag"]["timeout"];
+    assert_eq!(timeout["startup"], 180000, "S4a startup imposed");
+    assert_eq!(timeout["catalog"], 180000, "S4a catalog imposed");
+    assert_eq!(timeout["execution"], 3600000, "execution intact");
+}
+
 #[test]
 fn update_help_documents_its_flags_and_conflicts_are_usage_errors() {
     let out = bin()
