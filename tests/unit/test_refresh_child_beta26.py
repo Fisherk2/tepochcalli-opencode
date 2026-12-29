@@ -9,7 +9,8 @@ Seams under test (all fakes, no real model/GPU load):
   backend release vs `Popen` spawn).
 * Child rc!=0 classification: the D-4 VRAM line ⇒ `E_INSUFFICIENT_VRAM`, the
   typed latency line ⇒ `E_PROVIDER_LATENCY`, a device-unsupported signature
-  ⇒ the same `EmbedderModelError` as the in-process path, anything else ⇒ a
+  ⇒ `E_INSUFFICIENT_VRAM`/`device_unavailable` (S1, 2026-12-29: never
+  `E_MODEL_INVALID` for a device failure), anything else ⇒ a
   bare `RuntimeError` (INTERNAL upstream, never a mismatch).
 * `provider="litellm"` stays in-process (fake `refresh_blocking` called, no
   `Popen` at all).
@@ -431,10 +432,10 @@ def test_normal_child_generic_failure_is_bare_runtime_error(
     assert "boom-child-secret" not in str(caught.value)
 
 
-def test_normal_child_device_unsupported_signature_maps_to_model_error(
+def test_normal_child_device_unsupported_signature_maps_to_insufficient_vram(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Device signature in child stderr ⇒ same `EmbedderModelError` as in-process."""
+    """Device signature in child stderr ⇒ VRAM error (S1: never `E_MODEL_INVALID`)."""
     order: list[str] = []
     _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
     _patch_child(
@@ -446,12 +447,12 @@ def test_normal_child_device_unsupported_signature_maps_to_model_error(
         order,
     )
 
-    with pytest.raises(embedder.EmbedderModelError) as caught:
+    with pytest.raises(embedder.EmbedderInsufficientVramError) as caught:
         server._refresh_once(("00-resources",))
 
-    assert str(caught.value) == (
-        "CUDA device unavailable in this torch build; run `uvx tepochcalli config embedder`"
-    )
+    assert caught.value.cause == "device_unavailable"
+    assert caught.value.free_mib == 0
+    assert caught.value.required_mib == 0
 
 
 # --- extraction seam -----------------------------------------------------------

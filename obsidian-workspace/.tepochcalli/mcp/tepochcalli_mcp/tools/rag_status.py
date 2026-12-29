@@ -55,10 +55,19 @@ tool description (what the agent reads):**
   section is missing). Loader warnings on an invalid value are NOT
   surfaced in `problems` (current limitation: they live only in the log).
   No `[chunking]` on the wire (not requested).
-* **`health`** — precedence `E_NO_EMBEDDER` > `E_MODEL_MISMATCH` > `ok`.
+* **`health`** — precedence `E_NO_EMBEDDER` > `E_MODEL_MISMATCH` >
+  recorded last-refresh cause > `ok` (2026-12-29).
   `reason` only admits `E_*` (spec §Codes): an empty index with a healthy embedder
   is `ok` (no `E_*` applies) and `config.valid=false` does NOT degrade
   health — it is informative (no `E_*` covers a broken toml; T6 does not change this).
+* **`health.cause`** (additive, 2026-12-29) — the recorded last-refresh cause
+  (`device_unavailable` | `out_of_memory`, closed vocabulary, parent-side
+  state cleared on a successful refresh; observed from the refresh child,
+  never a live `torch` probe on this path), present ONLY when it is what
+  degrades `health` (`degraded` + `E_INSUFFICIENT_VRAM`; the short
+  `fix_hint` names the CPU device remedy, ADR-030 budget), absent otherwise. An
+  empty index that never failed a refresh stays `ok` with
+  `model_matches_config: true`; the row count alone never degrades.
 * **`last_refresh`** — `max(indexed_at)` DERIVED in the composition root with its
   own projection (no new state); `null` if the index is empty. Semantics
   declared in the tool description: “last effective indexing”.
@@ -95,7 +104,7 @@ from pathlib import Path
 from typing import Literal, TypedDict
 
 from tepochcalli_flow import citation
-from tepochcalli_flow.config import CONFIG_RELPATH, Config
+from tepochcalli_flow.config import CONFIG_RELPATH, VRAM_CAUSES, Config
 
 from tepochcalli_mcp import embedder, errors
 from tepochcalli_mcp.diagnostics import Problem, display_model_dir
@@ -165,6 +174,7 @@ async def rag_status(
     problems: Callable[[], tuple[Problem, ...]],
     unknown_env: Callable[[], tuple[str, ...]],
     conversion_in_progress: Callable[[], bool] | None = None,
+    last_refresh_cause: Callable[[], str | None] | None = None,
 ) -> dict[str, object]:
     """`{embedder, index, config, health}` — the 4 frozen blocks of §rag_status.
 
@@ -183,6 +193,18 @@ async def rag_status(
     config_problems = problems()
     config_unknown = unknown_env()
     matches = meta["models"].issubset({citation.model_id(config)})
+    # Recorded last-refresh cause (2026-12-29): parent-side state observed
+    # from the refresh child — never a live torch probe here. An unknown
+    # token (defensive: the seam is ours, but the vocabulary is closed)
+    # degrades nothing instead of inventing a cause.
+    recorded = last_refresh_cause() if last_refresh_cause is not None else None
+    if recorded not in VRAM_CAUSES:
+        recorded = None
+    # Precedence (spec §Amendment 2026-12-29): E_NO_EMBEDDER > E_MODEL_MISMATCH
+    # > recorded cause (degraded + E_INSUFFICIENT_VRAM) > ok. `health.cause`
+    # is present only in the branch it degrades; the row count alone never
+    # degrades (an empty-but-never-failed index is `ok` above).
+    cause: str | None = None
     if mode == "none":
         state: Literal["ok", "degraded"] = "degraded"
         reason: str | None = "E_NO_EMBEDDER"
@@ -191,10 +213,20 @@ async def rag_status(
         state = "degraded"
         reason = "E_MODEL_MISMATCH"
         fix_hint = errors.FIX_MODEL_MISMATCH
+    elif recorded is not None:
+        state = "degraded"
+        reason = "E_INSUFFICIENT_VRAM"
+        # Short form (ADR-030): the verbatim hint breaks <250 on the
+        # diagnostic-max payload; this still names the CPU remedy.
+        fix_hint = errors.FIX_INSUFFICIENT_VRAM_SHORT
+        cause = recorded
     else:
         state = "ok"
         reason = None
         fix_hint = None
+    health: dict[str, object] = {"state": state, "reason": reason, "fix_hint": fix_hint}
+    if cause is not None:
+        health["cause"] = cause
     embedder_block: dict[str, object] = {
         "mode": mode,
         "model": model,
@@ -247,5 +279,5 @@ async def rag_status(
                 "max_output_chars": config.extraction.max_output_chars,
             },
         },
-        "health": {"state": state, "reason": reason, "fix_hint": fix_hint},
+        "health": health,
     }

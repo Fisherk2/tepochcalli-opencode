@@ -96,8 +96,8 @@ async def index_refresh(
         return errors.model_mismatch(exc.index_models, exc.expected_model)
     except embedder.EmbedderModelError as exc:
         # F1.5: provider 404/BadRequest (failed probe) — never latency.
-        # beta.23: also the `cuda*` device with no CUDA build that the seam
-        # translated before touching the index.
+        # Since 2026-12-29 a device failure is `E_INSUFFICIENT_VRAM` above,
+        # never this code (non-embedding/corrupt snapshot only).
         return errors.model_invalid(cause=exc.cause)
     except embedder.EmbedderApiError as exc:
         # F1.5: provider timeout/network ⇒ INTERNAL with `details.cause`.

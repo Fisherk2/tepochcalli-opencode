@@ -36,7 +36,7 @@ import pytest
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow.config import load_config
 from tepochcalli_flow.layout import DB_RELPATH, TABLE_NAME
-from tepochcalli_mcp import errors, refresh_child, server
+from tepochcalli_mcp import errors, refresh_child, refresh_state, server
 from tepochcalli_mcp.tools import index_refresh as index_refresh_handler
 
 SHA40 = "a" * 40
@@ -93,6 +93,7 @@ def _wire(vault: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server, "_backend_instance", None)
     monkeypatch.setattr(server, "_config_cache", None)
     monkeypatch.setattr(server, "_last_refresh_roots_state", ())
+    refresh_state.clear_refresh_cause()  # beta.27 (S1): session cause starts clean
 
 
 def _call_index_refresh(vault: Path) -> dict[str, object]:
@@ -199,7 +200,11 @@ def _fake_torch_without_cuda(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_cuda_device_without_cuda_build_is_typed_and_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(ii) device=cuda + cpu-only torch ⇒ typed (`E_MODEL_INVALID`), zero writes."""
+    """(ii) device=cuda + cpu-only torch ⇒ typed (`E_INSUFFICIENT_VRAM`), zero writes.
+
+    Since 2026-12-29 (S1) a device failure is never `E_MODEL_INVALID`: the
+    no-mismatch guard answers `E_INSUFFICIENT_VRAM`/`device_unavailable`.
+    """
     vault = _vault(
         tmp_path,
         '[embedding]\nprovider = "local"\nmodel = "fake/modelo-a"\n'
@@ -221,7 +226,13 @@ def test_cuda_device_without_cuda_build_is_typed_and_writes_nothing(
     payload = _call_index_refresh(vault)
 
     error = payload["error"]  # type: ignore[index]
-    assert error["code"] == "E_MODEL_INVALID", "actionable typed, never INTERNAL"
+    assert error["code"] == "E_INSUFFICIENT_VRAM", "actionable typed, never INTERNAL"
+    assert error["code"] != "E_MODEL_INVALID"
+    assert error["details"] == {
+        "cause": "device_unavailable",
+        "free_mib": 0,
+        "required_mib": 0,
+    }
     assert error["code"] != "INTERNAL"
     assert called == [], "with no CUDA build nothing is indexed"
     assert _snapshot() == before, "zero writes: neither lock, nor db, nor models"
@@ -267,11 +278,12 @@ def test_add_source_inherits_typed_mismatch_and_device(tmp_path: Path) -> None:
         raise mcp_embedder.EmbedderMismatchError({"fake/modelo-a"}, "fake/modelo-b")
 
     def _raise_device() -> dict[str, object]:
-        raise mcp_embedder.EmbedderModelError("device CUDA no disponible")
+        # S1 (2026-12-29): the device refusal seam raises the VRAM error.
+        raise mcp_embedder.EmbedderInsufficientVramError("device_unavailable", 0, 0)
 
     for label, refresh, code in (
         ("mismatch", _raise_mismatch, "E_MODEL_MISMATCH"),
-        ("device", _raise_device, "E_MODEL_INVALID"),
+        ("device", _raise_device, "E_INSUFFICIENT_VRAM"),
     ):
         vault = tmp_path / label
         vault.mkdir()

@@ -15,13 +15,28 @@ from typing import Protocol
 
 from tepochcalli_flow.config import Config
 
-from tepochcalli_mcp import embedder
+from tepochcalli_mcp import embedder, refresh_state
 from tepochcalli_mcp.backend import invalidate_models_cache
 from tepochcalli_mcp.refresh_child import (
+    _child_cause_token,
     _clean_file_entries,
     _log_json_event,
     _update_sidecar_after_rebuild,
 )
+
+
+def _record_failure_cause(embed_failed_line: object) -> None:
+    """Record the all-fail/postcheck cause when it classifies (2026-12-29).
+
+    The first `embed_failed` line is the only carrier available here; an
+    unclassifiable line records nothing — no cause token is invented
+    (spec-model-lifecycle closed-token discipline). With no record, an
+    honestly-empty index after an all-fail rebuild simply stays `ok`.
+    """
+    if isinstance(embed_failed_line, str):
+        token = _child_cause_token(embed_failed_line)
+        if token is not None:
+            refresh_state.record_refresh_cause(token)
 
 
 class ReadBackend(Protocol):
@@ -136,6 +151,7 @@ def rebuild_on_mismatch(
                 **log_extra,
             },
         )
+        _record_failure_cause(fresh_cause)
         raise embedder.EmbedderMismatchError(fresh_models, fresh_expected) from None
     # ADR-034 anti-vacío guard: an all-fail rebuild leaves an honestly
     # EMPTY index (no mismatch to see) — that is NOT a pass. Zero indexed
@@ -164,6 +180,7 @@ def rebuild_on_mismatch(
                 **log_extra,
             },
         )
+        _record_failure_cause(fresh_cause)
         raise embedder.EmbedderMismatchError(index_models, expected_model) from None
     sidecar_updated = False
     if not fresh_report["locked"]:

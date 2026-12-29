@@ -94,6 +94,7 @@ from tepochcalli_mcp import (
     formats,
     paths,
     refresh_child,
+    refresh_state,
     summary,
 )
 from tepochcalli_mcp.backend import _VaultSearchBackend, invalidate_models_cache
@@ -283,12 +284,20 @@ them empty. `_refresh_once` writes it when closing an unblocked refresh.
 
 
 def _guard_device(config: Config) -> None:
-    """`cuda*` device with no CUDA build ⇒ typed `EmbedderModelError`, no writes.
+    """`cuda*` device with no CUDA build ⇒ typed VRAM refusal, no writes.
 
-    Runs at the seam BEFORE touching the index: the lifespan of a hot MCP
-    process is not re-provided after a device swap, so trusting it only to
-    `_build_embedder` would leave the case silent in this process. The
-    precheck is the same as the gate's (`flow/__main__._precheck_cuda_device`).
+    Runs at the seam BEFORE touching the index — but only on the
+    no-mismatch path since 2026-12-29 (`_index_mismatch()` is judged first,
+    so a mismatch enters the ADR-034 rebuild even with an unusable device):
+    the lifespan of a hot MCP process is not re-provided after a device swap,
+    so trusting it only to `_build_embedder` would leave the case silent in
+    this process. The precheck is the same as the gate's
+    (`flow/__main__._precheck_cuda_device`). A device failure is
+    `E_INSUFFICIENT_VRAM` with `cause="device_unavailable"`, never
+    `E_MODEL_INVALID` (that code keeps meaning non-embedding/corrupt
+    snapshot). Numbers: `free_mib=0` mirrors the flow VRAM preflight's
+    `device_unavailable` (`vram.py`); `required_mib=0` because this guard
+    computes no weights estimate.
     """
     if config.embedding.provider != "local" or not config.embedding.device.startswith("cuda"):
         return
@@ -296,8 +305,21 @@ def _guard_device(config: Config) -> None:
 
     try:
         _precheck_cuda_device(config.embedding.device)
-    except DeviceUnsupportedError as exc:
-        raise embedder.EmbedderModelError(str(exc)) from None
+    except DeviceUnsupportedError:
+        raise embedder.EmbedderInsufficientVramError("device_unavailable", 0, 0) from None
+
+
+def _record_refresh_refusal(cause: str) -> None:
+    """Note a refused refresh: parent-side cause state + one structured log event.
+
+    Same style as `mcp_tool_error`/`mismatch_detected` (closed fields, codes
+    only): no secrets, no free text — the cause token is the whole payload.
+    """
+    refresh_state.record_refresh_cause(cause)
+    _log_json_event(
+        logging.WARNING,
+        {"event": "refresh_refused", "code": "E_INSUFFICIENT_VRAM", "cause": cause},
+    )
 
 
 def _index_mismatch() -> tuple[set[str], str] | None:
@@ -366,10 +388,16 @@ def _refresh_once(
     Mismatch handling (rebuild child + postcheck) lives in `rebuild_on_mismatch`.
     With no mismatch a `local` provider runs the normal Δ in a fresh child (read
     model released before the spawn, D-7); `litellm`/`none` stay in-process.
-    The `cuda*` device with no CUDA build is judged BEFORE touching the index.
+    **Gate order (2026-12-29):** `_index_mismatch()` is evaluated BEFORE
+    `_guard_device()`, so a mismatch enters the rebuild path even when a
+    `cuda*` device is unusable (its preflight answers `E_INSUFFICIENT_VRAM`);
+    only with no mismatch does the device guard stop the refresh.
     Beta.26 T04: a VRAM preflight refusal on both child paths (normal Δ or
     rebuild) travels typed (`EmbedderInsufficientVramError` ⇒
     `E_INSUFFICIENT_VRAM`); unknown child tokens keep the behaviours above.
+    Every such refusal records its cause parent-side (`refresh_state`,
+    logged as `refresh_refused`) for `rag_status`; a successful refresh
+    clears it.
     """
     global _last_refresh_roots_state
     from tepochcalli_flow.app import (
@@ -381,22 +409,40 @@ def _refresh_once(
     vault_root = _vault_root()
     config = _config_snapshot(vault_root)[0]
     _backend().release_if_idle()  # D-7: entry TTL check point
-    _guard_device(config)
+    # Gate order (2026-12-29): mismatch BEFORE the device guard — a mismatch
+    # must reach the ADR-034 rebuild even when the `cuda*` device is unusable.
     mismatch = _index_mismatch()
     if mismatch is not None:
         index_models, expected_model = mismatch
-        fresh_report, refreshed_roots = rebuild_on_mismatch(
-            vault_root,
-            config,
-            index_models,
-            expected_model,
-            run_fresh=_run_fresh_refresh_subprocess,
-            index_mismatch=_index_mismatch,
-            read_backend=_backend,
-        )
+        try:
+            fresh_report, refreshed_roots = rebuild_on_mismatch(
+                vault_root,
+                config,
+                index_models,
+                expected_model,
+                run_fresh=_run_fresh_refresh_subprocess,
+                index_mismatch=_index_mismatch,
+                read_backend=_backend,
+            )
+        except embedder.EmbedderInsufficientVramError as exc:
+            _record_refresh_refusal(exc.cause)
+            raise
         if refreshed_roots is not None:
             _last_refresh_roots_state = refreshed_roots
+            refresh_state.clear_refresh_cause()
         return fresh_report
+
+    try:
+        _guard_device(config)
+    except embedder.EmbedderInsufficientVramError as exc:
+        _record_refresh_refusal(exc.cause)
+        raise
+    except embedder.EmbedderModelError:
+        # A device failure is never `E_MODEL_INVALID`: the guard's only
+        # refusal is the unusable device, whatever exception shape a seam
+        # double raises it in.
+        _record_refresh_refusal("device_unavailable")
+        raise embedder.EmbedderInsufficientVramError("device_unavailable", 0, 0) from None
 
     report: dict[str, object]
     if config.embedding.provider == "local":
@@ -404,10 +450,14 @@ def _refresh_once(
         # parent never builds the local write embedder (nor runs the latency
         # gate). `write_residency` drops the read model before the spawn (D-7)
         # and gates searches while the child runs.
-        with _backend().write_residency():
-            report = _run_normal_refresh_subprocess(
-                vault_root, directories=directories, latency_gate=latency_gate
-            )
+        try:
+            with _backend().write_residency():
+                report = _run_normal_refresh_subprocess(
+                    vault_root, directories=directories, latency_gate=latency_gate
+                )
+        except embedder.EmbedderInsufficientVramError as exc:
+            _record_refresh_refusal(exc.cause)
+            raise
     else:
         try:
             report = asdict(refresh_blocking(directories, latency_gate=latency_gate))
@@ -425,11 +475,10 @@ def _refresh_once(
         except Exception as exc:
             if _is_device_unsupported(exc):
                 # beta.23: the lifespan raised it wrapped — typed, never bare INTERNAL
-                # nor the raw field-log `AssertionError`.
-                raise embedder.EmbedderModelError(
-                    "CUDA device unavailable in this torch build; "
-                    "run `uvx tepochcalli config embedder`"
-                ) from None
+                # nor the raw field-log `AssertionError`. Since 2026-12-29 a
+                # device failure is `E_INSUFFICIENT_VRAM`, never `E_MODEL_INVALID`.
+                _record_refresh_refusal("device_unavailable")
+                raise embedder.EmbedderInsufficientVramError("device_unavailable", 0, 0) from None
             # Provider-classified probe/index failure (401/404/network):
             # its current cause rules (F1.5), never latency nor bare INTERNAL.
             # With no cause token ⇒ it propagates as-is (the guard answers INTERNAL).
@@ -461,6 +510,7 @@ def _refresh_once(
         report.pop("files", None)
     invalidate_models_cache()  # the index may have changed: the next read does not reuse
     if not report["locked"]:
+        refresh_state.clear_refresh_cause()  # a successful refresh clears the signal
         raw_roots = report.get("roots")  # tuple (in-process) or list (child)
         if isinstance(raw_roots, (list, tuple)):
             _last_refresh_roots_state = tuple(str(root) for root in raw_roots)
@@ -558,6 +608,15 @@ def _embedder_available() -> bool:
 def _last_refresh_roots_seam() -> tuple[str, ...]:
     """T8 seam: roots of the session's last indexing (in memory, not persisted)."""
     return _last_refresh_roots_state
+
+
+def _last_refresh_cause_seam() -> str | None:
+    """S1 seam: recorded last-refresh cause for `rag_status.health.cause`.
+
+    Parent-side state (`refresh_state`), observed from refresh outcomes —
+    the status path never probes `torch`. Cleared on a successful refresh.
+    """
+    return refresh_state.last_refresh_cause()
 
 
 def _indexer_roots_seam() -> tuple[str, ...]:
@@ -854,6 +913,11 @@ async def rag_status() -> CallToolResult:
       `ok`); on any `E_*`, call this tool and report the exact
       `fix_hint` to the user —never the raw error— (vault rule,
       specs/spec-agent-workflow.md).
+    * `health.cause` (2026-12-29) = the recorded last-refresh cause
+      (`device_unavailable` | `out_of_memory`), present only when it is
+      what degrades `health` (precedence `E_NO_EMBEDDER` >
+      `E_MODEL_MISMATCH` > recorded cause > `ok`); absent when healthy.
+      An empty index that never failed a refresh stays `ok`.
 
     Cost <250 tokens by construction (spec-mcp-server §Budget, ADR-030):
     it is the call D7.3 demands on any error WITHOUT penalizing the
@@ -870,6 +934,7 @@ async def rag_status() -> CallToolResult:
         problems=_config_problems_seam,
         unknown_env=_unknown_env_seam,
         conversion_in_progress=conversion_in_progress,
+        last_refresh_cause=_last_refresh_cause_seam,
     )
     _log_mcp_tool_error("rag_status", payload)
     return tepochcalli_mcp.tools.json_result(payload)

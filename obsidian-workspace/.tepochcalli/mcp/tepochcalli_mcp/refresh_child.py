@@ -28,7 +28,6 @@ from tepochcalli_flow.layout import DB_RELPATH
 from tepochcalli_mcp.embedder import (
     EmbedderInsufficientVramError,
     EmbedderLatencyError,
-    EmbedderModelError,
 )
 
 logger = logging.getLogger("tepochcalli_mcp")
@@ -330,16 +329,16 @@ def _rc_error(outcome: _ChildOutcome, secret: str | None, *, rebuild: bool) -> E
         # beta.26 T04: D-4 VRAM refusal travels typed (E_INSUFFICIENT_VRAM);
         # other rebuild failures keep bare RuntimeError → E_MODEL_MISMATCH.
         return EmbedderInsufficientVramError(*vram)
+    # Text form of the device seam: class NAME in the captured stderr. Since
+    # 2026-12-29 a device failure is `E_INSUFFICIENT_VRAM` on BOTH paths
+    # (the rebuild preflight answers it), never `E_MODEL_INVALID`.
+    if "DeviceUnsupportedError" in outcome.stderr_text:
+        return EmbedderInsufficientVramError("device_unavailable", 0, 0)
     if rebuild:
         return None
     latency = _parse_child_latency_refusal(first_line)
     if latency is not None:
         return EmbedderLatencyError(*latency[:3], cause=latency[3])
-    # Text form of the device seam: class NAME in the captured stderr.
-    if "DeviceUnsupportedError" in outcome.stderr_text:
-        return EmbedderModelError(
-            "CUDA device unavailable in this torch build; run `uvx tepochcalli config embedder`"
-        )
     return None
 
 

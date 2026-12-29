@@ -1,0 +1,53 @@
+"""Parent-side last-refresh cause (Phase 6.15 S1): the `rag_status` device signal.
+
+A tiny session state, written by the composition root (`server.py`) when a
+refresh is refused or a rebuild fails all-fail, and read by `rag_status`
+through an injected seam — never a live `torch` probe on the status path
+(spec-mcp-server §Amendment 2026-12-29).
+
+Why a dedicated module: the owners of the neighbouring homes are other
+concerns — `errors.py` is the pure `E_*` constructors, `embedder.py` the
+provider factory boundary, `diagnostics.py` the config-environment diagnosis.
+This state is refresh-session state, like `_last_refresh_roots_state` in
+`server.py`, but it must be readable without importing `server` (the handler
+must not import the composition root), so it lives here with no domain
+imports beyond the closed cause vocabulary (`VRAM_CAUSES`, flow config).
+"""
+
+from __future__ import annotations
+
+import threading
+
+from tepochcalli_flow.config import VRAM_CAUSES
+
+_lock = threading.Lock()
+"""Guards `_last_refresh_cause` (handler threads + `asyncio.to_thread` refresh)."""
+
+_last_refresh_cause: str | None = None
+"""Closed cause of the last refused/failed refresh; `None` until one happens."""
+
+
+def record_refresh_cause(cause: str) -> None:
+    """Record the refused cause (`out_of_memory` | `device_unavailable`).
+
+    Closed vocabulary: an unknown token is a programmer error (`ValueError`),
+    mirroring `errors.insufficient_vram` — causes are never invented here.
+    """
+    if cause not in VRAM_CAUSES:
+        raise ValueError(f"unknown refresh cause: {cause!r}")
+    global _last_refresh_cause
+    with _lock:
+        _last_refresh_cause = cause
+
+
+def clear_refresh_cause() -> None:
+    """Forget the recorded cause — called on every successful (unlocked) refresh."""
+    global _last_refresh_cause
+    with _lock:
+        _last_refresh_cause = None
+
+
+def last_refresh_cause() -> str | None:
+    """Return the recorded cause, or `None` if no refresh was refused in this session."""
+    with _lock:
+        return _last_refresh_cause

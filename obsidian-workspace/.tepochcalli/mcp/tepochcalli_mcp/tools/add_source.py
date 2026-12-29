@@ -216,9 +216,10 @@ async def add_source(
         # written; after materializing the model, `index_refresh()` suffices.
         return errors.model_mismatch(exc.index_models, exc.expected_model)
     except embedder.EmbedderModelError as exc:
-        # beta.23: `cuda*` device with no CUDA build (or non-materializable model)
-        # translated by the seam — typed, never INTERNAL. Likewise: the file
-        # remained and is indexed with the post-fix `index_refresh()`.
+        # Non-materializable model translated by the seam — typed, never
+        # INTERNAL (a device failure is `E_INSUFFICIENT_VRAM` above since
+        # 2026-12-29). Likewise: the file remained and is indexed with the
+        # post-fix `index_refresh()`.
         return errors.model_invalid(cause=exc.cause)
     if report.get("locked"):
         return errors.engine_locked(details={"written_to": written_to})

@@ -101,6 +101,19 @@ FIX_INSUFFICIENT_VRAM: Final = (
 )
 """VERBATIM `fix_hint` of `E_INSUFFICIENT_VRAM` (spec-model-lifecycle §Error code)."""
 
+FIX_INSUFFICIENT_VRAM_SHORT: Final = "device=cpu"
+"""Short `health.fix_hint` of the recorded-cause branch in `rag_status` (S1 rework).
+
+The verbatim hint above, on the diagnostic-max payload (3 problems + 3
+unknown env) plus `health.cause`, measured 281 tokens — over the ADR-030
+<250 ceiling. This short form keeps the worst case under budget while still
+naming the remedy in compact TOML shorthand (CPU device for
+`device_unavailable`; CPU fallback for `out_of_memory`): 'Set device =
+"cpu".' measured 252 and the spaced bare assignment 251, so only the
+compact form fits. The `index_refresh` wire (`E_INSUFFICIENT_VRAM`) keeps the
+verbatim hint above; only the `rag_status` health branch uses this one.
+"""
+
 
 def validation_error(message: str, details: object = None) -> dict[str, object]:
     """Legacy `VALIDATION_ERROR` — invalid arguments at the MCP edge (plan §5)."""

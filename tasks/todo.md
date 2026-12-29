@@ -45,17 +45,17 @@
 
 ## S1 — MCP: gate order, typed device refusal, `rag_status` signal
 
-- [ ] **S1a** (`mcp-builder`): `_index_mismatch()` before `_guard_device()` in `_refresh_once`;
+- [x] **S1a** (`mcp-builder`): `_index_mismatch()` before `_guard_device()` in `_refresh_once`;
       no-mismatch device failure → `E_INSUFFICIENT_VRAM` + `cause=device_unavailable` + CPU hint;
       refused cause logged; `E_MODEL_INVALID` no longer covers device failures.
-- [ ] **S1b** (`python-pro`): parent-side "last refresh cause" state; `rag_status` precedence
+- [x] **S1b** (`python-pro`): parent-side "last refresh cause" state; `rag_status` precedence
       (device/all-fail → `degraded`); the "empty index ⇒ `matches: true`" example preserved;
       additive field only; **< 250 tokens**; no `torch` import in the status path.
-- [ ] **S1c** (`docs-writer`): the spec text of S1a/S1b (see CP-615-1).
-- [ ] **Tests:** mismatch + fake torch-without-CUDA takes the rebuild path (never `E_MODEL_INVALID`);
+- [x] **S1c** (`docs-writer`): the spec text of S1a/S1b (see CP-615-1).
+- [x] **Tests:** mismatch + fake torch-without-CUDA takes the rebuild path (never `E_MODEL_INVALID`);
       no-mismatch device failure → `E_INSUFFICIENT_VRAM`; `rag_status` degraded after a device refusal;
       empty-but-healthy index stays `ok`; the beta.26 stubs still compile.
-- [ ] **Gate:** `just python-test-file swap_rebuild` · `just python-test-file mcp_tool_error` ·
+- [x] **Gate:** `just python-test-file swap_rebuild` · `just python-test-file mcp_tool_error` ·
       `just python-test-file rag_status` · `just python-typecheck` · `just quality`.
 
 ## S2 — Local-CUDA embedding batch resilience
