@@ -446,6 +446,64 @@ fn update_with_a_versionless_pyproject_is_a_usage_error() {
     );
 }
 
+/// Real interpreter on `PATH` (the warm-`.pyc` e2e needs one to compile
+/// with; the symlinked venv python of a real vault behaves the same).
+#[cfg(unix)]
+fn python3_on_path() -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("python3"))
+        .find(|candidate| candidate.is_file())
+}
+
+/// S4c: after U5 publishes the payload, the best-effort `compileall`
+/// pre-warm leaves warm bytecode next to the payload sources — and never
+/// executes them (the MCP fixture would raise, the flow one imports a
+/// package the host python does not have).
+#[test]
+#[cfg(unix)]
+fn update_prewarm_leaves_warm_pyc_next_to_payload_sources() {
+    let Some(python) = python3_on_path() else {
+        println!("skip: no python3 on PATH for the warm-.pyc fixture");
+        return;
+    };
+    let vault = vault_fixture();
+    let payload = payload_fixture();
+    write_rel(
+        payload.path(),
+        ".tepochcalli/mcp/tepochcalli_mcp/__init__.py",
+        "import torch\nraise RuntimeError('compileall must not execute payload code')\n",
+    );
+    write_rel(
+        payload.path(),
+        ".tepochcalli/flow/tepochcalli_flow/__init__.py",
+        "import cocoindex\n",
+    );
+    let venv_python = vault.path().join(".tepochcalli/venv/bin/python");
+    std::fs::remove_file(&venv_python).expect("fake python replaced by the real one");
+    std::os::unix::fs::symlink(&python, &venv_python).expect("symlink real python3");
+
+    let out = run_update(vault.path(), payload.path());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "update succeeds with the pre-warm:\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for rel in [
+        ".tepochcalli/mcp/tepochcalli_mcp",
+        ".tepochcalli/flow/tepochcalli_flow",
+    ] {
+        let cache = vault.path().join(rel).join("__pycache__");
+        let warm = std::fs::read_dir(&cache).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.path().extension().is_some_and(|ext| ext == "pyc"))
+        });
+        assert!(warm, "warm .pyc next to the sources in {cache:?}");
+    }
+}
+
 #[test]
 fn update_help_documents_its_flags_and_conflicts_are_usage_errors() {
     let out = bin()

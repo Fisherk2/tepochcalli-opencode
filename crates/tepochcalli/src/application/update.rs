@@ -13,7 +13,9 @@
 //! `.tepochcalli/` and `.opencode/` (the `opencode.json` was already merged
 //! in U2) and adds the 2 lines P5 to the `.gitignore` only if they are
 //! missing. U4 opens door V-19 and repairs the venv; U5 sync deps if the
-//! `uv.lock` changed and check the installation. `MODEL_DIR` and `AGENTS.md`
+//! `uv.lock` changed and check the installation; after a successful U5 a
+//! best-effort `compileall` pre-warm (S4c) runs outside the rollback.
+//! `MODEL_DIR` and `AGENTS.md`
 //! are untouchable. In case of failure or cancellation, the rollback
 //! restores the 2 configs byte-by-byte from the backup and purges the
 //! staging (old backups are never purged: two Updates ⇒ two directories).
@@ -32,7 +34,7 @@ use crate::ports::{
 use super::installed_extra::{
     derived_from_venv, effective_extra, extra_for_sync, params_for_extra, read_marker, record_sync,
 };
-use super::installer::{GITIGNORE, OPENCODE_DIR, RUNTIME_DIR};
+use super::installer::{venv_python, GITIGNORE, OPENCODE_DIR, RUNTIME_DIR, VENV_DIR_NAME};
 use super::phase8::{merge_mcp_config, verify_installation, OPENCODE_JSON};
 use super::staging::{self, PublishMode, PublishReport};
 use super::update_backup::{backup_configs, rollback_update};
@@ -65,6 +67,13 @@ pub const UPDATE_BACKUP_PREFIX: &str = ".tepochcalli-backup-";
 /// The payload's `uv.lock` versus the vault's `uv.lock` decides whether
 /// U5 synchronizes.
 const UV_LOCK_REL: &str = ".tepochcalli/uv.lock";
+
+/// Subdirs of the runtime the S4c pre-warm compiles (payload sources only;
+/// `db`/`models`/`venv`/`bin` are never touched).
+const PREWARM_SUBDIRS: [&str; 2] = ["mcp", "flow"];
+/// Hard bound of the pre-warm child (compileall over the payload sources:
+/// seconds of work, killed past this — the failure is ignored anyway).
+const PREWARM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// U3 pre-release capture for V‑19/U5 delta (beta.22, Fix 1): the live lock
 /// and the extra effective BEFORE the staging steps into the runtime.
@@ -178,10 +187,15 @@ fn update_once(
 ) -> Result<UpdateReport, WizardError> {
     let backup = run_stage(progress, Stage::U1.ui_label(), || backup_configs(vault))?;
     match update_guarded(payload, ui, vault, cancel, deps, progress) {
-        Ok(written) => Ok(UpdateReport {
-            written,
-            backup: backup.map(|saved| saved.dir),
-        }),
+        Ok(written) => {
+            // S4c: after U5 succeeded and OUTSIDE `update_guarded` — a
+            // pre-warm failure can never reach `rollback_update` below.
+            prewarm_bytecode(vault, deps);
+            Ok(UpdateReport {
+                written,
+                backup: backup.map(|saved| saved.dir),
+            })
+        }
         Err(err) => {
             rollback_update(vault, backup.as_ref());
             if err == WizardError::UserAborted {
@@ -504,4 +518,52 @@ fn run_u5(
         record_sync(vault, outcome.target);
         Ok(())
     })
+}
+
+/// S4c (plan §S4c): best-effort bytecode pre-warm after U5 published the
+/// payload, so the first MCP spawn does not pay cold `.pyc` for the changed
+/// sources. Runs `python -P -m compileall -q` over `.tepochcalli/{mcp,flow}`
+/// with the vault venv interpreter (resolved exactly like the U5
+/// import-check): `-P` precedes `-m` (53a1f9a ordering — after `-m` it is
+/// inert). `compileall` only compiles to `__pycache__` (the location the
+/// Python 3 importer actually loads); it executes no payload code, so
+/// `torch`/`cocoindex` are never imported. Spawn failure, timeout and
+/// non-zero exit are logged and ignored, and the caller runs this outside
+/// the rollback compensation: the update never fails because of it. No
+/// cancel token is wired — the child is bounded by [`PREWARM_TIMEOUT`].
+fn prewarm_bytecode(vault: &Path, deps: &UpdateDeps) {
+    let dirs: Vec<PathBuf> = PREWARM_SUBDIRS
+        .iter()
+        .map(|sub| vault.join(RUNTIME_DIR).join(sub))
+        .filter(|dir| dir.is_dir())
+        .collect();
+    if dirs.is_empty() {
+        return;
+    }
+    let python = venv_python(&vault.join(RUNTIME_DIR).join(VENV_DIR_NAME));
+    if !python.is_file() {
+        emit_log("U5 bytecode pre-warm skipped: venv python missing");
+        return;
+    }
+    let Some(program) = python.to_str() else {
+        emit_log("U5 bytecode pre-warm skipped: venv python path is not UTF-8");
+        return;
+    };
+    let owned: Vec<String> = dirs
+        .iter()
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .collect();
+    let mut args: Vec<&str> = vec!["-P", "-m", "compileall", "-q"];
+    args.extend(owned.iter().map(String::as_str));
+    match deps
+        .proc
+        .run_with_timeout(program, &args, vault, &[], PREWARM_TIMEOUT)
+    {
+        Ok(out) if out.status == 0 => emit_log("U5 bytecode pre-warm done"),
+        Ok(out) => emit_log(&format!(
+            "U5 bytecode pre-warm failed (ignored): compileall exit {}",
+            out.status
+        )),
+        Err(err) => emit_log(&format!("U5 bytecode pre-warm failed (ignored): {err}")),
+    }
 }
