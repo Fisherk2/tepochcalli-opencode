@@ -500,12 +500,17 @@ mod tests {
         badge_for_estimate, badge_row, download_line, estimate_row, parse_hf_metadata, HfEstimate,
     };
     use crate::domain::{Badge, ResourceFacts};
-    use crate::ports::{GpuInfo, GpuVendor, HostFacts};
+    use crate::ports::{GpuInfo, GpuProbeOutcome, GpuVendor, HostFacts};
 
     fn host(total: f64, avail: f64, gpu: bool) -> HostFacts {
         HostFacts {
             ram_total_gb: Some(total),
             ram_available_gb: Some(avail),
+            gpu_probe_outcome: if gpu {
+                GpuProbeOutcome::Detected
+            } else {
+                GpuProbeOutcome::ToolAbsent
+            },
             gpus: if gpu {
                 vec![GpuInfo {
                     name: "nvidia".to_string(),

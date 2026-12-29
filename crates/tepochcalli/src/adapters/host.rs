@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use sysinfo::{Disks, System};
 
-use crate::ports::{GpuInfo, GpuVendor, HostFacts, HostProbe};
+use crate::ports::{GpuInfo, GpuProbeOutcome, GpuVendor, HostFacts, HostProbe};
 
 /// Bytes per GiB; the port contract reports GiB floats.
 const BYTES_PER_GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -180,10 +180,12 @@ impl SysHostProbe {
             Some(facts) => facts,
             None => {
                 let sys = System::new_all().ok();
+                let (gpus, gpu_probe_outcome) = gpu_probe_in(&path_dirs());
                 let facts = HostFacts {
                     ram_total_gb: sys.as_ref().and_then(|s| nonzero_gib(s.total_memory())),
                     ram_available_gb: sys.as_ref().and_then(|s| nonzero_gib(s.available_memory())),
-                    gpus: gpu_probe(),
+                    gpus,
+                    gpu_probe_outcome,
                 };
                 if let Ok(mut guard) = CACHE.lock() {
                     *guard = Some(facts.clone());
@@ -201,10 +203,13 @@ static CACHE: std::sync::Mutex<Option<HostFacts>> = std::sync::Mutex::new(None);
 /// ADR-028: BOTH tools are tested (no early return) and the result has one
 /// entry per vendor detected; In each one, its first GPU controls
 /// (intra-vendor heterogeneous: declared shortcut, ADR-027 §consequences).
-fn gpu_probe() -> Vec<GpuInfo> {
-    let dirs = path_dirs();
+/// S3c: the outcome is typed — a present tool with no usable output is
+/// `Failed`, no tool at all is `ToolAbsent` (never conflated).
+fn gpu_probe_in(dirs: &[PathBuf]) -> (Vec<GpuInfo>, GpuProbeOutcome) {
     let mut gpus = Vec::new();
-    if let Some(program) = find_tool_in("nvidia-smi", &dirs) {
+    let mut any_tool = false;
+    if let Some(program) = find_tool_in("nvidia-smi", dirs) {
+        any_tool = true;
         if let Some(line) = run_first_line(&program, NVIDIA_SMI_ARGS, GPU_TIMEOUT) {
             gpus.push(GpuInfo {
                 vendor: GpuVendor::Nvidia,
@@ -214,7 +219,8 @@ fn gpu_probe() -> Vec<GpuInfo> {
             });
         }
     }
-    if let Some(program) = find_tool_in("rocm-smi", &dirs) {
+    if let Some(program) = find_tool_in("rocm-smi", dirs) {
+        any_tool = true;
         let text =
             run_full_output(&program, ROCM_SMI_PRODUCT_ARGS, GPU_TIMEOUT).unwrap_or_default();
         let (mut name, gfx) = parse_rocm_showproduct(&text);
@@ -230,12 +236,68 @@ fn gpu_probe() -> Vec<GpuInfo> {
             });
         }
     }
-    gpus
+    let outcome = if !gpus.is_empty() {
+        GpuProbeOutcome::Detected
+    } else if any_tool {
+        GpuProbeOutcome::Failed
+    } else {
+        GpuProbeOutcome::ToolAbsent
+    };
+    (gpus, outcome)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{gpu_name, parse_compute_capability, parse_rocm_showproduct};
+    use super::{gpu_name, gpu_probe_in, parse_compute_capability, parse_rocm_showproduct};
+    use crate::ports::GpuProbeOutcome;
+
+    #[cfg(unix)]
+    fn fake_tool(dir: &std::path::Path, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = dir.join(name);
+        std::fs::write(&path, body).expect("fake tool");
+        let mut mode = std::fs::metadata(&path)
+            .expect("fake tool meta")
+            .permissions();
+        mode.set_mode(0o755);
+        std::fs::set_permissions(&path, mode).expect("chmod fake tool");
+    }
+
+    /// S3c: tool absent (no `nvidia-smi`/`rocm-smi` in PATH) is a typed
+    /// outcome, distinct from a failed probe.
+    #[test]
+    fn gpu_probe_outcome_is_tool_absent_without_any_tool() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (gpus, outcome) = gpu_probe_in(&[dir.path().to_path_buf()]);
+        assert!(gpus.is_empty());
+        assert_eq!(outcome, GpuProbeOutcome::ToolAbsent);
+    }
+
+    /// S3c: tool present but non-zero/garbage output is `Failed`, never
+    /// conflated with "no GPU".
+    #[cfg(unix)]
+    #[test]
+    fn gpu_probe_outcome_is_failed_when_tool_fails() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fake_tool(dir.path(), "nvidia-smi", "#!/bin/sh\nexit 3\n");
+        let (gpus, outcome) = gpu_probe_in(&[dir.path().to_path_buf()]);
+        assert!(gpus.is_empty());
+        assert_eq!(outcome, GpuProbeOutcome::Failed);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gpu_probe_outcome_is_detected_when_tool_answers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fake_tool(
+            dir.path(),
+            "nvidia-smi",
+            "#!/bin/sh\necho 'GeForce RTX 4070, 8.9'\n",
+        );
+        let (gpus, outcome) = gpu_probe_in(&[dir.path().to_path_buf()]);
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(outcome, GpuProbeOutcome::Detected);
+    }
 
     #[test]
     fn cc_parses_the_csv_line_and_fails_closed() {

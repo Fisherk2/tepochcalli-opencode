@@ -7,7 +7,8 @@
 //!
 //! Threshold 701-1000 justified with warning (CODE_STYLE): a single module
 //! has the screens V-05…V-18 except V-12 (extracted to `embedder_v12` in the
-//! beta.17 checker, I6: 1213 → 981 lines), the graph and the questions that
+//! beta.17 checker, I6: 1213 → 981 lines) and V-11/model-fields (extracted
+//! to `ui_wizard_model` in Phase 6.15 S3, 1006 → ~900 lines), the graph and the questions that
 //! run through them; splitting it further would duplicate the common block
 //! and break the comparison with the owner's snapshot. Going below 700
 //! requires extracting the rest of the screens into their own modules
@@ -16,11 +17,13 @@
 use std::path::Path;
 
 use crate::adapters::ui_screen::{hardware_block, Decoration, Screen, KEYS_MENU};
+use crate::adapters::ui_wizard_model::{
+    active_execution, model_fields_block, plan_v11_local, V11Local,
+};
 use crate::adapters::{SysHostProbe, UreqHttpClient};
 use crate::application::embedder_menu::{
     ask_cuda_device, ask_rocm_device, blocked_vendor_lines, cuda_cc_suffix, is_cuda_n_row,
-    is_rocm_n_row, preselect_choice, preselect_local_model, probe_download_line,
-    remember_download_preview, rocm_gfx_suffix,
+    is_rocm_n_row, preselect_choice, rocm_gfx_suffix,
 };
 use crate::application::{embedder_rows, EmbedderPresence, HomeView};
 use crate::domain::{EmbedderChoice, MenuAction, WizardError};
@@ -157,83 +160,6 @@ pub fn v05_screen(action: MenuAction, view: &HomeView, download_line: Option<&st
     screen
 }
 
-/// Active model execution for fields V-07/V-08/V-10: `API`
-/// (external provider), `CUDA`/`CPU` (local device) or `not
-/// configured`. Read the current TOML; Without a model he does not
-/// invent a way.
-fn active_execution(view: &HomeView) -> String {
-    let vault = Path::new(&view.vault);
-    let body = std::fs::read_to_string(crate::application::config_path(vault)).unwrap_or_default();
-    let model =
-        crate::application::text::config_value(&body, "model").filter(|model| !model.is_empty());
-    let Some(model) = model else {
-        return "not configured".to_string();
-    };
-    let _ = model;
-    if crate::application::text::provider_of(&body) == Some(crate::domain::Provider::Api) {
-        return "API".to_string();
-    }
-    match crate::application::text::config_value(&body, "device").as_deref() {
-        Some(device) if device.starts_with("cuda") => "CUDA".to_string(),
-        Some("cpu") => "CPU".to_string(),
-        Some(device) => device.to_uppercase(),
-        None => "not configured".to_string(),
-    }
-}
-
-/// Active Model Field Block (Guide V-07/V-08/V-10, English): list of
-/// installed in MODEL_DIR, model/weight/ID/execution, measured hardware.
-/// The `Recommended` line is omitted on purpose: there is no estimate
-/// pinned for the model ALREADY installed (`badge_for_estimate`
-/// classifies polled candidates, not snapshots) and the checker prohibits
-/// inventing thresholds — gap declared in the slice report.
-fn model_fields_block(view: &HomeView, facts: &HostFacts) -> String {
-    let vault = Path::new(&view.vault);
-    let models_base = crate::application::model_dir::resolve(vault)
-        .unwrap_or_else(|_| vault.join(".tepochcalli").join("models"));
-    let entries = crate::application::list_snapshots(&models_base);
-    let body_text =
-        std::fs::read_to_string(crate::application::config_path(vault)).unwrap_or_default();
-    let model = crate::application::text::config_value(&body_text, "model")
-        .filter(|model| !model.is_empty());
-
-    let mut out = String::new();
-    if !entries.is_empty() {
-        out.push_str("Installed models:\n");
-        for entry in &entries {
-            out.push_str(&format!(
-                "  - {} ({})\n",
-                entry.name,
-                crate::application::format_gb(entry.bytes)
-            ));
-        }
-        out.push('\n');
-    }
-
-    let weight = model.as_ref().and_then(|model| {
-        let prefix = format!("{}@", crate::application::model_download::model_slug(model));
-        entries
-            .iter()
-            .find(|entry| entry.name.starts_with(&prefix))
-            .map(|entry| entry.bytes as f64 / 1_000_000.0)
-    });
-    out.push_str(&format!(
-        "- Model: {}\n",
-        model.as_deref().unwrap_or("not configured")
-    ));
-    out.push_str(&format!(
-        "- Weight: {}\n",
-        weight.map_or_else(|| "—".to_string(), |mb| format!("{mb:.1} MB"))
-    ));
-    out.push_str(&format!(
-        "- HuggingFace ID: {}\n",
-        model.as_deref().unwrap_or("—")
-    ));
-    out.push_str(&format!("- Execution: {}\n", active_execution(view)));
-    out.push_str(&hardware_block(facts));
-    out
-}
-
 /// V-14 (install) and V-10 (change model): files, hardware (and, only in
 /// V-10, the field block of the active model) and question.
 #[must_use]
@@ -351,7 +277,7 @@ pub fn execution_screen(view: &HomeView, facts: &HostFacts) -> Screen {
     );
     screen.intro = Some(format!(
         "Your embedder model is configured as {}",
-        active_execution(view)
+        active_execution(view, facts)
     ));
     screen
 }
@@ -607,42 +533,13 @@ pub fn plan_input(
             | EmbedderChoice::LocalRocm),
             device_override,
         )) => {
-            let mut screen = hf_id_screen(view, scopes);
-            ui.screen_panel(&screen.render());
-            // Sanitization on the screen itself: an implausible id
-            // repaints the same screen with the error line and requests
-            // the input again (Esc continues canceling via the port).
-            // The downstream test-embed tag gate does not change.
-            let id = loop {
-                let raw = ui.input("HuggingFace embedder model ID", None)?;
-                let id = raw.trim();
-                if crate::application::text::is_plausible_hf_id(id) {
-                    break id.to_string();
-                }
-                let mut retry = hf_id_screen(view, scopes);
-                retry.body.push_str(
-                    "\n⚠️ Invalid HuggingFace model ID: use an `org/model` id with \
-                     letters, numbers, '.', '_' or '-' (no spaces, no leading '-').\n",
-                );
-                ui.screen_panel(&retry.render());
-            };
-            let id = id.as_str();
-            // The weight of the download (filtered, of the chosen model) is
-            // shown BEFORE confirming V-05, integrated into this same screen
-            // (repainted with the line added; without a separate panel to
-            // erase it). The probe uses the port's short budget and its result
-            // is saved for confirmation.
-            let line = probe_download_line(http, id);
-            remember_download_preview(line.clone());
-            screen.body.push_str(&format!("\n{line}\n"));
-            ui.screen_panel(&screen.render());
-            // S7: valid override (cuda:N) wins; if not, the row decides (H9).
-            let device = device_override
-                .as_deref()
-                .filter(|device| crate::domain::is_valid_device(device))
-                .or(choice.device(None))
-                .unwrap_or("cpu");
-            preselect_local_model(id, device, choice, &host);
+            // V-11 lives in `ui_wizard_model` (S3 extraction); here it is
+            // only delegated and the final Accept/Cancel below is still
+            // from `plan_input`, like V-12.
+            match plan_v11_local(ui, view, choice, &device_override, scopes, http)? {
+                V11Local::Preselected => {}
+                V11Local::Cancel => return Ok(false),
+            }
         }
         // V-12 lives in `embedder_v12` (I6); here it is only
         // delegated and the final Accept/Cancel below is still from
@@ -783,6 +680,7 @@ mod tests {
             ram_total_gb: Some(16.0),
             ram_available_gb: Some(8.0),
             gpus: Vec::new(),
+            gpu_probe_outcome: crate::ports::GpuProbeOutcome::ToolAbsent,
         };
         let body = mode_screen(&view, &facts, true).render();
         for expected in [
@@ -894,10 +792,18 @@ mod tests {
             compute_capability: None,
             gfx_arch: gfx.map(str::to_string),
         };
-        let facts = |gpus: Vec<GpuInfo>| HostFacts {
-            ram_total_gb: Some(16.0),
-            ram_available_gb: Some(8.0),
-            gpus,
+        let facts = |gpus: Vec<GpuInfo>| {
+            let gpu_probe_outcome = if gpus.is_empty() {
+                crate::ports::GpuProbeOutcome::ToolAbsent
+            } else {
+                crate::ports::GpuProbeOutcome::Detected
+            };
+            HostFacts {
+                ram_total_gb: Some(16.0),
+                ram_available_gb: Some(8.0),
+                gpus,
+                gpu_probe_outcome,
+            }
         };
 
         // With no GPU: CPU + Cancel, no blocked ones.

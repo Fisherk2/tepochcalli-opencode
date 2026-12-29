@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use common::hf::{hf_meta, http_serving};
 use common::{
     cmd_ok, gate_ok, host_16gb, FakeHost, FakeHttp, LogSink, ProgressTapUi, RecordingProc, TapUi,
+    UiEvent,
 };
 use tepochcalli::application::embedder_menu::{preselect_choice, preselect_model};
 use tepochcalli::application::{
@@ -91,7 +92,10 @@ fn c1_lists_snapshots_with_badges_without_spawning() {
         entries[0].dir,
         models.join(format!("{OLD_MODEL}@{OLD_SHA}"))
     );
-    assert_eq!(entries[0].bytes, 2_500_002, "fixture weight + config.json");
+    assert_eq!(
+        entries[0].bytes, 2_500_000,
+        "preferred-format weight only (ADR-036): config.json never counts"
+    );
     assert_eq!(format_gb(2_500_000), "0.00 GB");
     assert_eq!(format_gb(1_500_000_000), "1.50 GB");
 }
@@ -225,6 +229,135 @@ fn c3_preserves_a_handwritten_extraction_section_verbatim() {
     );
 }
 
+/// S3b (ADR-020/023 Amendment 2026-12-29): picking an installed snapshot
+/// row in V-11 reuses its sha verbatim — no download process, no HTTP
+/// metadata probe, no typed input — and C3 pins that sha. The row is
+/// `<hf-id> @ <sha7> (Weights <w>)`, `(active)` only on the configured
+/// model+revision, and the select preselects nothing (`NO_DEFAULT`).
+#[test]
+fn snapshot_pick_spawns_no_download_and_persists_the_sha_verbatim() {
+    let vault = vault_with(
+        OLD_MODEL,
+        &[(OLD_MODEL, OLD_SHA, 10), (NEW_MODEL, NEW_SHA, 10)],
+    );
+    // Selects: V-10 CPU row, then V-11 first snapshot row (BAAI sorts first).
+    let ui = TapUi::new(vec![0, 0], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+
+    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("snapshot pick");
+    match outcome {
+        ChangeOutcome::Changed(report) => {
+            assert_eq!(report.model, NEW_MODEL);
+            assert_eq!(
+                report.revision.as_deref(),
+                Some(NEW_SHA),
+                "the picked sha is reused verbatim (no HEAD re-pin)"
+            );
+            assert!(!report.downloaded, "installed pick downloads nothing");
+        }
+        ChangeOutcome::Deleted(_) => panic!("a snapshot pick is a change, not a deletion"),
+    }
+    assert!(
+        proc.calls().is_empty(),
+        "no download process spawns: {:?}",
+        proc.calls()
+    );
+    assert!(
+        !ui.events()
+            .into_iter()
+            .any(|event| matches!(event, UiEvent::Input { .. })),
+        "no typed HF ID is asked on a snapshot pick"
+    );
+    let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
+        .expect("config written in C3");
+    assert!(
+        body.contains(&format!("revision = \"{NEW_SHA}\"")),
+        "C3 pins picked sha:\n{body}"
+    );
+    // The V-11 select itself: exact rows + NO_DEFAULT.
+    let tap_events = ui.events();
+    let select = tap_events
+        .iter()
+        .find_map(|event| match event {
+            UiEvent::Select {
+                prompt,
+                options,
+                default,
+            } if prompt.contains("snapshot") => Some((prompt.clone(), options.clone(), *default)),
+            _ => None,
+        })
+        .expect("the V-11 snapshot select is shown");
+    assert_eq!(
+        select.2,
+        tepochcalli::ports::NO_DEFAULT,
+        "NO_DEFAULT: nothing preselected"
+    );
+    assert_eq!(
+        select.1,
+        [
+            "BAAI/bge-m3 @ 2222222 (Weights 10 B)",
+            "paraphrase-multilingual-MiniLM-L12-v2 @ 1111111 (Weights 10 B) (active)",
+            "Type a new HuggingFace ID",
+            "Cancel",
+        ],
+        "V-11 rows in contract format with preferred weights"
+    );
+}
+
+/// S3c (ADR-020/023 Amendment 2026-12-29): C3 preserves unknown
+/// `[embedding]` keys verbatim (`precision`, existing `trust_remote_code`,
+/// an invented future key); only managed keys change.
+#[test]
+fn c3_preserves_unknown_embedding_keys_verbatim() {
+    let vault = old_vault();
+    let toml = vault.path().join(".tepochcalli/tepochcalli.toml");
+    std::fs::write(
+        &toml,
+        format!(
+            "[embedding]\nprovider = \"local\"\nmodel = \"{OLD_MODEL}\"\nrevision = \"{OLD_SHA}\"\n\
+             precision = \"fp16\"\ntrust_remote_code = true\ncustom_future_key = \"keep-me\"\ndevice = \"cpu\"\n"
+        ),
+    )
+    .expect("toml with unknown embedding keys");
+
+    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([cmd_ok("")]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+    run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
+
+    let body = std::fs::read_to_string(&toml).expect("config written in C3");
+    for kept in [
+        "precision = \"fp16\"\n",
+        "trust_remote_code = true\n",
+        "custom_future_key = \"keep-me\"\n",
+    ] {
+        assert!(
+            body.contains(kept),
+            "unknown key survives verbatim:\n{body}"
+        );
+        assert_eq!(
+            body.matches(kept.trim_end()).count(),
+            1,
+            "no duplicate:\n{body}"
+        );
+    }
+    assert!(body.contains(NEW_MODEL), "managed model updated:\n{body}");
+    assert!(
+        body.contains(&format!("revision = \"{NEW_SHA}\"")),
+        "managed revision updated:\n{body}"
+    );
+    assert!(
+        !body.contains(OLD_SHA),
+        "old managed revision gone:\n{body}"
+    );
+}
+
 /// Choosing the SHA that is already HEAD ⇒ zero re-download (materialized destination, no subprocess).
 #[test]
 fn head_already_materialized_means_zero_download() {
@@ -337,11 +470,13 @@ fn change_without_confirm_mutates_nothing() {
     );
 }
 
-/// Path with the V-10/V-11 menu: CPU row + typed id, metadata over fake HTTP and fake download.
+/// Path with the V-10/V-11 menu: CPU row + "Type a new HuggingFace ID"
+/// row (the vault already has an installed snapshot, so V-11 lists it
+/// first) + typed id, metadata over fake HTTP and fake download.
 #[test]
 fn change_through_the_menu_downloads_and_accumulates() {
     let vault = old_vault();
-    let ui = TapUi::new(vec![0], vec![NEW_MODEL.to_string()]);
+    let ui = TapUi::new(vec![0, 1], vec![NEW_MODEL.to_string()]);
     let http = http_serving(NEW_MODEL, &hf_meta(NEW_SHA));
     let proc = RecordingProc::scripted([cmd_ok("")]);
     let host = host_16gb();

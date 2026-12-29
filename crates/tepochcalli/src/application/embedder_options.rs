@@ -295,7 +295,7 @@ mod tests {
         is_rocm_n_row,
     };
     use crate::domain::EmbedderChoice;
-    use crate::ports::{GpuInfo, GpuVendor, HostFacts};
+    use crate::ports::{GpuInfo, GpuProbeOutcome, GpuVendor, HostFacts};
 
     fn nvidia(cc: Option<(u8, u8)>) -> GpuInfo {
         GpuInfo {
@@ -319,15 +319,26 @@ mod tests {
         HostFacts {
             ram_total_gb: Some(16.0),
             ram_available_gb: Some(16.0),
+            gpu_probe_outcome: if gpu {
+                GpuProbeOutcome::Detected
+            } else {
+                GpuProbeOutcome::ToolAbsent
+            },
             gpus: if gpu { vec![nvidia(None)] } else { Vec::new() },
         }
     }
 
     fn facts_with(gpus: Vec<GpuInfo>) -> HostFacts {
+        let gpu_probe_outcome = if gpus.is_empty() {
+            GpuProbeOutcome::ToolAbsent
+        } else {
+            GpuProbeOutcome::Detected
+        };
         HostFacts {
             ram_total_gb: Some(16.0),
             ram_available_gb: Some(16.0),
             gpus,
+            gpu_probe_outcome,
         }
     }
 

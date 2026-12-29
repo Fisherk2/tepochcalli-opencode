@@ -258,6 +258,63 @@ pub(super) fn preserve_extraction_section(new_body: &str, old_body: &str) -> Str
     out
 }
 
+/// C3 (S3c, ADR-020/023 Amendment 2026-12-29): copy every line of the old
+/// `[embedding]` section that is NOT a managed key into `new_body`'s
+/// `[embedding]` section, verbatim (unknown keys such as `precision`, an
+/// existing `trust_remote_code`, comments and blanks included). Only the
+/// caller-declared managed keys change — mirroring
+/// [`preserve_chunking_section`]. Lines are inserted before `[chunking]`
+/// when present, else at EOF. shortcut: textual key detection (a line
+/// `key = ...`); a hand-edited quoted header imitating `[embedding]`
+/// would confuse it, same limit as the sibling preserve fns.
+pub(super) fn preserve_embedding_unknown_keys(
+    new_body: &str,
+    old_body: &str,
+    managed_keys: &[&str],
+) -> String {
+    let Some(old_slice) = section_slice(old_body, "[embedding]") else {
+        return new_body.to_string();
+    };
+    let kept: Vec<&str> = old_slice
+        .lines()
+        .skip(1)
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with('#') {
+                return true;
+            }
+            match trimmed.split_once('=') {
+                Some((key, _)) => !managed_keys.contains(&key.trim()),
+                None => true,
+            }
+        })
+        .collect();
+    // Trailing blanks of the old section would dangle at EOF/insertion;
+    // interior lines (incl. the blank before [chunking]) stay verbatim.
+    let kept: Vec<&str> = {
+        let mut kept = kept;
+        while kept.last().is_some_and(|line| line.trim().is_empty()) {
+            kept.pop();
+        }
+        kept
+    };
+    if kept.is_empty() {
+        return new_body.to_string();
+    }
+    let insertion: String = kept.iter().map(|line| format!("{line}\n")).collect();
+    match new_body.find("\n[chunking]") {
+        Some(at) => format!("{}{insertion}{}", &new_body[..at + 1], &new_body[at + 1..]),
+        None => {
+            let mut out = new_body.to_string();
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&insertion);
+            out
+        }
+    }
+}
+
 /// Slice of section `header` (e.g. `"[chunking]"`) from `body`: from its
 /// header line to the next section header or the EOF (`None` if there is no
 /// section).
@@ -428,8 +485,9 @@ pub fn compensate_phase6(vault: &Path) -> Result<(), WizardError> {
 mod tests {
     use super::{
         config_path, external_config, local_config, none_config, preserve_chunking_section,
-        preserve_extraction_section, read_completed_report, with_trust_remote_code, write_config,
-        write_private, I3_EXTERNAL_HEADER, I3_LOCAL_HEADER, I3_NONE_HEADER,
+        preserve_embedding_unknown_keys, preserve_extraction_section, read_completed_report,
+        with_trust_remote_code, write_config, write_private, I3_EXTERNAL_HEADER, I3_LOCAL_HEADER,
+        I3_NONE_HEADER,
     };
     use crate::application::embedder_types::LastProbe;
 
@@ -689,6 +747,57 @@ mod tests {
             new_body
         );
         assert_eq!(preserve_extraction_section(&out, old_active), out);
+    }
+
+    /// S3c (ADR-020/023 Amendment 2026-12-29): C3 preserves unknown
+    /// `[embedding]` keys verbatim (`precision`, an existing
+    /// `trust_remote_code`, and any invented future key); only the managed
+    /// provider/model/revision/device lines are replaced.
+    #[test]
+    fn preserve_embedding_unknown_keys_keeps_precision_trust_and_invented_keys() {
+        let new_body = local_config(I3_LOCAL_HEADER, "BAAI/bge-m3", Some("abc"), "cpu");
+        let old_body = "[embedding]\n\
+                        provider = \"local\"\n\
+                        model = \"org/old\"\n\
+                        revision = \"old-sha\"\n\
+                        precision = \"fp16\"  # owner's note\n\
+                        trust_remote_code = true\n\
+                        custom_future_key = \"keep-me\"\n\
+                        device = \"cuda:0\"\n\
+                        \n\
+                        [chunking]\n\
+                        max_chunk_size = 1024\n";
+        let out = preserve_embedding_unknown_keys(
+            &new_body,
+            old_body,
+            &["provider", "model", "revision", "device"],
+        );
+        for kept in [
+            "precision = \"fp16\"  # owner's note\n",
+            "trust_remote_code = true\n",
+            "custom_future_key = \"keep-me\"\n",
+        ] {
+            assert!(out.contains(kept), "unknown line survives verbatim:\n{out}");
+            assert_eq!(
+                out.matches(kept.trim_end()).count(),
+                1,
+                "no duplicate:\n{out}"
+            );
+        }
+        assert!(
+            out.contains("model = \"BAAI/bge-m3\""),
+            "managed model updated:\n{out}"
+        );
+        assert!(!out.contains("org/old"), "old managed value gone:\n{out}");
+        assert!(
+            out.contains("\n[chunking]\n"),
+            "inserted before [chunking]:\n{out}"
+        );
+        let precision_at = out.find("precision").expect("precision");
+        assert!(
+            precision_at < out.find("\n[chunking]").expect("[chunking]"),
+            "unknown keys stay inside [embedding]:\n{out}"
+        );
     }
 
     /// H9/ADR-015 (b): the body writes the CHOSEN device, not a fixed `cpu`.

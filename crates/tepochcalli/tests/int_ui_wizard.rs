@@ -36,6 +36,7 @@ fn facts() -> HostFacts {
         ram_total_gb: Some(16.0),
         ram_available_gb: Some(8.0),
         gpus: Vec::new(),
+        gpu_probe_outcome: tepochcalli::ports::GpuProbeOutcome::ToolAbsent,
     }
 }
 
@@ -361,9 +362,11 @@ fn v07_lista_y_campos_del_modelo_activo() {
     v.vault = dir.path().to_string_lossy().into_owned();
     let rendered = change_embedder_screen(&v, &facts()).render();
     for expected in [
-        &format!("BAAI__bge-m3@{}", "a".repeat(40))[..],
+        // S3b row format with the preferred-format "Weights" (never the
+        // raw directory name/sum the pre-S3 listing showed).
+        "BAAI/bge-m3 @ aaaaaaa (Weights 2.38 MiB) (active)",
         "- Model: BAAI/bge-m3",
-        "- Weight: 2.5 MB",
+        "- Weights 2.38 MiB",
         "- HuggingFace ID: BAAI/bge-m3",
         "- Execution: CPU",
         "- RAM: 16.0 GiB (measured)",
@@ -1058,5 +1061,90 @@ fn v17_nombre_humano_y_notas_de_la_guia() {
     assert!(
         !clean.contains("will not work unless") && !clean.contains("No .venv found"),
         "no notes when they do not apply:\n{clean}"
+    );
+}
+
+/// S3b: V-11 in the interactive wizard lists the installed snapshot;
+/// picking it preselects model+sha verbatim with no typed input and no
+/// HTTP probe call (empty fake HTTP would fail the typed path).
+#[test]
+fn v11_snapshot_pick_preselects_the_sha_without_typing_or_http() {
+    let vault = tempfile::tempdir().expect("vault fixture");
+    let rt = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(rt.join("models")).expect("models fixture");
+    std::fs::write(
+        rt.join("tepochcalli.toml"),
+        "[embedding]\nprovider = \"local\"\nmodel = \"org/old\"\ndevice = \"cpu\"\n",
+    )
+    .expect("config fixture");
+    let sha = "2222222222222222222222222222222222222222";
+    let snap = rt.join("models").join(format!("BAAI__bge-m3@{sha}"));
+    std::fs::create_dir_all(&snap).expect("snapshot fixture");
+    std::fs::write(snap.join("config.json"), b"{}").expect("config fixture");
+    std::fs::write(snap.join("model.safetensors"), vec![7u8; 10]).expect("weights fixture");
+
+    let mut v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
+    v.vault = vault.path().to_string_lossy().into_owned();
+    // Selects: V-11 snapshot row, then Accept.
+    let ui = TapUi::new(vec![0, 0], vec![]);
+    let http = FakeHttp::new(std::collections::HashMap::new());
+    let accepted = plan_input(
+        &ui,
+        &v,
+        Some((EmbedderChoice::LocalCpu, None)),
+        &[".tepochcalli/models/"],
+        &http,
+    )
+    .expect("snapshot pick closes V-11");
+    assert!(accepted);
+    let preset = take_preselected()
+        .and_then(|mailbox| mailbox.preset)
+        .expect("the pick travels in the mailbox");
+    assert_eq!(preset.model, "BAAI/bge-m3");
+    assert_eq!(preset.revision.as_deref(), Some(sha), "sha reused verbatim");
+    let captured = ui.captured().join("\n");
+    assert!(
+        captured.contains("BAAI/bge-m3 @ 2222222 (Weights 10 B)"),
+        "the V-11 row is offered:\n{captured}"
+    );
+    assert!(
+        !captured.contains("INPUT"),
+        "no typed ID asked:\n{captured}"
+    );
+}
+
+/// S3c: the V-10 menu screen annotates a persisted `cuda*` device as
+/// unavailable when no NVIDIA GPU was probed, shows the preferred
+/// "Weights", and rendering never rewrites the persisted config.
+#[test]
+fn v10_screen_annotates_persisted_cuda_unavailable_without_rewriting_config() {
+    let vault = tempfile::tempdir().expect("vault fixture");
+    let rt = vault.path().join(".tepochcalli");
+    std::fs::create_dir_all(rt.join("models")).expect("models fixture");
+    let toml = "[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\n\
+                revision = \"2222222222222222222222222222222222222222\"\ndevice = \"cuda:0\"\n";
+    std::fs::write(rt.join("tepochcalli.toml"), toml).expect("config fixture");
+    let snap = rt
+        .join("models")
+        .join("BAAI__bge-m3@2222222222222222222222222222222222222222");
+    std::fs::create_dir_all(&snap).expect("snapshot fixture");
+    std::fs::write(snap.join("config.json"), b"{}").expect("config fixture");
+    std::fs::write(snap.join("model.safetensors"), vec![7u8; 10]).expect("weights fixture");
+
+    let mut v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
+    v.vault = vault.path().to_string_lossy().into_owned();
+    let rendered = mode_screen(&v, &facts(), false).render();
+    assert!(
+        rendered.contains("unavailable: no NVIDIA GPU detected"),
+        "persisted cuda annotated unavailable:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("Weights"),
+        "honest weight label:\n{rendered}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(rt.join("tepochcalli.toml")).expect("config intact"),
+        toml,
+        "display annotation never rewrites the persisted config"
     );
 }

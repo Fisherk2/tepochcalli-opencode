@@ -233,10 +233,16 @@ impl HostProbe for FakeHost {
 
     fn snapshot(&self) -> tepochcalli::ports::HostFacts {
         *self.snapshots.borrow_mut() += 1;
+        let gpus = self.gpus.clone();
         tepochcalli::ports::HostFacts {
             ram_total_gb: self.ram_total_gb,
             ram_available_gb: self.ram_available_gb,
-            gpus: self.gpus.clone(),
+            gpu_probe_outcome: if gpus.is_empty() {
+                tepochcalli::ports::GpuProbeOutcome::ToolAbsent
+            } else {
+                tepochcalli::ports::GpuProbeOutcome::Detected
+            },
+            gpus,
         }
     }
 }

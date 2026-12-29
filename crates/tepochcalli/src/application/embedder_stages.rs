@@ -19,7 +19,8 @@ use crate::ports::{emit_log, CommandRunner, HostProbe, HttpClient, Progress, Pro
 
 use super::embedder_config::{
     config_text, external_config, local_config, preserve_chunking_section,
-    preserve_extraction_section, with_trust_remote_code, write_config,
+    preserve_embedding_unknown_keys, preserve_extraction_section, with_trust_remote_code,
+    write_config,
 };
 use super::embedder_delete::{run_delete_stages, DeleteReport};
 use super::embedder_gate::take_remote_code_consent;
@@ -406,19 +407,28 @@ fn write_change_config(
     // `[embedding]` changes).
     let body = config_text(vault).unwrap_or_default();
     if picked.provider == Provider::Api.as_str() {
-        let out = preserve_extraction_section(
-            &preserve_chunking_section(
-                &external_config(
-                    CHANGE_EXTERNAL_HEADER,
-                    packed.model,
-                    packed.key,
-                    packed.api_base,
-                    packed.last_probe,
-                ),
-                &body,
-            ),
-            &body,
+        let built = external_config(
+            CHANGE_EXTERNAL_HEADER,
+            packed.model,
+            packed.key,
+            packed.api_base,
+            packed.last_probe,
         );
+        // S3c: unknown `[embedding]` keys survive an API change too;
+        // only the managed external keys above change.
+        let kept = preserve_embedding_unknown_keys(
+            &built,
+            &body,
+            &[
+                "provider",
+                "model",
+                "api_base",
+                "api_key",
+                "last_probe_dims",
+                "last_probe_latency_ms",
+            ],
+        );
+        let out = preserve_extraction_section(&preserve_chunking_section(&kept, &body), &body);
         return write_config(vault, &out).map(|()| None);
     }
     let live = config_value(&body, "device");
@@ -451,9 +461,19 @@ fn write_change_config(
         picked.revision.as_deref(),
         device,
     );
-    if take_remote_code_consent() {
+    let consent = take_remote_code_consent();
+    if consent {
         out = with_trust_remote_code(&out);
     }
+    // S3c: unknown `[embedding]` keys (`precision`, an existing
+    // `trust_remote_code`, invented future keys) survive verbatim. With fresh
+    // consent the managed set also owns `trust_remote_code` (the builder
+    // just wrote `true`; an old `false` must not shadow it).
+    let mut managed: Vec<&str> = vec!["provider", "model", "revision", "device"];
+    if consent {
+        managed.push("trust_remote_code");
+    }
+    let out = preserve_embedding_unknown_keys(&out, &body, &managed);
     let out = preserve_extraction_section(&preserve_chunking_section(&out, &body), &body);
     write_config(vault, &out)?;
     Ok(Some(device.to_string()))

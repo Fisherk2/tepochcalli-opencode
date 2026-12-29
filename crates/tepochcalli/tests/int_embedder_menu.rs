@@ -19,8 +19,12 @@ use tepochcalli::application::embedder_menu::{
     ask_cuda_device, preselect_choice, preselect_embedder, preselect_external_model,
     preselect_local_model, set_embedder_device, take_preselected, Phase6Deps,
 };
+use tepochcalli::application::embedder_menu::{snapshot_rows, v11_options};
 use tepochcalli::domain::{CancelToken, EmbedderChoice, WizardError};
-use tepochcalli::ports::{CommandOutput, CommandRunner, GpuInfo, GpuVendor, Ui};
+use tepochcalli::ports::{
+    cuda_unavailable_note, hardware_lines, CommandOutput, CommandRunner, GpuInfo, GpuProbeOutcome,
+    GpuVendor, HostFacts, Ui,
+};
 
 /// Local id typed by the test in V-11 and 40-hex SHA served by the fake API.
 const LOCAL_ID: &str = "paraphrase-multilingual-MiniLM-L12-v2";
@@ -1067,4 +1071,100 @@ fn v08_cambia_solo_el_device_y_conserva_la_config() {
             .mode();
         assert_eq!(mode & 0o777, 0o600, "the config stays at 600");
     }
+}
+
+/// S3b/S3c (ADR-020/023/036 Amendments 2026-12-29): V-11 rows render
+/// `<hf-id> @ <sha7> (<weight>) [(active)]` with the preferred-format
+/// weight labelled "Weights" (duplicate formats never count), `NO_DEFAULT`
+/// (no preselection wording), plus the typed/cancel rows.
+#[test]
+fn v11_rows_render_preferred_weights_active_and_no_default() {
+    let vault = tmp();
+    let models = vault.path().join(".tepochcalli/models");
+    let sha_new = "2222222222222222222222222222222222222222";
+    let sha_old = "1111111111111111111111111111111111111111";
+    for (slug, sha, safetensors, bin) in [
+        ("BAAI__bge-m3", sha_new, 1_500_000usize, 9_999usize),
+        ("paraphrase-multilingual-MiniLM-L12-v2", sha_old, 10, 0),
+    ] {
+        let dir = models.join(format!("{slug}@{sha}"));
+        std::fs::create_dir_all(&dir).expect("snapshot fixture");
+        std::fs::write(dir.join("config.json"), b"{}").expect("config fixture");
+        std::fs::write(dir.join("model.safetensors"), vec![7u8; safetensors])
+            .expect("weights fixture");
+        if bin > 0 {
+            std::fs::write(dir.join("pytorch_model.bin"), vec![7u8; bin])
+                .expect("duplicate-format fixture");
+        }
+    }
+    let entries = tepochcalli::application::list_snapshots(&models);
+    let rows = snapshot_rows(&entries, Some("BAAI/bge-m3"), Some(sha_new));
+    assert_eq!(
+        rows,
+        [
+            "BAAI/bge-m3 @ 2222222 (Weights 1.43 MiB) (active)",
+            "paraphrase-multilingual-MiniLM-L12-v2 @ 1111111 (Weights 10 B)",
+        ],
+        "preferred weight only (1.43 MiB, never the raw sum with pytorch_model.bin)"
+    );
+    assert!(
+        rows.iter().all(|row| row.contains("Weights")),
+        "labelled Weights: {rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .all(|row| !row.to_lowercase().contains("default")),
+        "NO_DEFAULT: {rows:?}"
+    );
+    let options = v11_options(&entries, Some("BAAI/bge-m3"), Some(sha_new));
+    assert_eq!(options.len(), 4);
+    assert_eq!(options[2], "Type a new HuggingFace ID");
+    assert_eq!(options[3], "Cancel");
+}
+
+/// S3c: a persisted `cuda*` device with no NVIDIA GPU is annotated
+/// unavailable (visible text, reason shown); `gpu_probe` tool-absent vs
+/// probe-failed render honestly and never both claim "no GPU detected".
+#[test]
+fn cuda_persisted_without_nvidia_is_annotated_and_probe_outcomes_are_honest() {
+    let no_gpu = HostFacts {
+        ram_total_gb: Some(16.0),
+        ram_available_gb: Some(16.0),
+        gpus: Vec::new(),
+        gpu_probe_outcome: GpuProbeOutcome::ToolAbsent,
+    };
+    assert_eq!(
+        cuda_unavailable_note("cuda:0", &no_gpu).as_deref(),
+        Some("cuda:0 unavailable: no NVIDIA GPU detected")
+    );
+    assert_eq!(cuda_unavailable_note("cpu", &no_gpu), None);
+    let with_nvidia = HostFacts {
+        gpus: vec![GpuInfo {
+            name: "nvidia".to_string(),
+            vendor: GpuVendor::Nvidia,
+            compute_capability: None,
+            gfx_arch: None,
+        }],
+        ..no_gpu.clone()
+    };
+    assert_eq!(cuda_unavailable_note("cuda:0", &with_nvidia), None);
+
+    let failed = HostFacts {
+        gpu_probe_outcome: GpuProbeOutcome::Failed,
+        ..no_gpu.clone()
+    };
+    let failed_lines = hardware_lines(&failed).join("\n");
+    assert!(
+        failed_lines.contains("GPU probe failed"),
+        "honest failure:\n{failed_lines}"
+    );
+    assert!(
+        !failed_lines.contains("no GPU detected"),
+        "a failed probe never claims no GPU:\n{failed_lines}"
+    );
+    let absent_lines = hardware_lines(&no_gpu).join("\n");
+    assert!(
+        absent_lines.contains("VRAM: no GPU detected"),
+        "absent tool:\n{absent_lines}"
+    );
 }

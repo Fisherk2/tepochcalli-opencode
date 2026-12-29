@@ -120,7 +120,16 @@ pub fn hardware_lines(facts: &crate::ports::HostFacts) -> Vec<String> {
         )
     )];
     if facts.gpus.is_empty() {
-        lines.push("- VRAM: no GPU detected".to_string());
+        // S3c: a failed probe (tool present, no usable output) is never
+        // rendered as "no GPU detected".
+        if facts.gpu_probe_outcome == crate::ports::GpuProbeOutcome::Failed {
+            lines.push(
+                "- VRAM: GPU probe failed (nvidia-smi/rocm-smi present but no usable output)"
+                    .to_string(),
+            );
+        } else {
+            lines.push("- VRAM: no GPU detected".to_string());
+        }
     }
     for gpu in &facts.gpus {
         let detail = match gpu.vendor {
@@ -142,6 +151,20 @@ pub fn hardware_lines(facts: &crate::ports::HostFacts) -> Vec<String> {
         std::env::consts::ARCH
     ));
     lines
+}
+
+/// S3c annotation (ADR-020/023 Amendment 2026-12-29): a persisted `cuda*`
+/// device with no NVIDIA GPU probed is annotated unavailable — display
+/// only, the persisted config is never rewritten and other modes stay
+/// choosable. `None` when the device is not `cuda*` or NVIDIA was probed.
+#[must_use]
+pub fn cuda_unavailable_note(device: &str, facts: &crate::ports::HostFacts) -> Option<String> {
+    use crate::ports::GpuVendor;
+    if device.starts_with("cuda") && facts.gpu_for(GpuVendor::Nvidia).is_none() {
+        Some(format!("{device} unavailable: no NVIDIA GPU detected"))
+    } else {
+        None
+    }
 }
 
 /// The same lines as [`hardware_lines`], one per line.

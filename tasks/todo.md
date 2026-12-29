@@ -77,18 +77,18 @@
 
 ## S3 — Wizard: snapshot selection, C3 keys, honest weight and probe
 
-- [ ] **S3a** (`docs-writer`): the ADR-020/023 amendments, the ADR-036 note, the two specs and the
+- [x] **S3a** (`docs-writer`): the ADR-020/023 amendments, the ADR-036 note, the two specs and the
       backlog reconciliation (see CP-615-1).
-- [ ] **S3b** (`rust-engineer`): V-11 lists the installed snapshots (`<hf-id> @ <sha7> (<weight>)
+- [x] **S3b** (`rust-engineer`): V-11 lists the installed snapshots (`<hf-id> @ <sha7> (<weight>)
       [(active)]`); a picked row reuses the materialized sha verbatim — **no download, no network**;
       typed ID keeps the HEAD-pin; `NO_DEFAULT`; `ui_wizard.rs` does not grow (extract instead).
-- [ ] **S3c** (`rust-engineer`): C3 preserves unknown `[embedding]` keys (`precision`,
+- [x] **S3c** (`rust-engineer`): C3 preserves unknown `[embedding]` keys (`precision`,
       `trust_remote_code`); weight = ADR-036 preferred-format rule, labelled "Weights"; persisted
       `cuda*` with no NVIDIA GPU annotated as unavailable; `gpu_probe` distinguishes "tool absent"
       from "probe failed".
-- [ ] **Tests:** `int_embedder_stages.rs` (snapshot pick spawns no download; TOML keys preserved) ·
+- [x] **Tests:** `int_embedder_stages.rs` (snapshot pick spawns no download; TOML keys preserved) ·
       `int_embedder_menu.rs` (rows, NO_DEFAULT, annotation) · `int_architecture.rs`.
-- [ ] **Gate:** `just rust-ci` · `just md-lint`.
+- [x] **Gate:** `just rust-ci` · `just md-lint`.
 
 ## S4 — The MCP survives the first OpenCode open
 

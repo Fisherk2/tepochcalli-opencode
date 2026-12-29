@@ -30,6 +30,21 @@ pub struct GpuInfo {
     pub gfx_arch: Option<String>,
 }
 
+/// Typed outcome of the `nvidia-smi`/`rocm-smi` probe (S3c,
+/// ADR-020/023 Amendment 2026-12-29): "tool absent" and "probe failed"
+/// are never conflated as "no GPU".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GpuProbeOutcome {
+    /// No `nvidia-smi`/`rocm-smi` tool found in `PATH`.
+    #[default]
+    ToolAbsent,
+    /// At least one tool present, but it produced no usable GPU output
+    /// (non-zero exit, timeout, or spawn failure).
+    Failed,
+    /// At least one GPU parsed from a tool's output.
+    Detected,
+}
+
 /// Snapshot of RAM/GPU facts captured ONCE per run (L5-1):
 /// `System::new_all()` + GPU probe are the expensive part of the boot; the
 /// snapshot stops reprobing per query — the V-10 rows consume it and the
@@ -47,6 +62,9 @@ pub struct HostFacts {
     pub ram_available_gb: Option<f64>,
     /// GPUs detectadas (`[]` = absent or probe failed).
     pub gpus: Vec<GpuInfo>,
+    /// Typed probe outcome when `gpus` is empty (S3c): tool absent vs
+    /// probe failed. `Detected` whenever a GPU was parsed.
+    pub gpu_probe_outcome: GpuProbeOutcome,
 }
 
 impl HostFacts {
@@ -106,10 +124,17 @@ pub trait HostProbe {
     /// implementation can memorize internally (the real adapter), fakes
     /// count probes here.
     fn snapshot(&self) -> HostFacts {
+        let gpus = self.gpus();
+        let gpu_probe_outcome = if gpus.is_empty() {
+            GpuProbeOutcome::ToolAbsent
+        } else {
+            GpuProbeOutcome::Detected
+        };
         HostFacts {
             ram_total_gb: self.ram_total_gb(),
             ram_available_gb: self.ram_available_gb(),
-            gpus: self.gpus(),
+            gpus,
+            gpu_probe_outcome,
         }
     }
 }

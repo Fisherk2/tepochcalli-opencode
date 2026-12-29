@@ -109,6 +109,11 @@ fn embedder_rows_are_the_v10_execution_modes() {
     let facts = |gpu: bool| HostFacts {
         ram_total_gb: Some(16.0),
         ram_available_gb: Some(16.0),
+        gpu_probe_outcome: if gpu {
+            tepochcalli::ports::GpuProbeOutcome::Detected
+        } else {
+            tepochcalli::ports::GpuProbeOutcome::ToolAbsent
+        },
         gpus: if gpu {
             vec![GpuInfo {
                 name: "nvidia".to_string(),

@@ -39,6 +39,9 @@ pub use super::embedder_options::{
 };
 pub(super) use super::embedder_options::{ask_non_empty, ask_secret_non_empty};
 pub(crate) use super::embedder_options::{cuda_cc_suffix, rocm_gfx_suffix};
+pub use super::embedder_snapshots::{
+    format_weights, snapshot_row, snapshot_rows, v11_options, SnapshotEntry,
+};
 
 /// First interaction of install (V-10/V-11): choose embedder and save the choice
 /// for I2/I3. It is run inside `run_stages`, before I1, so that the milestone
@@ -114,6 +117,29 @@ pub fn preselect_local_model(
         preset: Some(PresetModel {
             model: model.to_string(),
             revision: None,
+            device: device.to_string(),
+            api_key: None,
+            api_base: None,
+            last_probe: None,
+        }),
+    });
+}
+
+/// V-11 snapshot pick already answered (S3b): the model and its
+/// materialized sha travel verbatim — no HEAD re-pin, no download.
+pub fn preselect_local_model_with_revision(
+    model: &str,
+    revision: &str,
+    device: &str,
+    choice: EmbedderChoice,
+    host: &dyn HostProbe,
+) {
+    store_preselected(Preselected {
+        choice,
+        facts: host.snapshot(),
+        preset: Some(PresetModel {
+            model: model.to_string(),
+            revision: Some(revision.to_string()),
             device: device.to_string(),
             api_key: None,
             api_base: None,
