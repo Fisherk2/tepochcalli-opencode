@@ -13,7 +13,9 @@ use common::{
     cmd_ok, gate_ok, host_16gb, FakeHost, FakeHttp, LogSink, ProgressTapUi, RecordingProc, TapUi,
     UiEvent,
 };
-use tepochcalli::application::embedder_menu::{preselect_choice, preselect_model};
+use tepochcalli::application::embedder_menu::{
+    preselect_choice, preselect_external_model, preselect_model,
+};
 use tepochcalli::application::{
     format_gb, list_snapshots, run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome,
 };
@@ -961,4 +963,139 @@ fn c2_gate_child_runs_offline_after_snapshot_download() {
         .expect("config written in C3 after the gate");
     assert!(body.contains(NEW_MODEL), "C3 writes the model:\n{body}");
     assert!(body.contains(NEW_SHA), "C3 pins the revision:\n{body}");
+}
+
+/// `true` when `body` carries an active `key = …` line (prefix-safe:
+/// `api_key` must not match `env_name_api_key`).
+fn has_key_line(body: &str, key: &str) -> bool {
+    body.lines().any(|line| {
+        let trimmed = line.trim_start();
+        trimmed
+            .strip_prefix(key)
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    })
+}
+
+/// S3c follow-up (code review): preservation covers UNKNOWN keys only.
+/// An API -> local Change must NOT carry the old provider's known keys
+/// (`api_key`, `api_base`, `api_version`, `last_probe_*`,
+/// `env_name_api_key`) into the new local config, while a truly unknown
+/// key (`precision`) still survives verbatim.
+#[test]
+fn c3_cross_provider_api_to_local_drops_api_keys_keeps_unknown() {
+    let vault = old_vault();
+    let toml = vault.path().join(".tepochcalli/tepochcalli.toml");
+    std::fs::write(
+        &toml,
+        "[embedding]\nprovider = \"litellm\"\nmodel = \"openai/text-embedding-3-small\"\n\
+         api_key = \"sk-old-secret\"\napi_base = \"https://example.invalid/v1\"\n\
+         api_version = \"2024-01-01\"\nlast_probe_dims = 384\nlast_probe_latency_ms = 42\n\
+         env_name_api_key = \"OLD_ENV_NAME\"\nprecision = \"fp16\"\n",
+    )
+    .expect("api toml fixture");
+
+    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([cmd_ok("")]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+    run_embedder_change(&deps, vault.path(), &confirmed()).expect("api -> local change");
+
+    let body = std::fs::read_to_string(&toml).expect("config written in C3");
+    for dropped in [
+        "api_key",
+        "api_base",
+        "api_version",
+        "last_probe_dims",
+        "last_probe_latency_ms",
+        "env_name_api_key",
+    ] {
+        assert!(
+            !has_key_line(&body, dropped),
+            "old API key `{dropped}` must not survive into the local config:\n{body}"
+        );
+    }
+    assert!(
+        !body.contains("sk-old-secret"),
+        "old secret is gone:\n{body}"
+    );
+    assert!(
+        !body.contains("OLD_ENV_NAME"),
+        "old env reference is gone:\n{body}"
+    );
+    assert!(
+        has_key_line(&body, "precision"),
+        "unknown precision survives:\n{body}"
+    );
+    assert!(
+        body.contains("precision = \"fp16\""),
+        "precision verbatim:\n{body}"
+    );
+    assert!(
+        body.contains(NEW_MODEL),
+        "managed local model written:\n{body}"
+    );
+    assert!(
+        body.contains(&format!("revision = \"{NEW_SHA}\"")),
+        "managed revision:\n{body}"
+    );
+}
+
+/// S3c follow-up (code review): a local -> API Change must NOT keep the
+/// local-only `device`/`revision` keys, while unknown keys survive.
+#[test]
+fn c3_cross_provider_local_to_api_drops_device_revision_keeps_unknown() {
+    let vault = old_vault();
+    let toml = vault.path().join(".tepochcalli/tepochcalli.toml");
+    std::fs::write(
+        &toml,
+        format!(
+            "[embedding]\nprovider = \"local\"\nmodel = \"{OLD_MODEL}\"\nrevision = \"{OLD_SHA}\"\n\
+             device = \"cpu\"\nprecision = \"fp16\"\ncustom_future_key = \"keep-me\"\n"
+        ),
+    )
+    .expect("local toml fixture");
+
+    preselect_external_model(
+        "openai/text-embedding-3-small",
+        None,
+        "sk-new-secret",
+        None,
+        &host_16gb(),
+    );
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+    run_embedder_change(&deps, vault.path(), &confirmed()).expect("local -> api change");
+
+    let body = std::fs::read_to_string(&toml).expect("config written in C3");
+    for dropped in ["device", "revision"] {
+        assert!(
+            !has_key_line(&body, dropped),
+            "local-only `{dropped}` must not survive into the API config:\n{body}"
+        );
+    }
+    assert!(
+        !body.contains(OLD_SHA),
+        "old local revision is gone:\n{body}"
+    );
+    assert!(
+        body.contains("precision = \"fp16\""),
+        "unknown precision survives:\n{body}"
+    );
+    assert!(
+        body.contains("custom_future_key = \"keep-me\""),
+        "unknown key survives:\n{body}"
+    );
+    assert!(
+        body.contains("api_key = \"sk-new-secret\""),
+        "managed API key written:\n{body}"
+    );
+    assert!(
+        body.contains("provider = \"litellm\""),
+        "managed provider written:\n{body}"
+    );
 }

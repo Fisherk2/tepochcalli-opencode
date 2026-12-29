@@ -414,8 +414,10 @@ fn write_change_config(
             packed.api_base,
             packed.last_probe,
         );
-        // S3c: unknown `[embedding]` keys survive an API change too;
-        // only the managed external keys above change.
+        // S3c: unknown `[embedding]` keys survive an API change too; the
+        // managed set owns the external keys PLUS the local-only
+        // `device`/`revision`, so a local -> API change never carries
+        // them into the API config.
         let kept = preserve_embedding_unknown_keys(
             &built,
             &body,
@@ -426,6 +428,8 @@ fn write_change_config(
                 "api_key",
                 "last_probe_dims",
                 "last_probe_latency_ms",
+                "device",
+                "revision",
             ],
         );
         let out = preserve_extraction_section(&preserve_chunking_section(&kept, &body), &body);
@@ -468,8 +472,23 @@ fn write_change_config(
     // S3c: unknown `[embedding]` keys (`precision`, an existing
     // `trust_remote_code`, invented future keys) survive verbatim. With fresh
     // consent the managed set also owns `trust_remote_code` (the builder
-    // just wrote `true`; an old `false` must not shadow it).
-    let mut managed: Vec<&str> = vec!["provider", "model", "revision", "device"];
+    // just wrote `true`; an old `false` must not shadow it). The set also
+    // owns the API provider's known keys, so an API -> local change never
+    // carries `api_key`/`api_base`/`api_version`/`last_probe_*`/
+    // `env_name_api_key` (an `[embedding]` key, `config_migration`) into
+    // the local config — preservation covers unknown keys only.
+    let mut managed: Vec<&str> = vec![
+        "provider",
+        "model",
+        "revision",
+        "device",
+        "api_key",
+        "api_base",
+        "api_version",
+        "last_probe_dims",
+        "last_probe_latency_ms",
+        "env_name_api_key",
+    ];
     if consent {
         managed.push("trust_remote_code");
     }
