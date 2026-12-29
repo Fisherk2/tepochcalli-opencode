@@ -71,10 +71,20 @@ def _first_line_matching(
 
 
 def _first_embed_failed_cause(stderr_text: str, secret: str | None) -> str | None:
-    """FIRST `Discarded … embed_failed` line, scrubbed ≤300 (ADR-034), or `None`."""
-    return _first_line_matching(
-        stderr_text, lambda line: "Discarded" in line and "embed_failed" in line, secret
-    )
+    """First CLASSIFIED `Discarded … embed_failed` line, else the first (beta.27 S2b).
+
+    Scrubbed ≤300 (ADR-034). An earlier unclassified line must not mask a
+    later classified one (field: the CUBLAS line hid the OOM ones); with no
+    classified line the historical first-line behaviour is preserved.
+    """
+    first: str | None = None
+    for line in stderr_text.splitlines():
+        if "Discarded" in line and "embed_failed" in line:
+            scrubbed = _scrubbed_line(line, secret)
+            if _child_cause_token(scrubbed) is not None:
+                return scrubbed
+            first = first or scrubbed
+    return first
 
 
 def _first_refresh_failure_line(stderr_text: str, secret: str | None) -> str | None:

@@ -60,19 +60,20 @@
 
 ## S2 — Local-CUDA embedding batch resilience
 
-- [ ] **S2a** (`python-pro`): local-CUDA window **8** (API stays 64); OOM → `empty_cache()` → halve
+- [x] **S2a** (`python-pro`): local-CUDA window **8** (API stays 64); OOM → `empty_cache()` → halve
       8→4→2→1 → retry → leaf 1 = `embed_failed` + `out_of_memory`; chunk order preserved;
       `max_inflight=1` for local; one call per chunk.
-- [ ] **S2b** (`python-pro`): `CUBLAS_STATUS_ALLOC_FAILED` classifies as `out_of_memory` (wire token
+- [x] **S2b** (`python-pro`): `CUBLAS_STATUS_ALLOC_FAILED` classifies as `out_of_memory` (wire token
       unchanged); `embed_failed_cause` prefers a classified cause.
 - [ ] **S2c** (`performance-benchmarker`): GTX 1050 measurement recorded — per-file outcome, elapsed
       per document, peak VRAM, window 8 vs 16; or the omne declared with the down-shift as guarantee.
-- [ ] **Tests:** down-shift + `empty_cache` + order; token classification; local vs API window and
+      (DEFERRED by owner 2026-12-29, "available later" — residual recorded at phase close; window 8 unmeasured.)
+- [x] **Tests:** down-shift + `empty_cache` + order; token classification; local vs API window and
       concurrency; wire `cause` round-trip; breaker unchanged.
-- [ ] **Gate:** `just python-test-file embed_batch` · `just python-test-file embed_breaker` ·
+- [x] **Gate:** `just python-test-file embed_batch` · `just python-test-file embed_breaker` ·
       `just python-test-file provider_cause` · `just python-typecheck` · `just quality`.
 
-**CP-615-3 — GPU measurement** · the S2c record exists, or the omne is declared in writing.
+**CP-615-3 — GPU measurement** · the S2c record exists, or the omne is declared in writing. (Deferred by owner 2026-12-29; down-shift 8→4→2→1 is the guarantee until measured.)
 
 ## S3 — Wizard: snapshot selection, C3 keys, honest weight and probe
 

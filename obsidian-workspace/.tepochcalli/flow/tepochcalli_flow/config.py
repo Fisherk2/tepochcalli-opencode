@@ -453,8 +453,17 @@ Pinned torch stub (`torch/_C/__init__.pyi`, read-only) defines
 keeps this domain module free of any torch import.
 """
 
-OOM_MESSAGE_TOKENS: Final = ("out of memory", "cudaerrormemoryallocation", "outofmemory")
-"""Lowercased OOM message fragments, shared by flow and MCP (e.g. a CUDA `AcceleratorError`)."""
+OOM_MESSAGE_TOKENS: Final = (
+    "out of memory",
+    "cudaerrormemoryallocation",
+    "outofmemory",
+    "cublas_status_alloc_failed",
+)
+"""Lowercased OOM message fragments, shared by flow and MCP (e.g. a CUDA `AcceleratorError`).
+
+Beta.27 S2b adds `cublas_status_alloc_failed` (beta.26 field log: a
+`RuntimeError: CUDA error: CUBLAS_STATUS_ALLOC_FAILED …` that travelled
+`cause=null`); it classifies the SAME closed wire token `out_of_memory`."""
 
 DEVICE_MESSAGE_TOKENS: Final = (
     "cudaerrornodevice",

@@ -92,6 +92,7 @@ from .app_chunks import _verify_content_hash as _verify_content_hash  # noqa: F4
 from .citation import SOURCE_OFFSETS_DOC_KINDS
 from .config import VAULT_ROOT_ENV as VAULT_ROOT_ENV  # noqa: F401  # explicit re-export (mypy): tests and wiring consume the names via app (S2: the definition lives in config, no engine)
 from .config import resolve_vault_root as resolve_vault_root
+from .embed_batch import max_inflight_for
 from .latency_gate import EmbeddingApiKeyMissingError as EmbeddingApiKeyMissingError  # noqa: F401  # re-export: server/tests import it via app
 from .latency_gate import ProviderLatencyGateError as ProviderLatencyGateError  # noqa: F401  # re-export: server/tests import it via app
 from .latency_gate import _latency_gate_probe
@@ -513,7 +514,12 @@ async def build_flow() -> _ScanTally:
         await coco.mount_each(index_file, seal_items, table, config)
         # I4: `result` stops being held here (except the already-mounted args).
 
-    await _seal_consuming_cores(list(exemplars.values()), _load_core, _seal_batch)
+    await _seal_consuming_cores(
+        list(exemplars.values()),
+        _load_core,
+        _seal_batch,
+        max_inflight=max_inflight_for(config.embedding.provider, config.embedding.device),
+    )
     table.declare_vector_index(column="embedding")
     table.declare_fts_index(column="text")
     # Component outcomes are harvested in `refresh_blocking` after closing

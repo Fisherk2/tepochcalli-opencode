@@ -29,7 +29,7 @@ from cocoindex.resources.id import IdGenerator
 from . import config as flow_config
 from . import progress, source
 from .citation import normalize_source_path
-from .embed_batch import embed_texts
+from .embed_batch import embed_texts, embed_window_size
 from .models import EMBEDDER, ROOT_KEY, ChunkRow, FileDetail
 from .parsers import ExtractionError, chunk_document, extract_text
 
@@ -274,8 +274,9 @@ async def _extract_and_embed(
     `memo_key` (pinned 1.0.25 API: `None` excludes the parameter from the fingerprint):
     same bytes under another name = hit, without re-parsing nor re-embedding. Returns a
     payload WITHOUT path; sealing with the current path belongs to `_seal_chunk`.
-    Embeddings in 64-windows (one batch in flight per document; across
-    files `max_inflight=4` in the `mount_each` still applies).
+    Embeddings in provider windows (64 API/CPU, 8 local-CUDA with OOM
+    down-shift, beta.27 S2a; one batch in flight per document; across
+    files the scan composes `max_inflight` — 1 local-CUDA, else 4).
 
     D-ATTEMPTS addendum (N3): first useful statement = check of the pass breaker
     BEFORE extracting —a tripped pending core aborts without
@@ -306,7 +307,11 @@ async def _extract_and_embed(
     # comes out as `_EmbedPhaseError` with its cause; extraction stays intact.
     try:
         embedder = coco.use_context(EMBEDDER)
-        vectors = await embed_texts([chunk.text for chunk in chunks], embedder.embed)
+        vectors = await embed_texts(
+            [chunk.text for chunk in chunks],
+            embedder.embed,
+            window=embed_window_size(config.embedding.provider, config.embedding.device),
+        )
         for chunk, vector in zip(chunks, vectors, strict=True):
             # Incremental digest of the miss (D58): travels memoized and the thin layer
             # uses it as key — a different payload (new logic) ⇒ new digest.
