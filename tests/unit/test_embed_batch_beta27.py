@@ -194,6 +194,33 @@ def test_embed_failed_cause_prefers_first_classified_line() -> None:
     assert refresh_child._child_cause_token(cause_line) == "out_of_memory"
 
 
+def test_oom_at_api_window_64_propagates_without_downshift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-4 fidelity: API/CPU window (64) keeps NO down-shift — one attempt only.
+
+    An OOM-classified failure at window 64 propagates exactly as before S2:
+    no cache release, no halving retries, no later windows.
+    """
+    releases: list[str] = []
+    calls: list[str] = []
+
+    async def _embed(text: str) -> NDArray[np.float32]:
+        calls.append(text)
+        raise OutOfMemoryError("CUDA out of memory. Tried to allocate 512 MiB")
+
+    monkeypatch.setattr(embed_batch, "_release_cuda_cache", lambda: releases.append("x"))
+
+    with pytest.raises(OutOfMemoryError) as caught:
+        asyncio.run(embed_texts([f"t{i}" for i in range(70)], _embed, window=EMBED_BATCH_SIZE))
+
+    assert provider_cause_token(caught.value) == "out_of_memory"
+    assert len(calls) == EMBED_BATCH_SIZE and set(calls) == {
+        f"t{i}" for i in range(EMBED_BATCH_SIZE)
+    }, "exactly the first 64-window, once: no retries, no later windows"
+    assert releases == [], "no local-CUDA down-shift ⇒ no empty_cache call"
+
+
 def test_embed_failed_cause_falls_back_to_first_line_when_none_classifies() -> None:
     """S2b guard: with no classified line the historical first line still rules."""
     stderr = "\n".join(

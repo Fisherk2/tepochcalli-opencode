@@ -84,15 +84,21 @@ async def embed_texts(
     first in window order is raised — no hanging tasks and no
     later windows.
 
-    Beta.27 down-shift: when that first failure classifies `out_of_memory`
-    (closed token, `provider_cause_token`) and the window is above 1, the
-    CUDA cache is released and the SAME chunks are retried at half the window
-    (8→4→2→1); the shrunk window then persists for the rest of the document
-    and output order is unchanged. A leaf window of 1 that still OOMs raises
-    it (the caller wraps it as `embed_failed` + `out_of_memory`); non-OOM
-    failures keep the raise-first-in-window semantics above.
+    Beta.27 down-shift (D-4, local-CUDA only): when that first failure
+    classifies `out_of_memory` (closed token, `provider_cause_token`) and the
+    effective window is above 1, the CUDA cache is released and the SAME
+    chunks are retried at half the window (8→4→2→1); the shrunk window then
+    persists for the rest of the document and output order is unchanged. A
+    leaf window of 1 that still OOMs raises it (the caller wraps it as
+    `embed_failed` + `out_of_memory`); non-OOM failures keep the
+    raise-first-in-window semantics above. The down-shift is gated to the
+    initial window being `LOCAL_CUDA_EMBED_WINDOW` — the only value
+    `embed_window_size` emits for `provider=local` on `cuda*` — so the API/CPU
+    path (window 64) propagates every failure exactly as before beta.27:
+    no cache release, no retries (D-4: API keeps 64 with no down-shift).
     """
     vectors: list[NDArray[np.float32]] = []
+    downshift = window == LOCAL_CUDA_EMBED_WINDOW
     size = max(1, window)
     pos = 0
     while pos < len(texts):
@@ -102,7 +108,11 @@ async def embed_texts(
         )
         failure = next((r for r in results if isinstance(r, BaseException)), None)
         if failure is not None:
-            if len(window_texts) > 1 and provider_cause_token(failure) == "out_of_memory":
+            if (
+                downshift
+                and len(window_texts) > 1
+                and provider_cause_token(failure) == "out_of_memory"
+            ):
                 _release_cuda_cache()
                 size = max(1, len(window_texts) // 2)
                 continue
