@@ -121,7 +121,7 @@ def _agent_path(name: str) -> Path:
 
 @lru_cache(maxsize=1)
 def _global_rules() -> tuple[dict[str, str], ...]:
-    """Global `permissions` array of `opencode.json` (324 rules)."""
+    """Global `permissions` array of `opencode.json` (298 rules after S5a)."""
     doc = json.loads(GLOBAL_JSON.read_text(encoding="utf-8"))
     assert isinstance(doc, dict), "opencode.json is not an object"
     rules = doc["permissions"]
@@ -153,17 +153,25 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(rf"^{translated}$")
 
 
+def _last_match_index(
+    rules: list[dict[str, str]] | tuple[dict[str, str], ...], action: str, resource: str
+) -> int | None:
+    """Index of the last rule matching (action, resource), or None."""
+    found: int | None = None
+    for index, rule in enumerate(rules):
+        if rule["action"] != action:
+            continue
+        if _glob_to_regex(rule["resource"]).match(resource):
+            found = index
+    return found
+
+
 def _decide(
     rules: list[dict[str, str]] | tuple[dict[str, str], ...], action: str, resource: str
 ) -> str:
     """Effect of the last matching rule; `ask` if none matches."""
-    effect = "ask"
-    for rule in rules:
-        if rule["action"] != action:
-            continue
-        if _glob_to_regex(rule["resource"]).match(resource):
-            effect = rule["effect"]
-    return effect
+    index = _last_match_index(rules, action, resource)
+    return "ask" if index is None else rules[index]["effect"]
 
 
 def _candidate(rule: dict[str, str]) -> str:
@@ -172,8 +180,8 @@ def _candidate(rule: dict[str, str]) -> str:
 
 
 def test_global_block_holds_the_secret_policy() -> None:
-    """324 global rules (3 `read` + 5 `shell` + 3 `edit` of the runtime) and 0 inline `read`."""
-    assert len(_global_rules()) == 324
+    """298 global rules (3 `read` + 5 `shell` + 3 `edit` of the runtime) and 0 inline `read`."""
+    assert len(_global_rules()) == 298
     for agent in PRIMARY_AGENTS:
         assert not [rule for rule in _inline_rules(agent) if rule["action"] == "read"], (
             f"{agent}: the inline block no longer declares `read`; the policy lives in the global"
@@ -279,6 +287,99 @@ def test_no_rule_is_shadowed(agent: str) -> None:
         assert _decide(rules, rule["action"], candidate) == rule["effect"], (
             f"{agent}: rule shadowed by a later one: {rule}"
         )
+
+
+# S5a frozen corpus (Phase 6.15, D-9): (action, candidate, decision) for the
+# 26 pre-prune shadowed entries — shell 121, 130, 135, 136, 138-143,
+# 151-155, 165, 183-187, 207, 267-268; read 293, 306 (1-based, pre-prune
+# array). Candidates are `_candidate(rule)` of each removed rule; expected
+# effects were computed over the pre-prune 324-rule array BEFORE pruning
+# (every one `deny`, delivered by a later broader deny). If a kept shadower
+# is removed or its effect flips, the matching probe falls.
+PRUNED_SHADOW_PROBES: tuple[tuple[str, str, str], ...] = (
+    ("shell", "probe ./.env", "deny"),  # was 121 `* ./.env`
+    ("shell", "probe .npmrc", "deny"),  # was 130 `* .npmrc`
+    ("shell", "probe credentials.json", "deny"),  # was 135
+    ("shell", "probe service-accountprobe.json", "deny"),  # was 136
+    ("shell", "probe .aws/credentials", "deny"),  # was 138
+    ("shell", "probe .kube/config", "deny"),  # was 139
+    ("shell", "probe .netrc", "deny"),  # was 140
+    ("shell", "probe .pgpass", "deny"),  # was 141
+    ("shell", "probe .git-credentials", "deny"),  # was 142
+    ("shell", "probe .docker/config.json", "deny"),  # was 143
+    ("shell", "probe credentials.json probe", "deny"),  # was 151
+    ("shell", "probe service-accountprobe.json probe", "deny"),  # was 152
+    ("shell", "probe .netrc probe", "deny"),  # was 153
+    ("shell", "probe .pgpass probe", "deny"),  # was 154
+    ("shell", "probe .git-credentials probe", "deny"),  # was 155
+    ("shell", "find probe -exec rm probe", "deny"),  # was 165 `find * -exec rm *`
+    ("shell", "probe.netrc", "deny"),  # was 183 `*.netrc`
+    ("shell", "probe.kube/config", "deny"),  # was 184 `*.kube/config`
+    ("shell", "probe.pgpass", "deny"),  # was 185 `*.pgpass`
+    ("shell", "probe.git-credentials", "deny"),  # was 186
+    ("shell", "probecredentials.json", "deny"),  # was 187 `*credentials.json`
+    ("shell", "truncate table probe", "deny"),  # was 207 `truncate table *`
+    ("shell", "probe/.ssh/id_probe", "deny"),  # was 267 `*/.ssh/id_*`
+    ("shell", "probe .ssh/id_probe", "deny"),  # was 268 `* .ssh/id_*`
+    ("read", "credentials.json", "deny"),  # was 293
+    ("read", ".docker/config.json", "deny"),  # was 306
+)
+
+
+def test_global_no_rule_is_shadowed() -> None:
+    """Global array: each rule is the last one matching its own candidate.
+
+    Strengthens the inline check above (effect only) to last-match position,
+    so a deny shadowed by a later broader deny — same effect, still dead —
+    fails the gate instead of passing silently.
+    """
+    rules = _global_rules()
+    shadowed = [
+        f"{index + 1}: {rule['action']} {rule['effect']} {rule['resource']!r}"
+        for index, rule in enumerate(rules)
+        if _last_match_index(rules, rule["action"], _candidate(rule)) != index
+        or _decide(rules, rule["action"], _candidate(rule)) != rule["effect"]
+    ]
+    assert not shadowed, "shadowed global rules: " + "; ".join(shadowed)
+
+
+def test_global_no_rule_has_dead_glob_shape() -> None:
+    """No `[...]` in a resource: brackets are literals in this glob engine.
+
+    `_glob_to_regex` escapes literals and only translates `*`/`?`, so a
+    regex-style class such as `[^$]` can never match a real command or path.
+    """
+    dead = [
+        f"{index + 1}: {rule['resource']!r}"
+        for index, rule in enumerate(_global_rules())
+        if re.search(r"\[[^\]]*\]", rule["resource"])
+    ]
+    assert not dead, "dead-by-shape global rules: " + "; ".join(dead)
+
+
+def test_export_path_deny_is_live_and_in_place() -> None:
+    """S5a: `export PATH=*` deny kept in place (after `unset PATH`).
+
+    The pre-prune `export PATH=[^$]*` never matched a real command, so
+    `export PATH=...` fell through to `shell ask *`. The fixed rule is not
+    shadowed by any later deny (no later pattern matches its candidate), so
+    it stays — this is the one intentional decision change of S5a.
+    """
+    rules = _global_rules()
+    fixed = {"action": "shell", "resource": "export PATH=*", "effect": "deny"}
+    assert fixed in rules
+    index = rules.index(fixed)
+    assert rules[index - 1]["resource"] == "unset PATH"
+    assert rules[index + 1]["resource"] == "mkfs *"
+    assert _decide(rules, "shell", "export PATH=/tmp/opencode") == "deny"
+
+
+@pytest.mark.parametrize(("action", "resource", "expected"), PRUNED_SHADOW_PROBES)
+def test_pruned_shadow_probe_keeps_pre_prune_decision(
+    action: str, resource: str, expected: str
+) -> None:
+    """Each removed rule's candidate still decides as before pruning (D-9)."""
+    assert _decide(_global_rules(), action, resource) == expected
 
 
 def test_star_crosses_slash_and_last_match_wins() -> None:

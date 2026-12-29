@@ -103,13 +103,13 @@ def test_merge_on_synthetic_input_leaves_the_rest_untouched() -> None:
 
 
 def test_payload_is_clean_and_contractual() -> None:
-    """The real payload meets the contract: global 324, resolvable instructions."""
+    """The real payload meets the contract: global 298, resolvable instructions."""
     doc = json.loads(PAYLOAD_JSON.read_text(encoding="utf-8"))
 
     # ADR-021 / C7 + owner's orders 2026-12-03: +3 `read`, +5 `shell` and +2 `edit`;
     # S1.8 (P5/ADR-024): +1 `edit` deny over staging.
-    assert len(doc["permissions"]) == 324, (
-        "the 324-rule global block is the secrets and writing policy"
+    assert len(doc["permissions"]) == 298, (
+        "the 298-rule global block is the secrets and writing policy"
     )
     assert doc["default_agent"] == "kukulkan"
     assert tuple(doc["instructions"]) == INSTRUCTIONS

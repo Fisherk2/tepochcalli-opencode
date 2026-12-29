@@ -751,11 +751,6 @@
   },
   {
     "action": "shell",
-    "resource": "* ./.env",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
     "resource": "* ./.env.*",
     "effect": "deny"
   },
@@ -796,11 +791,6 @@
   },
   {
     "action": "shell",
-    "resource": "* .npmrc",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
     "resource": "* .pem",
     "effect": "deny"
   },
@@ -821,47 +811,7 @@
   },
   {
     "action": "shell",
-    "resource": "* credentials.json",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* service-account*.json",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
     "resource": "* .ssh/config",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* .aws/credentials",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* .kube/config",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* .netrc",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* .pgpass",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* .git-credentials",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* .docker/config.json",
     "effect": "deny"
   },
   {
@@ -897,31 +847,6 @@
   {
     "action": "shell",
     "resource": "* .pfx *",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* credentials.json *",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* service-account*.json *",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* .netrc *",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* .pgpass *",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* .git-credentials *",
     "effect": "deny"
   },
   {
@@ -967,11 +892,6 @@
   {
     "action": "shell",
     "resource": "shred *",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "find * -exec rm *",
     "effect": "deny"
   },
   {
@@ -1057,31 +977,6 @@
   {
     "action": "shell",
     "resource": "*.npmrc",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "*.netrc",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "*.kube/config",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "*.pgpass",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "*.git-credentials",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "*credentials.json",
     "effect": "deny"
   },
   {
@@ -1177,11 +1072,6 @@
   {
     "action": "shell",
     "resource": "drop schema *",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "truncate table *",
     "effect": "deny"
   },
   {
@@ -1356,7 +1246,7 @@
   },
   {
     "action": "shell",
-    "resource": "export PATH=[^$]*",
+    "resource": "export PATH=*",
     "effect": "deny"
   },
   {
@@ -1481,16 +1371,6 @@
   },
   {
     "action": "shell",
-    "resource": "*/.ssh/id_*",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* .ssh/id_*",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
     "resource": "*.ssh/id_*",
     "effect": "deny"
   },
@@ -1611,11 +1491,6 @@
   },
   {
     "action": "read",
-    "resource": "credentials.json",
-    "effect": "deny"
-  },
-  {
-    "action": "read",
     "resource": "*x-session-cookies*",
     "effect": "deny"
   },
@@ -1672,11 +1547,6 @@
   {
     "action": "read",
     "resource": ".config/gh/hosts.yml",
-    "effect": "deny"
-  },
-  {
-    "action": "read",
-    "resource": ".docker/config.json",
     "effect": "deny"
   },
   {

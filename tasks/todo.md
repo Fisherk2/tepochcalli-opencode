@@ -105,14 +105,14 @@
 
 ## S5 — Permissions hygiene and Update propagation
 
-- [ ] **S5a** (`python-pro`): 26 shadowed rules pruned **after** re-verifying each with the repo
+- [x] **S5a** (`python-pro`): 26 shadowed rules pruned **after** re-verifying each with the repo
       simulator; the intentional shell/read secret mirrors kept; `export PATH=[^$]*` fixed or removed
       (decision recorded); the detector extended to the global array + effective-policy-set probe; the
       asserted count updated in both tests.
 - [ ] **S5b** (`rust-engineer`): Update merges the payload's `permissions` (payload wins);
       `mcp.servers.*` and the user's own keys untouched; ADR-024 appended amendment.
 - [ ] **S5c** (`docs-writer`): the counts (see CP-615-1).
-- [ ] **Tests:** dead-rule shape check · shadow detector over the global array · `e2e_update.rs`
+- [x] **Tests:** dead-rule shape check · shadow detector over the global array · `e2e_update.rs`
       (old vault ⇒ `permissions` refreshed).
 - [ ] **Gate:** `just python-test-file payload_permissions` ·
       `just python-test-file opencode_payload_registration` · `just rust-ci` · `just quality` ·
