@@ -50,6 +50,16 @@ const MODELS_DEFAULT_DIR: &str = ".tepochcalli/models";
 /// §Amendment beta.17). Imposed on the managed entry only; other servers'
 /// `timeout` values are never touched.
 pub const EXECUTION_TIMEOUT_MS: u64 = 3_600_000;
+/// Startup/catalog bounds of the managed entry (D-8, plan §S4a): both
+/// 180000 ms = 3 min, imposed like `execution`. The host defaults are 30 s
+/// for `startup` AND for `catalog` (OpenCode `mcp/client.ts`
+/// `DEFAULT_STARTUP_TIMEOUT`/`DEFAULT_CATALOG_TIMEOUT` — verified in plan
+/// D-8), which can kill the first spawn after an update. The hand-written
+/// payload `opencode.json` carries the same literals (pinned in sync by
+/// `int_phase_f8_mcp_merge`).
+pub const STARTUP_TIMEOUT_MS: u64 = 180_000;
+/// See [`STARTUP_TIMEOUT_MS`]: the `catalog` bound carries the same value.
+pub const CATALOG_TIMEOUT_MS: u64 = 180_000;
 /// Temp file for the atomic rename (same dir ⇒ same filesystem).
 const OPENCODE_TMP: &str = "opencode.json.tmp";
 
@@ -83,8 +93,9 @@ pub fn mcp_python_command() -> &'static str {
 /// the `preserve_order` serializer on both write and comparison. `protocol`
 /// is pinned to `legacy` (spec-mcp-server §Amendment 2026-12-10: skip OpenCode's
 /// auto `server/discover` probe; the server stays dual-era). `timeout` carries
-/// the imposed `execution` bound (beta.17) plus whatever sibling subkeys the
-/// existing entry already had (built by the caller in `merge_servers`).
+/// the imposed `startup`/`catalog`/`execution` triple (D-8/beta.17) plus
+/// whatever other sibling subkeys the existing entry already had (built by
+/// the caller in `merge_servers`).
 pub(super) fn expected_rag_entry(
     environment: serde_json::Map<String, serde_json::Value>,
     timeout: serde_json::Value,
@@ -176,14 +187,18 @@ fn merge_servers(doc: &mut serde_json::Value) -> Result<bool, WizardError> {
     if servers.shift_remove(STALE_MARKITDOWN).is_some() {
         changed = true;
     }
-    // beta.17: `timeout.execution` = 1 h is enforced only on managed entry;
-    // sibling subkeys already present (`startup`...) are preserved and a
-    // `timeout` non-object is replaced by the imposed object.
+    // D-8 + beta.17: the full `timeout` triple is imposed on the managed
+    // entry only — `startup`/`catalog` = 180000 (wrong values corrected,
+    // missing ones added) and `execution` = 1 h; any other sibling subkey
+    // already present survives, and a `timeout` non-object is replaced by
+    // the imposed object.
     let mut timeout = match servers.get(MANAGED_RAG).and_then(|e| e.get("timeout")) {
         Some(value @ serde_json::Value::Object(_)) => value.clone(),
         _ => serde_json::json!({}),
     };
     if let Some(map) = timeout.as_object_mut() {
+        map.insert("startup".to_string(), serde_json::json!(STARTUP_TIMEOUT_MS));
+        map.insert("catalog".to_string(), serde_json::json!(CATALOG_TIMEOUT_MS));
         map.insert(
             "execution".to_string(),
             serde_json::json!(EXECUTION_TIMEOUT_MS),

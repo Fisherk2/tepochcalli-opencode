@@ -119,6 +119,8 @@
           "TEPOCHCALLI_TOP_K": "5"
         },
         "timeout": {
+          "startup": 180000,
+          "catalog": 180000,
           "execution": 3600000
         },
         "disabled": false

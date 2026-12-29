@@ -160,7 +160,7 @@ fn managed_entry(environment: serde_json::Value) -> String {
         "cwd": ".",
         "protocol": "legacy",
         "environment": environment,
-        "timeout": {"execution": 3600000},
+        "timeout": {"startup": 180000, "catalog": 180000, "execution": 3600000},
         "disabled": false
     }}}})
     .to_string()
@@ -359,9 +359,11 @@ fn i1_entry_without_environment_gains_roots_and_model_dir() {
     );
 }
 
-/// beta.17: the managed entry carries `timeout.execution = 3600000` when
-/// created and when merging over a different previous one (preserving the rest of the
-/// `timeout` subkeys); other servers' `timeout` is not touched.
+/// beta.17 + D-8: the managed entry imposes the full `timeout` triple —
+/// `startup`/`catalog` = 180000 (both 30 s host defaults raised so the first
+/// spawn survives) and `execution` = 3600000 — when created and when merging
+/// over a different previous one (wrong values are corrected, not preserved);
+/// other servers' `timeout` is not touched.
 #[test]
 fn i1_imposes_execution_timeout_on_the_managed_entry_only() {
     // New vault (no opencode.json): the entry is born with the timeout.
@@ -375,6 +377,14 @@ fn i1_imposes_execution_timeout_on_the_managed_entry_only() {
     assert_eq!(
         doc["mcp"]["servers"][MANAGED_RAG]["timeout"]["execution"], 3600000,
         "1 h execution timeout when creating"
+    );
+    assert_eq!(
+        doc["mcp"]["servers"][MANAGED_RAG]["timeout"]["startup"], 180000,
+        "D-8: startup imposed when creating (host default is 30 s)"
+    );
+    assert_eq!(
+        doc["mcp"]["servers"][MANAGED_RAG]["timeout"]["catalog"], 180000,
+        "D-8: catalog imposed when creating (host default is 30 s)"
     );
 
     // Vault with a different previous timeout in the managed one and another server with
@@ -411,15 +421,70 @@ fn i1_imposes_execution_timeout_on_the_managed_entry_only() {
     let timeout = &doc["mcp"]["servers"][MANAGED_RAG]["timeout"];
     assert_eq!(timeout["execution"], 3600000, "execution impuesto");
     assert_eq!(
-        timeout["startup"], 12345,
-        "the rest of the subkeys is preserved"
+        timeout["startup"], 180000,
+        "D-8: a wrong startup is corrected (imposed), not preserved"
     );
+    assert_eq!(timeout["catalog"], 180000, "D-8: catalog imposed alongside");
     assert_eq!(
         doc["mcp"]["servers"]["excel"]["timeout"]["execution"], 777,
         "the foreign server's timeout is not touched"
     );
     let second = merge_mcp_config(vault.path(), None).expect("segunda pasada");
     assert!(!second.changed, "already imposed ⇒ idempotent no-op");
+}
+
+/// D-8: a pre-existing entry carrying only `timeout.execution` (the beta.17
+/// shape every installed vault has) gains `startup`/`catalog` on merge,
+/// without touching any other key of the entry.
+#[test]
+fn i1_adds_startup_and_catalog_to_an_execution_only_entry() {
+    let vault = installed_vault();
+    write_config(
+        vault.path(),
+        &serde_json::json!({"mcp": {"servers": {MANAGED_RAG: {
+            "type": "local",
+            "command": [mcp_python_command(), "-P", "-m", "tepochcalli_mcp"],
+            "cwd": ".",
+            "protocol": "legacy",
+            "environment": {"TEPOCHCALLI_ROOT": ".", "MODEL_DIR": ".tepochcalli/models"},
+            "timeout": {"execution": 3600000},
+            "disabled": false
+        }}}})
+        .to_string(),
+    );
+
+    let report = merge_mcp_config(vault.path(), None).expect("I1 must succeed");
+    assert!(report.changed, "adding startup/catalog is a change");
+
+    let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged");
+    let doc: serde_json::Value = serde_json::from_str(&merged).expect("merged parses");
+    let entry = &doc["mcp"]["servers"][MANAGED_RAG];
+    assert_eq!(entry["timeout"]["startup"], 180000, "startup added");
+    assert_eq!(entry["timeout"]["catalog"], 180000, "catalog added");
+    assert_eq!(entry["timeout"]["execution"], 3600000, "execution intact");
+    assert_eq!(entry["protocol"], "legacy", "no other key is touched");
+    assert_eq!(entry["disabled"], false);
+    let second = merge_mcp_config(vault.path(), None).expect("second pass");
+    assert!(!second.changed, "already imposed ⇒ idempotent no-op");
+}
+
+/// Plan S4a sync pin: the hand-written payload entry (the wheel source) and
+/// the wizard's imposed triple cannot drift apart (same pattern as
+/// `int_version_consistency` reading the payload pyproject).
+#[test]
+fn payload_managed_entry_carries_the_imposed_timeout_triple() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../obsidian-workspace/opencode.json");
+    let body = std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("payload opencode.json readable: {err}"));
+    let doc: serde_json::Value = serde_json::from_str(&body).expect("payload parses");
+    let timeout = &doc["mcp"]["servers"][MANAGED_RAG]["timeout"];
+    assert_eq!(timeout["startup"], 180000, "D-8 startup in the payload");
+    assert_eq!(timeout["catalog"], 180000, "D-8 catalog in the payload");
+    assert_eq!(
+        timeout["execution"], 3600000,
+        "execution intact in the payload"
+    );
 }
 
 #[test]
