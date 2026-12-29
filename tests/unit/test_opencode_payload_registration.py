@@ -140,7 +140,9 @@ def test_payload_is_clean_and_contractual() -> None:
         },
         # F2.3 beta.17: MCP execution is bounded to 1 h in the payload
         # (the internal conversion bound is 3590 s, with margin to die).
-        "timeout": {"execution": 3600000},
+        # S4a (Phase 6.15): startup/catalog raised to 180000 (host 30 s
+        # default killed the first post-update spawn — diagnosis Item 1).
+        "timeout": {"startup": 180000, "catalog": 180000, "execution": 3600000},
         "disabled": False,
     }
     assert "markitdown" not in servers
