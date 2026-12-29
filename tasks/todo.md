@@ -120,7 +120,7 @@
 
 ## S6 — Unified `0.1.0` CHANGELOG and version bump (last)
 
-- [ ] **S6a** (`docs-writer`): one curated `## [0.1.0] - 2026-12-29` section (Keep a Changelog
+- [x] **S6a** (`docs-writer`): one curated `## [0.1.0] - 2026-12-29` section (Keep a Changelog
       categories, ≤ ~150 lines); `[Unreleased]` + the 26 beta sections dropped with a one-line pointer
       to git history / PyPI; the guard pattern `^## \[0.1.0\]` present.
 - [ ] **S6b** (`rust-engineer`): `0.1.0` in `Cargo.toml`, `Cargo.lock` (`just rust-lock-refresh`),
