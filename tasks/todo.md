@@ -1,107 +1,148 @@
-# tasks/todo.md — beta.26
+# tasks/todo.md — beta.27 (Phase 6.15)
 
-> **Phase:** 6.14 (beta.26) — model lifecycle, hot-session swap and observable failures.
-> **Plan:** [`tasks/plan.md`](plan.md) §Phase 6.14 (beta.26).
-> **Source:** [`docs/diagnosis/beta25-field-observations.md`](../docs/diagnosis/beta25-field-observations.md).
-> **Owner seals:** W1–W7 complete · `E_INSUFFICIENT_VRAM` · item-5 evaluation complete · branch `release/v0.1.0`.
-> **Standing rules:** Justfile-first (`just …`, never raw `uv`/`pytest`/`cargo`) · nothing in the background ·
-> atomic commits ≤72 columns + `Co-Authored-By` trailer · an *Accepted* ADR is never re-edited ·
-> **no push, no tag, no Release, no PyPI** in this phase · `just ci`/`just coverage` only by owner order ·
-> the root `tepochcalli-rag.log` is never staged.
+> **Phase:** 6.15 — beta.26 field fixes and 0.1.0 release prep (branch `release/v0.1.0`).
+> **Plan:** [`tasks/plan.md`](plan.md) §3 (calpullis S1–S6) · **Source:**
+> [`docs/diagnosis/beta26-field-observations.md`](../docs/diagnosis/beta26-field-observations.md).
+> **Owner seals (2026-12-29):** scope = S1–S6 **+ the `rag_status` device signal** · `timeout.startup` and
+> `timeout.catalog` = 180 000 ms · local-CUDA window **8** with down-shift 4/2/1 **and a GTX 1050
+> measurement checkpoint** · assignment **by layer** · **no tag, no Release, no PyPI, no `just ci`**.
+>
+> **Standing rules:** Justfile-first (`just …`, never raw `uv`/`pytest`/`cargo`) · nothing in the
+> background (`&`, `nohup`, `disown` forbidden) · atomic commits ≤ 72 columns with the
+> `Co-Authored-By: Tezcatlipoca <dev@fisherk2.com>` trailer · an *Accepted* ADR is never re-edited
+> (append `## Amendment 2026-12-29`) · documentation in English · never read/grep under `venv/`,
+> `venv.bad/`, `db/`, `models/`, `crates/tepochcalli/target/`, `wheel-data/` · never access `.env` ·
+> never stage `tepochcalli-rag.log` (gitignored) · **no push, no tag, no Release, no PyPI** ·
+> `just ci`/`just coverage` only by explicit owner order.
+>
+> **Parallelism:** S1/S2 (Python) · S3/S4-Rust/S5-Rust (Rust) may run concurrently **except** on the
+> payload `opencode.json` (S4a and S5a are serial there) and **except** for doc amendments, which are
+> sequential per file (one `docs-writer` at a time). **S6 is strictly last.**
 
-* [x] T00 Contract first: ADR-035 (**Accepted** — owner FTR anticipado en sesión, 2026-12-23) +
-      `specs/spec-model-lifecycle.md` (new) + pointer rows in
-      `spec-mcp-server` / `spec-rag-engine` / `spec-embeddings` + `ARCHITECTURE.md` decision row
+---
 
-**CP-B26-1 ⛔** · [x] ADR-035 + 4 spec files, `wc -l` `<500` ×4 · [x] `just md-lint` 0 issues ·
-[x] owner FTR anticipado (ADR-035 *Accepted*; `E_INSUFFICIENT_VRAM`; TTL 300 s; the spec split) ·
-[x] documentary commit `docs: contrato de la fase 6.14 (ADR-035 aceptado)`
+## CP-615-1 — Contract text first
 
-* [x] T01 (W1 flow) `provider_cause_token` + `out_of_memory` / `device_unavailable` · inner cause type +
-      scrubbed detail ≤300 on the `Discarded` line · pid + phase in `progress.py` · `_EmbedPhaseError`
-      exposes the cause
-* [x] T02 (W1 MCP) `fresh_refresh_failed` / `fresh_refresh_done` + `phase` + `pid` + `first_cause` +
-      `cause` · `postcheck_passed.models_after` real (not `[]`) · no key, no free text
+- [ ] **S1c** (`docs-writer`): `spec-mcp-server.md` (gate order, `E_INSUFFICIENT_VRAM` from the guard,
+      `rag_status` signal) + `spec-model-lifecycle.md` note.
+- [ ] **S3a** (`docs-writer`): ADR-020 + ADR-023 appended `## Amendment 2026-12-29`; ADR-036 note;
+      `spec-installer-wizard.md`; `spec-embeddings.md`; reconcile the V-10/V-11 headings in
+      `docs/backlog/wizard-cli-vistas.md`.
+- [ ] **S5c** (`docs-writer`): refresh the permission counts (324 → the shipped length) in
+      `spec-payload-permissions.md`, `spec-payload-agents.md`, `spec-payload-vault.md`, `SPEC.md`.
+- [ ] **Gate:** `just md-lint` 0 issues · every touched doc under its CODE_STYLE band ·
+      `docs/BACKLOG.md` untouched.
 
-**CP-B26-2** · [x] `just python-test-file embed_breaker` · [x] `just python-test-file swap_rebuild` ·
-[x] `just python-test-file mcp_tool_error` · [x] `just python-typecheck` · [x] wire unchanged ·
-[x] commit `fix: causa interna del fallo de embed en el log`
+## CP-615-2 — Owner authorization (blocks every protected edit)
 
-* [x] T03 (W2 flow) new `flow/vram.py` (`required_mib` + `check_free_vram` + `InsufficientVramError`) ·
-      the preflight BEFORE the wipe (ADR-034 intact) · also before the normal Δ child loads the model ·
-      CPU / `litellm` untouched
-* [x] T04 (W2 MCP) `errors.py` → `E_INSUFFICIENT_VRAM` (key order pinned) · the child closed-token channel ·
-      the mapping on both paths · the fix_hint names the remedy · `rag_status` `<250` intact
+- [ ] Owner seal for editing `obsidian-workspace/` (payload `opencode.json`, payload `.py`) —
+      AGENTS.md requires explicit authorization.
+- [ ] Owner seal for `CHANGELOG.md` and `CONTRIBUTING.md`.
+- [ ] Owner seal for the `docs/backlog/` heading reconciliation (not the protected `docs/BACKLOG.md`).
 
-**CP-B26-3** · [x] `just python-test-file vram` · [x] `just python-test-file mcp_errors` ·
-[x] `just test-mcp-wire` · [x] the preflight-before-wipe ordering asserted · [x] `just python-typecheck` ·
-[x] commit `feat: preflight de VRAM y E_INSUFFICIENT_VRAM`
+---
 
-* [x] T05 (W3) the local write refreshes run in a fresh child (Δ + `add_source` local) · the parent
-      releases the read model before the spawn · `litellm` stays in-process · the counters/`locked`/
-      `files[]` contract unchanged · `flow refresh --root` optional (the no-arg wizard invocation still
-      works, **no Rust change**) · `mcp/refresh_child.py` extracted · `wc -l mcp/server.py` `<1000`
-* [x] T06 (W4) the release seam (reader + op refs + `gc.collect()` + `empty_cache()` only if CUDA is
-      initialised) · release after every local write · lazy reload on the next `search` ·
-      `[embedding] idle_unload_seconds` (default 300 s, `0` disables, sanitised) · the single-model
-      residency rule · the `shortcut:` comment of D-7
+## S1 — MCP: gate order, typed device refusal, `rag_status` signal
 
-**CP-B26-4** · [x] `just test-mcp-tools` (82) · [x] `just test-engine` (80 passed; the 6 failures are the
-pre-existing ADR-033 Spanish-string baseline — same names before/after, repair queued at T07) ·
-[x] `just test-mcp-wire` (33) · [x] `wc -l mcp/server.py` `<1000` (994) ·
-[x] the parent holds no write model · [x] `just python-typecheck` ·
-[x] commit `feat: el hijo es dueno de las escrituras locales`
+- [ ] **S1a** (`mcp-builder`): `_index_mismatch()` before `_guard_device()` in `_refresh_once`;
+      no-mismatch device failure → `E_INSUFFICIENT_VRAM` + `cause=device_unavailable` + CPU hint;
+      refused cause logged; `E_MODEL_INVALID` no longer covers device failures.
+- [ ] **S1b** (`python-pro`): parent-side "last refresh cause" state; `rag_status` precedence
+      (device/all-fail → `degraded`); the "empty index ⇒ `matches: true`" example preserved;
+      additive field only; **< 250 tokens**; no `torch` import in the status path.
+- [ ] **S1c** (`docs-writer`): the spec text of S1a/S1b (see CP-615-1).
+- [ ] **Tests:** mismatch + fake torch-without-CUDA takes the rebuild path (never `E_MODEL_INVALID`);
+      no-mismatch device failure → `E_INSUFFICIENT_VRAM`; `rag_status` degraded after a device refusal;
+      empty-but-healthy index stays `ok`; the beta.26 stubs still compile.
+- [ ] **Gate:** `just python-test-file swap_rebuild` · `just python-test-file mcp_tool_error` ·
+      `just python-test-file rag_status` · `just python-typecheck` · `just quality`.
 
-* [x] T07 (W5) the harness is corrected first (same dimension ⇒ the table is not recreated; TD-98) ·
-      preflight-before-wipe · the wipe guards · the same-dim retention (partial / all-fail) · the empty
-      anti-vacío boundary · the hot-session swap without cache reset · the TTL (300 / 0) · the
-      observability events + scrubbing · the `E_INSUFFICIENT_VRAM` shape · no `slow`
-      (+ hallazgo B3: el wipe validaba intercalado con el borrado; ahora valida todo antes de borrar)
-* [x] T08 (W5) the structural invariant: the MCP never reaches the local write embedder in the parent ·
-      at most the read model, released before a write child · `test_architecture.py` stays green
+## S2 — Local-CUDA embedding batch resilience
 
-**CP-B26-5** · [x] `just python-test-unit` (1142 passed; unico rojo = flake TD-97 documentado:
-`test_latency_gate_litellm_fast_probe…` deadlock de import litellm en paralelo, verde en solo) ·
-[x] `just quality` (lint/fmt/typecheck verdes; mismo flake TD-97 en su etapa unit) ·
-[x] `just md-lint` (0 issues) ·
-[x] commit `test: guardas del ciclo de vida del modelo (beta.26)`
+- [ ] **S2a** (`python-pro`): local-CUDA window **8** (API stays 64); OOM → `empty_cache()` → halve
+      8→4→2→1 → retry → leaf 1 = `embed_failed` + `out_of_memory`; chunk order preserved;
+      `max_inflight=1` for local; one call per chunk.
+- [ ] **S2b** (`python-pro`): `CUBLAS_STATUS_ALLOC_FAILED` classifies as `out_of_memory` (wire token
+      unchanged); `embed_failed_cause` prefers a classified cause.
+- [ ] **S2c** (`performance-benchmarker`): GTX 1050 measurement recorded — per-file outcome, elapsed
+      per document, peak VRAM, window 8 vs 16; or the omne declared with the down-shift as guarantee.
+- [ ] **Tests:** down-shift + `empty_cache` + order; token classification; local vs API window and
+      concurrency; wire `cause` round-trip; breaker unchanged.
+- [ ] **Gate:** `just python-test-file embed_batch` · `just python-test-file embed_breaker` ·
+      `just python-test-file provider_cause` · `just python-typecheck` · `just quality`.
 
-* [x] T09 ⛔ **owner**: terminate PID 15088 (or restart `opencode serve --service`) · confirm
-      `nvidia-smi` ≈20 MiB · confirm no `tepochcalli_mcp` process remains
-      (resolucion 2026-12-23: servicio liberado por el owner; medido 14 MiB, sin `tepochcalli_mcp`)
-* [x] T10 (W7) the context floor after the release + `empty_cache` · the cold child load time · MPNet with
-      the parent's context · the batch thresholds · a hot-session swap that lands · no swallowed
-      `embed_failed` · `E_INSUFFICIENT_VRAM` when the model does not fit · the index **not** wiped
-      (falsificacion clave: el preflight aterrizado rechaza MPNet en limpio por 35 MiB)
-* [x] T11 (W7 item 5) granite BF16 (baseline) · granite fp32 (rejected, recorded) · MPNet F32 vs **fp16**
-      · the truncation quality (128 vs a raised limit, recall@k on the golden fixture) ·
-      `PYTORCH_ALLOC_CONF=expandable_segments:True` · `COCOINDEX_RUN_GPU_IN_SUBPROCESS=1` · the verdict
-      table (adopt / reject / defer) · no implicit adoption
+**CP-615-3 — GPU measurement** · the S2c record exists, or the omne is declared in writing.
 
-**CP-B26-6 ⛔** · [x] the GPU was free during the measurements · [x] the measurements are recorded in the
-diagnosis · [x] the verdict table · [x] **owner decision**: adoptar O2 (retune) + FP16 A4b; diferir A5;
-rechazar A2/A6/A7/O3 ·
-[x] commit `docs: mediciones de la fase 6.14 en la GPU real`
+## S3 — Wizard: snapshot selection, C3 keys, honest weight and probe
 
-* [x] T12 (W6) ADR-035 → *Accepted* (owner FTR) · `spec-model-lifecycle.md` with the measured constants ·
-      the 3 pointers · `ARCHITECTURE.md` (decision index + inventory) · `WORKFLOW.md` (6.14 closure) ·
-      `TECH_DEBT.md` (new rows **and the header counts**) · the diagnosis (S1 verdict) ·
-      `CHANGELOG.md` **only with the owner's authorisation** (autorizado en sesion) ·
-      `tepochcalli.toml.example` **only with the owner's approval** (sin respuesta: intacta, TD-104)
+- [ ] **S3a** (`docs-writer`): the ADR-020/023 amendments, the ADR-036 note, the two specs and the
+      backlog reconciliation (see CP-615-1).
+- [ ] **S3b** (`rust-engineer`): V-11 lists the installed snapshots (`<hf-id> @ <sha7> (<weight>)
+      [(active)]`); a picked row reuses the materialized sha verbatim — **no download, no network**;
+      typed ID keeps the HEAD-pin; `NO_DEFAULT`; `ui_wizard.rs` does not grow (extract instead).
+- [ ] **S3c** (`rust-engineer`): C3 preserves unknown `[embedding]` keys (`precision`,
+      `trust_remote_code`); weight = ADR-036 preferred-format rule, labelled "Weights"; persisted
+      `cuda*` with no NVIDIA GPU annotated as unavailable; `gpu_probe` distinguishes "tool absent"
+      from "probe failed".
+- [ ] **Tests:** `int_embedder_stages.rs` (snapshot pick spawns no download; TOML keys preserved) ·
+      `int_embedder_menu.rs` (rows, NO_DEFAULT, annotation) · `int_architecture.rs`.
+- [ ] **Gate:** `just rust-ci` · `just md-lint`.
 
-**CP-B26-7 ⛔** · [x] `just md-lint` 0 · [x] `just quality` green (CP-B26-5: lint/fmt/typecheck verdes;
-unico rojo = flake TD-97 documentado) · [x] `wc -l` of every touched `.md` ·
-[x] the TECH_DEBT counts are consistent (awk: 57/69 pending, 43/51 completed) · [x] CHANGELOG authorised ·
-[x] **no push, no tag, no Release, no PyPI** ·
-[x] commit `docs: cierra la fase 6.14`
+## S4 — The MCP survives the first OpenCode open
 
-* [x] T13 the phase review (correctness, safety, contract, thresholds, commit hygiene) attached; the
-      findings fixed or deferred with a TECH_DEBT row
-      (revision estatica 2026-12-24 + smoke FP16 real y gates 2026-12-25 tras remontaje;
-      defecto `_backend()` release-on-rebuild encontrado por el bench y arreglado con test;
-      diferido TD-105)
+- [ ] **S4a** (`rust-engineer`): managed entry `timeout.startup = 180000` + `timeout.catalog = 180000`
+      (`execution = 3600000` intact); `merge_servers` imposes both; `int_phase_f8_mcp_merge.rs` pinned.
+- [ ] **S4b** (`python-pro`): one startup line (pid, version, monotonic); lazy `huggingface_hub` import
+      in `model_store.py:54`; no model/torch preload at startup.
+- [ ] **S4c** (`rust-engineer`): best-effort `compileall` over `.tepochcalli/{mcp,flow}` after U5
+      (`-P`, never importing torch); failure logged and ignored; outside the rollback compensation.
+- [ ] **Tests:** merge startup/catalog test · warm-`.pyc` test after an update ·
+      `test_architecture.py` asserts no `huggingface_hub`/`torch`/`cocoindex`/`lancedb` on the MCP import.
+- [ ] **Gate:** `just rust-ci` · `just python-test-file architecture` · `just quality` ·
+      `just md-lint`.
 
-**CP-B26-8** · [x] review attached (diagnostico §T13) · [x] findings fixed (backend release, bench
-step 8/reservas/step-5, alias muertos, linea D-FILE2, ruta `venv` en `clean`) or deferred (TD-105) ·
-[x] `just quality` (lint/fmt/typecheck verdes; unit 1174 passed, 2 rojos = flake TD-97, verdes en solo) ·
-[x] `just md-lint` 0 · [x] smoke FP16 `pass=true` + swap en caliente aterriza tras el arreglo
+## S5 — Permissions hygiene and Update propagation
+
+- [ ] **S5a** (`python-pro`): 26 shadowed rules pruned **after** re-verifying each with the repo
+      simulator; the intentional shell/read secret mirrors kept; `export PATH=[^$]*` fixed or removed
+      (decision recorded); the detector extended to the global array + effective-policy-set probe; the
+      asserted count updated in both tests.
+- [ ] **S5b** (`rust-engineer`): Update merges the payload's `permissions` (payload wins);
+      `mcp.servers.*` and the user's own keys untouched; ADR-024 appended amendment.
+- [ ] **S5c** (`docs-writer`): the counts (see CP-615-1).
+- [ ] **Tests:** dead-rule shape check · shadow detector over the global array · `e2e_update.rs`
+      (old vault ⇒ `permissions` refreshed).
+- [ ] **Gate:** `just python-test-file payload_permissions` ·
+      `just python-test-file opencode_payload_registration` · `just rust-ci` · `just quality` ·
+      `just md-lint`.
+
+## S6 — Unified `0.1.0` CHANGELOG and version bump (last)
+
+- [ ] **S6a** (`docs-writer`): one curated `## [0.1.0] - 2026-12-29` section (Keep a Changelog
+      categories, ≤ ~150 lines); `[Unreleased]` + the 26 beta sections dropped with a one-line pointer
+      to git history / PyPI; the guard pattern `^## \[0.1.0\]` present.
+- [ ] **S6b** (`rust-engineer`): `0.1.0` in `Cargo.toml`, `Cargo.lock` (`just rust-lock-refresh`),
+      payload `pyproject.toml`, payload `uv.lock` (`just payload-lock`), `THIRD-PARTY.md`
+      (`just third-party`), `CONTRIBUTING.md:3`, `SPEC.md`, `Justfile:385-386`; the 4 Rust test literals
+      swept. **No tag, no Release, no PyPI.**
+- [ ] **Tests:** `just payload-lock-check` · `int_version_consistency` (via `just rust-ci`) ·
+      `just md-lint`.
+
+**CP-615-5 — Version consistency** · `just payload-lock-check` green · `int_version_consistency`
+green · no stray `0.1.0-beta.26` outside the git history.
+
+---
+
+## CP-615-6 — Phase close
+
+- [ ] `just quality` · `just rust-ci` · `just md-lint` green.
+- [ ] One version truth (`0.1.0`) across Cargo, the payload, the locks and the docs.
+- [ ] One curated `## [0.1.0]` CHANGELOG section.
+- [ ] The diagnosis carries the field artefacts (GPU measurement or the declared omne).
+- [ ] No tag, no Release, no PyPI, no push.
+- [ ] Review: `code-reviewer` over the phase diff (correctness, readability, architecture, security,
+      tests) — `just rust-ci`/`just quality` must stay green after the fixes.
+- [ ] **Declared residual:** `just ci` is mandatory once before the future contractual
+      `tepochcalli-v0.1.0` tag (`CONTRIBUTING.md` §3.3) — not run in this phase.
+- [ ] Atomic commits (one logical decision each) on `release/v0.1.0`; the tree left clean and ready
+      for an explicit release order.
