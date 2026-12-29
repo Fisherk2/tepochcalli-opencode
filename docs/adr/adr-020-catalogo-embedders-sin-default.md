@@ -462,5 +462,13 @@ Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; 
 * **Superseded:** the §4.3/§4.6 in-process `snapshot_download` vehicle and every `huggingface_hub==1.33.0` pin mention → [ADR-023](adr-023-instalacion-por-etapas.md) §4.4 (download via the HF CLI, `uvx hf download`, from `state_dir()`; `crates/tepochcalli/src/.../hf_cli.rs`) and [ADR-029](adr-029-refresco-pins-beta20.md) (hub pin now 2.x via transformers 5).
 * **Remains in force:** no default/preselection, 40-hex SHA `revision`, dry-run real total, the `trust_remote_code` guard and the `test-embed` gate.
 
+## Amendment 2026-12-29 — installed snapshots selectable in V-11 (Phase 6.15 S3)
+
+**Status: amendment (owner seals 2026-12-29; S3b/S3c implement it — this text does not claim they have landed)** — append-only: the Accepted bodies above are not re-edited. It prevails at the points listed over the 2026-12-03 amendment's "the HuggingFace ID is always typed in V-11/V-12" reading, scoped to Change: V-11 becomes typed-or-installed; the retired catalog stays retired and **NO_DEFAULT** stays in force (no row preselected; `(active)` is a label, not a preselection).
+
+* **V-11 snapshot rows:** V-11 lists the installed materialized snapshots as `<hf-id> @ <sha7> (<weight>) [(active)]`, plus "Type a new HuggingFace ID" and "Cancel". Picking a row reuses that snapshot's sha **verbatim** with **no download and no network** (offline-safe); a typed ID keeps the existing HEAD-pin path (HF metadata fixes the 40-hex SHA, §4.1/§4.3 intact). V-10 stays the execution-mode selector (CPU/CUDA/API).
+* **C3 key preservation:** Change (C3) rewrites `[embedding]` preserving unknown keys verbatim — `precision` and an existing `trust_remote_code` included — exactly as `[chunking]`/`[extraction]` are preserved; only the managed provider/model/revision/device values change.
+* **Honest display:** the weight shown for a snapshot is the [ADR-036](adr-036-retune-vram-precision-fp16.md) preferred-format weight (duplicate formats never count), labelled "Weights" with an honest unit — never the raw directory sum. A persisted `cuda*` device with no NVIDIA GPU detected is annotated unavailable (e.g. "unavailable: no NVIDIA GPU detected"); the annotation changes nothing persisted. `gpu_probe` distinguishes "tool absent" from "probe failed" — the two are never conflated as "no GPU".
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

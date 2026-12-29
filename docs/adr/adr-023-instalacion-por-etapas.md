@@ -292,5 +292,13 @@ Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; 
 * **Superseded (pin only):** §4.4's `huggingface_hub==1.33.0` pin → [ADR-029](adr-029-refresco-pins-beta20.md) (constrained to 2.x via transformers 5; the HF CLI pin in `hf_cli.rs` follows).
 * **Remains in force:** per-operation stages I/U/C/D/R, canonical `MODEL_DIR` in `opencode.json` `environment`, and download via the HuggingFace CLI (`uvx hf download`).
 
+## Amendment 2026-12-29 — V-11 installed-snapshot pick in Change (Phase 6.15 S3)
+
+**Status: amendment (owner seals 2026-12-29; S3b/S3c implement it — this text does not claim they have landed)** — append-only over §4.2/C1–C3; the I/U/C/D/R stages, canonical `MODEL_DIR` and the HF CLI download for a typed ID are intact.
+
+* **C2:** a V-11 pick of an installed materialized snapshot (`<hf-id> @ <sha7> (<weight>) [(active)]`, plus "Type a new HuggingFace ID" and "Cancel") skips the `hf download` child and the HEAD re-pin entirely — the row's sha is reused verbatim, no download, no network. A typed ID keeps C2 as written. **NO_DEFAULT** stays: no row is preselected.
+* **C3:** `[embedding]` is rewritten preserving unknown keys verbatim (`precision`, an existing `trust_remote_code`), exactly as `[chunking]`/`[extraction]` are preserved.
+* **Display honesty (V-10/hardware block):** a snapshot's displayed weight is the [ADR-036](adr-036-retune-vram-precision-fp16.md) preferred-format weight, labelled "Weights"; a persisted `cuda*` with no NVIDIA GPU detected is annotated unavailable ("unavailable: no NVIDIA GPU detected"), display only; `gpu_probe` distinguishes "tool absent" from "probe failed".
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

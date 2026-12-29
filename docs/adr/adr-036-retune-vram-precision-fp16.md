@@ -348,5 +348,9 @@ citations for this phase):
   the preflight):
   <https://github.com/pytorch/pytorch/blob/v2.14.1/docs/source/notes/cuda.md>
 
+## Amendment 2026-12-29 (note) — preferred-format weight is the wizard display reference
+
+**Status: note only (Phase 6.15 S3)** — no change to the VRAM estimate, the 192+512 reserves or `[embedding] precision` above. The preferred-format weight rule above (only the file(s) `transformers` loads count; duplicate formats never count) is also the reference for the weight the wizard displays for an installed snapshot, labelled "Weights" ([ADR-020](adr-020-catalogo-embedders-sin-default.md) / [ADR-023](adr-023-instalacion-por-etapas.md) Amendment 2026-12-29): display parity with `flow/vram.py`, never the raw directory sum.
+
 ---
 *Template based on [MADR v4.0](https://adr.github.io/madr/) and [Nygard's ADR format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions).*

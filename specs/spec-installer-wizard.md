@@ -1,6 +1,6 @@
 # Spec: Installation wizard (atomic, versioned Rust TUI)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — see `docs/WORKFLOW.md` §4; new debt M6/D-b/F-T20 in `docs/TECH_DEBT.md`) · **Amendment 2026-11-13** (Windows support status in v1, §Amendment D-b; installation channel `cargo binstall` first, §channel amendment) · **Amendment 2026-11-18 — target flow (Accepted 2026-11-19)** (§Amendment 2026-11-18) · **Amendment 2026-11-25 — responsive TUI and screen ownership** (§Amendment 2026-11-25) · **Amendment 2026-11-27 — F6 reliability and compensated cancellation** (§Amendment 2026-11-27) · **Amendment 2026-12-01 (Accepted) — payload embedded in the wheel** · **Amendment 2026-12-01 (Accepted 2026-12-01) — console CLI wizard** (final section) · **Amendment 2026-12-02 (Accepted) — V-18/V-05** (§Amendment 2026-12-02) · **Amendment 2026-12-02 C5.5 (Accepted) — no model preselection** · **Amendment 2026-12-04 (Accepted) — atomic staging, English UI, Esc and download size** (§Amendment 2026-12-04) · **Amendment 2026-12-04 — b10: F7 with no indexing and structural F8** · **Amendment 2026-12-07 (Accepted 2026-12-07) — per-operation stages, V-19, MODEL_DIR and leveled log** (owner's FTR granted on 2026-12-07; ADR-023/ADR-024) · **Split 2026-12-08 (S3)** — history 2026-11-13…2026-12-04 (b10) moved intact to [spec-installer-historial.md](spec-installer-historial.md) (TD-82/TD-83) · **Amendment 2026-12-08 (S3)** — Install I1–I5 (§Amendment 2026-12-08) · **Amendment 2026-12-11 (Accepted) — typed gate and CPU retry on Install** (ADR-027 §6; I5 row) · **Amendment beta.17 — contract freeze 2026-12-14** (§Amendment beta.17 — contract freeze) · **Amendment beta.18 — V-12 with no duplicated prompt and probe with progress 2026-12-15** (§Amendment beta.18) · **Amendment beta.20 — preserved effective extra, honest V-19 and stage observability** (§Amendment beta.20) · **Amendment beta.22 — V-19 by delta and sync skip on Update (Fix 1)** (§Amendment beta.22)
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — see `docs/WORKFLOW.md` §4; new debt M6/D-b/F-T20 in `docs/TECH_DEBT.md`) · **Amendment 2026-11-13** (Windows support status in v1, §Amendment D-b; installation channel `cargo binstall` first, §channel amendment) · **Amendment 2026-11-18 — target flow (Accepted 2026-11-19)** (§Amendment 2026-11-18) · **Amendment 2026-11-25 — responsive TUI and screen ownership** (§Amendment 2026-11-25) · **Amendment 2026-11-27 — F6 reliability and compensated cancellation** (§Amendment 2026-11-27) · **Amendment 2026-12-01 (Accepted) — payload embedded in the wheel** · **Amendment 2026-12-01 (Accepted 2026-12-01) — console CLI wizard** (final section) · **Amendment 2026-12-02 (Accepted) — V-18/V-05** (§Amendment 2026-12-02) · **Amendment 2026-12-02 C5.5 (Accepted) — no model preselection** · **Amendment 2026-12-04 (Accepted) — atomic staging, English UI, Esc and download size** (§Amendment 2026-12-04) · **Amendment 2026-12-04 — b10: F7 with no indexing and structural F8** · **Amendment 2026-12-07 (Accepted 2026-12-07) — per-operation stages, V-19, MODEL_DIR and leveled log** (owner's FTR granted on 2026-12-07; ADR-023/ADR-024) · **Split 2026-12-08 (S3)** — history 2026-11-13…2026-12-04 (b10) moved intact to [spec-installer-historial.md](spec-installer-historial.md) (TD-82/TD-83) · **Amendment 2026-12-08 (S3)** — Install I1–I5 (§Amendment 2026-12-08) · **Amendment 2026-12-11 (Accepted) — typed gate and CPU retry on Install** (ADR-027 §6; I5 row) · **Amendment beta.17 — contract freeze 2026-12-14** (§Amendment beta.17 — contract freeze) · **Amendment beta.18 — V-12 with no duplicated prompt and probe with progress 2026-12-15** (§Amendment beta.18) · **Amendment beta.20 — preserved effective extra, honest V-19 and stage observability** (§Amendment beta.20) · **Amendment beta.22 — V-19 by delta and sync skip on Update (Fix 1)** (§Amendment beta.22) · **Amendment 2026-12-29 — V-11 installed snapshots, C3 key preservation and honest display (Phase 6.15 S3)** (§Amendment 2026-12-29)
 * **Date:** 2026-10-21
 * **Author:** Architect (/spec interview)
 * **Reviewers:** Product Owner (user)
@@ -237,8 +237,8 @@ The Accepted 2026-11-13…2026-12-04 (b10) amendments live intact in [spec-insta
 | Stage | What | Target |
 | --- | --- | --- |
 | **C1** `change-list-models` | `MODEL_DIR` inventory with badge `update` (already exists) or `install` (not) — same format in all three listings | <3 s |
-| **C2** `change-download-model` | `hf download` of the new id, or **update to HEAD** if already in `MODEL_DIR`; the HEAD SHA is resolved with `uvx --from "huggingface_hub==1.33.0" hf models info <id> --format json`. After download, opt-in **V‑20 gate** (local only): Skip ⇒ the new config applies **unverified** and the summary warns "unverified model"; Test ⇒ the gate runs before C3 and its failure aborts without applying | <10 min/GB |
-| **C3** `change-write-config` | `[embedding]` of the TOML, **preserving verbatim** an existing `[chunking]` section (user values and comments; if none, I3's 1536/192 default); **V-17 warns** "index stale until `index_refresh`" (D-019: no re-index in the wizard) and lists `MODEL_DIR` models with their weight in GB (own `du`, ~20 lines with `std::fs`) | <10 s |
+| **C2** `change-download-model` | `hf download` of the new id, or **update to HEAD** if already in `MODEL_DIR`; the HEAD SHA is resolved with `uvx --from "huggingface_hub==1.33.0" hf models info <id> --format json`. After download, opt-in **V‑20 gate** (local only): Skip ⇒ the new config applies **unverified** and the summary warns "unverified model"; Test ⇒ the gate runs before C3 and its failure aborts without applying. **Installed pick (2026-12-29):** a V-11 row for an installed materialized snapshot skips this download and the HEAD re-pin entirely — the row's sha is reused verbatim, no download, no network; a typed ID keeps the path above (§Amendment 2026-12-29) | <10 min/GB |
+| **C3** `change-write-config` | `[embedding]` of the TOML, **preserving verbatim** an existing `[chunking]` section (user values and comments; if none, I3's 1536/192 default) **and unknown `[embedding]` keys** (`precision`, an existing `trust_remote_code`; only the managed provider/model/revision/device values change); **V-17 warns** "index stale until `index_refresh`" (D-019: no re-index in the wizard) and lists `MODEL_DIR` models with their ADR-036 preferred-format weight, labelled "Weights" (never the raw directory sum) | <10 s |
 | **D1** `delete-list-models` | Inventory with badge `delete` on the target model | <3 s |
 | **D2** `delete-model` | **sole model deletion outside Remove:** the active `<MODEL_DIR>/<slug>@<sha>` | <2 min/GB |
 | **D3** `delete-clear-config` | Leaves the affected variables empty in the TOML (if the active one was API: `api_key` + model/provider id) | <10 s |
@@ -247,10 +247,8 @@ The Accepted 2026-11-13…2026-12-04 (b10) amendments live intact in [spec-insta
 | **R3** `remove-models` | Deletes `MODEL_DIR` and its content | <2 min/GB |
 | **R4** `remove-runtime` | Deletes `.tepochcalli/` and all its content | <5 min |
 
-* **V-18 Remove (P6):** no restore — Remove deletes directly (ADR-022); cancellation leaves the staging and
-  the menu detects the partial state and offers **"Finish removal"**.
-* **Accumulation (D-015):** models accumulate; the D8.4 §5 swap auto-GC and `--keep-previous`
-  become obsolete (delete = D2 or Remove).
+* **V-18 Remove (P6):** no restore — Remove deletes directly (ADR-022); cancellation leaves the staging and the menu detects the partial state and offers **"Finish removal"**.
+* **Accumulation (D-015):** models accumulate; the D8.4 §5 swap auto-GC and `--keep-previous` become obsolete (delete = D2 or Remove).
 
 ### Naming retirement
 
@@ -322,20 +320,13 @@ The current visual guide is `docs/backlog/wizard-cli-vistas.md` (V-01…V-20); t
   GPU and its CC/gfx) and **never** enters the `Select` options.
   AMD → `--extra rocm714` (TheRock `device-all`, Linux only; persists
   `device = "cuda"` via HIP). Absent from the guide.
-* **V-04 all blocked except Exit:** with a future installed version only
-  Exit stays enabled; the guide does not block Update (`:102,112`).
-* **Forced exit at V-18:** a second SIGINT during compensation
-  can terminate the process (130, ADR-019); the guide says "no ESC until
-  finished" (`:580`).
-* **Extra `cuda:N` row** at V-08/V-10/V-14 when there is a GPU (S7), absent
-  from the guide.
+* **V-04 all blocked except Exit:** with a future installed version only Exit stays enabled; the guide does not block Update (`:102,112`).
+* **Forced exit at V-18:** a second SIGINT during compensation can terminate the process (130, ADR-019); the guide says "no ESC until finished" (`:580`).
+* **Extra `cuda:N` row** at V-08/V-10/V-14 when there is a GPU (S7), absent from the guide.
 * **"Configure later" goes through Accept + V-05** (the Appflow `:586` mandates it,
   not the `:443` "straight to V-15" note).
-* **ESC at V-11 returns to the menu** (does not exit): the input marks "back" and the
-  loop returns to V-01…V-04 writing nothing.
-* **No log placeholder line in the operation views:** the guide
-  reserves a line after the ESC notice for the trail; the current render does not
-  paint it — the verb's banner line follows the ESC notice directly.
+* **ESC at V-11 returns to the menu** (does not exit): the input marks "back" and the loop returns to V-01…V-04 writing nothing.
+* **No log placeholder line in the operation views:** the guide reserves a line after the ESC notice for the trail; the current render does not paint it — the verb's banner line follows the ESC notice directly.
 * **ESC at V-20 during Change:** paints the honest V-18 screen (no applied
   config changes; downloaded snapshot kept in
   `MODEL_DIR`) and aborts with 41 — there is no download compensation,
@@ -489,6 +480,14 @@ Refines §Amendment beta.17 (V-12 and its probe) without touching stages I/U/C/D
 
 * beta.20→beta.21 (only the own root version changes): empty delta, no ~144-line list nor re-sync. A changed pin ⇒ one line and sync. A decided flip ⇒ announced at V‑19 before being charged.
 * **TD-92 device-usable check:** Install I5 with a skipped V-20 gate still runs a cheap torch probe on a persisted `cuda*` device (failure ⇒ typed stage failure, or the same interactive CPU retry as a gate failure); `verify_installation` and both `config embedder` writers (C3, V-08) reject a local `cuda*` device over a CPU torch extra before persisting/succeeding, with the single remedy `uvx tepochcalli config embedder` choosing a compatible device — the real-GPU cu126/cu130/ROCm runs remain TD-92 field residuals.
+
+## Amendment 2026-12-29 — V-11 installed snapshots, C3 preservation and honest display (Phase 6.15 S3)
+
+**Status: contract text (owner seals 2026-12-29; S3b/S3c implement it)** — [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) and [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) Amendment 2026-12-29 prevail at the points listed; stages, `MODEL_DIR` and NO_DEFAULT intact.
+
+* **V-10/V-11:** V-10 is the execution-mode selector (CPU/CUDA/API), V-11 the HF ID / local-model screen. V-11 lists installed materialized snapshots as `<hf-id> @ <sha7> (<weight>) [(active)]`, plus "Type a new HuggingFace ID" and "Cancel"; picking a row reuses its sha verbatim — no download, no network, no HEAD re-pin (C2 skipped for that pick); a typed ID keeps the HEAD-pin/download path. No row is preselected (`NO_DEFAULT`).
+* **C3:** rewrites `[embedding]` preserving unknown keys verbatim (`precision`, existing `trust_remote_code`), like `[chunking]`/`[extraction]` (C3 row above).
+* **Display:** a snapshot's weight uses the ADR-036 preferred-format rule, labelled "Weights"; a persisted `cuda*` device with no NVIDIA GPU detected is annotated unavailable ("unavailable: no NVIDIA GPU detected", display only); `gpu_probe` distinguishes "tool absent" from "probe failed".
 
 ## References
 

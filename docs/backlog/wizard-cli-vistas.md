@@ -219,7 +219,7 @@ How do you want to run it?
 
 > Note: If the user cancels, it must take them to the rollback screen (V-18).
 
-### The user selects Change model - V-10
+### The user selects Change model (execution mode: CPU/CUDA/API) - V-10
 
 ```text
 
@@ -248,7 +248,7 @@ How do you want to run it?
 
 > Note: If the user selects cancel, they must return to the main menu screen.
 
-### The user selects CPU/CUDA - V-11
+### The user enters the HuggingFace model ID - V-11
 
 ```text
 

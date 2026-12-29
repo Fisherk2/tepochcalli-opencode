@@ -363,7 +363,7 @@ The blueprint above remains as the **historical Phase 4 design**; the real paylo
   ([spec-vault-structure](spec-vault-structure.md) §Amendment 2026-11-13).
 * **Skills:** 41 dirs (`math-typesetting-guide` added); D-P5-1 (freeze 40) SUPERSEDED.
 * **Permissions:** inline blocks + global 313 rules; D-P4-2 SUPERSEDED (detail in
-  [spec-payload-permissions](spec-payload-permissions.md) §Amendment 2026-11-11).
+  [spec-payload-permissions](spec-payload-permissions.md) §Amendment 2026-11-11); current shipped global array (2026-12-29): **298** rules — 324 minus 26 shadowed, effective-policy set unchanged.
 
 ## Open Questions
 

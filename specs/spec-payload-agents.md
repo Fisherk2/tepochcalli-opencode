@@ -462,7 +462,7 @@ The 5 bodies above remain in force; the frontmatter changes: the real payload
 (`b4cc8ff`..`38f0248`) carries the **verified inline `permissions` block** in each `.md`
 and **removed the comment** `# permissions -> specs/spec-payload-permissions.md (single
 source; never duplicated here)`. The "Permissions" column of the §Contract table now reads
-as "inline block of the `.md` + global array of 313 rules of `opencode.json`".
+as "inline block of the `.md` + global array of 313 rules of `opencode.json`" (current shipped global array, 2026-12-29: **298** rules — 324 minus 26 shadowed, effective-policy set unchanged).
 Detail in [spec-payload-permissions](spec-payload-permissions.md) §Amendment 2026-11-11.
 
 ## References

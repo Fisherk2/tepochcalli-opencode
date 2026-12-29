@@ -9,7 +9,7 @@
 >
 > **Standing rules:** Justfile-first (`just …`, never raw `uv`/`pytest`/`cargo`) · nothing in the
 > background (`&`, `nohup`, `disown` forbidden) · atomic commits ≤ 72 columns with the
-> `Co-Authored-By: Tezcatlipoca <dev@fisherk2.com>` trailer · an *Accepted* ADR is never re-edited
+> `Co-Authored-By: Tlaloc <dev@fisherk2.com>` trailer (owner choice 2026-12-29) · an *Accepted* ADR is never re-edited
 > (append `## Amendment 2026-12-29`) · documentation in English · never read/grep under `venv/`,
 > `venv.bad/`, `db/`, `models/`, `crates/tepochcalli/target/`, `wheel-data/` · never access `.env` ·
 > never stage `tepochcalli-rag.log` (gitignored) · **no push, no tag, no Release, no PyPI** ·
@@ -23,22 +23,23 @@
 
 ## CP-615-1 — Contract text first
 
-- [ ] **S1c** (`docs-writer`): `spec-mcp-server.md` (gate order, `E_INSUFFICIENT_VRAM` from the guard,
+- [x] **S1c** (`docs-writer`): `spec-mcp-server.md` (gate order, `E_INSUFFICIENT_VRAM` from the guard,
       `rag_status` signal) + `spec-model-lifecycle.md` note.
-- [ ] **S3a** (`docs-writer`): ADR-020 + ADR-023 appended `## Amendment 2026-12-29`; ADR-036 note;
+- [x] **S3a** (`docs-writer`): ADR-020 + ADR-023 appended `## Amendment 2026-12-29`; ADR-036 note;
       `spec-installer-wizard.md`; `spec-embeddings.md`; reconcile the V-10/V-11 headings in
       `docs/backlog/wizard-cli-vistas.md`.
-- [ ] **S5c** (`docs-writer`): refresh the permission counts (324 → the shipped length) in
+- [x] **S5c** (`docs-writer`): refresh the permission counts (324 → the shipped length) in
       `spec-payload-permissions.md`, `spec-payload-agents.md`, `spec-payload-vault.md`, `SPEC.md`.
 - [ ] **Gate:** `just md-lint` 0 issues · every touched doc under its CODE_STYLE band ·
       `docs/BACKLOG.md` untouched.
 
 ## CP-615-2 — Owner authorization (blocks every protected edit)
 
-- [ ] Owner seal for editing `obsidian-workspace/` (payload `opencode.json`, payload `.py`) —
-      AGENTS.md requires explicit authorization.
-- [ ] Owner seal for `CHANGELOG.md` and `CONTRIBUTING.md`.
-- [ ] Owner seal for the `docs/backlog/` heading reconciliation (not the protected `docs/BACKLOG.md`).
+- [x] Owner seal for editing `obsidian-workspace/` (payload `opencode.json`, payload `.py`) —
+      AGENTS.md requires explicit authorization. (Granted 2026-12-29, "Ejecuta plan PHASE 6.15".)
+- [x] Owner seal for `CHANGELOG.md` and `CONTRIBUTING.md`. (Granted 2026-12-29.)
+- [x] Owner seal for the `docs/backlog/` heading reconciliation (not the protected `docs/BACKLOG.md`).
+      (Granted 2026-12-29.)
 
 ---
 

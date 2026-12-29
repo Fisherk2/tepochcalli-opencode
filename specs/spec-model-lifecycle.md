@@ -64,7 +64,7 @@ Full evidence: [beta25-field-observations.md](../docs/diagnosis/beta25-field-obs
   valid.
 * No background thread, daemon or timer process for the idle unload (D-7).
 * No change to ADR-034's wipe/rebuild semantics, to the `index_refresh` stdout
-  counters contract, or to the `rag_status` shape/ceiling (§Error code).
+  counters contract, or to the `rag_status` shape/ceiling — the additive 2026-12-29 device signal (§Error code) is only a noted pointer to [spec-mcp-server](spec-mcp-server.md), whose contract prevails there.
 
 ## Detailed Design
 
@@ -267,9 +267,14 @@ Contract:
   surface on both the normal-Δ and rebuild paths, and `health.reason` in
   `rag_status` may carry it (same length class as existing codes).
 * **`rag_status` ceiling `<250` intact** (ADR-030): the new code adds **no**
-  field to `rag_status`.
+  field to `rag_status`. The additive 2026-12-29 `health.cause` device signal is a separate, later addition under the same ceiling (contract in [spec-mcp-server](spec-mcp-server.md) §Amendment 2026-12-29); this code itself adds no field.
 * Applies to `index_refresh` and `add_source` when the **local** provider's
   preflight refuses the model. It is never produced for CPU or `litellm`.
+
+### Note 2026-12-29 — device-refusal cause and the `rag_status` signal (pointer)
+
+* The **normative contract** for the mismatch-before-device gate order, the no-mismatch `E_INSUFFICIENT_VRAM` + `cause=device_unavailable` refusal (CPU hint, refused cause logged) and the additive parent-side last-refresh-cause `rag_status` signal lives in [spec-mcp-server](spec-mcp-server.md) §Amendment 2026-12-29; it is not duplicated here.
+* Reading rule from that contract: `health` degrades on a **recorded** device/all-fail cause, an empty-but-never-failed index stays `ok` with `model_matches_config: true`, and `E_MODEL_INVALID` never covers device failures. The `<250`-token ceiling (ADR-030) and the closed cause vocabulary below are unchanged.
 
 ### Closed log tokens and scrubbing discipline
 

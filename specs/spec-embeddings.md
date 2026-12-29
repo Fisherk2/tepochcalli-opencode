@@ -1,6 +1,6 @@
 # Spec: Embeddings strategy (no default, cache and providers)
 
-* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Amendment 2026-11-18 — target flow (Accepted 2026-11-19)** (§Amendment 2026-11-18) · **Amendment 2026-12-01 — no-default catalog and agnostic download (Accepted 2026-12-01)** (§Amendment 2026-12-01) · **Amendment 2026-12-02 (Accepted) — user ID and `id`+SHA concessions** (§Amendment 2026-12-02) · **Amendment 2026-12-02 C5.5 (Accepted) — no model fallback** (§Amendment 2026-12-02) · **Amendment 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, accumulation and CLI download** (§Amendment 2026-12-07) · **Amendment 2026-12-11 (documentation, no contract change): ADR-020/027/028 duplicated prose contracted to pointers** · **Amendment beta.17 — contract freeze 2026-12-14** (§Amendment beta.17 — contract freeze) · **Amendment beta.20 — pin refresh, conditional on ADR-029 Accepted** (§Amendment beta.20 — pin refresh) · **Amendment 2026-12-22 — model swap wipes and rebuilds (ADR-034)** (§Amendment 2026-12-22)
+* **Status:** Approved 2026-10-23 (FTR Phase 0→1, docs/WORKFLOW.md §4) · **Amendment 2026-11-18 — target flow (Accepted 2026-11-19)** (§Amendment 2026-11-18) · **Amendment 2026-12-01 — no-default catalog and agnostic download (Accepted 2026-12-01)** (§Amendment 2026-12-01) · **Amendment 2026-12-02 (Accepted) — user ID and `id`+SHA concessions** (§Amendment 2026-12-02) · **Amendment 2026-12-02 C5.5 (Accepted) — no model fallback** (§Amendment 2026-12-02) · **Amendment 2026-12-07 (Accepted 2026-12-07) — `MODEL_DIR`, accumulation and CLI download** (§Amendment 2026-12-07) · **Amendment 2026-12-11 (documentation, no contract change): ADR-020/027/028 duplicated prose contracted to pointers** · **Amendment beta.17 — contract freeze 2026-12-14** (§Amendment beta.17 — contract freeze) · **Amendment beta.20 — pin refresh, conditional on ADR-029 Accepted** (§Amendment beta.20 — pin refresh) · **Amendment 2026-12-22 — model swap wipes and rebuilds (ADR-034)** (§Amendment 2026-12-22) · **Amendment 2026-12-29 — installed-snapshot selection in V-11 (Phase 6.15 S3)** (§Amendment 2026-12-29)
 * **Date:** 2026-10-23 (original: 2026-10-21)
 * **Author:** Architect (/spec interview)
 * **Reviewers:** Product Owner (user)
@@ -358,10 +358,8 @@ the flow's re-entry verifier/materializer; the wizard no longer uses it to downl
 
 ### Acceptance criteria (2026-12-07)
 
-* Two runs of the same id+SHA with the snapshot already in `MODEL_DIR`: the second is a no-op even
-  offline (`.cache/huggingface/` bookkeeping kept) and no foreign `<slug>@<sha>/` disappears.
-* `grep`: no model-path key in `tepochcalli.toml`/`.example`; `MODEL_DIR` only in
-  the harness `environment`.
+* Two runs of the same id+SHA with the snapshot already in `MODEL_DIR`: the second is a no-op even offline (`.cache/huggingface/` bookkeeping kept) and no foreign `<slug>@<sha>/` disappears.
+* `grep`: no model-path key in `tepochcalli.toml`/`.example`; `MODEL_DIR` only in the harness `environment`.
 * A model change ends at the TOML: zero automatic deletion of the old model; V-17 shows
   "index stale until `index_refresh`" and until then `search` answers `E_MODEL_MISMATCH`.
 
@@ -487,6 +485,13 @@ only on that path.
 ## Amendment 2026-12-22 — model swap wipes and rebuilds (ADR-034)
 
 **Status: Accepted 2026-12-22** (owner's order, beta.24 field evidence) — [ADR-034](../docs/adr/adr-034-model-swap-wipe-rebuild.md). Replaces at its point §Model-swap procedure step 3 ("the table is not emptied by hand", superseded) and the same paragraph's "old index stays servable" clause: on `E_MODEL_MISMATCH`, `index_refresh` runs a fresh `refresh --rebuild` child that preflights the embedder under lock + latency gate, wipes only the LanceDB dataset dir and the CocoIndex engine-state dir (never the lock file or `index-meta.json`), and rebuilds with the breaker unarmed; the server postcheck passes iff no mismatch and not (`scanned > 0` and `indexed == 0`). Wire, codes and wizard unchanged; wire semantics in [spec-mcp-server](spec-mcp-server.md) §Amendment 2026-12-22, decision in ADR-034 §4.
+
+## Amendment 2026-12-29 — installed-snapshot selection in V-11 (Phase 6.15 S3)
+
+**Status: contract text (owner seals 2026-12-29; S3b/S3c implement it)** — [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) / [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) Amendment 2026-12-29; no default/preselection, the `test-embed` gate for a typed ID and `MODEL_DIR` accumulation intact. Wizard stages: [spec-installer-wizard](spec-installer-wizard.md) §Amendment 2026-12-29.
+
+* **Installed pick:** V-11 lists installed materialized snapshots (`<hf-id> @ <sha7> (<weight>) [(active)]` + "Type a new HuggingFace ID" + "Cancel"); a picked row reuses the materialized sha verbatim with no download and no network, a typed ID keeps the HEAD-pin path, and `NO_DEFAULT` stays (no row preselected). The `[embedding].revision` written for a pick is that row's sha.
+* **`[embedding]` preservation and display:** C3 preserves unknown `[embedding]` keys (`precision`, an existing `trust_remote_code`) verbatim; a displayed snapshot weight is the ADR-036 preferred-format weight labelled "Weights" (never the raw directory sum), a persisted `cuda*` with no NVIDIA GPU detected is annotated unavailable (display only), and `gpu_probe` distinguishes "tool absent" from "probe failed".
 
 | Contract | Location |
 | --- | --- |
