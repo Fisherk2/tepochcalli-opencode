@@ -179,6 +179,7 @@ pub struct FakeHost {
     ram_available_gb: Option<f64>,
     disk_free_gb: Option<f64>,
     gpus: Vec<GpuInfo>,
+    gpu_tool_present: bool,
     snapshots: RefCell<usize>,
 }
 
@@ -195,8 +196,17 @@ impl FakeHost {
             ram_available_gb,
             disk_free_gb,
             gpus,
+            gpu_tool_present: false,
             snapshots: RefCell::new(0),
         }
+    }
+
+    /// Express a present `nvidia-smi`/`rocm-smi` that produced no GPU: an
+    /// empty `gpus` answers `GpuProbeOutcome::Failed` instead of `ToolAbsent`.
+    #[must_use]
+    pub fn with_gpu_probe_failed(mut self) -> Self {
+        self.gpu_tool_present = true;
+        self
     }
 
     /// Snapshots served: 1 per menu run (pin L5-1). `allow` because
@@ -231,18 +241,19 @@ impl HostProbe for FakeHost {
         self.gpus.clone()
     }
 
+    fn gpu_probe_outcome(&self, gpus: &[GpuInfo]) -> tepochcalli::ports::GpuProbeOutcome {
+        tepochcalli::ports::GpuProbeOutcome::from_probe(self.gpu_tool_present, gpus)
+    }
+
     fn snapshot(&self) -> tepochcalli::ports::HostFacts {
         *self.snapshots.borrow_mut() += 1;
         let gpus = self.gpus.clone();
+        let gpu_probe_outcome = self.gpu_probe_outcome(&gpus);
         tepochcalli::ports::HostFacts {
             ram_total_gb: self.ram_total_gb,
             ram_available_gb: self.ram_available_gb,
-            gpu_probe_outcome: if gpus.is_empty() {
-                tepochcalli::ports::GpuProbeOutcome::ToolAbsent
-            } else {
-                tepochcalli::ports::GpuProbeOutcome::Detected
-            },
             gpus,
+            gpu_probe_outcome,
         }
     }
 }

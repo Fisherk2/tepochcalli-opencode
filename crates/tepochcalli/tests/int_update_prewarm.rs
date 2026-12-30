@@ -22,20 +22,36 @@ const LOCK: &str = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nver
 
 type Recorded = (String, Vec<String>, PathBuf);
 
+/// Reply of the fake to the `compileall` pre-warm.
+#[derive(Clone, Copy)]
+enum PrewarmReply {
+    /// Child ran and exited with this status.
+    Exit(i32),
+    /// Spawning the child failed (`CommandRunner` error).
+    SpawnError,
+}
+
 /// Records every spawn; answers `cmd_ok` to everything except the
-/// `compileall` pre-warm, which it fails with exit 1.
-#[derive(Default)]
-struct PrewarmFailProc {
+/// `compileall` pre-warm, which follows `reply`.
+struct PrewarmProc {
+    reply: PrewarmReply,
     calls: RefCell<Vec<Recorded>>,
 }
 
-impl PrewarmFailProc {
+impl PrewarmProc {
+    fn new(reply: PrewarmReply) -> Self {
+        Self {
+            reply,
+            calls: RefCell::new(Vec::new()),
+        }
+    }
+
     fn calls(&self) -> Vec<Recorded> {
         self.calls.borrow().clone()
     }
 }
 
-impl CommandRunner for PrewarmFailProc {
+impl CommandRunner for PrewarmProc {
     fn run(
         &self,
         program: &str,
@@ -49,11 +65,18 @@ impl CommandRunner for PrewarmFailProc {
             cwd.to_path_buf(),
         ));
         if args.contains(&"compileall") {
-            return Ok(CommandOutput {
-                status: 1,
-                stdout: String::new(),
-                stderr: "SyntaxError: boom".to_string(),
-            });
+            return match self.reply {
+                PrewarmReply::Exit(status) => Ok(CommandOutput {
+                    status,
+                    stdout: String::new(),
+                    stderr: if status == 0 {
+                        String::new()
+                    } else {
+                        "SyntaxError: boom".to_string()
+                    },
+                }),
+                PrewarmReply::SpawnError => Err(WizardError::PhaseFailed),
+            };
         }
         cmd_ok("")
     }
@@ -126,7 +149,7 @@ fn vault_fixture() -> tempfile::TempDir {
 fn update_succeeds_when_the_compileall_prewarm_fails_and_pin_its_invocation() {
     let payload = payload_fixture();
     let vault = vault_fixture();
-    let proc = PrewarmFailProc::default();
+    let proc = PrewarmProc::new(PrewarmReply::Exit(1));
     let http = FakeHttp::new(HashMap::new());
     let host = host_16gb();
     let ui = TapUi::new(vec![], vec![]);
@@ -196,5 +219,218 @@ fn update_succeeds_when_the_compileall_prewarm_fails_and_pin_its_invocation() {
     assert!(
         log.contains("pre-warm") && log.contains("ignored"),
         "the failure is logged and ignored:\n{log}"
+    );
+}
+
+/// gap13: a staged `opencode.json` that is missing, unparseable or without
+/// `permissions` skips S5b with one log line and leaves the vault config
+/// exactly as U2 merged it (no `permissions` key invented, byte-identical
+/// across the three variants).
+#[test]
+fn staged_payload_without_permissions_skips_s5b_and_leaves_the_vault_config() {
+    fn run_with_payload_opencode(payload_opencode: Option<&str>) -> (String, String) {
+        let payload = payload_fixture();
+        match payload_opencode {
+            Some(body) => write_rel(payload.path(), "opencode.json", body),
+            None => std::fs::remove_file(payload.path().join("opencode.json"))
+                .expect("remove payload opencode.json"),
+        }
+        let vault = vault_fixture();
+        let proc = PrewarmProc::new(PrewarmReply::Exit(0));
+        let http = FakeHttp::new(HashMap::new());
+        let host = host_16gb();
+        let ui = TapUi::new(vec![], vec![]);
+        let deps = UpdateDeps {
+            proc: &proc,
+            http: &http,
+            host: &host,
+            non_interactive: true,
+        };
+        let sink = LogSink::install();
+        let report = run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps);
+        let log = sink.text();
+        LogSink::uninstall();
+        report.expect("missing/malformed staged opencode.json is not an error");
+        let vault_config = std::fs::read_to_string(vault.path().join("opencode.json"))
+            .expect("vault opencode.json");
+        (log, vault_config)
+    }
+
+    let (missing_log, missing_vault) = run_with_payload_opencode(None);
+    let (malformed_log, malformed_vault) = run_with_payload_opencode(Some("{not json"));
+    let (keyless_log, keyless_vault) = run_with_payload_opencode(Some("{\"payload\": true}\n"));
+    for (variant, log) in [
+        ("missing", &missing_log),
+        ("malformed", &malformed_log),
+        ("without permissions", &keyless_log),
+    ] {
+        assert!(
+            log.contains("U3 permissions propagation skipped"),
+            "{variant}: the skip is logged once:\n{log}"
+        );
+    }
+    assert_eq!(
+        missing_vault, malformed_vault,
+        "S5b writes nothing when the staged file is missing or malformed"
+    );
+    assert_eq!(
+        keyless_vault, missing_vault,
+        "a payload without permissions leaves the vault config untouched"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_str(&malformed_vault).expect("U2 merged config parses");
+    assert!(
+        doc.get("permissions").is_none(),
+        "no permissions key invented: {malformed_vault}"
+    );
+    assert!(
+        doc["mcp"]["servers"]["tepochcalli-rag"].is_object(),
+        "U2 merge still happened: {malformed_vault}"
+    );
+}
+
+/// B4: a no-op Update (nothing published, `written == 0`) must not spawn the
+/// `compileall` pre-warm: there is no new source to warm.
+#[test]
+fn noop_update_does_not_spawn_the_compileall_prewarm() {
+    let payload = payload_fixture();
+    let vault = vault_fixture();
+    let http = FakeHttp::new(HashMap::new());
+    let host = host_16gb();
+    let ui = TapUi::new(vec![], vec![]);
+
+    let first_proc = PrewarmProc::new(PrewarmReply::Exit(1));
+    let deps = UpdateDeps {
+        proc: &first_proc,
+        http: &http,
+        host: &host,
+        non_interactive: true,
+    };
+    let first = run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+        .expect("first update");
+    assert!(first.written > 0, "the first update publishes: {first:?}");
+    assert!(
+        first_proc
+            .calls()
+            .iter()
+            .any(|(_, args, _)| args.iter().any(|a| a == "compileall")),
+        "a publishing update pre-warms"
+    );
+
+    let second_proc = PrewarmProc::new(PrewarmReply::Exit(1));
+    let deps = UpdateDeps {
+        proc: &second_proc,
+        http: &http,
+        host: &host,
+        non_interactive: true,
+    };
+    let second = run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+        .expect("second update");
+    assert_eq!(
+        second.written, 0,
+        "no-op update publishes nothing: {second:?}"
+    );
+    assert!(
+        !second_proc
+            .calls()
+            .iter()
+            .any(|(_, args, _)| args.iter().any(|a| a == "compileall")),
+        "no-op update must not spawn compileall: {:?}",
+        second_proc.calls()
+    );
+}
+
+/// Runs one Update with `proc` and returns `(report, captured log)`.
+fn run_with_proc(
+    payload: &Path,
+    vault: &TempVault,
+    proc: &PrewarmProc,
+) -> (tepochcalli::UpdateReport, String) {
+    let http = FakeHttp::new(HashMap::new());
+    let host = host_16gb();
+    let ui = TapUi::new(vec![], vec![]);
+    let deps = UpdateDeps {
+        proc,
+        http: &http,
+        host: &host,
+        non_interactive: true,
+    };
+    let sink = LogSink::install();
+    let report = run_update(&FakePayload::new(payload), &ui, vault.path(), &deps);
+    let log = sink.text();
+    LogSink::uninstall();
+    (report.expect("update succeeds"), log)
+}
+
+type TempVault = tempfile::TempDir;
+
+fn compileall_calls(proc: &PrewarmProc) -> usize {
+    proc.calls()
+        .iter()
+        .filter(|(_, args, _)| args.iter().any(|a| a == "compileall"))
+        .count()
+}
+
+/// gap14: the success path logs `done` and spawns once.
+#[test]
+fn prewarm_success_logs_done() {
+    let payload = payload_fixture();
+    let vault = vault_fixture();
+    let proc = PrewarmProc::new(PrewarmReply::Exit(0));
+
+    let (report, log) = run_with_proc(payload.path(), &vault, &proc);
+
+    assert!(report.written > 0, "published: {report:?}");
+    assert_eq!(compileall_calls(&proc), 1, "exactly one pre-warm");
+    assert!(
+        log.contains("U5 bytecode pre-warm done"),
+        "success is logged:\n{log}"
+    );
+}
+
+/// gap14: a spawn error from the runner is logged as ignored and never
+/// fails the Update.
+#[test]
+fn prewarm_spawn_error_is_logged_and_ignored() {
+    let payload = payload_fixture();
+    let vault = vault_fixture();
+    let proc = PrewarmProc::new(PrewarmReply::SpawnError);
+
+    let (report, log) = run_with_proc(payload.path(), &vault, &proc);
+
+    assert!(report.written > 0, "published: {report:?}");
+    assert_eq!(compileall_calls(&proc), 1, "the spawn was attempted");
+    assert!(
+        log.contains("U5 bytecode pre-warm failed (ignored)"),
+        "spawn failure is logged and ignored:\n{log}"
+    );
+}
+
+/// gap14: with no `mcp`/`flow` subdirs under the runtime, the pre-warm has
+/// nothing to compile and does not spawn at all.
+#[test]
+fn prewarm_without_runtime_subdirs_does_not_spawn() {
+    let payload = payload_fixture();
+    std::fs::remove_dir_all(payload.path().join(".tepochcalli/mcp")).expect("remove mcp fixture");
+    std::fs::remove_dir_all(payload.path().join(".tepochcalli/flow")).expect("remove flow fixture");
+    let vault = vault_fixture();
+    let proc = PrewarmProc::new(PrewarmReply::Exit(1));
+
+    let (report, _log) = run_with_proc(payload.path(), &vault, &proc);
+
+    assert!(
+        report.written > 0,
+        "other files still published: {report:?}"
+    );
+    assert!(
+        !vault.path().join(".tepochcalli/mcp").is_dir()
+            && !vault.path().join(".tepochcalli/flow").is_dir(),
+        "no runtime sources in the vault"
+    );
+    assert_eq!(
+        compileall_calls(&proc),
+        0,
+        "nothing to compile ⇒ no spawn: {:?}",
+        proc.calls()
     );
 }

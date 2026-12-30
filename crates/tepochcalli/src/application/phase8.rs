@@ -262,13 +262,7 @@ pub fn propagate_payload_permissions(
     payload_permissions: &serde_json::Value,
 ) -> Result<Phase8Report, WizardError> {
     let target = vault.join(OPENCODE_JSON);
-    let kind = match std::fs::symlink_metadata(&target) {
-        Ok(meta) => meta.file_type(),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Err(WizardError::PhaseFailed)
-        }
-        Err(_) => return Err(WizardError::PermissionDenied),
-    };
+    let kind = config_file_kind(&target)?.ok_or(WizardError::PhaseFailed)?;
     if kind.is_symlink() {
         return Err(WizardError::PayloadCorrupt);
     }
@@ -277,11 +271,27 @@ pub fn propagate_payload_permissions(
         serde_json::from_slice(&original).map_err(|_| WizardError::PhaseFailed)?;
     let changed = merge_payload_permissions(&mut doc, payload_permissions)?;
     if changed {
-        let mut body = serde_json::to_string_pretty(&doc).map_err(|_| WizardError::PhaseFailed)?;
-        body.push('\n');
-        atomic_write(&target, body.as_bytes())?;
+        write_doc_atomic(&target, &doc)?;
     }
     Ok(Phase8Report { changed })
+}
+
+/// Symlink metadata of the vault config: `None` when it does not exist yet,
+/// `PermissionDenied` on any other fs failure (never follows a symlink, so
+/// callers can reject it).
+fn config_file_kind(target: &Path) -> Result<Option<std::fs::FileType>, WizardError> {
+    match std::fs::symlink_metadata(target) {
+        Ok(meta) => Ok(Some(meta.file_type())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(WizardError::PermissionDenied),
+    }
+}
+
+/// Pretty JSON + trailing newline, written atomically (same bytes as I1).
+fn write_doc_atomic(target: &Path, doc: &serde_json::Value) -> Result<(), WizardError> {
+    let mut body = serde_json::to_string_pretty(doc).map_err(|_| WizardError::PhaseFailed)?;
+    body.push('\n');
+    atomic_write(target, body.as_bytes())
 }
 
 /// Temp file + rename in the same dir: a failed write never leaves half an
@@ -336,11 +346,7 @@ pub fn merge_mcp_config(vault: &Path, ui: Option<&dyn Ui>) -> Result<Phase8Repor
     let target = vault.join(OPENCODE_JSON);
     // A symlinked config would make the merge read (and the restore write)
     // outside the vault; it is rejected like every other write boundary.
-    let kind = match std::fs::symlink_metadata(&target) {
-        Ok(meta) => Some(meta.file_type()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err(WizardError::PermissionDenied),
-    };
+    let kind = config_file_kind(&target)?;
     if kind.is_some_and(|kind| kind.is_symlink()) {
         return Err(WizardError::PayloadCorrupt);
     }
@@ -385,9 +391,7 @@ fn merge_only(
         }
     }
     if changed {
-        let mut body = serde_json::to_string_pretty(&doc).map_err(|_| WizardError::PhaseFailed)?;
-        body.push('\n');
-        atomic_write(target, body.as_bytes())?;
+        write_doc_atomic(target, &doc)?;
     }
     Ok(Phase8Report { changed })
 }

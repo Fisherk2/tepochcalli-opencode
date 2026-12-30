@@ -316,24 +316,11 @@ mod tests {
     }
 
     fn facts(gpu: bool) -> HostFacts {
-        HostFacts {
-            ram_total_gb: Some(16.0),
-            ram_available_gb: Some(16.0),
-            gpu_probe_outcome: if gpu {
-                GpuProbeOutcome::Detected
-            } else {
-                GpuProbeOutcome::ToolAbsent
-            },
-            gpus: if gpu { vec![nvidia(None)] } else { Vec::new() },
-        }
+        facts_with(if gpu { vec![nvidia(None)] } else { Vec::new() })
     }
 
     fn facts_with(gpus: Vec<GpuInfo>) -> HostFacts {
-        let gpu_probe_outcome = if gpus.is_empty() {
-            GpuProbeOutcome::ToolAbsent
-        } else {
-            GpuProbeOutcome::Detected
-        };
+        let gpu_probe_outcome = GpuProbeOutcome::from_probe(false, &gpus);
         HostFacts {
             ram_total_gb: Some(16.0),
             ram_available_gb: Some(16.0),

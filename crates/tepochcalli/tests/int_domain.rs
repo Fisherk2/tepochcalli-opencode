@@ -6,7 +6,7 @@ use tepochcalli::domain::{
     WizardError,
 };
 use tepochcalli::embedder_rows;
-use tepochcalli::ports::{GpuInfo, GpuVendor, HostFacts};
+use tepochcalli::ports::{GpuInfo, GpuProbeOutcome, GpuVendor, HostFacts};
 
 #[test]
 fn stage_ordering_install_before_remove() {
@@ -106,15 +106,8 @@ fn embedder_rows_are_the_v10_execution_modes() {
     // ADR-020 (amendment 2026-12-03): V-10 offers no models; the first row
     // is CPU and CUDA only appears when the probe saw a GPU. S7: after CUDA goes
     // the cuda:N row (same choice, with an index to type).
-    let facts = |gpu: bool| HostFacts {
-        ram_total_gb: Some(16.0),
-        ram_available_gb: Some(16.0),
-        gpu_probe_outcome: if gpu {
-            tepochcalli::ports::GpuProbeOutcome::Detected
-        } else {
-            tepochcalli::ports::GpuProbeOutcome::ToolAbsent
-        },
-        gpus: if gpu {
+    let facts = |gpu: bool| {
+        let gpus = if gpu {
             vec![GpuInfo {
                 name: "nvidia".to_string(),
                 vendor: GpuVendor::Nvidia,
@@ -123,7 +116,13 @@ fn embedder_rows_are_the_v10_execution_modes() {
             }]
         } else {
             Vec::new()
-        },
+        };
+        HostFacts {
+            ram_total_gb: Some(16.0),
+            ram_available_gb: Some(16.0),
+            gpu_probe_outcome: GpuProbeOutcome::from_probe(false, &gpus),
+            gpus,
+        }
     };
     let sin_gpu: Vec<EmbedderChoice> = embedder_rows(&facts(false))
         .into_iter()

@@ -1,5 +1,12 @@
 //! `Ui`: the five interactions the installer needs (`TtyUi` with `dialoguer`
 //! prompts, `HeadlessUi` scripted, and the `ScriptedUi`/`TapUi` fakes in tests).
+//!
+//! Threshold 701-1000 justified with warning (CODE_STYLE): the port ships the
+//! pure screen/progress/log formatting shared by `application` and `adapters`
+//! together with its unit tests; splitting it would scatter the shared
+//! constants and the `LiveOutput`/progress thread-locals. Going below 700
+//! requires extracting the progress/log helpers into their own port module
+//! (no rush).
 
 use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
@@ -103,6 +110,21 @@ pub fn menu_status(view: &MenuView<'_>) -> String {
     }
 }
 
+/// S3c wording of an unusable GPU probe (tool present, no usable output);
+/// shared by the hardware block and [`cuda_unavailable_note`].
+const GPU_PROBE_FAILED: &str =
+    "GPU probe failed (nvidia-smi/rocm-smi present but no usable output)";
+
+/// `- VRAM:` line when no GPU was probed (S3c: a failed probe is never
+/// rendered as "no GPU detected").
+fn no_gpu_vram_line(facts: &crate::ports::HostFacts) -> String {
+    if facts.gpu_probe_outcome == crate::ports::GpuProbeOutcome::Failed {
+        format!("- VRAM: {GPU_PROBE_FAILED}")
+    } else {
+        "- VRAM: no GPU detected".to_string()
+    }
+}
+
 /// Host Hardware (`💻 Hardware available:` from V-07/V-10/V-14): Figures
 /// measured by `HostProbe`, never estimates as promises (D8.1). ADR-028:
 /// a line `- VRAM:` per GPU detected (with its `(cc X.Y)` on NVIDIA or
@@ -120,16 +142,7 @@ pub fn hardware_lines(facts: &crate::ports::HostFacts) -> Vec<String> {
         )
     )];
     if facts.gpus.is_empty() {
-        // S3c: a failed probe (tool present, no usable output) is never
-        // rendered as "no GPU detected".
-        if facts.gpu_probe_outcome == crate::ports::GpuProbeOutcome::Failed {
-            lines.push(
-                "- VRAM: GPU probe failed (nvidia-smi/rocm-smi present but no usable output)"
-                    .to_string(),
-            );
-        } else {
-            lines.push("- VRAM: no GPU detected".to_string());
-        }
+        lines.push(no_gpu_vram_line(facts));
     }
     for gpu in &facts.gpus {
         let detail = match gpu.vendor {
@@ -154,17 +167,26 @@ pub fn hardware_lines(facts: &crate::ports::HostFacts) -> Vec<String> {
 }
 
 /// S3c annotation (ADR-020/023 Amendment 2026-12-29): a persisted `cuda*`
-/// device with no NVIDIA GPU probed is annotated unavailable — display
-/// only, the persisted config is never rewritten and other modes stay
-/// choosable. `None` when the device is not `cuda*` or NVIDIA was probed.
+/// device no probed GPU can back is annotated unavailable — display only,
+/// the persisted config is never rewritten and other modes stay choosable.
+/// `None` when the device is not `cuda*` or a GPU backs it: NVIDIA via
+/// CUDA, AMD via ROCm (ADR-028 persists `device = "cuda"`). A failed probe
+/// is reported as such, never as "no NVIDIA GPU detected".
 #[must_use]
 pub fn cuda_unavailable_note(device: &str, facts: &crate::ports::HostFacts) -> Option<String> {
-    use crate::ports::GpuVendor;
-    if device.starts_with("cuda") && facts.gpu_for(GpuVendor::Nvidia).is_none() {
-        Some(format!("{device} unavailable: no NVIDIA GPU detected"))
-    } else {
-        None
+    use crate::ports::{GpuProbeOutcome, GpuVendor};
+    if !device.starts_with("cuda")
+        || facts.gpu_for(GpuVendor::Nvidia).is_some()
+        || facts.gpu_for(GpuVendor::Amd).is_some()
+    {
+        return None;
     }
+    let reason = if facts.gpus.is_empty() && facts.gpu_probe_outcome == GpuProbeOutcome::Failed {
+        GPU_PROBE_FAILED
+    } else {
+        "no NVIDIA GPU detected"
+    };
+    Some(format!("{device} unavailable: {reason}"))
 }
 
 /// The same lines as [`hardware_lines`], one per line.

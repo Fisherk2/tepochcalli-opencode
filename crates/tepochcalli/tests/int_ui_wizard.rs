@@ -35,8 +35,7 @@ fn facts() -> HostFacts {
     HostFacts {
         ram_total_gb: Some(16.0),
         ram_available_gb: Some(8.0),
-        gpus: Vec::new(),
-        gpu_probe_outcome: tepochcalli::ports::GpuProbeOutcome::ToolAbsent,
+        ..Default::default()
     }
 }
 

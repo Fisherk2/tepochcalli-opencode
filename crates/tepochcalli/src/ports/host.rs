@@ -45,6 +45,21 @@ pub enum GpuProbeOutcome {
     Detected,
 }
 
+impl GpuProbeOutcome {
+    /// Outcome of a probe that found `gpus` with `any_tool` present in
+    /// `PATH`: a detected GPU always wins.
+    #[must_use]
+    pub fn from_probe(any_tool: bool, gpus: &[GpuInfo]) -> Self {
+        if !gpus.is_empty() {
+            Self::Detected
+        } else if any_tool {
+            Self::Failed
+        } else {
+            Self::ToolAbsent
+        }
+    }
+}
+
 /// Snapshot of RAM/GPU facts captured ONCE per run (L5-1):
 /// `System::new_all()` + GPU probe are the expensive part of the boot; the
 /// snapshot stops reprobing per query — the V-10 rows consume it and the
@@ -54,7 +69,7 @@ pub enum GpuProbeOutcome {
 /// snapshot saves one entry per detected vendor, at most one per vendor
 /// (the first GPU of each tool is in charge). Empty = no GPU or probe
 /// failed — never an error (AC-d).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct HostFacts {
     /// Total RAM in GiB (`None` = probe failed).
     pub ram_total_gb: Option<f64>,
@@ -120,21 +135,120 @@ pub trait HostProbe {
     /// **or** the probe failed.
     fn gpus(&self) -> Vec<GpuInfo>;
 
+    /// Typed GPU probe outcome for [`HostProbe::snapshot`]. Default: no
+    /// tool assumed (`ToolAbsent`/`Detected` from `gpus`); a probe that
+    /// knows its tool presence overrides this hook.
+    fn gpu_probe_outcome(&self, gpus: &[GpuInfo]) -> GpuProbeOutcome {
+        GpuProbeOutcome::from_probe(false, gpus)
+    }
+
     /// Snapshot RAM/GPU at once (L5-1). Default: call methods — an
     /// implementation can memorize internally (the real adapter), fakes
     /// count probes here.
     fn snapshot(&self) -> HostFacts {
         let gpus = self.gpus();
-        let gpu_probe_outcome = if gpus.is_empty() {
-            GpuProbeOutcome::ToolAbsent
-        } else {
-            GpuProbeOutcome::Detected
-        };
         HostFacts {
             ram_total_gb: self.ram_total_gb(),
             ram_available_gb: self.ram_available_gb(),
+            gpu_probe_outcome: self.gpu_probe_outcome(&gpus),
             gpus,
-            gpu_probe_outcome,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fake {
+        gpus: Vec<GpuInfo>,
+        any_tool: bool,
+    }
+
+    impl HostProbe for Fake {
+        fn ram_total_gb(&self) -> Option<f64> {
+            None
+        }
+        fn ram_available_gb(&self) -> Option<f64> {
+            None
+        }
+        fn disk_free_gb(&self, _path: &Path) -> Option<f64> {
+            None
+        }
+        fn gpus(&self) -> Vec<GpuInfo> {
+            self.gpus.clone()
+        }
+        fn gpu_probe_outcome(&self, gpus: &[GpuInfo]) -> GpuProbeOutcome {
+            GpuProbeOutcome::from_probe(self.any_tool, gpus)
+        }
+    }
+
+    fn nvidia() -> GpuInfo {
+        GpuInfo {
+            name: "nvidia".to_string(),
+            vendor: GpuVendor::Nvidia,
+            compute_capability: None,
+            gfx_arch: None,
+        }
+    }
+
+    /// gap17: the default `snapshot()` derives the outcome through the hook
+    /// (ToolAbsent vs Failed vs Detected), and a detected GPU always wins.
+    #[test]
+    fn snapshot_default_derives_the_probe_outcome_from_the_hook() {
+        let absent = Fake {
+            gpus: Vec::new(),
+            any_tool: false,
+        };
+        assert_eq!(
+            absent.snapshot().gpu_probe_outcome,
+            GpuProbeOutcome::ToolAbsent
+        );
+        let failed = Fake {
+            gpus: Vec::new(),
+            any_tool: true,
+        };
+        assert_eq!(failed.snapshot().gpu_probe_outcome, GpuProbeOutcome::Failed);
+        let detected = Fake {
+            gpus: vec![nvidia()],
+            any_tool: false,
+        };
+        assert_eq!(
+            detected.snapshot().gpu_probe_outcome,
+            GpuProbeOutcome::Detected
+        );
+        let both = Fake {
+            gpus: vec![nvidia()],
+            any_tool: true,
+        };
+        assert_eq!(both.snapshot().gpu_probe_outcome, GpuProbeOutcome::Detected);
+    }
+
+    /// The hook's default (no override) assumes no tool in PATH.
+    #[test]
+    fn default_hook_reports_tool_absent_without_gpus_and_detected_with_one() {
+        struct GpusOnly(Vec<GpuInfo>);
+        impl HostProbe for GpusOnly {
+            fn ram_total_gb(&self) -> Option<f64> {
+                None
+            }
+            fn ram_available_gb(&self) -> Option<f64> {
+                None
+            }
+            fn disk_free_gb(&self, _path: &Path) -> Option<f64> {
+                None
+            }
+            fn gpus(&self) -> Vec<GpuInfo> {
+                self.0.clone()
+            }
+        }
+        assert_eq!(
+            GpusOnly(Vec::new()).snapshot().gpu_probe_outcome,
+            GpuProbeOutcome::ToolAbsent
+        );
+        assert_eq!(
+            GpusOnly(vec![nvidia()]).snapshot().gpu_probe_outcome,
+            GpuProbeOutcome::Detected
+        );
     }
 }

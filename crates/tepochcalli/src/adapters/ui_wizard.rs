@@ -612,8 +612,7 @@ mod tests {
         let facts = HostFacts {
             ram_total_gb: Some(16.0),
             ram_available_gb: Some(8.0),
-            gpus: Vec::new(),
-            gpu_probe_outcome: crate::ports::GpuProbeOutcome::ToolAbsent,
+            ..Default::default()
         };
         let body = mode_screen(&view, &facts, true).render();
         for expected in [
@@ -726,11 +725,7 @@ mod tests {
             gfx_arch: gfx.map(str::to_string),
         };
         let facts = |gpus: Vec<GpuInfo>| {
-            let gpu_probe_outcome = if gpus.is_empty() {
-                crate::ports::GpuProbeOutcome::ToolAbsent
-            } else {
-                crate::ports::GpuProbeOutcome::Detected
-            };
+            let gpu_probe_outcome = crate::ports::GpuProbeOutcome::from_probe(false, &gpus);
             HostFacts {
                 ram_total_gb: Some(16.0),
                 ram_available_gb: Some(8.0),

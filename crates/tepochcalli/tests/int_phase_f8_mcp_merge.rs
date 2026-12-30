@@ -883,6 +883,58 @@ fn update_permissions_unparseable_vault_fails_and_writes_nothing() {
     );
 }
 
+/// gap12: S5b failure branches keep the pinned mappings and write nothing partial.
+#[test]
+fn update_permissions_missing_symlink_non_object_and_unwritable_fail_typed() {
+    fn fails(vault: &Path, expected: WizardError) {
+        assert_eq!(
+            propagate_payload_permissions(vault, &payload_permissions()).expect_err("must fail"),
+            expected
+        );
+    }
+    // Missing vault file ⇒ PhaseFailed (U2 creates it before S5b).
+    let vault = installed_vault();
+    fails(vault.path(), WizardError::PhaseFailed);
+    assert!(
+        !vault.path().join(OPENCODE_JSON).exists(),
+        "nothing created"
+    );
+    // Symlinked config ⇒ PayloadCorrupt; the link target is never written.
+    #[cfg(unix)]
+    {
+        let vault = installed_vault();
+        let outside = vault.path().join("outside.json");
+        std::fs::write(&outside, "{\"untouched\": true}\n").expect("outside config");
+        std::os::unix::fs::symlink(&outside, vault.path().join(OPENCODE_JSON))
+            .expect("symlink opencode.json");
+        fails(vault.path(), WizardError::PayloadCorrupt);
+        assert_eq!(
+            std::fs::read_to_string(&outside).expect("outside readable"),
+            "{\"untouched\": true}\n",
+            "symlink target untouched"
+        );
+    }
+    // Non-object root (`[]`) ⇒ PhaseFailed, file byte-identical.
+    let vault = installed_vault();
+    write_config(vault.path(), "[]\n");
+    fails(vault.path(), WizardError::PhaseFailed);
+    assert_eq!(
+        std::fs::read(vault.path().join(OPENCODE_JSON)).expect("config exists"),
+        b"[]\n"
+    );
+    // Atomic write failure (temp path occupied by a dir) ⇒ PermissionDenied,
+    // original bytes intact and no partial write.
+    let vault = installed_vault();
+    let original = "{\"model\": \"user/model\"}\n";
+    write_config(vault.path(), original);
+    std::fs::create_dir(vault.path().join("opencode.json.tmp")).expect("blocking tmp dir");
+    fails(vault.path(), WizardError::PermissionDenied);
+    assert_eq!(
+        std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("config exists"),
+        original
+    );
+}
+
 /// S5b sync pin (same pattern as the timeout-triple pin above): the shipped
 /// payload array (298 rules after S5a) propagates verbatim into an old vault.
 #[test]

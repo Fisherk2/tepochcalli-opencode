@@ -22,6 +22,11 @@
 //! staging (old backups are never purged: two Updates ⇒ two directories).
 //!
 //! Each stage is a sub-milestone named in the active bar.
+//!
+//! Threshold 501-700 justified (CODE_STYLE): the Update orchestration
+//! (U1-U5, backup and rollback) and its S5b/S4c seams (staged permissions,
+//! bytecode pre-warm) are one cohesive flow; splitting them would scatter
+//! the guard/rollback boundary.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -194,7 +199,11 @@ fn update_once(
         Ok(written) => {
             // S4c: after U5 succeeded and OUTSIDE `update_guarded` — a
             // pre-warm failure can never reach `rollback_update` below.
-            prewarm_bytecode(vault, deps);
+            // A no-op Update published nothing (`written == 0`): no new
+            // source to warm, so `compileall` is never spawned.
+            if written > 0 {
+                prewarm_bytecode(vault, deps.proc);
+            }
             Ok(UpdateReport {
                 written,
                 backup: backup.map(|saved| saved.dir),
@@ -330,11 +339,18 @@ fn refresh_managed_config(ui: &dyn Ui, vault: &Path) -> Result<(), WizardError> 
 /// file is missing, unparseable or carries no `permissions` key: the raw
 /// payload file was never consumed as JSON before S5b, so a payload
 /// without the key leaves the vault untouched instead of inventing a new
-/// failure mode for it.
+/// failure mode for it — the skip is logged once (never silent).
 fn staged_payload_permissions(staging: &Path) -> Option<serde_json::Value> {
-    let body = std::fs::read(staging.join(OPENCODE_JSON)).ok()?;
-    let doc: serde_json::Value = serde_json::from_slice(&body).ok()?;
-    doc.get(PERMISSIONS_KEY).cloned()
+    let permissions = std::fs::read(staging.join(OPENCODE_JSON))
+        .ok()
+        .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
+        .and_then(|doc| doc.get(PERMISSIONS_KEY).cloned());
+    if permissions.is_none() {
+        emit_log(
+            "U3 permissions propagation skipped: staged opencode.json missing or without permissions",
+        );
+    }
+    permissions
 }
 
 /// S5b seam: propagate the staged payload's `permissions` into the vault
@@ -376,9 +392,11 @@ fn stage_publish_and_tidy(
     run_stage(progress, "Validating staging", || {
         staging::validate(staging)?;
         // S5b: propagate the staged payload's `permissions` (payload wins)
-        // into the vault file U2 already merged by key. Still inside the
-        // guarded region: a failure here reaches the U1 rollback, which
-        // restores both configs byte-for-byte.
+        // into the vault file U2 already merged by key. Kept inside this
+        // pinned stage label (`e2e_progress_h7_h8` pins the visible stage
+        // sequence) and inside the U1 rollback region: a failure here
+        // reaches `rollback_update`, which restores both configs
+        // byte-for-byte.
         refresh_permissions_from_staged(staging, vault)
     })?;
     // Live and extra effective lock, BEFORE publishing: after the
@@ -565,7 +583,10 @@ fn run_u5(
 /// non-zero exit are logged and ignored, and the caller runs this outside
 /// the rollback compensation: the update never fails because of it. No
 /// cancel token is wired — the child is bounded by [`PREWARM_TIMEOUT`].
-fn prewarm_bytecode(vault: &Path, deps: &UpdateDeps) {
+/// Trail lines go through `emit_log`, quiet under the default
+/// `tepochcalli=warn` filter on stable `0.1.0` (house-wide, not pre-warm
+/// specific).
+fn prewarm_bytecode(vault: &Path, proc: &dyn CommandRunner) {
     let dirs: Vec<PathBuf> = PREWARM_SUBDIRS
         .iter()
         .map(|sub| vault.join(RUNTIME_DIR).join(sub))
@@ -583,21 +604,80 @@ fn prewarm_bytecode(vault: &Path, deps: &UpdateDeps) {
         emit_log("U5 bytecode pre-warm skipped: venv python path is not UTF-8");
         return;
     };
-    let owned: Vec<String> = dirs
-        .iter()
-        .map(|dir| dir.to_string_lossy().into_owned())
-        .collect();
-    let mut args: Vec<&str> = vec!["-P", "-m", "compileall", "-q"];
-    args.extend(owned.iter().map(String::as_str));
-    match deps
-        .proc
-        .run_with_timeout(program, &args, vault, &[], PREWARM_TIMEOUT)
-    {
+    const FLAGS: [&str; 4] = ["-P", "-m", "compileall", "-q"];
+    let mut args: Vec<&str> = FLAGS.to_vec();
+    for dir in &dirs {
+        let Some(path) = dir.to_str() else {
+            emit_log("U5 bytecode pre-warm skipped: subdir path is not UTF-8");
+            continue;
+        };
+        args.push(path);
+    }
+    if args.len() == FLAGS.len() {
+        return;
+    }
+    match proc.run_with_timeout(program, &args, vault, &[], PREWARM_TIMEOUT) {
         Ok(out) if out.status == 0 => emit_log("U5 bytecode pre-warm done"),
         Ok(out) => emit_log(&format!(
             "U5 bytecode pre-warm failed (ignored): compileall exit {}",
             out.status
         )),
         Err(err) => emit_log(&format!("U5 bytecode pre-warm failed (ignored): {err}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    /// gap14: the missing-venv-python skip is a defensive guard (a successful
+    /// Update always verified the interpreter in U5), so it is covered
+    /// directly here instead of through `run_update`.
+    #[test]
+    fn prewarm_skips_without_venv_python_and_never_spawns() {
+        struct RecordProc(Mutex<Vec<String>>);
+        impl CommandRunner for RecordProc {
+            fn run(
+                &self,
+                program: &str,
+                args: &[&str],
+                _cwd: &Path,
+                _env: &[(&str, &str)],
+            ) -> Result<crate::ports::CommandOutput, WizardError> {
+                self.0
+                    .lock()
+                    .expect("calls")
+                    .push(format!("{program} {}", args.join(" ")));
+                Err(WizardError::Internal)
+            }
+        }
+        struct Capture(Mutex<Vec<String>>);
+        impl crate::ports::LiveOutput for Capture {
+            fn log(&self, line: &str) {
+                self.0.lock().expect("log").push(line.to_string());
+            }
+            fn progress(&self, _line: &str) {}
+            fn stage(&self, _label: Option<&str>) {}
+            fn milestone(&self, _label: &str, _elapsed: std::time::Duration) {}
+        }
+
+        let vault = tempfile::tempdir().expect("vault");
+        std::fs::create_dir_all(vault.path().join(".tepochcalli/mcp")).expect("mcp dir");
+        let capture = Arc::new(Capture(Mutex::new(Vec::new())));
+        crate::ports::set_live_output(Some(capture.clone()));
+        let proc = RecordProc(Mutex::new(Vec::new()));
+        prewarm_bytecode(vault.path(), &proc);
+        crate::ports::set_live_output(None);
+
+        assert!(
+            proc.0.lock().expect("calls").is_empty(),
+            "no spawn without the venv interpreter"
+        );
+        let log = capture.0.lock().expect("log").join("\n");
+        assert!(
+            log.contains("U5 bytecode pre-warm skipped: venv python missing"),
+            "the skip is logged:\n{log}"
+        );
     }
 }

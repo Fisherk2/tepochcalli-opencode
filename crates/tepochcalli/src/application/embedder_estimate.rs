@@ -503,24 +503,21 @@ mod tests {
     use crate::ports::{GpuInfo, GpuProbeOutcome, GpuVendor, HostFacts};
 
     fn host(total: f64, avail: f64, gpu: bool) -> HostFacts {
+        let gpus = if gpu {
+            vec![GpuInfo {
+                name: "nvidia".to_string(),
+                vendor: GpuVendor::Nvidia,
+                compute_capability: None,
+                gfx_arch: None,
+            }]
+        } else {
+            Vec::new()
+        };
         HostFacts {
             ram_total_gb: Some(total),
             ram_available_gb: Some(avail),
-            gpu_probe_outcome: if gpu {
-                GpuProbeOutcome::Detected
-            } else {
-                GpuProbeOutcome::ToolAbsent
-            },
-            gpus: if gpu {
-                vec![GpuInfo {
-                    name: "nvidia".to_string(),
-                    vendor: GpuVendor::Nvidia,
-                    compute_capability: None,
-                    gfx_arch: None,
-                }]
-            } else {
-                Vec::new()
-            },
+            gpu_probe_outcome: GpuProbeOutcome::from_probe(false, &gpus),
+            gpus,
         }
     }
 

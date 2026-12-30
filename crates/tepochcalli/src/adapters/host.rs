@@ -164,6 +164,12 @@ impl HostProbe for SysHostProbe {
         Self::cached_facts().gpus
     }
 
+    /// Same cached probe as `gpus()`: the real `any_tool` outcome without
+    /// re-probing.
+    fn gpu_probe_outcome(&self, _gpus: &[GpuInfo]) -> GpuProbeOutcome {
+        Self::cached_facts().gpu_probe_outcome
+    }
+
     /// A single `System::new_all()` per run (L5-1): the snapshot caches
     /// RAM and GPU — the cross-OS GPU probe travels within the same
     /// snapshot.
@@ -236,13 +242,7 @@ fn gpu_probe_in(dirs: &[PathBuf]) -> (Vec<GpuInfo>, GpuProbeOutcome) {
             });
         }
     }
-    let outcome = if !gpus.is_empty() {
-        GpuProbeOutcome::Detected
-    } else if any_tool {
-        GpuProbeOutcome::Failed
-    } else {
-        GpuProbeOutcome::ToolAbsent
-    };
+    let outcome = GpuProbeOutcome::from_probe(any_tool, &gpus);
     (gpus, outcome)
 }
 

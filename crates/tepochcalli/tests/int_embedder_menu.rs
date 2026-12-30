@@ -1130,8 +1130,7 @@ fn cuda_persisted_without_nvidia_is_annotated_and_probe_outcomes_are_honest() {
     let no_gpu = HostFacts {
         ram_total_gb: Some(16.0),
         ram_available_gb: Some(16.0),
-        gpus: Vec::new(),
-        gpu_probe_outcome: GpuProbeOutcome::ToolAbsent,
+        ..Default::default()
     };
     assert_eq!(
         cuda_unavailable_note("cuda:0", &no_gpu).as_deref(),
@@ -1148,11 +1147,34 @@ fn cuda_persisted_without_nvidia_is_annotated_and_probe_outcomes_are_honest() {
         ..no_gpu.clone()
     };
     assert_eq!(cuda_unavailable_note("cuda:0", &with_nvidia), None);
+    let with_amd = HostFacts {
+        gpus: vec![GpuInfo {
+            name: "amd".to_string(),
+            vendor: GpuVendor::Amd,
+            compute_capability: None,
+            gfx_arch: Some("gfx1100".to_string()),
+        }],
+        gpu_probe_outcome: GpuProbeOutcome::Detected,
+        ..no_gpu.clone()
+    };
+    assert_eq!(
+        cuda_unavailable_note("cuda:0", &with_amd),
+        None,
+        "ROCm persists `cuda` (ADR-028): an AMD GPU backs the device"
+    );
 
     let failed = HostFacts {
         gpu_probe_outcome: GpuProbeOutcome::Failed,
         ..no_gpu.clone()
     };
+    assert_eq!(
+        cuda_unavailable_note("cuda:0", &failed).as_deref(),
+        Some(
+            "cuda:0 unavailable: GPU probe failed \
+             (nvidia-smi/rocm-smi present but no usable output)"
+        ),
+        "a failed probe is never reported as no NVIDIA GPU"
+    );
     let failed_lines = hardware_lines(&failed).join("\n");
     assert!(
         failed_lines.contains("GPU probe failed"),
