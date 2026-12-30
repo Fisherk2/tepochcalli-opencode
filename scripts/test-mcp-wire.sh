@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# mcp-wire suite: the 4 e2e that exercise the contract over stdio (contract,
-# journey, transversal, format matrix). Runs ONLY these tests and REPORTS
+# mcp-wire suite: the 5 e2e that exercise the contract over stdio (contract,
+# device cause wire, journey, transversal, format matrix). Runs ONLY these and REPORTS
 # their time (600 s development limit, no failing gate).
 # Usage: `just test-mcp-wire`.
 set -uo pipefail
@@ -12,6 +12,7 @@ start="$(date +%s)"
 status=0
 cd "${repo_root}/obsidian-workspace/.tepochcalli" && uv run --extra cpu python -m pytest -c pyproject.toml \
     ../../tests/e2e/test_mcp_contract.py \
+    ../../tests/e2e/test_mcp_device_cause_wire.py \
     ../../tests/e2e/test_mcp_journey.py \
     ../../tests/e2e/test_mcp_transversal.py \
     ../../tests/e2e/test_format_matrix.py || status=$?
