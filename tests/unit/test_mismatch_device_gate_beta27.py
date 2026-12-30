@@ -27,8 +27,10 @@ import importlib
 import json
 import logging
 import sys
+import threading
 import types
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -430,6 +432,39 @@ def test_refresh_state_rejects_unknown_cause_and_round_trips() -> None:
     assert state.last_refresh_cause() is None
 
 
+def test_refresh_state_concurrent_writes_and_reads_never_expose_invalid_cause() -> None:
+    """Gap 4: barrier-coordinated threads see only `None` or a closed cause, no deadlock."""
+    state = _state()
+    allowed: set[str | None] = {None, "device_unavailable", "out_of_memory"}
+    writers = 12
+    steps = 40
+    barrier = threading.Barrier(writers)
+    observed: list[str | None] = []
+    observed_lock = threading.Lock()
+
+    def worker(index: int) -> None:
+        barrier.wait()  # deterministic simultaneous start, no timing sleeps
+        for step in range(steps):
+            choice = (index + step) % 3
+            if choice == 0:
+                state.record_refresh_cause("device_unavailable")
+            elif choice == 1:
+                state.record_refresh_cause("out_of_memory")
+            else:
+                state.clear_refresh_cause()
+            value = state.last_refresh_cause()
+            with observed_lock:
+                observed.append(value)
+
+    with ThreadPoolExecutor(max_workers=writers) as pool:
+        futures = [pool.submit(worker, index) for index in range(writers)]
+        for future in futures:
+            future.result(timeout=15)
+
+    assert len(observed) == writers * steps
+    assert set(observed) <= allowed, "concurrency must never expose a partial/invalid token"
+
+
 # --- S1b: rag_status health.cause -------------------------------------------------
 
 
@@ -591,3 +626,44 @@ def test_rag_status_diagnostic_max_with_cause_stays_under_token_ceiling() -> Non
         assert health["cause"] == cause  # type: ignore[index]
         cost = budget.estimate_tokens(json.dumps(payload, ensure_ascii=False))
         assert cost < budget.RAG_STATUS_TOKEN_CEILING, (cause, cost)
+
+
+def test_composition_root_status_reports_recorded_device_refusal_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gap 1: real device refusal → `_record_refresh_refusal` → real `rag_status` cause.
+
+    No `last_refresh_cause=` injection: the real `server.rag_status()` tool wires
+    `server._last_refresh_cause_seam()` into `rag_status_handler.rag_status`.
+    """
+    # Arrange: real composition-root config with local+cuda, fake CPU-only torch,
+    # no index (so mismatch is `None` and the device guard is the gate reached).
+    (tmp_path / ".tepochcalli").mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".tepochcalli" / "tepochcalli.toml").write_text(_LOCAL_CUDA_TOML, encoding="utf-8")
+    (tmp_path / "00-resources").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
+    monkeypatch.delenv("TEPOCHCALLI_ROOT", raising=False)
+    monkeypatch.setattr(server, "_backend_instance", None)
+    _fake_torch_without_cuda(monkeypatch)
+
+    # Act: the refused refresh records the cause parent-side; status reads it via the seam.
+    refresh = _call_refresh(tmp_path)
+    status_result = asyncio.run(server.rag_status())
+    status = json.loads(status_result.content[0].text)
+
+    # Assert
+    assert refresh["error"]["code"] == "E_INSUFFICIENT_VRAM"  # type: ignore[index]
+    assert _state().last_refresh_cause() == "device_unavailable"
+    assert not status_result.is_error
+    assert list(status) == ["embedder", "index", "config", "health"]
+    health = status["health"]
+    assert list(health) == ["state", "reason", "fix_hint", "cause"]
+    assert health["state"] == "degraded"
+    assert health["reason"] == "E_INSUFFICIENT_VRAM"
+    assert health["cause"] == "device_unavailable"
+    assert health["fix_hint"] == errors.FIX_INSUFFICIENT_VRAM_SHORT
+    assert "device=cpu" in health["fix_hint"]
+    assert (
+        budget.estimate_tokens(json.dumps(status, ensure_ascii=False))
+        < budget.RAG_STATUS_TOKEN_CEILING
+    )

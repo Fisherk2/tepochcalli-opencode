@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import sys
+import types
 
 import numpy as np
 import pytest
@@ -242,3 +244,48 @@ def test_embed_failed_cause_falls_back_to_first_line_when_none_classifies() -> N
     assert cause_line is not None and "a.pdf" in cause_line
     assert refresh_child._child_cause_token(cause_line) is None
     assert refresh_child._first_embed_failed_cause("nothing here", secret=None) is None
+
+
+def test_release_cuda_cache_calls_empty_cache_when_cuda_is_available(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gap 3: the real `_release_cuda_cache` empties the CUDA cache when available."""
+    calls: list[str] = []
+    fake_torch = types.SimpleNamespace(
+        cuda=types.SimpleNamespace(
+            is_available=lambda: True,
+            empty_cache=lambda: calls.append("empty_cache"),
+        )
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    embed_batch._release_cuda_cache()
+
+    assert calls == ["empty_cache"]
+
+
+def test_release_cuda_cache_skips_empty_cache_when_cuda_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gap 3: the real `_release_cuda_cache` never calls `empty_cache()` without CUDA."""
+    calls: list[str] = []
+    fake_torch = types.SimpleNamespace(
+        cuda=types.SimpleNamespace(
+            is_available=lambda: False,
+            empty_cache=lambda: calls.append("empty_cache"),
+        )
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    embed_batch._release_cuda_cache()
+
+    assert calls == []
+
+
+def test_release_cuda_cache_swallows_torch_import_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gap 3: a failed `torch` import is swallowed so it never masks the OOM retry."""
+    monkeypatch.setitem(sys.modules, "torch", None)
+
+    embed_batch._release_cuda_cache()
