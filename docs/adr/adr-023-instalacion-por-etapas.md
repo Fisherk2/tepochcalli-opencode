@@ -300,5 +300,12 @@ Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; 
 * **C3:** `[embedding]` is rewritten preserving unknown keys verbatim (`precision`, an existing `trust_remote_code`), exactly as `[chunking]`/`[extraction]` are preserved.
 * **Display honesty (V-10/hardware block):** a snapshot's displayed weight is the [ADR-036](adr-036-retune-vram-precision-fp16.md) preferred-format weight, labelled "Weights"; a persisted `cuda*` with no NVIDIA GPU detected is annotated unavailable ("unavailable: no NVIDIA GPU detected"), display only; `gpu_probe` distinguishes "tool absent" from "probe failed".
 
+## Amendment 2026-12-29 (post-close review) — C3 known keys and display honesty
+
+**Status: amendment (Phase 6.15 post-close review, 2026-12-29)** — append-only over the amendment above; commits `d1657f0` and `4b69d11`.
+
+* **C3:** the unknown keys preserved verbatim are those the wizard does not manage; the managed set is one base list (`provider`, `model`, `revision`, `device`, `api_key`, `api_base`, `last_probe_dims`, `last_probe_latency_ms`) plus per-destination keys — an API destination also drops `env_name_api_key`, `api_version`, `trust_remote_code` (same-provider API→API Change included, so no stale `env_name_api_key` shadows the fresh `api_key`); a local destination also drops `api_version`, `env_name_api_key` and `trust_remote_code` only with fresh consent (preserved otherwise); cross-provider drops stay as before.
+* **Display honesty:** the `cuda*` unavailable note is emitted only when no probed GPU backs the device (probed NVIDIA/CUDA or AMD/ROCm — ROCm persists `device = "cuda"`, ADR-028 — yields no note); with no GPU probed, `ToolAbsent` keeps "unavailable: no NVIDIA GPU detected" and `Failed` reports the GPU-probe-failed text (as in the hardware block), never "no NVIDIA GPU detected". Display only, nothing persisted.
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

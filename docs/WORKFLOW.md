@@ -109,6 +109,8 @@ Template for a pending phase's summary (copy the row; it is not a real phase):
 
 Gates: `just quality`, `just rust-ci`, `just md-lint` green per slice. Out of scope: tag/publish/PyPI/Release, `just ci`/`just coverage` in this phase, Windows field verification, TD-106, VRAM preflight retune, new ADR. Risks: the local window-8 assumption is pending field measurement; `adapters/ui_wizard.rs` already sits in the >1000-line band; the permissions prune depends on repo glob semantics (re-verify before deleting); `compileall` is best-effort and outside rollback; the CHANGELOG rewrite is recoverable only via git; lock regeneration needs `just`/network; S6 comes after S5 counts. Verification artefact: [diagnosis/beta26-field-observations.md](diagnosis/beta26-field-observations.md).
 
+Post-close review (2026-12-29): a review refactor/fix pass landed on the same branch (`d1657f0`, `4b69d11`, `e75a1d3`) — detail in [beta26-field-observations](diagnosis/beta26-field-observations.md) §Phase 6.15 post-close review pass.
+
 ## 3. Testing Strategy per Phase
 
 | Phase | Tool | Scope | Success |

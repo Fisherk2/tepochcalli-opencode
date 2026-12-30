@@ -470,5 +470,12 @@ Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; 
 * **C3 key preservation:** Change (C3) rewrites `[embedding]` preserving unknown keys verbatim — `precision` and an existing `trust_remote_code` included — exactly as `[chunking]`/`[extraction]` are preserved; only the managed provider/model/revision/device values change.
 * **Honest display:** the weight shown for a snapshot is the [ADR-036](adr-036-retune-vram-precision-fp16.md) preferred-format weight (duplicate formats never count), labelled "Weights" with an honest unit — never the raw directory sum. A persisted `cuda*` device with no NVIDIA GPU detected is annotated unavailable (e.g. "unavailable: no NVIDIA GPU detected"); the annotation changes nothing persisted. `gpu_probe` distinguishes "tool absent" from "probe failed" — the two are never conflated as "no GPU".
 
+## Amendment 2026-12-29 (post-close review) — C3 known keys and display honesty
+
+**Status: amendment (Phase 6.15 post-close review, 2026-12-29)** — append-only over the amendment above; commits `d1657f0` (managed keys) and `4b69d11` (display).
+
+* **C3 managed keys:** the "unknown keys" preserved verbatim are the keys the wizard does not manage. The managed set is one base list (`provider`, `model`, `revision`, `device`, `api_key`, `api_base`, `last_probe_dims`, `last_probe_latency_ms`) plus per-destination keys: an API destination also drops `env_name_api_key`, `api_version`, `trust_remote_code`, so a same-provider API→API Change also drops them (previously a stale `env_name_api_key` could shadow the freshly written `api_key`); a local destination also drops `api_version` and `env_name_api_key`, and `trust_remote_code` only with fresh consent (preserved otherwise). Cross-provider drops stay as before.
+* **Display honesty:** the `cuda*` unavailable note is emitted only when no probed GPU backs the device — a probed NVIDIA GPU (CUDA) or AMD GPU (ROCm, which persists `device = "cuda"`, ADR-028) yields no note; with no GPU probed, `ToolAbsent` keeps "unavailable: no NVIDIA GPU detected" and `Failed` reports the GPU-probe-failed text (same wording as the hardware block), never "no NVIDIA GPU detected". Display only, nothing persisted.
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*
