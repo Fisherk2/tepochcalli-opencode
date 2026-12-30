@@ -38,7 +38,6 @@ import inspect
 import os
 import shutil
 import socket
-import sys
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, fields
 from datetime import datetime
@@ -57,6 +56,7 @@ from tepochcalli_flow import citation
 from tepochcalli_flow import config as flow_config
 from tepochcalli_flow import models as flow_models
 from tepochcalli_flow import parsers as flow_parsers
+from worker_isolation import llm_modules_since_collection
 
 FIXTURE_VAULT = Path(__file__).parents[1] / "fixtures" / "vault_markdown"
 
@@ -109,8 +109,6 @@ CONTRACT_FIELDS = [
     "model",
     "indexed_at",
 ]
-
-LLM_MODULES = frozenset({"litellm", "openai", "anthropic"})
 
 
 @dataclass(frozen=True)
@@ -373,8 +371,8 @@ def test_update_completes_with_outbound_network_blocked_m3(
 def test_no_llm_client_modules_are_imported_during_indexing_m3(
     indexed_run: IndexedRun,
 ) -> None:
-    """M3(a): after indexing, neither `litellm` nor `openai` nor `anthropic` is in `sys.modules`."""
-    imported = sorted(name for name in sys.modules if name.split(".")[0] in LLM_MODULES)
+    """M3(a): indexing imports no LLM client module (beyond the TD-97 collection pre-warm)."""
+    imported = llm_modules_since_collection()
     assert imported == []
     assert indexed_run.rows  # the run that imported no LLMs did write rows
 

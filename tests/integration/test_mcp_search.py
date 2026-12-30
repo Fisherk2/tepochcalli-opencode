@@ -38,7 +38,6 @@ import json
 import os
 import shutil
 import socket
-import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,6 +54,7 @@ from tepochcalli_mcp.server import _VaultSearchBackend
 from tepochcalli_mcp.tools import json_result
 from tepochcalli_mcp.tools import search as search_handler
 from tepochcalli_mcp.tools.search import SearchBackend
+from worker_isolation import llm_modules_since_collection
 
 FIXTURE_VAULT = Path(__file__).parents[1] / "fixtures" / "vault_markdown"
 
@@ -67,8 +67,6 @@ CONTRACT_RESULT_FIELDS = [
     "score",
     "offsets_ref",
 ]
-
-LLM_MODULES = frozenset({"litellm", "openai", "anthropic"})
 
 GOLDEN_QUERY = "whitelist de extensiones indexables"
 """Deterministic golden query over the Phase 1 fixture (real corpus vocabulary)."""
@@ -640,7 +638,7 @@ def test_search_completes_with_outbound_network_blocked_and_zero_llm(
 
     assert payload["results"], "the search with blocked network returned empty"
     assert attempts == [], f"network egress attempts: {attempts[:5]}"
-    imported = sorted(name for name in sys.modules if name.split(".")[0] in LLM_MODULES)
+    imported = llm_modules_since_collection()
     assert imported == [], f"LLM modules imported during the search: {imported}"
 
 
