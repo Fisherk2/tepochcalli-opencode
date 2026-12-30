@@ -472,5 +472,50 @@ policy and the startup pre-warm are candidates for automation in the release che
 
 ---
 
+### Phase 3 coverage record — root-cause correction and final green gate (2026-12-30)
+
+The "external Hugging Face API outage" verdict above was **incomplete**: the 401 is real
+(`curl` without a token returns `401 Invalid username or password` on the pinned tree endpoint),
+but the cold download path that hit it was caused by **test-worker state leakage**, not by an
+unavailable HF service. With the warm snapshot present in `/home/fisherk2/.cache/huggingface`,
+a hermetic run never contacts that endpoint.
+
+- **Verified root cause (file:line evidence):** production `Config.apply_model_cache_env()`
+  (`obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:630-631`) writes
+  `os.environ["SENTENCE_TRANSFORMERS_HOME"]` and `os.environ["HF_HOME"]` directly to
+  `<vault>/.tepochcalli/models`, bypassing pytest's `monkeypatch`. In-process tests driving
+  `provide_resources` (`app.py:339`), `_VaultSearchBackend.cited_chunks`
+  (`mcp/tepochcalli_mcp/backend.py:341`) or `build_reader`
+  (`adapters/lancedb_reader.py:120`) with a `tmp_path` vault leave that value in the xdist
+  worker's environment; traced live in `test_model_lifecycle_beta26.py`,
+  `test_embed_breaker_beta19.py` and `test_pipeline_integration.py`. Once leaked,
+  `tests/model_cache.py:53-55` trusts external `HF_HOME` and resolves a phantom cache with
+  no snapshot, so `offline_env()` returns `{}` (no `HF_HUB_OFFLINE`), `_link_stable_snapshot`
+  creates no snapshot symlink, and `model_store.py:374` enters the cold download ⇒ 401.
+  Temporary pre/post-test env tracing reproduced the exact transition and the 35 failures
+  before the fix; all diagnostics were removed afterwards.
+- **Second leak of the same class:** full-suite workers also inherited `litellm` from the TD-97
+  collection-time pre-import (`tests/unit/test_latency_gate_beta18.py:22`), while only three
+  unit modules scrubbed `sys.modules`, making the M3(a)/M3(b) zero-LLM canaries order-dependent.
+- **Fix (test infrastructure only, zero production edits, no live tests skipped or lowered
+  thresholds):** `tests/conftest.py` adds an autouse fixture restoring the four model-cache
+  env vars and LLM `sys.modules` entries around each test, plus `pytest_collection_finish`
+  snapshotting the collection baseline; `tests/worker_isolation.py` shares the baseline helper
+  with the two M3 canaries (`test_pipeline_integration.py`, `test_mcp_search.py`).
+  `scripts/python-coverage.sh` now exports absolute `PYTHONPATH`, `COVERAGE_PROCESS_START`
+  and `COVERAGE_FILE` (refresh children spawn with `cwd=<vault>` and previously lost their
+  coverage fragments), and `tests/conftest.py` extends `convert_worker._ENV_ALLOWLIST` only
+  while coverage runs so the conversion child also reports coverage.
+- **Regression guards:** `tests/unit/test_suite_env_isolation.py` (polluter/victim pair: RED
+  before the fixture, GREEN after) and two `refresh_lock` platform/error-branch tests
+  (`tests/unit/test_refresh_lock_branches.py`) closing the genuine residual coverage gap.
+- **Final `just coverage` — GREEN:** `1517 passed, 1 warning in 1720.84 s (0:28:40)`,
+  `Combined 122 files, skipped 36`, `coverage report -m` →
+  **TOTAL 4636 statements, 209 missed, 1062 branches, 76 partial, 95 %** (`fail_under=95`,
+  exit 0). `just python-lint`, `just python-fmt-check` and `just python-typecheck` green.
+  No tag, push, PyPI release or `CHANGELOG.md`/`BACKLOG.md` edit was made.
+
+---
+
 _Diagnosis created for the beta.26 field cycle (owner report, 2026-12-29). Update this file if a
 fix reveals additional insights._
