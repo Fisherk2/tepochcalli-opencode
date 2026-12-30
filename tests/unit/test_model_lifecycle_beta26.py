@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import types
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -32,12 +33,20 @@ import pytest
 import tepochcalli_flow
 from tepochcalli_flow.config import Config, load_config
 from tepochcalli_mcp import backend as backend_module
-from tepochcalli_mcp import server
+from tepochcalli_mcp import refresh_state, server
 from tepochcalli_mcp.backend import _VaultSearchBackend
 from tepochcalli_mcp.embedder import EmbedderMismatchError
 
 CONFIG_RELPATH = Path(".tepochcalli/tepochcalli.toml")
 SHA40 = "a" * 40
+
+
+@pytest.fixture(autouse=True)
+def _reset_refresh_state() -> Iterator[None]:
+    """Isolate the parent-side refresh-cause state between tests (gap1)."""
+    refresh_state.clear_refresh_cause()
+    yield
+    refresh_state.clear_refresh_cause()
 
 
 def _write_toml(vault: Path, body: str) -> None:
@@ -859,6 +868,54 @@ def test_rebuild_all_fail_is_typed_honestly_empty_and_moves_nothing(
     assert failed and failed[0]["zero_indexed"] is True
     assert failed[0]["sidecar_updated"] is False
     assert failed[0]["models_after"] == []
+
+
+def test_rebuild_postcheck_failed_records_classified_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """gap1: a failed postcheck records the classified `embed_failed` cause."""
+    fresh = {
+        "scanned": 2,
+        "indexed": 1,
+        "skipped": 0,
+        "elapsed_ms": 9,
+        "locked": False,
+        "embed_failed_cause": (
+            "Discarded 00-resources/alpha.md: embed_failed — RuntimeError: CUDA out of memory"
+        ),
+    }
+    _wire_rebuild(tmp_path, monkeypatch, fresh=fresh, backend_models={_OLD_MODEL})
+    still = ({"fake/modelo-a"}, _NEW_MODEL)
+    seq = iter([({_OLD_MODEL}, _NEW_MODEL), still])
+    monkeypatch.setattr(server, "_index_mismatch", lambda: next(seq))
+
+    with pytest.raises(EmbedderMismatchError):
+        server._refresh_once(())
+
+    assert refresh_state.last_refresh_cause() == "out_of_memory"
+
+
+def test_rebuild_zero_indexed_records_classified_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """gap1: the anti-vacío zero-indexed guard records the classified cause too."""
+    fresh = {
+        "scanned": 3,
+        "indexed": 0,
+        "skipped": 3,
+        "elapsed_ms": 9,
+        "locked": False,
+        "embed_failed_cause": (
+            "Discarded 00-resources/alpha.md: embed_failed — "
+            "RuntimeError: CUDA error: CUBLAS_STATUS_ALLOC_FAILED"
+        ),
+    }
+    _wire_rebuild(tmp_path, monkeypatch, fresh=fresh, backend_models=set())
+
+    with pytest.raises(EmbedderMismatchError):
+        server._refresh_once(())
+
+    assert refresh_state.last_refresh_cause() == "out_of_memory"
 
 
 def test_rebuild_zero_over_empty_scan_is_a_pass_not_anti_vacio(

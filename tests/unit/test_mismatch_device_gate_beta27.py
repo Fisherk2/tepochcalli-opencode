@@ -286,6 +286,150 @@ def test_successful_refresh_clears_recorded_cause(
     assert _state().last_refresh_cause() is None
 
 
+def test_locked_refresh_clears_stale_recorded_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B3: a locked (no-op) refresh attempt never inherits a stale cause."""
+    _state().record_refresh_cause("device_unavailable")
+    vault, _backend = _wire_server(
+        tmp_path,
+        monkeypatch,
+        '[embedding]\nprovider = "litellm"\nmodel = "openai/x"\n',
+        refresh_blocking=lambda *a, **k: _FakeReport(scanned=0, indexed=0, skipped=0, locked=True),
+    )
+    monkeypatch.setattr(server, "_guard_device", lambda cfg: None)
+    monkeypatch.setattr(server, "_index_mismatch", lambda: None)
+
+    report = server._refresh_once(("00-resources",), latency_gate=False)
+
+    assert report["locked"] is True
+    assert _state().last_refresh_cause() is None
+
+
+def test_unclassifiable_failure_clears_stale_recorded_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B3: an unclassifiable failure records nothing and clears the stale cause."""
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("boom")
+
+    _state().record_refresh_cause("out_of_memory")
+    vault, _backend = _wire_server(
+        tmp_path,
+        monkeypatch,
+        '[embedding]\nprovider = "litellm"\nmodel = "openai/x"\n',
+        refresh_blocking=_boom,
+    )
+    monkeypatch.setattr(server, "_guard_device", lambda cfg: None)
+    monkeypatch.setattr(server, "_index_mismatch", lambda: None)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        server._refresh_once(("00-resources",), latency_gate=False)
+
+    assert _state().last_refresh_cause() is None
+
+
+def test_mismatch_rebuild_vram_refusal_records_cause_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """gap2: a VRAM refusal on the mismatch rebuild records its cause and re-raises."""
+    vault, _backend = _wire_server(tmp_path, monkeypatch, _LOCAL_CUDA_TOML)
+    monkeypatch.setattr(server, "_index_mismatch", lambda: ({"modelo-viejo"}, SAMPLE_MODEL))
+
+    def _refuse(*_args: object, **_kwargs: object) -> dict[str, object]:
+        raise embedder.EmbedderInsufficientVramError("out_of_memory", 10, 20)
+
+    monkeypatch.setattr(server, "_run_fresh_refresh_subprocess", _refuse)
+
+    with (
+        caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
+        pytest.raises(embedder.EmbedderInsufficientVramError) as caught,
+    ):
+        server._refresh_once(("00-resources",))
+
+    assert caught.value.cause == "out_of_memory"
+    assert _state().last_refresh_cause() == "out_of_memory"
+    refused = [e for e in _json_events(caplog) if e.get("event") == "refresh_refused"]
+    assert len(refused) == 1 and refused[0].get("cause") == "out_of_memory", caplog.text
+
+
+def test_mismatch_rebuild_success_clears_stale_recorded_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """gap2/B3: a successful mismatch rebuild clears a stale recorded cause."""
+    _state().record_refresh_cause("device_unavailable")
+    vault, _backend = _wire_server(tmp_path, monkeypatch, _LOCAL_CUDA_TOML)
+    seq = iter([({"modelo-viejo"}, SAMPLE_MODEL), None])
+    monkeypatch.setattr(server, "_index_mismatch", lambda: next(seq))
+    monkeypatch.setattr(
+        server,
+        "_run_fresh_refresh_subprocess",
+        lambda _root, **_kw: {
+            "scanned": 1,
+            "indexed": 1,
+            "skipped": 0,
+            "elapsed_ms": 1,
+            "locked": False,
+        },
+    )
+
+    report = server._refresh_once(("00-resources",))
+
+    assert report["locked"] is False
+    assert _state().last_refresh_cause() is None
+
+
+def test_in_process_device_unsupported_records_cause_and_raises_vram(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """gap4: wrapped `DeviceUnsupportedError` in-process ⇒ typed VRAM + recorded cause."""
+
+    class DeviceUnsupportedError(Exception):
+        """Fake flow device error (matched by class name)."""
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        try:
+            raise DeviceUnsupportedError("no kernels")
+        except DeviceUnsupportedError as exc:
+            raise RuntimeError("wrapped") from exc
+
+    vault, _backend = _wire_server(
+        tmp_path,
+        monkeypatch,
+        '[embedding]\nprovider = "litellm"\nmodel = "openai/x"\n',
+        refresh_blocking=_boom,
+    )
+    monkeypatch.setattr(server, "_guard_device", lambda cfg: None)
+    monkeypatch.setattr(server, "_index_mismatch", lambda: None)
+
+    with (
+        caplog.at_level(logging.INFO, logger="tepochcalli_mcp"),
+        pytest.raises(embedder.EmbedderInsufficientVramError) as caught,
+    ):
+        server._refresh_once(("00-resources",), latency_gate=False)
+
+    assert caught.value.cause == "device_unavailable"
+    assert (caught.value.free_mib, caught.value.required_mib) == (0, 0)
+    assert _state().last_refresh_cause() == "device_unavailable"
+    refused = [e for e in _json_events(caplog) if e.get("event") == "refresh_refused"]
+    assert len(refused) == 1 and refused[0].get("cause") == "device_unavailable", caplog.text
+
+
+def test_refresh_state_rejects_unknown_cause_and_round_trips() -> None:
+    """gap5: closed vocabulary at the write boundary; clear/last round-trip."""
+    state = _state()
+    with pytest.raises(ValueError, match="unknown refresh cause"):
+        state.record_refresh_cause("bogus")
+    assert state.last_refresh_cause() is None
+
+    state.record_refresh_cause("out_of_memory")
+    assert state.last_refresh_cause() == "out_of_memory"
+
+    state.clear_refresh_cause()
+    assert state.last_refresh_cause() is None
+
+
 # --- S1b: rag_status health.cause -------------------------------------------------
 
 
@@ -378,6 +522,13 @@ def test_rag_status_mismatch_precedes_recorded_cause() -> None:
     assert health["reason"] == "E_MODEL_MISMATCH"  # type: ignore[index]
     assert payload["index"]["model_matches_config"] is False  # type: ignore[index]
     assert "cause" not in health  # type: ignore[operator]
+
+
+def test_rag_status_unknown_recorded_cause_stays_ok_without_cause() -> None:
+    """gap6: an unknown recorded token degrades nothing and adds no `cause` key."""
+    payload = _call_status(recorded_cause="bogus")
+
+    assert payload["health"] == {"state": "ok", "reason": None, "fix_hint": None}
 
 
 def test_rag_status_empty_healthy_index_stays_ok_without_cause() -> None:

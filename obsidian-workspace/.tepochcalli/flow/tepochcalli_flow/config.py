@@ -478,6 +478,21 @@ VRAM_CAUSES: Final = ("out_of_memory", "device_unavailable")
 """Closed VRAM refusal causes, in canonical order (consumed by the MCP validation and parsing)."""
 
 
+def vram_cause_from_text(text: str) -> str | None:
+    """Return the closed VRAM cause from message text (OOM fragments first, then device).
+
+    Shared by `_local_resource_token` (flow) and the MCP child-stderr parser
+    (`refresh_child._child_cause_token`): lowercased fragments only, an explicit
+    `cause=` token is read by the caller first.
+    """
+    lowered = text.lower()
+    if any(token in lowered for token in OOM_MESSAGE_TOKENS):
+        return "out_of_memory"
+    if any(token in lowered for token in DEVICE_MESSAGE_TOKENS):
+        return "device_unavailable"
+    return None
+
+
 def cause_chain(exc: BaseException) -> Iterator[BaseException]:
     """Yield `exc` and its `__cause__`/`__context__` chain once each (cycle-safe)."""
     seen: set[int] = set()
@@ -496,13 +511,9 @@ def _local_resource_token(node: BaseException) -> str | None:
     stays on this classification path (never an import, never free text
     put on the wire as such).
     """
-    name = type(node).__name__
-    message = str(node).lower()
-    if name in _OOM_CLASS_NAMES or any(token in message for token in OOM_MESSAGE_TOKENS):
+    if type(node).__name__ in _OOM_CLASS_NAMES:
         return "out_of_memory"
-    if any(token in message for token in DEVICE_MESSAGE_TOKENS):
-        return "device_unavailable"
-    return None
+    return vram_cause_from_text(str(node))
 
 
 def provider_cause_token(exc: BaseException) -> str | None:

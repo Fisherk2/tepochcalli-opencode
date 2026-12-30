@@ -7,13 +7,17 @@ mismatch → fresh child → postcheck sequence.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import logging
+import os
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Protocol
 
 from tepochcalli_flow.config import Config
+from tepochcalli_flow.layout import DB_RELPATH
 
 from tepochcalli_mcp import embedder, refresh_state
 from tepochcalli_mcp.backend import invalidate_models_cache
@@ -21,8 +25,10 @@ from tepochcalli_mcp.refresh_child import (
     _child_cause_token,
     _clean_file_entries,
     _log_json_event,
-    _update_sidecar_after_rebuild,
 )
+
+logger = logging.getLogger("tepochcalli_mcp")
+"""Same channel as `server.py` (stderr + rotating `.tepochcalli/logs/tepochcalli-rag.log`)."""
 
 
 def _record_failure_cause(embed_failed_line: object) -> None:
@@ -201,3 +207,34 @@ def rebuild_on_mismatch(
         },
     )
     return fresh_report, (fresh_roots if not fresh_report["locked"] else None)
+
+
+def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> bool:
+    """Atomically rewrite the sidecar (if present); missing is not invented (I5 mark)."""
+    sidecar = vault_root / DB_RELPATH.parent / "index-meta.json"
+    if not sidecar.is_file():
+        return False
+    body = (
+        json.dumps(
+            {
+                "model": config.embedding.model or None,
+                "dims": None,
+                "revision": config.embedding.revision or None,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        + "\n"
+    )
+    tmp = sidecar.parent / (sidecar.name + ".tmp")
+    try:
+        tmp.write_text(body, encoding="utf-8")
+        with contextlib.suppress(OSError):
+            tmp.chmod(0o600)
+        os.replace(tmp, sidecar)
+    except OSError:
+        logger.warning("could not update the index sidecar after the rebuild")
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        return False
+    return True

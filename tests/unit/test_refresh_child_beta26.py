@@ -26,19 +26,28 @@ import signal
 import subprocess
 import sys
 import types
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 from tepochcalli_flow.config import Config, load_config
 from tepochcalli_flow.vram import InsufficientVramError
-from tepochcalli_mcp import embedder, refresh_child, server
+from tepochcalli_mcp import embedder, refresh_child, refresh_state, server
 
 _SHA40 = "a" * 40
 _LOCAL_TOML = (
     f'[embedding]\nprovider = "local"\nmodel = "m"\nrevision = "{_SHA40}"\ndevice = "cpu"\n'
 )
 _LITELLM_TOML = '[embedding]\nprovider = "litellm"\nmodel = "openai/x"\n'
+
+
+@pytest.fixture(autouse=True)
+def _reset_refresh_state() -> Iterator[None]:
+    """Isolate the parent-side refresh-cause state between tests."""
+    refresh_state.clear_refresh_cause()
+    yield
+    refresh_state.clear_refresh_cause()
 
 
 class _FakeBackend:
@@ -453,6 +462,30 @@ def test_normal_child_device_unsupported_signature_maps_to_insufficient_vram(
     assert caught.value.cause == "device_unavailable"
     assert caught.value.free_mib == 0
     assert caught.value.required_mib == 0
+
+
+def test_free_text_mentioning_device_class_does_not_classify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B7: the device signature is a child failure line, not free text in a log line."""
+    order: list[str] = []
+    _wire(tmp_path, monkeypatch, toml_body=_LOCAL_TOML, order=order)
+    _patch_child(
+        monkeypatch,
+        _FakeChild(
+            stderr_text=(
+                "Discarded 00-resources/a.pdf: embed_failed — "
+                "RuntimeError: DeviceUnsupportedError: stray text\n"
+            ),
+            returncode=1,
+        ),
+        order,
+    )
+
+    with pytest.raises(RuntimeError) as caught:
+        server._refresh_once(("00-resources",))
+
+    assert type(caught.value) is RuntimeError, "free text must not map to E_INSUFFICIENT_VRAM"
 
 
 # --- extraction seam -----------------------------------------------------------

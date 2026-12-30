@@ -30,6 +30,7 @@ import signal
 import subprocess
 import sys
 import types
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,15 @@ from tepochcalli_mcp import errors, refresh_child, refresh_state, server
 from tepochcalli_mcp.tools import index_refresh as index_refresh_handler
 
 SHA40 = "a" * 40
+
+
+@pytest.fixture(autouse=True)
+def _reset_refresh_state() -> Iterator[None]:
+    """Isolate the parent-side refresh-cause state between tests."""
+    refresh_state.clear_refresh_cause()
+    yield
+    refresh_state.clear_refresh_cause()
+
 
 _INDEX_A_SCRIPT = """
 import dataclasses, json

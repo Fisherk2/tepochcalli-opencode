@@ -29,7 +29,7 @@ from cocoindex.resources.id import IdGenerator
 from . import config as flow_config
 from . import progress, source
 from .citation import normalize_source_path
-from .embed_batch import embed_texts, embed_window_size
+from .embed_batch import DEFAULT_MAX_INFLIGHT, embed_texts, embed_window_size
 from .models import EMBEDDER, ROOT_KEY, ChunkRow, FileDetail
 from .parsers import ExtractionError, chunk_document, extract_text
 
@@ -531,7 +531,7 @@ async def _seal_consuming_cores[WorkT, ResultT](
     load_one: Callable[[WorkT], Awaitable[tuple[str, ResultT]]],
     seal_batch: Callable[[str, ResultT], Awaitable[None]],
     *,
-    max_inflight: int = 4,
+    max_inflight: int = DEFAULT_MAX_INFLIGHT,
 ) -> None:
     """Consumes cores in COMPLETION order, sealing each batch as it arrives (I4).
 

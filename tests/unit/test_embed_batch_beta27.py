@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 from tepochcalli_flow import app_chunks, embed_batch
-from tepochcalli_flow.config import provider_cause_token
+from tepochcalli_flow.config import provider_cause_token, vram_cause_from_text
 from tepochcalli_flow.embed_batch import (
     EMBED_BATCH_SIZE,
     LOCAL_CUDA_EMBED_WINDOW,
@@ -169,6 +169,15 @@ def test_cublas_message_classifies_out_of_memory() -> None:
     assert wrapped.cause_token == "out_of_memory"
     # The closed vocabulary did not grow: still exactly these wire tokens.
     assert provider_cause_token(OutOfMemoryError("allocation failed")) == "out_of_memory"
+
+
+def test_vram_cause_from_text_oom_first_then_device() -> None:
+    """R5: the shared text classifier keeps OOM precedence and the closed tokens."""
+    assert vram_cause_from_text("CUDA out of memory. Tried to allocate 512 MiB") == "out_of_memory"
+    assert vram_cause_from_text(f"RuntimeError: {_CUBLAS_MESSAGE}") == "out_of_memory"
+    assert vram_cause_from_text("CUDA error: no CUDA device available") == "device_unavailable"
+    assert vram_cause_from_text("CUDA out of memory / no CUDA device") == "out_of_memory"
+    assert vram_cause_from_text("boom something") is None
 
 
 def test_child_cause_token_reads_cublas_line() -> None:

@@ -35,7 +35,7 @@ point — the OOM down-shift below is the standing guarantee (S2c deferred)."""
 _LOCAL_MAX_INFLIGHT: Final = 1
 """Documents in flight for the local-CUDA path (one core at a time)."""
 
-_DEFAULT_MAX_INFLIGHT: Final = 4
+DEFAULT_MAX_INFLIGHT: Final = 4
 """Matches the `_seal_consuming_cores` default for every other provider."""
 
 Embed = Callable[[str], Awaitable[NDArray[np.float32]]]
@@ -53,7 +53,7 @@ def embed_window_size(provider: str, device: str) -> int:
 
 def max_inflight_for(provider: str, device: str) -> int:
     """Concurrent document cores: 1 on local-CUDA, the historical 4 elsewhere."""
-    return _LOCAL_MAX_INFLIGHT if is_local_cuda(provider, device) else _DEFAULT_MAX_INFLIGHT
+    return _LOCAL_MAX_INFLIGHT if is_local_cuda(provider, device) else DEFAULT_MAX_INFLIGHT
 
 
 def _release_cuda_cache() -> None:
@@ -66,11 +66,8 @@ def _release_cuda_cache() -> None:
     with contextlib.suppress(Exception):
         import torch
 
-        cuda = getattr(torch, "cuda", None)
-        is_available = getattr(cuda, "is_available", None)
-        empty_cache = getattr(cuda, "empty_cache", None)
-        if callable(is_available) and callable(empty_cache) and is_available():
-            empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
 
 async def embed_texts(
@@ -114,7 +111,8 @@ async def embed_texts(
                 and provider_cause_token(failure) == "out_of_memory"
             ):
                 _release_cuda_cache()
-                size = max(1, len(window_texts) // 2)
+                size = len(window_texts) // 2
+                # `pos` is not advanced: the same `texts[pos:]` is retried at the halved `size`.
                 continue
             raise failure
         for result in results:

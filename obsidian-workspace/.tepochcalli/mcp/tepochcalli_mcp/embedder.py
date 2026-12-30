@@ -172,6 +172,16 @@ class EmbedderInsufficientVramError(RuntimeError):
         self.free_mib = free_mib
         self.required_mib = required_mib
 
+    @classmethod
+    def device_unavailable(cls) -> EmbedderInsufficientVramError:
+        """Unusable `cuda*` device: the flow preflight's `device_unavailable` shape.
+
+        `free_mib=0` mirrors the flow VRAM preflight's `device_unavailable`
+        (`vram.py`); `required_mib=0` because that guard computes no weights
+        estimate.
+        """
+        return cls("device_unavailable", 0, 0)
+
 
 class EmbedderUnavailableError(RuntimeError):
     """Cut requested with config `none` — `E_NO_EMBEDDER` (defense behind the R1 seam)."""

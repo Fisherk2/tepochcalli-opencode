@@ -1,9 +1,10 @@
 """Parent-side last-refresh cause (Phase 6.15 S1): the `rag_status` device signal.
 
 A tiny session state, written by the composition root (`server.py`) when a
-refresh is refused or a rebuild fails all-fail, and read by `rag_status`
-through an injected seam — never a live `torch` probe on the status path
-(spec-mcp-server §Amendment 2026-12-29).
+refresh is refused or a rebuild fails all-fail, cleared at the start of every
+refresh attempt (the state reflects the latest attempt only), and read by
+`rag_status` through an injected seam — never a live `torch` probe on the
+status path (spec-mcp-server §Amendment 2026-12-29).
 
 Why a dedicated module: the owners of the neighbouring homes are other
 concerns — `errors.py` is the pure `E_*` constructors, `embedder.py` the
@@ -24,7 +25,7 @@ _lock = threading.Lock()
 """Guards `_last_refresh_cause` (handler threads + `asyncio.to_thread` refresh)."""
 
 _last_refresh_cause: str | None = None
-"""Closed cause of the last refused/failed refresh; `None` until one happens."""
+"""Closed cause of the last refresh attempt; `None` until one classifies a failure."""
 
 
 def record_refresh_cause(cause: str) -> None:
@@ -41,13 +42,13 @@ def record_refresh_cause(cause: str) -> None:
 
 
 def clear_refresh_cause() -> None:
-    """Forget the recorded cause — called on every successful (unlocked) refresh."""
+    """Forget the recorded cause — called at the START of every refresh attempt."""
     global _last_refresh_cause
     with _lock:
         _last_refresh_cause = None
 
 
 def last_refresh_cause() -> str | None:
-    """Return the recorded cause, or `None` if no refresh was refused in this session."""
+    """Return the last attempt's recorded cause, or `None` if none was classified."""
     with _lock:
         return _last_refresh_cause

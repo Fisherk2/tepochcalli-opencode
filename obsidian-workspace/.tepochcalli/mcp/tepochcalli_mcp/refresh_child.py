@@ -15,15 +15,12 @@ from pathlib import Path
 from typing import Final, NamedTuple
 
 from tepochcalli_flow.config import (
-    DEVICE_MESSAGE_TOKENS,
-    OOM_MESSAGE_TOKENS,
     VAULT_ROOT_ENV,
     VRAM_CAUSES,
-    Config,
     cause_chain,
     load_config,
+    vram_cause_from_text,
 )
-from tepochcalli_flow.layout import DB_RELPATH
 
 from tepochcalli_mcp.embedder import (
     EmbedderInsufficientVramError,
@@ -36,8 +33,13 @@ logger = logging.getLogger("tepochcalli_mcp")
 _FRESH_REFRESH_TIMEOUT_SECONDS: Final = 3600
 """Bound of a refresh child subprocess (beta.24: 900 → 3600 s; safety ceiling, Obs.7)."""
 
-_CHILD_OOM_TOKENS: Final = OOM_MESSAGE_TOKENS
-"""Child stderr OOM fragments (flow table; an explicit `cause=` is read first)."""
+_DEVICE_UNSUPPORTED_LINE_RE: Final = re.compile(
+    r"^tepochcalli_flow refresh: DeviceUnsupportedError\b", re.MULTILINE
+)
+"""Child failure line proving a flow `DeviceUnsupportedError` (class header only)."""
+
+_VRAM_CAUSE_RE: Final = re.compile(rf"cause=({'|'.join(VRAM_CAUSES)})\b")
+"""Explicit closed `cause=` token in child text (wins over message fragments)."""
 
 
 def _log_json_event(level: int, event: dict[str, object]) -> None:
@@ -83,7 +85,8 @@ def _first_embed_failed_cause(stderr_text: str, secret: str | None) -> str | Non
             scrubbed = _scrubbed_line(line, secret)
             if _child_cause_token(scrubbed) is not None:
                 return scrubbed
-            first = first or scrubbed
+            if first is None:
+                first = scrubbed
     return first
 
 
@@ -98,22 +101,17 @@ def _child_cause_token(first_cause: str | None) -> str | None:
     """Return the closed cause token; explicit `cause=` wins, unparsed stays `None`."""
     if first_cause is None:
         return None
-    cause_match = re.search(rf"cause=({'|'.join(VRAM_CAUSES)})\b", first_cause)
+    cause_match = _VRAM_CAUSE_RE.search(first_cause)
     if cause_match is not None:
         return cause_match.group(1)
-    lowered = first_cause.lower()
-    if any(fragment in lowered for fragment in _CHILD_OOM_TOKENS):
-        return "out_of_memory"
-    if any(fragment in lowered for fragment in DEVICE_MESSAGE_TOKENS):
-        return "device_unavailable"
-    return None
+    return vram_cause_from_text(first_cause)
 
 
 def _parse_child_vram_refusal(line: str | None) -> tuple[str, int, int] | None:
     """Parse the D-4 VRAM refusal ⇒ `(cause, free, required)` or `None` (never fabricated)."""
     if line is None or "E_INSUFFICIENT_VRAM" not in line:
         return None
-    cause_match = re.search(rf"cause=({'|'.join(VRAM_CAUSES)})\b", line)
+    cause_match = _VRAM_CAUSE_RE.search(line)
     cause = cause_match.group(1) if cause_match else _child_cause_token(line)
     free_match = re.search(r"free_mib=(\d+)", line)
     required_match = re.search(r"required_mib=(\d+)", line)
@@ -339,11 +337,11 @@ def _rc_error(outcome: _ChildOutcome, secret: str | None, *, rebuild: bool) -> E
         # beta.26 T04: D-4 VRAM refusal travels typed (E_INSUFFICIENT_VRAM);
         # other rebuild failures keep bare RuntimeError → E_MODEL_MISMATCH.
         return EmbedderInsufficientVramError(*vram)
-    # Text form of the device seam: class NAME in the captured stderr. Since
-    # 2026-12-29 a device failure is `E_INSUFFICIENT_VRAM` on BOTH paths
+    # Text form of the device seam: the child failure line names the class.
+    # Since 2026-12-29 a device failure is `E_INSUFFICIENT_VRAM` on BOTH paths
     # (the rebuild preflight answers it), never `E_MODEL_INVALID`.
-    if "DeviceUnsupportedError" in outcome.stderr_text:
-        return EmbedderInsufficientVramError("device_unavailable", 0, 0)
+    if _DEVICE_UNSUPPORTED_LINE_RE.search(outcome.stderr_text):
+        return EmbedderInsufficientVramError.device_unavailable()
     if rebuild:
         return None
     latency = _parse_child_latency_refusal(first_line)
@@ -474,34 +472,3 @@ def _run_normal_refresh_subprocess(
 def _is_device_unsupported(exc: BaseException) -> bool:
     """Cause chain with a flow `DeviceUnsupportedError` (by class NAME)."""
     return any(type(node).__name__ == "DeviceUnsupportedError" for node in cause_chain(exc))
-
-
-def _update_sidecar_after_rebuild(vault_root: Path, config: Config) -> bool:
-    """Atomically rewrite the sidecar (if present); missing is not invented (I5 mark)."""
-    sidecar = vault_root / DB_RELPATH.parent / "index-meta.json"
-    if not sidecar.is_file():
-        return False
-    body = (
-        json.dumps(
-            {
-                "model": config.embedding.model or None,
-                "dims": None,
-                "revision": config.embedding.revision or None,
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        + "\n"
-    )
-    tmp = sidecar.parent / (sidecar.name + ".tmp")
-    try:
-        tmp.write_text(body, encoding="utf-8")
-        with contextlib.suppress(OSError):
-            tmp.chmod(0o600)
-        os.replace(tmp, sidecar)
-    except OSError:
-        logger.warning("could not update the index sidecar after the rebuild")
-        with contextlib.suppress(OSError):
-            tmp.unlink(missing_ok=True)
-        return False
-    return True
