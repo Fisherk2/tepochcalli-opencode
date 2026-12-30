@@ -55,9 +55,11 @@ pub use embedder_menu::{
     run_install_gate, run_phase6, take_install_plan, write_install_config, InstallPlan, LastProbe,
     Phase6Deps, Phase6Report, Provenance,
 };
+pub(crate) use embedder_snapshots::{
+    entry_is_active, materialized_snapshots, prompt_snapshot_choice, SnapshotChoice,
+};
 pub use embedder_snapshots::{
-    format_gb, format_weights, list_snapshots, snapshot_row, snapshot_rows, v11_options,
-    SnapshotEntry,
+    format_weights, list_snapshots, snapshot_row, snapshot_rows, v11_options, SnapshotEntry,
 };
 pub use embedder_stages::{
     run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome, ChangeReport,

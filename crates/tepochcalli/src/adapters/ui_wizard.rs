@@ -8,7 +8,7 @@
 //! Threshold 701-1000 justified with warning (CODE_STYLE): a single module
 //! has the screens V-05…V-18 except V-12 (extracted to `embedder_v12` in the
 //! beta.17 checker, I6: 1213 → 981 lines) and V-11/model-fields (extracted
-//! to `ui_wizard_model` in Phase 6.15 S3, 1006 → ~900 lines), the graph and the questions that
+//! to `ui_wizard_model` in Phase 6.15 S3, 1006 → 845 lines), the graph and the questions that
 //! run through them; splitting it further would duplicate the common block
 //! and break the comparison with the owner's snapshot. Going below 700
 //! requires extracting the rest of the screens into their own modules
@@ -16,9 +16,12 @@
 
 use std::path::Path;
 
+pub use crate::adapters::ui_screen::absolute_vault;
+pub(crate) use crate::adapters::ui_screen::{base, scopes_lines};
 use crate::adapters::ui_screen::{hardware_block, Decoration, Screen, KEYS_MENU};
+pub use crate::adapters::ui_wizard_model::hf_id_screen;
 use crate::adapters::ui_wizard_model::{
-    active_execution, model_fields_block, plan_v11_local, V11Local,
+    active_execution, config_body, model_fields_block, plan_v11_local, V11Local,
 };
 use crate::adapters::{SysHostProbe, UreqHttpClient};
 use crate::application::embedder_menu::{
@@ -92,48 +95,6 @@ pub fn graph(action: MenuAction, sub: Option<EmbedderSub>) -> Vec<VStep> {
     }
 }
 
-/// Absolute vault path for line `📂` (the image, not a guess).
-#[must_use]
-pub fn absolute_vault(path: &Path) -> String {
-    std::path::absolute(path)
-        .unwrap_or_else(|_| path.to_path_buf())
-        .to_string_lossy()
-        .into_owned()
-}
-
-pub(crate) fn base(
-    view: &HomeView,
-    title: &str,
-    notice: Option<String>,
-    keys: Option<&'static str>,
-    decoration: Decoration,
-    body: String,
-) -> Screen {
-    Screen {
-        title: title.to_string(),
-        wizard: view.wizard.clone(),
-        installed: view.installed.clone(),
-        embedder: view.embedder_detail.clone(),
-        vault: absolute_vault(Path::new(&view.vault)),
-        keys,
-        intro: None,
-        notice,
-        decoration,
-        footer: true,
-        body,
-    }
-}
-
-/// Scope lines (` - {scope}`) without heading: the heading goes in
-/// the `intro` field of the Screen (`📂 {vault} -> {intro}`).
-pub(crate) fn scopes_lines(scopes: &[&str]) -> String {
-    let mut out = String::new();
-    for scope in scopes {
-        out.push_str(&format!("  - {scope}\n"));
-    }
-    out
-}
-
 /// V-05: summary, paths and Yes/No selector visible; common footer and
 /// header come from `base`. The question lives only in the `Select`
 /// prompt (never duplicated in the body) and the backup prompt closes
@@ -183,7 +144,7 @@ pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen 
         body.push_str(&hardware_block(facts));
     } else {
         body.push('\n');
-        body.push_str(&model_fields_block(view, facts));
+        body.push_str(&model_fields_block(view, &config_body(view), facts));
     }
     // ADR-028: the wrong vendor is announced blocked in the body and
     // never enters the Select (previous V-07 / main menu).
@@ -197,42 +158,13 @@ pub fn mode_screen(view: &HomeView, facts: &HostFacts, install: bool) -> Screen 
     screen
 }
 
-/// V-11: HuggingFace ID, with the files to touch in front; The recommended
-/// model is ONLY prompt text and the prompt links the HF tags.
-#[must_use]
-pub fn hf_id_screen(view: &HomeView, scopes: &[&str]) -> Screen {
-    let mut body = scopes_lines(scopes);
-    body.push_str(
-        "\nEnter the HuggingFace embedder model ID\n\
-         (recommended: ibm-granite/granite-embedding-311m-multilingual-r2):\n\n\
-         ▶️ Type the model ID\n\n\
-         ⚠️ Only models with embedding tags are accepted; \
-         the `test-embed` gate decides.\n\
-         https://huggingface.co/models?other=embeddings\n\
-         https://huggingface.co/models?other=text-embeddings-inference\n\
-         https://huggingface.co/models?other=text-embeddings\n\
-         https://huggingface.co/models?other=embedding\n",
-    );
-    let mut screen = base(
-        view,
-        "🟣 Change Embedder 🟣",
-        None,
-        Some(KEYS_MENU),
-        Decoration::Angles,
-        body,
-    );
-    screen.intro =
-        Some("The following files/directories will be replaced and updated:".to_string());
-    screen
-}
-
 /// V-07: embedder status (list + fields) and submenu outputs. Without a
 /// local model, execute/delete are announced blocked in the body and are
 /// **not** presented to the `Select` (main menu pattern).
 #[must_use]
 pub fn change_embedder_screen(view: &HomeView, facts: &HostFacts) -> Screen {
     let local = view.embedder == EmbedderPresence::LocalModel;
-    let mut body = model_fields_block(view, facts);
+    let mut body = model_fields_block(view, &config_body(view), facts);
     body.push_str("\nWhat do you want to configure?\n");
     if !local {
         body.push_str("Change execution mode - CUDA or CPU [Blocked option]\n");
@@ -261,7 +193,8 @@ pub fn change_embedder_screen(view: &HomeView, facts: &HostFacts) -> Screen {
 /// V-08: change execution mode, without download or re-index.
 #[must_use]
 pub fn execution_screen(view: &HomeView, facts: &HostFacts) -> Screen {
-    let mut body = model_fields_block(view, facts);
+    let body_text = config_body(view);
+    let mut body = model_fields_block(view, &body_text, facts);
     for line in blocked_vendor_lines(facts) {
         body.push_str(&line);
         body.push('\n');
@@ -277,7 +210,7 @@ pub fn execution_screen(view: &HomeView, facts: &HostFacts) -> Screen {
     );
     screen.intro = Some(format!(
         "Your embedder model is configured as {}",
-        active_execution(view, facts)
+        active_execution(&body_text, facts)
     ));
     screen
 }

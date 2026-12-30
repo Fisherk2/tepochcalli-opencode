@@ -10,12 +10,12 @@ use std::path::Path;
 use super::embedder_config::config_text;
 use super::embedder_estimate::{badge_row, probe_free_id, probe_free_id_named};
 use super::embedder_menu::{ask_non_empty, ask_secret_non_empty, Phase6Report, Preselected};
-use super::embedder_snapshots::{list_snapshots, v11_options};
+use super::embedder_snapshots::{materialized_snapshots, prompt_snapshot_choice, SnapshotChoice};
 use super::model_dir;
 use super::model_download::{snapshot_dir, snapshot_is_materialized};
 use super::text::config_value;
 use crate::domain::{EmbedderChoice, Provider, WizardError};
-use crate::ports::{HostFacts, HttpClient, Ui, NO_DEFAULT};
+use crate::ports::{HostFacts, HttpClient, Ui};
 
 /// Mailbox already answered: external already packaged, local with id
 /// decided, or row V-10 without id (typed in V-11, like install).
@@ -126,44 +126,27 @@ fn live_device(vault: &Path) -> Option<String> {
     config_value(&body, "device")
 }
 
-/// V-11 choice (S3b, ADR-020 Amendment 2026-12-29): pick an installed
-/// materialized snapshot, type a new HF id, or cancel.
-enum V11Pick {
-    Snapshot(String, String),
-    TypeNew,
-    Cancel,
-}
-
-/// Lists the installed materialized snapshots as V-11 rows (plus
-/// "Type a new HuggingFace ID" and "Cancel", `NO_DEFAULT`). `None` when
-/// nothing is installed: the caller goes straight to the typed prompt,
-/// exactly as before S3b.
-fn ask_installed_snapshot(ui: &dyn Ui, vault: &Path) -> Result<Option<V11Pick>, WizardError> {
-    let Ok(models_base) = model_dir::resolve(vault) else {
-        return Ok(None);
-    };
-    let entries: Vec<_> = list_snapshots(&models_base)
-        .into_iter()
-        .filter(|entry| snapshot_is_materialized(&entry.dir))
-        .collect();
+/// V-11 choice on the change path: the shared selector over installed
+/// materialized snapshots. `None` when nothing is installed: the caller
+/// goes straight to the typed prompt, exactly as before S3b.
+fn ask_installed_snapshot(
+    ui: &dyn Ui,
+    vault: &Path,
+) -> Result<Option<SnapshotChoice>, WizardError> {
+    let entries = materialized_snapshots(vault);
     if entries.is_empty() {
         return Ok(None);
     }
     let body = config_text(vault).unwrap_or_default();
     let active_model = config_value(&body, "model");
     let active_revision = config_value(&body, "revision");
-    let options = v11_options(
+    prompt_snapshot_choice(
+        ui,
         &entries,
         active_model.as_deref(),
         active_revision.as_deref(),
-    );
-    let refs: Vec<&str> = options.iter().map(String::as_str).collect();
-    let index = ui.select("Installed model snapshot", &refs, NO_DEFAULT)?;
-    Ok(Some(match entries.get(index) {
-        Some(entry) => V11Pick::Snapshot(entry.hf_id(), entry.sha().to_string()),
-        None if index == entries.len() => V11Pick::TypeNew,
-        _ => V11Pick::Cancel,
-    }))
+    )
+    .map(Some)
 }
 
 /// Local free Id: an installed-snapshot pick (S3b: sha reused verbatim,
@@ -178,14 +161,14 @@ fn pending_free_id(
     facts: &HostFacts,
 ) -> Result<(Phase6Report, Option<String>), WizardError> {
     match ask_installed_snapshot(ui, vault)? {
-        Some(V11Pick::Snapshot(model, sha)) => {
+        Some(SnapshotChoice::Snapshot { model, sha }) => {
             return Ok((
                 Phase6Report::pending_local(model, Some(sha), Some(device.to_string())),
                 None,
             ));
         }
-        Some(V11Pick::Cancel) => return Err(WizardError::UserAborted),
-        Some(V11Pick::TypeNew) | None => {}
+        Some(SnapshotChoice::Cancel) => return Err(WizardError::UserAborted),
+        Some(SnapshotChoice::TypeNew) | None => {}
     }
     let free = probe_free_id(ui, http, device).inspect_err(|err| {
         if *err == WizardError::ModelInvalid {

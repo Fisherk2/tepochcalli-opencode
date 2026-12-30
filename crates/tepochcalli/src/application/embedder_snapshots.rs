@@ -8,10 +8,12 @@ use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 use super::embedder_config::config_text;
-use super::model_download::{model_slug, snapshot_names};
+use super::model_dir;
+use super::model_download::{model_slug, snapshot_is_materialized, snapshot_names};
 use super::snapshots::snapshot_name_is_pinned;
 use super::text::{config_value, provider_of};
-use crate::domain::Provider;
+use crate::domain::{Provider, WizardError};
+use crate::ports::{Ui, NO_DEFAULT};
 
 /// Entry of `MODEL_DIR`: name `<slug>@<sha>`, directory and weight.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,15 +29,20 @@ pub struct SnapshotEntry {
 }
 
 impl SnapshotEntry {
+    /// Slug portion of `<slug>@<sha>` (the model id encoded with `__`).
+    #[must_use]
+    pub fn slug(&self) -> &str {
+        self.name
+            .rsplit_once('@')
+            .map_or(self.name.as_str(), |(slug, _)| slug)
+    }
+
     /// HF id rebuilt from the slug (`BAAI__bge-m3` → `BAAI/bge-m3`).
     /// shortcut: the slug encoding is lossy for ids containing `__`
     /// (unrepresentable distinctly); rebuild when no other source exists.
     #[must_use]
     pub fn hf_id(&self) -> String {
-        self.name
-            .rsplit_once('@')
-            .map(|(slug, _)| slug.replace("__", "/"))
-            .unwrap_or_else(|| self.name.clone())
+        self.slug().replace("__", "/")
     }
 
     /// Pinned sha (after the last `@`), verbatim.
@@ -46,65 +53,86 @@ impl SnapshotEntry {
 
     /// First 7 chars of the sha (V-11 row).
     #[must_use]
-    pub fn sha7(&self) -> &str {
+    pub(crate) fn sha7(&self) -> &str {
         let sha = self.sha();
         sha.get(..7).unwrap_or(sha)
     }
 }
 
-/// Files `transformers` loads from the snapshot root — mirror of
-/// `flow/vram.py:_preferred_weight_files` (110-156): sharded index >
-/// `model.safetensors` > `pytorch_model.bin` > root `model-*.safetensors`
-/// shards > recursive fallback (weight formats only, `optimizer.pt` excluded).
-/// `None` = unreadable (missing dir, malformed/missing-shard index, no
-/// weight file): displayed as unknown, never as a raw sum.
-fn preferred_weight_files(dir: &Path) -> Option<Vec<PathBuf>> {
-    let index = dir.join("model.safetensors.index.json");
-    if index.is_file() {
-        let text = std::fs::read_to_string(&index).ok()?;
-        let parsed: serde_json::Value = serde_json::from_str(&text).ok()?;
-        let weight_map = parsed.get("weight_map")?.as_object()?;
-        if weight_map.is_empty() {
+/// Extensions accepted by the recursive weight fallback.
+const WEIGHT_EXTS: [&str; 4] = ["safetensors", "bin", "pt", "pth"];
+
+/// Weight file with the size from the same metadata lookup.
+type WeightFile = (PathBuf, u64);
+
+/// Size of `path` when it is an existing regular file (follows symlinks).
+fn file_bytes(path: &Path) -> Option<u64> {
+    std::fs::metadata(path)
+        .ok()
+        .filter(|meta| meta.is_file())
+        .map(|meta| meta.len())
+}
+
+/// Shards of a sharded `model.safetensors.index.json`: unique, relative
+/// (no absolute/parent-escape) and all present; `None` on any guard failure
+/// (malformed/empty index, escaping name, missing shard).
+fn index_shards(dir: &Path) -> Option<Vec<WeightFile>> {
+    let text = std::fs::read_to_string(dir.join("model.safetensors.index.json")).ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let weight_map = parsed.get("weight_map")?.as_object()?;
+    if weight_map.is_empty() {
+        return None;
+    }
+    let mut names = BTreeSet::new();
+    for value in weight_map.values() {
+        let name = value.as_str()?;
+        let candidate = Path::new(name);
+        if candidate.is_absolute() || candidate.components().any(|c| c == Component::ParentDir) {
             return None;
         }
-        let mut names = BTreeSet::new();
-        for value in weight_map.values() {
-            let name = value.as_str()?;
-            let candidate = Path::new(name);
-            if candidate.is_absolute() || candidate.components().any(|c| c == Component::ParentDir)
-            {
-                return None;
-            }
-            names.insert(name.to_string());
-        }
-        let shards: Vec<PathBuf> = names.iter().map(|name| dir.join(name)).collect();
-        if !shards.iter().all(|shard| shard.is_file()) {
-            return None;
-        }
-        return Some(shards);
+        names.insert(name.to_string());
     }
-    for preferred in ["model.safetensors", "pytorch_model.bin"] {
-        let candidate = dir.join(preferred);
-        if candidate.is_file() {
-            return Some(vec![candidate]);
-        }
-    }
-    let mut shards: Vec<PathBuf> = std::fs::read_dir(dir)
+    names
+        .iter()
+        .map(|name| {
+            let path = dir.join(name);
+            file_bytes(&path).map(|bytes| (path, bytes))
+        })
+        .collect()
+}
+
+/// Root `model.safetensors` > `pytorch_model.bin` single-file weights.
+fn root_preferred_file(dir: &Path) -> Option<Vec<WeightFile>> {
+    ["model.safetensors", "pytorch_model.bin"]
+        .into_iter()
+        .find_map(|name| {
+            let path = dir.join(name);
+            file_bytes(&path).map(|bytes| vec![(path, bytes)])
+        })
+}
+
+/// Root `model-*.safetensors` shards, sorted by path.
+fn root_model_shards(dir: &Path) -> Option<Vec<WeightFile>> {
+    let mut shards: Vec<WeightFile> = std::fs::read_dir(dir)
         .ok()?
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path.file_name().is_some_and(|name| {
-                    let name = name.to_string_lossy();
-                    name.starts_with("model-") && name.ends_with(".safetensors")
-                })
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !(name.starts_with("model-") && name.ends_with(".safetensors")) {
+                return None;
+            }
+            file_bytes(&path).map(|bytes| (path, bytes))
         })
         .collect();
-    shards.sort();
-    if !shards.is_empty() {
-        return Some(shards);
-    }
+    shards.sort_by(|a, b| a.0.cmp(&b.0));
+    (!shards.is_empty()).then_some(shards)
+}
+
+/// Recursive fallback: weight formats only (`WEIGHT_EXTS`), `optimizer.pt`
+/// excluded, does not follow directory symlinks.
+fn recursive_weight_files(dir: &Path) -> Option<Vec<WeightFile>> {
     let mut found = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(top) = stack.pop() {
@@ -119,28 +147,38 @@ fn preferred_weight_files(dir: &Path) -> Option<Vec<PathBuf>> {
             if meta.is_dir() && !meta.file_type().is_symlink() {
                 stack.push(path);
             } else if entry.file_name().to_string_lossy() != "optimizer.pt"
-                && ["safetensors", "bin", "pt", "pth"]
+                && WEIGHT_EXTS
                     .iter()
                     .any(|suffix| path.extension().is_some_and(|ext| ext == *suffix))
             {
-                found.push(path);
+                let bytes = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+                found.push((path, bytes));
             }
         }
     }
-    found.sort();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
     (!found.is_empty()).then_some(found)
+}
+
+/// Files `transformers` loads from the snapshot root — mirror of
+/// `flow/vram.py:_preferred_weight_files` (110-156): sharded index >
+/// `model.safetensors` > `pytorch_model.bin` > root `model-*.safetensors`
+/// shards > recursive fallback (weight formats only, `optimizer.pt` excluded).
+/// `None` = unreadable (missing dir, malformed/missing-shard index, no
+/// weight file): displayed as unknown, never as a raw sum.
+fn preferred_weight_files(dir: &Path) -> Option<Vec<WeightFile>> {
+    if dir.join("model.safetensors.index.json").is_file() {
+        return index_shards(dir);
+    }
+    root_preferred_file(dir)
+        .or_else(|| root_model_shards(dir))
+        .or_else(|| recursive_weight_files(dir))
 }
 
 /// Preferred-format weight of a snapshot in bytes (metadata only, no
 /// hash or network): what C1/D1/R1 and the V-11 rows display.
 fn preferred_weight_bytes(dir: &Path) -> u64 {
-    preferred_weight_files(dir).map_or(0, |files| {
-        files
-            .iter()
-            .filter_map(|path| std::fs::metadata(path).ok())
-            .map(|meta| meta.len())
-            .sum()
-    })
+    preferred_weight_files(dir).map_or(0, |files| files.iter().map(|(_, bytes)| *bytes).sum())
 }
 
 /// Snapshots of `MODEL_DIR` sorted by name (already sorted by
@@ -165,13 +203,6 @@ pub fn list_snapshots(models_base: &Path) -> Vec<SnapshotEntry> {
         .collect()
 }
 
-/// Weight in GB with 2 decimal places (legacy figure, kept for existing
-/// callers/tests; snapshot display uses [`format_weights`]).
-#[must_use]
-pub fn format_gb(bytes: u64) -> String {
-    format!("{:.2} GB", bytes as f64 / 1_000_000_000.0)
-}
-
 /// Displayed snapshot weight (ADR-036): preferred-format bytes with an
 /// honest binary unit, labelled "Weights". Zero (no readable weight
 /// file) is `Weights unknown`, never a fabricated number.
@@ -190,12 +221,14 @@ pub fn format_weights(bytes: u64) -> String {
 }
 
 /// Label of the V-11 "type a new id" row (ADR-020 Amendment 2026-12-29).
-pub const TYPE_NEW_LABEL: &str = "Type a new HuggingFace ID";
+pub(crate) const TYPE_NEW_LABEL: &str = "Type a new HuggingFace ID";
 
 /// `true` when the entry is the configured model+revision (a missing
 /// configured revision — legacy TOML without `revision` — matches by
-/// model only, the pre-S3 rule).
-fn entry_is_active(
+/// model only, the pre-S3 rule). The one active predicate for V-11 rows,
+/// the scan panel and the weight line; compares by slug (lossless), not by
+/// the rebuilt hf-id.
+pub(crate) fn entry_is_active(
     entry: &SnapshotEntry,
     active_model: Option<&str>,
     active_revision: Option<&str>,
@@ -203,12 +236,8 @@ fn entry_is_active(
     let Some(model) = active_model else {
         return false;
     };
-    // Compare by slug (lossless), not by the rebuilt hf-id.
-    let slug = entry
-        .name
-        .rsplit_once('@')
-        .map_or(entry.name.as_str(), |(slug, _)| slug);
-    slug == model_slug(model) && active_revision.is_none_or(|revision| revision == entry.sha())
+    entry.slug() == model_slug(model)
+        && active_revision.is_none_or(|revision| revision == entry.sha())
 }
 
 /// V-11 row (ADR-020 Amendment 2026-12-29): `<hf-id> @ <sha7> (<weight>)
@@ -259,6 +288,51 @@ pub fn v11_options(
     options
 }
 
+/// Outcome of the V-11 snapshot selector shared by install and change.
+pub(crate) enum SnapshotChoice {
+    /// An installed materialized snapshot (hf id + pinned sha).
+    Snapshot { model: String, sha: String },
+    /// "Type a new HuggingFace ID" row.
+    TypeNew,
+    /// "Cancel" row.
+    Cancel,
+}
+
+/// Materialized snapshots of the vault's `MODEL_DIR` (pinned and complete).
+/// Single fallback policy for every caller (wizard V-11 and change): a
+/// `model_dir::resolve` error falls back to `model_dir::default_dir(vault)`,
+/// same as `rollback.rs`.
+#[must_use]
+pub(crate) fn materialized_snapshots(vault: &Path) -> Vec<SnapshotEntry> {
+    let models_base = model_dir::resolve(vault).unwrap_or_else(|_| model_dir::default_dir(vault));
+    list_snapshots(&models_base)
+        .into_iter()
+        .filter(|entry| snapshot_is_materialized(&entry.dir))
+        .collect()
+}
+
+/// Shared V-11 selector prompt (install/UI path and change path): snapshot
+/// rows + "Type a new HuggingFace ID" + "Cancel" (`NO_DEFAULT`, pinned text
+/// and index mapping).
+pub(crate) fn prompt_snapshot_choice(
+    ui: &dyn Ui,
+    entries: &[SnapshotEntry],
+    active_model: Option<&str>,
+    active_revision: Option<&str>,
+) -> Result<SnapshotChoice, WizardError> {
+    let options = v11_options(entries, active_model, active_revision);
+    let refs: Vec<&str> = options.iter().map(String::as_str).collect();
+    let index = ui.select("Installed model snapshot", &refs, NO_DEFAULT)?;
+    Ok(match entries.get(index) {
+        Some(entry) => SnapshotChoice::Snapshot {
+            model: entry.hf_id(),
+            sha: entry.sha().to_string(),
+        },
+        None if index == entries.len() => SnapshotChoice::TypeNew,
+        _ => SnapshotChoice::Cancel,
+    })
+}
+
 /// Active TOML Embedder (`None` if there is no config or the wizard did not write
 /// it).
 pub(crate) struct ActiveModel {
@@ -276,26 +350,7 @@ pub(crate) fn active_model(vault: &Path) -> Option<ActiveModel> {
     })
 }
 
-/// `true` when the snapshot is the active model+revision (compare by
-/// slug, SAME formula as `snapshot_dir`/D59; a configured revision, when
-/// present, must also match — S3c active rule).
-fn is_active_snapshot(name: &str, active: Option<&ActiveModel>) -> bool {
-    let Some(active) = active else {
-        return false;
-    };
-    let Some(model) = active.model.as_deref() else {
-        return false;
-    };
-    name.rsplit_once('@').is_some_and(|(slug, sha)| {
-        slug == model_slug(model)
-            && active
-                .revision
-                .as_deref()
-                .is_none_or(|revision| revision == sha)
-    })
-}
-
-/// C1/D1: name, directory and weight in GB with its badge (`update` if it
+/// C1/D1: name, directory and weight with its badge (`update` if it
 /// exists — re-select it and re-download to the SHA HEAD — or `install` if
 /// not; `delete` in D1).
 pub(crate) fn scan_panel(
@@ -308,7 +363,9 @@ pub(crate) fn scan_panel(
         out.push_str("(none)\n");
     }
     for entry in entries {
-        let mark = if is_active_snapshot(&entry.name, active) {
+        let active_model = active.and_then(|active| active.model.as_deref());
+        let active_revision = active.and_then(|active| active.revision.as_deref());
+        let mark = if entry_is_active(entry, active_model, active_revision) {
             " (active)"
         } else {
             ""
@@ -329,8 +386,12 @@ pub(crate) fn scan_panel(
 
 #[cfg(test)]
 mod tests {
-    use super::{format_weights, preferred_weight_bytes, snapshot_row, snapshot_rows, v11_options};
+    use super::{
+        entry_is_active, format_weights, preferred_weight_bytes, preferred_weight_files,
+        scan_panel, snapshot_row, snapshot_rows, v11_options, ActiveModel,
+    };
     use crate::application::SnapshotEntry;
+    use crate::domain::Provider;
     use std::path::PathBuf;
 
     fn write(dir: &std::path::Path, rel: &str, bytes: usize) {
@@ -347,6 +408,105 @@ mod tests {
             dir: PathBuf::from("/models").join(name),
             bytes,
         }
+    }
+
+    fn write_index(dir: &std::path::Path, body: &str) {
+        std::fs::write(dir.join("model.safetensors.index.json"), body).expect("index fixture");
+    }
+
+    /// gap7: an absolute or parent-dir shard name in `weight_map` is
+    /// rejected (never read outside the snapshot).
+    #[test]
+    fn preferred_weights_reject_absolute_and_parent_shard_names() {
+        let absolute_dir = tempfile::tempdir().expect("tempdir");
+        let absolute = absolute_dir
+            .path()
+            .join("outside.safetensors")
+            .display()
+            .to_string();
+        write_index(
+            absolute_dir.path(),
+            &format!("{{\"weight_map\":{{\"a\":\"{absolute}\"}}}}"),
+        );
+        assert!(
+            preferred_weight_files(absolute_dir.path()).is_none(),
+            "absolute shard name is rejected"
+        );
+        let parent_dir = tempfile::tempdir().expect("tempdir");
+        write_index(
+            parent_dir.path(),
+            "{\"weight_map\":{\"a\":\"../outside.safetensors\"}}",
+        );
+        assert!(
+            preferred_weight_files(parent_dir.path()).is_none(),
+            "parent-dir shard name is rejected"
+        );
+        assert_eq!(preferred_weight_bytes(parent_dir.path()), 0);
+    }
+
+    /// gap7: malformed JSON, an empty `weight_map` or a missing shard make
+    /// the weight unknown instead of summing anything.
+    #[test]
+    fn preferred_weights_reject_malformed_empty_and_missing_shard_index() {
+        let malformed = tempfile::tempdir().expect("tempdir");
+        write_index(malformed.path(), "{not json");
+        assert!(preferred_weight_files(malformed.path()).is_none());
+        assert_eq!(preferred_weight_bytes(malformed.path()), 0);
+
+        let empty = tempfile::tempdir().expect("tempdir");
+        write_index(empty.path(), "{\"weight_map\":{}}");
+        assert!(preferred_weight_files(empty.path()).is_none());
+
+        let missing = tempfile::tempdir().expect("tempdir");
+        write_index(
+            missing.path(),
+            "{\"weight_map\":{\"a\":\"model-00001-of-00002.safetensors\"}}",
+        );
+        assert!(preferred_weight_files(missing.path()).is_none());
+        assert_eq!(preferred_weight_bytes(missing.path()), 0);
+    }
+
+    /// gap7: root `model-*.safetensors` shards are used when there is no
+    /// index and no single preferred weight file.
+    #[test]
+    fn preferred_weights_fall_back_to_root_model_shards() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write(dir.path(), "model-00001-of-00002.safetensors", 100);
+        write(dir.path(), "model-00002-of-00002.safetensors", 200);
+        write(dir.path(), "pytorch_model-00001-of-00002.bin", 999_999);
+        assert_eq!(preferred_weight_bytes(dir.path()), 300);
+    }
+
+    /// gap8: the scan panel marks `(active)` only when the configured
+    /// revision matches; a legacy TOML without `revision` still matches by
+    /// slug.
+    #[test]
+    fn scan_panel_active_mark_honours_the_configured_revision() {
+        let sha_a = "1111111111111111111111111111111111111111";
+        let sha_b = "2222222222222222222222222222222222222222";
+        let e = entry(&format!("BAAI__bge-m3@{sha_a}"), 10);
+        let mismatched = ActiveModel {
+            provider: Provider::Local,
+            model: Some("BAAI/bge-m3".to_string()),
+            revision: Some(sha_b.to_string()),
+        };
+        let panel = scan_panel(std::slice::from_ref(&e), Some(&mismatched), "update");
+        assert!(
+            !panel.contains("(active)"),
+            "different revision is not active:\n{panel}"
+        );
+        assert!(!entry_is_active(&e, Some("BAAI/bge-m3"), Some(sha_b)));
+        let legacy = ActiveModel {
+            provider: Provider::Local,
+            model: Some("BAAI/bge-m3".to_string()),
+            revision: None,
+        };
+        let panel = scan_panel(std::slice::from_ref(&e), Some(&legacy), "update");
+        assert!(
+            panel.contains("(active)"),
+            "legacy TOML without revision matches by slug:\n{panel}"
+        );
+        assert!(entry_is_active(&e, Some("BAAI/bge-m3"), None));
     }
 
     /// ADR-036 preferred-format rule (mirror of `flow/vram.py:110-172`):

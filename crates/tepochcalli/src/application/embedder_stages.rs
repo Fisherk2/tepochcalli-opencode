@@ -20,7 +20,7 @@ use crate::ports::{emit_log, CommandRunner, HostProbe, HttpClient, Progress, Pro
 use super::embedder_config::{
     config_text, external_config, local_config, preserve_chunking_section,
     preserve_embedding_unknown_keys, preserve_extraction_section, with_trust_remote_code,
-    write_config,
+    write_config, EMBEDDING_MANAGED_KEYS,
 };
 use super::embedder_delete::{run_delete_stages, DeleteReport};
 use super::embedder_gate::take_remote_code_consent;
@@ -389,9 +389,8 @@ fn download_snapshot(
 }
 
 /// C3: updates `[embedding]` of the TOML (model + `revision` + chosen
-/// device). The device leaves the pick; If it doesn't come with it, the
-/// live value and ultimately the default of the flow — you never step on a
-/// `cuda:0` by hand.
+/// device); without a picked device the live value or the flow default
+/// wins — you never step on a `cuda:0` by hand.
 fn write_change_config(
     vault: &Path,
     picked: &Phase6Report,
@@ -402,40 +401,50 @@ fn write_change_config(
     let Some(packed) = packed else {
         return Err(WizardError::Internal);
     };
-    // The live body is read once: the `device` to be kept and the
-    // `[chunking]` at hand come out of it, which C3 never steps on (only
-    // `[embedding]` changes).
+    // The live body is read once: the `device`, the unknown `[embedding]`
+    // keys and the `[chunking]`/[`extraction`] sections come out of it (C3
+    // never steps on them; only `[embedding]` changes).
     let body = config_text(vault).unwrap_or_default();
     if picked.provider == Provider::Api.as_str() {
-        let built = external_config(
-            CHANGE_EXTERNAL_HEADER,
-            packed.model,
-            packed.key,
-            packed.api_base,
-            packed.last_probe,
-        );
-        // S3c: unknown `[embedding]` keys survive an API change too; the
-        // managed set owns the external keys PLUS the local-only
-        // `device`/`revision`, so a local -> API change never carries
-        // them into the API config.
-        let kept = preserve_embedding_unknown_keys(
-            &built,
-            &body,
-            &[
-                "provider",
-                "model",
-                "api_base",
-                "api_key",
-                "last_probe_dims",
-                "last_probe_latency_ms",
-                "device",
-                "revision",
-            ],
-        );
-        let out = preserve_extraction_section(&preserve_chunking_section(&kept, &body), &body);
-        return write_config(vault, &out).map(|()| None);
+        write_change_external(vault, &body, packed).map(|()| None)
+    } else {
+        write_change_local(vault, &body, picked, packed)
     }
-    let live = config_value(&body, "device");
+}
+
+/// C3 for an API destination: unknown `[embedding]` keys survive; the
+/// managed set owns `env_name_api_key`, `api_version`, `trust_remote_code`
+/// and the local-only `device`/`revision`.
+fn write_change_external(
+    vault: &Path,
+    body: &str,
+    packed: &Unpacked<'_>,
+) -> Result<(), WizardError> {
+    let built = external_config(
+        CHANGE_EXTERNAL_HEADER,
+        packed.model,
+        packed.key,
+        packed.api_base,
+        packed.last_probe,
+    );
+    let mut managed = EMBEDDING_MANAGED_KEYS.to_vec();
+    managed.extend(["env_name_api_key", "api_version", "trust_remote_code"]);
+    let kept = preserve_embedding_unknown_keys(&built, body, &managed);
+    let out = preserve_change_sections(&kept, body);
+    write_config(vault, &out)
+}
+
+/// C3 for a local destination: the chosen or live `device`,
+/// `consent`-gated `trust_remote_code`, and the API provider's known keys
+/// dropped so an API -> local change never carries `api_key`/`api_base`/
+/// `api_version`/`last_probe_*`/`env_name_api_key`.
+fn write_change_local(
+    vault: &Path,
+    body: &str,
+    picked: &Phase6Report,
+    packed: &Unpacked<'_>,
+) -> Result<Option<String>, WizardError> {
+    let live = config_value(body, "device");
     let device = picked
         .device
         .as_deref()
@@ -469,31 +478,23 @@ fn write_change_config(
     if consent {
         out = with_trust_remote_code(&out);
     }
-    // S3c: unknown `[embedding]` keys (`precision`, an existing
-    // `trust_remote_code`, invented future keys) survive verbatim. With fresh
-    // consent the managed set also owns `trust_remote_code` (the builder
-    // just wrote `true`; an old `false` must not shadow it). The set also
-    // owns the API provider's known keys, so an API -> local change never
-    // carries `api_key`/`api_base`/`api_version`/`last_probe_*`/
-    // `env_name_api_key` (an `[embedding]` key, `config_migration`) into
-    // the local config — preservation covers unknown keys only.
-    let mut managed: Vec<&str> = vec![
-        "provider",
-        "model",
-        "revision",
-        "device",
-        "api_key",
-        "api_base",
-        "api_version",
-        "last_probe_dims",
-        "last_probe_latency_ms",
-        "env_name_api_key",
-    ];
+    // S3c: unknown `[embedding]` keys (`precision`, invented future keys)
+    // survive verbatim. With fresh consent the managed set also owns
+    // `trust_remote_code` (the builder just wrote `true`; an old `false`
+    // must not shadow it); without consent an existing one survives.
+    let mut managed = EMBEDDING_MANAGED_KEYS.to_vec();
+    managed.extend(["api_version", "env_name_api_key"]);
     if consent {
         managed.push("trust_remote_code");
     }
-    let out = preserve_embedding_unknown_keys(&out, &body, &managed);
-    let out = preserve_extraction_section(&preserve_chunking_section(&out, &body), &body);
+    let out = preserve_embedding_unknown_keys(&out, body, &managed);
+    let out = preserve_change_sections(&out, body);
     write_config(vault, &out)?;
     Ok(Some(device.to_string()))
+}
+
+/// Shared C3 tail: keeps the old `[chunking]` and `[extraction]` sections
+/// verbatim on top of the new body.
+fn preserve_change_sections(new_body: &str, old_body: &str) -> String {
+    preserve_extraction_section(&preserve_chunking_section(new_body, old_body), old_body)
 }

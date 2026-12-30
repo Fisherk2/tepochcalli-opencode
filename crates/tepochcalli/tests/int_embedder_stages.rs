@@ -17,7 +17,7 @@ use tepochcalli::application::embedder_menu::{
     preselect_choice, preselect_external_model, preselect_model,
 };
 use tepochcalli::application::{
-    format_gb, list_snapshots, run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome,
+    list_snapshots, run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome,
 };
 use tepochcalli::domain::{CancelToken, EmbedderChoice, Stage, WizardError};
 use tepochcalli::ports::{CommandOutput, CommandRunner, Ui};
@@ -98,8 +98,6 @@ fn c1_lists_snapshots_with_badges_without_spawning() {
         entries[0].bytes, 2_500_000,
         "preferred-format weight only (ADR-036): config.json never counts"
     );
-    assert_eq!(format_gb(2_500_000), "0.00 GB");
-    assert_eq!(format_gb(1_500_000_000), "1.50 GB");
 }
 
 /// C2 accumulates: the old snapshot survives and the TOML points to the new one (via `--model` with a revision).
@@ -511,6 +509,33 @@ fn change_through_the_menu_downloads_and_accumulates() {
         "pinned to the metadata SHA, got: {:?}",
         calls[0].args
     );
+}
+
+/// gap11: V-11 "Cancel" on the change path aborts with `UserAborted`
+/// without touching the config or spawning a download.
+#[test]
+fn change_v11_cancel_row_aborts_without_writing() {
+    let vault = vault_with(
+        OLD_MODEL,
+        &[(OLD_MODEL, OLD_SHA, 10), (NEW_MODEL, NEW_SHA, 10)],
+    );
+    let toml = vault.path().join(".tepochcalli/tepochcalli.toml");
+    let before = std::fs::read(&toml).expect("toml before");
+    // V-10 CPU row, then V-11 Cancel (2 snapshots + TypeNew + Cancel = 3).
+    let ui = TapUi::new(vec![0, 3], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+    let err =
+        run_embedder_change(&deps, vault.path(), &confirmed()).expect_err("V-11 cancel aborts");
+    assert_eq!(err, WizardError::UserAborted);
+    assert_eq!(
+        std::fs::read(&toml).expect("toml after"),
+        before,
+        "config untouched"
+    );
+    assert!(proc.calls().is_empty(), "no download spawns");
 }
 
 /// Local D1–D3: D2 deletes the active snapshot, D3 empties the config and V-17 names what was deleted,
@@ -974,6 +999,85 @@ fn has_key_line(body: &str, key: &str) -> bool {
             .strip_prefix(key)
             .is_some_and(|rest| rest.trim_start().starts_with('='))
     })
+}
+
+/// B1/S3c: an API -> API Change must drop the old provider's managed keys
+/// (`env_name_api_key`, `api_version`, `trust_remote_code`, plus `api_base`
+/// and `last_probe_*`) while a truly unknown key (`precision`) survives
+/// verbatim.
+#[test]
+fn c3_cross_provider_api_to_api_drops_api_keys_keeps_unknown() {
+    let vault = old_vault();
+    let toml = vault.path().join(".tepochcalli/tepochcalli.toml");
+    std::fs::write(
+        &toml,
+        "[embedding]\nprovider = \"litellm\"\nmodel = \"openai/old-embed\"\n\
+         api_key = \"sk-old-secret\"\napi_base = \"https://example.invalid/v1\"\n\
+         api_version = \"2024-01-01\"\nlast_probe_dims = 384\nlast_probe_latency_ms = 42\n\
+         env_name_api_key = \"OLD_ENV_NAME\"\ntrust_remote_code = true\nprecision = \"fp16\"\n",
+    )
+    .expect("api -> api toml fixture");
+
+    preselect_external_model(
+        "openai/new-embed",
+        None,
+        "sk-new-secret",
+        None,
+        &host_16gb(),
+    );
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+    run_embedder_change(&deps, vault.path(), &confirmed()).expect("api -> api change");
+
+    let body = std::fs::read_to_string(&toml).expect("config written in C3");
+    for dropped in [
+        "api_base",
+        "api_version",
+        "last_probe_dims",
+        "last_probe_latency_ms",
+        "env_name_api_key",
+        "trust_remote_code",
+    ] {
+        assert!(
+            !has_key_line(&body, dropped),
+            "stale API key `{dropped}` must not survive an API -> API change:\n{body}"
+        );
+    }
+    assert!(
+        body.contains("api_key = \"sk-new-secret\""),
+        "the new managed key is written:\n{body}"
+    );
+    assert!(
+        !body.contains("sk-old-secret"),
+        "old secret is gone:\n{body}"
+    );
+    assert!(
+        !body.contains("OLD_ENV_NAME"),
+        "old env reference is gone:\n{body}"
+    );
+    assert!(
+        !body.contains("2024-01-01"),
+        "old api_version is gone:\n{body}"
+    );
+    assert!(
+        has_key_line(&body, "precision"),
+        "unknown precision survives:\n{body}"
+    );
+    assert!(
+        body.contains("precision = \"fp16\""),
+        "precision verbatim:\n{body}"
+    );
+    assert!(
+        body.contains("model = \"openai/new-embed\""),
+        "managed model written:\n{body}"
+    );
+    assert!(
+        body.contains("api_key = \"sk-new-secret\""),
+        "managed API key written:\n{body}"
+    );
 }
 
 /// S3c follow-up (code review): preservation covers UNKNOWN keys only.

@@ -19,7 +19,7 @@ use tepochcalli::application::embedder_menu::{
     ask_cuda_device, preselect_choice, preselect_embedder, preselect_external_model,
     preselect_local_model, set_embedder_device, take_preselected, Phase6Deps,
 };
-use tepochcalli::application::embedder_menu::{snapshot_rows, v11_options};
+use tepochcalli::application::{snapshot_rows, v11_options};
 use tepochcalli::domain::{CancelToken, EmbedderChoice, WizardError};
 use tepochcalli::ports::{
     cuda_unavailable_note, hardware_lines, CommandOutput, CommandRunner, GpuInfo, GpuProbeOutcome,

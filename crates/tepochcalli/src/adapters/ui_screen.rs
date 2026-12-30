@@ -6,7 +6,13 @@
 //! `adapters/`. Here they are only re-exported so as not to break the
 //! existing paths (`adapters::ui_screen::…`) and `frame()` – the `== …
 //! ==` frame of the **non**-Screen panels (faults, warnings) – remains
-//! in place.
+//! in place. The shared `base`/`scopes_lines`/`absolute_vault` builders
+//! live here so screen modules (`ui_wizard`, `ui_wizard_model`,
+//! `embedder_v12`) share them without a back-edge.
+
+use std::path::Path;
+
+use crate::application::HomeView;
 
 pub use crate::ports::{
     clear_screen, hardware_block, hardware_lines, header_line, menu_screen, menu_status,
@@ -19,6 +25,48 @@ pub use crate::ports::{
 #[must_use]
 pub fn frame(title: &str) -> String {
     format!("== {title} ==")
+}
+
+/// Absolute vault path for line `📂` (the image, not a guess).
+#[must_use]
+pub fn absolute_vault(path: &Path) -> String {
+    std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+pub(crate) fn base(
+    view: &HomeView,
+    title: &str,
+    notice: Option<String>,
+    keys: Option<&'static str>,
+    decoration: Decoration,
+    body: String,
+) -> Screen {
+    Screen {
+        title: title.to_string(),
+        wizard: view.wizard.clone(),
+        installed: view.installed.clone(),
+        embedder: view.embedder_detail.clone(),
+        vault: absolute_vault(Path::new(&view.vault)),
+        keys,
+        intro: None,
+        notice,
+        decoration,
+        footer: true,
+        body,
+    }
+}
+
+/// Scope lines (` - {scope}`) without heading: the heading goes in
+/// the `intro` field of the Screen (`📂 {vault} -> {intro}`).
+pub(crate) fn scopes_lines(scopes: &[&str]) -> String {
+    let mut out = String::new();
+    for scope in scopes {
+        out.push_str(&format!("  - {scope}\n"));
+    }
+    out
 }
 
 #[cfg(test)]
