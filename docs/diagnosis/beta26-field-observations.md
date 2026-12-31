@@ -517,5 +517,17 @@ a hermetic run never contacts that endpoint.
 
 ---
 
+### Five-axis review of Phase 6.15 (`75e35e2..0de1e24`) and fixes (2026-12-30/31)
+
+Scope: 24 commits, 96 files, +5789/−2101, reviewed on five axes (correctness, readability, architecture, security ×4 reviewers, performance ×2); every P1 was re-verified in the tree before acceptance. Verdict at `0de1e24`: **0 P0, 16 P1, ~35 P2**.
+
+- **P1 fixed:** forged child failure line (`refresh_child` anchor); `cause=` moved ahead of the 300-char detail; `search` device failures now `E_INSUFFICIENT_VRAM` (spec table row updated); down-shift armed by an explicit `is_local_cuda` flag; `spec-rag-engine` FZ-2 beta.27 amendment (window 8 / `max_inflight=1`, down-shift, scan-level semaphore, residual S2c); stable-0.1.0 silent trail lines (`warn_event`/`emit_warn`); `opencode.json` written `0600` with `create_new` + `O_NOFOLLOW`; Update permissions replacement warned with the U1 backup; the "does not claim they have landed" statuses flipped; TD-32/100/105 figures refreshed; the three >1000 Rust test files split (all now ≤500, `int_phase_f8_mcp_merge` 593); publish/release workflow guards (main ancestor, tag checkout, conditional prerelease, no `--clobber`).
+- **Owner decisions:** extend `E_INSUFFICIENT_VRAM` to `search`; warn (do not change) the wholesale permissions policy; fix all three workflow gaps; document rather than change the local-CUDA window; split the three test files.
+- **Accepted / deferred as TD-109…TD-113:** module-global `refresh_state` (four test reset fixtures); `embedder_snapshots` responsibilities and no Rust/Python weight parity pin; compressed `"device=cpu"` hint and the `required_mib=0` sentinel; e2e pre-warm skip without `python3`; pre-existing 501–1000 band files without a recorded justification.
+- **Rejected finding:** rejecting symlinked weight files (AB-02) — HF snapshots link to `../../blobs/` (`snapshots.rs:75-78`); only `weight_map` components are restricted to `Normal`/`CurDir` and `list_snapshots` stops following a symlinked snapshot dir.
+- **Gates after the fixes:** `just quality` 1305 passed · `just rust-ci` 880/0/4 · `just md-lint` 0 issues / 108 files. The full `just ci` chunks and `just coverage` were not re-run after the fixes: the release gate must repeat them.
+
+---
+
 _Diagnosis created for the beta.26 field cycle (owner report, 2026-12-29). Update this file if a
 fix reveals additional insights._
