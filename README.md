@@ -237,8 +237,7 @@ cargo install --path crates/tepochcalli --locked
 | `install` | Install the payload into the target vault |
 | `update` | Replace payload files via atomic staging; backs up `tepochcalli.toml` and `opencode.json` to `.tepochcalli-backup-<UTC>/` ([ADR-022](docs/adr/adr-022-instalacion-staging-atomico.md), [ADR-024](docs/adr/adr-024-update-backup-merge.md)) |
 | `config embedder` | Pick provider / model / device; `--confirm` required; rebuilds the index |
-| `reindex` | Full re-index; `--confirm` required |
-| `remove` | Remove the installer artifacts; `--confirm` required. Canonical since `0.1.0-beta.7` per [ADR-019](docs/adr/adr-019-asistente-cli-consola.md); `uninstall`/`desinstall` are deprecated aliases that name `remove` and expire at stable `0.1.0` |
+| `remove` | Remove the installer artifacts; `--confirm` required. Canonical since `0.1.0-beta.7` per [ADR-019](docs/adr/adr-019-asistente-cli-consola.md); `uninstall`/`desinstall` were deprecated aliases naming `remove` and were removed in `0.1.0-beta.23` (only canonical `remove` remains) |
 
 ### Flags
 

@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > Earlier pre-release detail (the 0.1.0-beta.1 … 0.1.0-beta.26 series) is kept in git history (`git log -- CHANGELOG.md`) and in the corresponding wheels on PyPI; this file carries one curated section per stable version.
 
-## [0.1.0] - 2026-12-29
+## [0.1.0] - 2026-12-31
 
-First stable version, prepared 2026-12-29: one curated summary of everything the pre-release series delivered, plus the final field fixes. Upgrading from any earlier build gets the full set below; a model-index change still requires a re-index.
+First stable version, prepared 2026-12-31: one curated summary of everything the pre-release series delivered, plus the final field fixes. Upgrading from any earlier build gets the full set below; a model-index change still requires a re-index.
 
 ### Added
 
