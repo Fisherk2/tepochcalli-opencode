@@ -12,10 +12,34 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use common::helpers::write_rel;
-use common::{cmd_ok, host_16gb, FakeHttp, FakePayload, LogSink, TapUi};
+use common::{cmd_ok, host_16gb, FakeHttp, FakePayload, LogSink, RecordingProc, TapUi};
+use tepochcalli::application::update::prewarm_bytecode;
 use tepochcalli::ports::{CommandOutput, CommandRunner};
 use tepochcalli::WizardError;
 use tepochcalli::{run_update, UpdateDeps};
+
+/// gap14: the missing-venv-python skip is a defensive guard (a successful
+/// Update always verified the interpreter in U5), so it is covered directly
+/// instead of through `run_update`.
+#[test]
+fn prewarm_skips_without_venv_python_and_never_spawns() {
+    let vault = tempfile::tempdir().expect("vault");
+    std::fs::create_dir_all(vault.path().join(".tepochcalli/mcp")).expect("mcp dir");
+    let sink = LogSink::install();
+    let proc = RecordingProc::scripted([]);
+    prewarm_bytecode(vault.path(), &proc);
+    let log = sink.text();
+    LogSink::uninstall();
+
+    assert!(
+        proc.calls().is_empty(),
+        "no spawn without the venv interpreter"
+    );
+    assert!(
+        log.contains("U5 bytecode pre-warm skipped: venv python missing"),
+        "the skip is logged:\n{log}"
+    );
+}
 
 /// Same lock in vault and payload (empty delta, `none` provider: hermetic).
 const LOCK: &str = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.15.0+cpu\"\n";

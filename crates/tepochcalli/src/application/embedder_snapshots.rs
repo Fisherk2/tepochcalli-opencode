@@ -65,8 +65,10 @@ const WEIGHT_EXTS: [&str; 4] = ["safetensors", "bin", "pt", "pth"];
 /// Weight file with the size from the same metadata lookup.
 type WeightFile = (PathBuf, u64);
 
-/// Size of `path` when it is an existing regular file (follows symlinks).
+/// Size of `path` when it is an existing readable regular file (follows symlinks).
 fn file_bytes(path: &Path) -> Option<u64> {
+    // Open first: metadata alone succeeds on an unreadable (`chmod 000`) file.
+    std::fs::File::open(path).ok()?;
     std::fs::metadata(path)
         .ok()
         .filter(|meta| meta.is_file())
@@ -87,7 +89,12 @@ fn index_shards(dir: &Path) -> Option<Vec<WeightFile>> {
     for value in weight_map.values() {
         let name = value.as_str()?;
         let candidate = Path::new(name);
-        if candidate.is_absolute() || candidate.components().any(|c| c == Component::ParentDir) {
+        // Symlinked snapshots stay readable (HF links to ../../blobs/); only
+        // escaping components are rejected.
+        if candidate
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+        {
             return None;
         }
         names.insert(name.to_string());
@@ -151,8 +158,9 @@ fn recursive_weight_files(dir: &Path) -> Option<Vec<WeightFile>> {
                     .iter()
                     .any(|suffix| path.extension().is_some_and(|ext| ext == *suffix))
             {
-                let bytes = std::fs::metadata(&path).map_or(0, |meta| meta.len());
-                found.push((path, bytes));
+                if let Some(entry) = file_bytes(&path).map(|bytes| (path, bytes)) {
+                    found.push(entry);
+                }
             }
         }
     }
@@ -194,7 +202,9 @@ pub fn list_snapshots(models_base: &Path) -> Vec<SnapshotEntry> {
         .filter(|name| snapshot_name_is_pinned(name))
         .filter_map(|name| {
             let dir = models_base.join(&name);
-            dir.is_dir().then(|| SnapshotEntry {
+            // symlink_metadata: a symlinked snapshot directory is not listed.
+            let meta = std::fs::symlink_metadata(&dir).ok()?;
+            meta.is_dir().then(|| SnapshotEntry {
                 bytes: preferred_weight_bytes(&dir),
                 name,
                 dir,
@@ -240,6 +250,19 @@ pub(crate) fn entry_is_active(
         && active_revision.is_none_or(|revision| revision == entry.sha())
 }
 
+/// Badge suffix of an active entry (`" (active)"` / `""`).
+fn active_mark(
+    entry: &SnapshotEntry,
+    active_model: Option<&str>,
+    active_revision: Option<&str>,
+) -> &'static str {
+    if entry_is_active(entry, active_model, active_revision) {
+        " (active)"
+    } else {
+        ""
+    }
+}
+
 /// V-11 row (ADR-020 Amendment 2026-12-29): `<hf-id> @ <sha7> (<weight>)
 /// [(active)]`, weight = [`format_weights`] of the preferred-format bytes.
 #[must_use]
@@ -248,11 +271,7 @@ pub fn snapshot_row(
     active_model: Option<&str>,
     active_revision: Option<&str>,
 ) -> String {
-    let mark = if entry_is_active(entry, active_model, active_revision) {
-        " (active)"
-    } else {
-        ""
-    };
+    let mark = active_mark(entry, active_model, active_revision);
     format!(
         "{} @ {} ({}){mark}",
         entry.hf_id(),
@@ -274,6 +293,33 @@ pub fn snapshot_rows(
         .collect()
 }
 
+/// V-11 select choices paired with their label, in option order: snapshot
+/// rows, then "Type a new HuggingFace ID", then "Cancel".
+pub(crate) fn v11_pairs(
+    entries: &[SnapshotEntry],
+    active_model: Option<&str>,
+    active_revision: Option<&str>,
+) -> Vec<(String, SnapshotChoice)> {
+    let mut pairs: Vec<(String, SnapshotChoice)> = entries
+        .iter()
+        .map(|entry| {
+            (
+                snapshot_row(entry, active_model, active_revision),
+                SnapshotChoice::Snapshot {
+                    model: entry.hf_id(),
+                    sha: entry.sha().to_string(),
+                },
+            )
+        })
+        .collect();
+    pairs.push((TYPE_NEW_LABEL.to_string(), SnapshotChoice::TypeNew));
+    pairs.push((
+        super::embedder_options::CANCEL_LABEL.to_string(),
+        SnapshotChoice::Cancel,
+    ));
+    pairs
+}
+
 /// V-11 select options: snapshot rows + "Type a new HuggingFace ID" +
 /// "Cancel" (nothing preselected — `NO_DEFAULT` at the `Ui` seam).
 #[must_use]
@@ -282,13 +328,14 @@ pub fn v11_options(
     active_model: Option<&str>,
     active_revision: Option<&str>,
 ) -> Vec<String> {
-    let mut options = snapshot_rows(entries, active_model, active_revision);
-    options.push(TYPE_NEW_LABEL.to_string());
-    options.push(super::embedder_options::CANCEL_LABEL.to_string());
-    options
+    v11_pairs(entries, active_model, active_revision)
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect()
 }
 
 /// Outcome of the V-11 snapshot selector shared by install and change.
+#[derive(Clone)]
 pub(crate) enum SnapshotChoice {
     /// An installed materialized snapshot (hf id + pinned sha).
     Snapshot { model: String, sha: String },
@@ -320,17 +367,12 @@ pub(crate) fn prompt_snapshot_choice(
     active_model: Option<&str>,
     active_revision: Option<&str>,
 ) -> Result<SnapshotChoice, WizardError> {
-    let options = v11_options(entries, active_model, active_revision);
-    let refs: Vec<&str> = options.iter().map(String::as_str).collect();
+    let pairs = v11_pairs(entries, active_model, active_revision);
+    let refs: Vec<&str> = pairs.iter().map(|(label, _)| label.as_str()).collect();
     let index = ui.select("Installed model snapshot", &refs, NO_DEFAULT)?;
-    Ok(match entries.get(index) {
-        Some(entry) => SnapshotChoice::Snapshot {
-            model: entry.hf_id(),
-            sha: entry.sha().to_string(),
-        },
-        None if index == entries.len() => SnapshotChoice::TypeNew,
-        _ => SnapshotChoice::Cancel,
-    })
+    Ok(pairs
+        .get(index)
+        .map_or(SnapshotChoice::Cancel, |(_, choice)| choice.clone()))
 }
 
 /// Active TOML Embedder (`None` if there is no config or the wizard did not write
@@ -362,14 +404,10 @@ pub(crate) fn scan_panel(
     if entries.is_empty() {
         out.push_str("(none)\n");
     }
+    let active_model = active.and_then(|active| active.model.as_deref());
+    let active_revision = active.and_then(|active| active.revision.as_deref());
     for entry in entries {
-        let active_model = active.and_then(|active| active.model.as_deref());
-        let active_revision = active.and_then(|active| active.revision.as_deref());
-        let mark = if entry_is_active(entry, active_model, active_revision) {
-            " (active)"
-        } else {
-            ""
-        };
+        let mark = active_mark(entry, active_model, active_revision);
         out.push_str(&format!(
             "{}  {}  {}  [{badge}]{mark}\n",
             entry.name,
@@ -388,7 +426,8 @@ pub(crate) fn scan_panel(
 mod tests {
     use super::{
         entry_is_active, format_weights, preferred_weight_bytes, preferred_weight_files,
-        scan_panel, snapshot_row, snapshot_rows, v11_options, ActiveModel,
+        scan_panel, snapshot_row, snapshot_rows, v11_options, v11_pairs, ActiveModel,
+        SnapshotChoice,
     };
     use crate::application::SnapshotEntry;
     use crate::domain::Provider;
@@ -431,6 +470,14 @@ mod tests {
         assert!(
             preferred_weight_files(absolute_dir.path()).is_none(),
             "absolute shard name is rejected"
+        );
+        write_index(
+            absolute_dir.path(),
+            "{\"weight_map\":{\"a\":\"/etc/passwd\"}}",
+        );
+        assert!(
+            preferred_weight_files(absolute_dir.path()).is_none(),
+            "absolute /etc/passwd shard name is rejected"
         );
         let parent_dir = tempfile::tempdir().expect("tempdir");
         write_index(
@@ -539,6 +586,39 @@ mod tests {
         assert_eq!(preferred_weight_bytes(dir.path()), 300);
     }
 
+    /// AB-03: a symlinked snapshot directory is not listed.
+    #[cfg(unix)]
+    #[test]
+    fn list_snapshots_skips_symlinked_snapshot_dirs() {
+        let base = tempfile::tempdir().expect("models base");
+        let real = tempfile::tempdir().expect("real snapshot");
+        let name = "BAAI__bge-m3@2222222222222222222222222222222222222222";
+        std::fs::write(real.path().join("model.safetensors"), vec![7u8; 10])
+            .expect("weight fixture");
+        std::os::unix::fs::symlink(real.path(), base.path().join(name))
+            .expect("symlinked snapshot dir");
+        let listed = super::list_snapshots(base.path());
+        assert!(
+            listed.is_empty(),
+            "symlinked snapshot dir is not listed: {listed:?}"
+        );
+    }
+
+    /// AI-05: an unreadable weight file is skipped; all unreadable ⇒ unknown.
+    #[cfg(unix)]
+    #[test]
+    fn recursive_weight_skips_unreadable_files() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let weight = dir.path().join("weights.bin");
+        std::fs::write(&weight, vec![7u8; 10]).expect("weight fixture");
+        std::fs::set_permissions(&weight, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod 000");
+        let bytes = preferred_weight_bytes(dir.path());
+        let _ = std::fs::set_permissions(&weight, std::fs::Permissions::from_mode(0o600));
+        assert_eq!(bytes, 0, "unreadable weight is unknown, not sized");
+    }
+
     /// Fallback: recursive weight formats only, `optimizer.pt` excluded.
     #[test]
     fn preferred_weight_fallback_recurses_and_excludes_optimizer() {
@@ -555,6 +635,23 @@ mod tests {
         assert_eq!(format_weights(512), "Weights 512 B");
         assert_eq!(format_weights(1_500_000), "Weights 1.43 MiB");
         assert_eq!(format_weights(1_610_612_736), "Weights 1.50 GiB");
+    }
+
+    /// RD-10: the paired list order matches `v11_options` and maps each row.
+    #[test]
+    fn v11_pairs_order_matches_options() {
+        let sha = "2222222222222222222222222222222222222222";
+        let entries = [entry(&format!("BAAI__bge-m3@{sha}"), 10)];
+        let pairs = v11_pairs(&entries, Some("BAAI/bge-m3"), Some(sha));
+        let labels: Vec<String> = pairs.iter().map(|(label, _)| label.clone()).collect();
+        assert_eq!(
+            labels,
+            v11_options(&entries, Some("BAAI/bge-m3"), Some(sha)),
+            "pairs order is the option order"
+        );
+        assert!(matches!(pairs[0].1, SnapshotChoice::Snapshot { .. }));
+        assert!(matches!(pairs[1].1, SnapshotChoice::TypeNew));
+        assert!(matches!(pairs[2].1, SnapshotChoice::Cancel));
     }
 
     /// V-11 row (ADR-020 Amendment 2026-12-29): `<hf-id> @ <sha7> (<weight>)

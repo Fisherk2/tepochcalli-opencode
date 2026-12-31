@@ -105,14 +105,15 @@ fn update_sin_tty_nombra_sus_sub_hitos_en_texto_plano() {
     let stderr = stderr_text(&out);
     assert_eq!(out.status.code(), Some(0), "stderr:\n{stderr}");
     assert_plain_text(&stderr, "update");
-    // U1–U5 S4: backup, config, staging, validation, 2 publishes (the
-    // `opencode.json` is merged by U2, never the raw payload), `.gitignore`
-    // tidy, venv, deps and closing.
+    // U1–U5 S4: backup, config, staging, validation, permissions update,
+    // 2 publishes (the `opencode.json` is merged by U2, never the raw
+    // payload), `.gitignore` tidy, venv, deps and closing.
     for expected in [
         "✔ Backing up configurations… (",
         "✔ Updating configuration… (",
         "✔ Staging payload (",
         "✔ Validating staging (",
+        "✔ Updating permissions (",
         "✔ Publishing .opencode/ (",
         "✔ Publishing .tepochcalli/ (",
         "✔ Tidying .gitignore (",

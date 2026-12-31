@@ -33,7 +33,7 @@ use std::time::Instant;
 
 use crate::domain::{CancelToken, Stage, WizardError};
 use crate::ports::{
-    emit_log, run_stage, CommandRunner, HostProbe, HttpClient, PayloadSource, Progress,
+    emit_log, emit_warn, run_stage, CommandRunner, HostProbe, HttpClient, PayloadSource, Progress,
     ProgressSpec, Ui,
 };
 
@@ -155,7 +155,7 @@ pub fn run_update_with_cancel(
     // publish per entry, U4, U5 and Done.
     let spec = ProgressSpec {
         title: "Updating (H7)".to_string(),
-        steps: 2 + 2 + PUBLISH_SCOPES.len() + 2 + 1,
+        steps: 2 + 3 + PUBLISH_SCOPES.len() + 2 + 1,
         eta: None,
         stage: Some("U"),
         header: Some(super::installed::operation_header(
@@ -346,7 +346,7 @@ fn staged_payload_permissions(staging: &Path) -> Option<serde_json::Value> {
         .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
         .and_then(|doc| doc.get(PERMISSIONS_KEY).cloned());
     if permissions.is_none() {
-        emit_log(
+        emit_warn(
             "U3 permissions propagation skipped: staged opencode.json missing or without permissions",
         );
     }
@@ -355,11 +355,14 @@ fn staged_payload_permissions(staging: &Path) -> Option<serde_json::Value> {
 
 /// S5b seam: propagate the staged payload's `permissions` into the vault
 /// file (payload wins wholesale; see
-/// [`propagate_payload_permissions`]). No payload key ⇒ no-op.
-fn refresh_permissions_from_staged(staging: &Path, vault: &Path) -> Result<(), WizardError> {
+/// [`propagate_payload_permissions`]). No payload key ⇒ no-op. Returns
+/// whether the vault `opencode.json` changed.
+fn refresh_permissions_from_staged(staging: &Path, vault: &Path) -> Result<bool, WizardError> {
     match staged_payload_permissions(staging) {
-        Some(permissions) => propagate_payload_permissions(vault, &permissions).map(|_| ()),
-        None => Ok(()),
+        Some(permissions) => {
+            propagate_payload_permissions(vault, &permissions).map(|report| report.changed)
+        }
+        None => Ok(false),
     }
 }
 
@@ -390,14 +393,18 @@ fn stage_publish_and_tidy(
         payload.stage_scopes(staging, &UPDATE_SCOPES, &UPDATE_EXCLUDES, Some(cancel))
     })?;
     run_stage(progress, "Validating staging", || {
-        staging::validate(staging)?;
-        // S5b: propagate the staged payload's `permissions` (payload wins)
-        // into the vault file U2 already merged by key. Kept inside this
-        // pinned stage label (`e2e_progress_h7_h8` pins the visible stage
-        // sequence) and inside the U1 rollback region: a failure here
-        // reaches `rollback_update`, which restores both configs
-        // byte-for-byte.
-        refresh_permissions_from_staged(staging, vault)
+        staging::validate(staging)
+    })?;
+    // S5b: propagate the staged payload's `permissions` (payload wins)
+    // into the vault file U2 already merged by key, inside the U1 rollback
+    // region: a failure here reaches `rollback_update`.
+    run_stage(progress, "Updating permissions", || {
+        if refresh_permissions_from_staged(staging, vault)? {
+            emit_warn(
+                "Update replaced the vault permissions array with the payload's; the previous opencode.json is in the U1 backup (.tepochcalli-backup-*)",
+            );
+        }
+        Ok(())
     })?;
     // Live and extra effective lock, BEFORE publishing: after the
     // `rename` the vault lock is already the new one and the V‑19/U5
@@ -580,13 +587,13 @@ fn run_u5(
 /// inert). `compileall` only compiles to `__pycache__` (the location the
 /// Python 3 importer actually loads); it executes no payload code, so
 /// `torch`/`cocoindex` are never imported. Spawn failure, timeout and
-/// non-zero exit are logged and ignored, and the caller runs this outside
-/// the rollback compensation: the update never fails because of it. No
-/// cancel token is wired — the child is bounded by [`PREWARM_TIMEOUT`].
-/// Trail lines go through `emit_log`, quiet under the default
-/// `tepochcalli=warn` filter on stable `0.1.0` (house-wide, not pre-warm
-/// specific).
-fn prewarm_bytecode(vault: &Path, proc: &dyn CommandRunner) {
+/// non-zero exit are logged at warn and ignored, and the caller runs this
+/// outside the rollback compensation: the update never fails because of it.
+/// The child runs through the passed `CommandRunner` (the CLI's
+/// `CancelAwareProc` kills it on cancel) and is bounded by
+/// [`PREWARM_TIMEOUT`]. The success line stays at info (quiet under the
+/// default `tepochcalli=warn` filter on stable `0.1.0`, house-wide).
+pub fn prewarm_bytecode(vault: &Path, proc: &dyn CommandRunner) {
     let dirs: Vec<PathBuf> = PREWARM_SUBDIRS
         .iter()
         .map(|sub| vault.join(RUNTIME_DIR).join(sub))
@@ -597,87 +604,32 @@ fn prewarm_bytecode(vault: &Path, proc: &dyn CommandRunner) {
     }
     let python = venv_python(&vault.join(RUNTIME_DIR).join(VENV_DIR_NAME));
     if !python.is_file() {
-        emit_log("U5 bytecode pre-warm skipped: venv python missing");
+        emit_warn("U5 bytecode pre-warm skipped: venv python missing");
         return;
     }
     let Some(program) = python.to_str() else {
-        emit_log("U5 bytecode pre-warm skipped: venv python path is not UTF-8");
+        emit_warn("U5 bytecode pre-warm skipped: venv python path is not UTF-8");
         return;
     };
     const FLAGS: [&str; 4] = ["-P", "-m", "compileall", "-q"];
     let mut args: Vec<&str> = FLAGS.to_vec();
     for dir in &dirs {
         let Some(path) = dir.to_str() else {
-            emit_log("U5 bytecode pre-warm skipped: subdir path is not UTF-8");
+            emit_warn("U5 bytecode pre-warm skipped: subdir path is not UTF-8");
             continue;
         };
         args.push(path);
     }
     if args.len() == FLAGS.len() {
+        emit_warn("U5 bytecode pre-warm skipped: no runtime subdir path is UTF-8");
         return;
     }
     match proc.run_with_timeout(program, &args, vault, &[], PREWARM_TIMEOUT) {
         Ok(out) if out.status == 0 => emit_log("U5 bytecode pre-warm done"),
-        Ok(out) => emit_log(&format!(
+        Ok(out) => emit_warn(&format!(
             "U5 bytecode pre-warm failed (ignored): compileall exit {}",
             out.status
         )),
-        Err(err) => emit_log(&format!("U5 bytecode pre-warm failed (ignored): {err}")),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::{Arc, Mutex};
-
-    /// gap14: the missing-venv-python skip is a defensive guard (a successful
-    /// Update always verified the interpreter in U5), so it is covered
-    /// directly here instead of through `run_update`.
-    #[test]
-    fn prewarm_skips_without_venv_python_and_never_spawns() {
-        struct RecordProc(Mutex<Vec<String>>);
-        impl CommandRunner for RecordProc {
-            fn run(
-                &self,
-                program: &str,
-                args: &[&str],
-                _cwd: &Path,
-                _env: &[(&str, &str)],
-            ) -> Result<crate::ports::CommandOutput, WizardError> {
-                self.0
-                    .lock()
-                    .expect("calls")
-                    .push(format!("{program} {}", args.join(" ")));
-                Err(WizardError::Internal)
-            }
-        }
-        struct Capture(Mutex<Vec<String>>);
-        impl crate::ports::LiveOutput for Capture {
-            fn log(&self, line: &str) {
-                self.0.lock().expect("log").push(line.to_string());
-            }
-            fn progress(&self, _line: &str) {}
-            fn stage(&self, _label: Option<&str>) {}
-            fn milestone(&self, _label: &str, _elapsed: std::time::Duration) {}
-        }
-
-        let vault = tempfile::tempdir().expect("vault");
-        std::fs::create_dir_all(vault.path().join(".tepochcalli/mcp")).expect("mcp dir");
-        let capture = Arc::new(Capture(Mutex::new(Vec::new())));
-        crate::ports::set_live_output(Some(capture.clone()));
-        let proc = RecordProc(Mutex::new(Vec::new()));
-        prewarm_bytecode(vault.path(), &proc);
-        crate::ports::set_live_output(None);
-
-        assert!(
-            proc.0.lock().expect("calls").is_empty(),
-            "no spawn without the venv interpreter"
-        );
-        let log = capture.0.lock().expect("log").join("\n");
-        assert!(
-            log.contains("U5 bytecode pre-warm skipped: venv python missing"),
-            "the skip is logged:\n{log}"
-        );
+        Err(err) => emit_warn(&format!("U5 bytecode pre-warm failed (ignored): {err}")),
     }
 }

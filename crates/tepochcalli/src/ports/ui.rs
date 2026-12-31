@@ -118,7 +118,7 @@ const GPU_PROBE_FAILED: &str =
 /// `- VRAM:` line when no GPU was probed (S3c: a failed probe is never
 /// rendered as "no GPU detected").
 fn no_gpu_vram_line(facts: &crate::ports::HostFacts) -> String {
-    if facts.gpu_probe_outcome == crate::ports::GpuProbeOutcome::Failed {
+    if facts.gpu_probe_failed() {
         format!("- VRAM: {GPU_PROBE_FAILED}")
     } else {
         "- VRAM: no GPU detected".to_string()
@@ -174,14 +174,14 @@ pub fn hardware_lines(facts: &crate::ports::HostFacts) -> Vec<String> {
 /// is reported as such, never as "no NVIDIA GPU detected".
 #[must_use]
 pub fn cuda_unavailable_note(device: &str, facts: &crate::ports::HostFacts) -> Option<String> {
-    use crate::ports::{GpuProbeOutcome, GpuVendor};
+    use crate::ports::GpuVendor;
     if !device.starts_with("cuda")
         || facts.gpu_for(GpuVendor::Nvidia).is_some()
         || facts.gpu_for(GpuVendor::Amd).is_some()
     {
         return None;
     }
-    let reason = if facts.gpus.is_empty() && facts.gpu_probe_outcome == GpuProbeOutcome::Failed {
+    let reason = if facts.gpu_probe_failed() {
         GPU_PROBE_FAILED
     } else {
         "no NVIDIA GPU detected"
@@ -628,6 +628,15 @@ pub fn emit_log(line: &str) {
     }
 }
 
+/// WARN-level line: tracing when the subscriber is active, else [`emit_log`].
+pub fn emit_warn(line: &str) {
+    if crate::adapters::logging::logging_active() {
+        crate::adapters::logging::warn_event(line);
+    } else {
+        emit_log(line);
+    }
+}
+
 /// Publishes a progress line of a work in process (delete batches): live
 /// bar message with live output, plain text without TTY.
 pub fn emit_progress(line: &str) {
@@ -921,12 +930,6 @@ mod tests {
             milestone_line("Installing packages", Duration::from_millis(12_340)),
             "✔ Installing packages (12.3s)"
         );
-    }
-
-    #[test]
-    fn sin_salida_viva_el_sub_hito_no_toca_ninguna_barra() {
-        set_live_output(None);
-        assert!(current_live_output().is_none());
     }
 
     /// F1 (beta.13): advancing a milestone or setting a new stage closes the

@@ -105,6 +105,9 @@ fn restore_one(live: &Path, saved: &Path, had: bool) {
         None
     };
     super::rollback::restore_or_remove(live, before.as_deref());
+    if std::fs::symlink_metadata(live).is_ok_and(|meta| meta.is_file()) {
+        let _ = super::installer::set_user_private(live);
+    }
 }
 
 #[cfg(test)]

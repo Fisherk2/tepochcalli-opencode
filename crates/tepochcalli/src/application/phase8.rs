@@ -245,18 +245,13 @@ fn merge_payload_permissions(
 }
 
 /// S5b (ADR-024 Amendment 2026-12-29): Update-only propagation of the
-/// payload's top-level `permissions` into the vault's `opencode.json`
-/// (payload wins wholesale; a missing key is added). Every other key —
-/// including `mcp.servers.*`, already merged by U2 — is preserved by value
-/// and the file is rewritten atomically (temp + rename) only when the
-/// payload value differs. This seam is deliberately NOT part of
-/// [`merge_mcp_config`]: that function is shared with Install I1, whose
-/// behaviour (user `permissions` untouched) must not change. Failures keep
-/// today's behaviour: unparseable vault file ⇒ `PhaseFailed` with nothing
-/// written, symlinked config ⇒ `PayloadCorrupt`, missing file ⇒
-/// `PhaseFailed` (U2's merge creates it before Update reaches this seam).
-/// No secret consent is asked here: the managed `environment` is never
-/// modified by this merge (U2 already gated its write).
+/// payload's `permissions` into the vault `opencode.json` (payload wins
+/// wholesale; a missing key is added); other keys are preserved by value
+/// and rewritten atomically only when different. NOT part of
+/// [`merge_mcp_config`] (Install I1 leaves user `permissions` untouched).
+/// Failures: unparseable ⇒ `PhaseFailed` (nothing written), symlink ⇒
+/// `PayloadCorrupt`, missing ⇒ `PhaseFailed` (U2 creates it); no secret
+/// consent here (`environment` untouched).
 pub fn propagate_payload_permissions(
     vault: &Path,
     payload_permissions: &serde_json::Value,
@@ -266,7 +261,7 @@ pub fn propagate_payload_permissions(
     if kind.is_symlink() {
         return Err(WizardError::PayloadCorrupt);
     }
-    let original = std::fs::read(&target).map_err(|_| WizardError::PermissionDenied)?;
+    let original = read_no_follow(&target).map_err(|_| WizardError::PermissionDenied)?;
     let mut doc: serde_json::Value =
         serde_json::from_slice(&original).map_err(|_| WizardError::PhaseFailed)?;
     let changed = merge_payload_permissions(&mut doc, payload_permissions)?;
@@ -276,15 +271,30 @@ pub fn propagate_payload_permissions(
     Ok(Phase8Report { changed })
 }
 
-/// Symlink metadata of the vault config: `None` when it does not exist yet,
-/// `PermissionDenied` on any other fs failure (never follows a symlink, so
-/// callers can reject it).
+/// Symlink metadata of the vault config: `None` if absent, `PermissionDenied`
+/// on any other fs failure (never follows a symlink).
 fn config_file_kind(target: &Path) -> Result<Option<std::fs::FileType>, WizardError> {
     match std::fs::symlink_metadata(target) {
         Ok(meta) => Ok(Some(meta.file_type())),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(WizardError::PermissionDenied),
     }
+}
+
+/// Read without following a symlink (unix); plain read elsewhere.
+fn read_no_follow(target: &Path) -> std::io::Result<Vec<u8>> {
+    #[cfg(unix)]
+    {
+        use std::io::Read as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut bytes = Vec::new();
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true).custom_flags(libc::O_NOFOLLOW);
+        opts.open(target)?.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+    #[cfg(not(unix))]
+    std::fs::read(target)
 }
 
 /// Pretty JSON + trailing newline, written atomically (same bytes as I1).
@@ -294,27 +304,45 @@ fn write_doc_atomic(target: &Path, doc: &serde_json::Value) -> Result<(), Wizard
     atomic_write(target, body.as_bytes())
 }
 
-/// Temp file + rename in the same dir: a failed write never leaves half an
-/// `opencode.json` (same pattern as the I3 config and I5 metadata writes).
+/// Temp file + rename: a failed write never leaves half an `opencode.json`.
 fn atomic_write(target: &Path, body: &[u8]) -> Result<(), WizardError> {
     // shortcut: every fs failure maps to `PermissionDenied` (T7 convention).
+    use std::io::Write as _;
     let tmp = target
         .parent()
-        .map(|dir| dir.join(OPENCODE_TMP))
+        .map(|d| d.join(OPENCODE_TMP))
         .ok_or(WizardError::PermissionDenied)?;
-    std::fs::write(&tmp, body).map_err(|_| WizardError::PermissionDenied)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = match options.open(&tmp) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = std::fs::remove_file(&tmp); // stale file or planted symlink itself
+            match options.open(&tmp) {
+                Ok(file) => file,
+                Err(_) => return Err(WizardError::PermissionDenied),
+            }
+        }
+        Err(_) => return Err(WizardError::PermissionDenied),
+    };
+    file.write_all(body)
+        .map_err(|_| WizardError::PermissionDenied)?;
+    super::installer::set_user_private(&tmp)?;
     std::fs::rename(&tmp, target).map_err(|_| {
         let _ = std::fs::remove_file(&tmp);
         WizardError::PermissionDenied
-    })
+    })?;
+    let _ = super::installer::set_user_private(target);
+    Ok(())
 }
 
-/// I11a consent: warn (never the values, only the key names) and require an
-/// explicit confirmation before persisting. The default row is "No": nothing
-/// is written yet, so a decline (or a missing TUI, `None`) fails clean with
-/// an untouched vault — the rollback-as-other-doors guarantee is trivially
-/// true. Esc/EEOF surfaces through `ui.select` itself (`UserAborted`, the
-/// adapters' documented prompt-failure invariant).
+/// I11a consent: warn with key names only, require explicit confirmation
+/// before persisting (No default; decline/missing TUI fails clean; Esc/EOF via `ui.select`).
 fn confirm_secret_environment(ui: &dyn Ui, keys: &[String]) -> Result<(), WizardError> {
     ui.panel(
         "Possible literal secrets in opencode.json",
@@ -351,7 +379,7 @@ pub fn merge_mcp_config(vault: &Path, ui: Option<&dyn Ui>) -> Result<Phase8Repor
         return Err(WizardError::PayloadCorrupt);
     }
     let original: Option<Vec<u8>> = if kind.is_some_and(|kind| kind.is_file()) {
-        Some(std::fs::read(&target).map_err(|_| WizardError::PermissionDenied)?)
+        Some(read_no_follow(&target).map_err(|_| WizardError::PermissionDenied)?)
     } else {
         None
     };

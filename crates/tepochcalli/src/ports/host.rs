@@ -119,6 +119,13 @@ impl HostFacts {
         self.gpu_for(GpuVendor::Nvidia)
             .and_then(|gpu| gpu.compute_capability)
     }
+
+    /// `true` when a probe tool was present but produced no usable GPU
+    /// (mirrors `GpuProbeOutcome::from_probe`: empty `gpus` + `Failed`).
+    #[must_use]
+    pub fn gpu_probe_failed(&self) -> bool {
+        self.gpus.is_empty() && self.gpu_probe_outcome == GpuProbeOutcome::Failed
+    }
 }
 
 /// Hardware facts. Every method returns `None` when the probe fails —

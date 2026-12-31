@@ -1014,6 +1014,7 @@ fn c3_cross_provider_api_to_api_drops_api_keys_keeps_unknown() {
         "[embedding]\nprovider = \"litellm\"\nmodel = \"openai/old-embed\"\n\
          api_key = \"sk-old-secret\"\napi_base = \"https://example.invalid/v1\"\n\
          api_version = \"2024-01-01\"\nlast_probe_dims = 384\nlast_probe_latency_ms = 42\n\
+         last_probe_cause = \"timeout\"\n\
          env_name_api_key = \"OLD_ENV_NAME\"\ntrust_remote_code = true\nprecision = \"fp16\"\n",
     )
     .expect("api -> api toml fixture");
@@ -1038,6 +1039,7 @@ fn c3_cross_provider_api_to_api_drops_api_keys_keeps_unknown() {
         "api_version",
         "last_probe_dims",
         "last_probe_latency_ms",
+        "last_probe_cause",
         "env_name_api_key",
         "trust_remote_code",
     ] {
@@ -1080,6 +1082,52 @@ fn c3_cross_provider_api_to_api_drops_api_keys_keeps_unknown() {
     );
 }
 
+/// EV-04: a C3 rewrite drops a stale `last_probe_cause` while keeping the
+/// fresh `last_probe_dims`/`last_probe_latency_ms` written by the builder.
+#[test]
+fn c3_drops_stale_probe_cause_and_keeps_fresh_probe_evidence() {
+    let vault = old_vault();
+    let toml = vault.path().join(".tepochcalli/tepochcalli.toml");
+    std::fs::write(
+        &toml,
+        "[embedding]\nprovider = \"litellm\"\nmodel = \"openai/old-embed\"\n\
+         api_key = \"sk-old-secret\"\nlast_probe_dims = 111\nlast_probe_latency_ms = 7\n\
+         last_probe_cause = \"timeout\"\n",
+    )
+    .expect("probe cause fixture");
+
+    preselect_external_model(
+        "openai/new-embed",
+        None,
+        "sk-new-secret",
+        Some(tepochcalli::application::LastProbe {
+            dims: 768,
+            latency_ms: 55,
+        }),
+        &host_16gb(),
+    );
+    let ui = TapUi::new(vec![], vec![]);
+    let http = FakeHttp::new(HashMap::new());
+    let proc = RecordingProc::scripted([]);
+    let host = host_16gb();
+    let deps = deps(&ui, &host, &proc, &http);
+    run_embedder_change(&deps, vault.path(), &confirmed()).expect("api -> api change");
+
+    let body = std::fs::read_to_string(&toml).expect("config written in C3");
+    assert!(
+        !has_key_line(&body, "last_probe_cause"),
+        "stale last_probe_cause must be dropped:\n{body}"
+    );
+    assert!(
+        body.contains("last_probe_dims = 768\n") && body.contains("last_probe_latency_ms = 55\n"),
+        "fresh probe evidence survives:\n{body}"
+    );
+    assert!(
+        !body.contains("last_probe_dims = 111") && !body.contains("last_probe_latency_ms = 7"),
+        "stale probe evidence is gone:\n{body}"
+    );
+}
+
 /// S3c follow-up (code review): preservation covers UNKNOWN keys only.
 /// An API -> local Change must NOT carry the old provider's known keys
 /// (`api_key`, `api_base`, `api_version`, `last_probe_*`,
@@ -1094,6 +1142,7 @@ fn c3_cross_provider_api_to_local_drops_api_keys_keeps_unknown() {
         "[embedding]\nprovider = \"litellm\"\nmodel = \"openai/text-embedding-3-small\"\n\
          api_key = \"sk-old-secret\"\napi_base = \"https://example.invalid/v1\"\n\
          api_version = \"2024-01-01\"\nlast_probe_dims = 384\nlast_probe_latency_ms = 42\n\
+         last_probe_cause = \"timeout\"\n\
          env_name_api_key = \"OLD_ENV_NAME\"\nprecision = \"fp16\"\n",
     )
     .expect("api toml fixture");
@@ -1113,6 +1162,7 @@ fn c3_cross_provider_api_to_local_drops_api_keys_keeps_unknown() {
         "api_version",
         "last_probe_dims",
         "last_probe_latency_ms",
+        "last_probe_cause",
         "env_name_api_key",
     ] {
         assert!(

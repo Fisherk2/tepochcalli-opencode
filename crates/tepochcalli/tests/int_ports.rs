@@ -10,7 +10,7 @@ mod common;
 use std::collections::{HashMap, VecDeque};
 
 use common::helpers::sha256_hex;
-use common::{menu_view, FakeHost, FakeHttp, FakeProc, FakeUiScript, ScriptedUi};
+use common::{menu_view, FakeHost, FakeHttp, FakeProc, FakeUiScript, LogSink, ScriptedUi};
 use tepochcalli::adapters::HeadlessUi;
 use tepochcalli::ports::{
     CommandRunner, GpuInfo, GpuVendor, HostProbe, HttpClient, PayloadSource, Ui,
@@ -175,4 +175,24 @@ fn scripted_ui_answers_the_menu_from_its_select_queue() {
         inputs: VecDeque::new(),
     });
     assert_eq!(ui.menu(&menu_view(&spec)), Ok(MenuAction::ChangeEmbedder));
+}
+
+/// AI-02: `emit_warn` reaches the live capture when the subscriber is not active.
+#[test]
+fn emit_warn_reaches_the_live_capture_without_subscriber() {
+    let sink = LogSink::install();
+    tepochcalli::ports::emit_warn("warn-line-visible");
+    let text = sink.text();
+    LogSink::uninstall();
+    assert!(
+        text.contains("warn-line-visible"),
+        "emit_warn captured: {text}"
+    );
+}
+
+/// No live output installed: the port helpers observe an empty seam.
+#[test]
+fn sin_salida_viva_el_sub_hito_no_toca_ninguna_barra() {
+    tepochcalli::ports::set_live_output(None);
+    assert!(tepochcalli::ports::current_live_output().is_none());
 }

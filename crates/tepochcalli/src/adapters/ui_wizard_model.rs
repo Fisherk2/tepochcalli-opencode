@@ -1,9 +1,9 @@
 //! Model field block and V-11 local input (extracted from `ui_wizard`
-//! in Phase 6.15 S3: `ui_wizard.rs` must not grow past its 1006-line
-//! mandatory-refactor band; the final Accept/Cancel select stays in
-//! `plan_input`, like V-12 in `embedder_v12`). It also owns the V-11
-//! screen (`hf_id_screen`); the shared `base`/`scopes_lines` builders live
-//! in `ui_screen`.
+//! in Phase 6.15 S3: `ui_wizard.rs` had crossed into the >1000
+//! mandatory-refactor band; the extraction brings it to the 701–1000 band.
+//! The final Accept/Cancel select stays in `plan_input`, like V-12 in
+//! `embedder_v12`). It also owns the V-11 screen (`hf_id_screen`); the
+//! shared `base`/`scopes_lines` builders live in `ui_screen`.
 
 use std::path::Path;
 

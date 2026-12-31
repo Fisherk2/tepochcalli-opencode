@@ -273,10 +273,10 @@ fn update_progress_declara_un_hito_por_paso_y_llena_la_barra() {
     );
     assert_eq!(
         ui.specs()[0].steps,
-        9,
-        "U1 + U2 + staging + validation + 2 publishes + U4 + U5 + Done"
+        10,
+        "U1 + U2 + staging + validation + permissions + 2 publishes + U4 + U5 + Done"
     );
-    assert_eq!(ui.done()[0], 9, "all sub-milestones are marked");
+    assert_eq!(ui.done()[0], 10, "all sub-milestones are marked");
 }
 
 /// With a single scope present, remove declares R1 (list) + that scope (R2) +

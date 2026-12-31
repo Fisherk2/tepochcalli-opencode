@@ -352,6 +352,12 @@ pub fn trail_event(message: &str) {
     tracing::info!("{message}");
 }
 
+/// Emits a trail event at WARN level: the default `tepochcalli=warn` filter
+/// on stable still shows it in the file + screen. Without subscriber, no-op.
+pub fn warn_event(message: &str) {
+    tracing::warn!("{message}");
+}
+
 /// Log save: retaining it maintains the `WorkerGuard` (flush on exit).
 /// `None` only if the state dir could not be opened; if the global was
 /// already set it is reused (the new guard retains its own flush).
