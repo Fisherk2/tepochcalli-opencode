@@ -11,6 +11,8 @@ import sys
 
 _LLM_CLIENT_MODULES = ("litellm", "openai", "anthropic")
 _LLM_COLLECTION_BASELINE: frozenset[str] = frozenset()
+_BASELINE_TAKEN: bool = False
+"""A suite that never imports an LLM module has an EMPTY baseline: track the call."""
 
 
 def llm_modules() -> dict[str, object]:
@@ -24,8 +26,14 @@ def llm_modules() -> dict[str, object]:
 
 def snapshot_collection_baseline() -> None:
     """Record the LLM modules loaded by collection, before any test runs."""
-    global _LLM_COLLECTION_BASELINE
+    global _LLM_COLLECTION_BASELINE, _BASELINE_TAKEN
     _LLM_COLLECTION_BASELINE = frozenset(llm_modules())
+    _BASELINE_TAKEN = True
+
+
+def baseline_taken() -> bool:
+    """Report whether `pytest_collection_finish` snapshotted this worker."""
+    return _BASELINE_TAKEN
 
 
 def llm_modules_since_collection() -> list[str]:

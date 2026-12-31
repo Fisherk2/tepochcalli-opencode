@@ -78,7 +78,7 @@ def _isolate_worker_state() -> Iterator[None]:
     LLM client imports inside a test are likewise restored so the zero-LLM seal
     stays order-independent.
     """
-    if not worker_isolation._LLM_COLLECTION_BASELINE:
+    if not worker_isolation.baseline_taken():
         raise AssertionError(
             "LLM collection baseline was not snapshotted: pytest_collection_finish did not run"
         )
