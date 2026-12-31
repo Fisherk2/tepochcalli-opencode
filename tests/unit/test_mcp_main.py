@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import stat
 from collections.abc import Iterator
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -103,6 +104,9 @@ def test_main_creates_rotating_log_under_runtime(
     assert handlers[0].maxBytes == 5 * 1024 * 1024
     assert handlers[0].backupCount == 3
     assert handlers[0].encoding == "utf-8"
+    if os.name == "posix":
+        assert stat.S_IMODE(log_path.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
 
 
 def test_main_starts_without_file_log_when_path_is_unwritable(

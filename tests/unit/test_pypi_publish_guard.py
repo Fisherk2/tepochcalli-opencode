@@ -49,6 +49,27 @@ def test_pypi_publish_beta_declares_required_version_and_fails_closed_without_it
     assert "uv publish" not in dry.stdout
 
 
+def test_publish_and_release_workflows_pin_tag_version_and_main_ancestor_guards() -> None:
+    """Both release workflows keep the tag/version/CHANGELOG/main-ancestor guards."""
+    publish = (REPO_ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+    release = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+
+    for name, text in (("publish.yml", publish), ("release.yml", release)):
+        assert "fetch-depth: 0" in text, name
+        assert "git merge-base --is-ancestor HEAD origin/main" in text, name
+        assert "tepochcalli-v${version}" in text, name
+        assert r"^## \[${version}\]" in text, name
+
+    assert "tepochcalli-v*" in publish
+    assert "ref: ${{ env.TAG }}" in release
+    assert 'case "${version}" in *-*)' in release
+    assert "--prerelease" in release
+    assert "tepochcalli-v[0-9]*" in release
+    for name, text in (("publish.yml", publish), ("release.yml", release)):
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        assert "--clobber" not in code, name
+
+
 def test_script_rejects_the_stable_version_before_any_side_effect() -> None:
     """Gap 6: `0.1.0` (non-prerelease) aborts at the regex, no `.env`/publish."""
     run = subprocess.run(
