@@ -315,10 +315,7 @@ def _guard_device(config: Config) -> None:
 
 def _config_stamp(config: Config) -> str:
     """Embedder identity the recorded refusal cause belongs to (EV-03)."""
-    return (
-        f"{config.embedding.provider}|{config.embedding.model or ''}|"
-        f"{config.embedding.device or ''}"
-    )
+    return refresh_state.config_stamp(config)
 
 
 def _note_refused_refresh(cause: str, config: Config) -> None:

@@ -669,6 +669,36 @@ def test_composition_root_status_reports_recorded_device_refusal_cause(
     )
 
 
+def test_mismatch_rebuild_recorded_cause_carries_config_stamp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1-2: a cause recorded on the rebuild path is stamped provider|model|device."""
+    vault, _backend = _wire_server(tmp_path, monkeypatch, _LOCAL_CUDA_TOML)
+    seq = iter([({"modelo-viejo"}, SAMPLE_MODEL), ({"modelo-viejo"}, SAMPLE_MODEL)])
+    monkeypatch.setattr(server, "_index_mismatch", lambda: next(seq))
+    monkeypatch.setattr(
+        server,
+        "_run_fresh_refresh_subprocess",
+        lambda _root, **_kw: {
+            "scanned": 1,
+            "indexed": 0,
+            "skipped": 0,
+            "elapsed_ms": 5,
+            "locked": False,
+            "embed_failed_cause": (
+                "Discarded 00-resources/a.pdf: embed_failed — cause=out_of_memory"
+            ),
+        },
+    )
+
+    with pytest.raises(embedder.EmbedderMismatchError):
+        server._refresh_once(("00-resources",))
+
+    stamp = f"local|{SAMPLE_MODEL}|cuda"
+    assert _state().last_refresh_cause(stamp=stamp) == "out_of_memory"
+    assert _state().last_refresh_cause(stamp="other|model|device") is None
+
+
 def test_recorded_cause_is_ignored_after_device_config_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

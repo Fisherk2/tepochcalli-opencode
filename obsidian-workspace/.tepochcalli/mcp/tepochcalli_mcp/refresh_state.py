@@ -19,13 +19,21 @@ from __future__ import annotations
 
 import threading
 
-from tepochcalli_flow.config import VRAM_CAUSES
+from tepochcalli_flow.config import VRAM_CAUSES, Config
 
 _lock = threading.Lock()
 """Guards `_last_refresh_cause` (handler threads + `asyncio.to_thread` refresh)."""
 
 _last_refresh_cause: tuple[str, str | None] | None = None
 """Closed cause plus embedder-config stamp of the last attempt; `None` until one classifies."""
+
+
+def config_stamp(config: Config) -> str:
+    """Embedder identity a recorded refusal cause belongs to (EV-03)."""
+    return (
+        f"{config.embedding.provider}|{config.embedding.model or ''}|"
+        f"{config.embedding.device or ''}"
+    )
 
 
 def record_refresh_cause(cause: str, *, stamp: str | None = None) -> None:

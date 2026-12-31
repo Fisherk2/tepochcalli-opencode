@@ -31,18 +31,19 @@ logger = logging.getLogger("tepochcalli_mcp")
 """Same channel as `server.py` (stderr + rotating `.tepochcalli/logs/tepochcalli-rag.log`)."""
 
 
-def _record_failure_cause(embed_failed_line: object) -> None:
+def _record_failure_cause(embed_failed_line: object, config: Config) -> None:
     """Record the all-fail/postcheck cause when it classifies (2026-12-29).
 
     The first `embed_failed` line is the only carrier available here; an
     unclassifiable line records nothing — no cause token is invented
     (spec-model-lifecycle closed-token discipline). With no record, an
     honestly-empty index after an all-fail rebuild simply stays `ok`.
+    Stamped with the embedder config so a config change cancels the cause.
     """
     if isinstance(embed_failed_line, str):
         token = child_cause_token(embed_failed_line)
         if token is not None:
-            refresh_state.record_refresh_cause(token)
+            refresh_state.record_refresh_cause(token, stamp=refresh_state.config_stamp(config))
 
 
 class ReadBackend(Protocol):
@@ -157,7 +158,7 @@ def rebuild_on_mismatch(
                 **log_extra,
             },
         )
-        _record_failure_cause(fresh_cause)
+        _record_failure_cause(fresh_cause, config)
         raise embedder.EmbedderMismatchError(fresh_models, fresh_expected) from None
     # ADR-034 anti-vacío guard: an all-fail rebuild leaves an honestly
     # EMPTY index (no mismatch to see) — that is NOT a pass. Zero indexed
@@ -186,7 +187,7 @@ def rebuild_on_mismatch(
                 **log_extra,
             },
         )
-        _record_failure_cause(fresh_cause)
+        _record_failure_cause(fresh_cause, config)
         raise embedder.EmbedderMismatchError(index_models, expected_model) from None
     sidecar_updated = False
     if not fresh_report["locked"]:
