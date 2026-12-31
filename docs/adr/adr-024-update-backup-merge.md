@@ -160,5 +160,9 @@ Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; 
 * **Everything else untouched:** the user's other top-level keys and unrelated `mcp.servers.*` entries are preserved exactly as before, and the managed entry — imposed timeouts included — is still merged by U2. A payload without a `permissions` key leaves the vault's array untouched (the raw payload file was never consumed as JSON before this amendment).
 * **Install unchanged:** the shared I1 merge (`merge_mcp_config`) does not propagate `permissions` — a first Install over a pre-existing user `opencode.json` keeps the user's array; only Update propagates. Config/embedder re-entry writes only the TOML and never merges `opencode.json`.
 
+## Amendment 2026-12-30 (status + notice) — S5b landed; Update warns on the wholesale replacement
+
+**Status: note only** — the 2026-12-29 amendment is implemented (`f3632c3`, `469a387`); its "does not claim it has landed" wording is superseded. The 2026-12-30 review added a visible warning (default log level) naming the U1 backup when an Update replaces the vault `permissions` array. No decision changed.
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*

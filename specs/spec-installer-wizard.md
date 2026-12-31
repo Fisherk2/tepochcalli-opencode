@@ -484,7 +484,7 @@ Refines §Amendment beta.17 (V-12 and its probe) without touching stages I/U/C/D
 
 ## Amendment 2026-12-29 — V-11 installed snapshots, C3 preservation and honest display (Phase 6.15 S3)
 
-**Status: contract text (owner seals 2026-12-29; S3b/S3c implement it)** — [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) and [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) Amendment 2026-12-29 prevail at the points listed; stages, `MODEL_DIR` and NO_DEFAULT intact.
+**Status: contract text (owner seals 2026-12-29; implemented in Phase 6.15 S3b/S3c)** — [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) and [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) Amendment 2026-12-29 prevail at the points listed; stages, `MODEL_DIR` and NO_DEFAULT intact.
 
 * **V-10/V-11:** V-10 is the execution-mode selector (CPU/CUDA/API), V-11 the HF ID / local-model screen. V-11 lists installed materialized snapshots as `<hf-id> @ <sha7> (<weight>) [(active)]`, plus "Type a new HuggingFace ID" and "Cancel"; picking a row reuses its sha verbatim — no download, no network, no HEAD re-pin (C2 skipped for that pick); a typed ID keeps the HEAD-pin/download path. No row is preselected (`NO_DEFAULT`).
 * **C3:** rewrites `[embedding]` preserving unknown keys verbatim (`precision`, existing `trust_remote_code`), like `[chunking]`/`[extraction]` (C3 row above).

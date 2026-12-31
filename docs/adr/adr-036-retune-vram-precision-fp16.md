@@ -352,5 +352,9 @@ citations for this phase):
 
 **Status: note only (Phase 6.15 S3)** — no change to the VRAM estimate, the 192+512 reserves or `[embedding] precision` above. The preferred-format weight rule above (only the file(s) `transformers` loads count; duplicate formats never count) is also the reference for the weight the wizard displays for an installed snapshot, labelled "Weights" ([ADR-020](adr-020-catalogo-embedders-sin-default.md) / [ADR-023](adr-023-instalacion-por-etapas.md) Amendment 2026-12-29): display parity with `flow/vram.py`, never the raw directory sum.
 
+## Amendment 2026-12-30 (status) — the 2026-12-29 note is implemented
+
+**Status: note only** — the preferred-format weight display reference landed in Phase 6.15 (`d1657f0`, `4b69d11`). No decision changed.
+
 ---
 *Template based on [MADR v4.0](https://adr.github.io/madr/) and [Nygard's ADR format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions).*

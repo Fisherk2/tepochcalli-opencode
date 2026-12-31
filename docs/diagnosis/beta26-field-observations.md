@@ -477,7 +477,7 @@ policy and the startup pre-warm are candidates for automation in the release che
 The "external Hugging Face API outage" verdict above was **incomplete**: the 401 is real
 (`curl` without a token returns `401 Invalid username or password` on the pinned tree endpoint),
 but the cold download path that hit it was caused by **test-worker state leakage**, not by an
-unavailable HF service. With the warm snapshot present in `/home/fisherk2/.cache/huggingface`,
+unavailable HF service. With the warm snapshot present in the local HF cache (`~/.cache/huggingface`),
 a hermetic run never contacts that endpoint.
 
 - **Verified root cause (file:line evidence):** production `Config.apply_model_cache_env()`

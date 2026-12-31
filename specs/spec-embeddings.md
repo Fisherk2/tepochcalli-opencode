@@ -488,7 +488,7 @@ only on that path.
 
 ## Amendment 2026-12-29 — installed-snapshot selection in V-11 (Phase 6.15 S3)
 
-**Status: contract text (owner seals 2026-12-29; S3b/S3c implement it)** — [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) / [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) Amendment 2026-12-29; no default/preselection, the `test-embed` gate for a typed ID and `MODEL_DIR` accumulation intact. Wizard stages: [spec-installer-wizard](spec-installer-wizard.md) §Amendment 2026-12-29.
+**Status: contract text (owner seals 2026-12-29; implemented in Phase 6.15 S3b/S3c)** — [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) / [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) Amendment 2026-12-29; no default/preselection, the `test-embed` gate for a typed ID and `MODEL_DIR` accumulation intact. Wizard stages: [spec-installer-wizard](spec-installer-wizard.md) §Amendment 2026-12-29.
 
 * **Installed pick:** V-11 lists installed materialized snapshots (`<hf-id> @ <sha7> (<weight>) [(active)]` + "Type a new HuggingFace ID" + "Cancel"); a picked row reuses the materialized sha verbatim with no download and no network, a typed ID keeps the HEAD-pin path, and `NO_DEFAULT` stays (no row preselected). The `[embedding].revision` written for a pick is that row's sha.
 * **`[embedding]` preservation and display:** C3 preserves unknown `[embedding]` keys (`precision`, an existing `trust_remote_code`) verbatim; a displayed snapshot weight is the ADR-036 preferred-format weight labelled "Weights" (never the raw directory sum), a persisted `cuda*` with no NVIDIA GPU detected is annotated unavailable (display only), and `gpu_probe` distinguishes "tool absent" from "probe failed".

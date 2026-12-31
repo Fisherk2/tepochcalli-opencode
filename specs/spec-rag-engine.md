@@ -463,6 +463,15 @@ heading even lifting D54; synthetic docx 3/4 with heading if lifted). No new dep
 * Chunking changes with respect to 1.0.25 (heading cuts and overlap only within prose) ⇒ **full reindex required on upgrade**.
 * **Configurable extraction quotas (`[extraction]`, beta.20 note + limits front):** the pin imposes `max_total_chars=2_000_000` glyphs by default (~1M output for the double pdfplumber+pdfminer pass); the payload builds `PdfLimits(max_input_bytes=max_file_bytes, max_total_chars, max_output_chars)` from `[extraction]` in `parsers.py` and at the three `convert.py` sites (engine defaults 104857600 / 20000000 / 10000000 intact with no TOML; internal `max_chars_per_page=100000` not configurable; ranges and warning+default sanitization in [spec-embeddings](spec-embeddings.md) §Structure of `tepochcalli.toml`). `ResourceLimitExceeded` is reported as a limit —closed token of the quota that bound and its effective value— in `files[]` and in the converter, never as corruption; `max_input_bytes` follows `max_file_bytes` so the library guard (128 MiB) does not bind below a user-raised cap.
 
+## Amendment beta.27 — local-CUDA embed window and OOM down-shift (Phase 6.15 S2a/S2b)
+
+**Status: amendment (owner seals 2026-12-29; implemented in Phase 6.15)** — supersedes only the "windows of 64 / `max_inflight=4` unchanged" reading of FZ-2 above for `provider=local` on `cuda*`; API and CPU keep the beta.20 text verbatim.
+
+* **Window and concurrency:** `embed_window_size` (`flow/embed_batch.py`) gives 8 on local-CUDA and 64 elsewhere; `max_inflight_for` gives 1 on local-CUDA (a scan-level semaphore around extraction+embedding, so extraction serializes too) and 4 elsewhere.
+* **OOM down-shift:** on an `out_of_memory` failure inside a window (closed token via `provider_cause_token`; `cublas_status_alloc_failed` added to `OOM_MESSAGE_TOKENS`) the CUDA cache is released and the same chunks retried at half window (8→4→2→1); leaf 1 raises. Explicit `downshift` flag from `is_local_cuda`; API/CPU never down-shift.
+* **Op batcher:** the op's 64-batcher groups only concurrent calls (FZ-2 `[1,63]`), so a window of 8 yields `[1,7]` per 8 chunks and `max_inflight=1` removes cross-document coalescing. Accepted as the OOM lever.
+* **Residual (S2c):** the window-8 vs 16 measurement on the 2 GiB GTX 1050 (per-file outcome, elapsed/document, peak VRAM) is deferred by the owner; the down-shift is the standing guarantee.
+
 | Contract | Location |
 | --- | --- |
 | Model lifecycle, VRAM preflight and `E_INSUFFICIENT_VRAM` (beta.26) | [spec-model-lifecycle](spec-model-lifecycle.md) · [ADR-035](../docs/adr/adr-035-model-lifecycle-vram-y-modelo.md) (Accepted 2026-12-23) |

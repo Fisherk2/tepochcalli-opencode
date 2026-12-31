@@ -5,7 +5,10 @@
 set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 target_dir="${1:-/tmp/opencode/cargo-target}"
-rows="$(cd "${repo_root}/crates/tepochcalli" && CARGO_TARGET_DIR="${target_dir}" cargo tree -e normal --format '{p}|{l}' --prefix none | sort -u)"
+# The local crate path is rewritten to a repo-relative form so the committed
+# file never leaks the build host's absolute path.
+rows="$(cd "${repo_root}/crates/tepochcalli" && CARGO_TARGET_DIR="${target_dir}" cargo tree -e normal --format '{p}|{l}' --prefix none | sort -u \
+    | sed -E 's#^(tepochcalli v[^ ]+) \([^)]*\)#\1 (crates/tepochcalli)#')"
 {
     echo '# Third-party licenses — wizard `tepochcalli`'
     echo

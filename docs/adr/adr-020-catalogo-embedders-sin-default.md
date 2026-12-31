@@ -477,5 +477,9 @@ Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; 
 * **C3 managed keys:** the "unknown keys" preserved verbatim are the keys the wizard does not manage. The managed set is one base list (`provider`, `model`, `revision`, `device`, `api_key`, `api_base`, `last_probe_dims`, `last_probe_latency_ms`) plus per-destination keys: an API destination also drops `env_name_api_key`, `api_version`, `trust_remote_code`, so a same-provider API→API Change also drops them (previously a stale `env_name_api_key` could shadow the freshly written `api_key`); a local destination also drops `api_version` and `env_name_api_key`, and `trust_remote_code` only with fresh consent (preserved otherwise). Cross-provider drops stay as before.
 * **Display honesty:** the `cuda*` unavailable note is emitted only when no probed GPU backs the device — a probed NVIDIA GPU (CUDA) or AMD GPU (ROCm, which persists `device = "cuda"`, ADR-028) yields no note; with no GPU probed, `ToolAbsent` keeps "unavailable: no NVIDIA GPU detected" and `Failed` reports the GPU-probe-failed text (same wording as the hardware block), never "no NVIDIA GPU detected". Display only, nothing persisted.
 
+## Amendment 2026-12-30 (status) — the 2026-12-29 amendments above have landed
+
+**Status: note only** — the 2026-12-29 amendments above are implemented in Phase 6.15 (`340534c`, `d1657f0`, `4b69d11`); their "does not claim they have landed" wording is superseded by this note. No decision changed.
+
 ---
 *Format: [adr-template.md](adr-template.md) (MADR v4.0 + Nygard).*
