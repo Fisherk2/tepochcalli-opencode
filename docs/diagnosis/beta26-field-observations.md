@@ -525,7 +525,7 @@ Scope: 24 commits, 96 files, +5789/−2101, reviewed on five axes (correctness, 
 - **Owner decisions:** extend `E_INSUFFICIENT_VRAM` to `search`; warn (do not change) the wholesale permissions policy; fix all three workflow gaps; document rather than change the local-CUDA window; split the three test files.
 - **Accepted / deferred as TD-109…TD-113:** module-global `refresh_state` (four test reset fixtures); `embedder_snapshots` responsibilities and no Rust/Python weight parity pin; compressed `"device=cpu"` hint and the `required_mib=0` sentinel; e2e pre-warm skip without `python3`; pre-existing 501–1000 band files without a recorded justification.
 - **Rejected finding:** rejecting symlinked weight files (AB-02) — HF snapshots link to `../../blobs/` (`snapshots.rs:75-78`); only `weight_map` components are restricted to `Normal`/`CurDir` and `list_snapshots` stops following a symlinked snapshot dir.
-- **Gates after the fixes:** `just quality` 1305 passed · `just rust-ci` 880/0/4 · `just md-lint` 0 issues / 108 files. The full `just ci` chunks and `just coverage` were not re-run after the fixes: the release gate must repeat them.
+- **Gates after the fixes (tree `7a46de3`):** `just quality` 1305 passed · `just rust-ci` 880/0/4 · `just md-lint` 0 issues / 108 files · `test-mcp-tools` 82 · `test-mcp-wire` 34 · `test-engine` 86 (+1 third-party `FutureWarning`) · `test-converter` 12 · `test-acceptance` 10 · `just coverage` **1529 passed, 1 warning in 1656.49 s; Combined 122 files, skipped 36; TOTAL 4654 statements, 210 missed, 1064 branches, 76 partial — 95 %, exit 0**. `bench-smoke` and `rust-wheel-verify` were not re-run after the fixes.
 
 ---
 
