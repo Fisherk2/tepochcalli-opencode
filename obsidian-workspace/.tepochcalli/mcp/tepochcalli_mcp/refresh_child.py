@@ -22,6 +22,7 @@ from tepochcalli_flow.config import (
     vram_cause_from_text,
 )
 
+from tepochcalli_mcp.convert_worker import env_allowlist
 from tepochcalli_mcp.embedder import (
     EmbedderInsufficientVramError,
     EmbedderLatencyError,
@@ -32,6 +33,53 @@ logger = logging.getLogger("tepochcalli_mcp")
 
 _FRESH_REFRESH_TIMEOUT_SECONDS: Final = 3600
 """Bound of a refresh child subprocess (beta.24: 900 → 3600 s; safety ceiling, Obs.7)."""
+
+_REFRESH_ENV_ALLOWLIST: Final = env_allowlist() | frozenset(
+    {
+        "INDEXER_DIR",
+        "MODEL_DIR",
+        "COCOINDEX_DB",
+        "HF_HUB_OFFLINE",
+        "TRANSFORMERS_OFFLINE",
+        "HF_HOME",
+        "SENTENCE_TRANSFORMERS_HOME",
+        "HUGGINGFACE_HUB_CACHE",
+        "HF_ENDPOINT",
+        "CUDA_VISIBLE_DEVICES",
+        "NVIDIA_VISIBLE_DEVICES",
+        "HIP_VISIBLE_DEVICES",
+        "ROCR_VISIBLE_DEVICES",
+        "HOME",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "COMSPEC",
+        "PATHEXT",
+        "WINDIR",
+        "PROGRAMDATA",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+    }
+)
+"""Refresh child env: `convert_worker` base plus the local-model/cache/config names."""
 
 _DEVICE_UNSUPPORTED_LINE_RE: Final = re.compile(
     r"^tepochcalli_flow refresh: DeviceUnsupportedError\b", re.MULTILINE
@@ -214,7 +262,10 @@ def _spawn_refresh_child(
     # (the child may finish its refresh, bounded by the timeout).
     # shortcut: coroutine cancellation cannot stop the worker thread, upgrade:
     # thread-aware cancel/async subprocess if the parent must abort a write child.
-    env = {**os.environ, VAULT_ROOT_ENV: str(vault_root)}
+    # Local-only child: only the explicit allowlist travels; provider API keys
+    # and any other parent variable never reach it (parity with `convert_worker`).
+    env = {name: os.environ[name] for name in _REFRESH_ENV_ALLOWLIST if name in os.environ}
+    env[VAULT_ROOT_ENV] = str(vault_root)
     child_pid: int | None = None
     proc: subprocess.Popen[str] | None = None
     try:

@@ -735,6 +735,47 @@ def test_spawn_timeout_kills_group_and_reaps_bounded(
     assert child.communicate_timeouts == [refresh_child._FRESH_REFRESH_TIMEOUT_SECONDS, 10]
 
 
+def test_spawn_refresh_child_env_is_explicit_allowlist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Low: only allowlisted vars reach the child; VAULT_ROOT always set; no secrets."""
+    sentinels = {
+        "OPENAI_API_KEY": "sk-secret",
+        "MY_CUSTOM_SECRET": "secret",
+        "env_name_api_key": "OTHER_SECRET",
+    }
+    allowlisted = {
+        "INDEXER_DIR": "00-resources",
+        "MODEL_DIR": str(tmp_path / "models"),
+        "COCOINDEX_DB": str(tmp_path / "db"),
+        "CUDA_VISIBLE_DEVICES": "0",
+        "HF_HUB_OFFLINE": "1",
+        "TEPOCHCALLI_ROOT": str(tmp_path),
+    }
+    for name, value in {**sentinels, **allowlisted}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path / "other"))
+
+    captured: dict[str, object] = {}
+
+    def _popen(_argv: object, **kwargs: object) -> _FakeChild:
+        captured["env"] = kwargs["env"]
+        return _FakeChild(stdout_text=_ok_payload())
+
+    monkeypatch.setattr(refresh_child.subprocess, "Popen", _popen)
+
+    outcome = refresh_child._spawn_refresh_child(tmp_path, [], secret=None)
+
+    env = captured["env"]
+    assert isinstance(env, dict)
+    for name in sentinels:
+        assert name not in env
+    for name, value in allowlisted.items():
+        assert env[name] == value
+    assert env["TEPOCHCALLI_VAULT_ROOT"] == str(tmp_path)
+    assert outcome.returncode == 0
+
+
 def test_spawn_cancellation_kills_child_and_reraises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
