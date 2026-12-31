@@ -3,7 +3,7 @@
 * **Status:** Accepted 2026-12-17 — express order of the owner in the beta.22 cycle (Fix 3)
 * **Date:** 2026-12-17
 * **Decision Makers:** Fisherk2 (owner; decision); subagent (drafting and implementation)
-* **Consulted:** [ADR-025](adr-025-techo-rag-status-220.md) §6/§8 (raising the ceiling requires a new
+* **Consulted:** [ADR-025](deprecated/adr-025-techo-rag-status-220.md) §6/§8 (raising the ceiling requires a new
   ADR) · `ExtractionConfig`/`_resolve_extraction` from
   `flow/tepochcalli_flow/config.py` · Step 0 measurement of 2026-12-17 with the real
   estimator (`budget.estimate_tokens`) and real `Problem` objects (temporary probe removed
@@ -139,7 +139,7 @@ spec; they are neither surfaced in `problems` nor do they invalidate `config.val
 
 ## 7. Related Decisions
 
-* [ADR-025](adr-025-techo-rag-status-220.md) (ceiling 200→220; this ADR replaces it in
+* [ADR-025](deprecated/adr-025-techo-rag-status-220.md) (ceiling 200→220; this ADR replaces it in
   the number and adds `config.extraction` — its §6/§8 is the path for this raise)
 * [ADR-023](adr-023-instalacion-por-etapas.md) §4.3 (canonical `MODEL_DIR`, basis of
   `config.model_dir`)

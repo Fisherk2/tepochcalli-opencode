@@ -58,7 +58,7 @@ Full evidence: [beta25-field-observations.md](../docs/diagnosis/beta25-field-obs
   not adopted. FP16 dtype-at-load (A4b) **is** adopted by the CP-B26-6
   amendment below (§Precision), with the VRAM weights retune (§VRAM estimate);
   both rest on the T11 measurements recorded in
-  [beta25-field-observations.md](diagnosis/beta25-field-observations.md) §T11.
+  [beta25-field-observations.md](../docs/diagnosis/beta25-field-observations.md) §T11.
 * No new dependency, no new MCP server, no Rust change (D-3). The flow CLI gain
   (§`refresh --root`) is optional, so the wizard's no-argument invocation stays
   valid.

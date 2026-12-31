@@ -3,7 +3,7 @@
 * **Status:** Accepted 2026-12-10 — owner's decision (session 2026-12-10, slice S3/D2)
 * **Date:** 2026-12-10
 * **Decision Makers:** Fisherk2 (owner; D2 decision + exclusion of dev deps in the user venv)
-* **Consulted:** [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (explicit device; its review trigger invites extending the torch backends under the same contract) · [ADR-018](adr-018-refresco-pines-dependencias-payload.md) (pin policy; the pin does not change) · official uv guide `guides/integration/pytorch` (Context7 `/astral-sh/uv`, 2026-12-10) · PyTorch indexes measured 2026-12-10
+* **Consulted:** [ADR-015](adr-015-dispositivo-inferencia-wizard.md) (explicit device; its review trigger invites extending the torch backends under the same contract) · [ADR-018](deprecated/adr-018-refresco-pines-dependencias-payload.md) (pin policy; the pin does not change) · official uv guide `guides/integration/pytorch` (Context7 `/astral-sh/uv`, 2026-12-10) · PyTorch indexes measured 2026-12-10
 * **Informed:** maintainers of the payload `pyproject.toml`/`uv.lock`, of the wizard (`installer_venv`, `flow_contract`) and of the dev repo (Justfile/CI)
 * **Traceability:** index evidence 2026-12-10: `torch-2.14.1+cu130` published at <https://download.pytorch.org/whl/cu130/torch/> (24 wheels); `cu126` also publishes 2.14.1 (24), `cu128`/`cu129` none (0); `2.14.1+cpu` at <https://download.pytorch.org/whl/cpu/torch/>
 
@@ -66,7 +66,7 @@ The unconditional CPU pin of `torch==2.14.1` (2026-10-21, via source to `pytorch
 ## 7. Related Decisions
 
 * [ADR-015](adr-015-dispositivo-inferencia-wizard.md) — explicit device; this ADR exercises its review trigger on torch backends without touching its contract.
-* [ADR-018](adr-018-refresco-pines-dependencias-payload.md) — pin policy: the `torch==2.14.1` pin does not change, only where it lives.
+* [ADR-018](deprecated/adr-018-refresco-pines-dependencias-payload.md) — pin policy: the `torch==2.14.1` pin does not change, only where it lives.
 * [ADR-011](adr-011-politica-dependencias-dos-librerias.md) — two libraries: kept; torch remains transitive via `sentence-transformers`, directly pinned per variant.
 
 ## 8. Compliance and Review

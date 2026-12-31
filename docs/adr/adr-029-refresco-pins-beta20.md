@@ -3,13 +3,13 @@
 * **Status:** **Accepted** (FTR granted 2026-12-16)
 * **Date:** 2026-12-16
 * **Decision Makers:** Fisherk2 (repo owner; "raise EVERYTHING to latest" decision, 2026-12-16)
-* **Consulted:** [docs/diagnosis/beta19-field-report.md §D](../../docs/diagnosis/beta19-field-report.md) (photo of pins and verified latest, 2026-12-16); SP3/SP4/SP5 probes of the beta.20 phase; [ADR-011](adr-011-politica-dependencias-dos-librerias.md) §4.6/D56; [ADR-018](adr-018-refresco-pines-dependencias-payload.md) lines 71-72 and §4.1; PyPI/crates/PyTorch indexes verified 2026-12-16
+* **Consulted:** [docs/diagnosis/beta19-field-report.md §D](../../docs/diagnosis/beta19-field-report.md) (photo of pins and verified latest, 2026-12-16); SP3/SP4/SP5 probes of the beta.20 phase; [ADR-011](adr-011-politica-dependencias-dos-librerias.md) §4.6/D56; [ADR-018](deprecated/adr-018-refresco-pines-dependencias-payload.md) lines 71-72 and §4.1; PyPI/crates/PyTorch indexes verified 2026-12-16
 * **Informed:** maintainers of `.tepochcalli/pyproject.toml` and `uv.lock`, of the Rust wizard (`crates/tepochcalli/`), of the PyPI wheel (maturin) and of the gate suites
 * **Traceability:** [docs/diagnosis/beta19-field-report.md §D](../../docs/diagnosis/beta19-field-report.md); beta.20 amendments of [spec-rag-engine](../../specs/spec-rag-engine.md), [spec-mcp-server](../../specs/spec-mcp-server.md), [spec-embeddings](../../specs/spec-embeddings.md) and [spec-installer-wizard](../../specs/spec-installer-wizard.md); tasks T18/T19 of the beta.20 pins-first phase
 
 > **Scope note:** this ADR **REFINES** the pin policy of
 > [ADR-011](adr-011-politica-dependencias-dos-librerias.md),
-> [ADR-018](adr-018-refresco-pines-dependencias-payload.md),
+> [ADR-018](deprecated/adr-018-refresco-pines-dependencias-payload.md),
 > [ADR-020](adr-020-catalogo-embedders-sin-default.md),
 > [ADR-027](adr-027-torch-por-compute-capability.md) and
 > [ADR-028](adr-028-rocm-amd.md) — **it neither replaces nor re-edits them**: their bodies stay
@@ -186,7 +186,7 @@ each major with its targeted verification and its possible per-commit reversion.
 
 * [ADR-011](adr-011-politica-dependencias-dos-librerias.md) §4.6/D56 — **refined** (same
   `constraint-dependencies` mechanism, new floors at verified latest).
-* [ADR-018](adr-018-refresco-pines-dependencias-payload.md) lines 71-72 and §4.1 — **refined**:
+* [ADR-018](deprecated/adr-018-refresco-pines-dependencias-payload.md) lines 71-72 and §4.1 — **refined**:
   `litellm`'s `<1.111` ceiling rises to `<1.114` with the `>=1.113.5` floor; its `1.111+`
   trigger is attended by this ADR.
 * [ADR-020](adr-020-catalogo-embedders-sin-default.md) — **refined** in its

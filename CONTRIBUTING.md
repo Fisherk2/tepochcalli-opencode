@@ -102,8 +102,8 @@ Source: [docs/CODE_STYLE.md](docs/CODE_STYLE.md) §Commits + [AGENTS.md](AGENTS.
 
 | Gate | Where | Composition | Measured time |
 | --- | --- | --- | --- |
-| `just quality` | local (tactical) | `lint → fmt-check → typecheck → python-test-unit` | 806 Python tests (beta.15; 59 s of pytest, 130 s of recipe) |
-| **CI gate** (hard <10 min) | `.github/workflows/ci.yml` on PR + push to develop/main | `gitleaks` job + `python` job (`just python-lint python-fmt-check python-typecheck python-test-unit test-acceptance md-lint`) + `rust` job (`just rust-ci`); **`timeout-minutes: 10` on every job** | components: unit 806 tests (beta.15), `test-acceptance` 10 tests 4 s, `rust-ci` 2m45s warm, `md-lint` 0 issues/63 files (docs/WORKFLOW.md) |
+| `just quality` | local (tactical) | `lint → fmt-check → typecheck → python-test-unit` | 1305 Python tests (59 s of pytest, 130 s of recipe) |
+| **CI gate** (hard <10 min) | `.github/workflows/ci.yml` on PR + push to develop/main | `gitleaks` job + `python` job (`just python-lint python-fmt-check python-typecheck python-test-unit test-acceptance md-lint`) + `rust` job (`just rust-ci`); **`timeout-minutes: 10` on every job** | components: unit 1305 tests, `test-acceptance` 10 tests 4 s, `rust-ci` 2m45s warm, `md-lint` 0 issues/108 files (docs/WORKFLOW.md) |
 | `just ci` | **Local ONLY** (phase close / release preparation) | `python-sync → quality → test-mcp-tools → test-mcp-wire → test-engine → test-converter → test-acceptance → bench-smoke → rust-ci` | **20:58–45m49s** measured (AGENTS.md / CHANGELOG.md) — **FORBIDDEN in CI** by owner rule |
 | `just coverage` | **Local ONLY**, once at phase close | instrumented full suite | 50m46s / 97 % (2026-11-16) — never per task or commit |
 

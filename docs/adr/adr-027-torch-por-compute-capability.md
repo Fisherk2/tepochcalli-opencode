@@ -69,7 +69,7 @@ ADR-026 maps every CUDA device to the single `cu130` wheel. But PyTorch compiles
 
 * [ADR-026](adr-026-torch-por-device.md) — variant by device: **this ADR supersedes only its device→extra mapping** (`cuda`→`cu130` becomes `cuda+CC<7.5`→`cu126`); the rest of ADR-026 (conflicting extras, `--no-dev`, `UV_LINK_MODE=copy`, gate with `--device`) remains in force intact.
 * [ADR-015](adr-015-dispositivo-inferencia-wizard.md) — explicit device: the CC does not auto-select any device; it only chooses the wheel within the already chosen device.
-* [ADR-018](adr-018-refresco-pines-dependencias-payload.md) — pin policy: the `torch==2.14.1` pin does not change.
+* [ADR-018](deprecated/adr-018-refresco-pines-dependencias-payload.md) — pin policy: the `torch==2.14.1` pin does not change.
 
 ## 8. Compliance and Review
 
