@@ -398,19 +398,29 @@ fn extraction_slice(body: &str) -> Option<&str> {
 /// Write the `.tmp` without a readable window: the API key must not exist
 /// for an instant with the umask mode. In Unix it is born 0600 directly
 /// (`OpenOptions::mode`); Windows retains the later `set_user_private`.
+/// `create_new` never follows a planted symlink: on `AlreadyExists` the
+/// stale entry is removed and the open retried once.
 fn write_private(tmp: &Path, body: &str) -> Result<(), WizardError> {
     use std::io::Write as _;
 
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let mut file = options
-        .open(tmp)
-        .map_err(|_| WizardError::PermissionDenied)?;
+    let mut file = match options.open(tmp) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = std::fs::remove_file(tmp); // stale file or planted symlink itself
+            match options.open(tmp) {
+                Ok(file) => file,
+                Err(_) => return Err(WizardError::PermissionDenied),
+            }
+        }
+        Err(_) => return Err(WizardError::PermissionDenied),
+    };
     file.write_all(body.as_bytes())
         .map_err(|_| WizardError::PermissionDenied)
 }
@@ -425,6 +435,11 @@ pub(super) fn write_config(vault: &Path, body: &str) -> Result<(), WizardError> 
     // the root of the runtime, so that the rename is atomic within the same
     // directory.
     let dir = vault.join(RUNTIME_DIR);
+    if let Ok(meta) = std::fs::symlink_metadata(&dir) {
+        if meta.file_type().is_symlink() {
+            return Err(WizardError::PermissionDenied);
+        }
+    }
     std::fs::create_dir_all(&dir).map_err(|_| WizardError::PermissionDenied)?;
     let tmp = dir.join(format!("{CONFIG_FILE}.tmp"));
     write_private(&tmp, body)?;
@@ -971,5 +986,63 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600, "the .tmp is born 0600, mode {mode:o}");
+    }
+
+    /// A planted symlink at the `.tmp` is never followed: `create_new` hits
+    /// `AlreadyExists`, the link is removed and retried once; the sentinel
+    /// target outside the config stays untouched and the live config is 0600.
+    #[cfg(unix)]
+    #[test]
+    fn write_config_replaces_a_planted_tmp_symlink_without_touching_its_target() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let vault = tempfile::tempdir().expect("tempdir");
+        let target_dir = tempfile::tempdir().expect("target dir");
+        let sentinel = target_dir.path().join("sentinel.toml");
+        std::fs::write(&sentinel, "sentinel-unchanged").expect("seed sentinel");
+        let runtime = vault.path().join(".tepochcalli");
+        std::fs::create_dir_all(&runtime).expect("runtime dir");
+        let tmp = runtime.join("tepochcalli.toml.tmp");
+        std::os::unix::fs::symlink(&sentinel, &tmp).expect("plant symlink");
+
+        let body = "[embedding]\nprovider = \"litellm\"\napi_key = \"sk-ficticia\"\n";
+        write_config(vault.path(), body).expect("write_config replaces the planted link");
+
+        assert_eq!(
+            std::fs::read_to_string(&sentinel).expect("read sentinel"),
+            "sentinel-unchanged",
+            "the planted target must stay untouched"
+        );
+        let live = config_path(vault.path());
+        assert_eq!(std::fs::read_to_string(&live).expect("config"), body);
+        let mode = std::fs::metadata(&live)
+            .expect("metadata of the config")
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o777,
+            0o600,
+            "final config stays 0600, mode {mode:o}"
+        );
+    }
+
+    /// A symlinked `.tepochcalli/` is refused before creating anything:
+    /// `PermissionDenied` and no config written through the link.
+    #[cfg(unix)]
+    #[test]
+    fn write_config_rejects_a_symlinked_runtime_dir() {
+        let vault = tempfile::tempdir().expect("tempdir");
+        let target = tempfile::tempdir().expect("target dir");
+        std::os::unix::fs::symlink(target.path(), vault.path().join(".tepochcalli"))
+            .expect("plant runtime symlink");
+
+        assert_eq!(
+            write_config(vault.path(), "[embedding]\nprovider = \"local\"\n"),
+            Err(crate::domain::WizardError::PermissionDenied)
+        );
+        assert!(
+            !target.path().join("tepochcalli.toml").exists(),
+            "no config is created inside the symlinked target"
+        );
     }
 }
