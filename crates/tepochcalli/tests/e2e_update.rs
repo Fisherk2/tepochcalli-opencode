@@ -529,12 +529,39 @@ fn update_refreshes_permissions_from_the_payload_and_preserves_user_keys() {
          \"mcp\": {\"servers\": {\"otro-server\": {\"type\": \"local\", \"command\": [\"uvx\", \"otro\"]}}}}\n",
     );
 
-    let out = run_update(vault.path(), payload.path());
+    // `XDG_STATE_HOME` points to a file so `init_logging` cannot start: the
+    // WARN falls back to `emit_log`, which keeps the whole line on stderr
+    // (the logging trail truncates it to 100 cols, cutting the backup path).
+    let state = tmp();
+    let blocker = state.path().join("blocker");
+    std::fs::write(&blocker, b"file, not a directory").expect("blocker fixture");
+    let out = bin()
+        .args([
+            "update",
+            "--vault",
+            vault.path().to_str().expect("utf8 tmp"),
+            "--payload",
+            payload.path().to_str().expect("utf8 tmp"),
+            "--non-interactive",
+        ])
+        .env("XDG_STATE_HOME", &blocker)
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn binary");
     assert_eq!(
         out.status.code(),
         Some(0),
         "stderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Update replaced the vault permissions array"),
+        "the permissions replacement warning is shown:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(".tepochcalli-backup-"),
+        "the warning points at the U1 backup:\n{stderr}"
     );
 
     let merged = read(vault.path(), "opencode.json");
