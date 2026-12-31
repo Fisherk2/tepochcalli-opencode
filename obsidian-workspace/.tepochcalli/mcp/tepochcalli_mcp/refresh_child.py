@@ -79,7 +79,20 @@ _REFRESH_ENV_ALLOWLIST: Final = env_allowlist() | frozenset(
         "no_proxy",
     }
 )
-"""Refresh child env: `convert_worker` base plus the local-model/cache/config names."""
+"""Refresh child env: `convert_worker` base plus the local-model/cache/config names.
+
+The mismatch rebuild child also runs for API providers, so the configured
+`env_name_api_key` name (resolved from the vault config) is added at spawn time.
+"""
+
+
+def _configured_key_env(vault_root: Path) -> str | None:
+    """Name of the configured API-key variable, or `None` (best-effort)."""
+    try:
+        return load_config(vault_root).embedding.env_name_api_key or None
+    except Exception:  # noqa: BLE001 — reshaping the env is best-effort; the child re-reads config
+        return None
+
 
 _DEVICE_UNSUPPORTED_LINE_RE: Final = re.compile(
     r"^tepochcalli_flow refresh: DeviceUnsupportedError\b", re.MULTILINE
@@ -262,9 +275,14 @@ def _spawn_refresh_child(
     # (the child may finish its refresh, bounded by the timeout).
     # shortcut: coroutine cancellation cannot stop the worker thread, upgrade:
     # thread-aware cancel/async subprocess if the parent must abort a write child.
-    # Local-only child: only the explicit allowlist travels; provider API keys
-    # and any other parent variable never reach it (parity with `convert_worker`).
-    env = {name: os.environ[name] for name in _REFRESH_ENV_ALLOWLIST if name in os.environ}
+    # Only the explicit allowlist travels; provider keys travel only through the
+    # single variable the vault config names (`env_name_api_key`), needed by the
+    # API mismatch-rebuild child (parity with `convert_worker` otherwise).
+    allowed = _REFRESH_ENV_ALLOWLIST
+    key_env = _configured_key_env(vault_root)
+    if key_env is not None:
+        allowed = allowed.union((key_env,))
+    env = {name: os.environ[name] for name in allowed if name in os.environ}
     env[VAULT_ROOT_ENV] = str(vault_root)
     child_pid: int | None = None
     proc: subprocess.Popen[str] | None = None

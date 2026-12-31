@@ -738,11 +738,15 @@ def test_spawn_timeout_kills_group_and_reaps_bounded(
 def test_spawn_refresh_child_env_is_explicit_allowlist(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Low: only allowlisted vars reach the child; VAULT_ROOT always set; no secrets."""
+    """Low: only allowlisted vars + the configured key env reach the child; VAULT_ROOT fixed."""
+    (tmp_path / ".tepochcalli").mkdir()
+    (tmp_path / ".tepochcalli" / "tepochcalli.toml").write_text(
+        '[embedding]\nenv_name_api_key = "FAKE_KEY_ENV"\n', encoding="utf-8"
+    )
     sentinels = {
         "OPENAI_API_KEY": "sk-secret",
         "MY_CUSTOM_SECRET": "secret",
-        "env_name_api_key": "OTHER_SECRET",
+        "LEAKY_SECRET": "secret",
     }
     allowlisted = {
         "INDEXER_DIR": "00-resources",
@@ -752,7 +756,7 @@ def test_spawn_refresh_child_env_is_explicit_allowlist(
         "HF_HUB_OFFLINE": "1",
         "TEPOCHCALLI_ROOT": str(tmp_path),
     }
-    for name, value in {**sentinels, **allowlisted}.items():
+    for name, value in {**sentinels, **allowlisted, "FAKE_KEY_ENV": "sk-fake"}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path / "other"))
 
@@ -772,6 +776,7 @@ def test_spawn_refresh_child_env_is_explicit_allowlist(
         assert name not in env
     for name, value in allowlisted.items():
         assert env[name] == value
+    assert env["FAKE_KEY_ENV"] == "sk-fake"
     assert env["TEPOCHCALLI_VAULT_ROOT"] == str(tmp_path)
     assert outcome.returncode == 0
 
