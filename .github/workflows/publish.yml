@@ -32,6 +32,8 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
 
       # Misma acción y misma revisión que `ci.yml:111`: `pipx install uv` sin
       # pin ejecutaba la última release de uv dentro del job que tiene
@@ -51,6 +53,9 @@ jobs:
           fi
           grep -q "^## \[${version}\]" CHANGELOG.md \
             || { echo "::error::CHANGELOG.md sin sección '## [${version}]'"; exit 1; }
+          # SC-01: un 0.1.0 estable solo se publica desde main (fetch-depth: 0).
+          git merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::el commit del tag no está en main"; exit 1; }
 
       # Mismo binario, versión y checksum que `ci.yml:149`: el paso replica la
       # instalación determinista del desarrollo local.

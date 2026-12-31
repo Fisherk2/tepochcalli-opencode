@@ -7,8 +7,8 @@
 # `releases/download/tepochcalli-v<ver>/tepochcalli-workspace-<ver>.tar.gz`
 # (`src/adapters/payload.rs`). El asset es lo único que el wizard necesita.
 #
-# El release se marca `--prerelease`: `releases/latest` NO apunta a él, así que
-# toda descarga DEBE fijar el tag `tepochcalli-v<ver>` (regla one-version).
+# Las versiones pre (`-`) se marcan `--prerelease`: `releases/latest` NO apunta a
+# ellas; toda descarga DEBE fijar el tag `tepochcalli-v<ver>` (regla one-version).
 #
 # M6: este workflow SÍ se ha ejecutado en GitHub Actions — beta.1, 2026-11-24,
 # con éxito (run 45349164769).
@@ -43,6 +43,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
 
       - name: Verifica tag, versión y changelog
         run: |
@@ -54,6 +57,9 @@ jobs:
           fi
           grep -q "^## \[${version}\]" CHANGELOG.md \
             || { echo "::error::CHANGELOG.md sin sección '## [${version}]'"; exit 1; }
+          # SC-01/SC-02: el tag se verifica en su propio commit y solo desde main.
+          git merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::el commit del tag no está en main"; exit 1; }
 
       # T19: asset versionado del payload + sidecar SHA-256 (one-version).
       # El payload es el template COMPLETO (`obsidian-workspace/`) con la raíz
@@ -140,8 +146,11 @@ jobs:
             echo "::error::sección '## [${version}]' vacía o ausente en CHANGELOG.md"
             exit 1
           fi
+          # SC-03: solo las versiones con `-` (pre) se marcan `--prerelease`.
+          pre=""
+          case "${version}" in *-*) pre="--prerelease" ;; esac
           gh release view "${TAG}" >/dev/null 2>&1 \
-            || gh release create "${TAG}" --prerelease --title "${TAG}" \
+            || gh release create "${TAG}" ${pre} --title "${TAG}" \
               --notes-file "${notes}"
 
       - name: Sube el asset
@@ -149,5 +158,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # SC-02: sin `--clobber`; un asset ya publicado no se reemplaza.
           gh release upload "${TAG}" "${RUNNER_TEMP}/${PAYLOAD_ASSET}" \
-            "${RUNNER_TEMP}/${PAYLOAD_ASSET}.sha256" --clobber
+            "${RUNNER_TEMP}/${PAYLOAD_ASSET}.sha256"

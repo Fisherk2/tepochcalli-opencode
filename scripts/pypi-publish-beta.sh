@@ -2,7 +2,7 @@
 # Publishes the beta to PyPI (NOT a gate, never in ci/quality). ONLY with
 # explicit authorization from the author. IRREVERSIBLE: PyPI does not reuse filenames.
 # The token comes from `.env` (gitignored), never from argv (`--token` shows in ps).
-# Usage: `just pypi-publish-beta [version]` (the version travels via argv: $1).
+# Usage: `just pypi-publish-beta <version>` (the version travels via argv: $1).
 set -euo pipefail; set +x
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"

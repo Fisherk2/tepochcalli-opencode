@@ -115,6 +115,7 @@ build/
 # Python - Testing and Coverage
 .pytest_cache/
 .coverage
+.coverage.*
 htmlcov/
 coverage.xml
 *.cover

@@ -47,3 +47,18 @@ def test_pypi_publish_beta_declares_required_version_and_fails_closed_without_it
     assert dry.returncode != 0
     assert "got 0 positional arguments but takes 1" in dry.stderr, dry.stderr
     assert "uv publish" not in dry.stdout
+
+
+def test_script_rejects_the_stable_version_before_any_side_effect() -> None:
+    """Gap 6: `0.1.0` (non-prerelease) aborts at the regex, no `.env`/publish."""
+    run = subprocess.run(
+        ["bash", "scripts/pypi-publish-beta.sh", "0.1.0"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert run.returncode == 1, (run.stdout, run.stderr)
+    assert "is not a prerelease" in run.stderr, run.stderr
+    assert ".env" not in run.stderr, run.stderr
