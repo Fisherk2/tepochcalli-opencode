@@ -71,7 +71,9 @@ jobs:
 
       - name: Instala uv para ejecutar la rueda
         if: matrix.target == 'x86_64-unknown-linux-gnu'
-        run: pipx install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.13.16"
 
       - name: Ejecuta la rueda construida (solo Linux; macOS/Windows sin `uvx`)
         if: matrix.target == 'x86_64-unknown-linux-gnu'

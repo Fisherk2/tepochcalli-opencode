@@ -2,8 +2,9 @@
 #
 # Este workflow NO construye binarios ni usa cargo-dist: el backend de
 # ADR-003 está retirado (ADR-014 / TD-51). El canal de instalación es la rueda
-# `uvx tepochcalli` (publicación manual pendiente, ver `wheels.yml`) y el
-# binario compilado desde el fuente baja su payload de ESTA release:
+# PyPI (`publish.yml`, disparado por tag; las betas salían por
+# `just pypi-publish-beta`) y este workflow publica el tar del payload +
+# sha256 solo como asset de compatibilidad con releases antiguas:
 # `releases/download/tepochcalli-v<ver>/tepochcalli-workspace-<ver>.tar.gz`
 # (`src/adapters/payload.rs`). El asset es lo único que el wizard necesita.
 #

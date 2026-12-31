@@ -4,10 +4,11 @@
 # del payload vive en `release.yml` (workflow aparte): aquí no se crea ni se
 # sube ningún asset de release.
 #
-# PREPARADO PERO NUNCA EJECUTADO en este beta (TD-71 / TD-72): el dueño creó
-# el secreto `PYPI_API_TOKEN` y el environment `release`, pero no se ha subido
-# nada a PyPI. El disparador es EXCLUSIVAMENTE el tag `tepochcalli-v<versión>`;
-# sin ese tag no hay publicación (no hay disparadores manuales ni de PR).
+# La publicación estable sale EXCLUSIVAMENTE de este workflow al empujar el
+# tag `tepochcalli-v<versión>` sobre `main`; sin ese tag no hay publicación
+# (no hay disparadores manuales ni de PR). Las betas se publicaron solo en
+# PyPI con la receta local `just pypi-publish-beta`, fuera de este workflow.
+# Trusted Publishing/OIDC sigue siendo deuda (TD-71 / TD-72).
 #
 # Autenticación por token (`__token__` + `PYPI_API_TOKEN`), no Trusted
 # Publishing: sin OIDC y con las atestaciones desactivadas.
