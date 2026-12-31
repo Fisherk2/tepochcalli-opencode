@@ -631,7 +631,7 @@ def test_rag_status_diagnostic_max_with_cause_stays_under_token_ceiling() -> Non
 def test_composition_root_status_reports_recorded_device_refusal_cause(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Gap 1: real device refusal → `_record_refresh_refusal` → real `rag_status` cause.
+    """Gap 1: real device refusal → `_note_refused_refresh` → real `rag_status` cause.
 
     No `last_refresh_cause=` injection: the real `server.rag_status()` tool wires
     `server._last_refresh_cause_seam()` into `rag_status_handler.rag_status`.
@@ -667,3 +667,32 @@ def test_composition_root_status_reports_recorded_device_refusal_cause(
         budget.estimate_tokens(json.dumps(status, ensure_ascii=False))
         < budget.RAG_STATUS_TOKEN_CEILING
     )
+
+
+def test_recorded_cause_is_ignored_after_device_config_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """EV-03: a cause recorded for device=cuda does not degrade a device=cpu status."""
+    (tmp_path / ".tepochcalli").mkdir(parents=True, exist_ok=True)
+    toml_path = tmp_path / ".tepochcalli" / "tepochcalli.toml"
+    toml_path.write_text(_LOCAL_CUDA_TOML, encoding="utf-8")
+    (tmp_path / "00-resources").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("TEPOCHCALLI_VAULT_ROOT", str(tmp_path))
+    monkeypatch.delenv("TEPOCHCALLI_ROOT", raising=False)
+    monkeypatch.setattr(server, "_backend_instance", None)
+    _fake_torch_without_cuda(monkeypatch)
+
+    refresh = _call_refresh(tmp_path)
+    assert refresh["error"]["code"] == "E_INSUFFICIENT_VRAM"  # type: ignore[index]
+    assert _state().last_refresh_cause() == "device_unavailable"
+
+    toml_path.write_text(
+        f'[embedding]\nprovider = "local"\nmodel = "{SAMPLE_MODEL}"\n'
+        f'revision = "{SHA40}"\ndevice = "cpu"\n',
+        encoding="utf-8",
+    )
+    status_result = asyncio.run(server.rag_status())
+    status = json.loads(status_result.content[0].text)
+
+    assert status["health"]["state"] == "ok"
+    assert "cause" not in status["health"]

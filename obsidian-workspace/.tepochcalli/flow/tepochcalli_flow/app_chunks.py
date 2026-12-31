@@ -29,7 +29,7 @@ from cocoindex.resources.id import IdGenerator
 from . import config as flow_config
 from . import progress, source
 from .citation import normalize_source_path
-from .embed_batch import DEFAULT_MAX_INFLIGHT, embed_texts, embed_window_size
+from .embed_batch import DEFAULT_MAX_INFLIGHT, embed_texts, embed_window_size, is_local_cuda
 from .models import EMBEDDER, ROOT_KEY, ChunkRow, FileDetail
 from .parsers import ExtractionError, chunk_document, extract_text
 
@@ -275,8 +275,9 @@ async def _extract_and_embed(
     same bytes under another name = hit, without re-parsing nor re-embedding. Returns a
     payload WITHOUT path; sealing with the current path belongs to `_seal_chunk`.
     Embeddings in provider windows (64 API/CPU, 8 local-CUDA with OOM
-    down-shift, beta.27 S2a; one batch in flight per document; across
-    files the scan composes `max_inflight` — 1 local-CUDA, else 4).
+    down-shift, beta.27 S2a; one batch in flight per document). Across files
+    `max_inflight` (`max_inflight_for`: 1 local-CUDA, else 4) is a SCAN-level
+    semaphore around extraction+embedding, so local-CUDA serializes extraction too.
 
     D-ATTEMPTS addendum (N3): first useful statement = check of the pass breaker
     BEFORE extracting —a tripped pending core aborts without
@@ -311,6 +312,7 @@ async def _extract_and_embed(
             [chunk.text for chunk in chunks],
             embedder.embed,
             window=embed_window_size(config.embedding.provider, config.embedding.device),
+            downshift=is_local_cuda(config.embedding.provider, config.embedding.device),
         )
         for chunk, vector in zip(chunks, vectors, strict=True):
             # Incremental digest of the miss (D58): travels memoized and the thin layer
@@ -535,8 +537,9 @@ async def _seal_consuming_cores[WorkT, ResultT](
 ) -> None:
     """Consumes cores in COMPLETION order, sealing each batch as it arrives (I4).
 
-    Load concurrency is bounded by `max_inflight` and each result is
-    released after its sealing: no payload waits for the others to finish
+    Load concurrency is bounded by `max_inflight`, a SCAN-level semaphore wrapping
+    `load_one` (extraction + embedding, so local-CUDA serializes extraction too);
+    each result is released after its sealing: no payload waits for the others to finish
     before starting to declare rows. Honest remaining limit: the sealed payload is
     held by the component args until the engine runs it — the
     `mount_each` structure imposes materializing components, so the

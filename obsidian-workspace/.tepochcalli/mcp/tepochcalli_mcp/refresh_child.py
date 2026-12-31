@@ -41,8 +41,13 @@ _DEVICE_UNSUPPORTED_LINE_RE: Final = re.compile(
 _VRAM_CAUSE_RE: Final = re.compile(rf"cause=({'|'.join(VRAM_CAUSES)})\b")
 """Explicit closed `cause=` token in child text (wins over message fragments)."""
 
+_LATENCY_CAUSES: Final = ("latency_gate", "rate_limited")
+"""Closed latency refusal causes, in canonical order."""
+_LATENCY_CAUSE_RE: Final = re.compile(rf"cause=({'|'.join(_LATENCY_CAUSES)})\b")
+"""Explicit closed latency `cause=` token in the child gate line."""
 
-def _log_json_event(level: int, event: dict[str, object]) -> None:
+
+def log_json_event(level: int, event: dict[str, object]) -> None:
     """One JSON object per log line; callers scrub/cap first; never raises."""
     with contextlib.suppress(Exception):
         logger.log(level, "%s", json.dumps(event, ensure_ascii=False, separators=(",", ":")))
@@ -75,15 +80,14 @@ def _first_line_matching(
 def _first_embed_failed_cause(stderr_text: str, secret: str | None) -> str | None:
     """First CLASSIFIED `Discarded … embed_failed` line, else the first (beta.27 S2b).
 
-    Scrubbed ≤300 (ADR-034). An earlier unclassified line must not mask a
-    later classified one (field: the CUBLAS line hid the OOM ones); with no
-    classified line the historical first-line behaviour is preserved.
+    Scrubbed ≤300 (ADR-034); an earlier unclassified line never masks a later
+    classified one (field: the CUBLAS line hid the OOM ones).
     """
     first: str | None = None
     for line in stderr_text.splitlines():
         if "Discarded" in line and "embed_failed" in line:
             scrubbed = _scrubbed_line(line, secret)
-            if _child_cause_token(scrubbed) is not None:
+            if child_cause_token(scrubbed) is not None:
                 return scrubbed
             if first is None:
                 first = scrubbed
@@ -91,13 +95,13 @@ def _first_embed_failed_cause(stderr_text: str, secret: str | None) -> str | Non
 
 
 def _first_refresh_failure_line(stderr_text: str, secret: str | None) -> str | None:
-    """FIRST child `tepochcalli_flow refresh:` line in the FULL stderr (D-4)."""
+    """FIRST child line STARTING WITH `tepochcalli_flow refresh:` in the FULL stderr (D-4)."""
     return _first_line_matching(
-        stderr_text, lambda line: "tepochcalli_flow refresh:" in line, secret
+        stderr_text, lambda line: line.startswith("tepochcalli_flow refresh:"), secret
     )
 
 
-def _child_cause_token(first_cause: str | None) -> str | None:
+def child_cause_token(first_cause: str | None) -> str | None:
     """Return the closed cause token; explicit `cause=` wins, unparsed stays `None`."""
     if first_cause is None:
         return None
@@ -112,7 +116,7 @@ def _parse_child_vram_refusal(line: str | None) -> tuple[str, int, int] | None:
     if line is None or "E_INSUFFICIENT_VRAM" not in line:
         return None
     cause_match = _VRAM_CAUSE_RE.search(line)
-    cause = cause_match.group(1) if cause_match else _child_cause_token(line)
+    cause = cause_match.group(1) if cause_match else child_cause_token(line)
     free_match = re.search(r"free_mib=(\d+)", line)
     required_match = re.search(r"required_mib=(\d+)", line)
     if cause is None or free_match is None or required_match is None:
@@ -159,7 +163,7 @@ def _coerce_text(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _clean_file_entries(raw_files: list[object] | tuple[object, ...]) -> list[object]:
+def clean_file_entries(raw_files: list[object] | tuple[object, ...]) -> list[object]:
     """Wire cleaning of `files[]` (F4.2): `reason`/`cause`/limit fields only when applicable."""
     limit_keys = ("size_bytes", "limit_bytes", "limit_kind", "limit_chars")
     return [
@@ -305,7 +309,7 @@ def _child_event_base(
         "pid": outcome.pid,
         "phase": _child_phase(outcome.stderr_text, "pass" if kind == "ok" else "preflight"),
         "first_cause": first_cause,
-        "cause": _child_cause_token(first_cause),
+        "cause": child_cause_token(first_cause),
         "stderr_tail": _scrubbed_tail(outcome.stderr_text, secret),
         **(extra or {}),
         "counts": counts,
@@ -326,7 +330,7 @@ def _log_child_failure(
     cause = _first_embed_failed_cause(outcome.stderr_text, secret)
     if cause is not None:
         event["embed_failed_cause"] = cause
-    _log_json_event(logging.WARNING, event)
+    log_json_event(logging.WARNING, event)
 
 
 def _rc_error(outcome: _ChildOutcome, secret: str | None, *, rebuild: bool) -> Exception | None:
@@ -410,7 +414,7 @@ def _run_refresh_child(
             done["error_reasons"] = error_reasons
             result["error_files"] = error_count
             result["error_reasons"] = error_reasons
-    _log_json_event(logging.INFO, done)
+    log_json_event(logging.INFO, done)
     return result
 
 
@@ -443,7 +447,7 @@ def _parse_child_latency_refusal(line: str | None) -> tuple[int, int, tuple[int,
         if attempts_match
         else ()
     )
-    cause_match = re.search(r"cause=(latency_gate|rate_limited)", line)
+    cause_match = _LATENCY_CAUSE_RE.search(line)
     cause = cause_match.group(1) if cause_match else "latency_gate"
     return int(latency_match.group(1)), int(threshold_match.group(1)), attempts, cause
 

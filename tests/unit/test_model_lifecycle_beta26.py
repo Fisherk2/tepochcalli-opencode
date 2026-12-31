@@ -881,7 +881,8 @@ def test_rebuild_postcheck_failed_records_classified_cause(
         "elapsed_ms": 9,
         "locked": False,
         "embed_failed_cause": (
-            "Discarded 00-resources/alpha.md: embed_failed — RuntimeError: CUDA out of memory"
+            "Discarded 00-resources/alpha.md: embed_failed — cause=out_of_memory — "
+            "RuntimeError: CUDA out of memory"
         ),
     }
     _wire_rebuild(tmp_path, monkeypatch, fresh=fresh, backend_models={_OLD_MODEL})
@@ -906,7 +907,7 @@ def test_rebuild_zero_indexed_records_classified_cause(
         "elapsed_ms": 9,
         "locked": False,
         "embed_failed_cause": (
-            "Discarded 00-resources/alpha.md: embed_failed — "
+            "Discarded 00-resources/alpha.md: embed_failed — cause=out_of_memory — "
             "RuntimeError: CUDA error: CUBLAS_STATUS_ALLOC_FAILED"
         ),
     }

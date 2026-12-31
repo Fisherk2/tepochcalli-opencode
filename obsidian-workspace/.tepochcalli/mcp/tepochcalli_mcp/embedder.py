@@ -46,7 +46,7 @@ import os
 import threading
 from collections.abc import Callable, Coroutine, Iterable
 from pathlib import Path
-from typing import Any, Final, Literal, Protocol, cast
+from typing import Any, Final, Literal, NoReturn, Protocol, cast
 from urllib.parse import urlparse
 
 from tepochcalli_flow.config import (
@@ -157,10 +157,8 @@ class EmbedderMismatchError(RuntimeError):
 class EmbedderInsufficientVramError(RuntimeError):
     """VRAM preflight refused the local model (beta.26) — `E_INSUFFICIENT_VRAM`.
 
-    Carries ONLY the closed `cause` (`out_of_memory`/`device_unavailable`)
-    and the MiB numbers from the refusing preflight — never child/provider
-    text. `RuntimeError` (never `ValueError`): same lesson as
-    `EmbedderAuthError`.
+    Carries ONLY the closed `cause` and the MiB numbers — never child/provider
+    text. `RuntimeError` (never `ValueError`): same lesson as `EmbedderAuthError`.
     """
 
     def __init__(self, cause: str, free_mib: int, required_mib: int) -> None:
@@ -176,9 +174,7 @@ class EmbedderInsufficientVramError(RuntimeError):
     def device_unavailable(cls) -> EmbedderInsufficientVramError:
         """Unusable `cuda*` device: the flow preflight's `device_unavailable` shape.
 
-        `free_mib=0` mirrors the flow VRAM preflight's `device_unavailable`
-        (`vram.py`); `required_mib=0` because that guard computes no weights
-        estimate.
+        `free_mib=0` mirrors `vram.py`; `required_mib=0` (that guard estimates no weights).
         """
         return cls("device_unavailable", 0, 0)
 
@@ -190,9 +186,8 @@ class EmbedderUnavailableError(RuntimeError):
 class EmbedderApiError(RuntimeError):
     """Provider failure (429/timeout/network or other) — `INTERNAL` with cause (F1.5).
 
-    The message arrives ALREADY SCRUBBED from `api_cut` and is raised `from None`: the
-    log cannot contain the key. `cause` is the stable token
-    (`"rate_limited"`/`"timeout"`/`"network"`) or `None` if it does not classify.
+    The message arrives already scrubbed from `api_cut` and is raised `from None`;
+    `cause` is the stable token (`"rate_limited"`/`"timeout"`/`"network"`) or `None`.
     """
 
     def __init__(self, message: str, cause: str | None = None) -> None:
@@ -409,9 +404,19 @@ def local_cut(op: AsyncEmbedder) -> Callable[[str], list[float]]:
                 logger.warning("local embed failed after retry: %s", detail)
                 if _offline_mode():
                     raise EmbedderOfflineError(detail) from None
+                if _provider_cause(exc2) == "device_unavailable":
+                    raise EmbedderInsufficientVramError.device_unavailable() from None
                 raise EmbedderModelError(detail) from None
 
     return cut
+
+
+def raise_for_provider_cause(cause: str | None, *, env_name_api_key: str, detail: str) -> NoReturn:
+    """Raise the domain exception for a classified provider cause (single mapping)."""
+    if cause == "auth":
+        raise EmbedderAuthError(env_name_api_key, cause="auth") from None
+    cls = EmbedderModelError if cause in ("not_found", "bad_request") else EmbedderApiError
+    raise cls(detail, cause=cause) from None
 
 
 def api_cut(
@@ -420,12 +425,10 @@ def api_cut(
     api_key: str,
     env_name_api_key: str,
 ) -> Callable[[str], list[float]]:
-    """Run the API op and classifies the provider failure (F1.5, no new codes).
+    """Run the API op and classifies provider failures (F1.5, no new codes).
 
-    401/403 ⇒ `EmbedderAuthError` (ONLY the variable name, cause
-    `"auth"`); 404/BadRequest ⇒ `EmbedderModelError` (`"not_found"` /
-    `"bad_request"`); 429/timeout/network ⇒ `EmbedderApiError` (→ `INTERNAL` with
-    `details.cause`). Every message travels scrubbed (`***`) and `from None`.
+    401/403 ⇒ `EmbedderAuthError`; 404/BadRequest ⇒ `EmbedderModelError`;
+    429/timeout/network ⇒ `EmbedderApiError` (`details.cause`), scrubbed and `from None`.
     """
 
     def cut(text: str) -> list[float]:
@@ -436,10 +439,11 @@ def api_cut(
         except Exception as exc:  # noqa: BLE001 — boundary: EVERYTHING is translated before raising
             if _is_auth_error(exc):
                 raise EmbedderAuthError(env_name_api_key, cause="auth") from None
-            cause = _provider_cause(exc)
-            if cause in ("not_found", "bad_request"):
-                raise EmbedderModelError(_scrub(str(exc), api_key), cause=cause) from None
-            raise EmbedderApiError(_scrub(str(exc), api_key), cause=cause) from None
+            raise_for_provider_cause(
+                _provider_cause(exc),
+                env_name_api_key=env_name_api_key,
+                detail=_scrub(str(exc), api_key),
+            )
 
     return cut
 

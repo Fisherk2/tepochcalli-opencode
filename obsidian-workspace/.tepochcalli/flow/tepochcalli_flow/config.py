@@ -415,7 +415,8 @@ def _is_valid_api_version(value: str) -> bool:
 
 
 _DEVICE_RE: Final = re.compile(r"^(cpu|cuda|cuda:\d+|mps|auto)$")
-"""Admitted devices of `[embedding].device` — exact lowercase (ADR-015, like the wizard)."""
+"""Admitted devices of `[embedding].device` — exact lowercase (ADR-015, like the wizard).
+`auto` is admitted by validation but rejected by `sentence-transformers` 6.3 at load."""
 
 
 def _is_valid_device(value: str) -> bool:
@@ -471,8 +472,11 @@ DEVICE_MESSAGE_TOKENS: Final = (
     "no cuda gpus are available",
     "device unavailable",
     "no device available",
+    "torch not compiled with cuda",
+    "found no nvidia driver",
 )
-"""Lowercased device-missing message fragments, shared by flow and MCP (beta.26 closed token)."""
+"""Lowercased device-missing message fragments shared by flow and MCP (beta.26 closed token),
+including torch's CPU-build and no-driver messages."""
 
 VRAM_CAUSES: Final = ("out_of_memory", "device_unavailable")
 """Closed VRAM refusal causes, in canonical order (consumed by the MCP validation and parsing)."""
@@ -482,7 +486,7 @@ def vram_cause_from_text(text: str) -> str | None:
     """Return the closed VRAM cause from message text (OOM fragments first, then device).
 
     Shared by `_local_resource_token` (flow) and the MCP child-stderr parser
-    (`refresh_child._child_cause_token`): lowercased fragments only, an explicit
+    (`refresh_child.child_cause_token`): lowercased fragments only, an explicit
     `cause=` token is read by the caller first.
     """
     lowered = text.lower()

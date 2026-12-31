@@ -22,9 +22,9 @@ from tepochcalli_flow.layout import DB_RELPATH
 from tepochcalli_mcp import embedder, refresh_state
 from tepochcalli_mcp.backend import invalidate_models_cache
 from tepochcalli_mcp.refresh_child import (
-    _child_cause_token,
-    _clean_file_entries,
-    _log_json_event,
+    child_cause_token,
+    clean_file_entries,
+    log_json_event,
 )
 
 logger = logging.getLogger("tepochcalli_mcp")
@@ -40,7 +40,7 @@ def _record_failure_cause(embed_failed_line: object) -> None:
     honestly-empty index after an all-fail rebuild simply stays `ok`.
     """
     if isinstance(embed_failed_line, str):
-        token = _child_cause_token(embed_failed_line)
+        token = child_cause_token(embed_failed_line)
         if token is not None:
             refresh_state.record_refresh_cause(token)
 
@@ -84,7 +84,7 @@ def rebuild_on_mismatch(
     travels typed (`EmbedderInsufficientVramError` ⇒ `E_INSUFFICIENT_VRAM`);
     unknown child tokens keep the behaviours above.
     """
-    _log_json_event(
+    log_json_event(
         logging.WARNING,
         {
             "event": "mismatch_detected",
@@ -118,7 +118,7 @@ def rebuild_on_mismatch(
     # the normal path and omitted when empty (additive, after `roots`).
     raw_fresh_files = fresh.get("files")
     if isinstance(raw_fresh_files, (list, tuple)) and raw_fresh_files:
-        cleaned_files = _clean_file_entries(raw_fresh_files)
+        cleaned_files = clean_file_entries(raw_fresh_files)
         if cleaned_files:
             fresh_report["files"] = cleaned_files
     counts: dict[str, object] = {
@@ -145,7 +145,7 @@ def rebuild_on_mismatch(
             log_extra["error_reasons"] = fresh_reasons
     if postcheck is not None:
         fresh_models, fresh_expected = postcheck
-        _log_json_event(
+        log_json_event(
             logging.WARNING,
             {
                 "event": "postcheck_failed",
@@ -172,7 +172,7 @@ def rebuild_on_mismatch(
         and scanned_count > 0
         and indexed_count == 0
     ):
-        _log_json_event(
+        log_json_event(
             logging.WARNING,
             {
                 "event": "postcheck_failed",
@@ -195,7 +195,7 @@ def rebuild_on_mismatch(
     # (`backend.index_models`, generation-cached after the invalidate);
     # the old hard-coded [] hid the resealed model (beta.26 T02).
     fresh_models_after = sorted(asyncio.run(read_backend().index_models()))
-    _log_json_event(
+    log_json_event(
         logging.INFO,
         {
             "event": "postcheck_passed",

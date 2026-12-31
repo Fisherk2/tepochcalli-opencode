@@ -10,7 +10,8 @@ exists as the single FP16 seam.
 
 Protocol (traced consumers, mirrored exactly by inheritance): the flow
 write path calls `async embed(text)` per chunk (`app_chunks` via
-`embed_batch.embed_texts`, gathered in windows of 64), the rebuild
+`embed_batch.embed_texts`, gathered in the provider window
+(`embed_window_size`: 8 local-CUDA / 64 otherwise)), the rebuild
 preflight awaits `embed(CONTROL_PHRASE)`, and the engine resolves the
 LanceDB schema through `__coco_vector_schema__`/`dimension()` and
 change detection through `__coco_memo_key__` — all inherited unchanged

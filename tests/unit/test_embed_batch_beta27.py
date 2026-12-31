@@ -102,7 +102,9 @@ def test_oom_at_window_8_downshifts_to_4_preserving_order(
     monkeypatch.setattr(embed_batch, "_release_cuda_cache", lambda: releases.append("x"))
     texts = [f"chunk-{index}" for index in range(20)]
 
-    vectors = asyncio.run(embed_texts(texts, _embed, window=LOCAL_CUDA_EMBED_WINDOW))
+    vectors = asyncio.run(
+        embed_texts(texts, _embed, window=LOCAL_CUDA_EMBED_WINDOW, downshift=True)
+    )
 
     assert releases, "empty_cache must run between the OOM and the retry"
     assert max(snapshots[:8]) == 8, "the first attempt ran the full window of 8"
@@ -127,7 +129,7 @@ def test_leaf_window_1_oom_propagates_classified_out_of_memory(
     monkeypatch.setattr(embed_batch, "_release_cuda_cache", lambda: releases.append("x"))
 
     with pytest.raises(RuntimeError, match="CUBLAS_STATUS_ALLOC_FAILED") as caught:
-        asyncio.run(embed_texts(["only"], _embed, window=LOCAL_CUDA_EMBED_WINDOW))
+        asyncio.run(embed_texts(["only"], _embed, window=LOCAL_CUDA_EMBED_WINDOW, downshift=True))
 
     assert provider_cause_token(caught.value) == "out_of_memory"
     wrapped = _capture_embed_phase_error(caught.value)
@@ -138,7 +140,7 @@ def test_leaf_window_1_oom_propagates_classified_out_of_memory(
     releases.clear()
     calls = 0
     with pytest.raises(RuntimeError, match="CUBLAS_STATUS_ALLOC_FAILED"):
-        asyncio.run(embed_texts([f"t{i}" for i in range(8)], _embed, window=8))
+        asyncio.run(embed_texts([f"t{i}" for i in range(8)], _embed, window=8, downshift=True))
     assert len(releases) == 3, f"8->4->2->1 releases between attempts, got {len(releases)}"
     assert calls == 8 + 4 + 2 + 1, "each halved attempt re-runs the same chunks"
 
@@ -157,10 +159,29 @@ def test_non_oom_failure_does_not_downshift_or_release(
     monkeypatch.setattr(embed_batch, "_release_cuda_cache", lambda: releases.append("x"))
 
     with pytest.raises(RuntimeError, match="transport boom"):
-        asyncio.run(embed_texts([f"t{i}" for i in range(20)], _embed, window=8))
+        asyncio.run(embed_texts([f"t{i}" for i in range(20)], _embed, window=8, downshift=True))
 
     assert sorted(calls) == [f"t{i}" for i in range(8)], "only the first window ran"
     assert releases == [], "no OOM ⇒ no cache release, no retry"
+
+
+def test_window_8_without_downshift_does_not_retry_or_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """RD-03: down-shift is explicit; `window=8` alone never retries."""
+    releases: list[str] = []
+    calls: list[str] = []
+
+    async def _embed(text: str) -> NDArray[np.float32]:
+        calls.append(text)
+        raise OutOfMemoryError("CUDA out of memory. Tried to allocate 512 MiB")
+
+    monkeypatch.setattr(embed_batch, "_release_cuda_cache", lambda: releases.append("x"))
+
+    with pytest.raises(OutOfMemoryError):
+        asyncio.run(embed_texts([f"t{i}" for i in range(8)], _embed, window=8))
+
+    assert len(calls) == 8 and releases == [], "no down-shift ⇒ one attempt, no cache release"
 
 
 def test_cublas_message_classifies_out_of_memory() -> None:
@@ -184,17 +205,34 @@ def test_vram_cause_from_text_oom_first_then_device() -> None:
 
 def test_child_cause_token_reads_cublas_line() -> None:
     """S2b parent side: a CUBLAS `Discarded` line tokenises `out_of_memory`."""
-    line = f"Discarded 00-resources/335-pages.pdf: embed_failed — RuntimeError: {_CUBLAS_MESSAGE}"
-    assert refresh_child._child_cause_token(line) == "out_of_memory"
+    line = (
+        "Discarded 00-resources/335-pages.pdf: embed_failed — cause=out_of_memory — "
+        f"RuntimeError: {_CUBLAS_MESSAGE}"
+    )
+    assert refresh_child.child_cause_token(line) == "out_of_memory"
+
+
+def test_embed_failed_cause_token_survives_scrub_with_long_inner_message() -> None:
+    """EV-02: the `cause=` token leads the line, so the ≤300 scrub keeps it."""
+    line = (
+        "Discarded 00-resources/large.pdf: embed_failed — cause=out_of_memory — "
+        f"RuntimeError: {'x' * 400}"
+    )
+    scrubbed = refresh_child._first_embed_failed_cause(line, secret=None)
+    assert scrubbed is not None and len(scrubbed) <= 300
+    assert refresh_child.child_cause_token(scrubbed) == "out_of_memory"
 
 
 def test_embed_failed_cause_prefers_first_classified_line() -> None:
     """S2b precedence: an earlier unclassified line does not mask a classified one."""
     stderr = "\n".join(
         [
-            "Discarded 00-resources/a.pdf: embed_failed — RuntimeError: boom something",
-            f"Discarded 00-resources/335-pages.pdf: embed_failed — RuntimeError: {_CUBLAS_MESSAGE}",
-            "Discarded 00-resources/b.pdf: embed_failed — RuntimeError: CUDA out of memory",
+            "Discarded 00-resources/a.pdf: embed_failed — cause=unclassified — "
+            "RuntimeError: boom something",
+            "Discarded 00-resources/335-pages.pdf: embed_failed — cause=out_of_memory — "
+            f"RuntimeError: {_CUBLAS_MESSAGE}",
+            "Discarded 00-resources/b.pdf: embed_failed — cause=out_of_memory — "
+            "RuntimeError: CUDA out of memory",
         ]
     )
 
@@ -202,7 +240,7 @@ def test_embed_failed_cause_prefers_first_classified_line() -> None:
 
     assert cause_line is not None
     assert "335-pages.pdf" in cause_line, "first CLASSIFIED line wins over the first line"
-    assert refresh_child._child_cause_token(cause_line) == "out_of_memory"
+    assert refresh_child.child_cause_token(cause_line) == "out_of_memory"
 
 
 def test_oom_at_api_window_64_propagates_without_downshift(
@@ -236,13 +274,15 @@ def test_embed_failed_cause_falls_back_to_first_line_when_none_classifies() -> N
     """S2b guard: with no classified line the historical first line still rules."""
     stderr = "\n".join(
         [
-            "Discarded 00-resources/a.pdf: embed_failed — RuntimeError: boom one",
-            "Discarded 00-resources/b.pdf: embed_failed — RuntimeError: boom two",
+            "Discarded 00-resources/a.pdf: embed_failed — cause=unclassified — "
+            "RuntimeError: boom one",
+            "Discarded 00-resources/b.pdf: embed_failed — cause=unclassified — "
+            "RuntimeError: boom two",
         ]
     )
     cause_line = refresh_child._first_embed_failed_cause(stderr, secret=None)
     assert cause_line is not None and "a.pdf" in cause_line
-    assert refresh_child._child_cause_token(cause_line) is None
+    assert refresh_child.child_cause_token(cause_line) is None
     assert refresh_child._first_embed_failed_cause("nothing here", secret=None) is None
 
 

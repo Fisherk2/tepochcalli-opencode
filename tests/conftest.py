@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+import worker_isolation
 from worker_isolation import llm_modules, snapshot_collection_baseline
 
 # TD-97: litellm's import spawns a background model-cost refresh thread that can
@@ -45,7 +46,7 @@ def pytest_collection_finish(session: pytest.Session) -> None:
 def _coverage_in_convert_worker() -> Iterator[None]:
     """Let the coverage hook reach `convert_worker`'s allowlisted child.
 
-    `convert_worker._worker_env()` strips every env var not in `_ENV_ALLOWLIST`,
+    `convert_worker._worker_env()` strips every env var not in `env_allowlist()`,
     so `COVERAGE_PROCESS_START` never reached the conversion child and its code
     stayed unmeasured in `just coverage`. Only active when coverage is running.
     """
@@ -54,12 +55,16 @@ def _coverage_in_convert_worker() -> Iterator[None]:
         return
     from tepochcalli_mcp import convert_worker
 
-    original = convert_worker._ENV_ALLOWLIST
-    convert_worker._ENV_ALLOWLIST = original + ("COVERAGE_PROCESS_START",)
+    original = convert_worker.env_allowlist
+
+    def _with_coverage() -> frozenset[str]:
+        return original() | {"COVERAGE_PROCESS_START"}
+
+    convert_worker.env_allowlist = _with_coverage
     try:
         yield
     finally:
-        convert_worker._ENV_ALLOWLIST = original
+        convert_worker.env_allowlist = original
 
 
 @pytest.fixture(autouse=True)
@@ -73,6 +78,10 @@ def _isolate_worker_state() -> Iterator[None]:
     LLM client imports inside a test are likewise restored so the zero-LLM seal
     stays order-independent.
     """
+    if not worker_isolation._LLM_COLLECTION_BASELINE:
+        raise AssertionError(
+            "LLM collection baseline was not snapshotted: pytest_collection_finish did not run"
+        )
     saved_env = {key: os.environ.get(key) for key in _MODEL_CACHE_ENV}
     saved_modules = llm_modules()
     try:

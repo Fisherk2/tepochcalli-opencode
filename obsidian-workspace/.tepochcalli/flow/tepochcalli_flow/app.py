@@ -448,11 +448,11 @@ async def build_flow() -> _ScanTally:
                 # detail), never only the `_EmbedPhaseError` wrapper.
                 inner = embed_exc._wrapped() or embed_exc
                 logger.warning(
-                    "Discarded %s: embed_failed — %s: %s cause=%s",
+                    "Discarded %s: embed_failed — cause=%s — %s: %s",
                     work.relative_path,
+                    cause or "unclassified",
                     embed_exc.cause_type or type(embed_exc).__name__,
                     _scrub_secret(str(inner))[:300],
-                    cause or "unclassified",
                 )
                 return key, _CoreFailure(reason="embed_failed", cause=cause, core_ms=core_ms)
             logger.warning(

@@ -474,7 +474,7 @@ def test_free_text_mentioning_device_class_does_not_classify(
         monkeypatch,
         _FakeChild(
             stderr_text=(
-                "Discarded 00-resources/a.pdf: embed_failed — "
+                "Discarded 00-resources/a.pdf: embed_failed — cause=unclassified — "
                 "RuntimeError: DeviceUnsupportedError: stray text\n"
             ),
             returncode=1,
@@ -497,7 +497,7 @@ def test_refresh_child_seam_is_importable_from_server_namespace() -> None:
 
     assert server._run_fresh_refresh_subprocess is refresh_child._run_fresh_refresh_subprocess
     assert server._FRESH_REFRESH_TIMEOUT_SECONDS == refresh_child._FRESH_REFRESH_TIMEOUT_SECONDS
-    assert server._clean_file_entries is refresh_child._clean_file_entries
+    assert server._clean_file_entries is refresh_child.clean_file_entries
 
 
 # --- G2 (beta.26): malformed child stdout with rc=0 must log kind=unparseable --
@@ -587,7 +587,7 @@ def test_d4_round_trip_from_flow_error_lines_to_parser(cause: str) -> None:
     exc = InsufficientVramError(cause=cause, free_mib=1250, required_mib=1298, weights_mib=594)
     line = f"tepochcalli_flow refresh: {exc}"
     assert refresh_child._parse_child_vram_refusal(line) == (cause, 1250, 1298)
-    assert refresh_child._child_cause_token(line) == cause
+    assert refresh_child.child_cause_token(line) == cause
 
 
 def test_d4_latency_line_still_parses() -> None:
@@ -635,7 +635,7 @@ def test_d4_event_and_parser_carry_the_line_cause(
 def test_d4_line_without_cause_never_fabricates_a_cause() -> None:
     """A truncated D-4 line with no `cause=` yields None in both paths."""
     line = "tepochcalli_flow refresh: E_INSUFFICIENT_VRAM free_mib=0 required_mib=1764"
-    assert refresh_child._child_cause_token(line) is None
+    assert refresh_child.child_cause_token(line) is None
     assert refresh_child._parse_child_vram_refusal(line) is None
 
 
@@ -687,7 +687,7 @@ def test_cause_token_takes_precedence_over_message_table() -> None:
         "tepochcalli_flow refresh: E_INSUFFICIENT_VRAM cause=device_unavailable "
         "free_mib=0 required_mib=1764 CUDA out of memory"
     )
-    assert refresh_child._child_cause_token(line) == "device_unavailable"
+    assert refresh_child.child_cause_token(line) == "device_unavailable"
     assert refresh_child._parse_child_vram_refusal(line) == ("device_unavailable", 0, 1764)
 
 

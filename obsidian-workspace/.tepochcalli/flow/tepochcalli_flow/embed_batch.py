@@ -71,31 +71,20 @@ def _release_cuda_cache() -> None:
 
 
 async def embed_texts(
-    texts: Sequence[str], embed: Embed, *, window: int = EMBED_BATCH_SIZE
+    texts: Sequence[str],
+    embed: Embed,
+    *,
+    window: int = EMBED_BATCH_SIZE,
+    downshift: bool = False,
 ) -> list[NDArray[np.float32]]:
-    """Embeds `texts` in `window`-sized windows and harvests in order.
+    """Embed `texts` in `window`-sized windows, harvesting in order.
 
-    Each window is launched with `asyncio.gather(..., return_exceptions=True)` and
-    awaited entirely before the next: one in-flight op batch per
-    document. If any call in the window failed, all are awaited and the
-    first in window order is raised — no hanging tasks and no
-    later windows.
-
-    Beta.27 down-shift (D-4, local-CUDA only): when that first failure
-    classifies `out_of_memory` (closed token, `provider_cause_token`) and the
-    effective window is above 1, the CUDA cache is released and the SAME
-    chunks are retried at half the window (8→4→2→1); the shrunk window then
-    persists for the rest of the document and output order is unchanged. A
-    leaf window of 1 that still OOMs raises it (the caller wraps it as
-    `embed_failed` + `out_of_memory`); non-OOM failures keep the
-    raise-first-in-window semantics above. The down-shift is gated to the
-    initial window being `LOCAL_CUDA_EMBED_WINDOW` — the only value
-    `embed_window_size` emits for `provider=local` on `cuda*` — so the API/CPU
-    path (window 64) propagates every failure exactly as before beta.27:
-    no cache release, no retries (D-4: API keeps 64 with no down-shift).
+    Each window awaits fully before the next; the first failure in window order
+    is raised. With `downshift=True` (local-CUDA policy from `is_local_cuda`) an
+    `out_of_memory` failure releases the CUDA cache and retries the same chunks
+    at half the window (8→4→2→1); otherwise the first failure propagates as-is.
     """
     vectors: list[NDArray[np.float32]] = []
-    downshift = window == LOCAL_CUDA_EMBED_WINDOW
     size = max(1, window)
     pos = 0
     while pos < len(texts):

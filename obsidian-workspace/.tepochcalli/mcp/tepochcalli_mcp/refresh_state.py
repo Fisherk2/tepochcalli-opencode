@@ -24,21 +24,22 @@ from tepochcalli_flow.config import VRAM_CAUSES
 _lock = threading.Lock()
 """Guards `_last_refresh_cause` (handler threads + `asyncio.to_thread` refresh)."""
 
-_last_refresh_cause: str | None = None
-"""Closed cause of the last refresh attempt; `None` until one classifies a failure."""
+_last_refresh_cause: tuple[str, str | None] | None = None
+"""Closed cause plus embedder-config stamp of the last attempt; `None` until one classifies."""
 
 
-def record_refresh_cause(cause: str) -> None:
+def record_refresh_cause(cause: str, *, stamp: str | None = None) -> None:
     """Record the refused cause (`out_of_memory` | `device_unavailable`).
 
     Closed vocabulary: an unknown token is a programmer error (`ValueError`),
     mirroring `errors.insufficient_vram` — causes are never invented here.
+    `stamp` names the embedder config the cause belongs to (optional).
     """
     if cause not in VRAM_CAUSES:
         raise ValueError(f"unknown refresh cause: {cause!r}")
     global _last_refresh_cause
     with _lock:
-        _last_refresh_cause = cause
+        _last_refresh_cause = (cause, stamp)
 
 
 def clear_refresh_cause() -> None:
@@ -48,7 +49,17 @@ def clear_refresh_cause() -> None:
         _last_refresh_cause = None
 
 
-def last_refresh_cause() -> str | None:
-    """Return the last attempt's recorded cause, or `None` if none was classified."""
+def last_refresh_cause(*, stamp: str | None = None) -> str | None:
+    """Return the last attempt's recorded cause, or `None` if none was classified.
+
+    With a non-`None` `stamp`, a cause recorded under a different non-`None`
+    stamp is stale (the user fixed the config) and returns `None`.
+    """
     with _lock:
-        return _last_refresh_cause
+        recorded = _last_refresh_cause
+    if recorded is None:
+        return None
+    cause, recorded_stamp = recorded
+    if stamp is not None and recorded_stamp is not None and recorded_stamp != stamp:
+        return None
+    return cause

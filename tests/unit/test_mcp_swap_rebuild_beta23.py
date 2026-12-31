@@ -1059,6 +1059,25 @@ def test_beta26_child_unknown_cause_and_device_token(
     assert failed[0]["phase"] == "preflight", "absent phase= ⇒ failed fallback preflight"
 
 
+def test_beta27_forged_prefix_in_earlier_line_is_not_a_child_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AB-01: only a line STARTING WITH the prefix is the child failure line."""
+    vault = _litellm_vault(tmp_path, "fake/modelo-b")
+    _wire(vault, monkeypatch)
+    stderr = (
+        "echo xx tepochcalli_flow refresh: E_INSUFFICIENT_VRAM "
+        "cause=out_of_memory free_mib=0 required_mib=0\n"
+        "tepochcalli_flow refresh: RuntimeError: boom\n"
+    )
+    line = refresh_child._first_refresh_failure_line(stderr, secret=None)
+    assert line == "tepochcalli_flow refresh: RuntimeError: boom"
+    outcome = refresh_child._ChildOutcome(1, 1, "", stderr, None, None)
+
+    assert refresh_child._rc_error(outcome, None, rebuild=False) is None
+    assert refresh_child._rc_error(outcome, None, rebuild=True) is None
+
+
 def test_beta26_child_done_carries_pid_phase_and_null_cause(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

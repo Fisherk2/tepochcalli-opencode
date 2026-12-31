@@ -62,8 +62,9 @@ tool description (what the agent reads):**
   health — it is informative (no `E_*` covers a broken toml; T6 does not change this).
 * **`health.cause`** (additive, 2026-12-29) — the recorded last-refresh cause
   (`device_unavailable` | `out_of_memory`, closed vocabulary, parent-side
-  state cleared on a successful refresh; observed from the refresh child,
-  never a live `torch` probe on this path), present ONLY when it is what
+  state cleared at the start of every refresh attempt and degraded only when
+  the cause classifies; observed from the refresh child, never a live `torch`
+  probe on this path), present ONLY when it is what
   degrades `health` (`degraded` + `E_INSUFFICIENT_VRAM`; the short
   `fix_hint` names the CPU device remedy, ADR-030 budget), absent otherwise. An
   empty index that never failed a refresh stays `ok` with

@@ -128,6 +128,7 @@ MCP_PURE_DOMAIN_MODULES: Final[tuple[str, ...]] = (
     f"{MCP_PACKAGE}.errors",
     f"{MCP_PACKAGE}.budget",
     f"{MCP_PACKAGE}.paths",
+    f"{MCP_PACKAGE}.refresh_state",
 )
 """T2 server pure domain: banned roots + strict allowlist (docstring)."""
 
@@ -688,6 +689,15 @@ def test_module_level_rule_rejects_a_top_level_write_engine_import() -> None:
         )
         == []
     ), "a TYPE_CHECKING annotation never executes at import (backend precedent)"
+
+
+@pytest.mark.parametrize("name", ("refresh_child", "refresh_rebuild", "__main__"))
+def test_extracted_refresh_modules_stay_engine_free_at_module_level(name: str) -> None:
+    """AR-01: promoted refresh modules import no write engine at module level."""
+    module = f"{MCP_PACKAGE}.{name}"
+    source = _module_source(module)
+    assert source is not None
+    assert not _module_level_write_engine_violations(source.read_text(encoding="utf-8"), module)
 
 
 def test_module_level_checker_distinguishes_lazy_imports_in_real_sources() -> None:

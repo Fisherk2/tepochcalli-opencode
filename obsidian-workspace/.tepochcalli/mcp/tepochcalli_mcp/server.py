@@ -117,12 +117,12 @@ from tepochcalli_mcp.tools._convert_tail import conversion_in_progress
 # read `server._FRESH_REFRESH_TIMEOUT_SECONDS`). T13 review: the by-then
 # unused helper aliases were dropped (no callers, no patch sites).
 _FRESH_REFRESH_TIMEOUT_SECONDS = refresh_child._FRESH_REFRESH_TIMEOUT_SECONDS
-_clean_file_entries = refresh_child._clean_file_entries
+_clean_file_entries = refresh_child.clean_file_entries
 _run_fresh_refresh_subprocess = refresh_child._run_fresh_refresh_subprocess
 _run_normal_refresh_subprocess = refresh_child._run_normal_refresh_subprocess
 _is_device_unsupported = refresh_child._is_device_unsupported
 _update_sidecar_after_rebuild = refresh_rebuild._update_sidecar_after_rebuild
-_log_json_event = refresh_child._log_json_event
+_log_json_event = refresh_child.log_json_event
 
 logger = logging.getLogger("tepochcalli_mcp")
 
@@ -190,7 +190,7 @@ def _vault_root() -> Path:
     return resolve_vault_root().resolve()
 
 
-def _config_stamp(vault_root: Path) -> tuple[object, ...]:
+def _config_cache_key(vault_root: Path) -> tuple[object, ...]:
     """Cache key of the config: vault, envs modulating it and toml stamp."""
     stamp: tuple[object, ...] = (
         str(vault_root),
@@ -218,7 +218,7 @@ def _toml_parses(vault_root: Path) -> bool:
 def _config_snapshot(vault_root: Path) -> tuple[Config, bool]:
     """Memoized `(Config, toml_parses)` — `ModelDirError` (B′) is NOT cached (it rises)."""
     global _config_cache
-    stamp = _config_stamp(vault_root)
+    stamp = _config_cache_key(vault_root)
     cached = _config_cache  # fast path: atomic read under the GIL, no lock
     if cached is not None and cached[0] == stamp:
         return cached[1], cached[2]
@@ -313,13 +313,21 @@ def _guard_device(config: Config) -> None:
         raise embedder.EmbedderInsufficientVramError.device_unavailable() from None
 
 
-def _record_refresh_refusal(cause: str) -> None:
+def _config_stamp(config: Config) -> str:
+    """Embedder identity the recorded refusal cause belongs to (EV-03)."""
+    return (
+        f"{config.embedding.provider}|{config.embedding.model or ''}|"
+        f"{config.embedding.device or ''}"
+    )
+
+
+def _note_refused_refresh(cause: str, config: Config) -> None:
     """Note a refused refresh: parent-side cause state + one structured log event.
 
     Same style as `mcp_tool_error`/`mismatch_detected` (closed fields, codes
     only): no secrets, no free text — the cause token is the whole payload.
     """
-    refresh_state.record_refresh_cause(cause)
+    refresh_state.record_refresh_cause(cause, stamp=_config_stamp(config))
     _log_json_event(
         logging.WARNING,
         {"event": "refresh_refused", "code": "E_INSUFFICIENT_VRAM", "cause": cause},
@@ -327,12 +335,12 @@ def _record_refresh_refusal(cause: str) -> None:
 
 
 @contextlib.contextmanager
-def _record_vram_refusal() -> Iterator[None]:
+def _record_refusal_on_exit(config: Config) -> Iterator[None]:
     """Record the refused cause once for any `E_INSUFFICIENT_VRAM` crossing the block."""
     try:
         yield
     except embedder.EmbedderInsufficientVramError as exc:
-        _record_refresh_refusal(exc.cause)
+        _note_refused_refresh(exc.cause, config)
         raise
 
 
@@ -375,60 +383,74 @@ def _log_mcp_tool_error(tool_name: str, payload: dict[str, object]) -> None:
         )
 
 
-def _refresh_once(
-    directories: tuple[str, ...] | None = None, *, latency_gate: bool = True
+def _refresh_in_process(
+    directories: tuple[str, ...] | None, *, latency_gate: bool
 ) -> dict[str, object]:
-    """T3 seam + T8 roots + T6 translation: Δ cycle + `asdict` — single serialization point.
-
-    The handler runs this with `asyncio.to_thread`; the lock lives INSIDE
-    the refresh (a held refresh returns three zeros with `locked: true`
-    without running an update). `provider="local"` runs the Δ in a fresh
-    child (`_run_normal_refresh_subprocess`, D-5) whose JSON becomes the
-    report dict; `litellm`/`none` keep the in-process `refresh_blocking`
-    + `asdict`. Either way the handler returns that dict as-is.
-
-    **Roots (T8):** `None` ⇒ `Config.indexer_roots` (`INDEXER_DIR`, default
-    `00-resources/`, D42); a tuple indexes those roots and the report declares
-    them. Only an EFFECTIVE indexing notes `_last_refresh_roots_state`.
-
-    **T6 translation (composition root, flow→mcp):** flow
-    `EmbeddingApiKeyMissingError` ⇒ `embedder.EmbedderAuthError` (⇒
-    `E_API_AUTH`); `from None` cuts the chain so guard logs never inherit
-    flow text. Provider rejections INSIDE the update escape as litellm
-    exceptions ⇒ `INTERNAL` (documented write-path limit).
-    After a successful refresh `invalidate_models_cache()` bumps the index
-    generation — the ONLY writer — so the next read re-reads the models.
-
-    Mismatch handling (rebuild child + postcheck) lives in `rebuild_on_mismatch`.
-    With no mismatch a `local` provider runs the normal Δ in a fresh child (read
-    model released before the spawn, D-7); `litellm`/`none` stay in-process.
-    **Gate order (2026-12-29):** `_index_mismatch()` is evaluated BEFORE
-    `_guard_device()`, so a mismatch enters the rebuild path even when a
-    `cuda*` device is unusable (its preflight answers `E_INSUFFICIENT_VRAM`);
-    only with no mismatch does the device guard stop the refresh.
-    Beta.26 T04: a VRAM preflight refusal on both child paths (normal Δ or
-    rebuild) travels typed (`EmbedderInsufficientVramError` ⇒
-    `E_INSUFFICIENT_VRAM`); unknown child tokens keep the behaviours above.
-    Every such refusal records its cause parent-side (`refresh_state`,
-    logged as `refresh_refused`) for `rag_status`. The recorded state is
-    cleared at the START of each attempt: it reflects the latest attempt
-    only, so a success or an unclassifiable failure never inherits a stale
-    cause.
-    """
-    global _last_refresh_roots_state
+    """In-process Δ cycle (`litellm`/`none`) with the flow→MCP translation chain."""
     from tepochcalli_flow.app import (
         EmbeddingApiKeyMissingError,
         ProviderLatencyGateError,
         refresh_blocking,
     )
 
+    try:
+        return asdict(refresh_blocking(directories, latency_gate=latency_gate))
+    except ProviderLatencyGateError as exc:
+        # beta.19/beta.20: aborted gate (slowness or 429). `getattr`: old
+        # fakes without the additive fields keep translating.
+        raise embedder.EmbedderLatencyError(
+            exc.latency_ms,
+            exc.threshold_ms,
+            getattr(exc, "attempts_ms", ()),
+            cause=getattr(exc, "cause", "latency_gate"),
+        ) from None
+    except EmbeddingApiKeyMissingError as exc:
+        raise embedder.EmbedderAuthError(exc.env_name_api_key) from None
+    except Exception as exc:
+        if _is_device_unsupported(exc):
+            # beta.23: the lifespan raised it wrapped — typed, never bare INTERNAL
+            # nor the raw field-log `AssertionError`. Since 2026-12-29 a
+            # device failure is `E_INSUFFICIENT_VRAM`, never `E_MODEL_INVALID`.
+            raise embedder.EmbedderInsufficientVramError.device_unavailable() from None
+        # Provider-classified probe/index failure (401/404/network):
+        # its current cause rules (F1.5), never latency nor bare INTERNAL.
+        # With no cause token ⇒ it propagates as-is (the guard answers INTERNAL).
+        cause = provider_cause_token(exc)
+        if cause is None:
+            raise
+        cfg = _config_snapshot(_vault_root())[0]
+        # Low beta.18: `str(exc)` is NOT transported — a replace-scrub of the
+        # exact key does not cover provider-escaped echoes, and the scrubbed
+        # message would reach the local log via `internal_guard` (the
+        # `add_source` route). Fixed empty text; only the `cause` token travels.
+        embedder.raise_for_provider_cause(
+            cause,
+            env_name_api_key=cfg.embedding.env_name_api_key,
+            detail="",
+        )
+
+
+def _refresh_once(
+    directories: tuple[str, ...] | None = None, *, latency_gate: bool = True
+) -> dict[str, object]:
+    """T3 seam + T8 roots + T6 translation: Δ cycle + `asdict` — single serialization point.
+
+    `provider="local"` runs the Δ in a fresh child (`_run_normal_refresh_subprocess`,
+    D-5) whose JSON becomes the report dict; `litellm`/`none` stay in-process
+    (`_refresh_in_process` + `asdict`). Either way the handler returns that dict as-is.
+    **Gate order (2026-12-29):** `_index_mismatch()` is evaluated BEFORE
+    `_guard_device()`, so a mismatch enters the rebuild path even when a `cuda*`
+    device is unusable. The recorded cause is cleared at entry: it reflects the
+    latest attempt only.
+    """
+    global _last_refresh_roots_state
     vault_root = _vault_root()
     config = _config_snapshot(vault_root)[0]
     _backend().release_if_idle()  # D-7: entry TTL check point
     # B3: the recorded cause reflects the LATEST attempt — clear it at entry so
     # a success or an unclassifiable failure never inherits a stale cause.
     refresh_state.clear_refresh_cause()
-    with _record_vram_refusal():
+    with _record_refusal_on_exit(config):
         # Gate order (2026-12-29): mismatch BEFORE the device guard — a mismatch
         # must reach the ADR-034 rebuild even when the `cuda*` device is unusable.
         mismatch = _index_mismatch()
@@ -460,43 +482,7 @@ def _refresh_once(
                     vault_root, directories=directories, latency_gate=latency_gate
                 )
         else:
-            try:
-                report = asdict(refresh_blocking(directories, latency_gate=latency_gate))
-            except ProviderLatencyGateError as exc:
-                # beta.19/beta.20: aborted gate (slowness or 429). `getattr`: old
-                # fakes without the additive fields keep translating.
-                raise embedder.EmbedderLatencyError(
-                    exc.latency_ms,
-                    exc.threshold_ms,
-                    getattr(exc, "attempts_ms", ()),
-                    cause=getattr(exc, "cause", "latency_gate"),
-                ) from None
-            except EmbeddingApiKeyMissingError as exc:
-                raise embedder.EmbedderAuthError(exc.env_name_api_key) from None
-            except Exception as exc:
-                if _is_device_unsupported(exc):
-                    # beta.23: the lifespan raised it wrapped — typed, never bare INTERNAL
-                    # nor the raw field-log `AssertionError`. Since 2026-12-29 a
-                    # device failure is `E_INSUFFICIENT_VRAM`, never `E_MODEL_INVALID`.
-                    raise embedder.EmbedderInsufficientVramError.device_unavailable() from None
-                # Provider-classified probe/index failure (401/404/network):
-                # its current cause rules (F1.5), never latency nor bare INTERNAL.
-                # With no cause token ⇒ it propagates as-is (the guard answers INTERNAL).
-                cause = provider_cause_token(exc)
-                if cause is None:
-                    raise
-                cfg = _config_snapshot(_vault_root())[0]
-                if cause == "auth":
-                    raise embedder.EmbedderAuthError(
-                        cfg.embedding.env_name_api_key, cause=cause
-                    ) from None
-                # Low beta.18: `str(exc)` is NOT transported — a replace-scrub of the
-                # exact key does not cover provider-escaped echoes, and the scrubbed
-                # message would reach the local log via `internal_guard` (the
-                # `add_source` route). Fixed empty text; only the `cause` token travels.
-                if cause in ("not_found", "bad_request"):
-                    raise embedder.EmbedderModelError("", cause=cause) from None
-                raise embedder.EmbedderApiError("", cause=cause) from None
+            report = _refresh_in_process(directories, latency_gate=latency_gate)
     # F4.2 (beta.17) + D-FILE2 (beta.19): `files` is ADDITIVE and optional — with no
     # relevant detail the key is omitted (exact historical shape); `reason`
     # only travels if applicable and `cause` ONLY in `error` entries (present with
@@ -614,9 +600,11 @@ def _last_refresh_cause_seam() -> str | None:
 
     Parent-side state (`refresh_state`), observed from refresh outcomes —
     the status path never probes `torch`. Cleared at the start of every
-    refresh attempt, so it reflects the latest attempt only.
+    refresh attempt, so it reflects the latest attempt only; a cause recorded
+    for another embedder config is ignored (EV-03).
     """
-    return refresh_state.last_refresh_cause()
+    config = _config_snapshot(_vault_root())[0]
+    return refresh_state.last_refresh_cause(stamp=_config_stamp(config))
 
 
 def _indexer_roots_seam() -> tuple[str, ...]:

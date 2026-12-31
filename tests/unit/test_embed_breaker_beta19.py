@@ -372,9 +372,10 @@ def test_discarded_embed_failed_warning_logs_inner_cause_scrubbed_and_capped(
     assert len(records) == 1
     assert records[0].levelno == logging.WARNING
     line = records[0].getMessage()
-    assert line.startswith("Discarded 00-resources/note.md: embed_failed — AcceleratorError: ")
-    assert line.endswith(" cause=out_of_memory")
-    detail = line.split("— AcceleratorError: ", 1)[1].rsplit(" cause=out_of_memory", 1)[0]
+    assert line.startswith(
+        "Discarded 00-resources/note.md: embed_failed — cause=out_of_memory — AcceleratorError: "
+    )
+    detail = line.split("— AcceleratorError: ", 1)[1]
     assert secret not in line, "the resolved write API key must never reach the log"
     assert "***" in detail
     assert len(detail) == 300, "an inner detail longer than 300 chars is capped"

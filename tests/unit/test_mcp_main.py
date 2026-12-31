@@ -165,6 +165,6 @@ def test_mcp_startup_failure_never_breaks_startup(monkeypatch: pytest.MonkeyPatc
     def _boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("log down")
 
-    monkeypatch.setattr(mcp_main, "_log_json_event", _boom)
+    monkeypatch.setattr(mcp_main, "log_json_event", _boom)
 
     mcp_main._log_startup()  # best-effort: no exception escapes

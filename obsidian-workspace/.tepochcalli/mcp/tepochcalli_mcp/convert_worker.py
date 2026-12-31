@@ -59,9 +59,14 @@ does not travel into the subprocess.
 """
 
 
+def env_allowlist() -> frozenset[str]:
+    """Child environment allowlist (public view of `_ENV_ALLOWLIST`)."""
+    return frozenset(_ENV_ALLOWLIST)
+
+
 def _worker_env() -> dict[str, str]:
-    """Allowlist environment for the child (see `_ENV_ALLOWLIST`)."""
-    return {name: os.environ[name] for name in _ENV_ALLOWLIST if name in os.environ}
+    """Allowlist environment for the child (see `env_allowlist`)."""
+    return {name: os.environ[name] for name in env_allowlist() if name in os.environ}
 
 
 class ConvertWorkerError(RuntimeError):

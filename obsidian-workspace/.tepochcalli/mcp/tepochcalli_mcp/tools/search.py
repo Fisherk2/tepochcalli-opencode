@@ -132,6 +132,8 @@ async def search(
         return errors.api_auth(str(exc), cause=exc.cause)
     except embedder.EmbedderOfflineError:
         return errors.offline_no_cache()
+    except embedder.EmbedderInsufficientVramError as exc:
+        return errors.insufficient_vram(exc.cause, exc.free_mib, exc.required_mib)
     except embedder.EmbedderModelError as exc:
         return errors.model_invalid(cause=exc.cause)
     except embedder.EmbedderApiError as exc:

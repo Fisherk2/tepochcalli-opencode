@@ -208,6 +208,23 @@ def test_model_materialization_failure_maps_to_e_model_invalid() -> None:
     assert payload["error"]["code"] == "E_MODEL_INVALID"  # type: ignore[index]
 
 
+def test_insufficient_vram_from_read_path_maps_to_e_insufficient_vram() -> None:
+    """EV-01: `E_INSUFFICIENT_VRAM` wire shape on the search read path."""
+    payload = _search(
+        backend=_Backend(cited_error=embedder.EmbedderInsufficientVramError.device_unavailable())
+    )
+
+    error = payload["error"]  # type: ignore[index]
+    assert list(error) == ["code", "message", "fix_hint", "details"]
+    assert error["code"] == "E_INSUFFICIENT_VRAM"
+    assert error["fix_hint"] == errors.FIX_INSUFFICIENT_VRAM
+    assert error["details"] == {
+        "cause": "device_unavailable",
+        "free_mib": 0,
+        "required_mib": 0,
+    }
+
+
 def test_unavailable_embedder_maps_to_e_no_embedder_as_defensive_second_layer() -> None:
     """If someone built a cut with a `none` config (seam bypass) ⇒ `E_NO_EMBEDDER`.
 
@@ -459,6 +476,22 @@ def test_local_embedder_failure_without_offline_is_classified_as_model_invalid(
 
     with pytest.raises(embedder.EmbedderModelError):
         cut("una consulta")
+
+
+def test_local_cut_device_unavailable_maps_to_insufficient_vram(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """EV-01: torch CPU-build AssertionError ⇒ `EmbedderInsufficientVramError`."""
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    monkeypatch.delenv("TRANSFORMERS_OFFLINE", raising=False)
+    cut = _local_cut(
+        _AsyncOp(error=AssertionError("Torch not compiled with CUDA enabled")), monkeypatch
+    )
+
+    with pytest.raises(embedder.EmbedderInsufficientVramError) as caught:
+        cut("una consulta")
+
+    assert caught.value.cause == "device_unavailable"
 
 
 class _FlakyOp(_AsyncOp):

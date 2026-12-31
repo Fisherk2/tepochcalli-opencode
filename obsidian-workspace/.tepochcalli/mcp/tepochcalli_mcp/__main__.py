@@ -21,7 +21,7 @@ from anyio import BrokenResourceError, ClosedResourceError
 from tepochcalli_flow.config import VAULT_ROOT_ENV, resolve_vault_root
 
 from tepochcalli_mcp import __version__
-from tepochcalli_mcp.refresh_child import _log_json_event
+from tepochcalli_mcp.refresh_child import log_json_event
 from tepochcalli_mcp.server import CONTRACT_ROOT_ENV, server
 
 logger = logging.getLogger(__name__)
@@ -94,12 +94,12 @@ def _log_startup() -> None:
     Emitted once per process after logging is configured, so a future
     first-open `Request timed out` can be correlated with the spawn. Same
     event shape and channel as `mcp_tool_error`/`refresh_refused` (one JSON
-    object via `refresh_child._log_json_event`, which never raises); the
+    object via `refresh_child.log_json_event`, which never raises); the
     `suppress` keeps even a broken emit from breaking startup. Stdout is
     JSON-RPC: the line goes only to the logging channel (stderr + file).
     """
     with contextlib.suppress(Exception):
-        _log_json_event(
+        log_json_event(
             logging.INFO,
             {
                 "event": "mcp_startup",
