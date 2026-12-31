@@ -735,6 +735,73 @@ def test_spawn_timeout_kills_group_and_reaps_bounded(
     assert child.communicate_timeouts == [refresh_child._FRESH_REFRESH_TIMEOUT_SECONDS, 10]
 
 
+def test_config_helpers_return_none_when_config_cannot_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Best-effort helpers swallow config errors (scrubbing/env shaping never mask refresh)."""
+
+    def _boom(_root: Path) -> Config:
+        raise RuntimeError("unreadable config")
+
+    monkeypatch.setattr(refresh_child, "load_config", _boom)
+    assert refresh_child._configured_key_env(tmp_path) is None
+    assert refresh_child._resolved_api_key(tmp_path) is None
+
+
+def test_coerce_text_decodes_bytes_and_rejects_others() -> None:
+    """TimeoutExpired may carry bytes; other values coerce to empty."""
+    assert refresh_child._coerce_text(b"hello") == "hello"
+    assert refresh_child._coerce_text(123) == ""
+
+
+def test_kill_child_tree_falls_back_to_proc_kill_outside_posix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-posix has no process group: kill the child itself."""
+    child = _FakeChild()
+    monkeypatch.setattr(refresh_child.os, "name", "nt")
+    refresh_child._kill_child_tree(child)
+    assert child.killed
+
+
+def test_parse_latency_refusal_without_threshold_returns_none() -> None:
+    """A malformed gate line (missing threshold_ms) does not classify."""
+    assert refresh_child._parse_child_latency_refusal("E_PROVIDER_LATENCY latency_ms=10") is None
+
+
+def test_spawn_timeout_with_reap_exception_keeps_timeout_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-Timeout exception during the bounded reap still returns the timeout outcome."""
+
+    class _BadReapChild(_FakeChild):
+        def communicate(self, timeout: object = None) -> tuple[str, str]:
+            self.communicate_timeouts.append(timeout)
+            if len(self.communicate_timeouts) == 1:
+                raise subprocess.TimeoutExpired(["child"], timeout or 0, stderr="slow")
+            raise RuntimeError("reap exploded")
+
+    child = _BadReapChild()
+    monkeypatch.setattr(refresh_child.subprocess, "Popen", lambda *_a, **_k: child)
+    outcome = refresh_child._spawn_refresh_child(tmp_path, [], secret=None)
+    assert outcome.failure_kind == "timeout"
+
+
+def test_spawn_kills_child_and_reraises_base_exceptions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KeyboardInterrupt during communicate still kills the child and re-raises."""
+
+    class _InterruptChild(_FakeChild):
+        def communicate(self, timeout: object = None) -> tuple[str, str]:
+            raise KeyboardInterrupt
+
+    child = _InterruptChild()
+    monkeypatch.setattr(refresh_child.subprocess, "Popen", lambda *_a, **_k: child)
+    with pytest.raises(KeyboardInterrupt):
+        refresh_child._spawn_refresh_child(tmp_path, [], secret=None)
+
+
 def test_spawn_refresh_child_env_is_explicit_allowlist(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

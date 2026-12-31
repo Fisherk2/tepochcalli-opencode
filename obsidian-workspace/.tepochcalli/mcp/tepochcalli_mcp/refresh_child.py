@@ -71,6 +71,10 @@ _REFRESH_ENV_ALLOWLIST: Final = env_allowlist() | frozenset(
         "SSL_CERT_DIR",
         "REQUESTS_CA_BUNDLE",
         "CURL_CA_BUNDLE",
+        # The coverage harness starts subprocess fragments through these vars
+        # (`scripts/python-coverage.sh`); benign when absent.
+        "COVERAGE_PROCESS_START",
+        "COVERAGE_FILE",
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "NO_PROXY",
