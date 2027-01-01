@@ -49,8 +49,8 @@ class Command:
     artifacts: tuple[str, ...]
 
 
-# Contract with tests/phase6-methodology-runbook.md §2: deterministic names.
-# If the runbook changes a field or a path, this block changes in the same commit.
+# Contract for the D9 evidence artefacts (TD-31): deterministic names.
+# If a field or a path changes, this block changes in the same commit.
 COMMANDS: Final = (
     Command(1, "rubric", "nezahualcoyotl", ("command", "agent", "date"), ("01-tasks/rubric.md",)),
     Command(
