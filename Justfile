@@ -161,6 +161,11 @@ python-test-file name: logs-prune
     cd {{flow_dir}} && uv run --extra cpu python -m pytest -k "{{name}}"
     @just --quiet logs-prune
 
+# Pytest on explicit paths relative to flow_dir (chunks long TD-38 suites).
+test-pytest-paths *paths: logs-prune
+    cd {{flow_dir}} && uv run --extra cpu python -m pytest -c pyproject.toml {{paths}}
+    @just --quiet logs-prune
+
 # Top-40 durations of the FULL suite (`--durations=40 -q`): slowness
 # audit for the owner's "module suites ≤10 min" rule (2026-11-17).
 # Runs the WHOLE repo ⇒ it is a PHASE-CLOSE measurement, not day-to-day
