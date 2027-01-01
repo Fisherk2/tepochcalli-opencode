@@ -255,5 +255,5 @@ Ready for commits + beta.18 PyPI-only bump/publication.
   §Incremental Δ semantics (beta.18 note) · [spec-embeddings](../../specs/spec-embeddings.md)
   §Amendment beta.17 (beta.18 cross line)
 - Visual guide: [wizard-cli-vistas](../backlog/wizard-cli-vistas.md) V-12
-- Previous diagnosis: [beta16-field-report](beta16-field-report.md)
+- Previous diagnosis: [beta16-field-report](fix07-beta16-field-report.md)
 - Public benchmarks: `README.md` §Performance

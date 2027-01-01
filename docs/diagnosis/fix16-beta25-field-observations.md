@@ -156,7 +156,7 @@ that hid both.
   `error_files`/`error_reasons`. Real CPU tests use MiniLM 384d on tiny corpora
   (`tests/integration/test_pipeline_integration.py:137-186`). No test asserts the MCP server does not retain a
   local model.
-- **Caveat:** the beta.24 diagnosis claim of "2 failed pre-fix" (`docs/diagnosis/beta24-field-observations.md:54-56`)
+- **Caveat:** the beta.24 diagnosis claim of "2 failed pre-fix" (`docs/diagnosis/fix15-beta24-field-observations.md:54-56`)
   is questioned by static reading — flag for re-verification; do not edit beta24 here. **Systemic pattern:**
   beta.16→beta.25 each carried an embedder/swap/GPU/provider observability failure; TD-92 (real GPU verification)
   remains open across beta.22–24.
@@ -231,15 +231,15 @@ Owner-approved direction — **A + B + C + observability** (steps, no code):
 
 | Beta | Similar observation | Variation |
 | --- | --- | --- |
-| [beta.16](beta16-field-report.md) | Parallel race / rows unchanged | early embed concurrency |
-| [beta.17](beta17-field-report.md) | OpenRouter swap | provider swap failure |
-| [beta.18](beta18-field-report.md) | Provider failures as corrupt PDFs / `embed_failed` | opaque classification |
-| [beta.19](beta19-field-report.md) | CUDA stale torch / extra flip | device/extra mismatch |
-| [beta.20](beta20-pdf-limits.md) | PDF limits | extraction bounds |
-| [beta.21](beta21-field-observations.md) | Status / TOML / observability | config visibility |
-| [beta.22](beta22-field-observations.md) | Opaque `INTERNAL` + CUDA over CPU torch | device gate |
-| [beta.23](beta23-field-observations.md) | Install green with unusable CUDA + false partial reseal | verification gap |
-| [beta.24](beta24-field-observations.md) | Infinite ~950 s rebuilds + retained rows + swallowed `embed_failed` | retention vs residue |
+| [beta.16](fix07-beta16-field-report.md) | Parallel race / rows unchanged | early embed concurrency |
+| [beta.17](fix08-beta17-field-report.md) | OpenRouter swap | provider swap failure |
+| [beta.18](fix09-beta18-field-report.md) | Provider failures as corrupt PDFs / `embed_failed` | opaque classification |
+| [beta.19](fix10-beta19-field-report.md) | CUDA stale torch / extra flip | device/extra mismatch |
+| [beta.20](fix11-beta20-pdf-limits.md) | PDF limits | extraction bounds |
+| [beta.21](fix12-beta21-field-observations.md) | Status / TOML / observability | config visibility |
+| [beta.22](fix13-beta22-field-observations.md) | Opaque `INTERNAL` + CUDA over CPU torch | device gate |
+| [beta.23](fix14-beta23-field-observations.md) | Install green with unusable CUDA + false partial reseal | verification gap |
+| [beta.24](fix15-beta24-field-observations.md) | Infinite ~950 s rebuilds + retained rows + swallowed `embed_failed` | retention vs residue |
 | beta.25 (this) | GTX 1050 2 GiB large-PDF `embed_failed` + parent VRAM swap OOM | write-path in-parent retention |
 
 ## References
@@ -256,8 +256,8 @@ Owner-approved direction — **A + B + C + observability** (steps, no code):
 - Decisions/specs: ADR-020, ADR-021, ADR-023, [ADR-034](../adr/adr-034-model-swap-wipe-rebuild.md);
   [spec-mcp-server](../../specs/spec-mcp-server.md) and [spec-embeddings](../../specs/spec-embeddings.md) (ADR-034
   amendment).
-- Prior diagnoses: [beta.22](beta22-field-observations.md), [beta.23](beta23-field-observations.md),
-  [beta.24](beta24-field-observations.md).
+- Prior diagnoses: [beta.22](fix13-beta22-field-observations.md), [beta.23](fix14-beta23-field-observations.md),
+  [beta.24](fix15-beta24-field-observations.md).
 - Official docs consulted: <https://cocoindex.io/docs/programming_guide/function.md> (batching, `runner=coco.GPU`,
   `RetryWithSmallerBatch` half-split to 1), <https://cocoindex.io/docs/programming_guide/context.md>,
   <https://cocoindex.io/docs/advanced_topics/multiple_environments.md>,

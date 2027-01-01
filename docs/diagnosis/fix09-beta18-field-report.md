@@ -425,8 +425,8 @@ publication remain to be ordered.
 - Contract: [spec-mcp-server](../../specs/spec-mcp-server.md) §Amendment
   beta.19 · [spec-rag-engine](../../specs/spec-rag-engine.md) §Amendment
   beta.19 and §Incremental Δ semantics (gate)
-- Previous diagnoses: [beta17-field-report](beta17-field-report.md) (D-GATE
-  beta.18, §8 closed) · [beta16-field-report](beta16-field-report.md)
+- Previous diagnoses: [beta17-field-report](fix08-beta17-field-report.md) (D-GATE
+  beta.18, §8 closed) · [beta16-field-report](fix07-beta16-field-report.md)
 - Cited code: `flow/tepochcalli_flow/app.py:203-208,235-245,347,428-439` ·
   `app_chunks.py:176-177,300-333` · `config.py:376-399` (`provider_cause_token`)
   and `:363` (`LATENCY_GATE_THRESHOLD_MS`) · `models.py:115-127` · `source.py:72`

@@ -413,7 +413,7 @@ mitigations, knowing their cost:
 
 The disguised 429 gate is a **recurrence** of the beta.18 case: it is cited, not
 rewritten. Evidence and attempts policy were closed in
-[beta18-field-report §8](beta18-field-report.md) (especially §8.3(b/c),
+[beta18-field-report §8](fix09-beta18-field-report.md) (especially §8.3(b/c),
 D-ATTEMPTS) and in [spec-mcp-server](../../specs/spec-mcp-server.md):481 — there
 it was already recorded that `DeadlineExceededError ⇒ timeout` loses the 429 and that the op
 retries without reading `Retry-After`. What is **new** in beta.19 is double: (1) the
@@ -422,7 +422,7 @@ retries without reading `Retry-After`. What is **new** in beta.19 is double: (1)
 
 | Date | Similar Issue | Variation |
 | --- | --- | --- |
-| 2026-12-15 | [beta18-field-report §8](beta18-field-report.md) (D-ATTEMPTS, §8.3) | Same 429 lost by deadline and same retries with no `Retry-After`; in beta.19 the gate additionally exceeds its promised bound and `search` classifies `timeout` a 429 |
+| 2026-12-15 | [beta18-field-report §8](fix09-beta18-field-report.md) (D-ATTEMPTS, §8.3) | Same 429 lost by deadline and same retries with no `Retry-After`; in beta.19 the gate additionally exceeds its promised bound and `search` classifies `timeout` a 429 |
 | 2026-12-16 | This diagnosis (§C) | The D-GATE2 bound falsified as hard and the instantaneous fake that hid it stand declared; fix proposed single-shot with a pin-verified hard bound |
 
 ## Mandatory verifications (Phase 2/3)
@@ -451,9 +451,9 @@ that cites it until closed with evidence (probe, targeted test or pin API):
 ## References
 
 - Previous diagnoses: [diagnosis-template](diagnosis-template.md) (format) ·
-  [beta18-field-report §8](beta18-field-report.md) (D-GATE2/D-FILE2 +
+  [beta18-field-report §8](fix09-beta18-field-report.md) (D-GATE2/D-FILE2 +
   D-ATTEMPTS §8.3: the lost 429 and retries with no `Retry-After` already
-  declared) · [beta17-field-report](beta17-field-report.md)
+  declared) · [beta17-field-report](fix08-beta17-field-report.md)
 - Specs: [spec-mcp-server](../../specs/spec-mcp-server.md):430 (D-GATE2),
   :463-464 (backoff with no `Retry-After`), :480-481 (30 s gate and
   `cause=timeout` on losing the 429) ·

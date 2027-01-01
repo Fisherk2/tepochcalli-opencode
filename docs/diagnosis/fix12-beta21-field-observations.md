@@ -12,7 +12,7 @@
 
 Four observations gathered in the field after publishing `0.1.0-beta.21` only on
 PyPI (hotfix of the `PdfLimits` limits of `markitdown`, see
-[beta20-pdf-limits.md](beta20-pdf-limits.md)):
+[fix11-beta20-pdf-limits.md](fix11-beta20-pdf-limits.md)):
 
 1. **Screen of 144 dependencies on Update with no pin change.** On an
    Update beta.20→beta.21, with no Python pin changed, V-19 listed the

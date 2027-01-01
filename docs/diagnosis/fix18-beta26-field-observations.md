@@ -121,9 +121,9 @@ lines); unifying them into `## [0.1.0]` requires a version bump or the release g
   (`update.rs:40-59`); no step precompiles bytecode. `git diff b2ff1b6 e3d3f29 -- obsidian-workspace`
   changes **17 payload `.py` files** between beta.25 and beta.26 ⇒ new mtimes ⇒ cold `.pyc` on
   the first spawn.
-- **The host gives 30 s for startup.** Repo evidence at `beta16-field-report.md:332` ("host's
+- **The host gives 30 s for startup.** Repo evidence at `fix07-beta16-field-report.md:332` ("host's
   30 s `startup`"). Measured cold costs in the repo: locked spawn+import floor 4,813.7 ms median
-  (`beta26-criterion2-bench.md:76-85`); TD-38 first `index_refresh` 251 s vs 13 s warm
+  (`fix17-beta26-criterion2-bench.md:76-85`); TD-38 first `index_refresh` 251 s vs 13 s warm
   (`docs/TECH_DEBT.md:107`); beta.11 cold import-check 175.3 s and ML imports 269.4 s
   (`specs/spec-installer-wizard.md:210`). No lock is held at MCP startup; `refresh.lock` is
   acquired inside `refresh_blocking` (`app.py:854`).
@@ -412,11 +412,11 @@ Steps only (no code), contract-first where a contract changes.
 
 | Date | Similar Issue | Variation |
 | --- | --- | --- |
-| 2026-12-17 | beta.22 Obs. 2–3 ([beta22](beta22-field-observations.md)) | swap error surfaced opaque `INTERNAL`; `cuda*` over CPU torch precheck; remedy prescribed a call that could not be invoked |
-| 2026-12-21 | beta.23 Obs. 7 ([beta23](beta23-field-observations.md)) | `fix_hint` prescribed the very `index_refresh()` that had just failed |
-| 2026-12-22 | beta.24 ([beta24](beta24-field-observations.md)) | local large-PDF `embed_failed` and fetch/reindex loop; large-PDF OOM already present |
-| 2026-12-23 | beta.25 ([beta25](beta25-field-observations.md)) | GTX 1050 2 GiB large-PDF `embed_failed` OOM; preflight added in beta.26 did not change the batch budget |
-| 2026-12-17 | beta.16 F5.4 ([beta16](beta16-field-report.md)) | first-open/first-search cold cost and the host 30 s `startup` timeout documented before |
+| 2026-12-17 | beta.22 Obs. 2–3 ([beta22](fix13-beta22-field-observations.md)) | swap error surfaced opaque `INTERNAL`; `cuda*` over CPU torch precheck; remedy prescribed a call that could not be invoked |
+| 2026-12-21 | beta.23 Obs. 7 ([beta23](fix14-beta23-field-observations.md)) | `fix_hint` prescribed the very `index_refresh()` that had just failed |
+| 2026-12-22 | beta.24 ([beta24](fix15-beta24-field-observations.md)) | local large-PDF `embed_failed` and fetch/reindex loop; large-PDF OOM already present |
+| 2026-12-23 | beta.25 ([beta25](fix16-beta25-field-observations.md)) | GTX 1050 2 GiB large-PDF `embed_failed` OOM; preflight added in beta.26 did not change the batch budget |
+| 2026-12-17 | beta.16 F5.4 ([beta16](fix07-beta16-field-report.md)) | first-open/first-search cold cost and the host 30 s `startup` timeout documented before |
 
 _Item 1 (first open after update) and Item 4 (large-PDF OOM) repeat across cycles; the batch
 policy and the startup pre-warm are candidates for automation in the release checklist (TD-92)._
@@ -443,9 +443,9 @@ policy and the startup pre-warm are candidates for automation in the release che
   [spec-embeddings](../../specs/spec-embeddings.md),
   [spec-rag-engine](../../specs/spec-rag-engine.md),
   [spec-payload-permissions](../../specs/spec-payload-permissions.md).
-- Prior diagnoses: [beta.16](beta16-field-report.md), [beta.22](beta22-field-observations.md),
-  [beta.23](beta23-field-observations.md), [beta.24](beta24-field-observations.md),
-  [beta.25](beta25-field-observations.md), [beta.26 criterion-2 bench](beta26-criterion2-bench.md).
+- Prior diagnoses: [beta.16](fix07-beta16-field-report.md), [beta.22](fix13-beta22-field-observations.md),
+  [beta.23](fix14-beta23-field-observations.md), [beta.24](fix15-beta24-field-observations.md),
+  [beta.25](fix16-beta25-field-observations.md), [beta.26 criterion-2 bench](fix17-beta26-criterion2-bench.md).
 - Release/docs: `CHANGELOG.md`, `CONTRIBUTING.md`, `.github/workflows/{release,publish}.yml`,
   `scripts/pypi-publish-beta.sh`, [TECH_DEBT.md](../TECH_DEBT.md) (TD-38, TD-92).
 

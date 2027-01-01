@@ -188,7 +188,7 @@ Published only on PyPI as `0.1.0-beta.21` (by express owner order,
 
 - beta.20 field log: file at the repo root, not versioned
   (60 lines; origin of the §1 symptom and of `app_chunks.py:451`).
-- [beta19-field-report.md](beta19-field-report.md) §9 (previous diagnosis).
+- [fix10-beta19-field-report.md](fix10-beta19-field-report.md) §9 (previous diagnosis).
 - [ADR-029](../adr/adr-029-refresco-pins-beta20.md) (beta.20 pin refresh
   that introduced markitdown's new limit).
 - Specs updated by `887fa0f` (§4: 465/489/463/200 lines, all <500).
